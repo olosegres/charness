@@ -11,6 +11,8 @@ import * as http from 'node:http';
 
 /** How long the server may stay silent before it answers a request. */
 const responseTimeoutMs = 5 * 60_000;
+/** How long an answer that has begun may bring nothing before it is given up. */
+const bodyIdleTimeoutMs = 5 * 60_000;
 
 export interface HarnessRequest {
   method: string;
@@ -37,6 +39,15 @@ export function openHttpResponse(request: HarnessRequest): Promise<http.Incoming
     });
     outgoing.end(request.body);
   });
+}
+
+/**
+ * @description The whole body of an answer, given up with an error when nothing comes for `idleTimeoutMs`: a server that hangs in the
+ * middle of its answer must not hold the test without a word. Not for the event stream, which is quiet for as long as it likes.
+ */
+export function readResponseBody(response: http.IncomingMessage, idleTimeoutMs: number = bodyIdleTimeoutMs): Promise<string> {
+  response.setTimeout(idleTimeoutMs, () => response.destroy(new Error(`the answer stopped: nothing came for ${idleTimeoutMs} ms`)));
+  return readHttpBody(response);
 }
 
 /** @description The whole body of a request or a response, as text. */

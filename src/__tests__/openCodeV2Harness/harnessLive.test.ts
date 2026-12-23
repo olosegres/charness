@@ -6,7 +6,7 @@
  * real output), a provider error the server retries, and a hanging turn the interrupt ends; a restart keeps the store; stopping
  * leaves no process of the store behind.
  *
- * Run: `yarn test:live` (all live tests) or this file alone with the global setup. Unset variable → fails with a message;
+ * Run: `yarn test:live` (every live test outside `src/__tests__/live/`) or this file alone with the global setup. Unset variable → fails with a message;
  * skipped only on CI. Test case: N/A — Charness has no Jira tracker.
  */
 

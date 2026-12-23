@@ -24,7 +24,7 @@ No second harness: a piece of work that needs more extends this one.
   primary calls that found the queue empty in `unscripted` (answered 500).
 - `eventStream.ts` — one `GET /api/event` subscription: parsed events in order, `waitFor(predicate)`, `ofSession(id)` (routing by
   `data.sessionID`, `data.form.sessionID` for forms), `toJsonl()` for fixtures. A stream that ends (server gone, malformed
-  frame, closed) fails every wait at once with the reason.
+  frame, closed) fails every wait at once with the reason; a predicate that throws fails only its own wait.
 - `httpRequest.ts` — the one way requests go out: once, on a connection of their own (no pooled sockets, no retries).
 - `server.ts` — `startOpenCodeV2Server`: `opencode serve` on `127.0.0.1` with a free port and a random password (Basic
   `opencode:<password>`), `HOME` + XDG folders in a fresh temp folder, git project folders for session locations, a global config

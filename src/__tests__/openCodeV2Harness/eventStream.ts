@@ -21,7 +21,7 @@ export interface OpenCodeV2Event {
 
 export interface OpenCodeV2EventStream {
   readonly events: readonly OpenCodeV2Event[];
-  /** Resolves with the first event (from `fromIndex` on) that matches, waiting up to `timeoutMs`; rejects at once when the stream has ended. */
+  /** Resolves with the first event (from `fromIndex` on) that matches, waiting up to `timeoutMs`; rejects at once when the stream has ended, or with the predicate's own error when it throws. */
   waitFor(predicate: (event: OpenCodeV2Event) => boolean, options?: { timeoutMs?: number; fromIndex?: number; label?: string }): Promise<OpenCodeV2Event>;
   /** Events of one session (by `data.sessionID`, or `data.form.sessionID` for forms). */
   ofSession(sessionId: string): OpenCodeV2Event[];
@@ -124,7 +124,15 @@ export async function openEventStream(baseUrl: string, authorization: string): P
         reject(new Error(`event ${options.label ?? '(predicate)'} did not come: ${reason}; last events: ${seen}`));
       };
       const check = () => {
-        const index = events.findIndex((event, position) => position >= checkedUpTo && predicate(event));
+        let index: number;
+        try {
+          index = events.findIndex((event, position) => position >= checkedUpTo && predicate(event));
+        } catch (error) {
+          // The test's own predicate failed: this wait's error alone, never the end of the stream the others read.
+          settle();
+          reject(error);
+          return;
+        }
         checkedUpTo = events.length;
         if (index < 0) return;
         settle();

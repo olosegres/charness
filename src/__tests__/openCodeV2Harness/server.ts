@@ -25,7 +25,7 @@ import * as path from 'node:path';
 import { getIsolatedHomeEnvironment } from './binary';
 import { exitOnSignal } from '../e2e/isolatedCharness';
 import { openEventStream, type OpenCodeV2EventStream } from './eventStream';
-import { openHttpResponse, readHttpBody } from './httpRequest';
+import { openHttpResponse, readResponseBody } from './httpRequest';
 import { startScriptedModel, type ScriptedModelServer } from './scriptedModel';
 
 /** The provider and model id the scripted model is registered under. */
@@ -136,9 +136,23 @@ export async function startOpenCodeV2Server(options: OpenCodeV2ServerOptions): P
   const store: LiveStore = { root: fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-'))) };
   trackStore(store);
   const cleanups: Array<() => Promise<void>> = [];
-  /** Undo what was started, last first, then delete the store; safe to call again. */
+  /**
+   * Undo what was started, last first, then delete the store; safe to call again. A cleanup that fails does not stop the others; the store
+   * is then kept and stays tracked, and the next call, or the process's exit, tries again.
+   */
   const stop = async () => {
-    for (let cleanup = cleanups.pop(); cleanup; cleanup = cleanups.pop()) await cleanup();
+    const failed: Array<{ cleanup: () => Promise<void>; error: unknown }> = [];
+    for (let cleanup = cleanups.pop(); cleanup; cleanup = cleanups.pop()) {
+      try {
+        await cleanup();
+      } catch (error) {
+        failed.push({ cleanup, error });
+      }
+    }
+    if (failed.length > 0) {
+      cleanups.push(...failed.map(({ cleanup }) => cleanup));
+      throw failed[0].error;
+    }
     removeStoreFolder(store.root);
     untrackStore(store);
   };
@@ -245,7 +259,7 @@ async function startOnStore(store: LiveStore, options: OpenCodeV2ServerOptions, 
       if (!inTime) signalGroup(running.pid, 'SIGKILL');
       await exited;
     }
-    await endStoreProcesses(root);
+    await killUntilGone(() => listProcessesWithEnvironmentEntry(getStoreMarker(root)), storeProcessesGoneTimeoutMs);
   };
 
   cleanups.push(stopProcess);
@@ -272,7 +286,7 @@ async function startOnStore(store: LiveStore, options: OpenCodeV2ServerOptions, 
         headers: { authorization, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      const text = await readHttpBody(response);
+      const text = await readResponseBody(response);
       const contentType = response.headers['content-type'] ?? '';
       let json: T | undefined;
       if (contentType.includes('json')) json = JSON.parse(text) as T;
@@ -327,7 +341,11 @@ function getStoreMarker(root: string): string {
  * such as the PTY host): found by `XDG_DATA_HOME=<root>/data` in its environment — only this harness's processes carry it.
  */
 function killStoreProcesses(root: string): void {
-  for (const pid of listProcessesWithEnvironmentEntry(getStoreMarker(root))) {
+  killProcesses(listProcessesWithEnvironmentEntry(getStoreMarker(root)));
+}
+
+function killProcesses(pids: readonly number[]): void {
+  for (const pid of pids) {
     try {
       process.kill(pid, 'SIGKILL');
     } catch {
@@ -336,12 +354,18 @@ function killStoreProcesses(root: string): void {
   }
 }
 
-/** @description {@link killStoreProcesses}, then wait until they are really gone. */
-async function endStoreProcesses(root: string): Promise<void> {
-  killStoreProcesses(root);
-  const deadline = Date.now() + storeProcessesGoneTimeoutMs;
-  while (listProcessesWithEnvironmentEntry(getStoreMarker(root)).length > 0 && Date.now() < deadline) {
+/**
+ * @description SIGKILL what `listPids` finds, look again, and go on until it finds nothing: a process forked between a look and its kill
+ * is caught by the next one. Throws with the pids still there after `timeoutMs`.
+ */
+export async function killUntilGone(listPids: () => number[], timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let pids = listPids();
+  while (pids.length > 0) {
+    if (Date.now() >= deadline) throw new Error(`still running ${timeoutMs} ms after the first kill: pids ${pids.join(', ')}`);
+    killProcesses(pids);
     await new Promise((resolve) => setTimeout(resolve, storeProcessesPollMs));
+    pids = listPids();
   }
 }
 
