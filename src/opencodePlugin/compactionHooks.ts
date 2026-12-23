@@ -130,7 +130,8 @@ export async function handleCompactionHttpRequest(event: HttpRequestEvent): Prom
   let replaced: { body: Buffer<ArrayBuffer> } | { why: string };
   try {
     const encoding = request.headers.get('content-encoding');
-    const body: object = JSON.parse(decodeBody(Buffer.from(await request.clone().arrayBuffer()), encoding));
+    const bytes = await request.clone().arrayBuffer();
+    const body: object = JSON.parse(decodeBody(Buffer.from(bytes), encoding));
     const changed = createWithReplacedPrompt(body, entry.prompt);
     replaced = changed ? { body: encodeBody(JSON.stringify(changed), encoding) } : { why: 'the request holds no prompt of OpenCode' };
   } catch (error) {

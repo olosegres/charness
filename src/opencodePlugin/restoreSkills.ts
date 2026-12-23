@@ -142,7 +142,8 @@ function getShownTexts(message: RequestMessage): string[] {
 /** @description The restore of the checkpoint and the record it is kept in; the record is written when it changed. */
 async function getRestore(context: PluginContext, sessionId: string, checkpoint: Checkpoint & { id: string }): Promise<SkillsRecord> {
   const key = getSkillsKey(sessionId, checkpoint.id);
-  const record = readRecord(await context.storage.get(key));
+  const storedValue = await context.storage.get(key);
+  const record = readRecord(storedValue);
   if (record?.restoreText !== undefined) return record;
   const summary = summaryPattern.exec(checkpoint.text)?.[1] ?? '';
   const blockNames = parseCompactionLoadedSkills(summary) ?? [];

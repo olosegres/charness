@@ -10,6 +10,7 @@ export const charnessRpcId = 'charness';
 
 /** `ping`: is the plugin there, and which build answers. */
 export interface PingResult {
+  /** The package version of the files in the folder: with `loadError`, already the newer build's. */
   version: string;
   build: string;
   /** Why the newest build in the folder did not load; the build that answers is then the one before it. */
@@ -24,7 +25,10 @@ export interface CompactInput {
   instruction?: string;
 }
 
-/** `takeSkillsGivenTwiceNote`: a skill that reached the session twice after a compaction, noted once. */
+/**
+ * `takeSkillsGivenTwiceNote`: a skill that reached the session twice after a compaction, noted once. A model request after the
+ * compaction writes the note: take it at the end of a turn, not at the compaction's end.
+ */
 export interface SessionInput {
   sessionID: string;
 }

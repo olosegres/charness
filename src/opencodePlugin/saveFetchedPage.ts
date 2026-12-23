@@ -1,7 +1,7 @@
 /**
  * @description The exact text of a summarized page, saved as OpenCode's own kind of file: in `tool-output` it is read without a
- * permission prompt, and the server deletes it after 7 days. The plugin runs inside the OpenCode server and writes only there,
- * never into a data dir of the bot.
+ * permission prompt, and the server's clean-up deletes it once it is 7 days old. The plugin runs inside the OpenCode server that
+ * owns this store and writes only where that server writes its tool outputs; the store may lie inside the bot's data dir.
  */
 
 import { randomBytes } from 'node:crypto';

@@ -55,7 +55,7 @@ Only a holder of the server's password can call it; no answer carries conversati
 
 | Method | Answer |
 |---|---|
-| `ping()` | `{version, build, loadError?}`: the package version, the hash of the build that answers, why a newer one did not load |
+| `ping()` | `{version, build, loadError?}`: the package version of the folder's files, the hash of the build that answers, why a newer one did not load. With `loadError` the version is already the newer build's: tell builds apart by `build` |
 | `compact({sessionID, id, instruction?})` | the admitted item. Errors: `anotherCompactionPending {id}` (that one runs without this instruction), `alreadyStarted`, `compactionRefused {message}`, `sessionNotFound`, `sessionNotHere {directory}` |
 | `setSessionFlags({sessionID, selfReviewOff})` | `{}`. Errors: `sessionNotFound`, `sessionNotHere {directory}` |
 | `takeSkillsGivenTwiceNote({sessionID})` | `{note}`, `null` or `{summaryId, skills: [{name, chars}]}`, given once. Errors: `sessionNotFound`, `sessionNotHere {directory}` |
@@ -64,6 +64,10 @@ Every error a caller can act on is declared; anything else (the server's storage
 The caller repeats; `id` ascends like the server's own message ids, and the same one sent again is the same compaction.
 
 - `sessionNotFound`: the session is unknown or was deleted.
+- `takeSkillsGivenTwiceNote`: take it at the end of a turn. The note is written by a model request AFTER the compaction (the
+  first one that holds the skill twice), so at `session.compaction.ended` there is none yet, or an older compaction's.
+- `setSessionFlags`: send it again after an import or a move to another account. The flags live in the plugin's storage on
+  that server and do not travel with an exported session.
 
 ## Compaction
 
@@ -117,8 +121,9 @@ What a session leaves in `storage` (`sessionState.ts`) goes when the session is 
 - `read` goes through the file page by page with the built-in, so its permission rules hold. Under an "ask" rule answered
   "once", each page asks.
 - `webfetch` saves the whole page among OpenCode's saved tool outputs (`tool-output/tool_….md`, 0600): read back with no
-  prompt under the default, the bot's and the workers' rules, deleted by OpenCode after 7 days. A page that cannot be saved
-  is not summarized.
+  prompt under the default, the bot's and the workers' rules. OpenCode deletes files there older than 7 days: at its start,
+  then hourly while its own clean-up is awake. Saving a page does not wake it, so in a folder that was empty at the start the
+  page can stay until OpenCode saves an output of its own or restarts. A page that cannot be saved is not summarized.
 
 ## Tests
 

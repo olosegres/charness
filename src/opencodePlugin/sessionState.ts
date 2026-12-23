@@ -51,7 +51,8 @@ export async function getStorageKeys(context: PluginContext, prefix: string): Pr
 }
 
 export async function removeSessionState(context: PluginContext, sessionId: string): Promise<void> {
-  for (const key of await getStorageKeys(context, getSessionPrefix(sessionId))) await context.storage.remove(key);
+  const keys = await getStorageKeys(context, getSessionPrefix(sessionId));
+  for (const key of keys) await context.storage.remove(key);
 }
 
 /**
