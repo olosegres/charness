@@ -1354,3 +1354,57 @@ test('a server error of Telegram on a file is an unknown outcome: the gateway in
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('a refusal that comes after sending stopped keeps its reason: the file was uploaded whole, so «not sent, send it again» would hide why Telegram will refuse it again', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tgcode-file-late-refusal-'));
+  const workDir = path.join(tempRoot, 'project');
+  fs.mkdirSync(workDir);
+  fs.writeFileSync(path.join(workDir, 'clip.mp4'), 'video-bytes');
+  const warned = mock.method(console, 'warn', () => {});
+  try {
+    let stop = new AbortController();
+    let uploadCount = 0;
+    const gateway = createTelegramFileSendGateway<string>({
+      sendPhoto: async () => ({ message_id: 1 }),
+      sendAnimation: async () => ({ message_id: 1 }),
+      sendVideo: async (_target, input) => {
+        uploadCount += 1;
+        await consumeBuffer(input.source);
+        await new Promise((resolve) => setImmediate(resolve));
+        stop.abort();
+        throw Object.assign(new Error('400: Bad Request: wrong file dimensions'), { response: { error_code: 400, description: '' } });
+      },
+      sendDocument: async () => ({ message_id: 1 }),
+      sendMediaGroup: async () => [{ message_id: 1 }],
+    });
+    const sendFiles = createSendFilesToThread<string>({
+      resolveTargetAndWorkDir: () => ({ ok: true, target: 'target', workDir }),
+      gateway,
+      recordMessageIds: async () => {},
+      checkIsRetryableError: checkIsTelegramFailureRetryable,
+    });
+    const sendMessages = createSendMessagesToThread<string>({
+      resolveTarget: (threadKey) => ({ ok: true, target: threadKey }),
+      sendChunk: async () => ({ kind: 'sent', messageId: 5 }),
+      sendFiles,
+      splitMessage: (text) => [text],
+      maxMessageLength: 4096,
+      measureRendered: (chunk) => chunk.length,
+      landStreamedOutput: async () => {},
+      dropToolStatus: () => {},
+    });
+
+    assert.deepEqual(await sendFiles('thread-key', { paths: ['clip.mp4'], signal: stop.signal }), { ok: false, error: '400: Bad Request: wrong file dimensions' });
+
+    stop = new AbortController();
+    const batch = await sendMessages('thread-key', { messages: [{ path: 'clip.mp4' }, 'after'], signal: stop.signal });
+    const text = batch.ok ? batch.summary : batch.error;
+    assert.match(text, /\nItem 1 \(clip\.mp4\): not delivered — 400: Bad Request: wrong file dimensions\./);
+    assert.match(text, /not sent: item 2\./, 'only the item that never left is «not sent»');
+    assert.match(warned.mock.calls.map((call) => String(call.arguments[0])).join('\n'), /item 1 of 2 \(clip\.mp4\): .*wrong file dimensions/, 'the journal has the cause');
+    assert.equal(uploadCount, 2, 'one upload per call');
+  } finally {
+    warned.mock.restore();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});

@@ -11,7 +11,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { getAbortError } from '../utils';
+import { checkIsAbortError, getAbortError } from '../utils';
 import { AbortableFifo } from './abortableFifo';
 import { createDescriptorByteReader, getImageDimensions } from './imageDimensions';
 import { formatSentKinds } from './sentKindsSummary';
@@ -650,7 +650,8 @@ export function createSendFilesToThread<TTarget>(
           error: `${error.message}. Telegram may already have accepted this delivery; MUST NOT retry automatically.`,
         };
       } else {
-        if (options.signal?.aborted) throw getAbortError(options.signal);
+        // Only the abort itself is a cancellation: Telegram may refuse a file it had whole after sending stopped, and that keeps its reason.
+        if (options.signal?.aborted && checkIsAbortError(error)) throw getAbortError(options.signal);
         const errorMessage = error instanceof Error ? error.message : 'unknown error';
         const isRetryable = error instanceof FileUploadUnfinishedError || deps.checkIsRetryableError?.(error) === true;
         operationResult = isRetryable ? { ok: false, error: errorMessage, isRetryable } : { ok: false, error: errorMessage };
