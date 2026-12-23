@@ -114,6 +114,8 @@ export interface FakeTelegramMessage {
   isSilent?: boolean;
   /** The `parse_mode` the send carried (bot messages only): the stored `text` is the raw markup, the fake renders none of it. */
   parseMode?: string;
+  /** The message a bot send was linked to (`reply_parameters`): what the topic shows as the reply header. Absent for a plain post. */
+  reply_to_message?: FakeRepliedMessage;
   isDeleted?: boolean;
   /**
    * When the fake stored the message (ms since the epoch, the test process's clock): the time of the event at its source, which a
@@ -252,10 +254,11 @@ function getPrivateChat(user: TelegramUser): FakePrivateChat {
   return { id: user.id, type: 'private', first_name: user.first_name };
 }
 
-/** A stored message as the Bot API embeds it in a reply: a voice note without `text`. */
+/** A stored message as the Bot API embeds it in a reply: a voice note without `text`, and never with a reply of its own nested in it. */
 function embedAsReplied(message: FakeTelegramMessage): FakeRepliedMessage {
-  if (!message.voice && !message.photo) return message;
-  const { text: _noText, ...fileOnly } = message;
+  const { reply_to_message: _nested, ...embedded } = message;
+  if (!message.voice && !message.photo) return embedded;
+  const { text: _noText, ...fileOnly } = embedded;
   return fileOnly;
 }
 
@@ -737,7 +740,7 @@ export class FakeTelegram {
     threadId: number | null,
     text: string,
     from: TelegramUser,
-    extra: Pick<FakeTelegramMessage, 'entities' | 'reply_markup' | 'isSilent' | 'parseMode' | 'voice' | 'photo' | 'caption' | 'media_group_id'> = {},
+    extra: Pick<FakeTelegramMessage, 'entities' | 'reply_markup' | 'isSilent' | 'parseMode' | 'voice' | 'photo' | 'caption' | 'media_group_id' | 'reply_to_message'> = {},
     chat: TelegramChat | FakePrivateChat = this.chat,
   ): FakeTelegramMessage {
     const message: FakeTelegramMessage = {
@@ -756,6 +759,7 @@ export class FakeTelegram {
       ...(extra.reply_markup ? { reply_markup: extra.reply_markup } : {}),
       ...(extra.isSilent !== undefined ? { isSilent: extra.isSilent } : {}),
       ...(extra.parseMode !== undefined ? { parseMode: extra.parseMode } : {}),
+      ...(extra.reply_to_message ? { reply_to_message: extra.reply_to_message } : {}),
     };
     this.messages.set(message.message_id, message);
     return message;
@@ -1019,26 +1023,8 @@ export class FakeTelegram {
         if (!file) return { ok: false, error_code: 400, description: 'Bad Request: invalid file_id' };
         return { ok: true, result: { file_id: fileId, file_unique_id: `unique-${fileId}`, file_size: file.bytes.length, file_path: file.filePath } };
       }
-      case 'sendMessage': {
-        if (String(payload.text).length > telegramTextMaxLength) return { ok: false, error_code: 400, description: 'Bad Request: message is too long' };
-        const privateUser = this.privateChatUsers.get(Number(payload.chat_id));
-        if (privateUser) {
-          // A private chat has no topics: the Bot API refuses a send into one that names a topic.
-          if (payload.message_thread_id !== undefined) return { ok: false, error_code: 400, description: 'Bad Request: message thread not found' };
-          return { ok: true, result: this.storeMessage(null, String(payload.text), this.options.botUser, {
-            reply_markup: payload.reply_markup as FakeTelegramMessage['reply_markup'],
-            isSilent: payload.disable_notification === true,
-            ...(typeof payload.parse_mode === 'string' ? { parseMode: payload.parse_mode } : {}),
-          }, getPrivateChat(privateUser)) };
-        }
-        if (this.isPrivateChatStartRequired && Number(payload.chat_id) > 0) return { ok: false, error_code: 403, description: "Forbidden: bot can't initiate conversation with a user" };
-        const message = this.storeMessage(Number(payload.message_thread_id ?? generalTopicThreadId), String(payload.text), this.options.botUser, {
-          reply_markup: payload.reply_markup as FakeTelegramMessage['reply_markup'],
-          isSilent: payload.disable_notification === true,
-          ...(typeof payload.parse_mode === 'string' ? { parseMode: payload.parse_mode } : {}),
-        }, this.getGroup(payload).chat);
-        return { ok: true, result: message };
-      }
+      case 'sendMessage':
+        return this.sendBotMessage(payload);
       case 'sendMediaGroup':
         return this.sendPhotoAlbum(payload, uploads);
       case 'editMessageText': {
@@ -1108,6 +1094,36 @@ export class FakeTelegram {
         // deleteWebhook, setMyCommands, sendChatAction, … — accepted and recorded.
         return { ok: true, result: true };
     }
+  }
+
+  /**
+   * The bot's `sendMessage`, with `reply_to_message` as the real server answers it: the message replied to when `reply_parameters` names a
+   * live one of the same chat; a target that is not there (never sent, deleted) is refused unless `allow_sending_without_reply`, and then
+   * the message is a plain post. In a forum topic a plain post still carries the topic's ROOT message there
+   * (`get_implicit_reply_to_message_id` in the server's source), in General and in a private chat nothing.
+   */
+  private sendBotMessage(payload: Record<string, unknown>): ApiOk | ApiError {
+    if (String(payload.text).length > telegramTextMaxLength) return { ok: false, error_code: 400, description: 'Bad Request: message is too long' };
+    const privateUser = this.privateChatUsers.get(Number(payload.chat_id));
+    // A private chat has no topics: the Bot API refuses a send into one that names a topic.
+    if (privateUser && payload.message_thread_id !== undefined) return { ok: false, error_code: 400, description: 'Bad Request: message thread not found' };
+    if (!privateUser && this.isPrivateChatStartRequired && Number(payload.chat_id) > 0) return { ok: false, error_code: 403, description: "Forbidden: bot can't initiate conversation with a user" };
+    const chat = privateUser ? getPrivateChat(privateUser) : this.getGroup(payload).chat;
+    const threadId = privateUser ? null : Number(payload.message_thread_id ?? generalTopicThreadId);
+    const replyParameters = payload.reply_parameters as { message_id?: number; allow_sending_without_reply?: boolean } | undefined;
+    const found = replyParameters === undefined ? undefined : this.messages.get(Number(replyParameters.message_id));
+    const target = found && !found.isDeleted && found.chat.id === chat.id ? found : undefined;
+    if (replyParameters && !target && replyParameters.allow_sending_without_reply !== true) {
+      return { ok: false, error_code: 400, description: 'Bad Request: message to be replied not found' };
+    }
+    const message = this.storeMessage(threadId, String(payload.text), this.options.botUser, {
+      reply_markup: payload.reply_markup as FakeTelegramMessage['reply_markup'],
+      isSilent: payload.disable_notification === true,
+      ...(typeof payload.parse_mode === 'string' ? { parseMode: payload.parse_mode } : {}),
+      ...(target ? { reply_to_message: embedAsReplied(target) } : {}),
+    }, chat);
+    const isTopicPost = threadId !== null && threadId !== generalTopicThreadId;
+    return { ok: true, result: target || !isTopicPost ? message : { ...message, reply_to_message: this.getTopicRootMessage(threadId) } };
   }
 
   /** The name Telegram stores for a requested one: without an ending it drops (`strippedTopicNameEndings`), else as asked. */

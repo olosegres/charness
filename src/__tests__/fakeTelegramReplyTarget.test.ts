@@ -3,7 +3,8 @@
  * typed in a forum topic carries the topic's ROOT message («post in this topic»), General — which has no creation message — carries
  * nothing, and an explicit reply carries the message replied to. A flow's bot is tested against exactly these shapes: a bot that
  * mistakes the topic root for a genuine reply shows in every flow, and one that reads «has a reply» in General would be tested against
- * a message Telegram never sends.
+ * a message Telegram never sends. The same holds for what the fake answers to the BOT's `sendMessage`: a plain post in a topic answers
+ * with the topic's root message, so «has a `reply_to_message`» never means «was linked».
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -71,5 +72,60 @@ describe('the fake Bot API\'s reply_to_message', () => {
 
     assert.equal(messages.find((candidate) => candidate.message_id === topicReply)?.reply_to_message?.message_id, earlierInTopic);
     assert.equal(messages.find((candidate) => candidate.message_id === generalReply)?.reply_to_message?.message_id, earlierInGeneral);
+  });
+
+  /** The bot's own `sendMessage` into `threadId` (none named for General, as the bot addresses it), with the reply parameters given. */
+  async function sendAsBot(threadId: number, replyParameters?: { message_id: number; allow_sending_without_reply?: boolean }): Promise<{ ok: boolean; description?: string; result?: WireMessage }> {
+    const response = await fetch(`${apiRoot}/bot${fakeBotToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: group.id,
+        text: 'a post of the bot',
+        ...(threadId === generalTopicThreadId ? {} : { message_thread_id: threadId }),
+        ...(replyParameters ? { reply_parameters: replyParameters } : {}),
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return await response.json() as { ok: boolean; description?: string; result?: WireMessage };
+  }
+
+  it('a plain post of the bot in a topic answers with the topic\'s root message as its reply, in General with none', async () => {
+    const inTopic = await sendAsBot(topicThreadId);
+    const inGeneral = await sendAsBot(generalTopicThreadId);
+
+    assert.equal(inTopic.result?.reply_to_message?.message_id, topicThreadId);
+    assert.ok(inTopic.result?.reply_to_message?.forum_topic_created, 'the creation service message');
+    assert.ok(inGeneral.result);
+    assert.equal('reply_to_message' in inGeneral.result, false);
+  });
+
+  it('a bot reply to a live message answers with that message, which the stored one keeps without a reply of its own nested in it', async () => {
+    const first = await sendAsBot(topicThreadId);
+    assert.ok(first.result);
+    const second = await sendAsBot(topicThreadId, { message_id: first.result.message_id });
+    assert.ok(second.result);
+    const third = await sendAsBot(topicThreadId, { message_id: second.result.message_id });
+
+    assert.equal(second.result.reply_to_message?.message_id, first.result.message_id);
+    assert.equal(fakeTelegram.getMessage(second.result.message_id)?.reply_to_message?.message_id, first.result.message_id);
+    assert.equal(third.result?.reply_to_message?.message_id, second.result.message_id);
+    assert.equal(third.result?.reply_to_message && 'reply_to_message' in third.result.reply_to_message, false);
+  });
+
+  it('a bot reply to a message that is not there lands as a plain post when the send allows it, and is refused when it does not', async () => {
+    const deletedTargetId = fakeTelegram.pushOperatorMessage(topicThreadId, 'to be deleted');
+    await fetch(`${apiRoot}/bot${fakeBotToken}/deleteMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: group.id, message_id: deletedTargetId }), signal: AbortSignal.timeout(10_000) });
+    await takeQueuedMessages();
+
+    const allowed = await sendAsBot(topicThreadId, { message_id: deletedTargetId, allow_sending_without_reply: true });
+    const allowedInGeneral = await sendAsBot(generalTopicThreadId, { message_id: 999_999_999, allow_sending_without_reply: true });
+    const refused = await sendAsBot(topicThreadId, { message_id: deletedTargetId });
+
+    assert.equal(allowed.result?.reply_to_message?.message_id, topicThreadId, 'exactly as a plain post: the topic root');
+    assert.ok(allowedInGeneral.result);
+    assert.equal('reply_to_message' in allowedInGeneral.result, false);
+    assert.equal(refused.ok, false);
+    assert.equal(refused.description, 'Bad Request: message to be replied not found');
   });
 });
