@@ -209,7 +209,7 @@ describe('a turn on OpenCode 2', () => {
     await waitUntil(() => reads() > before && fake.countStreams() === 1, 'the reconnect');
   }
 
-  test('a bot restarted in the middle of a text or a thought shows each whole and once, when it ends', async () => {
+  test('a bot restarted in the middle of a text or a thought posts each whole when it ends, with its first words again', async () => {
     adapter = createAdapter();
     const session = { id: 'ses_midpart', directory: folder, created: Date.now() };
     fake.sessions.push(session);

@@ -13,8 +13,9 @@ Built, on an instance with the activation file:
   right after Esc starts the next turn.
 - Every permission the server asks is allowed once, a sub-agent's too.
 - A sub-agent keeps the topic busy until it ends; its text and tool lines show only under `/subagent full`.
-- The bot restarts, or its stream drops, in the middle of an answer or a thought: no word of it is lost or shown twice. Its rest comes
-  in one piece when the model finishes it; what follows streams as usual. One that also ended meanwhile is not shown yet.
+- The bot's stream drops in the middle of an answer or a thought: no word of it is lost or shown twice, its rest comes in one piece
+  when it ends. The bot restarts there: the new one posts it whole when it ends, below the first words the old one had shown, which
+  the topic so reads twice. What follows streams as usual. One that also ended meanwhile is not shown yet.
 - Two topics of one folder have a conversation each.
 - The agent has the bot's send tools and scheduler by name, also after a server restart and an hour of silence. A tool server that
   does not connect holds a message back for 10 s at most: one wait for all topics of the folder. An Esc sent behind such a message

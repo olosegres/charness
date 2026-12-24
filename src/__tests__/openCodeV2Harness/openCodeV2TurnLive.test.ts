@@ -204,18 +204,20 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
   /** Each piece comes later than the bot's batch window, so the first is shown while the others are on their way. */
   const slowTurn = { kind: 'text' as const, text: slowAnswer, chunks: 6, delayMs: 600 };
 
-  test('the bot restarts in the middle of an answer: the new one shows it whole, once', async () => {
+  test('the bot restarts in the middle of an answer: the new one posts it whole, below the words already shown', async () => {
     await start();
     server.model.enqueue(slowTurn);
     adapter.sendInput(key, 'slowly');
     await waitUntil(() => texts().length > 0, 'the first words');
     const sessionId = adapter.getOpenCodeSessionId(key) ?? '';
+    const shown = texts().join('');
+    assert.ok(shown.length < slowAnswer.length && slowAnswer.startsWith(shown), shown);
     adapter = createAdapter();
-    topics.clear();
+    const countBefore = texts().length;
     await adapter.resumeSession(key, folder, sessionId);
     assert.equal(adapter.checkIsBusy(key), true, 'the turn goes on');
     await waitForTurnEnd();
-    assert.deepEqual(texts(), [slowAnswer]);
+    assert.deepEqual(texts().slice(countBefore), [slowAnswer]);
   });
 
   test('the stream drops in the middle of an answer: it goes on from there, no word lost or twice', async () => {
