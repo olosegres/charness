@@ -151,7 +151,7 @@ describe('webSearchConsent: the web search question over its ports', () => {
     await ask('frm_1');
     await ask('frm_2', 'choice', otherKey);
     assert.equal(harness.replies.length, 1);
-    assert.equal(harness.replies[0].text, 'Web Search\nThe agent wants to search the web.');
+    assert.equal(harness.replies[0].text, `Web Search\nThe agent wants to search the web.\n\n${t('webSearchConsent.forAllTopics')}`);
     assert.deepEqual(harness.getKeyboardLabels(harness.replies[0]), [['Allow web search'], ['Choose another provider'], ['Disable']]);
     assert.deepEqual(pins, [harness.replies[0].messageId]);
   });
@@ -183,7 +183,7 @@ describe('webSearchConsent: the web search question over its ports', () => {
     assert.deepEqual(answers, [{ formId: 'frm_1', answer: { choice: 'choose' } }]);
     await ask('frm_2', 'provider');
     assert.equal(harness.replies.length, 1, 'no second message');
-    assert.deepEqual(harness.getKeyboardLabels(lastShown()), [['Exa'], ['Parallel']]);
+    assert.deepEqual(harness.getKeyboardLabels(lastShown()), [['Exa'], ['Parallel'], [t('webSearchConsent.backButton')]]);
     await tap('Parallel');
     assert.deepEqual(answers.at(-1), { formId: 'frm_2', answer: { provider: 'parallel' } });
     assert.equal(readRecord(), undefined);
@@ -207,7 +207,7 @@ describe('webSearchConsent: the web search question over its ports', () => {
     await ask('frm_1');
     waiting = [];
     await tap('Choose another provider');
-    assert.deepEqual(harness.getKeyboardLabels(lastShown()), [['Exa'], ['Parallel']]);
+    assert.deepEqual(harness.getKeyboardLabels(lastShown()), [['Exa'], ['Parallel'], [t('webSearchConsent.backButton')]]);
     assert.deepEqual(defaults, []);
     await tap('Exa');
     assert.deepEqual(defaults, ['exa']);
@@ -400,7 +400,7 @@ describe('webSearchConsent: the web search question over its ports', () => {
     const [{ text, extra }] = harness.replies;
     assert.deepEqual(extra && 'entities' in extra ? extra.entities : null, [
       { type: 'code', offset: 0, length: 'Web Search'.length },
-      { type: 'pre', offset: 'Web Search\n'.length, length: text.length - 'Web Search\n'.length },
+      { type: 'pre', offset: 'Web Search\n'.length, length: text.length - `Web Search\n\n\n${t('webSearchConsent.forAllTopics')}`.length },
     ]);
   });
 
@@ -412,5 +412,25 @@ describe('webSearchConsent: the web search question over its ports', () => {
     assert.equal(readRecord(), undefined);
     await ask('frm_2');
     assert.equal(harness.replies.length, 2);
+  });
+
+  it('says before the choice that it is for all topics, and leads back from the list of providers', async () => {
+    await ask('frm_1');
+    assert.ok(lastShown().text.endsWith(`\n${t('webSearchConsent.forAllTopics')}`));
+    await tap('Choose another provider');
+    await ask('frm_2', 'provider');
+    assert.match(lastShown().text, /Which provider\?/);
+    const back = harness.getKeyboardData(lastShown()).flat().at(-1);
+    assert.equal(harness.getKeyboardLabels(lastShown()).flat().at(-1), t('webSearchConsent.backButton'));
+    const messageId = readRecord()?.messageId;
+    assert.ok(back && messageId != null);
+    await harness.tapButton(messageId, back, harnessOperator);
+    assert.match(lastShown().text, /The agent wants to search the web\./);
+    assert.deepEqual(harness.getKeyboardLabels(lastShown()).flat(), choiceOptions.map(({ label }) => label), 'the first list leads nowhere back');
+    // The server is past that step: its provider form cannot take the choice, which is saved as the default.
+    await tap('Allow web search');
+    assert.deepEqual(cancels, ['frm_2']);
+    assert.deepEqual(defaults, ['random']);
+    assert.equal(readRecord(), undefined);
   });
 });

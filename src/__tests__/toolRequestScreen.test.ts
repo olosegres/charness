@@ -73,7 +73,7 @@ describe('a tool server\'s request at its longest', () => {
             assert.ok(Buffer.byteLength(data) <= maxCallbackDataBytes, data);
           }
           assertSafe(buildClosedToolRequestText(record, t('toolRequest.dropped')), `${name}, closed`);
-          assertSafe(buildAnsweredText(field, field.type === 'multiselect' ? ['v1', hostileWords] : 'v1', hostileWords), `${name}, answered`);
+          assertSafe(buildAnsweredText(record, field, field.type === 'multiselect' ? ['v1', hostileWords] : 'v1', hostileWords), `${name}, answered`);
         }
         assertSafe(buildToolServerNotice('openCodeServer.formNotShownNotice', hostileWords), 'the cannot-show line');
         assertSafe(buildToolServerNotice('toolRequest.tooManyNotice', hostileWords), 'the too-many line');
@@ -96,5 +96,112 @@ describe('a tool server\'s request at its longest', () => {
       en: /English/, ru: /английск/, uk: /англійськ/, de: /englisch/, fr: /anglais/, es: /inglés/, pt: /inglês/, uz: /ingliz/, ka: /ინგლისურ/, hi: /अंग्रेज़ी/, ja: /英数字/, zh: /英文/,
     };
     for (const locale of localeCodes) runWithLocale(locale, () => assert.match(t('toolRequest.linkLookalikeWarning'), names[locale], locale));
+  });
+});
+
+/** A record of ordinary words. */
+function createOrdinaryRecord(ownFields: FormField[], over: Partial<ToolRequestRecord> = {}): ToolRequestRecord {
+  return { ...createRecord(ownFields[0]), server: 'deployer', message: 'Deploy what?', progress: createFormProgress({ id: 'frm_1', sessionID: 'global', title: 'Deploy', fields: ownFields }), ...over };
+}
+
+function getScreen(record: ToolRequestRecord) {
+  const screen = buildToolRequestScreen(record);
+  assert.ok(screen);
+  return screen;
+}
+
+describe('a tool server\'s request as a person reads it on a phone', () => {
+  const rackName = (rack: number) => `Machine in the data centre of the northern region, rack number ${rack}, second row from the door`;
+
+  test('names too long for a button are listed whole, the default marked there too', () => {
+    const racks = Array.from({ length: 30 }, (_, index) => ({ value: `r${index}`, label: rackName(index + 1) }));
+    const rackField: FormField = { key: 'rack', title: 'Rack', type: 'string', options: racks, default: 'r1' };
+    const { text } = getScreen(createOrdinaryRecord([rackField]));
+    assert.ok(text.text.includes(`\n1. ${rackName(1)}\n2. ${rackName(2)} (default)\n`), text.text);
+    assert.ok(text.text.includes(`\n30. ${rackName(30)}`));
+    assertSafe(text, 'thirty long names');
+    const answered = buildAnsweredText(createOrdinaryRecord([rackField]), rackField, 'r29', null);
+    assert.equal(answered.text, `✅ Rack: ${rackName(30)}`);
+  });
+
+  test('a short name is on its button alone', () => {
+    const { text } = getScreen(createOrdinaryRecord([{ key: 'env', title: 'Environment', type: 'string', options: [{ value: 's', label: 'staging' }, { value: 'p', label: 'prod' }], default: 's' }]));
+    assert.equal(text.text, 'deployer asks: Deploy what?\nEnvironment');
+  });
+
+  test('a suggested text too long for its button is shown whole', () => {
+    const suggested = 'Rebuild the search index of the northern region after the nightly import has ended';
+    const { text } = getScreen(createOrdinaryRecord([{ key: 'title', title: 'Title', type: 'string', default: suggested }]));
+    assert.ok(text.text.includes(`\n${suggested} (default)\n`), text.text);
+  });
+
+  test('an address of the agent\'s own computer is text to copy, and says where it opens', () => {
+    for (const url of ['http://127.0.0.1:8080/callback?code=1', 'http://localhost:8080/callback?code=1', 'https://app.localhost/callback']) {
+      const { text } = getScreen(createOrdinaryRecord([{ key: 'link', type: 'external', url }]));
+      assert.ok(text.text.includes(t('toolRequest.linkLocal')), url);
+      assert.ok(text.text.endsWith(`\n${url}`));
+      assert.ok(!text.entities.some((entity) => entity.type === 'text_link'), `${url} is no link`);
+    }
+    const site = getScreen(createOrdinaryRecord([{ key: 'link', type: 'external', url: 'https://example.com/login' }]));
+    assert.ok(!site.text.text.includes(t('toolRequest.linkLocal')));
+  });
+
+  test('a link that is done says whose it was and which site', () => {
+    const field: FormField = { key: 'link', type: 'external', url: 'https://example.com/login' };
+    const { text, entities } = buildAnsweredText(createOrdinaryRecord([field]), field, true, null);
+    assert.equal(text, '✅ deployer, example.com: done in the browser');
+    assert.equal(entities.length, 2);
+  });
+
+  test('a field of several options says that more than one may be picked', () => {
+    const several: FormField = { key: 'checks', title: 'Checks', type: 'multiselect', options: [{ value: 'a', label: 'unit' }, { value: 'b', label: 'e2e' }] };
+    const line = t('toolRequest.type.several', { done: t('toolRequest.doneButton') });
+    assert.ok(getScreen(createOrdinaryRecord([several])).text.text.endsWith(`\n${line}`));
+    assert.ok(!buildClosedToolRequestText(createOrdinaryRecord([several]), t('toolRequest.closed')).text.includes(line));
+    assert.ok(!getScreen(createOrdinaryRecord([{ ...several, type: 'string' }])).text.text.includes(line));
+  });
+
+  test('cuts between words and never inside an emoji', () => {
+    const optionOf = (label: string) => getScreen(createOrdinaryRecord([{ key: 'a', title: 'A', type: 'string', options: [{ value: 'a', label }] }])).buttons[0][0].label;
+    assert.equal(optionOf('The deployment window of the northern region is closed until Monday morning'), '1 The deployment window of the northern region is closed…');
+    const family = '👨‍👩‍👧‍👦';
+    assert.equal(optionOf(`${'a'.repeat(52)}${family}${family}`), `1 ${'a'.repeat(52)}…`);
+    assert.equal(optionOf('б'.repeat(80)), `1 ${'б'.repeat(59)}…`, 'a word longer than the button is cut inside');
+  });
+
+  test('words of characters that look empty count as none: the key or the number stands instead', () => {
+    for (const empty of ['\u3164', '\u2800\u2800', '\u200b', ' \u00a0 ', '\u115f\u1160', '\uffa0']) {
+      const record = createOrdinaryRecord([{ key: 'env', title: empty, type: 'string', required: true, options: [{ value: 'a', label: empty }, { value: 'b', label: 'prod' }] }], { message: empty });
+      const { text, buttons } = getScreen(record);
+      assert.equal(text.text, 'deployer asks: Deploy\nenv', JSON.stringify(empty));
+      assert.equal(buttons[0][0].label, '1');
+      assert.equal(buildAnsweredText(record, record.progress.fields[0], 'a', null).text, '✅ env: 1');
+    }
+  });
+
+  test('a form of several fields says which of them is asked', () => {
+    const sure: FormField = { key: 'sure', title: 'Sure', type: 'boolean' };
+    const form: FormField[] = [sure, { key: 'hidden', type: 'string', hidden: true }, { key: 'why', title: 'Why', type: 'string', when: [{ key: 'sure', op: 'eq', value: false }] }, { key: 'link', type: 'external', url: 'https://example.com/' }];
+    const record = createOrdinaryRecord(form);
+    assert.ok(getScreen(record).text.text.startsWith('1/2 · deployer asks: '));
+    const answeredNo = { ...record, progress: { ...record.progress, answers: { sure: false } } };
+    assert.ok(getScreen(answeredNo).text.text.startsWith('2/3 · deployer asks: '), 'a field that depends on an answer counts once it is asked');
+    const last = { ...record, progress: { ...record.progress, answers: { sure: false }, skipped: ['why'] } };
+    assert.ok(getScreen(last).text.text.startsWith('3/3 · deployer '));
+  });
+
+  test('puts no colon after a question', () => {
+    for (const [title, shown] of [['Overwrite file?', 'Overwrite file? No'], ['Go on:', 'Go on: No'], ['Sure', 'Sure: No'], ['続けますか？', '続けますか？ No']]) {
+      const field: FormField = { key: 'sure', title, type: 'boolean' };
+      const { text, entities } = buildAnsweredText(createOrdinaryRecord([field]), field, false, null);
+      assert.equal(text, `✅ ${shown}`);
+      assert.deepEqual(entities, [{ type: 'code', offset: 2, length: title.length }]);
+      const skipped = buildAnsweredText(createOrdinaryRecord([field]), field, undefined, null).text;
+      assert.equal(skipped, `✅ ${title}${title === 'Sure' ? ':' : ''} skipped`);
+    }
+    runWithLocale('fr', () => {
+      const field: FormField = { key: 'sure', title: 'Sûr ?', type: 'boolean' };
+      assert.equal(buildAnsweredText(createOrdinaryRecord([field]), field, false, null).text, '✅ Sûr ? Non');
+    });
   });
 });

@@ -95,7 +95,10 @@ Built, on an instance with the activation file:
   typed: it only says that it is answered. A field that takes typed words says which server gets them. Topic members may answer
   (a button or a bare number), and the message names them.
 - A tool server asks to open a page: the message says who asks and why, names the site on its own line, warns of a name in another
-  alphabet, and shows the address whole, with «Done» and «Cancel». Closed without an answer, the message no longer has the address.
+  alphabet, and shows the address whole, with «Done» and «Cancel». An address of the agent's own computer is no link, and the message says to open it there. Closed without
+  an answer, the message no longer has the address; done, it says for whom and on which site.
+- A form of several fields counts them («2/5»). An option's name that a phone cuts on its button stands whole in the message, the
+  default marked there too; so does a suggested text.
 - One thing at a time waits for a person in a topic: a question of the agent and the requests of tool servers stand in one line,
   first come first shown, the next once the one on screen is over. A message that is no answer cancels all that waits.
 - A tool server's request is cancelled, and its server reads it as cancelled: nobody answered within the question wait (under
@@ -111,7 +114,8 @@ Built, on an instance with the activation file:
 - A tool server that asks too much (more than 5 requests in line or 10 a minute in a topic): the rest are cancelled, with one line.
 - The agent searches the web with no provider chosen: the server asks which one, and the topic of the first such search asks it
   once for the whole server, with the server's own choices. Only an admin's tap chooses. The search waits one minute; the
-  question and its buttons stay after it, and a later choice becomes the server's default. A message within that minute rejects
+  question, which says that the choice is for all topics, and its buttons stay after it, and a later choice becomes the server's
+  default. The list of providers leads back to the first question. A message within that minute rejects
   the question and ends the turn, as with any question; one after it, or written before the question, interrupts nothing. Another
   topic searches later: the question moves there, and the old message names that topic (one of another group is not named). Its
   message was deleted: it is asked again. While agents of two topics search in turn, the moving question notifies once an hour.
@@ -223,7 +227,7 @@ Built, on an instance with the activation file:
   running call is that server's (direct or inside `execute`), else to the one that works; with no single answer it is
   cancelled without a line. A form of a folder no topic is in is left alone.
 - **A tool server is foreign code.** Its words go out under `code` and `pre` entities (`../utils/entityText.ts`), in which Telegram
-  looks for no address, command or mention, on one line but for a description, control and direction characters removed, lengths cut
+  looks for no address, command or mention, on one line but for a description, control and direction characters removed, lengths cut between words
   (`../utils/toolRequestScreen.ts`). A form of more than 20 fields, 30 options or 32 KB, or with a member of another type than the
   server's own, is not shown. An address (`../utils/formLink.ts`) is `https:` (`http:` only on this machine), without a user name,
   at most 2000 characters, and is shown as parsed. Its `pattern` is run
@@ -237,6 +241,9 @@ Built, on an instance with the activation file:
   message takes no text; one whose message did not land is posted again after 5, 15, 30 and 60 s, then cancelled, and one Telegram
   refuses is cancelled at once. Telegram tells no bot of a deleted message, so the field is drawn again before a typed text is taken
   as its answer. A send that got no answer may have landed, and is posted again: only the message the record names takes a tap.
+- **At most one pin a minute notifies**, since the topics are muted. A request that comes sooner is pinned silently and, still
+  unanswered when that minute is over, unpinned and pinned with a notification (a second pin of a pinned message makes no event). Its
+  record keeps `isNotified`, so a restart of the bot within the minute loses no notification.
 - **A request belongs to its conversation**: what ends or replaces one calls `endRequests`, whether its session is up or not, and
   only a topic on the backend that holds the requests puts a question of the agent in line behind them.
 - **The web search consent** is a form of the asking session (`metadata.kind: "websearch.provider"`): `choice`

@@ -144,6 +144,13 @@ export function getCurrentFormField(progress: FormProgress): FormField | null {
     && checkIsFormFieldActive(field, progress.answers)) ?? null;
 }
 
+/** @description Which of the form's fields is asked now, of how many: those that are asked under the answers so far. */
+export function getFormPosition(progress: FormProgress): { number: number; count: number } {
+  const asked = progress.fields.filter((field) => !field.hidden && checkIsFormFieldActive(field, progress.answers));
+  const current = getCurrentFormField(progress);
+  return { number: current ? asked.indexOf(current) + 1 : asked.length, count: asked.length };
+}
+
 /** The server takes a form without a field that is not marked required. A link is finished or cancelled. */
 function checkIsFormFieldSkippable(field: FormField): boolean {
   return field.required !== true && field.type !== 'external';

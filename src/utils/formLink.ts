@@ -17,7 +17,9 @@ export interface FormLink {
   host: string;
   /** Letters of another alphabet in the site's name: it may look like another site's. */
   isLookalikePossible: boolean;
-  /** Telegram takes a link only to a name with a dot or an IPv4 address. */
+  /** It leads to the computer it is opened on: on a phone, to the phone itself. */
+  isLocal: boolean;
+  /** Telegram takes a link only to a name with a dot or an IPv4 address; one that opens nothing on a phone is text to copy. */
   isLinkable: boolean;
 }
 
@@ -30,13 +32,15 @@ export function readFormLink(address: string | undefined): FormLink | null {
   } catch {
     return null;
   }
-  const isAllowedProtocol = url.protocol === 'https:' || (url.protocol === 'http:' && localHostPattern.test(url.hostname));
+  const isLocal = localHostPattern.test(url.hostname);
+  const isAllowedProtocol = url.protocol === 'https:' || (url.protocol === 'http:' && isLocal);
   // `https://accounts.example.com@evil.test/` leads to evil.test.
   if (!isAllowedProtocol || url.username !== '' || url.password !== '' || url.href.length > maxUrlLength) return null;
   return {
     href: url.href,
     host: url.host,
     isLookalikePossible: punycodeLabelPattern.test(url.hostname),
-    isLinkable: url.hostname.includes('.') && !url.hostname.startsWith('['),
+    isLocal,
+    isLinkable: !isLocal && url.hostname.includes('.') && !url.hostname.startsWith('['),
   };
 }

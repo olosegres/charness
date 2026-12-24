@@ -179,7 +179,7 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
   it('asks one field per message, pinned, and sends the typed values once all are in', async () => {
     await toolRequests.handleToolRequest(harness.key, buildRequest([targetField, checksField, replicasField, sureField]));
     assert.equal(harness.replies.length, 1);
-    assert.match(lastReply().text, /^deployer asks: Deploy what\?\nDeploy target$/);
+    assert.match(lastReply().text, /^1\/4 · deployer asks: Deploy what\?\nDeploy target$/);
     assert.deepEqual(harness.getKeyboardLabels(lastReply()), [['1 Staging'], ['2 Production'], [t('toolRequest.cancelButton')]], 'a required field has no Skip');
     assert.deepEqual(pins, [lastReply().messageId]);
 
@@ -660,6 +660,72 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     assert.equal(pins.length - silentPins.length, 1);
   });
 
+  it('a request that came quietly notifies once the minute is over, while it still waits', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const settle = async () => { for (let turn = 0; turn < 50; turn += 1) await Promise.resolve(); await queue.run(async () => {}); };
+    const countLoudPins = () => pins.length - silentPins.length;
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
+    await tap(t('toolRequest.cancelButton'));
+    context.mock.timers.tick(20_000);
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField, sureField], { formId: 'frm_2' }));
+    const quiet = lastReply().messageId;
+    assert.deepEqual([countLoudPins(), silentPins], [1, [quiet]]);
+    context.mock.timers.tick(39_000);
+    await settle();
+    assert.equal(countLoudPins(), 1);
+    context.mock.timers.tick(1_000);
+    await settle();
+    assert.equal(countLoudPins(), 2);
+    assert.equal(pins.at(-1), quiet);
+    assert.ok(unpins.includes(quiet ?? 0), 'pinned anew: a second pin of a pinned message tells nobody');
+
+    // The person is here: the next field of the same request does not call again.
+    await tap('Staging');
+    context.mock.timers.tick(10 * 60_000);
+    await settle();
+    assert.equal(countLoudPins(), 2);
+    await tap(t('toolRequest.cancelButton'));
+
+    // One that is over by then calls nobody.
+    context.mock.timers.tick(60_000);
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: 'frm_3' }));
+    await tap(t('toolRequest.cancelButton'));
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: 'frm_4' }));
+    await tap(t('toolRequest.cancelButton'));
+    context.mock.timers.tick(5 * 60_000);
+    await settle();
+    assert.equal(countLoudPins(), 3);
+  });
+
+  it('a request that came quietly still notifies when the bot restarts within the minute', async () => {
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
+    await tap(t('toolRequest.cancelButton'));
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: 'frm_2' }));
+    const quiet = lastReply().messageId;
+    assert.deepEqual(silentPins, [quiet]);
+    toolRequests = createModule();
+    toolRequests.restoreToolRequests();
+    await toolRequests.showWaitingRequests();
+    assert.equal(pins.at(-1), quiet);
+    assert.equal(pins.length - silentPins.length, 2);
+    // Told now: another restart calls nobody.
+    toolRequests = createModule();
+    toolRequests.restoreToolRequests();
+    await toolRequests.showWaitingRequests();
+    assert.equal(pins.length - silentPins.length, 2);
+  });
+
+  it('says that everything was cancelled before the server is told, so that the line stands above the agent\'s next words', async () => {
+    const order: string[] = [];
+    toolRequests = createModule({
+      replyToThread: async (key, text, extra) => { order.push(text); return harness.core.replyToThread(key, text, extra); },
+      getRequestAdapter: () => ({ cancelFormRequest: async (formId) => { order.push(formId); } }),
+    });
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
+    assert.equal(await say('stop that'), 'dropped');
+    assert.deepEqual(order, [t('toolRequest.dropped'), 'frm_1']);
+  });
+
   // — A tool server's words —
 
   it('makes nothing tappable in a tool server\'s words, and keeps them apart from the bot\'s own', async () => {
@@ -765,6 +831,6 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     assert.ok(getInertWords(answered).includes('Bob evil.test'));
     speakerRole = 'talker';
     await tap(t('toolRequest.yesButton'));
-    assert.equal(harness.edits.at(-1)?.text, `✅ Sure?: Yes\n${t('toolRequest.answeredBy', { name: 'Operator' })}`);
+    assert.equal(harness.edits.at(-1)?.text, `✅ Sure? Yes\n${t('toolRequest.answeredBy', { name: 'Operator' })}`);
   });
 });

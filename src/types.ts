@@ -882,6 +882,8 @@ export interface ToolRequestRecord {
   messageId: number | null;
   /** When its first field was shown, from which its wait runs; `null` while it stands in line behind another. */
   askedAtMs: number | null;
+  /** Has a pin notified of it? One shown right after another request is pinned silently first. */
+  isNotified?: boolean;
 }
 
 /** What the person chose of the web search: a provider's id, `random` (any), or `false` (no web search). */
@@ -906,6 +908,8 @@ export interface WebSearchConsentRecord {
   isChoosing?: boolean;
   /** A choice the server does not have yet: it answers the next web search form. */
   decision?: WebSearchChoice;
+  /** The first question, while the list of providers is shown in its place: the way back to it. */
+  firstQuestion?: Pick<WebSearchConsentRecord, 'title' | 'description' | 'options'>;
 }
 
 /**

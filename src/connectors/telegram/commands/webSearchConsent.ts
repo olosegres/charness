@@ -19,7 +19,7 @@ import { getCallbackMessageId } from './callbackMessage';
 import { answerCallbackWithFittedText } from './callbackToast';
 import type { BotCore, ThreadMessageEdit } from './botCore';
 
-export const webSearchConsentButtonPattern = /^wsc_([0-9a-z]+)_(\d+)$/;
+export const webSearchConsentButtonPattern = /^wsc_([0-9a-z]+)_(\d+|b)$/;
 
 /**
  * The server asks for one search at a time, and the time a search waits for its turn is taken off its own minute: one that waited
@@ -73,13 +73,14 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
   const queue = createSerialQueue();
   let lastNotificationAtMs = -Infinity;
 
-  /** The server's words, under entities that make nothing in them tappable. */
-  function getText(record: WebSearchConsentRecord): EntityText {
+  /** The server's words, under entities that make nothing in them tappable; while it is open, also whom the choice is for. */
+  function getText(record: WebSearchConsentRecord, isOpen: boolean): EntityText {
     const parts = [
       createForeignWords(getToolServerWords(record.title, maxTitleLength)),
       createForeignBlock(getToolServerWords(record.description, maxDescriptionLength)),
     ];
-    return joinEntityTexts(parts.filter((part) => part.text !== ''), '\n');
+    const asked = joinEntityTexts(parts.filter((part) => part.text !== ''), '\n');
+    return isOpen ? joinEntityTexts([asked, createPlainText(t('webSearchConsent.forAllTopics'))], '\n\n') : asked;
   }
 
   const getChoiceLine = (code: 'webSearchConsent.saved' | 'webSearchConsent.chosen' | 'webSearchConsent.later', label: string): EntityText =>
@@ -91,9 +92,9 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
   }
 
   function buildKeyboard(record: WebSearchConsentRecord): InlineKeyboardMarkup {
-    return {
-      inline_keyboard: record.options.map((option, index) => [{ text: getToolServerWords(option.label, maxOptionLabelLength), callback_data: `wsc_${record.id}_${index}` }]),
-    };
+    const rows = record.options.map((option, index) => [{ text: getToolServerWords(option.label, maxOptionLabelLength), callback_data: `wsc_${record.id}_${index}` }]);
+    if (record.firstQuestion) rows.push([{ text: t('webSearchConsent.backButton'), callback_data: `wsc_${record.id}_b` }]);
+    return { inline_keyboard: rows };
   }
 
   function getKey(record: WebSearchConsentRecord): SessionKey | null {
@@ -106,7 +107,7 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
     const { messageId } = record;
     if (!key || messageId === null) return 'gone';
     return withThreadLocale(key, () => {
-      const { text, entities } = line === null ? getText(record) : joinEntityTexts([getText(record), line], '\n\n');
+      const { text, entities } = line === null ? getText(record, true) : joinEntityTexts([getText(record, false), line], '\n\n');
       return editThreadMessageDetailed(key, messageId, text, { entities, ...(line === null ? { reply_markup: buildKeyboard(record) } : {}) });
     });
   }
@@ -122,8 +123,10 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
   async function postQuestion(key: SessionKey, record: WebSearchConsentRecord, isSilent: boolean): Promise<void> {
     getState().setWebSearchConsent(record);
     await landStreamedOutput(key);
-    const { text, entities } = getText(record);
-    const messageId = await withThreadLocale(key, () => replyToThread(key, text, { entities, reply_markup: buildKeyboard(record) }));
+    const messageId = await withThreadLocale(key, () => {
+      const { text, entities } = getText(record, true);
+      return replyToThread(key, text, { entities, reply_markup: buildKeyboard(record) });
+    });
     if (messageId === null) return;
     getState().setWebSearchConsent({ ...record, messageId });
     if (!isSilent) lastNotificationAtMs = Date.now();
@@ -179,6 +182,16 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
     if (chosen.messageId !== null) void unpinMessage(key, chosen.messageId);
   }
 
+  const getQuestion = ({ title, description, options }: WebSearchConsentRecord) => ({ title, description, options });
+
+  /** From the list of providers back to the first question; the server is past it, so its choice is taken as the default. */
+  async function showFirstQuestion({ firstQuestion, ...record }: WebSearchConsentRecord): Promise<void> {
+    if (!firstQuestion) return;
+    const next: WebSearchConsentRecord = { ...record, ...firstQuestion, step: 'choice' };
+    getState().setWebSearchConsent(next);
+    await editQuestion(next, null);
+  }
+
   /** «Choose another provider»: the server's own list, by its form while the search waits for it, else read from the server. */
   async function chooseProvider(record: WebSearchConsentRecord): Promise<void> {
     const adapter = getRequestAdapter();
@@ -199,6 +212,7 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
       step: 'provider',
       isChoosing: false,
       options: providers.map(({ id, name }) => ({ value: id, label: name })),
+      firstQuestion: getQuestion(record),
     };
     getState().setWebSearchConsent(next);
     await editQuestion(next, null);
@@ -240,7 +254,7 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
       return false;
     }
     if (record?.isChoosing && request.field === 'provider') {
-      const next: WebSearchConsentRecord = { ...record, step: 'provider', isChoosing: false, title: request.title, description: request.description, options: request.options };
+      const next: WebSearchConsentRecord = { ...record, step: 'provider', isChoosing: false, title: request.title, description: request.description, options: request.options, firstQuestion: getQuestion(record) };
       getState().setWebSearchConsent(next);
       await editQuestion(next, null);
       return false;
@@ -299,10 +313,15 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
     const messageId = getCallbackMessageId(ctx);
     const toast = await queue.run(async () => Promise.resolve(withThreadLocale(key, async () => {
       const record = getState().getWebSearchConsent();
+      const isBack = optionIndex === 'b' && record?.firstQuestion !== undefined;
       const option = record?.options[Number(optionIndex)];
-      if (!record || record.id !== id || record.messageId !== messageId || record.decision || !option) {
+      if (!record || record.id !== id || record.messageId !== messageId || record.decision || !(option || isBack)) {
         if (messageId !== null) await editThreadKeyboard(key, messageId, null, 'webSearchConsent');
         return t('toolRequest.closed');
+      }
+      if (!option) {
+        await showFirstQuestion(record);
+        return '';
       }
       try {
         const label = getToolServerWords(option.label, maxOptionLabelLength);

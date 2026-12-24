@@ -43,7 +43,7 @@ const maxWaitingRequests = 5;
 const msPerMinute = 60_000;
 /** How many requests a topic takes within a minute: a server that asks again after every cancel is stopped by it. */
 const maxRequestsPerMinute = 10;
-/** The topics are muted and a pin notifies: at most one a minute, the others are pinned silently. */
+/** The topics are muted and a pin notifies: at most one a minute. A request that comes sooner is pinned silently, and once more when the minute is over. */
 const notificationPauseMs = msPerMinute;
 /** A line about requests that were cancelled unseen is not repeated in a topic this long. */
 const noticePauseMs = 10 * msPerMinute;
@@ -126,6 +126,8 @@ export function createToolRequests(ports: ToolRequestPorts) {
 
   /** One wait per request that was shown, by conversation and record. */
   const timers = new Map<string, NodeJS.Timeout>();
+  /** What waits for its minute to notify, by the same key. */
+  const notificationTimers = new Map<string, NodeJS.Timeout>();
   /** How often the message of a record's field did not land, by the same key. */
   const failedPostCounts = new Map<string, number>();
   const heldQuestions = new Map<string, HeldQuestion>();
@@ -150,15 +152,16 @@ export function createToolRequests(ports: ToolRequestPorts) {
     saveRecords(key, getRecords(key).map((entry) => (entry.id === record.id ? record : entry)));
   }
 
-  function stopTimer(key: SessionKey, id: string): void {
+  function stopTimer(key: SessionKey, id: string, from = timers): void {
     const recordKey = getRecordKey(key, id);
-    clearTimeout(timers.get(recordKey));
-    timers.delete(recordKey);
+    clearTimeout(from.get(recordKey));
+    from.delete(recordKey);
   }
 
   /** The request is over: forgotten, its wait stopped and its pin released. The caller shows what waits next. */
   function removeRecord(key: SessionKey, record: ToolRequestRecord): void {
     stopTimer(key, record.id);
+    stopTimer(key, record.id, notificationTimers);
     failedPostCounts.delete(getRecordKey(key, record.id));
     saveRecords(key, getRecords(key).filter((entry) => entry.id !== record.id));
     if (record.messageId !== null) void unpinMessage(key, record.messageId);
@@ -287,12 +290,32 @@ export function createToolRequests(ports: ToolRequestPorts) {
     return shown;
   }
 
-  function pinShown(key: SessionKey, messageId: number): Promise<void> {
+  /** Pin the field on screen. A request nobody was notified of, which came too soon after another, notifies when its minute is over. */
+  async function pinShown(key: SessionKey, record: ToolRequestRecord, messageId: number): Promise<void> {
     const conversation = keyToString(key);
-    const now = Date.now();
-    const isSilent = now - (lastNotificationTimes.get(conversation) ?? -Infinity) < notificationPauseMs;
-    if (!isSilent) lastNotificationTimes.set(conversation, now);
-    return pinMessage(key, messageId, { isSilent });
+    const sinceLastMs = Date.now() - (lastNotificationTimes.get(conversation) ?? -Infinity);
+    const isSilent = sinceLastMs < notificationPauseMs;
+    if (!isSilent) {
+      lastNotificationTimes.set(conversation, Date.now());
+      updateRecord(key, { ...record, isNotified: true });
+    } else if (!record.isNotified) {
+      stopTimer(key, record.id, notificationTimers);
+      const timer = setTimeout(() => {
+        runInLine(key, () => notifyOfShown(key, record.id)).catch((error: unknown) => console.error('[toolRequest] notifying of a request failed:', error));
+      }, notificationPauseMs - sinceLastMs);
+      timer.unref();
+      notificationTimers.set(getRecordKey(key, record.id), timer);
+    }
+    await pinMessage(key, messageId, { isSilent });
+  }
+
+  /** The request on screen was pinned silently and nobody has answered: pinned anew, as a second pin of a pinned message notifies nobody. */
+  async function notifyOfShown(key: SessionKey, id: string): Promise<void> {
+    const record = findRecord(key, id);
+    if (!record || record.isNotified || record.messageId === null) return;
+    await unpinMessage(key, record.messageId);
+    const current = findRecord(key, id);
+    if (current?.messageId === record.messageId) await pinShown(key, current, record.messageId);
   }
 
   /** Post the field asked now as a new message and pin it. One that did not land is posted again later: unseen, it takes no text. */
@@ -311,8 +334,7 @@ export function createToolRequests(ports: ToolRequestPorts) {
       return showNext(key);
     }
     if (outcome.kind === 'sent') {
-      noteShown(key, current, outcome.messageId);
-      return pinShown(key, outcome.messageId);
+      return pinShown(key, noteShown(key, current, outcome.messageId), outcome.messageId);
     }
     const failedCount = failedPostCounts.get(getRecordKey(key, record.id)) ?? 0;
     const isRefused = outcome.kind === 'failed' && !outcome.isRetryable;
@@ -364,7 +386,7 @@ export function createToolRequests(ports: ToolRequestPorts) {
         updateRecord(key, next);
         if (record.messageId !== null) {
           const answer = Object.hasOwn(step.progress.answers, field.key) ? step.progress.answers[field.key] : undefined;
-          await editMessage(key, record.messageId, buildAnsweredText(field, answer, memberName));
+          await editMessage(key, record.messageId, buildAnsweredText(record, field, answer, memberName));
           void unpinMessage(key, record.messageId);
         }
         await (step.isComplete ? sendAnswer(key, next, step.progress) : showNext(key));
@@ -426,10 +448,12 @@ export function createToolRequests(ports: ToolRequestPorts) {
 
   /** A person left what was asked: everything that waits is cancelled, the message on screen loses its buttons. */
   async function dropLine(key: SessionKey, shown: ToolRequestRecord): Promise<ToolRequestTextOutcome> {
-    cancelRecords(key, getRecords(key));
     const isQuestionHeld = heldQuestions.delete(keyToString(key));
+    // Takes its place among the topic's messages now: the agent goes on as soon as the server has the cancel.
+    const told = replyToThread(key, t('toolRequest.dropped'));
+    cancelRecords(key, getRecords(key));
     await closeMessage(key, shown, t('toolRequest.cancelled'));
-    await replyToThread(key, t('toolRequest.dropped'));
+    await told;
     return isQuestionHeld ? 'droppedWithQuestion' : 'dropped';
   }
 
@@ -545,7 +569,11 @@ export function createToolRequests(ports: ToolRequestPorts) {
     async showWaitingRequests(): Promise<void> {
       const keys = Object.keys(getState().getToolRequests()).flatMap((keyString) => tryKeyFromString(keyString) ?? []);
       for (const key of keys) if (!checkIsConversationUp(key)) endRequests(key);
-      await Promise.all(keys.map((key) => runInLine(key, () => showNext(key))));
+      await Promise.all(keys.map((key) => runInLine(key, async () => {
+        await showNext(key);
+        const [record] = getRecords(key);
+        if (record) await notifyOfShown(key, record.id);
+      })));
     },
     /** The question wait changed: what waits is timed anew. */
     rearmToolRequestTimers(): void {
