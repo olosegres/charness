@@ -228,6 +228,25 @@ describe('a request of a tool server on OpenCode 2', () => {
     assert.deepEqual(fake.formEnds.get(held), { answer: { token: 'abc' } });
     await previous.stopSessionAndWait(key);
   });
+
+  test('one ended at boot whose cancel did not reach the server is asked again when the conversation comes back', async (context) => {
+    const { heard, sessionId } = await startListening();
+    const held = askServerForm();
+    await waitForToolRequest(heard);
+
+    // The restarted bot could not take the conversation up, so it ends the request; no topic keeps the event stream open.
+    const previous = adapter;
+    context.after(() => previous.stopSessionAndWait(key));
+    createAdapter();
+    const after = listen();
+    adapter.holdToolRequest(key, { formId: held, directory: folder });
+    const release = fake.failCalls(/^DELETE .*\/form\//, 500);
+    await adapter.cancelFormRequest(held);
+    release();
+    assert.equal(fake.formEnds.has(held), false, 'the server still waits for it');
+    await adapter.resumeSession(key, folder, sessionId);
+    assert.equal((await waitForToolRequest(after)).formId, held);
+  });
 });
 
 describe('the web search consent on OpenCode 2', () => {

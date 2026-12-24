@@ -1193,8 +1193,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   }
 
   /**
-   * Cancel a form, again until the server has it closed: its asker waits for that, and nothing else would end the wait. `session`:
-   * the topic whose calls it goes out in order with. Never rejects.
+   * Cancel a form, again until the server has it closed, or no topic is left: its asker waits for that, and nothing else would end the
+   * wait. `session`: the topic whose calls it goes out in order with. Never rejects.
    */
   private async cancelFormUntilClosed(
     session: OpenCodeV2Session | null,
@@ -1214,8 +1214,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       if (checkIsOpenCodeV2Refusal(error)) return;
     }
     await wait(this.getRetryDelayMs(failureCount + 1), undefined, { ref: false });
-    // With no topic left the turn that asked was stopped, and its form went with it.
     if (this.eventStream) await this.cancelFormUntilClosed(session, form, options, failureCount + 1);
+    // With no topic left nothing tries again. One that comes back finds the form in its folder if the server holds it still, and asks it.
+    else this.closedFormIds.delete(form.id);
   }
 
   /**

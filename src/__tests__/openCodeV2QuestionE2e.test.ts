@@ -18,7 +18,10 @@
  *     buttons still choose, for the whole server
  *   → a message instead of an answer to a request with a question behind it: both are closed, told once, one interrupt; one
  *     written before the request was shown closes nothing; an answer leaves the web search question alone
+ *   → a voice note instead of an answer to the web search question, and a tap on the agent's question while that is being closed: the
+ *     answer counts, the turn goes on, the words follow
  *   → a request whose message is deleted, by `/clear_messages` or by hand, is posted again and takes no words meanwhile
+ *   → the bot restarts and the conversation does not come back: its request is ended
  *   → the server restarts with a question open: the question is closed as not answered
  *
  * What the unit tests cover instead: the forms' reading and routing, a lost event, a cancel by another client
@@ -32,11 +35,13 @@
 
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { enDict } from '../i18n/en';
 import { writeInstanceSettingsFile } from './e2e/isolatedCharness';
 import { readPersistedState, restartCharnessWithState } from './e2e/fallbackFlowKit';
 import { flowGroup, flowOperator, OpenCodeV2Flow } from './openCodeE2e/openCodeV2FlowKit';
+import { FakeSpeechEngine } from './telegramE2e/fakeSpeechEngine';
 import type { FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import type { TopicDriver } from './telegramE2e/topicDriver';
 
@@ -46,6 +51,7 @@ const askFolder = 'ocv2-ask';
 const asideFolder = 'ocv2-aside';
 /** How long a question waits in the topic that sets questions aside, in ms (production: 10 min or more). */
 const questionWaitMs = 4000;
+const voiceFileId = 'voice-1';
 const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2ask-', folders: [askFolder, asideFolder], isServerOwned: true, timings: { questionSetAsideWaitMs: questionWaitMs } });
 /** A member an admin let talk to the agent in the asking topic. */
 const talker = { id: 515151, is_bot: false, first_name: 'Tess', last_name: 'Talker', username: 'tess' };
@@ -65,6 +71,7 @@ const sizeField = {
 
 let ask: TopicDriver;
 let aside: TopicDriver;
+let speechEngine: FakeSpeechEngine;
 let askSessionId = '';
 let asideSessionId = '';
 let stepCount = 0;
@@ -147,11 +154,18 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
   before(async () => {
     await flow.setUp();
     writeInstanceSettingsFile(flow.getLayout(), { questionWait: 'untilAnswered' });
+    speechEngine = new FakeSpeechEngine(() => ({ status: 200, text: 'ASK-17 and buy a brush' }));
+    const speechUrl = await speechEngine.start();
+    fs.writeFileSync(path.join(path.dirname(flow.getLayout().envFile), 'stt.json'), JSON.stringify({ engines: [{ id: 'u1', kind: 'url', url: speechUrl }] }));
+    flow.fakeTelegram.registerFile(voiceFileId, Buffer.alloc(2000, 7));
     ask = flow.createDriver(askThreadId);
     aside = flow.createDriver(asideThreadId);
   });
 
-  after(() => flow.tearDown());
+  after(async () => {
+    await speechEngine?.stop();
+    await flow.tearDown();
+  });
 
   it('boots with two conversations: one waits for its answers, the other sets questions aside', async () => {
     await flow.boot();
@@ -457,6 +471,36 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     await finishTurn(askSessionId, 'Filed and found.');
   });
 
+  it('a question answered by a tap while a voice note closes the web search question keeps its answer, and its turn goes on', async () => {
+    await flow.beginTurn(askThreadId, 'ASK-16 look up the paint');
+    const after = ask.listMessages().at(-1)?.message_id;
+    const interruptsBefore = flow.countInterrupts(askSessionId);
+    const consent = askConsent();
+    const consentQuestion = await waitForRequest(ask, 'Allow web search?', after, 'wsc_');
+    const formId = askQuestion(askSessionId, askFolder, [colorField]);
+    const question = await waitForQuestion(ask, 'Which color?', after);
+    let release = () => {};
+    const isTapped = new Promise<void>((resolve) => { release = resolve; });
+    const countConsentEdits = () => flow.fakeTelegram.calls.filter((call) => call.method === 'editMessageText' && call.payload.message_id === consentQuestion.message_id).length;
+    const editsBefore = countConsentEdits();
+    flow.fakeTelegram.holdNextResponse('editMessageText', isTapped, (payload) => payload.message_id === consentQuestion.message_id);
+
+    flow.fakeTelegram.pushOperatorVoice(askThreadId, voiceFileId, 2);
+    await flow.waitFor('the voice note to close the web search question', () => countConsentEdits() > editsBefore);
+    flow.fakeTelegram.pushCallback(question.message_id, 'qa_0_0');
+    // Its answer waits behind the held edit. A later tap in the other topic, refused at once, tells that the bot has taken it up.
+    const asideMessage = aside.listMessages().at(-1);
+    assert.ok(asideMessage);
+    await aside.tapAndAwaitAnswer(asideMessage, 'qa_0_0', stranger);
+    release();
+    assert.deepEqual(await waitForFormEnd(consent), { cancelMessage: null });
+    assert.deepEqual(await waitForFormEnd(formId), { answer: { q0: 'red' } });
+    await flow.waitFor('the words to reach the agent', () => flow.listPrompts().some((prompt) => prompt.text.includes('ASK-17')));
+    assert.equal(flow.countInterrupts(askSessionId), interruptsBefore, 'the turn that got its answer goes on');
+    flow.deliver(askSessionId, 'ASK-17');
+    await finishTurn(askSessionId, 'Red paint and a brush.');
+  });
+
   it('a request whose message is deleted is posted again, and no words reach the tool server meanwhile', async () => {
     await flow.beginTurn(askThreadId, 'ASK-14 file the summary');
     const formId = askToolServer(askFolder, [{ key: 'summary', title: 'Summary', type: 'string', required: true }]);
@@ -476,6 +520,24 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     assert.deepEqual(await waitForFormEnd(formId), { answer: { summary: 'Login broken' } });
     flow.deliver(askSessionId, 'ASK-15');
     await finishTurn(askSessionId, 'The login is fixed.');
+  });
+
+  it('the bot restarts and the conversation does not come back: its request is cancelled, and its message says so', async () => {
+    await flow.beginTurn(asideThreadId, 'ASIDE-3 file the leak');
+    const formId = askToolServer(asideFolder, [ticketFields[0]]);
+    const request = await waitForRequest(aside, 'Project', aside.listMessages().at(-1)?.message_id);
+    await flow.waitFor('the request to be saved with its message', () => readPersistedState(flow.getLayout()).toolRequests?.[asideKey]?.[0]?.messageId === request.message_id);
+    flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), (state) => {
+      const agent = state.agents?.[asideKey];
+      assert.equal(agent?.opencodeSessionId, asideSessionId);
+      // A conversation the server does not know.
+      agent.opencodeSessionId = 'ses_gone';
+    }));
+    assert.deepEqual(await waitForFormEnd(formId), { cancelMessage: null });
+    await aside.waitForMessageText('that the request is over', request, (text) => text.endsWith(enDict['toolRequest.closed']));
+    assert.equal(flow.fakeTelegram.getMessage(request.message_id)?.reply_markup, undefined, 'its buttons are gone');
+    await flow.waitFor('the record to be gone', () => readPersistedState(flow.getLayout()).toolRequests?.[asideKey] === undefined);
+    await flow.waitFor('the event stream', () => flow.fake.countStreams() > 0);
   });
 
   it('the server restarts with a question open: the question is closed as not answered', async () => {

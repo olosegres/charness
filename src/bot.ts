@@ -13435,6 +13435,12 @@ const {
 
 registerReminderCommands();
 
+/** What OpenCode 2 still waits for a person with in the topic is posted again when its message was deleted: nobody would see it. */
+async function showDeletedRequestsAgain(key: SessionKey): Promise<void> {
+  await toolRequests.showAgainWhenGone(key);
+  await webSearchConsent.showAgainWhenGone(key);
+}
+
 /**
  * @description `/clear` — delete the bot's messages in this thread.
  *
@@ -13446,12 +13452,6 @@ registerReminderCommands();
  *   - Requires `can_delete_messages` admin right; we degrade gracefully
  *     if Telegram says we can't.
  */
-/** What OpenCode 2 still waits for a person with in the topic is posted again when its message was deleted: nobody would see it. */
-async function showDeletedRequestsAgain(key: SessionKey): Promise<void> {
-  await toolRequests.showAgainWhenGone(key);
-  await webSearchConsent.showAgainWhenGone(key);
-}
-
 // `/clear_messages` (formerly `/clear`): delete the thread's Telegram
 // messages. The bare `/clear` was freed for the agent — it now falls through
 // to the verbatim-forward path (Claude TUI wipes its context, OpenCode treats
@@ -15425,6 +15425,7 @@ async function deliverActivePrompt(
     if (requestOutcome !== 'kept') rejectConsent = () => webSearchConsent.rejectByMessage(key, messageId);
   }
   const pending = pendingQuestions.get(keyToString(key));
+  let isAnsweredMeanwhile = false;
   if (pending && adapter.answerQuestion) {
     // A REPLY to a message other than the question that waits NOW (one that was answered, closed or set aside, or any other message)
     // is not a response to this question: no number in it is a pick — «2» typed as a reply to an old question's message would answer
@@ -15442,9 +15443,14 @@ async function deliverActivePrompt(
       return null;
     }
     await rejectConsent();
-    // Free-form text cancels the question and is a fresh prompt — a request (S7).
-    await deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => cancelPendingQuestionAndForward(key, adapter, text, sentAtMs, messageContext, opening, intake !== null));
-    return null;
+    // A tap can answer the question while a voice note closes the web search question (a topic's updates run one after another, its
+    // voice notes beside them). That answer may be under way still: its edit of the question waits for the same sends.
+    isAnsweredMeanwhile = checkIsRequestBackend(key) && !await runQuestionLifecycleOp(key, async () => pendingQuestions.has(keyToString(key)));
+    if (!isAnsweredMeanwhile) {
+      // Free-form text cancels the question and is a fresh prompt — a request (S7).
+      await deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => cancelPendingQuestionAndForward(key, adapter, text, sentAtMs, messageContext, opening, intake !== null));
+      return null;
+    }
   }
 
   // A bare `/clear` forwarded to the agent wipes its context (Claude TUI), so
@@ -15467,9 +15473,11 @@ async function deliverActivePrompt(
   // — THEN forward. Strict check (open question for THIS session only), so a
   // genuinely streaming turn / live sub-agent is never aborted. Claude has no
   // such method → unchanged.
-  // Not while a request stays on screen: the interrupt would cancel it.
-  const isConsentRejected = await rejectConsent();
-  if (requestOutcome === 'droppedWithQuestion') {
+  // Not while a request stays on screen: the interrupt would cancel it. Nor when the question was answered meanwhile: its turn goes on.
+  const isConsentRejected = !isAnsweredMeanwhile && await rejectConsent();
+  if (isAnsweredMeanwhile) {
+    // The text goes to the running turn.
+  } else if (requestOutcome === 'droppedWithQuestion') {
     // The agent's question stood in line behind the request and was never shown; the person is told already.
     adapter.rejectQuestion?.(key);
     adapter.sendSignal(key, 'SIGINT');
