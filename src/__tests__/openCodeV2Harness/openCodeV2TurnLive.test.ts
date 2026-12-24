@@ -3,7 +3,8 @@
  * operator's own server: the topic gets the thinking, the text, the tool lines and results (a failed tool and a non-zero exit too)
  * and nothing twice; a permission the server asks is allowed and the tool runs; a provider error the server retries posts nothing
  * and a refused request posts one error line; an interrupt ends the turn without a line; two topics of one folder each get only
- * their own; a sub-agent keeps the topic busy and its text shows under `/subagent full`.
+ * their own; a sub-agent keeps the topic busy and its text shows under `/subagent full`; an answer under way while the bot
+ * restarts or its stream drops is shown whole and once.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -44,6 +45,7 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
   let adapter: OpenCodeV2Adapter;
   let folder: string;
   let subagentMode: DisplayVerbosityMode;
+  const adapters: OpenCodeV2Adapter[] = [];
   const topics = new Map<string, TopicRecord>();
 
   const topic = (of: SessionKey = key): TopicRecord => {
@@ -70,6 +72,22 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     await sleep(quietMs);
   }
 
+  /** The bot's adapter; one that a later one replaced (the bot restarted) records nothing more. */
+  function createAdapter(): OpenCodeV2Adapter {
+    const created = new OpenCodeV2Adapter({ externalUrl: server.baseUrl, env: { OPENCODE_PASSWORD: server.password } });
+    adapters.push(created);
+    const record = (of: SessionKey, note: (seen: TopicRecord) => void) => {
+      if (created === adapter) note(topic(of));
+    };
+    created.setDisplayPrefsReader(() => ({ ...getDefaultDisplayPrefs(), subagent: subagentMode }));
+    created.on('output', (of: SessionKey, text: string, meta: OutboundHints) => record(of, (seen) => seen.outputs.push({ text, meta })));
+    created.on('status', (of: SessionKey, text: string) => record(of, (seen) => seen.statuses.push(text)));
+    created.on('thinking', (of: SessionKey, event: ThinkingEvent) => record(of, (seen) => seen.thinking.push(event)));
+    created.on('toolResult', (of: SessionKey, event: ToolResultEvent) => record(of, (seen) => seen.toolResults.push(event)));
+    created.on('error', (of: SessionKey, error: Error) => record(of, (seen) => seen.errors.push(error.message)));
+    return created;
+  }
+
   before(async () => {
     // The binary asks for nothing by default; one rule that asks proves the answer.
     server = await startOpenCodeV2Server({
@@ -79,18 +97,15 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     folder = server.projects[0];
     fs.writeFileSync(path.join(folder, 'a.txt'), 'the content of a\n');
     fs.writeFileSync(path.join(server.root, 'outside.txt'), 'the content outside\n');
-    adapter = new OpenCodeV2Adapter({ externalUrl: server.baseUrl, env: { OPENCODE_PASSWORD: server.password } });
-    adapter.setDisplayPrefsReader(() => ({ ...getDefaultDisplayPrefs(), subagent: subagentMode }));
-    adapter.on('output', (of: SessionKey, text: string, meta: OutboundHints) => topic(of).outputs.push({ text, meta }));
-    adapter.on('status', (of: SessionKey, text: string) => topic(of).statuses.push(text));
-    adapter.on('thinking', (of: SessionKey, event: ThinkingEvent) => topic(of).thinking.push(event));
-    adapter.on('toolResult', (of: SessionKey, event: ToolResultEvent) => topic(of).toolResults.push(event));
-    adapter.on('error', (of: SessionKey, error: Error) => topic(of).errors.push(error.message));
+    adapter = createAdapter();
   });
 
   afterEach(async () => {
-    await adapter?.stopSessionAndWait(key);
-    await adapter?.stopSessionAndWait(otherKey);
+    for (const created of adapters) {
+      await created.stopSessionAndWait(key);
+      await created.stopSessionAndWait(otherKey);
+    }
+    adapters.splice(0, adapters.length, adapter);
     topics.clear();
   });
 
@@ -182,6 +197,35 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     adapter.sendInput(key, 'are you there');
     await waitForTurnEnd();
     assert.equal(texts().at(-1), 'still here');
+  });
+
+  const slowAnswer = 'alpha bravo charlie delta echo foxtrot golf hotel india juliett';
+  /** Each piece comes later than the bot's batch window, so the first is shown while the others are on their way. */
+  const slowTurn = { kind: 'text' as const, text: slowAnswer, chunks: 6, delayMs: 600 };
+
+  test('the bot restarts in the middle of an answer: the new one shows it whole, once', async () => {
+    await start();
+    server.model.enqueue(slowTurn);
+    adapter.sendInput(key, 'slowly');
+    await waitUntil(() => texts().length > 0, 'the first words');
+    const sessionId = adapter.getOpenCodeSessionId(key) ?? '';
+    adapter = createAdapter();
+    topics.clear();
+    await adapter.resumeSession(key, folder, sessionId);
+    assert.equal(adapter.checkIsBusy(key), true, 'the turn goes on');
+    await waitForTurnEnd();
+    assert.deepEqual(texts(), [slowAnswer]);
+  });
+
+  test('the stream drops in the middle of an answer: it goes on from there, no word lost or twice', async () => {
+    await start();
+    server.model.enqueue(slowTurn);
+    adapter.sendInput(key, 'slowly again');
+    await waitUntil(() => texts().length > 0, 'the first words');
+    adapter['eventStream']?.['controller']?.abort();
+    await waitForTurnEnd();
+    assert.equal(texts().join(''), slowAnswer);
+    assert.ok(texts().length > 1, 'the head was shown as it came');
   });
 
   test('two topics of one folder each get only their own turn', async () => {

@@ -52,12 +52,21 @@ describe('a turn', () => {
       { type: 'session.execution.succeeded', data: { sessionID: sessionId } },
     ];
     const kinds = frames.map((frame) => classifyOpenCodeV2Event(frame)?.kind ?? null);
-    assert.deepEqual(kinds, ['inboxDelivered', 'executionStarted', 'stepStarted', null, 'textDelta', 'textEnded', 'stepEnded', 'usageUpdated', 'executionSucceeded']);
+    assert.deepEqual(kinds, ['inboxDelivered', 'executionStarted', 'stepStarted', 'textStarted', 'textDelta', 'textEnded', 'stepEnded', 'usageUpdated', 'executionSucceeded']);
     assert.deepEqual(classifyOpenCodeV2Event(frames[0]), { kind: 'inboxDelivered', sessionId, inboxId: 'msg_29fb8a31700164kDxqnoKof1zw' });
     assert.deepEqual(classifyOpenCodeV2Event(frames[2]), { kind: 'stepStarted', sessionId, assistantMessageId: 'msg_a1', agent: 'build', model: { providerID: 'scripted', id: 'scripted-model' } });
+    assert.deepEqual(classifyOpenCodeV2Event(frames[3]), { kind: 'textStarted', sessionId, assistantMessageId: 'msg_a1', ordinal: 0 });
     assert.deepEqual(classifyOpenCodeV2Event(frames[4]), { kind: 'textDelta', sessionId, assistantMessageId: 'msg_a1', ordinal: 0, delta: 'Hello' });
     assert.deepEqual(classifyOpenCodeV2Event(frames[6]), { kind: 'stepEnded', sessionId, assistantMessageId: 'msg_a1', finish: 'stop', tokens: { input: 10, output: 3, reasoning: 0, cache: { read: 0, write: 0 } } });
     assert.deepEqual(classifyOpenCodeV2Event(frames[7]), { kind: 'usageUpdated', sessionId, tokens: { input: 10, output: 3, reasoning: 0, cache: { read: 4, write: 0 } }, cost: 0 });
+  });
+
+  test('a thought: its start, its words and its end name the part by its ordinal', () => {
+    const data = { sessionID: sessionId, assistantMessageID: 'msg_a1', ordinal: 1 };
+    const part = { sessionId, assistantMessageId: 'msg_a1', ordinal: 1 };
+    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.reasoning.started', location, data }), { kind: 'reasoningStarted', ...part });
+    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.reasoning.delta', location, data: { ...data, delta: 'Th' } }), { kind: 'reasoningDelta', ...part, delta: 'Th' });
+    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.reasoning.ended', location, data: { ...data, text: 'Think.' } }), { kind: 'reasoningEnded', ...part, text: 'Think.' });
   });
 
   test('a tool: its name at input start, its input when called, its text result', () => {

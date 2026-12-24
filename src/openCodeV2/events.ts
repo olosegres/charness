@@ -17,6 +17,7 @@
 
 import { classifyAgentApiError } from '../apiErrorRetry';
 import type { AgentApiErrorClass } from '../types';
+import { checkIsRecord } from '../utils/checkIsRecord';
 import type { FormField } from '../utils/openCodeFormFlow';
 
 /** A raw frame of `/api/event`. */
@@ -53,10 +54,12 @@ export type OpenCodeV2BotEvent =
   | { kind: 'stepStarted'; sessionId: string; assistantMessageId: string; agent: string | null; model: { providerID: string; id: string } | null }
   | { kind: 'stepEnded'; sessionId: string; assistantMessageId: string; finish: string | null; tokens: OpenCodeV2Tokens | null }
   | { kind: 'stepFailed'; sessionId: string; assistantMessageId: string; error: OpenCodeV2StructuredError }
+  | { kind: 'textStarted'; sessionId: string; assistantMessageId: string; ordinal: number }
   | { kind: 'textDelta'; sessionId: string; assistantMessageId: string; ordinal: number; delta: string }
   | { kind: 'textEnded'; sessionId: string; assistantMessageId: string; ordinal: number; text: string }
-  | { kind: 'reasoningDelta'; sessionId: string; assistantMessageId: string; delta: string }
-  | { kind: 'reasoningEnded'; sessionId: string; assistantMessageId: string; text: string }
+  | { kind: 'reasoningStarted'; sessionId: string; assistantMessageId: string; ordinal: number }
+  | { kind: 'reasoningDelta'; sessionId: string; assistantMessageId: string; ordinal: number; delta: string }
+  | { kind: 'reasoningEnded'; sessionId: string; assistantMessageId: string; ordinal: number; text: string }
   | { kind: 'toolStarted'; sessionId: string; assistantMessageId: string; callId: string; name: string }
   | { kind: 'toolCalled'; sessionId: string; assistantMessageId: string; callId: string; input: unknown }
   | { kind: 'toolProgress'; sessionId: string; assistantMessageId: string; callId: string; metadata: unknown }
@@ -91,22 +94,23 @@ export function getOpenCodeV2EventSessionId(event: OpenCodeV2RawEvent): string |
   const data = event.data ?? {};
   if (typeof data.sessionID === 'string') return data.sessionID;
   const form = data.form;
-  if (isRecord(form) && typeof form.sessionID === 'string') return form.sessionID;
+  if (checkIsRecord(form) && typeof form.sessionID === 'string') return form.sessionID;
   return null;
 }
 
 /** @description Read one raw frame (see the file's header); `null` = nothing the bot acts on, or a frame of an unknown shape. */
 export function classifyOpenCodeV2Event(raw: unknown): OpenCodeV2BotEvent | null {
-  if (!isRecord(raw) || typeof raw.type !== 'string') return null;
+  if (!checkIsRecord(raw) || typeof raw.type !== 'string') return null;
   const event = raw as unknown as OpenCodeV2RawEvent;
   const data = event.data ?? {};
   if (event.type === 'server.connected') return { kind: 'serverConnected' };
   const sessionId = getOpenCodeV2EventSessionId(event);
   if (sessionId === null) return null;
   const assistantMessageId = getString(data.assistantMessageID) ?? '';
+  const ordinal = getNumber(data.ordinal) ?? 0;
   switch (event.type) {
     case 'session.created': {
-      const location = isRecord(data.location) ? getString(data.location.directory) : null;
+      const location = checkIsRecord(data.location) ? getString(data.location.directory) : null;
       return { kind: 'sessionCreated', sessionId, parentId: getString(data.parentID), directory: location ?? event.location?.directory ?? null };
     }
     case 'session.inbox.delivered': {
@@ -123,14 +127,18 @@ export function classifyOpenCodeV2Event(raw: unknown): OpenCodeV2BotEvent | null
       const error = readStructuredError(data.error);
       return error === null ? null : { kind: 'stepFailed', sessionId, assistantMessageId, error };
     }
+    case 'session.text.started':
+      return { kind: 'textStarted', sessionId, assistantMessageId, ordinal };
     case 'session.text.delta':
-      return { kind: 'textDelta', sessionId, assistantMessageId, ordinal: getNumber(data.ordinal) ?? 0, delta: getString(data.delta) ?? '' };
+      return { kind: 'textDelta', sessionId, assistantMessageId, ordinal, delta: getString(data.delta) ?? '' };
     case 'session.text.ended':
-      return { kind: 'textEnded', sessionId, assistantMessageId, ordinal: getNumber(data.ordinal) ?? 0, text: getString(data.text) ?? '' };
+      return { kind: 'textEnded', sessionId, assistantMessageId, ordinal, text: getString(data.text) ?? '' };
+    case 'session.reasoning.started':
+      return { kind: 'reasoningStarted', sessionId, assistantMessageId, ordinal };
     case 'session.reasoning.delta':
-      return { kind: 'reasoningDelta', sessionId, assistantMessageId, delta: getString(data.delta) ?? '' };
+      return { kind: 'reasoningDelta', sessionId, assistantMessageId, ordinal, delta: getString(data.delta) ?? '' };
     case 'session.reasoning.ended':
-      return { kind: 'reasoningEnded', sessionId, assistantMessageId, text: getString(data.text) ?? '' };
+      return { kind: 'reasoningEnded', sessionId, assistantMessageId, ordinal, text: getString(data.text) ?? '' };
     case 'session.tool.input.started': {
       const callId = getString(data.id);
       return callId === null ? null : { kind: 'toolStarted', sessionId, assistantMessageId, callId, name: getString(data.name) ?? '' };
@@ -149,7 +157,7 @@ export function classifyOpenCodeV2Event(raw: unknown): OpenCodeV2BotEvent | null
     }
     case 'session.tool.failed': {
       const callId = getString(data.id);
-      const error = isRecord(data.error) ? (getString(data.error.message) ?? JSON.stringify(data.error)) : (getString(data.error) ?? '');
+      const error = checkIsRecord(data.error) ? (getString(data.error.message) ?? JSON.stringify(data.error)) : (getString(data.error) ?? '');
       return callId === null ? null : { kind: 'toolFailed', sessionId, assistantMessageId, callId, error };
     }
     case 'session.retry.scheduled':
@@ -174,7 +182,7 @@ export function classifyOpenCodeV2Event(raw: unknown): OpenCodeV2BotEvent | null
     }
     case 'form.replied':
     case 'form.cancelled': {
-      const formId = getString(data.id) ?? (isRecord(data.form) ? getString(data.form.id) : null);
+      const formId = getString(data.id) ?? (checkIsRecord(data.form) ? getString(data.form.id) : null);
       if (formId === null) return null;
       return event.type === 'form.replied' ? { kind: 'formReplied', sessionId, formId } : { kind: 'formCancelled', sessionId, formId };
     }
@@ -234,10 +242,6 @@ export function classifyOpenCodeV2Error(error: OpenCodeV2StructuredError, failed
   return null;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function getString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
@@ -247,15 +251,15 @@ function getNumber(value: unknown): number | null {
 }
 
 function readModel(value: unknown): { providerID: string; id: string } | null {
-  if (!isRecord(value)) return null;
+  if (!checkIsRecord(value)) return null;
   const providerID = getString(value.providerID);
   const id = getString(value.id);
   return providerID === null || id === null ? null : { providerID, id };
 }
 
 function readTokens(value: unknown): OpenCodeV2Tokens | null {
-  if (!isRecord(value)) return null;
-  const cache = isRecord(value.cache) ? value.cache : {};
+  if (!checkIsRecord(value)) return null;
+  const cache = checkIsRecord(value.cache) ? value.cache : {};
   return {
     input: getNumber(value.input) ?? 0,
     output: getNumber(value.output) ?? 0,
@@ -266,7 +270,7 @@ function readTokens(value: unknown): OpenCodeV2Tokens | null {
 
 /** @description The structured error of a frame, `null` when absent or of another shape. */
 export function readStructuredError(value: unknown): OpenCodeV2StructuredError | null {
-  if (!isRecord(value)) return null;
+  if (!checkIsRecord(value)) return null;
   const type = getString(value.type);
   const message = getString(value.message);
   if (type === null || message === null) return null;
@@ -279,22 +283,22 @@ export function readStructuredError(value: unknown): OpenCodeV2StructuredError |
 function readContentText(value: unknown): string {
   if (typeof value === 'string') return value;
   if (!Array.isArray(value)) return '';
-  return value.map((part) => (isRecord(part) && typeof part.text === 'string' ? part.text : '')).join('');
+  return value.map((part) => (checkIsRecord(part) && typeof part.text === 'string' ? part.text : '')).join('');
 }
 
 /** A field with its key and type, and options (when it has any) of the server's shape. */
 function checkIsFormField(value: unknown): value is FormField {
-  if (!isRecord(value) || typeof value.key !== 'string' || typeof value.type !== 'string') return false;
+  if (!checkIsRecord(value) || typeof value.key !== 'string' || typeof value.type !== 'string') return false;
   if (value.options === undefined) return true;
   return Array.isArray(value.options)
-    && value.options.every((option: unknown) => isRecord(option) && typeof option.value === 'string' && typeof option.label === 'string');
+    && value.options.every((option: unknown) => checkIsRecord(option) && typeof option.value === 'string' && typeof option.label === 'string');
 }
 
 function readForm(value: unknown): OpenCodeV2Form | null {
-  if (!isRecord(value)) return null;
+  if (!checkIsRecord(value)) return null;
   const id = getString(value.id);
   const sessionID = getString(value.sessionID);
   if (id === null || sessionID === null || !Array.isArray(value.fields)) return null;
   const fields = value.fields.filter(checkIsFormField);
-  return { id, sessionID, title: getString(value.title) ?? undefined, metadata: isRecord(value.metadata) ? (value.metadata as OpenCodeV2Form['metadata']) : undefined, fields };
+  return { id, sessionID, title: getString(value.title) ?? undefined, metadata: checkIsRecord(value.metadata) ? (value.metadata as OpenCodeV2Form['metadata']) : undefined, fields };
 }

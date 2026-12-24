@@ -4,7 +4,8 @@
  * (`utils/openCodeRenderRules.ts`).
  *
  *   • text: the deltas of one assistant message share one growing Telegram message (every tail after the first is a
- *     continuation); `session.text.ended` carries the whole part, so deltas the stream dropped are filled from it;
+ *     continuation). A text or thought is shown as it streams only while nothing of it was missed: from the point where the
+ *     stream dropped (from its start, when that was not seen) it is held, and its end, which carries it whole, brings the rest;
  *   • reasoning: live frames, then one `done` at the first text, tool call or step end;
  *   • a tool: `🔄` when its input starts, `🔧` when it is called, `✅` / `❌` at its end, its output once;
  *   • a sub-agent: its text and tool lines only under `/subagent full`, its reasoning never.
@@ -45,7 +46,18 @@ interface ResponseBuffer {
   timer: NodeJS.Timeout | null;
 }
 
+/** A text or a thought the model is still writing. */
+interface OpenPart {
+  /** The sub-agent that writes it; `null` for the conversation itself. */
+  childId: string | null;
+  /** Its words so far, with none missing before them. */
+  received: string;
+  /** Some of its words were missed: the next ones wait for its end. */
+  isHeld: boolean;
+}
+
 interface ToolCall {
+  childId: string | null;
   name: string;
   title: string | null;
 }
@@ -54,8 +66,17 @@ function createResponseBuffer(): ResponseBuffer {
   return { messageId: '', text: '', sentLength: 0, timer: null };
 }
 
-function getPartKey(sessionId: string, messageId: string, ordinal: number): string {
-  return `${sessionId}:${messageId}:${ordinal}`;
+type PartEvent = Extract<OpenCodeV2BotEvent, { kind: 'textStarted' | 'textDelta' | 'textEnded' | 'reasoningStarted' | 'reasoningDelta' | 'reasoningEnded' }>;
+
+function getPartKey(event: PartEvent): string {
+  const kind = event.kind.startsWith('text') ? 'text' : 'reasoning';
+  return `${event.sessionId}:${event.assistantMessageId}:${kind}:${event.ordinal}`;
+}
+
+function deleteEntries<TEntry>(entries: Map<string, TEntry>, checkIsDeleted: (entry: TEntry) => boolean): void {
+  for (const [entryKey, entry] of entries) {
+    if (checkIsDeleted(entry)) entries.delete(entryKey);
+  }
 }
 
 function getCommonPrefixLength(first: string, second: string): number {
@@ -90,8 +111,8 @@ function getNestedCallLines(metadata: unknown): string[] {
 export class OpenCodeV2TurnRenderer {
   private readonly response = createResponseBuffer();
   private readonly childResponse = createResponseBuffer();
-  /** What the deltas of each open text part have brought. */
-  private readonly textParts = new Map<string, string>();
+  /** The parts whose start was seen and end was not, by {@link getPartKey}. */
+  private readonly openParts = new Map<string, OpenPart>();
   private readonly toolCalls = new Map<string, ToolCall>();
   private reasoningText = '';
   private reasoningStartedAt: number | null = null;
@@ -101,43 +122,38 @@ export class OpenCodeV2TurnRenderer {
 
   constructor(private readonly options: OpenCodeV2TurnRendererOptions) {}
 
-  handle(event: OpenCodeV2BotEvent, isChild: boolean): void {
+  handle(event: Exclude<OpenCodeV2BotEvent, { kind: 'serverConnected' }>, isChild: boolean): void {
+    const childId = isChild ? event.sessionId : null;
     switch (event.kind) {
+      case 'textStarted':
       case 'textDelta':
       case 'textEnded': {
         if (!isChild) this.endReasoning();
-        else if (getSubagentPartAction(this.options.getSubagentMode(), 'text') !== 'stream') return;
-        const key = getPartKey(event.sessionId, event.assistantMessageId, event.ordinal);
-        const received = this.textParts.get(key) ?? '';
-        const added = event.kind === 'textDelta' ? event.delta : event.text.slice(getCommonPrefixLength(received, event.text));
-        if (event.kind === 'textDelta') this.textParts.set(key, received + added);
-        else this.textParts.delete(key);
+        const isShown = !isChild || getSubagentPartAction(this.options.getSubagentMode(), 'text') === 'stream';
+        const added = this.takePartWords(event, childId, isShown);
         if (added) this.addText(isChild ? this.childResponse : this.response, event.assistantMessageId, added, isChild);
         return;
       }
+      case 'reasoningStarted':
       case 'reasoningDelta':
-        if (!isChild) this.addReasoning(event.delta);
-        return;
-      case 'reasoningEnded': {
+      case 'reasoningEnded':
         if (isChild) return;
-        // The whole part: what the dropped deltas missed is in it.
-        if (event.text.length > this.reasoningText.length) this.addReasoning(event.text.slice(this.reasoningText.length));
-        this.endReasoning();
+        this.addReasoning(this.takePartWords(event, childId, true));
+        if (event.kind === 'reasoningEnded') this.endReasoning();
         return;
-      }
       case 'toolStarted':
-        this.toolCalls.set(event.callId, { name: event.name || 'tool', title: null });
-        this.showToolStatus(event.callId, isChild, 'pending');
+        this.toolCalls.set(event.callId, { childId, name: event.name || 'tool', title: null });
+        this.showToolStatus(event.callId, childId, 'pending');
         return;
       case 'toolCalled': {
-        const call = this.getToolCall(event.callId);
+        const call = this.getToolCall(event.callId, childId);
         call.title = this.getToolTitle(call.name, event.input);
-        this.showToolStatus(event.callId, isChild, 'running');
+        this.showToolStatus(event.callId, childId, 'running');
         return;
       }
       case 'toolSucceeded': {
-        const call = this.getToolCall(event.callId);
-        this.showToolStatus(event.callId, isChild, 'completed');
+        const call = this.getToolCall(event.callId, childId);
+        this.showToolStatus(event.callId, childId, 'completed');
         this.toolCalls.delete(event.callId);
         // A sub-agent's own results reach the topic through the answer it gives its parent.
         if (isChild) return;
@@ -147,7 +163,7 @@ export class OpenCodeV2TurnRenderer {
         return;
       }
       case 'toolFailed':
-        this.showToolStatus(event.callId, isChild, 'error', event.error);
+        this.showToolStatus(event.callId, childId, 'error', event.error);
         this.toolCalls.delete(event.callId);
         return;
       case 'stepEnded':
@@ -164,20 +180,27 @@ export class OpenCodeV2TurnRenderer {
     }
   }
 
-  /** @description The turn is over: everything held back goes out, the text's last tail marked final. */
+  /** @description Events may have been missed: what follows of the parts under way waits for their ends. */
+  noteStreamGap(): void {
+    for (const part of this.openParts.values()) part.isHeld = true;
+  }
+
+  /** @description The turn is over: everything held back goes out, the text's last tail marked final. A sub-agent may go on. */
   endTurn(): void {
     this.sendPendingStatus();
     this.endReasoning();
     this.emitTail(this.response, false, true);
     this.emitTail(this.childResponse, true);
     this.startResponse();
-    this.textParts.clear();
-    this.toolCalls.clear();
+    deleteEntries(this.openParts, (part) => part.childId === null);
+    deleteEntries(this.toolCalls, (call) => call.childId === null);
   }
 
   /** @description A sub-agent's turn is over. */
-  endChildTurn(): void {
+  endChildTurn(childId: string): void {
     this.emitTail(this.childResponse, true);
+    deleteEntries(this.openParts, (part) => part.childId === childId);
+    deleteEntries(this.toolCalls, (call) => call.childId === childId);
   }
 
   /** @description Send the text still gathering (before a prompt goes out). */
@@ -214,6 +237,30 @@ export class OpenCodeV2TurnRenderer {
     this.pendingStatus = null;
     this.reasoningStartedAt = null;
     this.reasoningText = '';
+  }
+
+  /** What an event adds to what is shown of its part. Words that are not shown are missing from it like lost ones. */
+  private takePartWords(event: PartEvent, childId: string | null, isShown: boolean): string {
+    const partKey = getPartKey(event);
+    const part = this.openParts.get(partKey);
+    switch (event.kind) {
+      case 'textStarted':
+      case 'reasoningStarted':
+        this.openParts.set(partKey, { childId, received: '', isHeld: false });
+        return '';
+      case 'textDelta':
+      case 'reasoningDelta':
+        if (part && !isShown) part.isHeld = true;
+        if (!part || part.isHeld) return '';
+        part.received += event.delta;
+        return event.delta;
+      case 'textEnded':
+      case 'reasoningEnded': {
+        this.openParts.delete(partKey);
+        const received = part?.received ?? '';
+        return isShown ? event.text.slice(getCommonPrefixLength(received, event.text)) : '';
+      }
+    }
   }
 
   private addText(buffer: ResponseBuffer, messageId: string, text: string, isChild: boolean): void {
@@ -268,10 +315,10 @@ export class OpenCodeV2TurnRenderer {
   }
 
   /** The call an event names; one whose start was dropped is just a `tool`. */
-  private getToolCall(callId: string): ToolCall {
+  private getToolCall(callId: string, childId: string | null): ToolCall {
     let call = this.toolCalls.get(callId);
     if (!call) {
-      call = { name: 'tool', title: null };
+      call = { childId, name: 'tool', title: null };
       this.toolCalls.set(callId, call);
     }
     return call;
@@ -288,8 +335,10 @@ export class OpenCodeV2TurnRenderer {
     return relative && !relative.startsWith('..') ? relative : target;
   }
 
-  private showToolStatus(callId: string, isChild: boolean, status: 'pending' | 'running' | 'completed' | 'error', error?: string): void {
-    const call = this.getToolCall(callId);
+  private showToolStatus(callId: string, childId: string | null, status: 'pending' | 'running' | 'completed' | 'error', error?: string): void {
+    const isChild = childId !== null;
+    const call = this.getToolCall(callId, childId);
+    if (!isChild) this.endReasoning();
     if (isChild && getSubagentPartAction(this.options.getSubagentMode(), 'tool') === 'ignore') return;
     // Text written before the call lands above its line.
     this.emitTail(isChild ? this.childResponse : this.response, isChild);

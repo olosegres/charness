@@ -87,6 +87,7 @@ describe('a turn on OpenCode 2', () => {
     fake.permissions.clear();
     fake.inbox.length = 0;
     fake.toolServers.clear();
+    announcedParts.clear();
     fake.setToolServerStatus('connected');
     resetSchedulerMcpInjection();
   });
@@ -119,7 +120,16 @@ describe('a turn on OpenCode 2', () => {
 
   const emit = (type: string, sessionID: string, data: Record<string, unknown> = {}) => fake.emit(type, { sessionID, ...data });
   const step = (sessionID: string, assistantMessageID: string, type: string, data: Record<string, unknown> = {}) => emit(type, sessionID, { assistantMessageID, ...data });
-  const say = (sessionID: string, message: string, text: string) => step(sessionID, message, 'session.text.delta', { ordinal: 0, delta: text });
+  /** The parts already announced, as the server announces each before its first words. */
+  const announcedParts = new Set<string>();
+  function addWords(sessionID: string, message: string, kind: 'text' | 'reasoning', delta: string): void {
+    const part = `${sessionID} ${message} ${kind}`;
+    if (!announcedParts.has(part)) step(sessionID, message, `session.${kind}.started`, { ordinal: 0 });
+    announcedParts.add(part);
+    step(sessionID, message, `session.${kind}.delta`, { ordinal: 0, delta });
+  }
+  const say = (sessionID: string, message: string, text: string) => addWords(sessionID, message, 'text', text);
+  const think = (sessionID: string, message: string, text: string) => addWords(sessionID, message, 'reasoning', text);
   const prompts = () => fake.requests.filter((request) => request.method === 'POST' && request.path.endsWith('/prompt'));
 
   /** The server takes the waiting prompt into a turn. */
@@ -160,7 +170,7 @@ describe('a turn on OpenCode 2', () => {
     await deliver(sessionId, 'hi');
     await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
     assert.equal(adapter.checkIsBusy(key), true);
-    step(sessionId, 'msg_a1', 'session.reasoning.delta', { ordinal: 0, delta: 'Let me ' });
+    think(sessionId, 'msg_a1', 'Let me ');
     step(sessionId, 'msg_a1', 'session.reasoning.ended', { ordinal: 0, text: 'Let me think.' });
     say(sessionId, 'msg_a1', 'Hello ');
     await waitUntil(() => seen.outputs.length === 1, 'the first tail');
@@ -175,6 +185,118 @@ describe('a turn on OpenCode 2', () => {
       ['there, you', true, true],
     ]);
     assert.deepEqual(seen.thinking.map((event) => [event.phase, event.text]), [['done', 'Let me think.']]);
+  });
+
+  /** What the topic reads of the turn's text. */
+  const getShownText = () => seen.outputs.map((output) => output.text).join('');
+  const getShownThoughts = () => seen.thinking.filter((event) => event.phase === 'done').map((event) => event.text);
+
+  /** The stream drops and is open again, the bot having read what runs. */
+  async function reconnect(sessionId: string): Promise<void> {
+    const reads = () => fake.requests.filter((request) => request.path === `/api/session/${sessionId}/permission`).length;
+    const before = reads();
+    fake.dropStreams();
+    await waitUntil(() => reads() > before && fake.countStreams() === 1, 'the reconnect');
+  }
+
+  test('a bot restarted in the middle of a text or a thought shows each whole and once, when it ends', async () => {
+    adapter = createAdapter();
+    const session = { id: 'ses_midpart', directory: folder, created: Date.now() };
+    fake.sessions.push(session);
+    fake.activeSessionIds.add(session.id);
+    await adapter.resumeSession(key, folder, session.id);
+    step(session.id, 'msg_a1', 'session.reasoning.delta', { ordinal: 0, delta: 'about it.' });
+    await sleep(quietMs);
+    assert.deepEqual(seen.thinking, [], 'a thought without its head is held');
+    step(session.id, 'msg_a1', 'session.reasoning.ended', { ordinal: 0, text: 'Let me think about it.' });
+    step(session.id, 'msg_a1', 'session.text.delta', { ordinal: 0, delta: 'ef' });
+    await sleep(quietMs);
+    assert.equal(getShownText(), '', 'a text without its head is held');
+    step(session.id, 'msg_a1', 'session.text.ended', { ordinal: 0, text: 'abcdef' });
+    say(session.id, 'msg_a2', 'Next.');
+    endTurn(session.id);
+    await waitUntil(() => seen.outputs.length === 2, 'both texts');
+    assert.deepEqual(seen.outputs.map((output) => output.text), ['abcdef', 'Next.']);
+    assert.deepEqual(getShownThoughts(), ['Let me think about it.']);
+  });
+
+  test('a stream that drops in the middle of a text goes on from the drop when the text ends', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'long');
+    await deliver(sessionId, 'long');
+    say(sessionId, 'msg_a1', 'ab');
+    await waitUntil(() => getShownText() === 'ab', 'the head');
+    await reconnect(sessionId);
+    say(sessionId, 'msg_a1', 'ef');
+    await sleep(quietMs);
+    assert.equal(getShownText(), 'ab', 'words after the gap are held');
+    step(sessionId, 'msg_a1', 'session.text.ended', { ordinal: 0, text: 'abcdef' });
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    assert.deepEqual(seen.outputs.map((output) => [output.text, output.meta.isContinuation]), [['ab', false], ['cdef', true]]);
+  });
+
+  test('a stream that drops in the middle of a thought shows the thought whole', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'think');
+    await deliver(sessionId, 'think');
+    think(sessionId, 'msg_a1', 'one ');
+    await waitUntil(() => seen.thinking.length === 1, 'the head');
+    await reconnect(sessionId);
+    think(sessionId, 'msg_a1', 'three');
+    step(sessionId, 'msg_a1', 'session.reasoning.ended', { ordinal: 0, text: 'one two three' });
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    assert.deepEqual(seen.thinking.map((event) => [event.phase, event.text]), [['live', 'one '], ['done', 'one two three']]);
+  });
+
+  test('a thought is over at a tool call, though its own end was missed', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'look');
+    await deliver(sessionId, 'look');
+    think(sessionId, 'msg_a1', 'Reading first.');
+    step(sessionId, 'msg_a1', 'session.tool.input.started', { id: 'call_1', name: 'read' });
+    await waitUntil(() => seen.statuses.length === 1, 'the tool line');
+    assert.deepEqual(getShownThoughts(), ['Reading first.']);
+  });
+
+  test('a sub-agent still at work when the turn that started it ends keeps its text and its tool\'s name', async () => {
+    adapter = createAdapter();
+    subagentMode = 'full';
+    const sessionId = await start();
+    adapter.sendInput(key, 'delegate');
+    await deliver(sessionId, 'delegate');
+    emit('session.created', 'ses_child4', { parentID: sessionId, location: { directory: folder } });
+    emit('session.execution.started', 'ses_child4');
+    say('ses_child4', 'msg_c1', 'seven ');
+    step('ses_child4', 'msg_c1', 'session.tool.input.started', { id: 'call_c1', name: 'grep' });
+    await waitUntil(() => seen.outputs.length === 1 && seen.statuses.length === 1, 'the head');
+    endTurn(sessionId);
+    step('ses_child4', 'msg_c1', 'session.tool.success', { id: 'call_c1', content: [] });
+    step('ses_child4', 'msg_c1', 'session.text.ended', { ordinal: 0, text: 'seven files' });
+    emit('session.execution.succeeded', 'ses_child4');
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the sub-agent ends');
+    await waitUntil(() => seen.statuses.length === 2, 'the tool line');
+    assert.deepEqual(seen.outputs.map((output) => output.text), ['seven ', 'files']);
+    assert.equal(seen.statuses[1], '✅ grep');
+  });
+
+  test('/subagent full chosen in the middle of a sub-agent\'s text shows that text whole, once', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    emit('session.created', 'ses_child5', { parentID: sessionId, location: { directory: folder } });
+    emit('session.execution.started', 'ses_child5');
+    say('ses_child5', 'msg_c1', 'seven ');
+    await sleep(quietMs);
+    subagentMode = 'full';
+    say('ses_child5', 'msg_c1', 'files');
+    step('ses_child5', 'msg_c1', 'session.text.ended', { ordinal: 0, text: 'seven files' });
+    emit('session.execution.succeeded', 'ses_child5');
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the sub-agent ends');
+    assert.deepEqual(seen.outputs.map((output) => output.text), ['seven files']);
   });
 
   test('a tool without a description is named by what it was given: the command\'s first line, the address, the query', async () => {
@@ -302,7 +424,7 @@ describe('a turn on OpenCode 2', () => {
       emit('session.execution.started', 'ses_child2');
       endTurn(sessionId);
       say('ses_child2', 'msg_c1', 'seven files');
-      step('ses_child2', 'msg_c1', 'session.reasoning.delta', { ordinal: 0, delta: 'hidden' });
+      think('ses_child2', 'msg_c1', 'hidden');
       await sleep(quietMs);
       assert.equal(adapter.checkIsBusy(key), true, 'the sub-agent still runs');
       emit('session.execution.succeeded', 'ses_child2');

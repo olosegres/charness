@@ -212,6 +212,7 @@ describe('coming back to a conversation on OpenCode 2', () => {
     assert.equal(adapter.getOpenCodeSessionId(otherKey), saved.id);
     assert.deepEqual(events, [`started ${key.thread}`, `stopped ${key.thread}`, `started ${otherKey.thread}`]);
     assert.equal(fake.requests.filter((request) => request.path.endsWith('/interrupt')).length, interruptsBefore);
+    emit('session.text.started', saved.id, { assistantMessageID: 'msg_a1', ordinal: 0 });
     emit('session.text.delta', saved.id, { assistantMessageID: 'msg_a1', ordinal: 0, delta: 'still here' });
     await waitUntil(() => outputs.length === 1, 'the text');
     assert.equal(outputs[0].thread, otherKey.thread);

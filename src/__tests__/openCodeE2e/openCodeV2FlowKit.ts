@@ -63,6 +63,8 @@ export class OpenCodeV2Flow {
   private tmuxSessionsBefore: string[] = [];
   /** The steps already announced, by message id. */
   private readonly startedSteps = new Set<string>();
+  /** The texts and thoughts already announced, as `<message id> <kind>`. */
+  private readonly startedParts = new Set<string>();
   private toolCallCount = 0;
 
   constructor(private readonly options: OpenCodeV2FlowOptions) {
@@ -228,12 +230,22 @@ export class OpenCodeV2Flow {
     this.emit(type, sessionId, { assistantMessageID: messageId, ...data });
   }
 
+  /** Words of the message's one text or thought, announced before its first ones. */
+  private addWords(sessionId: string, messageId: string, kind: 'text' | 'reasoning', delta: string): void {
+    const part = `${messageId} ${kind}`;
+    if (!this.startedParts.has(part)) {
+      this.startedParts.add(part);
+      this.step(sessionId, messageId, `session.${kind}.started`, { ordinal: 0 });
+    }
+    this.step(sessionId, messageId, `session.${kind}.delta`, { ordinal: 0, delta });
+  }
+
   say(sessionId: string, messageId: string, delta: string): void {
-    this.step(sessionId, messageId, 'session.text.delta', { ordinal: 0, delta });
+    this.addWords(sessionId, messageId, 'text', delta);
   }
 
   reason(sessionId: string, messageId: string, delta: string): void {
-    this.step(sessionId, messageId, 'session.reasoning.delta', { ordinal: 0, delta });
+    this.addWords(sessionId, messageId, 'reasoning', delta);
   }
 
   /** A tool call that now runs; resolves its id for {@link finishTool}. */

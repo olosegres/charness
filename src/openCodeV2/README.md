@@ -12,6 +12,8 @@ Built, on an instance with the activation file:
 - A message sent while a turn runs joins it. Esc and `/esc` interrupt it; no error line is posted.
 - Every permission the server asks is allowed once, a sub-agent's too.
 - A sub-agent keeps the topic busy until it ends; its text and tool lines show only under `/subagent full`.
+- The bot restarts, or its stream drops, in the middle of an answer or a thought: no word of it is lost or shown twice. Its rest comes
+  in one piece when the model finishes it; what follows streams as usual. One that also ended meanwhile is not shown yet.
 - Two topics of one folder have a conversation each.
 - The agent has the bot's send tools and scheduler by name, also after a server restart and an hour of silence. A tool server that
   does not connect holds a message back for 10 s at most.
@@ -91,7 +93,8 @@ Modules ready for the next parts, not wired yet:
   client retries a connection error that came before any answer, for a GET and for a POST that carries the bot's own id.
 - A turn: `session.inbox.delivered` (the bot's id) → steps with their text, reasoning and tool parts →
   `session.execution.succeeded | failed | interrupted`, the only end of a turn (`session.status` and `session.idle` are declared and
-  never sent). `session.text.ended` carries the whole part.
+  never sent). A text and a thought are announced (`session.text.started`, `session.reasoning.started`, with an `ordinal` in their
+  message) before their first words; their `ended` carries the whole part, also when an interrupt cut it short.
 - A sub-agent runs in the background: the `subagent` tool returns at once, the parent's execution ends, and the child's end puts its
   result into the parent's inbox, which starts another execution. The child is a session with `parentID`.
 - `POST …/interrupt?resume=false` ends the execution; a prompt posted with `resume: false` stays in the inbox.

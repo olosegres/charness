@@ -585,7 +585,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         }
         // A sub-agent's failure reaches the parent as its result.
         session.busyChildIds.delete(event.sessionId);
-        session.renderer.endChildTurn();
+        session.renderer.endChildTurn(event.sessionId);
         return;
       case 'inboxDelivered':
         if (isChild) return;
@@ -658,6 +658,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   /** The stream was down and has no replay: ask the server what runs, what still waits and what it asks. */
   private resyncSessions(): void {
     for (const session of this.sessions.values()) {
+      session.renderer.noteStreamGap();
       this.queueCall(session, (client) => this.resyncSession(client, session))
         .catch((error: unknown) => console.warn(`[OpenCode 2] ${keyToString(session.key)} could not be read after a reconnect:`, error instanceof Error ? error.message : error));
     }
