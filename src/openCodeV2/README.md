@@ -53,6 +53,8 @@ Built, on an instance with the activation file:
   its own. A used-up limit or a lost sign-in stops the turn and takes the bot's usual path (limit wait, next account or
   model, sign-in notice). A failed turn does too, after its one error line.
 - A turn that ends without any answer from the model is recovered as on OpenCode 1 (send again, fork, restart).
+- The server crashes: it is started again and the conversation goes on in the same session; one that cannot be started posts
+  the «server unavailable» line and closes the conversations, their unsent messages kept for the next resume.
 - A named login is refused with one line (its accounts come later).
 - The pinned binary is not at its managed path: the «server unavailable» line, the path in the log.
 
@@ -101,6 +103,8 @@ Modules ready for the next parts, not wired yet:
 - **Parked** (`isParked`): the person's Esc parks every message not yet taken in; a note into a running turn is parked from
   its start. A parked record starts nothing and is not unread input, or a topic with no next message would read as busy for
   good. The next message unparks the prompts.
+- **A restarted server that no longer has a session** drops it with a line; the bot keeps the saved id, so the next prompt
+  tries it once more and says if it cannot be resumed.
 - **The server outlives the bot**, so nothing stops it at shutdown; the next bot adopts it. Only a definite answer (another version,
   OpenCode 1, no OpenCode API, a refused password), another pin or a missing password replaces it at once; other settings, once it says
   that no session runs in it. A timeout, a refused connection or a 5xx is no answer: the start fails and is tried again, the process stays.

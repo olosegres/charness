@@ -109,6 +109,8 @@ export interface OpenCodeV2AdapterOptions {
   fallbackRenameGraceMs?: number;
   /** The wait before a turn with no end is read again; a test seam. */
   lostConfirmDelayMs?: number;
+  /** What runs the server; a test seam. */
+  createServer?: typeof createOpenCodeV2Server;
 }
 
 /** A topic's live session. */
@@ -199,7 +201,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.lostConfirmDelayMs = options.lostConfirmDelayMs ?? defaultLostConfirmDelayMs;
     this.promptStore = new OpenCodeV2PromptStore(resolveDataDir());
     this.botToolServer = new OpenCodeV2BotToolServer(options.toolServerWaitMs ?? defaultToolServerWaitMs);
-    this.server = createOpenCodeV2Server({ dataDirectory: resolveDataDir(), externalUrl: options.externalUrl, env: options.env });
+    this.server = (options.createServer ?? createOpenCodeV2Server)({
+      dataDirectory: resolveDataDir(),
+      externalUrl: options.externalUrl,
+      env: options.env,
+      onCrash: () => this.handleServerCrash(),
+    });
   }
 
   setDisplayPrefsReader(reader: DisplayPrefsReader): void {
@@ -925,6 +932,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.changedDuringResync = changed;
     let inboxIds: ReadonlySet<string>;
     let running: Record<string, unknown>;
+    let isTurnCut = false;
     try {
       if (await this.checkIsSessionGone(client, session.sessionId)) {
         this.dropLostSession(session);
@@ -939,6 +947,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       this.showMissedMessages(session, messages);
       const childIds = new Set([...children.map((child) => child.id), ...session.busyChildIds]);
       session.busyChildIds = new Set([...childIds].filter((childId) => (changed.has(childId) ? session.busyChildIds.has(childId) : childId in running)));
+      // A turn that stopped with no end written is one the server died in; a sub-agent's report starts such a turn with no prompt of the bot's.
+      isTurnCut = session.isExecutionRunning && !changed.has(session.sessionId) && !(session.sessionId in running) && messages[0]?.type === 'assistant';
       if (!changed.has(session.sessionId)) this.takeRunningState(session, session.sessionId in running);
       // What came from the history for a turn that is over goes out as its last words.
       if (!session.isExecutionRunning) session.renderer.endTurn();
@@ -955,7 +965,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       const permissions = await client.listPermissions(sessionId);
       for (const permission of permissions) await client.allowPermission(sessionId, permission.id);
     }
-    await this.reconcileInputs(client, session, inboxIds, session.sessionId in running);
+    const isPromptLost = await this.reconcileInputs(client, session, inboxIds, session.sessionId in running);
+    if ((isPromptLost || isTurnCut) && session.isActive) {
+      console.warn(`[OpenCode 2] ${keyToString(session.key)}: the server died in a turn, its reply is lost`);
+      this.emit('output', session.key, this.translate(session.key, () => t('openCodeServer.restartedSessionRestoredNotice')), { isComplete: true });
+    }
   }
 
   /**
@@ -1002,11 +1016,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     return { inboxIds, isSessionActive, historyIds, messages };
   }
 
-  /** Each saved input, by what the server shows of it (`promptTracking.ts`): all decided from one read, then acted on. */
-  private async reconcileInputs(client: OpenCodeV2Client, session: OpenCodeV2Session, inboxIds: ReadonlySet<string>, isSessionActive: boolean): Promise<void> {
+  /**
+   * Each saved input, by what the server shows of it (`promptTracking.ts`): all decided from one read, then acted on. `true`
+   * when a prompt's turn is one the server died in.
+   */
+  private async reconcileInputs(client: OpenCodeV2Client, session: OpenCodeV2Session, inboxIds: ReadonlySet<string>, isSessionActive: boolean): Promise<boolean> {
     // One still on its way is posted by the call that sent it.
     const inputs = session.inputs.list().filter((input) => input.isPosted);
-    if (inputs.length === 0) return;
+    if (inputs.length === 0) return false;
     const view = await this.readPromptView(client, session, inputs, inboxIds, isSessionActive);
     let decided = inputs.map((input) => ({ input, action: getOpenCodePromptAction(input, view) }));
     if (decided.some(({ action }) => action.kind === 'lost')) {
@@ -1047,10 +1064,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           break;
       }
     }
-    if (isReplyLost && session.isActive) {
-      console.warn(`[OpenCode 2] ${keyToString(session.key)}: the server died in a turn, its reply is lost`);
-      this.emit('output', session.key, this.translate(session.key, () => t('openCodeServer.restartedSessionRestoredNotice')), { isComplete: true });
-    }
+    return isReplyLost;
   }
 
   /** Whether the session's own turn runs, as the server says after a gap in the events. */
@@ -1073,6 +1087,21 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       if (checkIsOpenCodeV2Error(error, 404, 'SessionNotFoundError')) return true;
       throw error;
     }
+  }
+
+  /** The server the bot started died and is being started again; one that stays down ends every conversation. */
+  private handleServerCrash(): void {
+    this.server.ensure().catch(() => {
+      for (const [conversation, session] of this.sessions) {
+        this.emit('output', session.key, this.translate(session.key, () => t('agent.serverUnavailableNotice', { label: this.label })));
+        session.isActive = false;
+        session.renderer.dispose();
+        this.sessions.delete(conversation);
+        // What was saved stays: the conversation is resumed with it once a server is up.
+        this.emit('stopped', session.key);
+      }
+      this.closeEventStreamWhenUnused();
+    });
   }
 
   /**

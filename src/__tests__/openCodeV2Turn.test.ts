@@ -15,6 +15,7 @@ import * as path from 'node:path';
 import { t } from '../i18n';
 import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
 import type { OpenCodePromptRecord } from '../openCodeV2/promptTracking';
+import { createOpenCodeV2Server, type OpenCodeV2ServerOptions } from '../openCodeV2/openCodeV2Server';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { configureSchedulerMcpInjection, resetSchedulerMcpInjection } from '../scheduler/injection';
 import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
@@ -1357,5 +1358,52 @@ describe('a turn on OpenCode 2', () => {
     const changes = fake.requests.slice(before).filter((request) => request.method === 'POST').map((request) => request.path.split('/').at(-1));
     assert.deepEqual(changes, ['interrupt', 'prompt']);
     assert.equal(fake.inbox.at(-1)?.resume, true);
+  });
+
+  // — A server that dies —
+
+  test('a turn no prompt of the bot started, cut with the server, is said lost once', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    fake.activeSessionIds.add(sessionId);
+    emit('session.execution.started', sessionId);
+    step(sessionId, 'msg_a1', 'session.step.started');
+    await waitUntil(() => adapter.checkIsBusy(key), 'the turn runs');
+    store(sessionId, assistant('msg_a1', [textPart('half a re')], null));
+    fake.activeSessionIds.delete(sessionId);
+    await reconnectAndSettle(sessionId);
+    await reconnectAndSettle(sessionId);
+    assert.equal(countNotices(), 1);
+    assert.equal(adapter.checkIsBusy(key), false);
+  });
+
+  test('a crashed server that cannot be started again ends the conversations with one line each, their prompts kept', async () => {
+    let serverOptions: OpenCodeV2ServerOptions | undefined;
+    let isDown = false;
+    adapter = new OpenCodeV2Adapter({
+      externalUrl: fake.url,
+      env: botEnvironment,
+      toolServerWaitMs,
+      createServer: (options) => {
+        serverOptions = options;
+        const server = createOpenCodeV2Server(options);
+        return { ...server, ensure: () => (isDown ? Promise.reject(new Error('down')) : server.ensure()) };
+      },
+    });
+    const outputs: string[] = [];
+    let stoppedCount = 0;
+    adapter.on('output', (_topic: SessionKey, text: string) => outputs.push(text));
+    adapter.on('stopped', () => {
+      stoppedCount += 1;
+    });
+    const sessionId = await start();
+    adapter.sendInput(key, 'work');
+    await waitUntil(() => getPosts(sessionId).length === 1, 'the post');
+    isDown = true;
+    serverOptions?.onCrash?.();
+    await waitUntil(() => stoppedCount === 1, 'the conversation ends');
+    assert.deepEqual(outputs, [t('agent.serverUnavailableNotice', { label: 'OpenCode' })]);
+    assert.equal(adapter.checkIsActive(key), false);
+    assert.deepEqual(getSaved().map((entry) => entry.text), ['work']);
   });
 });
