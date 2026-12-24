@@ -18,6 +18,8 @@
  *   → text, a send of two messages, text · text, an album, text · text, a tool that ends before the bot could post its status line, text:
  *     each text is a message of its own, below what came before it
  *   → a text streamed in two parts with a pause and no tool in between stays ONE message
+ *   → a turn that leaves a background task running and ends — on a send with `end_turn`, on a send and the hidden closing phrase, on plain
+ *     text —, then the turn Claude starts by itself when the task is over: its text is a message of its own, below all of the ended turn
  *
  * The reminder is read where the agent reads it: the fake's log of the prompts it was written. Nothing leaves the machine.
  * The branches the flow cannot reach — an interrupted or failed turn, a message that opened the turn instead of joining it, the OpenCode
@@ -32,7 +34,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeAnsweredPhraseParts, fakeClaudeLogFileNames, fakeTextBeforeSend, fakeMidTurnAnswerText, fakeMidTurnHoldToken, getFakeMidTurnAnswerToken, getFakeTurnStepsToken, type FakeMidTurnAnswer, type FakeTurnStep } from './jiraE2e/fakeClaudeContract';
+import { fakeAnsweredPhraseParts, fakeClaudeBackgroundReleaseFileName, fakeClaudeLogFileNames, fakeTextBeforeSend, fakeMidTurnAnswerText, fakeMidTurnHoldToken, getFakeBackgroundTaskFinishedText, getFakeMidTurnAnswerToken, getFakeTurnStepsToken, type FakeMidTurnAnswer, type FakeTurnStep } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -51,6 +53,7 @@ import {
 import { makeSolidPng } from './e2e/solidPng';
 import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
+import { answeredViaMcpFinalText } from '../scheduler/sentReplyRule';
 import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
@@ -128,12 +131,17 @@ async function sendPlainMessageAfterTurn(label: string): Promise<void> {
 
 /**
  * Run a turn that is exactly `steps`, and resolve every message the bot has in the topic from it, in the topic's order: its text, or
- * `(photo)`. A next message's reply lands after anything the turn could still have posted.
+ * `(photo)`. A turn that leaves a background task running is followed by the one the task's end starts, once it is over. A next message's
+ * reply lands after anything these turns could still have posted.
  */
 async function runStepsTurn(label: string, steps: readonly FakeTurnStep[]): Promise<string[]> {
   const endedTurnsBefore = countEndedTurns();
   const promptMessageId = fakeTelegram.pushOperatorMessage(threadId, `${label} ${getFakeTurnStepsToken(steps)}`);
   await getCharness().waitFor(`the ${label} turn to end`, replyTimeoutMs, () => countEndedTurns() > endedTurnsBefore);
+  if (steps.some((step) => 'backgroundTask' in step)) {
+    fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeBackgroundReleaseFileName), '');
+    await getCharness().waitFor(`the turn after the ${label} task to end`, replyTimeoutMs, () => countEndedTurns() > endedTurnsBefore + 1);
+  }
   const nextReply = await topic.sendAndAwaitReply(`${label}9 a plain message`, `Working on ${label}9.`);
   return topic.listMessages()
     .filter((message) => message.message_id > promptMessageId && message.message_id < nextReply.message_id)
@@ -262,5 +270,17 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
   it('a text streamed in two parts with a pause and no tool in between stays one message', async () => {
     assert.deepEqual(await runStepsTurn('STEP-4', [{ text: 'The answer is long,' }, { pauseMs: textPartsGapMs }, { text: ' and it is one text.' }]),
       ['The answer is long, and it is one text.']);
+  });
+
+  it('the turn Claude starts by itself after one that ended on a send writes below what was sent, not into the text above it', async () => {
+    assert.deepEqual(await runStepsTurn('STEP-5', [{ text: 'Build started, here is the plan.' }, { backgroundTask: true }, { endingMessages: ['The plan.'] }]),
+      ['Build started, here is the plan.', 'The plan.', getFakeBackgroundTaskFinishedText('STEP-5')]);
+    assert.deepEqual(await runStepsTurn('STEP-6', [{ text: 'Tests started, here is the list.' }, { backgroundTask: true }, { messages: ['The list.'] }, { text: answeredViaMcpFinalText }]),
+      ['Tests started, here is the list.', 'The list.', getFakeBackgroundTaskFinishedText('STEP-6')]);
+  });
+
+  it('the turn Claude starts by itself after one that ended on plain text is a message of its own', async () => {
+    assert.deepEqual(await runStepsTurn('STEP-7', [{ backgroundTask: true }, { text: 'The build runs,' }, { pauseMs: textPartsGapMs }, { text: ' I will tell you.' }]),
+      ['The build runs, I will tell you.', getFakeBackgroundTaskFinishedText('STEP-7')]);
   });
 });

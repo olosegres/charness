@@ -175,8 +175,8 @@ export interface OutboundHints {
    */
   startsNewParagraph?: boolean;
   /**
-   * True when the agent did something else — called a tool — between its text before this one and this one, so this is a text of its own:
-   * it goes into a message below everything posted since, never onto the end of the text before it. Set by a backend that streams bare
+   * True when this is a text of its own — the agent called a tool since its text before this one, or this is an error line, not the agent's
+   * words: it goes into a message below everything posted since, never onto the end of the text before it. Set by a backend that streams bare
    * deltas (`AgentAdapter.outputsDeltas`), whose texts are continuations unless said otherwise.
    */
   startsNewMessage?: boolean;

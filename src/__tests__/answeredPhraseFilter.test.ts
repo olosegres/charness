@@ -202,6 +202,13 @@ describe('createAnsweredPhraseFilter: the posting path', () => {
     assert.deepEqual(hidden.map((item) => item.text), ['Answered via MCP.']);
   });
 
+  it('Claude deltas: an output that says it starts a new message is not glued to a held phrase: the phrase is hidden, the output posted', () => {
+    filter.accept(topic, 'Answered via MCP.', {}, markedDeltasContext);
+    filter.accept(topic, 'Claude error: something broke', { isFinal: true, startsNewMessage: true }, deltasContext);
+    assert.deepEqual(hidden.map((item) => item.text), ['Answered via MCP.']);
+    assert.deepEqual(delivered.map((item) => item.text), ['Claude error: something broke']);
+  });
+
   it('a held start that stays a start (a one-word reply «Answered») is posted when the hold runs out, as it is', () => {
     filter.accept(topic, 'Answered', { isContinuation: false }, tailsContext);
     mock.timers.tick(answeredPhraseHoldMs - 1);

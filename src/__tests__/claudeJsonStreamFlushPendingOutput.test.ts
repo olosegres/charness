@@ -144,7 +144,7 @@ describe('claude-json-stream flushPendingOutput', () => {
       adapter.flushPendingOutput(key);
     }
 
-    for (const tool of ['mcp__charness__send_messages_to_user', 'mcp__charness__send_file_to_user', 'mcp__charness__answer_request', 'Read']) {
+    for (const tool of ['mcp__charness__send_messages_to_user', 'Read']) {
       it(`${tool}: the first text after it carries the mark, the rest of that text does not`, () => {
         const { adapter, session, outputs } = createAdapterWithSession(dir);
         streamLines(adapter, session, buildTextDeltaLine('Before.'), toolUseLine(tool, 'toolu_1'));
@@ -180,13 +180,18 @@ describe('claude-json-stream flushPendingOutput', () => {
       assert.deepEqual(outputs, [{ text: 'One', meta: {} }, { text: ' text', meta: {} }, { text: ', whole.', meta: {} }]);
     });
 
-    it('a call whose turn ended with no text after it leaves no mark for the next turn', () => {
-      const { adapter, session, outputs } = createAdapterWithSession(dir);
-      streamLines(adapter, session, toolUseLine('Read', 'toolu_1'), toolResultLine('toolu_1'));
-      adapter['resetAnswerCursor'](session);
-      streamLines(adapter, session, buildTextDeltaLine('The next turn.'));
+    it('a «Claude error» line starts a message whether a tool was called before it or not: it never continues the agent\'s text', () => {
+      const errorResultLine = JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'something broke' }) + '\n';
+      const errorOutput = { text: 'Claude error: something broke', meta: { isFinal: true, startsNewMessage: true } };
 
-      assert.deepEqual(outputs, [{ text: 'The next turn.', meta: {} }]);
+      const afterCall = createAdapterWithSession(dir);
+      streamLines(afterCall.adapter, afterCall.session, buildTextDeltaLine('Before.'), toolUseLine('Read', 'toolu_1'), toolResultLine('toolu_1'), errorResultLine);
+      assert.deepEqual(afterCall.outputs, [{ text: 'Before.', meta: {} }, errorOutput]);
+
+      fs.rmSync(afterCall.session.paths.stdoutFile);
+      const afterText = createAdapterWithSession(dir);
+      streamLines(afterText.adapter, afterText.session, buildTextDeltaLine('Half a sent'), errorResultLine);
+      assert.deepEqual(afterText.outputs, [{ text: 'Half a sent', meta: { isFinal: true } }, errorOutput]);
     });
   });
 

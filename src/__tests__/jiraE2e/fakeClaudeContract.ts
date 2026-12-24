@@ -754,9 +754,19 @@ export function getFakeMidTurnAnswerToken(answer: FakeMidTurnAnswer): string {
 /**
  * One step of a turn that a prompt scripts ({@link getFakeTurnStepsToken}): `text` — a text delta; `tool` — a call of a tool that ends at
  * once (its `tool_use` and `tool_result` lines); `messages` / `files` — a real call of `send_messages_to_user` / `send_file_to_user`
- * between its two lines, as the real CLI writes them; `pauseMs` — silence.
+ * between its two lines, as the real CLI writes them; `endingMessages` — the same send with `end_turn: true`: the turn's last step, whose
+ * `result` is empty as the real one's after the end-turn hook; `backgroundTask` — a task that outlives the turn: once the test writes
+ * {@link fakeClaudeBackgroundReleaseFileName} the CLI starts a turn by itself ({@link getFakeBackgroundTaskFinishedText}); `pauseMs` —
+ * silence.
  */
-export type FakeTurnStep = { text: string } | { tool: string } | { messages: string[] } | { files: string[] } | { pauseMs: number };
+export type FakeTurnStep =
+  | { text: string }
+  | { tool: string }
+  | { messages: string[] }
+  | { endingMessages: string[] }
+  | { files: string[] }
+  | { backgroundTask: true }
+  | { pauseMs: number };
 
 /**
  * The token of a prompt (of a turn without a request) whose turn is exactly `steps`, in order; its `result` repeats the last text, as the

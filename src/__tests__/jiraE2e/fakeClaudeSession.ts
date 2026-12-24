@@ -112,6 +112,7 @@ import { workerWatchArmedFileName, workerWatchCheckCommand, workerWatchStatusArg
 import { readClaudeTranscriptContent } from '../../utils/claudeTranscriptContent';
 import { checkIsClaudeSkillsReattachCarried } from '../../utils/claudeCodeVersion';
 import { claudeSessionStateEventsVariableName } from '../../utils/jsonStreamHost';
+import { sendEndTurnArgumentName } from '../../scheduler/sentReplyRule';
 import { midTurnAnswerReminderPrompt } from '../../utils/midTurnAnswerWatch';
 import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
 
@@ -1097,9 +1098,9 @@ async function waitTurnWork(content: string): Promise<void> {
 
 /**
  * The background task a `background-notify` turn leaves running: listed now, ended once the test writes the release
- * file — then the task's own turn is queued like any other.
+ * file — then the task's own turn is queued like any other, silent for `turnLatencyMs` before its first output.
  */
-function startNotifyingBackgroundTask(argv: readonly string[], sessionId: string, issueKey: string): void {
+function startNotifyingBackgroundTask(argv: readonly string[], sessionId: string, issueKey: string, turnLatencyMs = fakeNotificationTurnLatencyMs): void {
   const taskId = `fake-notify-${randomUUID().slice(0, 8)}`;
   // Lower case on purpose: a note naming the task must not read as a label (`issueKeyRe`) in a later prompt.
   const description = getFakeBackgroundTaskDescription(issueKey);
@@ -1111,7 +1112,7 @@ function startNotifyingBackgroundTask(argv: readonly string[], sessionId: string
     if (!fs.existsSync(releasePath)) return;
     clearInterval(poll);
     fs.rmSync(releasePath, { force: true });
-    turnChain = turnChain.then(() => runBackgroundTaskTurn(argv, sessionId, taskId, description, issueKey));
+    turnChain = turnChain.then(() => runBackgroundTaskTurn(argv, sessionId, taskId, description, issueKey, turnLatencyMs));
   }, backgroundReleasePollMs);
 }
 
@@ -1169,13 +1170,16 @@ async function runMidTurnTurn(argv: readonly string[], sessionId: string, conten
   endTurn(sessionId, answer === 'text' ? fakeMidTurnAnswerText : buildStreamText(issueKey, content));
 }
 
+/** How long the turn after a scripted turn's background task is silent before its text: nothing of those steps depends on it. */
+const scriptedStepsTaskTurnLatencyMs = 300;
+
 /** The turn a `[fake-steps:…]` token scripts (`getFakeTurnStepsToken`): nothing but its steps, then the end that repeats the last text. */
 async function runScriptedStepsTurn(argv: readonly string[], sessionId: string, issueKey: string, encodedSteps: string): Promise<void> {
   const steps: FakeTurnStep[] = JSON.parse(decodeURIComponent(encodedSteps));
   const server = getBotMcpServer(argv);
   if (!server) throw new Error('fake-steps needs the bot MCP server in --mcp-config');
-  const sendAsAgent = async (tool: string, argumentName: string, values: string[]): Promise<void> => {
-    const outcome = await callBotToolAsAgent(server, sessionId, tool, { [argumentName]: values });
+  const sendAsAgent = async (tool: string, argumentName: string, values: string[], otherArguments: Record<string, boolean> = {}): Promise<void> => {
+    const outcome = await callBotToolAsAgent(server, sessionId, tool, { [argumentName]: values, ...otherArguments });
     appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool, args: { [argumentName]: values.join(' | ') }, outcome });
   };
   let lastText = '';
@@ -1189,8 +1193,13 @@ async function runScriptedStepsTurn(argv: readonly string[], sessionId: string, 
       writeStdout({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'done' }] }, parent_tool_use_id: null, session_id: sessionId });
     } else if ('messages' in step) {
       await sendAsAgent(sendMessagesToolName, 'messages', step.messages);
+    } else if ('endingMessages' in step) {
+      await sendAsAgent(sendMessagesToolName, 'messages', step.endingMessages, { [sendEndTurnArgumentName]: true });
+      lastText = '';
     } else if ('files' in step) {
       await sendAsAgent(fileSendToolName, 'paths', step.files);
+    } else if ('backgroundTask' in step) {
+      startNotifyingBackgroundTask(argv, sessionId, issueKey, scriptedStepsTaskTurnLatencyMs);
     } else {
       await new Promise<void>((resolve) => setTimeout(resolve, step.pauseMs));
     }
@@ -1216,7 +1225,7 @@ async function streamClosingText(text: string): Promise<void> {
 }
 
 /** A finished background task: its end, then the turn the CLI starts for it, whose first output waits out the API round-trip. */
-async function runBackgroundTaskTurn(argv: readonly string[], sessionId: string, taskId: string, description: string, issueKey: string): Promise<void> {
+async function runBackgroundTaskTurn(argv: readonly string[], sessionId: string, taskId: string, description: string, issueKey: string, turnLatencyMs: number): Promise<void> {
   writeStdout({ type: 'system', subtype: 'task_updated', session_id: sessionId, task_id: taskId, patch: { status: 'completed', end_time: Date.now() } });
   writeStdout({ type: 'system', subtype: 'task_notification', session_id: sessionId, task_id: taskId, status: 'completed', output_file: path.join(getStateDir(), `${taskId}.output`), summary: `Background command "${description}" completed (exit code 0)` });
   runningNotifyingTasks = runningNotifyingTasks.filter((task) => task.task_id !== taskId);
@@ -1230,7 +1239,7 @@ async function runBackgroundTaskTurn(argv: readonly string[], sessionId: string,
     writeTurnStart(argv, sessionId);
   }
   writeStdout({ type: 'system', subtype: 'status', status: 'requesting', session_id: sessionId });
-  await new Promise((resolve) => setTimeout(resolve, fakeNotificationTurnLatencyMs));
+  await new Promise((resolve) => setTimeout(resolve, turnLatencyMs));
   const text = getFakeBackgroundTaskFinishedText(issueKey);
   recordTranscriptMessage(sessionId, `<task-notification>${taskId}</task-notification>`);
   appendJsonLine(fakeClaudeLogFileNames.turns, { requestId: null, issueKey, origin: 'task-notification', isRequestPrompt: false, isPlainTextHidden: false, supersededRequestIds: [], turnCount: 1, pid: process.pid });

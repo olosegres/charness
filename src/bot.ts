@@ -297,7 +297,7 @@ import { renderAgentFrame, renderAgentHtml, type AgentFrame } from './connectors
 import { splitMessage, MAX_MESSAGE_LEN } from './connectors/telegram/messageSplit';
 import { buildFoldedMessage } from './connectors/telegram/foldedMessage';
 import { unpinMessagesReportingRetryable } from './connectors/telegram/unpinMessages';
-import { addPendingOutput, checkHasPendingOutput, checkShouldMarkNewMessageAfterTurnEnd, getNewestPendingSeq, getOutputFlushPlan } from './connectors/telegram/outputFlushPlan';
+import { addPendingOutput, checkHasPendingOutput, getNewestPendingSeq, getOutputFlushPlan } from './connectors/telegram/outputFlushPlan';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
 import { checkIsTelegramFailureRetryable, getFailedSendOutcome, getSendFailureReason } from './connectors/telegram/telegramFailureRetry';
 import { callTelegramAtBoot } from './connectors/telegram/bootTelegramCall';
@@ -6812,9 +6812,10 @@ function noteSkillsGivenTwiceOf(key: SessionKey, skills: SkillGivenTwice[]): voi
  * the stop already on the transition queue and runs after it. Keep it that way — an await ahead of the queueing
  * would let that ensure run beside the stop and forward to the process it ends.
  *
- * It is also where the next turn's boundary is marked when a prompt was forwarded before this turn ended
- * (`checkShouldMarkNewMessageAfterTurnEnd`): the adapter emits the turn's closing text synchronously BEFORE this event,
- * and the group transport queues it in the same tick, so the mark set here is the one the next turn's first text takes.
+ * It is also where the next turn's boundary is marked: two turns never share a message. The adapter emits the turn's closing text
+ * synchronously BEFORE this event and the group transport queues it in the same tick, so that text never takes the mark set here; the
+ * next turn's first text does. The forward of a prompt marks too, but not enough: forwarded into a running turn, its mark is spent by
+ * that turn's closing text; and a turn Claude starts by itself (a background task ended, its own cron job fired) has no forward at all.
  */
 function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
   // A real model answer proves its account's login works: a refusal of it the process started after ends here, and the wake queue looks again.
@@ -6833,10 +6834,9 @@ function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
   noteThreadTurnContext(key, turnEnd);
   topicIndicator.requestRefresh(key);
   const adapter = getThreadAdapter(key);
-  // The boundary of the next turn, reported by the adapter: the turn's closing text was queued before this event (the adapter emits it first,
-  // in the same tick), so a mark the forward of the next prompt set earlier is spent by now. Input still on its way is that turn's — after a
-  // turn that ended in an error too.
-  if (checkIsTelegramKey(key) && checkShouldMarkNewMessageAfterTurnEnd({ outputsDeltas: adapter.outputsDeltas === true, hasInputOnItsWay: turnEnd.hasInputOnItsWay })) markNeedsNewMessage(key);
+  // The closing text is queued by now (`answeredPhraseFilter.settle` above included): whatever text comes next is another turn's. Only an
+  // adapter whose output is deltas needs it — one that marks its continuations itself says where a message starts.
+  if (checkIsTelegramKey(key) && adapter.outputsDeltas === true) markNeedsNewMessage(key);
   if (adapter.name === claudePerTurnAdapterName && !checkIsDeferredCompactionArmed(key) && !adapter.checkIsWorking?.(key)) {
     void suspendThreadSession(key).catch((e) =>
       console.warn(`[lifecycle] the per-turn stop of ${keyToString(key)} failed:`, e instanceof Error ? e.message : e),

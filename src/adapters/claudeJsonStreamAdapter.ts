@@ -393,8 +393,9 @@ export interface StreamSession {
   /** Answer text of the turn in progress has been emitted (so far); persisted with the tail offset for an adopt, cleared with the cursor. */
   isAnswerEmittedInTurn: boolean;
   /**
-   * The agent called a tool since its last text of the turn: the next text is a message of its own (`OutboundHints.startsNewMessage`),
-   * whether or not the bot got to show the call. In memory only: a restarted bot starts a new message anyway.
+   * The agent called a tool since its last text: the next text is a message of its own (`OutboundHints.startsNewMessage`), whether or not
+   * the bot got to show the call. In memory only: a restarted bot starts a new message anyway. Not cleared at a turn's end, where the bot
+   * marks the boundary itself (`handleAgentTurnEnded`).
    */
   isNewMessageDue: boolean;
   /**
@@ -1828,7 +1829,6 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     session.emittedLength = 0;
     session.isAnswerCursorUnknown = false;
     session.isAnswerEmittedInTurn = false;
-    session.isNewMessageDue = false;
   }
 
   sendSignal(key: SessionKey, _signal: string): void {
@@ -2576,7 +2576,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
         return;
       }
       const emitted = this.maybeEmitApiError(session, action.errorText, apiErrorCode);
-      if (!emitted) this.emit('output', session.key, `Claude error: ${action.errorText}`, { isFinal: true });
+      if (!emitted) this.emit('output', session.key, `Claude error: ${action.errorText}`, { isFinal: true, startsNewMessage: true });
       return;
     }
 

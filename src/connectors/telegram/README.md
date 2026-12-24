@@ -74,13 +74,13 @@ longer answer, or with more after it, is posted untouched. Sub-agent chunks and 
   drops what it keeps, logged) and drops only the pending status frame (`utils/clearStatusCoalescer.ts`).
   The boundary of a turn is the adapter's to report: a forwarded prompt marks that the next text opens a message of its
   own, but a prompt forwarded before its predecessor turn ended sets the mark early and that turn's closing text spends
-  it, so the turn's end (`handleAgentTurnEnded`) marks it again when input is still on its way - the adapter's reading,
-  taken before the turn end is applied and carried on the `turnEnded` event, so also after a turn that ended in an error
-  (`checkShouldMarkNewMessageAfterTurnEnd`, only for an adapter whose output is deltas). Without it the next turn's
-  first text, a delta continuation, was appended to the closing words by an edit.
+  it, and a turn Claude starts by itself (a background task ended, its own cron job fired) has no prompt of ours at all. So
+  every end of a turn marks it (`handleAgentTurnEnded`, for an adapter whose output is deltas; one that ended in an error too),
+  after the ending turn's closing text was queued. Without it the next turn's first text, a delta continuation, was appended to
+  the ended turn's last text by an edit - above what that turn had sent after it.
   Within a turn, a text the agent writes after a tool call is a message of its own, below whatever was posted since: json-stream
-  marks the first text after a call (`OutboundHints.startsNewMessage`), and `deliverAgentOutput` starts a message for it. A «🔧»
-  line on screen when the text arrives still does the same (the only sign the tmux scrape gives), but it is not relied on: the
+  marks the first text after a call, and every «Claude error» line (`OutboundHints.startsNewMessage`), and
+  `deliverAgentOutput` starts a message for it. A «🔧» line on screen when the text arrives still does the same (the only sign the tmux scrape gives), but it is not relied on: the
   line of a tool that ended at once is never posted, and a send's is taken down before its messages go out.
 - **dm** — a live "cursor": ONE accumulating native `sendMessageDraft` holds the whole current reply and is
   FINALIZED to a permanent `sendMessage` on boundaries (idle, 4096 overflow, `isFinal`, a new response, status,

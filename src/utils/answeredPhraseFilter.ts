@@ -146,7 +146,8 @@ export function createAnsweredPhraseFilter<K>(ports: AnsweredPhraseFilterPorts<K
   function accept(key: K, text: string, meta: OutboundHints | undefined, context: AnsweredPhraseOutputContext): void {
     const keyId = ports.getKeyId(key);
     const held = heldTexts.get(keyId);
-    const isContinuing = getGroupDeltaContinuation(meta?.isContinuation === true, context.isDeltaStream, meta?.startsNewParagraph === true);
+    const isContinuing = meta?.startsNewMessage !== true
+      && getGroupDeltaContinuation(meta?.isContinuation === true, context.isDeltaStream, meta?.startsNewParagraph === true);
     // A one-shot block is whole: what was held before it is settled, and the block itself is hidden or posted at once.
     if (meta?.isComplete) {
       if (held) release(keyId, held);
