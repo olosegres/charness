@@ -42,7 +42,7 @@ import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveM
 import { getSubagentPartAction } from '../utils/subagentRender';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { defaultToolServerWaitMs, OpenCodeV2BotToolServer } from './botToolServer';
-import { checkIsOpenCodeV2Error, checkIsOpenCodeV2Refusal, type OpenCodeV2Client, type OpenCodeV2Message, type OpenCodeV2ModelInfo, type OpenCodeV2ModelRef, type OpenCodeV2SessionInfo } from './client';
+import { checkIsOpenCodeV2Error, checkIsOpenCodeV2Refusal, OpenCodeV2HttpError, type OpenCodeV2Client, type OpenCodeV2Message, type OpenCodeV2ModelInfo, type OpenCodeV2ModelRef, type OpenCodeV2SessionInfo } from './client';
 import { getFirstOpenCodeV2CallTokens, getOpenCodeV2ContextUsedTokens } from './contextTokens';
 import { classifyOpenCodeV2Error, classifyOpenCodeV2Event, type OpenCodeV2BotEvent, type OpenCodeV2StructuredError } from './events';
 import { OpenCodeV2EventStream } from './eventStream';
@@ -345,6 +345,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         });
         this.restoreSavedWork(session);
         this.detachOtherOwners(conversation, sessionId);
+        // Only a person's pick: at a bot start two topics may still name one conversation, and which is come back to first says nothing.
+        if (options?.isWithRecentContext) this.detachSleepingOwners(conversation, sessionId);
         this.sessions.set(conversation, session);
       } finally {
         this.startingCount -= 1;
@@ -408,7 +410,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
   }
 
-  /** A conversation is one topic's: another that holds it lets go without stopping its turn. */
+  /**
+   * A conversation is one topic's: another that holds it lets go without stopping its turn. What that turn has not read yet goes
+   * nowhere: it would run in the topic that took the conversation.
+   */
   private detachOtherOwners(conversation: string, sessionId: string): void {
     for (const [other, session] of this.sessions) {
       if (other === conversation || session.sessionId !== sessionId) continue;
@@ -419,8 +424,32 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       this.sessions.delete(other);
       // The conversation is no longer this topic's: nothing of it is posted again from here.
       this.promptStore.remove(session.key);
+      const unread = session.inputs.listUndelivered();
+      for (const record of unread) void this.deleteFromInbox(record);
+      this.reportLostMessages(session.key, unread);
       this.emit('stopped', session.key);
     }
+  }
+
+  /** {@link detachOtherOwners} for the topics where the conversation is asleep: only what is saved of it is theirs. */
+  private detachSleepingOwners(conversation: string, sessionId: string): void {
+    for (const key of this.promptStore.listTopicsWith(sessionId)) {
+      if (keyToString(key) === conversation) continue;
+      const { records, runningChildren } = this.promptStore.load(key);
+      const lost = records.filter((record) => record.sessionId === sessionId);
+      this.promptStore.save(key, {
+        records: records.filter((record) => record.sessionId !== sessionId),
+        runningChildren: runningChildren.filter((child) => child.parentSessionId !== sessionId),
+      });
+      for (const record of lost) void this.deleteFromInbox(record);
+      this.reportLostMessages(key, lost);
+    }
+  }
+
+  /** The conversation left the topic, or is gone, with these in it: the bot tells the person whose they are. */
+  private reportLostMessages(key: SessionKey, records: readonly OpenCodePromptRecord[]): void {
+    const texts = records.filter((record) => record.isFromPerson).map((record) => record.text);
+    if (texts.length > 0) this.emit('messagesLost', key, texts);
   }
 
   /** The copy holds what the model had read; what it had not goes along, to wait for the next prompt there. */
@@ -525,15 +554,33 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     await Promise.all(records.filter((record) => record.sessionId !== keptSessionId).map((record) => this.deleteFromInbox(record)));
   }
 
-  /** Never rejects: one that stays costs the others nothing. */
+  /** Never rejects: one that stays costs the others nothing, and goes ahead of the next prompt ({@link deleteLeftBehind}). */
   private async deleteFromInbox({ sessionId, messageId }: OpenCodePromptRecord): Promise<void> {
-    try {
-      await this.sessionCalls.run(sessionId, async () => {
+    await this.sessionCalls.run(sessionId, async () => {
+      try {
         const { client } = await this.connect();
         await client.deleteInboxItem(sessionId, messageId);
-      });
-    } catch (error) {
-      console.warn(`[OpenCode 2] ${messageId} could not be taken off the server:`, error instanceof Error ? error.message : error);
+      } catch (error) {
+        console.warn(`[OpenCode 2] ${messageId} could not be taken off the server:`, error instanceof Error ? error.message : error);
+        if (!checkIsOpenCodeV2Refusal(error)) this.promptStore.addLeftBehind(sessionId, messageId);
+      }
+    });
+  }
+
+  /**
+   * What was given up while the server could not take it back: a turn would read it. Thrown when the server does not answer: the prompt
+   * waits with it. An answer that is an error holds no prompt up.
+   */
+  private async deleteLeftBehind(client: OpenCodeV2Client, sessionId: string): Promise<void> {
+    for (const messageId of this.promptStore.loadLeftBehind(sessionId)) {
+      try {
+        await client.deleteInboxItem(sessionId, messageId);
+      } catch (error) {
+        if (!(error instanceof OpenCodeV2HttpError)) throw error;
+        console.warn(`[OpenCode 2] ${messageId} is still on the server:`, error.message);
+        if (!checkIsOpenCodeV2Refusal(error)) continue;
+      }
+      this.promptStore.deleteLeftBehind(sessionId, messageId);
     }
   }
 
@@ -609,9 +656,17 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   }
 
   dropUnreadInputs(key: SessionKey, fragment = ''): boolean {
-    const session = this.sessions.get(keyToString(key));
-    const dropped = this.listUnreadRecords(key).filter((record) => record.text.includes(fragment));
+    return this.dropInputs(key, this.listUnreadRecords(key).filter((record) => record.text.includes(fragment)));
+  }
+
+  dropKeptInputs(key: SessionKey, fragment = ''): boolean {
+    return this.dropInputs(key, this.listKeptRecords(key).filter((record) => record.text.includes(fragment)));
+  }
+
+  /** Whether a person's message is among them. */
+  private dropInputs(key: SessionKey, dropped: readonly OpenCodePromptRecord[]): boolean {
     if (dropped.length === 0) return false;
+    const session = this.sessions.get(keyToString(key));
     if (session) {
       for (const { messageId } of dropped) {
         session.midTurnWatch.disarm(messageId);
@@ -699,6 +754,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private async postInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput): Promise<void> {
     // A note joins the turn that runs, as it runs.
     if (session.isActive && !input.isNote) await this.prepareTurn(client, session);
+    await this.deleteLeftBehind(client, session.sessionId);
     // Given up meanwhile, or its conversation is.
     if (!session.isActive || session.inputs.get(input.messageId) !== input) return;
     input.isPosted = true;
@@ -1445,6 +1501,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
     // An event that came meanwhile may have ended it.
     const checkIsStillSaved = (input: OpenCodeV2SessionInput) => session.isActive && session.inputs.get(input.messageId) === input;
+    // What an older turn left without an answer, the next one had before it: only the newest prompt read can still miss its own.
+    const newestRead = decided.filter(({ input, action }) => !input.isNote && (action.kind === 'over' || action.kind === 'lost' || view.historyIds.has(input.messageId))).at(-1);
+    const newestEndId = newestRead?.action.kind === 'over' ? newestRead.action.endId : null;
     const endedTurns = new Map<string, { action: Extract<OpenCodePromptAction, { kind: 'over' }>; isUnanswered: boolean }>();
     const toPost: OpenCodeV2SessionInput[] = [];
     for (const { input, action } of decided) {
@@ -1484,7 +1543,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     for (const { action, isUnanswered } of endedTurns.values()) {
       if (!session.isActive) break;
       if (action.outcome === 'failed' && getFailureMessage(action.error) !== session.heardFailure) this.reportTurnFailure(session, action.error, action.model);
-      if (action.outcome === 'succeeded' && isUnanswered) this.reportNoResponse(session);
+      if (action.outcome === 'succeeded' && isUnanswered && action.endId === newestEndId) this.reportNoResponse(session);
     }
     this.tellLostReply(session);
     // A limit found above parks what waits: one the inbox holds is left there.
@@ -1544,6 +1603,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.renderer.dispose();
     this.sessions.delete(conversation);
     this.promptStore.remove(session.key);
+    this.reportLostMessages(session.key, session.inputs.listUndelivered());
     this.emit('closed', session.key);
     this.closeEventStreamWhenUnused();
   }

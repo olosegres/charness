@@ -7,23 +7,25 @@
 
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { getEndedConversationReading, getHandedOverConversationReading, takeBackSleepingRequestMessages, takeBackStuckConversationMessages } from '../requests/conversationEnd';
+import { getEndedConversationReading, getHandedOverConversationReading, getRequestIdsOfMessages, takeBackSleepingRequestMessages, takeBackReplacedConversationMessages } from '../requests/conversationEnd';
 
 const key = { platform: 'telegram', space: '-1001111111111', thread: '7' } as const;
 const reached = new Set(['reached1']);
 
-/** A backend that keeps these messages no turn has read. */
-function createKeeper(messages: Array<{ text: string; isFromPerson: boolean }>) {
+/** A backend that keeps these messages, `isRead` by a turn that is not over. */
+function createKeeper(messages: Array<{ text: string; isFromPerson: boolean; isRead?: boolean }>) {
   const kept = [...messages];
+  const drop = (fragment: string, isWithRead: boolean) => {
+    const dropped = kept.filter((message) => message.text.includes(fragment) && (isWithRead || !message.isRead));
+    for (const message of dropped) kept.splice(kept.indexOf(message), 1);
+    return dropped.some((message) => message.isFromPerson);
+  };
   return {
     kept,
-    checkHasUnreadMessage: () => kept.some((message) => message.isFromPerson),
+    checkHasUnreadMessage: () => kept.some((message) => message.isFromPerson && !message.isRead),
     checkIsInputKept: (_key: unknown, fragment: string) => kept.some((message) => message.text.includes(fragment)),
-    dropUnreadInputs: (_key: unknown, fragment = '') => {
-      const dropped = kept.filter((message) => message.text.includes(fragment));
-      for (const message of dropped) kept.splice(kept.indexOf(message), 1);
-      return dropped.some((message) => message.isFromPerson);
-    },
+    dropUnreadInputs: (_key: unknown, fragment = '') => drop(fragment, false),
+    dropKeptInputs: (_key: unknown, fragment = '') => drop(fragment, true),
   };
 }
 
@@ -53,9 +55,16 @@ describe('the messages no turn has read when a conversation ends', () => {
 
   test('stuck and replaced by a blank one, only the requests whose message goes with it are to be closed', () => {
     const keeper = createKeeper([{ text: '[request lost1] and this', isFromPerson: true }, { text: '[request run1] a scheduled run', isFromPerson: false }]);
-    assert.deepEqual(takeBackStuckConversationMessages(key, keeper, ['stuck1', 'lost1', 'run1']), { lostRequestIds: ['lost1'], isMessageLost: true });
-    assert.deepEqual(takeBackStuckConversationMessages(key, createKeeper([{ text: 'no request stands for it', isFromPerson: true }]), ['stuck1']), { lostRequestIds: [], isMessageLost: true });
-    assert.deepEqual(takeBackStuckConversationMessages(key, createKeeper([]), ['stuck1']), { lostRequestIds: [], isMessageLost: false });
+    assert.deepEqual(takeBackReplacedConversationMessages(key, keeper, ['stuck1', 'lost1', 'run1']), { lostRequestIds: ['lost1'], isMessageLost: true });
+    assert.deepEqual(takeBackReplacedConversationMessages(key, createKeeper([{ text: 'no request stands for it', isFromPerson: true }]), ['stuck1']), { lostRequestIds: [], isMessageLost: true });
+    const justRead = createKeeper([{ text: '[request read1] and this', isFromPerson: true, isRead: true }]);
+    assert.deepEqual(takeBackReplacedConversationMessages(key, justRead, ['stuck1', 'read1']), { lostRequestIds: ['read1'], isMessageLost: true }, 'its turn ends with the conversation, unanswered');
+    assert.deepEqual(takeBackReplacedConversationMessages(key, createKeeper([]), ['stuck1']), { lostRequestIds: [], isMessageLost: false });
+  });
+
+  test('gone with a conversation the backend lost or gave away, a message closes the request it names', () => {
+    assert.deepEqual(getRequestIdsOfMessages(['[request lost1] and this', 'no request stands for it'], ['stuck1', 'lost1']), ['lost1']);
+    assert.deepEqual(getRequestIdsOfMessages([], ['stuck1']), []);
   });
 
   test('a backend that keeps no such message leaves the engine\'s reading as it is', () => {
@@ -63,6 +72,6 @@ describe('the messages no turn has read when a conversation ends', () => {
     assert.deepEqual(getEndedConversationReading(key, {}, reached), expected);
     assert.deepEqual(getHandedOverConversationReading(key, {}, reached, ['one']), expected);
     assert.deepEqual(takeBackSleepingRequestMessages(key, {}, reached, ['one']), expected);
-    assert.deepEqual(takeBackStuckConversationMessages(key, {}, ['one']), { lostRequestIds: [], isMessageLost: false });
+    assert.deepEqual(takeBackReplacedConversationMessages(key, {}, ['one']), { lostRequestIds: [], isMessageLost: false });
   });
 });

@@ -11,6 +11,10 @@
  *   → the same in a topic whose messages are requests (`/verbosity answers`): their requests close, so the waiting message is told
  *     as not read, and never runs
  *   → `/quit` while it sleeps with a waiting message: told too, and OpenCode no longer holds it
+ *   → the server loses a sleeping conversation with a waiting message: the next message says that it could not be resumed, tells
+ *     the lost message and goes to a new conversation
+ *   → another topic of the folder picks the conversation in `/sessions` while a message waits in it: the topic that loses it is
+ *     told, the message's request closes, and it does not run in the other topic
  *
  * Nothing leaves the machine.
  */
@@ -20,10 +24,12 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { enDict } from '../i18n/en';
+import { assertOnceSaved, readPersistedState } from './e2e/fallbackFlowKit';
 import { OpenCodeV2Flow } from './openCodeE2e/openCodeV2FlowKit';
 import type { TopicDriver } from './telegramE2e/topicDriver';
 
 const threadId = 183;
+const pickingThreadId = 184;
 const folder = 'ocv2-sleep';
 const asleepTitle = '💤 Asleep. Your next message wakes the agent.';
 const sleepNoteStart = '[charness] The operator put this topic to sleep with /sleep at ';
@@ -157,5 +163,50 @@ describe('/sleep on OpenCode 2 end to end: built charness, fake Bot API, fake Op
     await topic.sendAndAwaitReply('/quit', enDict['agent.sleeping_released']);
     await flow.waitFor('the second line about a message', () => countNotReadLines() === 2);
     await flow.waitFor('the message to leave OpenCode\'s inbox', () => listInboxTexts().length === 0);
+  });
+
+  it('a sleeping conversation the server lost with a message waiting: the next message says both and goes to a new one', async () => {
+    await topic.sendAndAwaitReply('/opencode', 'ready in');
+    sessionId = await flow.beginTurn(threadId, 'TASK-11 the last chapter');
+    await flow.sendPrompt(threadId, 'TASK-12 and the index');
+    await sleepOverRunningTurn();
+    const lostId = sessionId;
+    flow.fake.sessions.splice(flow.fake.sessions.findIndex((session) => session.id === lostId), 1);
+    flow.fake.inbox.length = 0;
+
+    sessionId = await flow.beginTurn(threadId, 'TASK-13 are you there');
+    assert.notEqual(sessionId, lostId);
+    await topic.waitForMessage('the «could not resume» line', (message) => message.text.startsWith(enDict['agent.resume_failed_fresh'].split('{')[0]));
+    await flow.waitFor('the line about the lost message', () => countNotReadLines() === 3);
+    await answer('msg_a13', 'I am here.');
+    assert.equal(countPrompts('TASK-12'), 1, 'it is not in the new conversation');
+    assert.equal(countNotReadLines(), 3);
+  });
+
+  it('another topic picks the conversation while a message waits in it: the losing topic is told, once, and it runs nowhere', async () => {
+    await topic.sendAndAwaitReply('/verbosity answers', 'This topic shows:');
+    await flow.beginTurn(threadId, 'TASK-14 translate it');
+    await flow.sendPrompt(threadId, 'TASK-15 and proofread');
+    const picking = flow.createDriver(pickingThreadId);
+    await picking.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
+    await picking.sendAndAwaitReply('/opencode', 'ready in');
+    flow.fakeTelegram.pushOperatorMessage(pickingThreadId, '/sessions');
+    const list = await picking.waitForMessage('the session list', (message) => picking.getKeyboardData(message).flat().includes('resume_0'));
+    // The list is the server's, the newest first.
+    const row = flow.listSessionIds(folder).reverse().indexOf(sessionId);
+    await picking.tapAndAwaitAnswer(list, `resume_${row}`);
+    await picking.waitForMessage('the pick to be over', (message) => message.text === enDict['session.resumed']);
+
+    await flow.waitFor('the line about the lost message', () => countNotReadLines() === 4);
+    assert.deepEqual(listInboxTexts(), [], 'nothing is left to run in the other topic');
+    await assertOnceSaved(() => assert.deepEqual(
+      Object.values(readPersistedState(flow.getLayout()).openRequests ?? {}).filter((request) => request.prompt?.includes('TASK-15')),
+      [],
+      'no request waits for an answer to it',
+    ));
+    assert.equal(await flow.sendPrompt(pickingThreadId, 'TASK-16 go on here'), sessionId, 'the conversation is the other topic\'s');
+    assert.equal(countPrompts('TASK-15'), 1);
+    assert.equal(countNotReadLines(), 4);
+    assert.ok(!picking.listMessages().some((message) => message.text === notReadLine), 'the topic that took it lost nothing');
   });
 });

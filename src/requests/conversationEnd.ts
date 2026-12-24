@@ -7,7 +7,9 @@
  *   handed over  the bridge carries what waits to the next agent, so none is lost
  *   asleep       the conversation goes on: what waits goes with the next prompt, except the messages of the requests that close,
  *                which are taken back — told as lost, they must not run as well
- *   stuck        a blank conversation takes its place and the open requests go on there, except those whose message was not read yet
+ *   stuck        a blank conversation takes its place and the open requests go on there, except those whose message goes with it:
+ *                not read yet, or read by a turn that is not over. A sleeping one that cannot be come back to ends the same way
+ *   gone         the backend lost the conversation or another topic took it: it names the messages itself (`messagesLost`)
  *
  * «Reached» is the wake-up engine's word (`readPromptsReachedOrHeld`): taken in, or held by a window whose drop tells its person. A
  * backend that keeps a message no turn has read (the optional members of `AgentAdapter`) is asked about it apart from that: one an
@@ -27,7 +29,7 @@ export interface ConversationEndReading {
 }
 
 /** The backend of the conversation, as far as it keeps messages no turn has read. */
-type MessageKeeper = Pick<AgentAdapter, 'checkHasUnreadMessage' | 'checkIsInputKept' | 'dropUnreadInputs'>;
+type MessageKeeper = Pick<AgentAdapter, 'checkHasUnreadMessage' | 'checkIsInputKept' | 'dropUnreadInputs' | 'dropKeptInputs'>;
 
 /** @description The conversation ends for good, or another takes its place. */
 export function getEndedConversationReading(key: SessionKey, adapter: MessageKeeper, promptsReachedOrHeld: ReadonlySet<string>): ConversationEndReading {
@@ -45,11 +47,6 @@ export function getHandedOverConversationReading(
   return { promptsReachedOrHeld: new Set([...promptsReachedOrHeld, ...carriedIds]), isMessageLost: false, isMessageCarried: adapter.checkHasUnreadMessage?.(key) === true };
 }
 
-/** Take the unread messages of these requests back from the backend; resolves the requests that lost a person's. */
-function takeBackRequestMessages(key: SessionKey, adapter: MessageKeeper, requestIds: readonly string[]): string[] {
-  return requestIds.filter((requestId) => adapter.dropUnreadInputs?.(key, requestId) === true);
-}
-
 /** @description `/sleep`: the open requests close, so their messages no turn has read are taken back from the backend. */
 export function takeBackSleepingRequestMessages(
   key: SessionKey,
@@ -57,20 +54,26 @@ export function takeBackSleepingRequestMessages(
   promptsReachedOrHeld: ReadonlySet<string>,
   openRequestIds: readonly string[],
 ): ConversationEndReading {
-  return { promptsReachedOrHeld, isMessageLost: takeBackRequestMessages(key, adapter, openRequestIds).length > 0, isMessageCarried: false };
+  const takenBack = openRequestIds.map((requestId) => adapter.dropUnreadInputs?.(key, requestId));
+  return { promptsReachedOrHeld, isMessageLost: takenBack.some((isFromPerson) => isFromPerson === true), isMessageCarried: false };
 }
 
 /**
- * @description A stuck conversation gives way to a blank one, where only the message it got stuck on is sent again: what came after it is
- * taken back. `lostRequestIds` are to be closed, or the wake-up engine would read their messages as taken in by the new conversation.
+ * @description A conversation gives way to a blank one, which starts with none of its messages (of a stuck one, the message it got stuck
+ * on is sent again, and is not here any more): they are taken back, also those a turn has read and not answered yet. `lostRequestIds` are to be closed, or the wake-up engine would read their messages as taken in by the new conversation.
  */
-export function takeBackStuckConversationMessages(
+export function takeBackReplacedConversationMessages(
   key: SessionKey,
   adapter: MessageKeeper,
   openRequestIds: readonly string[],
 ): { lostRequestIds: string[]; isMessageLost: boolean } {
-  const lostRequestIds = takeBackRequestMessages(key, adapter, openRequestIds);
+  const lostRequestIds = openRequestIds.filter((requestId) => adapter.dropKeptInputs?.(key, requestId) === true);
   // The rest has no request.
-  const isOtherLost = adapter.dropUnreadInputs?.(key) === true;
+  const isOtherLost = adapter.dropKeptInputs?.(key) === true;
   return { lostRequestIds, isMessageLost: isOtherLost || lostRequestIds.length > 0 };
+}
+
+/** @description The open requests whose message is among `texts`: a request's id leads the message it was created for. */
+export function getRequestIdsOfMessages(texts: readonly string[], openRequestIds: readonly string[]): string[] {
+  return openRequestIds.filter((requestId) => texts.some((text) => text.includes(requestId)));
 }

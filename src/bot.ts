@@ -508,7 +508,7 @@ import { formatLocalClockWithDateIfNotToday } from './utils/localClock';
 import { RequestWakeUpEngine } from './requests/wakeUpEngine';
 import { getRequestScheduleWait, pickRequestToArmUnder } from './requests/scheduleWait';
 import { checkIsWakingStopped, getRequestBackstopMs } from './requests/wakeUpRules';
-import { getEndedConversationReading, getHandedOverConversationReading, takeBackSleepingRequestMessages, takeBackStuckConversationMessages, type ConversationEndReading } from './requests/conversationEnd';
+import { getEndedConversationReading, getHandedOverConversationReading, getRequestIdsOfMessages, takeBackReplacedConversationMessages, takeBackSleepingRequestMessages, type ConversationEndReading } from './requests/conversationEnd';
 import { getPromptsNotTakenIn, type PromptsNotTakenIn, type WakeUpMessage } from './requests/requestHeader';
 import type { OpenRequestState, RequestAlertReason, RequestPromptOutcome } from './requests/types';
 import { getThreadKeysForDirectory } from './scheduler/directoryThreads';
@@ -3335,13 +3335,13 @@ async function handleNoResponseWithLocale(key: SessionKey): Promise<void> {
           return '';
         }
         // Fork failed → fall back immediately to a blank restart this tier.
-        return restartStuckConversation(key);
+        return restartStuckConversation(key, replayPrompt!, tier);
       });
       if (startMsg) await replyToThread(key, startMsg);
     } else {
       // action === 'restart': blank fresh session (dialog dropped).
       await replyToThread(key, t('agent.session_restarting'));
-      const startMsg = await runCommandSessionTransition(key, () => restartStuckConversation(key));
+      const startMsg = await runCommandSessionTransition(key, () => restartStuckConversation(key, replayPrompt!, tier));
       if (startMsg) await replyToThread(key, startMsg);
     }
     // Re-trigger the original prompt into the (same / forked / fresh) session.
@@ -3356,19 +3356,42 @@ async function handleNoResponseWithLocale(key: SessionKey): Promise<void> {
 }
 
 /**
- * A blank conversation in the place of the stuck one. The caller sends only the message it got stuck on again: a person's message that
- * came after it goes with the old conversation, so its request closes and the topic is told.
+ * A blank conversation in the place of the stuck one. The caller sends only `stuckPrompt`, the message it got stuck on, again: a
+ * person's message that came after it goes with the old conversation, so its request closes and the topic is told.
  */
-async function restartStuckConversation(key: SessionKey): Promise<string> {
-  const openRequestIds = (topicRequestLedger?.listOpenRequestsOf(key) ?? []).map((request) => request.id);
-  const { lostRequestIds, isMessageLost } = takeBackStuckConversationMessages(key, getThreadAdapter(key), openRequestIds);
-  await releaseThreadSession(key);
-  for (const requestId of lostRequestIds) await settleTopicRequestAfterDelivery(key, { requestId }, 'noSession');
-  if (isMessageLost) {
-    console.warn(`[wedgeRecovery] ${keyToString(key)}: a message sent since goes with the stuck conversation (${lostRequestIds.join(', ') || 'no request'}); the topic is told`);
-    tellMessageNotRead(key);
+async function restartStuckConversation(key: SessionKey, stuckPrompt: string, tier: number): Promise<string> {
+  const lost = takeBackReplacedConversationMessages(key, getThreadAdapter(key), listOpenRequestIds(key));
+  if (lost.isMessageLost) {
+    // The lost one was the last forwarded: were the blank conversation to get stuck too, it would be sent again though told as lost.
+    lastForwardedPrompt.set(keyToString(key), stuckPrompt);
+    wedgeRecoveryTier.set(keyToString(key), tier + 1);
   }
+  await releaseThreadSession(key);
+  if (lost.isMessageLost) await closeLostMessages(key, lost.lostRequestIds);
   return startAgentSession(key);
+}
+
+function listOpenRequestIds(key: SessionKey): string[] {
+  return (topicRequestLedger?.listOpenRequestsOf(key) ?? []).map((request) => request.id);
+}
+
+/**
+ * @description Messages of a person went with a conversation the agent no longer has: their requests close — the wake-up engine would
+ * take them for read — and the topic is told, once. A tracker conversation has nobody to tell it to: its requests stay open, and their
+ * wake-ups end in an answer or in the give-up.
+ */
+async function closeLostMessages(key: SessionKey, requestIds: readonly string[]): Promise<void> {
+  console.warn(`[requests] ${keyToString(key)}: a message went with the conversation before it was answered (${requestIds.join(', ') || 'no request'})`);
+  if (!checkIsTelegramKey(key)) return;
+  for (const requestId of requestIds) await settleTopicRequestAfterDelivery(key, { requestId }, 'noSession');
+  tellMessageNotRead(key);
+}
+
+/** `messagesLost` from the adapter: the server no longer has the conversation, or another topic picked it, with these unread in it. */
+function handleMessagesLost(key: SessionKey, texts: readonly string[]): void {
+  closeLostMessages(key, getRequestIdsOfMessages(texts, listOpenRequestIds(key))).catch((e) =>
+    console.error(`[requests] closing the requests of ${keyToString(key)}'s lost messages failed:`, e instanceof Error ? e.message : e),
+  );
 }
 
 /**
@@ -6630,6 +6653,9 @@ async function ensureAgentSessionNow(
       // fails too says only why: "a fresh session was started" would be false. The fresh start writes the people's prompts the resume
       // held; what the bot made for the lost conversation is dropped, for its caller to post again its own way.
       startupPromptBuffer.discardBotPrompts(keyToString(key));
+      // A message that waited in the lost conversation goes with it.
+      const lost = takeBackReplacedConversationMessages(key, getThreadAdapter(key), listOpenRequestIds(key));
+      if (lost.isMessageLost) await closeLostMessages(key, lost.lostRequestIds);
       const startMessage = await startAgentSession(key, options.args);
       if (!getThreadAdapter(key).checkIsActive(key)) return { ok: false, reason: 'start-failed', message: startMessage };
       const message = [t('agent.resume_failed_fresh'), startMessage].filter(Boolean).join('\n');
@@ -11634,40 +11660,46 @@ async function resumeTopicOnNewSession(
   const tellCarriedMessageLost = (): void => {
     if (options.isMessageCarried === true) tellMessageNotRead(key);
   };
-  const ensured = await ensureAgentSession(key);
-  if (ensured.message) await replyToThread(key, ensured.message);
-  if (!ensured.ok) {
-    tellCarriedMessageLost();
-    return;
-  }
-  if (options.modelToPin !== null) {
-    const error = await getThreadAdapter(key).setModel?.(key, options.modelToPin);
-    if (error) console.warn(`[fallback] ${k}: pinning the model ${options.modelToPin} failed: ${error}`);
-  }
-  const prompt = options.getFirstPrompt();
-  if (prompt === null) return;
   // The move's continuation is tracked — every open request's counters reset, a limit stop lifted — only once its first prompt reached a
   // session: at once when forwarded, at its replay when it waited in a startup window. One that reached none (no session left, or a
   // window that dropped it) starts no turn, and a watch tracked for it would wait for good (review 20 #1).
   // The requests whose prompts it carries are named as it was built, never read again at its replay (review 21 nit 3).
-  const trackContinuation = (): Promise<void> => requestWakeUpEngine?.trackContinuationTurn(key, { isCountersReset: true, carriedRequestIds: prompt.carriedRequestIds }) ?? Promise.resolve();
-  const delivery = await deliverPromptOrBuffer(key, prompt.text, (outcome) => {
-    if (outcome === 'replayed') {
-      trackContinuation().catch((e) => console.error(`[fallback] ${k}: tracking the move's replayed first prompt failed:`, e instanceof Error ? e.message : e));
+  const trackContinuation = ({ carriedRequestIds }: LimitResumeMessage): Promise<void> => requestWakeUpEngine?.trackContinuationTurn(key, { isCountersReset: true, carriedRequestIds }) ?? Promise.resolve();
+  let prompt: LimitResumeMessage | null;
+  let delivery: Awaited<ReturnType<typeof deliverPromptOrBuffer>>;
+  try {
+    const ensured = await ensureAgentSession(key);
+    if (ensured.message) await replyToThread(key, ensured.message);
+    if (!ensured.ok) {
+      tellCarriedMessageLost();
       return;
     }
-    console.warn(`[fallback] ${k}: the first prompt after the move waited for a session start that dropped it; no turn is tracked for it`);
-    tellCarriedMessageLost();
-  }).catch((e: unknown) => {
+    if (options.modelToPin !== null) {
+      const error = await getThreadAdapter(key).setModel?.(key, options.modelToPin);
+      if (error) console.warn(`[fallback] ${k}: pinning the model ${options.modelToPin} failed: ${error}`);
+    }
+    prompt = options.getFirstPrompt();
+    if (prompt === null) return;
+    const firstPrompt = prompt;
+    delivery = await deliverPromptOrBuffer(key, firstPrompt.text, (outcome) => {
+      if (outcome === 'replayed') {
+        trackContinuation(firstPrompt).catch((e) => console.error(`[fallback] ${k}: tracking the move's replayed first prompt failed:`, e instanceof Error ? e.message : e));
+        return;
+      }
+      console.warn(`[fallback] ${k}: the first prompt after the move waited for a session start that dropped it; no turn is tracked for it`);
+      tellCarriedMessageLost();
+    });
+  } catch (e) {
+    // Whatever failed on the way — the start, the model's re-spawn, the delivery.
     tellCarriedMessageLost();
     throw e;
-  });
+  }
   if (delivery === 'noSession') {
     console.warn(`[fallback] ${k}: the first prompt after the move reached no session; no turn is tracked for it`);
     tellCarriedMessageLost();
     return;
   }
-  if (delivery === 'forwarded') await trackContinuation();
+  if (delivery === 'forwarded') await trackContinuation(prompt);
 }
 
 // ── a MANUAL switch between the two backends (`utils/backendSwitchPlan.ts`, `commands/backendSwitch.ts`) ──
@@ -18702,8 +18734,7 @@ function cancelConversationRequest(key: SessionKey): void {
 function readRequestsOfEndingConversation(key: SessionKey): { promptsReachedOrHeld: ReadonlySet<string>; openRequestIds: string[] } | undefined {
   const promptsReachedOrHeld = requestWakeUpEngine?.readPromptsReachedOrHeld(key);
   if (promptsReachedOrHeld === undefined) return undefined;
-  const openRequests = topicRequestLedger?.listOpenRequestsOf(key) ?? [];
-  return { promptsReachedOrHeld, openRequestIds: openRequests.map((request) => request.id) };
+  return { promptsReachedOrHeld, openRequestIds: listOpenRequestIds(key) };
 }
 
 function readEndedConversation(key: SessionKey): ConversationEndReading | undefined {
@@ -20012,6 +20043,7 @@ export async function startBot(): Promise<void> {
     }),
     onSkillsGivenTwice: (key, skills) => dispatchAdapterEvent(key, 'skillsGivenTwice', () => noteSkillsGivenTwiceOf(key, skills), () => noteSkillsGivenTwiceOf(key, skills)),
     onConversationLost: (key) => dispatchAdapterEvent(key, 'conversationLost', () => withThreadLocale(key, () => handleConversationLost(key)), () => { dropLostConversationWatermark(key); noteConversationContextReset(key, 'its transcript was lost'); }),
+    onMessagesLost: (key, texts) => dispatchAdapterEvent(key, 'messagesLost', () => handleMessagesLost(key, texts)),
     onError: (key, error) => dispatchAdapterEvent(key, 'error', () => withThreadLocale(key, () => handleAgentError(key, error)), () => {
       console.error(`[Bot] adapter error ${keyToString(key)}:`, error.message);
     }),

@@ -52,6 +52,8 @@ const expectedJiraRoutes: Record<AdapterEventName, 'telegramHandler' | 'requestS
   skillsGivenTwice: 'requestSideHandler',
   // A re-spawn that began a new conversation where one was lost: the topic is told, an issue's connector sends the whole issue next.
   conversationLost: 'requestSideHandler',
+  // A message gone with its conversation is told in a topic: an issue's request stays open, and its wake-ups end in an answer or the give-up.
+  messagesLost: 'nothing',
   error: 'requestSideHandler',
 };
 

@@ -179,6 +179,34 @@ describe('a turn on OpenCode 2 that fails', () => {
     assert.equal(failures.noResponses, 2, 'the second one has no answer, as when its turn is heard to end');
   });
 
+  test('of two missed turns only the last can report a missing answer: a newer turn read what the older left', async () => {
+    createAdapter();
+    const sessionId = await start();
+    const failures = watchFailures();
+    /** Each waiting message in a turn of its own; `answers`: whether that turn answered. */
+    const missTurns = (label: string, answers: boolean[]) => {
+      fake.inbox.splice(0).forEach((item, index) => store(
+        sessionId,
+        { id: item.id, type: 'user', text: item.text, time: { created: Date.now() } },
+        ...(answers[index] ? [assistant(`msg_${label}_a${index}`, [textPart('done')])] : []),
+        idle(`msg_${label}_end${index}`, 'succeeded'),
+      ));
+    };
+    const missTwo = async (label: string, answers: boolean[]) => {
+      for (const text of ['work', 'and this']) adapter.sendInput(key, `${label} ${text}`);
+      await waitUntil(() => fake.inbox.length === 2, 'both messages');
+      missTurns(label, answers);
+      await reconnectAndSettle(sessionId);
+      assert.deepEqual(getSaved(), []);
+    };
+    await missTwo('first', [false, true]);
+    assert.equal(failures.noResponses, 0, 'the newest message has its answer: sent again, it would run twice');
+    await missTwo('second', [false, false]);
+    assert.equal(failures.noResponses, 1);
+    await missTwo('third', [true, false]);
+    assert.equal(failures.noResponses, 2);
+  });
+
   test('a provider hiccup the server retries is told once, and the turn goes on', async () => {
     createAdapter();
     const sessionId = await startWork();

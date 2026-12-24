@@ -103,6 +103,7 @@ type ErrorHandler = (key: SessionKey, error: Error) => void;
 /** `trigger` — the CLI's own word for what started the compaction (`manual`, `auto`), when it gave one. */
 type ContextCompactedHandler = (key: SessionKey, trigger: string | null) => void;
 type TurnEndedHandler = (key: SessionKey, event: TurnEndedEvent) => void;
+type MessagesLostHandler = (key: SessionKey, texts: string[]) => void;
 type SkillsGivenTwiceHandler = (key: SessionKey, skills: SkillGivenTwice[]) => void;
 
 let onOutput: OutputHandler | null = null;
@@ -124,6 +125,7 @@ let onMidTurnAnswerMissing: SessionKeyHandler | null = null;
 let onContextCompacted: ContextCompactedHandler | null = null;
 let onSkillsGivenTwice: SkillsGivenTwiceHandler | null = null;
 let onConversationLost: SessionKeyHandler | null = null;
+let onMessagesLost: MessagesLostHandler | null = null;
 let onError: ErrorHandler | null = null;
 
 /** Per-thread display-prefs reader for BOTH adapters — same late-wiring idiom
@@ -320,6 +322,7 @@ function wireAdapterEvents(adapter: AgentAdapter): void {
   if (onContextCompacted) adapter.on('contextCompacted', onContextCompacted);
   if (onSkillsGivenTwice) adapter.on('skillsGivenTwice', onSkillsGivenTwice);
   if (onConversationLost) adapter.on('conversationLost', onConversationLost);
+  if (onMessagesLost) adapter.on('messagesLost', onMessagesLost);
   // Always register error handler to prevent ERR_UNHANDLED_ERROR crash.
   adapter.on('error', (key: SessionKey, error: Error) => {
     if (onError) {
@@ -354,6 +357,7 @@ export function registerAdapterEventHandlers(handlers: {
   onContextCompacted?: ContextCompactedHandler;
   onSkillsGivenTwice?: SkillsGivenTwiceHandler;
   onConversationLost?: SessionKeyHandler;
+  onMessagesLost?: MessagesLostHandler;
   onError?: ErrorHandler;
 }): void {
   onOutput = handlers.onOutput;
@@ -375,6 +379,7 @@ export function registerAdapterEventHandlers(handlers: {
   onContextCompacted = handlers.onContextCompacted ?? null;
   onSkillsGivenTwice = handlers.onSkillsGivenTwice ?? null;
   onConversationLost = handlers.onConversationLost ?? null;
+  onMessagesLost = handlers.onMessagesLost ?? null;
   onError = handlers.onError ?? null;
 
   // Wire to already-created instances

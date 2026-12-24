@@ -40,8 +40,11 @@ Built, on an instance with the activation file:
   usual «could not be resumed» line and starts a new conversation.
 - A saved conversation is resumed (by the next prompt, after a restart, from `/sessions`) with the model it ran unless the topic has
   a `/model` pick; `/status` shows its last answer's figures. One the server does not have, an OpenCode 1 one too, is replaced by a
-  fresh one with the usual «could not resume» line; a server that cannot answer keeps it.
-- `/sessions` lists the folder's conversations, without sub-agents. Taking one another topic holds moves it here, its turn running on.
+  fresh one with the usual «could not resume» line, and one line more when a message still waited in it; a server that cannot answer
+  keeps it.
+- `/sessions` lists the folder's conversations, without sub-agents. Taking one another topic holds moves it here, its turn running on. A
+  message that still waited in it, also while it was asleep there, does not run here: its own topic is told that it did not reach the
+  agent.
 - `/rename_session` names the conversation. A new one the server left unnamed gets the first real prompt's words as its name.
 - Coming back to a conversation shows what was missed, as on OpenCode 1.
 - `/model` lists the models of the topic's folder; the display commands work as on OpenCode 1.
@@ -55,7 +58,7 @@ Built, on an instance with the activation file:
 - `/sleep` with a message still waiting: the next message wakes the conversation and takes it along, each run once. In a view that
   answers each message it is said not to have reached the agent instead, and never runs.
 - `/quit`, `/new` or another conversation from `/sessions` with a message still waiting, also one held by Esc, a limit or `/sleep`:
-  one line says it did not reach the agent, and it runs in no later resume.
+  one line says it did not reach the agent, and it runs in no later resume, also when the server did not answer at that moment.
 - A move to Claude, the bot's own at a limit or the person's, hands over every message the agent has not read: it is not to be sent
   again, and nothing says so. When Claude then does not start, the hand-over is lost with them: one line more says that a message did
   not reach the agent.
@@ -72,7 +75,7 @@ Built, on an instance with the activation file:
 - A turn that ends without any answer from the model is recovered as on OpenCode 1 (send again, fork, restart), unless another
   message is on its way, whose turn reads both. A message sent while the conversation is forked goes along into the copy;
   one sent before a blank conversation takes the place of the stuck one (the last try, or a fork that failed) is told not to have
-  reached the agent.
+  reached the agent, also when a turn had just read it, and is not sent again.
 - The server crashes: it is started again and the conversation goes on in the same session; one that cannot be started posts
   the «server unavailable» line and closes the conversations, their unsent messages kept for the next resume, those sent while it
   was being started too.
@@ -94,7 +97,7 @@ Modules ready for the next parts, not wired yet:
 | `turnRenderer.ts` | One topic's events → `output`, `status`, `thinking`, `toolResult`; batched and worded as OpenCode 1 (`../utils/openCodeRenderRules.ts`, `../utils/openCodeErrorText.ts`). It remembers what it showed of each message, so the history fills a gap without a repeat. |
 | `botToolServer.ts` | The bot's tool server in a folder, looked at before every prompt. |
 | `sessionInputs.ts` | What the bot sent into one session and whose turn has not ended. |
-| `promptStore.ts` | Those records on disk (`DATA_DIR/opencode2/prompts/`, one file per topic, mode 0600). |
+| `promptStore.ts` | Those records on disk (`DATA_DIR/opencode2/prompts/`, one file per topic, mode 0600), and the given-up messages the server could not take back (`left-behind.json`, ids by session). |
 | `promptDelays.ts` | When a topic is told that a prompt does not get through: 30 s after it was sent, or, a call still unanswered then, when that one gives up. |
 | `promptTracking.ts` | What the server's answers say to do with one saved record. |
 | `midTurnWatch.ts` | Whether a message that joined a running turn was answered with a send tool. |
@@ -119,7 +122,7 @@ Modules ready for the next parts, not wired yet:
   | in the inbox, session not active | the same id posted again, which starts it; a parked one is left |
   | nowhere | the same id posted again; a parked one with `resume: false` |
   | in history, session active | keep |
-  | in history, an `idle` message after it | over: a `failed` one posts its error; drop |
+  | in history, an `idle` message after it | over: a `failed` one posts its error, a turn with no step is recovered if it read the newest prompt read; drop |
   | in history, not active, no `idle` | read again a second later; still so → «reply was lost», once; drop |
 
   A check that fails anywhere is made again, after 1 s, 2 s, … 60 s, and before the next prompt; what it had found by then (a lost
@@ -135,7 +138,11 @@ Modules ready for the next parts, not wired yet:
 - **Two stops.** `stopSessionForResume` (`/sleep`, the move to another login) parks what waits and keeps it, saved and in the
   server's inbox. `stopSessionAndWait` (`/quit`, `/new`, a move to Claude) ends the conversation: every saved message is dropped and
   taken out of the inbox, whatever became of the interrupt or of the others. Another conversation from `/sessions` drops them once it
-  was found. What the person is told is one of three readings (`../requests/conversationEnd.ts`): ended, handed over, asleep.
+  was found. What the person is told is one of four readings (`../requests/conversationEnd.ts`): ended, handed over, asleep, stuck.
+  Where no command ends it (the server lost it, another topic picked it), the adapter names the messages itself: `messagesLost`.
+- **Given up is given up.** A message told as lost must not run later: a deletion the server did not take is noted by session and made
+  again ahead of the next prompt posted there, whichever topic posts it. No answer to it holds that prompt back as well; an error the
+  server answers with does not.
 - **A limit belongs to the model of the failed call** (`session.step.started` names it, in the history the turn's last assistant
   message). When the topic is on another one by then, it is not reported: what waits goes on there, else the bot's short retry does.
 - **Sub-agents** are not the conversation's turn: `checkIsBusy` is its own turn, `checkIsWorking` also a running sub-agent. A turn

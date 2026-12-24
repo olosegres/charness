@@ -853,6 +853,7 @@ export const unnumberedProcessGeneration = 0;
  * - 'contextCompacted' (key: SessionKey, trigger: string | null) — a compaction COMPLETED (json-stream): one the bot issued, or the CLI's own overflow compaction; the conversation's context was replaced by a summary (Jira prompt context C6)
  * - 'skillsGivenTwice' (key: SessionKey, skills: SkillGivenTwice[]) — a compaction gave the agent the full text of these skills twice (the backend's own copy beside the bot's restore; `utils/skillsGivenTwice.ts`): json-stream reads it from the transcript a moment after the compaction, OpenCode from the bot plugin's note at the turn's end; told once per compaction
  * - 'conversationLost' (key: SessionKey)          — a live re-spawn (an account, model or effort change; json-stream) found the conversation's transcript gone and began a NEW conversation under the same id; the bot tells the topic and resets what the conversation was told
+ * - 'messagesLost' (key: SessionKey, texts: string[]) — the conversation left the topic with these messages of a person unread, as they were sent: the server no longer has it, or another topic picked it (OpenCode 2); the bot closes their requests and tells the topic
  * - 'closed'   (key: SessionKey)                  — session died on its own (process exit, SSE giveup, server crash)
  * - 'error'    (key: SessionKey, error: Error)    — asynchronous failure AFTER successful startSession resolution
  *
@@ -1338,6 +1339,12 @@ export interface AgentAdapter extends EventEmitter {
    * nothing of it runs later. Returns whether a person's message was among it. Optional: as {@link checkIsInputKept}.
    */
   dropUnreadInputs?(key: SessionKey, fragment?: string): boolean;
+
+  /**
+   * {@link dropUnreadInputs} also of what a turn has read and not finished with ({@link checkIsInputKept}): for a conversation a blank
+   * one is about to replace, where nobody answers it any more.
+   */
+  dropKeptInputs?(key: SessionKey, fragment?: string): boolean;
 
   /**
    * @description Read the last `limit` conversational turns (user/assistant

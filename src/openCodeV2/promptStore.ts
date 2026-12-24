@@ -2,23 +2,31 @@
  * @description What a topic's OpenCode 2 conversation has under way, saved in `DATA_DIR/opencode2/prompts/<topic>.json` so that a
  * bot restart keeps it: the records of what was sent and whose turn has not ended (`promptTracking.ts`), and the sub-agents that
  * run. Written at once (never debounced): a record is saved BEFORE its POST.
+ *
+ * Beside them `DATA_DIR/opencode2/left-behind.json`: by session, the ids of given-up messages the server could not take back. By
+ * session, as any topic may come back to it.
  */
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { writeJsonFileAtomically } from '../configDirFile';
 import { checkMayWriteAt, dataDirFs } from '../dataDirFs';
-import { keyToString, type SessionKey } from '../sessionKey';
+import { keyToString, tryKeyFromString, type SessionKey } from '../sessionKey';
 import { checkIsRecord } from '../utils/checkIsRecord';
 import type { OpenCodePromptRecord } from './promptTracking';
 
 /** The texts are the person's own words. */
 const savedWorkFileMode = 0o600;
+const savedWorkFileExtension = '.json';
 
 export interface OpenCodeV2SavedWork {
   records: OpenCodePromptRecord[];
   /** The sessions of the sub-agents that run, each with the conversation's session it belongs to. */
   runningChildren: Array<{ sessionId: string; parentSessionId: string }>;
+}
+
+function checkIsMissingFile(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
 
 function checkIsPromptRecord(value: unknown): value is OpenCodePromptRecord {
@@ -32,13 +40,15 @@ function checkIsSavedChild(value: unknown): value is OpenCodeV2SavedWork['runnin
 
 export class OpenCodeV2PromptStore {
   private readonly directory: string;
+  private readonly leftBehindPath: string;
 
   constructor(dataDirectory: string) {
     this.directory = path.join(dataDirectory, 'opencode2', 'prompts');
+    this.leftBehindPath = path.join(dataDirectory, 'opencode2', 'left-behind.json');
   }
 
   private getFilePath(key: SessionKey): string {
-    return path.join(this.directory, `${encodeURIComponent(keyToString(key))}.json`);
+    return path.join(this.directory, `${encodeURIComponent(keyToString(key))}${savedWorkFileExtension}`);
   }
 
   load(key: SessionKey): OpenCodeV2SavedWork {
@@ -49,8 +59,7 @@ export class OpenCodeV2PromptStore {
       if (Array.isArray(saved.records)) work.records = saved.records.filter(checkIsPromptRecord);
       if (Array.isArray(saved.runningChildren)) work.runningChildren = saved.runningChildren.filter(checkIsSavedChild);
     } catch (error) {
-      const isMissing = error instanceof Error && 'code' in error && error.code === 'ENOENT';
-      if (!isMissing) console.error(`[OpenCode 2] what ${keyToString(key)} had under way could not be read:`, error instanceof Error ? error.message : error);
+      if (!checkIsMissingFile(error)) console.error(`[OpenCode 2] what ${keyToString(key)} had under way could not be read:`, error instanceof Error ? error.message : error);
     }
     return work;
   }
@@ -70,5 +79,57 @@ export class OpenCodeV2PromptStore {
 
   remove(key: SessionKey): void {
     this.save(key, { records: [], runningChildren: [] });
+  }
+
+  /** @description The topics that have something of this conversation saved. */
+  listTopicsWith(sessionId: string): SessionKey[] {
+    let fileNames: string[] = [];
+    try {
+      fileNames = fs.readdirSync(this.directory).filter((name) => name.endsWith(savedWorkFileExtension));
+    } catch (error) {
+      if (!checkIsMissingFile(error)) console.error('[OpenCode 2] the saved prompts could not be listed:', error instanceof Error ? error.message : error);
+    }
+    return fileNames
+      .map((name) => tryKeyFromString(decodeURIComponent(name.slice(0, -savedWorkFileExtension.length))))
+      .filter((key): key is SessionKey => key !== null && this.load(key).records.some((record) => record.sessionId === sessionId));
+  }
+
+  private loadAllLeftBehind(): Record<string, string[]> {
+    try {
+      const saved: unknown = JSON.parse(fs.readFileSync(this.leftBehindPath, 'utf8'));
+      if (!checkIsRecord(saved)) return {};
+      return Object.fromEntries(Object.entries(saved).map(([sessionId, ids]) => [
+        sessionId,
+        Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [],
+      ]));
+    } catch (error) {
+      if (!checkIsMissingFile(error)) console.error('[OpenCode 2] what was left on the server could not be read:', error instanceof Error ? error.message : error);
+      return {};
+    }
+  }
+
+  /** @description The given-up messages the server may still hold for the session. */
+  loadLeftBehind(sessionId: string): string[] {
+    return this.loadAllLeftBehind()[sessionId] ?? [];
+  }
+
+  private saveLeftBehind(sessionId: string, messageIds: string[]): void {
+    const { [sessionId]: _replaced, ...others } = this.loadAllLeftBehind();
+    const all = messageIds.length > 0 ? { ...others, [sessionId]: messageIds } : others;
+    try {
+      if (!checkMayWriteAt(this.leftBehindPath)) return;
+      if (Object.keys(all).length === 0) dataDirFs.rmSync(this.leftBehindPath, { force: true });
+      else writeJsonFileAtomically(this.leftBehindPath, all, savedWorkFileMode);
+    } catch (error) {
+      console.error('[OpenCode 2] what was left on the server could not be saved:', error instanceof Error ? error.message : error);
+    }
+  }
+
+  addLeftBehind(sessionId: string, messageId: string): void {
+    this.saveLeftBehind(sessionId, [...this.loadLeftBehind(sessionId).filter((id) => id !== messageId), messageId]);
+  }
+
+  deleteLeftBehind(sessionId: string, messageId: string): void {
+    this.saveLeftBehind(sessionId, this.loadLeftBehind(sessionId).filter((id) => id !== messageId));
   }
 }

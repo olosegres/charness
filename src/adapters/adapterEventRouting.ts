@@ -32,6 +32,7 @@ export const adapterEventNames = [
   'contextCompacted',
   'skillsGivenTwice',
   'conversationLost',
+  'messagesLost',
   'error',
 ] as const;
 
@@ -76,6 +77,8 @@ export const foreignKeyEventRoutes = {
   skillsGivenTwice: 'requestSide',
   // A live re-spawn began a new conversation where one was lost: a connector that tracks what it told starts over (C6); only a topic gets the notice.
   conversationLost: 'requestSide',
+  // The topic is told. An issue's request stays open instead: its wake-ups go on and end in an answer or in the give-up.
+  messagesLost: 'none',
   // A started or adopted process arms its idle countdown (compaction, then the stop) whatever the platform; the banner is a topic's.
   started: 'requestSide',
   // Logged; there is no topic to post it to.

@@ -78,6 +78,9 @@ export interface FakeOpenCodeV2Options {
   models?: FakeOpenCodeV2Model[];
 }
 
+/** How a call fails ({@link FakeOpenCodeV2Server.failCalls}). */
+export type FakeCallFailure = number | 'noAnswer' | 'unreachable';
+
 export interface FakeOpenCodeV2Server {
   readonly url: string;
   readonly requests: FakeOpenCodeV2Request[];
@@ -113,10 +116,10 @@ export interface FakeOpenCodeV2Server {
   /** What `/api/model/default` answers (`null`: none); until then the first enabled model. */
   setDefaultModel(model: FakeOpenCodeV2ModelRef | null): void;
   /**
-   * Fail every call whose `METHOD /path` matches from now on: answered with the HTTP status and not done, or (`noAnswer`) done
-   * and the connection closed without an answer; with `body`, only a call whose body matches it. The returned function ends it.
+   * Fail every call whose `METHOD /path` matches from now on: answered with the HTTP status and not done, or the connection
+   * closed without an answer, the call done (`noAnswer`) or not (`unreachable`); with `body`, only a call whose body matches it. The returned function ends it.
    */
-  failCalls(route: RegExp, failure: number | 'noAnswer', body?: RegExp): () => void;
+  failCalls(route: RegExp, failure: FakeCallFailure, body?: RegExp): () => void;
   /** A session's stored messages, oldest first, by session id. */
   readonly messages: Map<string, Array<Record<string, unknown>>>;
   /** Send one event to every open stream. */
@@ -167,7 +170,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   /** Every prompt taken in, by its id: what a repeated post and a delivery are answered from. */
   const admitted = new Map<string, FakeOpenCodeV2InboxItem>();
   const messages = new Map<string, Array<Record<string, unknown>>>();
-  const failures = new Set<{ route: RegExp; failure: number | 'noAnswer'; body?: RegExp }>();
+  const failures = new Set<{ route: RegExp; failure: FakeCallFailure; body?: RegExp }>();
   /** The calls that are done and get no answer. */
   const unanswered = new WeakSet<http.ServerResponse>();
 
@@ -354,6 +357,10 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     if (held) await new Promise<void>((resolve) => held.push(resolve));
     const failure = [...failures].find((entry) => entry.route.test(route) && (entry.body?.test(text) ?? true))?.failure;
     if (typeof failure === 'number') return answerError(response, failure, failure < 500 ? 'InvalidRequestError' : 'UnknownError', 'a test fails this call');
+    if (failure === 'unreachable') {
+      response.destroy();
+      return;
+    }
     if (failure === 'noAnswer') unanswered.add(response);
     if (route === 'GET /api/info') return answerJson(response, 200, { version, pid: process.pid, hostname: 'localhost', urls: [url] });
     if (route === 'GET /api/event') {

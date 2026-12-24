@@ -11,6 +11,7 @@ import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import type { OpenCodePromptRecord } from '../openCodeV2/promptTracking';
 import type { SessionKey } from '../sessionKey';
+import type { FakeCallFailure } from './openCodeE2e/fakeOpenCodeV2Server';
 import {
   adapter,
   assistant,
@@ -315,7 +316,7 @@ describe('what was sent into OpenCode 2 is not lost', () => {
   const permissionRoute = /^GET .*\/permission$/;
   const messageRoute = /^GET .*\/message\/[^/]+$/;
   const inboxRoute = /^GET .*\/inbox$/;
-  const failCalls = (route: RegExp, failure: number | 'noAnswer', body?: RegExp) => hold(fake.failCalls(route, failure, body));
+  const failCalls = (route: RegExp, failure: FakeCallFailure, body?: RegExp) => hold(fake.failCalls(route, failure, body));
 
   /** Long enough for the first few tries again. */
   const fewRetriesMs = resyncRetryDelayMs * 8;
@@ -528,6 +529,7 @@ describe('what was sent into OpenCode 2 is not lost', () => {
   // — A stop that keeps the conversation, and one that ends it —
 
   const interruptRoute = /^POST .*\/interrupt$/;
+  const inboxDeleteRoute = /^DELETE .*\/inbox\/[^/]+$/;
   const listInboxTexts = () => fake.inbox.map((item) => item.text);
 
   /** What `/sleep` does to a conversation. */
@@ -582,6 +584,111 @@ describe('what was sent into OpenCode 2 is not lost', () => {
     failCalls(new RegExp(`^DELETE .*/inbox/${fake.inbox[0].id}$`), 500);
     await adapter.stopSessionAndWait(key);
     assert.deepEqual(listInboxTexts(), ['and this']);
+  });
+
+  test('a waiting message that could not be taken off a silent server is, ahead of the next prompt there, also after a bot restart', async () => {
+    createAdapter();
+    const sessionId = await startWorkWithWaiting();
+    const endSilence = failCalls(inboxDeleteRoute, 'unreachable');
+    await adapter.stopSessionAndWait(key);
+    fake.activeSessionIds.clear();
+    assert.deepEqual(listInboxTexts(), ['and this'], 'the server still holds it');
+
+    createAdapter();
+    await adapter.resumeSession(otherKey, folder, sessionId);
+    const callsBefore = countPromptCalls(sessionId);
+    adapter.sendInput(otherKey, 'wake up');
+    await sleep(fewRetriesMs);
+    assert.equal(countPromptCalls(sessionId), callsBefore, 'nothing starts a turn that would read it');
+    endSilence();
+    await waitUntil(() => listInboxTexts().includes('wake up'), 'the prompt goes out');
+    assert.deepEqual(listInboxTexts(), ['wake up']);
+    assert.deepEqual(promptStore().loadLeftBehind(sessionId), []);
+  });
+
+  test('a server that answers a deletion with an error of its own does not hold the next prompt up', async () => {
+    createAdapter();
+    const sessionId = await startWorkWithWaiting();
+    const waitingId = fake.inbox[0].id;
+    const endFailure = failCalls(inboxDeleteRoute, 500);
+    await adapter.stopSessionAndWait(key);
+    fake.activeSessionIds.clear();
+    await adapter.resumeSession(key, folder, sessionId);
+    adapter.sendInput(key, 'wake up');
+    await waitUntil(() => listInboxTexts().includes('wake up'), 'the prompt goes out');
+    assert.ok(promptStore().loadLeftBehind(sessionId).includes(waitingId), 'tried again ahead of the next one');
+    endFailure();
+    adapter.sendInput(key, 'and on');
+    await waitUntil(() => listInboxTexts().includes('and on'), 'the next prompt');
+    assert.deepEqual(listInboxTexts(), ['wake up', 'and on']);
+    assert.deepEqual(promptStore().loadLeftBehind(sessionId), []);
+  });
+
+  // — A conversation that leaves its topic with a message in it —
+
+  /** What the bot is told went with a conversation, topic by topic. */
+  function watchLostMessages(): Array<[string, string[]]> {
+    const lost: Array<[string, string[]]> = [];
+    adapter.on('messagesLost', (topic: SessionKey, texts: string[]) => lost.push([topic.thread, texts]));
+    return lost;
+  }
+
+  /** A turn of the topic runs; a person's message and a prompt of the bot's own wait behind it. */
+  async function startWithMessageAndRunWaiting(): Promise<string> {
+    const sessionId = await startWork();
+    adapter.sendInput(key, 'and this', { isPersonInput: true });
+    adapter.sendInput(key, 'a scheduled run');
+    await waitUntil(() => fake.inbox.length === 2, 'both wait');
+    return sessionId;
+  }
+
+  for (const isAsleep of [false, true]) {
+    test(`a topic whose ${isAsleep ? 'sleeping' : 'live'} conversation is picked in another one is told of its waiting message, which runs nowhere`, async () => {
+      createAdapter();
+      const lost = watchLostMessages();
+      const sessionId = await startWithMessageAndRunWaiting();
+      if (isAsleep) await stopForResume();
+      const callsBefore = countPromptCalls(sessionId);
+      await adapter.resumeSession(otherKey, folder, sessionId, { isWithRecentContext: true });
+      assert.deepEqual(lost, [[key.thread, ['and this']]], 'the bot\'s own prompt is no person\'s message');
+      assert.deepEqual(listInboxTexts(), []);
+      assert.deepEqual(getSaved(), []);
+      assert.equal(countPromptCalls(sessionId), callsBefore, 'nothing was posted again');
+    });
+  }
+
+  test('at a bot start a conversation two topics name costs the one that waits its turn nothing', async () => {
+    createAdapter();
+    const sessionId = await startWithMessageAndRunWaiting();
+    await stopForResume();
+    createAdapter();
+    const lost = watchLostMessages();
+    await adapter.resumeSession(otherKey, folder, sessionId);
+    assert.deepEqual(lost, []);
+    assert.deepEqual(getSaved().map((entry) => entry.text), ['and this', 'a scheduled run']);
+  });
+
+  test('a conversation the server no longer has is reported with the person\'s message that waited in it', async () => {
+    createAdapter();
+    const lost = watchLostMessages();
+    const sessionId = await startWithMessageAndRunWaiting();
+    fake.sessions.splice(fake.sessions.findIndex((session) => session.id === sessionId), 1);
+    fake.dropStreams();
+    await waitUntil(() => !adapter.checkIsActive(key), 'the conversation is dropped');
+    assert.deepEqual(lost, [[key.thread, ['and this']]], 'what the turn had read is not among it');
+    assert.deepEqual(getSaved(), []);
+  });
+
+  test('a conversation that is given up for a blank one gives back also what its turn has just read', async () => {
+    createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'request one: work', { isPersonInput: true });
+    await deliver(sessionId, 'request one: work');
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+    assert.equal(adapter.dropUnreadInputs(key, 'request one'), false);
+    assert.equal(adapter.dropKeptInputs(key, 'request two'), false);
+    assert.equal(adapter.dropKeptInputs(key, 'request one'), true);
+    assert.deepEqual(getSaved(), []);
   });
 
   test('a conversation that ends in its sleep takes what waited with it: nothing of it runs in a later resume', async () => {

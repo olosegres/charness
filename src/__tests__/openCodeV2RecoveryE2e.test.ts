@@ -11,7 +11,8 @@
  *   → a session that takes a message and answers nothing: the message is sent again, then into a fork, then into a new
  *     conversation, then the topic is told
  *   → the same with a fork that fails, and a message sent while it is tried, in a topic of each view: the new conversation gets the
- *     stuck message, the person is told once that the other one is lost, and its request is closed
+ *     stuck message, the person is told once that the other one is lost, and its request is closed; stuck in its turn, the new one
+ *     gives way too, and what is sent on is still the stuck message, never the one told as lost
  *
  * Nothing leaves the machine.
  */
@@ -201,6 +202,11 @@ describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot AP
         [],
         'no request waits for an answer to it',
       ));
+
+      flow.deliver(freshId, `${label}-1`);
+      await flow.endTurn(freshId);
+      await flow.waitFor('the stuck message to go to one more conversation', () => flow.listPrompts().some((prompt) => ![stuckId, freshId].includes(prompt.sessionId) && prompt.text.includes(`${label}-1`)));
+      assert.equal(countPrompts(`${label}-2`), 0, 'told as lost, it is not sent after all');
     });
   }
 });
