@@ -12,6 +12,7 @@
  *   → `/compact_self_review off`, then on: the plugin is told, and the section is left out, then posted again
  *   → summary SHOWN, the bot restarts in the middle of a `/compact`: the completion line once, the whole summary once
  *   → a turn fails, then `/compact` fails the same way: asked three times, its failure posted once beside the turn's
+ *   → `/compact`, then `/esc` while it runs: one «stopped», and the next message is answered
  *   → the plugin notes a skill given twice: with the operator's line on, ONE silent line at the turn's end
  *
  * A self-review item is posted to a topic once, so each compaction here has one of its own.
@@ -78,7 +79,10 @@ function buildSummary(sectionText: string): FlowSummary {
   return { text, sectionText, sectionMessage: `${enDict['compact.selfReviewHeader']}\n\n${sectionText}` };
 }
 
-const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2compact-', folders: [folder] });
+/** How long a `/compact` holds the topic's next messages here; every compaction the flow lets run on outlasts it. */
+const compactHoldMs = 300;
+
+const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2compact-', folders: [folder], timings: { openCodeCompactHoldMs: compactHoldMs } });
 let topic: TopicDriver;
 let sessionId = '';
 let serverCompactionCount = 0;
@@ -133,6 +137,26 @@ async function takeCompaction(callsBefore: number): Promise<string> {
   emit('session.compaction.started', { reason: 'manual', inputID: id });
   return id;
 }
+
+/** `/compact`, still running when the topic is let go; resolves with its id. */
+async function startSlowCompact(): Promise<string> {
+  const before = getNewestMessageId();
+  const callsBefore = listCompactionCalls().length;
+  flow.fakeTelegram.pushOperatorMessage(threadId, '/compact');
+  const id = await takeCompaction(callsBefore);
+  await topic.waitForMessage('the start notice', (message) => message.message_id > before && message.text === enDict['compact.started']);
+  return id;
+}
+
+/** The server gives up the running compaction, and its turn with it, after the bot's interrupt. */
+function abortCompaction(id: string): void {
+  const error = { type: 'aborted', message: 'Compaction cancelled' };
+  setHistoryMessage(id, 'failed', { error });
+  emit('session.compaction.failed', { reason: 'manual', inputID: id, error });
+}
+
+const listCompactionLines = (messageId: number) => listTextsAfter(messageId)
+  .filter((text) => text.startsWith('✅') || text.startsWith('🧹') || text === enDict['compact.still_running'] || text.startsWith(enDict['compact.failed'].split('{reason}')[0]));
 
 async function runCompact(): Promise<FlowSummary> {
   const summary = takeSummary();
@@ -302,6 +326,22 @@ describe('Compaction on OpenCode 2, end to end', () => {
     assert.equal(failures.length, 2, `the turn's and the compaction's: ${JSON.stringify(failures)}`);
     assert.equal(listCompactionCalls().length, callsBefore + 3);
     assert.equal(new Set(listCompactionCalls().slice(callsBefore).map((call) => call.input.id)).size, 3, 'each attempt under its own id');
+  });
+
+  it('/compact, then /esc while it runs: one «stopped», and the next message is answered', async () => {
+    const before = getNewestMessageId();
+    const callsBefore = listCompactionCalls().length;
+    const interruptsBefore = flow.countInterrupts(sessionId);
+    const id = await startSlowCompact();
+    flow.fakeTelegram.pushOperatorMessage(threadId, '/esc');
+    await flow.waitFor('the interrupt', () => flow.countInterrupts(sessionId) > interruptsBefore);
+    abortCompaction(id);
+    await flow.endTurn(sessionId, 'interrupted');
+    await topic.waitForMessage('the end line', (message) => message.message_id > before && message.text === enDict['compact.stopped']);
+    await runTurn('OC-AFTER-ESC');
+    await waitForSendsToDrain();
+    assert.deepEqual(listCompactionLines(before), [enDict['compact.started'], enDict['compact.stopped']]);
+    assert.equal(listCompactionCalls().length, callsBefore + 1, 'it is not asked for again');
   });
 
   it('a skill given twice: with the operator\'s line on, ONE silent line at the turn\'s end', async () => {

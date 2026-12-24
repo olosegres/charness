@@ -125,8 +125,10 @@ Built, on an instance with the activation file:
 - A request or a question the bot cannot show whole (a field type it does not know, an unreadable field): it is cancelled, the
   asker is told the chat cannot show it, the topic gets one line, and the turn goes on. So is one in a chat without buttons.
 - `/compact` (and the agent's and the idle compaction) posts «compacting», the summary as it is written (under `/compact_summary`)
-  and one «compacted». Asked while another compaction runs or waits, it starts after that one. Esc on a turn with a compaction
-  waiting behind it stops the turn only: the compaction starts.
+  and one «compacted». Asked while a compaction the server started by itself runs or waits, it starts after that one. Esc on a turn
+  with a compaction waiting behind it stops the turn only: the compaction starts.
+- A slow `/compact` holds the topic's next messages for 30 s at most. After that Esc stops it («compaction stopped», once), and a
+  message goes to the server, which reads it when the compaction is over. The message after one that was stopped or refused is answered.
 - A compaction is reported as failed only when it failed, after two more tries; one the person stopped says it was stopped; with
   no end after 15 minutes one line says it has not finished. With nothing new since the last one, or
   a model the server refuses, `/compact` says so at once.

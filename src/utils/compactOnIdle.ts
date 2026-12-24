@@ -504,6 +504,13 @@ export const userIdleCompactionMinutePresets: readonly number[] = [15, 30, 45, 6
 export const userIdleSettleMs = 2 * 60 * 1000;
 
 /**
+ * How long a `/compact` on OpenCode keeps the topic's next messages waiting for it. The compaction itself lasts as long as the model needs, and
+ * nothing but the person ends one the provider keeps retrying: past this the next messages, `/esc` among them, go through (OpenCode reads a
+ * prompt after its compaction).
+ */
+export const openCodeCompactHoldMs = 30_000;
+
+/**
  * The smallest and largest context cap `settings.json` may name (`compaction.contextCapTokens`), in tokens: the largest is the largest model
  * window, as for the growth threshold (this module stays free of the launch-settings module: the connector guards load it before any env file).
  */

@@ -7681,6 +7681,7 @@ const {
   getSettingsPath: () => getInstanceSettingsPath(),
   userIdleWindowOverrideMs: ENV.testTimings.userIdleCompactionMs ?? null,
   userIdleSettleMs: ENV.testTimings.userIdleSettleMs ?? userIdleSettleMs,
+  openCodeCompactHoldMs: ENV.testTimings.openCodeCompactHoldMs,
 });
 
 /** The instance's question wait, re-read from `settings.json` when the file changes (`null`: not set, the default applies). */

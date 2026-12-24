@@ -43,7 +43,7 @@ import { runnerWaitPollMinMs, runnerWaitPollMs } from '../remoteRun/runnerWaitTi
 import { longestQuestionWaitMs, setAsideRetryDelayMs } from '../utils/questionWaitChoices';
 import { busyPollIntervalMs, waitIdleTimeoutMs } from '../postToSession';
 import { indicatorBootWaveDelayMs, indicatorMinRenameGapMs, indicatorSettleMs, indicatorSweepIntervalMs } from '../utils/topicIndicatorPlan';
-import { maxUserIdleCompactionMinutes, userIdleSettleMs } from '../utils/compactOnIdle';
+import { maxUserIdleCompactionMinutes, openCodeCompactHoldMs, userIdleSettleMs } from '../utils/compactOnIdle';
 import { wakeQueueBootSettleMs, wakeQueueTickMs, wakeSpacingMs, wakeWaitNoticeAfterMs } from '../accountLoad/wakeAdmission';
 import { limitMarkRecheckIntervalMs } from '../accountLoad/limitRecheck';
 
@@ -91,6 +91,7 @@ const productionWindowsMs: Array<[keyof TestTimings, number]> = [
   ['tscWatchStaleGraceMs', tscWatchStaleGraceMs],
   ['userIdleCompactionMs', maxUserIdleCompactionMinutes * 60 * 1000],
   ['userIdleSettleMs', userIdleSettleMs],
+  ['openCodeCompactHoldMs', openCodeCompactHoldMs],
   ['wakeSpacingMs', wakeSpacingMs],
   ['wakeQueueTickMs', wakeQueueTickMs],
   ['wakeWaitNoticeMs', wakeWaitNoticeAfterMs],

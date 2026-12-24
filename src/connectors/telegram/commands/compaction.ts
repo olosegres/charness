@@ -43,6 +43,7 @@ import {
   userIdleCompactionMinutePresets,
   defaultUserIdleCompactionMinutes,
   type UserIdleCompactionDecision,
+  openCodeCompactHoldMs as defaultOpenCodeCompactHoldMs,
 } from '../../../utils/compactOnIdle';
 import { compactionSummaryGuidance, getCompactionResumeGuidance } from '../../../opencodePlugin/compactionGuidance';
 import { loadInstanceSettingsForUpdate, saveInstanceSettingsChange, type CompactionSettings, type CompactionSettingsFile } from '../../../instanceSettings';
@@ -107,12 +108,6 @@ async function getCompactionInstruction(
 
 /** F1 poll cadence while waiting for the current turn to finish before draining. */
 const deferredCompactionPollMs = 3_000;
-/**
- * How long a `/compact` on OpenCode keeps the topic's next messages waiting for it. The compaction itself lasts as long as the model needs, and
- * nothing but the person ends one the provider keeps retrying: past this the next messages, `/esc` among them, go through (OpenCode reads a
- * prompt after its compaction).
- */
-const defaultOpenCodeCompactHoldMs = 30_000;
 
 interface ThreadCompactionResult {
   ok: boolean;
