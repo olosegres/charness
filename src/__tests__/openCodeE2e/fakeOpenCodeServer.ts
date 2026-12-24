@@ -57,6 +57,7 @@ import * as http from 'http';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 import type * as openCodeCompactPluginModule from '../../utils/openCodeCompactPlugin';
+import { callBotMcpTool, type BotMcpEndpoint } from '../e2e/botMcpCall';
 import { skillsRestoreHeader } from '../../opencodePlugin/skillsRestoreText';
 import { createOpenCodeMessageId } from '../../utils/openCodeMessageId';
 
@@ -242,6 +243,11 @@ interface PromptBody {
   messageID?: string;
 }
 
+/** What names an MCP server of one instance directory (none: the server's own). */
+function getMcpEndpointKey(directory: string | null, serverName: string): string {
+  return JSON.stringify([directory ?? '', serverName]);
+}
+
 /** One entry of the registry `GET /question` lists: the question's id, the session that asked it and what it asks. */
 export interface FakeServedQuestion {
   id: string;
@@ -278,6 +284,8 @@ export class FakeOpenCodeServer {
   private readonly childParents = new Map<string, string>();
   /** Per instance directory, the MCP servers registered with `POST /mcp`. */
   readonly mcpRegistrations = new Map<string, string[]>();
+  /** Per instance directory and server name, where that server listens: what {@link callMcpTool} calls. */
+  private readonly mcpEndpoints = new Map<string, BotMcpEndpoint>();
   private readonly server: http.Server;
   private readonly eventStreams = new Set<http.ServerResponse>();
   /** The sessions a flow marked busy and has not let go idle: the turns an abort ends. */
@@ -420,11 +428,31 @@ export class FakeOpenCodeServer {
     sessionId: string,
     messageId: string,
     tool: string,
-    state: { status: 'pending' | 'running' | 'completed' | 'error'; title?: string; input?: Record<string, unknown> },
+    state: { status: 'pending' | 'running' | 'completed' | 'error'; title?: string; error?: string; input?: Record<string, unknown> },
   ): void {
     const session = this.getSessionOrThrow(sessionId);
     this.broadcastAssistantMessage(sessionId, messageId, session.directory);
     this.broadcast({ type: 'message.part.updated', properties: { part: { id: `${messageId}_${tool}`, messageID: messageId, sessionID: sessionId, type: 'tool', tool, state } } }, session.directory);
+  }
+
+  /**
+   * @description The step whose assistant message is `messageId` ends after its tool calls, as the real server says it before the next
+   * step begins: the text of the next step is a message of its own for the bot.
+   */
+  emitToolStepFinished(sessionId: string, messageId: string): void {
+    const session = this.getSessionOrThrow(sessionId);
+    this.broadcast({ type: 'message.updated', properties: { info: { id: messageId, sessionID: sessionId, role: 'assistant', finish: 'tool-calls' } } }, session.directory);
+  }
+
+  /**
+   * @description The agent of `sessionId` calls `toolName` of the MCP server `serverName` the bot registered for the session's folder:
+   * a real call, with the url and headers of that registration. The parts of the call are the flow's own ({@link emitToolPart}).
+   */
+  async callMcpTool(sessionId: string, serverName: string, toolName: string, args: Record<string, unknown>): Promise<string> {
+    const { directory } = this.getSessionOrThrow(sessionId);
+    const endpoint = this.mcpEndpoints.get(getMcpEndpointKey(directory, serverName));
+    if (!endpoint) throw new Error(`no MCP server «${serverName}» is registered for ${directory}`);
+    return callBotMcpTool(endpoint, 'fake-opencode', toolName, args);
   }
 
   /**
@@ -857,9 +885,11 @@ export class FakeOpenCodeServer {
   }
 
   private registerMcp(record: FakeOpenCodeRequest): Record<string, { status: string }> {
-    const name = (record.body as { name?: string } | null)?.name;
+    const registration = record.body as { name?: string; config?: BotMcpEndpoint } | null;
+    const name = registration?.name;
     if (typeof name === 'string') {
       const directory = record.directory ?? '';
+      this.mcpEndpoints.set(getMcpEndpointKey(directory, name), registration?.config ?? {});
       this.mcpRegistrations.set(directory, [...new Set([...(this.mcpRegistrations.get(directory) ?? []), name])]);
     }
     return this.buildMcpStatus(record.directory);

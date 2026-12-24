@@ -23,6 +23,8 @@
  *     ABOVE the question (the landing settles the filter); after the answer a step sends and the next closes with the phrase, which
  *     never reaches the topic — and neither does a «🔧» / «✅» line of the send itself, which would stay under the answer: nothing
  *     the topic shows follows it
+ *   → (TGC-58) it writes a line and sends files at once, twice in a row and then two calls together: every album stands under the text
+ *     written before it (which the bot still batches when the call comes), the albums in the order of their calls
  *
  * Every "no reminder" is read after the next plain message reached the server: a reminder is posted at the turn's idle, ahead of it.
  * The json-stream twin is `midTurnAnswerReminderE2e.test.ts`; the branches no flow reaches (a lost event, a later parent, two posts while
@@ -54,6 +56,7 @@ import {
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
 import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { makeSolidPng } from './e2e/solidPng';
 import { schedulerMcpServerName } from '../scheduler/injection';
 import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
@@ -72,6 +75,10 @@ const openCodeModels = [model] as const;
 const replyTimeoutMs = 20 * 1000;
 /** The send tool as OpenCode names a tool of the bot's MCP server. */
 const sendMessagesAgentToolName = `${schedulerMcpServerName}_send_messages_to_user`;
+/** The file tool as the bot's MCP server names it. */
+const sendFileToolName = 'send_file_to_user';
+/** Three albums of two images each (the fake Bot API takes photo albums), in the project folder; each named after its place. */
+const albums = [['first-a.png', 'first-b.png'], ['second-a.png', 'second-b.png'], ['third-a.png', 'third-b.png']] as const;
 /** What the bot logs for each idle it handles, and for the «Aborted» error of an abort it issued. */
 const sessionIdleLogLine = '[OpenCode] Session idle';
 const abortSwallowedLogLine = '[OpenCode] Swallowed bot-issued abort';
@@ -158,6 +165,8 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
     layout = createIsolatedInstanceLayout('charness-ocmidturn-', [folder], getFlowDeadlineMs());
     defaultTmuxSessionsBefore = listTmuxSessions([]);
+    const projectFolderPath = path.join(layout.workRoot, folder);
+    albums.flat().forEach((name, index) => fs.writeFileSync(path.join(projectFolderPath, name), makeSolidPng(index)));
 
     process.on('exit', removeInstanceSync);
     process.once('SIGINT', exitOnSignal);
@@ -346,5 +355,34 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     assert.ok(getCharness().output.includes(`[Bot] hid the agent's «Answered via MCP.» final text ${group.id}:${threadId} (${closingPhraseText.length} chars)`), 'the bot logs that it hid it');
     const shownTexts = ['sendMessage', 'editMessageText'].flatMap((method) => fakeTelegram.listCalls(method)).map((call) => String(call.payload.text));
     assert.deepEqual(shownTexts.filter((text) => text.includes(sendMessagesAgentToolName)), [], 'no status line of the send ever reached the topic');
+  });
+
+  it('files sent right after a text stand under it, and albums keep the order of their calls', async () => {
+    const sessionId = getTopicSessionId();
+    const sendAlbum = (album: readonly string[]): Promise<string> =>
+      fakeOpenCode.callMcpTool(sessionId, schedulerMcpServerName, sendFileToolName, { paths: album, caption: `Album ${album[0]}` });
+    const waitForAlbum = (album: readonly string[]) => topic.waitForMessage(`the album ${album[0]}`, (message) => message.caption === `Album ${album[0]}`);
+    await sendPrompt('OC-24 show me the screens');
+    fakeOpenCode.emitSessionBusy(sessionId);
+    // The call follows the text's last token at once: the text still sits in the bot's batch window.
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-24_a', 'Here is the first pair.');
+    const firstOutcome = await sendAlbum(albums[0]);
+    fakeOpenCode.emitToolStepFinished(sessionId, 'msg_OC-24_a');
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-24_b', 'And two more pairs.');
+    const laterOutcomes = await Promise.all([sendAlbum(albums[1]), sendAlbum(albums[2])]);
+    fakeOpenCode.emitToolStepFinished(sessionId, 'msg_OC-24_b');
+    assert.deepEqual([firstOutcome, ...laterOutcomes].filter((outcome) => outcome.startsWith('error')), [], 'every call delivered');
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-24_c', 'That is all of OC-24.');
+
+    const firstText = await topic.waitForMessage('the text before the first album', (message) => message.text.includes('Here is the first pair.'));
+    const firstAlbum = await waitForAlbum(albums[0]);
+    const secondText = await topic.waitForMessage('the text before the later albums', (message) => message.text.includes('And two more pairs.'));
+    const secondAlbum = await waitForAlbum(albums[1]);
+    const thirdAlbum = await waitForAlbum(albums[2]);
+    const lastText = await topic.waitForMessage('the closing text', (message) => message.text.includes('That is all of OC-24.'));
+    const shownIds = [firstText, firstAlbum, secondText, secondAlbum, thirdAlbum, lastText].map((message) => message.message_id);
+    assert.deepEqual(shownIds, [...shownIds].sort((left, right) => left - right), 'the topic reads in the order the agent worked');
+    assert.equal(new Set(shownIds).size, shownIds.length, 'no text was appended to one above an album');
+    await idleAndWait(sessionId);
   });
 });

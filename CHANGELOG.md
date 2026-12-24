@@ -16,6 +16,8 @@
 
 **The status line of the agent's own send no longer stays above or below its answer.** The «🔧» line is removed before the answer is posted, and a change of that line that still waits to be sent no longer holds the answer up. On OpenCode a «✅ charness_answer_request» or «✅ charness_send_messages_to_user» line used to appear under the answer and stay there until something else happened in the topic; a send that worked now shows no such line. A failed send still shows its «❌» line, and the lines of other tools are unchanged.
 
+**A text the agent writes right before it sends a file now always stands above that file.** On OpenCode such a text could land under the file, or be added to a later message below several files. Files sent in several calls at once also keep the order of the calls.
+
 **A Claude worker started under another home folder no longer takes a place on your main account.** With «Per account at once» set, any `claude -p` of the same system user that named no account folder counted as the main account's, also one signed in elsewhere, so new work went to another account or waited for no reason.
 
 ## 4.16.0 — 2026-12-24

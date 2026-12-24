@@ -1017,6 +1017,8 @@ const telegramOutbound = createTelegramConnectorOutbound({
   },
   sendFiles: (threadKeyString, request) => sendFilesToThread(threadKeyString, request),
   encodeKey: keyToString,
+  landStreamedOutput: (key) => landStreamedOutputOfThread(key),
+  dropToolStatus: (key) => dropToolStatusOfThread(key),
 });
 
 /**
@@ -18388,7 +18390,7 @@ async function recordSentMediaGroup(key: SessionKey, sent: readonly Message[]): 
 /**
  * @description Land what the agent streamed before a call it just made — the text its backend still batches (or has written and
  * the bot has not read yet) and the output the topic still debounces or is sending — so what the call posts lands BELOW it.
- * The sender of `answer_request` and `send_messages_to_user` and the question path run it first.
+ * The sender of `answer_request` and `send_messages_to_user`, the file sender and the question path run it first.
  */
 async function landStreamedOutputOfThread(key: SessionKey): Promise<void> {
   // The text may still sit in the adapter's own batch window (or unread in its output log): it has to reach the output queue
@@ -18396,12 +18398,23 @@ async function landStreamedOutputOfThread(key: SessionKey): Promise<void> {
   getThreadAdapter(key).flushPendingOutput?.(key);
   // What lands here goes above messages of their own (a send's, an answer's, a question): a boundary of the agent's text. A text the
   // `Answered via MCP.` filter holds lands with it (or is hidden) instead of 2.5 s later BELOW those messages, and the agent's next text
-  // starts a message. It decides where the call has no status of its own ahead of it: OpenCode (its tool status is debounced, its
+  // starts a message. It decides where the call has no status of its own ahead of it: OpenCode (a send tool shows no status there, its
   // question comes with none) and a json-stream question (`AskUserQuestion` shows no status), where the text written just before the
   // call reaches the bot only through the flush above. A json-stream tool call never needs it — the CLI writes its `tool_use` line
   // before it runs the tool, and the flush reads it first, so the tool's status has already settled the filter.
   answeredPhraseFilter.settle(key);
   await getOutboundFor(key).finalize(key);
+}
+
+/**
+ * @description Take a topic's tool status line away the way real output does: a frame still waiting is not created, a posted one is
+ * deleted (TGC-43 #7). Awaited: one whose create is on its way is deleted before what the caller posts next, not after. Before a send it
+ * is the «🔧» of the send's own call on Claude; on OpenCode, where a send tool shows none, it is an earlier tool's line or the «❌» of a
+ * send that failed.
+ */
+async function dropToolStatusOfThread(key: SessionKey): Promise<void> {
+  supersedeStatusFrames(key);
+  await deleteStatusMessage(key).catch(() => {});
 }
 
 /**
@@ -18430,12 +18443,7 @@ const sendMessagesToThread = createSendMessagesToThread<SessionKey>({
   maxMessageLength: MAX_MESSAGE_LEN,
   measureRendered: (chunk) => renderAgentHtml(chunk).length,
   landStreamedOutput: landStreamedOutputOfThread,
-  // The «🔧 send_messages_to_user» / «🔧 answer_request» frame goes as it goes for real output: a frame still waiting is not
-  // created, a posted one is deleted (TGC-43 #7). Awaited: one whose create is on its way is deleted before the messages, not after.
-  dropToolStatus: async (key) => {
-    supersedeStatusFrames(key);
-    await deleteStatusMessage(key).catch(() => {});
-  },
+  dropToolStatus: dropToolStatusOfThread,
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════

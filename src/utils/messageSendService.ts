@@ -1,6 +1,7 @@
 import { checkIsAbortError } from '../utils';
 import { sendNotSettled, startSendTimeLimit, uploadCutOffAdvice, type SendTimeLimit } from './sendTimeLimit';
 import { landStreamedOutputWithinLimit } from './streamedOutputLanding';
+import { waitForAbort } from './waitForAbort';
 import { cutTextSurrogateSafe } from './surrogateSafeCut';
 import type { SendFilesToThread } from './fileSendService';
 import { formatSentKinds, type SentKind } from './sentKindsSummary';
@@ -157,9 +158,9 @@ export interface SendMessagesToThreadDeps<TTarget> {
   /** Put messages that just landed on that record, attachments too. One that cannot be written is logged and never fails the send. */
   recordAgentMessages(target: TTarget, messageIds: readonly number[]): Promise<void>;
   /**
-   * Drop the topic's tool status frame — the «🔧 <this tool>» line the call itself put up — before the messages are posted, as
-   * real output does: otherwise it would sit just above the messages (above a pinned answer) until the agent's next output
-   * (TGC-43 #7). Called after the landing, so a frame that waited for the landing is dropped too. Resolves once no frame can appear
+   * Drop the topic's tool status frame before the messages are posted, as real output does: otherwise it would sit just above the
+   * messages (above a pinned answer) until the agent's next output (TGC-43 #7). On Claude it is the «🔧 <this tool>» line of the call
+   * itself; OpenCode shows none for a send tool, so there it is an earlier tool's line or the «❌» of a send that failed. Called after the landing, so a frame that waited for the landing is dropped too. Resolves once no frame can appear
    * above the messages any more; must not reject.
    */
   dropToolStatus(target: TTarget): Promise<void>;
@@ -283,14 +284,6 @@ function formatItemPlaces(itemPlaces: readonly string[]): string {
   return `${itemPlaces.length === 1 ? 'item' : 'items'} ${itemPlaces.join(', ')}`;
 }
 
-/** Resolves when `signal` aborts; never without one. */
-function waitForAbort(signal: AbortSignal | undefined): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal?.aborted) resolve();
-    else signal?.addEventListener('abort', () => resolve(), { once: true });
-  });
-}
-
 /** The start of `text` on one line, `maxLength` characters at most. */
 function getTextPreview(text: string, maxLength: number): string {
   const flatText = text.replace(/\s+/g, ' ').trim();
@@ -361,8 +354,8 @@ async function sendWithRetry(
  * stops, takes back what has not left, and names every item it did not send. That is a partial delivery, not a cancellation: the
  * agent reads it and sends the rest in another call.
  *
- * The agent's streamed text lands first ({@link SendMessagesToThreadDeps.landStreamedOutput}), then the tool's own status frame
- * is dropped ({@link SendMessagesToThreadDeps.dropToolStatus}): the messages are the last thing the agent has written when they
+ * The agent's streamed text lands first ({@link SendMessagesToThreadDeps.landStreamedOutput}), then the topic's tool status
+ * frame is dropped ({@link SendMessagesToThreadDeps.dropToolStatus}): the messages are the last thing the agent has written when they
  * are posted, so they are posted last — the answer of `answer_request` rides this sender too.
  *
  * Items are validated up front (an all-empty object → error, nothing sent) so

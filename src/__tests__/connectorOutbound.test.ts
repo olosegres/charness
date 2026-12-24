@@ -95,6 +95,8 @@ function makeOutbound(
       return { ok: true, summary: 'sent 1 file', sentKinds: ['document'] } satisfies SendFilesToThreadResult;
     },
     encodeKey: keyToString,
+    landStreamedOutput: async () => {},
+    dropToolStatus: async () => {},
     ...overrides,
   });
 
@@ -272,4 +274,128 @@ test('deliverFile serializes the key for the string-keyed file service', async (
   assert.deepEqual(recorder.files, [
     { threadKeyString: '-1001234567890:42', request },
   ]);
+});
+
+// ─── deliverFile — the place of a file under the text written before it ───
+
+/** A step the test ends itself. */
+interface HeldStep {
+  promise: Promise<void>;
+  finish: () => void;
+}
+
+function createHeldStep(): HeldStep {
+  let finish = (): void => {};
+  const promise = new Promise<void>((resolve) => { finish = resolve; });
+  return { promise, finish };
+}
+
+/** Let every promise that can settle settle (no timer is involved). */
+function settlePromises(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/** An outbound whose file sends, landings and dropped status lines go into one log, in order. */
+function makeFileOutbound(overrides: Partial<TelegramOutboundDeps> = {}) {
+  const events: string[] = [];
+  const { outbound } = makeOutbound({
+    landStreamedOutput: async () => { events.push('text landed'); },
+    dropToolStatus: async () => { events.push('status dropped'); },
+    sendFiles: async (_threadKeyString, request) => {
+      if (request.signal?.aborted) throw new Error('the call ended');
+      events.push(`file ${request.paths[0]}`);
+      return { ok: true, summary: 'sent 1 file', sentKinds: ['document'] };
+    },
+    ...overrides,
+  });
+  return { outbound, events };
+}
+
+test('a file waits for the text written before it, then for the status line to go', async () => {
+  const landing = createHeldStep();
+  const events: string[] = [];
+  const { outbound } = makeFileOutbound({
+    landStreamedOutput: async (landedKey) => {
+      assert.deepEqual(landedKey, key);
+      await landing.promise;
+      events.push('text landed');
+    },
+    dropToolStatus: async (droppedKey) => {
+      assert.deepEqual(droppedKey, key);
+      await settlePromises();
+      events.push('status dropped');
+    },
+    sendFiles: async () => {
+      events.push('file sent');
+      return { ok: true, summary: 'sent 1 file', sentKinds: ['document'] };
+    },
+  });
+
+  const sending = outbound.deliverFile(key, { paths: ['chart.png'] });
+  await settlePromises();
+  assert.deepEqual(events, [], 'the file does not overtake a text still on its way');
+  landing.finish();
+  await sending;
+  assert.deepEqual(events, ['text landed', 'status dropped', 'file sent']);
+});
+
+test('files of parallel calls keep their order although only the first has a status line to delete', async () => {
+  const deletion = createHeldStep();
+  let dropCount = 0;
+  const { outbound, events } = makeFileOutbound({
+    landStreamedOutput: async () => {},
+    dropToolStatus: async () => {
+      dropCount += 1;
+      if (dropCount === 1) await deletion.promise;
+    },
+  });
+
+  const sends = ['1.png', '2.png', '3.png'].map((name) => outbound.deliverFile(key, { paths: [name] }));
+  await settlePromises();
+  assert.deepEqual(events, []);
+  deletion.finish();
+  await Promise.all(sends);
+  assert.deepEqual(events, ['file 1.png', 'file 2.png', 'file 3.png']);
+});
+
+test('a file of one topic does not wait for another topic\'s text', async () => {
+  const otherKey = makeTelegramKey(-1001234567890, 43);
+  const { outbound, events } = makeFileOutbound({
+    landStreamedOutput: (landedKey) => (landedKey === key ? new Promise<void>(() => {}) : Promise.resolve()),
+    dropToolStatus: async () => {},
+  });
+
+  void outbound.deliverFile(key, { paths: ['stuck.png'] });
+  await outbound.deliverFile(otherKey, { paths: ['free.png'] });
+  assert.deepEqual(events, ['file free.png']);
+});
+
+test('a call that ends while the text is still on its way reaches the file service at once, which refuses it', async () => {
+  const controller = new AbortController();
+  const { outbound, events } = makeFileOutbound({ landStreamedOutput: () => new Promise<void>(() => {}) });
+
+  const sending = outbound.deliverFile(key, { paths: ['late.png'], signal: controller.signal });
+  await settlePromises();
+  controller.abort();
+  await assert.rejects(sending, /the call ended/);
+  assert.deepEqual(events, []);
+});
+
+test('a landing that never ends holds the files for its limit, not for one limit per file', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const { outbound, events } = makeFileOutbound({ landStreamedOutput: () => new Promise<void>(() => {}), dropToolStatus: async () => {} });
+    const sends = ['1.png', '2.png'].map((name) => outbound.deliverFile(key, { paths: [name] }));
+    mock.timers.tick(streamedOutputLandingLimitMs);
+    await Promise.all(sends);
+    assert.deepEqual(events, ['file 1.png', 'file 2.png']);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a status line that cannot be deleted does not cost the file', async () => {
+  const { outbound, events } = makeFileOutbound({ dropToolStatus: async () => { throw new Error('too old to delete'); } });
+  await outbound.deliverFile(key, { paths: ['chart.png'] });
+  assert.deepEqual(events, ['text landed', 'file chart.png']);
 });

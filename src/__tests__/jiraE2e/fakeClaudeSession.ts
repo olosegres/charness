@@ -4,9 +4,6 @@ import * as path from 'path';
 import * as readline from 'readline';
 import { spawn, spawnSync } from 'child_process';
 import { randomUUID } from 'crypto';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import {
   argvViolationExitCode,
   checkHasFlag,
@@ -107,6 +104,7 @@ import {
   type FakeStatusWatchTarget,
   type McpServerConfig,
 } from './fakeClaudeContract';
+import { callBotMcpTool } from '../e2e/botMcpCall';
 import { runHookCommand } from './fakeHookRunner';
 import { appendFakeClaudeLaunchRecord, appendJsonLine, getStateDir, readLaunchApiKeySource, readLaunchSettings, waitForDelayFile } from './fakeClaudeLaunch';
 import { workerWatchArmedFileName, workerWatchCheckCommand, workerWatchStatusArguments } from '../../scheduler/workerWatch';
@@ -873,17 +871,8 @@ async function runSendFileMode(server: McpServerConfig, issueKey: string, conten
   appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: fileSendToolName, args: { paths: paths.join(','), caption: fakeSendFileCaption }, outcome });
 }
 
-async function callBotTool(server: McpServerConfig, toolName: string, args: Record<string, unknown>): Promise<string> {
-  if (!server.url) throw new Error('the bot MCP server has no url');
-  const client = new Client({ name: 'fake-claude', version: '1.0.0' });
-  await client.connect(new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: server.headers ?? {} } }));
-  try {
-    const result = CallToolResultSchema.parse(await client.callTool({ name: toolName, arguments: args }));
-    const text = result.content.map((block) => (block.type === 'text' ? block.text : '')).join('');
-    return result.isError ? `error: ${text}` : text;
-  } finally {
-    await client.close();
-  }
+function callBotTool(server: McpServerConfig, toolName: string, args: Record<string, unknown>): Promise<string> {
+  return callBotMcpTool(server, 'fake-claude', toolName, args);
 }
 
 /**

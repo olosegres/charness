@@ -236,11 +236,14 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   (`utils/messageSendService.ts`, also behind `send_messages_to_user`) lands the text the agent streamed ahead of
   it — still unread in the CLI's output, in the adapter's batch window (`flushPendingOutput`), in the 3 s output
   debounce or already going out — before it posts (`landStreamedOutput`); a landing that fails, or that has not
-  ended after `streamedOutputLandingLimitMs`, never holds the messages back. Then the «🔧» frame of the tool call itself goes
-  (`dropToolStatus`), so no status line stands between the text and a pinned answer: a frame still waiting for its turn in the send
+  ended after `streamedOutputLandingLimitMs`, never holds the messages back. Then the topic's tool status line goes
+  (`dropToolStatus`) — on Claude the «🔧» of the send's own call; on OpenCode, whose send tools show none, an earlier tool's line or the
+  «❌» of a send that failed —, so no status line stands between the text and a pinned answer: a frame still waiting for its turn in the send
   queue is never posted (nor is a waiting edit of one on screen made), one on its way is deleted before the messages go out, which then
   leave one send later (`utils/statusFrameSend.ts`). None follows the answer either: OpenCode's adapter shows no status for a send
-  that worked (`src/adapters/README.md`). An answer with `reply_to` is a reply to that message of the agent's (§ Send pacing
+  that worked (`src/adapters/README.md`). A file (`outbound.ts`
+  `deliverFile`, behind `send_file_to_user`) goes the same way — the text written before it, the status line, then the file — and the
+  files of parallel calls keep the order of the calls. An answer with `reply_to` is a reply to that message of the agent's (§ Send pacing
   says how the link can be lost); the sink returns how it ended as `replyOutcome`.
 
 ## Topic status marks (`topicIndicator.ts`)

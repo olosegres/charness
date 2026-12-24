@@ -445,8 +445,8 @@ restarts — every hot reload — never touch it. Per-thread host dir
   (the poll lags the process; not from inside the handling of a chunk, as a question event asks,
   nor from an adopted tail the boot still holds — its replay waits for `releaseAdoptedTails`)
   and emits the batch, so the bot can land the text the agent streamed before it posts its
-  `answer_request` answer, its `send_messages_to_user` messages (`utils/messageSendService.ts`) or
-  its question (`handleAgentQuestion`). OpenCode's also drops the tool status in its 400 ms debounce (the question tool's, or an earlier
+  `answer_request` answer, its `send_messages_to_user` messages (`utils/messageSendService.ts`),
+  its file (`connectors/telegram/outbound.ts`) or its question (`handleAgentQuestion`). OpenCode's also drops the tool status in its 400 ms debounce (the question tool's, or an earlier
   tool's), which would land below that post. The bot's own send tools (`checkIsAnswerTool`) show no status on OpenCode
   unless the call failed: OpenCode reports `completed` after the message is out, so a «✅» line landed under the answer and,
   with the closing `Answered via MCP.` hidden, no text came to replace it. A tool call emits the batch before its `🔧` status, so the
