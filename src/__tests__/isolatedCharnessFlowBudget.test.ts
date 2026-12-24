@@ -118,6 +118,26 @@ describe('IsolatedCharness.waitFor under a flow budget', () => {
     );
   });
 
+  it('a failed wait keeps the output trace the teardown would remove, and says where', async () => {
+    layout.flowDeadlineMs = null;
+    const traceName = 'output-trace-2026-01-01T00.jsonl';
+    const traceLine = '{"kind":"emit"}\n';
+    fs.mkdirSync(layout.dataDir, { recursive: true });
+    fs.writeFileSync(path.join(layout.dataDir, traceName), traceLine);
+    let keptDir: string | undefined;
+    try {
+      await assert.rejects(createCharnessWithOutput().waitFor('the agent\'s answer', shortWaitMs, () => false), (error: Error) => {
+        keptDir = /^timed out waiting for the agent's answer; its output trace is kept in (.+); charness output tail:\n/.exec(error.message)?.[1];
+        return keptDir !== undefined;
+      });
+      assert.ok(keptDir && !keptDir.startsWith(layout.testRoot), 'outside the folder the teardown removes');
+      assert.equal(fs.readFileSync(path.join(keptDir, traceName), 'utf8'), traceLine);
+    } finally {
+      fs.rmSync(path.join(layout.dataDir, traceName));
+      if (keptDir) fs.rmSync(keptDir, { recursive: true });
+    }
+  });
+
   it('a condition that already holds passes even after the budget has ended', async () => {
     layout.flowDeadlineMs = Date.now() - 1;
     await createCharnessWithOutput().waitFor('the agent\'s answer', longWaitMs, () => true);

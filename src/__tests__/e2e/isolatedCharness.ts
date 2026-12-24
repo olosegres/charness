@@ -314,13 +314,16 @@ const waitStepMs = 100;
 /** How much of charness's output a failed wait quotes. */
 const outputTailChars = 4000;
 
-/** @description Copy the instance's output trace out of its folder, which the teardown removes, and say where it is: a wait that failed is read from it. */
-function keepOutputTrace(dataDir: string): string {
+/**
+ * @description Copy the instance's output trace out of its folder, which the teardown removes, and return the folder it is kept in, null when
+ * the instance wrote none: a wait that failed is read from it.
+ */
+function keepOutputTrace(dataDir: string): string | null {
   const traceNames = fs.existsSync(dataDir) ? fs.readdirSync(dataDir).filter((name) => name.startsWith('output-trace-')) : [];
-  if (traceNames.length === 0) return 'no output trace was written';
+  if (traceNames.length === 0) return null;
   const keptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'failed-flow-trace-'));
   for (const name of traceNames) fs.copyFileSync(path.join(dataDir, name), path.join(keptDir, name));
-  return `its output trace is kept in ${keptDir}`;
+  return keptDir;
 }
 const stopTimeoutMs = 20 * 1000;
 const testTimeoutFlagName = '--test-timeout';
@@ -796,7 +799,9 @@ export class IsolatedCharness {
     while (!check()) {
       if (Date.now() > deadline) {
         const failure = isFlowBudgetBinding ? `the flow's time budget is spent while waiting for ${description}` : `timed out waiting for ${description}`;
-        throw new Error(`${failure}; ${keepOutputTrace(this.layout.dataDir)}; charness output tail:\n${this.output.slice(-outputTailChars)}`);
+        const keptTraceDir = keepOutputTrace(this.layout.dataDir);
+        const traceNote = keptTraceDir === null ? '' : `; its output trace is kept in ${keptTraceDir}`;
+        throw new Error(`${failure}${traceNote}; charness output tail:\n${this.output.slice(-outputTailChars)}`);
       }
       await new Promise((resolve) => setTimeout(resolve, waitStepMs));
     }

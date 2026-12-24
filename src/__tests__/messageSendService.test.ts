@@ -530,7 +530,10 @@ test('a landing that never ends is given up on after the limit: the messages are
 
     assert.equal(result.ok && result.summary, 'Delivered 1 message: 1 text.');
     assert.deepEqual(recorder.sent, ['posted']);
-    assert.equal(warned.mock.callCount(), 1, 'the give-up is reported');
+    const warnings = warned.mock.calls.map((call) => String(call.arguments[0]));
+    assert.equal(warnings.length, 2, 'the long wait and the give-up, each once');
+    assert.match(warnings[0], /a tool send has waited 5 s for the text before it to land/);
+    assert.match(warnings[1], /the streamed text was still going out 60 s after it was asked for/);
   } finally {
     warned.mock.restore();
     mock.timers.reset();
