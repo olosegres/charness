@@ -504,6 +504,20 @@ kb_to_mb() {
   awk -v kb="$1" 'BEGIN { printf "%d", kb / 1024 }'
 }
 
+# Where Linux tells about its processors; a test points it at a file of its own.
+linux_cpuinfo_file=/proc/cpuinfo
+
+# The model of a Linux machine's CPU. The kernel names it on x86 only; on ARM `lscpu` knows it, once per kind of core (`Icestorm-M1-Max`,
+# `Firestorm-M1-Max`): every name is given once. Empty when neither has one (`lscpu` prints `-`, or is not installed).
+read_linux_cpu_model() {
+  local model
+  model=$(sed -n 's/^model name[[:space:]]*:[[:space:]]*//p' "$linux_cpuinfo_file" | head -n 1)
+  if [ -z "$model" ] && command -v lscpu > /dev/null 2>&1; then
+    model=$(LC_ALL=C lscpu 2> /dev/null | sed -n 's/^[[:space:]]*Model name:[[:space:]]*//p' | awk '$0 != "-" && !seen[$0]++ { printf "%s%s", separator, $0; separator = " + " }')
+  fi
+  printf '%s' "$model"
+}
+
 probe_linux() {
   local os_name os_version
   os_name=Linux
@@ -514,10 +528,10 @@ probe_linux() {
   fi
   echo "os_name=$os_name"
   echo "os_version=$os_version"
-  echo "cpu_model=$(sed -n 's/^model name[[:space:]]*:[[:space:]]*//p' /proc/cpuinfo | head -n 1)"
+  echo "cpu_model=$(read_linux_cpu_model)"
   local threads cores
-  threads=$(grep -c '^processor' /proc/cpuinfo)
-  cores=$(awk -F: '/^physical id/ { p = $2 } /^core id/ { print p ":" $2 }' /proc/cpuinfo | sort -u | wc -l | tr -d ' ')
+  threads=$(grep -c '^processor' "$linux_cpuinfo_file")
+  cores=$(awk -F: '/^physical id/ { p = $2 } /^core id/ { print p ":" $2 }' "$linux_cpuinfo_file" | sort -u | wc -l | tr -d ' ')
   [ "$cores" -gt 0 ] 2> /dev/null || cores=$threads
   echo "cpu_cores=$cores"
   echo "cpu_threads=$threads"

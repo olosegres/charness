@@ -87,6 +87,19 @@ describe('machine report', () => {
     assert.match(text, /docker: no/);
   });
 
+  it('names an ARM CPU, which Node calls «unknown», by `lscpu`: every kind of core once; without that name it says so', async () => {
+    const getCpuModel = async (lscpuOutput: string | null): Promise<string> => {
+      const report = await collectMachineReport(createProbe({
+        cpus: () => [{ model: 'unknown' }, { model: 'unknown' }],
+        runner: async (file) => ({ ok: file === 'lscpu' && lscpuOutput !== null, exitCode: 0, stdout: lscpuOutput ?? '', stderr: '', isTimedOut: false }),
+      }), '/r');
+      return report.cpuModel;
+    };
+    assert.equal(await getCpuModel('Vendor ID:  Apple\n  Model name:  Icestorm-M1-Max\n  Model:  0\n  Model name:  Firestorm-M1-Max\n  Model name:  Firestorm-M1-Max\n'), 'Icestorm-M1-Max + Firestorm-M1-Max');
+    assert.equal(await getCpuModel('BIOS Model name:  not this one\nModel name:  -\n'), 'unknown CPU');
+    assert.equal(await getCpuModel(null), 'unknown CPU');
+  });
+
   it('says why Android is not available', async () => {
     const withoutSdk = await collectMachineReport(createProbe(), '/r');
     assert.equal(withoutSdk.capabilities[0].detail, 'no Android SDK found');

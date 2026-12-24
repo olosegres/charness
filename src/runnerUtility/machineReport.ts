@@ -130,15 +130,29 @@ async function detectDocker(probe: MachineProbe): Promise<CapabilityReport> {
   return docker.ok ? { name: 'docker', isAvailable: true, detail: docker.stdout.trim().replace(/^Docker version\s*/, '').split(',')[0] } : { name: 'docker', isAvailable: false, detail: 'not installed' };
 }
 
+/** What Node says for a CPU whose kernel gives no model name: Linux on ARM. */
+const nodeUnknownCpuModel = 'unknown';
+
+/**
+ * @description The name of this machine's CPU. Where Node has none (it reads `/proc/cpuinfo`, which names a model on x86 only) `lscpu` is asked,
+ * as `read_linux_cpu_model` of `runner-scripts/runner.sh` does for the runners' screens: one name per kind of core, each given once.
+ */
+async function readCpuModel(probe: MachineProbe): Promise<string> {
+  const nodeModel = probe.cpus()[0]?.model.trim() ?? '';
+  if (nodeModel !== '' && nodeModel !== nodeUnknownCpuModel) return nodeModel;
+  const lscpu = await probe.runner('lscpu', [], { timeoutMs: probeTimeoutMs, env: { ...probe.environment, LC_ALL: 'C' } });
+  const names = lscpu.ok ? [...lscpu.stdout.matchAll(/^\s*Model name:[ \t]*(\S.*)$/gm)].map((match) => match[1].trim()).filter((name) => name !== '-') : [];
+  return names.length === 0 ? 'unknown CPU' : [...new Set(names)].join(' + ');
+}
+
 /** @description Look at this machine. */
 export async function collectMachineReport(probe: MachineProbe, workRoot: string): Promise<MachineReport> {
-  const cpus = probe.cpus();
-  const [osName, android, ios, docker] = await Promise.all([readOsName(probe), detectAndroid(probe), detectIos(probe), detectDocker(probe)]);
+  const [osName, cpuModel, android, ios, docker] = await Promise.all([readOsName(probe), readCpuModel(probe), detectAndroid(probe), detectIos(probe), detectDocker(probe)]);
   return {
     osName,
     arch: getArchName(probe.nodeArch),
-    cpuModel: cpus[0]?.model.trim() ?? 'unknown CPU',
-    cpuCores: cpus.length,
+    cpuModel,
+    cpuCores: probe.cpus().length,
     ramBytes: probe.totalMemoryBytes(),
     diskFreeBytes: probe.freeDiskBytes(workRoot),
     capabilities: [android, ios, detectPlaywright(probe), docker],

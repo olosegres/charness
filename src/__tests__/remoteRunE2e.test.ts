@@ -73,7 +73,8 @@ describe('charness runners against a loopback runner', { skip: skipReason }, () 
       assert.equal(result.exitCode, 0, result.stderr);
       const lines = result.stdout.split('\n');
       assert.match(lines[0], new RegExp(`^${runnerName} — online · `));
-      assert.match(result.stdout, /\n {2}CPU .*cores \/ \d+ threads.* · RAM .* free · disk .* free \(work dir\)\n/);
+      // A machine that names its CPU nowhere (ARM without `lscpu`) shows a bare «CPU».
+      assert.match(result.stdout, /\n {2}CPU( \S.*)?, \d+ cores \/ \d+ threads.* · RAM .* free · disk .* free \(work dir\)\n/);
       assert.match(result.stdout, /\n {2}jobs: 0 running, 0 queued, 0 projects · groups: default 3, emulator 1\n/);
       assert.match(result.stdout, /\n {2}can: .*ios: no \(Linux\)/);
       assert.ok(fs.existsSync(path.join(layout.workDir, 'bin')), 'the runner script was put on the runner by remote-run itself');

@@ -93,6 +93,46 @@ describe('probe', () => {
   });
 });
 
+describe('the name of a Linux machine\'s CPU', () => {
+  const x86CpuInfo = 'processor\t: 0\nmodel name\t: AMD Ryzen 7 9700X\nprocessor\t: 1\nmodel name\t: AMD Ryzen 7 9700X\n';
+  /** An ARM kernel names no model: only numbers (`CPU part`). */
+  const armCpuInfo = 'processor\t: 0\nCPU implementer\t: 0x61\nCPU part\t: 0x028\n\nprocessor\t: 1\nCPU implementer\t: 0x61\nCPU part\t: 0x029\n';
+
+  /** The `cpu_…` lines of `probe_linux` over a kernel file of the case; `lscpuOutput`: what the machine's `lscpu` prints, `null` — it has none. */
+  function probeCpu(cpuInfo: string, lscpuOutput: string | null): { cpuModel: string; cpuThreads: number | null } {
+    const toolFolder = linkSystemToolsExcept(path.join(workRoot, `tools-${fs.readdirSync(workRoot).length}`), ['lscpu']);
+    if (lscpuOutput !== null) fs.writeFileSync(path.join(toolFolder, 'lscpu'), `#!/bin/sh\ncat << 'END'\n${lscpuOutput}\nEND\n`, { mode: 0o755 });
+    writeFile(workRoot, 'cpuinfo', cpuInfo);
+    const { BASH_ENV: ignoredBashEnv, ...inheritedEnv } = process.env;
+    void ignoredBashEnv;
+    const result = spawnSync('bash', ['--norc', '-c', `source ${scriptPath}; linux_cpuinfo_file=${path.join(workRoot, 'cpuinfo')}; probe_linux`], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...inheritedEnv, PATH: toolFolder },
+      timeout: 60_000,
+    });
+    assert.equal(result.stderr, '');
+    const { cpuModel, cpuThreads } = parseProbeOutput(result.stdout);
+    return { cpuModel, cpuThreads };
+  }
+
+  it('is the kernel\'s own where it gives one: `lscpu` is not asked', () => {
+    assert.deepEqual(probeCpu(x86CpuInfo, 'Model name:   Another name'), { cpuModel: 'AMD Ryzen 7 9700X', cpuThreads: 2 });
+  });
+
+  it('is the one of `lscpu` on ARM, where the kernel gives none: every kind of core once', () => {
+    const twoKinds = 'Vendor ID:      Apple\n  Model name:   Icestorm-M1-Max\n    Model:      0\n  Model name:   Firestorm-M1-Max';
+    assert.deepEqual(probeCpu(armCpuInfo, twoKinds), { cpuModel: 'Icestorm-M1-Max + Firestorm-M1-Max', cpuThreads: 2 });
+    const twoSockets = 'Vendor ID:         ARM\nBIOS Model name:   not this one\nModel name:        Neoverse-N1\nModel name:        Neoverse-N1';
+    assert.equal(probeCpu(armCpuInfo, twoSockets).cpuModel, 'Neoverse-N1');
+  });
+
+  it('stays empty when `lscpu` knows none either, and on a machine without it', () => {
+    assert.equal(probeCpu(armCpuInfo, 'Vendor ID:   0x61\nModel name:  -').cpuModel, '');
+    assert.deepEqual(probeCpu(armCpuInfo, null), { cpuModel: '', cpuThreads: 2 });
+  });
+});
+
 describe('the probe fits its 20 s however many of its questions hang', () => {
   const stepLimitSec = 4;
   let fakeBin = '';
