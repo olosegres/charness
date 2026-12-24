@@ -44,6 +44,13 @@ const turnEndedLogLine = '[OpenCode 2] turn ended: ';
 
 export type TurnEnd = 'succeeded' | 'failed' | 'interrupted';
 
+/** The structured error of a failed or retried call, as the server sends it. */
+export interface FakeTurnError {
+  type: string;
+  message: string;
+  status?: number;
+}
+
 export interface OpenCodeV2FlowOptions {
   prefix: string;
   folders: readonly string[];
@@ -266,12 +273,26 @@ export class OpenCodeV2Flow {
     this.finishTool(sessionId, messageId, this.startTool(sessionId, messageId, name, input));
   }
 
+  /** The server will try the failed call again by itself in `delayMs`. */
+  scheduleRetry(sessionId: string, error: FakeTurnError, delayMs: number): void {
+    // The server counts the failed call as the first attempt.
+    this.emit('session.retry.scheduled', sessionId, { assistantMessageID: 'msg_retry', attempt: 2, at: Date.now() + delayMs, error });
+  }
+
+  /** A sub-agent of `parentId` as the server lists and announces it, running. */
+  startSubagent(folder: string, parentId: string, childId: string, title: string): void {
+    const directory = path.join(this.getLayout().workRoot, folder);
+    this.fake.sessions.push({ id: childId, directory, parentID: parentId, created: Date.now(), title });
+    this.emit('session.created', childId, { parentID: parentId, title, location: { directory } });
+    this.startTurn(childId);
+  }
+
   /** The turn ends, and the bot has handled it (its log line). */
-  async endTurn(sessionId: string, how: TurnEnd = 'succeeded'): Promise<void> {
+  async endTurn(sessionId: string, how: TurnEnd = 'succeeded', error?: FakeTurnError): Promise<void> {
     const line = `${turnEndedLogLine}${sessionId}`;
     const endedBefore = this.countLogLines(line);
     this.fake.activeSessionIds.delete(sessionId);
-    this.emit(`session.execution.${how}`, sessionId, how === 'interrupted' ? { reason: 'user' } : {});
+    this.emit(`session.execution.${how}`, sessionId, how === 'interrupted' ? { reason: 'user' } : { ...(error ? { error } : {}) });
     await this.waitFor('the bot to handle the end of the turn', () => this.countLogLines(line) > endedBefore);
   }
 }

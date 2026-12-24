@@ -1,0 +1,135 @@
+/**
+ * @description A turn of a topic of an instance moved to OpenCode 2 that something cuts short, at PROCESS level
+ * (`openCodeE2e/openCodeV2FlowKit.ts`). One flow, in order:
+ *
+ *   boot → two topics, each with a conversation; one has answered and is idle
+ *   → the bot restarts in the middle of a turn: nothing is run again, the answer reaches the topic
+ *   → the server restarts in the middle of a turn: the busy topic is told the reply is lost, the idle one nothing; a message
+ *     typed meanwhile goes to the same conversation
+ *   → the provider refuses a history that ends on the model's turn: one line and the bot's "continue"; the same refusal again
+ *     ends in the give-up line, with no third prompt
+ *
+ * Nothing leaves the machine.
+ */
+
+/** Test case: N/A — Charness has no Jira tracker. */
+
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { enDict } from '../i18n/en';
+import { openLimitsBoard, restartCharnessWithState } from './e2e/fallbackFlowKit';
+import { OpenCodeV2Flow, type FakeTurnError } from './openCodeE2e/openCodeV2FlowKit';
+import type { TopicDriver } from './telegramE2e/topicDriver';
+
+const busyThreadId = 191;
+const idleThreadId = 192;
+const busyFolder = 'ocv2-recovery';
+const idleFolder = 'ocv2-idle';
+const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2rec-', folders: [busyFolder, idleFolder] });
+const lostReplyNotice = enDict['openCodeServer.restartedSessionRestoredNotice'];
+const tailNotice = enDict['apiRetry.conversationTailNotice'];
+const giveUpLine = enDict['apiRetry.giveUp'].replace('{attempts}', '1');
+const continueNudge = enDict['apiRetry.continueNudge'];
+const modelTurnRefusal: FakeTurnError = { type: 'provider.invalid-request', message: 'Requests ending with a model turn are not supported.', status: 400 };
+let busy: TopicDriver;
+let idle: TopicDriver;
+let busySessionId = '';
+let idleSessionId = '';
+
+/** The messages the bot SENT to `threadId` since `fromCall`, the `/limits` boards (a barrier's own replies) left out. */
+function listSentLines(threadId: number, fromCall: number): string[] {
+  return flow.fakeTelegram.calls.slice(fromCall)
+    .filter((call) => call.method === 'sendMessage' && call.payload.message_thread_id === threadId && !JSON.stringify(call.payload.reply_markup ?? null).includes('lim_'))
+    .map((call) => (typeof call.payload.text === 'string' ? call.payload.text : ''));
+}
+
+function countPrompts(fragment: string): number {
+  return flow.listPrompts().filter((prompt) => prompt.text.includes(fragment)).length;
+}
+
+function countInboxReads(sessionId: string): number {
+  return flow.fake.requests.filter((request) => request.method === 'GET' && request.path === `/api/session/${sessionId}/inbox`).length;
+}
+
+describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot API, fake OpenCode 2', () => {
+  before(async () => {
+    await flow.setUp();
+    busy = flow.createDriver(busyThreadId);
+    idle = flow.createDriver(idleThreadId);
+  });
+
+  after(() => flow.tearDown());
+
+  it('boots with two conversations, one of which has answered and is idle', async () => {
+    await flow.boot();
+    for (const [topic, folder] of [[busy, busyFolder], [idle, idleFolder]] as const) {
+      await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
+      await topic.sendAndAwaitReply('/opencode', 'ready in');
+    }
+    idleSessionId = await flow.beginTurn(idleThreadId, 'IDLE-1 count the files');
+    flow.say(idleSessionId, 'msg_i1', 'Twelve files.');
+    await idle.waitForMessage('the idle topic\'s answer', (message) => message.text.includes('Twelve files.'));
+    await flow.endTurn(idleSessionId);
+  });
+
+  it('the bot restarts in the middle of a turn: nothing is run again, the answer reaches the topic', async () => {
+    busySessionId = await flow.beginTurn(busyThreadId, 'WORK-1 write the parser');
+    const inboxReadsBefore = countInboxReads(busySessionId);
+    flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), () => {}));
+    await flow.waitFor('the new bot to read the conversation', () => countInboxReads(busySessionId) > inboxReadsBefore && flow.fake.countStreams() > 0);
+
+    flow.say(busySessionId, 'msg_b1', 'The parser is written.');
+    await busy.waitForMessage('the answer after the restart', (message) => message.text.includes('The parser is written.'));
+    await flow.endTurn(busySessionId);
+
+    assert.equal(countPrompts('WORK-1'), 1, 'the prompt was not run again');
+    assert.deepEqual(flow.listSessionIds(busyFolder), [busySessionId]);
+    assert.equal(busy.listMessages().filter((message) => message.text.includes('The parser is written.')).length, 1);
+    assert.ok(!busy.listMessages().some((message) => message.text === lostReplyNotice), 'a turn that runs on is not told as lost');
+  });
+
+  it('the server restarts in the middle of a turn: the busy topic is told the reply is lost, the idle one nothing', async () => {
+    await flow.beginTurn(busyThreadId, 'WORK-2 write the lexer');
+    const callsBefore = flow.fakeTelegram.calls.length;
+    const inboxReadsBefore = countInboxReads(idleSessionId);
+    // A restarted server runs nothing, and the stream to the old one ends.
+    flow.fake.activeSessionIds.clear();
+    flow.fake.dropStreams();
+    // Typed while the server is away: it waits for the reconnect and goes to the same conversation.
+    assert.equal(await flow.sendPrompt(busyThreadId, 'WORK-3 and then the tests'), busySessionId);
+    await busy.waitForMessage('the lost-reply notice', (message) => message.text === lostReplyNotice);
+    flow.deliver(busySessionId, 'WORK-3');
+    flow.say(busySessionId, 'msg_b3', 'Writing the tests.');
+    await busy.waitForMessage('the answer of the waiting message', (message) => message.text.includes('Writing the tests.'));
+    await flow.endTurn(busySessionId);
+    await flow.waitFor('the idle conversation to be read again', () => countInboxReads(idleSessionId) > inboxReadsBefore);
+    await openLimitsBoard(flow.fakeTelegram, idle, idleThreadId);
+
+    assert.equal(listSentLines(busyThreadId, callsBefore).filter((text) => text === lostReplyNotice).length, 1, 'told once');
+    assert.deepEqual(listSentLines(idleThreadId, callsBefore), [], 'the idle topic is told nothing');
+    assert.equal(countPrompts('WORK-2'), 1, 'the cut turn is not run again by itself');
+  });
+
+  it('a refusal of a history that ends on the model\'s turn: one line and the bot\'s "continue"', async () => {
+    await flow.beginTurn(busyThreadId, 'WORK-4 summarise the module');
+    const callsBefore = flow.fakeTelegram.calls.length;
+    await flow.endTurn(busySessionId, 'failed', modelTurnRefusal);
+    await flow.waitFor('the "continue" to reach the conversation', () => countPrompts(continueNudge) === 1);
+
+    const nudge = flow.listPrompts().find((prompt) => prompt.text.includes(continueNudge));
+    assert.equal(nudge?.sessionId, busySessionId);
+    await busy.waitForMessage('the line', (message) => message.text === tailNotice);
+    assert.deepEqual(listSentLines(busyThreadId, callsBefore), [tailNotice], 'no raw provider text beside it');
+  });
+
+  it('the same refusal again ends in the give-up line, with no third prompt', async () => {
+    flow.deliver(busySessionId, continueNudge);
+    const callsBefore = flow.fakeTelegram.calls.length;
+    await flow.endTurn(busySessionId, 'failed', modelTurnRefusal);
+    await busy.waitForMessage('the give-up line', (message) => message.text === giveUpLine);
+    await openLimitsBoard(flow.fakeTelegram, busy, busyThreadId);
+
+    assert.deepEqual(listSentLines(busyThreadId, callsBefore), [giveUpLine]);
+    assert.equal(countPrompts(continueNudge), 1);
+  });
+});
