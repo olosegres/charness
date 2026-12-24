@@ -44,6 +44,11 @@ describe('getThinkingEventAction — mode × phase matrix', () => {
     // detach and the answer-start delete could never find the message.
     assert.equal(getThinkingEventAction('minimal', 'done'), 'holdForAnswer');
   });
+
+  it('turnEnd → only minimal deletes: the held indicator goes with the turn, the lines of the other modes stay', () => {
+    assert.deepEqual(displayVerbosityModeOptions.map((mode) => [mode, getThinkingEventAction(mode, 'turnEnd')]).sort(),
+      [['full', 'noop'], ['minimal', 'delete'], ['short', 'noop']]);
+  });
 });
 
 describe('getThinkingAnswerStartAction — only minimal removes the message', () => {

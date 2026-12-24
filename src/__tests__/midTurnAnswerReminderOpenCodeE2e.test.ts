@@ -8,7 +8,7 @@
  *     text cannot be told from the narration of the work); the reminder's own turn brings no second
  *   → it calls `send_messages_to_user` (no text): no reminder
  *   → it only reasons and calls another tool (the live incident): when the turn idles, the bot posts ONE reminder line into the session;
- *     the reminder's own turn, silent too, brings no second
+ *     the reminder's own turn, silent too, brings no second; the «•••» line of the reasoning goes at the idle
  *   → the step that was streaming when the message was posted goes on and calls `send_messages_to_user`, then the next step only
  *     reasons: that send is no answer (the step read an earlier message; OpenCode reads the new one only at its next step) → one more
  *     reminder
@@ -22,7 +22,8 @@
  *     question, so the text reaches the bot only when the question lands the streamed text — held by the phrase filter, it still lands
  *     ABOVE the question (the landing settles the filter); after the answer a step sends and the next closes with the phrase, which
  *     never reaches the topic — and neither does a «🔧» / «✅» line of the send itself, which would stay under the answer: nothing
- *     the topic shows follows it
+ *     the topic shows follows it, the «•••» line of that last step's reasoning included
+ *   → the answer starts while Telegram has not confirmed the «•••» line yet: the line goes all the same, the turn still running
  *   → (TGC-58) it writes a line and sends files at once, twice in a row and then two calls together: every album stands under the text
  *     written before it (which the bot still batches when the call comes), the albums in the order of their calls
  *   → (TGC-58) with a tool's status line up it calls two sends together — a file and messages, a file and an answer to the request, in
@@ -60,6 +61,7 @@ import {
 } from './e2e/isolatedCharness';
 import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { makeSolidPng } from './e2e/solidPng';
+import { enDict } from '../i18n/en';
 import { schedulerMcpServerName } from '../scheduler/injection';
 import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
@@ -92,6 +94,10 @@ const sessionIdleLogLine = '[OpenCode] Session idle';
 const abortSwallowedLogLine = '[OpenCode] Swallowed bot-issued abort';
 /** Faster than the bot's 500 ms batch window: each token restarts it, so nothing streamed is sent while the tokens keep coming. */
 const tokenIntervalMs = 100;
+/** What the topic shows while the agent thinks, at the default detail level. */
+const thinkingLine = enDict['thinking.live'];
+/** How long Telegram takes to confirm the thinking line in the step where the answer overtakes it: past the bot's 500 ms batch window and one paced send. */
+const thinkingLineConfirmMs = 2500;
 /** The start of the `Answered via MCP.` phrase and no more: the phrase filter holds such a text until it can tell what it is. */
 const phraseStartText = 'Answered';
 const closingPhraseText = '`Answered via MCP.`';
@@ -145,6 +151,14 @@ async function idleAndWait(sessionId: string): Promise<void> {
   const idlesBefore = countLogLines(sessionIdleLogLine);
   fakeOpenCode.emitSessionIdle(sessionId);
   await getCharness().waitFor('the bot to handle the idle', replyTimeoutMs, () => countLogLines(sessionIdleLogLine) > idlesBefore);
+}
+
+function waitForThinkingLine(): Promise<unknown> {
+  return topic.waitForMessage('the thinking line', (message) => message.text === thinkingLine);
+}
+
+function waitForThinkingLineToGo(): Promise<void> {
+  return topic.waitForNoMessage('the thinking line to go', (message) => message.text === thinkingLine);
 }
 
 /** A turn `label` that works and shows its first words, then the person's `messageLabel` posted into it (mid-turn). */
@@ -257,7 +271,9 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     // The reminder's own turn: reasoning only, again.
     fakeOpenCode.emitSessionBusy(sessionId);
     fakeOpenCode.emitReasoningText(sessionId, 'msg_reminder_a', 'Still answering in my head.');
+    await waitForThinkingLine();
     await idleAndWait(sessionId);
+    await waitForThinkingLineToGo();
     await runPlainTurn('OC-9');
     // The reminder is posted into an idle session (it opens its own turn), so this proves no second reminder after a silent reminder
     // turn; a reminder taken in MID-turn arming nothing is `midTurnAnswerWatch.test.ts` › «the reminder itself, taken in mid-turn».
@@ -355,14 +371,31 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     // The real server's MCP call has an empty title: its status line names the tool.
     fakeOpenCode.emitToolPart(sessionId, 'msg_OC-22_b', sendMessagesAgentToolName, { status: 'running' });
     fakeOpenCode.emitToolPart(sessionId, 'msg_OC-22_b', sendMessagesAgentToolName, { status: 'completed', title: '' });
+    fakeOpenCode.emitReasoningText(sessionId, 'msg_OC-22_c', 'It is sent, so I only close.');
+    await waitForThinkingLine();
     fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-22_c', closingPhraseText);
     await idleAndWait(sessionId);
+    await waitForThinkingLineToGo();
     await runPlainTurn('OC-23');
     const phraseMessages = topic.listMessages().filter((message) => /answered via/i.test(message.text));
     assert.deepEqual(phraseMessages.map((message) => message.text), [], 'the closing phrase never reached the topic');
     assert.ok(getCharness().output.includes(`[Bot] hid the agent's «Answered via MCP.» final text ${group.id}:${threadId} (${closingPhraseText.length} chars)`), 'the bot logs that it hid it');
     const shownTexts = ['sendMessage', 'editMessageText'].flatMap((method) => fakeTelegram.listCalls(method)).map((call) => String(call.payload.text));
     assert.deepEqual(shownTexts.filter((text) => text.includes(sendMessagesAgentToolName)), [], 'no status line of the send ever reached the topic');
+  });
+
+  it('an answer that starts before Telegram confirmed the «•••» line takes the line down all the same', async () => {
+    const sessionId = getTopicSessionId();
+    await sendPrompt('OC-23b which file is it?');
+    fakeOpenCode.emitSessionBusy(sessionId);
+    fakeTelegram.holdNextResponse('sendMessage', thinkingLineConfirmMs, (payload) => payload.text === thinkingLine);
+    fakeOpenCode.emitReasoningText(sessionId, 'msg_OC-23b', 'Looking for the file.');
+    await waitForThinkingLine();
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-23b', 'It is the first one.');
+    await topic.waitForMessage('the answer', (message) => message.text.includes('It is the first one.'));
+    // The turn has not idled: the start of the answer alone takes the line down.
+    await waitForThinkingLineToGo();
+    await idleAndWait(sessionId);
   });
 
   it('files sent right after a text stand under it, and albums keep the order of their calls', async () => {

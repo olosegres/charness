@@ -5641,6 +5641,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // The turn just ended: mark this flush final so the bot delivers the last
     // frame promptly instead of letting it sit out a stretched 429 debounce.
     this.flushOutput(key, true);
+    // A turn that closed with a text the bot hides, or with none, leaves its thinking indicator to this.
+    if (isOwnIdle) this.emit('thinking', key, { phase: 'turnEnd', text: '' } satisfies ThinkingEvent);
 
     // Advance the seen-watermark only on the PARENT's own idle — a sub-agent
     // child idle (routed here via lineage) leaves the parent turn in flight.

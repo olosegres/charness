@@ -31,11 +31,11 @@ import type { DisplayVerbosityMode, ThinkingPhase } from '../types';
  *   tracked id so the next response starts a fresh message). `full` done.
  * - `holdForAnswer`     — leave the message as-is but KEEP tracking its id, so
  *   the answer-start trigger can delete it. `minimal` done — the live indicator
- *   stays until the answer begins.
+ *   stays until the answer begins, or the turn ends without one.
  * - `delete`            — remove the thinking message entirely (clear the id).
- *   `minimal` when the answer starts.
- * - `noop`              — do nothing. (`full`/`short` need no special
- *   handling when the answer starts — their message already persists.)
+ *   `minimal` when the answer starts, and at the turn's end.
+ * - `noop`              — do nothing. (`full`/`short` need no special handling
+ *   when the answer starts or the turn ends — their message already persists.)
  */
 export type ThinkingMessageAction =
   | 'editLiveLabel'
@@ -52,21 +52,22 @@ export type ThinkingMessageAction =
  *
  * Matrix:
  * ```
- *            phase=live          phase=done
- * full       editLiveDetailed    keep
- * short      editLiveLabel       collapseToDuration
- * minimal    editLiveLabel       holdForAnswer
+ *            phase=live          phase=done            phase=turnEnd
+ * full       editLiveDetailed    keep                  noop
+ * short      editLiveLabel       collapseToDuration    noop
+ * minimal    editLiveLabel       holdForAnswer         delete
  * ```
  * `minimal`+done resolves to `holdForAnswer` (not `delete`): the live indicator
  * stays AND its id stays tracked until the ANSWER starts, which is a separate
- * trigger ({@link getThinkingAnswerStartAction}). If the answer never comes
- * (e.g. the turn ends with only reasoning), the held frame simply persists —
- * acceptable and rare.
+ * trigger ({@link getThinkingAnswerStartAction}). An answer the topic shows may
+ * never come: the agent answered through a send tool and closes with the phrase
+ * the bot hides, or with nothing. The turn's end then removes the held frame.
  */
 export function getThinkingEventAction(mode: DisplayVerbosityMode, phase: ThinkingPhase): ThinkingMessageAction {
   if (phase === 'live') {
     return mode === 'full' ? 'editLiveDetailed' : 'editLiveLabel';
   }
+  if (phase === 'turnEnd') return mode === 'minimal' ? 'delete' : 'noop';
   // phase === 'done'
   if (mode === 'short') return 'collapseToDuration';
   if (mode === 'minimal') return 'holdForAnswer';

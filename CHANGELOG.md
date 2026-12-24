@@ -26,6 +26,8 @@
 
 **`/compact` on OpenCode no longer says «Failed to compact» while the model is still writing the summary.** The bot gave up after 30 seconds, and the summary arrived a minute later all the same. It now waits as long as OpenCode works on it and calls it failed only when it failed, was interrupted, or the server died or stopped answering. A slow compaction holds back your next messages for 30 seconds at most; after that `/esc` can stop it, and a prompt you send is read once it is over.
 
+**The «•••» thinking line no longer stays in the topic after the agent has finished.** In the default thinking view it goes away when the answer text starts, but an agent that had already answered through the bot's send tool often ends with no text of its own, and the line stayed as if it were still thinking. It now goes at the latest when the turn ends, on Claude and on OpenCode, and at once when you stop Claude with `/esc`. A line Telegram was slow to confirm no longer slips past the answer either.
+
 ## 4.16.0 — 2026-12-24
 
 **Charness can now balance task agents across Jira projects, so one project no longer takes every slot.** Turn it on with «⚖️ Balance projects» in `/task_agents` in General (or `taskAgents.projectBalance` in `settings.json`). A project with nothing running then goes first within its priority. Its first waiting issue gets one comment from the AI that offers its requester a slot now, by pausing the most recently started issue of a project that runs several. «take the slot» does it; «not urgent» or no reply keeps the queue order. `/task_agents` also shows the running issues by project.

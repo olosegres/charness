@@ -710,7 +710,7 @@ Output-verbosity macro (`minimal|short|full`): sets the thinking, tool-results a
 
 ### `/thinking`
 
-Chain-of-thought display: `full` keeps the reasoning, `short` collapses to "💭 thought for Ns", `minimal` keeps only the live working cue.
+Chain-of-thought display: `full` keeps the reasoning, `short` collapses to "💭 thought for Ns", `minimal` keeps only the live working cue, which goes when the answer's text starts, at the latest when the turn ends.
 
 ### `/tool_results`
 

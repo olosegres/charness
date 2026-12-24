@@ -20,6 +20,8 @@
  *   → a text streamed in two parts with a pause and no tool in between stays ONE message
  *   → a turn that leaves a background task running and ends — on a send with `end_turn`, on a send and the hidden closing phrase, on plain
  *     text —, then the turn Claude starts by itself when the task is over: its text is a message of its own, below all of the ended turn
+ *   → a turn that thinks after or before its send and writes no text the topic shows (the hidden closing phrase; a send with `end_turn`):
+ *     the «•••» line of its thinking goes with the turn's end, not with the next answer
  *
  * The reminder is read where the agent reads it: the fake's log of the prompts it was written. Nothing leaves the machine.
  * The branches the flow cannot reach — an interrupted or failed turn, a message that opened the turn instead of joining it, the OpenCode
@@ -54,6 +56,7 @@ import { makeSolidPng } from './e2e/solidPng';
 import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
 import { answeredViaMcpFinalText } from '../scheduler/sentReplyRule';
+import { enDict } from '../i18n/en';
 import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
@@ -70,6 +73,8 @@ const replyTimeoutMs = 30 * 1000;
 const albumImageNames = ['shot-1.png', 'shot-2.png'];
 /** Longer than the json-stream adapter's batch window (350 ms): the parts of a text on either side of it reach the bot as two outputs. */
 const textPartsGapMs = 900;
+/** What the topic shows while the agent thinks, at the default detail level. */
+const thinkingLine = enDict['thinking.live'];
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -283,4 +288,18 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
     assert.deepEqual(await runStepsTurn('STEP-7', [{ backgroundTask: true }, { text: 'The build runs,' }, { pauseMs: textPartsGapMs }, { text: ' I will tell you.' }]),
       ['The build runs, I will tell you.', getFakeBackgroundTaskFinishedText('STEP-7')]);
   });
+
+  const silentEndings: ReadonlyArray<{ name: string; label: string; steps: readonly FakeTurnStep[] }> = [
+    { name: 'closes with the hidden phrase', label: 'STEP-8', steps: [{ messages: ['The note.'] }, { thinking: 'It is sent, so I only close.' }, { pauseMs: textPartsGapMs }, { text: answeredViaMcpFinalText }] },
+    { name: 'ends on its send', label: 'STEP-9', steps: [{ thinking: 'I will send it and end.' }, { pauseMs: textPartsGapMs }, { endingMessages: ['The last note.'] }] },
+  ];
+  for (const { name, label, steps } of silentEndings) {
+    it(`the «${thinkingLine}» line of a turn that ${name} goes when the turn ends`, async () => {
+      const endedTurnsBefore = countEndedTurns();
+      fakeTelegram.pushOperatorMessage(threadId, `${label} ${getFakeTurnStepsToken(steps)}`);
+      await topic.waitForMessage('the thinking line', (message) => message.text === thinkingLine);
+      await getCharness().waitFor(`the ${label} turn to end`, replyTimeoutMs, () => countEndedTurns() > endedTurnsBefore);
+      await topic.waitForNoMessage('the thinking line to go', (message) => message.text === thinkingLine);
+    });
+  }
 });

@@ -643,8 +643,10 @@ export interface OutputTransport {
  *   "thinking …" indicator (and, in `full` mode, the accumulated text).
  * - `done` → reasoning ended for this response; `durationMs` is how long it
  *   took, used to render the collapsed "thought for {N}s" line in `short` mode.
+ * - `turnEnd` → the turn is over, whether it reasoned or not (its text is empty): no answer text will come any more to take the place
+ *   of an indicator the bot still holds.
  */
-export type ThinkingPhase = 'live' | 'done';
+export type ThinkingPhase = 'live' | 'done' | 'turnEnd';
 
 /**
  * @description Payload of the adapter `thinking` event — a chain-of-thought

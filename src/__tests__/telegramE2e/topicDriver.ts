@@ -41,6 +41,11 @@ export class TopicDriver {
     return found;
   }
 
+  /** @description Wait until the topic shows no bot message `check` accepts: the bot deleted it, or changed its text. */
+  async waitForNoMessage(description: string, check: (message: FakeTelegramMessage) => boolean): Promise<void> {
+    await this.getCharness().waitFor(description, this.replyTimeoutMs, () => !this.listMessages().some(check));
+  }
+
   /** @description The operator types `text`; resolves the bot's next message containing `expectedText`. */
   async sendAndAwaitReply(text: string, expectedText: string): Promise<FakeTelegramMessage> {
     const sentMessageId = this.pushText(text);

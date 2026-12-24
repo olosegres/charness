@@ -21,6 +21,7 @@ import type {
   SeenWatermark,
   SeenWatermarkWriter,
   SendInputOptions,
+  ThinkingEvent,
   TurnEndedEvent,
 } from '../types';
 import { unnumberedProcessGeneration } from '../types';
@@ -998,7 +999,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     session.isBusy = false;
     // A turn that never reported its `result` leaves no marks behind.
     session.unconsumedInputs = getInputsWithoutEchoMarks(session.unconsumedInputs);
-    this.finishReasoning(session);
+    this.endTurnThinking(session);
     // The record must not keep saying "turn in flight": an adopt would restore the cleared flag.
     this.jsonStreamTailWriter?.(session.key, buildTailRecord(session, session.lastPersistedTailOffset));
   }
@@ -1859,6 +1860,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // The person stopped the turn: no reminder for a message it took in.
     session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
     session.outstandingToolUseIds.clear();
+    this.endTurnThinking(session);
     // When the CLI DOES emit a terminal `result{is_error}` for this abort, it
     // carries no text → `claudeStreamJson` labels it the literal `'API error'`.
     // Arm the one-shot so `handleTurnEnd` swallows it instead of relaying a bogus
@@ -2375,6 +2377,12 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     session.reasoningStartedAt = null;
   }
 
+  /** The turn is over: a thinking indicator still held for an answer text goes, for a turn may close with a text the bot hides, or with none. */
+  private endTurnThinking(session: StreamSession): void {
+    this.finishReasoning(session);
+    this.emit('thinking', session.key, { phase: 'turnEnd', text: '' } satisfies ThinkingEvent);
+  }
+
   // — tools —
 
   private handleToolUse(session: StreamSession, action: Extract<ClaudeStreamAction, { kind: 'toolUse' }>): void {
@@ -2533,7 +2541,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     session.unconsumedInputs = getInputsAfterTurnEnd(session.unconsumedInputs, Date.now());
     session.isCliOwnTurn = false;
     session.outstandingToolUseIds.clear();
-    this.finishReasoning(session);
+    this.endTurnThinking(session);
     this.clearSubagent(session);
 
     // A bot-issued `/compact` turn ends here. Emit NOTHING (the summary text /

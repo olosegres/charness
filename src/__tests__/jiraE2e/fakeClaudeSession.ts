@@ -1195,6 +1195,8 @@ async function runScriptedStepsTurn(argv: readonly string[], sessionId: string, 
     if ('text' in step) {
       lastText = step.text;
       writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: step.text } } });
+    } else if ('thinking' in step) {
+      writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: step.thinking } } });
     } else if ('tool' in step) {
       const toolUseId = `toolu_${randomUUID()}`;
       writeStdout({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: step.tool, input: {} }] }, parent_tool_use_id: null, session_id: sessionId });

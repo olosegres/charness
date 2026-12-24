@@ -15966,12 +15966,10 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
 
   // The real answer is starting → resolve the thinking message per mode. Only
   // `minimal` removes its live indicator now (nothing should remain); `full` /
-  // `short` leave their persisted message in place. No-op when no thinking
-  // message exists (non-OpenCode threads, or a turn without reasoning).
-  if (getThreadMessageState(key).thinkingMessageId !== null) {
-    const thinkingMode = state.getDisplayPrefs(key).thinking;
-    if (getThinkingAnswerStartAction(thinkingMode) === 'delete') clearThinkingMessage(key);
-  }
+  // `short` leave their persisted message in place. Also with no message tracked:
+  // Telegram may not have confirmed the indicator yet, and only the clearing tells
+  // its send to take it back.
+  if (getThinkingAnswerStartAction(state.getDisplayPrefs(key).thinking) === 'delete') clearThinkingMessage(key);
 
   // Real output supersedes any not-yet-sent status frame. Without this,
   // a thinking-text edit queued ~50 ms before could still hit Telegram
@@ -16315,6 +16313,7 @@ function buildThinkingFrameText(mode: DisplayVerbosityMode, payload: ThinkingEve
  * - `editLiveLabel` / `editLiveDetailed` → coalesced live edit of one message.
  * - `collapseToDuration` → final edit to "💭 thought for {N}s", then persist.
  * - `keep` → leave the message as-is (full done), persist.
+ * - `delete` → the turn ended with no answer text to take the held indicator's place: remove it.
  *
  * "Persist" means clear `thinkingMessageId` so the NEXT response starts a fresh
  * thinking message — the existing one stays in the chat untouched.
@@ -16336,6 +16335,12 @@ function handleAgentThinking(key: SessionKey, payload: ThinkingEvent): void {
   if (action === 'holdForAnswer') {
     // Minimal done: leave the live indicator AND keep its id tracked so the
     // answer-start trigger (`handleAgentOutput`) can delete it. Nothing to send.
+    return;
+  }
+
+  if (action === 'noop') return;
+  if (action === 'delete') {
+    clearThinkingMessage(key);
     return;
   }
 

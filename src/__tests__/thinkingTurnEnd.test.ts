@@ -1,0 +1,86 @@
+/**
+ * @description The `thinking` event's `turnEnd` phase: both adapters say that the turn is over, so the «•••» line the bot still
+ * holds for an answer text goes also after a turn that closed with a text the bot hides, or with none.
+ *
+ * What the topic shows at a normal turn's end is the flows' part: `midTurnAnswerReminderE2e.test.ts` and
+ * `midTurnAnswerReminderOpenCodeE2e.test.ts` › the steps about the thinking line. Here are the ends no flow plays: an interrupt the
+ * CLI answers with no `result`, a turn the busy watchdog clears, a sub-agent's idle. The mode × phase matrix is `thinkingRender.test.ts`.
+ *
+ * Test case: N/A — Charness has no Jira tracker.
+ */
+
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { ClaudeJsonStreamAdapter, type StreamSession } from '../adapters/claudeJsonStreamAdapter';
+import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
+import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { keyToString, type SessionKey } from '../sessionKey';
+import type { ThinkingEvent } from '../types';
+import { busyIdleWatchdogMs } from '../utils/jsonStreamBusyWatchdog';
+import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
+import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
+
+const key: SessionKey = makeTelegramKey(-100999333, 81);
+const ownSessionId = 'ses_parent';
+const childSessionId = 'ses_child';
+
+const cleanups: Array<() => void> = [];
+afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); });
+
+/** The phases an adapter emitted, in order. */
+function recordPhases(adapter: ClaudeJsonStreamAdapter | OpenCodeAdapter): string[] {
+  const phases: string[] = [];
+  adapter.on('thinking', (_key: SessionKey, payload: ThinkingEvent) => phases.push(payload.phase));
+  return phases;
+}
+
+describe('json-stream adapter — an ended turn ends its thinking line', () => {
+  /** A Claude turn that is reasoning right now. */
+  function createReasoningTurn(): { adapter: ClaudeJsonStreamAdapter; session: StreamSession; phases: string[] } {
+    const adapter = new ClaudeJsonStreamAdapter({ lifecycle: 'idle', writeFifo: async () => {} });
+    const session = createStreamSessionFixture({ key, pid: process.pid, sessionId: 'sess-thinking', isBusy: true });
+    adapter['sessions'].set(keyToString(key), session);
+    cleanups.push(() => adapter['clearTimers'](session));
+    const phases = recordPhases(adapter);
+    adapter['onStdout'](session, `${JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Let me see.' } } })}\n`);
+    return { adapter, session, phases };
+  }
+
+  it('a `result`', () => {
+    const { adapter, session, phases } = createReasoningTurn();
+    adapter['onStdout'](session, `${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '' })}\n`);
+    assert.deepEqual(phases, ['done', 'turnEnd']);
+  });
+
+  it('an interrupt, before any `result` of the CLI', () => {
+    const { adapter, phases } = createReasoningTurn();
+    adapter.sendEscape(key);
+    assert.deepEqual(phases, ['done', 'turnEnd']);
+  });
+
+  it('a turn the busy watchdog clears', () => {
+    const { adapter, session, phases } = createReasoningTurn();
+    session.lastStdoutActivityAt = Date.now() - busyIdleWatchdogMs;
+    adapter['maybeClearBusyOnIdle'](session);
+    assert.deepEqual(phases, ['done', 'turnEnd']);
+  });
+});
+
+describe('OpenCode adapter — an ended turn ends its thinking line', () => {
+  function createOpenCodeTurn(): { adapter: OpenCodeAdapter; phases: string[] } {
+    const adapter = new OpenCodeAdapter();
+    adapter['sessions'].set(keyToString(key), createOpenCodeSessionFixture({ key, sessionId: ownSessionId, isBusy: true }));
+    adapter['sessionLineage'].set(childSessionId, ownSessionId);
+    cleanups.push(() => adapter['sessions'].clear());
+    return { adapter, phases: recordPhases(adapter) };
+  }
+
+  it('the session\'s own idle ends it; a sub-agent\'s does not, for the turn goes on', () => {
+    const { adapter, phases } = createOpenCodeTurn();
+    adapter['handleSessionIdle'](key, { sessionID: childSessionId });
+    assert.deepEqual(phases, []);
+    adapter['handleSessionIdle'](key, { sessionID: ownSessionId });
+    assert.deepEqual(phases, ['turnEnd']);
+  });
+});
