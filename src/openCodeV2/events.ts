@@ -48,7 +48,7 @@ export interface OpenCodeV2Form {
 /** What the adapter acts on. `sessionId` is the routing key of every variant. */
 export type OpenCodeV2BotEvent =
   | { kind: 'serverConnected' }
-  | { kind: 'sessionCreated'; sessionId: string; parentId: string | null; directory: string | null }
+  | { kind: 'sessionCreated'; sessionId: string; parentId: string | null; directory: string | null; title: string | null }
   | { kind: 'inboxDelivered'; sessionId: string; inboxId: string }
   | { kind: 'executionStarted'; sessionId: string }
   | { kind: 'stepStarted'; sessionId: string; assistantMessageId: string; agent: string | null; model: { providerID: string; id: string } | null }
@@ -112,7 +112,7 @@ export function classifyOpenCodeV2Event(raw: unknown): OpenCodeV2BotEvent | null
   switch (event.type) {
     case 'session.created': {
       const location = checkIsRecord(data.location) ? getString(data.location.directory) : null;
-      return { kind: 'sessionCreated', sessionId, parentId: getString(data.parentID), directory: location ?? event.location?.directory ?? null };
+      return { kind: 'sessionCreated', sessionId, parentId: getString(data.parentID), directory: location ?? event.location?.directory ?? null, title: getString(data.title) };
     }
     case 'session.inbox.delivered': {
       const inboxId = getString(data.inboxID);

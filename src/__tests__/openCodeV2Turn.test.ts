@@ -21,7 +21,7 @@ import { configureSchedulerMcpInjection, resetSchedulerMcpInjection } from '../s
 import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
-import type { AgentApiErrorClass, DisplayVerbosityMode, ThinkingEvent, ToolResultEvent } from '../types';
+import type { AgentApiErrorClass, DisplayVerbosityMode, SubagentStatusEvent, ThinkingEvent, ToolResultEvent } from '../types';
 import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 import { getTestDataDir } from './testOwnedDirectory';
@@ -68,6 +68,8 @@ interface Recorded {
   errors: string[];
   /** Outputs and statuses as one sequence. */
   posts: string[];
+  /** The running sub-agents' status line, each time it was set or taken down. */
+  subagentLines: SubagentStatusEvent[];
 }
 
 describe('a turn on OpenCode 2', () => {
@@ -116,7 +118,7 @@ describe('a turn on OpenCode 2', () => {
 
   function createAdapter(): OpenCodeV2Adapter {
     const created = new OpenCodeV2Adapter({ externalUrl: fake.url, env: botEnvironment, toolServerWaitMs, lostConfirmDelayMs });
-    seen = { outputs: [], statuses: [], thinking: [], toolResults: [], errors: [], posts: [] };
+    seen = { outputs: [], statuses: [], thinking: [], toolResults: [], errors: [], posts: [], subagentLines: [] };
     subagentMode = 'short';
     created.setDisplayPrefsReader(() => ({ ...getDefaultDisplayPrefs(), subagent: subagentMode }));
     created.on('output', (topic: SessionKey, text: string, meta: OutboundHints) => {
@@ -130,6 +132,7 @@ describe('a turn on OpenCode 2', () => {
     created.on('thinking', (_topic: SessionKey, event: ThinkingEvent) => seen.thinking.push(event));
     created.on('toolResult', (_topic: SessionKey, event: ToolResultEvent) => seen.toolResults.push(event));
     created.on('error', (_topic: SessionKey, error: Error) => seen.errors.push(error.message));
+    created.on('subagentStatus', (_topic: SessionKey, event: SubagentStatusEvent) => seen.subagentLines.push(event));
     return created;
   }
 
@@ -278,6 +281,8 @@ describe('a turn on OpenCode 2', () => {
     assert.deepEqual(getShownThoughts(), ['Reading first.']);
   });
 
+  const countSubagents = () => adapter.getBackgroundWorkSignals(key).reduce((count, signal) => (signal.kind === 'backgroundTasks' ? count + signal.count : count), 0);
+
   test('a sub-agent still at work when the turn that started it ends keeps its text and its tool\'s name', async () => {
     adapter = createAdapter();
     subagentMode = 'full';
@@ -293,7 +298,7 @@ describe('a turn on OpenCode 2', () => {
     step('ses_child4', 'msg_c1', 'session.tool.success', { id: 'call_c1', content: [] });
     step('ses_child4', 'msg_c1', 'session.text.ended', { ordinal: 0, text: 'seven files' });
     emit('session.execution.succeeded', 'ses_child4');
-    await waitUntil(() => !adapter.checkIsBusy(key), 'the sub-agent ends');
+    await waitUntil(() => countSubagents() === 0, 'the sub-agent ends');
     await waitUntil(() => seen.statuses.length === 2, 'the tool line');
     assert.deepEqual(seen.outputs.map((output) => output.text), ['seven ', 'files']);
     assert.equal(seen.statuses[1], '✅ grep');
@@ -310,7 +315,7 @@ describe('a turn on OpenCode 2', () => {
     say('ses_child5', 'msg_c1', 'files');
     step('ses_child5', 'msg_c1', 'session.text.ended', { ordinal: 0, text: 'seven files' });
     emit('session.execution.succeeded', 'ses_child5');
-    await waitUntil(() => !adapter.checkIsBusy(key), 'the sub-agent ends');
+    await waitUntil(() => countSubagents() === 0, 'the sub-agent ends');
     assert.deepEqual(seen.outputs.map((output) => output.text), ['seven files']);
   });
 
@@ -439,7 +444,7 @@ describe('a turn on OpenCode 2', () => {
   });
 
   for (const mode of ['short', 'full'] as const) {
-    test(`a sub-agent keeps the topic busy after the turn that started it; its text shows under /subagent full (${mode})`, async () => {
+    test(`a sub-agent keeps the topic working after the turn that started it; its text shows under /subagent full (${mode})`, async () => {
       adapter = createAdapter();
       subagentMode = mode;
       const sessionId = await start();
@@ -455,9 +460,10 @@ describe('a turn on OpenCode 2', () => {
       say('ses_child2', 'msg_c1', 'seven files');
       think('ses_child2', 'msg_c1', 'hidden');
       await sleep(quietMs);
-      assert.equal(adapter.checkIsBusy(key), true, 'the sub-agent still runs');
+      assert.equal(adapter.checkIsWorking(key), true, 'the sub-agent still runs');
+      assert.equal(adapter.checkIsBusy(key), false, 'the conversation\'s own turn is over');
       emit('session.execution.succeeded', 'ses_child2');
-      await waitUntil(() => !adapter.checkIsBusy(key), 'the sub-agent ends');
+      await waitUntil(() => countSubagents() === 0, 'the sub-agent ends');
       const childOutputs = seen.outputs.filter((output) => output.meta.isSubagent);
       assert.deepEqual(childOutputs.map((output) => output.text), mode === 'full' ? ['seven files'] : []);
       assert.deepEqual(seen.thinking, [], 'a sub-agent\'s reasoning is never shown');
@@ -1149,7 +1155,8 @@ describe('a turn on OpenCode 2', () => {
     await sleep(dropNoticeMs);
     const before = fake.requests.length;
     adapter.sendInput(key, 'during');
-    await waitUntil(() => getPosts(sessionId).length === 1, 'the post');
+    // The reconnect's own read may post it once more, under the same id: the fake starts no turn for it.
+    await waitUntil(() => getPosts(sessionId).length > 0, 'the post');
     const paths = fake.requests.slice(before).map((request) => `${request.method} ${request.path.split('/').at(-1)}`);
     assert.ok(paths.indexOf('GET inbox') >= 0 && paths.indexOf('GET inbox') < paths.indexOf('POST prompt'), paths.join(', '));
   });
@@ -1410,5 +1417,197 @@ describe('a turn on OpenCode 2', () => {
     assert.deepEqual(outputs, [t('agent.serverUnavailableNotice', { label: 'OpenCode' })]);
     assert.equal(adapter.checkIsActive(key), false);
     assert.deepEqual(getSaved().map((entry) => entry.text), ['work']);
+  });
+
+  // — Sub-agents —
+
+  const getInterrupted = () => fake.requests.filter((request) => request.path.endsWith('/interrupt')).map((request) => request.path.split('/')[3]);
+
+  /** A sub-agent of `parentId` as the server lists and announces it, running. */
+  function runSubagent(parentId: string, childId: string, title = childId): void {
+    fake.sessions.push({ id: childId, directory: folder, parentID: parentId, created: Date.now(), title });
+    emit('session.created', childId, { parentID: parentId, title, location: { directory: folder } });
+    fake.activeSessionIds.add(childId);
+    emit('session.execution.started', childId);
+  }
+
+  const endSubagent = (childId: string) => endTurn(childId);
+  /** What a sub-agent that goes idle puts into its parent's inbox. */
+  const addReport = (parentId: string, childId: string) =>
+    fake.inbox.push({ id: `msg_report_${childId}`, sessionID: parentId, text: 'report', resume: true, type: 'synthetic', payload: { metadata: { source: 'subagent', childID: childId } } });
+
+  /** A conversation whose turn started these sub-agents and ended. */
+  async function startSubagents(...childIds: string[]): Promise<string> {
+    const sessionId = await startWork();
+    step(sessionId, 'msg_parent', 'session.step.started');
+    for (const childId of childIds) runSubagent(sessionId, childId);
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key) && countSubagents() === childIds.length, 'the sub-agents run on');
+    return sessionId;
+  }
+
+  test('one status line names a running sub-agent and goes when the last one ends', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    runSubagent(sessionId, 'ses_line1', 'count files');
+    await waitUntil(() => seen.subagentLines.length === 1, 'the line');
+    runSubagent(sessionId, 'ses_line2', 'read logs');
+    await waitUntil(() => seen.subagentLines.length === 2, 'the line stays');
+    endSubagent('ses_line1');
+    await waitUntil(() => seen.subagentLines.length === 3, 'the other one is named');
+    endSubagent('ses_line2');
+    await waitUntil(() => seen.subagentLines.length === 4, 'the line goes');
+    assert.deepEqual(seen.subagentLines, [
+      { active: true, title: 'count files' },
+      { active: true, title: 'count files' },
+      { active: true, title: 'read logs' },
+      { active: false, title: null },
+    ]);
+  });
+
+  test('under /subagent full there is no status line for a running sub-agent', async () => {
+    adapter = createAdapter();
+    subagentMode = 'full';
+    const sessionId = await start();
+    runSubagent(sessionId, 'ses_full1');
+    endSubagent('ses_full1');
+    await waitUntil(() => seen.subagentLines.length === 1, 'the end');
+    assert.deepEqual(seen.subagentLines, [{ active: false, title: null }]);
+  });
+
+  test('the turn a sub-agent\'s report starts is on its way, then runs, as the agent\'s own', async () => {
+    adapter = createAdapter();
+    const sessionId = await startSubagents('ses_own1');
+    const failures = watchFailures();
+    assert.equal(adapter.checkIsWorking(key), true);
+    assert.deepEqual(adapter.getBackgroundWorkSignals(key), [{ kind: 'backgroundTasks', count: 1 }]);
+    assert.equal(adapter.checkIsCliOwnTurn(key), false, 'no turn of the conversation');
+    assert.equal(adapter.checkIsTurnOnItsWay(key), false);
+    endSubagent('ses_own1');
+    await waitUntil(() => countSubagents() === 0, 'the sub-agent ends');
+    assert.equal(adapter.checkIsTurnOnItsWay(key), true);
+    assert.equal(adapter.checkIsCliOwnTurn(key), true);
+    assert.deepEqual(adapter.getBackgroundWorkSignals(key), [{ kind: 'taskTurnOnItsWay' }]);
+    fake.activeSessionIds.add(sessionId);
+    emit('session.execution.started', sessionId);
+    await waitUntil(() => adapter.checkIsBusy(key), 'the report\'s turn');
+    assert.equal(adapter.checkIsTurnOnItsWay(key), false);
+    assert.equal(adapter.checkIsCliOwnTurn(key), true);
+    adapter.sendInput(key, 'and me');
+    assert.equal(adapter.checkIsCliOwnTurn(key), false, 'the person\'s prompt is on its way into it');
+    assert.deepEqual(adapter.getBackgroundWorkSignals(key), [{ kind: 'unconsumedInput', count: 1 }]);
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'and me'), 'the post');
+    const item = fake.inbox.splice(fake.inbox.findIndex((entry) => entry.text === 'and me'), 1)[0];
+    emit('session.inbox.delivered', sessionId, { inboxID: item.id });
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+    assert.equal(adapter.checkIsCliOwnTurn(key), false);
+    step(sessionId, 'msg_report_turn', 'session.step.started');
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    assert.equal(adapter.checkIsCliOwnTurn(key), false);
+    assert.equal(failures.noResponses, 0);
+  });
+
+  test('/esc stops the sub-agents, deepest first, and the conversation only once their reports are with it', async () => {
+    adapter = createAdapter();
+    const sessionId = await startSubagents('ses_esc1', 'ses_esc2');
+    runSubagent('ses_esc1', 'ses_esc_deep');
+    await waitUntil(() => countSubagents() === 3, 'a sub-agent of a sub-agent');
+    const before = getInterrupted().length;
+    adapter.sendEscape(key);
+    await waitUntil(() => getInterrupted().length - before === 3, 'the sub-agents are stopped');
+    assert.deepEqual(getInterrupted().slice(before), ['ses_esc_deep', 'ses_esc1', 'ses_esc2']);
+    addReport(sessionId, 'ses_esc1');
+    await sleep(quietMs);
+    assert.equal(countInterruptCalls(sessionId), 0, 'one report is still to come');
+    // The first report has already started the conversation again.
+    fake.activeSessionIds.add(sessionId);
+    addReport(sessionId, 'ses_esc2');
+    await waitUntil(() => countInterruptCalls(sessionId) === 2, 'the conversation is stopped, and looked at once more');
+  });
+
+  test('/quit stops the sub-agents first and waits for a report that never comes no longer than its limit', async () => {
+    adapter = createAdapter();
+    const sessionId = await startSubagents('ses_quit1');
+    const before = getInterrupted().length;
+    await adapter.stopSessionAndWait(key);
+    assert.deepEqual(getInterrupted().slice(before), ['ses_quit1', sessionId]);
+  });
+
+  test('/c and a message during a provider retry stop the conversation\'s turn only', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWork();
+    runSubagent(sessionId, 'ses_keep1');
+    await waitUntil(() => countSubagents() === 1, 'the sub-agent');
+    const before = getInterrupted().length;
+    adapter.sendSignal(key, 'SIGINT');
+    await waitUntil(() => getInterrupted().length - before === 1, 'the interrupt');
+    endTurn(sessionId, 'interrupted');
+    adapter.sendInput(key, 'again');
+    await deliver(sessionId, 'again');
+    retry(sessionId, 2, rateLimit);
+    await waitUntil(() => seen.outputs.length === 1, 'the retry notice');
+    adapter.sendInput(key, 'instead');
+    await waitUntil(() => getInterrupted().length - before === 2, 'the waiting turn is stopped');
+    await sleep(quietMs);
+    assert.deepEqual(getInterrupted().slice(before), [sessionId, sessionId]);
+  });
+
+  test('a sub-agent that died with its server is told as lost work, once; one that ended is not', async () => {
+    adapter = createAdapter();
+    let startedCount = 0;
+    const sessionId = await startSubagents('ses_dead', 'ses_done');
+    adapter.on('started', () => {
+      startedCount += 1;
+    });
+    assert.equal(adapter.takeLostWork(key), null);
+    assert.deepEqual(adapter.getPendingWork(key)?.backgroundTasks.map((task) => task.taskId), ['ses_dead', 'ses_done']);
+    // The server is another one: nothing runs, and one of the two had ended its turn.
+    fake.activeSessionIds.clear();
+    fake.messages.set('ses_dead', [{ id: 'msg_cut', type: 'assistant', content: [] }]);
+    fake.messages.set('ses_done', [{ id: 'msg_over', type: 'assistant', content: [] }, idle('msg_idle', 'succeeded')]);
+    await reconnect(sessionId);
+    await waitUntil(() => startedCount === 1, 'the loss is announced');
+    assert.deepEqual(adapter.takeLostWork(key), {
+      backgroundTasks: [{ taskId: 'ses_dead', description: 'ses_dead' }],
+      scheduledJobCount: 0,
+      hasUnreadTaskResult: false,
+      wasTurnInFlight: false,
+    });
+    assert.equal(adapter.takeLostWork(key), null);
+    assert.equal(countSubagents(), 0);
+    assert.equal(adapter.getPendingWork(key), null);
+    assert.deepEqual(seen.subagentLines.at(-1), { active: false, title: null });
+    assert.deepEqual(promptStore().load(key).runningChildren, []);
+  });
+
+  /** A conversation an earlier run of the bot left with the sub-agent `childId` running. */
+  async function resumeWithSubagent(childId: string, isStillRunning: boolean): Promise<string> {
+    adapter = createAdapter();
+    const sessionId = await start();
+    await adapter.stopSessionAndWait(key);
+    await adapter.stopSessionAndWait(otherKey);
+    fake.sessions.push({ id: childId, directory: folder, parentID: sessionId, created: Date.now(), title: 'count files' });
+    if (isStillRunning) fake.activeSessionIds.add(childId);
+    promptStore().save(key, { records: [], runningChildren: [{ sessionId: childId, parentSessionId: sessionId }] });
+    adapter = createAdapter();
+    await adapter.resumeSession(key, folder, sessionId);
+    return sessionId;
+  }
+
+  test('a restarted bot knows the sub-agents that still run', async () => {
+    await resumeWithSubagent('ses_across', true);
+    assert.equal(adapter.checkIsWorking(key), true);
+    assert.equal(adapter.takeLostWork(key), null);
+    assert.deepEqual(seen.subagentLines.at(-1), { active: true, title: 'count files' });
+    endSubagent('ses_across');
+    await waitUntil(() => countSubagents() === 0, 'it ends');
+    assert.deepEqual(promptStore().load(key).runningChildren, []);
+  });
+
+  test('a restarted bot tells the sub-agents lost meanwhile', async () => {
+    await resumeWithSubagent('ses_gone', false);
+    assert.equal(countSubagents(), 0);
+    assert.deepEqual(adapter.takeLostWork(key)?.backgroundTasks, [{ taskId: 'ses_gone', description: 'count files' }]);
   });
 });

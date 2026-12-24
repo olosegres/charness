@@ -87,7 +87,12 @@ export class OpenCodeV2SessionInputs {
 
   /** @description Something sent that the model has yet to take in, and nothing holds back. */
   checkHasUnread(): boolean {
-    return this.list().some((input) => !input.isDelivered && !input.isParked);
+    return this.getUnreadCount() > 0;
+  }
+
+  /** @description How many the model has still to read, those waiting for the next prompt apart. */
+  getUnreadCount(): number {
+    return this.list().filter((input) => !input.isDelivered && !input.isParked).length;
   }
 
   /** @description A prompt is on its way to a turn. */

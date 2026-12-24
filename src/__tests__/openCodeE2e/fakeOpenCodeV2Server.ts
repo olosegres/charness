@@ -48,6 +48,9 @@ export interface FakeOpenCodeV2InboxItem {
   sessionID: string;
   text: string;
   resume: boolean;
+  /** Of a sub-agent's report, which a test puts into its parent's inbox. */
+  type?: 'synthetic';
+  payload?: { metadata: Record<string, unknown> };
 }
 
 export interface FakeOpenCodeV2ToolServer {

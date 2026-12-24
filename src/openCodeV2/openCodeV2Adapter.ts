@@ -34,9 +34,12 @@ import type {
 } from '../types';
 import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
 import { KeyedTransitionQueue } from '../utils/keyedTransitionQueue';
+import type { LostWork } from '../utils/lostWork';
 import { getOpenCodeErrorLogText, getOpenCodeErrorMessage } from '../utils/openCodeErrorText';
 import { createOpenCodeMessageId } from '../utils/openCodeMessageId';
 import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveModelPref } from '../utils/openCodePrefs';
+import { getSubagentPartAction } from '../utils/subagentRender';
+import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { defaultToolServerWaitMs, OpenCodeV2BotToolServer } from './botToolServer';
 import { checkIsOpenCodeV2Error, type OpenCodeV2Client, type OpenCodeV2Message, type OpenCodeV2ModelInfo, type OpenCodeV2ModelRef, type OpenCodeV2SessionInfo } from './client';
 import { getFirstOpenCodeV2CallTokens, getOpenCodeV2ContextUsedTokens } from './contextTokens';
@@ -58,6 +61,7 @@ import { OpenCodeV2PromptStore } from './promptStore';
 import { checkHasOpenCodeStepAfter, getOpenCodePromptAction, type OpenCodePromptView } from './promptTracking';
 import { getOpenCodeServerCheckLine } from './serverCheck';
 import { OpenCodeV2SessionInputs, type OpenCodeV2SessionInput } from './sessionInputs';
+import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
 
 const openCodeV2Label = 'OpenCode';
@@ -128,8 +132,7 @@ interface OpenCodeV2Session {
   isResyncDue: boolean;
   /** What the history holds is known to have reached the topic up to the newest message seen, so what follows it was missed. */
   isHistorySeen: boolean;
-  /** Its sub-agents' sessions that run now. */
-  busyChildIds: Set<string>;
+  subagents: OpenCodeV2Subagents;
   /** While the server is asked what runs: the sessions (its own, its sub-agents') whose execution started or ended meanwhile. */
   changedDuringResync: Set<string> | null;
   midTurnWatch: OpenCodeV2MidTurnWatch;
@@ -254,7 +257,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         const { id } = await client.createSession({ directory: workDir, ...(model ? { model } : {}) });
         console.log(`[OpenCode 2] started session ${id} for ${conversation} in ${workDir}`);
         this.promptStore.remove(key);
-        this.sessions.set(conversation, { ...this.createSession(key, id, workDir, model), isAutoNamePending: true, isHistorySeen: true });
+        this.sessions.set(conversation, this.createSession(key, id, workDir, model, { isAutoNamePending: true, isHistorySeen: true }));
       } finally {
         this.startingCount -= 1;
         this.closeEventStreamWhenUnused();
@@ -275,8 +278,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         await this.openEventStream();
         const info = await this.readSavedSession(client, sessionId);
         const { model, unlistedModel } = await this.chooseResumeModel(key, workDir, info.model ?? null);
-        session = { ...this.createSession(key, sessionId, workDir, model), unlistedModel, serverModelStamp: info.model ? getOpenCodeV2ModelStamp(info.model) : null };
-        session.inputs.restore(this.promptStore.load(key).records.filter((record) => record.sessionId === sessionId));
+        session = this.createSession(key, sessionId, workDir, model, { unlistedModel, serverModelStamp: info.model ? getOpenCodeV2ModelStamp(info.model) : null });
+        this.restoreSavedWork(session);
         this.detachOtherOwners(conversation, sessionId);
         this.sessions.set(conversation, session);
       } finally {
@@ -420,7 +423,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.isActive = false;
     session.renderer.dispose();
     this.sessions.delete(conversation);
-    const interrupted = this.queueCall(session, (client) => client.interrupt(session.sessionId))
+    const interrupted = this.queueCall(session, (client) => this.interruptWithSubagents(client, session))
       .catch((error: unknown) => console.warn(`[OpenCode 2] the interrupt of a stopped session failed:`, error instanceof Error ? error.message : error));
     this.emit('stopped', key);
     await interrupted;
@@ -433,8 +436,42 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   checkIsBusy(key: SessionKey): boolean {
     const session = this.sessions.get(keyToString(key));
-    if (!session) return false;
-    return this.checkIsOwnTurnUnderWay(session) || session.busyChildIds.size > 0;
+    return session !== undefined && this.checkIsOwnTurnUnderWay(session);
+  }
+
+  checkIsWorking(key: SessionKey): boolean {
+    return this.checkIsBusy(key) || this.getBackgroundWorkSignals(key).length > 0;
+  }
+
+  getBackgroundWorkSignals(key: SessionKey): BackgroundWorkSignal[] {
+    const session = this.sessions.get(keyToString(key));
+    if (!session) return [];
+    const signals: BackgroundWorkSignal[] = [];
+    if (session.subagents.count > 0) signals.push({ kind: 'backgroundTasks', count: session.subagents.count });
+    if (this.checkIsTurnOnItsWay(key)) signals.push({ kind: 'taskTurnOnItsWay' });
+    const unreadCount = session.inputs.getUnreadCount();
+    if (unreadCount > 0) signals.push({ kind: 'unconsumedInput', count: unreadCount });
+    return signals;
+  }
+
+  checkIsTurnOnItsWay(key: SessionKey): boolean {
+    const session = this.sessions.get(keyToString(key));
+    return session !== undefined && !session.isExecutionRunning && session.subagents.checkIsReportOnItsWay();
+  }
+
+  /** A turn a sub-agent's report started: none of the bot's inputs is read in it or on its way to it. */
+  checkIsCliOwnTurn(key: SessionKey): boolean {
+    const session = this.sessions.get(keyToString(key));
+    if (!session || !(session.isExecutionRunning || this.checkIsTurnOnItsWay(key))) return false;
+    return !session.inputs.list().some((input) => input.isDelivered || !input.isParked);
+  }
+
+  takeLostWork(key: SessionKey): LostWork | null {
+    return this.sessions.get(keyToString(key))?.subagents.takeLost() ?? null;
+  }
+
+  getPendingWork(key: SessionKey): LostWork | null {
+    return this.sessions.get(keyToString(key))?.subagents.getPendingWork() ?? null;
   }
 
   /** The session's own turn runs, or a prompt is on its way to one. */
@@ -537,24 +574,25 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (signal === 'SIGINT') this.interruptTurn(key, signal);
   }
 
+  /** The person stops the whole conversation: its sub-agents too. */
   sendEscape(key: SessionKey): void {
-    this.interruptTurn(key, 'Escape');
+    this.interruptTurn(key, 'Escape', true);
   }
 
-  private interruptTurn(key: SessionKey, trigger: string): void {
+  private interruptTurn(key: SessionKey, trigger: string, isWithSubagents = false): void {
     const session = this.sessions.get(keyToString(key));
     if (!session) return;
     session.inputs.parkWaiting();
-    this.stopTurn(session, trigger);
+    this.stopTurn(session, trigger, isWithSubagents);
   }
 
   /** Stop the session's own turn; what waits in its inbox is left as it is. */
-  private stopTurn(session: OpenCodeV2Session, trigger: string): void {
+  private stopTurn(session: OpenCodeV2Session, trigger: string, isWithSubagents = false): void {
     console.log(`[OpenCode 2] interrupting ${session.sessionId} (${trigger})`);
     session.retry.isWaiting = false;
     const interrupt = {};
     if (this.checkIsOwnTurnUnderWay(session)) session.interrupt = interrupt;
-    this.queueCall(session, (client) => client.interrupt(session.sessionId))
+    this.queueCall(session, (client) => (isWithSubagents ? this.interruptWithSubagents(client, session) : client.interrupt(session.sessionId)))
       .catch((error: unknown) => {
         console.error('[OpenCode 2] the interrupt failed:', error instanceof Error ? error.message : error);
         return { interrupted: false };
@@ -563,6 +601,40 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         // Nothing ran: no turn's end will say that it is over.
         if (!interrupted && session.interrupt === interrupt) this.endInterrupt(session);
       });
+  }
+
+  /**
+   * The sub-agents first, deepest first: a report of one that ends later would start the conversation's turn again. Then the
+   * conversation's own turn, once more if a report started it while this was asked.
+   */
+  private async interruptWithSubagents(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<{ interrupted: boolean }> {
+    const childIds = session.subagents.getRunningIds().sort((first, second) => this.getDepth(second) - this.getDepth(first));
+    if (childIds.length === 0) return client.interrupt(session.sessionId);
+    const ownChildIds = new Set(childIds.filter((childId) => this.parentIds.get(childId) === session.sessionId));
+    await stopOpenCodeV2Subagents(client, session.sessionId, childIds, ownChildIds);
+    const result = await client.interrupt(session.sessionId);
+    const running = await client.getActiveSessions();
+    if (!(session.sessionId in running)) return result;
+    return client.interrupt(session.sessionId);
+  }
+
+  /** How far down from a topic's session a sub-agent is. */
+  private getDepth(sessionId: string): number {
+    let depth = 0;
+    let current = this.parentIds.get(sessionId);
+    while (current !== undefined && depth < maxLineageDepth) {
+      depth += 1;
+      current = this.parentIds.get(current);
+    }
+    return depth;
+  }
+
+  /** The one line of the running sub-agents (under `/subagent full` their text is shown instead): gone when the last one ends. */
+  private emitSubagentStatus(session: OpenCodeV2Session): void {
+    if (!session.isActive) return;
+    const isRunning = session.subagents.count > 0;
+    if (isRunning && getSubagentPartAction((this.displayPrefsReader?.(session.key) ?? getDefaultDisplayPrefs()).subagent, 'text') !== 'status') return;
+    this.emit('subagentStatus', session.key, { active: isRunning, title: session.subagents.getTitle() });
   }
 
   private endInterrupt(session: OpenCodeV2Session): void {
@@ -625,7 +697,13 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   // — Events —
 
-  private createSession(key: SessionKey, sessionId: string, workDir: string, model: OpenCodeV2ModelRef | null): OpenCodeV2Session {
+  private createSession(
+    key: SessionKey,
+    sessionId: string,
+    workDir: string,
+    model: OpenCodeV2ModelRef | null,
+    overrides: Partial<OpenCodeV2Session>,
+  ): OpenCodeV2Session {
     const renderer = new OpenCodeV2TurnRenderer({
       workDir,
       emitOutput: (text, meta) => this.emit('output', key, text, meta),
@@ -635,18 +713,18 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       getSubagentMode: () => (this.displayPrefsReader?.(key) ?? getDefaultDisplayPrefs()).subagent,
       translate: (build) => this.translate(key, build),
     });
-    const inputs: OpenCodeV2SessionInputs = new OpenCodeV2SessionInputs(() => this.saveWork(key, inputs));
-    return {
+    const save = () => this.saveWork(session);
+    const session: OpenCodeV2Session = {
       key,
       sessionId,
       workDir,
       isActive: true,
       renderer,
       isExecutionRunning: false,
-      inputs,
+      inputs: new OpenCodeV2SessionInputs(save),
       isResyncDue: false,
       isHistorySeen: false,
-      busyChildIds: new Set(),
+      subagents: new OpenCodeV2Subagents(save),
       changedDuringResync: null,
       midTurnWatch: new OpenCodeV2MidTurnWatch(),
       retry: createProviderRetry(),
@@ -659,11 +737,30 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       observedModel: null,
       contextUsedTokens: null,
       isAutoNamePending: false,
+      ...overrides,
     };
+    return session;
   }
 
-  private saveWork(key: SessionKey, inputs: OpenCodeV2SessionInputs): void {
-    this.promptStore.save(key, { records: inputs.getRecords(), runningChildren: [] });
+  private saveWork(session: OpenCodeV2Session): void {
+    // A session another one replaced in the topic has no say in what is saved.
+    const current = this.sessions.get(keyToString(session.key));
+    if (current && current !== session) return;
+    this.promptStore.save(session.key, {
+      records: session.inputs.getRecords(),
+      runningChildren: session.subagents.getRunningIds().map((sessionId) => ({ sessionId, parentSessionId: session.sessionId })),
+    });
+  }
+
+  /** What an earlier run of the bot left under way in this conversation. */
+  private restoreSavedWork(session: OpenCodeV2Session): void {
+    const { records, runningChildren } = this.promptStore.load(session.key);
+    session.inputs.restore(records.filter((record) => record.sessionId === session.sessionId));
+    for (const child of runningChildren) {
+      if (child.parentSessionId !== session.sessionId) continue;
+      if (!this.parentIds.has(child.sessionId)) this.noteLineage(child.sessionId, session.sessionId);
+      session.subagents.start(child.sessionId);
+    }
   }
 
   /** Open the stream the topics share, if it is not, and wait until the server sends on it: nothing of a turn may be missed. */
@@ -722,7 +819,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const event = classifyOpenCodeV2Event(raw);
     if (!event || event.kind === 'serverConnected') return;
     if (event.kind === 'sessionCreated') {
-      if (event.parentId !== null) this.handleSubagentCreated(event.sessionId, event.parentId);
+      if (event.parentId !== null) this.handleSubagentCreated(event.sessionId, event.parentId, event.title);
       return;
     }
     const owner = this.findOwner(event.sessionId);
@@ -731,8 +828,13 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     switch (event.kind) {
       case 'executionStarted':
         session.changedDuringResync?.add(event.sessionId);
-        if (isChild) session.busyChildIds.add(event.sessionId);
-        else session.isExecutionRunning = true;
+        if (isChild) {
+          session.subagents.start(event.sessionId);
+          this.emitSubagentStatus(session);
+          return;
+        }
+        session.isExecutionRunning = true;
+        session.subagents.noteParentTurnStarted();
         return;
       case 'retryScheduled':
         if (!isChild) this.handleRetryScheduled(session, event);
@@ -746,8 +848,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           return;
         }
         // A sub-agent's failure reaches the parent as its result.
-        session.busyChildIds.delete(event.sessionId);
+        session.subagents.end(event.sessionId);
         session.renderer.endChildTurn(event.sessionId);
+        this.emitSubagentStatus(session);
         return;
       case 'inboxDelivered': {
         if (isChild) return;
@@ -798,10 +901,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
    * A sub-agent's session takes no environment at its creation and inherits none: it gets it some 65 ms later (measured), ahead of
    * the first command of any model that thinks longer than that.
    */
-  private handleSubagentCreated(childId: string, parentId: string): void {
+  private handleSubagentCreated(childId: string, parentId: string, title: string | null): void {
     this.noteLineage(childId, parentId);
     const owner = this.findOwner(childId);
     if (!owner) return;
+    owner.session.subagents.noteTitle(childId, title);
     this.sessionCalls.run(childId, async () => {
       const { client } = await this.connect();
       await this.setShellEnvironment(client, owner.session, childId);
@@ -901,7 +1005,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private resyncSessions(): void {
     for (const session of this.sessions.values()) {
       session.renderer.noteStreamGap();
-      this.queueCall(session, (client) => this.resyncSession(client, session))
+      this.queueCall(session, (client) => this.resyncAfterGap(client, session))
         .catch((error: unknown) => console.warn(`[OpenCode 2] ${keyToString(session.key)} could not be read after a reconnect:`, error instanceof Error ? error.message : error));
     }
   }
@@ -915,14 +1019,21 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     // Subscribed first, then read: nothing may fall between the two.
     try {
       await this.eventStream?.waitConnected();
-      await this.resyncSession(client, session);
+      await this.resyncAfterGap(client, session);
     } catch (error) {
       if (session.inputs.list().some((input) => input.isPosted)) throw error;
       console.warn(`[OpenCode 2] ${keyToString(session.key)} could not be read ahead of a prompt:`, error instanceof Error ? error.message : error);
     }
   }
 
-  private async resyncSession(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
+  /** A conversation that goes on: what died with a restarted server is announced by «started», where the bot reads it. */
+  private async resyncAfterGap(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
+    const isSubagentLost = await this.resyncSession(client, session);
+    if (isSubagentLost && session.isActive) this.emit('started', session.key);
+  }
+
+  /** `true` when a sub-agent turns out to have died with its server. */
+  private async resyncSession(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<boolean> {
     session.isResyncDue = false;
     // The answers are older than the events that come while they are read: what those changed is left as it is.
     const changed = new Set<string>();
@@ -930,20 +1041,23 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     let inboxIds: ReadonlySet<string>;
     let running: Record<string, unknown>;
     let isTurnCut = false;
+    let isSubagentLost = false;
     try {
       if (await this.checkIsSessionGone(client, session.sessionId)) {
         this.dropLostSession(session);
-        return;
+        return false;
       }
       const children = await client.listSessions({ parentID: session.sessionId });
-      for (const child of children) this.noteLineage(child.id, session.sessionId);
+      for (const child of children) {
+        this.noteLineage(child.id, session.sessionId);
+        session.subagents.noteTitle(child.id, child.title);
+      }
       inboxIds = new Set((await client.listInbox(session.sessionId)).map((item) => item.id));
       running = await client.getActiveSessions();
       const messages = await client.listMessages(session.sessionId, { limit: historyPageSize }, historyPageSize);
-      if (!session.isActive) return;
+      if (!session.isActive) return false;
       this.showMissedMessages(session, messages);
-      const childIds = new Set([...children.map((child) => child.id), ...session.busyChildIds]);
-      session.busyChildIds = new Set([...childIds].filter((childId) => (changed.has(childId) ? session.busyChildIds.has(childId) : childId in running)));
+      isSubagentLost = await this.resyncSubagents(client, session, children.map((child) => child.id), running, changed);
       // A turn that stopped with no end written is one the server died in; a sub-agent's report starts such a turn with no prompt of the bot's.
       isTurnCut = session.isExecutionRunning && !changed.has(session.sessionId) && !(session.sessionId in running) && messages[0]?.type === 'assistant';
       if (!changed.has(session.sessionId)) this.takeRunningState(session, session.sessionId in running);
@@ -957,8 +1071,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       session.changedDuringResync = null;
     }
     // A restarted server has forgotten the environments.
-    for (const sessionId of [session.sessionId, ...session.busyChildIds]) await this.setShellEnvironment(client, session, sessionId);
-    for (const sessionId of [session.sessionId, ...session.busyChildIds]) {
+    const runningIds = [session.sessionId, ...session.subagents.getRunningIds()];
+    for (const sessionId of runningIds) await this.setShellEnvironment(client, session, sessionId);
+    for (const sessionId of runningIds) {
       const permissions = await client.listPermissions(sessionId);
       for (const permission of permissions) await client.allowPermission(sessionId, permission.id);
     }
@@ -967,6 +1082,43 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       console.warn(`[OpenCode 2] ${keyToString(session.key)}: the server died in a turn, its reply is lost`);
       this.emit('output', session.key, this.translate(session.key, () => t('openCodeServer.restartedSessionRestoredNotice')), { isComplete: true });
     }
+    return isSubagentLost;
+  }
+
+  /**
+   * Which sub-agents run, after a gap in the events. One that stopped with its turn's end written has sent its report; one
+   * with none died with its server (`true`). Those an event meanwhile spoke of (`changed`) are left as they are.
+   */
+  private async resyncSubagents(
+    client: OpenCodeV2Client,
+    session: OpenCodeV2Session,
+    childIds: readonly string[],
+    running: Record<string, unknown>,
+    changed: ReadonlySet<string>,
+  ): Promise<boolean> {
+    const { subagents } = session;
+    for (const childId of childIds) {
+      if (!changed.has(childId) && childId in running) subagents.start(childId);
+    }
+    let isLost = false;
+    for (const childId of subagents.getRunningIds()) {
+      if (changed.has(childId) || childId in running) continue;
+      const newest = await client.listMessages(childId, { limit: 1 }, 1).catch((error: unknown) => {
+        if (checkIsOpenCodeV2Error(error, 404, 'SessionNotFoundError')) return [];
+        throw error;
+      });
+      if (changed.has(childId)) continue;
+      if (newest[0]?.type === 'idle') {
+        subagents.end(childId);
+      } else {
+        console.warn(`[OpenCode 2] ${keyToString(session.key)}: the sub-agent ${childId} died with its server`);
+        subagents.lose(childId);
+        isLost = true;
+      }
+      session.renderer.endChildTurn(childId);
+    }
+    this.emitSubagentStatus(session);
+    return isLost;
   }
 
   /**

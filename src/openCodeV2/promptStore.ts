@@ -17,7 +17,7 @@ const savedWorkFileMode = 0o600;
 
 export interface OpenCodeV2SavedWork {
   records: OpenCodePromptRecord[];
-  /** The sessions of the sub-agents that run, and the conversation's session they belong to. */
+  /** The sessions of the sub-agents that run, each with the conversation's session it belongs to. */
   runningChildren: Array<{ sessionId: string; parentSessionId: string }>;
 }
 

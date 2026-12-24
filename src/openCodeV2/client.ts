@@ -78,9 +78,11 @@ export interface OpenCodeV2ModelInfo {
 export interface OpenCodeV2InboxUser {
   id: string;
   sessionID: string;
-  type: 'user';
+  /** `user`, or `synthetic`: a sub-agent's report. */
+  type: string;
   delivery: string;
-  payload?: { text?: string };
+  /** A report names its sub-agent's session in `metadata.childID`. */
+  payload?: { text?: string; metadata?: unknown };
   time: { created: number };
 }
 

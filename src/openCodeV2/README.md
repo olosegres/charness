@@ -12,7 +12,12 @@ Built, on an instance with the activation file:
 - A message sent while a turn runs joins it. Esc and `/esc` interrupt it; no error line is posted. A message sent
   right after Esc starts the next turn.
 - Every permission the server asks is allowed once, a sub-agent's too.
-- A sub-agent keeps the topic busy until it ends; its text and tool lines show only under `/subagent full`.
+- A sub-agent runs on after the turn that started it. One line names it until it ends (under `/subagent full` its text and tool
+  lines show instead), and the topic counts as working, so the bot's idle actions wait. Its report starts the agent's next turn,
+  shown as usual.
+- Esc, `/esc`, `/sleep` and `/quit` stop the sub-agents too. `/c`, and a message sent while the provider is being retried, leave
+  them running.
+- A sub-agent that died with its server: the agent is told once, with the bot's usual lost-work note.
 - The bot's stream drops in the middle of an answer or a thought: no word of it is lost or shown twice, its rest comes in one piece
   when it ends. The bot restarts there: the new one posts it whole when it ends, below the first words the old one had shown, which
   the topic so reads twice. What follows streams as usual. One that also ended meanwhile is not shown yet.
@@ -76,6 +81,7 @@ Modules ready for the next parts, not wired yet:
 | `promptStore.ts` | Those records on disk (`DATA_DIR/opencode2/prompts/`, one file per topic, mode 0600). |
 | `promptTracking.ts` | What the server's answers say to do with one saved record. |
 | `midTurnWatch.ts` | Whether a message that joined a running turn was answered with a send tool. |
+| `subagents.ts` | The sub-agents of one conversation: which run, which report is on its way, which were lost; stopping them. |
 | `modelChoice.ts` | Which model and effort (variant) a session runs; picks are `../utils/openCodePrefs.ts`, shared with OpenCode 1. |
 | `history.ts` | The stored messages → recent turns, the recap of what a topic missed, the last answer's figures, the compaction summary. |
 | `contextTokens.ts` | The context figures, from a step and from the history; the sums are `../utils/openCodeTokens.ts`. |
@@ -103,6 +109,12 @@ Modules ready for the next parts, not wired yet:
 - **Parked** (`isParked`): the person's Esc parks every message not yet taken in; a note into a running turn is parked from
   its start. A parked record starts nothing and is not unread input, or a topic with no next message would read as busy for
   good. The next message unparks the prompts.
+- **Sub-agents** are not the conversation's turn: `checkIsBusy` is its own turn, `checkIsWorking` also a running sub-agent. A turn
+  with no input of the bot's read in it or on its way is the agent's own (`checkIsCliOwnTurn`). Those that run are saved with the
+  records; after a gap one that is not running and has no `idle` message is lost, announced by `started`.
+- **Stopping a conversation** with sub-agents interrupts them first, deepest first, waits until the reports of its own ones are
+  in its inbox (3 s at most), then interrupts it, and once more if a report started it meanwhile. The other order would let a
+  report start it again.
 - **A restarted server that no longer has a session** drops it with a line; the bot keeps the saved id, so the next prompt
   tries it once more and says if it cannot be resumed.
 - **The server outlives the bot**, so nothing stops it at shutdown; the next bot adopts it. Only a definite answer (another version,
@@ -139,6 +151,8 @@ Modules ready for the next parts, not wired yet:
   exhausted quota (`insufficient_quota`) is not retried: `step.failed` and `execution.failed` with `provider.quota`.
 - A sub-agent runs in the background: the `subagent` tool returns at once, the parent's execution ends, and the child's end puts its
   result into the parent's inbox, which starts another execution. The child is a session with `parentID`.
+- A sub-agent's report is a `synthetic` inbox item, later a `synthetic` message, naming it in `metadata.childID`; an interrupted
+  sub-agent reports too. A server that dies takes its sub-agents: their parent never hears of them.
 - `POST …/interrupt?resume=false` ends the execution and answers `{interrupted}`: `false` when none ran, and then no end follows. A
   prompt posted with `resume: false` stays in the inbox.
 - The stream sends a `: heartbeat` comment every 15 s and replays nothing.

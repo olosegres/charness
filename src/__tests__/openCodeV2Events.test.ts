@@ -28,12 +28,12 @@ describe('routing', () => {
 
   test('session.created carries the parent (a sub-agent) and the folder', () => {
     assert.deepEqual(
-      classifyOpenCodeV2Event({ type: 'session.created', location, data: { sessionID: 'ses_child', parentID: sessionId, location, version: '2.5.1' } }),
-      { kind: 'sessionCreated', sessionId: 'ses_child', parentId: sessionId, directory: '/work/project' },
+      classifyOpenCodeV2Event({ type: 'session.created', location, data: { sessionID: 'ses_child', parentID: sessionId, title: 'count files', location, version: '2.5.1' } }),
+      { kind: 'sessionCreated', sessionId: 'ses_child', parentId: sessionId, directory: '/work/project', title: 'count files' },
     );
     assert.deepEqual(
       classifyOpenCodeV2Event({ type: 'session.created', location, data: { sessionID: sessionId, location } }),
-      { kind: 'sessionCreated', sessionId, parentId: null, directory: '/work/project' },
+      { kind: 'sessionCreated', sessionId, parentId: null, directory: '/work/project', title: null },
     );
   });
 });
