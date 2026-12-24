@@ -1,12 +1,7 @@
 /**
- * @description The `turnEnded` event carries what the adapter knows at that moment and the bot cannot read afterwards: whether input
- * written by the bot is still on its way, i.e. the next turn's. The bot marks the boundary of that turn from it
- * (`handleAgentTurnEnded`, `checkShouldMarkNewMessageAfterTurnEnd`): without it the next turn's first text is appended to the ending
- * turn's last text.
- *
- * A turn that ended in an error keeps its queue (the CLI runs a message queued behind a failed turn as its next turn), so the reading
- * says input is on its way after it too — or the next turn's first text would be glued to the error line. A turn's end leaves marked
- * entries (taken in by that turn, in a shape nothing matches) out of the reading, as it drops them.
+ * @description The `turnEnded` event carries what the adapter knows at that moment and the bot cannot read afterwards: whether the agent
+ * finished work in it. Input of the bot's that the turn did not take in stays queued through its end, after an error too: the CLI runs it
+ * as its next turn.
  *
  * It also says whether the turn ended on a real model answer (no error, output tokens, no API error code on the turn) and then names the
  * process that gave it: the config directory it runs under and when the bot launched it — the proof an account's login works, which ends a
@@ -48,14 +43,15 @@ function createAdapter(overrides: Partial<StreamSession> = {}): { adapter: Claud
   return { adapter, session, turnEnds };
 }
 
-describe('json-stream adapter — the turnEnded event says whether input is on its way', () => {
+describe('json-stream adapter — what a turn did not take in outlives its end', () => {
   it('a message written while the turn ran and not echoed yet is on its way at the turn\'s end', async () => {
     const { adapter, session, turnEnds } = createAdapter();
     await adapter.sendInputAndWait(key, 'first');
     adapter['onStdout'](session, initFrame + echoFrame('first'));
     await adapter.sendInputAndWait(key, 'second');
     adapter['onStdout'](session, resultFrame(false));
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: true, isCompletedAgentTurn: true }]);
+    assert.deepEqual(turnEnds, [{ isCompletedAgentTurn: true }]);
+    assert.equal(adapter.checkHasUnconsumedInput(key), true);
   });
 
   it('after a turn that ended in an ERROR the message queued behind it is still on its way (the error keeps the queue for the next turn)', async () => {
@@ -64,7 +60,7 @@ describe('json-stream adapter — the turnEnded event says whether input is on i
     adapter['onStdout'](session, initFrame + echoFrame('first'));
     await adapter.sendInputAndWait(key, 'second');
     adapter['onStdout'](session, resultFrame(true));
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: true, isCompletedAgentTurn: false }]);
+    assert.deepEqual(turnEnds, [{ isCompletedAgentTurn: false }]);
     assert.equal(adapter.checkHasUnconsumedInput(key), true, 'the error kept the queue: the CLI runs that message as its next turn');
   });
 
@@ -74,7 +70,8 @@ describe('json-stream adapter — the turnEnded event says whether input is on i
     adapter['onStdout'](session, initFrame + echoFrame('first') + resultFrame(false));
     await adapter.sendInputAndWait(key, 'second');
     adapter['onStdout'](session, initFrame + echoFrame('second') + resultFrame(true));
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: true }, { hasInputOnItsWay: false, isCompletedAgentTurn: false }]);
+    assert.deepEqual(turnEnds, [{ isCompletedAgentTurn: true }, { isCompletedAgentTurn: false }]);
+    assert.equal(adapter.checkHasUnconsumedInput(key), false);
   });
 
   it('a replayed manual boundary excludes its result even when the summary has output tokens', () => {
@@ -108,33 +105,33 @@ describe('json-stream adapter — the turnEnded event names the process that gav
   }
 
   it('a turn that produced model output carries its process\' account folder and launch time', async () => {
-    assert.deepEqual(await endTurnWith(answerResultFrame(usageFields)), [{ hasInputOnItsWay: false, isCompletedAgentTurn: true, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }]);
+    assert.deepEqual(await endTurnWith(answerResultFrame(usageFields)), [{ isCompletedAgentTurn: true, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }]);
   });
 
   it('a process whose launch time is unknown (an adopted one with an old wrapper) still reports the answer, with no time', async () => {
     const { adapter, session, turnEnds } = createAdapter({ configDir: null, launchedAtMs: null });
     await adapter.sendInputAndWait(key, 'first');
     adapter['onStdout'](session, initFrame + echoFrame('first') + answerResultFrame(usageFields));
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: true, modelAnswer: { configDir: null, processLaunchedAtMs: null } }]);
+    assert.deepEqual(turnEnds, [{ isCompletedAgentTurn: true, modelAnswer: { configDir: null, processLaunchedAtMs: null } }]);
   });
 
   it('an error result — the refused turn itself — carries none', async () => {
-    assert.deepEqual(await endTurnWith(answerResultFrame({ is_error: true, result: 'Invalid API key · Please run /login', ...usageFields })), [{ hasInputOnItsWay: false, isCompletedAgentTurn: false }]);
+    assert.deepEqual(await endTurnWith(answerResultFrame({ is_error: true, result: 'Invalid API key · Please run /login', ...usageFields })), [{ isCompletedAgentTurn: false }]);
   });
 
   it('a turn that produced no model output carries none (no usage, or no output tokens)', async () => {
-    assert.deepEqual(await endTurnWith(answerResultFrame({})), [{ hasInputOnItsWay: false, isCompletedAgentTurn: true }]);
-    assert.deepEqual(await endTurnWith(answerResultFrame({ usage: { input_tokens: 0, output_tokens: 0 } })), [{ hasInputOnItsWay: false, isCompletedAgentTurn: true }]);
+    assert.deepEqual(await endTurnWith(answerResultFrame({})), [{ isCompletedAgentTurn: true }]);
+    assert.deepEqual(await endTurnWith(answerResultFrame({ usage: { input_tokens: 0, output_tokens: 0 } })), [{ isCompletedAgentTurn: true }]);
   });
 
   it('a turn the CLI flagged with an API error code carries none, whatever its result says; the flag is that turn\'s only', async () => {
     const { adapter, session, turnEnds } = createAdapter({ configDir: processConfigDir, launchedAtMs: processLaunchedAtMs });
     await adapter.sendInputAndWait(key, 'first');
     adapter['onStdout'](session, initFrame + echoFrame('first') + apiErrorFrame('authentication_failed') + answerResultFrame(usageFields));
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: false }]);
+    assert.deepEqual(turnEnds, [{ isCompletedAgentTurn: false }]);
     await adapter.sendInputAndWait(key, 'second');
     adapter['onStdout'](session, initFrame + echoFrame('second') + answerResultFrame(usageFields));
-    assert.deepEqual(turnEnds.at(-1), { hasInputOnItsWay: false, isCompletedAgentTurn: true, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }, 'the next turn is judged by itself');
+    assert.deepEqual(turnEnds.at(-1), { isCompletedAgentTurn: true, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }, 'the next turn is judged by itself');
   });
 
   it('a bot-issued compaction keeps the API-error veto and consumes it before a following clean turn', async () => {
@@ -143,12 +140,12 @@ describe('json-stream adapter — the turnEnded event names the process that gav
     assert.equal(session.compactionInProgress, true, 'the real compaction path suppresses ordinary output');
     adapter['onStdout'](session, apiErrorFrame('authentication_failed') + answerResultFrame(usageFields));
     await compacted;
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: false }], 'a nominally successful result cannot erase the compaction turn\'s API error');
+    assert.deepEqual(turnEnds, [{ isCompletedAgentTurn: false }], 'a nominally successful result cannot erase the compaction turn\'s API error');
     assert.equal(session.turnApiErrorCode, null, 'the compaction early return consumes the error code too');
 
     await adapter.sendInputAndWait(key, 'after compaction');
     adapter['onStdout'](session, initFrame + echoFrame('after compaction') + answerResultFrame(usageFields));
-    assert.deepEqual(turnEnds.at(-1), { hasInputOnItsWay: false, isCompletedAgentTurn: true, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }, 'a clean following turn is not held by the previous error');
+    assert.deepEqual(turnEnds.at(-1), { isCompletedAgentTurn: true, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }, 'a clean following turn is not held by the previous error');
   });
 
   it('a new init ends the previous turn\'s API-error veto even when that turn emitted no result', () => {
@@ -159,6 +156,6 @@ describe('json-stream adapter — the turnEnded event names the process that gav
 
     // An interrupt or missed result can leave no terminal frame; the next init is still a definitive new turn.
     adapter['onStdout'](session, initFrame + answerResultFrame(usageFields));
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: true, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }], 'the clean following turn proves recovery without another person turn');
+    assert.deepEqual(turnEnds, [{ isCompletedAgentTurn: true, modelAnswer: { configDir: processConfigDir, processLaunchedAtMs } }], 'the clean following turn proves recovery without another person turn');
   });
 });

@@ -43,7 +43,7 @@ const quietMs = 3 * userIdleWindowMs;
 /** The idle mark (55 min) stays far away: only the user-idle mark acts in this test. */
 const idleMarkWindowMs = 60 * 60 * 1000;
 
-const completedTurn = { isCompletedAgentTurn: true, hasInputOnItsWay: false };
+const completedTurn = { isCompletedAgentTurn: true };
 const key: SessionKey = { platform: 'telegram', space: harnessGroup.id.toString(), thread: harnessThreadId.toString() };
 const idleNotice = enDict['compactOnIdle.notice'];
 

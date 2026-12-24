@@ -280,7 +280,7 @@ describe('a json-stream session adopted at a restart is read only from the boot\
 
       fs.appendFileSync(session.paths.stdoutFile, initLine + modelAnswerResultLine);
       adapter.refreshWorkingState(key);
-      assert.deepEqual(turnEnds.at(-1), { hasInputOnItsWay: false, isCompletedAgentTurn: true, modelAnswer: { configDir: null, processLaunchedAtMs } }, 'the next fully observed turn can prove recovery');
+      assert.deepEqual(turnEnds.at(-1), { isCompletedAgentTurn: true, modelAnswer: { configDir: null, processLaunchedAtMs } }, 'the next fully observed turn can prove recovery');
     });
   }
 
@@ -295,7 +295,7 @@ describe('a json-stream session adopted at a restart is read only from the boot\
     const writtenAt = fs.statSync(session.paths.stdoutFile).mtimeMs;
     adapter.releaseAdoptedTails(distantFirstReadMs);
     adapter['pollTailTick'](session);
-    assert.deepEqual(ends[0], { isCompletedAgentTurn: true, hasInputOnItsWay: false, replayedTurnEndAtMs: writtenAt });
+    assert.deepEqual(ends[0], { isCompletedAgentTurn: true, replayedTurnEndAtMs: writtenAt });
     fs.appendFileSync(session.paths.stdoutFile, initLine + modelAnswerResultLine);
     adapter.refreshWorkingState(key);
     assert.equal(ends[1].isCompletedAgentTurn, true);
@@ -321,7 +321,7 @@ describe('a json-stream session adopted at a restart is read only from the boot\
       if (originalHome === undefined) delete process.env.HOME;
       else process.env.HOME = originalHome;
     }
-    assert.deepEqual(turnEnds, [{ hasInputOnItsWay: false, isCompletedAgentTurn: true, replayedTurnEndAtMs: timestamp.getTime(), modelAnswer: { configDir: null, processLaunchedAtMs } }]);
+    assert.deepEqual(turnEnds, [{ isCompletedAgentTurn: true, replayedTurnEndAtMs: timestamp.getTime(), modelAnswer: { configDir: null, processLaunchedAtMs } }]);
   });
 
   it('refreshWorkingState — the automatic stop\'s last look — reads nothing of a held tail; once released it reads the replay', () => {

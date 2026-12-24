@@ -2472,9 +2472,6 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       });
       session.startCostUsd = null;
     }
-    // What was queued behind the turn is the next turn's, an error `result`'s included (`applyTurnEnd` keeps that queue): read as the
-    // turn end leaves it — the entries this turn took in, in a shape nothing matches, dropped.
-    const hasInputOnItsWay = getInputsAfterTurnEnd(session.unconsumedInputs, Date.now()).length > 0;
     // Read before `applyTurnEnd` clears the error code. Only a fully observed answer proves account recovery.
     const hasModelOutput = checkIsModelAnswerTurnEnd(action);
     const isModelAnswer = session.isTurnErrorHistoryKnown && hasModelOutput && session.turnApiErrorCode === null;
@@ -2497,7 +2494,6 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     if (isMidTurnAnswerReminderDue) this.emit('midTurnAnswerMissing', session.key);
     // After the handlers above: the bot's per-turn stop (L5) reads the session's state as settled here.
     this.emit('turnEnded', session.key, {
-      hasInputOnItsWay,
       isCompletedAgentTurn,
       ...(isCompletedAgentTurn && isReplay ? {
         replayedTurnEndAtMs: readClaudeLastModelCallAtMsSync(getClaudeTranscriptPath(session.workDir, session.sessionId)) ?? this.getStdoutModifiedAtMs(session),

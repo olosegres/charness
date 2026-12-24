@@ -432,9 +432,8 @@ restarts — every hot reload — never touch it. Per-thread host dir
   `result` backstop for text the stream under-delivered does not run for it - the whole final message would read as the gap
   and go out twice. Whether text was emitted is in the tail record (`isAnswerEmittedInTurn`, written while a turn is in
   flight; a record without it reads as emitted): a turn that had emitted nothing is replayed whole, its cursor is complete and
-  the backstop stays. The `turnEnded` event carries `hasInputOnItsWay`, read before the turn end is applied (an error `result`
-  forgets the queue), which the bot marks the next turn's boundary from.
-  Its optional `modelAnswer` proves account recovery only for an error-free turn with output tokens and known error history.
+  the backstop stays. The `turnEnded` event comes after the turn's closing text was emitted: the bot marks the next turn's boundary
+  on it. Its optional `modelAnswer` proves account recovery only for an error-free turn with output tokens and known error history.
   Main-thread API error codes are captured even during bot-issued compaction and consumed at every terminal result. An adopt
   starts with unknown error history (an error may precede the saved offset), so a partial turn carries no recovery evidence;
   an observed `init` or terminal result makes the following history known. A new `init` clears the previous turn's error code

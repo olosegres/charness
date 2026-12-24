@@ -61,7 +61,7 @@ const baselineTokens = 41_000;
 const grownTokens = baselineTokens + defaultCompactGrowthTokens;
 const bigFirstTurnEndTokens = 120_000;
 
-const completedTurn = { isCompletedAgentTurn: true, hasInputOnItsWay: false };
+const completedTurn = { isCompletedAgentTurn: true };
 const key: SessionKey = { platform: 'telegram', space: harnessGroup.id.toString(), thread: harnessThreadId.toString() };
 
 async function waitUntil(description: string, check: () => boolean): Promise<void> {

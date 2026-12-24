@@ -8,8 +8,8 @@
  *     typing indicator follow those), no error and no «Claude error» line;
  *   - nothing more is posted: the empty `result` adds no text, and text the agent streamed before the send goes out once;
  *   - a mid-turn message answered by that send gets no reminder;
- *   - a message written while the send ran is still on its way at that end (`hasInputOnItsWay`), so the per-turn stop does not cut it
- *     off, and the CLI's next turn answers it as usual.
+ *   - a message written while the send ran is still on its way at that end: the process counts as working, so the per-turn stop does not
+ *     cut it off, and the CLI's next turn answers it as usual.
  *
  * Frames are the shapes of the CLI's stream-json; the FIFO write is the adapter's test seam, no `claude` process is involved.
  *
@@ -107,7 +107,6 @@ describe('json-stream adapter — a turn the end-turn hook stopped at the send (
 
     assert.deepEqual(recorded.outputs.map((output) => output.text), ['Checking. '], 'the empty result adds nothing; no repeat, no error line');
     assert.equal(recorded.turnEnds.length, 1);
-    assert.equal(recorded.turnEnds[0].hasInputOnItsWay, false);
     assert.equal(session.isBusy, false, 'the turn is over: the typing and the working mark stop');
     assert.deepEqual(recorded.reminders, []);
   });
@@ -135,7 +134,7 @@ describe('json-stream adapter — a turn the end-turn hook stopped at the send (
     adapter['onStdout'](session, toolResultFrame('toolu_send', deliveredWithEndTurn) + hookStoppedResultFrame);
 
     assert.equal(recorded.turnEnds.length, 1);
-    assert.equal(recorded.turnEnds[0].hasInputOnItsWay, true, 'the per-turn stop must not cut off the queued message');
+    assert.equal(adapter.checkIsWorking(key), true, 'the per-turn stop must not cut off the queued message');
     assert.deepEqual(session.unconsumedInputs.map((input) => input.text), ['and 2+2?']);
 
     adapter['onStdout'](session, initFrame + echoFrame('and 2+2?') + textDeltaFrame('4') + finalResultFrame('4'));

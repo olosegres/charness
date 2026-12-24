@@ -138,11 +138,6 @@ export interface TurnEndedEvent {
   isCompletedAgentTurn: boolean;
   /** A downtime result must not warm the conversation at boot. Null means no reliable time was found. */
   replayedTurnEndAtMs?: number | null;
-  /**
-   * Input the bot wrote is still on its way to the CLI: the next turn's — also after a turn that failed, whose queue the CLI runs as
-   * its next turn (`getInputsAfterTurnEnd`).
-   */
-  hasInputOnItsWay: boolean;
   /** Set only when the turn ended on a real model answer ({@link TurnModelAnswer}); absent for failed/model-free turns and adopted partial turns with unknown error history. */
   modelAnswer?: TurnModelAnswer;
 }

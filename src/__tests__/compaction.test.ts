@@ -496,7 +496,7 @@ describe('compaction: the compaction flow over its ports', () => {
   it('the hooks the prompt, output and lifecycle paths call are harmless on a topic with no session', () => {
     assert.equal(compaction.checkIsThreadCompacting(harness.key), false);
     compaction.noteThreadActivity(harness.key);
-    compaction.noteThreadTurnContext(harness.key, { isCompletedAgentTurn: true, hasInputOnItsWay: false });
+    compaction.noteThreadTurnContext(harness.key, { isCompletedAgentTurn: true });
     compaction.markThreadTurnProducedOutput(harness.key);
     compaction.clearThreadCompaction(harness.key);
     assert.equal(compaction.threadsCompacting.has(keyToString(harness.key)), false);
