@@ -157,6 +157,11 @@ yarn hot          # hot-reload mode: tsc -w + nodemon on dist/ (also
                    # (Linux/macOS; Windows hot mode is intentionally refused)
 ```
 
+`package.json` pins one package of the tooling, `node-gyp/undici` to version 6 (`resolutions`). node-gyp builds `node-pty` when
+you install a checkout on Linux; the undici 8 it asks for does not load on Node 22.12, the oldest Node Charness supports, so
+`yarn install` would fail there. Drop the pin once that floor is 22.19 or higher. The npm package is not affected: npm brings
+its own node-gyp.
+
 To run your checkout as the global `charness` command instead of the npm package, `yarn install-link`
 (= `yarn install && yarn build && npm link`) symlinks the command to this folder, so a later `yarn build` is picked up
 without re-installing; `npm install -g .` installs a copy instead. Configuration and launch are as in
