@@ -12,6 +12,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { checkIsTestProcessAlive } from './openCodeOwnershipFixtures';
 import { detachedRunGraceMs, readDetachedRunPid, removeTestRoot, scriptPath, startStrangerProcess, stopDetachedRuns, stopRunnerStandIns, waitForDetachedRunToEnd, writeFile } from './remoteRunRunnerScriptKit';
 
 /** The kit's stranger is a `sleep 120`, so a wrong wait for it lasts up to 120 s: a test that must see no wait at all asserts it stayed under this, well short of that. */
@@ -48,22 +49,13 @@ function startMeasuring(): number {
   return Number.parseInt(fs.readFileSync(path.join(workDir, 'tmp', 'measure-copies.pid'), 'utf8').trim(), 10);
 }
 
-function checkIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 describe('the teardown of a test of the runner script', () => {
   it('`stopDetachedRuns` waits for what the script detached: the walk is still going when the call that started it has returned, and over when the helper returns — with its figures written', () => {
     const pid = startMeasuring();
-    assert.ok(checkIsAlive(pid), 'the detached run outlives the call that started it');
+    assert.ok(checkIsTestProcessAlive(pid), 'the detached run outlives the call that started it');
     assert.equal(fs.existsSync(path.join(workDir, 'p', 'one-aaaaaaaaaa', 'size-kb')), false, 'and has not written yet');
     stopDetachedRuns(root);
-    assert.equal(checkIsAlive(pid), false, 'it is over');
+    assert.equal(checkIsTestProcessAlive(pid), false, 'it is over');
     for (const copy of ['one-aaaaaaaaaa', 'two-bbbbbbbbbb']) assert.equal(fs.existsSync(path.join(workDir, 'p', copy, 'size-kb')), true, `${copy} was measured: it was waited for, not cut off`);
   });
 
@@ -71,11 +63,11 @@ describe('the teardown of a test of the runner script', () => {
     fs.writeFileSync(path.join(binDir, 'du'), `#!/bin/bash\nsleep 9\nexec ${spawnSync('which', ['du'], { encoding: 'utf8' }).stdout.trim()} "$@"\n`, { mode: 0o755 });
     const pid = startMeasuring();
     assert.equal(readDetachedRunPid(workDir, 'measure-copies'), pid);
-    assert.ok(checkIsAlive(pid));
+    assert.ok(checkIsTestProcessAlive(pid));
     const startedAt = Date.now();
     await waitForDetachedRunToEnd(workDir, 'measure-copies');
     assert.ok(Date.now() - startedAt > detachedRunGraceMs, 'it waited for the walk, past the grace after which `stopDetachedRuns` ends a run');
-    assert.equal(checkIsAlive(pid), false);
+    assert.equal(checkIsTestProcessAlive(pid), false);
     for (const copy of ['one-aaaaaaaaaa', 'two-bbbbbbbbbb']) assert.equal(fs.existsSync(path.join(workDir, 'p', copy, 'size-kb')), true, `${copy} was measured`);
   });
 
@@ -92,14 +84,14 @@ describe('the teardown of a test of the runner script', () => {
     await waitForDetachedRunToEnd(workDir, 'sweep-tmpdirs');
     // `waitForDetachedRunToEnd` has no grace by design: a wrong wait for the stranger lasts as long as the stranger does (`sleep 120`), which this bound, well under it, a real wait cannot meet.
     assert.ok(Date.now() - startedAt < strangerWaitBoundMs, 'none of them was waited for: a wait for the stranger would last as long as the stranger');
-    assert.ok(checkIsAlive(strangerPid), 'and the stranger was left alone');
+    assert.ok(checkIsTestProcessAlive(strangerPid), 'and the stranger was left alone');
   });
 
   it('`removeTestRoot` removes the tree although a detached run is walking it: no ENOTEMPTY, nothing is written after it', () => {
     const pid = startMeasuring();
     removeTestRoot(root);
     assert.equal(fs.existsSync(root), false);
-    assert.equal(checkIsAlive(pid), false);
+    assert.equal(checkIsTestProcessAlive(pid), false);
   });
 
   it('a pid file whose number now belongs to another process (it outlived its run, and a reboot or a busy pid table gave the number away) is neither waited for nor killed', () => {
@@ -109,7 +101,7 @@ describe('the teardown of a test of the runner script', () => {
     stopDetachedRuns(root);
     // A wait for a process that is not ours would last the whole grace; a fixed few seconds fails when the `ps` calls of the check are starved on a loaded box.
     assert.ok(Date.now() - startedAt < detachedRunGraceMs, 'it did not wait for a process that is not ours');
-    assert.ok(checkIsAlive(strangerPid), 'and left it alone');
+    assert.ok(checkIsTestProcessAlive(strangerPid), 'and left it alone');
   });
 
   it('a root with nothing detached, or a pid file with no number in it, is no trouble', () => {
