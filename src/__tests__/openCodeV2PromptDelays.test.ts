@@ -1,6 +1,6 @@
 /**
  * @description When a topic is told that its prompt does not get through (`openCodeV2/promptDelays.ts`): by the time it waits, not
- * by the number of failed calls. On a session: `openCodeV2Turn.test.ts` › «a prompt that does not go through for long…».
+ * by the number of failed calls. On a session: `openCodeV2SavedPrompts.test.ts` › «a prompt that does not go through for long…».
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
