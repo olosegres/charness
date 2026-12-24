@@ -59,7 +59,7 @@ import { OpenCodeV2MidTurnWatch } from './midTurnWatch';
 import { buildOpenCodeV2ModelRef, findOpenCodeV2Model, getOpenCodeV2ModelLabel, getOpenCodeV2ModelStamp } from './modelChoice';
 import { createOpenCodeV2Server, OpenCodeV2ServerRefusedError, type OpenCodeV2Connection, type OpenCodeV2Server } from './openCodeV2Server';
 import { OpenCodeV2PromptStore } from './promptStore';
-import { checkHasOpenCodeStepAfter, getOpenCodePromptAction, type OpenCodePromptView } from './promptTracking';
+import { checkHasOpenCodeStepAfter, getOpenCodePromptAction, type OpenCodePromptRecord, type OpenCodePromptView } from './promptTracking';
 import { getOpenCodeServerCheckLine } from './serverCheck';
 import { OpenCodeV2SessionInputs, type OpenCodeV2SessionInput } from './sessionInputs';
 import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
@@ -284,7 +284,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         // No title: the server names the conversation after its first prompt.
         const { id } = await client.createSession({ directory: workDir, ...(model ? { model } : {}) });
         console.log(`[OpenCode 2] started session ${id} for ${conversation} in ${workDir}`);
-        this.promptStore.remove(key);
+        await this.dropSavedInputs(key, null);
         this.sessions.set(conversation, this.createSession(key, id, workDir, model, { isAutoNamePending: true }));
       } finally {
         this.startingCount -= 1;
@@ -298,13 +298,15 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   async resumeSession(key: SessionKey, workDir: string, sessionId: string, options?: ResumeSessionOptions): Promise<void> {
     const conversation = keyToString(key);
     await this.lifecycle.run(conversation, async () => {
-      await this.stopSessionInner(key, sessionId);
+      await this.stopSessionInner(key);
       const { client } = await this.connect();
       this.startingCount += 1;
       let session: OpenCodeV2Session;
       try {
         await this.openEventStream();
         const info = await this.readSavedSession(client, sessionId);
+        // Only now is the topic's former conversation left: one that cannot be come back to costs it nothing.
+        await this.dropSavedInputs(key, sessionId);
         const { model, unlistedModel } = await this.chooseResumeModel(key, workDir, info.model ?? null);
         session = this.createSession(key, sessionId, workDir, model, {
           unlistedModel,
@@ -444,13 +446,22 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   async stopSessionAndWait(key: SessionKey): Promise<void> {
     await this.lifecycle.run(keyToString(key), async () => {
       await this.stopSessionInner(key);
-      // The person ended the conversation: nothing of it is taken up again.
-      this.promptStore.remove(key);
+      await this.dropSavedInputs(key, null);
     });
   }
 
-  /** `resumedSessionId`: the session the topic comes back to at once, which keeps what waits in it. */
-  private async stopSessionInner(key: SessionKey, resumedSessionId: string | null = null): Promise<void> {
+  async stopSessionForResume(key: SessionKey): Promise<void> {
+    await this.lifecycle.run(keyToString(key), async () => {
+      const session = this.sessions.get(keyToString(key));
+      // What the stopped turn had read is done with; what waits starts nothing by itself after the resume either.
+      session?.inputs.takeDelivered();
+      session?.inputs.parkWaiting();
+      await this.stopSessionInner(key);
+    });
+  }
+
+  /** Stop what runs. What waits stays, saved and on the server: whether it goes too is the caller's to say ({@link dropSavedInputs}). */
+  private async stopSessionInner(key: SessionKey): Promise<void> {
     const conversation = keyToString(key);
     const session = this.sessions.get(conversation);
     if (!session) return;
@@ -458,18 +469,36 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.isActive = false;
     session.renderer.dispose();
     this.sessions.delete(conversation);
-    const interrupted = this.queueCall(session, async (client) => {
-      await this.interruptWithSubagents(client, session);
-      if (session.sessionId === resumedSessionId) return;
-      // Left in the inbox, it would run with the first prompt of a later resume.
-      for (const input of session.inputs.list().filter((entry) => entry.isPosted && !entry.isDelivered)) {
-        await client.deleteInboxItem(session.sessionId, input.messageId);
-      }
-    })
-      .catch((error: unknown) => console.warn(`[OpenCode 2] a stopped session could not be cleared on the server:`, error instanceof Error ? error.message : error));
+    const interrupted = this.queueCall(session, (client) => this.interruptWithSubagents(client, session))
+      .catch((error: unknown) => console.warn('[OpenCode 2] a stopped session could not be interrupted on the server:', error instanceof Error ? error.message : error));
     this.emit('stopped', key);
     await interrupted;
     this.closeEventStreamWhenUnused();
+  }
+
+  /**
+   * The topic leaves the conversations of its saved inputs, but for `keptSessionId`: nothing of them is taken up again. Left in a
+   * session's inbox, one would run with the first prompt of a later resume.
+   */
+  private async dropSavedInputs(key: SessionKey, keptSessionId: string | null): Promise<void> {
+    const { records, runningChildren } = this.promptStore.load(key);
+    this.promptStore.save(key, {
+      records: records.filter((record) => record.sessionId === keptSessionId),
+      runningChildren: runningChildren.filter((child) => child.parentSessionId === keptSessionId),
+    });
+    await Promise.all(records.filter((record) => record.sessionId !== keptSessionId).map((record) => this.deleteFromInbox(record)));
+  }
+
+  /** Never rejects: one that stays costs the others nothing. */
+  private async deleteFromInbox({ sessionId, messageId }: OpenCodePromptRecord): Promise<void> {
+    try {
+      await this.sessionCalls.run(sessionId, async () => {
+        const { client } = await this.connect();
+        await client.deleteInboxItem(sessionId, messageId);
+      });
+    } catch (error) {
+      console.warn(`[OpenCode 2] ${messageId} could not be taken off the server:`, error instanceof Error ? error.message : error);
+    }
   }
 
   checkIsActive(key: SessionKey): boolean {
@@ -525,8 +554,40 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     return this.sessions.get(keyToString(key))?.inputs.checkHasUnread() ?? false;
   }
 
+  /** What was sent and is not over yet; of a conversation that is asleep, what is saved of it. */
+  private listKeptRecords(key: SessionKey): readonly OpenCodePromptRecord[] {
+    return this.sessions.get(keyToString(key))?.inputs.list() ?? this.promptStore.load(key).records;
+  }
+
+  /** {@link listKeptRecords} without what a turn has read: a stop leaves none of that behind. */
+  private listUnreadRecords(key: SessionKey): readonly OpenCodePromptRecord[] {
+    return this.sessions.get(keyToString(key))?.inputs.listUndelivered() ?? this.promptStore.load(key).records;
+  }
+
   checkIsInputKept(key: SessionKey, fragment: string): boolean {
-    return this.sessions.get(keyToString(key))?.inputs.list().some((input) => input.text.includes(fragment)) ?? false;
+    return this.listKeptRecords(key).some((record) => record.text.includes(fragment));
+  }
+
+  checkHasUnreadMessage(key: SessionKey): boolean {
+    return this.listUnreadRecords(key).some((record) => record.isFromPerson);
+  }
+
+  dropUnreadInputs(key: SessionKey, fragment = ''): boolean {
+    const session = this.sessions.get(keyToString(key));
+    const dropped = this.listUnreadRecords(key).filter((record) => record.text.includes(fragment));
+    if (dropped.length === 0) return false;
+    if (session) {
+      for (const { messageId } of dropped) {
+        session.midTurnWatch.disarm(messageId);
+        session.inputs.delete(messageId);
+      }
+    } else {
+      const { records, runningChildren } = this.promptStore.load(key);
+      const droppedIds = new Set(dropped.map((record) => record.messageId));
+      this.promptStore.save(key, { records: records.filter((record) => !droppedIds.has(record.messageId)), runningChildren });
+    }
+    for (const record of dropped) void this.deleteFromInbox(record);
+    return dropped.some((record) => record.isFromPerson);
   }
 
   getOpenCodeSessionId(key: SessionKey): string | null {
@@ -555,7 +616,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const isIntoRunningTurn = this.checkIsOwnTurnUnderWay(session) && session.interrupt === null;
     if (options?.isMidTurnAnswerWatched && isIntoRunningTurn) session.midTurnWatch.arm(messageId);
     session.inputs.unparkPrompts();
-    const sent = session.inputs.add({ sessionId: session.sessionId, messageId, text: input, isParked: false, isNote: false });
+    const sent = session.inputs.add({ sessionId: session.sessionId, messageId, text: input, isParked: false, isNote: false, isFromPerson: options?.isPersonInput === true });
     this.scheduleFallbackRename(session, input);
     this.queueCall(session, async (client) => {
       await this.resyncAheadOfPrompt(client, session);
@@ -598,7 +659,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private async postInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput): Promise<void> {
     // A note joins the turn that runs, as it runs.
     if (session.isActive && !input.isNote) await this.prepareTurn(client, session);
-    if (!session.isActive) return;
+    // Given up meanwhile, or its conversation is.
+    if (!session.isActive || session.inputs.get(input.messageId) !== input) return;
     input.isPosted = true;
     // One that waits for the next prompt starts no turn.
     const post = () => client.prompt(session.sessionId, { id: input.messageId, text: input.text, isResumed: input.isParked ? false : undefined });
@@ -620,7 +682,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     // A turn that waits out a retry reads no note before the retry.
     if (!session || !this.checkIsOwnTurnUnderWay(session) || session.retry.isWaiting) return false;
     const messageId = createOpenCodeMessageId(null);
-    const note = session.inputs.add({ sessionId: session.sessionId, messageId, text, isParked: true, isNote: true });
+    const note = session.inputs.add({ sessionId: session.sessionId, messageId, text, isParked: true, isNote: true, isFromPerson: false });
     try {
       await this.queueCall(session, (client) => this.postSavedInput(client, session, note));
     } catch (error) {
@@ -1439,14 +1501,13 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   /** Read for a hand-over to another agent: what the person sent and the model has not read yet belongs to it, as the last thing said. */
   async getRecentTurns(key: SessionKey, _workDir: string, sessionId: string, limit: number): Promise<RecentTurn[]> {
-    const session = this.sessions.get(keyToString(key));
-    const inputs = session?.sessionId === sessionId ? session.inputs.list() : [];
-    const waiting = inputs.filter((input) => !input.isNote && !input.isDelivered);
+    const waiting = this.listUnreadRecords(key).filter((record) => record.sessionId === sessionId && !record.isNote);
     const messages = await this.readNewestMessages(sessionId) ?? [];
     // One taken in while the history was read is in it already.
-    const unread = waiting.filter((input) => !messages.some((message) => message.id === input.messageId));
+    const unread = waiting.filter((record) => !messages.some((message) => message.id === record.messageId));
     const turns = getOpenCodeV2Turns(messages, limit);
-    return [...turns, ...unread.map((input): RecentTurn => ({ role: 'user', text: input.text }))].slice(-limit);
+    // The limit is for what was said: every message still to be read goes along.
+    return [...turns, ...unread.map((record): RecentTurn => ({ role: 'user', text: record.text }))].slice(-Math.max(limit, unread.length));
   }
 
   async getReattachRecap(_key: SessionKey, _workDir: string, sessionId: string, watermark: SeenWatermark | null): Promise<ReattachRecap> {

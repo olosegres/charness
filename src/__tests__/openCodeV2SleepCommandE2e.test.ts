@@ -6,7 +6,11 @@
  *   → `/sleep`: it sleeps at once — the server is asked to interrupt it, `/status` says it sleeps
  *   → the next message resumes the SAME conversation and its prompt carries the sleep's note
  *   → asleep again, `/opencode <text>` resumes it too and the text reaches it once
- *   → while that turn runs, `/opencode <text>` sends its text into the same conversation
+ *   → while that turn runs, `/opencode <text>` sends its text into the same conversation, where it waits unread
+ *   → `/sleep`, confirmed over that turn: the waiting message starts nothing and goes with the next message, once
+ *   → the same in a topic whose messages are requests (`/verbosity answers`): their requests close, so the waiting message is told
+ *     as not read, and never runs
+ *   → `/quit` while it sleeps with a waiting message: told too, and OpenCode no longer holds it
  *
  * Nothing leaves the machine.
  */
@@ -15,6 +19,7 @@
 
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { enDict } from '../i18n/en';
 import { OpenCodeV2Flow } from './openCodeE2e/openCodeV2FlowKit';
 import type { TopicDriver } from './telegramE2e/topicDriver';
 
@@ -22,6 +27,7 @@ const threadId = 183;
 const folder = 'ocv2-sleep';
 const asleepTitle = '💤 Asleep. Your next message wakes the agent.';
 const sleepNoteStart = '[charness] The operator put this topic to sleep with /sleep at ';
+const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
 const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2sleep-', folders: [folder] });
 let topic: TopicDriver;
 let sessionId = '';
@@ -36,6 +42,29 @@ async function answer(messageId: string, text: string): Promise<void> {
   flow.say(sessionId, messageId, text);
   await topic.waitForMessage('the answer', (message) => message.text.includes(text));
   await flow.endTurn(sessionId);
+}
+
+function listInboxTexts(): string[] {
+  return flow.fake.inbox.map((item) => item.text);
+}
+
+function countPrompts(label: string): number {
+  return flow.listPrompts().filter((prompt) => prompt.text.includes(label)).length;
+}
+
+function countNotReadLines(): number {
+  return topic.listMessages().filter((message) => message.text === notReadLine).length;
+}
+
+/** `/sleep` over a running turn: the person confirms, the server ends the turn it was asked to stop, the topic sleeps. */
+async function sleepOverRunningTurn(): Promise<void> {
+  const question = await topic.sendAndAwaitReply('/sleep', enDict['sleep.confirmTurnText']);
+  const interruptsBefore = flow.countInterrupts(sessionId);
+  const isAsleep = topic.waitForMessageText('the topic to sleep', question, (text) => text.startsWith(asleepTitle));
+  await topic.tapAndAwaitAnswer(question, topic.getButtonData(question, enDict['sleep.sleepButtonLabel']));
+  await flow.waitFor('the interrupt', () => flow.countInterrupts(sessionId) > interruptsBefore);
+  await flow.endTurn(sessionId, 'interrupted');
+  await isAsleep;
 }
 
 describe('/sleep on OpenCode 2 end to end: built charness, fake Bot API, fake OpenCode 2', () => {
@@ -87,5 +116,46 @@ describe('/sleep on OpenCode 2 end to end: built charness, fake Bot API, fake Op
     await topic.sendAndAwaitReply('/version', 'Charness');
     assert.equal(flow.listPrompts().filter((prompt) => prompt.text.includes(awakeText)).length, 1);
     assert.ok(!topic.listMessages().slice(sentAfter).some((message) => message.text.includes('is already running here')));
+  });
+
+  it('/sleep over a running turn with a message behind it: the message starts nothing and goes with the next one, once', async () => {
+    assert.equal(listInboxTexts().length, 1, 'TASK-4 waits behind TASK-3\'s turn');
+    await sleepOverRunningTurn();
+    assert.equal(listInboxTexts().filter((text) => text.includes('TASK-4')).length, 1, 'the server keeps it');
+
+    assert.equal(await flow.sendPrompt(threadId, 'TASK-5 go on'), sessionId);
+    assert.deepEqual(listInboxTexts().map((text) => /TASK-\d/.exec(text)?.[0]), ['TASK-4', 'TASK-5'], 'the next message takes it along, in order');
+    assert.equal(countPrompts('TASK-4'), 1, 'it was sent once');
+    flow.deliver(sessionId, 'TASK-4');
+    flow.deliver(sessionId, 'TASK-5');
+    await answer('msg_a5', 'The docs are written.');
+    assert.deepEqual(listInboxTexts(), []);
+    assert.equal(countNotReadLines(), 0, 'nothing is lost, so nothing is told');
+  });
+
+  it('the same when messages are requests: the waiting one is told as not read, once, and never runs', async () => {
+    await topic.sendAndAwaitReply('/verbosity answers', 'This topic shows:');
+    await flow.beginTurn(threadId, 'TASK-6 write the changelog');
+    await flow.sendPrompt(threadId, 'TASK-7 and the release notes');
+    await sleepOverRunningTurn();
+    await topic.waitForMessage('the line about the message', (message) => message.text === notReadLine);
+    assert.deepEqual(listInboxTexts(), [], 'the server no longer holds it');
+
+    await topic.sendAndAwaitReply('/verbosity stream', 'This topic shows:');
+    assert.equal(await flow.beginTurn(threadId, 'TASK-8 what is left?'), sessionId);
+    await answer('msg_a8', 'Nothing is left.');
+    assert.equal(countPrompts('TASK-7'), 1, 'it did not come back');
+    assert.equal(countNotReadLines(), 1);
+  });
+
+  it('/quit while it sleeps with a message waiting: the person is told, and OpenCode no longer holds the message', async () => {
+    await flow.beginTurn(threadId, 'TASK-9 one more thing');
+    await flow.sendPrompt(threadId, 'TASK-10 and another');
+    await sleepOverRunningTurn();
+    assert.equal(countNotReadLines(), 1, 'the sleep keeps it');
+
+    await topic.sendAndAwaitReply('/quit', enDict['agent.sleeping_released']);
+    await flow.waitFor('the second line about a message', () => countNotReadLines() === 2);
+    await flow.waitFor('the message to leave OpenCode\'s inbox', () => listInboxTexts().length === 0);
   });
 });

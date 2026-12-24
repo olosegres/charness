@@ -508,6 +508,7 @@ import { formatLocalClockWithDateIfNotToday } from './utils/localClock';
 import { RequestWakeUpEngine } from './requests/wakeUpEngine';
 import { getRequestScheduleWait, pickRequestToArmUnder } from './requests/scheduleWait';
 import { checkIsWakingStopped, getRequestBackstopMs } from './requests/wakeUpRules';
+import { getEndedConversationReading, getHandedOverConversationReading, takeBackSleepingRequestMessages, type ConversationEndReading } from './requests/conversationEnd';
 import { getPromptsNotTakenIn, type PromptsNotTakenIn, type WakeUpMessage } from './requests/requestHeader';
 import type { OpenRequestState, RequestAlertReason, RequestPromptOutcome } from './requests/types';
 import { getThreadKeysForDirectory } from './scheduler/directoryThreads';
@@ -6050,6 +6051,8 @@ async function releaseThreadSession(key: SessionKey): Promise<ReturnType<typeof 
  */
 async function releaseConversationIds(key: SessionKey): Promise<void> {
   await pendingOpenCodeMoves.drop(key);
+  // One that is asleep has no stop to end what its backend still keeps for its next prompt.
+  getThreadAdapter(key).dropUnreadInputs?.(key);
   // Nothing resumes a released conversation: its wait for an account and its queued wake end with it.
   wakeQueue.cancel(key);
   await state.setWaitingForClaudeAccount(key, false);
@@ -6086,12 +6089,12 @@ function closeSetAsideQuestionsInBackground(key: SessionKey): void {
  * the operator is derived from the very record the note lists.
  *
  * Onto another agent or a shell it closes the conversation's requests (`cancelEndingConversationRequests`), telling a person whose words
- * the agent never took in; `options.promptsReachedOrHeld` is a reading of «taken in» a bridged move took ahead of its bridge (absent: read
+ * the agent never took in; `options.endReading` is what a bridged move read of them ahead of its bridge (absent: read
  * here, before the old process is stopped). `options.isConversationKept` keeps the set-aside questions (an automatic move).
  * `options.openCodeAccount` names the OpenCode login the topic moves onto (`null`: the provider's own store login); absent, a topic that stays
  * on OpenCode keeps its login and one that comes back to a parked OpenCode session gets that session's login (`getAdapterSwitchSessionIds`).
  */
-async function switchThreadAdapter(key: SessionKey, newName: string, options: { isConversationKept?: boolean; promptsReachedOrHeld?: ReadonlySet<string>; openCodeAccount?: string | null } = {}): Promise<LostWork | null> {
+async function switchThreadAdapter(key: SessionKey, newName: string, options: { isConversationKept?: boolean; endReading?: ConversationEndReading; openCodeAccount?: string | null } = {}): Promise<LostWork | null> {
   const prevName = getThreadAdapterNameRaw(key);
   // Another agent or a shell takes the topic over: the open request belonged to
   // the old conversation, so it closes instead of a later wake-up reminding (or,
@@ -6099,7 +6102,7 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
   // words the agent never read is told (review 25 #3).
   if (prevName && !checkIsSameConversationSwitch(prevName, newName)) {
     // A bridged move hands in what it read ahead of its bridge, so the reading and the bridge describe the same moment (review 27 nit 5).
-    cancelEndingConversationRequests(key, options.promptsReachedOrHeld);
+    cancelEndingConversationRequests(key, options.endReading);
     // Nor does the conversation left behind get its re-asked question answered: its buttons would send the label into the new one.
     closeReAskedQuestion(key);
     // The same for the questions it had set aside — unless the bot moved the conversation itself (an automatic usage-limit
@@ -6124,6 +6127,9 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
         // hook on the adapter interface — follow-up if anyone hits a
         // real artefact from this window.
         prev.stopSession(key);
+      } else {
+        // Asleep: the same for what it keeps for its next prompt — carried by the bridge, or told.
+        prev.dropUnreadInputs?.(key);
       }
     } catch (e) {
       // Unknown previous adapter (renamed/removed): nothing to stop.
@@ -6768,13 +6774,14 @@ async function suspendThreadSession(key: SessionKey, options: { isForced?: boole
 
 /**
  * @description How a stop that keeps the conversation ends the process: the adapter's own suspend (json-stream, both lifecycles); for
- * `/sleep` (`isForced`) also an adapter's plain stop that keeps the persisted session id (OpenCode: the next message resumes the same
- * session). `null`: this adapter is never stopped that way.
+ * `/sleep` (`isForced`) also the stop an adapter has for a conversation that goes on, else its plain one, which keeps the persisted
+ * session id (OpenCode: the next message resumes the same session). `null`: this adapter is never stopped that way.
  */
 function getSuspendStop(adapter: AgentAdapter, isForced: boolean): ((key: SessionKey) => Promise<void>) | null {
   if (adapter.suspendSession) return adapter.suspendSession.bind(adapter);
-  if (isForced && adapter.stopSessionAndWait) return adapter.stopSessionAndWait.bind(adapter);
-  return null;
+  if (!isForced) return null;
+  const stopSession = adapter.stopSessionForResume ?? adapter.stopSessionAndWait;
+  return stopSession?.bind(adapter) ?? null;
 }
 
 /**
@@ -7273,7 +7280,7 @@ async function forwardPromptToLiveAgent(
     // on its own.
     getLimitNotes().noteTurnStart(key, { isBookkeeping: options.isAccountsNoteCarrier !== true && !isSlashCommand, isSessionIdle: adapter.checkIsBusy?.(key) === false });
     // A watched message (decided at the person's write) that the backend takes into a running turn has its answer watched.
-    const sendInputOptions: SendInputOptions = { isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true };
+    const sendInputOptions: SendInputOptions = { isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true, isPersonInput: options.isPersonInput === true };
     written = adapter.sendInputAndWait ? adapter.sendInputAndWait(key, promptText, sendInputOptions) : (adapter.sendInput(key, promptText, sendInputOptions), Promise.resolve());
     // A write that failed keeps the lost-work record: the note is no longer in flight, the next prompt (or the queued lost-work post) carries it.
     if (releaseLostWorkNote !== null) void written.catch(() => releaseLostWorkNote());
@@ -11516,7 +11523,7 @@ async function switchTopicToFallbackEntryNow(
     const ending = options.ending ?? conversationEndings.hold(key);
     // What the agent took in, read at the moment the bridge reads its transcript: a message it takes in later is in neither (review 27
     // nit 5).
-    const promptsReachedOrHeld = requestWakeUpEngine?.readPromptsReachedOrHeld(key);
+    const endReading = readHandedOverConversation(key);
     let bridge: string;
     try {
       bridge = await buildFallbackBridge(key, {
@@ -11528,7 +11535,7 @@ async function switchTopicToFallbackEntryNow(
       // An automatic fallback keeps the conversation (parked, bridged): the questions it had set aside stay open for a late answer.
       isStoppingBackground = await moveTopicToOtherBackend(key, ending, to.backend, to.backend === 'claude' ? { name: to.profile, source: overrideSource } : null, {
         isConversationKept: options.isAutomatic === true,
-        promptsReachedOrHeld,
+        endReading,
         openCodeAccount: to.backend === 'opencode' ? to.account ?? null : undefined,
       });
     } finally {
@@ -11581,12 +11588,12 @@ function checkIsFallbackMoveAcrossBackends(key: SessionKey, from: FallbackChainE
  * switch that only names the account the topic follows passes `null`), then `switchThreadAdapter` stops the old
  * session, parks its id and brings back the target family's parked one. The context bridge is built BEFORE this, while
  * the adapter being left still runs, and the caller's `ending` holds the conversation from before the bridge.
- * `options.promptsReachedOrHeld` is what the agent took in, read when the bridge was built: it is handed to `switchThreadAdapter`'s close
+ * `options.endReading` is what became of the messages sent into it, read when the bridge was built: it is handed to `switchThreadAdapter`'s close
  * of the requests, so a message is either carried by the bridge or told, never neither (review 27 nit 5). Resolves
  * whether the stop took background work with it — the caller tells the operator (the agent is told by the next prompt,
  * `switchThreadAdapter`).
  */
-async function moveTopicToOtherBackend(key: SessionKey, ending: ConversationEnding, backend: BackendFamily, account: { name: string; source: ClaudeProfileOverrideSource } | null, options: { isConversationKept?: boolean; promptsReachedOrHeld?: ReadonlySet<string>; openCodeAccount?: string | null } = {}): Promise<boolean> {
+async function moveTopicToOtherBackend(key: SessionKey, ending: ConversationEnding, backend: BackendFamily, account: { name: string; source: ClaudeProfileOverrideSource } | null, options: { isConversationKept?: boolean; endReading?: ConversationEndReading; openCodeAccount?: string | null } = {}): Promise<boolean> {
   if (account !== null) await state.setClaudeProfileOverride(key, account.name, account.source);
   // The old backend's stop and the id parking run as the conversation's one transition, after a re-spawn: a start or resume of the
   // old backend in flight is over first, and none comes back beside the new one (review 22, own pass). Held as ending the conversation
@@ -11704,8 +11711,8 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
     // The move ends the conversation it leaves: held from here, ahead of the bridge, unless the tap that asked for it holds it already —
     // a stop under way drops what it held instead of resuming the backend being left (review 24 #1).
     const ending = options.ending ?? conversationEndings.hold(key);
-    // What the agent took in, read at the moment the bridge reads its transcript (review 27 nit 5).
-    const promptsReachedOrHeld = requestWakeUpEngine?.readPromptsReachedOrHeld(key);
+    // What the agent took in, read at the moment the bridge reads its transcript (review 27 nit 5). With no bridge nothing goes along.
+    const endReading = options.isBridged ? readHandedOverConversation(key) : readEndedConversation(key);
     let bridge: string | null;
     let isStoppingBackground: boolean;
     try {
@@ -11719,7 +11726,7 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
         })
         : null;
       isStoppingBackground = await moveTopicToOtherBackend(key, ending, target.backend, target.backend === 'claude' && target.isProfilePicked ? { name: target.profile, source: 'operator' } : null, {
-        promptsReachedOrHeld,
+        endReading,
         // A picked login (`null`: the store's) wins, and `/opencode` names none: it comes back to the parked session's login.
         openCodeAccount: target.backend === 'opencode' ? target.account : undefined,
       });
@@ -11951,7 +11958,8 @@ async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget,
       // The conversation goes on under the other login: its stop is no end (an armed retry, the compaction state stay — S5 W2).
       openCodeAccountMoveStops.add(keyToString(key));
       try {
-        await current.stopSessionAndWait?.(key);
+        if (current.stopSessionForResume) await current.stopSessionForResume(key);
+        else await current.stopSessionAndWait?.(key);
       } finally {
         openCodeAccountMoveStops.delete(keyToString(key));
       }
@@ -12499,7 +12507,7 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
   markNeedsNewMessage(key);
   // What the conversation being left took in, read off its process before the resume replaces it: the requests close only once the pick
   // came up (a failed pick keeps the conversation it meant to leave), and by then the probe reads the picked one (review 26 #1).
-  const promptsReachedOrHeld = requestWakeUpEngine?.readPromptsReachedOrHeld(key);
+  const endReading = getResumableSessionId(key) === sessionId ? readHandedOverConversation(key) : readEndedConversation(key);
   try {
     // The ONLY resume path that posts the "last N messages" context block —
     // silent re-attach (bot restart) and crash recovery must stay quiet.
@@ -12507,7 +12515,7 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
     // Another session took over this topic; it does not know the open requests — a person whose words the agent never read is told
     // (review 26 #2) —, and the question the idle compaction re-asked for the conversation it replaces would send its label into the
     // picked one.
-    cancelEndingConversationRequests(key, promptsReachedOrHeld);
+    cancelEndingConversationRequests(key, endReading);
     closeReAskedQuestion(key);
     closeSetAsideQuestionsInBackground(key);
     // Persist the PICKED id — without this the next restart re-attaches to
@@ -12899,7 +12907,7 @@ async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Prom
   // What told of the wait no longer promises a resume: the plain notice (its switch buttons go with the edit) and a request's answer.
   for (const messageId of limitWaitNotice?.messageIds ?? []) await editThreadMessage(key, messageId, limitWaitNotice?.cancelledText ?? '');
   // Read now, while the process is still the one that took the requests' words in or not.
-  cancelEndingConversationRequests(key);
+  cancelEndingConversationRequests(key, takeBackRequestMessagesForSleep(key));
   const firstSweep = await sweepSchedulesForSleep(key);
   // Noted at once, before anything else can fail: the removed jobs' prompts survive a later step that throws. Nothing takes the note
   // before the sleep is over: every prompt that comes meanwhile is held (`putTopicToSleep`).
@@ -18661,6 +18669,29 @@ function cancelConversationRequest(key: SessionKey): void {
   );
 }
 
+/** What the live process took in now, and the open requests: what a reading of an ending conversation is made of. */
+function readRequestsOfEndingConversation(key: SessionKey): { promptsReachedOrHeld: ReadonlySet<string>; openRequestIds: string[] } | undefined {
+  const promptsReachedOrHeld = requestWakeUpEngine?.readPromptsReachedOrHeld(key);
+  if (promptsReachedOrHeld === undefined) return undefined;
+  const openRequests = topicRequestLedger?.listOpenRequestsOf(key) ?? [];
+  return { promptsReachedOrHeld, openRequestIds: openRequests.map((request) => request.id) };
+}
+
+function readEndedConversation(key: SessionKey): ConversationEndReading | undefined {
+  const requests = readRequestsOfEndingConversation(key);
+  return requests && getEndedConversationReading(key, getThreadAdapter(key), requests.promptsReachedOrHeld);
+}
+
+function readHandedOverConversation(key: SessionKey): ConversationEndReading | undefined {
+  const requests = readRequestsOfEndingConversation(key);
+  return requests && getHandedOverConversationReading(key, getThreadAdapter(key), requests.promptsReachedOrHeld, requests.openRequestIds);
+}
+
+function takeBackRequestMessagesForSleep(key: SessionKey): ConversationEndReading | undefined {
+  const requests = readRequestsOfEndingConversation(key);
+  return requests && takeBackSleepingRequestMessages(key, getThreadAdapter(key), requests.promptsReachedOrHeld, requests.openRequestIds);
+}
+
 /**
  * @description A command that ends or replaces the conversation — `/new`, the `/resume` pick, `/quit`, leaving the folder, each `/quitall`
  * topic, a move across backends, a start onto another agent or a shell (`switchThreadAdapter`) — closes its open requests, and a person
@@ -18673,21 +18704,24 @@ function cancelConversationRequest(key: SessionKey): void {
  * its write ({@link personPromptsInDelivery}) — its own route refuses it, also once this command is over, since its request is closed here
  * ({@link personPromptsEndedInDelivery}, marked at this call; review 27 #1, review 28 nit 4); and one whose drop is already being told
  * (`personDropsBeingTold`). Fire and forget. An interrupt keeps {@link cancelConversationRequest}'s silent close.
+ *
+ * `reading`: how the conversation ends (`requests/conversationEnd.ts`), for good by default. A backend that keeps a message no turn has
+ * read says so itself there, so it is told also in a view without requests, and after an interrupt or a limit left it waiting.
  */
-function cancelEndingConversationRequests(key: SessionKey, reachedOrHeld?: ReadonlySet<string>): void {
+function cancelEndingConversationRequests(key: SessionKey, reading: ConversationEndReading | undefined = readEndedConversation(key)): void {
   const engine = requestWakeUpEngine;
-  if (!engine) return;
+  if (!engine || !reading) return;
   // Not the cancel's to tell: what the live process took in or a window holds, and a person's prompt on its way to its write (review 27 #1)
   // — which its own route refuses, even once this command is over, since the cancel closes its request (review 28 nit 4).
-  const promptsReachedOrHeld = new Set([...(reachedOrHeld ?? engine.readPromptsReachedOrHeld(key)), ...personPromptsInDelivery.keys()]);
+  const promptsReachedOrHeld = new Set([...reading.promptsReachedOrHeld, ...personPromptsInDelivery.keys()]);
   for (const [requestId, conversationKey] of personPromptsInDelivery) {
     if (conversationKey === keyToString(key)) personPromptsEndedInDelivery.add(requestId);
   }
   void (async () => {
     const unreadRequestIds = (await engine.cancelConversation(key, promptsReachedOrHeld)).filter((requestId) => !personDropsBeingTold.has(requestId));
     // A topic line: a tracker conversation never moves to another agent (its fallback stays within Claude).
-    if (unreadRequestIds.length === 0 || !checkIsTelegramKey(key)) return;
-    console.warn(`[requests] ${keyToString(key)}: the conversation ended before its agent read ${unreadRequestIds.join(', ')}; the requests are closed and the topic told`);
+    if ((unreadRequestIds.length === 0 && !reading.isMessageLost) || !checkIsTelegramKey(key)) return;
+    console.warn(`[requests] ${keyToString(key)}: the conversation ended before its agent read ${unreadRequestIds.join(', ') || 'a message'}; the requests are closed and the topic told`);
     await withThreadLocale(key, () => replyToThread(key, t('agent.queued_prompt_dropped_by_command')));
   })().catch((e) =>
     console.warn(`[requests] cancelling the requests of ${keyToString(key)} as its conversation ends failed:`, e instanceof Error ? e.message : e),
@@ -19532,7 +19566,7 @@ function createTaskPause(requestLedger: RequestLedger, slots: TaskAgentSlots, ji
     buildPauseNote: () => buildTaskPauseNote(),
     buildContinuePrompt: (key, items): TaskPauseContinuePrompt => {
       const openRequests = requestLedger.listOpenRequestsOf(key);
-      const untaken = getPromptsNotTakenIn(openRequests);
+      const untaken = getRequestPromptsToPostAgain(key);
       const header = buildTaskPauseResumeHeader(openRequests.map((request) => request.id));
       const body = untaken === undefined ? t('apiRetry.continueNudge') : untaken.text;
       const text = getTextWithHeldPrompts(`${header}\n${buildTaskPauseNote()}\n\n${body}`, items);

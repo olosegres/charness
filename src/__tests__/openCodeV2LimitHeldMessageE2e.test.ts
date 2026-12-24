@@ -8,6 +8,9 @@
  *     "continue" on the next model, and only the used-up model is marked
  *   → the same in a topic whose messages are requests (`/view` answers): the request's prompt is not sent a second time
  *   → the next rung is a Claude account: the hand-over carries the message, and OpenCode no longer holds it
+ *   → the person moves the topic to Claude themselves, over a running turn, with the message a request: the hand-over carries it,
+ *     and the topic is not asked to send it again
+ *   → `/quit` during the limit wait, with the message a request: nothing reads it any more, and the person is told
  *   → no other account: nothing is sent while the topic waits for the reset, nor by a restart; the resume takes the message along
  *
  * Nothing leaves the machine.
@@ -25,6 +28,8 @@ import type { FallbackChainEntry } from '../utils/fallbackChain';
 const nextModelTopic = { threadId: 211, folder: 'ocv2-held-model' };
 const requestTopic = { threadId: 213, folder: 'ocv2-held-request' };
 const claudeTopic = { threadId: 217, folder: 'ocv2-held-claude' };
+const ownMoveTopic = { threadId: 221, folder: 'ocv2-held-own-move' };
+const quitTopic = { threadId: 223, folder: 'ocv2-held-quit' };
 const waitTopic = { threadId: 219, folder: 'ocv2-held-wait' };
 const usedUpModel = { providerID: 'openai', id: 'gpt-5.4', name: 'GPT-5.4' };
 const nextModel = { providerID: 'google', id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' };
@@ -34,9 +39,10 @@ const usedUpQuota: FakeTurnError = { type: 'provider.quota', message: 'You excee
 const quotaResetMs = 2 * 60 * 60 * 1000;
 const claudeStartTimeoutMs = 60 * 1000;
 const continueNudge = enDict['apiRetry.continueNudge'];
+const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
 const flow = new OpenCodeV2Flow({
   prefix: 'charness-ocv2held-',
-  folders: [nextModelTopic, requestTopic, claudeTopic, waitTopic].map((topic) => topic.folder),
+  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, quitTopic, waitTopic].map((topic) => topic.folder),
   models: [usedUpModel, nextModel],
 });
 
@@ -58,13 +64,19 @@ async function restartWithChain(chain: FallbackChainEntry[], edit: (state: Persi
   }));
 }
 
-/** A turn on `<label>-1` runs, `<label>-2` waits for its next step, and the turn's quota turns out to be used up. */
-async function hitLimitWithWaitingMessage(topic: FlowTopic, label: string): Promise<string> {
+/** A turn on `<label>-1` runs, and `<label>-2` waits for its next step. */
+async function startWithWaitingMessage(topic: FlowTopic, label: string): Promise<string> {
   const driver = flow.createDriver(topic.threadId);
   await driver.sendAndAwaitReply(`/bind ${topic.folder}`, `Bound to \`${topic.folder}\``);
   await driver.sendAndAwaitReply('/opencode', 'ready in');
   const sessionId = await flow.beginTurn(topic.threadId, `${label}-1 write the parser`);
   await flow.sendPrompt(topic.threadId, `${label}-2 and its tests`);
+  return sessionId;
+}
+
+/** {@link startWithWaitingMessage}, and the turn's quota turns out to be used up. */
+async function hitLimitWithWaitingMessage(topic: FlowTopic, label: string): Promise<string> {
+  const sessionId = await startWithWaitingMessage(topic, label);
   flow.scheduleRetry(sessionId, usedUpQuota, quotaResetMs);
   await flow.waitFor('the server\'s retry to be stopped', () => flow.countInterrupts(sessionId) === 1);
   await flow.endTurn(sessionId, 'interrupted');
@@ -112,6 +124,10 @@ async function answerBoth(sessionId: string, label: string, answer: string): Pro
   assert.deepEqual(listInboxTexts(sessionId), [], 'nothing waits any more');
 }
 
+function countNotReadLines(topic: FlowTopic): number {
+  return flow.createDriver(topic.threadId).listMessages().filter((message) => message.text === notReadLine).length;
+}
+
 describe('A message waiting when OpenCode 2 hits its limit, end to end: built charness, fake Bot API, fake OpenCode 2', () => {
   before(() => flow.setUp());
 
@@ -145,6 +161,38 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     assert.ok(handOver.text.indexOf('CLAUDE-1') < handOver.text.indexOf('CLAUDE-2'), 'as the last thing the person said');
     assert.deepEqual(listSessionCalls(sessionId).filter((call) => call.startsWith('prompt ')).length, 2, 'the limit starts nothing on OpenCode');
     await flow.waitFor('the message to leave OpenCode\'s inbox', () => listInboxTexts(sessionId).length === 0);
+  });
+
+  it('the person\'s own move to Claude over a running turn: the hand-over carries the message, and nobody is asked to send it again', async () => {
+    await restartWithChain([usedUpRung], (state) => {
+      state.displayPrefs = { [getTopicKey(ownMoveTopic)]: { view: 'answers' }, [getTopicKey(quitTopic)]: { view: 'answers' } };
+    });
+    const handOversBefore = listBridgePrompts(flow.getLayout()).length;
+    const sessionId = await startWithWaitingMessage(ownMoveTopic, 'OWN');
+    const driver = flow.createDriver(ownMoveTopic.threadId);
+    const question = await driver.sendAndAwaitReply('/claude', 'Switch this topic from OpenCode to');
+    await driver.tapAndAwaitAnswer(question, driver.getButtonData(question, enDict['handover.continueButton']));
+    await flow.getCharness().waitFor('the history to reach the Claude conversation', claudeStartTimeoutMs, () => listBridgePrompts(flow.getLayout()).length === handOversBefore + 1);
+
+    const handOver = listBridgePrompts(flow.getLayout())[handOversBefore];
+    assert.equal(handOver.text.split('OWN-2').length - 1, 1, handOver.text);
+    await flow.waitFor('the message to leave OpenCode\'s inbox', () => listInboxTexts(sessionId).length === 0);
+    await driver.waitForMessageText('the move to be over', question, (text) => text.startsWith('🔁 Switched this topic to'));
+    // A command's reply is behind whatever the move had to say.
+    await driver.sendAndAwaitReply('/version', 'Charness');
+    assert.equal(countNotReadLines(ownMoveTopic), 0, 'the message was not lost');
+  });
+
+  it('/quit during the limit wait: the waiting message goes with the conversation, and the person is told once', async () => {
+    const sessionId = await hitLimitWithWaitingMessage(quitTopic, 'QUIT');
+    const driver = flow.createDriver(quitTopic.threadId);
+    await driver.waitForMessage('the limit notice', (message) => message.text.startsWith('🚧'));
+    assert.equal(listInboxTexts(sessionId).length, 1, 'the message waits');
+    await driver.sendAndAwaitReply('/quit', 'stopped');
+    await flow.waitFor('the line about the message', () => countNotReadLines(quitTopic) === 1);
+    await flow.waitFor('the message to leave OpenCode\'s inbox', () => listInboxTexts(sessionId).length === 0);
+    await driver.sendAndAwaitReply('/version', 'Charness');
+    assert.equal(countNotReadLines(quitTopic), 1);
   });
 
   it('no other account: nothing is sent during the wait, nor by a restart in it; the resume takes the message along, once', async () => {

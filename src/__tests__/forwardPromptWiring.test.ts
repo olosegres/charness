@@ -70,7 +70,7 @@ test('the live forward awaits the write\'s outcome — except for a person\'s ow
   const body = getFunctionBody('forwardPromptToLiveAgent');
   assert.match(body, /\n\s*written = adapter\.sendInputAndWait \? adapter\.sendInputAndWait\(key, promptText, sendInputOptions\) : \(adapter\.sendInput\(key, promptText, sendInputOptions\), Promise\.resolve\(\)\);/);
   // The write carries the mid-turn answer watch decided at the person's write (`utils/midTurnAnswerWatch.ts`), never re-derived here.
-  assert.ok(body.includes('const sendInputOptions: SendInputOptions = { isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true };'));
+  assert.ok(body.includes('const sendInputOptions: SendInputOptions = { isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true, isPersonInput: options.isPersonInput === true };'));
   const personBranch = body.indexOf('if (options.isPersonInput === true) {');
   const awaitWritten = body.indexOf('await written;');
   assert.ok(personBranch > body.indexOf('written = adapter.sendInputAndWait'), 'the write is handed over first');

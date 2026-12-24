@@ -11,7 +11,7 @@ import * as assert from 'node:assert/strict';
 import type { OpenCodeV2Message } from '../openCodeV2/client';
 import { getOpenCodePromptAction, type OpenCodePromptRecord, type OpenCodePromptView } from '../openCodeV2/promptTracking';
 
-const prompt: OpenCodePromptRecord = { sessionId: 'ses_1', messageId: 'msg_a', text: 'hi', isParked: false, isNote: false };
+const prompt: OpenCodePromptRecord = { sessionId: 'ses_1', messageId: 'msg_a', text: 'hi', isParked: false, isNote: false, isFromPerson: true };
 const parked: OpenCodePromptRecord = { ...prompt, isParked: true };
 
 const message = (id: string, type: string, extra: Record<string, unknown> = {}): OpenCodeV2Message => ({ id, type, time: { created: 1 }, ...extra });

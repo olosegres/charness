@@ -746,6 +746,8 @@ export interface SendInputOptions {
    * `midTurnAnswerMissing` when the turn ends with no delivered answer after it (`utils/midTurnAnswerWatch.ts`).
    */
   isMidTurnAnswerWatched?: boolean;
+  /** The input is a person's own message (`PromptDeliveryOptions.isPersonInput`), for {@link AgentAdapter.checkHasUnreadMessage}. */
+  isPersonInput?: boolean;
 }
 
 /**
@@ -906,6 +908,12 @@ export interface AgentAdapter extends EventEmitter {
    * already finishes at once (or only queues its teardown) omits it. `/quit` waits on it before it says «stopped».
    */
   stopSessionAndWait?(key: SessionKey): Promise<void>;
+  /**
+   * @description {@link stopSessionAndWait} for a conversation that goes on later (`/sleep`, a move to another account): a message no
+   * turn has read is kept, starts nothing, and goes with the first prompt after the next resume. The plain stop ends the conversation
+   * and drops it. Never an automatic stop, unlike {@link suspendSession}. Optional: only OpenCode 2 keeps such a message.
+   */
+  stopSessionForResume?(key: SessionKey): Promise<void>;
   /**
    * @description Resolves once an ADOPTED session (one that outlived a bot restart) has replayed what its process wrote
    * while the bot was down — it is read only once the boot has restored its state — and at once for any other session. A
@@ -1317,6 +1325,19 @@ export interface AgentAdapter extends EventEmitter {
    * so it is never posted again beside that prompt. Optional: only OpenCode 2 keeps a message no turn has read.
    */
   checkIsInputKept?(key: SessionKey, fragment: string): boolean;
+
+  /**
+   * Whether a person's message is with the backend and no turn has read it, also one an interrupt or a limit left waiting, and
+   * also while the conversation is asleep. Asked where the conversation ends: the person is told that it did not reach the agent.
+   * Not whether the topic is busy ({@link checkHasUnconsumedInput}: such a message holds nothing). Optional: as {@link checkIsInputKept}.
+   */
+  checkHasUnreadMessage?(key: SessionKey): boolean;
+
+  /**
+   * Take back what no turn has read — with `fragment` only the messages that hold it —, also of a conversation that is asleep:
+   * nothing of it runs later. Returns whether a person's message was among it. Optional: as {@link checkIsInputKept}.
+   */
+  dropUnreadInputs?(key: SessionKey, fragment?: string): boolean;
 
   /**
    * @description Read the last `limit` conversational turns (user/assistant

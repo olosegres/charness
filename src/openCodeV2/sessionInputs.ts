@@ -40,8 +40,13 @@ export class OpenCodeV2SessionInputs {
     return [...this.inputs.values()];
   }
 
+  /** @description What no turn has read, parked or not. */
+  listUndelivered(): OpenCodeV2SessionInput[] {
+    return this.list().filter((input) => !input.isDelivered);
+  }
+
   getRecords(): OpenCodePromptRecord[] {
-    return this.list().map(({ sessionId, messageId, text, isParked, isNote }) => ({ sessionId, messageId, text, isParked, isNote }));
+    return this.list().map(({ sessionId, messageId, text, isParked, isNote, isFromPerson }) => ({ sessionId, messageId, text, isParked, isNote, isFromPerson }));
   }
 
   delete(messageId: string): void {

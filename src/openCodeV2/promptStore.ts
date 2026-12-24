@@ -23,7 +23,7 @@ export interface OpenCodeV2SavedWork {
 
 function checkIsPromptRecord(value: unknown): value is OpenCodePromptRecord {
   return checkIsRecord(value) && typeof value.sessionId === 'string' && typeof value.messageId === 'string' && typeof value.text === 'string'
-    && typeof value.isParked === 'boolean' && typeof value.isNote === 'boolean';
+    && typeof value.isParked === 'boolean' && typeof value.isNote === 'boolean' && typeof value.isFromPerson === 'boolean';
 }
 
 function checkIsSavedChild(value: unknown): value is OpenCodeV2SavedWork['runningChildren'][number] {

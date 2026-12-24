@@ -524,7 +524,7 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     await adapter.stopSessionAndWait(key);
     const messageId = createOpenCodeMessageId(null);
     await server.request('POST', `/api/session/${otherSessionId}/prompt`, { id: messageId, text: 'someone else\'s', resume: false });
-    new OpenCodeV2PromptStore(getTestDataDir()).save(key, { records: [{ sessionId, messageId, text: 'my own words', isParked: false, isNote: false }], runningChildren: [] });
+    new OpenCodeV2PromptStore(getTestDataDir()).save(key, { records: [{ sessionId, messageId, text: 'my own words', isParked: false, isNote: false, isFromPerson: true }], runningChildren: [] });
     server.model.enqueue({ kind: 'text', text: 'heard you' });
     const callsBefore = primaryCalls().length;
     await adapter.resumeSession(key, folder, sessionId);

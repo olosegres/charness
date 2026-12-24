@@ -995,6 +995,7 @@ describe('a turn on OpenCode 2', () => {
     text: 'saved work',
     isParked: false,
     isNote: false,
+    isFromPerson: true,
     ...fields,
   });
 
@@ -1723,6 +1724,180 @@ describe('a turn on OpenCode 2', () => {
     assert.deepEqual([fake.inbox[0].text, fake.inbox[0].resume], ['kept note', false]);
     assert.equal(getPosts(sessionId).length, 4);
     assert.deepEqual(seen.errors, []);
+  });
+
+  // — A stop that keeps the conversation, and one that ends it —
+
+  const interruptRoute = /^POST .*\/interrupt$/;
+  const listInboxTexts = () => fake.inbox.map((item) => item.text);
+
+  /** What `/sleep` does to a conversation. */
+  async function stopForResume(topic: SessionKey = key): Promise<void> {
+    await adapter.stopSessionForResume(topic);
+    assert.equal(adapter.checkIsActive(topic), false);
+    // The stopped turn ended on the server.
+    fake.activeSessionIds.clear();
+  }
+
+  test('a stop the conversation goes on after keeps a waiting message: the next prompt after the resume takes it along, each once and in order', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWorkWithWaiting();
+    await stopForResume();
+    assert.equal(countInterruptCalls(sessionId), 1, 'the running turn is stopped');
+    assert.deepEqual(listInboxTexts(), ['and this'], 'the server keeps what waits');
+    assert.deepEqual(getSaved().map((entry) => [entry.text, entry.isParked]), [['and this', true]], 'and the bot; what the stopped turn had read is done with');
+    const callsBefore = countPromptCalls(sessionId);
+
+    await adapter.resumeSession(key, folder, sessionId);
+    await sleep(quietMs);
+    assert.equal(countPromptCalls(sessionId), callsBefore, 'the resume starts nothing');
+    assert.equal(adapter.checkIsBusy(key), false);
+
+    adapter.sendInput(key, 'wake up');
+    await waitUntil(() => fake.inbox.length === 2, 'the next prompt');
+    assert.deepEqual(listInboxTexts(), ['and this', 'wake up']);
+    await deliver(sessionId, 'and this');
+    await deliver(sessionId, 'wake up');
+    step(sessionId, 'msg_a2', 'session.step.started');
+    endTurn(sessionId);
+    await waitUntil(() => getSaved().length === 0, 'both are done with');
+    assert.equal(countPromptCalls(sessionId), callsBefore + 1);
+    assert.deepEqual(fake.inbox, []);
+    assert.deepEqual(seen.errors, []);
+  });
+
+  test('a stop that ends the conversation takes a waiting message off the server though its interrupt fails', async () => {
+    adapter = createAdapter();
+    await startWorkWithWaiting();
+    failCalls(interruptRoute, 500);
+    await adapter.stopSessionAndWait(key);
+    assert.deepEqual(fake.inbox, []);
+    assert.deepEqual(getSaved(), []);
+  });
+
+  test('one waiting message the server does not take back leaves the others to be taken back', async () => {
+    adapter = createAdapter();
+    await startWorkWithWaiting();
+    adapter.sendInput(key, 'and that');
+    await waitUntil(() => fake.inbox.length === 2, 'the third message');
+    failCalls(new RegExp(`^DELETE .*/inbox/${fake.inbox[0].id}$`), 500);
+    await adapter.stopSessionAndWait(key);
+    assert.deepEqual(listInboxTexts(), ['and this']);
+  });
+
+  test('a conversation that ends in its sleep takes what waited with it: nothing of it runs in a later resume', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWorkWithWaiting();
+    await stopForResume();
+    await adapter.stopSessionAndWait(key);
+    assert.deepEqual(fake.inbox, []);
+    assert.deepEqual(getSaved(), []);
+    await adapter.resumeSession(key, folder, sessionId);
+    await sleep(quietMs);
+    assert.deepEqual(fake.inbox, []);
+  });
+
+  for (const [how, replace] of [
+    ['a new conversation', () => adapter.startSession(key, folder)],
+    ['another one', async () => {
+      const other = { id: 'ses_picked', directory: folder, created: Date.now() };
+      if (!fake.sessions.some((session) => session.id === other.id)) fake.sessions.push(other);
+      await adapter.resumeSession(key, folder, other.id);
+    }],
+  ] as const) {
+    test(`${how} in the place of a sleeping one takes what waited in it off the server`, async () => {
+      adapter = createAdapter();
+      await startWorkWithWaiting();
+      await stopForResume();
+      await replace();
+      assert.deepEqual(fake.inbox, []);
+      assert.deepEqual(getSaved(), []);
+    });
+  }
+
+  test('a conversation that could not be come back to loses nothing of the one it was to replace', async () => {
+    adapter = createAdapter();
+    await startWorkWithWaiting();
+    await assert.rejects(adapter.resumeSession(key, folder, 'ses_gone'));
+    assert.deepEqual(listInboxTexts(), ['and this']);
+    assert.ok(getSaved().some((entry) => entry.text === 'and this'));
+  });
+
+  for (const isAsleep of [false, true]) {
+    const state = isAsleep ? 'sleeping' : 'live';
+
+    /** `work` runs; a person's message and a prompt of the bot's own wait behind it. */
+    async function startWithTwoWaiting(): Promise<string> {
+      const sessionId = await startWork();
+      adapter.sendInput(key, 'request one: and this', { isPersonInput: true });
+      adapter.sendInput(key, 'a scheduled run');
+      await waitUntil(() => fake.inbox.length === 2, 'both wait');
+      if (isAsleep) await stopForResume();
+      return sessionId;
+    }
+
+    test(`a ${state} conversation tells whether a person's message waits unread, and gives up the one asked for`, async () => {
+      adapter = createAdapter();
+      const sessionId = await startWithTwoWaiting();
+      assert.equal(adapter.checkHasUnreadMessage(key), true);
+      assert.equal(adapter.checkIsInputKept(key, 'request one'), true);
+      assert.equal(adapter.dropUnreadInputs(key, 'request two'), false, 'nothing of that request waits');
+      assert.equal(adapter.dropUnreadInputs(key, 'request one'), true);
+      assert.equal(adapter.checkIsInputKept(key, 'request one'), false);
+      assert.equal(adapter.checkHasUnreadMessage(key), false, 'the bot\'s own prompt is no person\'s message');
+      await waitUntil(() => fake.inbox.length === 1, 'it is taken off the server');
+      assert.deepEqual(listInboxTexts(), ['a scheduled run']);
+      assert.ok(!getSaved().some((entry) => entry.text.includes('request one')));
+      assert.equal(adapter.dropUnreadInputs(key), false, 'the rest goes too, and is no person\'s');
+      await waitUntil(() => fake.inbox.length === 0, 'the rest is taken off the server');
+      assert.deepEqual(getSaved().map((entry) => entry.text), isAsleep ? [] : ['work'], 'what the running turn has read stays');
+      assert.equal(countPromptCalls(sessionId), 3, 'nothing was posted again');
+    });
+
+    test(`a hand-over from a ${state} conversation carries what waits`, async () => {
+      adapter = createAdapter();
+      const sessionId = await startWithTwoWaiting();
+      const turns = await adapter.getRecentTurns(key, folder, sessionId, 6);
+      assert.deepEqual(turns.map((turn) => turn.text), ['work', 'request one: and this', 'a scheduled run']);
+    });
+  }
+
+  test('a hand-over leaves out none of the messages still to be read, however few turns it was asked for', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWorkWithWaiting();
+    adapter.sendInput(key, 'and that');
+    await waitUntil(() => fake.inbox.length === 2, 'both wait');
+    assert.deepEqual((await adapter.getRecentTurns(key, folder, sessionId, 1)).map((turn) => turn.text), ['and this', 'and that']);
+  });
+
+  test('a message parked by a limit or by `/esc` is unread still, one the turn has read is not', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'work', { isPersonInput: true });
+    assert.equal(adapter.checkHasUnreadMessage(key), true);
+    await deliver(sessionId, 'work');
+    await waitUntil(() => !adapter.checkHasUnreadMessage(key), 'the prompt is taken in');
+    adapter.sendInput(key, 'and this', { isPersonInput: true });
+    await waitUntil(() => fake.inbox.length === 1, 'the second message');
+    endTurn(sessionId, 'failed', { error: quota });
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    assert.equal(adapter.checkHasUnconsumedInput(key), false, 'it holds nothing busy');
+    assert.equal(adapter.checkHasUnreadMessage(key), true);
+  });
+
+  test('a message given up before it was posted is never posted', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    const releasePrompts = hold(fake.holdPrompts());
+    adapter.sendInput(key, 'first', { isPersonInput: true });
+    adapter.sendInput(key, 'second', { isPersonInput: true });
+    await waitUntil(() => getPosts(sessionId).length === 1, 'the first post');
+    assert.equal(adapter.dropUnreadInputs(key, 'second'), true);
+    releasePrompts();
+    await waitUntil(() => fake.inbox.length === 1, 'the first message');
+    await sleep(fewRetriesMs);
+    assert.deepEqual(listInboxTexts(), ['first']);
+    assert.equal(countPromptCalls(sessionId), 1);
   });
 
   test('a topic whose conversation another one took over saves nothing of it any more', async () => {

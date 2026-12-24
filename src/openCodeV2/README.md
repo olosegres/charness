@@ -52,6 +52,12 @@ Built, on an instance with the activation file:
   silent. Silent to the end of the retry budget (~1 min): the «server unavailable» line, the server left running.
 - Esc or `/esc` with a message still waiting: it does not run, also after a bot restart, and the topic reads idle; the next
   message takes it along.
+- `/sleep` with a message still waiting: the next message wakes the conversation and takes it along, each run once. In a view that
+  answers each message it is said not to have reached the agent instead, and never runs.
+- `/quit`, `/new` or another conversation from `/sessions` with a message still waiting, also one held by Esc, a limit or `/sleep`:
+  one line says it did not reach the agent, and it runs in no later resume.
+- A move to Claude, the bot's own at a limit or the person's, hands over every message the agent has not read: it is not to be sent
+  again, and nothing says so.
 - The stream drops, the bot restarts or the server dies with a message on its way: the message runs once. A turn the server
   died in is not run again; one line says its reply was lost. A turn that failed meanwhile posts its error line.
 - The server refuses a message: the topic is told in one error line and the message is gone. Any other failure (no answer, an error
@@ -97,9 +103,9 @@ Modules ready for the next parts, not wired yet:
 - **V1 is left as it is** (`../adapters/openCodeAdapter.ts`, its profile server, plugin, fake and flows) until it is deleted. The V2
   class follows it through `main`'s `4da7da6f`: each further step of the build starts with
   `git log 4da7da6f..origin/main -- src/adapters/openCodeAdapter.ts`, carries those changes over and moves this mark.
-- **A prompt's record** `{sessionId, messageId, text, isParked, isNote}` is saved before its POST and dropped when its turn
-  ends or the server refuses it: a 4xx, those about the credential, a right, a deadline or the pace apart (`/new`, `/quit` and a
-  released session drop them all). After a reconnect, on a resume and after a call that failed any other way, and before any
+- **A prompt's record** `{sessionId, messageId, text, isParked, isNote, isFromPerson}` is saved before its POST and dropped when its
+  turn ends or the server refuses it: a 4xx, those about the credential, a right, a deadline or the pace apart; the end of the
+  conversation drops them all. After a reconnect, on a resume and after a call that failed any other way, and before any
   further prompt goes out, every record is decided from one read (inbox, active sessions, `GET …/message/:id`, newest messages):
 
   | The server shows it | Done |
@@ -115,10 +121,15 @@ Modules ready for the next parts, not wired yet:
   reply, a dead sub-agent) is kept and told once. What is to be posted goes last, in the order it was sent.
   The first two rows are also looked at after every turn's end: a prompt sent while a turn was being stopped can stay in the
   inbox unstarted. A 409 on the POST means the id belongs to something else: the prompt goes once more under a new one.
-- **Parked** (`isParked`): the person's Esc, a used-up limit and a lost sign-in park every message not yet taken in; a note into
-  a running turn is parked from its start. A parked record starts nothing and is not unread input, or a topic with no next message would read as busy for
-  good. The next prompt, the bot's "continue" after a limit too, unparks the prompts. A resume after a limit does not post a request's
-  prompt again while it is held here (`checkIsInputKept`). Ending the conversation takes what waits out of the server's inbox.
+- **Parked** (`isParked`) says only what starts a message: the next prompt, the bot's "continue" after a limit too. The person's
+  Esc, a used-up limit, a lost sign-in and a stop the conversation goes on after park every message not yet taken in; a note into a
+  running turn is parked from its start. A parked message does not hold the topic busy (`checkHasUnconsumedInput`), or one with no
+  next message would read as busy for good. It is still unread: `checkHasUnreadMessage` counts it, for the line a person gets when
+  the conversation ends. A resume after a limit does not post a request's prompt again while it is held here (`checkIsInputKept`).
+- **Two stops.** `stopSessionForResume` (`/sleep`, the move to another login) parks what waits and keeps it, saved and in the
+  server's inbox. `stopSessionAndWait` (`/quit`, `/new`, a move to Claude) ends the conversation: every saved message is dropped and
+  taken out of the inbox, whatever became of the interrupt or of the others. Another conversation from `/sessions` drops them once it
+  was found. What the person is told is one of three readings (`../requests/conversationEnd.ts`): ended, handed over, asleep.
 - **A limit belongs to the model of the failed call** (`session.step.started` names it). When the topic is on another one by then,
   it is not reported: what waits goes on there, else the bot's short retry does.
 - **Sub-agents** are not the conversation's turn: `checkIsBusy` is its own turn, `checkIsWorking` also a running sub-agent. A turn

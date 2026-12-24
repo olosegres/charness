@@ -399,7 +399,10 @@ poll, and a message the agent echoed seconds ago would otherwise be told it did 
 the process already wrote (`refreshProcessState` → `AgentAdapter.refreshWorkingState`): the json-stream tail is polled with a backoff, and a
 switch a moment after a message read «unread» from an echo the process had written, while the bridge carried it (review 28, own pass).
 The json-stream Claude and OpenCode each read their own unread signal (OpenCode counts the prompts not yet seen as a user message); the
-tmux Claude has none, and holds what was written to it in its own conversation: written is taken in there (review 27 nit 3). Three
+tmux Claude has none, and holds what was written to it in its own conversation: written is taken in there (review 27 nit 3). A backend
+that keeps the messages no turn has read itself (OpenCode 2) is asked about them too (`conversationEnd.ts`): at an end one of a person's
+is told also when an interrupt or a limit left it waiting, or the conversation asleep; a bridge carries them, so nothing is told; `/sleep`
+takes back those of the requests it closes, so that none is both told and run later. Three
 prompts are not the cancel's to tell, so each person is told once: one still waiting in a start's or a stop's window — that window drops
 it under the command's hold and tells its person; one on its way to its write (`personPromptsInDelivery`: from the moment its request
 is created, synchronously with it, until its delivery is settled) — its own route tells it: refused while the command runs, with no

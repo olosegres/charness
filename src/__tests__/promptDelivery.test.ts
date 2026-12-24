@@ -76,6 +76,13 @@ beforeEach(() => {
   };
 });
 
+/** Where `text` stands in a function's source; missing, it fails the test. */
+function indexIn(body: string, text: string): number {
+  const index = body.indexOf(text);
+  assert.ok(index >= 0, `missing: ${text}`);
+  return index;
+}
+
 describe('deliverPromptOrBuffer: what a buffered prompt keeps', () => {
   it('the options travel with a buffered prompt to its replay — the accounts note\'s carrier flag, and the lost-work note\'s optional wording (review 14 #3) — and a prompt without them replays without them', async () => {
     startupBuffer.markStarting(keyToString(topicKey));
@@ -595,7 +602,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('an account move — and /sleep — stops the old login\'s process without ending the conversation: its `stopped` keeps the armed retry and the compaction state (flows review: removal kept no retry)', () => {
     const move = getBody('async function applyOpenCodeAccountMove(', 'async function switchTopicByOperator(');
-    assert.match(move, /openCodeAccountMoveStops\.add\(keyToString\(key\)\);\n\s*try \{\n\s*await current\.stopSessionAndWait\?\.\(key\);\n\s*\} finally \{\n\s*openCodeAccountMoveStops\.delete\(keyToString\(key\)\);/, 'marked for exactly the stop');
+    assert.match(move, /openCodeAccountMoveStops\.add\(keyToString\(key\)\);\n\s*try \{\n\s*if \(current\.stopSessionForResume\) await current\.stopSessionForResume\(key\);\n\s*else await current\.stopSessionAndWait\?\.\(key\);\n\s*\} finally \{\n\s*openCodeAccountMoveStops\.delete\(keyToString\(key\)\);/, 'marked for exactly the stop');
     const stopped = getBody('function handleAgentStopped(', 'function handleConversationLost(');
     const early = stopped.indexOf('if (openCodeAccountMoveStops.has(keyToString(key)) || topicsBeingPutToSleep.has(keyToString(key))) {');
     assert.ok(early > 0 && early < stopped.indexOf('cancelApiRetry(key);') && early < stopped.indexOf('clearThreadCompaction(key);'), 'checked before anything a real end drops');
@@ -618,11 +625,6 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   });
 
   it('every command that ends or replaces the conversation holds it the moment the bot knows, ahead of anything it awaits after that — a toast, a paced send, a move\'s bridge — so a stop that ends meanwhile finds the mark (review 24 #1, own pass)', () => {
-    const indexIn = (body: string, text: string): number => {
-      const index = body.indexOf(text);
-      assert.ok(index >= 0, `missing: ${text}`);
-      return index;
-    };
     const leave = getBody('bot.action(bindLeaveCurrentCallback, async (ctx) => {', '// `/topic`\'s buttons');
     const leaveWork = leave.slice(indexIn(leave, 'bindPickerClaims.runClaimed(key, pickerMessageId, async () => {'));
     assert.ok(indexIn(leaveWork, 'const ending = conversationEndings.hold(key);') < indexIn(leaveWork, 'await answerCallbackQuerySafely(ctx);'), '«Leave current dir»: held ahead of its toast');
@@ -733,8 +735,8 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('every command that ends or replaces the conversation closes its requests and tells a person whose words the agent never read — read off the live process before the command stops or replaces it; an interrupt closes silently; each person is told once (review 25 #3, review 26 #1, #2)', () => {
     const switchAdapter = getBody('async function switchThreadAdapter(', '/**\n * @description The post-start "ready" notice');
-    assert.match(switchAdapter, /if \(prevName && !checkIsSameConversationSwitch\(prevName, newName\)\) \{\n(?:\s*\/\/[^\n]*\n)*\s*cancelEndingConversationRequests\(key, options\.promptsReachedOrHeld\);/, 'a switch, ahead of its stop');
-    assert.ok(switchAdapter.indexOf('cancelEndingConversationRequests(key, options.promptsReachedOrHeld);') < switchAdapter.indexOf('prev.stopSession(key);'));
+    assert.match(switchAdapter, /if \(prevName && !checkIsSameConversationSwitch\(prevName, newName\)\) \{\n(?:\s*\/\/[^\n]*\n)*\s*cancelEndingConversationRequests\(key, options\.endReading\);/, 'a switch, ahead of its stop');
+    assert.ok(switchAdapter.indexOf('cancelEndingConversationRequests(key, options.endReading);') < switchAdapter.indexOf('prev.stopSession(key);'));
     const quit = getBody("command(['quit', 'q']", "command('c', async");
     assert.ok(quit.indexOf('cancelEndingConversationRequests(key);') >= 0 && quit.indexOf('cancelEndingConversationRequests(key);') < quit.indexOf('conversationEndings.hold(key)'), '/quit, in the handler\'s tick, ahead of its transition');
     const fresh = getBody("command('new', async", '//  /whoami /version /help /status');
@@ -744,16 +746,17 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const unbind = getBody('async function unbindThread(', "command('ls', async");
     assert.ok(unbind.indexOf('cancelEndingConversationRequests(key);') >= 0 && unbind.indexOf('cancelEndingConversationRequests(key);') < unbind.indexOf('await clearPinnedStatus(key);'), 'leaving the folder, at its top');
     const pick = getBody('async function resumePickedSession(', "command(['sessions', 'resume']");
-    assert.ok(pick.indexOf('const promptsReachedOrHeld = requestWakeUpEngine?.readPromptsReachedOrHeld(key);') < pick.indexOf('await adapter.resumeSession('), 'the /resume pick reads the old process before the resume replaces it');
-    assert.ok(pick.indexOf('cancelEndingConversationRequests(key, promptsReachedOrHeld);') > pick.indexOf('await adapter.resumeSession('), 'and closes the requests only once the pick came up (decision 70)');
+    assert.ok(indexIn(pick, 'const endReading = getResumableSessionId(key) === sessionId ? readHandedOverConversation(key) : readEndedConversation(key);') < pick.indexOf('await adapter.resumeSession('), 'the /resume pick reads the old process before the resume replaces it');
+    assert.ok(pick.indexOf('cancelEndingConversationRequests(key, endReading);') > pick.indexOf('await adapter.resumeSession('), 'and closes the requests only once the pick came up (decision 70)');
     const sleep = getBody('async function putTopicToSleep(', '/** @description What the sweeps of one `/sleep` did');
-    assert.ok(sleep.indexOf('cancelEndingConversationRequests(key);') >= 0 && sleep.indexOf('cancelEndingConversationRequests(key);') < sleep.indexOf('await suspendThreadSession(key, { isForced: true, isPromptWindowHeld });'), '/sleep, ahead of its stop (it keeps the conversation, but nothing may wake the agent to answer)');
+    assert.ok(indexIn(sleep, 'cancelEndingConversationRequests(key, takeBackRequestMessagesForSleep(key));') < sleep.indexOf('await suspendThreadSession(key, { isForced: true, isPromptWindowHeld });'), '/sleep, ahead of its stop (it keeps the conversation, but nothing may wake the agent to answer)');
     assert.equal(botSource.match(/cancelEndingConversationRequests\(/g)?.length, 8, 'those seven commands, and the definition');
     // The interrupts keep the silent close: the conversation goes on.
     assert.equal(botSource.match(/^\s*cancelConversationRequest\(key\);/gm)?.length, 2, '`/c` and `/esc`');
     const onEnding = getBody('function cancelEndingConversationRequests(', '/**\n * @name SchedulerWiringDeps');
-    assert.match(onEnding, /\): void \{\n\s*const engine = requestWakeUpEngine;\n\s*if \(!engine\) return;\n(?:\s*\/\/[^\n]*\n)*\s*const promptsReachedOrHeld = new Set\(\[\.\.\.\(reachedOrHeld \?\? engine\.readPromptsReachedOrHeld\(key\)\), \.\.\.personPromptsInDelivery\.keys\(\)\]\);\n(?:\s*for \([^\n]*\n[^\n]*\n\s*\}\n)\s*void \(async \(\) => \{/, 'the live reading is taken synchronously, at the call');
-    assert.match(onEnding, /const unreadRequestIds = \(await engine\.cancelConversation\(key, promptsReachedOrHeld\)\)\.filter\(\(requestId\) => !personDropsBeingTold\.has\(requestId\)\);\n(?:\s*\/\/[^\n]*\n)*\s*if \(unreadRequestIds\.length === 0 \|\| !checkIsTelegramKey\(key\)\) return;/, 'the engine names them (`wakeUpEngine.test.ts`)');
+    assert.match(onEnding, /reading: ConversationEndReading \| undefined = readEndedConversation\(key\)\): void \{\n\s*const engine = requestWakeUpEngine;\n\s*if \(!engine \|\| !reading\) return;\n(?:\s*\/\/[^\n]*\n)*\s*const promptsReachedOrHeld = new Set\(\[\.\.\.reading\.promptsReachedOrHeld, \.\.\.personPromptsInDelivery\.keys\(\)\]\);\n(?:\s*for \([^\n]*\n[^\n]*\n\s*\}\n)\s*void \(async \(\) => \{/, 'the live reading is taken synchronously, at the call');
+    assert.match(onEnding, /const unreadRequestIds = \(await engine\.cancelConversation\(key, promptsReachedOrHeld\)\)\.filter\(\(requestId\) => !personDropsBeingTold\.has\(requestId\)\);\n(?:\s*\/\/[^\n]*\n)*\s*if \(\(unreadRequestIds\.length === 0 && !reading\.isMessageLost\) \|\| !checkIsTelegramKey\(key\)\) return;/, 'the engine names them (`wakeUpEngine.test.ts`), the backend says so of a message no request stands for (`conversationEnd.test.ts`)');
+    assert.match(getBody('function readRequestsOfEndingConversation(', 'function readEndedConversation('), /const promptsReachedOrHeld = requestWakeUpEngine\?\.readPromptsReachedOrHeld\(key\);/, 'every reading starts from the live process');
     assert.match(onEnding, /replyToThread\(key, t\('agent\.queued_prompt_dropped_by_command'\)\)/);
     const report = getBody('async function reportDroppedPersonPrompt(', '/**\n * @description Deliver a LATE ANSWER');
     assert.match(report, /\): Promise<void> \{\n\s*if \(requestId !== null\) personDropsBeingTold\.add\(requestId\);\n\s*try \{/, 'marked in the drop\'s own tick, before its first await');
@@ -780,7 +783,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(getBody('async function deliverActivePrompt(', 'async function deliverPromptByState('), /await deliverPersonPromptInRequest\(key, text, intake, messageContext, \(opening\) => cancelPendingQuestionAndForward\(/, 'and the free text that cancels a question');
     assert.equal(botSource.match(/await openTopicRequest\(key, text, intake, messageContext/g)?.length, 1, 'no person\'s request opened outside it');
     const onEnding = getBody('function cancelEndingConversationRequests(', '/**\n * @name SchedulerWiringDeps');
-    assert.match(onEnding, /const promptsReachedOrHeld = new Set\(\[\.\.\.\(reachedOrHeld \?\? engine\.readPromptsReachedOrHeld\(key\)\), \.\.\.personPromptsInDelivery\.keys\(\)\]\);/, 'read synchronously at the call, beside the live reading');
+    assert.match(onEnding, /const promptsReachedOrHeld = new Set\(\[\.\.\.reading\.promptsReachedOrHeld, \.\.\.personPromptsInDelivery\.keys\(\)\]\);/, 'read synchronously at the call, beside the live reading');
   });
 
   it('a bot-made post waits a last time as the last await before its write — after a topic fire\'s forward queue and the scheduler\'s request it opens — with only synchronous code between the wait and the write (review 27 nit 2)', () => {
@@ -819,15 +822,15 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   });
 
   it('a bridged move reads what the agent took in at the moment its bridge reads the transcript, and hands it to the cancel (review 27 nit 5)', () => {
-    for (const [name, body] of [
-      ['the limit move', getBody('async function switchTopicToFallbackEntryNow(', 'function checkIsFallbackMoveAcrossBackends(')],
-      ['the operator\'s move', getBody('async function executeBackendSwitch(', 'async function checkIsPickBeyondLimit(')],
+    for (const [name, body, reading] of [
+      ['the limit move', getBody('async function switchTopicToFallbackEntryNow(', 'function checkIsFallbackMoveAcrossBackends('), 'const endReading = readHandedOverConversation(key);'],
+      ['the operator\'s move', getBody('async function executeBackendSwitch(', 'async function checkIsPickBeyondLimit('), 'const endReading = options.isBridged ? readHandedOverConversation(key) : readEndedConversation(key);'],
     ] as const) {
-      const readAt = body.indexOf('const promptsReachedOrHeld = requestWakeUpEngine?.readPromptsReachedOrHeld(key);');
-      assert.ok(readAt >= 0 && readAt < body.indexOf('await buildFallbackBridge('), `${name}: read before the bridge`);
-      assert.match(body, /await moveTopicToOtherBackend\([^;]*promptsReachedOrHeld(?: \}|,(?:\s*\/\/[^\n]*)*\s*openCodeAccount: [^;]*\})\);/, `${name}: handed to the move`);
+      const readAt = indexIn(body, reading);
+      assert.ok(readAt < body.indexOf('await buildFallbackBridge('), `${name}: read before the bridge`);
+      assert.match(body, /await moveTopicToOtherBackend\([^;]*endReading(?: \}|,(?:\s*\/\/[^\n]*)*\s*openCodeAccount: [^;]*\})\);/, `${name}: handed to the move`);
     }
-    assert.match(getBody('async function switchThreadAdapter(', '/**\n * @description The post-start "ready" notice'), /cancelEndingConversationRequests\(key, options\.promptsReachedOrHeld\);/);
+    assert.match(getBody('async function switchThreadAdapter(', '/**\n * @description The post-start "ready" notice'), /cancelEndingConversationRequests\(key, options\.endReading\);/);
   });
 
   it('a message whose request an ending command closed while it was in delivery is refused at its write — also once the command is over — never written into the conversation that follows under the closed request (review 28 nit 4)', () => {

@@ -27,6 +27,8 @@ export interface OpenCodePromptRecord {
   isParked: boolean;
   /** A note into a running turn: it never starts a turn, so the next prompt leaves it parked. */
   isNote: boolean;
+  /** A person's own message: ended unread, it is told to them. */
+  isFromPerson: boolean;
 }
 
 /** What the server shows of a session, read in the order of the fields. */
