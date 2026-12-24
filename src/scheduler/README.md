@@ -156,7 +156,8 @@ the scheduler's would owe an answer nobody asked for.
   its halves, before the `end_turn` line) and take `reply_to`. The id line ends with what to do with the id in a later reminder
   (`Reminding the user of it later → reply_to: 101.`): an agent woken by a scheduled run reads the old result, and Claude Haiku, given only
   the argument's description, reminded without the link. A call that was itself linked as a reply gets no such hint, so the next
-  reminder opens the question, not the last reminder. The send service links only an id the bot recorded for this topic's
+  reminder opens the question, not the last reminder; neither does one of more than ten messages, whose line names only the first and
+  the last id. The send service links only an id the bot recorded for this topic's
   agent (`StateStore.agentMessageIds`, the latest 200, `utils/agentMessageIds.ts`; a sent message and a set-aside question are on
   record) and finds a lost link by comparing the reply id of Telegram's answer, never by its error text: a forum topic puts its root
   message in the reply field of every plain post.

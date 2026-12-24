@@ -33,12 +33,14 @@ function formatSentIds(sentItems: readonly SentItem[], itemCount: number): strin
  * {@link maxListedSentIds}; with item numbers when some item has no id (a bare list would pair ids and items wrong); else the ids alone.
  * Behind them, what to do with an id when the agent reminds of the message later: in a later turn (a scheduled run) it reads this line,
  * while the argument's own description is not enough for every model. Not behind a call that was itself linked as a reply
- * (`replyOutcome`): the next reminder should open the question, not the last reminder of it. `null` when nothing landed.
+ * (`replyOutcome`): the next reminder should open the question, not the last reminder of it. A call cannot say which of the two it was,
+ * so a NEW question sent as a linked reply gets no hint either, and its later reminder may come without the link. Not behind a range
+ * either: the agent has no id of the items in between and would have to guess one. `null` when nothing landed.
  */
 export function formatSentIdsLine(sentItems: readonly SentItem[], itemCount: number, replyOutcome?: ReplyOutcome): string | null {
   if (sentItems.length === 0) return null;
   const idsText = formatSentIds(sentItems, itemCount);
-  if (replyOutcome === 'linked') return idsText;
+  if (replyOutcome === 'linked' || sentItems.length > maxListedSentIds) return idsText;
   return sentItems.length === 1
     ? `${idsText} Reminding the user of it later → reply_to: ${sentItems[0].messageId}.`
     : `${idsText} Reminding the user of one later → reply_to: its id.`;

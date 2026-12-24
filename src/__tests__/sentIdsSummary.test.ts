@@ -26,10 +26,10 @@ test('some item of the call did not land: each id with its item number', () => {
   assert.equal(formatSentIdsLine([{ itemNumber: 2, messageId: 166_902 }], 2), 'Message ids: item 2: 166902. Reminding the user of it later → reply_to: 166902.');
 });
 
-test('more than ten items landed: the first and the last, with the count, whether or not all landed', () => {
-  assert.equal(formatSentIdsLine(getSentItems(50), 50), 'Message ids: 166901 … 166950 (50 items). Reminding the user of one later → reply_to: its id.');
-  assert.equal(formatSentIdsLine(getSentItems(49), 50), 'Message ids: 166901 … 166949 (49 items). Reminding the user of one later → reply_to: its id.');
-  assert.equal(formatSentIdsLine(getSentItems(11), 11), 'Message ids: 166901 … 166911 (11 items). Reminding the user of one later → reply_to: its id.');
+test('more than ten items landed: the first and the last, with the count, whether or not all landed; no hint to reply to an id the line does not name', () => {
+  assert.equal(formatSentIdsLine(getSentItems(50), 50), 'Message ids: 166901 … 166950 (50 items).');
+  assert.equal(formatSentIdsLine(getSentItems(49), 50), 'Message ids: 166901 … 166949 (49 items).');
+  assert.equal(formatSentIdsLine(getSentItems(11), 11), 'Message ids: 166901 … 166911 (11 items).');
 });
 
 test('nothing landed: no line', () => {

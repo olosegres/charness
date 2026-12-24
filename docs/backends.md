@@ -302,7 +302,8 @@ keys, instead of being dropped unseen. It exposes:
   wording as `send_file_to_user`. Capped at 50 items per call.
 
   A result also names the ids of the messages that landed, attachments too (`Message ids: 101, 102.`), and says how to
-  remind of one later (`Reminding the user of it later → reply_to: 101.`; not after a call that was itself a linked reply).
+  remind of one later (`Reminding the user of it later → reply_to: 101.`; not after a call that was
+  itself a linked reply, and not past ten messages, where only the first and the last id are named).
   The call takes `reply_to`: one of those ids, or the id of a question the bot showed. The first text message of the call that lands is then
   a reply to it — a reminder of an earlier question opens with one tap; attachments and the other texts go out as usual. The
   bot keeps the latest 200 ids of each topic and links only those. A reply that is not linked never loses the message: it
