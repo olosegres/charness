@@ -11,6 +11,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { t } from '../../i18n';
 import { OpenCodeV2Adapter, type OpenCodeV2AdapterOptions } from '../../openCodeV2/openCodeV2Adapter';
+import { createOpenCodeV2Server, type OpenCodeV2ServerOptions } from '../../openCodeV2/openCodeV2Server';
 import { OpenCodeV2PromptStore } from '../../openCodeV2/promptStore';
 import { resetSchedulerMcpInjection } from '../../scheduler/injection';
 import type { OutboundHints } from '../../platform/outbound';
@@ -113,6 +114,32 @@ export function createAdapter(options: OpenCodeV2AdapterOptions = {}): OpenCodeV
   created.on('subagentStatus', (_topic: SessionKey, event: SubagentStatusEvent) => seen.subagentLines.push(event));
   adapter = created;
   return created;
+}
+
+/** An adapter whose server dies when `crash` is called; the start that follows lasts until the function it returns fails it. */
+export function createCrashingAdapter(options: OpenCodeV2AdapterOptions = {}): { crash: () => () => void } {
+  let serverOptions: OpenCodeV2ServerOptions | undefined;
+  let pendingStart: Promise<never> | null = null;
+  createAdapter({
+    ...options,
+    createServer: (given) => {
+      serverOptions = given;
+      const server = createOpenCodeV2Server(given);
+      return { ...server, ensure: () => pendingStart ?? server.ensure() };
+    },
+  });
+  const crash = () => {
+    let failStart = () => {};
+    pendingStart = new Promise((_resolve, reject) => {
+      failStart = () => {
+        reject(new Error('down'));
+        pendingStart = null;
+      };
+    });
+    serverOptions?.onCrash?.();
+    return failStart;
+  };
+  return { crash };
 }
 
 export const emit = (type: string, sessionID: string, data: Record<string, unknown> = {}) => fake.emit(type, { sessionID, ...data });

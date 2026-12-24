@@ -9,8 +9,6 @@ import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { t } from '../i18n';
 import { OpenCodeV2Client } from '../openCodeV2/client';
-import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
-import { createOpenCodeV2Server, type OpenCodeV2ServerOptions } from '../openCodeV2/openCodeV2Server';
 import {
   adapter,
   assistant,
@@ -18,6 +16,7 @@ import {
   countNotices,
   countPromptCalls,
   createAdapter,
+  createCrashingAdapter,
   deliver,
   emit,
   endTurn,
@@ -28,7 +27,6 @@ import {
   getTexts,
   idle,
   key,
-  prompts,
   quietMs,
   quota,
   rateLimit,
@@ -124,12 +122,15 @@ describe('a turn on OpenCode 2 that fails', () => {
     adapter.sendInput(key, 'sent meanwhile');
     const forkId = await forking;
     assert.ok(forkId);
-    await waitUntil(() => fake.inbox.length === 2, 'they wait in the fork');
-    assert.deepEqual(fake.inbox.map((item) => item.text), ['and this', 'sent meanwhile'], 'the note was for the turn that is gone');
-    assert.ok(prompts().filter((request) => request.path === `/api/session/${forkId}/prompt`).every((request) => Reflect.get(Object(request.body), 'resume') === false), 'they start nothing');
-    assert.deepEqual(getSaved().map((entry) => [entry.sessionId, entry.text]), [[forkId, 'and this'], [forkId, 'sent meanwhile']]);
+    await waitUntil(() => getSaved().every((entry) => entry.sessionId === forkId), 'they are the fork\'s');
+    assert.deepEqual(getSaved().map((entry) => entry.text), ['and this', 'sent meanwhile'], 'the note was for the turn that is gone');
+    await sleep(quietMs);
+    assert.deepEqual(getPosts(forkId).filter((post) => post.resume !== false), [], 'they start nothing');
 
     adapter.sendInput(key, 'work');
+    await waitUntil(() => fake.inbox.length === 3, 'all three wait in the fork');
+    assert.deepEqual(fake.inbox.map((item) => item.text), ['and this', 'sent meanwhile', 'work']);
+    assert.deepEqual(getPosts(forkId).map((post) => post.resume === false), [true, true, false], 'the new prompt starts the turn that reads them all');
     for (const text of ['and this', 'sent meanwhile', 'work']) await deliver(forkId, text);
     await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'all are read');
     endTurn(forkId);
@@ -398,31 +399,6 @@ describe('a turn on OpenCode 2 that fails', () => {
     assert.equal(countNotices(), 1);
     assert.equal(adapter.checkIsBusy(key), false);
   });
-
-  /** An adapter whose server dies when `crash` is called; the start that follows lasts until the function it returns fails it. */
-  function createCrashingAdapter(): { created: OpenCodeV2Adapter; crash: () => () => void } {
-    let serverOptions: OpenCodeV2ServerOptions | undefined;
-    let pendingStart: Promise<never> | null = null;
-    const created = createAdapter({
-      createServer: (options) => {
-        serverOptions = options;
-        const server = createOpenCodeV2Server(options);
-        return { ...server, ensure: () => pendingStart ?? server.ensure() };
-      },
-    });
-    const crash = () => {
-      let failStart = () => {};
-      pendingStart = new Promise((_resolve, reject) => {
-        failStart = () => {
-          reject(new Error('down'));
-          pendingStart = null;
-        };
-      });
-      serverOptions?.onCrash?.();
-      return failStart;
-    };
-    return { created, crash };
-  }
 
   test('a crashed server that cannot be started again ends the conversation with one line, and what was sent goes out on the next resume', async () => {
     const { crash } = createCrashingAdapter();
