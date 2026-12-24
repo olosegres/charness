@@ -26,13 +26,14 @@ export class OpenCodeV2MidTurnWatch {
   /** The turn's calls of the bot's send tools, by call id. */
   private readonly answerCallIds = new Set<string>();
 
-  /** @description A watched message is posted into the running turn. The returned function takes it back (the post failed). */
-  arm(inboxId: string): () => void {
-    const armed: WatchedMessage = { inboxId, isDelivered: false, stepIds: new Set(), watch: getWatchAfterMidTurnMessage() };
-    this.messages.push(armed);
-    return () => {
-      this.messages = this.messages.filter((message) => message !== armed);
-    };
+  /** @description A watched message is posted into the running turn. */
+  arm(inboxId: string): void {
+    this.messages.push({ inboxId, isDelivered: false, stepIds: new Set(), watch: getWatchAfterMidTurnMessage() });
+  }
+
+  /** @description The server refused it. */
+  disarm(inboxId: string): void {
+    this.messages = this.messages.filter((message) => message.inboxId !== inboxId);
   }
 
   /** @description The watched message goes on under another id. */

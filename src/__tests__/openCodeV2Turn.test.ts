@@ -13,7 +13,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { t } from '../i18n';
-import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
+import { OpenCodeV2Adapter, type OpenCodeV2AdapterOptions } from '../openCodeV2/openCodeV2Adapter';
 import type { OpenCodePromptRecord } from '../openCodeV2/promptTracking';
 import { createOpenCodeV2Server, type OpenCodeV2ServerOptions } from '../openCodeV2/openCodeV2Server';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
@@ -39,6 +39,8 @@ const quietMs = 700;
 const dropNoticeMs = 100;
 const toolServerWaitMs = 600;
 const lostConfirmDelayMs = 50;
+/** The first wait before what failed is tried again. */
+const resyncRetryDelayMs = 30;
 const botToolServerName = 'charness';
 /** The bot's environment: the person's own variables beside the bot's secrets. */
 const botEnvironment = {
@@ -116,8 +118,8 @@ describe('a turn on OpenCode 2', () => {
     return sessionId;
   }
 
-  function createAdapter(): OpenCodeV2Adapter {
-    const created = new OpenCodeV2Adapter({ externalUrl: fake.url, env: botEnvironment, toolServerWaitMs, lostConfirmDelayMs });
+  function createAdapter(options: OpenCodeV2AdapterOptions = {}): OpenCodeV2Adapter {
+    const created = new OpenCodeV2Adapter({ externalUrl: fake.url, env: botEnvironment, toolServerWaitMs, lostConfirmDelayMs, resyncRetryDelayMs, ...options });
     seen = { outputs: [], statuses: [], thinking: [], toolResults: [], errors: [], posts: [], subagentLines: [] };
     subagentMode = 'short';
     created.setDisplayPrefsReader(() => ({ ...getDefaultDisplayPrefs(), subagent: subagentMode }));
@@ -810,18 +812,17 @@ describe('a turn on OpenCode 2', () => {
 
   // The server is replaced once more within the same pause: the next try opens at once, and the read that follows may fail.
   test('a prompt after a reconnect whose read failed brings the shell environment', async () => {
-    adapter = createAdapter();
+    adapter = createAdapter({ resyncRetryDelayMs: waitLimitMs });
     const sessionId = await start();
     await runTurn(sessionId, 'before');
     fake.environments.clear();
     const countSessionReads = () => fake.requests.filter((request) => request.method === 'GET' && request.path === `/api/session/${sessionId}`).length;
     const readsBefore = countSessionReads();
-    fake.setSessionReadFailing(true);
-    hold(() => fake.setSessionReadFailing(false));
+    const endFailure = hold(fake.failCalls(/^GET \/api\/session\/ses_[^/]+$/, 500));
     fake.dropStreams();
     await waitUntil(() => countSessionReads() > readsBefore && fake.countStreams() === 1, 'the reconnect\'s read fails');
     await sleep(waitStepMs * 5);
-    fake.setSessionReadFailing(false);
+    endFailure();
     assert.equal(fake.environments.has(sessionId), false, 'the failed read sent none');
     const before = fake.requests.length;
     adapter.sendInput(key, 'after');
@@ -1389,34 +1390,243 @@ describe('a turn on OpenCode 2', () => {
     assert.equal(adapter.checkIsBusy(key), false);
   });
 
-  test('a crashed server that cannot be started again ends the conversations with one line each, their prompts kept', async () => {
+  /** An adapter whose server dies when `crash` is called; the start that follows lasts until the function it returns fails it. */
+  function createCrashingAdapter(): { created: OpenCodeV2Adapter; crash: () => () => void } {
     let serverOptions: OpenCodeV2ServerOptions | undefined;
-    let isDown = false;
-    adapter = new OpenCodeV2Adapter({
-      externalUrl: fake.url,
-      env: botEnvironment,
-      toolServerWaitMs,
+    let pendingStart: Promise<never> | null = null;
+    const created = createAdapter({
       createServer: (options) => {
         serverOptions = options;
         const server = createOpenCodeV2Server(options);
-        return { ...server, ensure: () => (isDown ? Promise.reject(new Error('down')) : server.ensure()) };
+        return { ...server, ensure: () => pendingStart ?? server.ensure() };
       },
     });
-    const outputs: string[] = [];
+    const crash = () => {
+      let failStart = () => {};
+      pendingStart = new Promise((_resolve, reject) => {
+        failStart = () => {
+          reject(new Error('down'));
+          pendingStart = null;
+        };
+      });
+      serverOptions?.onCrash?.();
+      return failStart;
+    };
+    return { created, crash };
+  }
+
+  test('a crashed server that cannot be started again ends the conversation with one line, and what was sent goes out on the next resume', async () => {
+    const { created, crash } = createCrashingAdapter();
+    adapter = created;
     let stoppedCount = 0;
-    adapter.on('output', (_topic: SessionKey, text: string) => outputs.push(text));
     adapter.on('stopped', () => {
       stoppedCount += 1;
     });
     const sessionId = await start();
     adapter.sendInput(key, 'work');
     await waitUntil(() => getPosts(sessionId).length === 1, 'the post');
-    isDown = true;
-    serverOptions?.onCrash?.();
+    const failStart = crash();
+    adapter.sendInput(key, 'sent while it starts');
+    await sleep(waitStepMs * 5);
+    failStart();
     await waitUntil(() => stoppedCount === 1, 'the conversation ends');
-    assert.deepEqual(outputs, [t('agent.serverUnavailableNotice', { label: 'OpenCode' })]);
+    await sleep(waitStepMs * 5);
+    assert.deepEqual(getTexts(), [t('agent.serverUnavailableNotice', { label: 'OpenCode' })]);
+    assert.deepEqual(seen.errors, []);
     assert.equal(adapter.checkIsActive(key), false);
+    assert.deepEqual(getSaved().map((entry) => entry.text), ['work', 'sent while it starts']);
+    assert.equal(getPosts(sessionId).length, 1);
+
+    await adapter.resumeSession(key, folder, sessionId);
+    await sleep(quietMs);
+    assert.deepEqual(fake.inbox.map((item) => item.text), ['work', 'sent while it starts']);
+  });
+
+  // — A call that fails —
+
+  const promptRoute = /^POST .*\/prompt$/;
+  const permissionRoute = /^GET .*\/permission$/;
+  const messageRoute = /^GET .*\/message\/[^/]+$/;
+  const inboxRoute = /^GET .*\/inbox$/;
+  const failCalls = (route: RegExp, failure: number | 'noAnswer', body?: RegExp) => hold(fake.failCalls(route, failure, body));
+  /** Long enough for the first few tries again. */
+  const fewRetriesMs = resyncRetryDelayMs * 8;
+
+  for (const { title, failure } of [{ title: 'is lost on the way', failure: 'noAnswer' }, { title: 'is an error of the server', failure: 500 }] as const) {
+    test(`a prompt whose answer ${title} is kept, and settled later without the topic hearing of it`, async () => {
+      adapter = createAdapter();
+      const sessionId = await start();
+      const endFailure = failCalls(promptRoute, failure);
+      adapter.sendInput(key, 'work');
+      await waitUntil(() => getPosts(sessionId).length > 0, 'the post');
+      await sleep(fewRetriesMs);
+      assert.deepEqual(getSaved().map((entry) => entry.text), ['work']);
+      assert.equal(adapter.checkHasUnconsumedInput(key), true);
+      endFailure();
+      await deliver(sessionId, 'work');
+      await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+      endTurn(sessionId);
+      await waitUntil(() => getSaved().length === 0, 'the record goes with its turn');
+      await sleep(fewRetriesMs);
+      assert.equal(new Set(getPosts(sessionId).map((post) => post.id)).size, 1, 'always under its one id');
+      assert.deepEqual(fake.inbox, [], 'it ran once');
+      assert.deepEqual(seen.errors, []);
+    });
+  }
+
+  test('a prompt that does not go through for long is told once, and still goes out', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    const endFailure = failCalls(promptRoute, 500);
+    adapter.sendInput(key, 'work');
+    await waitUntil(() => seen.errors.length === 1, 'the topic is told');
+    const triesWhenTold = getPosts(sessionId).length;
+    await waitUntil(() => getPosts(sessionId).length > triesWhenTold, 'one more try');
+    endFailure();
+    await deliver(sessionId, 'work');
+    assert.equal(seen.errors.length, 1);
+  });
+
+  test('a saved prompt the server refuses is dropped and told, and those after it go out', async () => {
+    const sessionId = await resumeWith((id) => [record(id, { messageId: 'msg_bad', text: 'bad' }), record(id, { messageId: 'msg_good', text: 'good' })], () => {
+      failCalls(promptRoute, 400, /"bad"/);
+    });
+    await waitUntil(() => fake.inbox.length === 1, 'the one after it');
+    assert.equal(fake.inbox[0].text, 'good');
+    assert.equal(seen.errors.length, 1);
+    assert.deepEqual(getSaved().map((entry) => entry.messageId), ['msg_good']);
+    await sleep(fewRetriesMs);
+    assert.equal(getPosts(sessionId).filter((post) => post.id === 'msg_bad').length, 1, 'not tried again');
+  });
+
+  test('a check that fails after a server died is made again: what was lost is told once, and the next prompt waits for it', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWork();
+    runSubagent(sessionId, 'ses_cut1');
+    await waitUntil(() => countSubagents() === 1, 'the sub-agent');
+    let startedCount = 0;
+    adapter.on('started', () => {
+      startedCount += 1;
+    });
+    // Another server: nothing runs, and neither turn was ended.
+    fake.activeSessionIds.clear();
+    store(sessionId, assistant('msg_cut', [textPart('half')], null));
+    fake.messages.set('ses_cut1', [assistant('msg_child_cut', [], null)]);
+    const endFailure = failCalls(permissionRoute, 500);
+    await reconnect(sessionId);
+    adapter.sendInput(key, 'next');
+    await sleep(fewRetriesMs);
+    assert.equal(getPosts(sessionId).length, 1, 'the next prompt waits for the check');
+    endFailure();
+    await waitUntil(() => fake.inbox.length === 1, 'the next prompt goes out');
+    assert.equal(fake.inbox[0].text, 'next');
+    assert.equal(countNotices(), 1);
+    await waitUntil(() => startedCount === 1, 'the loss is announced');
+    assert.equal(adapter.takeLostWork(key)?.backgroundTasks.length, 1);
+    assert.deepEqual(getSaved().map((entry) => entry.text), ['next']);
+    assert.deepEqual(seen.errors, []);
+  });
+
+  test('a turn of the agent\'s own cut with the server is said lost once, also when the check fails after it was seen', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    fake.activeSessionIds.add(sessionId);
+    emit('session.execution.started', sessionId);
+    await waitUntil(() => adapter.checkIsBusy(key), 'the turn runs');
+    store(sessionId, assistant('msg_cut_own', [textPart('half')], null));
+    fake.activeSessionIds.delete(sessionId);
+    const endFailure = failCalls(permissionRoute, 500);
+    await reconnect(sessionId);
+    endFailure();
+    await waitUntil(() => countNotices() === 1, 'the line');
+    await sleep(fewRetriesMs);
+    assert.equal(countNotices(), 1);
+  });
+
+  test('a prompt whose place in the history could not be read is looked at again, with no other drop of the stream', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWork();
+    store(sessionId, idle('msg_end', 'succeeded'));
+    fake.activeSessionIds.delete(sessionId);
+    const endFailure = failCalls(messageRoute, 500);
+    await reconnect(sessionId);
+    await sleep(fewRetriesMs);
+    assert.equal(getSaved().length, 1, 'not decided yet');
+    endFailure();
+    await waitUntil(() => getSaved().length === 0, 'decided');
+    assert.equal(adapter.checkIsBusy(key), false);
+  });
+
+  test('a saved prompt that cannot be posted yet leaves those after it decided', async () => {
+    let endFailure = () => {};
+    const sessionId = await resumeWith((id) => [record(id, { messageId: 'msg_stuck' }), record(id, { messageId: 'msg_failed', text: 'more' })], (id) => {
+      store(id, userMessage('msg_failed', 'more'), idle('msg_end', 'failed', { type: 'provider.error', message: 'the model said no' }));
+      endFailure = failCalls(promptRoute, 500);
+    });
+    await sleep(fewRetriesMs);
+    assert.deepEqual(getSaved().map((entry) => entry.messageId), ['msg_stuck']);
+    assert.equal(seen.outputs.filter((output) => output.text.includes('the model said no')).length, 1);
+    endFailure();
+    await waitUntil(() => fake.inbox.length === 1, 'the prompt goes out');
+    assert.equal(getPosts(sessionId).at(-1)?.id, 'msg_stuck');
+  });
+
+  test('a prompt left waiting by a turn\'s end is started though the first look at the inbox failed', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWork();
+    adapter.sendInput(key, 'and this');
+    await waitUntil(() => fake.inbox.length === 1, 'the second prompt waits');
+    const endFailure = failCalls(inboxRoute, 500);
+    endTurn(sessionId);
+    await sleep(fewRetriesMs);
+    assert.equal(getPosts(sessionId).length, 2);
+    endFailure();
+    await waitUntil(() => getPosts(sessionId).length === 3, 'posted again');
+    assert.equal(getPosts(sessionId)[2].id, getPosts(sessionId)[1].id);
+  });
+
+  test('a note whose answer is lost is kept and still only waits; one the server refuses is handed back', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWork();
+    const endRefusal = failCalls(promptRoute, 400);
+    assert.equal(await adapter.queueNoteIntoRunningTurn(key, 'refused note'), false);
+    endRefusal();
     assert.deepEqual(getSaved().map((entry) => entry.text), ['work']);
+    const endFailure = failCalls(promptRoute, 500);
+    assert.equal(await adapter.queueNoteIntoRunningTurn(key, 'kept note'), true);
+    endFailure();
+    await waitUntil(() => fake.inbox.length === 1, 'the note is posted');
+    assert.deepEqual([fake.inbox[0].text, fake.inbox[0].resume], ['kept note', false]);
+    assert.equal(getPosts(sessionId).length, 4);
+    assert.deepEqual(seen.errors, []);
+  });
+
+  test('a topic whose conversation another one took over saves nothing of it any more', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    const releasePrompts = hold(fake.holdPrompts());
+    adapter.sendInput(key, 'first');
+    adapter.sendInput(key, 'second');
+    await waitUntil(() => getPosts(sessionId).length === 1, 'the first post');
+    const resumed = adapter.resumeSession(otherKey, folder, sessionId);
+    await waitUntil(() => !adapter.checkIsActive(key), 'the other topic takes it');
+    failCalls(promptRoute, 400);
+    releasePrompts();
+    await resumed;
+    assert.deepEqual(getSaved(), []);
+  });
+
+  test('what came after a resume whose first read failed is shown, and nothing older', async () => {
+    let endFailure = () => {};
+    const sessionId = await resumeWith(() => [], (id) => {
+      store(id, assistant('msg_before', [textPart('an old answer')]), idle('msg_before_end', 'succeeded'));
+      endFailure = failCalls(inboxRoute, 500);
+    });
+    store(sessionId, assistant('msg_after', [textPart('a new answer')]), idle('msg_after_end', 'succeeded'));
+    endFailure();
+    await waitUntil(() => seen.outputs.length > 0, 'the missed answer');
+    await reconnectAndSettle(sessionId);
+    assert.deepEqual(getTexts(), ['a new answer']);
   });
 
   // — Sub-agents —

@@ -25,6 +25,8 @@ export class OpenCodeV2Subagents {
   private readonly titles = new Map<string, string>();
   private lastEndedAt: number | null = null;
   private lost: ClaudeBackgroundTask[] = [];
+  /** Some of the lost were found since the bot was last told to read them. */
+  private hasUnannouncedLoss = false;
 
   constructor(private readonly onChange: () => void) {}
 
@@ -49,11 +51,19 @@ export class OpenCodeV2Subagents {
   lose(childId: string): void {
     if (!this.running.delete(childId)) return;
     this.lost.push({ taskId: childId, description: this.titles.get(childId) ?? childId });
+    this.hasUnannouncedLoss = true;
     this.onChange();
   }
 
   checkIsRunning(childId: string): boolean {
     return this.running.has(childId);
+  }
+
+  /** @description Whether there is a loss to tell the bot of; asked, it counts as told. */
+  takeUnannouncedLoss(): boolean {
+    const hasLoss = this.hasUnannouncedLoss;
+    this.hasUnannouncedLoss = false;
+    return hasLoss;
   }
 
   get count(): number {

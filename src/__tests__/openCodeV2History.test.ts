@@ -86,7 +86,6 @@ describe('coming back to a conversation on OpenCode 2', () => {
     fake.activeSessionIds.clear();
     fake.sessions.length = 0;
     fake.messages.clear();
-    fake.setSessionReadFailing(false);
   });
 
   function createTopic(): void {
@@ -213,8 +212,9 @@ describe('coming back to a conversation on OpenCode 2', () => {
     await assert.rejects(adapter.resumeSession(key, folder, 'ses_gone'), (error: unknown) => error instanceof Error && !(error instanceof AgentBackendUnavailableError));
     assert.equal(adapter.checkIsActive(key), false);
     const saved = addSession();
-    fake.setSessionReadFailing(true);
+    const endFailure = fake.failCalls(/^GET \/api\/session\/ses_[^/]+$/, 500);
     await assert.rejects(adapter.resumeSession(key, folder, saved.id), AgentBackendUnavailableError);
+    endFailure();
     assert.equal(adapter.checkIsActive(key), false);
     assert.deepEqual(events, []);
     await waitUntil(() => fake.countStreams() === 0, 'the stream is closed again');

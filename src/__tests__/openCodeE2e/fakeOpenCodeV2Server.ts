@@ -6,7 +6,8 @@
  *   • `GET /api/info` — the version (the pin unless a test says otherwise);
  *   • `POST /api/session`, `GET /api/session?directory=&parentID=`, `GET /api/session/:id`, `GET /api/session/active`;
  *   • `POST /api/session/:id/prompt` (the item waits in the inbox until a test delivers it: `session.inbox.delivered`
- *     puts it into the session's history; an id posted again keeps its first item, one of another session is a 409), `GET …/inbox`,
+ *     puts it into the session's history; an id posted again keeps its first item, one of another session is a 409),
+ *     `GET …/inbox`, `DELETE …/inbox/:id`,
  *     `POST …/interrupt`, `GET …/permission`, `POST …/permission/:r/reply`, `PUT …/environment`;
  *   • `PATCH /api/session/:id` (the title), `POST …/fork`, `POST …/model`, `GET …/message`, `GET …/message/:id`, `GET …/context/usage`;
  *   • `GET /api/mcp`, `PUT /api/experimental/mcp/:server` — the tool servers added to a folder at runtime;
@@ -95,7 +96,7 @@ export interface FakeOpenCodeV2Server {
   setToolServerStatus(status: string): void;
   /** The shell environment each session was given, by session id. */
   readonly environments: Map<string, Record<string, unknown>>;
-  /** Keep the answers of the prompts from now on; the returned function sends them. */
+  /** Hold the prompts from now on, before anything is done with them; the returned function lets them go on. */
   holdPrompts(): () => void;
   /** Keep the answers of the inbox reads from now on, taken when asked; the returned function sends them. */
   holdInboxReads(): () => void;
@@ -109,8 +110,11 @@ export interface FakeOpenCodeV2Server {
   setModels(models: FakeOpenCodeV2Model[], directory?: string): void;
   /** What `/api/model/default` answers (`null`: none); until then the first enabled model. */
   setDefaultModel(model: FakeOpenCodeV2ModelRef | null): void;
-  /** Answer every read of one session with `500` from now on (`false` ends it). */
-  setSessionReadFailing(isFailing: boolean): void;
+  /**
+   * Fail every call whose `METHOD /path` matches from now on: answered with the HTTP status and not done, or (`noAnswer`) done
+   * and the connection closed without an answer; with `body`, only a call whose body matches it. The returned function ends it.
+   */
+  failCalls(route: RegExp, failure: number | 'noAnswer', body?: RegExp): () => void;
   /** A session's stored messages, oldest first, by session id. */
   readonly messages: Map<string, Array<Record<string, unknown>>>;
   /** Send one event to every open stream. */
@@ -160,9 +164,15 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   /** Every prompt taken in, by its id: what a repeated post and a delivery are answered from. */
   const admitted = new Map<string, FakeOpenCodeV2InboxItem>();
   const messages = new Map<string, Array<Record<string, unknown>>>();
-  let isSessionReadFailing = false;
+  const failures = new Set<{ route: RegExp; failure: number | 'noAnswer'; body?: RegExp }>();
+  /** The calls that are done and get no answer. */
+  const unanswered = new WeakSet<http.ServerResponse>();
 
   const answerJson = (response: http.ServerResponse, status: number, body: unknown) => {
+    if (unanswered.has(response)) {
+      response.destroy();
+      return;
+    }
     response.writeHead(status, { 'content-type': 'application/json' });
     response.end(JSON.stringify(body));
   };
@@ -258,17 +268,13 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     const text: unknown = Reflect.get(record, 'text');
     if (typeof id !== 'string' || !id.startsWith('msg_') || typeof text !== 'string') return answerError(response, 400, 'InvalidRequestError', 'a prompt has a msg_ id and a text');
     const item: FakeOpenCodeV2InboxItem = { id, sessionID: sessionId, text, resume: Reflect.get(record, 'resume') !== false };
-    const answer = () => {
-      const first = admitted.get(id);
-      if (first && first.sessionID !== sessionId) return answerError(response, 409, 'ConflictError', 'Prompt message ID conflicts with an existing durable record');
-      if (!first) {
-        admitted.set(id, item);
-        inbox.push(item);
-      }
-      answerJson(response, 200, { data: { id, sessionID: sessionId, type: 'user', delivery: 'steer', payload: { text }, time: { created: Date.now() } } });
-    };
-    if (heldPrompts) heldPrompts.push(answer);
-    else answer();
+    const first = admitted.get(id);
+    if (first && first.sessionID !== sessionId) return answerError(response, 409, 'ConflictError', 'Prompt message ID conflicts with an existing durable record');
+    if (!first) {
+      admitted.set(id, item);
+      inbox.push(item);
+    }
+    answerJson(response, 200, { data: { id, sessionID: sessionId, type: 'user', delivery: 'steer', payload: { text }, time: { created: Date.now() } } });
   }
 
   /** The routes of one session (`/api/session/<id>/…`); `false` for one the fake does not model. */
@@ -310,6 +316,12 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       if (heldInboxReads) heldInboxReads.push(answer);
       else answer();
     }
+    else if (method === 'DELETE' && /^inbox\/[^/]+$/.test(rest)) {
+      const index = inbox.findIndex((item) => item.sessionID === sessionId && item.id === rest.split('/')[1]);
+      if (index >= 0) inbox.splice(index, 1);
+      response.writeHead(204);
+      response.end();
+    }
     else if (method === 'POST' && rest === 'interrupt') answerJson(response, 200, { interrupted: activeSessionIds.has(sessionId) });
     else if (method === 'GET' && rest === 'permission') {
       answerJson(response, 200, { data: (permissions.get(sessionId) ?? []).map((entry) => ({ ...entry, sessionID: sessionId })) });
@@ -335,6 +347,11 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       return;
     }
     const route = `${method} ${target.pathname}`;
+    const held = heldPrompts;
+    if (held && method === 'POST' && target.pathname.endsWith('/prompt')) await new Promise<void>((resolve) => held.push(resolve));
+    const failure = [...failures].find((entry) => entry.route.test(route) && (entry.body?.test(text) ?? true))?.failure;
+    if (typeof failure === 'number') return answerError(response, failure, failure < 500 ? 'InvalidRequestError' : 'UnknownError', 'a test fails this call');
+    if (failure === 'noAnswer') unanswered.add(response);
     if (route === 'GET /api/info') return answerJson(response, 200, { version, pid: process.pid, hostname: 'localhost', urls: [url] });
     if (route === 'GET /api/event') {
       response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
@@ -373,7 +390,6 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     const sessionRoute = /^GET \/api\/session\/(ses_[^/]+)$/.exec(route);
     if (sessionRoute) {
       const session = sessions.find((entry) => entry.id === sessionRoute[1]);
-      if (isSessionReadFailing) return answerError(response, 500, 'UnknownError', 'the store cannot be read');
       return session ? answerJson(response, 200, { data: getSessionInfo(session) }) : answerError(response, 404, 'SessionNotFoundError', `Session not found: ${sessionRoute[1]}`);
     }
     const renameRoute = /^PATCH \/api\/session\/(ses_[^/]+)$/.exec(route);
@@ -447,8 +463,10 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       if (directory === undefined) models = next;
       else folderModels.set(directory, next);
     },
-    setSessionReadFailing: (isFailing) => {
-      isSessionReadFailing = isFailing;
+    failCalls: (route, failure, body) => {
+      const entry = { route, failure, body };
+      failures.add(entry);
+      return () => failures.delete(entry);
     },
     setDefaultModel: (next) => {
       defaultModel = next;

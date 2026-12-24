@@ -6,7 +6,7 @@
 import type { OpenCodePromptRecord } from './promptTracking';
 
 export interface OpenCodeV2SessionInput extends OpenCodePromptRecord {
-  /** Its call to the server went out; until then it waits behind the session's earlier calls. */
+  /** Its call to the server went out, or failed before it could; until then it waits behind the session's earlier calls. */
   isPosted: boolean;
   /** The model has taken it in. */
   isDelivered: boolean;

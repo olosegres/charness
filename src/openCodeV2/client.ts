@@ -141,6 +141,17 @@ export function checkIsOpenCodeV2Error(error: unknown, status: number, tag?: str
   return error instanceof OpenCodeV2HttpError && error.status === status && (tag === undefined || error.tag === tag);
 }
 
+/** Refusals that are not about what was sent: the credential, a right, the server's own deadline, its pace. */
+const unrelatedRefusalStatuses: readonly number[] = [401, 403, 408, 429];
+
+/**
+ * @description Has the server refused what was sent, for good? Any other failure (no answer, an error of the server's own) leaves
+ * open whether it took it in.
+ */
+export function checkIsOpenCodeV2Refusal(error: unknown): error is OpenCodeV2HttpError {
+  return error instanceof OpenCodeV2HttpError && error.status >= 400 && error.status < 500 && !unrelatedRefusalStatuses.includes(error.status);
+}
+
 export interface OpenCodeV2ClientOptions {
   baseUrl: string;
   password: string;

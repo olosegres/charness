@@ -54,12 +54,16 @@ Built, on an instance with the activation file:
   message takes it along.
 - The stream drops, the bot restarts or the server dies with a message on its way: the message runs once. A turn the server
   died in is not run again; one line says its reply was lost. A turn that failed meanwhile posts its error line.
+- The server refuses a message: the topic is told in one error line and the message is gone. Any other failure (no answer, an error
+  of the server's own) keeps it, and it goes out by itself once the server takes it; if that takes longer than ~30 s, one error
+  line says why.
 - A provider hiccup the server retries by itself posts one notice; a message sent meanwhile stops the waiting turn and starts
   its own. A used-up limit or a lost sign-in stops the turn and takes the bot's usual path (limit wait, next account or
   model, sign-in notice). A failed turn does too, after its one error line.
 - A turn that ends without any answer from the model is recovered as on OpenCode 1 (send again, fork, restart).
 - The server crashes: it is started again and the conversation goes on in the same session; one that cannot be started posts
-  the «server unavailable» line and closes the conversations, their unsent messages kept for the next resume.
+  the «server unavailable» line and closes the conversations, their unsent messages kept for the next resume, those sent while it
+  was being started too.
 - A named login is refused with one line (its accounts come later).
 - The pinned binary is not at its managed path: the «server unavailable» line, the path in the log.
 
@@ -92,8 +96,9 @@ Modules ready for the next parts, not wired yet:
   class follows it through `main`'s `4da7da6f`: each further step of the build starts with
   `git log 4da7da6f..origin/main -- src/adapters/openCodeAdapter.ts`, carries those changes over and moves this mark.
 - **A prompt's record** `{sessionId, messageId, text, isParked, isNote}` is saved before its POST and dropped when its turn
-  ends (`/new`, `/quit` and a released session drop them all). After a reconnect and on a resume, and before any further
-  prompt goes out, every record is decided from one read (inbox, active sessions, `GET …/message/:id`, newest messages):
+  ends or the server refuses it: a 4xx, those about the credential, a right, a deadline or the pace apart (`/new`, `/quit` and a
+  released session drop them all). After a reconnect, on a resume and after a call that failed any other way, and before any
+  further prompt goes out, every record is decided from one read (inbox, active sessions, `GET …/message/:id`, newest messages):
 
   | The server shows it | Done |
   |---|---|
@@ -104,6 +109,8 @@ Modules ready for the next parts, not wired yet:
   | in history, an `idle` message after it | over: a `failed` one posts its error; drop |
   | in history, not active, no `idle` | read again a second later; still so → «reply was lost», once; drop |
 
+  A check that fails anywhere is made again, after 1 s, 2 s, … 60 s, and before the next prompt; what it had found by then (a lost
+  reply, a dead sub-agent) is kept and told once. What is to be posted goes last, in the order it was sent.
   The first two rows are also looked at after every turn's end: a prompt sent while a turn was being stopped can stay in the
   inbox unstarted. A 409 on the POST means the id belongs to something else: the prompt goes once more under a new one.
 - **Parked** (`isParked`): the person's Esc parks every message not yet taken in; a note into a running turn is parked from
