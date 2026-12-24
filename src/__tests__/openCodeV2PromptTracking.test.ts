@@ -1,97 +1,93 @@
 /**
- * @description A prompt to an OpenCode 2 session is executed once and answered once (`openCodeV2/promptTracking.ts`): the record
- * saved before the POST, admitted on 200, posted once more under a new id on 409 (the id belongs to something else), kept on a POST with no
- * answer, dropped on a refusal; delivered only by the
- * delivery of ITS id; cleared at its execution's end; a wedge (delivered, idle, no step); and the reconcile after a drop or a
- * restart — a resend only when the server shows the prompt nowhere, with the same id.
+ * @description What becomes of a prompt the bot sent to an OpenCode 2 session once events were missed (a dropped stream, a restarted
+ * server or bot), by the server's answers: the inbox, whether the session runs, and its history (`openCodeV2/promptTracking.ts`).
+ * One row per case; a prompt the server already has is never posted under another id, and a finished one is never run again.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
 
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import {
-  applyOpenCodePromptEvent,
-  applyOpenCodePromptPost,
-  checkIsOpenCodePromptWedged,
-  createOpenCodePromptRecord,
-  reconcileOpenCodePrompt,
-  type OpenCodePromptRecord,
-} from '../openCodeV2/promptTracking';
+import type { OpenCodeV2Message } from '../openCodeV2/client';
+import { getOpenCodePromptAction, type OpenCodePromptRecord, type OpenCodePromptView } from '../openCodeV2/promptTracking';
 
-const saved = createOpenCodePromptRecord({ sessionId: 'ses_1', messageId: 'msg_a', text: 'hi', isWatched: true, now: 5 });
+const prompt: OpenCodePromptRecord = { sessionId: 'ses_1', messageId: 'msg_a', text: 'hi', isParked: false, isNote: false };
+const parked: OpenCodePromptRecord = { ...prompt, isParked: true };
 
-function deliver(record: OpenCodePromptRecord): OpenCodePromptRecord {
-  const delivered = applyOpenCodePromptEvent(applyOpenCodePromptPost(record, { kind: 'admitted' })!, { kind: 'inboxDelivered', inboxId: record.messageId });
-  assert.ok(delivered);
-  return delivered;
+const message = (id: string, type: string, extra: Record<string, unknown> = {}): OpenCodeV2Message => ({ id, type, time: { created: 1 }, ...extra });
+const user = (id = 'msg_a') => message(id, 'user', { text: 'hi' });
+const answer = (id: string) => message(id, 'assistant', { finish: 'stop', content: [{ type: 'text', text: 'ok' }] });
+const idle = (id: string, outcome = 'succeeded', error?: unknown) => message(id, 'idle', { outcome, ...(error === undefined ? {} : { error }) });
+
+/** A view of the server; `messages` oldest first here, as they happened. */
+function getView(patch: { inbox?: string[]; isActive?: boolean; history?: string[]; messages?: OpenCodeV2Message[] } = {}): OpenCodePromptView {
+  return {
+    inboxIds: new Set(patch.inbox ?? []),
+    isSessionActive: patch.isActive ?? false,
+    historyIds: new Set(patch.history ?? []),
+    messages: [...(patch.messages ?? [])].reverse(),
+  };
 }
 
-describe('the POST', () => {
-  test('saved as sending; 200 admits it; no answer keeps it; a refusal drops it', () => {
-    assert.equal(saved.state, 'sending');
-    assert.equal(applyOpenCodePromptPost(saved, { kind: 'admitted' })?.state, 'admitted');
-    assert.equal(applyOpenCodePromptPost(saved, { kind: 'noAnswer' }), saved);
-    assert.equal(applyOpenCodePromptPost(saved, { kind: 'refused', status: 404, message: 'session gone' }), null);
+describe('a prompt in the inbox', () => {
+  test('the session runs: kept', () => {
+    assert.deepEqual(getOpenCodePromptAction(prompt, getView({ inbox: ['msg_a'], isActive: true })), { kind: 'keep' });
   });
 
-  test('409: the id belongs to something else — once more under a new id, and only once', () => {
-    const renewed = applyOpenCodePromptPost(saved, { kind: 'conflict', newMessageId: 'msg_b' });
-    assert.deepEqual(renewed, { ...saved, messageId: 'msg_b', isRenewed: true });
-    assert.equal(applyOpenCodePromptPost(renewed!, { kind: 'conflict', newMessageId: 'msg_c' }), null);
+  test('nothing runs: posted again under its id, which starts it', () => {
+    assert.deepEqual(getOpenCodePromptAction(prompt, getView({ inbox: ['msg_a'] })), { kind: 'post', isResumed: true });
   });
 
-  test('a late POST answer never moves a delivered record back', () => {
-    const delivered = deliver(saved);
-    assert.equal(applyOpenCodePromptPost(delivered, { kind: 'admitted' }), delivered);
+  test('parked: left where it is, never started by the bot', () => {
+    assert.deepEqual(getOpenCodePromptAction(parked, getView({ inbox: ['msg_a'] })), { kind: 'keep' });
   });
 });
 
-describe('the events', () => {
-  test('only the delivery of its own id delivers it; a step marks it started; the execution\'s end clears it', () => {
-    const admitted = applyOpenCodePromptPost(saved, { kind: 'admitted' })!;
-    assert.equal(applyOpenCodePromptEvent(admitted, { kind: 'inboxDelivered', inboxId: 'msg_other' }), admitted);
-    assert.equal(applyOpenCodePromptEvent(admitted, { kind: 'executionEnded' }), admitted, 'an earlier turn\'s end does not answer it');
-    const delivered = deliver(saved);
-    assert.equal(delivered.state, 'delivered');
-    assert.equal(delivered.isStepStarted, false);
-    const started = applyOpenCodePromptEvent(delivered, { kind: 'stepStarted' })!;
-    assert.equal(started.isStepStarted, true);
-    assert.equal(applyOpenCodePromptEvent(started, { kind: 'executionEnded' }), null);
+describe('a prompt the server shows nowhere', () => {
+  test('posted again under its id', () => {
+    assert.deepEqual(getOpenCodePromptAction(prompt, getView()), { kind: 'post', isResumed: true });
+    assert.deepEqual(getOpenCodePromptAction(prompt, getView({ isActive: true })), { kind: 'post', isResumed: true });
   });
 
-  test('a wedge: delivered, idle, no step after the delivery; not while it runs or once a step began', () => {
-    const delivered = deliver(saved);
-    assert.equal(checkIsOpenCodePromptWedged(delivered, false), true);
-    assert.equal(checkIsOpenCodePromptWedged(delivered, true), false);
-    assert.equal(checkIsOpenCodePromptWedged(applyOpenCodePromptEvent(delivered, { kind: 'stepStarted' })!, false), false);
-    assert.equal(checkIsOpenCodePromptWedged(applyOpenCodePromptPost(saved, { kind: 'admitted' })!, false), false, 'not delivered yet');
+  test('parked: posted to wait, starting nothing', () => {
+    assert.deepEqual(getOpenCodePromptAction(parked, getView()), { kind: 'post', isResumed: false });
   });
 });
 
-describe('the reconcile after a drop or a restart', () => {
-  const view = (patch: Partial<{ inboxIds: string[]; historyUserIds: string[]; isExecutionActive: boolean }>) => ({ inboxIds: [], historyUserIds: [], isExecutionActive: false, ...patch });
-
-  test('in the history and the session at rest: its turn ran while the bot looked away — cleared, not sent again', () => {
-    assert.deepEqual(reconcileOpenCodePrompt(saved, view({ historyUserIds: ['msg_a'] })), { kind: 'clear' });
+describe('a prompt in the history', () => {
+  test('the session runs: kept', () => {
+    assert.deepEqual(getOpenCodePromptAction(prompt, getView({ history: ['msg_a'], isActive: true, messages: [user()] })), { kind: 'keep' });
   });
 
-  test('in the history and still running: kept as delivered and working (no false wedge)', () => {
-    const action = reconcileOpenCodePrompt(saved, view({ historyUserIds: ['msg_a'], isExecutionActive: true }));
-    assert.equal(action.kind, 'keep');
-    assert.equal(action.kind === 'keep' ? action.record.state : null, 'delivered');
-    assert.equal(action.kind === 'keep' ? checkIsOpenCodePromptWedged(action.record, false) : true, false);
+  test('its turn ended: over, with the outcome, the error and whether a step ran', () => {
+    const done = getView({ history: ['msg_a'], messages: [user(), answer('msg_s'), idle('msg_end')] });
+    assert.deepEqual(getOpenCodePromptAction(prompt, done), { kind: 'over', endId: 'msg_end', outcome: 'succeeded', error: null, hasStep: true });
+
+    const error = { type: 'provider.quota', message: 'no more', status: 429 };
+    const failed = getView({ history: ['msg_a'], messages: [user(), answer('msg_s'), idle('msg_end', 'failed', error)] });
+    assert.deepEqual(getOpenCodePromptAction(prompt, failed), { kind: 'over', endId: 'msg_end', outcome: 'failed', error, hasStep: true });
   });
 
-  test('still waiting in the inbox: kept as admitted', () => {
-    const action = reconcileOpenCodePrompt(saved, view({ inboxIds: ['msg_a'] }));
-    assert.deepEqual(action, { kind: 'keep', record: { ...saved, state: 'admitted' } });
+  test('a turn that ended with no step after the prompt', () => {
+    const view = getView({ history: ['msg_a'], messages: [answer('msg_earlier'), idle('msg_end0'), user(), idle('msg_end')] });
+    assert.deepEqual(getOpenCodePromptAction(prompt, view), { kind: 'over', endId: 'msg_end', outcome: 'succeeded', error: null, hasStep: false });
   });
 
-  test('nowhere: sent again with the SAME id', () => {
-    const action = reconcileOpenCodePrompt(applyOpenCodePromptPost(saved, { kind: 'admitted' })!, view({ historyUserIds: ['msg_old'] }));
-    assert.equal(action.kind, 'resend');
-    assert.equal(action.kind === 'resend' ? action.record.messageId : null, 'msg_a');
-    assert.equal(action.kind === 'resend' ? action.record.state : null, 'sending');
+  test('the end of ITS turn counts, not a later one and not an earlier one', () => {
+    const view = getView({
+      history: ['msg_a'],
+      messages: [idle('msg_end0', 'failed'), user(), idle('msg_end', 'interrupted'), user('msg_b'), answer('msg_s2'), idle('msg_end2')],
+    });
+    assert.deepEqual(getOpenCodePromptAction(prompt, view), { kind: 'over', endId: 'msg_end', outcome: 'interrupted', error: null, hasStep: false });
+  });
+
+  test('older than every message read: the oldest end read is taken', () => {
+    const view = getView({ history: ['msg_a'], messages: [answer('msg_s'), idle('msg_end'), idle('msg_end2', 'failed')] });
+    assert.deepEqual(getOpenCodePromptAction(prompt, view), { kind: 'over', endId: 'msg_end', outcome: 'succeeded', error: null, hasStep: true });
+  });
+
+  test('nothing runs and no end after it: the server died in this turn', () => {
+    const view = getView({ history: ['msg_a'], messages: [answer('msg_earlier'), idle('msg_end0'), user(), message('msg_s', 'assistant', { content: [] })] });
+    assert.deepEqual(getOpenCodePromptAction(prompt, view), { kind: 'lost' });
   });
 });

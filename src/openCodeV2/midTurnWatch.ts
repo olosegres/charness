@@ -35,6 +35,13 @@ export class OpenCodeV2MidTurnWatch {
     };
   }
 
+  /** @description The watched message goes on under another id. */
+  rename(inboxId: string, newInboxId: string): void {
+    for (const message of this.messages) {
+      if (message.inboxId === inboxId) message.inboxId = newInboxId;
+    }
+  }
+
   noteDelivered(inboxId: string): void {
     for (const message of this.messages) {
       if (message.inboxId === inboxId) message.isDelivered = true;

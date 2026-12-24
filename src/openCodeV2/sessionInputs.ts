@@ -1,0 +1,97 @@
+/**
+ * @description What the bot sent into one OpenCode 2 session and whose turn has not ended, in the order it was sent: each with
+ * its saved record (`promptTracking.ts`) and what this process has seen of it. Every change to what is saved calls `onChange`.
+ */
+
+import type { OpenCodePromptRecord } from './promptTracking';
+
+export interface OpenCodeV2SessionInput extends OpenCodePromptRecord {
+  /** Its call to the server went out; until then it waits behind the session's earlier calls. */
+  isPosted: boolean;
+  /** The model has taken it in. */
+  isDelivered: boolean;
+  /** A step of the model began after that. */
+  hasStep: boolean;
+}
+
+export class OpenCodeV2SessionInputs {
+  private inputs = new Map<string, OpenCodeV2SessionInput>();
+
+  constructor(private readonly onChange: () => void) {}
+
+  /** @description Take over what an earlier run of the bot had saved: it was posted, or was about to be. */
+  restore(records: readonly OpenCodePromptRecord[]): void {
+    for (const record of records) this.inputs.set(record.messageId, { ...record, isPosted: true, isDelivered: false, hasStep: false });
+  }
+
+  /** @description A new input, saved before it is posted. */
+  add(record: OpenCodePromptRecord): OpenCodeV2SessionInput {
+    const input = { ...record, isPosted: false, isDelivered: false, hasStep: false };
+    this.inputs.set(record.messageId, input);
+    this.onChange();
+    return input;
+  }
+
+  get(messageId: string): OpenCodeV2SessionInput | undefined {
+    return this.inputs.get(messageId);
+  }
+
+  list(): OpenCodeV2SessionInput[] {
+    return [...this.inputs.values()];
+  }
+
+  getRecords(): OpenCodePromptRecord[] {
+    return this.list().map(({ sessionId, messageId, text, isParked, isNote }) => ({ sessionId, messageId, text, isParked, isNote }));
+  }
+
+  delete(messageId: string): void {
+    if (this.inputs.delete(messageId)) this.onChange();
+  }
+
+  /** @description The id belongs to something else on the server: the same input goes on under another one. */
+  rename(input: OpenCodeV2SessionInput, messageId: string): void {
+    const entries = [...this.inputs.values()];
+    input.messageId = messageId;
+    this.inputs = new Map(entries.map((entry) => [entry.messageId, entry]));
+    this.onChange();
+  }
+
+  markStepStarted(): void {
+    for (const input of this.inputs.values()) {
+      if (input.isDelivered) input.hasStep = true;
+    }
+  }
+
+  /** @description A turn ended: what it took in is done with. */
+  takeDelivered(): OpenCodeV2SessionInput[] {
+    const delivered = this.list().filter((input) => input.isDelivered);
+    for (const input of delivered) this.inputs.delete(input.messageId);
+    if (delivered.length > 0) this.onChange();
+    return delivered;
+  }
+
+  /** @description The person stopped the turn: what still waits, waits for their next prompt. */
+  parkWaiting(): void {
+    for (const input of this.inputs.values()) {
+      if (!input.isDelivered) input.isParked = true;
+    }
+    this.onChange();
+  }
+
+  /** @description The next prompt takes the waiting prompts along; a note still only joins a turn. */
+  unparkPrompts(): void {
+    for (const input of this.inputs.values()) {
+      if (!input.isNote) input.isParked = false;
+    }
+  }
+
+  /** @description Something sent that the model has yet to take in, and nothing holds back. */
+  checkHasUnread(): boolean {
+    return this.list().some((input) => !input.isDelivered && !input.isParked);
+  }
+
+  /** @description A prompt is on its way to a turn. */
+  checkIsPromptOnItsWay(): boolean {
+    return this.list().some((input) => !input.isNote && !input.isDelivered && !input.isParked);
+  }
+}

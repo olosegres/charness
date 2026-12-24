@@ -14,6 +14,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { t } from '../i18n';
 import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
+import type { OpenCodePromptRecord } from '../openCodeV2/promptTracking';
+import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { configureSchedulerMcpInjection, resetSchedulerMcpInjection } from '../scheduler/injection';
 import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
 import type { OutboundHints } from '../platform/outbound';
@@ -21,6 +23,7 @@ import type { SessionKey } from '../sessionKey';
 import type { DisplayVerbosityMode, ThinkingEvent, ToolResultEvent } from '../types';
 import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
+import { getTestDataDir } from './testOwnedDirectory';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-turn-'));
 const key = { platform: 'telegram', space: '-1001111111111', thread: '7' } as const;
@@ -34,6 +37,7 @@ const quietMs = 700;
 /** The bot has seen the end of its stream, and its next try (500 ms later) is still ahead. */
 const dropNoticeMs = 100;
 const toolServerWaitMs = 600;
+const lostConfirmDelayMs = 50;
 const botToolServerName = 'charness';
 /** The bot's environment: the person's own variables beside the bot's secrets. */
 const botEnvironment = {
@@ -110,7 +114,7 @@ describe('a turn on OpenCode 2', () => {
   }
 
   function createAdapter(): OpenCodeV2Adapter {
-    const created = new OpenCodeV2Adapter({ externalUrl: fake.url, env: botEnvironment, toolServerWaitMs });
+    const created = new OpenCodeV2Adapter({ externalUrl: fake.url, env: botEnvironment, toolServerWaitMs, lostConfirmDelayMs });
     seen = { outputs: [], statuses: [], thinking: [], toolResults: [], errors: [], posts: [] };
     subagentMode = 'short';
     created.setDisplayPrefsReader(() => ({ ...getDefaultDisplayPrefs(), subagent: subagentMode }));
@@ -503,10 +507,11 @@ describe('a turn on OpenCode 2', () => {
     await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
     assert.equal(await adapter.queueNoteIntoRunningTurn(key, 'the board changed'), true);
     assert.equal(fake.inbox.find((item) => item.text === 'the board changed')?.resume, false);
-    assert.equal(adapter.checkHasUnconsumedInput(key), true);
+    // A note may never be read: a topic that waited for it would read as busy for good.
+    assert.equal(adapter.checkHasUnconsumedInput(key), false);
     endTurn(sessionId);
-    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the note is not owed');
-    assert.equal(adapter.checkIsBusy(key), false);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    assert.equal(adapter.checkHasUnconsumedInput(key), false);
   });
 
   test('a prompt the server refuses is reported and owes no turn', async () => {
@@ -628,10 +633,11 @@ describe('a turn on OpenCode 2', () => {
     endTurn(sessionId, 'interrupted', { reason: 'user' });
     await waitUntil(() => !adapter.checkIsBusy(key), 'no turn starts by itself');
     assert.equal(adapter.checkHasUnconsumedInput(key), false);
-    fake.inbox.length = 0;
 
     adapter.sendInput(key, 'work again');
+    await waitUntil(() => fake.inbox.length === 2, 'the next prompt is posted');
     await deliver(sessionId, 'work again');
+    deliverWaiting(sessionId);
     await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
     const releasePrompts = hold(fake.holdPrompts());
     adapter.sendEscape(key);
@@ -796,20 +802,16 @@ describe('a turn on OpenCode 2', () => {
   });
 
   // The server is replaced once more within the same pause: the next try opens at once, and the read that follows may fail.
-  test('a prompt after a reconnect brings the shell environment although one went out while the stream was down', async () => {
+  test('a prompt after a reconnect whose read failed brings the shell environment', async () => {
     adapter = createAdapter();
     const sessionId = await start();
     await runTurn(sessionId, 'before');
-    fake.dropStreams();
-    await sleep(dropNoticeMs);
-    adapter.sendInput(key, 'during');
-    await waitUntil(() => fake.inbox.some((item) => item.text === 'during'), 'the prompt sent while the stream is down');
-    assert.equal(fake.countStreams(), 0, 'not reconnected yet');
     fake.environments.clear();
     const countSessionReads = () => fake.requests.filter((request) => request.method === 'GET' && request.path === `/api/session/${sessionId}`).length;
     const readsBefore = countSessionReads();
     fake.setSessionReadFailing(true);
     hold(() => fake.setSessionReadFailing(false));
+    fake.dropStreams();
     await waitUntil(() => countSessionReads() > readsBefore && fake.countStreams() === 1, 'the reconnect\'s read fails');
     await sleep(waitStepMs * 5);
     fake.setSessionReadFailing(false);
@@ -944,11 +946,12 @@ describe('a turn on OpenCode 2', () => {
   test('an interrupt that met no turn ends nothing: a message into the next turn is watched', async () => {
     adapter = createAdapter();
     const sessionId = await start();
-    fake.activeSessionIds.delete(sessionId);
     adapter.sendInput(key, 'work');
-    // The server answers that nothing ran.
-    await interrupt(sessionId);
     await deliver(sessionId, 'work');
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+    // The server answers that nothing ran.
+    fake.activeSessionIds.delete(sessionId);
+    await interrupt(sessionId);
     step(sessionId, 'msg_a1', 'session.step.started');
     adapter.sendInput(key, 'and this?', { isMidTurnAnswerWatched: true });
     await waitUntil(() => fake.inbox.length === 1, 'the message is posted');
@@ -965,5 +968,188 @@ describe('a turn on OpenCode 2', () => {
     await waitUntil(() => fake.inbox.length === 1, 'the reminder is posted');
     deliverWaiting(sessionId);
     assert.equal(await countReminders(sessionId), 0);
+  });
+
+  // — The saved prompts (`promptTracking.ts`) —
+
+  const promptStore = () => new OpenCodeV2PromptStore(getTestDataDir());
+  const getSaved = () => promptStore().load(key).records;
+  const getPosts = (sessionId: string) => prompts()
+    .filter((request) => request.path === `/api/session/${sessionId}/prompt`)
+    .map((request) => ({ id: String(Reflect.get(Object(request.body), 'id')), resume: Reflect.get(Object(request.body), 'resume') }));
+  const countNotices = () => seen.outputs.filter((output) => output.text === t('openCodeServer.restartedSessionRestoredNotice')).length;
+  const idle = (id: string, outcome: string, error?: Record<string, unknown>) => ({ id, type: 'idle', outcome, ...(error ? { error } : {}), time: { created: Date.now() } });
+  const userMessage = (id: string, text: string) => ({ id, type: 'user', text, time: { created: Date.now() } });
+  const record = (sessionId: string, fields: Partial<OpenCodePromptRecord> = {}): OpenCodePromptRecord => ({
+    sessionId,
+    messageId: 'msg_saved',
+    text: 'saved work',
+    isParked: false,
+    isNote: false,
+    ...fields,
+  });
+
+  /** A conversation an earlier run of the bot left with `records` saved, come back to by a new one. */
+  async function resumeWith(records: (sessionId: string) => OpenCodePromptRecord[], prepare: (sessionId: string) => void | Promise<void> = () => {}): Promise<string> {
+    adapter = createAdapter();
+    const sessionId = await start();
+    await adapter.stopSessionAndWait(key);
+    await prepare(sessionId);
+    // This adapter is done with: a session left in it would keep its stream open.
+    await adapter.stopSessionAndWait(otherKey);
+    promptStore().save(key, { records: records(sessionId), runningChildren: [] });
+    adapter = createAdapter();
+    await adapter.resumeSession(key, folder, sessionId);
+    return sessionId;
+  }
+
+  test('a prompt is saved before it is posted and dropped when its turn ends', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    const releasePrompts = hold(fake.holdPrompts());
+    adapter.sendInput(key, 'work');
+    await waitUntil(() => getPosts(sessionId).length === 1, 'the post');
+    assert.deepEqual(getSaved().map((entry) => [entry.sessionId, entry.messageId, entry.text]), [[sessionId, getPosts(sessionId)[0].id, 'work']]);
+    releasePrompts();
+    await deliver(sessionId, 'work');
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+    assert.equal(getSaved().length, 1, 'kept while its turn runs');
+    endTurn(sessionId);
+    await waitUntil(() => getSaved().length === 0, 'dropped with the turn');
+  });
+
+  test('a prompt waiting when `/esc` comes is kept parked: nothing starts it, also after a bot restart, until the next message', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'work');
+    await deliver(sessionId, 'work');
+    adapter.sendInput(key, 'and this');
+    await waitUntil(() => fake.inbox.length === 1, 'the second prompt waits');
+    await interrupt(sessionId);
+    endTurn(sessionId, 'interrupted');
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the topic is idle');
+    const parked = getSaved();
+    assert.deepEqual(parked.map((entry) => [entry.text, entry.isParked]), [['and this', true]]);
+    await sleep(waitStepMs * 5);
+    assert.equal(getPosts(sessionId).length, 2, 'nothing posted it again');
+
+    // The bot restarts: the same record, a server that still holds the prompt.
+    fake.dropStreams();
+    await waitUntil(() => fake.countStreams() === 1, 'the stream is back');
+    await sleep(waitStepMs * 10);
+    assert.equal(getPosts(sessionId).length, 2);
+    assert.equal(adapter.checkHasUnconsumedInput(key), false);
+    assert.equal(adapter.checkIsBusy(key), false);
+
+    adapter.sendInput(key, 'now both');
+    assert.deepEqual(getSaved().map((entry) => [entry.text, entry.isParked]), [['and this', false], ['now both', false]]);
+  });
+
+  test('after a bot restart a parked prompt the server does not have is put back without starting it', async () => {
+    const sessionId = await resumeWith((id) => [record(id, { messageId: 'msg_parked', isParked: true })]);
+    await waitUntil(() => fake.inbox.length === 1, 'the prompt is back');
+    assert.deepEqual(getPosts(sessionId), [{ id: 'msg_parked', resume: false }]);
+    assert.equal(adapter.checkIsBusy(key), false);
+    assert.equal(adapter.checkHasUnconsumedInput(key), false);
+  });
+
+  test('a saved prompt the server does not have is posted again under its id', async () => {
+    const sessionId = await resumeWith((id) => [record(id, { messageId: 'msg_nowhere' })]);
+    await waitUntil(() => fake.inbox.length === 1, 'the prompt is back');
+    assert.deepEqual(getPosts(sessionId), [{ id: 'msg_nowhere', resume: undefined }]);
+    assert.equal(adapter.checkIsBusy(key), true);
+  });
+
+  test('a saved id that belongs to another conversation is replaced, once', async () => {
+    const sessionId = await resumeWith((id) => [record(id, { messageId: 'msg_taken' })], async () => {
+      const other = await start(otherKey);
+      adapter.sendInput(otherKey, 'taken');
+      await deliver(other, 'taken');
+      // The other conversation holds the id the record was saved with.
+      const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`;
+      const body = JSON.stringify({ id: 'msg_taken', text: 'someone else\'s' });
+      await fetch(`${fake.url}/api/session/${other}/prompt`, { method: 'POST', headers: { authorization, 'content-type': 'application/json' }, body });
+    });
+    await waitUntil(() => getPosts(sessionId).length === 2, 'the second try');
+    const [first, second] = getPosts(sessionId);
+    assert.equal(first.id, 'msg_taken');
+    assert.notEqual(second.id, 'msg_taken');
+    await waitUntil(() => getSaved()[0]?.messageId === second.id, 'the record follows');
+    assert.deepEqual(seen.errors, []);
+  });
+
+  test('a turn the server died in is said lost once, and its prompt is not run again', async () => {
+    const sessionId = await resumeWith((id) => [record(id, { messageId: 'msg_lost1' }), record(id, { messageId: 'msg_lost2', text: 'more' })], (id) => {
+      fake.messages.set(id, [userMessage('msg_lost1', 'saved work'), userMessage('msg_lost2', 'more')]);
+    });
+    await waitUntil(() => countNotices() === 1, 'the notice');
+    await sleep(lostConfirmDelayMs * 3);
+    assert.equal(countNotices(), 1);
+    assert.deepEqual(getPosts(sessionId), []);
+    assert.deepEqual(getSaved(), []);
+  });
+
+  test('a prompt whose turn ended while the bot was away is dropped, a failed one with its error', async () => {
+    const sessionId = await resumeWith((id) => [record(id, { messageId: 'msg_failed' })], (id) => {
+      fake.messages.set(id, [userMessage('msg_failed', 'saved work'), idle('msg_end', 'failed', { type: 'provider.error', message: 'the model said no' })]);
+    });
+    await waitUntil(() => getSaved().length === 0, 'the record goes');
+    assert.equal(seen.outputs.filter((output) => output.text.includes('the model said no')).length, 1);
+    assert.equal(countNotices(), 0);
+    assert.deepEqual(getPosts(sessionId), []);
+  });
+
+  test('a turn that ended while the stream was down ends its prompt, with nothing said', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'work');
+    await deliver(sessionId, 'work');
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+    fake.messages.get(sessionId)?.push(idle('msg_end', 'succeeded'));
+    fake.activeSessionIds.delete(sessionId);
+    fake.dropStreams();
+    await waitUntil(() => getSaved().length === 0, 'the record goes');
+    assert.equal(adapter.checkIsBusy(key), false);
+    assert.equal(countNotices(), 0);
+  });
+
+  test('a turn still running after a reconnect keeps its prompt', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'work');
+    await deliver(sessionId, 'work');
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+    fake.dropStreams();
+    await waitUntil(() => fake.countStreams() === 1, 'the stream is back');
+    await sleep(waitStepMs * 10);
+    assert.equal(getSaved().length, 1);
+    assert.equal(adapter.checkIsBusy(key), true);
+    assert.equal(countNotices(), 0);
+    assert.equal(getPosts(sessionId).length, 1);
+  });
+
+  test('a prompt that waits in the inbox after its turn ended is started', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'work');
+    await deliver(sessionId, 'work');
+    adapter.sendInput(key, 'and this');
+    await waitUntil(() => fake.inbox.length === 1, 'the second prompt waits');
+    endTurn(sessionId);
+    await waitUntil(() => getPosts(sessionId).length === 3, 'posted again');
+    assert.equal(getPosts(sessionId)[2].id, getPosts(sessionId)[1].id);
+    assert.equal(fake.inbox.length, 1);
+  });
+
+  test('a prompt sent while the stream is down goes out after the reconnect\'s read', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    fake.dropStreams();
+    await sleep(dropNoticeMs);
+    const before = fake.requests.length;
+    adapter.sendInput(key, 'during');
+    await waitUntil(() => getPosts(sessionId).length === 1, 'the post');
+    const paths = fake.requests.slice(before).map((request) => `${request.method} ${request.path.split('/').at(-1)}`);
+    assert.ok(paths.indexOf('GET inbox') >= 0 && paths.indexOf('GET inbox') < paths.indexOf('POST prompt'), paths.join(', '));
   });
 });

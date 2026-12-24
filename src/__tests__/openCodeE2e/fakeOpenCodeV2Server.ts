@@ -5,9 +5,10 @@
  *
  *   • `GET /api/info` — the version (the pin unless a test says otherwise);
  *   • `POST /api/session`, `GET /api/session?directory=&parentID=`, `GET /api/session/:id`, `GET /api/session/active`;
- *   • `POST /api/session/:id/prompt` (the item waits in the inbox until a test delivers it), `GET …/inbox`,
+ *   • `POST /api/session/:id/prompt` (the item waits in the inbox until a test delivers it: `session.inbox.delivered`
+ *     puts it into the session's history; an id posted again keeps its first item, one of another session is a 409), `GET …/inbox`,
  *     `POST …/interrupt`, `GET …/permission`, `POST …/permission/:r/reply`, `PUT …/environment`;
- *   • `PATCH /api/session/:id` (the title), `POST …/fork`, `POST …/model`, `GET …/message`, `GET …/context/usage`;
+ *   • `PATCH /api/session/:id` (the title), `POST …/fork`, `POST …/model`, `GET …/message`, `GET …/message/:id`, `GET …/context/usage`;
  *   • `GET /api/mcp`, `PUT /api/experimental/mcp/:server` — the tool servers added to a folder at runtime;
  *   • `GET /api/model` and `…/default` — the catalog, for the folder of `location[directory]` or the server's own;
  *   • `GET /api/event` — the stream, its `server.connected` frame and whatever a test emits.
@@ -153,6 +154,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   let url = '';
   /** `undefined`: the first enabled model. */
   let defaultModel: FakeOpenCodeV2ModelRef | null | undefined;
+  /** Every prompt taken in, by its id: what a repeated post and a delivery are answered from. */
+  const admitted = new Map<string, FakeOpenCodeV2InboxItem>();
   const messages = new Map<string, Array<Record<string, unknown>>>();
   let isSessionReadFailing = false;
 
@@ -236,6 +239,16 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     answerJson(response, 200, { data: getSessionInfo(fork) });
   }
 
+  /** A delivered prompt leaves the inbox and stays in its session's history. */
+  function keepDelivered(data: Record<string, unknown>): void {
+    const item = typeof data.inboxID === 'string' ? admitted.get(data.inboxID) : undefined;
+    if (!item) return;
+    const index = inbox.indexOf(item);
+    if (index >= 0) inbox.splice(index, 1);
+    const history = messages.get(item.sessionID) ?? [];
+    if (!history.some((message) => message.id === item.id)) messages.set(item.sessionID, [...history, { id: item.id, type: 'user', text: item.text, time: { created: Date.now() } }]);
+  }
+
   function handlePrompt(response: http.ServerResponse, sessionId: string, body: unknown): void {
     const record = typeof body === 'object' && body !== null ? body : {};
     const id: unknown = Reflect.get(record, 'id');
@@ -243,7 +256,12 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     if (typeof id !== 'string' || !id.startsWith('msg_') || typeof text !== 'string') return answerError(response, 400, 'InvalidRequestError', 'a prompt has a msg_ id and a text');
     const item: FakeOpenCodeV2InboxItem = { id, sessionID: sessionId, text, resume: Reflect.get(record, 'resume') !== false };
     const answer = () => {
-      inbox.push(item);
+      const first = admitted.get(id);
+      if (first && first.sessionID !== sessionId) return answerError(response, 409, 'ConflictError', 'Prompt message ID conflicts with an existing durable record');
+      if (!first) {
+        admitted.set(id, item);
+        inbox.push(item);
+      }
       answerJson(response, 200, { data: { id, sessionID: sessionId, type: 'user', delivery: 'steer', payload: { text }, time: { created: Date.now() } } });
     };
     if (heldPrompts) heldPrompts.push(answer);
@@ -277,6 +295,12 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       }
     }
     else if (method === 'GET' && rest === 'message') answerJson(response, 200, { data: [...(messages.get(sessionId) ?? [])].reverse(), cursor: {} });
+    else if (method === 'GET' && /^message\/[^/]+$/.test(rest)) {
+      const messageId = rest.split('/')[1];
+      const message = messages.get(sessionId)?.find((entry) => entry.id === messageId);
+      if (message) answerJson(response, 200, { data: message });
+      else answerError(response, 404, 'MessageNotFoundError', `Message not found: ${messageId}`);
+    }
     else if (method === 'GET' && rest === 'inbox') {
       const waiting = inbox.filter((item) => item.sessionID === sessionId);
       const answer = () => answerJson(response, 200, { data: waiting });
@@ -429,6 +453,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     messages,
     emit: (type, data, directory) => {
       const event = { id: createId('evt'), created: Date.now(), type, ...(directory === undefined ? {} : { location: { directory } }), data };
+      if (type === 'session.inbox.delivered') keepDelivered(data);
       for (const stream of streams) sendFrame(stream, event);
     },
     close: () => new Promise((resolve) => {

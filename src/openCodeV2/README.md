@@ -43,13 +43,15 @@ Built, on an instance with the activation file:
   today's «server unavailable» line; `/model` then says no models are available.
 - The bot restarts while its server is busy: the server is waited for and adopted with its running turns, never killed for being
   silent. Silent to the end of the retry budget (~1 min): the «server unavailable» line, the server left running.
+- Esc or `/esc` with a message still waiting: it does not run, also after a bot restart, and the topic reads idle; the next
+  message takes it along.
+- The stream drops, the bot restarts or the server dies with a message on its way: the message runs once. A turn the server
+  died in is not run again; one line says its reply was lost. A turn that failed meanwhile posts its error line.
 - A named login is refused with one line (its accounts come later).
 - The pinned binary is not at its managed path: the «server unavailable» line, the path in the log.
 
 Modules ready for the next parts, not wired yet:
 
-- A prompt is tracked by `promptTracking.ts` from before its POST to its execution's end, so a dropped stream or a restart
-  never runs it twice or loses it (the same id is sent again only when the server shows it nowhere).
 - A form the agent asks (`form.created`) is asked field by field in the topic by `../utils/openCodeFormFlow.ts`: buttons, typed
   values checked against the field, a bare number for option N, the set-aside after the question wait.
 - The class of a provider error (usage limit, hiccup, sign-in) from V2's structured error (`classifyOpenCodeV2Error` in
@@ -64,6 +66,9 @@ Modules ready for the next parts, not wired yet:
 | `events.ts` | One raw frame → one event the adapter acts on, and its session. |
 | `turnRenderer.ts` | One topic's events → `output`, `status`, `thinking`, `toolResult`; batched and worded as OpenCode 1 (`../utils/openCodeRenderRules.ts`, `../utils/openCodeErrorText.ts`). |
 | `botToolServer.ts` | The bot's tool server in a folder, looked at before every prompt. |
+| `sessionInputs.ts` | What the bot sent into one session and whose turn has not ended. |
+| `promptStore.ts` | Those records on disk (`DATA_DIR/opencode2/prompts/`, one file per topic, mode 0600). |
+| `promptTracking.ts` | What the server's answers say to do with one saved record. |
 | `midTurnWatch.ts` | Whether a message that joined a running turn was answered with a send tool. |
 | `modelChoice.ts` | Which model and effort (variant) a session runs; picks are `../utils/openCodePrefs.ts`, shared with OpenCode 1. |
 | `history.ts` | The stored messages → recent turns, the recap of what a topic missed, the last answer's figures, the compaction summary. |
@@ -74,6 +79,24 @@ Modules ready for the next parts, not wired yet:
 - **V1 is left as it is** (`../adapters/openCodeAdapter.ts`, its profile server, plugin, fake and flows) until it is deleted. The V2
   class follows it through `main`'s `4da7da6f`: each further step of the build starts with
   `git log 4da7da6f..origin/main -- src/adapters/openCodeAdapter.ts`, carries those changes over and moves this mark.
+- **A prompt's record** `{sessionId, messageId, text, isParked, isNote}` is saved before its POST and dropped when its turn
+  ends (`/new`, `/quit` and a released session drop them all). After a reconnect and on a resume, and before any further
+  prompt goes out, every record is decided from one read (inbox, active sessions, `GET …/message/:id`, newest messages):
+
+  | The server shows it | Done |
+  |---|---|
+  | in the inbox, session active | keep |
+  | in the inbox, session not active | the same id posted again, which starts it; a parked one is left |
+  | nowhere | the same id posted again; a parked one with `resume: false` |
+  | in history, session active | keep |
+  | in history, an `idle` message after it | over: a `failed` one posts its error; drop |
+  | in history, not active, no `idle` | read again a second later; still so → «reply was lost», once; drop |
+
+  The first two rows are also looked at after every turn's end: a prompt sent while a turn was being stopped can stay in the
+  inbox unstarted. A 409 on the POST means the id belongs to something else: the prompt goes once more under a new one.
+- **Parked** (`isParked`): the person's Esc parks every message not yet taken in; a note into a running turn is parked from
+  its start. A parked record starts nothing and is not unread input, or a topic with no next message would read as busy for
+  good. The next message unparks the prompts.
 - **The server outlives the bot**, so nothing stops it at shutdown; the next bot adopts it. Only a definite answer (another version,
   OpenCode 1, no OpenCode API, a refused password), another pin or a missing password replaces it at once; other settings, once it says
   that no session runs in it. A timeout, a refused connection or a 5xx is no answer: the start fails and is tried again, the process stays.

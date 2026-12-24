@@ -156,8 +156,11 @@ describe('coming back to a conversation on OpenCode 2', () => {
     // The next bot finds the conversation on the default.
     await adapter.resumeSession(key, folder, saved.id);
     adapter.sendInput(key, 'three');
-    await waitUntil(() => getPrompts(saved.id).length === 3, 'the prompt');
+    await waitUntil(() => getPrompts(saved.id).some((request) => JSON.stringify(request.body).includes('"three"')), 'the prompt');
     assert.equal(outputs.length, 1);
+    // No turn took the first two in: they went out again, each under its own id.
+    assert.equal(new Set(getPrompts(saved.id).map((request) => JSON.stringify(request.body))).size, 3);
+    assert.equal(fake.inbox.filter((item) => item.sessionID === saved.id).length, 3);
   });
 
   test('a new `/model` pick made before the next message leaves nothing to say about the old model', async () => {
