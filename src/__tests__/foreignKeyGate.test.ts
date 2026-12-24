@@ -28,6 +28,7 @@ const issueKey = makeJiraKey('PROJ-12');
 const expectedJiraRoutes: Record<AdapterEventName, 'telegramHandler' | 'requestSideHandler' | 'nothing'> = {
   output: 'requestSideHandler',
   status: 'nothing',
+  statusWithdrawn: 'nothing',
   question: 'nothing',
   thinking: 'nothing',
   toolResult: 'nothing',

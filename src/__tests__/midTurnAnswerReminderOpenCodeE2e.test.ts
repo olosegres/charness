@@ -25,6 +25,7 @@
  *     the topic shows follows it
  *   → (TGC-58) it writes a line and sends files at once, twice in a row and then two calls together: every album stands under the text
  *     written before it (which the bot still batches when the call comes), the albums in the order of their calls
+ *   → (TGC-58) a send fails and its retry goes to another topic, so nothing is posted here: the «❌» of the failure leaves this topic
  *
  * Every "no reminder" is read after the next plain message reached the server: a reminder is posted at the turn's idle, ahead of it.
  * The json-stream twin is `midTurnAnswerReminderE2e.test.ts`; the branches no flow reaches (a lost event, a later parent, two posts while
@@ -79,6 +80,7 @@ const sendMessagesAgentToolName = `${schedulerMcpServerName}_send_messages_to_us
 const sendFileToolName = 'send_file_to_user';
 /** Three albums of two images each (the fake Bot API takes photo albums), in the project folder; each named after its place. */
 const albums = [['first-a.png', 'first-b.png'], ['second-a.png', 'second-b.png'], ['third-a.png', 'third-b.png']] as const;
+const sendFailureText = 'this folder has 2 bound threads; pass threadKey';
 /** What the bot logs for each idle it handles, and for the «Aborted» error of an abort it issued. */
 const sessionIdleLogLine = '[OpenCode] Session idle';
 const abortSwallowedLogLine = '[OpenCode] Swallowed bot-issued abort';
@@ -384,5 +386,18 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     assert.deepEqual(shownIds, [...shownIds].sort((left, right) => left - right), 'the topic reads in the order the agent worked');
     assert.equal(new Set(shownIds).size, shownIds.length, 'no text was appended to one above an album');
     await idleAndWait(sessionId);
+  });
+
+  it('a failed send whose retry posted nothing here: its «❌» leaves the topic', async () => {
+    const sessionId = getTopicSessionId();
+    await sendPrompt('OC-25 tell the other topic');
+    fakeOpenCode.emitSessionBusy(sessionId);
+    fakeOpenCode.emitToolPart(sessionId, 'msg_OC-25_a', sendMessagesAgentToolName, { status: 'error', error: sendFailureText });
+    const failureMessage = await topic.waitForMessage('the failure line', (message) => message.text.includes(sendFailureText));
+    fakeOpenCode.emitToolPart(sessionId, 'msg_OC-25_b', sendMessagesAgentToolName, { status: 'completed', title: '' });
+    await getCharness().waitFor('the failure line to go', replyTimeoutMs, () => !topic.listMessages().includes(failureMessage));
+    await idleAndWait(sessionId);
+    await runPlainTurn('OC-26');
+    assert.deepEqual(topic.listMessages().filter((message) => message.text.includes(sendFailureText)), []);
   });
 });

@@ -241,7 +241,7 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   «❌» of a send that failed —, so no status line stands between the text and a pinned answer: a frame still waiting for its turn in the send
   queue is never posted (nor is a waiting edit of one on screen made), one on its way is deleted before the messages go out, which then
   leave one send later (`utils/statusFrameSend.ts`). None follows the answer either: OpenCode's adapter shows no status for a send
-  that worked (`src/adapters/README.md`). A file (`outbound.ts`
+  that worked, and takes back the «❌» a retry to another topic would leave (`src/adapters/README.md`). A file (`outbound.ts`
   `deliverFile`, behind `send_file_to_user`) goes the same way — the text written before it, the status line, then the file — and the
   files of parallel calls keep the order of the calls. An answer with `reply_to` is a reply to that message of the agent's (§ Send pacing
   says how the link can be lost); the sink returns how it ended as `replyOutcome`.

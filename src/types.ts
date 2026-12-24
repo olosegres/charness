@@ -835,6 +835,7 @@ export const unnumberedProcessGeneration = 0;
  * Events emitted (all carry the `SessionKey` as the first argument):
  * - 'output'   (key: SessionKey, text: string, meta?: OutboundHints) — permanent text response
  * - 'status'   (key: SessionKey, text: string)   — transient status (tool calls, thinking); shown as editable message
+ * - 'statusWithdrawn' (key: SessionKey) — OpenCode; the last status line no longer holds (a send tool's «❌» once a send delivered), so the bot takes it away
  * - 'question' (key: SessionKey, question: { requestId: string, questions: QuestionInfo[] }) — interactive question for user
  * - 'questionGone' (key: SessionKey) — Claude-only; the scraped TUI selector left the screen (answered / dismissed), so the bot removes its pin. Claude has no `pendingQuestions` entry, so it can't lean on the OpenCode `clearPendingQuestion` unpin path; this event is the normal-answer unpin trigger. Hard-teardown paths (stop / quit / unbind / closed / error) still route through `clearPendingQuestion` for BOTH backends.
  * - 'thinking' (key: SessionKey, payload: ThinkingEvent) — chain-of-thought lifecycle (OpenCode); the bot applies the per-thread thinking {@link DisplayVerbosityMode}

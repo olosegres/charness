@@ -40,6 +40,7 @@ export function createOpenCodeSessionFixture(overrides: Partial<OpenCodeSession>
     partTypes: new Map(),
     statusDebounceTimer: null,
     pendingStatus: null,
+    isSendFailureLatestStatus: false,
     reasoningText: '',
     reasoningStartedAt: null,
     reasoningTimer: null,

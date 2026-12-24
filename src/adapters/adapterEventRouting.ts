@@ -15,6 +15,7 @@ import { checkIsTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 export const adapterEventNames = [
   'output',
   'status',
+  'statusWithdrawn',
   'question',
   'thinking',
   'toolResult',
@@ -50,6 +51,7 @@ export const foreignKeyEventRoutes = {
   // Output marks a turn under way (the wake-ups' busy-onset); the stream itself is display.
   output: 'requestSide',
   status: 'none',
+  statusWithdrawn: 'none',
   question: 'none',
   thinking: 'none',
   toolResult: 'none',

@@ -100,6 +100,14 @@ function collectStatuses(adapter: OpenCodeAdapter): string[] {
   return statuses;
 }
 
+/** What the topic's status line goes through from now on: each line shown, and `withdrawn` where the adapter takes the last one back. */
+function collectStatusEvents(adapter: OpenCodeAdapter): string[] {
+  const events: string[] = [];
+  adapter.on('status', (_key: SessionKey, text: string) => { events.push(text); });
+  adapter.on('statusWithdrawn', () => { events.push('withdrawn'); });
+  return events;
+}
+
 /** Feed a `session.idle` event (the second emit site, via flushOutput). */
 function feedSessionIdle(adapter: OpenCodeAdapter): void {
   adapter['routeSseData'](globalEnvelope('session.idle', { sessionID: ownSessionId }));
@@ -395,5 +403,62 @@ describe('OpenCode adapter — the status line of a tool call', () => {
     feedToolPart(adapter, 'charness_send_messages_to_user', { status: 'completed', input: {}, title: '' });
     mock.timers.tick(1000);
     assert.deepEqual(statuses, ['✅ Run the tests']);
+  });
+
+  // The bot drops a topic's status line before a message it posts THERE: a send to another topic leaves the caller's line to the adapter.
+  for (const tool of botToolNames) {
+    it(`${tool} failed and its retry delivered: the «❌» is taken back, once`, () => {
+      const { adapter } = createAdapterWithSession();
+      const events = collectStatusEvents(adapter);
+      feedToolPart(adapter, tool, { status: 'error', input: {}, error: 'pass threadKey' });
+      mock.timers.tick(1000);
+      feedToolPart(adapter, tool, { status: 'running', input: {} });
+      assert.deepEqual(events, [`❌ ${tool}: pass threadKey`], 'the failure stays until a send delivered');
+      feedToolPart(adapter, tool, { status: 'completed', input: {}, title: '' });
+      feedToolPart(adapter, tool, { status: 'completed', input: {}, title: '' });
+      mock.timers.tick(1000);
+      assert.deepEqual(events, [`❌ ${tool}: pass threadKey`, 'withdrawn']);
+    });
+  }
+
+  it('a retry that delivers within the debounce of the «❌»: the line is never shown', () => {
+    const { adapter } = createAdapterWithSession();
+    const events = collectStatusEvents(adapter);
+    feedToolPart(adapter, 'charness_send_file_to_user', { status: 'error', input: {}, error: 'no such file' });
+    feedToolPart(adapter, 'charness_send_file_to_user', { status: 'completed', input: {}, title: '' });
+    mock.timers.tick(1000);
+    assert.deepEqual(events.filter((event) => event.startsWith('❌')), []);
+  });
+
+  it('a second failure still in the debounce does not keep the first one on the screen', () => {
+    const { adapter } = createAdapterWithSession();
+    const events = collectStatusEvents(adapter);
+    feedToolPart(adapter, 'charness_send_file_to_user', { status: 'error', input: {}, error: 'no such file' });
+    mock.timers.tick(1000);
+    feedToolPart(adapter, 'charness_send_file_to_user', { status: 'error', input: {}, error: 'too big' });
+    feedToolPart(adapter, 'charness_send_file_to_user', { status: 'completed', input: {}, title: '' });
+    mock.timers.tick(1000);
+    assert.deepEqual(events, ['❌ charness_send_file_to_user: no such file', 'withdrawn']);
+  });
+
+  it('another tool showed its line after the failed send: that line stays', () => {
+    const { adapter } = createAdapterWithSession();
+    const events = collectStatusEvents(adapter);
+    feedToolPart(adapter, 'charness_send_messages_to_user', { status: 'error', input: {}, error: 'pass threadKey' });
+    mock.timers.tick(1000);
+    feedToolPart(adapter, 'bash', { status: 'completed', input: {}, title: 'Run the tests' });
+    feedToolPart(adapter, 'charness_send_messages_to_user', { status: 'completed', input: {}, title: '' });
+    mock.timers.tick(1000);
+    assert.deepEqual(events, ['❌ charness_send_messages_to_user: pass threadKey', '✅ Run the tests']);
+  });
+
+  it('a failure of another tool is not a send\'s to take back', () => {
+    const { adapter } = createAdapterWithSession();
+    const events = collectStatusEvents(adapter);
+    feedToolPart(adapter, 'bash', { status: 'error', input: {}, error: 'exit 1' });
+    mock.timers.tick(1000);
+    feedToolPart(adapter, 'charness_send_messages_to_user', { status: 'completed', input: {}, title: '' });
+    mock.timers.tick(1000);
+    assert.deepEqual(events, ['❌ bash: exit 1']);
   });
 });

@@ -449,7 +449,8 @@ restarts — every hot reload — never touch it. Per-thread host dir
   its file (`connectors/telegram/outbound.ts`) or its question (`handleAgentQuestion`). OpenCode's also drops the tool status in its 400 ms debounce (the question tool's, or an earlier
   tool's), which would land below that post. The bot's own send tools (`checkIsAnswerTool`) show no status on OpenCode
   unless the call failed: OpenCode reports `completed` after the message is out, so a «✅» line landed under the answer and,
-  with the closing `Answered via MCP.` hidden, no text came to replace it. A tool call emits the batch before its `🔧` status, so the
+  with the closing `Answered via MCP.` hidden, no text came to replace it. The «❌» of a failed call goes once a send tool delivers, unless another tool's line replaced it
+  (`statusWithdrawn`): the bot clears the topic a send posts into, and a retry can go to another one. A tool call emits the batch before its `🔧` status, so the
   text written before the call lands above it.
   The record also carries the background-task list (ids, and `backgroundTasks`
   with descriptions), a turn-in-flight flag, the outstanding tool calls, the

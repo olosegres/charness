@@ -19864,6 +19864,7 @@ export async function startBot(): Promise<void> {
       topicIndicator.requestRefresh(key);
       return withThreadLocale(key, () => handleAdapterStatus(key, status));
     }),
+    onStatusWithdrawn: (key) => dispatchAdapterEvent(key, 'statusWithdrawn', () => { void dropToolStatusOfThread(key); }),
     onQuestion: (key, question) => dispatchAdapterEvent(key, 'question', () => withThreadLocale(key, () => handleAgentQuestion(key, question))),
     onThinking: (key, payload) => dispatchAdapterEvent(key, 'thinking', () => withThreadLocale(key, () => handleAgentThinking(key, payload))),
     onToolResult: (key, payload) => dispatchAdapterEvent(key, 'toolResult', () => withThreadLocale(key, () => handleAgentToolResult(key, payload))),

@@ -294,6 +294,8 @@ export interface OpenCodeSession {
   statusDebounceTimer: NodeJS.Timeout | null;
   /** Latest status text pending emission */
   pendingStatus: string | null;
+  /** Whether the latest status text, pending or emitted, is the «❌» of a send tool's failed call: a send that delivers takes it back. */
+  isSendFailureLatestStatus: boolean;
   /**
    * Accumulated reasoning (chain-of-thought) text for the CURRENT response,
    * kept strictly SEPARATE from {@link currentResponseText} so it never leaks
@@ -2405,6 +2407,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
           partTypes: new Map(),
           statusDebounceTimer: null,
           pendingStatus: null,
+          isSendFailureLatestStatus: false,
           reasoningText: '',
           reasoningStartedAt: null,
           reasoningTimer: null,
@@ -3887,6 +3890,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         partTypes: new Map(),
         statusDebounceTimer: null,
         pendingStatus: null,
+        isSendFailureLatestStatus: false,
         reasoningText: '',
         reasoningStartedAt: null,
         reasoningTimer: null,
@@ -5558,7 +5562,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
     // What a send tool posted is what the topic sees of the call. Its «✅» would land under the answer and stay there: the turn's
     // `Answered via MCP.` is hidden, so no text follows to replace it; a «🔧» that comes late would land between the messages.
-    if (!isAnswerTool || state.status === 'error') this.emitStatus(key, session, statusText);
+    if (!isAnswerTool || state.status === 'error') this.emitStatus(key, session, statusText, isAnswerTool);
+    else if (state.status === 'completed') this.withdrawSendFailure(key, session);
     if (!isSubagent) this.maybeEmitToolResult(key, session, part);
   }
 
@@ -5669,8 +5674,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * Rapid status updates (e.g. multiple tool state changes) are batched —
    * only the latest status text is emitted after a quiet period.
    */
-  private emitStatus(key: SessionKey, session: OpenCodeSession, text: string): void {
+  private emitStatus(key: SessionKey, session: OpenCodeSession, text: string, isSendFailure = false): void {
     session.pendingStatus = text;
+    session.isSendFailureLatestStatus = isSendFailure;
 
     if (session.statusDebounceTimer) {
       clearTimeout(session.statusDebounceTimer);
@@ -5683,6 +5689,23 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         session.pendingStatus = null;
       }
     }, OpenCodeAdapter.statusDebounceMs);
+  }
+
+  /**
+   * @description A send tool delivered: take back the «❌» of the failed one before it, unless another tool's line replaced it. The bot
+   * drops the status line of the topic a send posts into, so only a retry that went to ANOTHER topic (`threadKey`) leaves the caller's
+   * «❌» up — and one still in the debounce would appear after the retry in any topic. The event goes out for a pending line too: an
+   * earlier «❌» may be on the screen under it.
+   */
+  private withdrawSendFailure(key: SessionKey, session: OpenCodeSession): void {
+    if (!session.isSendFailureLatestStatus) return;
+    session.isSendFailureLatestStatus = false;
+    if (session.statusDebounceTimer) {
+      clearTimeout(session.statusDebounceTimer);
+      session.statusDebounceTimer = null;
+    }
+    session.pendingStatus = null;
+    this.emit('statusWithdrawn', key);
   }
 
   /**

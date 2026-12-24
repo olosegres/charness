@@ -90,6 +90,7 @@ type SkillsGivenTwiceHandler = (key: SessionKey, skills: SkillGivenTwice[]) => v
 
 let onOutput: OutputHandler | null = null;
 let onStatus: StatusHandler | null = null;
+let onStatusWithdrawn: SessionKeyHandler | null = null;
 let onQuestion: QuestionHandler | null = null;
 let onThinking: ThinkingHandler | null = null;
 let onToolResult: ToolResultHandler | null = null;
@@ -274,6 +275,7 @@ export function registerClaudeTurnCostSink(sink: ClaudeTurnCostSink): void {
 function wireAdapterEvents(adapter: AgentAdapter): void {
   if (onOutput) adapter.on('output', onOutput);
   if (onStatus) adapter.on('status', onStatus);
+  if (onStatusWithdrawn) adapter.on('statusWithdrawn', onStatusWithdrawn);
   if (onQuestion) adapter.on('question', onQuestion);
   if (onThinking) adapter.on('thinking', onThinking);
   if (onToolResult) adapter.on('toolResult', onToolResult);
@@ -307,6 +309,7 @@ function wireAdapterEvents(adapter: AgentAdapter): void {
 export function registerAdapterEventHandlers(handlers: {
   onOutput: OutputHandler;
   onStatus?: StatusHandler;
+  onStatusWithdrawn?: SessionKeyHandler;
   onQuestion?: QuestionHandler;
   onThinking?: ThinkingHandler;
   onToolResult?: ToolResultHandler;
@@ -327,6 +330,7 @@ export function registerAdapterEventHandlers(handlers: {
 }): void {
   onOutput = handlers.onOutput;
   onStatus = handlers.onStatus ?? null;
+  onStatusWithdrawn = handlers.onStatusWithdrawn ?? null;
   onQuestion = handlers.onQuestion ?? null;
   onThinking = handlers.onThinking ?? null;
   onToolResult = handlers.onToolResult ?? null;
