@@ -86,6 +86,7 @@ Built, on an instance with the activation file:
   is run once. Set aside, the agent reads that there is no answer yet, with the parts already answered, and goes on; a late
   answer reaches it as a new message.
 - The bot restarts with a question open: it is still answerable. The server restarts: the question is closed as not answered.
+- An answer does not reach the server: the topic says so and the question is asked again.
 - A tool server asks the person for input, or a question has a field the bot cannot read: the request is cancelled, the asker
   is told the chat cannot show it, the topic gets one line, and the turn goes on.
 
@@ -167,7 +168,7 @@ Modules ready for a later part, not wired yet:
   later readings, its close maybe still on the way. Reading the questions waits behind no other call: a person's message waits
   for that read (`checkIsWedgedOnQuestion`).
 - **Closing a form that failed.** An answer or a cancel goes again after a connection error; a repeat of an answer that was taken
-  reads the form's state and is no failure. An answer the server did not take is told. A cancel is made
+  reads the form's state and is no failure. An answer the server did not take is told and the question asked again. A cancel is made
   again after 1 s, 2 s, … 60 s until the server has the form closed, its line posted once: the asker waits for it.
 - **A tool server's form names no conversation** (`sessionID: "global"`): its line goes to the one topic of the folder whose
   running call is that server's (direct or inside `execute`), else to the one that works; with no single answer it is

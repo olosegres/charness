@@ -1046,6 +1046,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     return this.listOwnQuestions(session, forms);
   }
 
+  /** An answer the server did not take is told, and the question, open still, is asked again by the next reading of the forms. */
   answerQuestion(key: SessionKey, answers: string[][]): void {
     const session = this.sessions.get(keyToString(key));
     const question = session?.question;
@@ -1054,6 +1055,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       .catch((error: unknown) => {
         console.error('[OpenCode 2] the answer to a question was not taken:', error instanceof Error ? error.message : error);
         this.emit('error', key, error instanceof Error ? error : new Error(String(error)));
+        this.retryResync(session, error);
       });
   }
 

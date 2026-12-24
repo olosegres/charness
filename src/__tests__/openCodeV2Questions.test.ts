@@ -366,6 +366,22 @@ describe('the built-in question on OpenCode 2', () => {
     assert.match(seen.errors[0], /already settled/);
   });
 
+  test('an answer the server did not take is told, and the question is asked again until one is taken', async () => {
+    const heard = createAsking();
+    const sessionId = await startWork();
+    const formId = askQuestion(sessionId, [lexerField]);
+    await waitForQuestion(heard);
+    hold(fake.failCalls(replyRoute, 500, { count: 1 }));
+    adapter.answerQuestion?.(key, [['regex']]);
+    assert.equal((await waitForQuestion(heard, 2)).requestId, formId);
+    assert.equal(seen.errors.length, 1);
+    adapter.answerQuestion?.(key, [['regex']]);
+    assert.deepEqual(await waitForFormEnd(formId), { answer: { q0: 'regex' } });
+    await sleep(waitStepMs * 10);
+    assert.equal(heard.questions.length, 2);
+    assert.equal(seen.errors.length, 1);
+  });
+
   test('a rejection the server did not take is made again until it does; the question is not shown again', async () => {
     const heard = createAsking();
     const sessionId = await startWork();
