@@ -201,10 +201,6 @@ describe('the bot\'s tools and the shell of the OpenCode 2 backend on the real b
   for (const answer of ['tool', 'text'] as const) {
     test(`a message that joins a running turn is answered by the send tool, not by plain text (${answer})`, async () => {
       await adapter.startSession(key, folder);
-      let release = () => {};
-      const released = new Promise<void>((resolve) => {
-        release = resolve;
-      });
       let calls = 0;
       respond = (request) => {
         if (checkHasUserText(request, 'and this too?')) {
@@ -221,8 +217,6 @@ describe('the bot\'s tools and the shell of the OpenCode 2 backend on the real b
       await waitUntil(() => adapter.checkHasUnconsumedInput(key), 'the message waits');
       await sleep(quietMs);
       model.releaseHanging();
-      release();
-      await released;
       await waitForTurnEnd();
       assert.equal(remindersDue, answer === 'tool' ? 0 : 1);
       assert.equal(sent.length, answer === 'tool' ? 1 : 0);
