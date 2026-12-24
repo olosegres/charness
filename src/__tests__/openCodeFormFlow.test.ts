@@ -3,8 +3,8 @@
  * emits it (answered by button, by a bare number, by typed custom text — the tool gets the label; unrelated text on a field
  * without `custom` is no answer), a multi-field form (multiselect with labels ≠ values and min/max, string + options, boolean,
  * integer with min/max, string with a pattern, an optional field and Skip, a default, a hidden field, a `when` condition) whose
- * answer carries option VALUES and typed numbers and booleans, an invalid value that keeps the field pending, an external field,
- * and the set-aside decision (reply with the set-aside text where the field takes text, else cancel).
+ * answer carries option VALUES and typed numbers and booleans, an invalid value that keeps the field pending, and an external
+ * field.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -17,7 +17,6 @@ import {
   checkIsFormFieldActive,
   getCurrentFormField,
   getFormFieldView,
-  planFormSetAside,
   createFormProgress,
   type FormField,
   type FormProgress,
@@ -153,28 +152,5 @@ describe('a multi-field form', () => {
   test('an external field is shown as its link', () => {
     const external = createFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'login', type: 'external', url: 'https://auth.example.com/device' }] });
     assert.deepEqual(getFormFieldView(getCurrentFormField(external)!, external), { kind: 'external', url: 'https://auth.example.com/device' });
-  });
-});
-
-describe('the set-aside', () => {
-  const text = 'No answer in time — go on with your best judgement.';
-
-  test('a field that takes text gets the set-aside text; later fields their default, an optional one left out', () => {
-    const progress = createFormProgress({ id: 'f', sessionID: 's', fields: [
-      { key: 'q0', type: 'string', options: [{ value: 'a', label: 'a' }], custom: true },
-      { key: 'n', type: 'integer', default: 3 },
-      { key: 'note', type: 'string', required: false },
-    ] });
-    assert.deepEqual(planFormSetAside(progress, text), { kind: 'reply', answer: { q0: text, n: 3 } });
-  });
-
-  test('cancelled: a field that takes no text, a later required field with no default, a text its pattern refuses', () => {
-    assert.deepEqual(planFormSetAside(createFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'b', type: 'boolean' }] }), text), { kind: 'cancel' });
-    assert.deepEqual(planFormSetAside(createFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'q0', type: 'string' }, { key: 'n', type: 'integer' }] }), text), { kind: 'cancel' });
-    assert.deepEqual(planFormSetAside(createFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'branch', type: 'string', pattern: '^[a-z-]+$' }] }), text), { kind: 'cancel' });
-  });
-
-  test('the question tool\'s form takes the set-aside text', () => {
-    assert.deepEqual(planFormSetAside(createFormProgress(questionForm), text), { kind: 'reply', answer: { q0: text } });
   });
 });

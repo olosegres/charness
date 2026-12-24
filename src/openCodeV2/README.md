@@ -92,7 +92,7 @@ Built, on an instance with the activation file:
 Modules ready for a later part, not wired yet:
 
 - A tool server's request is to be asked field by field in the topic by `../utils/openCodeFormFlow.ts`: buttons, typed values
-  checked against the field, a bare number for option N, the set-aside after the question wait.
+  checked against the field, a bare number for option N.
 
 ## Mechanics
 

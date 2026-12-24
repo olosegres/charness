@@ -7,7 +7,7 @@
  *   string, no options → typed reply checked against format / pattern / minLength / maxLength
  *   multiselect        → toggle buttons + Done (minItems / maxItems); `custom` → typed text is added as a value
  *   boolean            → Yes / No            integer | number → typed, checked against minimum / maximum (integer: whole)
- *   external           → its link only (answered outside; set aside like any field)
+ *   external           → its link only (answered outside)
  *   hidden             → never asked (its default goes in)      `when` → evaluated against the answers so far
  *   required: false    → a Skip button                          default → preselected / shown as the suggested value
  *
@@ -315,28 +315,6 @@ export function buildFormAnswer(progress: FormProgress): Record<string, FormValu
 
 function checkIsFormValue(value: unknown): value is FormValue {
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || (Array.isArray(value) && value.every((entry) => typeof entry === 'string'));
-}
-
-/**
- * @description What to do when nobody answered within the question wait (rules of `utils/questionWaitPlan.ts`): a form whose
- * current field takes text gets `reply` — the set-aside text in that field, every later active field its default or left out
- * when optional; when a later required field has neither, or the current field takes no text, the form is cancelled (`DELETE
- * …?message=<set-aside text>`) and the agent goes on (with a `steer` prompt of the same text where cancelling ends its loop).
- */
-export function planFormSetAside(progress: FormProgress, setAsideText: string): { kind: 'reply'; answer: Record<string, FormValue> } | { kind: 'cancel' } {
-  const field = getCurrentFormField(progress);
-  // The text must also be a valid value of the field (a pattern, a format or a length may refuse it).
-  if (!field || !checkTakesText(field) || getStringInvalid(field, setAsideText) !== null) return { kind: 'cancel' };
-  let answers: Record<string, FormValue> = { ...progress.answers, [field.key]: setAsideText };
-  const skipped = [...progress.skipped];
-  let next = getCurrentFormField({ ...progress, answers, skipped });
-  while (next) {
-    if (checkIsFormValue(next.default)) answers = { ...answers, [next.key]: next.default };
-    else if (checkIsFormFieldSkippable(next)) skipped.push(next.key);
-    else return { kind: 'cancel' };
-    next = getCurrentFormField({ ...progress, answers, skipped });
-  }
-  return { kind: 'reply', answer: buildFormAnswer({ ...progress, answers, skipped }) };
 }
 
 /** @description Does a typed text answer `field` (a string field that is `custom` or has no options)? */
