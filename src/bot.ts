@@ -5395,7 +5395,7 @@ function armOutputRetry(key: SessionKey, q: OutputQueueState): void {
 /**
  * @description Group-path `finalizeInFlight`: land everything the topic's backlog holds — and the send under way — before the
  * caller posts what must come after it: a tool call's status frame, a question, an answer of `answer_request`, the messages of
- * `send_messages_to_user` (`landStreamedOutputOfThread`). Those go straight to the topic and would otherwise overtake the
+ * `send_messages_to_user`, the files of `send_file_to_user` (`landStreamedOutputOfThread`). Those go straight to the topic and would otherwise overtake the
  * text the agent streamed before them, which still waits out the debounce. Resolves once that text has settled
  * ({@link landGroupOutput}); a 429 leftover goes back to the head and the wait goes on until its retry lands it. A stop gives
  * the backlog its final attempt separately (`clearThreadQueues`).

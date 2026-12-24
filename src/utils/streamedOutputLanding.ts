@@ -1,6 +1,6 @@
 /**
  * @description The longest the bot waits for the text an agent streamed before a tool call to land in the topic before it posts
- * what the call asks for (its answer, its messages, its question). The landing may take as long as Telegram does — a long text
+ * what the call asks for (its answer, its messages, its files, its question). The landing may take as long as Telegram does — a long text
  * goes out in several paced messages — but a send that never finishes must not hold the agent's tool call, and with it its
  * turn, for ever: a misplaced answer is better than a stuck agent.
  */
