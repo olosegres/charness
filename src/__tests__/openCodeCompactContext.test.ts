@@ -259,6 +259,7 @@ describe('OpenCode context compaction', () => {
         if (request.urlPath.startsWith(`/session/${sessionId}/summarize`)) return server.summarize(adapter);
         if (request.method === 'DELETE') return server.deletePart === undefined ? true : server.deletePart();
         if (request.urlPath.startsWith(messagesPath)) return server.messages?.();
+        if (request.urlPath === `/session/${sessionId}`) return { id: sessionId };
         return undefined;
       });
       adapter['connectSse'] = () => {};
@@ -635,6 +636,48 @@ describe('OpenCode context compaction', () => {
         assert.deepEqual(listPosts(), ['summarize', 'abort', 'remove', 'prompt_async']);
         answerCall();
         getError(await getResultInTime(compaction));
+      });
+
+      describe('one the bot does not wait for', () => {
+        interface UnwatchedCompaction { adapter: OpenCodeAdapter; key: SessionKey; listChanges: () => string[] }
+
+        /** An idle server whose history holds the request of a compaction nobody finished. */
+        function createServerWithLeftRequest(): UnwatchedCompaction {
+          let isRequestStored = true;
+          const { adapter, key, calls } = createSlowServerAdapter({
+            status: () => ({}),
+            summarize: async () => true,
+            messages: () => (isRequestStored ? [createStoredRequest(requestMessageId, requestPartId)] : []),
+            deletePart: () => { isRequestStored = false; return true; },
+          });
+          const listChanges = (): string[] => calls.flatMap((call) => {
+            if (call.method === 'DELETE') return ['remove'];
+            return call.urlPath.includes('/prompt_async') ? ['prompt'] : [];
+          });
+          return { adapter, key, listChanges };
+        }
+
+        it('the bot restarted while it ran: the first prompt of the resumed conversation removes what is left of it, the next one does not look again', async () => {
+          const { adapter, key, listChanges } = createServerWithLeftRequest();
+          adapter['sessions'].clear();
+          adapter['ensureServerForSession'] = async () => {};
+          await adapter.resumeSession(key, workDir, sessionId);
+          assert.deepEqual(listChanges(), []);
+          adapter.sendInput(key, 'first');
+          await wait(pollMs);
+          adapter.sendInput(key, 'second');
+          await wait(pollMs);
+          assert.deepEqual(listChanges(), ['remove', 'prompt', 'prompt']);
+          assert.equal(adapter['sessionIdsWithPendingCompaction'].size, 0);
+        });
+
+        it('its summary failed after the bot had stopped waiting: the next prompt removes what is left of it', async () => {
+          const { adapter, key, listChanges } = createServerWithLeftRequest();
+          feedFailedSummary(adapter, { name: 'MessageAbortedError', data: { message: 'Aborted' } });
+          adapter.sendInput(key, 'next');
+          await wait(pollMs);
+          assert.deepEqual(listChanges(), ['remove', 'prompt']);
+        });
       });
 
       it('a prompt that waited goes nowhere when its conversation gave way to a new one meanwhile', async () => {

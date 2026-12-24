@@ -3750,6 +3750,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
       this.detachDuplicateSessionOwners(k, session.sessionId);
       this.sessions.set(k, session);
+      // Nobody watched the conversation until now: a compaction may have been cut off meanwhile, e.g. the bot restarted during it.
+      this.sessionIdsWithPendingCompaction.add(session.sessionId);
       this.connectSse(key);
       // Ready BEFORE model resolution (B18): a busy server can stall GET /config
       // for tens of seconds; the topic must not wait on it for the reattach
@@ -5629,8 +5631,10 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // question-cancel / `/esc` / provider-retry interrupt is ours, not a fault).
     if (info.error) {
       const errorMsg = getOpenCodeErrorMessage(info.error);
-      if (session.isBotCompactionInFlight && isParentAssistantMessage && info.summary === true) {
-        session.botCompactionOutcome = { isCompleted: false, reason: errorMsg };
+      if (isParentAssistantMessage && info.summary === true) {
+        // Also one the bot does not wait for: started before a restart of the bot, or by OpenCode itself.
+        this.sessionIdsWithPendingCompaction.add(session.sessionId);
+        if (session.isBotCompactionInFlight) session.botCompactionOutcome = { isCompleted: false, reason: errorMsg };
       }
       if (checkIsOpenCodeAbortError(errorMsg)) {
         console.log(`[OpenCode] Swallowed bot-issued abort (message.error "Aborted") for ${keyToString(key)}`);
