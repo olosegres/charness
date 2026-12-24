@@ -5,6 +5,7 @@
 import { Markup, type Context } from 'telegraf';
 import { getAdapter, getOpenCodeProfileAdapter, getThreadAdapter } from '../../../adapters/createAdapter';
 import { openCodeAdapterName } from '../../../adapters/adapterNames';
+import { AgentBackendNoticeError } from '../../../adapters/backendUnavailableError';
 import type { AgentAdapter, EffortSetOutcome } from '../../../types';
 import type { SessionKey } from '../../../sessionKey';
 import { keyToString } from '../../../sessionKey';
@@ -693,7 +694,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await replyToThread(key, t('disconnect.unsupported_backend'));
       return;
     }
-    const catalog = await getModelCatalog(key, adapter);
+    const catalog = await getModelCatalog(key, adapter, (notice) => replyToThread(key, notice));
+    if (catalog === null) return;
     if (catalog.providers.length === 0) {
       await replyToThread(key, t('disconnect.no_providers'));
       return;
@@ -725,15 +727,26 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    * and both adapters cache the underlying lookup.
    *
    * A backend without `getAvailableModels` (or a failing one) yields an empty
-   * catalog, which the caller turns into the "set it manually" notice.
+   * catalog, which the caller turns into the "set it manually" notice. One that
+   * has its own line for why it cannot serve the topic (a wrong OpenCode server)
+   * gets that line said through `sayNotice` instead, and the answer is `null`:
+   * nothing more to show.
    */
-  async function getModelCatalog(key: SessionKey, adapter: AgentAdapter): Promise<ModelCatalog> {
+  async function getModelCatalog(
+    key: SessionKey,
+    adapter: AgentAdapter,
+    sayNotice: (notice: string) => Promise<unknown>,
+  ): Promise<ModelCatalog | null> {
     let models: string[] = [];
     if (adapter.getAvailableModels) {
       try {
         models = await adapter.getAvailableModels(getTopicWorkDir(key));
       } catch (e) {
         console.error('[Bot] getAvailableModels:', e);
+        if (e instanceof AgentBackendNoticeError) {
+          await sayNotice(e.notice);
+          return null;
+        }
       }
     }
     // Claude reports slash-less aliases (`sonnet`, `opus`, …) — they group under
@@ -828,7 +841,11 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    */
   async function showModelPicker(key: SessionKey, adapter: AgentAdapter): Promise<void> {
     const current = getCurrentModelLabel(adapter, key);
-    const catalog = await getModelCatalog(key, adapter);
+    const catalog = await getModelCatalog(key, adapter, (notice) => replyToThread(key, notice));
+    if (catalog === null) {
+      clearModelPagePick(key);
+      return;
+    }
     if (catalog.providers.length === 0) {
       clearModelPagePick(key);
       await replyToThread(key, t('model.none_available', { current }));
@@ -850,10 +867,11 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     await replyToThread(key, render.text, render.keyboard);
   }
 
-  /** Re-render the provider level in place (after a hide/show toggle or «back»). */
+  /** Re-render the provider level in place (after a hide/show toggle or «back»): the tap is answered already, so a notice is a message. */
   async function refreshModelProviderLevel(ctx: Context, key: SessionKey): Promise<void> {
     const adapter = getThreadAdapter(key);
-    const catalog = await getModelCatalog(key, adapter);
+    const catalog = await getModelCatalog(key, adapter, (notice) => replyToThread(key, notice));
+    if (catalog === null) return;
     const render = buildModelProviderRender(
       catalog,
       getCurrentModelLabel(adapter, key),
@@ -870,7 +888,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    */
   async function refreshRecentModelsLevel(ctx: Context, key: SessionKey): Promise<void> {
     const adapter = getThreadAdapter(key);
-    const catalog = await getModelCatalog(key, adapter);
+    const catalog = await getModelCatalog(key, adapter, (notice) => replyToThread(key, notice));
+    if (catalog === null) return;
     const render = buildRecentModelsRender(
       getRecentModelsForPicker(adapter, catalog),
       getCurrentModelLabel(adapter, key),
@@ -1111,7 +1130,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       const key = await authoriseContext(ctx);
       if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
       const adapter = getThreadAdapter(key);
-      const catalog = await getModelCatalog(key, adapter);
+      const catalog = await getModelCatalog(key, adapter, (notice) => answerWithWholeText(ctx, key, notice));
+      if (catalog === null) return;
       const render = buildModelPageRender(
         catalog,
         Number(ctx.match[1]),
@@ -1134,7 +1154,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         await ctx.answerCbQuery(t('cb.not_supported', { label: adapter.label }));
         return;
       }
-      const catalog = await getModelCatalog(key, adapter);
+      const catalog = await getModelCatalog(key, adapter, (notice) => answerWithWholeText(ctx, key, notice));
+      if (catalog === null) return;
       const providerIndex = Number(ctx.match[1]);
       const modelIndex = Number(ctx.match[2]);
       const provider = catalog.providers[providerIndex];
@@ -1190,7 +1211,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         await ctx.answerCbQuery(t('cb.not_supported', { label: adapter.label }));
         return;
       }
-      const catalog = await getModelCatalog(key, adapter);
+      const catalog = await getModelCatalog(key, adapter, (notice) => answerWithWholeText(ctx, key, notice));
+      if (catalog === null) return;
       const modelId = getRecentModelPick(
         getRecentModelsForPicker(adapter, catalog),
         { index: Number(ctx.match[1]), identity: ctx.match[2] },
@@ -1214,7 +1236,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     bot.action(providerHideCallbackRe, async (ctx) => {
       const key = await authoriseContext(ctx);
       if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-      const catalog = await getModelCatalog(key, getThreadAdapter(key));
+      const catalog = await getModelCatalog(key, getThreadAdapter(key), (notice) => answerWithWholeText(ctx, key, notice));
+      if (catalog === null) return;
       const provider = catalog.providers[Number(ctx.match[1])];
       if (provider === undefined) { await ctx.answerCbQuery(t('cb.model_provider_gone')); return; }
       await getState().setModelProviderHidden(provider, true);
@@ -1225,7 +1248,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     bot.action(providerShowCallbackRe, async (ctx) => {
       const key = await authoriseContext(ctx);
       if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-      const catalog = await getModelCatalog(key, getThreadAdapter(key));
+      const catalog = await getModelCatalog(key, getThreadAdapter(key), (notice) => answerWithWholeText(ctx, key, notice));
+      if (catalog === null) return;
       const provider = catalog.providers[Number(ctx.match[1])];
       if (provider === undefined) { await ctx.answerCbQuery(t('cb.model_provider_gone')); return; }
       await getState().setModelProviderHidden(provider, false);

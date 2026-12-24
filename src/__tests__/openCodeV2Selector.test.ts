@@ -17,9 +17,12 @@ import { AgentBackendNoticeError } from '../adapters/backendUnavailableError';
 import { getAdapter, getOpenCodeProfileAdapter, setThreadAdapter } from '../adapters/createAdapter';
 import { createDisplayModes } from '../connectors/telegram/commands/displayModes';
 import { createModelProviders } from '../connectors/telegram/commands/modelProviders';
+import { t } from '../i18n';
 import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { readOpenCodeV2Activation } from '../openCodeV2/selectOpenCodeVersion';
+import { modelPickerBackCallback } from '../utils/modelPickerPlan';
+import { recentModelsOpenCallback } from '../utils/modelRecentPlan';
 import { createCommandHarness, type CommandHarness } from './commandModuleHarness';
 import { projectRoot, readProjectCompilerOptions, walkImportGraph } from './importGraphKit';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
@@ -74,6 +77,7 @@ describe('an instance moved to OpenCode 2', () => {
   let fake: FakeOpenCodeV2Server;
   let harness: CommandHarness;
   let folder = '';
+  const awaitingModelSelection = new Set<string>();
 
   before(async () => {
     folder = fs.mkdtempSync(path.join(root, 'project-'));
@@ -86,7 +90,7 @@ describe('an instance moved to OpenCode 2', () => {
     const modelProviders = createModelProviders({
       ...harness.core,
       getTopicWorkDir: () => folder,
-      awaitingModelSelection: new Set(),
+      awaitingModelSelection,
       awaitingSessionSelection: new Set(),
       awaitingFolderName: new Set(),
       threadModelLists: new Map(),
@@ -99,6 +103,7 @@ describe('an instance moved to OpenCode 2', () => {
       getInstanceSettingsPath: () => path.join(root, 'settings.json'),
     });
     modelProviders.registerModelCommands();
+    modelProviders.registerModelCallbacks();
     const displayModes = createDisplayModes(harness.core);
     displayModes.registerDisplayModeCommands();
   });
@@ -126,6 +131,37 @@ describe('an instance moved to OpenCode 2', () => {
     assert.ok(harness.getKeyboardLabels(picker).flat().includes('gpt-5.4'));
     assert.equal(fake.requests.filter((request) => request.path === '/api/model').at(-1)?.query['location[directory]'], folder);
     assert.deepEqual(fake.unhandled, []);
+  });
+
+  test('/model and its buttons name a wrong server instead of «no models available»', async () => {
+    await harness.runCommand('model');
+    const picker = harness.replies.at(-1)?.messageId;
+    assert.ok(picker);
+    assert.equal(awaitingModelSelection.size, 1, 'precondition: a bare digit picks from the page');
+    const line = t('openCodeServer.wrongVersionNotice', { version: pinnedOpenCodeV2Version, found: '9.9.9' });
+    fake.setVersion('9.9.9');
+    try {
+      await harness.runCommand('model');
+      assert.equal(harness.replies.at(-1)?.text, line);
+      assert.equal(awaitingModelSelection.size, 0, 'no page is shown, so a bare digit is an ordinary prompt');
+
+      for (const button of ['mdlp_0_0', 'mdlhide_0', 'mdlshow_0']) {
+        const answersBefore = harness.fakeTelegram.callbackAnswers.length;
+        const repliesBefore = harness.replies.length;
+        await harness.tapButton(picker, button);
+        assert.deepEqual(harness.fakeTelegram.callbackAnswers.slice(answersBefore), [line], button);
+        assert.equal(harness.replies.length, repliesBefore, `${button}: the toast says it`);
+      }
+      assert.deepEqual(harness.state.getHiddenModelProviders(), []);
+      // These two are answered before the list is read, so the line is a message.
+      for (const button of [modelPickerBackCallback, recentModelsOpenCallback]) {
+        const repliesBefore = harness.replies.length;
+        await harness.tapButton(picker, button);
+        assert.deepEqual(harness.replies.slice(repliesBefore).map((reply) => reply.text), [line], button);
+      }
+    } finally {
+      fake.setVersion(pinnedOpenCodeV2Version);
+    }
   });
 
   test('the display commands keep their preference', async () => {

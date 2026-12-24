@@ -8,7 +8,7 @@
  *   → `/opencode` in a new topic and a prompt in the old one say what is not built yet, `/c` and `/sessions` too; the old
  *     conversation is not taken for lost
  *   → `/model` lists the OpenCode 2 server's models of the topic's folder
- *   → another program behind the server's URL: the topic is told which version it found
+ *   → another version behind the server's URL: a start and `/model` tell the topic which one was found
  *
  * What the unit tests cover instead: which file selects which backend and the adapter's members (`openCodeV2Selector.test.ts`,
  * `openCodeV2Adapter.test.ts`), the bot's own server with the real binary (`openCodeV2Harness/openCodeV2ServerLive.test.ts`).
@@ -178,6 +178,8 @@ describe('an instance moved to OpenCode 2 end to end: built charness, fake Bot A
   it('another version behind the URL: the topic is told what was found', async () => {
     fakeOpenCodeV2.setVersion('9.9.9');
     const line = enDict['openCodeServer.wrongVersionNotice'].replace('{version}', pinnedOpenCodeV2Version).replace('{found}', '9.9.9');
-    await createDriver(newTopic.threadId).sendAndAwaitReply('/opencode', line);
+    const topic = createDriver(newTopic.threadId);
+    await topic.sendAndAwaitReply('/opencode', line);
+    await topic.sendAndAwaitReply('/model', line);
   });
 });
