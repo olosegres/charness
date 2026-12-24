@@ -529,6 +529,7 @@ export const ukDict: Record<string, string> = {
   'rename_session.failed': '⚠️ Не вдалося перейменувати сесію: {reason}',
 
   'compact.started': '🧹 Стискаю контекст сесії — агент продовжить із короткого підсумку.',
+  'compact.still_running': '🧹 Контекст сесії ще стискається.',
   'compact.done': '✅ Контекст стиснуто.',
   'compact.done_tokens': '✅ Контекст стиснуто: {pre} → {post} токенів.',
   'compact.summaryHeader': '📄 Підсумок після стиснення:',

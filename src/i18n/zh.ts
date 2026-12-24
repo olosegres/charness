@@ -523,6 +523,7 @@ export const zhDict: Record<string, string> = {
   'rename_session.failed': '⚠️ 重命名会话失败：{reason}',
 
   'compact.started': '🧹 正在压缩会话上下文 — 代理将基于摘要继续。',
+  'compact.still_running': '🧹 会话上下文仍在压缩中。',
   'compact.done': '✅ 上下文已压缩。',
   'compact.done_tokens': '✅ 上下文已压缩：{pre} → {post} tokens。',
   'compact.summaryHeader': '📄 压缩摘要：',

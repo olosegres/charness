@@ -527,6 +527,7 @@ export const ruDict: Record<string, string> = {
   'rename_session.failed': '⚠️ Не удалось переименовать сессию: {reason}',
 
   'compact.started': '🧹 Сжимаю контекст сессии — агент продолжит с краткой выжимки.',
+  'compact.still_running': '🧹 Контекст сессии ещё сжимается.',
   'compact.done': '✅ Контекст сжат.',
   'compact.done_tokens': '✅ Контекст сжат: {pre} → {post} токенов.',
   'compact.summaryHeader': '📄 Выжимка после сжатия:',

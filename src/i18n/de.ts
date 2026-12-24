@@ -523,6 +523,7 @@ export const deDict: Record<string, string> = {
   'rename_session.failed': '⚠️ Session konnte nicht umbenannt werden: {reason}',
 
   'compact.started': '🧹 Der Session-Kontext wird komprimiert — der Agent macht mit der Zusammenfassung weiter.',
+  'compact.still_running': '🧹 Der Session-Kontext wird noch komprimiert.',
   'compact.done': '✅ Kontext komprimiert.',
   'compact.done_tokens': '✅ Kontext komprimiert: {pre} → {post} Tokens.',
   'compact.summaryHeader': '📄 Zusammenfassung der Komprimierung:',

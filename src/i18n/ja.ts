@@ -523,6 +523,7 @@ export const jaDict: Record<string, string> = {
   'rename_session.failed': '⚠️ セッション名の変更に失敗: {reason}',
 
   'compact.started': '🧹 セッションのコンテキストを圧縮中 — エージェントは要約から続行します。',
+  'compact.still_running': '🧹 セッションのコンテキストはまだ圧縮中です。',
   'compact.done': '✅ コンテキストを圧縮しました。',
   'compact.done_tokens': '✅ コンテキストを圧縮しました: {pre} → {post} トークン。',
   'compact.summaryHeader': '📄 圧縮の要約:',

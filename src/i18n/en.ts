@@ -527,6 +527,7 @@ export const enDict: Record<string, string> = {
   'rename_session.failed': '⚠️ Failed to rename the session: {reason}',
 
   'compact.started': '🧹 Compacting the session context — the agent continues from the summary.',
+  'compact.still_running': '🧹 The session context is still being compacted.',
   'compact.done': '✅ Context compacted.',
   'compact.done_tokens': '✅ Context compacted: {pre} → {post} tokens.',
   'compact.summaryHeader': '📄 Compaction summary:',

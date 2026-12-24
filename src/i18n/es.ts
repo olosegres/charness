@@ -523,6 +523,7 @@ export const esDict: Record<string, string> = {
   'rename_session.failed': '⚠️ Error al renombrar la sesión: {reason}',
 
   'compact.started': '🧹 Compactando el contexto de la sesión: el agente continúa a partir del resumen.',
+  'compact.still_running': '🧹 El contexto de la sesión todavía se está compactando.',
   'compact.done': '✅ Contexto compactado.',
   'compact.done_tokens': '✅ Contexto compactado: {pre} → {post} tokens.',
   'compact.summaryHeader': '📄 Resumen de la compactación:',

@@ -523,6 +523,7 @@ export const hiDict: Record<string, string> = {
   'rename_session.failed': '⚠️ सत्र का नाम बदलने में विफल: {reason}',
 
   'compact.started': '🧹 सत्र का संदर्भ संक्षिप्त किया जा रहा है — एजेंट सारांश से आगे बढ़ेगा।',
+  'compact.still_running': '🧹 सत्र का संदर्भ अभी भी संक्षिप्त किया जा रहा है।',
   'compact.done': '✅ संदर्भ संक्षिप्त कर दिया गया।',
   'compact.done_tokens': '✅ संदर्भ संक्षिप्त कर दिया गया: {pre} → {post} टोकन।',
   'compact.summaryHeader': '📄 संक्षेपण का सारांश:',

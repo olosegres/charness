@@ -458,37 +458,39 @@ export function createCompaction(ports: CompactionPorts) {
    * existing keep-alive rule self-stop on the loader's next tick, whereas an explicit
    * stop here could kill a loader a CONCURRENT prompt had armed.
    *
-   * `checkIsConversationOver` is the caller's when it did something before that takes time: a conversation that ended meanwhile is
-   * not compacted, nor is the one that took its place.
+   * One compaction per topic: a second one is refused before it announces or marks anything, for only the one that took the mark
+   * ({@link threadsCompacting}) may drop it, or the rest of the running one would count as the agent's turn. `announceStart` runs under
+   * the mark, before the compaction: a conversation that ended while it ran is not compacted, nor is the one that took its place.
    */
   async function runThreadCompaction(
     key: SessionKey,
-    opts: { withClosingSection: boolean },
-    checkIsConversationOver: () => boolean = createConversationOverCheck(key),
+    opts: { withClosingSection: boolean; announceStart?: () => Promise<void> },
   ): Promise<ThreadCompactionResult> {
-    if (checkIsConversationOver()) return conversationOverResult;
-    const adapter = getThreadAdapter(key);
-    if (!adapter.checkIsActive(key)) return { ok: false, error: t('compact.start_agent_first') };
-    const route = getThreadCompactRoute(key);
-    if (route === 'notSupported') {
-      return { ok: false, error: t('compact.unsupported_backend', { label: adapter.label }) };
-    }
-
-    // D3: every bot-issued compaction carries the maximally-complete-summary
-    // guidance (baked in the OpenCode fork, appended for the Claude backends), plus
-    // the F2 closing-section directive when requested.
-    const isSelfReviewEnabled = getState().checkIsCompactSelfReviewEnabled(key);
-    const instruction = await getCompactionInstruction(adapter, key, { withClosingSection: opts.withClosingSection, isWithInstructionGaps: isSelfReviewEnabled });
-
-    if (checkIsConversationOver()) return conversationOverResult;
-
     const kStr = keyToString(key);
+    if (threadsCompacting.has(kStr)) return { ok: false, error: t('compact.still_running') };
     threadsCompacting.add(kStr);
-    // S3: `threadsCompacting` is set FIRST, so the loader's very first keep-alive
-    // check already sees the compaction and cannot self-stop on a topic that is
-    // otherwise idle (which is exactly what a compacting OpenCode session looks like).
-    if (checkIsTelegramKey(key)) startTypingLoader(key); // a tracker issue has no topic to show typing in (R6)
+    const checkIsConversationOver = createConversationOverCheck(key);
     try {
+      await opts.announceStart?.();
+      if (checkIsConversationOver()) return conversationOverResult;
+      const adapter = getThreadAdapter(key);
+      if (!adapter.checkIsActive(key)) return { ok: false, error: t('compact.start_agent_first') };
+      const route = getThreadCompactRoute(key);
+      if (route === 'notSupported') {
+        return { ok: false, error: t('compact.unsupported_backend', { label: adapter.label }) };
+      }
+
+      // D3: every bot-issued compaction carries the maximally-complete-summary
+      // guidance (baked in the OpenCode fork, appended for the Claude backends), plus
+      // the F2 closing-section directive when requested.
+      const isSelfReviewEnabled = getState().checkIsCompactSelfReviewEnabled(key);
+      const instruction = await getCompactionInstruction(adapter, key, { withClosingSection: opts.withClosingSection, isWithInstructionGaps: isSelfReviewEnabled });
+      if (checkIsConversationOver()) return conversationOverResult;
+
+      // S3: `threadsCompacting` was set FIRST, so the loader's very first keep-alive
+      // check already sees the compaction and cannot self-stop on a topic that is
+      // otherwise idle (which is exactly what a compacting OpenCode session looks like).
+      if (checkIsTelegramKey(key)) startTypingLoader(key); // a tracker issue has no topic to show typing in (R6)
       if (route === 'forwardToAgent') {
         // tmux Claude: its TUI parses `/compact [instruction]` natively. Best-effort —
         // there is no completion signal to await, so no closing-section read here.
@@ -564,28 +566,32 @@ export function createCompaction(ports: CompactionPorts) {
     // the compaction runs, and fails, silently there — the failure is in the log.
     const isInTopic = checkIsTelegramKey(key);
     const isNarrated = route === 'adapterCompact' && isInTopic;
-    const checkIsConversationOver = createConversationOverCheck(key);
-    // The START notice also needs the session to be live (pure rule): the seam refuses
-    // a dead session as its first act, and a "compacting…" ahead of that refusal is a
-    // promise the very next message retracts. The seam still re-checks, so a session
-    // lost right afterwards just reports the failure as before.
-    if (isInTopic && checkShouldAnnounceCompactionStart({ route, isSessionActive: getThreadAdapter(key).checkIsActive(key) })) {
-      await replyToThread(key, t('compact.started'));
-    }
+    const announceStart = async (): Promise<void> => {
+      // The START notice also needs the session to be live (pure rule): the seam refuses
+      // a dead session right after it, and a "compacting…" ahead of that refusal is a
+      // promise the very next message retracts. The seam still re-checks, so a session
+      // lost right afterwards just reports the failure as before.
+      if (isInTopic && checkShouldAnnounceCompactionStart({ route, isSessionActive: getThreadAdapter(key).checkIsActive(key) })) {
+        await replyToThread(key, t('compact.started'));
+      }
+    };
 
     // No closing section: the operator is right here, so there is nothing to recap
     // to a future reader of the topic.
-    const result = await runThreadCompaction(key, { withClosingSection: false }, checkIsConversationOver);
+    const result = await runThreadCompaction(key, { withClosingSection: false, announceStart });
     await tellNarratedCompactionResult(key, result, { isNarrated, logTag });
   }
 
   /**
    * @description A compaction asked for before the bot restarted, or put off, and ending now (the adapters'
    * `compactionRecovered`): the topic was told it started, so it is told how it ends, unless its conversation ended first.
+   *
+   * It holds the topic's compaction mark like one asked for now, but leaves a mark it found there to the one that set it.
    */
   async function narrateRecoveredCompaction(key: SessionKey, outcome: Promise<CompactionResult>): Promise<void> {
     const kStr = keyToString(key);
     const checkIsConversationOver = createConversationOverCheck(key);
+    const isMarkOwn = !threadsCompacting.has(kStr);
     threadsCompacting.add(kStr);
     if (checkIsTelegramKey(key)) startTypingLoader(key);
     let result: ThreadCompactionResult;
@@ -593,7 +599,7 @@ export function createCompaction(ports: CompactionPorts) {
       const compaction = await outcome;
       result = await readCompactionReport(key, compaction, { isSelfReviewEnabled: getState().checkIsCompactSelfReviewEnabled(key), checkIsConversationOver });
     } finally {
-      threadsCompacting.delete(kStr);
+      if (isMarkOwn) threadsCompacting.delete(kStr);
     }
     await tellNarratedCompactionResult(key, result, { isNarrated: checkIsTelegramKey(key), logTag: 'compact-recovered' });
   }
@@ -2030,6 +2036,7 @@ export function createCompaction(ports: CompactionPorts) {
       return;
     }
     deferredCompactionArmed.delete(kStr);
+    if (threadsCompacting.has(kStr)) return; // it is being compacted right now, which is what the agent asked for
     // §1.3: the agent only calls `compact_conversation` because the operator asked
     // it to, so the operator IS present and waiting — this compaction is narrated
     // exactly like the manual one (it used to post nothing at all). The shared body

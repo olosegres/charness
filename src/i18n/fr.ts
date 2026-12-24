@@ -523,6 +523,7 @@ export const frDict: Record<string, string> = {
   'rename_session.failed': '⚠️ Échec du renommage de la session : {reason}',
 
   'compact.started': '🧹 Compactage du contexte de la session — l\'agent continue à partir du résumé.',
+  'compact.still_running': '🧹 Le contexte de la session est encore en cours de compactage.',
   'compact.done': '✅ Contexte compacté.',
   'compact.done_tokens': '✅ Contexte compacté : {pre} → {post} tokens.',
   'compact.summaryHeader': '📄 Résumé du compactage :',

@@ -523,6 +523,7 @@ export const ptDict: Record<string, string> = {
   'rename_session.failed': '⚠️ Falha ao renomear a sessão: {reason}',
 
   'compact.started': '🧹 A compactar o contexto da sessão — o agente continua a partir do resumo.',
+  'compact.still_running': '🧹 O contexto da sessão ainda está a ser compactado.',
   'compact.done': '✅ Contexto compactado.',
   'compact.done_tokens': '✅ Contexto compactado: {pre} → {post} tokens.',
   'compact.summaryHeader': '📄 Resumo da compactação:',

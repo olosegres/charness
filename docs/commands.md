@@ -1012,7 +1012,7 @@ Forwarded to the agent (Claude wipes context; OpenCode plain text) — not a bot
 
 ### `/compact`
 
-Compact the agent's context — a real, confirmed compaction on OpenCode and on the default (stream) Claude backend; the tmux Claude backend has the literal command forwarded (its TUI compacts); terminal: not supported. While it runs, a bare [`/limits`](#limits), `/status`, `/whoami` or `/help` still answers; any other message waits for it. On OpenCode it waits for 30 seconds at most, so `/esc` can stop a slow compaction; a prompt sent after that is read once the compaction is over. However long the model takes, the compaction is called failed only when it failed.
+Compact the agent's context — a real, confirmed compaction on OpenCode and on the default (stream) Claude backend; the tmux Claude backend has the literal command forwarded (its TUI compacts); terminal: not supported. While it runs, a bare [`/limits`](#limits), `/status`, `/whoami` or `/help` still answers; any other message waits for it. On OpenCode it waits for 30 seconds at most, so `/esc` can stop a slow compaction; a prompt sent after that is read once the compaction is over, and another `/compact` is told that the context is still being compacted. However long the model takes, the compaction is called failed only when it failed.
 
 ### `/compact_on_idle`
 

@@ -523,6 +523,7 @@ export const uzDict: Record<string, string> = {
   'rename_session.failed': '⚠️ Seans nomini o‘zgartirib bo‘lmadi: {reason}',
 
   'compact.started': '🧹 Seans konteksti siqilmoqda — agent qisqa mazmundan davom etadi.',
+  'compact.still_running': '🧹 Seans konteksti hali siqilmoqda.',
   'compact.done': '✅ Kontekst siqildi.',
   'compact.done_tokens': '✅ Kontekst siqildi: {pre} → {post} token.',
   'compact.summaryHeader': '📄 Siqish xulosasi:',

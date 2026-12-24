@@ -263,6 +263,75 @@ describe('the self-review section of a compaction summary, through the compactio
     });
   });
 
+  describe('a second compaction is asked for while one runs', () => {
+    it('`/compact` again: one line says the first still runs, and the topic stays marked as compacting until that one ends', async () => {
+      adapter.name = openCodeAdapterName;
+      const compactionEnd = createDeferredFlag();
+      adapter.compactionEnd = compactionEnd.promise;
+      await harness.runCommand('compact');
+      await harness.runCommand('compact');
+      assert.deepEqual(getReplyTexts(), [enDict['compact.started'], enDict['compact.still_running']], 'no second start line, no failure');
+      assert.equal(compaction.checkIsThreadCompacting(key), true, 'its summary is still no turn, and the topic still shows work');
+      compactionEnd.resolve();
+      await waitUntil('the completion notice', () => getReplyTexts().length === 3);
+      assert.equal(adapter.compactions, 1);
+      assert.equal(compaction.checkIsThreadCompacting(key), false);
+    });
+
+    it('`/compact` again while the first one\'s start line still waits to be sent: the same', async () => {
+      adapter.name = openCodeAdapterName;
+      const startLineSent = createDeferredFlag();
+      holdReplies = startLineSent.promise;
+      const first = harness.runCommand('compact');
+      await waitUntil('the start line', () => getReplyTexts().length === 1);
+      const second = harness.runCommand('compact');
+      await waitUntil('the second answer', () => getReplyTexts().length === 2);
+      startLineSent.resolve();
+      await Promise.all([first, second]);
+      assert.deepEqual(getReplyTexts().slice(0, 2), [enDict['compact.started'], enDict['compact.still_running']]);
+      assert.equal(adapter.compactions, 1);
+    });
+
+    it('`/compact` while one taken up after a bot restart still runs: the same line, and that one ends as usual', async () => {
+      const compactionEnd = createDeferredFlag();
+      const told = compaction.narrateRecoveredCompaction(key, compactionEnd.promise.then(() => ({ ok: true, preTokens: null, postTokens: null })));
+      await harness.runCommand('compact');
+      assert.deepEqual(getReplyTexts(), [enDict['compact.still_running']]);
+      assert.equal(adapter.compactions, 0);
+      compactionEnd.resolve();
+      await told;
+      assert.deepEqual(getReplyTexts(), [enDict['compact.still_running'], enDict['compact.done']]);
+      assert.equal(compaction.checkIsThreadCompacting(key), false);
+    });
+
+    it('one taken up while another holds the mark leaves it in place when it ends', async () => {
+      adapter.name = openCodeAdapterName;
+      const compactionEnd = createDeferredFlag();
+      adapter.compactionEnd = compactionEnd.promise;
+      await harness.runCommand('compact');
+      await compaction.narrateRecoveredCompaction(key, Promise.resolve({ ok: false, error: 'the server is gone', isPostponed: true }));
+      assert.equal(compaction.checkIsThreadCompacting(key), true, 'the running one is not over');
+      compactionEnd.resolve();
+      await waitUntil('the completion notice', () => getReplyTexts().length === 2);
+      assert.equal(compaction.checkIsThreadCompacting(key), false);
+    });
+
+    it('the one the agent armed earlier is dropped without a line: nobody asked twice', async () => {
+      adapter.name = openCodeAdapterName;
+      const compactionEnd = createDeferredFlag();
+      adapter.compactionEnd = compactionEnd.promise;
+      await harness.runCommand('compact');
+      compaction.armDeferredCompaction(key);
+      await waitUntil('the armed one to be looked at', () => !compaction.checkIsDeferredCompactionArmed(key));
+      await new Promise((resolve) => setTimeout(resolve, waitStepMs));
+      assert.deepEqual(getReplyTexts(), [enDict['compact.started']]);
+      assert.equal(compaction.checkIsThreadCompacting(key), true);
+      compactionEnd.resolve();
+      await waitUntil('the completion notice', () => getReplyTexts().length === 2);
+      assert.equal(adapter.compactions, 1);
+    });
+  });
+
   describe('the conversation ends while its compaction runs (`/new`, `/quit`, another backend, a process that died)', () => {
     /** Start the compaction the agent asked for: nothing holds the topic's next messages meanwhile. */
     async function startAgentAskedCompaction(): Promise<void> {
