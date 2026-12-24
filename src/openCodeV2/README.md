@@ -129,6 +129,8 @@ Built, on an instance with the activation file:
   with a compaction waiting behind it stops the turn only: the compaction starts.
 - A slow `/compact` holds the topic's next messages for 30 s at most. After that Esc stops it («compaction stopped», once), and a
   message goes to the server, which reads it when the compaction is over. The message after one that was stopped or refused is answered.
+- A second `/compact` while one runs is told that the context is still being compacted. `/new`, `/quit` or a change of the backend in
+  the middle of one ends it, also after a restart of the bot: the topic hears no more of it.
 - A compaction is reported as failed only when it failed, after two more tries; one the person stopped says it was stopped; with
   no end after 15 minutes one line says it has not finished. With nothing new since the last one, or
   a model the server refuses, `/compact` says so at once.
@@ -166,8 +168,8 @@ Built, on an instance with the activation file:
 | `client.ts` | The `/api/*` client. |
 
 - **V1 is left as it is** (`../adapters/openCodeAdapter.ts`, its profile server, plugin, fake and flows) until it is deleted. The V2
-  class follows it through `main`'s `cfc79162`. Each further step of the build starts with
-  `git log cfc79162..origin/main -- src/adapters/openCodeAdapter.ts`, carries those changes over and moves the mark.
+  class follows it through «after a stopped or failed /compact on OpenCode the next message got no answer» (TGC-101). Each further step of the
+  build starts with `git log -- src/adapters/openCodeAdapter.ts` down to that commit, carries the newer changes over and moves the mark.
 - **A prompt's record** `{sessionId, messageId, text, isParked, isNote, isFromPerson}` is saved before its POST and dropped when its
   turn ends or the server refuses it: a 4xx, those about the credential, a right, a deadline or the pace apart; the end of the
   conversation drops them all. After a reconnect, on a resume and after a call that failed any other way, and before any

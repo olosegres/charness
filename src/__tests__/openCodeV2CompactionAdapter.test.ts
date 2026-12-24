@@ -147,7 +147,7 @@ describe('OpenCode 2 compaction in the backend', () => {
     await start();
     compact();
     await waitForCompactCall();
-    assert.deepEqual(await adapter.compactContext(key), { ok: false, error: t('compact.busy') });
+    assert.deepEqual(await adapter.compactContext(key), { ok: false, error: t('compact.still_running') });
     assert.equal(getCompactCalls().length, 1);
   });
 

@@ -1014,7 +1014,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   async compactContext(key: SessionKey, instruction?: string): Promise<CompactionResult> {
     const session = this.sessions.get(keyToString(key));
     if (!session) return { ok: false, error: this.translate(key, () => t('compact.start_agent_first')) };
-    if (session.compaction.checkIsPending()) return { ok: false, error: this.translate(key, () => t('compact.busy')) };
+    if (session.compaction.checkIsPending()) return { ok: false, error: this.translate(key, () => t('compact.still_running')) };
     // The words said so far stay above the summary.
     session.renderer.flushTails();
     const outcome = await session.compaction.request(session.sessionId, instruction);

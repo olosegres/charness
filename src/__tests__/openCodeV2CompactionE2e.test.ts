@@ -13,7 +13,10 @@
  *   → summary SHOWN, the bot restarts in the middle of a `/compact`: the completion line once, the whole summary once
  *   → a turn fails, then `/compact` fails the same way: asked three times, its failure posted once beside the turn's
  *   → `/compact`, then `/esc` while it runs: one «stopped», and the next message is answered
+ *   → `/compact` twice: the second is told that the first still runs, which ends as usual
+ *   → `/new` in the middle of a `/compact`, also after a bot restart: nothing more is said of it, and the new conversation works
  *   → the plugin notes a skill given twice: with the operator's line on, ONE silent line at the turn's end
+ *   → `/quit` in the middle of a `/compact`: nothing more is said of it
  *
  * A self-review item is posted to a topic once, so each compaction here has one of its own.
  *
@@ -157,6 +160,23 @@ function abortCompaction(id: string): void {
 
 const listCompactionLines = (messageId: number) => listTextsAfter(messageId)
   .filter((text) => text.startsWith('✅') || text.startsWith('🧹') || text === enDict['compact.still_running'] || text.startsWith(enDict['compact.failed'].split('{reason}')[0]));
+
+/** `/new` while the compaction `id` runs: the conversation that takes its place answers, and the topic hears no more of `id`. */
+async function leaveCompactionByNew(id: string, prompt: string): Promise<void> {
+  const before = getNewestMessageId();
+  const interruptsBefore = flow.countInterrupts(sessionId);
+  flow.fakeTelegram.pushOperatorMessage(threadId, '/new');
+  await flow.waitFor('the old conversation to be stopped', () => flow.countInterrupts(sessionId) > interruptsBefore);
+  abortCompaction(id);
+  flow.fake.activeSessionIds.delete(sessionId);
+  emit('session.execution.interrupted', { reason: 'user' });
+  const oldSessionId = sessionId;
+  await flow.waitFor('the new conversation', () => flow.listSessionIds(folder).at(-1) !== oldSessionId);
+  sessionId = flow.listSessionIds(folder).at(-1) ?? '';
+  await runTurn(prompt);
+  await waitForSendsToDrain();
+  assert.deepEqual(listCompactionLines(before), []);
+}
 
 async function runCompact(): Promise<FlowSummary> {
   const summary = takeSummary();
@@ -344,6 +364,30 @@ describe('Compaction on OpenCode 2, end to end', () => {
     assert.equal(listCompactionCalls().length, callsBefore + 1, 'it is not asked for again');
   });
 
+  it('/compact twice: the second is told that the first still runs, which ends as usual', async () => {
+    const before = getNewestMessageId();
+    const callsBefore = listCompactionCalls().length;
+    const id = await startSlowCompact();
+    await topic.sendAndAwaitReply('/compact', enDict['compact.still_running']);
+    streamSummary(buildSummary('none'), id, 'manual');
+    await flow.endTurn(sessionId);
+    await topic.waitForMessage('the completion line', (message) => message.message_id > before && message.text.startsWith('✅'));
+    await waitForSendsToDrain();
+    assert.deepEqual(listCompactionLines(before), [enDict['compact.started'], enDict['compact.still_running'], enDict['compact.done']]);
+    assert.equal(listCompactionCalls().length, callsBefore + 1);
+  });
+
+  it('/new in the middle of a /compact: nothing more is said of it, and the new conversation answers', async () => {
+    await leaveCompactionByNew(await startSlowCompact(), 'OC-NEW-1');
+  });
+
+  it('/new in the middle of a /compact the bot restarted in: the same', async () => {
+    const id = await startSlowCompact();
+    flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), () => {}));
+    await flow.waitFor('the conversation to be taken up', () => flow.fake.countStreams() === 1);
+    await leaveCompactionByNew(id, 'OC-NEW-2');
+  });
+
   it('a skill given twice: with the operator\'s line on, ONE silent line at the turn\'s end', async () => {
     const noticeStart = enDict['compact.skillsGivenTwiceNoticeOne'].split('{skills}')[0];
     const listNotices = () => topic.listMessages().filter((message) => message.text.startsWith(noticeStart));
@@ -360,5 +404,16 @@ describe('Compaction on OpenCode 2, end to end', () => {
     await runTurn('OC-6');
     await waitForSendsToDrain();
     assert.equal(listNotices().length, 1, 'once');
+  });
+
+  it('/quit in the middle of a /compact: nothing more is said of it', async () => {
+    const before = getNewestMessageId();
+    const id = await startSlowCompact();
+    await topic.sendAndAwaitReply('/quit', 'OpenCode stopped');
+    abortCompaction(id);
+    flow.fake.activeSessionIds.delete(sessionId);
+    emit('session.execution.interrupted', { reason: 'user' });
+    await waitForSendsToDrain();
+    assert.deepEqual(listCompactionLines(before), [enDict['compact.started']]);
   });
 });
