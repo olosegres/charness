@@ -129,8 +129,8 @@ Modules ready for a later part, not wired yet:
 | `client.ts` | The `/api/*` client. |
 
 - **V1 is left as it is** (`../adapters/openCodeAdapter.ts`, its profile server, plugin, fake and flows) until it is deleted. The V2
-  class follows it through `main`'s `4da7da6f`: each further step of the build starts with
-  `git log 4da7da6f..origin/main -- src/adapters/openCodeAdapter.ts`, carries those changes over and moves this mark.
+  class follows it through `main`'s `5c5dc568`: each further step of the build starts with
+  `git log 5c5dc568..origin/main -- src/adapters/openCodeAdapter.ts`, carries those changes over and moves this mark.
 - **A prompt's record** `{sessionId, messageId, text, isParked, isNote, isFromPerson}` is saved before its POST and dropped when its
   turn ends or the server refuses it: a 4xx, those about the credential, a right, a deadline or the pace apart; the end of the
   conversation drops them all. After a reconnect, on a resume and after a call that failed any other way, and before any
@@ -261,4 +261,5 @@ Modules ready for a later part, not wired yet:
   `running` → `completed` | `failed`. `session.compaction.started` names it (`inputID`; the server's own has none), `.failed`
   too, `.ended` does not. A failed one ends its execution as succeeded; an interrupted one fails with `aborted`, then
   `execution.interrupted`. One asked while a turn runs starts at its next step; interrupted while it still waits, it stays in the
-  inbox, and the same id asked again starts it. A prompt posted while it runs is delivered after it.
+  inbox, and the same id asked again starts it. A prompt posted while it runs is delivered after it. With nothing said since
+  the last one it fails with `compaction.unavailable` («Nothing to compact yet»).
