@@ -298,8 +298,9 @@ import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
  * adds an item, `[todo-id:<id>:<status>]` changes one, `[todo-touch]` confirms the list — sent as ONE `todo_update`
  * call before the turn answers, its outcome logged to `tool-calls.jsonl` (the shared todo registry, as a real agent
  * publishes). A `[tool-name:<name>]` token names the tool call every turn streams before its answer (default `Read`), so the bot's
- * `🔧 <name>` status line can carry markup characters; `[tool-ms:<n>]` makes that tool run n ms before its result and the text
- * after it (without it all three are written at once, and the text may outrun the status line). A `[text-chars:<n>]` token makes the text every turn streams about n
+ * `🔧 <name>` status line can carry markup characters; `[tool-hold]` makes that tool run until the test writes
+ * `fakeClaudeHoldReleaseFileName`, its result and the text after it only then (without it all three are written at once, and the text
+ * may outrun the status line). A `[text-chars:<n>]` token makes the text every turn streams about n
  * characters long (it ends with `getFakeStreamTextEnd(<label>)`, so a test finds its LAST message): a text past Telegram's
  * 4096 reaches the topic as several messages. Around `answer_request` and `send_messages_to_user` the fake writes what the real
  * CLI writes — the assistant's `tool_use` line BEFORE it calls the tool, the `tool_result` line after it — so the bot sees a
@@ -426,8 +427,8 @@ const profilesArgsRe = /\[profiles-args:(\{[^\]]*\})\]/;
 const skillTokenRe = /\[skill:([A-Za-z0-9:_-]+)\]/g;
 /** `[tool-name:<name>]`: the tool call of the turn's activity carries this name (default `Read`) — the bot's `🔧 <name>` status line shows it. */
 const toolNameRe = /\[tool-name:([^\]]+)\]/;
-/** `[tool-ms:<n>]`: how long that tool runs before its result. */
-const toolRunMsRe = /\[tool-ms:(\d+)\]/;
+/** `[tool-hold]`: that tool runs until the test writes the release file. */
+const toolHoldToken = '[tool-hold]';
 const defaultTurnToolName = 'Read';
 const bgCountRe = /\[bg-count:(\d+)\]/;
 const midTurnAnswerRe = /\[midturn-answer:(hidden|text|send-phrase|send)\]/;
@@ -1044,8 +1045,7 @@ async function emitTurnActivity(sessionId: string, issueKey: string, content: st
     parent_tool_use_id: null,
     session_id: sessionId,
   });
-  const toolRunMs = Number(toolRunMsRe.exec(content)?.[1] ?? '0');
-  if (toolRunMs > 0) await new Promise<void>((resolve) => { setTimeout(resolve, toolRunMs); });
+  if (content.includes(toolHoldToken)) await waitForHoldRelease();
   writeStdout({
     type: 'user',
     message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'no such file' }] },
@@ -1174,7 +1174,7 @@ async function runMidTurnTurn(argv: readonly string[], sessionId: string, conten
   endTurn(sessionId, answer === 'text' ? fakeMidTurnAnswerText : buildStreamText(issueKey, content));
 }
 
-/** A `hold-once` turn keeps working until the test writes the release file. */
+/** A holding turn keeps working until the test writes the release file. */
 async function waitForHoldRelease(): Promise<void> {
   const releasePath = path.join(getStateDir(), fakeClaudeHoldReleaseFileName);
   while (!fs.existsSync(releasePath)) await new Promise<void>((resolve) => setTimeout(resolve, holdReleasePollMs));
