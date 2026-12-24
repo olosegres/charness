@@ -751,7 +751,9 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   answers only when the compaction is over, minutes later on a slow model, so the call has no time limit; the adapter looks at
   `GET /session/status` meanwhile and gives up only when the server stops answering or works on the session no longer. The answer
   is `true` for a failed or interrupted compaction too: the verdict is `session.compacted`, or the error on the summary message. When
-  neither event came (the stream reconnected meanwhile), the stored summary message is read once.
+  neither event came, the history is read once: the stored summary message tells (the stream reconnected meanwhile), or the request
+  that still waits there does — a compaction asked for during a turn waits behind it, and never runs when that turn is interrupted
+  or fails.
   A stop (`/new`, `/quit`) drops the session before it aborts it, so those events reach nobody while the call still answers `true`:
   a topic that no longer holds the conversation gets a failure, never a success.
   A compaction that failed or was stopped leaves its request (a `compaction` part) in OpenCode's history, and OpenCode runs it again on

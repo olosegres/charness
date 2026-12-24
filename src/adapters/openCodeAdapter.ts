@@ -763,6 +763,9 @@ export function getPendingOpenCodeCompactionRequests(records: unknown): OpenCode
   return pending;
 }
 
+/** Why a compaction failed whose request still waits in the history, with no error stored: OpenCode never got to it, or was cut off. */
+const unfinishedCompactionReason = 'OpenCode stopped before it was done';
+
 /** Why the wait for a compaction ended without one: the topic left the conversation. */
 const closedConversationReason = 'the conversation was closed';
 
@@ -3389,7 +3392,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   /**
    * @description Run the `/summarize` call to its end. It has no time limit of its own: {@link watchBotCompaction} asks the server
    * meanwhile whether it still works on the session, and ends the wait when it does not. Rejects with the reason when the compaction
-   * failed — an answered call is no proof of success, OpenCode answers `true` for a failed or interrupted compaction as well. So it
+   * failed — an answered call is no proof of success, OpenCode answers `true` for a failed, an interrupted or a never started one too. So it
    * does for one a stop aborted, whose events reach nobody any more: a conversation the topic has left has no compaction to report.
    */
   private async waitForBotCompaction(session: OpenCodeSession, body: Record<string, unknown>): Promise<void> {
@@ -3414,8 +3417,11 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       waitEnd.abort();
     }
     if (session.botCompactionOutcome === null && this.checkIsConversationHeld(session)) {
-      // The call was answered and no event came, e.g. the stream reconnected meanwhile: the stored summary knows.
-      const reason = getOpenCodeCompactionFailure(await this.readSessionMessages(session), startedAtMs);
+      // The call was answered and no event came: the stream reconnected meanwhile, and the stored summary knows; or the compaction waited
+      // behind a turn that was interrupted or failed and never ran, and its request still waits.
+      const records = await this.readSessionMessages(session);
+      const isRequestPending = getPendingOpenCodeCompactionRequests(records).length > 0;
+      const reason = getOpenCodeCompactionFailure(records, startedAtMs) ?? (isRequestPending ? unfinishedCompactionReason : null);
       if (reason !== null) session.botCompactionOutcome = { isCompleted: false, reason };
     }
     if (!this.checkIsConversationHeld(session)) throw new Error(closedConversationReason);

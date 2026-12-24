@@ -539,6 +539,29 @@ describe('OpenCode context compaction', () => {
         });
       }
 
+      for (const { name, isInterrupted } of [{ name: 'interrupted', isInterrupted: true }, { name: 'failed by itself', isInterrupted: false }]) {
+        it(`one that waited behind a turn which was ${name} never ran: a failure, although no event and no summary speaks of it, and its request goes`, async () => {
+          let endTurn: () => void = () => {};
+          const turnEnded = new Promise<void>((resolve) => { endTurn = resolve; });
+          let isWorking = true;
+          const { adapter, key, calls } = createSlowServerAdapter({
+            status: () => (isWorking ? busyStatus : {}),
+            summarize: async () => { await turnEnded; return true; },
+            messages: () => [
+              { info: { id: 'msg_turn', sessionID: sessionId, role: 'assistant', error: abortedError }, parts: [] },
+              createStoredRequest(requestMessageId, requestPartId),
+            ],
+          });
+          const compaction = adapter.compactContext(key);
+          await wait(1);
+          if (isInterrupted) adapter.sendEscape(key);
+          isWorking = false;
+          endTurn();
+          getError(await getResultInTime(compaction));
+          assert.deepEqual(calls.filter((call) => call.method === 'DELETE').map((call) => call.urlPath.split('?')[0]), [`${messagesPath}/${requestMessageId}/part/${requestPartId}`]);
+        });
+      }
+
       it('ended with its conversation (`/quit`): it goes too, the conversation can be resumed', async () => {
         const { adapter, key, listChanges, fail } = createCompactingServer();
         const compaction = adapter.compactContext(key);
