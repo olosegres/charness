@@ -10,8 +10,11 @@
  *   → summary HIDDEN, the server compacts by itself mid-turn: the section once, the agent's words before and after it
  *   → summary SHOWN, `/compact`: the stream whole, with no marker, no skills block, the section in one message
  *   → `/compact_self_review off`, then on: the plugin is told, and the section is left out, then posted again
+ *   → summary SHOWN, the bot restarts in the middle of a `/compact`: the completion line once, the whole summary once
  *   → a turn fails, then `/compact` fails the same way: asked three times, its failure posted once beside the turn's
  *   → the plugin notes a skill given twice: with the operator's line on, ONE silent line at the turn's end
+ *
+ * A self-review item is posted to a topic once, so each compaction here has one of its own.
  *
  * Nothing leaves the machine.
  */
@@ -30,6 +33,7 @@ import {
   compactionSkillsBlockEndMarker,
   compactionSkillsBlockStartMarker,
 } from '../opencodePlugin/compactionGuidance';
+import { restartCharnessWithState } from './e2e/fallbackFlowKit';
 import { OpenCodeV2Flow } from './openCodeE2e/openCodeV2FlowKit';
 import type { TopicDriver } from './telegramE2e/topicDriver';
 
@@ -37,27 +41,48 @@ const threadId = 186;
 const folder = 'ocv2-compaction';
 const summaryBody = 'FAKE-SUMMARY-BODY: the refactor is half done.';
 const checklistLine = '2. run the suite';
-const sectionText = '1. Mistake (repeated): pushed without asking. Change: add a never-push-without-permission rule to CLAUDE.md.';
+/** The self-review of each compaction, in order: no two have most of their words in common, or the later one would pass for a repeat. */
+const sectionTexts = [
+  '1. Mistake (repeated): pushed without asking. Change: add a never-push-without-permission rule to CLAUDE.md.',
+  '1. Mistake: skipped the lint step before a commit. Change: one line about it in the commit skill.',
+  '1. Mistake: restarted the dev server while the owner worked. Change: «reuse first» in tools.md.',
+  '1. Mistake: named a cause no log had shown. Change: «measure, then fix» in debugging.md.',
+  '1. Mistake: left the user an hour with no answer. Change: «answer at once» on top of the talking section.',
+  '1. Mistake: wrote test data over a real file. Change: a guard that refuses paths outside the temp folder.',
+  '1. Mistake: read half of a long document. Change: the reading rule says «whole, not the first lines».',
+];
 const skillName = 'fake-review-skill';
 const failureReason = 'FAKE-FAILURE: the provider refused this request';
-const summary = [
-  '## Goals',
-  summaryBody,
-  compactionSkillsBlockStartMarker,
-  skillName,
-  compactionSkillsBlockEndMarker,
-  compactionGapsStartMarker,
-  sectionText,
-  compactionGapsEndMarker,
-  '1. load the skills',
-  checklistLine,
-].join('\n');
-const sectionMessage = `${enDict['compact.selfReviewHeader']}\n\n${sectionText}`;
+
+/** A compaction's summary as it is streamed, and the self-review in it. */
+interface FlowSummary {
+  text: string;
+  sectionText: string;
+  /** The topic's message with the self-review alone. */
+  sectionMessage: string;
+}
+
+function buildSummary(sectionText: string): FlowSummary {
+  const text = [
+    '## Goals',
+    summaryBody,
+    compactionSkillsBlockStartMarker,
+    skillName,
+    compactionSkillsBlockEndMarker,
+    compactionGapsStartMarker,
+    sectionText,
+    compactionGapsEndMarker,
+    '1. load the skills',
+    checklistLine,
+  ].join('\n');
+  return { text, sectionText, sectionMessage: `${enDict['compact.selfReviewHeader']}\n\n${sectionText}` };
+}
 
 const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2compact-', folders: [folder] });
 let topic: TopicDriver;
 let sessionId = '';
 let serverCompactionCount = 0;
+let summaryCount = 0;
 
 const listCompactionCalls = () => flow.fake.plugin.calls.filter((call) => call.method === 'compact');
 const listToldSelfReviewOff = () => flow.fake.plugin.calls.filter((call) => call.method === 'setSessionFlags').map((call) => call.input.selfReviewOff);
@@ -66,11 +91,19 @@ const listTextsAfter = (messageId: number) => topic.listMessages().filter((messa
 /** A marker as it is, or HTML-escaped by the bot's formatting. */
 const hasMarker = (text: string) => text.includes('<<<') || text.includes('&lt;&lt;&lt;');
 
+/** The summary of the next compaction. */
+function takeSummary(): FlowSummary {
+  const sectionText = sectionTexts[summaryCount];
+  assert.ok(sectionText, 'the flow has a self-review for every compaction');
+  summaryCount += 1;
+  return buildSummary(sectionText);
+}
+
 /** The summary cut in the middle of its lines and markers, as a model streams it. */
-function cutSummary(): string[] {
+function cutSummary({ text, sectionText }: FlowSummary): string[] {
   const cuts = [summaryBody, compactionSkillsBlockStartMarker, skillName, compactionGapsStartMarker, sectionText.slice(0, 20), compactionGapsEndMarker]
-    .map((part) => summary.indexOf(part) + Math.floor(part.length / 2));
-  return [...cuts, summary.length].map((cut, index) => summary.slice(index === 0 ? 0 : cuts[index - 1], cut));
+    .map((part) => text.indexOf(part) + Math.floor(part.length / 2));
+  return [...cuts, text.length].map((cut, index) => text.slice(index === 0 ? 0 : cuts[index - 1], cut));
 }
 
 function emit(type: string, data: Record<string, unknown> = {}): void {
@@ -83,10 +116,10 @@ function setHistoryMessage(id: string, status: string, fields: Record<string, un
 }
 
 /** The summary as it is written, and its end. */
-function streamSummary(id: string, reason: 'manual' | 'auto'): void {
-  for (const piece of cutSummary()) emit('session.compaction.delta', { text: piece });
-  setHistoryMessage(id, 'completed', { summary });
-  emit('session.compaction.ended', { reason, text: summary });
+function streamSummary(summary: FlowSummary, id: string, reason: 'manual' | 'auto'): void {
+  for (const piece of cutSummary(summary)) emit('session.compaction.delta', { text: piece });
+  setHistoryMessage(id, 'completed', { summary: summary.text });
+  emit('session.compaction.ended', { reason, text: summary.text });
 }
 
 /** The server takes the compaction the bot asked for into a turn of its own; resolves with its id. */
@@ -101,18 +134,23 @@ async function takeCompaction(callsBefore: number): Promise<string> {
   return id;
 }
 
-async function runCompact(): Promise<void> {
+async function runCompact(): Promise<FlowSummary> {
+  const summary = takeSummary();
   const callsBefore = listCompactionCalls().length;
   flow.fakeTelegram.pushOperatorMessage(threadId, '/compact');
-  streamSummary(await takeCompaction(callsBefore), 'manual');
+  const id = await takeCompaction(callsBefore);
+  streamSummary(summary, id, 'manual');
   await flow.endTurn(sessionId);
+  return summary;
 }
 
 /** The server's own compaction, inside a running turn. */
-function runServerCompaction(): void {
+function runServerCompaction(): FlowSummary {
+  const summary = takeSummary();
   serverCompactionCount += 1;
   emit('session.compaction.started', { reason: 'auto' });
-  streamSummary(`msg_server_compaction_${serverCompactionCount}`, 'auto');
+  streamSummary(summary, `msg_server_compaction_${serverCompactionCount}`, 'auto');
+  return summary;
 }
 
 /** A picker that changes nothing, answered after every send queued before it (sends are first come, first served). */
@@ -124,6 +162,18 @@ async function setSwitch(command: 'compact_summary' | 'compact_self_review', isO
   const key = command === 'compact_summary' ? 'compactSummary' : 'compactSelfReview';
   const state = enDict[isOn ? `${key}.on` : `${key}.off`];
   await topic.sendAndAwaitReply(`/${command} ${isOn ? 'on' : 'off'}`, enDict[`${key}.setThisTopic`].replace('{state}', state));
+}
+
+/** After the message `before` the topic got the summary, once, and nothing of what is only for the bot. */
+async function assertSummaryShownWhole({ sectionText }: FlowSummary, before: number): Promise<void> {
+  await topic.waitForMessage('the end of the summary', (message) => message.message_id > before && message.text.includes(checklistLine));
+  await waitForSendsToDrain();
+  const texts = listTextsAfter(before);
+  const shown = texts.join('\n');
+  assert.equal(shown.split(summaryBody).length - 1, 1, shown);
+  assert.ok(shown.includes(`${enDict['compact.selfReviewHeader']}\n${sectionText}`), `the section under its header: ${shown}`);
+  assert.ok(!hasMarker(shown) && !shown.includes(skillName), `no marker and no skills block: ${shown}`);
+  assert.equal(texts.filter((text) => text.includes(sectionText)).length, 1);
 }
 
 async function runTurn(text: string): Promise<void> {
@@ -153,7 +203,7 @@ describe('Compaction on OpenCode 2, end to end', () => {
 
   it('summary HIDDEN, /compact: the notices, then the self-review section ALONE', async () => {
     const before = getNewestMessageId();
-    await runCompact();
+    const { sectionText, sectionMessage } = await runCompact();
     await topic.waitForMessage('the section', (message) => message.message_id > before && message.text === sectionMessage);
     await waitForSendsToDrain();
 
@@ -169,7 +219,7 @@ describe('Compaction on OpenCode 2, end to end', () => {
     const before = getNewestMessageId();
     await flow.beginTurn(threadId, 'OC-2 a long task');
     flow.say(sessionId, 'msg_OC-2_a', 'Words before the compaction.');
-    runServerCompaction();
+    const { sectionText, sectionMessage } = runServerCompaction();
     flow.say(sessionId, 'msg_OC-2_b', 'Words after the compaction.');
     await topic.waitForMessage('the words after it', (message) => message.message_id > before && message.text.includes('Words after the compaction.'));
     await flow.endTurn(sessionId);
@@ -185,16 +235,8 @@ describe('Compaction on OpenCode 2, end to end', () => {
   it('summary SHOWN, /compact: the stream whole, with no marker and no skills block, the section in one message', async () => {
     await setSwitch('compact_summary', true);
     const before = getNewestMessageId();
-    await runCompact();
-    await topic.waitForMessage('the end of the summary', (message) => message.message_id > before && message.text.includes(checklistLine));
-    await waitForSendsToDrain();
-
-    const texts = listTextsAfter(before);
-    const shown = texts.join('\n');
-    assert.ok(shown.includes(summaryBody), shown);
-    assert.ok(shown.includes(`${enDict['compact.selfReviewHeader']}\n${sectionText}`), `the section under its header: ${shown}`);
-    assert.ok(!hasMarker(shown) && !shown.includes(skillName), `no marker and no skills block: ${shown}`);
-    assert.equal(texts.filter((text) => text.includes(sectionText)).length, 1);
+    const summary = await runCompact();
+    await assertSummaryShownWhole(summary, before);
     await setSwitch('compact_summary', false);
   });
 
@@ -202,20 +244,39 @@ describe('Compaction on OpenCode 2, end to end', () => {
     await setSwitch('compact_self_review', false);
     await flow.waitFor('the plugin to be told', () => listToldSelfReviewOff().at(-1) === true);
     const before = getNewestMessageId();
-    await runCompact();
+    const hidden = [await runCompact()];
     await topic.waitForMessage('the completion line', (message) => message.message_id > before && message.text.startsWith('✅'));
     await flow.beginTurn(threadId, 'OC-3 a long task');
     flow.say(sessionId, 'msg_OC-3_a', 'Working on OC-3.');
-    runServerCompaction();
+    hidden.push(runServerCompaction());
     await flow.endTurn(sessionId);
     await waitForSendsToDrain();
-    assert.deepEqual(listTextsAfter(before).filter((text) => text.includes(sectionText)), [], 'although the fake\'s summaries hold a section');
+    assert.deepEqual(listTextsAfter(before).filter((text) => hidden.some(({ sectionText }) => text.includes(sectionText))), [], 'although the fake\'s summaries hold a section');
 
     await setSwitch('compact_self_review', true);
     await flow.waitFor('the plugin to be told again', () => listToldSelfReviewOff().at(-1) === false);
     const onBefore = getNewestMessageId();
-    await runCompact();
+    const { sectionMessage } = await runCompact();
     await topic.waitForMessage('the section', (message) => message.message_id > onBefore && message.text === sectionMessage);
+  });
+
+  it('summary SHOWN, the bot restarts in the middle of a /compact: the completion line once, the whole summary once', async () => {
+    await setSwitch('compact_summary', true);
+    const before = getNewestMessageId();
+    const summary = takeSummary();
+    const callsBefore = listCompactionCalls().length;
+    flow.fakeTelegram.pushOperatorMessage(threadId, '/compact');
+    const id = await takeCompaction(callsBefore);
+    await topic.waitForMessage('the start notice', (message) => message.message_id > before && message.text === enDict['compact.started']);
+    flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), () => {}));
+    await flow.waitFor('the conversation to be taken up', () => flow.fake.countStreams() === 1);
+    streamSummary(summary, id, 'manual');
+    await flow.endTurn(sessionId);
+    await assertSummaryShownWhole(summary, before);
+    const texts = listTextsAfter(before);
+    assert.equal(texts.filter((text) => text.startsWith('✅')).length, 1, JSON.stringify(texts));
+    assert.equal(listCompactionCalls().length, callsBefore + 1, 'it is not asked for again');
+    await setSwitch('compact_summary', false);
   });
 
   it('/compact that fails the way the turn before it did: asked three times, posted once beside the turn\'s failure', async () => {
