@@ -223,7 +223,8 @@ describe('The top-priority pause on a Jira-only instance: built charness, fake J
     assert.ok(prompt.includes('[Request req_'), 'the new hand-over\'s own prompt');
     assert.ok(!prompt.includes('[Issue resumed'), 'the lift sends no continue prompt of its own');
     await waitFor('PROJ-4 answered and handed back', answerTimeoutMs, () => fakeJira.getIssue('PROJ-4').assignee?.accountId === requester.accountId);
-    assert.equal(readPausePlace('PROJ-4'), undefined);
+    // The bot saves `state.json` a moment after the change (`DEFAULT_SAVE_DEBOUNCE_MS`), so the hand-back can be seen first.
+    await waitFor('PROJ-4\'s place gone from state.json', answerTimeoutMs, () => readPausePlace('PROJ-4') === undefined);
     assert.equal(getPrompts('PROJ-4').length, 2, 'exactly one request opened');
   });
 
