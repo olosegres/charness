@@ -1,5 +1,5 @@
 /**
- * @description The bot's reading of the OpenCode 2 event stream (`GET /api/event`, TGC-88 Appendix B), pure: one raw frame →
+ * @description The bot's reading of the OpenCode 2 event stream (`GET /api/event`), pure: one raw frame →
  * one {@link OpenCodeV2BotEvent} the adapter acts on, or `null` for what the bot does not use (catalog refreshes, project and
  * instruction updates, the step's `first-token` / `streamed` marks). Shapes are those of the pinned binary, recorded from it
  * (`openCodeV2Harness/`):

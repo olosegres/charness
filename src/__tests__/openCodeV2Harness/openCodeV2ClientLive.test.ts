@@ -1,11 +1,11 @@
 /**
- * @description The bot's OpenCode 2 client (`openCodeV2/client.ts`) against the REAL pinned binary (TGC-88 VERIFICATION 1, the
- * client's part): the server check reads the pin; a session created with the body location lives in that folder and is found
- * again after a server restart (resume); sessions of a folder and messages of a session come back whole across pages, each
- * session with its own `location.directory`; a prompt with the bot's own id is admitted once — the same id again does not add a
- * second item — the retry answers the first item (200; 409 only for the id reused in another session); a prompt that does not resume waits in the inbox, outside the history, until it is
- * deleted; the model catalog of a folder lists what the
- * server can run there; the old V1 path answers no OpenCode 1 health JSON (so a V2 server is never taken for V1).
+ * @description The bot's OpenCode 2 client (`openCodeV2/client.ts`) against the REAL pinned binary: the server check reads the
+ * pin; a session created with the body location lives in that folder and is found again after a server restart (resume); sessions
+ * of a folder and messages of a session come back whole across pages, each session with its own `location.directory`; a prompt with
+ * the bot's own id is admitted once — the same id again does not add a second item — the retry answers the first item (200; 409 only
+ * for the id reused in another session); a prompt that does not resume waits in the inbox, outside the history, until it is deleted;
+ * the model catalog of a folder lists what the server can run there (a folder's own models: `openCodeV2ServerLive.test.ts`); the old
+ * V1 path answers no OpenCode 1 health JSON (so a V2 server is never taken for V1).
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -92,8 +92,8 @@ describe('the OpenCode 2 client on the real binary', { skip: binary.skipReason, 
     const start = server.events.events.length;
     const admitted = await client.prompt(session.id, { id, text: 'once please' });
     assert.equal(admitted.id, id, 'the server keeps the bot\'s id');
-    // Measured on 2.5.1 (2026-12-23): a same-id retry in the same session answers 200 with the item admitted first — not the 409
-    // the plan expected; 409 is the answer when the id is reused in ANOTHER session (below): the id belongs to something else.
+    // Measured on 2.5.1 (2026-12-23): a same-id retry in the same session answers 200 with the item admitted first, not
+    // 409; 409 is the answer when the id is reused in ANOTHER session (below): the id belongs to something else.
     const again = await client.prompt(session.id, { id, text: 'once please' });
     assert.equal(again.id, id, 'the retry answers the first item');
     await server.events.waitFor((event) => event.type === 'session.execution.succeeded' && getEventSessionId(event) === session.id, { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.succeeded' });

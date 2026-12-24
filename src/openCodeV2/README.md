@@ -1,11 +1,11 @@
 # `openCodeV2/` — the bot's side of the OpenCode 2 API
 
-The move to OpenCode 2 (TGC-83; this part TGC-88). An instance runs it only with `DATA_DIR/opencode2/ACTIVE.json` naming the pin
+The move to OpenCode 2. An instance runs it only with `DATA_DIR/opencode2/ACTIVE.json` naming the pin
 (`pin.ts`), read once at start (`selectOpenCodeVersion.ts`); nothing writes that file yet, so every instance runs OpenCode 1.
 
 ## Scenarios
 
-Built (part 1), on an instance with the activation file:
+Built, on an instance with the activation file:
 
 - `/opencode`, or a prompt to a sleeping conversation: the bot brings its server up and checks it, then says «OpenCode: not built
   yet, part 2»; `/sessions` and `/c` answer the same. The saved conversation is kept, never replaced by a fresh one.

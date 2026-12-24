@@ -1,9 +1,9 @@
 /**
  * @description The OpenCode 2 backend of a topic (chosen instead of `adapters/openCodeAdapter.ts` by `selectOpenCodeVersion.ts`).
- * Kept thin: the server, the client and, in later parts, the stream, the prompts, the sub-agents and the forms are modules
+ * Kept thin: the server, the client and, once they are built, the stream, the prompts, the sub-agents and the forms are modules
  * beside it.
  *
- * Built so far (part 1): the server is brought up and checked, and the model list. A required member of a later part throws
+ * Built so far: the server is brought up and checked, and the model list. A required member that is not built yet throws
  * {@link OpenCodeV2NotBuiltError}; an optional one is absent, which the bot already handles. So no session can run yet.
  */
 
@@ -19,7 +19,7 @@ import { getOpenCodeServerCheckLine } from './serverCheck';
 
 const openCodeV2Label = 'OpenCode';
 
-/** A member that a later part of the OpenCode 2 backend brings. */
+/** A member of the OpenCode 2 backend that is not built yet; `part` is the step of the move that brings it. */
 export class OpenCodeV2NotBuiltError extends AgentBackendNoticeError {
   constructor(part: number) {
     super(openCodeV2Label, `${openCodeV2Label}: not built yet, part ${part}`, new Error(`not built yet, part ${part}`));

@@ -1,7 +1,7 @@
 /**
- * @description A prompt to an OpenCode 2 session is executed once and answered once, across stream drops and bot restarts
- * (TGC-88 «Prompt tracking»). Pure: the adapter saves the record in the topic's state BEFORE the POST and feeds this module what
- * it sees; this module says what the record is now and what to do.
+ * @description A prompt to an OpenCode 2 session is executed once and answered once, across stream drops and bot
+ * restarts. Pure: the adapter saves the record in the topic's state BEFORE the POST and feeds this module what it sees; this
+ * module says what the record is now and what to do.
  *
  *   saved (`sending`) ──POST 200──► `admitted` ──`session.inbox.delivered` with the bot's id──► `delivered`
  *        │                                     │                                                          │

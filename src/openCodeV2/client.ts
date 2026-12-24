@@ -3,7 +3,7 @@
  * the model pickers and `/workers` make goes through ONE {@link OpenCodeV2Client}, which owns
  *
  *   • the credential: HTTP Basic `opencode:<password>` (the server's `OPENCODE_PASSWORD`);
- *   • the location shapes (TGC-88 Appendix A): a body `location: { directory }` where a call creates (a session), a deep-object
+ *   • the location shapes: a body `location: { directory }` where a call creates (a session), a deep-object
  *     query `location[directory]=` where it reads a folder's view (models, providers, config, MCP, skills, RPC);
  *   • the `{ data }` envelope of every answer and cursor paging (`cursor.next` / `cursor.previous`);
  *   • errors as {@link OpenCodeV2HttpError}: the HTTP status, the server's `_tag` (`SessionNotFoundError`, `ConflictError`, …)

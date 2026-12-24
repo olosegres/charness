@@ -1,7 +1,7 @@
 /**
  * @description An OpenCode 2 form (`form.created`: the built-in question tool, an MCP elicitation, a sign-in step) asked in a
- * Telegram topic, pure (TGC-88 «Forms»; replaces OpenCode 1's question flow). The adapter keeps a {@link FormProgress} per open
- * form in the topic's state; one field is asked at a time, with one keyboard:
+ * Telegram topic, pure. The adapter keeps a {@link FormProgress} per open form in the topic's state; one field is asked at a
+ * time, with one keyboard:
  *
  *   string + options   → option buttons (the option's VALUE is sent); `custom` → typed text is accepted as the answer
  *   string, no options → typed reply checked against format / pattern / minLength / maxLength
