@@ -32,6 +32,7 @@ describe('the OpenCode 2 event stream', () => {
   const connections: http.ServerResponse[] = [];
   const events: unknown[] = [];
   let reconnects = 0;
+  let drops = 0;
   let refusals = 0;
 
   afterEach(async () => {
@@ -42,6 +43,7 @@ describe('the OpenCode 2 event stream', () => {
     connections.length = 0;
     events.length = 0;
     reconnects = 0;
+    drops = 0;
     refusals = 0;
   });
 
@@ -65,6 +67,9 @@ describe('the OpenCode 2 event stream', () => {
     stream = new OpenCodeV2EventStream({
       connect: async () => ({ baseUrl: `http://127.0.0.1:${address.port}`, authorization: 'Basic x' }),
       onEvent: (event) => events.push(event),
+      onDropped: () => {
+        drops += 1;
+      },
       onReconnected: () => {
         reconnects += 1;
       },
@@ -111,6 +116,18 @@ describe('the OpenCode 2 event stream', () => {
     await opened.waitConnected(waitLimitMs);
     assert.equal(refusals, 3);
     assert.equal(reconnects, 0, 'the first opening is no reconnect');
+  });
+
+  // A server that came and went between two tries leaves no other sign.
+  test('every connection that ends is told, one that never opened too', async () => {
+    const opened = await open({ stallMs: waitLimitMs });
+    await opened.waitConnected();
+    assert.equal(drops, 0);
+    // The next two tries are refused.
+    refusals = -2;
+    connections[0].end();
+    await waitUntil(() => reconnects === 1, 'the reconnect');
+    assert.equal(drops, 3, 'the open one and two refused tries');
   });
 
   test('a caller that waits is refused when the stream does not open in time, and when it is closed', async () => {
