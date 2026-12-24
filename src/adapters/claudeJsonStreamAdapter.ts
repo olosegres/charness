@@ -464,7 +464,8 @@ export interface StreamSession {
    * question-cancel path's SIGINT — surfaces the CLI's contentless error result
    * as a bogus "Claude error: API error" line (`claudeStreamJson` falls back to
    * the literal `'API error'` for an `is_error` result carrying no text).
-   * Consumed by the aborted turn's result, or retired by the next definitive `init`.
+   * Consumed by the aborted turn's result, or retired by the next definitive `init`; reasoning that arrives in between belongs to the
+   * interrupted turn, whose thinking line has ended, and is dropped.
    */
   swallowNextAbortError: boolean;
   /** Last transcript byte offset persisted as the seen-watermark (S7 monotonic
@@ -2158,6 +2159,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
         session.isBusy = true;
         session.hasAgentOutputInTurn = true;
         if (action.isSubagent) return; // child reasoning never rendered (parity)
+        // Still on its way when the person interrupted the turn: its reasoning was ended then, and must not open a second one.
+        if (session.swallowNextAbortError) return;
         this.appendThinkingDelta(session, action.text);
         return;
       case 'toolUse':

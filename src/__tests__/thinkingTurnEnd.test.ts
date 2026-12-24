@@ -36,6 +36,15 @@ function recordPhases(adapter: ClaudeJsonStreamAdapter | OpenCodeAdapter): strin
 }
 
 describe('json-stream adapter — an ended turn ends its thinking line', () => {
+  /** One line of the CLI's stdout, read the way the live tail reads it. */
+  function feedFrame(adapter: ClaudeJsonStreamAdapter, session: StreamSession, frame: Record<string, unknown>): void {
+    adapter['onStdout'](session, `${JSON.stringify(frame)}\n`);
+  }
+
+  function feedThinking(adapter: ClaudeJsonStreamAdapter, session: StreamSession, text: string): void {
+    feedFrame(adapter, session, { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: text } } });
+  }
+
   /** A Claude turn that is reasoning right now. */
   function createReasoningTurn(): { adapter: ClaudeJsonStreamAdapter; session: StreamSession; phases: string[] } {
     const adapter = new ClaudeJsonStreamAdapter({ lifecycle: 'idle', writeFifo: async () => {} });
@@ -43,13 +52,13 @@ describe('json-stream adapter — an ended turn ends its thinking line', () => {
     adapter['sessions'].set(keyToString(key), session);
     cleanups.push(() => adapter['clearTimers'](session));
     const phases = recordPhases(adapter);
-    adapter['onStdout'](session, `${JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Let me see.' } } })}\n`);
+    feedThinking(adapter, session, 'Let me see.');
     return { adapter, session, phases };
   }
 
   it('a `result`', () => {
     const { adapter, session, phases } = createReasoningTurn();
-    adapter['onStdout'](session, `${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '' })}\n`);
+    feedFrame(adapter, session, { type: 'result', subtype: 'success', is_error: false, result: '' });
     assert.deepEqual(phases, ['done', 'turnEnd']);
   });
 
@@ -57,6 +66,29 @@ describe('json-stream adapter — an ended turn ends its thinking line', () => {
     const { adapter, phases } = createReasoningTurn();
     adapter.sendEscape(key);
     assert.deepEqual(phases, ['done', 'turnEnd']);
+  });
+
+  it('the reasoning the CLI still had on its way when it was interrupted opens no second one, and the next turn\'s does', () => {
+    const { adapter, session, phases } = createReasoningTurn();
+    adapter.sendEscape(key);
+    feedThinking(adapter, session, 'And then');
+    feedFrame(adapter, session, { type: 'result', subtype: 'error_during_execution', is_error: true });
+    assert.deepEqual(phases, ['done', 'turnEnd', 'turnEnd'], 'one «thought for» line, for one reasoning');
+    feedFrame(adapter, session, { type: 'system', subtype: 'init', session_id: 'sess-thinking', tools: [] });
+    feedThinking(adapter, session, 'A new question.');
+    feedFrame(adapter, session, { type: 'result', subtype: 'success', is_error: false, result: '' });
+    assert.deepEqual(phases.slice(3), ['done', 'turnEnd']);
+  });
+
+  it('the same when the CLI answers the interrupt with no `result`: the next turn\'s `init` ends the span', () => {
+    const { adapter, session, phases } = createReasoningTurn();
+    adapter.sendEscape(key);
+    feedThinking(adapter, session, 'And then');
+    feedFrame(adapter, session, { type: 'system', subtype: 'init', session_id: 'sess-thinking', tools: [] });
+    feedThinking(adapter, session, 'A new question.');
+    assert.equal(session.reasoningText, 'A new question.', 'the late words are no part of the new reasoning');
+    feedFrame(adapter, session, { type: 'result', subtype: 'success', is_error: false, result: '' });
+    assert.deepEqual(phases, ['done', 'turnEnd', 'done', 'turnEnd']);
   });
 
   it('a turn the busy watchdog clears', () => {
