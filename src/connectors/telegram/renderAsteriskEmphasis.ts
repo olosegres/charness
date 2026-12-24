@@ -37,7 +37,9 @@ const escapedRun = String.raw`(?<=\\)${run}`;
 const runBeforeEnd = String.raw`${run}(?=["'\x60\p{Pf}/]?[.:!?]{0,3}(?:$|\s|[,;\p{Pe}](?!\*)))`;
 /** `(a+b)*c = …`: a bracket before it, then a short operand and the next operator. */
 const operatorRun = String.raw`(?<=${operandClose})${run}(?=${shortOperandAhead}\s?[-=+/<>])`;
-const runInPath = String.raw`(?<=/)${run}(?=/)|${run}(?=/\*)`;
+// `src/**/a`, and `**/*.ts` where a path starts; `**yes**/**no**` is two emphases.
+const pathStart = String.raw`(?<=(?:^|[\s/,:=\p{Ps}])["'\x60\p{Pi}!]?)`;
+const runInPath = String.raw`(?<=/)${run}(?=/)|${pathStart}${run}(?=/\*)`;
 
 const opensNothingRegexByLength = {
   1: createRunRegex(
