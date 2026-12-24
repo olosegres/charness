@@ -1,0 +1,134 @@
+/**
+ * @description A topic of an instance moved to OpenCode 2 whose provider pushes back, at PROCESS level
+ * (`openCodeE2e/openCodeV2FlowKit.ts`); the OpenCode 1 runs are `openCodeProviderThrottleE2e.test.ts` and
+ * `fallbackSwitchOpenCodeE2e.test.ts`. One flow, in order:
+ *
+ *   boot → a turn is in flight on the folder's default model
+ *   → the server retries a per-minute throttle by itself: one short notice, the turn goes on and answers
+ *   → the instance holds a two-model `/limits_autoswitch` list (OpenCode's own login): the provider's quota is used up, the
+ *     server's retry is stopped and the SAME conversation goes on, on the next model, with the bot's "continue"
+ *   → the next model's quota is used up too, the list's next rung is a Claude account: a new Claude conversation starts with the
+ *     OpenCode history as its first prompt
+ *   → `/opencode` by hand asks, ✅ resumes the SAME OpenCode conversation
+ *
+ * Nothing leaves the machine.
+ */
+
+/** Test case: N/A — Charness has no Jira tracker. */
+
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { enDict } from '../i18n/en';
+import { listBridgePrompts, openLimitsBoard, restartCharnessWithState } from './e2e/fallbackFlowKit';
+import { OpenCodeV2Flow, type FakeTurnError } from './openCodeE2e/openCodeV2FlowKit';
+import type { TopicDriver } from './telegramE2e/topicDriver';
+
+const threadId = 193;
+const folder = 'ocv2-limit';
+const firstModel = { providerID: 'openai', id: 'gpt-5.4', name: 'GPT-5.4' };
+const nextModel = { providerID: 'google', id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' };
+const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2lim-', folders: [folder], models: [firstModel, nextModel] });
+const continueNudge = enDict['apiRetry.continueNudge'];
+const claudeStartTimeoutMs = 60 * 1000;
+const handOverHeader = '[Backend switch]';
+const throttle: FakeTurnError = { type: 'provider.rate-limit', message: 'Rate limit reached for requests per minute. Please retry in 40s.', status: 429 };
+const usedUpQuota: FakeTurnError = { type: 'provider.quota', message: 'You exceeded your current quota.', status: 429 };
+let topic: TopicDriver;
+let sessionId = '';
+
+/** The messages the bot SENT to the topic since `fromCall`, the `/limits` boards (a barrier's own replies) left out. */
+function listSentLines(fromCall: number): string[] {
+  return flow.fakeTelegram.calls.slice(fromCall)
+    .filter((call) => call.method === 'sendMessage' && call.payload.message_thread_id === threadId && !JSON.stringify(call.payload.reply_markup ?? null).includes('lim_'))
+    .map((call) => (typeof call.payload.text === 'string' ? call.payload.text : ''));
+}
+
+describe('Provider limits on OpenCode 2 end to end: built charness, fake Bot API, fake OpenCode 2', () => {
+  before(async () => {
+    await flow.setUp();
+    topic = flow.createDriver(threadId);
+  });
+
+  after(() => flow.tearDown());
+
+  it('boots; a turn is in flight on the folder\'s default model', async () => {
+    await flow.boot();
+    await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
+    await topic.sendAndAwaitReply('/opencode', 'ready in');
+    sessionId = await flow.beginTurn(threadId, 'LIMIT-1 write the parser');
+    flow.say(sessionId, 'msg_a1', 'Reading the sources…');
+    await topic.waitForMessage('the words streamed so far', (message) => message.text.includes('Reading the sources'));
+  });
+
+  it('a per-minute throttle the server retries: one short notice, and the turn goes on', async () => {
+    const callsBefore = flow.fakeTelegram.calls.length;
+    flow.scheduleRetry(sessionId, throttle, 40 * 1000);
+    flow.scheduleRetry(sessionId, throttle, 40 * 1000);
+    await topic.waitForMessage('the retry notice', (message) => message.text.startsWith('⏳ Provider error'));
+    flow.say(sessionId, 'msg_a2', 'The parser is written.');
+    await topic.waitForMessage('the answer', (message) => message.text.includes('The parser is written.'));
+    await flow.endTurn(sessionId);
+    await openLimitsBoard(flow.fakeTelegram, topic, threadId);
+
+    const lines = listSentLines(callsBefore);
+    // Counted in what the topic shows: a repeated line is added to the message of the first.
+    const shown = topic.listMessages().map((message) => message.text).join('\n');
+    assert.equal(shown.split('⏳ Provider error').length - 1, 1, 'one notice for the same error');
+    assert.ok(!lines.some((line) => line.startsWith('🚧')), 'no limit notice');
+    assert.equal(flow.countInterrupts(sessionId), 0, 'the server\'s own retry is not stopped');
+  });
+
+  it('a used-up quota: the retry is stopped and the same conversation goes on, on the next model of the list', async () => {
+    flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), (state) => {
+      state.fallbackChain = [firstModel, nextModel].map((model) => ({ backend: 'opencode', providerId: model.providerID, modelId: model.id }));
+    }));
+    await flow.beginTurn(threadId, 'LIMIT-2 write the lexer');
+    const callsBefore = flow.fakeTelegram.calls.length;
+    flow.scheduleRetry(sessionId, usedUpQuota, 2 * 60 * 60 * 1000);
+    await flow.waitFor('the server\'s retry to be stopped', () => flow.countInterrupts(sessionId) === 1);
+    await flow.endTurn(sessionId, 'interrupted');
+    await flow.waitFor('the "continue" to reach the conversation', () => flow.listPrompts().some((prompt) => prompt.text.includes(continueNudge)));
+
+    const nudge = flow.listPrompts().find((prompt) => prompt.text.includes(continueNudge));
+    assert.equal(nudge?.sessionId, sessionId);
+    assert.deepEqual(flow.listSessionIds(folder), [sessionId], 'no new conversation');
+    assert.deepEqual(flow.fake.sessions.find((session) => session.id === sessionId)?.model, { providerID: nextModel.providerID, id: nextModel.id });
+    await topic.waitForMessage('the switch notice', (message) => message.text.startsWith('🔁'));
+    assert.equal(listSentLines(callsBefore).filter((line) => line.startsWith('🔁')).length, 1);
+
+    flow.deliver(sessionId, continueNudge);
+    flow.say(sessionId, 'msg_a3', 'The lexer is written.');
+    await topic.waitForMessage('the answer on the next model', (message) => message.text.includes('The lexer is written.'));
+    await flow.endTurn(sessionId);
+  });
+
+  it('the list\'s next rung is a Claude account: a new Claude conversation starts with the OpenCode history', async () => {
+    flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), (state) => {
+      state.fallbackChain = [{ backend: 'opencode', providerId: nextModel.providerID, modelId: nextModel.id }, { backend: 'claude', profile: 'default', model: null }];
+    }));
+    await flow.beginTurn(threadId, 'LIMIT-3 write the printer');
+    // What the server keeps of an answer: the hand-over reads it back.
+    const history = flow.fake.messages.get(sessionId) ?? [];
+    flow.fake.messages.set(sessionId, [...history, { id: 'msg_a4', type: 'assistant', content: [{ type: 'text', text: 'Half of the printer is written.' }], finish: 'stop' }]);
+    flow.scheduleRetry(sessionId, usedUpQuota, 2 * 60 * 60 * 1000);
+    await flow.waitFor('the server\'s retry to be stopped', () => flow.countInterrupts(sessionId) === 2);
+    await flow.endTurn(sessionId, 'interrupted');
+    await flow.getCharness().waitFor('the history to reach the Claude conversation', claudeStartTimeoutMs, () => listBridgePrompts(flow.getLayout()).length === 1);
+
+    const [handOver] = listBridgePrompts(flow.getLayout());
+    assert.ok(handOver.text.includes(handOverHeader), handOver.text);
+    assert.ok(handOver.text.includes('LIMIT-3 write the printer'), 'the person\'s words are handed over');
+    assert.ok(handOver.text.includes('Half of the printer is written.'), 'and the agent\'s');
+  });
+
+  it('`/opencode` by hand asks, and ✅ resumes the same OpenCode conversation', async () => {
+    const askedAfter = flow.fakeTelegram.pushOperatorMessage(threadId, '/opencode');
+    const question = await topic.waitForMessage('the hand-over question', (message) => message.message_id > askedAfter && topic.getKeyboardData(message).flat().includes('bsw_ok'));
+    await topic.tapAndAwaitAnswer(question, 'bsw_ok');
+    await flow.waitFor('the history to reach the OpenCode conversation', () => flow.listPrompts().some((prompt) => prompt.text.includes(handOverHeader)));
+
+    const handOver = flow.listPrompts().find((prompt) => prompt.text.includes(handOverHeader));
+    assert.equal(handOver?.sessionId, sessionId, 'the parked conversation, not a new one');
+    assert.deepEqual(flow.listSessionIds(folder), [sessionId]);
+  });
+});

@@ -85,7 +85,7 @@ describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot AP
     assert.equal(countPrompts('WORK-1'), 1, 'the prompt was not run again');
     assert.deepEqual(flow.listSessionIds(busyFolder), [busySessionId]);
     assert.equal(busy.listMessages().filter((message) => message.text.includes('The parser is written.')).length, 1);
-    assert.ok(!busy.listMessages().some((message) => message.text === lostReplyNotice), 'a turn that runs on is not told as lost');
+    assert.ok(!busy.listMessages().some((message) => message.text.includes(lostReplyNotice)), 'a turn that runs on is not told as lost');
   });
 
   it('the server restarts in the middle of a turn: the busy topic is told the reply is lost, the idle one nothing', async () => {
@@ -97,7 +97,7 @@ describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot AP
     flow.fake.dropStreams();
     // Typed while the server is away: it waits for the reconnect and goes to the same conversation.
     assert.equal(await flow.sendPrompt(busyThreadId, 'WORK-3 and then the tests'), busySessionId);
-    await busy.waitForMessage('the lost-reply notice', (message) => message.text === lostReplyNotice);
+    await busy.waitForMessage('the lost-reply notice', (message) => message.text.includes(lostReplyNotice));
     flow.deliver(busySessionId, 'WORK-3');
     flow.say(busySessionId, 'msg_b3', 'Writing the tests.');
     await busy.waitForMessage('the answer of the waiting message', (message) => message.text.includes('Writing the tests.'));
@@ -105,7 +105,8 @@ describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot AP
     await flow.waitFor('the idle conversation to be read again', () => countInboxReads(idleSessionId) > inboxReadsBefore);
     await openLimitsBoard(flow.fakeTelegram, idle, idleThreadId);
 
-    assert.equal(listSentLines(busyThreadId, callsBefore).filter((text) => text === lostReplyNotice).length, 1, 'told once');
+    // Counted in what the topic shows: a repeated line is added to the message of the first.
+    assert.equal(busy.listMessages().map((message) => message.text).join('\n').split(lostReplyNotice).length - 1, 1, 'told once');
     assert.deepEqual(listSentLines(idleThreadId, callsBefore), [], 'the idle topic is told nothing');
     assert.equal(countPrompts('WORK-2'), 1, 'the cut turn is not run again by itself');
   });
