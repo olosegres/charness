@@ -71,6 +71,7 @@ class BotAround {
       checkHasPendingQuestion: () => false,
       postQuestion: () => assert.fail('no question of the agent is held'),
       closeReAskedQuestion: () => {},
+      getTopicName: () => null,
     };
     this.toolRequests = createToolRequests({ ...requestPorts, shortenedWaitMs: undefined });
     this.hurriedToolRequests = createToolRequests({ ...requestPorts, shortenedWaitMs });

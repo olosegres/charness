@@ -1225,6 +1225,7 @@ export const kaDict: Record<string, string> = {
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nამოქმედდება შემდეგი ვებძებნიდან.',
   'webSearchConsent.moved': 'ხელახლა დაისვა სხვა თემაში.',
+  'webSearchConsent.movedTo': 'კითხვა ხელახლა დაისვა თემაში {topic}.',
   'openCodeServer.passwordRefusedNotice': 'OpenCode სერვერმა უარყო ბოტის პაროლი. /doctor',
   'openCodeServer.startingNotice':
     'ვრთავ OpenCode სერვერს…',

@@ -1224,6 +1224,7 @@ export const hiDict: Record<string, string> = {
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nअगली वेब खोज से लागू होगा।',
   'webSearchConsent.moved': 'दूसरे विषय में फिर से पूछा गया।',
+  'webSearchConsent.movedTo': 'टॉपिक {topic} में फिर से पूछा गया।',
   'openCodeServer.passwordRefusedNotice': 'OpenCode सर्वर ने बॉट का पासवर्ड अस्वीकार कर दिया। /doctor',
   'openCodeServer.startingNotice':
     'OpenCode सर्वर शुरू कर रहा हूँ…',

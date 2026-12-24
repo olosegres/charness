@@ -1229,6 +1229,7 @@ export const ruDict: Record<string, string> = {
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nПрименится при следующем веб-поиске.',
   'webSearchConsent.moved': 'Вопрос задан заново в другой теме.',
+  'webSearchConsent.movedTo': 'Вопрос задан заново в топике {topic}.',
   'openCodeServer.passwordRefusedNotice': 'Сервер OpenCode отклонил пароль бота. /doctor',
   'openCodeServer.startingNotice':
     'Запускаю сервер OpenCode…',

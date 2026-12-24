@@ -1225,6 +1225,7 @@ export const frDict: Record<string, string> = {
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nCela s\'applique à la prochaine recherche web.',
   'webSearchConsent.moved': 'Question reposée dans un autre sujet.',
+  'webSearchConsent.movedTo': 'Question reposée dans le sujet {topic}.',
   'openCodeServer.passwordRefusedNotice': 'Le serveur OpenCode a refusé le mot de passe du bot. /doctor',
   'openCodeServer.startingNotice':
     'Démarrage du serveur OpenCode…',

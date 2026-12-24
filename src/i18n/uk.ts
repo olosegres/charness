@@ -1231,6 +1231,7 @@ export const ukDict: Record<string, string> = {
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nЗастосується під час наступного вебпошуку.',
   'webSearchConsent.moved': 'Запитання поставлено знову в іншій темі.',
+  'webSearchConsent.movedTo': 'Запитання поставлено знову в топіку {topic}.',
   'openCodeServer.passwordRefusedNotice': 'Сервер OpenCode відхилив пароль бота. /doctor',
   'openCodeServer.startingNotice':
     'Запускаю сервер OpenCode…',

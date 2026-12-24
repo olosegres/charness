@@ -109,7 +109,8 @@ Built, on an instance with the activation file:
   once for the whole server, with the server's own choices. Only an admin's tap chooses. The search waits one minute; the
   question and its buttons stay after it, and a later choice becomes the server's default. A message within that minute rejects
   the question and ends the turn, as with any question; one after it, or written before the question, interrupts nothing. Another
-  topic searches later: the question moves there, and the old message says so. Its message was deleted: it is asked again.
+  topic searches later: the question moves there, and the old message names that topic (one of another group is not named). Its
+  message was deleted: it is asked again. While agents of two topics search in turn, the moving question notifies once an hour.
 - A request or a question the bot cannot show whole (a field type it does not know, an unreadable field): it is cancelled, the
   asker is told the chat cannot show it, the topic gets one line, and the turn goes on. So is one in a chat without buttons.
 - `/compact` (and the agent's and the idle compaction) posts «compacting», the summary as it is written (under `/compact_summary`)

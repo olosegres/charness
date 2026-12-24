@@ -1226,6 +1226,7 @@ export const ptDict: Record<string, string> = {
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nVale a partir da próxima pesquisa na web.',
   'webSearchConsent.moved': 'Perguntado de novo em outro tópico.',
+  'webSearchConsent.movedTo': 'A pergunta foi feita de novo no tópico {topic}.',
   'openCodeServer.passwordRefusedNotice': 'O servidor OpenCode recusou a senha do bot. /doctor',
   'openCodeServer.startingNotice':
     'Iniciando o servidor do OpenCode…',

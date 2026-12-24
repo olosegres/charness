@@ -1225,6 +1225,7 @@ export const deDict: Record<string, string> = {
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nGilt ab der nächsten Websuche.',
   'webSearchConsent.moved': 'In einem anderen Thema erneut gefragt.',
+  'webSearchConsent.movedTo': 'Im Thema {topic} erneut gefragt.',
   'openCodeServer.passwordRefusedNotice': 'Der OpenCode-Server hat das Passwort des Bots abgelehnt. /doctor',
   'openCodeServer.startingNotice':
     'Starte den OpenCode-Server…',

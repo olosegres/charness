@@ -1225,6 +1225,7 @@ export const uzDict: Record<string, string> = {
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nKeyingi veb-qidiruvdan boshlab qoʻllanadi.',
   'webSearchConsent.moved': 'Boshqa mavzuda qayta soʻraldi.',
+  'webSearchConsent.movedTo': '{topic} mavzusida qayta soʻraldi.',
   'openCodeServer.passwordRefusedNotice': 'OpenCode serveri botning parolini rad etdi. /doctor',
   'openCodeServer.startingNotice':
     'OpenCode serveri ishga tushirilmoqda…',

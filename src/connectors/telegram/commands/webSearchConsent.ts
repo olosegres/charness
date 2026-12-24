@@ -26,6 +26,9 @@ export const webSearchConsentButtonPattern = /^wsc_([0-9a-z]+)_(\d+)$/;
  * behind another asks and gives up almost at once. The question moves only to a search still waiting after this.
  */
 const defaultMoveDelayMs = 5_000;
+/** Two topics that search in turn pass the question back and forth: one that only moves notifies at most this often. */
+const movedNotificationPauseMs = 60 * 60_000;
+const maxTopicNameLength = 60;
 const maxTitleLength = 200;
 const maxDescriptionLength = 1000;
 const maxOptionLabelLength = 60;
@@ -40,9 +43,11 @@ export interface WebSearchConsentPorts extends Pick<BotCore, 'bot' | 'withThread
   checkHasButtons: (key: SessionKey) => boolean;
   /** What the agent said before the question lands first. */
   landStreamedOutput: (key: SessionKey) => Promise<void>;
-  /** Pin with a notification: the topic is muted, and the question waits for a person. */
+  /** Pin: with a notification, as the topic is muted and the question waits for a person, unless `isSilent`. */
   pinMessage: (key: SessionKey, messageId: number, options: { isSilent: boolean }) => Promise<void>;
   unpinMessage: (key: SessionKey, messageId: number) => Promise<void>;
+  /** What people call the topic; `null` when the bot does not know. */
+  getTopicName: (key: SessionKey) => string | null;
   /** A test's shorter {@link defaultMoveDelayMs}. */
   moveDelayMs?: number;
 }
@@ -61,11 +66,12 @@ export function getWebSearchFormAnswer(field: WebSearchFormField, selection: Web
 export function createWebSearchConsent(ports: WebSearchConsentPorts) {
   const {
     bot, withThreadLocale, authoriseSpeaker, replyToThread, editThreadMessageDetailed, editThreadKeyboard, getState, getRequestAdapter,
-    checkHasButtons, landStreamedOutput, pinMessage, unpinMessage, moveDelayMs = defaultMoveDelayMs,
+    checkHasButtons, landStreamedOutput, pinMessage, unpinMessage, getTopicName, moveDelayMs = defaultMoveDelayMs,
   } = ports;
 
   /** The one question is every topic's: one thing at a time. */
   const queue = createSerialQueue();
+  let lastNotificationAtMs = -Infinity;
 
   /** The server's words, under entities that make nothing in them tappable. */
   function getText(record: WebSearchConsentRecord): EntityText {
@@ -113,13 +119,32 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
     if (key && record.messageId !== null) void unpinMessage(key, record.messageId);
   }
 
-  async function postQuestion(key: SessionKey, record: WebSearchConsentRecord): Promise<void> {
+  async function postQuestion(key: SessionKey, record: WebSearchConsentRecord, isSilent: boolean): Promise<void> {
+    getState().setWebSearchConsent(record);
     await landStreamedOutput(key);
     const { text, entities } = getText(record);
     const messageId = await withThreadLocale(key, () => replyToThread(key, text, { entities, reply_markup: buildKeyboard(record) }));
     if (messageId === null) return;
     getState().setWebSearchConsent({ ...record, messageId });
-    await pinMessage(key, messageId, { isSilent: false });
+    if (!isSilent) lastNotificationAtMs = Date.now();
+    await pinMessage(key, messageId, { isSilent });
+  }
+
+  /** A person deleted the question's message, which Telegram tells no bot: it is posted again. `false` while it is there. */
+  async function postAgainWhenGone(key: SessionKey, record: WebSearchConsentRecord): Promise<boolean> {
+    if (record.messageId === null || await editQuestion(record, null) !== 'gone') return false;
+    void unpinMessage(key, record.messageId);
+    // The person is in the topic now.
+    await postQuestion(key, { ...record, messageId: null }, true);
+    return true;
+  }
+
+  /** How the message left behind says where the question went. A group is not told what another one calls its topics. */
+  function getMovedLine(from: SessionKey, to: SessionKey): EntityText {
+    const topic = from.space === to.space ? getToolServerWords(getTopicName(to) ?? '', maxTopicNameLength) : '';
+    return withThreadLocale(from, () => (topic
+      ? getTranslatedEntityText('webSearchConsent.movedTo', { topic: createForeignWords(topic) })
+      : createPlainText(t('webSearchConsent.moved'))));
   }
 
   /** Answer one waiting form with the choice: `final` once the server has it, `sent` while the provider's form is still to come. */
@@ -208,6 +233,7 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
       return false;
     }
     const record = getState().getWebSearchConsent();
+    let isSilent = false;
     if (record?.decision) {
       const result = await answerForm({ formId: request.formId, field: request.field }, record.decision);
       if (result === 'final') await finish(record, getChoiceLine('webSearchConsent.saved', record.decision.label));
@@ -225,10 +251,11 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
       if (place === 'elsewhere') {
         if (!isMoved) return true;
         const recordKey = getKey(record);
-        if (recordKey) await finish(record, createPlainText(withThreadLocale(recordKey, () => t('webSearchConsent.moved'))));
+        if (recordKey) await finish(record, getMovedLine(recordKey, key));
+        isSilent = Date.now() - lastNotificationAtMs < movedNotificationPauseMs;
       }
     }
-    const next: WebSearchConsentRecord = {
+    await postQuestion(key, {
       id: getState().takeNextRequestSequence().toString(36),
       threadKey: keyToString(key),
       directory: request.directory,
@@ -237,15 +264,14 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
       title: request.title,
       description: request.description,
       options: request.options,
-    };
-    getState().setWebSearchConsent(next);
-    await postQuestion(key, next);
+    }, isSilent);
     return false;
   }
 
   /**
    * A message of the topic that asks, while a search of that topic waits for the answer: the question is rejected, and the
-   * caller interrupts the turn and sends the message on. `false` for any other message, one written before the question included.
+   * caller interrupts the turn and sends the message on. `false` for any other message: one written before the question, or once
+   * its message was gone, included.
    */
   function rejectByMessage(key: SessionKey, messageId: number): Promise<boolean> {
     if (!getState().getWebSearchConsent()) return Promise.resolve(false);
@@ -254,7 +280,7 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
       const forms = getRequestAdapter().getWebSearchForms?.() ?? [];
       const own = forms.filter((form) => keyToString(form.key) === keyToString(key));
       if (!record || record.threadKey !== keyToString(key) || record.decision || own.length === 0) return false;
-      if (record.messageId === null || messageId < record.messageId) return false;
+      if (record.messageId === null || messageId < record.messageId || await postAgainWhenGone(key, record)) return false;
       for (const form of own) cancelOnServer(form.formId);
       // Another topic's search still waits for this question.
       if (own.length === forms.length) await finish(record, createPlainText(t('toolRequest.dropped')));
@@ -297,5 +323,17 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
     await answerCallbackWithFittedText(ctx, toast);
   });
 
-  return { handleConsent, rejectByMessage };
+  /** Messages of the topic were deleted: the question that went with them is posted again while a search of the topic waits for it. */
+  async function showAgainWhenGone(key: SessionKey): Promise<void> {
+    const conversation = keyToString(key);
+    const checkIsAskedHere = (record: WebSearchConsentRecord | undefined): record is WebSearchConsentRecord =>
+      record?.threadKey === conversation && !record.decision && checkIsFormWaiting((form) => keyToString(form.key) === conversation);
+    if (!checkIsAskedHere(getState().getWebSearchConsent())) return;
+    await queue.run(async () => {
+      const record = getState().getWebSearchConsent();
+      if (checkIsAskedHere(record)) await postAgainWhenGone(key, record);
+    });
+  }
+
+  return { handleConsent, rejectByMessage, showAgainWhenGone };
 }

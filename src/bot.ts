@@ -252,6 +252,7 @@ import {
 import { installTelegramCallGuard } from './connectors/telegram/telegramCallGuard';
 import { createTopicIsolationGate } from './connectors/telegram/topicIsolationGate';
 import { checkIsTopicActive, describeTopicIsolation } from './utils/topicIsolation';
+import { getTopicNameOrFolder } from './utils/topicLabel';
 import { createBotApiHttpAgent, createBotApiHttpsAgent, wireBotApiClient } from './connectors/telegram/botApiConnection';
 import { getPersistedConversations, getUnservedStateError } from './platform/unservedStateGuard';
 import { buildJiraContextPreamble } from './connectors/jira/contextPreamble';
@@ -7733,7 +7734,10 @@ const toolRequests = createToolRequests({
   shortenedWaitMs: ENV.testTimings.questionSetAsideWaitMs,
 });
 
-const webSearchConsent = createWebSearchConsent(agentRequestPorts);
+const webSearchConsent = createWebSearchConsent({
+  ...agentRequestPorts,
+  getTopicName: (key) => getTopicNameOrFolder(state.getBinding(key)),
+});
 
 /**
  * @description True iff the neutral router owns `name`, i.e. a `/name` message

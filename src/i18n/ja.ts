@@ -1219,6 +1219,7 @@ export const jaDict: Record<string, string> = {
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\n次回の Web 検索から適用されます。',
   'webSearchConsent.moved': '別のトピックで改めて質問しました。',
+  'webSearchConsent.movedTo': 'トピック {topic} で改めて質問しました。',
   'openCodeServer.passwordRefusedNotice': 'OpenCode サーバーがボットのパスワードを拒否しました。/doctor',
   'openCodeServer.startingNotice':
     'OpenCode サーバーを起動しています…',

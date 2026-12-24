@@ -1219,6 +1219,7 @@ export const zhDict: Record<string, string> = {
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\n将在下次网页搜索时生效。',
   'webSearchConsent.moved': '已在另一个话题中重新询问。',
+  'webSearchConsent.movedTo': '已在话题 {topic} 中重新询问。',
   'openCodeServer.passwordRefusedNotice': 'OpenCode 服务器拒绝了机器人的密码。/doctor',
   'openCodeServer.startingNotice':
     '正在启动 OpenCode 服务器…',

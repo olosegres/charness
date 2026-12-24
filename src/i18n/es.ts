@@ -1225,6 +1225,7 @@ export const esDict: Record<string, string> = {
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nSe aplica en la próxima búsqueda web.',
   'webSearchConsent.moved': 'Se volvió a preguntar en otro tema.',
+  'webSearchConsent.movedTo': 'Se volvió a preguntar en el tema {topic}.',
   'openCodeServer.passwordRefusedNotice': 'El servidor OpenCode rechazó la contraseña del bot. /doctor',
   'openCodeServer.startingNotice':
     'Iniciando el servidor de OpenCode…',

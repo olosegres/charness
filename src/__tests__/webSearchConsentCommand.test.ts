@@ -6,7 +6,7 @@
  * Test case: N/A — Charness has no Jira tracker.
  */
 
-import { after, before, beforeEach, describe, it } from 'node:test';
+import { after, before, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createWebSearchConsent, type WebSearchConsentPorts } from '../connectors/telegram/commands/webSearchConsent';
 import { t } from '../i18n';
@@ -29,7 +29,11 @@ let answers: Array<{ formId: string; answer: Record<string, FormValue> }> = [];
 let cancels: string[] = [];
 let defaults: Array<string | false> = [];
 let pins: number[] = [];
+/** The pins that came without a notification. */
+let silentPins: number[] = [];
 let unpins: number[] = [];
+/** What the topics are called, by thread. */
+let topicNames: Record<string, string> = {};
 let isPluginThere = true;
 let answerError: Error | null = null;
 let speakerRole: 'admin' | 'talker' = 'admin';
@@ -77,9 +81,11 @@ function createModule() {
     checkHasButtons: () => true,
     moveDelayMs,
     landStreamedOutput: async () => {},
-    pinMessage: async (_key, messageId) => {
+    pinMessage: async (_key, messageId, { isSilent }) => {
       pins.push(messageId);
+      if (isSilent) silentPins.push(messageId);
     },
+    getTopicName: (key) => topicNames[key.thread] ?? null,
     unpinMessage: async (_key, messageId) => {
       unpins.push(messageId);
     },
@@ -128,6 +134,8 @@ describe('webSearchConsent: the web search question over its ports', () => {
     cancels = [];
     defaults = [];
     pins = [];
+    silentPins = [];
+    topicNames = {};
     unpins = [];
     isPluginThere = true;
     answerError = null;
@@ -293,6 +301,74 @@ describe('webSearchConsent: the web search question over its ports', () => {
     assert.deepEqual([harness.replies.length, second?.key.thread], [2, otherKey.thread]);
     assert.deepEqual([readRecord()?.threadKey.endsWith(otherKey.thread), readRecord()?.messageId], [true, second?.messageId]);
     assert.deepEqual(pins, [first.messageId, second?.messageId]);
+  });
+
+  it('says in which topic it asks again, by the topic\'s name, but never to another group', async () => {
+    topicNames = { [otherKey.thread]: 'Deploy evil.test' };
+    await ask('frm_1');
+    waiting = [];
+    await ask('frm_2', 'choice', otherKey);
+    const closed = harness.edits.at(-1);
+    assert.ok(closed?.text.endsWith(t('webSearchConsent.movedTo', { topic: 'Deploy evil.test' })));
+    const { entities } = closed?.extra as { entities: Array<{ type: string; offset: number; length: number }> };
+    const last = entities[entities.length - 1];
+    assert.deepEqual([last.type, closed?.text.slice(last.offset, last.offset + last.length)], ['code', 'Deploy evil.test']);
+
+    waiting = [];
+    const foreignKey: SessionKey = { ...otherKey, space: '-1002222222222' };
+    await ask('frm_3', 'choice', foreignKey);
+    assert.ok(harness.edits.at(-1)?.text.endsWith(t('webSearchConsent.moved')), 'a group is not told what another one calls its topics');
+  });
+
+  it('notifies of a question that only moves at most once an hour', async () => {
+    const now = Date.now();
+    mock.timers.enable({ apis: ['Date'], now: now + 24 * 60 * 60_000 });
+    try {
+      await ask('frm_0');
+      for (let index = 1; index < 6; index += 1) {
+        waiting = [];
+        mock.timers.setTime(Date.now() + 60_000);
+        await ask(`frm_${index}`, 'choice', index % 2 === 0 ? harness.key : otherKey);
+      }
+      assert.equal(pins.length, 6, 'each move is pinned');
+      assert.deepEqual(silentPins, pins.slice(1), 'and only the first ask notifies');
+      waiting = [];
+      mock.timers.setTime(Date.now() + 60 * 60_000);
+      await ask('frm_6');
+      assert.equal(silentPins.length, 5, 'after an hour it does again');
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it('a message after the question was deleted interrupts nothing: the question is asked anew for the search that waits', async () => {
+    await ask('frm_1');
+    const first = harness.replies[0].messageId ?? 0;
+    harness.goneMessageIds.add(first);
+    assert.equal(await consent.rejectByMessage(harness.key, laterMessageId), false);
+    assert.deepEqual(cancels, []);
+    assert.equal(harness.replies.length, 2);
+    assert.equal(readRecord()?.messageId, harness.replies[1].messageId);
+    assert.deepEqual(silentPins, [harness.replies[1].messageId], 'the person is here');
+    await tap('Allow web search');
+    assert.deepEqual(answers, [{ formId: 'frm_1', answer: { choice: 'allow' } }]);
+  });
+
+  it('a cleared topic gets the question back at once while a search waits, and only then', async () => {
+    await consent.showAgainWhenGone(harness.key);
+    await ask('frm_1');
+    await consent.showAgainWhenGone(harness.key);
+    await consent.showAgainWhenGone(otherKey);
+    assert.equal(harness.replies.length, 1);
+    harness.goneMessageIds.add(harness.replies[0].messageId ?? 0);
+    await consent.showAgainWhenGone(harness.key);
+    assert.equal(harness.replies.length, 2);
+    waiting = [];
+    harness.goneMessageIds.add(harness.replies[1].messageId ?? 0);
+    await consent.showAgainWhenGone(harness.key);
+    assert.equal(harness.replies.length, 2, 'no search waits: the next one asks');
+    await ask('frm_2');
+    assert.equal(harness.replies.length, 3);
   });
 
   it('stays where it is when the other topic\'s search gives up at once: it only waited behind the first one', async () => {

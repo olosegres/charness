@@ -1267,6 +1267,7 @@ export const enDict: Record<string, string> = {
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nIt applies at the next web search.',
   'webSearchConsent.moved': 'Asked again in another topic.',
+  'webSearchConsent.movedTo': 'Asked again in the topic {topic}.',
   'openCodeServer.passwordRefusedNotice': "The OpenCode server refused the bot's password. /doctor",
   'openCodeServer.startingNotice':
     'Starting the OpenCode server…',
