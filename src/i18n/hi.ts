@@ -534,7 +534,7 @@ export const hiDict: Record<string, string> = {
   'compact.model_unresolved': '⚠️ संक्षिप्त नहीं कर सकते: इस सत्र के लिए कोई मॉडल तय नहीं है। /model से एक चुनें और फिर प्रयास करें।',
   'compact.failed': '⚠️ सत्र का संदर्भ संक्षिप्त करने में विफल: {reason}',
   'compact.busy': '⚠️ एजेंट अभी व्यस्त है — वर्तमान टर्न पूरा होने पर फिर से /compact चलाएँ।',
-  'compact.notFinished': '⚠️ 15 मिनट बाद भी संदर्भ का संक्षिप्तीकरण पूरा नहीं हुआ है। यह अब भी पूरा हो सकता है; आगे कोई संदेश नहीं आएगा।',
+  'compact.notFinished': '⚠️ {minutes} मिनट बाद भी संदर्भ का संक्षिप्तीकरण पूरा नहीं हुआ है। यह अब भी पूरा हो सकता है; आगे कोई संदेश नहीं आएगा।',
   'compact.stopped': '⏹ संदर्भ का संक्षिप्तीकरण रोक दिया गया।',
   'compact.pluginMissing': 'OpenCode सर्वर का Charness प्लगइन जवाब नहीं दे रहा',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN HINDI: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',

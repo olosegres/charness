@@ -534,7 +534,7 @@ export const kaDict: Record<string, string> = {
   'compact.model_unresolved': '⚠️ შეკუმშვა ვერ ხდება: ამ სესიისთვის მოდელი ვერ დადგინდა. აირჩიეთ /model-ით და სცადეთ ხელახლა.',
   'compact.failed': '⚠️ სესიის კონტექსტის შეკუმშვა ვერ მოხერხდა: {reason}',
   'compact.busy': '⚠️ აგენტი ამჟამად დაკავებულია — ხელახლა გაუშვი /compact მიმდინარე რაუნდის დასრულების შემდეგ.',
-  'compact.notFinished': '⚠️ კონტექსტის შეკუმშვა 15 წუთის შემდეგაც არ დასრულებულა. შესაძლოა მაინც დასრულდეს; სხვა შეტყობინება აღარ მოვა.',
+  'compact.notFinished': '⚠️ კონტექსტის შეკუმშვა {minutes} წუთის შემდეგაც არ დასრულებულა. შესაძლოა მაინც დასრულდეს; სხვა შეტყობინება აღარ მოვა.',
   'compact.stopped': '⏹ კონტექსტის შეკუმშვა შეჩერდა.',
   'compact.pluginMissing': 'OpenCode სერვერის Charness პლაგინი არ პასუხობს',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN GEORGIAN: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',

@@ -47,7 +47,7 @@ import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveM
 import { getSubagentPartAction } from '../utils/subagentRender';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { defaultToolServerWaitMs, OpenCodeV2BotToolServer } from './botToolServer';
-import { OpenCodeV2Compaction, type OpenCodeV2CompactionOutcome, type OpenCodeV2CompactionPorts, type OpenCodeV2CompactionView } from './compaction';
+import { OpenCodeV2Compaction, openCodeV2CompactionDeadlineMs, type OpenCodeV2CompactionOutcome, type OpenCodeV2CompactionPorts, type OpenCodeV2CompactionView } from './compaction';
 import { checkIsOpenCodeV2Error, checkIsOpenCodeV2Refusal, checkIsSettledForm, OpenCodeV2HttpError, type OpenCodeV2Client, type OpenCodeV2Message, type OpenCodeV2ModelInfo, type OpenCodeV2ModelRef, type OpenCodeV2SessionInfo } from './client';
 import { getFirstOpenCodeV2CallTokens, getOpenCodeV2ContextUsedTokens } from './contextTokens';
 import { classifyOpenCodeV2Error, classifyOpenCodeV2Event, readOpenCodeV2Form, readStructuredError, type OpenCodeV2BotEvent, type OpenCodeV2Form, type OpenCodeV2StructuredError } from './events';
@@ -1015,7 +1015,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         case 'postponed':
           return t('agent.serverUnavailableNotice', { label: this.label });
         case 'notFinished':
-          return t('compact.notFinished');
+          return t('compact.notFinished', { minutes: openCodeV2CompactionDeadlineMs / msPerMinute });
       }
     });
     return { ok: false, error, ...(outcome.kind === 'postponed' ? { isPostponed: true } : {}) };

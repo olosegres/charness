@@ -6,6 +6,7 @@
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { t } from '../i18n';
+import { openCodeV2CompactionDeadlineMs } from '../openCodeV2/compaction';
 import type { CompactionResult } from '../types';
 import {
   adapter,
@@ -404,7 +405,7 @@ describe('OpenCode 2 compaction in the backend', () => {
     const followed = compact();
     runCompaction(sessionId, await waitForCompactCall());
     await waitUntil(() => followed.results.length === 1, 'the result');
-    assert.deepEqual(followed.results, [{ ok: false, error: t('compact.notFinished') }]);
+    assert.deepEqual(followed.results, [{ ok: false, error: t('compact.notFinished', { minutes: openCodeV2CompactionDeadlineMs / 60_000 }) }]);
     assert.equal(promptStore().loadCompaction(key), null);
     endTurn(sessionId);
   });

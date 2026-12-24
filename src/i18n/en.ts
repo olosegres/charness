@@ -538,7 +538,7 @@ export const enDict: Record<string, string> = {
   'compact.model_unresolved': '⚠️ Cannot compact: no model is resolved for this session. Pick one with /model and try again.',
   'compact.failed': '⚠️ Failed to compact the session context: {reason}',
   'compact.busy': '⚠️ The agent is busy right now — run /compact again once the current turn finishes.',
-  'compact.notFinished': '⚠️ The context compaction has not finished after 15 minutes. It may still finish; no further message will follow.',
+  'compact.notFinished': '⚠️ The context compaction has not finished after {minutes} minutes. It may still finish; no further message will follow.',
   'compact.stopped': '⏹ The context compaction was stopped.',
   'compact.pluginMissing': 'the Charness plugin of the OpenCode server does not answer',
   // Agent-facing (appended to the compaction prompt); English instructions, but

@@ -540,7 +540,7 @@ export const ukDict: Record<string, string> = {
   'compact.model_unresolved': '⚠️ Не можу стиснути: для цієї сесії не визначено модель. Вибери її через /model і спробуй знову.',
   'compact.failed': '⚠️ Не вдалося стиснути контекст сесії: {reason}',
   'compact.busy': '⚠️ Агент зараз зайнятий — запусти /compact знову, коли поточний хід завершиться.',
-  'compact.notFinished': '⚠️ Стискання контексту не завершилося за 15 хвилин. Воно ще може завершитися; інших повідомлень не буде.',
+  'compact.notFinished': '⚠️ Стискання контексту не завершилося за {minutes} хвилин. Воно ще може завершитися; інших повідомлень не буде.',
   'compact.stopped': '⏹ Стискання контексту зупинено.',
   'compact.pluginMissing': 'плагін Charness сервера OpenCode не відповідає',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN UKRAINIAN: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',

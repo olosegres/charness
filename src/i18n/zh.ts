@@ -534,7 +534,7 @@ export const zhDict: Record<string, string> = {
   'compact.model_unresolved': '⚠️ 无法压缩：此会话未解析出模型。请用 /model 选择一个后重试。',
   'compact.failed': '⚠️ 压缩会话上下文失败：{reason}',
   'compact.busy': '⚠️ 代理正忙——请在当前回合结束后再次运行 /compact。',
-  'compact.notFinished': '⚠️ 上下文压缩 15 分钟后仍未完成。它仍可能完成；不会再有后续消息。',
+  'compact.notFinished': '⚠️ 上下文压缩 {minutes} 分钟后仍未完成。它仍可能完成；不会再有后续消息。',
   'compact.stopped': '⏹ 上下文压缩已停止。',
   'compact.pluginMissing': 'OpenCode 服务器的 Charness 插件没有响应',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN CHINESE: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',

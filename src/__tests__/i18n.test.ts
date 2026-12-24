@@ -225,6 +225,13 @@ test('voice.transcribing exists in every locale, is translated and needs no plac
   }
 });
 
+test('a compaction with no end names the time it was given, in every locale', () => {
+  for (const locale of localeCodes) {
+    const out = runWithLocale(locale, () => t('compact.notFinished', { minutes: 7 }));
+    assert.match(out, /(?<!\d)7(?!\d)/, `${locale}: ${out}`);
+  }
+});
+
 test('compaction completion keys exist in every locale and keep both token placeholders', () => {
   for (const code of ['compact.done', 'compact.done_tokens', 'compact.summaryHeader']) {
     assert.ok(checkKeyInAllLangs(code), `${code} missing in some locale`);
