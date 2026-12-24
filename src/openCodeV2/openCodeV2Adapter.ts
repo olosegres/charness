@@ -737,10 +737,6 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       case 'retryScheduled':
         if (!isChild) this.handleRetryScheduled(session, event);
         return;
-      case 'stepEnded':
-        if (!isChild) session.retry.noticeMessage = null;
-        session.renderer.handle(event, isChild);
-        return;
       case 'executionSucceeded':
       case 'executionInterrupted':
       case 'executionFailed':
@@ -771,6 +767,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       case 'stepEnded':
         session.renderer.handle(event, isChild);
         if (isChild) return;
+        session.retry.noticeMessage = null;
         session.contextUsedTokens = getOpenCodeV2ContextUsedTokens(event.tokens, event.finish) ?? session.contextUsedTokens;
         this.seenWatermarkWriter?.(session.key, { sessionId: session.sessionId, opencodeMessageId: event.assistantMessageId });
         return;

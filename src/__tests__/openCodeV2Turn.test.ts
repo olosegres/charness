@@ -1311,6 +1311,11 @@ describe('a turn on OpenCode 2', () => {
     assert.deepEqual(seen.outputs.map((output) => output.text), [notice]);
     assert.equal(countInterruptCalls(sessionId), 0);
     assert.deepEqual(failures.apiErrors, []);
+    // A step that got through ends that hiccup: the next one is told again.
+    step(sessionId, 'msg_retry', 'session.step.ended', { finish: 'tool-calls' });
+    retry(sessionId, 2, rateLimit);
+    await waitUntil(() => seen.outputs.length === 2, 'the next hiccup');
+    assert.equal(seen.outputs[1].text, notice);
   });
 
   test('a used-up limit or a lost sign-in the server would retry stops the turn and is reported once', async () => {
