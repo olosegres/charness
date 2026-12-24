@@ -120,7 +120,7 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     // Lines that follow each other quickly replace one another, so the failure is the last call.
     server.model.enqueue(
       { kind: 'toolCall', text: 'Reading it.', name: 'read', input: { path: 'a.txt' } },
-      { kind: 'toolCall', name: 'shell', input: { command: 'echo hi; false', description: 'Say hi' } },
+      { kind: 'toolCall', name: 'shell', input: { command: 'echo hi; false' } },
       { kind: 'toolCall', name: 'read', input: { path: 'missing.txt' } },
       { kind: 'text', text: 'All done.' },
     );
@@ -132,7 +132,8 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     assert.equal(read?.title, 'a.txt');
     assert.match(read?.output ?? '', /the content of a/);
     const shell = topic().toolResults.find((result) => result.tool === 'shell');
-    assert.equal(shell?.title, 'Say hi');
+    // The shell tool takes no description: its line names the command.
+    assert.equal(shell?.title, 'echo hi; false');
     assert.match(shell?.output ?? '', /hi/);
     assert.match(shell?.output ?? '', /Exit code: 1/);
   });

@@ -13,14 +13,17 @@
 import * as path from 'node:path';
 import type { OutboundHints } from '../platform/outbound';
 import type { DisplayVerbosityMode, ThinkingEvent, ToolResultEvent } from '../types';
-import { getOpenCodeErrorMessage } from '../utils/openCodeErrorText';
+import { getOpenCodeErrorMessage, redactOpenCodeCredentials } from '../utils/openCodeErrorText';
 import { buildOpenCodeToolStatusText, reasoningLiveEmitMs, sseOutputBatchMs, statusDebounceMs } from '../utils/openCodeRenderRules';
+import { getShortenedText } from '../utils/reminderWizard';
 import { buildDelegatingStatusText, getSubagentPartAction } from '../utils/subagentRender';
 import type { OpenCodeV2BotEvent } from './events';
 
 /** OpenCode 2's own tool names the rendering treats apart. */
 const subagentToolName = 'subagent';
 const executeToolName = 'execute';
+/** How much of a command or an address a tool line shows. */
+const toolSummaryMaxLength = 80;
 
 export interface OpenCodeV2TurnRendererOptions {
   /** The session's folder: a tool's path inside it is shown relative to it. */
@@ -65,6 +68,15 @@ function getInputString(input: unknown, name: string): string | null {
   if (typeof input !== 'object' || input === null) return null;
   const value: unknown = Reflect.get(input, name);
   return typeof value === 'string' && value.trim() ? value : null;
+}
+
+/** @description A command's first line, an address, a query or a skill's id: short, its credentials redacted. */
+function getInputSummary(input: unknown): string | null {
+  const value = getInputString(input, 'command') ?? getInputString(input, 'url') ?? getInputString(input, 'query') ?? getInputString(input, 'id');
+  if (value === null) return null;
+  const [firstLine] = value.trim().split('\n');
+  // Redacted before the cut, so a cut never leaves the head of a secret.
+  return getShortenedText(redactOpenCodeCredentials(firstLine), toolSummaryMaxLength);
 }
 
 /** @description The `<server>.<tool>` lines of the calls an `execute` program made (`metadata.toolCalls`). */
@@ -265,11 +277,13 @@ export class OpenCodeV2TurnRenderer {
     return call;
   }
 
+  /** OpenCode 2's tools give no title of their own: the line names what the call was given. */
   private getToolTitle(name: string, input: unknown): string | null {
     const described = getInputString(input, 'description');
     if (name === subagentToolName || described !== null) return described;
     const target = getInputString(input, 'path') ?? getInputString(input, 'pattern');
-    if (target === null || !path.isAbsolute(target)) return target;
+    if (target === null) return getInputSummary(input);
+    if (!path.isAbsolute(target)) return target;
     const relative = path.relative(this.options.workDir, target);
     return relative && !relative.startsWith('..') ? relative : target;
   }

@@ -177,6 +177,33 @@ describe('a turn on OpenCode 2', () => {
     assert.deepEqual(seen.thinking.map((event) => [event.phase, event.text]), [['done', 'Let me think.']]);
   });
 
+  test('a tool without a description is named by what it was given: the command\'s first line, the address, the query', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'run it');
+    await deliver(sessionId, 'run it');
+    const calls: Array<[string, Record<string, string>]> = [
+      ['shell', { command: 'export API_TOKEN=abc123secret\nyarn test' }],
+      ['shell', { command: `yarn test ${'--verbose '.repeat(20)}` }],
+      ['webfetch', { url: 'https://user:pass@example.com/page' }],
+      ['websearch', { query: 'node test runner' }],
+      ['skill', { id: 'deploy' }],
+    ];
+    for (const [index, [name, input]] of calls.entries()) {
+      step(sessionId, 'msg_a1', 'session.tool.input.started', { id: `call_${index}`, name });
+      step(sessionId, 'msg_a1', 'session.tool.called', { id: `call_${index}`, input });
+      await waitUntil(() => seen.statuses.length === index + 1, `the line of call ${index}`);
+    }
+    assert.deepEqual(seen.statuses, [
+      '🔧 export API_TOKEN=[redacted]...',
+      `🔧 yarn test ${'--verbose '.repeat(6).trim()}…`,
+      '🔧 https://[redacted]@example.com/page...',
+      '🔧 node test runner...',
+      '🔧 deploy...',
+    ]);
+    endTurn(sessionId);
+  });
+
   test('the text before a tool lands above its line; its result is told once, a failure names its error', async () => {
     adapter = createAdapter();
     const sessionId = await start();

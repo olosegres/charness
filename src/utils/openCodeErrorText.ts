@@ -48,8 +48,8 @@ const openCodeErrorCredentialValueRe = /\bsk-[A-Za-z0-9_-]+|\bghp_[A-Za-z0-9]+|\
  */
 const openCodeErrorUrlUserInfoRe = /(\w+:\/\/)[^\s/@]+@/g;
 
-/** @description Redact the credentials an error string is known to carry (see the rules above). */
-function redactOpenCodeErrorCredentials(message: string): string {
+/** @description Redact the credentials a string is known to carry (see the rules above): an error, a tool's command. */
+export function redactOpenCodeCredentials(message: string): string {
   return message
     .replace(openCodeErrorSecretAssignmentRe, `$1$2${openCodeErrorRedactedMarker}`)
     .replace(openCodeErrorAuthSchemeRe, `$1 ${openCodeErrorRedactedMarker}`)
@@ -74,7 +74,7 @@ const openCodePluginDiagnosticsMarker = '\n\n[Debug Info]';
 function redactOpenCodeErrorMessage(message: string): string {
   const diagnosticsStart = message.indexOf(openCodePluginDiagnosticsMarker);
   const reason = diagnosticsStart >= 0 ? message.slice(0, diagnosticsStart) : message;
-  return redactOpenCodeErrorCredentials(reason).slice(0, openCodeErrorMessageMaxLength);
+  return redactOpenCodeCredentials(reason).slice(0, openCodeErrorMessageMaxLength);
 }
 
 /** @description The message string of OpenCode's known error shapes (`{ data: { message } }`, `{ message }`, a string), else `null`. */
@@ -110,5 +110,5 @@ export function getOpenCodeErrorMessage(error: unknown): string {
  */
 export function getOpenCodeErrorLogText(error: unknown): string {
   const errorString = readOpenCodeErrorString(error);
-  return errorString === null ? genericOpenCodeErrorMessage : redactOpenCodeErrorCredentials(errorString);
+  return errorString === null ? genericOpenCodeErrorMessage : redactOpenCodeCredentials(errorString);
 }
