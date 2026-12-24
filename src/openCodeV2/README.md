@@ -133,8 +133,9 @@ Modules ready for a later part, not wired yet:
 | `client.ts` | The `/api/*` client. |
 
 - **V1 is left as it is** (`../adapters/openCodeAdapter.ts`, its profile server, plugin, fake and flows) until it is deleted. The V2
-  class follows it through `main`'s `5c5dc568`: each further step of the build starts with
-  `git log 5c5dc568..origin/main -- src/adapters/openCodeAdapter.ts`, carries those changes over and moves this mark.
+  class follows it through two commits that do not contain each other: `main`'s `5c5dc568` and `4da7da6f` of `TGC-58-flow-fix`, which
+  is not on `main` yet. Each further step of the build starts with
+  `git log origin/main ^5c5dc568 ^4da7da6f -- src/adapters/openCodeAdapter.ts`, carries those changes over and moves the marks.
 - **A prompt's record** `{sessionId, messageId, text, isParked, isNote, isFromPerson}` is saved before its POST and dropped when its
   turn ends or the server refuses it: a 4xx, those about the credential, a right, a deadline or the pace apart; the end of the
   conversation drops them all. After a reconnect, on a resume and after a call that failed any other way, and before any
