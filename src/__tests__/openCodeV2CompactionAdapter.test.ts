@@ -81,6 +81,13 @@ function failCompaction(sessionId: string, id: string, message: string): void {
   emit('session.compaction.failed', sessionId, { reason: 'manual', inputID: id, error });
 }
 
+/** The running turn takes a waiting message in. */
+function deliverIntoTurn(sessionId: string, text: string): void {
+  const index = fake.inbox.findIndex((item) => item.text === text);
+  const [item] = fake.inbox.splice(index, 1);
+  emit('session.inbox.delivered', sessionId, { inboxID: item.id });
+}
+
 const getSummaryOutputs = () => seen.outputs.filter((output) => output.meta.isCompactionSummary);
 
 useOpenCodeV2TurnKit();
@@ -154,6 +161,23 @@ describe('OpenCode 2 compaction in the backend', () => {
     assert.equal(new Set(getCompactCalls().map((call) => call.input.id)).size, 3);
     assert.deepEqual(followed.results, [{ ok: false, error: t('compact.failed', { reason: 'overloaded' }) }]);
     assert.deepEqual(getTexts().filter((text) => text.includes('overloaded')), [], 'the failed turn is the compaction\'s, told by its reply');
+  });
+
+  test('a message taken in after a failed compaction and failed ahead of its first step is told', async () => {
+    createAdapter({ pluginRetry });
+    const sessionId = await start();
+    compact();
+    const id = await waitForCompactCall();
+    adapter.sendInput(key, 'and this');
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'and this'), 'the message waits');
+    runCompaction(sessionId, id);
+    failCompaction(sessionId, id, 'overloaded');
+    // The same turn goes on with the message.
+    deliverIntoTurn(sessionId, 'and this');
+    endTurn(sessionId, 'failed', { error: { type: 'provider.unknown', message: 'no such model' } });
+    await waitUntil(() => getTexts().some((text) => text.includes('no such model')), 'the message\'s failure');
+    await sleep(quietMs);
+    assert.equal(getTexts().filter((text) => text.includes('no such model')).length, 1);
   });
 
   test('a refusal of the plugin is one failure with its words', async () => {

@@ -1591,6 +1591,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         return;
       case 'inboxDelivered': {
         if (isChild) return;
+        // The turn of a failed compaction goes on with it: what fails from here on is this message's.
+        if (!session.compaction.checkIsOwn(event.inboxId)) session.compaction.noteTurnProgress();
         const delivered = session.inputs.get(event.inboxId);
         if (delivered) delivered.isDelivered = true;
         session.midTurnWatch.noteDelivered(event.inboxId);

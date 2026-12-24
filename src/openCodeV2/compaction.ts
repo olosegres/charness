@@ -147,7 +147,7 @@ export class OpenCodeV2Compaction {
     this.push({ kind: 'failed', id: inputId, error });
   }
 
-  /** @description A turn started or went on to a model call: a later failure of it is its own. */
+  /** @description A turn started, took a message in or went on to a model call: a later failure of it is its own. */
   noteTurnProgress(): void {
     this.isTurnFailureOwn = false;
   }
