@@ -148,6 +148,30 @@ export function buildClosedQuestionPlainText(question: OpenCodeQuestion, note: s
   return `${cutBody}${cutBodyEllipsis}${noteBlock}`;
 }
 
+/** The two forms a closed question's message is edited to. */
+export interface ClosedQuestionForms {
+  /** `null` when the text is too long to be shown in one message: then only `plain`, which is cut to fit, can go out. */
+  html: string | null;
+  plain: string;
+}
+
+/**
+ * @description {@link buildClosedQuestionText} and its plain twin for a message of at most `maxLength` characters. Telegram counts
+ * what is READ, not the tags and entities of the source, so the uncut plain text decides: it is never shorter than what is shown.
+ */
+export function buildClosedQuestionForms(
+  question: OpenCodeQuestion,
+  note: string,
+  renderText: (text: string) => string,
+  maxLength: number,
+): ClosedQuestionForms {
+  const isShownWhole = buildClosedQuestionPlainText(question, note).length <= maxLength;
+  return {
+    html: isShownWhole ? buildClosedQuestionText(question, note, renderText) : null,
+    plain: buildClosedQuestionPlainText(question, note, maxLength),
+  };
+}
+
 /**
  * @description How to route a user's free-form reply that arrives WHILE an
  * OpenCode interactive question is pending. Mirrors `getClaudeReplyRoute`:

@@ -8,8 +8,8 @@ documented exemption). It translates telegraf updates into the core's `InboundEv
 - **Membership lookup must REJECT when it cannot answer**, never resolve `[]`: `AdminCache` stores an empty
   answer as fresh and would lock everyone out for the whole TTL. An admin-status change in the served space
   invalidates the cache at once (`checkShouldInvalidateAdminCache`).
-- **An asterisk of an agent's text is emphasis only by the rules in `renderAsteriskEmphasis.ts`** (CommonMark's, and the three
-  places they differ, are in its header): `19*21`, `*.ts`, `char *p` stay as written. Every agent text goes through it —
+- **An asterisk of an agent's text is emphasis only by the rules in `renderAsteriskEmphasis.ts`** (its header says why CommonMark
+  is not enough): `19*21`, `*.ts`, `COUNT(*)`, `char *p` stay as written. Every agent text goes through it —
   `renderAgentHtml` for answers, `renderAgentEmphasisHtml` for the lines of a question. Never match a pair of `*` anywhere else.
 - **`bindPicker.ts`:** the `/bind` folder keyboard (create row, folder grid, paging), a leaf module `/topic` reuses with its
   callbacks re-targeted (`BindPickerCallbacks`).

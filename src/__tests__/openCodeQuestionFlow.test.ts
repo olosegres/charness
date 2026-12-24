@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import {
   buildClosedQuestionPlainText,
   buildClosedQuestionText,
+  buildClosedQuestionForms,
   buildQuestionBodyLines,
   buildQuestionBodyLinesPlain,
   getOptionDescriptionToShow,
@@ -544,4 +545,19 @@ test('the cut never splits a character in two', () => {
   const closed = buildClosedQuestionPlainText(question, 'note', 61);
   assert.ok(closed.length <= 61);
   assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(closed) && !/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(closed), 'no lone surrogate');
+});
+
+test('a closed question that fits a message as it is READ keeps its bold, however long its tags and entities are', () => {
+  const question = makeQuestion({ header: 'Way', question: 'a<b && c>d; '.repeat(300), options: [{ label: '**Short**' }, { label: 'Long' }] });
+  const forms = buildClosedQuestionForms(question, '✅ Answer: Short', renderAgentEmphasisHtml, 4000);
+  assert.ok(forms.html !== null && forms.html.length > 4000, 'precondition: the source is longer than a message');
+  assert.ok(forms.html.startsWith('❓ <b>Way</b>\n') && forms.html.includes('1. <b>Short</b>'));
+  assert.equal(forms.plain, buildClosedQuestionPlainText(question, '✅ Answer: Short'), 'the plain twin is whole');
+});
+
+test('a closed question too long to be read in one message has only its shortened plain form', () => {
+  const question = makeQuestion({ header: 'Way', question: 'q'.repeat(3990), options: [{ label: 'Short' }] });
+  const forms = buildClosedQuestionForms(question, '✅ Answer: Short', renderAgentEmphasisHtml, 4000);
+  assert.equal(forms.html, null);
+  assert.equal(forms.plain, buildClosedQuestionPlainText(question, '✅ Answer: Short', 4000));
 });

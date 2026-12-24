@@ -64,8 +64,7 @@ import { ClaudeCliAdapter, getClaudeReplyRoute, getClaudeTranscriptPath } from '
 import { listSavedOpenCodeModelPicks, type OpenCodePendingQuestion } from './adapters/openCodeAdapter';
 import { TerminalAdapter } from './adapters/terminalAdapter';
 import {
-  buildClosedQuestionPlainText,
-  buildClosedQuestionText,
+  buildClosedQuestionForms,
   buildQuestionBodyLines,
   buildQuestionBodyLinesPlain,
   recordAnswerAndAdvance,
@@ -2415,11 +2414,10 @@ const questionClosingNoteKeys: Record<QuestionClosing, string> = {
  * `keyboard`, or taken off when there is none or that edit fails too.
  */
 async function editQuestionMessageWithNote(key: SessionKey, messageId: number, question: OpenCodeQuestion, note: string, keyboard?: InlineKeyboardMarkup): Promise<boolean> {
-  const html = buildClosedQuestionText(question, note, renderAgentEmphasisHtml);
-  const plainText = buildClosedQuestionPlainText(question, note, MAX_MESSAGE_LEN);
   // A question that filled a message when it was asked has no room for the note under it, and Telegram refuses the text:
   // the note is the result, so the body gives way (descriptions first) and goes out as plain text, which cutting cannot break.
-  const isEdited = html.length <= MAX_MESSAGE_LEN
+  const { html, plain: plainText } = buildClosedQuestionForms(question, note, renderAgentEmphasisHtml, MAX_MESSAGE_LEN);
+  const isEdited = html !== null
     ? await editThreadMessage(key, messageId, html, buildKeyboardExtra(keyboard, { parse_mode: 'HTML' }), plainText)
     : await editThreadMessage(key, messageId, plainText, buildKeyboardExtra(keyboard));
   if (isEdited) return true;

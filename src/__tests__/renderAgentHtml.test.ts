@@ -11,7 +11,7 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { renderAgentHtml, renderAgentFrame, escapeHtmlText } from '../connectors/telegram/renderAgentHtml';
+import { renderAgentEmphasisHtml, renderAgentHtml, renderAgentFrame, escapeHtmlText } from '../connectors/telegram/renderAgentHtml';
 
 test('fenced block with a language tag → <pre><code class="language-...">, no literal backticks', () => {
   const input = '```diff\n- old line\n+ new line\n```';
@@ -222,6 +222,7 @@ for (const [text, html] of [
   ['19*21 is *more* than 17*23', '19*21 is <b>more</b> than 17*23'],
   ['*note: (a+b)*c = d*e, done*', '<b>note: (a+b)*c = d*e, done</b>'],
   ['* a list item with a *bold* word', '* a list item with a <b>bold</b> word'],
+  ['(*19*21 = 399*)', '(<b>19*21 = 399</b>)'],
   ['**all *.ts files**', '<b>all *.ts files</b>'],
   ['first 2 *\n* second', 'first 2 *\n* second'],
 ]) {
@@ -258,3 +259,108 @@ test('a long text of nothing but asterisk runs renders in linear time', () => {
   renderAgentHtml(text);
   assert.ok(performance.now() - startedAt < 5_000);
 });
+
+// ── wildcards, `(*)` and code signs around an asterisk ──────────────────────
+
+for (const text of [
+  'COUNT(*) and COUNT(*)',
+  'SELECT COUNT(*), SUM(*) FROM t',
+  '$.items[*].id and $.x[*].y',
+  'src/*, test/*',
+  'foo.*, bar.*',
+  'feat-*, fix-*',
+  'import a.*; import b.*;',
+  'Bash(git:*), Bash(npm:*)',
+  '"src/*" and "test/*"',
+  'Only foo.*. Not bar.*.',
+  '«*.ts» и «*.js»',
+  '“*.ts” and “*.js”',
+  '<*.ts> <*.js>',
+  '*.ts;*.js',
+  'if (*p&&*q)',
+  '*a-*b',
+  '*a<*b',
+  'List<int>*x and List<int>*y',
+  '.*foo.*',
+  '/*comment*/ and /* a comment */',
+  'src/**/a and test/**/b',
+  'dist/**, src/**',
+  '**/*.ts and src/**',
+  '(a+b)**2 + (c+d)**2',
+  'f**(x) and g**(y)',
+  'x**2 and y**n',
+  '2**-3 and 4**-5',
+  'a**b**c',
+  '(a)*c and (d)*f',
+  'COUNT(*)*2 and COUNT(*)*3',
+  '(a+b)*width = d*(e+f)',
+  'dict(**first, **second)',
+  'f(**a) and g(**b)',
+  '**/foo/**/bar',
+  '**/node_modules, **/dist',
+  '*.* and *.*',
+  '/* one */ a /* two */ b',
+  'a**2+b**2 = c**2',
+  'x**10+y**10',
+  'x²*y² = y²*x²',
+]) {
+  test(`stays as written: ${JSON.stringify(text)}`, () => {
+    assert.equal(renderAgentHtml(text), escapeHtmlText(text));
+    assert.equal(renderAgentEmphasisHtml(text), escapeHtmlText(text), 'in a question too');
+  });
+}
+
+// Each expected text is what the renderer gave before formulas were told from emphasis.
+for (const [text, html] of [
+  ['Size **3**x**5** cm, **A**и**B**', 'Size <b>3</b>x<b>5</b> cm, <b>A</b>и<b>B</b>'],
+  ['**a****b**', '<b>a</b><b>b</b>'],
+  ['*token*s cost 5*', '<b>token</b>s cost 5*'],
+  ['**Шаг**1: go', '<b>Шаг</b>1: go'],
+  ['**v**2 and **v**3', '<b>v</b>2 and <b>v</b>3'],
+  ['**v1**2 and **v3** too', '<b>v1</b>2 and <b>v3</b> too'],
+  ['*Шаг*1: go', '<b>Шаг</b>1: go'],
+  ['**Привет,**мир и *Привет,*мир', '<b>Привет,</b>мир и <b>Привет,</b>мир'],
+  ['**PORT=**8080', '<b>PORT=</b>8080'],
+  ['**path/**name', '<b>path/</b>name'],
+  ['(см.)**Важно**(да) и (см.)*Важно*(да)', '(см.)<b>Важно</b>(да) и (см.)<b>Важно</b>(да)'],
+  ['`a`**b**`c`', '<code>a</code><b>b</b><code>c</code>'],
+  ['`a`*b*`c`', '<code>a</code><b>b</b><code>c</code>'],
+  ['**Title: **text', '<b>Title: </b>text'],
+  ['**Title **text', '<b>Title </b>text'],
+  ['**One: **first, **two: **second', '<b>One: </b>first, <b>two: </b>second'],
+  ['пере**лог**иниться', 'пере<b>лог</b>иниться'],
+  ['Цена**5 руб**, далее', 'Цена<b>5 руб</b>, далее'],
+  ['*»Zitat«* and *"quote"*', '<b>»Zitat«</b> and <b>"quote"</b>'],
+  ['Цена 5.*Без учёта НДС.*', 'Цена 5.<b>Без учёта НДС.</b>'],
+  ['***.ts** files, **all *.js**', '<b>*.ts</b> files, <b>all *.js</b>'],
+  ['*`code`*s, *(note)*s and *50%*s', '<b><code>code</code></b>s, <b>(note)</b>s and <b>50%</b>s'],
+  ['1)*В этом году* и 2)*a_b*', '1)<b>В этом году</b> и 2)<b>a_b</b>'],
+  ['и/**или**/и', 'и/<b>или</b>/и'],
+  ['слово**.env**слово', 'слово<b>.env</b>слово'],
+  ['*"Цитата"*.Далее', '<b>"Цитата"</b>.Далее'],
+  ['*b*s and слово**a_b**слово', '<b>b</b>s and слово<b>a_b</b>слово'],
+  ['⚠️*Важно*: **,** и **)** и **.**', '⚠️<b>Важно</b>: <b>,</b> и <b>)</b> и <b>.</b>'],
+]) {
+  test(`bold as before: ${text}`, () => {
+    assert.equal(renderAgentHtml(text), html);
+  });
+}
+
+test('a formula or a wildcard before a bold word leaves the word bold', () => {
+  assert.equal(renderAgentHtml('2**10 = 1024 and **bold** text'), '2**10 = 1024 and <b>bold</b> text');
+  assert.equal(renderAgentHtml('x**2 is a **bold** text'), 'x**2 is a <b>bold</b> text');
+  assert.equal(renderAgentHtml('**kwargs: see **bold** text'), '**kwargs: see <b>bold</b> text');
+});
+
+for (const [text, html] of [
+  ['`*.ts` or `*.js`?', '`*.ts` or `*.js`?'],
+  ['Use `COUNT(*)` or `COUNT(*)`?', 'Use `COUNT(*)` or `COUNT(*)`?'],
+  ['`feature/*` or `hotfix/*`', '`feature/*` or `hotfix/*`'],
+  ['`.*foo.*`', '`.*foo.*`'],
+  ['Write `*word*` or `**word**`?', 'Write `*word*` or `**word**`?'],
+  ['**Keep** `a<b` and *`c`*', '<b>Keep</b> `a&lt;b` and <b>`c`</b>'],
+]) {
+  test(`code in a question keeps its backticks and its asterisks: ${text}`, () => {
+    assert.equal(renderAgentEmphasisHtml(text), html);
+  });
+}

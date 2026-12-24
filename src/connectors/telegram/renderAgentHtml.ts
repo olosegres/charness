@@ -40,14 +40,6 @@ export function renderAgentFrame(text: string): AgentFrame {
   return { html: renderAgentHtml(text), plain: text };
 }
 
-/**
- * @description The HTML of an agent text that shows only its emphasis: code marks, links and headings stay as typed. For the lines
- * of a question, whose layout is the bot's own.
- */
-export function renderAgentEmphasisHtml(text: string): string {
-  return renderAsteriskEmphasis(escapeHtmlText(stripControlChars(text)));
-}
-
 // Matchers for the adapter's "markdown-ish" intermediate. Hoisted so they
 // aren't recompiled per chunk; `g`-flag regexes are stateful, so every use
 // goes through `String.replace` (which resets `lastIndex`), never `.exec`.
@@ -71,19 +63,43 @@ export function stripControlChars(text: string): string {
   return text.replace(CONTROL_CHARS_REGEX, '');
 }
 
+/** Code spans taken out of a text, so that no other rule reaches inside them, and put back as ready HTML at the end. */
+interface CodeStash {
+  /** Keep `html` and return the placeholder that stands for it. */
+  add(html: string): string;
+  restore(html: string): string;
+}
+
+function createCodeStash(): CodeStash {
+  const spans: string[] = [];
+  return {
+    add: (html) => {
+      spans.push(html);
+      return `\x00${spans.length - 1}\x00`;
+    },
+    restore: (html) => html.replace(PLACEHOLDER_REGEX, (match, idx: string) => spans[Number(idx)] ?? match),
+  };
+}
+
+/**
+ * @description The HTML of an agent text that shows only its emphasis: code keeps its backticks, links and headings stay as typed.
+ * For the lines of a question, whose layout is the bot's own.
+ */
+export function renderAgentEmphasisHtml(text: string): string {
+  const stash = createCodeStash();
+  const work = stripControlChars(text).replace(INLINE_CODE_REGEX, (code) => stash.add(escapeHtmlText(code)));
+  return stash.restore(renderAsteriskEmphasis(work, escapeHtmlText));
+}
+
 /**
  * Code spans are protected first (stashed as placeholders) so prose-level
- * bold/link substitution can't reach inside them, then everything is
- * HTML-escaped, then bold/links are applied to the already-escaped prose (so
+ * bold/link substitution can't reach inside them, then bold is marked and
+ * everything is HTML-escaped, then links are applied to the escaped prose (so
  * the tags we insert are not themselves escaped, and a lone `*`/backtick in
  * prose stays literal instead of breaking the parse).
  */
 export function renderAgentHtml(text: string): string {
-  const placeholders: string[] = [];
-  const stash = (html: string): string => {
-    placeholders.push(html);
-    return `\x00${placeholders.length - 1}\x00`;
-  };
+  const stash = createCodeStash();
 
   // 0. Drop control chars up front so the placeholder sentinel we add in
   //    `stash` is the only `\x00` left to restore in step 5.
@@ -104,21 +120,20 @@ export function renderAgentHtml(text: string): string {
     const cls = language
       ? ` class="language-${escapeHtmlText(language).replace(/"/g, '&quot;')}"`
       : '';
-    return stash(`<pre><code${cls}>${escapeHtmlText(body.replace(/\n$/, ''))}</code></pre>`);
+    return stash.add(`<pre><code${cls}>${escapeHtmlText(body.replace(/\n$/, ''))}</code></pre>`);
   });
 
   // 2. Inline code.
   work = work.replace(INLINE_CODE_REGEX, (_match, body: string) =>
-    stash(`<code>${escapeHtmlText(body)}</code>`),
+    stash.add(`<code>${escapeHtmlText(body)}</code>`),
   );
 
-  // 3. Escape the remaining prose.
-  work = escapeHtmlText(work);
+  // 3. Bold, and the escaping of the remaining prose.
+  work = renderAsteriskEmphasis(work, escapeHtmlText);
 
-  // 4. Bold + links + headings on the escaped prose. Label/URL are already
+  // 4. Links + headings on the escaped prose. Label/URL are already
   //    escaped by step 3, so we only additionally guard `"` in the href
   //    attribute.
-  work = renderAsteriskEmphasis(work);
   work = work.replace(LINK_REGEX, (_match, label: string, url: string) =>
     `<a href="${url.replace(/"/g, '&quot;')}">${label}</a>`,
   );
@@ -127,5 +142,5 @@ export function renderAgentHtml(text: string): string {
   work = work.replace(HEADING_REGEX, '<b>$1</b>');
 
   // 5. Restore the stashed code spans (already valid HTML — do not re-escape).
-  return work.replace(PLACEHOLDER_REGEX, (match, idx: string) => placeholders[Number(idx)] ?? match);
+  return stash.restore(work);
 }
