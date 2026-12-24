@@ -52,7 +52,7 @@ import {
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
-import { getSessionLaunches, type FakeLaunch } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, getSessionLaunches, type FakeLaunch } from './e2e/fallbackFlowKit';
 import { claudeFullAutoCompactWindowTokens } from '../utils/claudeAutoCompactWindow';
 import { getFlagValues } from './jiraE2e/fakeClaudeContract';
 
@@ -301,8 +301,10 @@ describe('The full auto-compact window end to end: built charness, fake Bot API'
       await first.waitForMessageText(`picker shows ${tokens}`, picker, (text) => text.includes(`📐 Cap: ${tokens / 1000}k`) && text.includes('(only here)') === (tokens !== 400_000));
       await restartSession(first);
       assert.equal((await askAgentAndReadLaunch(firstThreadId)).launchSettingsAutoCompactWindow, tokens);
-      const saved = JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, 'state.json'), 'utf8'));
-      assert.equal(saved.compactContextCapOverrides?.[`${group.id}:${firstThreadId}`], tokens === 400_000 ? undefined : tokens);
+      await assertOnceSaved(() => {
+        const saved = JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, 'state.json'), 'utf8'));
+        assert.equal(saved.compactContextCapOverrides?.[`${group.id}:${firstThreadId}`], tokens === 400_000 ? undefined : tokens);
+      });
       if (tokens === 200_000) {
         await restartSession(second);
         assert.equal((await askAgentAndReadLaunch(secondThreadId)).launchSettingsAutoCompactWindow, 400_000);

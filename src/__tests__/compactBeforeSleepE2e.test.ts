@@ -57,7 +57,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { getAgentTurns, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, getAgentTurns, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { enDict } from '../i18n/en';
 import { defaultCompactGrowthTokens } from '../utils/compactOnIdle';
 import type { CompactIdleTrackingEntry } from '../state';
@@ -281,9 +281,11 @@ describe('The idle compaction waits for the context to grow, and a topic woken o
     // In the Bot API's order: 💤 (1), the job's turn, the notice, 💤 (2) — the notice is before the second 💤.
     assert.deepEqual(listNoticeAndSleepCalls(), ['sleep', 'notice', 'sleep']);
     assert.equal(getSleepExplanations().length, 1, 'no second explanation after a compaction');
-    const tracking = readTracking();
-    assert.equal(tracking?.baselineContextTokens, undefined, 'the compaction dropped the baseline: the next turn that ends starts it over');
-    assert.equal(tracking?.lastContextTokens, undefined);
+    await assertOnceSaved(() => {
+      const tracking = readTracking();
+      assert.equal(tracking?.baselineContextTokens, undefined, 'the compaction dropped the baseline: the next turn that ends starts it over');
+      assert.equal(tracking?.lastContextTokens, undefined);
+    });
   });
 
   it('a person\'s big task after the compaction — its first call saw 45 000, it ended at 120 000 — gives a baseline of 45 000, the FIRST call, and the next idle mark compacts again BEFORE the third sleep', async () => {
@@ -303,7 +305,7 @@ describe('The idle compaction waits for the context to grow, and a topic woken o
     const secondCompactedAt = output.indexOf(getCompactedLine(), output.indexOf(getCompactedLine()) + 1);
     const thirdStopAt = output.indexOf(getStopLine(), output.indexOf(getStopLine(), output.indexOf(getStopLine()) + 1) + 1);
     assert.ok(secondCompactedAt >= 0 && secondCompactedAt < thirdStopAt, 'the second compaction completed BEFORE the third stop');
-    assert.equal(readTracking()?.baselineContextTokens, undefined, 'dropped again by the compaction');
+    await assertOnceSaved(() => assert.equal(readTracking()?.baselineContextTokens, undefined, 'dropped again by the compaction'));
   });
   it('the deploy: the bot is replaced while the topic holds no figures (a state kept before they existed) — the idle mark measures the conversation from its transcript and compacts it, though it was compacted before', async () => {
     setContextTokens(50_000, 100_000);

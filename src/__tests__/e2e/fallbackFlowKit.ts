@@ -5,6 +5,7 @@
  * starting / restarting the instance. Matches neither runner glob.
  */
 
+import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fakeClaudeLogFileNames, getFlagValues, getLaunchSessionId, type FakeClaudePrompt, type FakeClaudeTurn } from '../jiraE2e/fakeClaudeContract';
@@ -25,6 +26,9 @@ import type { PendingQuestionState, ReAskedQuestionRecord, SetAsideQuestionRecor
 const launchLine = 'Launching Telegraf bot (long polling';
 const bootTimeoutMs = 60 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
+/** How long {@link assertOnceSaved} waits for a save, and how often it looks. */
+const savedStateTimeoutMs = 20 * 1000;
+const savedStatePollMs = 50;
 const msPerDay = 24 * 60 * 60 * 1000;
 /** The hour (UTC) the fake limit resets at. */
 const resetHourUtc = 1;
@@ -80,10 +84,39 @@ export function getStatePath(layout: IsolatedInstanceLayout): string {
 
 /**
  * The state file as last SAVED: a save waits for a pause in the changes (`DEFAULT_SAVE_DEBOUNCE_MS`), so right after something the bot just did,
- * wait for the field (`waitFor`) before asserting it.
+ * assert it with {@link assertOnceSaved} (or wait for the field), never with one read.
  */
 export function readPersistedState(layout: IsolatedInstanceLayout): PersistedState {
   return JSON.parse(fs.readFileSync(getStatePath(layout), 'utf8'));
+}
+
+/**
+ * Assert what the bot saves in `state.json`: the same assertions again until they hold, for the save comes a moment after what the flow
+ * saw (a message, a launch, a log line). When they never hold, the last failure is thrown as it is, the values in it.
+ */
+export async function assertOnceSaved(assertSaved: () => void, timeoutMs: number = savedStateTimeoutMs): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      assertSaved();
+      return;
+    } catch (e) {
+      if (Date.now() >= deadline) throw e;
+    }
+    await new Promise((resolve) => setTimeout(resolve, savedStatePollMs));
+  }
+}
+
+/** The `askedAt` the bot saved for the question that waits now, the one `questionMessageId` shows, once the save is there. */
+export async function waitForSavedAskedAt(layout: IsolatedInstanceLayout, topicKey: string, questionMessageId: number): Promise<number> {
+  let askedAt = 0;
+  await assertOnceSaved(() => {
+    const pending = readPersistedState(layout).pendingQuestions?.[topicKey];
+    assert.equal(pending?.messageId, questionMessageId, 'the waiting question is saved');
+    assert.ok(pending?.askedAt !== undefined, 'with the moment it was asked');
+    askedAt = pending.askedAt;
+  });
+  return askedAt;
 }
 
 /** One launch the fake `claude` logged. */

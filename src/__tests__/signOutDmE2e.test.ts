@@ -58,7 +58,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { getAccountConfigDir, getSessionLaunches, openLimitsBoard, readPersistedState, startCharnessOnInstance, waitForBootAuthProbe, waitForSessionRespawn } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, getAccountConfigDir, getSessionLaunches, openLimitsBoard, readPersistedState, startCharnessOnInstance, waitForBootAuthProbe, waitForSessionRespawn } from './e2e/fallbackFlowKit';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
@@ -351,7 +351,7 @@ describe('A Claude account whose sign-in expires, end to end: built charness, fa
     // The earlier private message is now untrue: it says the account is signed in again and its button is gone.
     await privateChat.waitForMessageText('the private message turned into «signed in again»', dm, (text) => text === `✅ Claude account «${accountName}» is signed in again and takes conversations.`);
     assert.deepEqual(privateChat.getKeyboardData(dm), [], 'no button on a message that is no longer true');
-    assert.equal(readPersistedState(getLayout()).claudeAccountAlerts?.signOutMessageIds, undefined, 'its id is no longer kept');
+    await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).claudeAccountAlerts?.signOutMessageIds, undefined, 'its id is no longer kept'));
     assert.equal(listPrivateSignOutMessages().length, 1, 'turned, not repeated: still the one message');
     const limits = await readLimitsOfAccount();
     assert.equal(limits.row?.label, `Claude · ${accountName}`);

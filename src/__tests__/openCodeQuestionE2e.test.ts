@@ -54,7 +54,7 @@ import {
   writeInstanceSettingsFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { readPersistedState, startCharnessOnInstance, waitForSavedAskedAt } from './e2e/fallbackFlowKit';
 import { enDict } from '../i18n/en';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { keyToString } from '../sessionKey';
@@ -375,9 +375,8 @@ describe('A question nobody answers is set aside on the OpenCode backend too, en
     const topicKey = keyToString(makeTelegramKey(group.id, questionTopic.threadId));
     const question = await askQuestion(sessionId, firstQuestion);
     await waitForPinned(question);
-    const askedAt = readPersistedState(getLayout()).pendingQuestions?.[topicKey]?.askedAt;
-    assert.equal(typeof askedAt, 'number', 'the waiting question is saved with the moment it was asked');
-    assert.ok(Date.now() < (askedAt ?? 0) + questionWaitMs - 1000, 'precondition: the wait has not ended yet');
+    const askedAt = await waitForSavedAskedAt(getLayout(), topicKey, question.message_id);
+    assert.ok(Date.now() < askedAt + questionWaitMs - 1000, 'precondition: the wait has not ended yet');
     assert.deepEqual(fakeOpenCode.listRequests('POST', `/question/${firstQuestion.requestId}/reply`), [], 'precondition: nothing was sent for the question yet');
 
     const waitingTopicForAside = new TopicDriver(fakeTelegram, getCharness, questionTopic.threadId, setAsideTimeoutMs);
@@ -391,7 +390,7 @@ describe('A question nobody answers is set aside on the OpenCode backend too, en
     assert.ok(answers[0][0].includes('This is NOT an answer.') && answers[0][0].includes('Go on with work that does not depend on it'), 'it says so, and to go on');
     // Load-bearing: never a reject — OpenCode ends its agent loop on one.
     assert.deepEqual(fakeOpenCode.listRequests('POST', `/question/${firstQuestion.requestId}/reject`), [], 'the question is never rejected');
-    assert.ok(Date.now() >= (askedAt ?? 0) + questionWaitMs - 50, 'not before the wait ended');
+    assert.ok(Date.now() >= askedAt + questionWaitMs - 50, 'not before the wait ended');
 
     await waitingTopicForAside.waitForMessageText('the set-aside note under the question', question, (text) => text.endsWith(`\n\n${setAsideNote}`));
     // The bot saves its state a moment after it changes: read it once the record is there.

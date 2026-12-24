@@ -50,7 +50,7 @@ import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
 import { keyToString } from '../sessionKey';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { fakeClaudeLoginFileName, fakeClaudeLogFileNames, getLaunchSessionId, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
-import { getAccountConfigDir, getSessionLaunches, getStatePath, readPersistedState, waitForBootAuthProbe, type FakeLaunch, type PersistedState } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, getAccountConfigDir, getSessionLaunches, getStatePath, readPersistedState, waitForBootAuthProbe, type FakeLaunch, type PersistedState } from './e2e/fallbackFlowKit';
 import {
   answerTimeoutMs,
   bootJiraOnly,
@@ -391,7 +391,7 @@ describe('The wake queue end to end: built charness serving Jira only, per-turn 
       watcher.stop();
     }
     assert.deepEqual(watcher.list().map((admission) => admission.conversationKey), [older.k], 'the queued release was gone: never admitted');
-    assert.equal(readPersistedState(getLayout()).claudeAccountWaits, undefined, 'no wait left');
+    await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).claudeAccountWaits, undefined, 'no wait left'));
     const personPrompts = getPromptsOfSession(person.sessionId, restartAt);
     assert.ok(personPrompts.every((prompt) => !prompt.text.includes(continueNudge)), `no «continue» after the person's words: ${personPrompts.map((prompt) => prompt.text.slice(0, 80)).join(' | ')}`);
     assert.match(getCharness().output, new RegExp(`\\[account-load\\] person cold wake: ${escapeRegExp(person.k)} on default:`), 'the person\'s cold wake is logged, not queued');
@@ -447,7 +447,7 @@ describe('The wake queue end to end: built charness serving Jira only, per-turn 
     assert.equal(admission.account, 'default');
     assert.match(getCharness().output, /\[accounts\] profile default: a process started after the refusal \(signedOut, [^)]+\) answered — the login works, the refusal ends/, 'the end is told as what it was, not as a sign-in');
     await waitFor(`${waitingIssueKey}: its «continue» read`, answerTimeoutMs, () => getPromptsOfSession(waiting.sessionId, restartAt).some((prompt) => prompt.text.includes(continueNudge)));
-    assert.equal(readPersistedState(getLayout()).claudeAccountWaits, undefined, 'no wait left');
+    await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).claudeAccountWaits, undefined, 'no wait left'));
   });
 
   itReachedNoTelegramPath();

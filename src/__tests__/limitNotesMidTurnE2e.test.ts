@@ -48,7 +48,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { getAllAgentTurns, getSessionLaunches, readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, getAllAgentTurns, getSessionLaunches, readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { checkIsAccountUsageFresh, getFakePromptText, reminderNoteRe, summaryNoteRe, writeFakeUsageWindows } from './e2e/limitNotesFlowKit';
 import { enDict } from '../i18n/en';
 import type { LimitNoteRecord } from '../limitNotes/plan';
@@ -249,7 +249,7 @@ describe('An accounts note is a passenger, never a cause, end to end: built char
     assert.ok(noteText.indexOf('first turn') < noteText.search(reminderNoteRe), 'after the person\'s words');
     assert.doesNotMatch(getPromptText('CTRL-1'), /\[Accounts/);
     assert.equal(noteTopic.listMessages().some((message) => message.text.includes('[Accounts')), false, 'the topic never shows a note');
-    assert.equal(typeof readNoteRecord()?.lastNoteAt, 'number', 'the prompt reached the agent: the note is recorded as delivered');
+    await assertOnceSaved(() => assert.equal(typeof readNoteRecord()?.lastNoteAt, 'number', 'the prompt reached the agent: the note is recorded as delivered'));
   });
 
   it('turn 2: the reminder comes due while the turn works — the engine writes the inbox and the PostToolUse hook gives it to the agent; the control\'s hook gives nothing; no process was started for it', async () => {

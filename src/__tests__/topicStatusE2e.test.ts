@@ -79,7 +79,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { getSessionLaunches, getStatePath, readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, getSessionLaunches, getStatePath, readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { firstPollHoldMs } from '../connectors/telegram/firstUpdateBatchNote';
 import { bindLeaveCurrentCallback } from '../connectors/telegram/bindPicker';
 import { enDict } from '../i18n/en';
@@ -663,7 +663,7 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
       fakeTelegram.pushOperatorMessage(topicThreadId, `LIMIT-1 [fake:usage-limit-once] [limit-resets:${resetAt}] hit the limit`);
       await waitForTopicName(topicThreadId, `${deployBase} ❗️`, usageLimitTimeoutMs + resumeLaunchDelayMs);
       const wasStuckUntilMs = Date.now();
-      assert.ok(Object.keys(readPersistedState(getLayout()).apiRetries ?? {}).length === 1, 'a usage-limit wait is armed: nothing to switch to');
+      await assertOnceSaved(() => assert.ok(Object.keys(readPersistedState(getLayout()).apiRetries ?? {}).length === 1, 'a usage-limit wait is armed: nothing to switch to'));
       const promptsWhenStuck = countAgentPrompts();
       // The window resets, the bot nudges the agent by itself, the agent goes on: no longer stuck, the topic is finished again.
       await getCharness().waitFor('the topic to leave ❗️', usageLimitTimeoutMs, () => fakeTelegram.getTopicName(topicThreadId) !== `${deployBase} ❗️`);

@@ -48,7 +48,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { checkIsAccountUsageFresh, getFakePromptText, listFakePrompts, reminderNoteRe, summaryNoteRe, writeFakeUsageWindows } from './e2e/limitNotesFlowKit';
 import type { LimitNoteRecord } from '../limitNotes/plan';
 import { limitReminderOffMinutes } from '../limitNotes/reminderChoices';
@@ -249,7 +249,7 @@ describe('The accounts note at a turn start, end to end: built charness, fake Bo
     await getCharness().waitFor('the wake to be handled: the watch cancelled', agentStartTimeoutMs, () => listToolCalls('schedule_cancel').length === 1);
     assert.ok(topic.listMessages().some((message) => message.text.includes(alertMark)), 'the topic shows the usual check line');
     assert.deepEqual(listTopicNoteMessages(), [], 'the topic never shows a note');
-    assert.equal(typeof readNoteRecord()?.lastNoteAt, 'number', 'the wake reached the agent: the note is recorded as delivered');
+    await assertOnceSaved(() => assert.equal(typeof readNoteRecord()?.lastNoteAt, 'number', 'the wake reached the agent: the note is recorded as delivered'));
     await topic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
   });
 
@@ -261,9 +261,11 @@ describe('The accounts note at a turn start, end to end: built charness, fake Bo
     assert.match(promptText, reminderNoteRe, 'the interval is spent: the reminder is due');
     assert.doesNotMatch(promptText, summaryNoteRe, 'both were due: the reminder comes alone');
     assert.ok(promptText.indexOf('a message from the person') < promptText.search(reminderNoteRe), 'after the person\'s words');
-    const record = readNoteRecord();
-    assert.notEqual(record?.fingerprint, stalePictureFingerprint, 'the note recorded the picture it showed');
-    assert.ok((record?.lastNoteAt ?? 0) > (seeded.lastNoteAt ?? 0) + reminderSpentAgeMs / 2, 'the reminder clock restarted');
+    await assertOnceSaved(() => {
+      const record = readNoteRecord();
+      assert.notEqual(record?.fingerprint, stalePictureFingerprint, 'the note recorded the picture it showed');
+      assert.ok((record?.lastNoteAt ?? 0) > (seeded.lastNoteAt ?? 0) + reminderSpentAgeMs / 2, 'the reminder clock restarted');
+    });
     assert.deepEqual(listTopicNoteMessages(), [], 'the topic never shows a note');
   });
 
@@ -275,7 +277,7 @@ describe('The accounts note at a turn start, end to end: built charness, fake Bo
     assert.match(promptText, summaryNoteRe, 'the picture changed and the session was quiet: the summary');
     assert.doesNotMatch(promptText, reminderNoteRe, 'the reminder is not due yet (40 min of 60)');
     assert.ok(promptText.indexOf('a message from the person') < promptText.search(summaryNoteRe), 'after the person\'s words');
-    assert.notEqual(readNoteRecord()?.fingerprint, stalePictureFingerprint, 'the summary recorded the picture it showed');
+    await assertOnceSaved(() => assert.notEqual(readNoteRecord()?.fingerprint, stalePictureFingerprint, 'the summary recorded the picture it showed'));
     assert.deepEqual(listTopicNoteMessages(), [], 'the topic never shows a note');
   });
 });

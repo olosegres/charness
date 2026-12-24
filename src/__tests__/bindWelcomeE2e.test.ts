@@ -74,7 +74,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { getSessionLaunches, readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, getSessionLaunches, readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { bindCreateFolderCallback, bindLeaveCurrentCallback } from '../connectors/telegram/bindPicker';
 import { keyboardStripsPerSweepLimit } from '../connectors/telegram/openBindMessages';
 import type { BindingData } from '../state';
@@ -522,7 +522,7 @@ describe('/bind end to end: built charness, fake Bot API', () => {
     const plainId = fakeTelegram.pushOperatorMessage(threadId, plainNotes.afterBind);
     await waitingTopic.waitForMessage('the idle hint for the plain message', (message) => message.message_id > plainId && message.text === t('thread.no_agent_with_binding', { subdir: folders.waiting }));
     assert.ok(!fs.existsSync(path.join(getLayout().workRoot, plainNotes.afterBind)), 'the plain message was not taken for a folder name');
-    assert.equal(readBinding(threadId)?.subdir, folders.waiting, 'and the topic keeps its folder');
+    await assertOnceSaved(() => assert.equal(readBinding(threadId)?.subdir, folders.waiting, 'and the topic keeps its folder'));
     assert.deepEqual(listBoundMessages(waitingTopic, picker.message_id, folders.waiting).map((message) => message.message_id), [welcome.message_id], 'one bound-folder message');
 
     // The picker is spent: neither of its other buttons does anything any more.
@@ -708,7 +708,7 @@ describe('/bind end to end: built charness, fake Bot API', () => {
     assert.equal(fakeTelegram.callbackAnswers[answersBefore], t('cb.bind_picker_used'), 'the picker was spent by the typed name');
     await assertOneBoundMessage(raceTopic, sentId, typedBeforeTapFolderName);
     assert.deepEqual(listBoundMessages(raceTopic, sentId, folders.first), [], 'the tap bound nothing');
-    assert.equal(readBinding(threadId)?.subdir, typedBeforeTapFolderName, 'the topic stays on the folder the name made');
+    await assertOnceSaved(() => assert.equal(readBinding(threadId)?.subdir, typedBeforeTapFolderName, 'the topic stays on the folder the name made'));
   });
 
   it('the shared-folder row names only topics of the SAME chat: those of other chats are a count — never a name, a link or an id', async () => {
@@ -747,7 +747,7 @@ describe('/bind end to end: built charness, fake Bot API', () => {
     await tapFirstTopic.waitForMessage('the answer to the typed name', (message) => message.message_id > nameId
       && (message.text === t('thread.no_agent_with_binding', { subdir: folders.auto }) || message.text === t('cb.bind_picker_used')));
     assert.ok(!fs.existsSync(path.join(getLayout().workRoot, tapThenNameFolderName)), 'the name made no (empty) folder');
-    assert.equal(readBinding(threadId)?.subdir, folders.auto, 'the topic stays on the tapped folder');
+    await assertOnceSaved(() => assert.equal(readBinding(threadId)?.subdir, folders.auto, 'the topic stays on the tapped folder'));
     assert.deepEqual(listBoundMessages(tapFirstTopic, picker.message_id, tapThenNameFolderName), [], 'nothing announces a bind to the name');
   });
 
@@ -776,7 +776,7 @@ describe('/bind end to end: built charness, fake Bot API', () => {
       assert.ok(manyTopic.getKeyboardData(picker).flat().length > 0, 'a picker past the bound keeps its buttons');
       assert.equal(await manyTopic.tapAndAwaitAnswer(picker, pastTheBoundButtons[index]), t('cb.bind_picker_used'));
     }
-    assert.equal(readBinding(threadId)?.subdir, welcomeStepFolders.first, 'the stale taps rebound nothing');
+    await assertOnceSaved(() => assert.equal(readBinding(threadId)?.subdir, welcomeStepFolders.first, 'the stale taps rebound nothing'));
   });
 
   it('a rebind strips the buttons of the topic\'s previous welcome: its ▶️ Claude / ▶️ OpenCode / 📋 Resume would act on the NEW folder', async () => {

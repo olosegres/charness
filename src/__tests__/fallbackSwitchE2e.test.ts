@@ -71,6 +71,7 @@ import {
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
 import {
+  assertOnceSaved,
   computeResetsAtIso,
   getAccountConfigDir,
   checkHasTurnOnLaunch,
@@ -316,11 +317,13 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
       !firstTopic.listMessages().some((message) => /Usage limit reached|will auto-resume/.test(message.text)),
       'the wait notice is not posted into a switch',
     );
-    assert.equal(
-      readPersistedState(getLayout()).claudeProfiles?.[exhaustedAccount]?.limitedUntil,
-      resetsAtIso,
-      'the exhausted account is marked limited until the reset the error named',
-    );
+    await assertOnceSaved(() => {
+      assert.equal(
+        readPersistedState(getLayout()).claudeProfiles?.[exhaustedAccount]?.limitedUntil,
+        resetsAtIso,
+        'the exhausted account is marked limited until the reset the error named',
+      );
+    });
   });
 
   it('`/limits` — the command the notice names — lists both accounts and a tap on the first one moves the topic back, same conversation', async () => {
@@ -343,7 +346,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     const after = await openBoard(firstTopic, firstTopicThreadId);
     assert.match(after.rowLabel(exhaustedAccountName), /^✓ Claude · Main/, 'the topic runs on the first account again');
     assert.equal(after.rowLabel(takeoverAccount), `Claude · ${takeoverAccount}`);
-    assert.equal(readPersistedState(getLayout()).claudeProfileOverrides?.[`${group.id}:${firstTopicThreadId}`], exhaustedAccount, 'the pick is the topic\'s own');
+    await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).claudeProfileOverrides?.[`${group.id}:${firstTopicThreadId}`], exhaustedAccount, 'the pick is the topic\'s own'));
   });
 
   it('a rung that pins a model the session already runs: the notice names no model and the move re-spawns the session once', async () => {
@@ -697,9 +700,11 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     assert.equal(getLaunchOfTurn(getLayout(), 'LIM-10', 0).claudeConfigDir, null, 'the limit was hit on the first account');
     assert.equal(getLaunchOfTurn(getLayout(), 'LIM-10', 1).claudeConfigDir, getAccountConfigDir(getLayout(), soonestResetAccount), 'the conversation continues under the soonest-reset account');
     assert.equal(listSwitchNotices(sixthTopic).length, 1);
-    const profiles = readPersistedState(getLayout()).claudeProfiles;
-    assert.equal(profiles?.[takeoverAccount]?.limitedUntil, undefined, 'the account it did not take is not marked');
-    assert.equal(profiles?.[exhaustedAccount]?.limitedUntil, resetsAtIso, 'the exhausted account is marked until the reset the error named');
+    await assertOnceSaved(() => {
+      const profiles = readPersistedState(getLayout()).claudeProfiles;
+      assert.equal(profiles?.[takeoverAccount]?.limitedUntil, undefined, 'the account it did not take is not marked');
+      assert.equal(profiles?.[exhaustedAccount]?.limitedUntil, resetsAtIso, 'the exhausted account is marked until the reset the error named');
+    });
   });
 
   it('/status names the account the topic runs on and its windows from the agent\'s frames, in the very words of its /limits entry', async () => {

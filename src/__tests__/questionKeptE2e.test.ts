@@ -108,7 +108,7 @@ import {
   writeInstanceSettingsFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { getStatePath, readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, getStatePath, readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -759,7 +759,7 @@ describe('A question the agent asks stays in the topic however it ends, end to e
     await topic.waitForMessageText('the note under the dropped question', question, (text) => text.endsWith(`\n\n${unansweredNote}`));
     assertQuestionKeptWithNote(question, unansweredNote);
     await waitForUnpinned(question);
-    assert.equal(readPersistedState(getLayout()).pendingQuestions?.[key], undefined, 'the dropped question is gone from the saved state');
+    await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).pendingQuestions?.[key], undefined, 'the dropped question is gone from the saved state'));
   });
 
   it('leaving the folder with the question open: it stays with the same note, its buttons gone and its pin released', async () => {
@@ -935,7 +935,7 @@ describe('A question the idle compaction re-asked stays too, when the conversati
         if (agent) delete agent.claudeSessionId;
       });
       await assertReAskedQuestionClosed(reasked);
-      assert.equal(readPersistedState(getLayout()).reAskedQuestions?.[key], undefined, 'the saved question is gone with it');
+      await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).reAskedQuestions?.[key], undefined, 'the saved question is gone with it'));
     }, startAgentSession);
   });
 

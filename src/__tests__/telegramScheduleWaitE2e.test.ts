@@ -109,7 +109,7 @@ import {
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { bindLeaveCurrentCallback } from '../connectors/telegram/bindPicker';
 import { checkIsProcessAlive } from './recordedProcess';
-import { getAccountConfigDir, getSessionLaunches, restartCharnessWithState } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, getAccountConfigDir, getSessionLaunches, restartCharnessWithState } from './e2e/fallbackFlowKit';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import type { ScheduleRunRecord } from '../scheduler/runLedger';
@@ -821,7 +821,7 @@ describe('A request waits for its schedule in a Telegram topic end to end: built
       assert.deepEqual(getSessionLaunches(getLayout()).slice(launchesBefore), [], 'nothing was resumed or started for it');
       assert.deepEqual(getAgentPromptsWith('XF-36'), [], 'the agent never got it');
       assert.equal(readClosedRequests().find((closed) => closed.id === requestId)?.closeReason, 'cancelled');
-      assert.deepEqual(Object.keys(readState().openRequests ?? {}).filter((stateKey) => stateKey.startsWith(topicKeyString)), [], 'no request is left open for a backstop to post later');
+      await assertOnceSaved(() => assert.deepEqual(Object.keys(readState().openRequests ?? {}).filter((stateKey) => stateKey.startsWith(topicKeyString)), [], 'no request is left open for a backstop to post later'));
       // The steps after this one work with an agent: the operator starts one again, as after any `/quit`.
       await topic.sendAndAwaitReply('/claude', 'ready in');
     } finally {
@@ -858,7 +858,7 @@ describe('A request waits for its schedule in a Telegram topic end to end: built
         readClosedRequests().some((closed) => !closedBefore.has(closed.id) && closed.closeReason === 'cancelled' && closed.conversationKey === topicKeyString));
       assert.deepEqual(getAgentPromptsWith('XJ-40'), [], 'never written into the process being stopped, nor into any other');
       assert.deepEqual(getSessionLaunches(getLayout()).slice(launchesBefore), [], 'no fresh agent was started after the quit');
-      assert.deepEqual(Object.keys(readState().openRequests ?? {}).filter((stateKey) => stateKey.startsWith(topicKeyString)), [], 'no request is left open for a backstop to post later');
+      await assertOnceSaved(() => assert.deepEqual(Object.keys(readState().openRequests ?? {}).filter((stateKey) => stateKey.startsWith(topicKeyString)), [], 'no request is left open for a backstop to post later'));
     } finally {
       fs.rmSync(exitFlushDelayPath, { force: true });
     }
@@ -930,7 +930,7 @@ describe('A request waits for its schedule in a Telegram topic end to end: built
       assert.deepEqual(getSessionLaunches(getLayout()).slice(launchesBefore), [], 'nothing was resumed or started for it in the folder being left');
       assert.deepEqual(getAgentPromptsWith('XH-38'), [], 'the agent never got it');
       assert.equal(readClosedRequests().find((closed) => closed.id === requestId)?.closeReason, 'cancelled');
-      assert.deepEqual(Object.keys(readState().openRequests ?? {}).filter((stateKey) => stateKey.startsWith(topicKeyString)), [], 'no request is left open for a backstop to post later');
+      await assertOnceSaved(() => assert.deepEqual(Object.keys(readState().openRequests ?? {}).filter((stateKey) => stateKey.startsWith(topicKeyString)), [], 'no request is left open for a backstop to post later'));
     } finally {
       fs.rmSync(exitFlushDelayPath, { force: true });
     }
@@ -1030,8 +1030,11 @@ describe('A request waits for its schedule in a Telegram topic end to end: built
     const fireAtMs = Date.parse(String(getToolCalls('schedule_create').at(-1)?.args.onceAt));
     await getCharness().waitFor('the arming turn\'s answer', agentTimeoutMs, () =>
       readFakeLog<{ issueKey: string; kind: string }>(fakeClaudeLogFileNames.answers).some((answer) => answer.issueKey === 'XQ-47' && answer.kind === 'final'));
-    const jobId = readPersistedSchedules().find((job) => job.name === 'queued XR-48')?.id ?? '';
-    assert.ok(jobId, 'the one-shot is stored');
+    let jobId = '';
+    await assertOnceSaved(() => {
+      jobId = readPersistedSchedules().find((job) => job.name === 'queued XR-48')?.id ?? '';
+      assert.ok(jobId, 'the one-shot is stored');
+    });
     const picker = await topic.sendAndAwaitReply('/bind', `Currently bound: \`${topicFolder}\``);
     const launchesBefore = getSessionLaunches(getLayout()).length;
     const unboundBefore = countTopicMessages('Binding cleared');

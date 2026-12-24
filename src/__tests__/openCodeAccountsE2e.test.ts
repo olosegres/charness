@@ -71,7 +71,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { computeResetsAtIso, listSwitchNotices, openLimitsBoard, readPersistedState, restartCharnessWithState, startCharnessOnInstance, type PersistedState } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, computeResetsAtIso, listSwitchNotices, openLimitsBoard, readPersistedState, restartCharnessWithState, startCharnessOnInstance, type PersistedState } from './e2e/fallbackFlowKit';
 import { getOpenCodeLoginKey, parseOpenCodeCredentials } from '../utils/openCodeUsage';
 import { enDict } from '../i18n/en';
 import { openCodeAdapterName } from '../adapters/adapterNames';
@@ -675,7 +675,9 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const confirmation = answer.includes(removedLine) ? answer : driverA.listMessages().find((message) => message.text.startsWith(removedLine))?.text ?? '';
     assert.ok(confirmation.includes('Topics moved to «openai»: 3.'), confirmation);
 
-    for (const topic of [topicA, topicC, topicD]) assert.equal(readAgent(topic.threadId)?.openCodeProfileId, undefined, `${topic.folder} runs on the store login`);
+    await assertOnceSaved(() => {
+      for (const topic of [topicA, topicC, topicD]) assert.equal(readAgent(topic.threadId)?.openCodeProfileId, undefined, `${topic.folder} runs on the store login`);
+    });
     assert.ok(!fs.existsSync(getLoginAuthFile('second')), 'the sign-in is deleted — and the stopped one wrote none');
     assert.ok(!fs.existsSync(path.join(getLoginFolder('second'), 'label')), 'the name is gone');
     await driverB.waitForMessage('B told its sign-in stopped', (message) => message.text === enDict['connect.accountGone'].replace('{name}', 'Second Plus'));
@@ -686,7 +688,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await assertPromptRoute(topicA.threadId, 'AFTER-A', { sessionId: sessionA, login: 'store' });
     // C: no longer waits for Second Plus's reset — it continues at once, on the store login.
     await getCharness().waitFor('C to continue at once', agentStartTimeoutMs, () => fakeOpenCode.prompts.filter((prompt) => prompt.sessionId === sessionC).length > promptsOfC);
-    assert.equal(readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicC.threadId)], undefined, 'C\'s wait is dropped');
+    await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicC.threadId)], undefined, 'C\'s wait is dropped'));
   });
 
   it('the topic of the removal with an armed retry of a temporary error keeps it, and it fires under the store login (after the main builder\'s fix: the move\'s stop must not cancel it)', async () => {
@@ -815,7 +817,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const after = await openAccounts(driverA);
     assert.ok(!after.text.includes('• Team — '), `«Team» left /accounts: ${after.text}`);
     assert.ok(after.text.includes('\n\n• Research — OpenRouter · '), 'the named login of the same provider stays');
-    assert.equal((readPersistedState(getLayout()).openCodeDefaultLabels as Record<string, string> | undefined)?.openrouter, undefined, 'its name went with it');
+    await assertOnceSaved(() => assert.equal((readPersistedState(getLayout()).openCodeDefaultLabels as Record<string, string> | undefined)?.openrouter, undefined, 'its name went with it'));
   });
   it('/esc at the method menu of a provider\'s FIRST account (OpenCode\'s own store login a ➕ is adding) says the new account was not kept, and its name is taken again (final review 4, W1)', async () => {
     // acme01 (from the More providers step) has no store login yet, and two sign-in methods of its own: its first account gets a menu.

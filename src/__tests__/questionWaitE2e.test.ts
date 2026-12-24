@@ -53,7 +53,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, readPersistedState, restartCharnessWithState, startCharnessOnInstance, waitForSavedAskedAt } from './e2e/fallbackFlowKit';
 import { assertToldToGoOn } from './e2e/setAsideFlowKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
@@ -108,13 +108,6 @@ function getControlResponses(): FakeClaudeControlResponse[] {
 /** `settings.json` sits beside the instance's env file. */
 function readSettingsFile(): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(path.join(getLayout().testRoot, isolatedSettingsFileName), 'utf8'));
-}
-
-/** The `askedAt` the bot saved for the question that waits now. */
-function getWaitingQuestionAskedAt(): number {
-  const askedAt = readPersistedState(getLayout()).pendingQuestions?.[topicKey]?.askedAt;
-  assert.equal(typeof askedAt, 'number', 'the waiting question is saved with the moment it was asked');
-  return askedAt as number;
 }
 
 function checkIsQuestionWaiting(): boolean {
@@ -233,7 +226,7 @@ describe('/question_wait, end to end: built charness, fake Bot API', () => {
 
     const responsesBefore = getControlResponses().length;
     const question = await askQuestion('UNTIL-1');
-    const askedAt = getWaitingQuestionAskedAt();
+    const askedAt = await waitForSavedAskedAt(getLayout(), topicKey, question.message_id);
     await new Promise((resolve) => setTimeout(resolve, questionWaitMs + setAsideLatenessMs));
     assert.equal(getControlResponses().length, responsesBefore, 'the agent has heard nothing, however long it waited');
     assert.equal(checkIsQuestionWaiting(), true, 'and the question still waits');
@@ -244,7 +237,7 @@ describe('/question_wait, end to end: built charness, fake Bot API', () => {
     const response = await waitForSetAsideDeny('the bot to set the waiting question aside after the choice changed', responsesBefore);
     assert.ok(response.readAt >= askedAt + questionWaitMs - 50, 'counted from the moment it was asked, never earlier');
     await waitForAgentToGoOn(question);
-    assert.equal(readPersistedState(getLayout()).questionWaitOverrides, undefined, '«as in General» drops the saved choice');
+    await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).questionWaitOverrides, undefined, '«as in General» drops the saved choice'));
   });
 
   it('a change made while a question waits applies to it: «Don\'t wait» sets it aside on the tap, not when its wait would have ended', async () => {
@@ -285,7 +278,7 @@ describe('/question_wait, end to end: built charness, fake Bot API', () => {
     const question = await askQuestion('GENERAL-1');
     await new Promise((resolve) => setTimeout(resolve, questionWaitMs + setAsideLatenessMs));
     assert.equal(getControlResponses().length, responsesBefore, 'General\'s choice applies: the question was not set aside');
-    assert.equal(checkIsQuestionWaiting(), true);
+    await assertOnceSaved(() => assert.equal(checkIsQuestionWaiting(), true));
 
     const tappedAt = Date.now();
     assert.equal(await general.tapAndAwaitAnswer(generalPicker, 'qw_dontWait'), "✅ Don't wait");
@@ -309,7 +302,7 @@ describe('/question_wait, end to end: built charness, fake Bot API', () => {
     // two swapped the question would be set aside the moment it is asked.
     const responsesBefore = getControlResponses().length;
     const question = await askQuestion('PRECEDENCE-1');
-    const askedAt = getWaitingQuestionAskedAt();
+    const askedAt = await waitForSavedAskedAt(getLayout(), topicKey, question.message_id);
     await new Promise((resolve) => setTimeout(resolve, precedenceQuietMs));
     assert.equal(getControlResponses().length, responsesBefore, 'the topic\'s choice wins: General\'s «Don\'t wait» did not set the question aside');
     assert.equal(checkIsQuestionWaiting(), true, 'it still waits');

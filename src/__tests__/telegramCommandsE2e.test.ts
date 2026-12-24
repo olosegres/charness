@@ -71,7 +71,7 @@ import { detectHostSystem, readHostSystemFacts } from '../utils/hostSystem';
 import { FakeSpeechEngine } from './telegramE2e/fakeSpeechEngine';
 import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { computeResetsAtIso, restartCharnessWithState } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, computeResetsAtIso, restartCharnessWithState } from './e2e/fallbackFlowKit';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { getSttPaths } from '../stt/sttInstall';
@@ -776,7 +776,7 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     // again — are the command's own logic over the same callback data: fallbackChainCommand.test.ts.
 
     await topic.sendAndAwaitReply('/limits clear', 'The list of fallback models is empty now.');
-    assert.deepEqual(readChain(), []);
+    await assertOnceSaved(() => assert.deepEqual(readChain(), []));
   });
 
   it('/compact says an agent session is needed; /compact_on_idle needs none — its picker and threshold work in a topic whose agent sleeps or was never started (only a plain shell is refused: compaction.test.ts)', async () => {

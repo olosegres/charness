@@ -55,6 +55,7 @@ import {
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
 import {
+  assertOnceSaved,
   getAccountConfigDir,
   getAgentTurns,
   getSessionLaunches,
@@ -380,9 +381,11 @@ describe('A used-up API credit that comes back, end to end: built charness, fake
     launchesBefore = getSessionLaunches(getLayout()).length;
     await topic.tapAndAwaitAnswer(board.message, board.rowData(`Claude · ${apiAccount}`));
     await waitForSessionRespawn(getCharness(), getLayout(), 'the session back under the API account', getAccountConfigDir(getLayout(), apiAccount), sessionId, launchesBefore);
-    const picked = getApiRecord();
-    assert.equal(picked?.creditExhaustedAt, undefined, 'the pick ended the mark: the account works');
-    assert.ok(picked?.creditUnconfirmedSince, 'and the refusal is kept, awaiting the answer that confirms the renewal');
+    await assertOnceSaved(() => {
+      const picked = getApiRecord();
+      assert.equal(picked?.creditExhaustedAt, undefined, 'the pick ended the mark: the account works');
+      assert.ok(picked?.creditUnconfirmedSince, 'and the refusal is kept, awaiting the answer that confirms the renewal');
+    });
     const unconfirmedLines = await readAccountRowLines();
     assert.match(unconfirmedLines[1], /^ {4}🎁 API credit: refused \d{2}\.\d{2} — the next turn that goes through shows it is back$/);
     assert.ok(!unconfirmedLines.some((line) => line.includes('used up') || line.includes('≈')), 'neither «used up» nor the stale remainder');

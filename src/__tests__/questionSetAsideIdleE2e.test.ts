@@ -54,7 +54,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { readPersistedState, startCharnessOnInstance, waitForSavedAskedAt } from './e2e/fallbackFlowKit';
 import { assertShownAsSetAside, assertToldToGoOn, firstAskedQuestion } from './e2e/setAsideFlowKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import type { SetAsideQuestionRecord } from '../types';
@@ -127,13 +127,6 @@ function getSetAsideRecords(): SetAsideQuestionRecord[] {
   return readPersistedState(getLayout()).setAsideQuestions?.[topicKey] ?? [];
 }
 
-/** The `askedAt` the bot saved for the question that waits now. */
-function getWaitingQuestionAskedAt(): number {
-  const askedAt = readPersistedState(getLayout()).pendingQuestions?.[topicKey]?.askedAt;
-  assert.equal(typeof askedAt, 'number', 'the waiting question is saved with the moment it was asked');
-  return askedAt as number;
-}
-
 /** Put the question (`ask` mode): resolves its message once it carries the option buttons. */
 async function askQuestion(promptLabel: string): Promise<FakeTelegramMessage> {
   const sentMessageId = fakeTelegram.pushOperatorMessage(topicThreadId, `${promptLabel} [fake:ask] ask me something`);
@@ -201,7 +194,7 @@ describe('The idle mark sets a waiting question aside instead of compacting, end
     const stopsBefore = countIdleStops();
     const responsesBefore = getControlResponses().length;
     question = await askQuestion('IDLE-1');
-    const askedAt = getWaitingQuestionAskedAt();
+    const askedAt = await waitForSavedAskedAt(getLayout(), topicKey, question.message_id);
 
     await getCharness().waitFor('the bot to tell the agent its question was set aside', idleTimeoutMs, () => getControlResponses().length > responsesBefore);
     const response = getControlResponses()[responsesBefore];

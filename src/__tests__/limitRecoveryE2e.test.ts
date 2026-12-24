@@ -61,7 +61,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { getAgentTurns, getAllAgentTurns, readPersistedState, restartCharnessWithState, startCharnessOnInstance, type PersistedState } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, getAgentTurns, getAllAgentTurns, readPersistedState, restartCharnessWithState, startCharnessOnInstance, type PersistedState } from './e2e/fallbackFlowKit';
 import { backdateTranscriptApiError, formatUtcResetClock } from './e2e/limitFlowKit';
 import { fakeClaudeAlwaysUsageLimitFileName, fakeClaudeApiErrorDelayFileName, fakeClaudeApiErrorOnceFileName, getFakeClaudeTranscriptPath } from './jiraE2e/fakeClaudeContract';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -350,7 +350,7 @@ describe('The boot recovery of a parked usage limit end to end: built charness, 
     } finally {
       fs.rmSync(alwaysLimitPath, { force: true });
     }
-    assert.equal(readPersistedState(getLayout()).apiRetries?.[key], undefined, 'nothing armed after the give-up');
+    await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).apiRetries?.[key], undefined, 'nothing armed after the give-up'));
     const turnsBefore = getAllAgentTurns(getLayout()).length;
 
     charness = await restartWithHandledLog(() => {});

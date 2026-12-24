@@ -79,7 +79,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { computeResetsAtIso, readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, computeResetsAtIso, readPersistedState, restartCharnessWithState, startCharnessOnInstance, waitForSavedAskedAt } from './e2e/fallbackFlowKit';
 import { assertShownAsSetAside as assertShownAsSetAsideInTopic, assertToldToGoOn, firstAskedQuestion, type ShownQuestion } from './e2e/setAsideFlowKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import type { SetAsideQuestionRecord } from '../types';
@@ -191,13 +191,6 @@ function getSetAsideRecords(): SetAsideQuestionRecord[] {
 async function waitForSetAsideRecords(count: number): Promise<SetAsideQuestionRecord[]> {
   await getCharness().waitFor(`${count} set-aside question${count === 1 ? '' : 's'} to be saved`, replyTimeoutMs, () => getSetAsideRecords().length === count);
   return getSetAsideRecords();
-}
-
-/** The `askedAt` the bot saved for the question that waits now. */
-function getWaitingQuestionAskedAt(): number {
-  const askedAt = readPersistedState(getLayout()).pendingQuestions?.[topicKey]?.askedAt;
-  assert.equal(typeof askedAt, 'number', 'the waiting question is saved with the moment it was asked');
-  return askedAt as number;
 }
 
 /** The next variant of the question the fake agent asks: every question this flow asks reads differently. */
@@ -340,7 +333,7 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
     const responsesBefore = getControlResponses().length;
     const question = await askQuestion('SETASIDE-1');
     await waitForPinned(question);
-    const askedAt = getWaitingQuestionAskedAt();
+    const askedAt = await waitForSavedAskedAt(getLayout(), topicKey, question.message_id);
     // Before the wait ends nothing is told to the agent and the message is as it was asked.
     assert.ok(Date.now() < askedAt + questionWaitMs - 1000, 'precondition: the wait has not ended yet');
     assert.equal(getControlResponses().length, responsesBefore, 'the agent has heard nothing about its question yet');
@@ -375,7 +368,7 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
     const responsesBefore = getControlResponses().length;
     const question = await askQuestion('SETASIDE-2', 'ask', ` ${fakeScheduleOnceToken(2, 'SCHED-1')}`);
     await waitForPinned(question);
-    const askedAt = getWaitingQuestionAskedAt();
+    const askedAt = await waitForSavedAskedAt(getLayout(), topicKey, question.message_id);
 
     // The agent's own schedule fires inside the wait; the bot holds the prompt for the busy session, then (the short windows) writes it
     // to the agent anyway: it reaches the agent's input while the question still waits for the owner.
@@ -405,7 +398,7 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
     const recordsBefore = getSetAsideRecords().length;
     const responsesBefore = getControlResponses().length;
     const first = await askQuestion('SETASIDE-3', 'ask-two');
-    const askedAt = getWaitingQuestionAskedAt();
+    const askedAt = await waitForSavedAskedAt(getLayout(), topicKey, first.message_id);
     await topic.tapAndAwaitAnswer(first, 'qa_0_0');
     assert.ok(Date.now() < askedAt + questionWaitMs - 1000, 'precondition: the tap came before the wait ended');
     const second = await topic.waitForMessage('the second question', (message) => message.message_id > first.message_id && message.text.includes(fakeAskSecondQuestion.question) && topic.getKeyboardData(message).flat().some((data) => data.startsWith('qa_1_')));
@@ -434,7 +427,7 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
     const responsesBefore = getControlResponses().length;
     const question = await askQuestion('SETASIDE-4');
     await waitForPinned(question);
-    const originalAskedAt = getWaitingQuestionAskedAt();
+    const originalAskedAt = await waitForSavedAskedAt(getLayout(), topicKey, question.message_id);
 
     // The bot goes down with the question waiting, and the state is edited as if the question had been asked long before the
     // restart: only 500 ms of its wait are left. A bot that started a fresh wait at boot would tell the agent a whole wait later.
@@ -460,8 +453,8 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
   });
 
   it('a sixth open set-aside question closes the oldest as «not answered» and releases its pin; the others keep theirs, and a question asked meanwhile is pinned beside them', async () => {
-    const oldestRecord = getSetAsideRecords()[0];
-    assert.equal(getSetAsideRecords().length, 4, 'precondition: four questions are set aside');
+    // The four the steps before left, once they are saved.
+    const [oldestRecord] = await waitForSetAsideRecords(4);
     assert.notEqual(oldestRecord.messageId, null);
     const oldestMessage = readKeptMessageById(oldestRecord.messageId ?? -1);
     assert.ok(fakeTelegram.listPinnedMessageIds().includes(oldestMessage.message_id), 'precondition: the oldest is pinned');
@@ -538,7 +531,7 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
       const responsesBefore = getControlResponses().length;
       const next = await askQuestion('SETASIDE-10');
       await waitForPinned(next);
-      const nextAskedAt = getWaitingQuestionAskedAt();
+      const nextAskedAt = await waitForSavedAskedAt(getLayout(), topicKey, next.message_id);
       const latePromptsBefore = getAgentPrompts('[Late answer to your question asked ').length;
       const toast = await topic.tapAndAwaitAnswer(stale, 'qa_0_0');
       assert.equal(toast, fakeAskQuestion.shortOptionLabel, 'the button answers its own question — not «no pending question»');
@@ -548,7 +541,7 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
       await getCharness().waitFor('the set-aside question to be closed in the saved state', replyTimeoutMs, () => !getSetAsideRecords().some((record) => record.messageId === stale.message_id));
       assert.equal(getControlResponses().length, responsesBefore, 'the question the agent waits on was not answered');
       assert.ok(readPersistedState(getLayout()).pendingQuestions?.[topicKey], 'the new question still waits');
-      assert.equal(getWaitingQuestionAskedAt(), nextAskedAt, 'untouched');
+      assert.equal(await waitForSavedAskedAt(getLayout(), topicKey, next.message_id), nextAskedAt, 'untouched');
 
       // The new question's own button answers it as usual.
       await topic.tapAndAwaitAnswer(next, 'qa_0_0');
@@ -696,7 +689,7 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
       const interruptsBefore = getControlRequests().filter((request) => request.subtype === 'interrupt').length;
       const second = await askQuestion('LATE-11');
       await waitForPinned(second);
-      assert.ok(readPersistedState(getLayout()).pendingQuestions?.[topicKey], 'precondition: the new question waits');
+      await assertOnceSaved(() => assert.ok(readPersistedState(getLayout()).pendingQuestions?.[topicKey], 'precondition: the new question waits'));
 
       assert.equal(await topic.tapAndAwaitAnswer(first, `qs_${record.id}_0`), fakeAskQuestion.shortOptionLabel);
       const prompt = await waitForNewLatePrompt(lateBefore);
@@ -741,7 +734,7 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
       assert.equal(verdicts[0].behavior, 'deny', 'a refusal, not a pick');
       assert.equal(verdicts[0].answerCount, 0, 'option 2 was not picked');
       assert.equal(getControlRequests().filter((request) => request.subtype === 'interrupt').length, interruptsBefore + 1, 'the turn was interrupted, as for any text');
-      assert.equal(readPersistedState(getLayout()).pendingQuestions?.[topicKey], undefined, 'nothing waits any more');
+      await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).pendingQuestions?.[topicKey], undefined, 'nothing waits any more'));
       assert.ok(!readKeptMessage(waiting).text.includes(buildAnsweredNote(fakeAskQuestion.longOptionLabel)), 'and the question shows no answer');
     });
 
@@ -757,7 +750,7 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
       await getCharness().waitFor('the reply to reach the agent as a prompt', replyTimeoutMs, () => getAgentPrompts('use the staging branch instead').length > promptsBefore);
       await topic.waitForMessageText('the «not answered» note under the question the reply cancelled', waiting, (text) => text.endsWith(`\n\n${unansweredNote}`));
       assert.equal(getControlRequests().filter((request) => request.subtype === 'interrupt').length, interruptsBefore + 1, 'the turn was interrupted');
-      assert.equal(readPersistedState(getLayout()).pendingQuestions?.[topicKey], undefined, 'nothing waits any more');
+      await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).pendingQuestions?.[topicKey], undefined, 'nothing waits any more'));
 
       // A number typed with no reply at all carries the topic root as its reply target on the wire: it is no reply, and it picks.
       const next = await askQuestion('LATE-17');
@@ -798,7 +791,6 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
       assert.ok(current.text.includes(fakeAskQuestion.question), 'it stays readable');
       await getCharness().waitFor('the pin to be released', replyTimeoutMs, () => !fakeTelegram.listPinnedMessageIds().includes(question.message_id));
       await getCharness().waitFor('the record to be gone', replyTimeoutMs, () => !isRecordOpen(record));
-      assert.deepEqual(getSetAsideRecords().filter((candidate) => candidate.id === record.id), []);
 
       assert.equal(await topic.tapAndAwaitAnswer(question, `qs_${record.id}_0`), enDict['cb.no_pending_question'], 'a tap on its old button answers nothing');
       assert.equal(getLatePrompts().length, promptsBefore, 'and nothing reaches the agent');
@@ -980,7 +972,7 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
       // A second line would be out after one more pacer interval.
       await new Promise((resolve) => setTimeout(resolve, pacerSettleMs));
       assert.equal(countTopicMessagesWith(endingCommandDropLine) - droppedBefore, 1, 'told once');
-      assert.equal(readRequestCloseReasons().get(requestId), 'cancelled', 'its request is closed');
+      await assertOnceSaved(() => assert.equal(readRequestCloseReasons().get(requestId), 'cancelled', 'its request is closed'));
     });
   });
 });

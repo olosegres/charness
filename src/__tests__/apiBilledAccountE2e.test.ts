@@ -64,6 +64,7 @@ import {
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
 import {
+  assertOnceSaved,
   computeResetsAtIso,
   getAccountConfigDir,
   getAgentTurns,
@@ -386,10 +387,12 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     assert.match(switched.text, new RegExp(`«${keyAccount}» .*continues on «Main»`), '~/.claude is «Main» until renamed');
     await waitForSessionRespawn(getCharness(), getLayout(), 'the conversation to continue on the subscription', null, sessionId, launchesBefore);
 
-    const persisted = readPersistedState(getLayout());
-    assert.ok(persisted.claudeProfiles?.[keyAccount]?.creditExhaustedAt, 'the account is marked out of credits');
-    assert.equal(persisted.claudeProfiles?.[keyAccount]?.limitedUntil, undefined, 'no reset is invented for a balance');
-    assert.equal(persisted.apiRetries?.[topicKey], undefined, 'no wait for a reset');
+    await assertOnceSaved(() => {
+      const persisted = readPersistedState(getLayout());
+      assert.ok(persisted.claudeProfiles?.[keyAccount]?.creditExhaustedAt, 'the account is marked out of credits');
+      assert.equal(persisted.claudeProfiles?.[keyAccount]?.limitedUntil, undefined, 'no reset is invented for a balance');
+      assert.equal(persisted.apiRetries?.[topicKey], undefined, 'no wait for a reset');
+    });
     assert.ok(!topic.listMessages().some((message) => /Usage limit reached|will auto-resume/.test(message.text)), 'no wait notice');
 
     const chain = await topic.sendAndAwaitReply('/limits_autoswitch', 'Fallback models, top first');
