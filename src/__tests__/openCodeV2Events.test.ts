@@ -170,6 +170,16 @@ describe('the class of a structured error', () => {
     assert.equal(classifyOpenCodeV2Error({ type: 'provider.content-filter', message: 'blocked' }, at), null);
   });
 
+  // The type and both wordings as the providers send them; the type was measured on the real server.
+  test('a refused request is still read for the two refusals the bot recovers: the history ending on the model\'s turn, a used-up balance', () => {
+    assert.deepEqual(classifyOpenCodeV2Error({ type: 'provider.invalid-request', message: 'Requests ending with a model turn are not supported.', status: 400 }, at), { kind: 'conversationTail' });
+    assert.deepEqual(
+      classifyOpenCodeV2Error({ type: 'provider.invalid-request', message: 'Your credit balance is too low to access the Anthropic API.', status: 400 }, at),
+      { kind: 'usageLimit', isBalanceExhausted: true },
+    );
+    assert.equal(classifyOpenCodeV2Error({ type: 'provider.invalid-request', message: 'max_tokens: 429 is above the model limit', status: 400 }, at), null);
+  });
+
   test('a generic type is read by its words, as every other backend\'s error', () => {
     assert.equal(classifyOpenCodeV2Error({ type: 'provider.error', message: 'Overloaded (529)' }, at)?.kind, 'transient');
     assert.equal(classifyOpenCodeV2Error({ type: 'provider.unknown', message: 'all fine here' }, at), null);

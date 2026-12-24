@@ -227,7 +227,9 @@ const authErrorTypes = new Set(['provider.auth', 'provider.go-access']);
 
 /**
  * @description The bot's class of a V2 structured error: by its `type` first; a generic type (`provider.error`, `provider.unknown`)
- * and one that is not the provider's (no `provider.` prefix) by its message through the shared classifier (`classifyAgentApiError`).
+ * and one that is not the provider's (no `provider.` prefix) by its message through the shared classifier (`classifyAgentApiError`);
+ * a refused request (`provider.invalid-request`) only for the two refusals the bot recovers: a history that ends on the model's
+ * turn, a used-up prepaid balance.
  * A usage limit carries its reset from `retryAfterMs` (counted from `failedAt`) when the provider gave one. `null` = an error no
  * retry or wait fixes (a refused request, a content filter, any other `provider.*` type): the turn simply failed.
  */
@@ -240,7 +242,9 @@ export function classifyOpenCodeV2Error(error: OpenCodeV2StructuredError, failed
   if (error.type === 'provider.error' || error.type === 'provider.unknown' || !error.type.startsWith('provider.')) {
     return classifyAgentApiError(error.message, failedAt);
   }
-  return null;
+  if (error.type !== 'provider.invalid-request') return null;
+  const refusal = classifyAgentApiError(error.message, failedAt);
+  return refusal?.kind === 'conversationTail' || (refusal?.kind === 'usageLimit' && refusal.isBalanceExhausted) ? refusal : null;
 }
 
 function getString(value: unknown): string | null {
