@@ -336,6 +336,8 @@ export class FakeTelegram {
   readonly downloadedFilePaths: string[] = [];
   /** While {@link holdFileDownloads} holds them: the downloads asked for meanwhile, each served when the hold is released. */
   private heldFileDownloads: Array<() => void> | null = null;
+  /** While {@link holdUpdates} holds them: what happened in the chats meanwhile, delivered in order when the hold is released. */
+  private heldUpdates: Array<Record<string, unknown>> | null = null;
   /** The methods of the requests {@link dropNextReusedConnectionRequest} still has to hang up on, in the order asked for. */
   private readonly pendingConnectionDrops: string[] = [];
   /** The method of every request the fake hung up on instead of processing, in order: none of them is in {@link calls}. */
@@ -567,6 +569,19 @@ export class FakeTelegram {
     };
   }
 
+  /**
+   * @description Deliver nothing to the bot from now on until the returned release runs. A message pushed meanwhile has its id already,
+   * so what the bot posts before the release is newer than it.
+   */
+  holdUpdates(): () => void {
+    const held: Array<Record<string, unknown>> = [];
+    this.heldUpdates = held;
+    return () => {
+      if (this.heldUpdates === held) this.heldUpdates = null;
+      for (const body of held.splice(0)) this.pushUpdate(body);
+    };
+  }
+
   /** @description How many file downloads wait for the release of {@link holdFileDownloads}. */
   getHeldFileDownloadCount(): number {
     return this.heldFileDownloads?.length ?? 0;
@@ -702,6 +717,10 @@ export class FakeTelegram {
   // ─── the Bot API ──────────────────────────────────────────────────
 
   private pushUpdate(body: Record<string, unknown>): void {
+    if (this.heldUpdates) {
+      this.heldUpdates.push(body);
+      return;
+    }
     this.pendingUpdates.push({ update_id: this.nextUpdateId++, ...body });
     this.wakeAllPolls();
   }

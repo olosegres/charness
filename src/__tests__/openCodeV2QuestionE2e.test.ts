@@ -16,6 +16,9 @@
  *   → two tool servers and the agent ask at once: one at a time is on screen, a typed number goes to that one
  *   → the web search consent: only an admin's tap chooses; a message within the minute rejects it; after the minute the
  *     buttons still choose, for the whole server
+ *   → a message instead of an answer to a request with a question behind it: both are closed, told once, one interrupt; one
+ *     written before the request was shown closes nothing; an answer leaves the web search question alone
+ *   → a request whose message is deleted, by `/clear_messages` or by hand, is posted again and takes no words meanwhile
  *   → the server restarts with a question open: the question is closed as not answered
  *
  * What the unit tests cover instead: the forms' reading and routing, a lost event, a cancel by another client
@@ -121,6 +124,17 @@ function askConsent(): string {
 async function waitForRequest(topic: TopicDriver, words: string, after = 0, prefix = 'tf_'): Promise<FakeTelegramMessage> {
   return topic.waitForMessage(`the request «${words}»`, (message) =>
     message.message_id > after && message.text.includes(words) && topic.getKeyboardData(message).flat().some((data) => data.startsWith(prefix)));
+}
+
+/**
+ * The agent's question behind the request on screen, and one more request behind it: that one is saved, which tells that the question
+ * was taken up.
+ */
+async function askQuestionBehind(): Promise<[question: string, laterRequest: string]> {
+  const question = askQuestion(askSessionId, askFolder, [colorField]);
+  const laterRequest = askToolServer(askFolder, [ticketFields[0]]);
+  await flow.waitFor('both to stand in line', () => readPersistedState(flow.getLayout()).toolRequests?.[askKey]?.length === 2);
+  return [question, laterRequest];
 }
 
 function getButtonData(message: FakeTelegramMessage, caption: string): string {
@@ -383,6 +397,85 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     await flow.waitFor('the choice to reach the plugin', () => chosen().length === 1);
     assert.deepEqual(chosen()[0].input, { selection: 'random' });
     await ask.waitForMessageText('the choice under the question', second, (text) => text.endsWith(enDict['webSearchConsent.saved'].replace('{label}', 'Allow search')));
+  });
+
+  it('a message instead of an answer to a request with a question behind it: both are closed, told once, interrupted once', async () => {
+    await flow.beginTurn(askThreadId, 'ASK-10 file the report');
+    const after = ask.listMessages().at(-1)?.message_id ?? 0;
+    const interruptsBefore = flow.countInterrupts(askSessionId);
+    // A field of buttons alone: words are no answer to it.
+    const request = askToolServer(askFolder, [ticketFields[0]]);
+    await waitForRequest(ask, 'Project', after);
+    const behind = await askQuestionBehind();
+
+    await flow.sendPrompt(askThreadId, 'ASK-11 leave the report');
+    for (const formId of [request, ...behind]) assert.deepEqual(await waitForFormEnd(formId), { cancelMessage: null });
+    await flow.waitFor('the turn to be interrupted', () => flow.countInterrupts(askSessionId) > interruptsBefore);
+    await flow.endTurn(askSessionId, 'interrupted');
+    flow.deliver(askSessionId, 'ASK-11');
+    await finishTurn(askSessionId, 'The report is left.');
+    await ask.waitForMessage('the answer', (message) => message.text.includes('The report is left.'));
+
+    const said = ask.listMessages().filter((message) => message.message_id > after).map((message) => message.text);
+    assert.equal(said.filter((text) => text === enDict['toolRequest.dropped']).length, 1);
+    assert.equal(said.filter((text) => text === enDict['agent.question_cancelled_for_prompt']).length, 0, 'not told a second time');
+    assert.ok(!said.some((text) => text.includes('Which color?')), 'the question behind it is never shown');
+    assert.equal(flow.countInterrupts(askSessionId), interruptsBefore + 1);
+  });
+
+  it('a message written before the request was shown closes nothing, and an answer leaves the web search question alone', async () => {
+    await flow.beginTurn(askThreadId, 'ASK-12 file it and look it up');
+    const after = ask.listMessages().at(-1)?.message_id;
+    const interruptsBefore = flow.countInterrupts(askSessionId);
+    const consent = askConsent();
+    const consentQuestion = await waitForRequest(ask, 'Allow web search?', after, 'wsc_');
+    // Written after the web search question and before the request, it arrives when both are on screen.
+    const release = flow.fakeTelegram.holdUpdates();
+    flow.fakeTelegram.pushOperatorMessage(askThreadId, 'ASK-13 and mind the title');
+    const request = askToolServer(askFolder, [ticketFields[1]]);
+    await waitForRequest(ask, 'Count', after);
+    const [question, laterRequest] = await askQuestionBehind();
+    release();
+    await flow.waitFor('the message to reach the agent', () => flow.listPrompts().some((prompt) => prompt.text.includes('ASK-13')));
+    const checkIsOpen = (...formIds: string[]) => assert.deepEqual(formIds.filter((formId) => flow.fake.formEnds.has(formId)), []);
+    checkIsOpen(consent, request, question, laterRequest);
+    assert.equal(flow.countInterrupts(askSessionId), interruptsBefore);
+
+    flow.fakeTelegram.pushOperatorMessage(askThreadId, '3');
+    assert.deepEqual(await waitForFormEnd(request), { answer: { count: 3 } });
+    await waitForQuestion(ask, 'Which color?', after);
+    checkIsOpen(consent, question);
+    flow.fakeTelegram.pushOperatorMessage(askThreadId, '1');
+    assert.deepEqual(await waitForFormEnd(question), { answer: { q0: 'red' } });
+    const last = await waitForRequest(ask, 'Project', after);
+    checkIsOpen(consent, laterRequest);
+    await ask.tapAndAwaitAnswer(last, getButtonData(last, enDict['toolRequest.cancelButton']));
+    await ask.tapAndAwaitAnswer(consentQuestion, getButtonData(consentQuestion, 'Allow search'));
+    assert.deepEqual(await waitForFormEnd(consent), { answer: { choice: 'allow' } });
+    assert.equal(flow.countInterrupts(askSessionId), interruptsBefore, 'nothing was interrupted');
+    flow.deliver(askSessionId, 'ASK-13');
+    await finishTurn(askSessionId, 'Filed and found.');
+  });
+
+  it('a request whose message is deleted is posted again, and no words reach the tool server meanwhile', async () => {
+    await flow.beginTurn(askThreadId, 'ASK-14 file the summary');
+    const formId = askToolServer(askFolder, [{ key: 'summary', title: 'Summary', type: 'string', required: true }]);
+    const first = await waitForRequest(ask, 'Summary', ask.listMessages().at(-1)?.message_id);
+    await flow.waitFor('the request to be saved with its message', () => readPersistedState(flow.getLayout()).toolRequests?.[askKey]?.[0]?.messageId === first.message_id);
+    flow.fakeTelegram.pushOperatorMessage(askThreadId, '/clear_messages');
+    const second = await waitForRequest(ask, 'Summary', first.message_id);
+    assert.equal(flow.fakeTelegram.getMessage(first.message_id)?.isDeleted, true);
+    await flow.waitFor('the request to be saved with its new message', () => readPersistedState(flow.getLayout()).toolRequests?.[askKey]?.[0]?.messageId === second.message_id);
+
+    flow.fakeTelegram.deleteMessageAsOperator(second.message_id);
+    await flow.sendPrompt(askThreadId, 'ASK-15 now fix the login');
+    assert.equal(flow.fake.formEnds.has(formId), false, 'the words are the agent\'s');
+    const third = await waitForRequest(ask, 'Summary', second.message_id);
+    await flow.waitFor('the request to be saved with its last message', () => readPersistedState(flow.getLayout()).toolRequests?.[askKey]?.[0]?.messageId === third.message_id);
+    flow.fakeTelegram.pushOperatorMessage(askThreadId, 'Login broken');
+    assert.deepEqual(await waitForFormEnd(formId), { answer: { summary: 'Login broken' } });
+    flow.deliver(askSessionId, 'ASK-15');
+    await finishTurn(askSessionId, 'The login is fixed.');
   });
 
   it('the server restarts with a question open: the question is closed as not answered', async () => {

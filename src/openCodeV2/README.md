@@ -243,7 +243,8 @@ Built, on an instance with the activation file:
   (allow / choose / disable), then `provider`. One record for the bot (`state.json` `webSearchConsent`), cleared once the server
   has the choice. A choice tapped while a form waits answers every waiting one; with none waiting it goes to the Charness plugin
   (`setWebSearchDefault`), which sets the server's default provider. Without the plugin the bot keeps it and answers the next
-  form. It stands outside the topic's line: only its buttons answer it. The server asks for one search at a time, and a search that
+  form. It stands outside the topic's line: only its buttons answer it, and a
+  text that answers the agent's question leaves it open. The server asks for one search at a time, and a search that
   waited behind another has only the rest of its minute: the question moves to a topic whose search still waits after 5 s.
 - **A compaction** is saved (`{sessionId, id, instruction, attempt, isStopAsked}`) before its call, and a resume takes it up, with its
   full 15 minutes: the bot then tells its end through `compactionRecovered`, as no call waits for it. An aborted one was stopped only

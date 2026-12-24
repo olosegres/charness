@@ -80,3 +80,11 @@ test('a conversation that ends takes its requests along, whether it still ran or
   assert.match(getFunctionBody('clearInMemoryThreadState').split('clearPendingQuestion(key)')[0], end);
   for (const registration of ["command('c'", "command(escapeCommandNames"]) assert.match(getCommandBody(registration), end, registration);
 });
+
+test('an answer to the agent\'s question leaves the web search question alone', () => {
+  const body = getFunctionBody('deliverActivePrompt');
+  const answered = body.indexOf('await applyQuestionAnswer(');
+  assert.notEqual(answered, -1);
+  assert.ok(body.indexOf('await rejectConsent()') > answered, 'asked only of a text that answered nothing');
+  assert.equal(body.match(/webSearchConsent\.rejectByMessage\(/g)?.length, 1);
+});

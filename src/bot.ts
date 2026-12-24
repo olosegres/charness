@@ -15409,7 +15409,8 @@ async function deliverActivePrompt(
   // goes on; one written before the request was shown goes on and leaves it open. Only a person's own words (`message`): the label
   // of a tapped button is no answer.
   let requestOutcome: ToolRequestTextOutcome = 'none';
-  let isConsentRejected = false;
+  // The web search question is rejected by a message as any question: the turn that waits for it is interrupted.
+  let rejectConsent = async (): Promise<boolean> => false;
   if (intake !== null && options.message) {
     const { messageId, replyToMessageId, senderName } = options.message;
     requestOutcome = await toolRequests.handleRequestText(key, {
@@ -15421,8 +15422,7 @@ async function deliverActivePrompt(
       talkerName: messageContext?.nonOperatorSender === undefined ? null : senderName,
     });
     if (requestOutcome === 'consumed') return null;
-    // The web search question is rejected by a message as any question: the turn that waits for it is interrupted.
-    if (requestOutcome !== 'kept') isConsentRejected = await webSearchConsent.rejectByMessage(key, messageId);
+    if (requestOutcome !== 'kept') rejectConsent = () => webSearchConsent.rejectByMessage(key, messageId);
   }
   const pending = pendingQuestions.get(keyToString(key));
   if (pending && adapter.answerQuestion) {
@@ -15441,6 +15441,7 @@ async function deliverActivePrompt(
       await applyQuestionAnswer(key, route.labels, messageContext?.nonOperatorSender);
       return null;
     }
+    await rejectConsent();
     // Free-form text cancels the question and is a fresh prompt — a request (S7).
     await deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => cancelPendingQuestionAndForward(key, adapter, text, sentAtMs, messageContext, opening, intake !== null));
     return null;
@@ -15467,6 +15468,7 @@ async function deliverActivePrompt(
   // genuinely streaming turn / live sub-agent is never aborted. Claude has no
   // such method → unchanged.
   // Not while a request stays on screen: the interrupt would cancel it.
+  const isConsentRejected = await rejectConsent();
   if (requestOutcome === 'droppedWithQuestion') {
     // The agent's question stood in line behind the request and was never shown; the person is told already.
     adapter.rejectQuestion?.(key);
