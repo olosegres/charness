@@ -130,6 +130,13 @@ describe('compactions of the OpenCode 2 backend on the real binary', { skip: bin
     return history.json?.data.filter((message) => message.type === 'user' && message.text === text).length ?? -1;
   }
 
+  async function readNewestSummary(sessionId: string): Promise<string | undefined> {
+    const history = await server.request<{ data: Array<{ type: string; summary?: string }> }>('GET', `/api/session/${sessionId}/message?limit=100`);
+    const summaries = history.json?.data.filter((message) => message.type === 'compaction' && message.summary) ?? [];
+    assert.equal(summaries.length, 1);
+    return summaries[0].summary?.trim();
+  }
+
   async function waitForResult(followed: { results: CompactionResult[] }): Promise<CompactionResult> {
     await waitUntil(() => followed.results.length > 0, 'the compaction result');
     await sleep(quietMs);
@@ -346,7 +353,7 @@ describe('compactions of the OpenCode 2 backend on the real binary', { skip: bin
     assert.equal(await countInHistory(sessionId, 'ASIDE-BESIDE-IT'), 1);
   });
 
-  test('a bot restarted while it runs tells its end once', async () => {
+  test('a bot restarted while it runs tells its end once, and shows the whole summary', async () => {
     const sessionId = await startWithHistory();
     model.enqueueCompaction({ kind: 'hang', text: '## Objective\n- held' });
     compact('INSTRUCTION-RESTART');
@@ -361,6 +368,29 @@ describe('compactions of the OpenCode 2 backend on the real binary', { skip: bin
 
     assert.equal((await waitForResult({ results: recovered })).ok, true);
     await waitForIdle();
+    assert.equal(getSummaryText().trim(), await readNewestSummary(sessionId), 'once: from the end the new bot heard');
+  });
+
+  test('a compaction that ended while the bot was down: told once, its summary from the history', async () => {
+    const sessionId = await startWithHistory();
+    model.enqueueCompaction({ kind: 'hang', text: '## Objective\n- held' });
+    const followed = compact();
+    await waitUntil(() => model.hangingCount() === 1, 'it runs');
+    const saved = promptStore.loadCompaction(key);
+    model.releaseHanging();
+    await waitForResult(followed);
+    const heard = getSummaryText();
+    outputs = [];
+
+    // The bot that died had not come to forget it.
+    promptStore.saveCompaction(key, saved);
+    adapter = createAdapter();
+    const recovered: CompactionResult[] = [];
+    adapter.on('compactionRecovered', (_of: unknown, result: Promise<CompactionResult>) => void result.then((end) => recovered.push(end)));
+    await adapter.resumeSession(key, folder, sessionId);
+    assert.equal((await waitForResult({ results: recovered })).ok, true);
+    assert.ok(heard.trim().length > 0);
+    assert.equal(getSummaryText(), heard, 'the history holds the words the events brought');
   });
 
   test('a server that crashes while it runs: asked again, one reply', async () => {
