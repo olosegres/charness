@@ -6,7 +6,8 @@
  *
  *   → answers in text only: one reminder at the end of the turn, and none after the reminder's own turn
  *   → calls the send tool: no reminder
- *   → only reasons and calls another tool: one reminder, no second after its silent turn
+ *   → only reasons and calls another tool: one reminder, no second after its silent turn; the «•••» line of the reasoning goes at the
+ *     turn's end
  *   → the step that already ran when the message was posted calls the send tool: that is no answer → one reminder
  *   → the person interrupts after the message was taken in: no reminder
  *   → the message is posted while the agent still streams: the words streamed before it reach the topic
@@ -21,6 +22,7 @@
 
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { enDict } from '../i18n/en';
 import { schedulerMcpServerName } from '../scheduler/injection';
 import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
 import { OpenCodeV2Flow } from './openCodeE2e/openCodeV2FlowKit';
@@ -30,6 +32,8 @@ const threadId = 182;
 const folder = 'ocv2-midturn';
 const sendToolName = `${schedulerMcpServerName}_send_messages_to_user`;
 const tokenIntervalMs = 20;
+/** What the topic shows while the agent thinks, at the default detail level. */
+const thinkingLine = enDict['thinking.live'];
 const sendFailureText = 'this folder has 2 bound threads; pass threadKey';
 const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2mid-', folders: [folder] });
 let topic: TopicDriver;
@@ -112,7 +116,9 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode 2, end 
     await flow.endTurn(sessionId);
     await deliverReminder(remindersBefore);
     flow.reason(sessionId, 'msg_reminder_a', 'Still answering in my head.');
+    await topic.waitForMessage('the thinking line', (message) => message.text === thinkingLine);
     await flow.endTurn(sessionId);
+    await topic.waitForNoMessage('the thinking line to go', (message) => message.text === thinkingLine);
     await runPlainTurn('OC-9');
     assert.equal(countReminders(), remindersBefore + 1);
   });

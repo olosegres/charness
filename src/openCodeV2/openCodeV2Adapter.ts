@@ -37,7 +37,7 @@ import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type {
   AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
-  RecentTurn, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThreadLocaleReader, TopicFolderReader,
+  RecentTurn, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, TopicFolderReader,
   FormRequestAnswerOutcome, ToolServerRequest, WebSearchConsentRequest, WebSearchFormField,
 } from '../types';
 import type { FormValue } from '../utils/openCodeFormFlow';
@@ -1783,7 +1783,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.turnEndCount += 1;
     const isLimitReported = session.retry.isEscalated;
     session.retry = createProviderRetry();
-    session.renderer.endTurn();
+    this.endTurnOutput(session);
     const isAnswerMissing = session.midTurnWatch.endTurn(event.kind !== 'executionSucceeded');
     const delivered = session.inputs.takeDelivered();
     this.endInterrupt(session);
@@ -2217,7 +2217,16 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.retry = createProviderRetry();
     // How the missed turn ended is not known here, so it owes no reminder.
     session.midTurnWatch.endTurn(true);
+    this.endTurnOutput(session);
+  }
+
+  /**
+   * The conversation's own turn is over: its last words go out, and a thinking line still held for an answer text goes, for a turn may
+   * close with a text the bot hides, or with none.
+   */
+  private endTurnOutput(session: OpenCodeV2Session): void {
     session.renderer.endTurn();
+    this.emit('thinking', session.key, { phase: 'turnEnd', text: '' } satisfies ThinkingEvent);
   }
 
   private async checkIsSessionGone(client: OpenCodeV2Client, sessionId: string): Promise<boolean> {

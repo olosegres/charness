@@ -12,6 +12,8 @@ import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { t } from '../i18n';
 import { configureSchedulerMcpInjection } from '../scheduler/injection';
+import type { SessionKey } from '../sessionKey';
+import type { ThinkingEvent } from '../types';
 import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
 import {
   adapter,
@@ -34,6 +36,7 @@ import {
   prompts,
   quietMs,
   reconnect,
+  runSubagent,
   say,
   seen,
   setSubagentMode,
@@ -93,7 +96,7 @@ describe('a turn on OpenCode 2', () => {
       ['Hello ', false, false],
       ['there, you', true, true],
     ]);
-    assert.deepEqual(seen.thinking.map((event) => [event.phase, event.text]), [['done', 'Let me think.']]);
+    assert.deepEqual(seen.thinking.map((event) => [event.phase, event.text]), [['done', 'Let me think.'], ['turnEnd', '']]);
   });
 
   /** What the topic reads of the turn's text. */
@@ -151,7 +154,43 @@ describe('a turn on OpenCode 2', () => {
     step(sessionId, 'msg_a1', 'session.reasoning.ended', { ordinal: 0, text: 'one two three' });
     endTurn(sessionId);
     await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
-    assert.deepEqual(seen.thinking.map((event) => [event.phase, event.text]), [['live', 'one '], ['done', 'one two three']]);
+    assert.deepEqual(seen.thinking.map((event) => [event.phase, event.text]), [['live', 'one '], ['done', 'one two three'], ['turnEnd', '']]);
+  });
+
+  /** What takes the «•••» line down when the agent wrote no text the topic shows; as on OpenCode 1: `thinkingTurnEnd.test.ts`. */
+  const countTurnEnds = () => seen.thinking.filter((event) => event.phase === 'turnEnd').length;
+
+  test('the end of the turn ends its thinking line, below its last words; a sub-agent\'s does not, for the turn goes on', async () => {
+    createAdapter();
+    let outputCountAtEnd = -1;
+    adapter.on('thinking', (_topic: SessionKey, event: ThinkingEvent) => {
+      if (event.phase === 'turnEnd') outputCountAtEnd = seen.outputs.length;
+    });
+    const sessionId = await start();
+    adapter.sendInput(key, 'delegate');
+    await deliver(sessionId, 'delegate');
+    runSubagent(sessionId, 'ses_child_thinking');
+    await waitUntil(() => countSubagents() === 1, 'the sub-agent');
+    think(sessionId, 'msg_a1', 'It works on it.');
+    endTurn('ses_child_thinking');
+    await waitUntil(() => countSubagents() === 0, 'the sub-agent ends');
+    assert.equal(countTurnEnds(), 0);
+    say(sessionId, 'msg_a2', 'Sent.');
+    endTurn(sessionId);
+    await waitUntil(() => countTurnEnds() === 1, 'the end of the thinking line');
+    assert.equal(outputCountAtEnd, 1, 'the last words are out by then');
+  });
+
+  test('a turn whose end the stream missed ends its thinking line once the stream is back', async () => {
+    createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'think');
+    await deliver(sessionId, 'think');
+    think(sessionId, 'msg_a1', 'In my head.');
+    await waitUntil(() => seen.thinking.length === 1, 'the head');
+    fake.activeSessionIds.delete(sessionId);
+    await reconnect(sessionId);
+    await waitUntil(() => countTurnEnds() === 1, 'the end of the thinking line');
   });
 
   test('a thought is over at a tool call, though its own end was missed', async () => {
@@ -432,7 +471,7 @@ describe('a turn on OpenCode 2', () => {
       await waitUntil(() => countSubagents() === 0, 'the sub-agent ends');
       const childOutputs = seen.outputs.filter((output) => output.meta.isSubagent);
       assert.deepEqual(childOutputs.map((output) => output.text), mode === 'full' ? ['seven files'] : []);
-      assert.deepEqual(seen.thinking, [], 'a sub-agent\'s reasoning is never shown');
+      assert.deepEqual(seen.thinking.filter((event) => event.phase !== 'turnEnd'), [], 'a sub-agent\'s reasoning is never shown');
     });
   }
 
