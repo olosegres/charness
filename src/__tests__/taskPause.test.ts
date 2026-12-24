@@ -443,6 +443,20 @@ describe('TaskPause — the resume', () => {
     assert.deepEqual(harness.held.listPauseItems(victim).map((item) => [item.kind, item.text]), [['note', 'PAUSE NOTE']]);
   });
 
+  it('a resume before the running turn read the notice: the notice is taken back, the continue prompt goes to the running turn, and nothing interrupts or stops it later', async () => {
+    seedPaused(harness);
+    harness.state.isTurnRunning = true;
+    harness.state.releaseSlot = () => {};
+    harness.pause.noteConversationPaused(victim, { reason: 'balance', forKey: makeJiraKey('PROJ-9') });
+    await harness.pause.resume(victim);
+    await settle();
+    assert.deepEqual(harness.calls.filter((call) => ['notice', 'withdraw', 'started PROJ-2', 'deliver CONTINUE'].includes(call)), ['notice', 'withdraw', 'started PROJ-2', 'deliver CONTINUE']);
+    // Well past the wind-down (40 ms here) and its recheck.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.ok(harness.state.isTurnRunning, 'the turn works on');
+    assert.ok(!harness.calls.includes('interrupt') && !harness.calls.includes('stop'), harness.calls.join(', '));
+  });
+
   it('a resume during the stop step waits for it to finish, then goes on', async () => {
     seedPaused(harness);
     let finishStop = (): void => {};

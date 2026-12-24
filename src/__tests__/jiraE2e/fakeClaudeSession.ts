@@ -158,8 +158,9 @@ import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
  *  - `hang-once`   — starts working on its first turn and never ends it (the
  *    test kills the process), answers in the next turn;
  *  - `pause-aware` — the first turn of the issue's FIRST request works, making a tool call (its `PostToolUse` hooks run) every
- *    {@link pauseAwareToolCallMs}, until a hook hands it a task pause's in-turn notice (`taskPauseInTurnNoticeMarker`): then it ends
- *    the turn with no answer, as an agent reaching a safe point does; later turns, and later requests, answer `final`;
+ *    {@link pauseAwareToolCallMs}, until a hook hands it a task pause's in-turn notice (`taskPauseInTurnNoticeMarker`) or a user
+ *    message waits behind it ({@link workUntilPauseNoticeOrMessage}): then it ends the turn with no answer, as an agent reaching a safe
+ *    point does; later turns, and later requests, answer `final`;
  *  - `pause-aware-background` — like `pause-aware`, but the turn that ends on the notice leaves a background task of its own running
  *    (reported after the turn's result, as the CLI does): the pause's stop must end it first;
  *  - `pause-deaf`  — like `pause-aware`, but it never reads a notice: the first turn of the issue's first request works until an
@@ -329,8 +330,10 @@ import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
  * A `[fake-steps:…]` token (`getFakeTurnStepsToken`) in a turn without a request makes the turn exactly the texts, tool calls, sends and
  * pauses it lists, in order.
  *
- * Like the real CLI, a user message that arrives mid-turn is NEVER read inside
- * that turn: turns run one at a time, in arrival order. While the state dir holds
+ * A user message that arrives mid-turn gets a turn of its own here: turns run one at a time, in arrival order. The real CLI does
+ * that only when the running turn ends first; at a tool call it takes the message into that turn (`claudeSelfStartedTurnFrames.ts`),
+ * which only a `[midturn-hold]` turn does here. So a turn that works until something happens must also end for a message waiting
+ * behind it, or the message is never read. While the state dir holds
  * `fakeClaudeMergeQueuedPromptsFileName`, the prompts that arrived behind a running prompt turn
  * are drained TOGETHER as one turn with one echo (their texts joined by a newline), as the real CLI does.
  *
@@ -560,12 +563,17 @@ function runToolCallWithHooks(argv: readonly string[], sessionId: string, issueK
   return contexts;
 }
 
-/** A `pause-aware` turn: works, a tool call at a time, until a hook hands it a pause's in-turn notice; `false` when none came in time. */
-async function workUntilPauseNotice(argv: readonly string[], sessionId: string, issueKey: string): Promise<boolean> {
+/**
+ * The work of a `pause-aware` turn, a tool call at a time: `true` once a hook handed it a pause's in-turn notice or a user message waits
+ * behind the turn, `false` when neither came in time. The message is all that comes when the pause is lifted before the next tool call:
+ * the bot takes the unread notice back and writes its continue prompt, which the real CLI would take in at that call.
+ */
+async function workUntilPauseNoticeOrMessage(argv: readonly string[], sessionId: string, issueKey: string): Promise<boolean> {
   const deadline = Date.now() + pauseAwareMaxWorkMs;
   while (Date.now() < deadline) {
     await new Promise<void>((resolve) => setTimeout(resolve, pauseAwareToolCallMs));
-    if (runToolCallWithHooks(argv, sessionId, issueKey).some((context) => context.includes(taskPauseInTurnNoticeMarker))) return true;
+    const hasPauseNotice = runToolCallWithHooks(argv, sessionId, issueKey).some((context) => context.includes(taskPauseInTurnNoticeMarker));
+    if (hasPauseNotice || checkIsUserMessageWaiting()) return true;
   }
   return false;
 }
@@ -1845,7 +1853,7 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
   }
   const isIssueFirstRequest = listKnownRequests(state.issueKey).length === 1;
   const isPauseAware = state.mode === 'pause-aware' || state.mode === 'pause-aware-background';
-  if (isPauseAware && isFirstTurn && isIssueFirstRequest && await workUntilPauseNotice(argv, sessionId, state.issueKey)) {
+  if (isPauseAware && isFirstTurn && isIssueFirstRequest && await workUntilPauseNoticeOrMessage(argv, sessionId, state.issueKey)) {
     endTurn(sessionId, 'Reached a safe point; the work so far is kept.');
     if (state.mode === 'pause-aware-background') {
       writeStdout({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId, tasks: [{ task_id: backgroundTaskId, task_type: 'local_bash', description: 'sleep', status: 'running' }] });
@@ -2044,12 +2052,23 @@ function takeOverlappingProcessPid(sessionId: string | undefined): number | null
 let isPromptTurnRunning = false;
 /** The prompts held behind the running prompt turn, in arrival order. */
 let queuedPrompts: string[] = [];
+/** The prompt turns in {@link turnChain} that have not started. */
+let waitingPromptTurnCount = 0;
+
+/** Whether a user message was read off stdin and waits for its turn. */
+function checkIsUserMessageWaiting(): boolean {
+  return waitingPromptTurnCount > 0 || queuedPrompts.length > 0;
+}
 
 /** Run the turn of `prompts` (their texts joined by a newline: the real CLI's drain of a queue), then the one the prompts held behind it make. */
 function enqueuePromptTurn(argv: readonly string[], sessionId: string, prompts: readonly string[]): void {
   isPromptTurnRunning = true;
+  waitingPromptTurnCount += 1;
   turnChain = turnChain
-    .then(() => runTurn(argv, sessionId, prompts.join('\n'), prompts[prompts.length - 1]))
+    .then(() => {
+      waitingPromptTurnCount -= 1;
+      return runTurn(argv, sessionId, prompts.join('\n'), prompts[prompts.length - 1]);
+    })
     .catch((error: Error) => {
       process.stderr.write(`fake claude: turn failed: ${error.stack ?? error.message}\n`);
       endTurn(sessionId, 'The turn failed.');
