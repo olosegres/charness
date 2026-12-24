@@ -101,7 +101,7 @@ Built, on an instance with the activation file:
 - A tool server's request is cancelled, and its server reads it as cancelled: nobody answered within the question wait (under
   «don't wait» after 10 minutes, as it cannot be answered later; counted from when it was shown), a message is written instead
   (which then reaches the agent as usual), Esc, `/quit`. It stays answerable over a restart of the bot, and one not shown yet is
-  shown then.
+  shown then. When the server cannot be started again, its buttons are closed.
 - A message written before the request was shown (a voice note still being transcribed) goes to the agent and leaves it open. A
   text with a `/` first, or typed with a command that starts an agent, is never an answer.
 - A tool server that asks too much (more than 5 requests in line or 10 a minute in a topic): the rest are cancelled, with one line.
@@ -218,7 +218,8 @@ Built, on an instance with the activation file:
   cancelled without a line. A form of a folder no topic is in is left alone.
 - **A tool server is foreign code.** Its words go out under `code` and `pre` entities (`../utils/entityText.ts`), in which Telegram
   looks for no address, command or mention, on one line but for a description, control and direction characters removed, lengths cut
-  (`../utils/toolRequestScreen.ts`). A form of more than 20 fields or 30 options is not shown. An address (`../utils/formLink.ts`) is `https:` (`http:` only on this machine), without a user name,
+  (`../utils/toolRequestScreen.ts`). A form of more than 20 fields, 30 options or 32 KB, or with a member of another type than the
+  server's own, is not shown. An address (`../utils/formLink.ts`) is `https:` (`http:` only on this machine), without a user name,
   at most 2000 characters, and is shown as parsed. Its `pattern` is run
   as the server runs it (no flags), only if at most 1000 characters long and under a 100 ms limit (`node:vm`), else the value
   does not match.

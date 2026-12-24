@@ -30,6 +30,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { resolveDataDir } from '../state';
 import { sleep } from '../utils';
 import { checkIsShortStatedReset, usageLimitDefaultMs } from '../apiErrorRetry';
+import { getToolServerName } from '../utils/toolRequestScreen';
 import { summarizeProviderRetryReason } from '../utils/openCodeRenderRules';
 import { checkIsMeaningfulPrompt, buildSessionTitleSnippet, checkIsPlaceholderTitle } from '../openCodeSessionTitle';
 import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
@@ -96,6 +97,8 @@ import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
 
 const openCodeV2Label = 'OpenCode';
+/** A topic is not told again this long that a tool server's request could not be shown. */
+const refusalNoticePauseMs = 10 * 60_000;
 /** What a session's inbox holds under an id: a prompt or a compaction. */
 type InboxItem = Pick<OpenCodePromptRecord, 'sessionId' | 'messageId'>;
 /** Sub-agent links kept; the oldest goes first. */
@@ -237,6 +240,8 @@ interface OpenCodeV2Session {
   questionRevision: number;
   /** Come back to, and the server's forms not read yet: the bot may hold a question nobody can answer. */
   isQuestionUnchecked: boolean;
+  /** When the topic was last told of a tool server whose request cannot be shown, by its name. */
+  refusalNoticeTimes: Map<string, number>;
 }
 
 /** The line `/model` answers for a name the catalog lacks. */
@@ -1283,9 +1288,19 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const server = form.metadata?.server;
     console.warn(`[OpenCode 2] the form ${form.id} of ${server ?? form.sessionID} cannot be shown and is cancelled (${session ? keyToString(session.key) : 'no topic is known to be its own'})`);
     void this.cancelFormUntilClosed(session, form, { message: openCodeV2RefusedFormMessage, locationDirectory: directory });
-    if (!session) return;
+    if (!session || (server !== undefined && !this.checkMayTellRefusal(session, server))) return;
     session.renderer.flushPendingOutput();
-    this.emit('output', session.key, this.translate(session.key, () => t('openCodeServer.formNotShownNotice', { server: server ?? openCodeV2Label })), { isComplete: true });
+    // The line is rendered as the agent's text: a tool server's name goes out as code, which holds no address or command.
+    const name = server === undefined ? openCodeV2Label : `\`${getToolServerName(server).replaceAll('`', "'")}\``;
+    this.emit('output', session.key, this.translate(session.key, () => t('openCodeServer.formNotShownNotice', { server: name })), { isComplete: true });
+  }
+
+  /** A tool server may send one form after another that cannot be shown: the topic is told once in a while. */
+  private checkMayTellRefusal(session: OpenCodeV2Session, server: string): boolean {
+    const now = Date.now();
+    if (now - (session.refusalNoticeTimes.get(server) ?? -Infinity) < refusalNoticePauseMs) return false;
+    session.refusalNoticeTimes.set(server, now);
+    return true;
   }
 
   /** The forms of a folder that belong to the session: its own and its sub-agents'. */
@@ -1526,6 +1541,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       question: null,
       questionRevision: 0,
       isQuestionUnchecked: false,
+      refusalNoticeTimes: new Map(),
       isResyncDue: false,
       resyncTimer: null,
       resyncFailureCount: 0,
@@ -2214,6 +2230,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   /** The server the bot started died and is being started again; one that stays down ends every conversation. */
   private handleServerCrash(): void {
     this.server.ensure().catch(() => {
+      this.formRequests.closeAll();
       for (const [conversation, session] of this.sessions) {
         this.emit('output', session.key, this.translate(session.key, () => t('agent.serverUnavailableNotice', { label: this.label })));
         session.compaction.release();

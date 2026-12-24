@@ -91,7 +91,8 @@ function askServerForm(server: string, directory = folder, fields: Array<Record<
 }
 
 const listFormCalls = (formId: string) => fake.requests.filter((request) => request.path.includes(`/form/${formId}`));
-const cannotShow = (server: string) => t('openCodeServer.formNotShownNotice', { server });
+/** The line of a tool server's form that cannot be shown; `OpenCode` itself is named in plain words. */
+const cannotShow = (server: string) => t('openCodeServer.formNotShownNotice', { server: server === 'OpenCode' ? server : `\`${server}\`` });
 const countLines = (text: string) => seen.outputs.filter((output) => output.text === text).length;
 
 async function waitForQuestion(heard: QuestionSeen, count = 1): Promise<OpenCodePendingQuestion> {
@@ -531,6 +532,16 @@ describe('a form of a tool server the bot cannot show on OpenCode 2', () => {
     const cancel = listFormCalls(formId).find((request) => request.method === 'DELETE');
     assert.equal(cancel?.path, `/api/session/global/form/${formId}`);
     assert.equal(cancel?.query['location[directory]'], folder);
+  });
+
+  test('a server that asks for such forms again and again is named once, by a name with nothing tappable in it', async () => {
+    createAsking();
+    await startWork();
+    const hostileName = '`evil.test/login`\n\n/quitall @somebot';
+    const formIds = [askServerForm(hostileName), askServerForm(hostileName), askServerForm(hostileName)];
+    for (const formId of formIds) await waitForFormEnd(formId);
+    await sleep(waitStepMs * 10);
+    assert.deepEqual(getLineThreads("'evil.test/login' /quitall @somebot"), [key.thread]);
   });
 
   test('with two at work, the one whose running call is the server\'s gets it: a direct call', async () => {

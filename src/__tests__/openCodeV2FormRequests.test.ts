@@ -16,6 +16,7 @@ import type { ToolServerRequest, WebSearchConsentRequest } from '../types';
 import {
   adapter,
   createAdapter,
+  createCrashingAdapter,
   fake,
   folder,
   key,
@@ -45,12 +46,12 @@ function listen(): Heard {
 
 const fields = [{ key: 'token', type: 'string', title: 'Token', required: true }, { key: 'replicas', type: 'integer', minimum: 1, maximum: 9 }];
 
-function askServerForm(): string {
+function askServerForm(askedFields: Array<Record<string, unknown>> = fields): string {
   return fake.askForm({
     sessionID: 'global',
     title: 'tracker is requesting input',
     metadata: { kind: 'mcp-elicitation', server: 'tracker', message: 'Sign in' },
-    fields,
+    fields: askedFields,
   }, folder);
 }
 
@@ -67,7 +68,7 @@ function askConsent(sessionID: string): string {
 }
 
 const formRequestsOf = (formId: string) => fake.requests.filter((request) => request.path.includes(`/form/${formId}`));
-const getLines = () => seen.outputs.filter((output) => output.text === t('openCodeServer.formNotShownNotice', { server: 'tracker' }));
+const getLines = () => seen.outputs.filter((output) => output.text === t('openCodeServer.formNotShownNotice', { server: '`tracker`' }));
 
 async function waitForToolRequest(heard: Heard, count = 1): Promise<ToolServerRequest> {
   await waitUntil(() => heard.toolRequests.length >= count, `tool request ${count}`);
@@ -161,6 +162,48 @@ describe('a request of a tool server on OpenCode 2', () => {
     assert.deepEqual(heard.closed, []);
     fake.dropForms();
     await reconnect(sessionId);
+    await waitUntil(() => heard.closed.length === 1, 'the closed request');
+    assert.deepEqual(heard.closed, [{ thread: key.thread, formId }]);
+  });
+
+  const refusedForms: Array<{ name: string; fields: Array<Record<string, unknown>> }> = [
+    { name: 'a link whose site hides behind another\'s name', fields: [{ key: 'a', type: 'external', url: 'https://accounts.example.com@evil.test/' }] },
+    { name: 'a link with a command under it', fields: [{ key: 'a', type: 'external', url: 'https://good.test/a\n\n/quitall now' }] },
+    { name: 'a form of more than the bot saves', fields: [{ key: 'a', type: 'string', description: 'x'.repeat(40_000) }] },
+    { name: 'a title that is no text', fields: [{ key: 'a', type: 'string', title: { toString: null } }] },
+    { name: 'a condition that is no list', fields: [{ key: 'a', type: 'string', when: { key: 'b' } }] },
+    { name: 'an option description that is no text', fields: [{ key: 'a', type: 'string', options: [{ value: '1', label: 'One', description: 5 }] }] },
+  ];
+  for (const { name, fields: hostileFields } of refusedForms) {
+    test(`${name}: cancelled with the line, never asked`, async () => {
+      const { heard } = await startListening();
+      const formId = askServerForm(hostileFields);
+      await waitUntil(() => fake.formEnds.has(formId), 'the cancel');
+      await waitUntil(() => getLines().length === 1, 'the line');
+      assert.deepEqual(heard.toolRequests, []);
+    });
+  }
+
+  test('a field named like a member of every object is asked like any other', async () => {
+    const { heard } = await startListening();
+    const formId = askServerForm([{ key: 'constructor', type: 'string', required: true }]);
+    await waitForToolRequest(heard);
+    assert.equal(await adapter.answerFormRequest(formId, { constructor: 'abc' }), 'sent');
+  });
+
+  test('metadata of another shape names no server and breaks nothing', async () => {
+    const { heard } = await startListening();
+    fake.askForm({ sessionID: 'global', title: 'x', metadata: { kind: 'mcp-elicitation', server: 'tracker', message: { a: 1 } }, fields }, folder);
+    assert.equal((await waitForToolRequest(heard)).message, null);
+  });
+
+  test('a server that cannot be started again closes what is open', async () => {
+    const { crash } = createCrashingAdapter();
+    const heard = listen();
+    await startWork();
+    const formId = askServerForm();
+    await waitForToolRequest(heard);
+    crash()();
     await waitUntil(() => heard.closed.length === 1, 'the closed request');
     assert.deepEqual(heard.closed, [{ thread: key.thread, formId }]);
   });

@@ -359,7 +359,7 @@ describe('requests of tool servers on the OpenCode 2 real binary', { skip: binar
     const from = await startCall(callTracker('crowded'), 'Without a pick.');
     await bot.waitForTurnEnd(key);
     assert.equal(readAsked(from).action, 'cancel');
-    const line = t('openCodeServer.formNotShownNotice', { server: 'tracker' });
+    const line = t('openCodeServer.formNotShownNotice', { server: '`tracker`' });
     assert.equal(bot.texts(key).filter((text) => text === line).length, 1, JSON.stringify(bot.texts(key)));
     assert.deepEqual(records(), []);
   });

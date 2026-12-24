@@ -326,7 +326,7 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     const formId = askToolServer(askFolder, [{ key: 'pick', type: 'string', options }]);
     const end = await waitForFormEnd(formId);
     assert.ok(end?.cancelMessage?.startsWith('[Charness] '));
-    const line = enDict['openCodeServer.formNotShownNotice'].replace('{server}', 'tracker');
+    const line = enDict['openCodeServer.formNotShownNotice'].replace('{server}', '<code>tracker</code>');
     await ask.waitForMessage('the line', (message) => message.text === line);
     await finishTurn(askSessionId, 'Filed without a pick.');
     await ask.waitForMessage('the answer', (message) => message.text.includes('Filed without a pick.'));

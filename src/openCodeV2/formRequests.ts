@@ -13,6 +13,9 @@ import { checkIsOpenCodeV2Error, checkIsSettledForm, type OpenCodeV2Client } fro
 import type { OpenCodeV2Form } from './events';
 import { globalFormSessionId, webSearchFormKind } from './forms';
 
+/** A form is kept in the bot's saved state while it is open; the longest one a chat can show is far shorter. */
+const maxFormSize = 32 * 1024;
+
 export interface OpenCodeV2FormRequestPorts {
   connect: () => Promise<{ client: OpenCodeV2Client }>;
   /** The bot closes this form: a later reading of the server's forms does not show it again. */
@@ -34,6 +37,11 @@ interface OpenRequest {
   sequence: number;
 }
 
+/** Was every field of the form read, and is it short enough to be kept? */
+function checkIsFormSaveable(form: OpenCodeV2Form): boolean {
+  return !form.hasUnreadableField && JSON.stringify(form).length <= maxFormSize;
+}
+
 export class OpenCodeV2FormRequests {
   private readonly open = new Map<string, OpenRequest>();
   private sequence = 0;
@@ -51,7 +59,7 @@ export class OpenCodeV2FormRequests {
 
   /** @description Take up a tool server's form for the topic; `false` when the bot cannot show it whole. */
   takeToolRequest(key: SessionKey, form: OpenCodeV2Form, directory: string): boolean {
-    if (form.hasUnreadableField || !checkIsFormShowable(form.fields)) return false;
+    if (!checkIsFormSaveable(form) || !checkIsFormShowable(form.fields)) return false;
     this.take(form.id, { key, formSessionId: form.sessionID, directory, webSearchField: null });
     this.ports.showToolRequest(key, {
       formId: form.id,
@@ -66,7 +74,7 @@ export class OpenCodeV2FormRequests {
 
   /** @description Take up the web search consent; `false` for a form that is not one the bot knows. */
   takeWebSearchConsent(key: SessionKey, form: OpenCodeV2Form, directory: string): boolean {
-    if (form.metadata?.kind !== webSearchFormKind || form.hasUnreadableField || form.fields.length !== 1) return false;
+    if (form.metadata?.kind !== webSearchFormKind || !checkIsFormSaveable(form) || form.fields.length !== 1) return false;
     const [field] = form.fields;
     const options = field.options ?? [];
     if ((field.key !== 'choice' && field.key !== 'provider') || options.length === 0) return false;
@@ -101,6 +109,11 @@ export class OpenCodeV2FormRequests {
     for (const [formId, request] of this.open) {
       if (request.directory === directory && request.sequence <= sequenceBefore && !formIds.has(formId)) this.noteClosed(formId);
     }
+  }
+
+  /** @description The server is gone for good: nothing can be answered any more, and nothing is left to cancel. */
+  closeAll(): void {
+    for (const formId of [...this.open.keys()]) this.noteClosed(formId);
   }
 
   /** @description The topic's turn is stopped: what it asked is cancelled; nothing else would end a tool server's wait. */

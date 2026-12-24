@@ -294,12 +294,39 @@ function readContentText(value: unknown): string {
   return value.map((part) => (checkIsRecord(part) && typeof part.text === 'string' ? part.text : '')).join('');
 }
 
-/** A field with its key and type, and options (when it has any) of the server's shape. */
+const formFieldValueTypes: Record<string, 'string' | 'number' | 'boolean'> = {
+  title: 'string', description: 'string', format: 'string', pattern: 'string', url: 'string',
+  required: 'boolean', hidden: 'boolean', custom: 'boolean',
+  minLength: 'number', maxLength: 'number', minimum: 'number', maximum: 'number', minItems: 'number', maxItems: 'number',
+};
+
+function checkIsFormOption(option: unknown): boolean {
+  return checkIsRecord(option) && typeof option.value === 'string' && typeof option.label === 'string'
+    && (option.description === undefined || typeof option.description === 'string');
+}
+
+function checkIsFormCondition(condition: unknown): boolean {
+  return checkIsRecord(condition) && typeof condition.key === 'string' && typeof condition.op === 'string';
+}
+
+/** A field with its key and type, and everything else it has of the server's shape: a tool server's form is foreign data. */
 function checkIsFormField(value: unknown): value is FormField {
   if (!checkIsRecord(value) || typeof value.key !== 'string' || typeof value.type !== 'string') return false;
-  if (value.options === undefined) return true;
-  return Array.isArray(value.options)
-    && value.options.every((option: unknown) => checkIsRecord(option) && typeof option.value === 'string' && typeof option.label === 'string');
+  if (Object.entries(formFieldValueTypes).some(([name, type]) => value[name] !== undefined && typeof value[name] !== type)) return false;
+  return (value.options === undefined || (Array.isArray(value.options) && value.options.every(checkIsFormOption)))
+    && (value.when === undefined || (Array.isArray(value.when) && value.when.every(checkIsFormCondition)));
+}
+
+/** The words of a form's metadata; one of another shape is left out. */
+function readFormMetadata(value: unknown): OpenCodeV2Form['metadata'] {
+  if (!checkIsRecord(value)) return undefined;
+  const { tool } = value;
+  return {
+    kind: getString(value.kind) ?? undefined,
+    server: getString(value.server) ?? undefined,
+    message: getString(value.message) ?? undefined,
+    ...(checkIsRecord(tool) ? { tool: { messageID: getString(tool.messageID) ?? undefined, id: getString(tool.id) ?? undefined } } : {}),
+  };
 }
 
 /** @description A form of a `form.created` frame or of a list; `null` for one without an id, a session or fields. */
@@ -313,7 +340,7 @@ export function readOpenCodeV2Form(value: unknown): OpenCodeV2Form | null {
     id,
     sessionID,
     title: getString(value.title) ?? undefined,
-    metadata: checkIsRecord(value.metadata) ? (value.metadata as OpenCodeV2Form['metadata']) : undefined,
+    metadata: readFormMetadata(value.metadata),
     fields,
     hasUnreadableField: fields.length !== value.fields.length,
   };
