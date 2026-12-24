@@ -66,6 +66,7 @@ export function createStreamSessionFixture(overrides: Partial<StreamSession> = {
     emittedLength: 0,
     isAnswerCursorUnknown: false,
     isAnswerEmittedInTurn: false,
+    isNewMessageDue: false,
     hasAgentOutputInTurn: false,
     midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
     outputTimer: null,

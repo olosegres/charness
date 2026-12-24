@@ -393,6 +393,11 @@ export interface StreamSession {
   /** Answer text of the turn in progress has been emitted (so far); persisted with the tail offset for an adopt, cleared with the cursor. */
   isAnswerEmittedInTurn: boolean;
   /**
+   * The agent called a tool since its last text of the turn: the next text is a message of its own (`OutboundHints.startsNewMessage`),
+   * whether or not the bot got to show the call. In memory only: a restarted bot starts a new message anyway.
+   */
+  isNewMessageDue: boolean;
+  /**
    * The running turn has streamed something of the agent's own (text, reasoning, a tool call) since it opened: an echo of ours that
    * comes after that is a message taken into the running turn (mid-turn), not the prompt that opens it. Cleared when a turn opens or ends.
    */
@@ -878,7 +883,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       // What the process reads is what its own `--settings` names: a launch file that could not be written leaves it unknown.
       launchAutoCompactWindow: getAutoCompactWindowOfSettingsArgument(settingsFlags[0] === claudeSettingsFlag ? settingsFlags[1] ?? null : null),
       currentResponseText: '', emittedLength: 0, isAnswerCursorUnknown: false, isAnswerEmittedInTurn: false, outputTimer: null,
-      hasAgentOutputInTurn: false, midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
+      isNewMessageDue: false, hasAgentOutputInTurn: false, midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
       reasoningText: '', reasoningStartedAt: null, reasoningTimer: null, reasoningActive: false,
       toolNamesById: new Map(), questionToolUseIds: new Set(),
       subagentActive: false, childResponseText: '', childEmittedLength: 0, childOutputTimer: null,
@@ -1229,7 +1234,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       launchAutoCompactWindow: readWrapperScriptAutoCompactWindow(paths.wrapperFile),
       currentResponseText: '', emittedLength: 0, isAnswerCursorUnknown: adoptedTail.isAnswerEmittedInTurn, isAnswerEmittedInTurn: adoptedTail.isAnswerEmittedInTurn, outputTimer: null,
       // A turn adopted in flight: its earlier output and any message it took in are the old process's — nothing is watched.
-      hasAgentOutputInTurn: false, midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
+      isNewMessageDue: false, hasAgentOutputInTurn: false, midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
       reasoningText: '', reasoningStartedAt: null, reasoningTimer: null, reasoningActive: false,
       toolNamesById: new Map(), questionToolUseIds: new Set(),
       subagentActive: false, childResponseText: '', childEmittedLength: 0, childOutputTimer: null,
@@ -1823,6 +1828,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     session.emittedLength = 0;
     session.isAnswerCursorUnknown = false;
     session.isAnswerEmittedInTurn = false;
+    session.isNewMessageDue = false;
   }
 
   sendSignal(key: SessionKey, _signal: string): void {
@@ -2337,7 +2343,9 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     if (tail) {
       session.emittedLength = session.currentResponseText.length;
       session.isAnswerEmittedInTurn = true;
-      const meta: OutboundHints = isFinal ? { isFinal: true } : {};
+      const meta: OutboundHints = { ...(isFinal ? { isFinal: true } : {}), ...(session.isNewMessageDue ? { startsNewMessage: true } : {}) };
+      // The bot drops a blank text: the words after it are the ones that start the message.
+      if (tail.trim()) session.isNewMessageDue = false;
       // NO isContinuation: `outputsDeltas` adapters let the transports synthesise it.
       this.emit('output', session.key, tail, meta);
     }
@@ -2380,9 +2388,9 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // watchdog even though stdout goes quiet while the tool runs.
     session.outstandingToolUseIds.add(action.toolUseId);
     // The text written before the call still waits in the batch window when the poll read it together with this line: it goes out
-    // first, so it lands above the tool's status, and the status is the boundary after it (the bot's `Answered via MCP.` filter reads
-    // the text after a status as a new start).
+    // first, so it lands above the tool's status (the bot's `Answered via MCP.` filter reads the text after a status as a new start).
     this.flushAnswer(session, false);
+    session.isNewMessageDue = true;
     // Transient status only; the completed body arrives as a toolResult.
     this.emit('status', session.key, `🔧 ${action.tool}`);
   }

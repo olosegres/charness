@@ -13,6 +13,12 @@
  *   → only in a thinking block and a tool call (the live incident): the bot continues the conversation with ONE reminder line; the
  *     agent answers that reminder hidden again, and no second reminder follows after that silent reminder turn
  *
+ * And the turns of the topic whose text goes on after a tool call (`getFakeTurnStepsToken`), every message of the topic in order:
+ *
+ *   → text, a send of two messages, text · text, an album, text · text, a tool that ends before the bot could post its status line, text:
+ *     each text is a message of its own, below what came before it
+ *   → a text streamed in two parts with a pause and no tool in between stays ONE message
+ *
  * The reminder is read where the agent reads it: the fake's log of the prompts it was written. Nothing leaves the machine.
  * The branches the flow cannot reach — an interrupted or failed turn, a message that opened the turn instead of joining it, the OpenCode
  * adapter — are `midTurnAnswerWatch.test.ts`.
@@ -26,7 +32,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeAnsweredPhraseParts, fakeClaudeLogFileNames, fakeTextBeforeSend, fakeMidTurnAnswerText, fakeMidTurnHoldToken, getFakeMidTurnAnswerToken, type FakeMidTurnAnswer } from './jiraE2e/fakeClaudeContract';
+import { fakeAnsweredPhraseParts, fakeClaudeLogFileNames, fakeTextBeforeSend, fakeMidTurnAnswerText, fakeMidTurnHoldToken, getFakeMidTurnAnswerToken, getFakeTurnStepsToken, type FakeMidTurnAnswer, type FakeTurnStep } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -42,6 +48,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
+import { makeSolidPng } from './e2e/solidPng';
 import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
 import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
@@ -56,6 +63,10 @@ const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username
 const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
 const folder = 'mid-turn';
 const replyTimeoutMs = 30 * 1000;
+/** The images of the album step, in the project folder. */
+const albumImageNames = ['shot-1.png', 'shot-2.png'];
+/** Longer than the json-stream adapter's batch window (350 ms): the parts of a text on either side of it reach the bot as two outputs. */
+const textPartsGapMs = 900;
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -115,6 +126,20 @@ async function sendPlainMessageAfterTurn(label: string): Promise<void> {
   await topic.sendAndAwaitReply(`${label} a plain message`, `Working on ${label}.`);
 }
 
+/**
+ * Run a turn that is exactly `steps`, and resolve every message the bot has in the topic from it, in the topic's order: its text, or
+ * `(photo)`. A next message's reply lands after anything the turn could still have posted.
+ */
+async function runStepsTurn(label: string, steps: readonly FakeTurnStep[]): Promise<string[]> {
+  const endedTurnsBefore = countEndedTurns();
+  const promptMessageId = fakeTelegram.pushOperatorMessage(threadId, `${label} ${getFakeTurnStepsToken(steps)}`);
+  await getCharness().waitFor(`the ${label} turn to end`, replyTimeoutMs, () => countEndedTurns() > endedTurnsBefore);
+  const nextReply = await topic.sendAndAwaitReply(`${label}9 a plain message`, `Working on ${label}9.`);
+  return topic.listMessages()
+    .filter((message) => message.message_id > promptMessageId && message.message_id < nextReply.message_id)
+    .map((message) => (message.photo ? '(photo)' : message.text));
+}
+
 describe('An answer to a message sent mid-turn is never lost, end to end: built charness, fake Bot API, fake agent', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
@@ -126,6 +151,7 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
     process.once('SIGTERM', exitOnSignal);
 
     fs.mkdirSync(layout.fakeStateDir, { recursive: true });
+    albumImageNames.forEach((name, index) => fs.writeFileSync(path.join(getLayout().workRoot, folder, name), makeSolidPng(index)));
     fakeTelegram = new FakeTelegram({ botUser, operator, group });
     topic = new TopicDriver(fakeTelegram, getCharness, threadId, replyTimeoutMs);
     const apiRoot = await fakeTelegram.start();
@@ -216,5 +242,25 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
     // turn; a reminder taken in MID-turn arming nothing is `midTurnAnswerWatch.test.ts` › «the reminder itself, taken in mid-turn».
     assert.equal(countReminderPrompts(), remindersBefore + 1, 'no second reminder after a silent reminder turn');
     assert.equal(countAnswerMessages(), answersBefore, 'no answer reached the topic: the agent hid it twice');
+  });
+
+  it('a text written after a send of messages is a message of its own below them, not added to the text above them', async () => {
+    assert.deepEqual(await runStepsTurn('STEP-1', [{ text: 'Sending two notes.' }, { messages: ['Note one.', 'Note two.'] }, { text: 'Both are sent.' }]),
+      ['Sending two notes.', 'Note one.', 'Note two.', 'Both are sent.']);
+  });
+
+  it('a text written after a send of files is a message of its own below them, and the text before the send stays above them', async () => {
+    assert.deepEqual(await runStepsTurn('STEP-2', [{ text: 'Here are the pictures.' }, { files: albumImageNames }, { text: 'That is how it looks.' }]),
+      ['Here are the pictures.', '(photo)', '(photo)', 'That is how it looks.']);
+  });
+
+  it('a text written after a tool that ended before its status line could be posted is a message of its own, as after a slow tool', async () => {
+    assert.deepEqual(await runStepsTurn('STEP-3', [{ text: 'Reading the first line.' }, { tool: 'Read' }, { text: 'FIRST LINE' }]),
+      ['Reading the first line.', 'FIRST LINE']);
+  });
+
+  it('a text streamed in two parts with a pause and no tool in between stays one message', async () => {
+    assert.deepEqual(await runStepsTurn('STEP-4', [{ text: 'The answer is long,' }, { pauseMs: textPartsGapMs }, { text: ' and it is one text.' }]),
+      ['The answer is long, and it is one text.']);
   });
 });

@@ -78,6 +78,10 @@ longer answer, or with more after it, is posted untouched. Sub-agent chunks and 
   taken before the turn end is applied and carried on the `turnEnded` event, so also after a turn that ended in an error
   (`checkShouldMarkNewMessageAfterTurnEnd`, only for an adapter whose output is deltas). Without it the next turn's
   first text, a delta continuation, was appended to the closing words by an edit.
+  Within a turn, a text the agent writes after a tool call is a message of its own, below whatever was posted since: json-stream
+  marks the first text after a call (`OutboundHints.startsNewMessage`), and `deliverAgentOutput` starts a message for it. A «🔧»
+  line on screen when the text arrives still does the same (the only sign the tmux scrape gives), but it is not relied on: the
+  line of a tool that ended at once is never posted, and a send's is taken down before its messages go out.
 - **dm** — a live "cursor": ONE accumulating native `sendMessageDraft` holds the whole current reply and is
   FINALIZED to a permanent `sendMessage` on boundaries (idle, 4096 overflow, `isFinal`, a new response, status,
   teardown). Claude's scrape adapter emits deltas with no continuation meta, so the transport synthesises it

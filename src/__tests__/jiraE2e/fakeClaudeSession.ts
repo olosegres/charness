@@ -13,6 +13,7 @@ import {
   fakeMidTurnAnswerText,
   fakeMidTurnHoldToken,
   type FakeMidTurnAnswer,
+  type FakeTurnStep,
   fakeClaudeLogFileNames,
   fakeSendFileCaption,
   fakeClaudeCodeVersion,
@@ -324,6 +325,9 @@ import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
  * the real CLI's Skill tool does: the call, its result and — when the skill exists — the skill's message (`Base directory for
  * this skill: <dir>` and its body) in the transcript; a skill that does not exist is a failed call.
  *
+ * A `[fake-steps:…]` token (`getFakeTurnStepsToken`) in a turn without a request makes the turn exactly the texts, tool calls, sends and
+ * pauses it lists, in order.
+ *
  * Like the real CLI, a user message that arrives mid-turn is NEVER read inside
  * that turn: turns run one at a time, in arrival order. While the state dir holds
  * `fakeClaudeMergeQueuedPromptsFileName`, the prompts that arrived behind a running prompt turn
@@ -429,6 +433,8 @@ const toolNameRe = /\[tool-name:([^\]]+)\]/;
 const toolHoldToken = '[tool-hold]';
 const defaultTurnToolName = 'Read';
 const bgCountRe = /\[bg-count:(\d+)\]/;
+/** `[fake-steps:<encoded JSON>]` (`getFakeTurnStepsToken`): the turn is exactly these steps. */
+const turnStepsRe = /\[fake-steps:([^\]]+)\]/;
 const midTurnAnswerRe = /\[midturn-answer:(hidden|text|send-phrase|send)\]/;
 const todoUpdateToolName = 'todo_update';
 /** The request header's line that the requester sees neither the agent's plain text nor its thinking (`requests/requestHeader.ts`). */
@@ -1163,6 +1169,35 @@ async function runMidTurnTurn(argv: readonly string[], sessionId: string, conten
   endTurn(sessionId, answer === 'text' ? fakeMidTurnAnswerText : buildStreamText(issueKey, content));
 }
 
+/** The turn a `[fake-steps:…]` token scripts (`getFakeTurnStepsToken`): nothing but its steps, then the end that repeats the last text. */
+async function runScriptedStepsTurn(argv: readonly string[], sessionId: string, issueKey: string, encodedSteps: string): Promise<void> {
+  const steps: FakeTurnStep[] = JSON.parse(decodeURIComponent(encodedSteps));
+  const server = getBotMcpServer(argv);
+  if (!server) throw new Error('fake-steps needs the bot MCP server in --mcp-config');
+  const sendAsAgent = async (tool: string, argumentName: string, values: string[]): Promise<void> => {
+    const outcome = await callBotToolAsAgent(server, sessionId, tool, { [argumentName]: values });
+    appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool, args: { [argumentName]: values.join(' | ') }, outcome });
+  };
+  let lastText = '';
+  for (const step of steps) {
+    if ('text' in step) {
+      lastText = step.text;
+      writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: step.text } } });
+    } else if ('tool' in step) {
+      const toolUseId = `toolu_${randomUUID()}`;
+      writeStdout({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: step.tool, input: {} }] }, parent_tool_use_id: null, session_id: sessionId });
+      writeStdout({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'done' }] }, parent_tool_use_id: null, session_id: sessionId });
+    } else if ('messages' in step) {
+      await sendAsAgent(sendMessagesToolName, 'messages', step.messages);
+    } else if ('files' in step) {
+      await sendAsAgent(fileSendToolName, 'paths', step.files);
+    } else {
+      await new Promise<void>((resolve) => setTimeout(resolve, step.pauseMs));
+    }
+  }
+  endTurn(sessionId, lastText);
+}
+
 /** A holding turn keeps working until the test writes the release file. */
 async function waitForHoldRelease(): Promise<void> {
   const releasePath = path.join(getStateDir(), fakeClaudeHoldReleaseFileName);
@@ -1730,6 +1765,11 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     // A turn without a request (a topic whose view has requests off): logged, so a test can prove none was opened.
     appendJsonLine(fakeClaudeLogFileNames.turns, { requestId: null, issueKey: getPromptIssueKey(content) ?? 'unknown', isRequestPrompt: false, isPlainTextHidden: false, supersededRequestIds: [], turnCount: 1, pid: process.pid });
     const noRequestIssueKey = getPromptIssueKey(content) ?? 'unknown';
+    const encodedSteps = turnStepsRe.exec(content)?.[1];
+    if (encodedSteps !== undefined) {
+      await runScriptedStepsTurn(argv, sessionId, noRequestIssueKey, encodedSteps);
+      return;
+    }
     await emitTurnActivity(sessionId, noRequestIssueKey, content);
     await runTodoTokens(getBotMcpServer(argv), content, noRequestIssueKey);
     await waitTurnWork(content);

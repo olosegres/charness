@@ -18,6 +18,8 @@
 
 **A text the agent writes right before it sends a file now stands above that file.** On OpenCode such a text could land under the file, or be added to a later message below several files. Files, messages and answers that an agent sends in several calls at once also reach the topic in the order of the calls.
 
+**What Claude writes after a tool call now always starts a new message.** When a tool finished quickly, or Claude had just sent messages, a file or an answer, its next text was added to the end of the text before the call («Reading the first line.FIRST LINE»), above what it had sent. OpenCode was not affected.
+
 **A Claude worker started under another home folder no longer takes a place on your main account.** With «Per account at once» set, any `claude -p` of the same system user that named no account folder counted as the main account's, also one signed in elsewhere, so new work went to another account or waited for no reason.
 
 ## 4.16.0 — 2026-12-24

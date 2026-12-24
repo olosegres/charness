@@ -5,7 +5,9 @@
  * The flush must read the tail, emit exactly the unsent tail (never the text twice, with the batch timer disarmed), leave
  * the turn running (it is not a final flush) and be a no-op without a pending tail or a session. The batch window runs on
  * mock timers; the tail is a real `stdout.jsonl` in a temp dir. A tool call flushes the batch the same way before its status
- * (TGC-69): the text written before the call lands above the call's status, which is the boundary after it.
+ * (TGC-69): the text written before the call lands above the call's status, and the first text after the call says that it starts a new
+ * message (TGC-58) — on the real lines of a call, whether they are read in one poll or in several. What the topic shows of it is
+ * `midTurnAnswerReminderE2e.test.ts` › the turns whose text goes on after a tool call.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -130,6 +132,62 @@ describe('claude-json-stream flushPendingOutput', () => {
     assert.deepEqual(events, ['output:Sending it.', 'status:🔧 mcp__charness__send_messages_to_user']);
     mock.timers.tick(batchWindowWithMarginMs);
     assert.deepEqual(outputs.map((output) => output.text), ['Sending it.'], 'the text goes out once');
+  });
+
+  describe('the text after a tool call says that it starts a new message', () => {
+    const toolUseLine = (tool: string, toolUseId: string, parentToolUseId: string | null = null): string => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: tool, input: {} }] }, parent_tool_use_id: parentToolUseId }) + '\n';
+    const toolResultLine = (toolUseId: string): string => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'done' }] }, parent_tool_use_id: null }) + '\n';
+
+    /** Write the lines the process wrote since the last poll and emit what they hold, as the bot's own flush does. */
+    function streamLines(adapter: ClaudeJsonStreamAdapter, session: StreamSession, ...lines: string[]): void {
+      fs.appendFileSync(session.paths.stdoutFile, lines.join(''));
+      adapter.flushPendingOutput(key);
+    }
+
+    for (const tool of ['mcp__charness__send_messages_to_user', 'mcp__charness__send_file_to_user', 'mcp__charness__answer_request', 'Read']) {
+      it(`${tool}: the first text after it carries the mark, the rest of that text does not`, () => {
+        const { adapter, session, outputs } = createAdapterWithSession(dir);
+        streamLines(adapter, session, buildTextDeltaLine('Before.'), toolUseLine(tool, 'toolu_1'));
+        streamLines(adapter, session, toolResultLine('toolu_1'));
+        streamLines(adapter, session, buildTextDeltaLine('After'));
+        streamLines(adapter, session, buildTextDeltaLine(' it.'));
+
+        assert.deepEqual(outputs, [{ text: 'Before.', meta: {} }, { text: 'After', meta: { startsNewMessage: true } }, { text: ' it.', meta: {} }]);
+      });
+    }
+
+    it('the call, its result and the text after it in one poll: the same', () => {
+      const { adapter, session, outputs } = createAdapterWithSession(dir);
+      streamLines(adapter, session, buildTextDeltaLine('Before.'), toolUseLine('Read', 'toolu_1'), toolResultLine('toolu_1'), buildTextDeltaLine('After.'));
+
+      assert.deepEqual(outputs, [{ text: 'Before.', meta: {} }, { text: 'After.', meta: { startsNewMessage: true } }]);
+    });
+
+    it('a blank text after the call does not use the mark up: the bot drops a blank output, so the words after it carry it', () => {
+      const { adapter, session, outputs } = createAdapterWithSession(dir);
+      streamLines(adapter, session, toolUseLine('Read', 'toolu_1'), toolResultLine('toolu_1'), buildTextDeltaLine('\n\n'));
+      streamLines(adapter, session, buildTextDeltaLine('After.'));
+
+      assert.deepEqual(outputs.at(-1), { text: 'After.', meta: { startsNewMessage: true } });
+    });
+
+    it('a text in two parts with no call in between, and a text around a sub-agent\'s own call: no mark', () => {
+      const { adapter, session, outputs } = createAdapterWithSession(dir);
+      streamLines(adapter, session, buildTextDeltaLine('One'));
+      streamLines(adapter, session, buildTextDeltaLine(' text'));
+      streamLines(adapter, session, toolUseLine('Read', 'toolu_child', 'toolu_parent'), buildTextDeltaLine(', whole.'));
+
+      assert.deepEqual(outputs, [{ text: 'One', meta: {} }, { text: ' text', meta: {} }, { text: ', whole.', meta: {} }]);
+    });
+
+    it('a call whose turn ended with no text after it leaves no mark for the next turn', () => {
+      const { adapter, session, outputs } = createAdapterWithSession(dir);
+      streamLines(adapter, session, toolUseLine('Read', 'toolu_1'), toolResultLine('toolu_1'));
+      adapter['resetAnswerCursor'](session);
+      streamLines(adapter, session, buildTextDeltaLine('The next turn.'));
+
+      assert.deepEqual(outputs, [{ text: 'The next turn.', meta: {} }]);
+    });
   });
 
   it('with no text pending, or no session, it emits nothing', () => {

@@ -15744,6 +15744,9 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
     const adapter = getThreadAdapter(key);
     if (adapter.outputsDeltas) msgState.needsNewMessage = true;
   }
+  // The backend says it itself where it can: the call's status line may never have reached the topic (a tool that ended before the line was
+  // posted, a send that took it down), and the text after the call is a message of its own all the same.
+  if (meta?.startsNewMessage) msgState.needsNewMessage = true;
   // S3: do NOT stop the typing loader on the first output. It is a persistent
   // "working" state now — the loader self-sustains while output is streaming OR
   // the agent is busy and self-stops only when the topic is drained + idle

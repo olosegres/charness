@@ -751,5 +751,21 @@ export function getFakeMidTurnAnswerToken(answer: FakeMidTurnAnswer): string {
   return `[midturn-answer:${answer}]`;
 }
 
+/**
+ * One step of a turn that a prompt scripts ({@link getFakeTurnStepsToken}): `text` — a text delta; `tool` — a call of a tool that ends at
+ * once (its `tool_use` and `tool_result` lines); `messages` / `files` — a real call of `send_messages_to_user` / `send_file_to_user`
+ * between its two lines, as the real CLI writes them; `pauseMs` — silence.
+ */
+export type FakeTurnStep = { text: string } | { tool: string } | { messages: string[] } | { files: string[] } | { pauseMs: number };
+
+/**
+ * The token of a prompt (of a turn without a request) whose turn is exactly `steps`, in order; its `result` repeats the last text, as the
+ * real CLI's does. Steps with no send and no pause between them are written in ONE burst, the turn's end included: the bot reads a
+ * tool's call, its result and the text after it at once — a tool that ended before the bot could post its status line.
+ */
+export function getFakeTurnStepsToken(steps: readonly FakeTurnStep[]): string {
+  return `[fake-steps:${encodeURIComponent(JSON.stringify(steps))}]`;
+}
+
 /** What a `text` or `send` answer to a message taken in mid-turn says. */
 export const fakeMidTurnAnswerText = 'Answer to the message sent mid-turn.';

@@ -1564,7 +1564,8 @@ export interface AgentAdapter extends EventEmitter {
   /**
    * @description When true, adapter emits incremental text deltas (not accumulated content).
    * After a status/thinking break, the bot will force a new message to avoid
-   * overwriting previous substantial content with new delta text.
+   * overwriting previous substantial content with new delta text; an adapter that sees the agent's tool calls themselves
+   * says it on the text (`OutboundHints.startsNewMessage`), so it does not depend on a status line having been shown.
    */
   readonly outputsDeltas?: boolean;
 
