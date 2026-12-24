@@ -247,7 +247,7 @@ describe('webSearchConsent: the web search question over its ports', () => {
     assert.equal(await consent.rejectByMessage(otherKey, laterMessageId), false, 'another topic\'s message is none of its business');
     assert.equal(await consent.rejectByMessage(harness.key, laterMessageId), true);
     assert.deepEqual(cancels, ['frm_1']);
-    assert.match(lastShown().text, /Request cancelled — your message went to the agent as usual\.$/);
+    assert.match(lastShown().text, /Everything waiting for an answer here was cancelled — your message went to the agent as usual\.$/);
     assert.equal(readRecord(), undefined);
 
     await ask('frm_2');
