@@ -21,7 +21,7 @@ import type { FallbackChainEntry } from '../../utils/fallbackChain';
 import type { ClaudeCostBaseline } from '../../utils/claudeApiSpend';
 import type { LimitNoteRecord } from '../../limitNotes/plan';
 import type { LimitReminderChoice } from '../../limitNotes/reminderChoices';
-import type { PendingQuestionState, ReAskedQuestionRecord, SetAsideQuestionRecord } from '../../types';
+import type { PendingQuestionState, ReAskedQuestionRecord, SetAsideQuestionRecord, ToolRequestRecord } from '../../types';
 
 /** The line the bot prints once its long polling is up. */
 const launchLine = 'Launching Telegraf bot (long polling';
@@ -64,6 +64,7 @@ export interface PersistedState {
   lostWorkResumedAt?: Record<string, number>;
   /** The interactive question each topic's agent is waiting on (its message id among the fields), keyed by the topic. */
   pendingQuestions?: Record<string, PendingQuestionState>;
+  toolRequests?: Record<string, ToolRequestRecord[]>;
   /** The question the idle compaction re-asked for each topic (its message id among the fields), keyed by the topic. */
   reAskedQuestions?: Record<string, ReAskedQuestionRecord>;
   /** The questions each topic's agent was told to go on without (oldest first), keyed by the topic. */

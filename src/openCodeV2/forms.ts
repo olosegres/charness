@@ -10,6 +10,9 @@ import type { OpenCodeV2Form } from './events';
 /** The session of a tool server's form: the server cannot tell which conversation's call asked. */
 export const globalFormSessionId = 'global';
 
+/** `metadata.kind` of the form the built-in web search asks until a provider is chosen. */
+export const webSearchFormKind = 'websearch.provider';
+
 /** What the asker is told of a form the bot cancels: the turn goes on with it. */
 export const openCodeV2RefusedFormMessage = '[Charness] The chat cannot show this request, so it was cancelled. Go on without it.';
 

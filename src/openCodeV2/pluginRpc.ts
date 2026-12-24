@@ -77,6 +77,11 @@ export async function setOpenCodeV2SessionFlags(client: OpenCodeV2Client, direct
   await client.callRpc(charnessRpcId, 'setSessionFlags', directory, input, { isRepeatSafe: true });
 }
 
+/** @description Make `selection` the server's default web search provider, for every folder and after restarts. */
+export async function setOpenCodeV2WebSearchDefault(client: OpenCodeV2Client, directory: string, selection: string | false): Promise<void> {
+  await client.callRpc(charnessRpcId, 'setWebSearchDefault', directory, { selection }, { isRepeatSafe: true });
+}
+
 /** @description The note of a skill a compaction gave the session twice; the plugin gives it once, so it is not asked twice. */
 export async function takeOpenCodeV2SkillsGivenTwiceNote(client: OpenCodeV2Client, directory: string, sessionId: string): Promise<OpenCodeSkillsGivenTwiceNote | null> {
   const output = await client.callRpc<{ note: unknown }>(charnessRpcId, 'takeSkillsGivenTwiceNote', directory, { sessionID: sessionId });

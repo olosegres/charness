@@ -68,6 +68,7 @@ function createFakeServer(): FakeServer {
         hook: async () => ({}),
       },
       skill: { list: async () => ({ data: [] }) },
+      websearch: { transform: async () => ({}), reload: async () => {} },
       aisdk: { hook: async () => ({}) },
       tool: { transform: async () => ({}) },
       model: { list: async () => ({ data: [] }) },

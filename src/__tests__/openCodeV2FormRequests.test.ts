@@ -1,0 +1,230 @@
+/**
+ * @description A tool server's request and the web search consent on the OpenCode 2 backend (`openCodeV2/formRequests.ts`):
+ * what reaches the bot (`toolRequest`, `webSearchConsent`, `requestClosed`), what goes back to the server, and what a stop, a
+ * restart or a lost stream do to them. Against the fake server; how the topic shows them is `toolRequestsCommand.test.ts` and
+ * `webSearchConsentCommand.test.ts`, a form the bot cannot show `openCodeV2Questions.test.ts`; the same on the real binary:
+ * `openCodeV2Harness/openCodeV2RequestLive.test.ts`.
+ *
+ * Test case: N/A — Charness has no Jira tracker.
+ */
+
+import { describe, test } from 'node:test';
+import * as assert from 'node:assert/strict';
+import { t } from '../i18n';
+import type { SessionKey } from '../sessionKey';
+import type { ToolServerRequest, WebSearchConsentRequest } from '../types';
+import {
+  adapter,
+  createAdapter,
+  fake,
+  folder,
+  key,
+  reconnect,
+  seen,
+  sleep,
+  startWork,
+  useOpenCodeV2TurnKit,
+  waitStepMs,
+  waitUntil,
+} from './openCodeE2e/openCodeV2TurnKit';
+
+interface Heard {
+  toolRequests: Array<{ thread: string; request: ToolServerRequest }>;
+  consents: Array<{ thread: string; request: WebSearchConsentRequest }>;
+  closed: Array<{ thread: string; formId: string }>;
+}
+
+/** Listen to `adapter`'s requests. */
+function listen(): Heard {
+  const heard: Heard = { toolRequests: [], consents: [], closed: [] };
+  adapter.on('toolRequest', (topic: SessionKey, request: ToolServerRequest) => heard.toolRequests.push({ thread: topic.thread, request }));
+  adapter.on('webSearchConsent', (topic: SessionKey, request: WebSearchConsentRequest) => heard.consents.push({ thread: topic.thread, request }));
+  adapter.on('requestClosed', (topic: SessionKey, formId: string) => heard.closed.push({ thread: topic.thread, formId }));
+  return heard;
+}
+
+const fields = [{ key: 'token', type: 'string', title: 'Token', required: true }, { key: 'replicas', type: 'integer', minimum: 1, maximum: 9 }];
+
+function askServerForm(): string {
+  return fake.askForm({
+    sessionID: 'global',
+    title: 'tracker is requesting input',
+    metadata: { kind: 'mcp-elicitation', server: 'tracker', message: 'Sign in' },
+    fields,
+  }, folder);
+}
+
+const choiceField = {
+  key: 'choice',
+  type: 'string',
+  description: 'The agent wants to search the web.',
+  required: true,
+  options: [{ value: 'allow', label: 'Allow' }, { value: 'choose', label: 'Choose another provider' }, { value: 'disable', label: 'Disable' }],
+};
+
+function askConsent(sessionID: string): string {
+  return fake.askForm({ sessionID, title: 'Web Search', metadata: { kind: 'websearch.provider' }, fields: [choiceField] }, folder);
+}
+
+const formRequestsOf = (formId: string) => fake.requests.filter((request) => request.path.includes(`/form/${formId}`));
+const getLines = () => seen.outputs.filter((output) => output.text === t('openCodeServer.formNotShownNotice', { server: 'tracker' }));
+
+async function waitForToolRequest(heard: Heard, count = 1): Promise<ToolServerRequest> {
+  await waitUntil(() => heard.toolRequests.length >= count, `tool request ${count}`);
+  return heard.toolRequests[count - 1].request;
+}
+
+useOpenCodeV2TurnKit();
+
+/** A topic at work and an adapter the bot listens to. */
+async function startListening(): Promise<{ heard: Heard; sessionId: string }> {
+  createAdapter();
+  const heard = listen();
+  const sessionId = await startWork();
+  return { heard, sessionId };
+}
+
+describe('a request of a tool server on OpenCode 2', () => {
+  test('it reaches the topic at work with its server, its words and its fields, and waits', async () => {
+    const { heard } = await startListening();
+    const formId = askServerForm();
+    const request = await waitForToolRequest(heard);
+    assert.deepEqual(
+      { ...request, fields: request.fields.map((field) => [field.key, field.type, field.minimum, field.maximum]) },
+      { formId, server: 'tracker', message: 'Sign in', title: 'tracker is requesting input', directory: folder, fields: [['token', 'string', undefined, undefined], ['replicas', 'integer', 1, 9]] },
+    );
+    assert.equal(heard.toolRequests[0].thread, key.thread);
+    await sleep(waitStepMs * 5);
+    assert.equal(fake.formEnds.has(formId), false, 'nothing cancels it');
+    assert.deepEqual(getLines(), []);
+  });
+
+  test('the answer goes to the form of its folder with typed values, and only once', async () => {
+    const { heard } = await startListening();
+    const formId = askServerForm();
+    await waitForToolRequest(heard);
+    assert.equal(await adapter.answerFormRequest(formId, { token: 'abc', replicas: 3 }), 'sent');
+    assert.deepEqual(fake.formEnds.get(formId), { answer: { token: 'abc', replicas: 3 } });
+    const reply = formRequestsOf(formId).find((request) => request.method === 'POST');
+    assert.equal(reply?.path, `/api/session/global/form/${formId}/reply`);
+    assert.equal(reply?.query['location[directory]'], folder);
+    assert.equal(await adapter.answerFormRequest(formId, { token: 'abc' }), 'closed');
+    await sleep(waitStepMs * 5);
+    assert.deepEqual(heard.closed, [], 'the bot\'s own answer is no loss');
+  });
+
+  test('an answer the server did not get throws, and the request stays open', async () => {
+    const { heard } = await startListening();
+    const formId = askServerForm();
+    await waitForToolRequest(heard);
+    const restore = fake.failCalls(/^POST \/api\/session\/global\/form\/[^/]+\/reply$/, 500, { count: 1 });
+    await assert.rejects(adapter.answerFormRequest(formId, { token: 'abc' }));
+    restore();
+    assert.equal(await adapter.answerFormRequest(formId, { token: 'abc' }), 'sent');
+  });
+
+  test('a stop of the turn cancels it and says it is closed', async () => {
+    const { heard } = await startListening();
+    const formId = askServerForm();
+    await waitForToolRequest(heard);
+    adapter.sendSignal(key, 'SIGINT');
+    await waitUntil(() => fake.formEnds.has(formId), 'the cancel');
+    assert.deepEqual(heard.closed, [{ thread: key.thread, formId }]);
+  });
+
+  test('the end of the conversation cancels it', async () => {
+    const { heard } = await startListening();
+    const formId = askServerForm();
+    await waitForToolRequest(heard);
+    await adapter.stopSession(key);
+    await waitUntil(() => fake.formEnds.has(formId), 'the cancel');
+    assert.deepEqual(heard.closed, [{ thread: key.thread, formId }]);
+  });
+
+  test('the bot\'s own cancel is the server\'s too', async () => {
+    const { heard } = await startListening();
+    const formId = askServerForm();
+    await waitForToolRequest(heard);
+    await adapter.cancelFormRequest(formId);
+    await waitUntil(() => fake.formEnds.has(formId), 'the cancel');
+    await sleep(waitStepMs * 5);
+    assert.deepEqual(heard.closed, []);
+  });
+
+  test('a reading of the server\'s forms asks a waiting one no second time, and closes one that is gone', async () => {
+    const { heard, sessionId } = await startListening();
+    const formId = askServerForm();
+    await waitForToolRequest(heard);
+    await reconnect(sessionId);
+    await sleep(waitStepMs * 5);
+    assert.equal(heard.toolRequests.length, 1);
+    assert.deepEqual(heard.closed, []);
+    fake.dropForms();
+    await reconnect(sessionId);
+    await waitUntil(() => heard.closed.length === 1, 'the closed request');
+    assert.deepEqual(heard.closed, [{ thread: key.thread, formId }]);
+  });
+
+  test('after a restart of the bot, one it holds is not asked anew and is answered; one it does not hold is asked', async () => {
+    const { heard, sessionId } = await startListening();
+    const held = askServerForm();
+    await waitForToolRequest(heard);
+    const other = fake.askForm({ sessionID: 'global', title: 'x', metadata: { kind: 'mcp-elicitation', server: 'tracker', message: 'Other' }, fields }, folder);
+    await waitForToolRequest(heard, 2);
+
+    // A restarted bot: a new adapter, the old one stopped by nothing.
+    const previous = adapter;
+    createAdapter();
+    const after = listen();
+    adapter.holdToolRequest(key, { formId: held, directory: folder });
+    await adapter.resumeSession(key, folder, sessionId);
+    await waitForToolRequest(after);
+    await sleep(waitStepMs * 5);
+    assert.deepEqual(after.toolRequests.map((entry) => entry.request.formId), [other]);
+    assert.equal(await adapter.answerFormRequest(held, { token: 'abc' }), 'sent');
+    assert.deepEqual(fake.formEnds.get(held), { answer: { token: 'abc' } });
+    await previous.stopSessionAndWait(key);
+  });
+});
+
+describe('the web search consent on OpenCode 2', () => {
+  test('it reaches the bot with the server\'s own choices, and is not cancelled', async () => {
+    const { heard, sessionId } = await startListening();
+    const formId = askConsent(sessionId);
+    await waitUntil(() => heard.consents.length === 1, 'the consent');
+    assert.deepEqual(heard.consents[0], {
+      thread: key.thread,
+      request: { formId, directory: folder, field: 'choice', title: 'Web Search', description: choiceField.description, options: choiceField.options },
+    });
+    assert.deepEqual(adapter.getWebSearchForms(), [{ formId, field: 'choice', key }]);
+    await sleep(waitStepMs * 5);
+    assert.equal(fake.formEnds.has(formId), false);
+  });
+
+  test('the choice goes to the form of its session', async () => {
+    const { heard, sessionId } = await startListening();
+    const formId = askConsent(sessionId);
+    await waitUntil(() => heard.consents.length === 1, 'the consent');
+    assert.equal(await adapter.answerFormRequest(formId, { choice: 'allow' }), 'sent');
+    assert.equal(formRequestsOf(formId).find((request) => request.method === 'POST')?.path, `/api/session/${sessionId}/form/${formId}/reply`);
+    assert.deepEqual(adapter.getWebSearchForms(), []);
+  });
+
+  test('one the server closed after its minute is not waiting any more', async () => {
+    const { heard, sessionId } = await startListening();
+    askConsent(sessionId);
+    await waitUntil(() => heard.consents.length === 1, 'the consent');
+    fake.dropForms();
+    await reconnect(sessionId);
+    await waitUntil(() => adapter.getWebSearchForms().length === 0, 'the form is gone');
+  });
+
+  test('the default provider goes to the Charness plugin; without one the bot is told it cannot', async () => {
+    await startListening();
+    assert.equal(await adapter.setWebSearchDefault(folder, 'exa'), true);
+    assert.deepEqual(fake.plugin.calls.filter((call) => call.method === 'setWebSearchDefault').map((call) => [call.input, call.directory]), [[{ selection: 'exa' }, folder]]);
+    fake.plugin.isLoaded = false;
+    assert.equal(await adapter.setWebSearchDefault(folder, false), false);
+    assert.deepEqual((await adapter.listWebSearchProviders(folder)).map((provider) => provider.id), ['exa', 'parallel']);
+  });
+});

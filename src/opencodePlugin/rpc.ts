@@ -39,6 +39,11 @@ export interface SetSessionFlagsInput {
   selfReviewOff: boolean;
 }
 
+/** `setWebSearchDefault`: the provider's id, `random`, or `false` for no web search. */
+export interface SetWebSearchDefaultInput {
+  selection: string | false;
+}
+
 function createObjectSchema(properties: JsonSchema, required: string[]): JsonSchema {
   return { type: 'object', properties, required, additionalProperties: false };
 }
@@ -71,6 +76,10 @@ export const charnessRpc: RpcDefinition = {
       input: createObjectSchema({ sessionID: nonEmptyStringSchema, selfReviewOff: { type: 'boolean' } }, ['sessionID', 'selfReviewOff']),
       output: { type: 'object' },
       errors: sessionErrors,
+    },
+    setWebSearchDefault: {
+      input: createObjectSchema({ selection: { anyOf: [nonEmptyStringSchema, { const: false }] } }, ['selection']),
+      output: { type: 'object' },
     },
     /** `note` is `{summaryId, skills: [{name, chars}]}` or `null`. */
     takeSkillsGivenTwiceNote: {

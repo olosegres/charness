@@ -88,8 +88,20 @@ Built, on an instance with the activation file:
 - The bot restarts with a question open: it is still answerable. The server restarts: the question is closed as not answered.
 - An answer does not reach the server: the topic says so and the question is asked again. The agent and a sub-agent ask at the same
   time: the second question is shown once the first is closed.
-- A tool server asks the person for input, or a question has a field the bot cannot read: the request is cancelled, the asker
-  is told the chat cannot show it, the topic gets one line, and the turn goes on.
+- A tool server asks the person for input (MCP elicitation): the topic of the conversation that uses the server asks it, one
+  field per message, pinned: «deployer asks: …», buttons for options and yes / no, toggles and «Done» for several choices, a
+  typed number or text, a link with «Done» and «Cancel». The default is marked, «Skip» stands on every field not required. A
+  value that does not fit is told and the field stays open; an answered field's message says what was chosen. Topic members
+  may answer (a button or a bare number).
+- A tool server's request is cancelled, and its server reads it as cancelled: nobody answered within the question wait (under
+  «don't wait» after 10 minutes, as it cannot be answered later), a message is written instead (which then reaches the agent as
+  usual), Esc, `/quit`. It stays answerable over a restart of the bot.
+- The agent searches the web with no provider chosen: the server asks which one, and the topic of the first such search asks it
+  once for the whole server, with the server's own choices. Only an admin's tap chooses. The search waits one minute; the
+  question and its buttons stay after it, and a later choice becomes the server's default. A message within that minute rejects
+  the question and ends the turn, as with any question; one after it interrupts nothing.
+- A request or a question the bot cannot show whole (a field type it does not know, an unreadable field): it is cancelled, the
+  asker is told the chat cannot show it, the topic gets one line, and the turn goes on. So is one in a chat without buttons.
 - `/compact` (and the agent's and the idle compaction) posts «compacting», the summary as it is written (under `/compact_summary`)
   and one «compacted». Asked while another compaction runs or waits, it starts after that one. Esc on a turn with a compaction
   waiting behind it stops the turn only: the compaction starts.
@@ -104,11 +116,6 @@ Built, on an instance with the activation file:
 - `/compact_self_review` OFF reaches the compactions OpenCode makes too, and a change applies to the running conversation.
 - A skill given to the agent twice after a compaction is noted as on OpenCode 1, once, when the turn ends.
 
-Modules ready for a later part, not wired yet:
-
-- A tool server's request is to be asked field by field in the topic by `../utils/openCodeFormFlow.ts`: buttons, typed values
-  checked against the field, a bare number for option N.
-
 ## Mechanics
 
 | File | What it is |
@@ -117,6 +124,7 @@ Modules ready for a later part, not wired yet:
 | `eventStream.ts` | The one `GET /api/event` subscription of all topics: reconnects, takes a socket silent past the heartbeat as dead. No replay: after a reconnect the adapter asks what runs, what waits and what is asked; an event that comes meanwhile is newer than those answers and wins. |
 | `events.ts` | One raw frame → one event the adapter acts on, and its session. |
 | `forms.ts` | A form → the built-in question of `../openCodeQuestionFlow.ts`, its answers → the reply; whose a tool server's form is. |
+| `formRequests.ts` | The open requests that are no question (a tool server's, the web search consent): taken up, answered, cancelled, closed. What the topic shows: `../connectors/telegram/commands/toolRequests.ts` (field rules `../utils/openCodeFormFlow.ts`, screens `../utils/toolRequestScreen.ts`) and `webSearchConsent.ts`. |
 | `turnRenderer.ts` | One topic's events → `output`, `status`, `thinking`, `toolResult`; batched and worded as OpenCode 1 (`../utils/openCodeRenderRules.ts`, `../utils/openCodeErrorText.ts`). It remembers what it showed of each message, so the history fills a gap without a repeat. |
 | `pluginRpc.ts` | What the bot asks the Charness plugin (`../opencodePlugin/rpc.ts`), at the session's folder, and what its refusals mean. |
 | `compaction.ts` | One compaction the bot asked for, from the request to its end; its file header has the rules. |
@@ -196,9 +204,21 @@ Modules ready for a later part, not wired yet:
   again after 1 s, 2 s, … 60 s until the server has the form closed, its line posted once: the asker waits for it.
 - **Two questions open at once**, the agent's and a sub-agent's: the topic shows the newest, and the other once that one is closed; while
   the conversation's own turn is being stopped, only a sub-agent's (the server closes what the turn asked after it took the interrupt).
-- **A tool server's form names no conversation** (`sessionID: "global"`): its line goes to the one topic of the folder whose
+- **A tool server's form names no conversation** (`sessionID: "global"`): it goes to the one topic of the folder whose
   running call is that server's (direct or inside `execute`), else to the one that works; with no single answer it is
   cancelled without a line. A form of a folder no topic is in is left alone.
+- **A tool server is foreign code.** Its words are sent as plain text, control and direction characters removed, `/commands`
+  and `@names` made untappable, lengths cut; a form of more than 20 fields or 30 options is not shown. Its `pattern` is run
+  as the server runs it (no flags), only if at most 1000 characters long and under a 100 ms limit (`node:vm`), else the value
+  does not match.
+- **Nothing else ends a tool server's wait**: an interrupt of the turn does not cancel its form, so every stop of a
+  conversation cancels what its topic was asked. The open requests of a topic are saved (`state.json` `toolRequests`) and held
+  by the adapter before the sessions are taken up at boot, so a reading of the server's forms does not ask them again.
+- **The web search consent** is a form of the asking session (`metadata.kind: "websearch.provider"`): `choice`
+  (allow / choose / disable), then `provider`. One record for the bot (`state.json` `webSearchConsent`), cleared once the server
+  has the choice. A choice tapped while a form waits answers every waiting one; with none waiting it goes to the Charness plugin
+  (`setWebSearchDefault`), which sets the server's default provider. Without the plugin the bot keeps it and answers the next
+  form.
 - **A compaction** is saved (`{sessionId, id, instruction, attempt, isStopAsked}`) before its call, and a resume takes it up, with its
   full 15 minutes: the bot then tells its end through `compactionRecovered`, as no call waits for it. An aborted one was stopped only
   when the bot had asked for a stop since it was last sent (`isStopAsked`); a server that shuts down aborts it too, and it is asked
@@ -257,7 +277,14 @@ Modules ready for a later part, not wired yet:
   form answers 409 `FormAlreadySettledError`, also to the same answer again; `GET …/form/:form` tells its state and answer for 10
   minutes more. The server keeps forms in memory only.
 - A tool server's form (MCP elicitation) has `sessionID: "global"`, names the server in `metadata.server`, and is answered
-  under `global` with the folder's location. Cancelled, the tool server reads `{ action: "cancel" }`.
+  under `global` with the folder's location. Cancelled, the tool server reads `{ action: "cancel" }`. Interrupting the turn
+  leaves it open. The server checks an answer: a `required` field must be there, an external field must be `true`, a `pattern`
+  runs with no flags and no time limit.
+- The web search consent waits one minute, its two forms and the wait for another search's form together: after it nothing is
+  saved and the search fails. The choice made by the form is the server's for every folder (key-value `websearch:provider`,
+  kept over restarts); the API cannot change it, a `websearch` of the OpenCode config overrides it. A default a plugin sets
+  (`websearch.transform` → `default.set`, then `websearch.reload()` per folder) is used with no form asked; a configured
+  `websearch` wins over it.
 - A call inside `execute` is named `<server>.<tool>` in the `toolCalls` of the progress event, `<server>_<tool>` when direct.
 - Permissions: `permission.asked {id, sessionID, action}`, answered by `POST /api/session/:id/permission/:id/reply {decision: 'once'}`.
 - A tool server added with `PUT /api/experimental/mcp/:name` lives in the folder's loaded instance: a server restart and an idle

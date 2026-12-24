@@ -42,7 +42,7 @@ export interface OpenCodeV2Form {
   sessionID: string;
   title?: string;
   /** `server`: the tool server that asks. */
-  metadata?: { kind?: string; server?: string; tool?: { messageID?: string; id?: string } };
+  metadata?: { kind?: string; server?: string; message?: string; tool?: { messageID?: string; id?: string } };
   fields: FormField[];
   /** The server sent a field {@link fields} does not hold. */
   hasUnreadableField: boolean;

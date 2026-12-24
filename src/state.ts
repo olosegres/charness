@@ -10,6 +10,8 @@ import {
   type PendingQuestionState,
   type ReAskedQuestionRecord,
   type SetAsideQuestionRecord,
+  type ToolRequestRecord,
+  type WebSearchConsentRecord,
   type ResolvedThreadDisplayPrefs,
   type SeenWatermark,
   type ThreadDisplayPrefs,
@@ -843,6 +845,12 @@ export interface StateV1 {
    * keyboard that stayed live can never answer a newer question (`createSetAsideQuestionId`).
    */
   setAsideQuestionSequences?: Record<string, number>;
+  /** The open requests of tool servers (OpenCode 2) per conversation, oldest first: their messages go on after a restart. */
+  toolRequests?: Record<string, ToolRequestRecord[]>;
+  /** The web search question the server waits a choice for, one for the server. */
+  webSearchConsent?: WebSearchConsentRecord;
+  /** The counter behind the ids of tool requests and web search questions: never reset, so an old keyboard acts on nothing newer. */
+  requestSequence?: number;
   /**
    * The question wait (`/question_wait`, `utils/questionWaitPlan.ts`) a topic chose for itself, keyed by {@link SessionKey} string:
    * how long the agent's unanswered question waits before it is set aside. A topic with no entry follows the instance value
@@ -3985,6 +3993,48 @@ export class StateStore {
       this.scheduleSave();
       return next;
     });
+  }
+
+  // ── requests of tool servers and the web search question (restart survival) ──
+
+  /** @description Every conversation's open tool server requests, keyed by {@link SessionKey} string (a copy of the map). */
+  getToolRequests(): Record<string, ToolRequestRecord[]> {
+    return { ...(this.state.toolRequests ?? {}) };
+  }
+
+  /**
+   * @description Replace the open tool server requests of `key`; an empty list removes the entry. At once, without the
+   * conversation's lock: the caller reads what it wrote in its next line.
+   */
+  setToolRequests(key: SessionKey, records: readonly ToolRequestRecord[]): void {
+    const k = keyToString(key);
+    if (records.length === 0) {
+      if (!this.state.toolRequests?.[k]) return;
+      delete this.state.toolRequests[k];
+      if (Object.keys(this.state.toolRequests).length === 0) delete this.state.toolRequests;
+    } else {
+      (this.state.toolRequests ??= {})[k] = [...records];
+    }
+    this.scheduleSave();
+  }
+
+  getWebSearchConsent(): WebSearchConsentRecord | undefined {
+    return this.state.webSearchConsent;
+  }
+
+  setWebSearchConsent(record: WebSearchConsentRecord | undefined): void {
+    if (record) this.state.webSearchConsent = record;
+    else if (this.state.webSearchConsent) delete this.state.webSearchConsent;
+    else return;
+    this.scheduleSave();
+  }
+
+  /** @description The next number for the id of a tool request or a web search question. See {@link StateV1.requestSequence}. */
+  takeNextRequestSequence(): number {
+    const next = (this.state.requestSequence ?? 0) + 1;
+    this.state.requestSequence = next;
+    this.scheduleSave();
+    return next;
   }
 
   // ── armed API-error auto-retries (restart survival) ──

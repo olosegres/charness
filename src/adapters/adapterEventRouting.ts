@@ -24,6 +24,9 @@ export const adapterEventNames = [
   'noResponse',
   'questionGone',
   'questionLost',
+  'toolRequest',
+  'webSearchConsent',
+  'requestClosed',
   'closed',
   'started',
   'stopped',
@@ -65,6 +68,10 @@ export const foreignKeyEventRoutes = {
   noResponse: 'all',
   questionGone: 'none',
   questionLost: 'none',
+  // Asked in a topic with buttons; a conversation without them has the request cancelled, so its asker goes on.
+  toolRequest: 'all',
+  webSearchConsent: 'all',
+  requestClosed: 'none',
   // Drop the retry, compaction and preamble state a gone session leaves behind.
   closed: 'requestSide',
   stopped: 'requestSide',

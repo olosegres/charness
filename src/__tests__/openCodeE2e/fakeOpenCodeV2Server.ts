@@ -13,10 +13,11 @@
  *   • `GET /api/mcp`, `PUT /api/experimental/mcp/:server` — the tool servers added to a folder at runtime;
  *   • `GET /api/form` — the forms of a folder that wait; `POST /api/session/:id/form/:f/reply`, `DELETE …/form/:f` (`:id` is
  *     `global` for a tool server's own), each answered once, with the event the server sends for it; `GET …/form/:f` — how it ended;
+ *   • `GET /api/websearch/provider` — the web search providers;
  *   • `GET /api/model` and `…/default` — the catalog, for the folder of `location[directory]` or the server's own;
  *   • `GET /api/event` — the stream, its `server.connected` frame and whatever a test emits;
  *   • `POST /api/rpc/charness/:method` — the Charness plugin ({@link FakeCharnessPlugin}): `ping`, `compact` (the item waits
- *     in the inbox until a test starts it), `setSessionFlags`, `takeSkillsGivenTwiceNote`.
+ *     in the inbox until a test starts it), `setSessionFlags`, `takeSkillsGivenTwiceNote`, `setWebSearchDefault`.
  *
  * It refuses what the real server would silently ignore: a folder given any other way than the API's (`location` in the body,
  * `location[directory]` in the query) is answered `400`. An `/api/*` route that is not modelled is `404` AND listed in
@@ -378,6 +379,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     const input: Record<string, unknown> = typeof given === 'object' && given !== null ? { ...given } : {};
     plugin.calls.push({ method, directory, input });
     if (method === 'ping') return answerJson(response, 200, { output: { version: 'fake', build: 'fake' } });
+    if (method === 'setWebSearchDefault') return answerJson(response, 200, { output: {} });
     const sessionId = typeof input.sessionID === 'string' ? input.sessionID : '';
     if (!sessions.some((session) => session.id === sessionId)) return refuse('sessionNotFound', `Session not found: ${sessionId}`);
     if (method === 'compact') {
@@ -513,6 +515,10 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       response.writeHead(204);
       response.end();
       return;
+    }
+    if (route === 'GET /api/websearch/provider') {
+      const data = [{ id: 'exa', name: 'Exa' }, { id: 'parallel', name: 'Parallel' }];
+      return answerJson(response, 200, { location: { directory: query['location[directory]'] ?? '' }, data });
     }
     if (route === 'GET /api/form') {
       const directory = query['location[directory]'] ?? '';

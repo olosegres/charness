@@ -1,0 +1,261 @@
+/**
+ * @description The web search consent (`connectors/telegram/commands/webSearchConsent.ts`) over its ports: a real telegraf
+ * instance, the real state store, recording topic sends (`commandModuleHarness.ts`) and a recording backend that holds the
+ * forms «waiting on the server».
+ *
+ * Test case: N/A — Charness has no Jira tracker.
+ */
+
+import { after, before, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createWebSearchConsent, type WebSearchConsentPorts } from '../connectors/telegram/commands/webSearchConsent';
+import { t } from '../i18n';
+import type { SessionKey } from '../sessionKey';
+import type { FormRequestAnswerOutcome, WebSearchConsentRequest, WebSearchFormField } from '../types';
+import type { FormValue } from '../utils/openCodeFormFlow';
+import { createCommandHarness, harnessOperator, type CommandHarness, type RecordedSend } from './commandModuleHarness';
+
+let harness: CommandHarness;
+let otherKey: SessionKey;
+
+interface WaitingForm {
+  formId: string;
+  field: WebSearchFormField;
+  key: SessionKey;
+}
+
+let waiting: WaitingForm[] = [];
+let answers: Array<{ formId: string; answer: Record<string, FormValue> }> = [];
+let cancels: string[] = [];
+let defaults: Array<string | false> = [];
+let pins: number[] = [];
+let unpins: number[] = [];
+let isPluginThere = true;
+let answerError: Error | null = null;
+let speakerRole: 'admin' | 'talker' = 'admin';
+
+const providers = [{ id: 'exa', name: 'Exa' }, { id: 'parallel', name: 'Parallel' }];
+const choiceOptions = [
+  { value: 'allow', label: 'Allow web search' },
+  { value: 'choose', label: 'Choose another provider' },
+  { value: 'disable', label: 'Disable' },
+];
+
+function createModule() {
+  const ports: WebSearchConsentPorts = {
+    ...harness.core,
+    authoriseSpeaker: async () => ({ key: harness.key, role: speakerRole }),
+    getRequestAdapter: () => ({
+      answerFormRequest: async (formId, answer): Promise<FormRequestAnswerOutcome> => {
+        if (answerError) throw answerError;
+        if (!waiting.some((form) => form.formId === formId)) return 'closed';
+        waiting = waiting.filter((form) => form.formId !== formId);
+        answers.push({ formId, answer });
+        return 'sent';
+      },
+      cancelFormRequest: async (formId) => {
+        waiting = waiting.filter((form) => form.formId !== formId);
+        cancels.push(formId);
+      },
+      getWebSearchForms: () => waiting,
+      setWebSearchDefault: async (_directory, selection) => {
+        if (!isPluginThere) return false;
+        defaults.push(selection);
+        return true;
+      },
+      listWebSearchProviders: async () => providers,
+    }),
+    checkHasButtons: () => true,
+    landStreamedOutput: async () => {},
+    pinMessage: async (_key, messageId) => {
+      pins.push(messageId);
+    },
+    unpinMessage: async (_key, messageId) => {
+      unpins.push(messageId);
+    },
+  };
+  return createWebSearchConsent(ports);
+}
+
+let consent: ReturnType<typeof createModule>;
+
+/** A search of `key` asks: its form waits on the server and the bot is told. */
+async function ask(formId: string, field: WebSearchFormField = 'choice', key: SessionKey = harness.key): Promise<void> {
+  waiting.push({ formId, field, key });
+  const request: WebSearchConsentRequest = field === 'choice'
+    ? { formId, directory: '/home/user/proj', field, title: 'Web Search', description: 'The agent wants to search the web.', options: choiceOptions }
+    : { formId, directory: '/home/user/proj', field, title: 'Web Search', description: 'Which provider?', options: providers.map(({ id, name }) => ({ value: id, label: name })) };
+  await consent.handleConsent(key, request);
+}
+
+const lastShown = (): RecordedSend => {
+  const shown = harness.edits.at(-1) ?? harness.replies.at(-1);
+  assert.ok(shown, 'the module shows something');
+  return shown;
+};
+const readRecord = () => harness.state.getWebSearchConsent();
+
+async function tap(caption: string): Promise<void> {
+  const record = readRecord();
+  assert.ok(record && record.messageId !== null, 'the question is open');
+  const index = record.options.findIndex((option) => option.label === caption);
+  assert.ok(index >= 0, `the option «${caption}»`);
+  await harness.tapButton(record.messageId, `wsc_${record.id}_${index}`, harnessOperator);
+}
+
+describe('webSearchConsent: the web search question over its ports', () => {
+  before(async () => {
+    harness = await createCommandHarness();
+    otherKey = { ...harness.key, thread: '222' };
+    consent = createModule();
+  });
+  after(async () => {
+    await harness.stop();
+  });
+  beforeEach(() => {
+    waiting = [];
+    answers = [];
+    cancels = [];
+    defaults = [];
+    pins = [];
+    unpins = [];
+    isPluginThere = true;
+    answerError = null;
+    speakerRole = 'admin';
+    harness.replies.length = 0;
+    harness.edits.length = 0;
+    harness.state.setWebSearchConsent(undefined);
+  });
+
+  it('asks once for the server, in the topic of the first search, with the server\'s own choices', async () => {
+    await ask('frm_1');
+    await ask('frm_2', 'choice', otherKey);
+    assert.equal(harness.replies.length, 1);
+    assert.equal(harness.replies[0].text, 'Web Search\nThe agent wants to search the web.');
+    assert.deepEqual(harness.getKeyboardLabels(harness.replies[0]), [['Allow web search'], ['Choose another provider'], ['Disable']]);
+    assert.deepEqual(pins, [harness.replies[0].messageId]);
+  });
+
+  it('refuses a tap of someone who is not an admin, and saves nothing', async () => {
+    await ask('frm_1');
+    speakerRole = 'talker';
+    await tap('Disable');
+    assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), t('cb.access_denied'));
+    assert.deepEqual([answers, defaults], [[], []]);
+    assert.ok(readRecord());
+  });
+
+  it('allowed within the minute: every waiting search is answered, and the question is over', async () => {
+    await ask('frm_1');
+    await ask('frm_2', 'choice', otherKey);
+    await tap('Allow web search');
+    assert.deepEqual(answers, [{ formId: 'frm_1', answer: { choice: 'allow' } }, { formId: 'frm_2', answer: { choice: 'allow' } }]);
+    assert.deepEqual(defaults, [], 'the server keeps the choice itself');
+    assert.match(lastShown().text, /✅ Allow web search\nSaved for all topics/);
+    assert.deepEqual(harness.getKeyboardData(lastShown()), []);
+    assert.equal(readRecord(), undefined);
+    assert.equal(unpins.length, 1);
+  });
+
+  it('«choose another provider» within the minute: the server\'s list in the same message, the picked one sent', async () => {
+    await ask('frm_1');
+    await tap('Choose another provider');
+    assert.deepEqual(answers, [{ formId: 'frm_1', answer: { choice: 'choose' } }]);
+    await ask('frm_2', 'provider');
+    assert.equal(harness.replies.length, 1, 'no second message');
+    assert.deepEqual(harness.getKeyboardLabels(lastShown()), [['Exa'], ['Parallel']]);
+    await tap('Parallel');
+    assert.deepEqual(answers.at(-1), { formId: 'frm_2', answer: { provider: 'parallel' } });
+    assert.equal(readRecord(), undefined);
+  });
+
+  it('after the minute the choice becomes the server\'s default, and the buttons still work', async () => {
+    await ask('frm_1');
+    waiting = [];
+    await tap('Allow web search');
+    assert.deepEqual(defaults, ['random']);
+    assert.deepEqual(answers, []);
+    assert.equal(readRecord(), undefined);
+
+    await ask('frm_2');
+    waiting = [];
+    await tap('Disable');
+    assert.deepEqual(defaults, ['random', false]);
+  });
+
+  it('after the minute «choose another provider» reads the server\'s list, and the picked one becomes the default', async () => {
+    await ask('frm_1');
+    waiting = [];
+    await tap('Choose another provider');
+    assert.deepEqual(harness.getKeyboardLabels(lastShown()), [['Exa'], ['Parallel']]);
+    assert.deepEqual(defaults, []);
+    await tap('Exa');
+    assert.deepEqual(defaults, ['exa']);
+    assert.equal(readRecord(), undefined);
+  });
+
+  it('a picked provider answers a later search that asks the first form again, both forms', async () => {
+    isPluginThere = false;
+    await ask('frm_1');
+    waiting = [];
+    await tap('Choose another provider');
+    await tap('Exa');
+    assert.match(lastShown().text, /✅ Exa\nIt applies at the next web search\./);
+    assert.deepEqual(harness.getKeyboardData(lastShown()), []);
+    await ask('frm_2');
+    assert.deepEqual(answers.at(-1), { formId: 'frm_2', answer: { choice: 'choose' } });
+    await ask('frm_3', 'provider');
+    assert.deepEqual(answers.at(-1), { formId: 'frm_3', answer: { provider: 'exa' } });
+    assert.equal(harness.replies.length, 1, 'never a second question');
+    assert.equal(readRecord(), undefined);
+  });
+
+  it('without the plugin a late choice is kept and answers the next search at once', async () => {
+    isPluginThere = false;
+    await ask('frm_1');
+    waiting = [];
+    await tap('Disable');
+    assert.deepEqual(readRecord()?.decision, { selection: false, label: 'Disable' });
+    await ask('frm_2');
+    assert.deepEqual(answers, [{ formId: 'frm_2', answer: { choice: 'disable' } }]);
+    assert.equal(harness.replies.length, 1);
+    assert.equal(readRecord(), undefined);
+  });
+
+  it('a message within the minute rejects the question; one after it interrupts nothing', async () => {
+    await ask('frm_1');
+    assert.equal(await consent.rejectByMessage(otherKey), false, 'another topic\'s message is none of its business');
+    assert.equal(await consent.rejectByMessage(harness.key), true);
+    assert.deepEqual(cancels, ['frm_1']);
+    assert.match(lastShown().text, /Request cancelled — your message went to the agent as usual\.$/);
+    assert.equal(readRecord(), undefined);
+
+    await ask('frm_2');
+    waiting = [];
+    assert.equal(await consent.rejectByMessage(harness.key), false);
+    assert.ok(readRecord(), 'the buttons live on');
+  });
+
+  it('keeps the question while another topic\'s search still waits for it', async () => {
+    await ask('frm_1');
+    await ask('frm_2', 'choice', otherKey);
+    assert.equal(await consent.rejectByMessage(otherKey), false, 'its own search waits, but the question is not in its topic');
+    assert.equal(await consent.rejectByMessage(harness.key), true);
+    assert.deepEqual(cancels, ['frm_1']);
+    assert.ok(readRecord());
+    await tap('Allow web search');
+    assert.deepEqual(answers, [{ formId: 'frm_2', answer: { choice: 'allow' } }]);
+  });
+
+  it('leaves the question as it was when the server did not take the tap', async () => {
+    await ask('frm_1');
+    answerError = new Error('fetch failed');
+    await tap('Allow web search');
+    assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), t('toolRequest.sendFailed'));
+    assert.equal(readRecord()?.decision, undefined);
+    assert.equal(harness.getKeyboardData(lastShown()).length, 3);
+    answerError = null;
+    await tap('Allow web search');
+    assert.equal(readRecord(), undefined);
+  });
+});

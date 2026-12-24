@@ -162,6 +162,14 @@ export interface ToolEditor {
   update(id: 'webfetch', update: (tool: ToolDefinition<WebfetchInput, WebfetchOutput>) => void): void;
 }
 
+/** The default web search provider as a transform sees it: an id, `random`, `false` (none), or nothing set yet. */
+export interface WebSearchEditor {
+  default: {
+    get(): string | false | undefined;
+    set(selection: string | false): void;
+  };
+}
+
 /** A skill the server offers, with the text it has now. */
 export interface SkillInfo {
   id: string;
@@ -236,6 +244,11 @@ export interface PluginContext {
   };
   tool: {
     transform(callback: (editor: ToolEditor) => void): Promise<object>;
+  };
+  websearch: {
+    /** Run again, in registration order, at each read after `reload`. */
+    transform(callback: (editor: WebSearchEditor) => void): Promise<object>;
+    reload(): Promise<void>;
   };
   model: {
     list(): Promise<{ data: ModelInfo[] }>;

@@ -18,6 +18,7 @@
 
 import { isDeepStrictEqual } from 'node:util';
 import { sleep } from '../utils';
+import type { FormValue } from '../utils/openCodeFormFlow';
 
 /** A folder a session lives in, as the server returns it. */
 export interface OpenCodeV2Location {
@@ -394,24 +395,37 @@ export class OpenCodeV2Client {
     });
   }
 
+  /** @description The web search providers of a folder. */
+  listWebSearchProviders(directory: string): Promise<Array<{ id: string; name: string }>> {
+    return this.request<Array<{ id: string; name: string }>>('GET', '/api/websearch/provider', { locationDirectory: directory });
+  }
+
   /** @description The forms of a folder that wait, as the server sends them: of its sessions, and of `global`. */
   listForms(directory: string): Promise<unknown[]> {
     return this.request<unknown[]>('GET', '/api/form', { locationDirectory: directory });
   }
 
   /** @description How a form stands; the server keeps a closed one for 10 minutes. */
-  private async getFormState(sessionId: string, formId: string): Promise<OpenCodeV2FormState> {
-    const form = await this.request<{ state: OpenCodeV2FormState }>('GET', `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}`);
+  private async getFormState(sessionId: string, formId: string, locationDirectory?: string): Promise<OpenCodeV2FormState> {
+    const form = await this.request<{ state: OpenCodeV2FormState }>('GET', `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}`, { locationDirectory });
     return form.state;
   }
 
-  /** @description Answer a form: each field's value by its key. A repeat that finds this very answer taken already is no failure. */
-  async replyForm(sessionId: string, formId: string, answer: Record<string, string | string[]>): Promise<void> {
+  /**
+   * @description Answer a form: each field's value by its key. A repeat that finds this very answer taken already is no failure.
+   * A form of `global` is found by its folder.
+   */
+  async replyForm(sessionId: string, formId: string, answer: Record<string, FormValue>, options: { locationDirectory?: string } = {}): Promise<void> {
     try {
-      await this.request<undefined>('POST', `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}/reply`, { body: { answer }, isUnwrapped: true, isRepeatSafe: true });
+      await this.request<undefined>('POST', `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}/reply`, {
+        body: { answer },
+        locationDirectory: options.locationDirectory,
+        isUnwrapped: true,
+        isRepeatSafe: true,
+      });
     } catch (error) {
       if (!checkIsOpenCodeV2Error(error, 409, 'FormAlreadySettledError')) throw error;
-      const state = await this.getFormState(sessionId, formId);
+      const state = await this.getFormState(sessionId, formId, options.locationDirectory);
       if (state.status !== 'answered' || !isDeepStrictEqual(state.answer, answer)) throw error;
     }
   }

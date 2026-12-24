@@ -76,6 +76,8 @@ import {
 } from './openCodeQuestionFlow';
 import { checkShouldRepostPendingQuestion } from './pendingQuestionRepost';
 import { createQuestionSetAside } from './connectors/telegram/commands/questionSetAside';
+import { createToolRequests } from './connectors/telegram/commands/toolRequests';
+import { createWebSearchConsent } from './connectors/telegram/commands/webSearchConsent';
 import { resolveQuestionWait } from './utils/questionWaitPlan';
 import { getOwnerRenameOutcome, indicatorBootWaveDelayMs, indicatorMinRenameGapMs, indicatorSettleMs, indicatorSweepIntervalMs, resolveTopicStatusPrefs, type TopicStatusInputs } from './utils/topicIndicatorPlan';
 import { createTopicIndicator } from './connectors/telegram/topicIndicator';
@@ -4507,7 +4509,7 @@ function getTopicIndicatorInputs(key: SessionKey): TopicStatusInputs {
     isTurnRunning: agent?.isTurnRunning ?? false,
     isPerTurnBackend: agent?.adapterName === claudePerTurnAdapterName,
     watchedWorkerCount: getTopicWorkers(key).count,
-    hasOpenQuestion: pendingQuestions.has(k) || (state.getSetAsideQuestions()[k]?.length ?? 0) > 0,
+    hasOpenQuestion: pendingQuestions.has(k) || (state.getSetAsideQuestions()[k]?.length ?? 0) > 0 || toolRequests.checkHasToolRequest(key),
     isStuck: checkIsTopicStuck(key),
     hasResumableSession: getResumableSessionId(key) !== null,
   });
@@ -7698,6 +7700,29 @@ const {
   retryDelayMs: ENV.testTimings.questionSetAsideRetryMs,
   postQuestionAnew: postAgentQuestion,
 });
+
+/** What a tool server's request and the web search question (OpenCode 2) take from this file. */
+const agentRequestPorts = {
+  ...botCore,
+  getRequestAdapter: () => getAdapter(openCodeAdapterName),
+  checkHasButtons: (key: SessionKey) => getOutboundFor(key).capabilities.tappableOptions === true,
+  landStreamedOutput: async (key: SessionKey) => {
+    await landStreamedOutputWithinLimit(() => landStreamedOutputOfThread(key), keyToString(key));
+    // The request replaces the "working" cue: a person is waited for.
+    getOutboundFor(key).setActivity(key, 'idle');
+  },
+  pinMessage: async (key: SessionKey, messageId: number) => { await pinMessageQuiet(key, messageId, { disableNotification: false }); },
+  unpinMessage: unpinMessageQuiet,
+};
+
+const toolRequests = createToolRequests({
+  ...agentRequestPorts,
+  runQuestionLifecycleOp,
+  getQuestionWaitChoice: (key) => resolveQuestionWait(state.getQuestionWaitOverride(key), readInstanceQuestionWait() ?? undefined),
+  shortenedWaitMs: ENV.testTimings.questionSetAsideWaitMs,
+});
+
+const webSearchConsent = createWebSearchConsent(agentRequestPorts);
 
 /**
  * @description True iff the neutral router owns `name`, i.e. a `/name` message
@@ -15318,6 +15343,19 @@ async function deliverActivePrompt(
   // A genuine USER message (text or voice) — the idle countdown restarts, whether it answers a pending
   // question or is a fresh prompt.
   notePersonActivity(key);
+  // A message while a request of OpenCode 2 waits for a person: a field's answer, or the request is cancelled and the message
+  // goes on. Only a person's own words (`intake`): the label of a tapped button is no answer.
+  if (intake !== null) {
+    const requestOutcome = await toolRequests.handleRequestText(key, {
+      text,
+      replyToMessageId: options.replyToMessageId ?? null,
+      isForwarded,
+      isTalker: messageContext?.nonOperatorSender !== undefined,
+    });
+    if (requestOutcome === 'consumed') return null;
+  }
+  // The web search question is rejected by a message as any question: the turn that waits for it is interrupted.
+  const isConsentRejected = intake !== null && await webSearchConsent.rejectByMessage(key);
   const pending = pendingQuestions.get(keyToString(key));
   if (pending && adapter.answerQuestion) {
     // A REPLY to a message other than the question that waits NOW (one that was answered, closed or set aside, or any other message)
@@ -15360,7 +15398,10 @@ async function deliverActivePrompt(
   // — THEN forward. Strict check (open question for THIS session only), so a
   // genuinely streaming turn / live sub-agent is never aborted. Claude has no
   // such method → unchanged.
-  if (await adapter.checkIsWedgedOnQuestion?.(key)) {
+  if (isConsentRejected) {
+    // Its message already says the question was not answered.
+    adapter.sendSignal(key, 'SIGINT');
+  } else if (await adapter.checkIsWedgedOnQuestion?.(key)) {
     adapter.sendSignal(key, 'SIGINT');
     await replyToThread(key, t('agent.question_cancelled_for_prompt'));
   }
@@ -16787,6 +16828,8 @@ function handleSubagentStatus(key: SessionKey, payload: SubagentStatusEvent): vo
  * the others keep theirs). A wait that is already over sets the question aside at once; «Wait for my answer» takes the timer off.
  */
 function rearmQuestionSetAsideTimers(key: SessionKey | null): void {
+  // A tool server's request waits as long as a question does.
+  toolRequests.rearmToolRequestTimers();
   if (key !== null) {
     armQuestionSetAsideTimer(key);
     return;
@@ -20037,6 +20080,15 @@ export async function startBot(): Promise<void> {
     onNoResponse: (key) => dispatchAdapterEvent(key, 'noResponse', () => handleNoResponse(key)),
     onQuestionGone: (key) => dispatchAdapterEvent(key, 'questionGone', () => withThreadLocale(key, () => handleQuestionGone(key))),
     onQuestionLost: (key, requestId) => dispatchAdapterEvent(key, 'questionLost', () => withThreadLocale(key, () => handleQuestionLost(key, requestId))),
+    onToolRequest: (key, request) => dispatchAdapterEvent(key, 'toolRequest', () => {
+      withThreadLocale(key, () => toolRequests.handleToolRequest(key, request)).catch((error) => console.error('[toolRequest] asking failed:', error));
+    }),
+    onWebSearchConsent: (key, request) => dispatchAdapterEvent(key, 'webSearchConsent', () => {
+      withThreadLocale(key, () => webSearchConsent.handleConsent(key, request)).catch((error) => console.error('[webSearchConsent] asking failed:', error));
+    }),
+    onRequestClosed: (key, formId) => dispatchAdapterEvent(key, 'requestClosed', () => {
+      withThreadLocale(key, () => toolRequests.handleRequestClosed(key, formId)).catch((error) => console.error('[toolRequest] closing failed:', error));
+    }),
     onClosed: (key) => dispatchAdapterEvent(key, 'closed', () => withThreadLocale(key, () => handleAgentClosed(key)), () => {
       const lostWork = takeLostWorkOf(key);
       clearForeignSessionState(key);
@@ -20176,6 +20228,8 @@ export async function startBot(): Promise<void> {
   // Known before any session starts or is adopted: every json-stream start persists the digest of the
   // tools it connected to, and the reattach compares an adopted process's against it (L4).
   botMcpToolDigestReader = (key) => schedulerMcpHandle.getToolDigest(key.platform, checkIsBotSkillsEnabled(key));
+  // Before the sessions are taken up: the reading of the server's forms then finds them shown already.
+  toolRequests.restoreToolRequests();
   const isSchedulerMcpStarted = await runSessionBootPhase({
     startBotMcp: () =>
       startSchedulerMcpForBoot({

@@ -12,6 +12,7 @@ import { logPluginError } from './logPluginError';
 import type { Plugin, PluginContext } from './openCodeApi';
 import { charnessRpc, charnessRpcId, type PingResult } from './rpc';
 import { getInstructionKey, removeSessionState } from './sessionState';
+import { createSetWebSearchDefaultHandler, registerWebSearchDefault } from './webSearchDefault';
 import { wrapReadTool } from './wrapReadTool';
 import { wrapWebfetchTool } from './wrapWebfetchTool';
 
@@ -50,12 +51,14 @@ const plugin: Plugin = {
       editor.update('read', (tool) => wrapReadTool(context, tool));
       editor.update('webfetch', (tool) => wrapWebfetchTool(context, tool));
     });
+    await registerWebSearchDefault(context);
     removeFinishedState(context).catch((error: unknown) => logPluginError('the state of deleted sessions and of failed or cancelled compactions is no longer removed', error));
     // Last: `ping` answers only once everything else is in place.
     await context.rpc.register(charnessRpc, {
       ping: async () => getPingResult(),
       compact: createCompactHandler(context),
       setSessionFlags: createSetSessionFlagsHandler(context),
+      setWebSearchDefault: createSetWebSearchDefaultHandler(context),
       takeSkillsGivenTwiceNote: createTakeSkillsGivenTwiceNoteHandler(context),
     });
   },

@@ -43,7 +43,10 @@ No second harness: a piece of work that needs more extends this one.
   copy (broken and changed builds too), its RPC, and the usual session steps.
 - `summaryProvider.ts` — a second provider of the scripted model (`openai`, with a `gpt-luna` model) for the summarizer.
 - `slowMcpServer.js` — an MCP server whose call takes as long as asked.
-- `elicitingMcpServer.js` — an MCP server whose tool asks the user for input and answers with what it was told.
+- `elicitingMcpServer.js` — an MCP server whose tool asks the user for input (the form its argument picks) and answers with what
+  it was told.
+- `fakeSearchPlugin/` — a plugin with two web search providers that answer from the machine; used with
+  `-opencode.websearch.*`, which switches the server's own off, so no search leaves it.
 - `harnessLive.test.ts` — the harness's own proof: pin, text turn, tool turn, retried provider error, interrupt, restart, compaction,
   no process left, a `claude-agent` turn on the stand-in.
 - `serverLifecycle.test.ts`, `eventStream.test.ts` — failed starts, killed runs, broken connections, on stand-in binaries and

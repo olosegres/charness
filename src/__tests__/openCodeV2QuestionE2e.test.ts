@@ -1,5 +1,5 @@
 /**
- * @description The agent's built-in question on OpenCode 2 at PROCESS level (`openCodeE2e/openCodeV2FlowKit.ts`): the built
+ * @description The agent's built-in question, a tool server's requests and the web search consent on OpenCode 2 at PROCESS level (`openCodeE2e/openCodeV2FlowKit.ts`): the built
  * charness, the fake Bot API and the fake OpenCode 2, whose server the bot starts itself and can lose. One flow, in order:
  *
  *   boot → a topic that waits for its answers and one that sets questions aside, each with a conversation
@@ -11,11 +11,15 @@
  *   → the bot restarts with a question open: still answerable
  *   → a question nobody answers is set aside: the form is cancelled with the bot's text (the given answer in it), the buttons
  *     stay, a later tap arrives as a prompt
- *   → a tool server asks for input: cancelled at once, one line, the turn goes on
+ *   → a tool server asks for input: asked in the topic, answered by a talker's button and a typed number; still answerable
+ *     after a bot restart; one the bot cannot show is cancelled with one line; one nobody answers is cancelled after the wait
+ *   → the web search consent: only an admin's tap chooses; a message within the minute rejects it; after the minute the
+ *     buttons still choose, for the whole server
  *   → the server restarts with a question open: the question is closed as not answered
  *
  * What the unit tests cover instead: the forms' reading and routing, a lost event, a cancel by another client
- * (`openCodeV2Questions.test.ts`). The same calls on the real binary: `openCodeV2Harness/openCodeV2QuestionLive.test.ts`.
+ * (`openCodeV2Questions.test.ts`, `toolRequestsCommand.test.ts`, `webSearchConsentCommand.test.ts`). The same calls on the real
+ * binary: `openCodeV2Harness/openCodeV2QuestionLive.test.ts`, `openCodeV2RequestLive.test.ts`.
  *
  * Nothing leaves the machine.
  */
@@ -89,6 +93,39 @@ async function finishTurn(sessionId: string, words: string): Promise<void> {
   stepCount += 1;
   flow.say(sessionId, `msg_done_${stepCount}`, words);
   await flow.endTurn(sessionId);
+}
+
+const ticketFields = [
+  { key: 'project', title: 'Project', type: 'string', required: true, custom: false, options: [{ value: 'alpha', label: 'Alpha' }, { value: 'beta', label: 'Beta' }] },
+  { key: 'count', title: 'Count', type: 'integer', required: true, minimum: 1, maximum: 10 },
+];
+
+/** A tool server of the folder asks: a form of the session `global`. */
+function askToolServer(folder: string, fields: Array<Record<string, unknown>>): string {
+  return flow.fake.askForm(
+    { sessionID: 'global', title: 'tracker is requesting input', metadata: { kind: 'mcp-elicitation', server: 'tracker', message: 'File a ticket?' }, fields },
+    path.join(flow.getLayout().workRoot, folder),
+  );
+}
+
+/** The server's web search consent, of the asking topic's conversation. */
+function askConsent(): string {
+  const options = [{ value: 'allow', label: 'Allow search' }, { value: 'choose', label: 'Choose another provider' }, { value: 'disable', label: 'Disable web search' }];
+  return flow.fake.askForm(
+    { sessionID: askSessionId, title: 'Web Search', metadata: { kind: 'websearch.provider' }, fields: [{ key: 'choice', type: 'string', required: true, custom: false, description: 'Allow web search?', options }] },
+    path.join(flow.getLayout().workRoot, askFolder),
+  );
+}
+
+async function waitForRequest(topic: TopicDriver, words: string, after = 0, prefix = 'tf_'): Promise<FakeTelegramMessage> {
+  return topic.waitForMessage(`the request «${words}»`, (message) =>
+    message.message_id > after && message.text.includes(words) && topic.getKeyboardData(message).flat().some((data) => data.startsWith(prefix)));
+}
+
+function getButtonData(message: FakeTelegramMessage, caption: string): string {
+  const button = message.reply_markup?.inline_keyboard.flat().find((entry) => entry.text === caption);
+  assert.ok(button && 'callback_data' in button, `the button «${caption}»`);
+  return button.callback_data;
 }
 
 describe('The agent\'s question on OpenCode 2 end to end: built charness, fake Bot API, fake OpenCode 2', () => {
@@ -218,25 +255,102 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     await finishTurn(asideSessionId, 'Small door painted.');
   });
 
-  it('a tool server asks for input: cancelled at once with one line, and the turn goes on', async () => {
+  it('a tool server asks for input: asked in the topic field by field, answered by a talker\'s button and a typed number', async () => {
     await flow.beginTurn(askThreadId, 'ASK-5 file the ticket');
+    const after = ask.listMessages().at(-1)?.message_id;
+    const formId = askToolServer(askFolder, ticketFields);
+    const first = await waitForRequest(ask, 'File a ticket?', after);
+    await flow.waitFor('the request to be pinned', () => flow.fakeTelegram.listPinnedMessageIds().includes(first.message_id));
+    await ask.tapAndAwaitAnswer(first, getButtonData(first, '2 Beta'), talker);
+    // A required number has nothing to tap: it is typed.
+    const second = await ask.waitForMessage('the number field', (message) => message.message_id > first.message_id && message.text.includes('Count'));
+    const promptsBefore = flow.listPrompts().length;
+    flow.fakeTelegram.pushOperatorMessage(askThreadId, '5');
+    assert.deepEqual(await waitForFormEnd(formId), { answer: { project: 'beta', count: 5 } });
+    await ask.waitForMessageText('the number under its field', second, (text) => text.includes('5'));
+    await flow.waitFor('the pins to be released', () => [first, second].every((message) => !flow.fakeTelegram.listPinnedMessageIds().includes(message.message_id)));
+    assert.equal(flow.listPrompts().length, promptsBefore, 'the typed number is no prompt');
+  });
+
+  it('the bot restarts with a request open: the same message still answers it', async () => {
+    const after = ask.listMessages().at(-1)?.message_id;
+    const formId = askToolServer(askFolder, [ticketFields[0]]);
+    const question = await waitForRequest(ask, 'File a ticket?', after);
+    await flow.waitFor('the request to be saved with its message', () => readPersistedState(flow.getLayout()).toolRequests?.[askKey]?.[0]?.messageId === question.message_id);
+    flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), () => {}));
+    await flow.waitFor('the event stream', () => flow.fake.countStreams() > 0);
+    await ask.tapAndAwaitAnswer(question, getButtonData(question, '1 Alpha'));
+    assert.deepEqual(await waitForFormEnd(formId), { answer: { project: 'alpha' } });
+    assert.equal(ask.listMessages().filter((message) => message.message_id > question.message_id && message.text.includes('File a ticket?')).length, 0, 'not posted again');
+  });
+
+  it('a form the bot cannot show is cancelled with one line, and the turn goes on', async () => {
     const interruptsBefore = flow.countInterrupts(askSessionId);
-    const formId = flow.fake.askForm(
-      { sessionID: 'global', title: 'tracker is requesting input', metadata: { kind: 'mcp-elicitation', server: 'tracker', message: 'Token?' }, fields: [{ key: 'token', type: 'string' }] },
-      path.join(flow.getLayout().workRoot, askFolder),
-    );
+    const options = Array.from({ length: 31 }, (_, index) => ({ value: `item-${index}`, label: `item-${index}` }));
+    const formId = askToolServer(askFolder, [{ key: 'pick', type: 'string', options }]);
     const end = await waitForFormEnd(formId);
     assert.ok(end?.cancelMessage?.startsWith('[Charness] '));
     const line = enDict['openCodeServer.formNotShownNotice'].replace('{server}', 'tracker');
     await ask.waitForMessage('the line', (message) => message.text === line);
-    await finishTurn(askSessionId, 'Filed without the token.');
-    await ask.waitForMessage('the answer', (message) => message.text.includes('Filed without the token.'));
+    await finishTurn(askSessionId, 'Filed without a pick.');
+    await ask.waitForMessage('the answer', (message) => message.text.includes('Filed without a pick.'));
     assert.equal(flow.countInterrupts(askSessionId), interruptsBefore);
     assert.equal(ask.listMessages().filter((message) => message.text === line).length, 1);
   });
 
+  it('a request nobody answers is cancelled after the topic\'s wait', async () => {
+    await flow.beginTurn(asideThreadId, 'ASIDE-2 file it too');
+    const after = aside.listMessages().at(-1)?.message_id;
+    const formId = askToolServer(asideFolder, ticketFields);
+    const question = await waitForRequest(aside, 'File a ticket?', after);
+    assert.deepEqual(await waitForFormEnd(formId), { cancelMessage: null });
+    const line = enDict['toolRequest.timedOut'].replace('{wait}', enDict['questionWait.tenMinutes']);
+    await aside.waitForMessageText('how the request ended', question, (text) => text.endsWith(line));
+    await finishTurn(asideSessionId, 'Left the ticket.');
+  });
+
+  it('the web search consent: a talker\'s tap is refused, an admin\'s answers the waiting search', async () => {
+    await flow.beginTurn(askThreadId, 'ASK-6 look it up');
+    const after = ask.listMessages().at(-1)?.message_id;
+    const formId = askConsent();
+    const question = await waitForRequest(ask, 'Allow web search?', after, 'wsc_');
+    assert.equal(await ask.tapAndAwaitAnswer(question, getButtonData(question, 'Allow search'), talker), enDict['access.adminOnlyButtonToast']);
+    assert.equal(flow.fake.formEnds.has(formId), false, 'the talker chose nothing');
+    await ask.tapAndAwaitAnswer(question, getButtonData(question, 'Allow search'));
+    assert.deepEqual(await waitForFormEnd(formId), { answer: { choice: 'allow' } });
+    await ask.waitForMessageText('the choice under the question', question, (text) => text.endsWith(enDict['webSearchConsent.saved'].replace('{label}', 'Allow search')));
+    await finishTurn(askSessionId, 'Found it.');
+  });
+
+  it('a message within the minute rejects the consent; after the minute the buttons still choose, for the whole server', async () => {
+    await flow.beginTurn(askThreadId, 'ASK-7 look again');
+    let after = ask.listMessages().at(-1)?.message_id;
+    const rejected = askConsent();
+    const first = await waitForRequest(ask, 'Allow web search?', after, 'wsc_');
+    const interruptsBefore = flow.countInterrupts(askSessionId);
+    await flow.sendPrompt(askThreadId, 'ASK-8 never mind, read the file');
+    assert.deepEqual(await waitForFormEnd(rejected), { cancelMessage: null });
+    await ask.waitForMessageText('the closed question', first, (text) => text.endsWith(enDict['toolRequest.dropped']));
+    await flow.waitFor('the turn to be interrupted', () => flow.countInterrupts(askSessionId) > interruptsBefore);
+    await flow.endTurn(askSessionId, 'interrupted');
+    flow.deliver(askSessionId, 'ASK-8');
+
+    after = ask.listMessages().at(-1)?.message_id;
+    const expired = askConsent();
+    const second = await waitForRequest(ask, 'Allow web search?', after, 'wsc_');
+    // The server's own minute: it closes the search's form, and the question stays up.
+    flow.fake.settleForm(expired, { cancelMessage: null });
+    await finishTurn(askSessionId, 'Could not search.');
+    const chosen = () => flow.fake.plugin.calls.filter((call) => call.method === 'setWebSearchDefault');
+    assert.equal(chosen().length, 0);
+    await ask.tapAndAwaitAnswer(second, getButtonData(second, 'Allow search'));
+    await flow.waitFor('the choice to reach the plugin', () => chosen().length === 1);
+    assert.deepEqual(chosen()[0].input, { selection: 'random' });
+    await ask.waitForMessageText('the choice under the question', second, (text) => text.endsWith(enDict['webSearchConsent.saved'].replace('{label}', 'Allow search')));
+  });
+
   it('the server restarts with a question open: the question is closed as not answered', async () => {
-    await flow.beginTurn(askThreadId, 'ASK-6 paint the bench');
+    await flow.beginTurn(askThreadId, 'ASK-9 paint the bench');
     askQuestion(askSessionId, askFolder, [colorField]);
     const question = await waitForQuestion(ask, 'Which color?', ask.listMessages().at(-1)?.message_id);
     await flow.waitFor('the question to be pinned', () => flow.fakeTelegram.listPinnedMessageIds().includes(question.message_id));

@@ -37,6 +37,10 @@ const expectedJiraRoutes: Record<AdapterEventName, 'telegramHandler' | 'requestS
   noResponse: 'telegramHandler',
   questionGone: 'nothing',
   questionLost: 'nothing',
+  // A request without buttons to ask it on is cancelled by the topic's handler, so its asker goes on.
+  toolRequest: 'telegramHandler',
+  webSearchConsent: 'telegramHandler',
+  requestClosed: 'nothing',
   closed: 'requestSideHandler',
   // An adopted issue's process needs its idle countdown too; no banner.
   started: 'requestSideHandler',

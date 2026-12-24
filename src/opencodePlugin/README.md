@@ -30,6 +30,8 @@ What Charness adds inside an OpenCode 2 server. It takes the place of patches of
 - A release ships a plugin that does not load: the servers go on with the one before it and `ping` says why. A later release
   puts it right with no restart.
 - A release ships a plugin whose start-up fails: its features are off until the next release; a restart would load the same.
+- The web search choice made after the server stopped waiting for it becomes the default provider of every folder, after
+  restarts too; «no web search» takes the tool away from the agents. A `websearch` in the OpenCode config wins over it.
 
 ## Loading
 
@@ -59,6 +61,7 @@ Only a holder of the server's password can call it; no answer carries conversati
 | `ping()` | `{version, build, loadError?}`: the package version of the folder's files, the hash of the build that answers, why a newer one did not load. With `loadError` the version is already the newer build's: tell builds apart by `build` |
 | `compact({sessionID, id, instruction?})` | the admitted item. Errors: `anotherCompactionPending {id}` (that one runs without this instruction), `alreadyStarted`, `compactionRefused {message}`, `sessionNotFound`, `sessionNotHere {directory}` |
 | `setSessionFlags({sessionID, selfReviewOff})` | `{}`. Errors: `sessionNotFound`, `sessionNotHere {directory}` |
+| `setWebSearchDefault({selection})` | `{}`. `selection`: a provider's id, `random`, or `false` for no web search. Saved in the plugin's storage (one for the server), set as the default in every loaded folder (`webSearchDefault.ts`) |
 | `takeSkillsGivenTwiceNote({sessionID})` | `{note}`, `null` or `{summaryId, skills: [{name, chars}]}`, given once. Errors: `sessionNotFound`, `sessionNotHere {directory}` |
 
 Every error a caller can act on is declared; anything else (the server's storage fails) reaches it as a bare "RPC call failed".

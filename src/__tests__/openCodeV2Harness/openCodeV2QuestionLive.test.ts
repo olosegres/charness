@@ -1,10 +1,9 @@
 /**
- * @description The agent's question and the other forms of the bot's OpenCode 2 backend (`openCodeV2/openCodeV2Adapter.ts`) on the
+ * @description The agent's question of the bot's OpenCode 2 backend (`openCodeV2/openCodeV2Adapter.ts`) on the
  * REAL pinned binary, reached as an operator's own server: an answer of two parts reaches the agent; the same answer sent twice is
  * no failure; a question set aside with one part answered is read with its answer and the turn goes on; a message written instead of
  * an answer runs once, also when the bot's three calls are fired without waiting; a restarted bot still answers the question; a
- * restarted server leaves it lost; a tool server's request is cancelled with one line in the topic that calls it, called directly
- * and from code, and the turn goes on.
+ * restarted server leaves it lost. The other forms (a tool server's, the web search consent): `openCodeV2RequestLive.test.ts`.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -12,11 +11,8 @@
 
 import { after, afterEach, before, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import * as path from 'node:path';
-import { t } from '../../i18n';
 import { OpenCodeV2Client } from '../../openCodeV2/client';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
-import { openCodeV2RefusedFormMessage } from '../../openCodeV2/forms';
 import type { SessionKey } from '../../sessionKey';
 import type { OpenCodeQuestion } from '../../types';
 import { buildQuestionSetAsideText } from '../../utils/questionWaitPlan';
@@ -54,16 +50,14 @@ const questionCall: ScriptedTurn = {
 /** The last item the server put to the model, as text: what this call is about. */
 const getLastInput = (request: CapturedModelRequest | undefined) => JSON.stringify(Object(request?.body).input?.at(-1) ?? null);
 
-describe('the agent\'s question and other forms of the OpenCode 2 backend on the real binary', { skip: binary.skipReason, timeout: 15 * 60_000 }, () => {
+describe('the agent\'s question of the OpenCode 2 backend on the real binary', { skip: binary.skipReason, timeout: 15 * 60_000 }, () => {
   const key = { platform: 'telegram', space: '-1001111111111', thread: '7' } as const;
-  const otherKey = { platform: 'telegram', space: '-1001111111111', thread: '8' } as const;
   let server: OpenCodeV2Server;
   let model: ScriptedModelServer;
   /** A test's own answers, by what each request carries; `undefined` leaves a request to the queue. */
   let respond: ((request: CapturedModelRequest) => ScriptedTurn | undefined) | null = null;
   let adapter: OpenCodeV2Adapter;
   let folder: string;
-  let toolServerFolder: string;
   const adapters: OpenCodeV2Adapter[] = [];
   const topics = new Map<string, TopicRecord>();
 
@@ -108,15 +102,14 @@ describe('the agent\'s question and other forms of the OpenCode 2 backend on the
 
   before(async () => {
     model = await startScriptedModel({ respond: (request) => respond?.(request) });
-    server = await startOpenCodeV2Server({ binaryPath: binary.binaryPath ?? '', projects: ['questions', 'tool-servers'], model });
-    [folder, toolServerFolder] = server.projects;
+    server = await startOpenCodeV2Server({ binaryPath: binary.binaryPath ?? '', projects: ['questions'], model });
+    [folder] = server.projects;
     adapter = createAdapter();
   });
 
   afterEach(async () => {
     for (const created of adapters) {
       await created.stopSessionAndWait(key);
-      await created.stopSessionAndWait(otherKey);
     }
     adapters.splice(0, adapters.length, adapter);
     topics.clear();
@@ -229,43 +222,4 @@ describe('the agent\'s question and other forms of the OpenCode 2 backend on the
     assert.deepEqual(topic().lostQuestions, [question.requestId]);
     assert.equal(await adapter.surfaceOpenQuestion(key), 'none');
   });
-
-  async function addToolServer(name: string, codemode: boolean): Promise<void> {
-    const added = await server.request('PUT', `/api/experimental/mcp/${name}?${getLocationQuery(toolServerFolder)}`, {
-      config: { type: 'local', command: [process.execPath, path.join(__dirname, 'elicitingMcpServer.js')], codemode, protocol: 'legacy' },
-    });
-    assert.ok(added.status < 300, added.text);
-    await waitUntil(async () => {
-      const listed = await server.request<{ data: Array<{ name: string; status: { status: string } }> }>('GET', `/api/mcp?${getLocationQuery(toolServerFolder)}`);
-      return (listed.json?.data ?? []).some((entry) => entry.name === name && entry.status.status === 'connected');
-    }, `the tool server ${name}`);
-  }
-
-  const toolServerCalls: Array<{ name: string; codemode: boolean; call: ScriptedTurn }> = [
-    { name: 'tracker', codemode: false, call: { kind: 'toolCall', name: 'tracker_ask', input: {} } },
-    { name: 'desk', codemode: true, call: { kind: 'toolCall', name: 'execute', input: { code: 'return await tools.desk.ask({})' } } },
-  ];
-
-  for (const { name, codemode, call } of toolServerCalls) {
-    test(`a tool server's request (${codemode ? 'called from code' : 'called directly'}) is cancelled, the line lands in the calling topic, the turn goes on`, async () => {
-      await addToolServer(name, codemode);
-      await adapter.startSession(key, toolServerFolder);
-      await adapter.startSession(otherKey, toolServerFolder);
-      // The other topic works too: only what it runs tells the two apart.
-      respond = (request) => (request.kind === 'primary' && getLastInput(request).includes('keep busy') ? { kind: 'hang', text: 'busy' } : undefined);
-      adapter.sendInput(key, 'keep busy');
-      await waitUntil(() => model.hangingCount() > 0, 'the other turn hangs');
-      const from = server.model.requests.length;
-      server.model.enqueue(call, { kind: 'text', text: 'Filed without the token.' });
-      adapter.sendInput(otherKey, 'file the ticket');
-      await waitForTurnEnd(otherKey);
-      const read = listPrimaryInputs(from).find((input) => input.includes('ASKED:'));
-      assert.ok(read?.includes('cancel'), JSON.stringify(listPrimaryInputs(from)));
-      const line = t('openCodeServer.formNotShownNotice', { server: name });
-      assert.equal(texts(otherKey).filter((text) => text === line).length, 1, JSON.stringify(texts(otherKey)));
-      assert.ok(texts(otherKey).includes('Filed without the token.'), JSON.stringify(texts(otherKey)));
-      assert.ok(!texts(key).includes(line), 'not in the other topic');
-      assert.ok(openCodeV2RefusedFormMessage.startsWith('[Charness] '));
-    });
-  }
 });

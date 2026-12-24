@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentApiErrorClass, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, JsonStreamTailWriter, SeenWatermarkWriter, SubagentStatusEvent, ThinkingEvent, ThreadLocaleReader, ToolResultEvent, TopicFolderReader, TurnEndedEvent } from '../types';
+import type { AgentAdapter, AgentApiErrorClass, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, JsonStreamTailWriter, SeenWatermarkWriter, SubagentStatusEvent, ThinkingEvent, ThreadLocaleReader, ToolResultEvent, ToolServerRequest, TopicFolderReader, TurnEndedEvent, WebSearchConsentRequest } from '../types';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
@@ -104,6 +104,9 @@ type SubagentStatusHandler = (key: SessionKey, payload: SubagentStatusEvent) => 
 type ApiErrorHandler = (key: SessionKey, error: AgentApiErrorClass) => void;
 type SessionKeyHandler = (key: SessionKey) => void;
 type QuestionLostHandler = (key: SessionKey, requestId: string | null) => void;
+type ToolRequestHandler = (key: SessionKey, request: ToolServerRequest) => void;
+type WebSearchConsentHandler = (key: SessionKey, request: WebSearchConsentRequest) => void;
+type RequestClosedHandler = (key: SessionKey, formId: string) => void;
 type ErrorHandler = (key: SessionKey, error: Error) => void;
 /** `trigger` — the CLI's own word for what started the compaction (`manual`, `auto`), when it gave one. */
 type ContextCompactedHandler = (key: SessionKey, trigger: string | null) => void;
@@ -123,6 +126,9 @@ let onApiError: ApiErrorHandler | null = null;
 let onNoResponse: SessionKeyHandler | null = null;
 let onQuestionGone: SessionKeyHandler | null = null;
 let onQuestionLost: QuestionLostHandler | null = null;
+let onToolRequest: ToolRequestHandler | null = null;
+let onWebSearchConsent: WebSearchConsentHandler | null = null;
+let onRequestClosed: RequestClosedHandler | null = null;
 let onClosed: SessionKeyHandler | null = null;
 let onStarted: SessionKeyHandler | null = null;
 let onStopped: SessionKeyHandler | null = null;
@@ -338,6 +344,9 @@ function wireAdapterEvents(adapter: AgentAdapter): void {
   if (onNoResponse) adapter.on('noResponse', onNoResponse);
   if (onQuestionGone) adapter.on('questionGone', onQuestionGone);
   if (onQuestionLost) adapter.on('questionLost', onQuestionLost);
+  if (onToolRequest) adapter.on('toolRequest', onToolRequest);
+  if (onWebSearchConsent) adapter.on('webSearchConsent', onWebSearchConsent);
+  if (onRequestClosed) adapter.on('requestClosed', onRequestClosed);
   if (onClosed) adapter.on('closed', onClosed);
   if (onStarted) adapter.on('started', onStarted);
   if (onStopped) adapter.on('stopped', onStopped);
@@ -375,6 +384,9 @@ export function registerAdapterEventHandlers(handlers: {
   onNoResponse?: SessionKeyHandler;
   onQuestionGone?: SessionKeyHandler;
   onQuestionLost?: QuestionLostHandler;
+  onToolRequest?: ToolRequestHandler;
+  onWebSearchConsent?: WebSearchConsentHandler;
+  onRequestClosed?: RequestClosedHandler;
   onClosed: SessionKeyHandler;
   onStarted?: SessionKeyHandler;
   onStopped?: SessionKeyHandler;
@@ -399,6 +411,9 @@ export function registerAdapterEventHandlers(handlers: {
   onNoResponse = handlers.onNoResponse ?? null;
   onQuestionGone = handlers.onQuestionGone ?? null;
   onQuestionLost = handlers.onQuestionLost ?? null;
+  onToolRequest = handlers.onToolRequest ?? null;
+  onWebSearchConsent = handlers.onWebSearchConsent ?? null;
+  onRequestClosed = handlers.onRequestClosed ?? null;
   onClosed = handlers.onClosed;
   onStarted = handlers.onStarted ?? null;
   onStopped = handlers.onStopped ?? null;

@@ -7,6 +7,7 @@ import type { ProviderConnectResult } from './utils/providerConnectPlan';
 import type { McpHealOutcome } from './utils/claudeMcpHeal';
 import type { SessionKey } from './sessionKey';
 import type { OutboundHints } from './platform/outbound';
+import type { FormField, FormProgress, FormValue } from './utils/openCodeFormFlow';
 import type { FallbackChainEntry } from './utils/fallbackChain';
 import type { ClaudeBackgroundTask } from './utils/claudeStreamJson';
 import type { ScheduledJob } from './utils/claudeScheduledJobs';
@@ -840,6 +841,72 @@ export type SurfaceOpenQuestionOutcome = 'emitted' | 'none' | 'readFailed';
  */
 export const unnumberedProcessGeneration = 0;
 
+/** A tool server's request for input (OpenCode 2), asked field by field in the topic. */
+export interface ToolServerRequest {
+  formId: string;
+  server: string;
+  /** The tool server's own words; content only, never markup or a command. */
+  message: string | null;
+  title: string | null;
+  fields: FormField[];
+  /** The folder the form is answered at. */
+  directory: string;
+}
+
+/** Which of the web search consent's two forms is asked: allow / choose / disable, then the provider. */
+export type WebSearchFormField = 'choice' | 'provider';
+
+/** The web search consent of OpenCode 2, asked until a provider is chosen; the server keeps the choice for all folders. */
+export interface WebSearchConsentRequest {
+  formId: string;
+  directory: string;
+  field: WebSearchFormField;
+  title: string;
+  description: string;
+  options: Array<{ value: string; label: string }>;
+}
+
+/** How sending an answer to a request ended. */
+export type FormRequestAnswerOutcome = 'sent' | 'closed' | 'refused';
+
+/** An open tool server's request as `state.json` keeps it, so a restarted bot goes on with its messages. */
+export interface ToolRequestRecord {
+  /** Short id baked into the button data, from a counter that never repeats. */
+  id: string;
+  formId: string;
+  server: string;
+  message: string | null;
+  directory: string;
+  progress: FormProgress;
+  /** The message of the field asked now; `null` while none is up. */
+  messageId: number | null;
+  askedAtMs: number;
+}
+
+/** What the person chose of the web search: a provider's id, `random` (any), or `false` (no web search). */
+export interface WebSearchChoice {
+  selection: string | false;
+  label: string;
+}
+
+/** The web search question of the bot, one for the server: what `state.json` keeps until the server has the choice. */
+export interface WebSearchConsentRecord {
+  /** Short id baked into the button data, from a counter that never repeats. */
+  id: string;
+  /** The topic the question is asked in. */
+  threadKey: string;
+  directory: string;
+  messageId: number | null;
+  step: WebSearchFormField;
+  title: string;
+  description: string;
+  options: Array<{ value: string; label: string }>;
+  /** «Choose another provider» was tapped: the provider's form that follows edits this message. */
+  isChoosing?: boolean;
+  /** A choice the server does not have yet: it answers the next web search form. */
+  decision?: WebSearchChoice;
+}
+
 /**
  * @description Unified interface for AI agent backends (Claude CLI, OpenCode, etc.).
  * Each adapter manages sessions keyed by `SessionKey` and communicates via EventEmitter.
@@ -851,6 +918,9 @@ export const unnumberedProcessGeneration = 0;
  * - 'question' (key: SessionKey, question: { requestId: string, questions: QuestionInfo[] }) — interactive question for user
  * - 'questionGone' (key: SessionKey) — Claude-only; the scraped TUI selector left the screen (answered / dismissed), so the bot removes its pin. Claude has no `pendingQuestions` entry, so it can't lean on the OpenCode `clearPendingQuestion` unpin path; this event is the normal-answer unpin trigger. Hard-teardown paths (stop / quit / unbind / closed / error) still route through `clearPendingQuestion` for BOTH backends.
  * - 'questionLost' (key: SessionKey, requestId: string | null) — OpenCode 2: the question `requestId` the bot shows can no longer be answered (its turn ended, its server restarted, another client closed it); `null`: a conversation come back to holds none, so whatever the bot still shows of it is lost. The bot closes the question as not answered
+ * - 'toolRequest' (key: SessionKey, request: ToolServerRequest) — OpenCode 2: a tool server asks for input; the bot asks it in the topic
+ * - 'webSearchConsent' (key: SessionKey, request: WebSearchConsentRequest) — OpenCode 2: the web search asks which provider to use
+ * - 'requestClosed' (key: SessionKey, formId: string) — OpenCode 2: one of the two above can no longer be answered
  * - 'thinking' (key: SessionKey, payload: ThinkingEvent) — chain-of-thought lifecycle (OpenCode); the bot applies the per-thread thinking {@link DisplayVerbosityMode}
  * - 'toolResult' (key: SessionKey, payload: ToolResultEvent) — a completed tool call's output (OpenCode); the bot applies the per-thread tool-results {@link DisplayVerbosityMode}
  * - 'subagentStatus' (key: SessionKey, payload: SubagentStatusEvent) — OpenCode delegation lifecycle for `minimal`/`short` `/subagent` modes; the bot owns a dedicated self-updating status message with a ticking elapsed timer
@@ -1527,6 +1597,31 @@ export interface AgentAdapter extends EventEmitter {
    * resolves locally and just wraps the canonical list in `Promise.resolve`.
    */
   getAvailableEffortLevels?(key: SessionKey): Promise<string[]>;
+
+  // — Requests of tool servers and the web search consent (OpenCode 2) —
+
+  /**
+   * @description Answer an open request (`toolRequest`, `webSearchConsent`) by its form's fields: `closed` when the server has it
+   * closed already, `refused` when it does not take the values. Throws when the server does not answer.
+   */
+  answerFormRequest?(formId: string, answer: Record<string, FormValue>): Promise<FormRequestAnswerOutcome>;
+
+  /** @description Cancel an open request: its asker is told and goes on. */
+  cancelFormRequest?(formId: string): Promise<void>;
+
+  /** @description A tool server's request the bot showed before it restarted: it is the topic's still, and is not asked anew. */
+  holdToolRequest?(key: SessionKey, request: { formId: string; directory: string }): void;
+
+  /** @description The web search forms that wait now, each with the topic that asks. */
+  getWebSearchForms?(): Array<{ formId: string; field: WebSearchFormField; key: SessionKey }>;
+
+  /**
+   * @description Make `selection` (a provider's id, `random`, `false` for no web search) the server's default provider, for every
+   * folder and after restarts; `false` when the server cannot (the Charness plugin does not answer).
+   */
+  setWebSearchDefault?(directory: string, selection: string | false): Promise<boolean>;
+
+  listWebSearchProviders?(directory: string): Promise<Array<{ id: string; name: string }>>;
 
   // — Interactive questions (OpenCode) —
 

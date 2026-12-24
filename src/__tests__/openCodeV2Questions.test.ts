@@ -77,13 +77,16 @@ function askQuestion(sessionID: string, fields: Array<Record<string, unknown>> =
   return fake.askForm({ sessionID, title: 'Questions', metadata: { kind: 'question', tool: { messageID: 'msg_a1', id: 'call_q' } }, fields }, directory);
 }
 
-/** A tool server's request of input. */
-function askServerForm(server: string, directory = folder): string {
+/** A field the bot cannot read: its options are no list. */
+const unreadableField = { key: 'token', type: 'multiselect', options: 'all' };
+
+/** A tool server's request of input; by default one the bot cannot show. */
+function askServerForm(server: string, directory = folder, fields: Array<Record<string, unknown>> = [unreadableField]): string {
   return fake.askForm({
     sessionID: 'global',
     title: `${server} is requesting input`,
     metadata: { kind: 'mcp-elicitation', server, message: 'Token?' },
-    fields: [{ key: 'token', type: 'string' }],
+    fields,
   }, directory);
 }
 
@@ -504,7 +507,7 @@ describe('the built-in question on OpenCode 2', () => {
   });
 });
 
-describe('a form of a tool server on OpenCode 2', () => {
+describe('a form of a tool server the bot cannot show on OpenCode 2', () => {
   /** Two topics of one folder, both with a turn under way. */
   async function startTwoWorking(): Promise<{ first: string; second: string }> {
     const first = await startWork();
