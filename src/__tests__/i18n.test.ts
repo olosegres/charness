@@ -1655,3 +1655,10 @@ test('all locales have the compaction picker labels and preserve their placehold
     }
   }
 });
+
+test('the Chinese texts of a tool server\'s request call the agent by one word, and not by the one that also means «proxy»', () => {
+  const keys = Object.keys(enDict).filter((key) => key.startsWith('toolRequest.'));
+  const texts = keys.map((key) => [key, getKeyInLang('zh', key) ?? ''] as const);
+  assert.ok(texts.some(([, text]) => text.includes('智能体')), 'the texts that name the agent are read');
+  assert.deepEqual(texts.filter(([, text]) => text.includes('代理')), []);
+});
