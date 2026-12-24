@@ -509,7 +509,8 @@ first prompt)). A Claude target carries `isProfilePicked`: an account tap / `/ac
 `/claude` only names the account the topic follows and leaves it following General. Both targets carry the `model` a pick names (a Claude alias, an
 OpenCode `provider/model`): the question names it and `executeBackendSwitch` pins it after the move (`getBackendSwitchModelToPin`). A conversation
 to hand over means an agent with at least one readable turn (`readConversationTurns`; an unreadable transcript counts),
-so a just-started agent switches at once. The module keeps one snapshot per question MESSAGE (newest 20, one open
+so a just-started agent switches at once. A text typed with the command rides in the
+bridge; when the target does not start, or the switch breaks off, the topic is told that the text did not reach the agent. The module keeps one snapshot per question MESSAGE (newest 20, one open
 question per topic): a tap with no snapshot, on another topic, or after the topic changed backend only answers «out of
 date»; Continue edits the question into «Switching…» then the outcome (or the failure), Cancel into a line naming where
 the topic stays; both drop the keyboard. Continue holds the conversation as ending (`holdConversationEnding`) ahead of its toast and

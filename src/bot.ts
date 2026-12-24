@@ -330,7 +330,7 @@ import { clearStatusCoalescer } from './utils/clearStatusCoalescer';
 import { createGroupOutputBacklog, drainGroupOutput, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputBacklog, type GroupOutputDrainDeps, type GroupOutputSendResult } from './utils/groupOutputBacklog';
 import { landStreamedOutputWithinLimit } from './utils/streamedOutputLanding';
 import { runStatusFrameSend, takeBackStatusFrameSend, type StatusFrameSend, type StatusFrameSendSlot } from './utils/statusFrameSend';
-import { getFreshStartText, getUntakenStartText } from './utils/startText';
+import { checkIsStartTextLost, getFreshStartText, getUntakenStartText } from './utils/startText';
 import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
 import { AgentBackendNoticeError, AgentBackendUnavailableError, getAgentBackendUnavailableText } from './adapters/backendUnavailableError';
@@ -9466,6 +9466,7 @@ async function handleAgentStart(
       started = {
         message: ensured.message,
         untakenText: getUntakenStartText({ text, adapter: getThreadAdapter(key), isSessionUp: ensured.ok, freshStartText: ensured.ok && ensured.isFresh ? freshStartText : undefined }),
+        isTextLost: checkIsStartTextLost({ text, adapter: getThreadAdapter(key), isSessionUp: ensured.ok }),
       };
     } else {
       started = await runCommandSessionTransition(key, async () => {
@@ -9473,7 +9474,8 @@ async function handleAgentStart(
         await applyPersonStartAccountChoice(key);
         const message = await startAgentSession(key, freshStartText);
         const adapter = getThreadAdapter(key);
-        return { message, untakenText: getUntakenStartText({ text, adapter, isSessionUp: adapter.checkIsActive(key), freshStartText }) };
+        const isSessionUp = adapter.checkIsActive(key);
+        return { message, untakenText: getUntakenStartText({ text, adapter, isSessionUp, freshStartText }), isTextLost: checkIsStartTextLost({ text, adapter, isSessionUp }) };
       });
     }
   } finally {
@@ -9483,10 +9485,14 @@ async function handleAgentStart(
   await finishAgentStart(key, started, startText);
 }
 
-/** How a start command ended: the line to post (empty for none), and the typed text nothing took yet (`getUntakenStartText`). */
+/**
+ * How a start command ended: the line to post (empty for none), the typed text nothing took yet (`getUntakenStartText`), and whether there
+ * is no session to take it (`checkIsStartTextLost`).
+ */
 interface AgentStartOutcome {
   message: string;
   untakenText: string | null;
+  isTextLost: boolean;
 }
 
 /**
@@ -9496,13 +9502,14 @@ interface AgentStartOutcome {
 function getRunningAgentStartOutcome(key: SessionKey, text: string | undefined): AgentStartOutcome {
   const adapter = getThreadAdapter(key);
   const untakenText = getUntakenStartText({ text, adapter, isSessionUp: true, freshStartText: undefined });
-  return { message: untakenText === null ? t('agent.already_active', { label: adapter.label }) : '', untakenText };
+  return { message: untakenText === null ? t('agent.already_active', { label: adapter.label }) : '', untakenText, isTextLost: false };
 }
 
-/** Post what the start command has to say and send the typed text the start did not take. */
+/** Post what the start command has to say, and send the typed text the start did not take or tell that no session came up for it. */
 async function finishAgentStart(key: SessionKey, outcome: AgentStartOutcome, startText: StartCommandText | undefined): Promise<void> {
   if (outcome.message) await replyToThread(key, outcome.message);
   if (startText !== undefined && outcome.untakenText !== null) await deliverStartText(key, { ...startText, text: outcome.untakenText });
+  if (startText !== undefined && outcome.isTextLost) await replyToThread(key, t('agent.queued_prompt_dropped', { label: getThreadAdapter(key).label }));
 }
 
 /** The message a prompt was written in. */
@@ -11728,8 +11735,8 @@ async function moveTopicToOtherBackend(key: SessionKey, ending: ConversationEndi
  * session, pin the model the move asks for, and send it the first prompt (`getFirstPrompt`, read once the session is up;
  * `null` sends nothing — a topic with nothing to hand over just starts).
  * A session that cannot start posts why and sends nothing.
- * `isMessageCarried`: the first prompt is all that is left of a message the agent before had not read (`requests/conversationEnd.ts`),
- * so when it reaches no session the topic is told that too.
+ * `isMessageCarried`: the first prompt is all that is left of a message the agent before had not read (`requests/conversationEnd.ts`), or
+ * of the text typed with the command that made the move, so when it reaches no session the topic is told that too.
  */
 async function resumeTopicOnNewSession(
   key: SessionKey,
@@ -11847,6 +11854,8 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
   // start is over), as in the limit move (review 25 #1) — the tap's hold refuses it until this takes over.
   const stopRefusingMessages = conversationEndings.refuseMessages(key);
   try {
+    // The bridge is all that is left of a text typed with the command: when it reaches no agent, the person is told (TGC-99).
+    const isTextTyped = options.isBridged && options.userMessage !== undefined;
     // The move ends the conversation it leaves: held from here, ahead of the bridge, unless the tap that asked for it holds it already —
     // a stop under way drops what it held instead of resuming the backend being left (review 24 #1).
     const ending = options.ending ?? conversationEndings.hold(key);
@@ -11869,6 +11878,10 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
         // A picked login (`null`: the store's) wins, and `/opencode` names none: it comes back to the parked session's login.
         openCodeAccount: target.backend === 'opencode' ? target.account : undefined,
       });
+    } catch (e) {
+      // The switch broke off before its bridge was on its way; the question's message says why.
+      if (isTextTyped) tellMessageNotRead(key);
+      throw e;
     } finally {
       ending.release();
     }
@@ -11877,7 +11890,7 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
     cancelApiRetry(key); // a wait armed for the backend just left is over
     await resumeTopicOnNewSession(key, {
       modelToPin: getBackendSwitchModelToPin(target),
-      isMessageCarried: endReading?.isMessageCarried === true,
+      isMessageCarried: isTextTyped || endReading?.isMessageCarried === true,
       getFirstPrompt: () => (bridge === null ? null : { text: bridge, carriedRequestIds: [] }),
     });
   } finally {

@@ -18,7 +18,7 @@ import { ClaudeCliAdapter } from '../adapters/claudeCliAdapter';
 import { ClaudeJsonStreamAdapter } from '../adapters/claudeJsonStreamAdapter';
 import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
 import { TerminalAdapter } from '../adapters/terminalAdapter';
-import { getFreshStartText, getUntakenStartText } from '../utils/startText';
+import { checkIsStartTextLost, getFreshStartText, getUntakenStartText } from '../utils/startText';
 import { getFunctionBody } from './botSource';
 
 const text = 'fix the failing test';
@@ -37,11 +37,25 @@ describe('getUntakenStartText', () => {
     assert.deepEqual(untakenTexts, [text, null, null]);
   });
 
-  it('nothing is sent without a text, into a session that did not come up (the topic is told why), or into a raw shell, which would run it', () => {
+  it('nothing is sent without a text, into a session that did not come up (the text is lost then, told by the next test), or into a raw shell, which would run it', () => {
     const [adapter] = agents;
     assert.equal(getUntakenStartText({ text: undefined, adapter, isSessionUp: true, freshStartText: undefined }), null);
     assert.equal(getUntakenStartText({ text, adapter, isSessionUp: false, freshStartText: undefined }), null);
     assert.equal(getUntakenStartText({ text, adapter: new TerminalAdapter(), isSessionUp: true, freshStartText: text }), null);
+  });
+});
+
+describe('checkIsStartTextLost', () => {
+  it('no session came up: the text typed for the agent is lost, whatever the backend', () => {
+    for (const adapter of agents) {
+      assert.equal(checkIsStartTextLost({ text, adapter, isSessionUp: false }), true, adapter.name);
+      assert.equal(checkIsStartTextLost({ text, adapter, isSessionUp: true }), false, adapter.name);
+    }
+  });
+
+  it('with no text, or for a raw shell, which takes none, nothing is lost', () => {
+    assert.equal(checkIsStartTextLost({ text: undefined, adapter: agents[0], isSessionUp: false }), false);
+    assert.equal(checkIsStartTextLost({ text, adapter: new TerminalAdapter(), isSessionUp: false }), false);
   });
 });
 
@@ -64,14 +78,14 @@ describe('getFreshStartText', () => {
 describe('the start command in bot.ts', () => {
   it('the wake of a sleeping conversation and a first start both say what text they left', () => {
     const start = getFunctionBody('handleAgentStart');
-    assert.match(start, /const ensured = await ensureAgentSession\(key, \{ args: freshStartText, accountChoice: 'person' \}\);\n\s+started = \{\n\s+message: ensured\.message,\n\s+untakenText: getUntakenStartText\(\{ text, adapter: getThreadAdapter\(key\), isSessionUp: ensured\.ok, freshStartText: ensured\.ok && ensured\.isFresh \? freshStartText : undefined \}\)/);
-    assert.match(start, /const message = await startAgentSession\(key, freshStartText\);\n\s+const adapter = getThreadAdapter\(key\);\n\s+return \{ message, untakenText: getUntakenStartText\(\{ text, adapter, isSessionUp: adapter\.checkIsActive\(key\), freshStartText \}\) \};/);
+    assert.match(start, /const ensured = await ensureAgentSession\(key, \{ args: freshStartText, accountChoice: 'person' \}\);\n\s+started = \{\n\s+message: ensured\.message,\n\s+untakenText: getUntakenStartText\(\{ text, adapter: getThreadAdapter\(key\), isSessionUp: ensured\.ok, freshStartText: ensured\.ok && ensured\.isFresh \? freshStartText : undefined \}\),\n\s+isTextLost: checkIsStartTextLost\(\{ text, adapter: getThreadAdapter\(key\), isSessionUp: ensured\.ok \}\),/);
+    assert.match(start, /const message = await startAgentSession\(key, freshStartText\);\n\s+const adapter = getThreadAdapter\(key\);\n\s+const isSessionUp = adapter\.checkIsActive\(key\);\n\s+return \{ message, untakenText: getUntakenStartText\(\{ text, adapter, isSessionUp, freshStartText \}\), isTextLost: checkIsStartTextLost\(\{ text, adapter, isSessionUp \}\) \};/);
   });
 
   it('an agent that runs already gets the text too, wherever the command finds it running: before the switch, after it, and in the start\'s own turn of the queue; «already running» is said only when there is nothing to send', () => {
     const running = getFunctionBody('getRunningAgentStartOutcome');
     assert.match(running, /const untakenText = getUntakenStartText\(\{ text, adapter, isSessionUp: true, freshStartText: undefined \}\);/);
-    assert.match(running, /return \{ message: untakenText === null \? t\('agent\.already_active', \{ label: adapter\.label \}\) : '', untakenText \};/);
+    assert.match(running, /return \{ message: untakenText === null \? t\('agent\.already_active', \{ label: adapter\.label \}\) : '', untakenText, isTextLost: false \};/);
     const start = getFunctionBody('handleAgentStart');
     assert.equal(start.match(/getRunningAgentStartOutcome\(key, text\)/g)?.length, 3, 'the three places');
     assert.doesNotMatch(start, /agent\.already_active/, 'no place answers it past the text');
@@ -105,6 +119,15 @@ describe('the start command in bot.ts', () => {
     const folded = start.indexOf("const handOverText = text === undefined ? undefined : getPromptWithMessageContext(text, { context: startText?.messageContext, isShellInput: false });");
     const question = start.indexOf('await askBeforeCrossBackendSwitch(key, targetFamily, handOverText)');
     assert.ok(folded > 0 && question > folded, 'the quote is folded in ahead of the question');
+  });
+
+  it('a text whose target does not start is told as not delivered, not only the failed start: over a hand-over, also when the switch breaks off before the start, and with nothing to hand over (TGC-99)', () => {
+    const move = getFunctionBody('executeBackendSwitch');
+    assert.match(move, /const isTextTyped = options\.isBridged && options\.userMessage !== undefined;/);
+    assert.match(move, /isMessageCarried: isTextTyped \|\| endReading\?\.isMessageCarried === true,/, 'its failed start is told by the second half of the move');
+    assert.match(move, /\} catch \(e\) \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(isTextTyped\) tellMessageNotRead\(key\);\n\s*throw e;/);
+    assert.ok(move.indexOf('if (isTextTyped) tellMessageNotRead(key);') < move.indexOf('await resumeTopicOnNewSession('), 'only for the first half: the second one tells its own');
+    assert.match(getFunctionBody('finishAgentStart'), /if \(startText !== undefined && outcome\.isTextLost\) await replyToThread\(key, t\('agent\.queued_prompt_dropped', \{ label: getThreadAdapter\(key\)\.label \}\)\);/);
   });
 
   it('what the command message replies to is read with its text, and only for an agent: a shell takes no text', () => {

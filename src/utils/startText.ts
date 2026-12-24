@@ -14,7 +14,7 @@ export function getFreshStartText(input: { text: string | undefined; hasMessageC
  * @description The text typed with a start command that nothing took yet: its command sends it as the person's message (TGC-55). Only a
  * FRESH start that was handed the text (`freshStartText`, {@link getFreshStartText}; `undefined` when none was started) on a backend that
  * takes it has sent it; a resume, and a session that was up already, never saw it.
- * @returns The text to send, or `null`: none was typed, it was sent, no session came up (the topic is told why), or the topic runs a
+ * @returns The text to send, or `null`: none was typed, it was sent, no session came up ({@link checkIsStartTextLost}), or the topic runs a
  * raw shell, which would execute it.
  */
 export function getUntakenStartText(input: {
@@ -26,4 +26,12 @@ export function getUntakenStartText(input: {
   const { text, adapter, isSessionUp, freshStartText } = input;
   if (!text || !isSessionUp || getBackendFamily(adapter.name) === null) return null;
   return freshStartText !== undefined && adapter.isStartTextTakenOnFreshStart === true ? null : text;
+}
+
+/**
+ * @description Is the text typed with a start command lost: no session came up to take it? The person is told so beside why the start
+ * failed (TGC-99). A raw shell takes no text, so none is lost there.
+ */
+export function checkIsStartTextLost(input: { text: string | undefined; adapter: Pick<AgentAdapter, 'name'>; isSessionUp: boolean }): boolean {
+  return Boolean(input.text) && !input.isSessionUp && getBackendFamily(input.adapter.name) !== null;
 }

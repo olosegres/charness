@@ -11,6 +11,8 @@
  *   → the person moves the topic to Claude themselves, over a running turn, with the message a request: the hand-over carries it,
  *     and the topic is not asked to send it again
  *   → the same two moves, to a Claude that does not start: the hand-over that carried the message is gone, and the person is told once
+ *   → `/claude <text>` over an idle conversation, to a Claude that does not start, and `/claude <text>` again with nothing left to hand
+ *     over: each time the person is told once that the text did not reach an agent (TGC-99)
  *   → `/quit` during the limit wait, with the message a request: nothing reads it any more, and the person is told
  *   → no other account: nothing is sent while the topic waits for the reset, nor by a restart; the resume takes the message along
  *
@@ -34,6 +36,7 @@ const requestTopic = { threadId: 213, folder: 'ocv2-held-request' };
 const claudeTopic = { threadId: 217, folder: 'ocv2-held-claude' };
 const ownMoveTopic = { threadId: 221, folder: 'ocv2-held-own-move' };
 const ownBrokenTopic = { threadId: 225, folder: 'ocv2-held-own-broken' };
+const typedBrokenTopic = { threadId: 229, folder: 'ocv2-held-typed-broken' };
 const limitBrokenTopic = { threadId: 227, folder: 'ocv2-held-limit-broken' };
 const quitTopic = { threadId: 223, folder: 'ocv2-held-quit' };
 const waitTopic = { threadId: 219, folder: 'ocv2-held-wait' };
@@ -47,9 +50,10 @@ const claudeStartTimeoutMs = 60 * 1000;
 const continueNudge = enDict['apiRetry.continueNudge'];
 const claudeNotStartedText = enDict['agent.start_failed'].replace('{label}', 'Claude Code (stream)').replace('{error}', '').trim();
 const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
+const notTakenByStartLine = enDict['agent.queued_prompt_dropped'].replace('{label}', 'Claude Code (stream)');
 const flow = new OpenCodeV2Flow({
   prefix: 'charness-ocv2held-',
-  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, limitBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
+  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, limitBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
   models: [usedUpModel, nextModel],
 });
 
@@ -219,6 +223,31 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
       repairClaude();
     }
     assert.equal(listBridgePrompts(flow.getLayout()).length, handOversBefore, 'no hand-over reached an agent');
+  });
+
+  it('`/claude <text>` to a Claude that does not start: the text is told as not delivered, once, over a hand-over and without one', async () => {
+    const driver = flow.createDriver(typedBrokenTopic.threadId);
+    await driver.sendAndAwaitReply(`/bind ${typedBrokenTopic.folder}`, `Bound to \`${typedBrokenTopic.folder}\``);
+    await driver.sendAndAwaitReply('/opencode', 'ready in');
+    const sessionId = await flow.beginTurn(typedBrokenTopic.threadId, 'TYPED-1 write the parser');
+    flow.say(sessionId, 'msg_TYPED', 'The parser is written.');
+    await flow.endTurn(sessionId);
+    const question = await driver.sendAndAwaitReply('/claude TYPED-2 and its tests', 'Switch this topic from OpenCode to');
+    const countLines = (text: string) => driver.listMessages().filter((message) => message.text.includes(text)).length;
+    const repairClaude = breakClaude();
+    try {
+      await driver.tapAndAwaitAnswer(question, driver.getButtonData(question, enDict['handover.continueButton']));
+      await flow.getCharness().waitFor('the failed start to be told', claudeStartTimeoutMs, () => countLines(claudeNotStartedText) === 1);
+      await flow.waitFor('the line about the text', () => countNotReadLines(typedBrokenTopic) === 1);
+
+      flow.fakeTelegram.pushOperatorMessage(typedBrokenTopic.threadId, '/claude TYPED-3 and the docs');
+      await flow.getCharness().waitFor('the second failed start to be told', claudeStartTimeoutMs, () => countLines(claudeNotStartedText) === 2);
+      await flow.waitFor('the line about the second text', () => countLines(notTakenByStartLine) === 1);
+    } finally {
+      repairClaude();
+    }
+    await driver.sendAndAwaitReply('/version', 'Charness');
+    assert.deepEqual([countNotReadLines(typedBrokenTopic), countLines(notTakenByStartLine)], [1, 1]);
   });
 
   it('the limit\'s move to a Claude that does not start: told once too', async () => {
