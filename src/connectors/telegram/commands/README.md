@@ -173,7 +173,9 @@ Execution always goes through
 `runThreadCompaction`: only it marks the topic as compacting, so the summary a compaction produces is never
 counted as a turn (a manual compaction used to push the idle stamp back and be compacted again one window
 later). One compaction per topic, from its start line on: a second `/compact` gets one line (`compact.still_running`), and only the
-one that runs drops the mark; the agent's armed one is dropped silently, its wish is being met. A conversation that ENDS while its compaction runs (`clearThreadCompaction`, which every end of a conversation
+one that runs drops the mark; the agent's armed one is dropped silently, its wish is being met. One that fails after the person's own `/esc` or `/c`
+(`noteCompactionStoppedByPerson`) reads as stopped (`compact.stopped`), not as failed; a backend that knows which it was
+(`tellsStoppedCompaction`, OpenCode 2) says so itself. A conversation that ENDS while its compaction runs (`clearThreadCompaction`, which every end of a conversation
 reaches: a stop, a process that died, a hand-over to another topic) gets no result line and no compaction stamp,
 whatever the backend answers: the topic may hold another conversation by then. EVERY compaction summary OPENS with the open work of the WHOLE session (`compactionOpenWorkGuidance`: what was worked on at any
 point, not only in the latest topic, what of it is unfinished, what the user deferred — carried over from an earlier summary too; no markers,

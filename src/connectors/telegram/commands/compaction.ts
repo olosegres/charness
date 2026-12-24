@@ -430,6 +430,18 @@ export function createCompaction(ports: CompactionPorts) {
     return threadsCompacting.has(keyToString(key));
   }
 
+  /** Topics whose running compaction a person has interrupted: when it then fails, that is their stop and no fault. */
+  const threadsWithStoppedCompaction = new Set<string>();
+
+  /**
+   * @description A person interrupted the topic's agent (`/esc`, `/c`): a compaction that runs now and fails after it is reported as
+   * stopped. The bot's own interrupts (a prompt that walks away from a question, `/sleep`) are not noted. Nothing runs → nothing to note.
+   * Nor is there with a backend that tells a stopped compaction from a failed one itself ({@link AgentAdapter.tellsStoppedCompaction}).
+   */
+  function noteCompactionStoppedByPerson(key: SessionKey): void {
+    if (checkIsThreadCompacting(key) && !getThreadAdapter(key).tellsStoppedCompaction) threadsWithStoppedCompaction.add(keyToString(key));
+  }
+
   /**
    * How many of a topic's conversations have ended ({@link clearThreadCompaction}, every backend's and every way's one place). A
    * compaction lasts minutes, and `/new`, `/quit`, a switch of the backend or a process that died can end its conversation meanwhile;
@@ -508,6 +520,7 @@ export function createCompaction(ports: CompactionPorts) {
       return await readCompactionReport(key, compaction, { isSelfReviewEnabled, checkIsConversationOver });
     } finally {
       threadsCompacting.delete(kStr);
+      threadsWithStoppedCompaction.delete(kStr);
     }
   }
 
@@ -522,7 +535,7 @@ export function createCompaction(ports: CompactionPorts) {
   ): Promise<ThreadCompactionResult> {
     if (!compaction.ok && compaction.isPostponed) return { ok: false, error: compaction.error, isPostponed: true };
     if (checkIsConversationOver()) return conversationOverResult;
-    if (!compaction.ok) return { ok: false, error: compaction.error };
+    if (!compaction.ok) return { ok: false, error: threadsWithStoppedCompaction.has(keyToString(key)) ? t('compact.stopped') : compaction.error };
     const adapter = getThreadAdapter(key);
     const route = getThreadCompactRoute(key);
     const isSummaryEnabled = getState().checkIsCompactSummaryEnabled(key);
@@ -2554,6 +2567,7 @@ export function createCompaction(ports: CompactionPorts) {
     syncAllCompactSelfReviewFlags,
     routeStreamedCompactionSummaryTail,
     clearThreadCompaction,
+    noteCompactionStoppedByPerson,
     clearThreadIdleWork,
     checkIsIdleWorkArmed,
     compactBeforeSleep,

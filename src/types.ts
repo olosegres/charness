@@ -1354,6 +1354,13 @@ export interface AgentAdapter extends EventEmitter {
   readonly streamsCompactionSummary?: boolean;
 
   /**
+   * `true` when the error of {@link compactContext} itself says that the compaction was stopped, if a stop is what ended it (OpenCode 2:
+   * an interrupt may stop only the turn ahead, and the compaction then runs and fails for a reason of its own). Unset: the server's
+   * error does not say, and the bot reads a failure after the person's own interrupt as their stop.
+   */
+  readonly tellsStoppedCompaction?: boolean;
+
+  /**
    * Read the most recent compaction summary text for the live session, or
    * `null` when none is available / the read failed. Used by F2 to lift the
    * appended "Where we stopped" closing section out of the freshly-generated

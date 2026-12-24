@@ -49,6 +49,7 @@ import {
   compactionNoGapsLine,
   compactionSkillsGuidance,
 } from '../opencodePlugin/compactionGuidance';
+import { botSource, getSourceSlice } from './botSource';
 import { createCommandHarness, type CommandHarness } from './commandModuleHarness';
 
 const waitStepMs = 10;
@@ -93,6 +94,7 @@ class StubAdapter extends EventEmitter implements AgentAdapter {
   readonly label = 'Stub';
   isActive = true;
   streamsCompactionSummary = false;
+  tellsStoppedCompaction = false;
   summary: string | null = null;
   summaryReads = 0;
   /** The instruction the last compaction was started with. */
@@ -210,6 +212,7 @@ describe('the self-review section of a compaction summary, through the compactio
     adapter.compactions = 0;
     adapter.isActive = true;
     adapter.streamsCompactionSummary = false;
+    adapter.tellsStoppedCompaction = false;
     adapter.summary = null;
     adapter.summaryReads = 0;
     adapter.lastInstruction = undefined;
@@ -329,6 +332,53 @@ describe('the self-review section of a compaction summary, through the compactio
       compactionEnd.resolve();
       await waitUntil('the completion notice', () => getReplyTexts().length === 2);
       assert.equal(adapter.compactions, 1);
+    });
+  });
+
+  describe('a person interrupts the compaction (`/esc`, `/c`)', () => {
+    const interrupted: CompactionResult = { ok: false, error: enDict['compact.failed'].replace('{reason}', 'Aborted') };
+    const completed: CompactionResult = { ok: true, preTokens: null, postTokens: null };
+
+    /** One `/compact` that ends with `result`, stopped by the person meanwhile when asked; its lines in the topic. */
+    async function getLinesOfCompaction(result: CompactionResult, options: { isStoppedByPerson: boolean }): Promise<string[]> {
+      const repliesBefore = getReplyTexts().length;
+      const compactionEnd = createDeferredFlag();
+      adapter.compactionEnd = compactionEnd.promise;
+      adapter.compactionResult = result;
+      await harness.runCommand('compact');
+      if (options.isStoppedByPerson) compaction.noteCompactionStoppedByPerson(key);
+      compactionEnd.resolve();
+      await waitUntil('the end line', () => getReplyTexts().length === repliesBefore + 2);
+      return getReplyTexts().slice(repliesBefore);
+    }
+
+    it('the topic reads that it was stopped, not that it failed; the next one that fails by itself still says so', async () => {
+      adapter.name = openCodeAdapterName;
+      assert.deepEqual(await getLinesOfCompaction(interrupted, { isStoppedByPerson: true }), [enDict['compact.started'], enDict['compact.stopped']]);
+      assert.deepEqual(await getLinesOfCompaction(interrupted, { isStoppedByPerson: false }), [enDict['compact.started'], interrupted.error]);
+    });
+
+    it('one that was done before the interrupt reached it is reported as done', async () => {
+      adapter.name = openCodeAdapterName;
+      assert.deepEqual(await getLinesOfCompaction(completed, { isStoppedByPerson: true }), [enDict['compact.started'], enDict['compact.done']]);
+    });
+
+    it('a backend that knows how it ended keeps its own answer: the interrupt may have stopped only the turn ahead', async () => {
+      adapter.name = openCodeAdapterName;
+      adapter.tellsStoppedCompaction = true;
+      assert.deepEqual(await getLinesOfCompaction(interrupted, { isStoppedByPerson: true }), [enDict['compact.started'], interrupted.error]);
+    });
+
+    it('an interrupt of an ordinary turn says nothing about a compaction that starts later', async () => {
+      adapter.name = openCodeAdapterName;
+      compaction.noteCompactionStoppedByPerson(key);
+      assert.deepEqual(await getLinesOfCompaction(interrupted, { isStoppedByPerson: false }), [enDict['compact.started'], interrupted.error]);
+    });
+
+    it('only the person\'s own `/esc` and `/c` count: the bot interrupts turns for its own reasons too', () => {
+      assert.match(getSourceSlice('const adapter = getThreadAdapter(key);\n  if (adapter.sendEscape) {', '{ isTalkerAllowed: true });'), /noteCompactionStoppedByPerson\(key\);\n\s*adapter\.sendEscape\(key\);/);
+      assert.match(getSourceSlice("command('c', ", "command('y', "), /noteCompactionStoppedByPerson\(key\);\n\s*adapter\.sendSignal\(key, 'SIGINT'\);/);
+      assert.equal(botSource.match(/noteCompactionStoppedByPerson\(key\)/g)?.length, 2);
     });
   });
 

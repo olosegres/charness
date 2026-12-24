@@ -524,6 +524,7 @@ export const frDict: Record<string, string> = {
 
   'compact.started': '🧹 Compactage du contexte de la session — l\'agent continue à partir du résumé.',
   'compact.still_running': '🧹 Le contexte de la session est encore en cours de compactage.',
+  'compact.stopped': '🧹 Compactage arrêté.',
   'compact.done': '✅ Contexte compacté.',
   'compact.done_tokens': '✅ Contexte compacté : {pre} → {post} tokens.',
   'compact.summaryHeader': '📄 Résumé du compactage :',
@@ -536,7 +537,6 @@ export const frDict: Record<string, string> = {
   'compact.failed': '⚠️ Échec du compactage du contexte de la session : {reason}',
   'compact.busy': '⚠️ L\'agent est occupé pour le moment — relance /compact une fois le tour en cours terminé.',
   'compact.notFinished': '⚠️ Le compactage du contexte n\'est pas terminé après {minutes} minutes. Il peut encore aboutir ; aucun autre message ne suivra.',
-  'compact.stopped': '⏹ Le compactage du contexte a été arrêté.',
   'compact.pluginMissing': 'le plugin Charness du serveur OpenCode ne répond pas',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN FRENCH: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,

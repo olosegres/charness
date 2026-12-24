@@ -524,6 +524,7 @@ export const esDict: Record<string, string> = {
 
   'compact.started': '🧹 Compactando el contexto de la sesión: el agente continúa a partir del resumen.',
   'compact.still_running': '🧹 El contexto de la sesión todavía se está compactando.',
+  'compact.stopped': '🧹 Compactación detenida.',
   'compact.done': '✅ Contexto compactado.',
   'compact.done_tokens': '✅ Contexto compactado: {pre} → {post} tokens.',
   'compact.summaryHeader': '📄 Resumen de la compactación:',
@@ -536,7 +537,6 @@ export const esDict: Record<string, string> = {
   'compact.failed': '⚠️ Error al compactar el contexto de la sesión: {reason}',
   'compact.busy': '⚠️ El agente está ocupado ahora — vuelve a ejecutar /compact cuando termine el turno actual.',
   'compact.notFinished': '⚠️ La compactación del contexto no ha terminado tras {minutes} minutos. Aún puede terminar; no habrá más mensajes.',
-  'compact.stopped': '⏹ Se detuvo la compactación del contexto.',
   'compact.pluginMissing': 'el plugin de Charness del servidor OpenCode no responde',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN SPANISH: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,

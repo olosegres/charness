@@ -528,6 +528,7 @@ export const enDict: Record<string, string> = {
 
   'compact.started': '🧹 Compacting the session context — the agent continues from the summary.',
   'compact.still_running': '🧹 The session context is still being compacted.',
+  'compact.stopped': '🧹 Compaction stopped.',
   'compact.done': '✅ Context compacted.',
   'compact.done_tokens': '✅ Context compacted: {pre} → {post} tokens.',
   'compact.summaryHeader': '📄 Compaction summary:',
@@ -540,7 +541,6 @@ export const enDict: Record<string, string> = {
   'compact.failed': '⚠️ Failed to compact the session context: {reason}',
   'compact.busy': '⚠️ The agent is busy right now — run /compact again once the current turn finishes.',
   'compact.notFinished': '⚠️ The context compaction has not finished after {minutes} minutes. It may still finish; no further message will follow.',
-  'compact.stopped': '⏹ The context compaction was stopped.',
   'compact.pluginMissing': 'the Charness plugin of the OpenCode server does not answer',
   // Agent-facing (appended to the compaction prompt); English instructions, but
   // the "IN <language>" directive is baked per locale like the schedule.* templates.

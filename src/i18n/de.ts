@@ -524,6 +524,7 @@ export const deDict: Record<string, string> = {
 
   'compact.started': '🧹 Der Session-Kontext wird komprimiert — der Agent macht mit der Zusammenfassung weiter.',
   'compact.still_running': '🧹 Der Session-Kontext wird noch komprimiert.',
+  'compact.stopped': '🧹 Komprimierung gestoppt.',
   'compact.done': '✅ Kontext komprimiert.',
   'compact.done_tokens': '✅ Kontext komprimiert: {pre} → {post} Tokens.',
   'compact.summaryHeader': '📄 Zusammenfassung der Komprimierung:',
@@ -536,7 +537,6 @@ export const deDict: Record<string, string> = {
   'compact.failed': '⚠️ Session-Kontext konnte nicht komprimiert werden: {reason}',
   'compact.busy': '⚠️ Der Agent ist gerade beschäftigt — führe /compact erneut aus, sobald der aktuelle Vorgang fertig ist.',
   'compact.notFinished': '⚠️ Die Komprimierung des Kontexts ist nach {minutes} Minuten nicht abgeschlossen. Sie kann noch fertig werden; es folgt keine weitere Nachricht.',
-  'compact.stopped': '⏹ Die Komprimierung des Kontexts wurde gestoppt.',
   'compact.pluginMissing': 'das Charness-Plugin des OpenCode-Servers antwortet nicht',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN GERMAN: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,

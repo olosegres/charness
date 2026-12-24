@@ -524,6 +524,7 @@ export const jaDict: Record<string, string> = {
 
   'compact.started': '🧹 セッションのコンテキストを圧縮中 — エージェントは要約から続行します。',
   'compact.still_running': '🧹 セッションのコンテキストはまだ圧縮中です。',
+  'compact.stopped': '🧹 圧縮を停止しました。',
   'compact.done': '✅ コンテキストを圧縮しました。',
   'compact.done_tokens': '✅ コンテキストを圧縮しました: {pre} → {post} トークン。',
   'compact.summaryHeader': '📄 圧縮の要約:',
@@ -536,7 +537,6 @@ export const jaDict: Record<string, string> = {
   'compact.failed': '⚠️ セッションのコンテキスト圧縮に失敗: {reason}',
   'compact.busy': '⚠️ エージェントは処理中です。現在のターンが終わってから /compact を再実行してください。',
   'compact.notFinished': '⚠️ コンテキストの圧縮は{minutes}分たっても完了していません。この後完了する可能性はありますが、追加の通知はありません。',
-  'compact.stopped': '⏹ コンテキストの圧縮を停止しました。',
   'compact.pluginMissing': 'OpenCode サーバーの Charness プラグインが応答しません',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN JAPANESE: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,

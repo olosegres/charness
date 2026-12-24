@@ -7632,6 +7632,7 @@ const {
   narrateRecoveredCompaction,
   routeStreamedCompactionSummaryTail,
   clearThreadCompaction,
+  noteCompactionStoppedByPerson,
   clearThreadIdleWork,
   checkIsIdleWorkArmed,
   compactBeforeSleep,
@@ -13125,6 +13126,7 @@ command('c', async (_ctx, key) => {
   cancelConversationRequest(key);
   markNeedsNewMessage(key);
   try {
+    noteCompactionStoppedByPerson(key);
     adapter.sendSignal(key, 'SIGINT');
   } catch (e) {
     // A backend that cannot take the signal yet says so: the command is never silent.
@@ -13224,6 +13226,7 @@ command(escapeCommandNames, async (ctx, key) => {
     // re-found at every reattach; a Claude stream-json one is denied), then the turn is stopped — neither waits for Telegram. Only
     // then the question's buttons are retired, as when a prompt walks away from it (that edit goes through the send pacer).
     adapter.rejectQuestion?.(key);
+    noteCompactionStoppedByPerson(key);
     adapter.sendEscape(key);
     // What a tool server asked ends too, also when no session is up to be interrupted.
     toolRequests.endRequests(key);

@@ -266,6 +266,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   readonly isStartTextTakenOnFreshStart = true;
   /** A compaction's summary reaches the topic as it is written. */
   readonly streamsCompactionSummary = true;
+  readonly tellsStoppedCompaction = true;
   private readonly server: OpenCodeV2Server;
   private readonly refusedAccountName: string | undefined;
   private readonly env: NodeJS.ProcessEnv;

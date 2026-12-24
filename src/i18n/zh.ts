@@ -524,6 +524,7 @@ export const zhDict: Record<string, string> = {
 
   'compact.started': '🧹 正在压缩会话上下文 — 代理将基于摘要继续。',
   'compact.still_running': '🧹 会话上下文仍在压缩中。',
+  'compact.stopped': '🧹 已停止压缩。',
   'compact.done': '✅ 上下文已压缩。',
   'compact.done_tokens': '✅ 上下文已压缩：{pre} → {post} tokens。',
   'compact.summaryHeader': '📄 压缩摘要：',
@@ -536,7 +537,6 @@ export const zhDict: Record<string, string> = {
   'compact.failed': '⚠️ 压缩会话上下文失败：{reason}',
   'compact.busy': '⚠️ 代理正忙——请在当前回合结束后再次运行 /compact。',
   'compact.notFinished': '⚠️ 上下文压缩 {minutes} 分钟后仍未完成。它仍可能完成；不会再有后续消息。',
-  'compact.stopped': '⏹ 上下文压缩已停止。',
   'compact.pluginMissing': 'OpenCode 服务器的 Charness 插件没有响应',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN CHINESE: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,

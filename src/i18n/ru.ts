@@ -528,6 +528,7 @@ export const ruDict: Record<string, string> = {
 
   'compact.started': '🧹 Сжимаю контекст сессии — агент продолжит с краткой выжимки.',
   'compact.still_running': '🧹 Контекст сессии ещё сжимается.',
+  'compact.stopped': '🧹 Сжатие остановлено.',
   'compact.done': '✅ Контекст сжат.',
   'compact.done_tokens': '✅ Контекст сжат: {pre} → {post} токенов.',
   'compact.summaryHeader': '📄 Выжимка после сжатия:',
@@ -540,7 +541,6 @@ export const ruDict: Record<string, string> = {
   'compact.failed': '⚠️ Не удалось сжать контекст сессии: {reason}',
   'compact.busy': '⚠️ Агент сейчас занят — запусти /compact снова, когда текущий ход завершится.',
   'compact.notFinished': '⚠️ Сжатие контекста не завершилось за {minutes} минут. Оно ещё может завершиться; других сообщений не будет.',
-  'compact.stopped': '⏹ Сжатие контекста остановлено.',
   'compact.pluginMissing': 'плагин Charness сервера OpenCode не отвечает',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN RUSSIAN: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,

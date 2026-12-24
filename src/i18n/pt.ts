@@ -524,6 +524,7 @@ export const ptDict: Record<string, string> = {
 
   'compact.started': '🧹 A compactar o contexto da sessão — o agente continua a partir do resumo.',
   'compact.still_running': '🧹 O contexto da sessão ainda está a ser compactado.',
+  'compact.stopped': '🧹 Compactação interrompida.',
   'compact.done': '✅ Contexto compactado.',
   'compact.done_tokens': '✅ Contexto compactado: {pre} → {post} tokens.',
   'compact.summaryHeader': '📄 Resumo da compactação:',
@@ -536,7 +537,6 @@ export const ptDict: Record<string, string> = {
   'compact.failed': '⚠️ Falha ao compactar o contexto da sessão: {reason}',
   'compact.busy': '⚠️ O agente está ocupado agora — execute /compact de novo quando o turno atual terminar.',
   'compact.notFinished': '⚠️ A compactação do contexto não terminou após {minutes} minutos. Ela ainda pode terminar; não haverá outra mensagem.',
-  'compact.stopped': '⏹ A compactação do contexto foi interrompida.',
   'compact.pluginMissing': 'o plugin do Charness no servidor OpenCode não responde',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN PORTUGUESE: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,
