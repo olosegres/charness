@@ -110,6 +110,8 @@ const deferredCompactionPollMs = 3_000;
 interface ThreadCompactionResult {
   ok: boolean;
   error?: string;
+  /** The backend put the compaction off and told the topic why: its one reply comes when it is taken up ({@link CompactionResult}). */
+  isPostponed?: boolean;
   /**
    * The full compaction summary to post into the topic, marker-stripped and ready
    * to send, or `null` when it must not be posted (the setting is off, the backend
@@ -475,7 +477,7 @@ export function createCompaction(ports: CompactionPorts) {
 
   /** @description What the topic is told about a finished compaction: its outcome, and what of its summary is posted. */
   async function readCompactionReport(key: SessionKey, compaction: CompactionResult, isSelfReviewEnabled: boolean): Promise<ThreadCompactionResult> {
-    if (!compaction.ok) return { ok: false, error: compaction.error };
+    if (!compaction.ok) return { ok: false, error: compaction.error, isPostponed: compaction.isPostponed };
     const adapter = getThreadAdapter(key);
     const route = getThreadCompactRoute(key);
     const isSummaryEnabled = getState().checkIsCompactSummaryEnabled(key);
@@ -531,8 +533,8 @@ export function createCompaction(ports: CompactionPorts) {
   }
 
   /**
-   * @description A compaction asked for before the bot restarted, and ending now (the adapters' `compactionRecovered`): the
-   * topic was told it started, so it is told how it ends.
+   * @description A compaction asked for before the bot restarted, or put off, and ending now (the adapters'
+   * `compactionRecovered`): the topic was told it started, so it is told how it ends.
    */
   async function narrateRecoveredCompaction(key: SessionKey, outcome: Promise<CompactionResult>): Promise<void> {
     const kStr = keyToString(key);
@@ -549,6 +551,10 @@ export function createCompaction(ports: CompactionPorts) {
   }
 
   async function tellNarratedCompactionResult(key: SessionKey, result: ThreadCompactionResult, { isNarrated, logTag }: { isNarrated: boolean; logTag: string }): Promise<void> {
+    if (result.isPostponed) {
+      console.log(`[${logTag}] ${keyToString(key)} compaction put off: ${result.error}`);
+      return;
+    }
     if (!result.ok) {
       console.warn(`[${logTag}] ${keyToString(key)} compaction failed: ${result.error ?? 'unknown'}`);
       // Always surfaced, even on the drain, which used to only log: having just

@@ -1007,11 +1007,13 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           return t('compact.failed', { reason: t('compact.pluginMissing') });
         case 'stopped':
           return t('compact.stopped');
+        case 'postponed':
+          return t('agent.serverUnavailableNotice', { label: this.label });
         case 'notFinished':
           return t('compact.notFinished');
       }
     });
-    return { ok: false, error };
+    return { ok: false, error, ...(outcome.kind === 'postponed' ? { isPostponed: true } : {}) };
   }
 
   /** The plugin's ping: with it the server runs the compaction hook, which adds the standing guidance itself. */

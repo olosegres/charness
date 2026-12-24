@@ -13,6 +13,9 @@
  * Only a compaction that failed is reported as failed; with no end for 15 minutes it is «not finished». A call with no answer is no
  * failure: it is made again. One the server refuses for good, such as the topic's model ahead of it, is.
  *
+ * A server that is gone for good puts the compaction off: it stays saved, its caller is let go without an end, and the session's
+ * next resume takes it up with its full time.
+ *
  * It waits while another compaction runs or is pending: an instruction reaches only the compaction it was sent with.
  */
 
@@ -37,7 +40,6 @@ export interface OpenCodeV2SavedCompaction {
   /** The id the newest attempt was asked under. */
   id: string;
   instruction?: string;
-  admittedAt: number;
   /** 0 for the first. */
   attempt: number;
   /** The bot asked for a stop of the session's turn since this attempt was last sent. */
@@ -49,6 +51,8 @@ export type OpenCodeV2CompactionOutcome =
   | { kind: 'failed'; reason: string }
   | { kind: 'pluginMissing' }
   | { kind: 'stopped' }
+  /** The server is gone: how it ends is told once the session is taken up again. */
+  | { kind: 'postponed' }
   | { kind: 'notFinished' };
 
 /** What the server holds under a compaction's id. */
@@ -81,7 +85,8 @@ type CompactionSignal =
   | { kind: 'check' }
   | { kind: 'resend'; id: string }
   | { kind: 'deadline' }
-  | { kind: 'stopped' };
+  /** It is no longer waited for: {@link OpenCodeV2Compaction.stop}, {@link OpenCodeV2Compaction.release}. */
+  | { kind: 'left' };
 
 /** Did the server refuse for good what goes ahead of the plugin's call, such as the topic's model? The plugin's own refusals are its answers. */
 function checkIsRefusedAheadOfCall(error: unknown): error is OpenCodeV2HttpError {
@@ -90,6 +95,8 @@ function checkIsRefusedAheadOfCall(error: unknown): error is OpenCodeV2HttpError
 
 export class OpenCodeV2Compaction {
   private saved: OpenCodeV2SavedCompaction | null = null;
+  /** What the one waited for came to when it is left without an end. */
+  private leftOutcome: OpenCodeV2CompactionOutcome = { kind: 'stopped' };
   /** Every id the bot asked under: the end of one that is no longer waited for is still the bot's. */
   private readonly ownIds = new Set<string>();
   /** The compaction the events show as running; `id` is `null` for the server's own. */
@@ -118,7 +125,7 @@ export class OpenCodeV2Compaction {
 
   /** @description Compact the session; resolves when it is over. One at a time: {@link checkIsPending} says so. */
   request(sessionId: string, instruction: string | undefined): Promise<OpenCodeV2CompactionOutcome> {
-    this.begin({ sessionId, id: this.ports.createId(), ...(instruction === undefined ? {} : { instruction }), admittedAt: Date.now(), attempt: 0 });
+    this.begin({ sessionId, id: this.ports.createId(), ...(instruction === undefined ? {} : { instruction }), attempt: 0 });
     this.isToSend = true;
     return this.follow();
   }
@@ -196,21 +203,24 @@ export class OpenCodeV2Compaction {
     if (this.saved) this.push({ kind: 'check' });
   }
 
-  /** @description The server is gone for good: the compaction stays saved, for the session's next resume. */
+  /** @description The server is gone for good: the compaction is put off, saved for the session's next resume. */
   release(): void {
-    if (!this.saved) return;
-    this.saved = null;
-    this.push({ kind: 'stopped' });
+    if (this.saved) this.leave({ kind: 'postponed' });
   }
 
   /** @description The session is being left: the compaction is given up, and taken off the server if it still waits. */
   stop(): void {
     const { saved } = this;
     if (!saved) return;
-    this.saved = null;
     this.ports.save(null);
     this.ports.abandon(saved.id);
-    this.push({ kind: 'stopped' });
+    this.leave({ kind: 'stopped' });
+  }
+
+  private leave(outcome: OpenCodeV2CompactionOutcome): void {
+    this.saved = null;
+    this.leftOutcome = outcome;
+    this.push({ kind: 'left' });
   }
 
   // — Following the pending one —
@@ -226,13 +236,12 @@ export class OpenCodeV2Compaction {
   }
 
   private async follow(): Promise<OpenCodeV2CompactionOutcome> {
-    const remainingMs = (this.saved?.admittedAt ?? 0) + this.deadlineMs - Date.now();
-    const deadlineTimer = setTimeout(() => this.push({ kind: 'deadline' }), Math.max(0, remainingMs));
+    const deadlineTimer = setTimeout(() => this.push({ kind: 'deadline' }), this.deadlineMs);
     deadlineTimer.unref();
     let outcome: OpenCodeV2CompactionOutcome | null = null;
     while (outcome === null) outcome = await this.takeStep();
     clearTimeout(deadlineTimer);
-    // Nothing left to forget after a stop, and a released one stays saved.
+    // Nothing left to forget after a stop, and one put off stays saved.
     if (this.saved) {
       this.saved = null;
       this.ports.save(null);
@@ -241,7 +250,7 @@ export class OpenCodeV2Compaction {
   }
 
   private async takeStep(): Promise<OpenCodeV2CompactionOutcome | null> {
-    if (!this.saved) return { kind: 'stopped' };
+    if (!this.saved) return this.leftOutcome;
     // Signals first: a stop or an end that is in already decides before anything more is asked.
     if (this.signals.length === 0 && this.isToSend && this.running === null && this.blockingId === null) return this.send(this.saved);
     const signal = await this.takeSignal();
@@ -288,10 +297,10 @@ export class OpenCodeV2Compaction {
 
   private async handle(signal: CompactionSignal): Promise<OpenCodeV2CompactionOutcome | null> {
     const { saved } = this;
-    if (!saved) return { kind: 'stopped' };
+    if (!saved) return this.leftOutcome;
     switch (signal.kind) {
-      case 'stopped':
-        return { kind: 'stopped' };
+      case 'left':
+        return this.leftOutcome;
       case 'ended':
         if (signal.id === saved.id) return { kind: 'done' };
         this.blockingId = null;
@@ -308,6 +317,7 @@ export class OpenCodeV2Compaction {
         return this.blockingId === null ? this.checkOwn(saved) : this.checkBlocking(this.blockingId);
       case 'deadline': {
         const view = await this.ports.read(saved.id).catch(() => null);
+        if (this.saved !== saved) return null;
         return view?.message?.status === 'completed' ? { kind: 'done' } : { kind: 'notFinished' };
       }
     }
@@ -381,8 +391,8 @@ export class OpenCodeV2Compaction {
   }
 
   private push(signal: CompactionSignal): void {
-    // With nothing waited for there is nobody to read it; a stop is told after the compaction is already given up.
-    if (!this.saved && signal.kind !== 'stopped') return;
+    // With nothing waited for there is nobody to read it, but for the word that it was left.
+    if (!this.saved && signal.kind !== 'left') return;
     this.signals.push(signal);
     this.wake?.();
     this.wake = null;

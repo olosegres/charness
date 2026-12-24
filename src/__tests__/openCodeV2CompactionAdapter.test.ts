@@ -10,6 +10,7 @@ import type { CompactionResult } from '../types';
 import {
   adapter,
   createAdapter,
+  createCrashingAdapter,
   deliver,
   emit,
   endTurn,
@@ -279,7 +280,7 @@ describe('OpenCode 2 compaction in the backend', () => {
     createAdapter({ pluginRetry });
     const { sessionId, messageId } = await setAsideByEsc();
     await adapter.stopSessionForResume(key);
-    promptStore().saveCompaction(key, { sessionId, id: 'msg_waits', admittedAt: Date.now(), attempt: 0 });
+    promptStore().saveCompaction(key, { sessionId, id: 'msg_waits', attempt: 0 });
     fake.inbox.push({ id: 'msg_waits', sessionID: sessionId, text: '', resume: true, type: 'compaction' });
     createAdapter({ pluginRetry });
     await adapter.resumeSession(key, folder, sessionId);
@@ -411,7 +412,7 @@ describe('OpenCode 2 compaction in the backend', () => {
     const sessionId = await start();
     await adapter.stopSessionAndWait(key);
     const id = 'msg_saved_compaction';
-    promptStore().saveCompaction(key, { sessionId, id, instruction: 'keep the plan', admittedAt: Date.now(), attempt: 0 });
+    promptStore().saveCompaction(key, { sessionId, id, instruction: 'keep the plan', attempt: 0 });
     prepare(sessionId, id);
     createAdapter({ pluginRetry });
     const results: CompactionResult[] = [];
@@ -446,11 +447,39 @@ describe('OpenCode 2 compaction in the backend', () => {
     assert.equal(promptStore().loadCompaction(key)?.attempt, 1);
   });
 
+  test('a server that stays down puts the compaction off: the one «unavailable» line, no «stopped», and one reply after the next resume', async () => {
+    const { crash } = createCrashingAdapter({ pluginRetry });
+    const recovered: CompactionResult[] = [];
+    adapter.on('compactionRecovered', (_topic: unknown, outcome: Promise<CompactionResult>) => void outcome.then((result) => recovered.push(result)));
+    const sessionId = await start();
+    const followed = compact('keep the plan');
+    const id = await waitForCompactCall();
+    runCompaction(sessionId, id);
+    await sleep(waitStepMs * 5);
+    crash()();
+    await waitUntil(() => followed.results.length === 1, 'the caller is let go');
+    assert.deepEqual(followed.results.map((result) => !result.ok && result.isPostponed), [true]);
+    assert.deepEqual(getTexts(), [t('agent.serverUnavailableNotice', { label: 'OpenCode' })]);
+    assert.equal(promptStore().loadCompaction(key)?.id, id);
+
+    // The server it ran on is gone: its message says «running» for good.
+    fake.activeSessionIds.delete(sessionId);
+    await adapter.resumeSession(key, folder, sessionId);
+    const second = await waitForCompactCall(2);
+    assert.notEqual(second, id);
+    assert.equal(getCompactCalls()[1].input.instruction, 'keep the plan');
+    runCompaction(sessionId, second);
+    completeCompaction(sessionId, second, 'summary');
+    await waitUntil(() => recovered.length === 1, 'the one reply');
+    assert.equal(recovered[0].ok, true);
+    assert.equal(followed.results.length, 1);
+  });
+
   test('a topic that leaves for another conversation forgets the compaction of the one it left', async () => {
     createAdapter({ pluginRetry });
     const sessionId = await start();
     await adapter.stopSessionAndWait(key);
-    promptStore().saveCompaction(key, { sessionId, id: 'msg_left', admittedAt: Date.now(), attempt: 0 });
+    promptStore().saveCompaction(key, { sessionId, id: 'msg_left', attempt: 0 });
     await start();
     assert.equal(promptStore().loadCompaction(key), null);
     await waitUntil(() => fake.requests.some((request) => request.method === 'DELETE' && request.path === `/api/session/${sessionId}/inbox/msg_left`), 'taken off the server');

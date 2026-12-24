@@ -36,6 +36,8 @@ function createFake(deadlineMs?: number) {
     abandoned: [] as string[],
     outcomes: [] as OpenCodeV2CompactionOutcome[],
     idCount: 0,
+    /** How long a read of the server takes. */
+    readDelayMs: 0,
   };
   const ports: OpenCodeV2CompactionPorts = {
     async send(id, instruction) {
@@ -44,7 +46,10 @@ function createFake(deadlineMs?: number) {
       if (answer instanceof Error) throw answer;
       return answer;
     },
-    read: async (id) => fake.views.get(id) ?? nowhere,
+    read: async (id) => {
+      if (fake.readDelayMs > 0) await wait(fake.readDelayMs);
+      return fake.views.get(id) ?? nowhere;
+    },
     save: (saved) => {
       fake.saved = saved;
     },
@@ -280,6 +285,38 @@ describe('OpenCode 2 compaction: a session that is left, and no end at all', () 
     assert.deepEqual(fake.outcomes, [{ kind: 'stopped' }]);
   });
 
+  it('is put off when the server is gone for good: kept saved, and taken up later with its full time', async () => {
+    const { fake, compaction, follow, getSentIds } = createFake(60);
+    follow(compaction.request('ses_1', 'keep the plan'));
+    await settle();
+    compaction.release();
+    await settle();
+    assert.deepEqual(fake.outcomes, [{ kind: 'postponed' }]);
+    assert.deepEqual(fake.abandoned, []);
+    const kept = fake.saved;
+    assert.equal(kept?.id, 'msg_1');
+
+    // Longer than its time later.
+    await wait(80);
+    const later = createFake(60);
+    if (kept) later.follow(later.compaction.resume(kept));
+    await settle();
+    assert.deepEqual(later.fake.outcomes, []);
+    assert.deepEqual(later.getSentIds(), ['msg_1']);
+    assert.deepEqual(getSentIds(), ['msg_1']);
+  });
+
+  it('is put off, not «not finished», when the server goes while its time is up', async () => {
+    const { fake, compaction, follow } = createFake(30);
+    fake.readDelayMs = 40;
+    follow(compaction.request('ses_1', undefined));
+    await wait(50);
+    compaction.release();
+    await wait(60);
+    assert.deepEqual(fake.outcomes, [{ kind: 'postponed' }]);
+    assert.equal(fake.saved?.id, 'msg_1');
+  });
+
   it('is «not finished» after its time, once; a later end is still the bot\'s and reports nothing', async () => {
     const { fake, compaction, follow } = createFake(30);
     follow(compaction.request('ses_1', undefined));
@@ -304,12 +341,12 @@ describe('OpenCode 2 compaction: a session that is left, and no end at all', () 
 });
 
 describe('OpenCode 2 compaction: taken up from the saved record', () => {
-  const saved: OpenCodeV2SavedCompaction = { sessionId: 'ses_1', id: 'msg_saved', instruction: 'keep the plan', admittedAt: Date.now(), attempt: 0 };
+  const saved: OpenCodeV2SavedCompaction = { sessionId: 'ses_1', id: 'msg_saved', instruction: 'keep the plan', attempt: 0 };
 
   async function takeUp(view: OpenCodeV2CompactionView, overrides: Partial<OpenCodeV2SavedCompaction> = {}) {
     const fake = createFake();
     fake.fake.views.set('msg_saved', view);
-    fake.follow(fake.compaction.resume({ ...saved, admittedAt: Date.now(), ...overrides }));
+    fake.follow(fake.compaction.resume({ ...saved, ...overrides }));
     await settle();
     return fake;
   }
@@ -388,7 +425,7 @@ describe('OpenCode 2 compaction: taken up from the saved record', () => {
       createId: () => 'msg_new',
       getRetryDelayMs: () => 1,
     });
-    void compaction.resume({ ...saved, admittedAt: Date.now() }).then((outcome) => outcomes.push(outcome));
+    void compaction.resume(saved).then((outcome) => outcomes.push(outcome));
     await settle();
     assert.deepEqual(outcomes, [{ kind: 'done' }]);
     assert.equal(sent.length, 0);

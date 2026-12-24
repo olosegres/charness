@@ -43,7 +43,7 @@ function checkIsSavedChild(value: unknown): value is OpenCodeV2SavedWork['runnin
 }
 
 function checkIsSavedCompaction(value: unknown): value is OpenCodeV2SavedCompaction {
-  return checkIsRecord(value) && typeof value.sessionId === 'string' && typeof value.id === 'string' && typeof value.admittedAt === 'number'
+  return checkIsRecord(value) && typeof value.sessionId === 'string' && typeof value.id === 'string'
     && typeof value.attempt === 'number' && (value.instruction === undefined || typeof value.instruction === 'string')
     && (value.isStopAsked === undefined || typeof value.isStopAsked === 'boolean');
 }
