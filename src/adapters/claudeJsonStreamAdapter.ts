@@ -1854,8 +1854,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // the typing indicator drops immediately. If output resumes, a delta re-arms
     // busy; if a `result` does arrive, `handleTurnEnd` is a harmless no-op.
     session.isBusy = false;
-    // The aborted turn's marks are void. (The marker the CLI writes AFTER the interrupt request is no echo of anything queued either, but
-    // it arrives after this and may still mark an entry: the next turn's `init` forgets that mark.)
+    // The aborted turn's marks are void. (The marker the CLI writes after the interrupt request is no echo, so it marks nothing.)
     session.unconsumedInputs = getInputsWithoutEchoMarks(session.unconsumedInputs);
     // The person stopped the turn: no reminder for a message it took in.
     session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();

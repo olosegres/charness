@@ -36,11 +36,14 @@ const leadingReminderRe = new RegExp(`^${reminderOpening}[\\s\\S]*?${reminderClo
 const wholeEntryTagPattern = [...injectedTagNames, ...commandTagNames, shellInputTag].join('|');
 const leadingBlockRe = new RegExp(`^\\s*<(${wholeEntryTagPattern})>([\\s\\S]*?)</\\1>`);
 
+/** How the marker the CLI writes for an interrupted turn begins (`[Request interrupted by user]`, `… by user for tool use]`). */
+export const interruptMarkerPrefix = '[Request interrupted';
+
 /** Untagged entries the CLI writes itself. */
 const injectedTextPrefixes = [
   'Base directory for this skill:', // the body of a skill the CLI loaded
   'Caveat: The messages below', // the caveat of CLI versions that wrote it without a tag
-  '[Request interrupted', // the marker of a turn the user interrupted
+  interruptMarkerPrefix,
 ];
 
 /**

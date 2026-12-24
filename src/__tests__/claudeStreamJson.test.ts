@@ -192,9 +192,20 @@ describe('classifyClaudeStreamMessage — real captured events', () => {
     assert.deepEqual(classify(mergedEcho), [{ kind: 'userEcho', text: 'TEXTONLY-A\nTEXTONLY-B\nTEXTONLY-C' }]);
   });
 
-  it('the CLI\'s own interrupt marker (array content, no isReplay) is an echo with no text: it matches nothing we wrote', () => {
-    const marker = { type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } };
-    assert.deepEqual(classify(marker), [{ kind: 'userEcho', text: null }]);
+  it('the CLI\'s own interrupt marker (a text block, no isReplay: measured on 2.1.358) is no echo of ours', () => {
+    for (const text of ['[Request interrupted by user]', '[Request interrupted by user for tool use]']) {
+      const marker = { type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text }] } };
+      assert.deepEqual(classify(marker), [], text);
+    }
+  });
+
+  it('a message of ours that quotes the interrupt marker is still an echo, and so is one in blocks the marker does not open', () => {
+    const quoting = { type: 'user', isReplay: true, parent_tool_use_id: null, message: { role: 'user', content: '[Request interrupted by user] - why did it say that?' } };
+    assert.deepEqual(classify(quoting), [{ kind: 'userEcho', text: '[Request interrupted by user] - why did it say that?' }]);
+    const inBlocks = { type: 'user', isReplay: true, parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } };
+    assert.deepEqual(classify(inBlocks), [{ kind: 'userEcho', text: null }], 'the replay stamp outranks the text');
+    const unstamped = { type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: 'the request' }] } };
+    assert.deepEqual(classify(unstamped), [{ kind: 'userEcho', text: null }]);
   });
 
   it('user lines the CLI produced itself are not echoes of our input (shapes from live stdout logs)', () => {

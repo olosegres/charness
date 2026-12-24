@@ -18,6 +18,7 @@
 import type { AgentAuthErrorReason } from '../types';
 import type { ScheduledWakeupSource } from './claudeScheduledJobs';
 import { checkIsRecord } from './checkIsRecord';
+import { interruptMarkerPrefix } from './claudeUserEntry';
 
 /**
  * @description Newline-delimited-JSON reader with partial-line buffering. The
@@ -186,15 +187,30 @@ export function getClaudeAuthErrorCodeReason(code: string | null): AgentAuthErro
  * our echo marks a message still waiting mid-turn as taken in (live
  * `stdout.jsonl` logs): `isSynthetic` lines (a skill being loaded, the summary
  * that opens a compacted session, `isReplay:false`), a sub-agent's own prompt
- * and markers (`parent_tool_use_id` set), and a replayed background-task
- * notification (`origin` set). Only POSITIVE evidence excludes a line, so a CLI
+ * and markers (`parent_tool_use_id` set), a replayed background-task
+ * notification (`origin` set), and the marker of an interrupted turn
+ * ({@link checkIsInterruptMarker}). Only POSITIVE evidence excludes a line, so a CLI
  * that stamps none of these fields keeps counting every echo rather than none.
  */
 function checkIsOwnInputEcho(msg: Record<string, unknown>): boolean {
   return msg.parent_tool_use_id == null
     && msg.isSynthetic !== true
     && msg.isReplay !== false
-    && msg.origin === undefined;
+    && msg.origin === undefined
+    && !checkIsInterruptMarker(msg);
+}
+
+/**
+ * @description Whether a `user` line is the CLI's own `[Request interrupted by user]`. It carries none of the fields that tell the
+ * other lines of the CLI's own (measured on 2.1.358), so its text does: a text BLOCK and no `isReplay`, where our echo is a plain
+ * string with `isReplay: true` — a message in which a person quotes the marker stays an echo. Counted as one, it was taken for the
+ * message written right after the interrupt, which the aborted turn's `result`, 2 ms later, then dropped from the queue.
+ */
+function checkIsInterruptMarker(msg: Record<string, unknown>): boolean {
+  const content = checkIsRecord(msg.message) ? msg.message.content : undefined;
+  return msg.isReplay !== true
+    && Array.isArray(content)
+    && content.some((block) => checkIsRecord(block) && block.type === 'text' && typeof block.text === 'string' && block.text.startsWith(interruptMarkerPrefix));
 }
 
 /**

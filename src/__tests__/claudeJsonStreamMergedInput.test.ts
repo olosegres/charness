@@ -13,7 +13,8 @@
  *   - a user line that is not an echo of anything written (the CLI's own `[Request interrupted…]` marker) takes nothing in;
  *   - input the CLI never echoes holds a turn-less process only briefly (`unconsumedInputGraceMs`) — never for good — and
  *     a running turn still holds it as before;
- *   - the failed-turn reconciliation stays: an error `result` forgets the queue;
+ *   - an error `result` keeps the queue: the CLI runs it as its next turn — also the one that ends an interrupted turn, whose
+ *     marker line stands for nothing the bot wrote;
  *   - an echo nothing here can match (a "phantom": the CLI changed the text, an array-shaped content) is a message the turn that
  *     echoed it took in: it is dropped at that turn's end, so the two readers that decide AT a turn end (the claude-per-turn stop,
  *     a deferred account switch) are not held off by it for good. A turn that carried no echo of ours (a finished task's
@@ -245,8 +246,7 @@ describe('json-stream adapter — the turn-end readers are neither held for good
     const { adapter, session } = createAdapter();
     const workingAtTurnEnds = recordWorkingAtTurnEnds(adapter);
     await adapter.sendInputAndWait(key, 'M, queued behind the turn');
-    // The CLI's own interrupt marker: array content, so no text, while M is listed — an unmatched line that is not an echo of M.
-    adapter['onStdout'](session, interruptMarkerFrame);
+    adapter['onStdout'](session, unrecognisedEchoFrame); // a line in a shape nothing matches, while M is listed: counted against M
     // M is taken in (matched) later in the same turn — NO turn-start frame between the steps, so what keeps N is the tie of the mark to
     // M (which leaves with M), not a reset; the user writes N meanwhile.
     adapter['onStdout'](session, echoFrame('M, queued behind the turn'));
@@ -259,13 +259,13 @@ describe('json-stream adapter — the turn-end readers are neither held for good
   it('an unmatched line of a turn that never reports a result is forgotten when the next turn starts: it does not drop a real message at the next turn end (review)', async () => {
     const { adapter, session } = createAdapter();
     await adapter.sendInputAndWait(key, 'M, queued behind an aborted turn');
-    adapter['onStdout'](session, interruptMarkerFrame); // the aborted turn: no `result` follows
+    adapter['onStdout'](session, unrecognisedEchoFrame); // the aborted turn: no `result` follows
     adapter['onStdout'](session, initFrame);            // the next turn starts
     adapter['onStdout'](session, resultFrame());        // a turn with no echo of ours
     assert.deepEqual(session.unconsumedInputs.map((pending) => pending.text), ['M, queued behind an aborted turn']);
   });
 
-  it('an interrupt forgets what the aborted turn marked: the marker that follows it is not an echo of anything queued (review)', async () => {
+  it('an interrupt forgets what the aborted turn marked (review)', async () => {
     const { adapter, session } = createAdapter();
     await adapter.sendInputAndWait(key, 'M, queued behind the turn');
     adapter['onStdout'](session, unrecognisedEchoFrame); // marks M for the end of this turn
@@ -286,16 +286,39 @@ describe('json-stream adapter — the turn-end readers are neither held for good
     assert.deepEqual(workingAtTurnEnds, [false], 'the claude-per-turn stop is not held off for the 30 s of a grace nothing re-asks after');
   });
 
-  it('/esc, then the marker the CLI writes AFTER it, then the next turn: the marker\'s mark is forgotten at that turn\'s start, so its own unmatched echo drops one entry, not two (review)', async () => {
+  it('/esc, then the marker the CLI writes after it, then the next turn: the marker marks nothing, so that turn\'s own unmatched echo drops one entry, not two (review)', async () => {
     const { adapter, session } = createAdapter();
     await adapter.sendInputAndWait(key, 'M, queued behind the aborted turn');
     await adapter.sendInputAndWait(key, 'N, queued behind it too');
     adapter.sendEscape(key);
-    adapter['onStdout'](session, interruptMarkerFrame); // arrives after the interrupt request: marks M
-    adapter['onStdout'](session, initFrame);             // M's turn opens: the marker's mark is void
-    adapter['onStdout'](session, unrecognisedEchoFrame); // M taken in, in a shape nothing matches: marks M again — the oldest unmarked
+    adapter['onStdout'](session, interruptMarkerFrame);
+    adapter['onStdout'](session, initFrame);             // M's turn opens
+    adapter['onStdout'](session, unrecognisedEchoFrame); // M taken in, in a shape nothing matches: marks M, the oldest unmarked
     adapter['onStdout'](session, resultFrame());
     assert.deepEqual(session.unconsumedInputs.map((pending) => pending.text), ['N, queued behind it too']);
+  });
+
+  it('REGRESSION: a message written right after an interrupt outlives the aborted turn: the marker, then the turn\'s error `result`, then its own turn (the order measured on 2.1.358)', async () => {
+    const { adapter, session } = createAdapter();
+    const workingAtTurnEnds = recordWorkingAtTurnEnds(adapter);
+    await adapter.sendInputAndWait(key, 'the work the pause interrupts');
+    adapter['onStdout'](session, initFrame + echoFrame('the work the pause interrupts'));
+    adapter.sendEscape(key);
+    await adapter.sendInputAndWait(key, 'continue, with the comments held during the pause');
+    adapter['onStdout'](session, interruptMarkerFrame + resultFrame(true));
+    assert.deepEqual(session.unconsumedInputs.map((pending) => pending.text), ['continue, with the comments held during the pause'], 'the aborted turn took nothing in');
+    assert.deepEqual(workingAtTurnEnds, [true], 'the claude-per-turn stop reads this: the process must live on for the turn that takes the message in');
+
+    adapter['onStdout'](session, initFrame + echoFrame('continue, with the comments held during the pause') + resultFrame());
+    assert.deepEqual(workingAtTurnEnds, [true, false], 'and may be stopped once that turn is over');
+  });
+
+  it('/esc with no message behind it: the marker the CLI writes for it opens no turn, so the topic does not look busy again', () => {
+    const { adapter, session } = createAdapter();
+    session.isBusy = true;
+    adapter.sendEscape(key);
+    adapter['onStdout'](session, interruptMarkerFrame); // the CLI does not always write a `result` for an aborted turn
+    assert.equal(adapter.checkIsWorking(key), false);
   });
 
   it('/esc, the marker, then the next turn that takes M in (matched): nothing is dropped', async () => {

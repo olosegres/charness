@@ -52,8 +52,8 @@ function findEchoedRange(inputs: readonly UnconsumedInput[], echoText: string): 
 
 /**
  * @description The messages still unconsumed after a user line of the CLI with `echoText`: the run that text carries is taken in.
- * A line that is no echo of anything written (`null` text, or the CLI's own `[Request interrupted…]` marker) takes nothing in —
- * counting it as an echo would drop a message that is still queued.
+ * An echo with a text of none of them (`null`: no plain text) takes nothing in here — dropping one for it would drop a message that
+ * is still queued.
  */
 export function getInputsAfterEcho(inputs: readonly UnconsumedInput[], echoText: string | null): UnconsumedInput[] {
   const echoedRange = echoText === null ? null : findEchoedRange(inputs, echoText);
@@ -97,7 +97,7 @@ export function getInputsAfterTurnEnd(inputs: readonly UnconsumedInput[], now: n
  * @description The messages as a turn OPENS (its `init`, a job's firing, a `running` after none), or the running one is interrupted or
  * cleared by the busy watchdog: the marks of the turn before are forgotten. A turn that never reported a `result` (an aborted one,
  * one the watchdog cleared) must not leave its marks to drop a real message at some later turn's end. The marker the CLI writes for
- * an interrupt arrives AFTER the interrupt request and may still mark an entry: the next turn's `init` forgets that mark.
+ * an interrupt is no echo and marks nothing: `claudeStreamJson.ts` leaves it out (`checkIsInterruptMarker`).
  */
 export function getInputsWithoutEchoMarks(inputs: readonly UnconsumedInput[]): UnconsumedInput[] {
   return inputs.map((input) => (input.hasUnmatchedEcho ? { ...input, hasUnmatchedEcho: false } : input));

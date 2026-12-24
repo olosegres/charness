@@ -28,6 +28,8 @@
 
 **The «•••» thinking line no longer stays in the topic after the agent has finished.** In the default thinking view it goes away when the answer text starts, but an agent that had already answered through the bot's send tool often ends with no text of its own, and the line stayed as if it were still thinking. It now goes at the latest when the turn ends, on Claude and on OpenCode, and at once when you stop Claude with `/esc`. A line Telegram was slow to confirm no longer slips past the answer either.
 
+**On the per-turn Claude backend, a message sent right after an interrupt is no longer lost.** The bot could take the CLI's own «Request interrupted» line for that message, count it as read and stop the process before Claude had seen it. This could hit a paused Jira task that was told to continue at the moment its turn was cut off: the comments written during the pause went with the message.
+
 ## 4.16.0 — 2026-12-24
 
 **Charness can now balance task agents across Jira projects, so one project no longer takes every slot.** Turn it on with «⚖️ Balance projects» in `/task_agents` in General (or `taskAgents.projectBalance` in `settings.json`). A project with nothing running then goes first within its priority. Its first waiting issue gets one comment from the AI that offers its requester a slot now, by pausing the most recently started issue of a project that runs several. «take the slot» does it; «not urgent» or no reply keeps the queue order. `/task_agents` also shows the running issues by project.
