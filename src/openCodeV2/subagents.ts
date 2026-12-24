@@ -55,10 +55,6 @@ export class OpenCodeV2Subagents {
     this.onChange();
   }
 
-  checkIsRunning(childId: string): boolean {
-    return this.running.has(childId);
-  }
-
   /** @description Whether there is a loss to tell the bot of; asked, it counts as told. */
   takeUnannouncedLoss(): boolean {
     const hasLoss = this.hasUnannouncedLoss;
