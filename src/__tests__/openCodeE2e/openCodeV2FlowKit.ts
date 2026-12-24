@@ -1,0 +1,265 @@
+/**
+ * @description What the OpenCode 2 flows share: the BUILT charness started the way an isolated instance is
+ * (`scripts/run-isolated.sh`), moved to OpenCode 2 (`DATA_DIR/opencode2/ACTIVE.json` naming the fake as an operator's own
+ * server), against the fake Bot API, and the play of a turn on the fake OpenCode 2 (`fakeOpenCodeV2Server.ts`): what a
+ * "model" does is emitted as the events the server sends. A fake OpenCode 1 binary shadows any real one on the instance's
+ * PATH; no OpenCode 1 server runs.
+ *
+ * Imported by the flows only; matches neither runner glob.
+ */
+
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { FakeTelegram } from '../telegramE2e/fakeTelegram';
+import { TopicDriver } from '../telegramE2e/topicDriver';
+import { getTelegramFlowTestTimingsEnv } from '../telegramE2e/telegramFlowTimings';
+import {
+  builtCliPath,
+  createIsolatedInstanceLayout,
+  exitOnSignal,
+  getFlowDeadlineMs,
+  getFreeFixedPort,
+  IsolatedCharness,
+  listTmuxSessions,
+  removeIsolatedInstanceSync,
+  writeFakeClaudeLauncher,
+  writeInstanceEnvFile,
+  type IsolatedInstanceLayout,
+} from '../e2e/isolatedCharness';
+import { startCharnessOnInstance } from '../e2e/fallbackFlowKit';
+import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
+import { writeFakeOpenCodeBinary } from './fakeOpenCodeServer';
+import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Model, type FakeOpenCodeV2Server } from './fakeOpenCodeV2Server';
+
+export const flowGroup = { id: -1001111111111, title: 'ExampleGroup' };
+export const flowOperator = { id: 424242, is_bot: false, first_name: 'Operator' };
+const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username: 'fake_charness_bot' };
+/** Not a Telegram token: the fake Bot API accepts any `/bot<token>/` path, and the real host is never contacted. */
+const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
+const serverPassword = 'fake-password-of-the-loopback-server';
+const fakeOpenCodeV1Version = '1.17.11';
+const turnModel = { providerID: 'openai', id: 'gpt-5.4' };
+const turnEndedLogLine = '[OpenCode 2] turn ended: ';
+
+export type TurnEnd = 'succeeded' | 'failed' | 'interrupted';
+
+export interface OpenCodeV2FlowOptions {
+  prefix: string;
+  folders: readonly string[];
+  models?: FakeOpenCodeV2Model[];
+  timings?: Parameters<typeof getTelegramFlowTestTimingsEnv>[0];
+  replyTimeoutMs?: number;
+  /** Files the instance's folders need before it boots. */
+  prepare?: (layout: IsolatedInstanceLayout) => void;
+}
+
+export class OpenCodeV2Flow {
+  readonly replyTimeoutMs: number;
+  private layout: IsolatedInstanceLayout | null = null;
+  private charness: IsolatedCharness | null = null;
+  private telegram: FakeTelegram | null = null;
+  private server: FakeOpenCodeV2Server | null = null;
+  private tmuxSessionsBefore: string[] = [];
+  /** The steps already announced, by message id. */
+  private readonly startedSteps = new Set<string>();
+  private toolCallCount = 0;
+
+  constructor(private readonly options: OpenCodeV2FlowOptions) {
+    this.replyTimeoutMs = options.replyTimeoutMs ?? 20 * 1000;
+  }
+
+  get fake(): FakeOpenCodeV2Server {
+    assert.ok(this.server, 'the fake OpenCode 2 is not started yet');
+    return this.server;
+  }
+
+  get fakeTelegram(): FakeTelegram {
+    assert.ok(this.telegram, 'the fake Bot API is not started yet');
+    return this.telegram;
+  }
+
+  getLayout = (): IsolatedInstanceLayout => {
+    assert.ok(this.layout, 'the instance layout is not created yet');
+    return this.layout;
+  };
+
+  getCharness = (): IsolatedCharness => {
+    assert.ok(this.charness, 'charness is not started yet');
+    return this.charness;
+  };
+
+  /** A restart helper gave a new process. */
+  setCharness(charness: IsolatedCharness): void {
+    this.charness = charness;
+  }
+
+  createDriver(threadId: number): TopicDriver {
+    return new TopicDriver(this.fakeTelegram, this.getCharness, threadId, this.replyTimeoutMs);
+  }
+
+  private readonly removeInstanceSync = (): void => {
+    removeIsolatedInstanceSync(this.layout, this.charness);
+  };
+
+  async setUp(): Promise<void> {
+    if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
+    const layout = createIsolatedInstanceLayout(this.options.prefix, this.options.folders, getFlowDeadlineMs());
+    this.layout = layout;
+    this.options.prepare?.(layout);
+    this.tmuxSessionsBefore = listTmuxSessions([]);
+
+    process.on('exit', this.removeInstanceSync);
+    process.once('SIGINT', exitOnSignal);
+    process.once('SIGTERM', exitOnSignal);
+
+    this.telegram = new FakeTelegram({ botUser, operator: flowOperator, group: flowGroup });
+    const apiRoot = await this.telegram.start();
+    this.server = await startFakeOpenCodeV2Server({ password: serverPassword, models: this.options.models });
+    writeFakeOpenCodeBinary(layout.binDir, { version: fakeOpenCodeV1Version, models: ['openai/gpt-5.4'] });
+    const activationDirectory = path.join(layout.dataDir, 'opencode2');
+    fs.mkdirSync(activationDirectory, { recursive: true });
+    fs.writeFileSync(path.join(activationDirectory, 'ACTIVE.json'), JSON.stringify({ gen: 'g1', pin: pinnedOpenCodeV2Version, externalUrl: this.server.url }));
+    writeInstanceEnvFile(layout, {
+      TELEGRAM_BOT_TOKEN: fakeBotToken,
+      TELEGRAM_API_ROOT: apiRoot,
+      ALLOWED_GROUP_ID: flowGroup.id.toString(),
+      CHAT_MODE: 'group',
+      DATA_DIR: layout.dataDir,
+      WORK_ROOT: layout.workRoot,
+      TMUX_TMPDIR: layout.tmuxTmpDir,
+      CLAUDE_BIN: writeFakeClaudeLauncher(layout, null),
+      OPENCODE_PASSWORD: serverPassword,
+      SCHEDULER_MCP_PORT: (await getFreeFixedPort()).toString(),
+      ...getTelegramFlowTestTimingsEnv(this.options.timings),
+    });
+  }
+
+  async boot(): Promise<void> {
+    this.charness = await startCharnessOnInstance(this.getLayout(), this.fakeTelegram);
+  }
+
+  async tearDown(): Promise<void> {
+    await this.charness?.stop();
+    this.removeInstanceSync();
+    await this.telegram?.stop();
+    await this.server?.close();
+    process.off('exit', this.removeInstanceSync);
+    process.off('SIGINT', exitOnSignal);
+    process.off('SIGTERM', exitOnSignal);
+    assert.deepEqual(listTmuxSessions([]), this.tmuxSessionsBefore, 'the default tmux server was not touched');
+    assert.deepEqual(this.server?.unhandled ?? [], [], 'the bot asked the fake OpenCode 2 for nothing it does not model');
+  }
+
+  // — What the server was asked —
+
+  /** The ids of the folder's conversations (a sub-agent's left out), in the order they were made. */
+  listSessionIds(folder: string): string[] {
+    const directory = path.join(this.getLayout().workRoot, folder);
+    return this.fake.sessions.filter((session) => session.directory === directory && !session.parentID).map((session) => session.id);
+  }
+
+  /** Every prompt the server was asked to take, oldest first. */
+  listPrompts(): Array<{ sessionId: string; text: string; isResumed: boolean }> {
+    return this.fake.requests.flatMap((request) => {
+      const match = request.method === 'POST' ? /^\/api\/session\/([^/]+)\/prompt$/.exec(request.path) : null;
+      if (!match) return [];
+      const body: object = typeof request.body === 'object' && request.body !== null ? request.body : {};
+      const text: unknown = Reflect.get(body, 'text');
+      return [{ sessionId: match[1], text: typeof text === 'string' ? text : '', isResumed: Reflect.get(body, 'resume') !== false }];
+    });
+  }
+
+  countInterrupts(sessionId: string): number {
+    return this.fake.requests.filter((request) => request.method === 'POST' && request.path === `/api/session/${sessionId}/interrupt`).length;
+  }
+
+  countLogLines(fragment: string): number {
+    return this.getCharness().output.split('\n').filter((line) => line.includes(fragment)).length;
+  }
+
+  async waitFor(description: string, check: () => boolean): Promise<void> {
+    await this.getCharness().waitFor(description, this.replyTimeoutMs, check);
+  }
+
+  /** The operator types `typed`; resolves with the conversation whose prompt carries `text` (the typed words by default). */
+  async sendPrompt(threadId: number, typed: string, text: string = typed): Promise<string> {
+    this.fakeTelegram.pushOperatorMessage(threadId, typed);
+    await this.waitFor(`the prompt «${text}» to reach the server`, () => this.listPrompts().some((prompt) => prompt.text.includes(text)));
+    const prompt = this.listPrompts().find((candidate) => candidate.text.includes(text));
+    assert.ok(prompt);
+    return prompt.sessionId;
+  }
+
+  // — The play of a turn —
+
+  private emit(type: string, sessionId: string, data: Record<string, unknown> = {}): void {
+    this.fake.emit(type, { sessionID: sessionId, ...data });
+  }
+
+  /** A turn starts without a prompt of the bot's (a sub-agent's result came back). */
+  startTurn(sessionId: string): void {
+    this.fake.activeSessionIds.add(sessionId);
+    this.emit('session.execution.started', sessionId);
+  }
+
+  /** The server takes the waiting prompt that carries `text`: into the running turn, or into a new one. */
+  deliver(sessionId: string, text: string): void {
+    const index = this.fake.inbox.findIndex((item) => item.sessionID === sessionId && item.text.includes(text));
+    assert.ok(index >= 0, `«${text}» waits in the inbox`);
+    const [item] = this.fake.inbox.splice(index, 1);
+    if (!this.fake.activeSessionIds.has(sessionId)) this.startTurn(sessionId);
+    this.emit('session.inbox.delivered', sessionId, { inboxID: item.id });
+  }
+
+  /** `sendPrompt`, then its delivery: the turn runs. */
+  async beginTurn(threadId: number, text: string): Promise<string> {
+    const sessionId = await this.sendPrompt(threadId, text);
+    this.deliver(sessionId, text);
+    return sessionId;
+  }
+
+  /** One event of the step that writes message `messageId`, announced first. */
+  private step(sessionId: string, messageId: string, type: string, data: Record<string, unknown>): void {
+    if (!this.startedSteps.has(messageId)) {
+      this.startedSteps.add(messageId);
+      this.emit('session.step.started', sessionId, { assistantMessageID: messageId, agent: 'build', model: turnModel });
+    }
+    this.emit(type, sessionId, { assistantMessageID: messageId, ...data });
+  }
+
+  say(sessionId: string, messageId: string, delta: string): void {
+    this.step(sessionId, messageId, 'session.text.delta', { ordinal: 0, delta });
+  }
+
+  reason(sessionId: string, messageId: string, delta: string): void {
+    this.step(sessionId, messageId, 'session.reasoning.delta', { ordinal: 0, delta });
+  }
+
+  /** A tool call that now runs; resolves its id for {@link finishTool}. */
+  startTool(sessionId: string, messageId: string, name: string, input: Record<string, unknown>): string {
+    this.toolCallCount += 1;
+    const callId = `call_${this.toolCallCount}`;
+    this.step(sessionId, messageId, 'session.tool.input.started', { id: callId, name });
+    this.step(sessionId, messageId, 'session.tool.called', { id: callId, input });
+    return callId;
+  }
+
+  finishTool(sessionId: string, messageId: string, callId: string): void {
+    this.step(sessionId, messageId, 'session.tool.success', { id: callId, content: [] });
+  }
+
+  /** A tool call from start to success. */
+  callTool(sessionId: string, messageId: string, name: string, input: Record<string, unknown> = {}): void {
+    this.finishTool(sessionId, messageId, this.startTool(sessionId, messageId, name, input));
+  }
+
+  /** The turn ends, and the bot has handled it (its log line). */
+  async endTurn(sessionId: string, how: TurnEnd = 'succeeded'): Promise<void> {
+    const line = `${turnEndedLogLine}${sessionId}`;
+    const endedBefore = this.countLogLines(line);
+    this.fake.activeSessionIds.delete(sessionId);
+    this.emit(`session.execution.${how}`, sessionId, how === 'interrupted' ? { reason: 'user' } : {});
+    await this.waitFor('the bot to handle the end of the turn', () => this.countLogLines(line) > endedBefore);
+  }
+}

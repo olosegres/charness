@@ -1,17 +1,17 @@
 /**
- * @description The move of an instance to OpenCode 2 as far as it is built, at PROCESS level: the BUILT charness started the way
+ * @description The move of an instance to OpenCode 2, at PROCESS level: the BUILT charness started the way
  * an isolated instance is (`scripts/run-isolated.sh`) against the fake Bot API (`telegramE2e/fakeTelegram.ts`), the fake OpenCode 1
  * server and the fake OpenCode 2 server (`openCodeE2e/fakeOpenCodeV2Server.ts`, reached as an operator's own). One flow, in order:
  *
  *   boot with no `ACTIVE.json` → a topic runs an OpenCode 1 session; nothing of OpenCode 2 is made in the data dir
  *   → the instance is moved (`ACTIVE.json` written) and restarted: no OpenCode 1 server is asked for anything
- *   → `/opencode` in a new topic and a prompt in the old one say what is not built yet, `/c` and `/sessions` too; the old
- *     conversation is not taken for lost
+ *   → `/opencode` in a new topic starts a conversation on OpenCode 2 and `/sessions` lists it; a prompt in the old topic
+ *     says its OpenCode 1 conversation could not be resumed and reaches a new one
  *   → `/model` lists the OpenCode 2 server's models of the topic's folder
  *   → another version behind the server's URL: a start and `/model` tell the topic which one was found
  *
  * What the unit tests cover instead: which file selects which backend and the adapter's members (`openCodeV2Selector.test.ts`,
- * `openCodeV2Adapter.test.ts`), the bot's own server with the real binary (`openCodeV2Harness/openCodeV2ServerLive.test.ts`).
+ * `openCodeV2Adapter.test.ts`, `openCodeV2History.test.ts`), the bot's own server with the real binary (`openCodeV2Harness/openCodeV2ServerLive.test.ts`).
  *
  * Nothing leaves the machine. Everything the test starts is stopped in `after`.
  */
@@ -53,12 +53,13 @@ const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
 
 const oldTopic = { threadId: 171, folder: 'ocv2-old' };
 const newTopic = { threadId: 172, folder: 'ocv2-new' };
+const laterTopic = { threadId: 173, folder: 'ocv2-later' };
 const fakeOpenCodeVersion = '1.17.11';
 const openCodeModels = ['openai/gpt-5.4'] as const;
 const serverPassword = 'fake-password-of-the-loopback-server';
 const promptLabel = 'MOVE-1';
 const replyTimeoutMs = 20 * 1000;
-const notBuiltLine = 'OpenCode: not built yet, part 2';
+const resumeFailedStart = enDict['agent.resume_failed_fresh'].split('{')[0];
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -89,7 +90,7 @@ function removeInstanceSync(): void {
 describe('an instance moved to OpenCode 2 end to end: built charness, fake Bot API, fake OpenCode 1 and 2', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
-    layout = createIsolatedInstanceLayout('charness-ocv2move-', [oldTopic.folder, newTopic.folder], getFlowDeadlineMs());
+    layout = createIsolatedInstanceLayout('charness-ocv2move-', [oldTopic.folder, newTopic.folder, laterTopic.folder], getFlowDeadlineMs());
     defaultTmuxSessionsBefore = listTmuxSessions([]);
 
     process.on('exit', removeInstanceSync);
@@ -143,7 +144,7 @@ describe('an instance moved to OpenCode 2 end to end: built charness, fake Bot A
     assert.equal(fakeOpenCodeV2.requests.length, 0);
   });
 
-  it('moved and restarted, a new topic and the old one say what is not built; OpenCode 1 is asked for nothing', async () => {
+  it('moved and restarted, a new topic starts on OpenCode 2 and the old one gets a new conversation; OpenCode 1 is asked for nothing', async () => {
     await getCharness().stop();
     const activationDirectory = path.join(getLayout().dataDir, 'opencode2');
     fs.mkdirSync(activationDirectory, { recursive: true });
@@ -154,17 +155,21 @@ describe('an instance moved to OpenCode 2 end to end: built charness, fake Bot A
 
     const topic = createDriver(newTopic.threadId);
     await topic.sendAndAwaitReply(`/bind ${newTopic.folder}`, `Bound to \`${newTopic.folder}\``);
-    await topic.sendAndAwaitReply('/opencode', notBuiltLine);
-    // The old topic's OpenCode 1 conversation sleeps now: its prompt tries to resume it.
-    await createDriver(oldTopic.threadId).sendAndAwaitReply('MOVE-2 and the tests', notBuiltLine);
-    assert.ok(fakeOpenCodeV2.requests.some((request) => request.path === '/api/info'), 'the server was checked');
+    await topic.sendAndAwaitReply('/opencode', 'ready in');
+    // The old topic's OpenCode 1 conversation sleeps now: its prompt tries to resume it, and this server does not have it.
+    const old = createDriver(oldTopic.threadId);
+    fakeTelegram.pushOperatorMessage(oldTopic.threadId, 'MOVE-2 and the tests');
+    await old.waitForMessage('the «could not resume» line', (message) => message.text.startsWith(resumeFailedStart));
+    await getCharness().waitFor('the prompt to reach the new conversation', replyTimeoutMs, () =>
+      fakeOpenCodeV2.requests.some((request) => request.path.endsWith('/prompt') && JSON.stringify(request.body).includes('MOVE-2')));
     assert.equal(fakeOpenCode.requests.length, openCodeRequestsBefore);
   });
 
-  it('a command that needs a turn or the session list says the same, never nothing', async () => {
+  it('/sessions lists the topic folder\'s conversations of the OpenCode 2 server', async () => {
     const topic = createDriver(newTopic.threadId);
-    await topic.sendAndAwaitReply('/c', notBuiltLine);
-    await topic.sendAndAwaitReply('/sessions', notBuiltLine);
+    fakeTelegram.pushOperatorMessage(newTopic.threadId, '/sessions');
+    const list = await topic.waitForMessage('the session list', (message) => topic.getKeyboardData(message).flat().includes('resume_0'));
+    assert.deepEqual(topic.getKeyboardData(list), [['resume_0']]);
   });
 
   it('/model lists the models of the OpenCode 2 server for the topic\'s folder', async () => {
@@ -178,7 +183,8 @@ describe('an instance moved to OpenCode 2 end to end: built charness, fake Bot A
   it('another version behind the URL: the topic is told what was found', async () => {
     fakeOpenCodeV2.setVersion('9.9.9');
     const line = enDict['openCodeServer.wrongVersionNotice'].replace('{version}', pinnedOpenCodeV2Version).replace('{found}', '9.9.9');
-    const topic = createDriver(newTopic.threadId);
+    const topic = createDriver(laterTopic.threadId);
+    await topic.sendAndAwaitReply(`/bind ${laterTopic.folder}`, `Bound to \`${laterTopic.folder}\``);
     await topic.sendAndAwaitReply('/opencode', line);
     await topic.sendAndAwaitReply('/model', line);
   });

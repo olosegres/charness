@@ -629,6 +629,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   }
 
   private handleTurnEnd(session: OpenCodeV2Session, event: Extract<OpenCodeV2BotEvent, { kind: 'executionSucceeded' | 'executionInterrupted' | 'executionFailed' }>): void {
+    console.log(`[OpenCode 2] turn ended: ${session.sessionId} (${event.kind})`);
     session.isExecutionRunning = false;
     session.isInterrupting = false;
     session.renderer.endTurn();
