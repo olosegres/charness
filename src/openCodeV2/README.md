@@ -93,7 +93,7 @@ Built, on an instance with the activation file:
 - `/compact` (and the agent's and the idle compaction) posts «compacting», the summary as it is written (under `/compact_summary`)
   and one «compacted». Asked while another compaction runs or waits, it starts after that one.
 - A compaction is reported as failed only when it failed, after two more tries; one the person stopped says it was stopped; with
-  no end after 15 minutes one line says it has not finished.
+  no end after 15 minutes one line says it has not finished. With nothing new since the last one, `/compact` says so at once.
 - The bot or its server restarts in the middle of a compaction: the topic still gets its one reply.
 - The Charness plugin does not answer for 5 s: `/compact` fails with one line that says so.
 - `/compact_self_review` OFF reaches the compactions OpenCode makes too, and a change applies to the running conversation.

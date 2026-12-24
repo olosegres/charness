@@ -7,8 +7,8 @@
  *   running, not active → it died with its server: asked again under a new id (the same one would be refused)
  *   in the inbox, not active → asked again under the same id: that starts it  nowhere → the same id again
  *
- * A new id is taken at most twice; one the person stopped is not asked again. Only a compaction that failed is reported as
- * failed; with no end for 15 minutes it is «not finished». A call with no answer is no failure: it is made again.
+ * A new id is taken at most twice; one the person stopped is not asked again, nor one the server had nothing to compact for.
+ * Only a compaction that failed is reported as failed; with no end for 15 minutes it is «not finished». A call with no answer is no failure: it is made again.
  *
  * It waits while another compaction runs or is pending: an instruction reaches only the compaction it was sent with.
  */
@@ -21,6 +21,8 @@ export const openCodeV2CompactionDeadlineMs = 15 * 60_000;
 const maxNewAttempts = 2;
 /** The error type of a compaction the person stopped. */
 const stoppedErrorType = 'aborted';
+/** The error type of one the server refuses because nothing new is there since the last: asked again it says the same. */
+const unavailableErrorType = 'compaction.unavailable';
 
 /** A compaction asked for whose end is not known yet; saved, so that a restarted bot takes it up. */
 export interface OpenCodeV2SavedCompaction {
@@ -285,6 +287,7 @@ export class OpenCodeV2Compaction {
 
   private takeFailure(saved: OpenCodeV2SavedCompaction, error: OpenCodeV2StructuredError | null): OpenCodeV2CompactionOutcome | null {
     if (error?.type === stoppedErrorType) return { kind: 'stopped' };
+    if (error?.type === unavailableErrorType) return { kind: 'failed', reason: error.message };
     return this.askAgain(saved, error?.message ?? 'unknown error');
   }
 

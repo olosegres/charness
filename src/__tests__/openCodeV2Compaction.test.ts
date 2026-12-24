@@ -177,6 +177,17 @@ describe('OpenCode 2 compaction: a failure', () => {
     assert.equal(fake.sent.length, 1);
   });
 
+  it('tells at once that the server has nothing to compact: asked again it says the same', async () => {
+    const { fake, compaction, follow } = createFake();
+    follow(compaction.request('ses_1', undefined));
+    await settle();
+    compaction.noteStarted('msg_1');
+    compaction.noteFailed('msg_1', { type: 'compaction.unavailable', message: 'Nothing to compact yet' });
+    await settle();
+    assert.deepEqual(fake.outcomes, [{ kind: 'failed', reason: 'Nothing to compact yet' }]);
+    assert.equal(fake.sent.length, 1);
+  });
+
   it('takes the failure of another compaction as no failure of ours', async () => {
     const { fake, compaction, follow } = createFake();
     follow(compaction.request('ses_1', 'keep the plan'));
