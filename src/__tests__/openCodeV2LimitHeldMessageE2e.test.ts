@@ -13,6 +13,7 @@
  *   → the same two moves, to a Claude that does not start: the hand-over that carried the message is gone, and the person is told once
  *   → `/claude <text>` over an idle conversation, to a Claude that does not start, and `/claude <text>` again with nothing left to hand
  *     over: each time the person is told once that the text did not reach an agent (TGC-99)
+ *   → an ordinary text to a sleeping Claude conversation that does not come up: the same line, once, under the reason (TGC-99)
  *   → `/quit` during the limit wait, with the message a request: nothing reads it any more, and the person is told
  *   → no other account: nothing is sent while the topic waits for the reset, nor by a restart; the resume takes the message along
  *
@@ -37,6 +38,7 @@ const claudeTopic = { threadId: 217, folder: 'ocv2-held-claude' };
 const ownMoveTopic = { threadId: 221, folder: 'ocv2-held-own-move' };
 const ownBrokenTopic = { threadId: 225, folder: 'ocv2-held-own-broken' };
 const typedBrokenTopic = { threadId: 229, folder: 'ocv2-held-typed-broken' };
+const sleepBrokenTopic = { threadId: 231, folder: 'ocv2-held-sleep-broken' };
 const limitBrokenTopic = { threadId: 227, folder: 'ocv2-held-limit-broken' };
 const quitTopic = { threadId: 223, folder: 'ocv2-held-quit' };
 const waitTopic = { threadId: 219, folder: 'ocv2-held-wait' };
@@ -53,7 +55,7 @@ const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
 const notTakenByStartLine = enDict['agent.queued_prompt_dropped'].replace('{label}', 'Claude Code (stream)');
 const flow = new OpenCodeV2Flow({
   prefix: 'charness-ocv2held-',
-  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, limitBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
+  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, limitBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
   models: [usedUpModel, nextModel],
 });
 
@@ -248,6 +250,26 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     }
     await driver.sendAndAwaitReply('/version', 'Charness');
     assert.deepEqual([countNotReadLines(typedBrokenTopic), countLines(notTakenByStartLine)], [1, 1]);
+  });
+
+  it('a text to a sleeping conversation whose Claude does not start: told once, with the reason, that it did not reach the agent', async () => {
+    const driver = flow.createDriver(sleepBrokenTopic.threadId);
+    await driver.sendAndAwaitReply(`/bind ${sleepBrokenTopic.folder}`, `Bound to \`${sleepBrokenTopic.folder}\``);
+    await driver.sendAndAwaitReply('/claude', 'ready in');
+    await driver.sendAndAwaitReply('/sleep', enDict['sleep.resultTitleText']);
+    const listTold = () => driver.listMessages().filter((message) => message.text.includes(notTakenByStartLine)).map((message) => message.text);
+    const repairClaude = breakClaude();
+    try {
+      flow.fakeTelegram.pushOperatorMessage(sleepBrokenTopic.threadId, 'ASLEEP-1 write the docs');
+      await flow.getCharness().waitFor('the failed start to be told', claudeStartTimeoutMs, () => driver.listMessages().some((message) => message.text.includes(claudeNotStartedText)));
+      // A command's reply is behind whatever the failed wake had to say.
+      await driver.sendAndAwaitReply('/version', 'Charness');
+    } finally {
+      repairClaude();
+    }
+    const told = listTold();
+    assert.equal(told.length, 1, driver.listMessages().map((message) => message.text).join('\n---\n'));
+    assert.ok(told[0].includes(claudeNotStartedText), `the reason and what became of the text come together: ${told[0]}`);
   });
 
   it('the limit\'s move to a Claude that does not start: told once too', async () => {

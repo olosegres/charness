@@ -16,6 +16,8 @@
 
 **A text typed after `/claude` or `/opencode` is no longer lost without a word when that agent does not start.** The topic said only that the start failed; now it also says that your message did not reach the agent, so you know to send it again. The same goes for a text that was to be handed over with the conversation.
 
+**A message to a sleeping conversation is no longer lost without a word when the agent does not wake.** The topic said only why the start failed; now the same message also says that your text, voice note or file did not reach the agent, so you know to send it again.
+
 **`/schedule` sent while a topic waits for its usage limit to reset now ends that wait, like any message you send.** Before, the agent took the schedule request, and at the reset the bot still told it to continue the interrupted work on top of it.
 
 **The status line of the agent's own send no longer stays above or below its answer.** The «🔧» line is removed before the answer is posted, and a change of that line that still waits to be sent no longer holds the answer up. On OpenCode a «✅ charness_answer_request» or «✅ charness_send_messages_to_user» line used to appear under the answer and stay there until something else happened in the topic; a send that worked now shows no such line. A failed send still shows its «❌» line, which goes once a later send is delivered, also when that one sends a file or goes to another topic; the lines of other tools are unchanged.

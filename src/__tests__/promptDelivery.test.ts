@@ -737,6 +737,14 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.doesNotMatch(wake, /ensureAgentSession\(key\)|isResumeOnly/, 'no ensure queued with its decision read before the wait');
   });
 
+  it('a person\'s message whose sleeping conversation does not come up is told as lost under the reason; a bot\'s prompt, a topic that is not served and a tapped answer, whose buttons come back, are not (TGC-99)', () => {
+    const wake = getBody('async function wakeSleepingSessionForPrompt(', 'async function replayBufferedPrompts(');
+    assert.match(wake, /isMessage = origin === 'person',/, 'every person\'s way in, unless its caller says otherwise');
+    assert.match(wake, /const isMessageLost = isMessage && !ensured\.ok && ensured\.reason === 'start-failed';/);
+    assert.match(wake, /const notice = \[ensured\.message, isMessageLost \? t\('agent\.queued_prompt_dropped', \{ label: getThreadAdapter\(key\)\.label \}\) : ''\]\.filter\(Boolean\)\.join\('\\n'\);\n\s*if \(notice\) await sendNotice\(notice\);/, 'one message: an album sends only its first');
+    assert.match(botSource, /resumeSleepingSessionForPrompt: async \(key\) => \(await wakeSleepingSessionForPrompt\(key, undefined, 'person', false\)\)\.isAwake,/, 'the tap on a re-asked question');
+  });
+
   it('every command that ends or replaces the conversation closes its requests and tells a person whose words the agent never read — read off the live process before the command stops or replaces it; an interrupt closes silently; each person is told once (review 25 #3, review 26 #1, #2)', () => {
     const switchAdapter = getBody('async function switchThreadAdapter(', '/**\n * @description The post-start "ready" notice');
     assert.match(switchAdapter, /if \(prevName && !checkIsSameConversationSwitch\(prevName, newName\)\) \{\n(?:\s*\/\/[^\n]*\n)*\s*cancelEndingConversationRequests\(key, options\.endReading\);/, 'a switch, ahead of its stop');

@@ -467,8 +467,10 @@ waiting in it. A prompt goes into the buffer only while a window is open at its 
 routes at the write: rows 2 and 4 of the path table). A person's prompt that waits there carries a settle of its own
 (`createPersonBufferedSettle`): `dropped` closes its request (`cancelled`, like a prompt that found no session) and tells the person to
 send it again — or, dropped while a command ends or replaces the conversation (read at the drop), that it did not reach the agent because
-the conversation was being ended or switched, to send again only if still needed (review 24 nit 5). A bot-made one is settled by its caller, each in its own way (the callers table after this one). A watch tracked while its
-prompt waited names no process; only a write during the replay names it (settle-list item 1).
+the conversation was being ended or switched, to send again only if still needed (review 24 nit 5). The message that itself woke a
+sleeping conversation waits in no buffer: when nothing comes up, the wake's own notice says that it did not reach the agent
+(`wakeSleepingSessionForPrompt`). A bot-made one is settled by its caller, each in its own way (the callers table after this one). A watch
+tracked while its prompt waited names no process; only a write during the replay names it (settle-list item 1).
 
 | Way | The window | The prompts it holds |
 |---|---|---|

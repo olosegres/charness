@@ -6941,12 +6941,15 @@ type PromptWakeOrigin = 'person' | 'bot';
  * is a conversation to wake is read again INSIDE the conversation's queue, as the wake of `/model`, `/effort` and `/compact` does: a release
  * queued ahead (`/quitall` from General, a `/quit` that a voice note's transcript waited behind) clears the ids, and the wake then starts
  * nothing — `isEnded`, which a person's prompt is told as the release's refusal — instead of a fresh conversation the operator just quit
- * (review 25 #2). A resume that fails still starts fresh, as any ensure's does.
+ * (review 25 #2). A resume that fails still starts fresh, as any ensure's does. When that brings nothing up either, a person's message
+ * (`isMessage`; a tapped answer is none, its buttons come back) is lost: the notice says so under the reason, in one message, since an
+ * album sends only its first (TGC-99).
  */
 async function wakeSleepingSessionForPrompt(
   key: SessionKey,
   sendNotice: (text: string) => Promise<unknown> = (text) => replyToThread(key, text),
   origin: PromptWakeOrigin = 'person',
+  isMessage = origin === 'person',
 ): Promise<LateWakeResult> {
   if (checkIsGeneral(key) || !state.getBinding(key) || getResumableSessionId(key) === null) return { isAwake: false, isNoticePosted: false };
   const ensured = await sessionTransitions.run(keyToString(key), async () => {
@@ -6955,8 +6958,10 @@ async function wakeSleepingSessionForPrompt(
     return ensureAgentSessionNow(key, origin === 'person' ? { accountChoice: 'person' } : {});
   });
   if (ensured === null) return { isAwake: false, isNoticePosted: false, isEnded: true };
-  if (ensured.message) await sendNotice(ensured.message);
-  return { isAwake: ensured.ok && getThreadAdapter(key).checkIsActive(key), isNoticePosted: Boolean(ensured.message) };
+  const isMessageLost = isMessage && !ensured.ok && ensured.reason === 'start-failed';
+  const notice = [ensured.message, isMessageLost ? t('agent.queued_prompt_dropped', { label: getThreadAdapter(key).label }) : ''].filter(Boolean).join('\n');
+  if (notice) await sendNotice(notice);
+  return { isAwake: ensured.ok && getThreadAdapter(key).checkIsActive(key), isNoticePosted: Boolean(notice) };
 }
 
 /**
@@ -7624,7 +7629,8 @@ const {
   // An answer to the agent's own question is never a request (S7), even delivered as a prompt.
   // The label of a re-asked question reaches the agent as a prompt; a topic member's carries their mark, the operator's stays bare.
   deliverLabel: (key, label, messageContext) => withThreadLocale(key, () => deliverActivePrompt(key, getThreadAdapter(key), label, null, undefined, messageContext)),
-  resumeSleepingSessionForPrompt: (key) => resumeSleepingSessionForPrompt(key),
+  // The tap on a re-asked question: a wake that fails gives its buttons back, so no message is lost.
+  resumeSleepingSessionForPrompt: async (key) => (await wakeSleepingSessionForPrompt(key, undefined, 'person', false)).isAwake,
   checkIsStarting: (key) => startupPromptBuffer.checkIsStarting(keyToString(key)),
   closeOrphanQuestionMessage,
   notePersonActivity,
