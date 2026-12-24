@@ -793,7 +793,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
   }
 
-  /** The server no longer has the session: say so and drop it; `closed` makes the bot forget the saved id. */
+  /**
+   * The server no longer has the session: say so and drop it. The bot keeps the saved id (`closed` clears nothing), so the next
+   * prompt tries it once more, says that it could not be resumed and starts a new conversation.
+   */
   private dropLostSession(session: OpenCodeV2Session): void {
     if (!session.isActive) return;
     const conversation = keyToString(session.key);

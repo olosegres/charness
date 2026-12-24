@@ -28,7 +28,8 @@ Built, on an instance with the activation file:
 - The first answer after a `/model` pick posts `Model: <provider/model>`, and so does the first one of a conversation whose model the
   server chose; any other start and resume says nothing.
 - `/status` shows the model of the last answer, its window and how full it is; the idle compaction gets the same figures.
-- The server restarts and no longer has the conversation: one line says so, and the next prompt starts a new one.
+- The server restarts and no longer has the conversation: one line says so and one that the session ended. The next prompt adds the
+  usual «could not be resumed» line and starts a new conversation.
 - A saved conversation is resumed (by the next prompt, after a restart, from `/sessions`) with the model it ran unless the topic has
   a `/model` pick; `/status` shows its last answer's figures. One the server does not have, an OpenCode 1 one too, is replaced by a
   fresh one with the usual «could not resume» line; a server that cannot answer keeps it.
