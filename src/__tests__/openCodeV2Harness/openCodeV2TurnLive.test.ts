@@ -17,7 +17,7 @@
  * Jira tracker.
  */
 
-import { after, afterEach, before, describe, test } from 'node:test';
+import { after, afterEach, before, describe, test, type TestContext } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -369,23 +369,28 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     }
   }
 
-  test('an answer written while the stream was down is posted when it is back, once', async (context) => {
-    await start();
-    server.model.enqueue({ kind: 'toolCall', name: 'read', input: { path: 'a.txt' }, thinkingMs: 2_000 }, { kind: 'text', text: 'written in the gap' });
-    const callsBefore = primaryCalls().length;
-    adapter.sendInput(key, 'while you are away');
-    await waitUntil(() => primaryCalls().length > callsBefore, 'the model is asked');
+  /** The bot cannot reach the server again, once its stream drops, until the returned function is called. */
+  function holdReconnect(context: TestContext): () => void {
     let release = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    // The bot cannot reach the server again until the turn is over.
     const botServer = adapter['server'];
     const ensure = botServer.ensure.bind(botServer);
     context.mock.method(botServer, 'ensure', async () => {
       await held;
       return ensure();
     });
+    return release;
+  }
+
+  test('an answer written while the stream was down is posted when it is back, once', async (context) => {
+    await start();
+    server.model.enqueue({ kind: 'toolCall', name: 'read', input: { path: 'a.txt' }, thinkingMs: 2_000 }, { kind: 'text', text: 'written in the gap' });
+    const callsBefore = primaryCalls().length;
+    adapter.sendInput(key, 'while you are away');
+    await waitUntil(() => primaryCalls().length > callsBefore, 'the model is asked');
+    const release = holdReconnect(context);
     adapter['eventStream']?.['controller']?.abort();
     await waitForIdleServer();
     assert.deepEqual(texts(), []);
@@ -414,17 +419,42 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
   for (const moment of ['as it is taken in', 'as it is handed to the model'] as const) {
     test(`the stream drops ${moment}: the message runs once and is answered once`, async (context) => {
       await start();
-      const { prompt } = OpenCodeV2Client.prototype;
-      context.mock.method(OpenCodeV2Client.prototype, 'prompt', async function dropStream(this: OpenCodeV2Client, ...args: Parameters<typeof prompt>) {
-        // Before the POST, what says it was taken in is lost; after its answer, what says it was delivered.
-        if (moment === 'as it is taken in') adapter['eventStream']?.['controller']?.abort();
-        const answer = await prompt.apply(this, args);
-        if (moment === 'as it is handed to the model') adapter['eventStream']?.['controller']?.abort();
-        return answer;
+      const heard: string[] = [];
+      let release = () => {};
+      const drop = () => {
+        release = holdReconnect(context);
+        adapter['eventStream']?.['controller']?.abort();
+      };
+      const handleEvent = adapter['handleEvent'].bind(adapter);
+      context.after(() => {
+        adapter['handleEvent'] = handleEvent;
       });
-      server.model.enqueue({ kind: 'text', text: 'heard you' });
+      adapter['handleEvent'] = (event) => {
+        const { type } = Object(event);
+        // The cut comes right ahead of the frame that says so.
+        if (moment === 'as it is handed to the model' && type === 'session.inbox.delivered') {
+          drop();
+          return;
+        }
+        heard.push(type);
+        handleEvent(event);
+      };
+      const { prompt } = OpenCodeV2Client.prototype;
+      context.mock.method(OpenCodeV2Client.prototype, 'prompt', function dropStream(this: OpenCodeV2Client, ...args: Parameters<typeof prompt>) {
+        if (moment === 'as it is taken in') drop();
+        return prompt.apply(this, args);
+      });
+      server.model.enqueue({ kind: 'hang', text: 'heard you' });
       const callsBefore = primaryCalls().length;
       adapter.sendInput(key, 'through the gap');
+      await waitUntil(() => server.model.hangingCount() === 1, 'the message is on the model');
+      assert.equal(adapter['eventStream']?.['isConnected'], false, 'precondition: the stream is still down');
+      assert.deepEqual(heard.filter((type) => type === 'session.inbox.delivered'), [], 'precondition: the bot did not hear that it was handed over');
+      assert.equal(heard.includes('session.inbox.enqueued'), moment === 'as it is handed to the model', 'precondition: when the stream dropped');
+
+      release();
+      await waitUntil(() => heard.filter((type) => type === 'server.connected').length > 0, 'the stream is back');
+      server.model.releaseHanging();
       await waitUntil(() => texts().includes('heard you'), 'the answer');
       await waitForTurnEnd();
       assert.equal(primaryCalls().length - callsBefore, 1);
