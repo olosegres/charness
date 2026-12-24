@@ -14,7 +14,7 @@
 
 **Text typed after `/claude` or `/opencode` now always reaches the agent, whether it sleeps, runs or starts fresh.** `/claude fix the failing test` woke a sleeping agent but dropped the text without a word; so did a fresh Claude start, and a `/claude` or `/opencode` that returned to an earlier conversation. An agent that was running only answered «already running». The text now goes to the agent like any message you send; without a text a running agent still answers «already running». When the command is sent as a reply, the message it replies to goes along, also when the bot asks before switching agents.
 
-**A text typed after `/claude` or `/opencode` is no longer lost without a word when that agent does not start.** The topic said only that the start failed; now it also says that your message did not reach the agent, so you know to send it again. The same goes for a text that was to be handed over with the conversation.
+**A text typed after `/claude` or `/opencode` is no longer lost without a word when that agent does not start.** The topic said only that the start failed; now it also says that your message did not reach the agent, so you know to send it again. The same goes for a text that was to be handed over with the conversation, and for a start that breaks off with an internal error, which used to leave the topic without any answer.
 
 **A message to a sleeping conversation is no longer lost without a word when the agent does not wake.** The topic said only why the start failed; now the same message also says that your text, voice note or file did not reach the agent, so you know to send it again.
 

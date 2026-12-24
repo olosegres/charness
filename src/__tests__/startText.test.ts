@@ -130,6 +130,20 @@ describe('the start command in bot.ts', () => {
     assert.match(getFunctionBody('finishAgentStart'), /if \(startText !== undefined && outcome\.isTextLost\) await replyToThread\(key, t\('agent\.queued_prompt_dropped', \{ label: getThreadAdapter\(key\)\.label \}\)\);/);
   });
 
+  it('a start that breaks off with an exception tells the lost text too, under the name of the agent that was to start, and the exception goes on to the log (TGC-99)', () => {
+    const start = getFunctionBody('handleAgentStart');
+    assert.match(start, /\} catch \(e\) \{\n(?:\s*\/\/[^\n]*\n)*\s*await tellStartTextLost\(key, adapterName, text\);\n\s*throw e;\n\s*\} finally \{\n\s*stopRefusingMessages\?\.\(\);/);
+    const caught = start.indexOf('await tellStartTextLost(');
+    for (const step of ['.run(switchAdapter)', 'runCommandSessionTransition(key, switchAdapter)', 'await ensureAgentSession(', 'await applyPersonStartAccountChoice(key);', 'await startAgentSession(']) {
+      assert.ok(start.indexOf(step) > start.indexOf('  try {') && start.indexOf(step) < caught, `covers ${step}`);
+    }
+    assert.ok(caught < start.lastIndexOf('await finishAgentStart('), 'not the end of a start, which tells its own');
+    const tell = getFunctionBody('tellStartTextLost');
+    assert.match(tell, /const adapter = getAdapter\(adapterName, key\);\n\s*if \(!checkIsStartTextLost\(\{ text, adapter, isSessionUp: false \}\)\) return;/, 'nothing for a command without a text, a button or a shell');
+    assert.match(tell, /await replyToThread\(key, t\('agent\.queued_prompt_dropped', \{ label: adapter\.label \}\)\);/);
+    assert.match(tell, /\} catch \(e\) \{\n\s*console\.warn\(/, 'a line that cannot be sent does not hide why the start broke off');
+  });
+
   it('what the command message replies to is read with its text, and only for an agent: a shell takes no text', () => {
     const command = getFunctionBody('handleStartCommand');
     assert.match(command, /messageContext: adapterName === 'terminal' \? undefined : await getMessageContext\(key, ctx\.message\),\n\s*message: getPersonMessage\(ctx\.message\),/);

@@ -9436,11 +9436,26 @@ async function handleAgentStart(
         return { message, untakenText: getUntakenStartText({ text, adapter, isSessionUp, freshStartText }), isTextLost: checkIsStartTextLost({ text, adapter, isSessionUp }) };
       });
     }
+  } catch (e) {
+    // Whatever broke off on the way — the switch, the account choice, the wake: no agent took the text.
+    await tellStartTextLost(key, adapterName, text);
+    throw e;
   } finally {
     stopRefusingMessages?.();
   }
   // After the refusal above is over: it would refuse the command's own text.
   await finishAgentStart(key, started, startText);
+}
+
+/** Tell the topic that the text typed with a start command that broke off did not reach the agent it was to start. Never throws. */
+async function tellStartTextLost(key: SessionKey, adapterName: string, text: string | undefined): Promise<void> {
+  try {
+    const adapter = getAdapter(adapterName, key);
+    if (!checkIsStartTextLost({ text, adapter, isSessionUp: false })) return;
+    await replyToThread(key, t('agent.queued_prompt_dropped', { label: adapter.label }));
+  } catch (e) {
+    console.warn(`[start] telling ${keyToString(key)} about a lost text failed:`, e instanceof Error ? e.message : e);
+  }
 }
 
 /**
