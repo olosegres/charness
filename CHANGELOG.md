@@ -34,6 +34,8 @@
 
 **The folder in «OpenCode ready in …» no longer stands between visible backticks.** About thirty of the bot's own messages showed such marks around a name: the start messages, the refusals of `/bind`, `/thinking`, `/effort`, `/language` and `/timezone`, the sign-in hints. They now read as plain text in every language. The hint that the bot may not delete messages shows the name of the missing right as code.
 
+**In a private chat with the bot, the agent's next turn no longer joins the end of the message before it.** It could happen when an earlier text was still being sent while the turn ended and the next one began within seconds.
+
 ## 4.16.0 — 2026-12-24
 
 **Charness can now balance task agents across Jira projects, so one project no longer takes every slot.** Turn it on with «⚖️ Balance projects» in `/task_agents` in General (or `taskAgents.projectBalance` in `settings.json`). A project with nothing running then goes first within its priority. Its first waiting issue gets one comment from the AI that offers its requester a slot now, by pausing the most recently started issue of a project that runs several. «take the slot» does it; «not urgent» or no reply keeps the queue order. `/task_agents` also shows the running issues by project.

@@ -5605,7 +5605,9 @@ const callSendMessageDraft = bot.telegram.callApi.bind(
  * @description Send each already-split chunk as a permanent message, tracking the
  * last one as the thread's `lastMessageId`/`lastMessageText` so a later
  * continuation can append onto it. The shared send loop behind the DM finalize /
- * overflow-spill / one-shot paths.
+ * overflow-spill / one-shot paths. It leaves `needsNewMessage` alone: these chunks
+ * are EARLIER text, and a mark set while they were on their way is for the next one
+ * (opening its draft clears it).
  */
 async function sendAgentChunks(key: SessionKey, chunks: string[]): Promise<void> {
   const msgState = getThreadMessageState(key);
@@ -5617,7 +5619,6 @@ async function sendAgentChunks(key: SessionKey, chunks: string[]): Promise<void>
     if (id) {
       msgState.lastMessageId = id;
       msgState.lastMessageText = chunk;
-      msgState.needsNewMessage = false;
     }
   }
 }

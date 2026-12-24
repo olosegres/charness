@@ -20,6 +20,7 @@ import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { createOutputTransport, type OutputTransportDeps } from '../connectors/telegram/output/createOutputTransport';
 import type { SessionKey } from '../sessionKey';
+import { getFunctionBody } from './botSource';
 import { getTelegramChatId, makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
 const KEY: SessionKey = makeTelegramKey(1, 2);
@@ -322,4 +323,34 @@ test('both: finalizeInFlight on a DM key finalizes the draft, NOT the group drai
   // never invoked for a DM key (the dispatcher routes per key — no double-finalize).
   assert.equal(calls.finalizeGroupOutput.length, 0, 'a DM key must NOT trigger the group drain');
   assert.deepEqual(calls.sendAgentChunks, [['dm answer']], 'the DM draft finalized to a permanent message');
+});
+
+test('private chat: a new-message mark set while an earlier text is still being sent holds until the next text, which then starts a message of its own', async () => {
+  const { deps, calls } = createStubDeps(/* supportsDraft */ true, /* outputsDeltas */ true, isDmKeyByChatId);
+  const messageState = { needsNewMessage: false };
+  deps.getThreadMessageState = () => messageState;
+  let finishFirstSend = (): void => {};
+  const firstSend = new Promise<void>((resolve) => { finishFirstSend = resolve; });
+  deps.sendAgentChunks = async (_key, chunks) => {
+    calls.sendAgentChunks.push(chunks);
+    if (calls.sendAgentChunks.length === 1) await firstSend;
+  };
+  const transport = createOutputTransport('both', deps);
+  transport.deliverOutput(DM_KEY, 'text before the tool');
+  messageState.needsNewMessage = true; // the tool call
+  transport.deliverOutput(DM_KEY, 'end of the turn');
+  assert.deepEqual(calls.sendAgentChunks, [['text before the tool']], 'the first text is on its way');
+  messageState.needsNewMessage = true; // the turn ended
+  finishFirstSend();
+  await new Promise((resolve) => setImmediate(resolve));
+  transport.deliverOutput(DM_KEY, 'the next turn');
+  await transport.finalizeInFlight(DM_KEY);
+  assert.deepEqual(calls.sendAgentChunks, [['text before the tool'], ['end of the turn'], ['the next turn']]);
+  assert.equal(messageState.needsNewMessage, false, 'the text that started the message took the mark');
+});
+
+test('private chat: the bot\'s own send never clears the mark — only the text that starts a new message takes it', () => {
+  // `sendAgentChunks` is the bot's half of the case above, and `bot.ts` cannot be imported by a test: its source is read.
+  assert.match(getFunctionBody('sendAgentChunks'), /msgState\.lastMessageId = id;/, 'the send loop');
+  assert.doesNotMatch(getFunctionBody('sendAgentChunks'), /needsNewMessage/);
 });
