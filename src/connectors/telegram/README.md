@@ -239,7 +239,8 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   ended after `streamedOutputLandingLimitMs`, never holds the messages back. Then the «🔧» frame of the tool call itself goes
   (`dropToolStatus`), so no status line stands between the text and a pinned answer: a frame still waiting for its turn in the send
   queue is never posted (nor is a waiting edit of one on screen made), one on its way is deleted before the messages go out, which then
-  leave one send later (`utils/statusFrameSend.ts`). An answer with `reply_to` is a reply to that message of the agent's (§ Send pacing
+  leave one send later (`utils/statusFrameSend.ts`). None follows the answer either: OpenCode's adapter shows no status for a send
+  that worked (`src/adapters/README.md`). An answer with `reply_to` is a reply to that message of the agent's (§ Send pacing
   says how the link can be lost); the sink returns how it ended as `replyOutcome`.
 
 ## Topic status marks (`topicIndicator.ts`)

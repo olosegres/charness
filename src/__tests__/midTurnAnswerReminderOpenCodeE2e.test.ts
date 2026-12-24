@@ -21,7 +21,8 @@
  *   → (TGC-69) the agent writes only the start of `Answered via MCP.` and asks a question at once: OpenCode emits no text before its
  *     question, so the text reaches the bot only when the question lands the streamed text — held by the phrase filter, it still lands
  *     ABOVE the question (the landing settles the filter); after the answer a step sends and the next closes with the phrase, which
- *     never reaches the topic
+ *     never reaches the topic — and neither does a «🔧» / «✅» line of the send itself, which would stay under the answer: nothing
+ *     the topic shows follows it
  *
  * Every "no reminder" is read after the next plain message reached the server: a reminder is posted at the turn's idle, ahead of it.
  * The json-stream twin is `midTurnAnswerReminderE2e.test.ts`; the branches no flow reaches (a lost event, a later parent, two posts while
@@ -334,12 +335,16 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     await topic.tapAndAwaitAnswer(questionMessage, 'qa_0_0');
     await getCharness().waitFor('the answer to reach the server', replyTimeoutMs, () => fakeOpenCode.listRequests('POST', `/question/${secondQuestion.requestId}/reply`).length === 1);
     // The next step sends the answer, and the one after it closes with the phrase.
-    fakeOpenCode.emitToolPart(sessionId, 'msg_OC-22_b', sendMessagesAgentToolName, { status: 'completed', title: 'send' });
+    // The real server's MCP call has an empty title: its status line names the tool.
+    fakeOpenCode.emitToolPart(sessionId, 'msg_OC-22_b', sendMessagesAgentToolName, { status: 'running' });
+    fakeOpenCode.emitToolPart(sessionId, 'msg_OC-22_b', sendMessagesAgentToolName, { status: 'completed', title: '' });
     fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-22_c', closingPhraseText);
     await idleAndWait(sessionId);
     await runPlainTurn('OC-23');
     const phraseMessages = topic.listMessages().filter((message) => /answered via/i.test(message.text));
     assert.deepEqual(phraseMessages.map((message) => message.text), [], 'the closing phrase never reached the topic');
     assert.ok(getCharness().output.includes(`[Bot] hid the agent's «Answered via MCP.» final text ${group.id}:${threadId} (${closingPhraseText.length} chars)`), 'the bot logs that it hid it');
+    const shownTexts = ['sendMessage', 'editMessageText'].flatMap((method) => fakeTelegram.listCalls(method)).map((call) => String(call.payload.text));
+    assert.deepEqual(shownTexts.filter((text) => text.includes(sendMessagesAgentToolName)), [], 'no status line of the send ever reached the topic');
   });
 });

@@ -2550,7 +2550,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   flushPendingOutput(key: SessionKey): void {
     const session = this.sessions.get(keyToString(key));
     if (!session) return;
-    // The status still in its debounce is of the very tool call the bot is about to post for: emitted later, it would land below the post.
+    // A status still in its debounce (the question tool's own, or an earlier tool's) is older than what the bot is about to post:
+    // emitted later, it would land below the post.
     if (session.statusDebounceTimer) clearTimeout(session.statusDebounceTimer);
     session.statusDebounceTimer = null;
     session.pendingStatus = null;
@@ -5485,8 +5486,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const toolName = part.tool || 'tool';
     const state = part.state;
     if (!state) return;
+    const isAnswerTool = checkIsAnswerTool(toolName);
     // A send tool counts as the answer once it delivered (`completed`, never `error`); the agent's own call only.
-    if (!isSubagent && state.status === 'completed' && checkIsAnswerTool(toolName)) this.noteDeliveredAnswerStep(session, part.messageID);
+    if (!isSubagent && state.status === 'completed' && isAnswerTool) this.noteDeliveredAnswerStep(session, part.messageID);
 
     // Whether THIS part is the PARENT's own in-flight delegation whose
     // "working" indicator is owned by the dedicated `subagentStatus` message
@@ -5554,7 +5556,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       }
     }
 
-    this.emitStatus(key, session, statusText);
+    // What a send tool posted is what the topic sees of the call. Its «✅» would land under the answer and stay there: the turn's
+    // `Answered via MCP.` is hidden, so no text follows to replace it; a «🔧» that comes late would land between the messages.
+    if (!isAnswerTool || state.status === 'error') this.emitStatus(key, session, statusText);
     if (!isSubagent) this.maybeEmitToolResult(key, session, part);
   }
 

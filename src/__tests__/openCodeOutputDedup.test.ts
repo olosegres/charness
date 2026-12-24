@@ -86,6 +86,20 @@ function feedAssistantMessageUpdated(adapter: OpenCodeAdapter, messageId: string
   );
 }
 
+/** Feed one stage (`state`) of an own call of `tool` through the real SSE dispatcher. */
+function feedToolPart(adapter: OpenCodeAdapter, tool: string, state: { status: string; input: Record<string, unknown>; title?: string; error?: string }): void {
+  adapter['routeSseData'](globalEnvelope('message.part.updated', {
+    part: { id: `prt_${tool}`, sessionID: ownSessionId, messageID: 'msg_1', type: 'tool', tool, callID: `call_${tool}`, state },
+  }));
+}
+
+/** The status lines the adapter emits from now on. */
+function collectStatuses(adapter: OpenCodeAdapter): string[] {
+  const statuses: string[] = [];
+  adapter.on('status', (_key: SessionKey, text: string) => { statuses.push(text); });
+  return statuses;
+}
+
 /** Feed a `session.idle` event (the second emit site, via flushOutput). */
 function feedSessionIdle(adapter: OpenCodeAdapter): void {
   adapter['routeSseData'](globalEnvelope('session.idle', { sessionID: ownSessionId }));
@@ -321,22 +335,16 @@ describe('OpenCode flushPendingOutput (the answer\'s ordering)', () => {
     assert.equal(metas[1]?.isContinuation, true);
   });
 
-  it('drops the tool status still in its debounce: the «🔧» line of the send tool\'s own call never lands below what the call posts', () => {
+  it('drops the tool status still in its debounce: the «🔧» line of a call that posts a question never lands below the question', () => {
     const { adapter } = createAdapterWithSession();
-    const statuses: string[] = [];
-    adapter.on('status', (_key: SessionKey, text: string) => { statuses.push(text); });
-    const feedRunningTool = (tool: string): void => {
-      adapter['routeSseData'](globalEnvelope('message.part.updated', {
-        part: { id: `prt_${tool}`, sessionID: ownSessionId, messageID: 'msg_1', type: 'tool', tool, callID: `call_${tool}`, state: { status: 'running', input: {} } },
-      }));
-    };
+    const statuses = collectStatuses(adapter);
 
-    feedRunningTool('charness_send_messages_to_user');
+    feedToolPart(adapter, 'question', { status: 'running', input: {} });
     adapter.flushPendingOutput(key);
     mock.timers.tick(1000);
     assert.deepEqual(statuses, []);
 
-    feedRunningTool('bash');
+    feedToolPart(adapter, 'bash', { status: 'running', input: {} });
     mock.timers.tick(1000);
     assert.deepEqual(statuses, ['🔧 bash...'], 'the next tool shows its status as ever');
   });
@@ -347,5 +355,45 @@ describe('OpenCode flushPendingOutput (the answer\'s ordering)', () => {
     adapter.flushPendingOutput(makeTelegramKey(-100123, 43));
 
     assert.deepEqual(outputs, []);
+  });
+});
+
+describe('OpenCode adapter — the status line of a tool call', () => {
+  beforeEach(() => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+  });
+  afterEach(() => {
+    mock.timers.reset();
+  });
+
+  const botToolNames = ['charness_send_messages_to_user', 'charness_send_file_to_user', 'charness_answer_request'];
+
+  for (const tool of botToolNames) {
+    it(`${tool} shows none at any stage of a call that delivers: what it posted is what the topic sees`, () => {
+      const { adapter } = createAdapterWithSession();
+      const statuses = collectStatuses(adapter);
+      for (const status of ['pending', 'running', 'completed'] as const) {
+        feedToolPart(adapter, tool, { status, input: {}, title: '' });
+        mock.timers.tick(1000);
+      }
+      assert.deepEqual(statuses, []);
+    });
+  }
+
+  it('a failed send still says so', () => {
+    const { adapter } = createAdapterWithSession();
+    const statuses = collectStatuses(adapter);
+    feedToolPart(adapter, 'charness_send_messages_to_user', { status: 'error', input: {}, error: 'no such topic' });
+    mock.timers.tick(1000);
+    assert.deepEqual(statuses, ['❌ charness_send_messages_to_user: no such topic']);
+  });
+
+  it('a send leaves the line of the tool that ran beside it alone', () => {
+    const { adapter } = createAdapterWithSession();
+    const statuses = collectStatuses(adapter);
+    feedToolPart(adapter, 'bash', { status: 'completed', input: {}, title: 'Run the tests' });
+    feedToolPart(adapter, 'charness_send_messages_to_user', { status: 'completed', input: {}, title: '' });
+    mock.timers.tick(1000);
+    assert.deepEqual(statuses, ['✅ Run the tests']);
   });
 });
