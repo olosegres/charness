@@ -49,7 +49,7 @@ import {
 import { checkIsCheckSchedule, checkIsReminderSchedule } from './deliveryKind';
 import { checkTimeoutSecondsDescription, getScheduleToolWording, isUserRequestedDescription, type ScheduleToolPlatform, type ScheduleToolWording, watchPromiseRule } from './scheduleToolWording';
 import { describePhrasedSchedule, describeSchedule, validateScheduleSpec } from './recurrence';
-import { createStrictToolInput, getUnionRefusalMessage, runWithRefusalLogging, type StrictToolInput } from './strictToolInput';
+import { checkHasMoreElementsThan, createStrictToolInput, getUnionRefusalMessage, runWithRefusalLogging, type StrictToolInput } from './strictToolInput';
 import { createScheduleForThread } from './store';
 import { removeScheduleCompletely } from './scheduleRemoval';
 import { checkIsWorkerWatch, getWorkerWatchRunDir, workerWatchStatusEveryMinutes } from './workerWatch';
@@ -404,7 +404,8 @@ const maxNameLength = 200;
 const maxPromptLength = 8000;
 /**
  * The most array elements and object keys a tool call's arguments may hold; the SDK sets no limit by itself, so one call could
- * exhaust the bot's memory while it is checked. The largest valid call holds a few hundred.
+ * exhaust the bot's memory while it is checked. The largest valid call holds a few hundred. An array sent as a JSON string is
+ * one element to the SDK, so {@link coerceJsonArrayArg} counts what it unpacks.
  */
 export const maxToolInputElements = 10_000;
 
@@ -958,17 +959,22 @@ const scheduleCancelTrackerInput = createStrictToolInput({ id: scheduleCancelIdS
  * `'[{"path":"p"},"txt"]'`) instead of a JSON array, which a plain `z.array()`
  * rejects. Accept: a real array (pass-through), a JSON-array string (parsed —
  * per-element validation still runs on the union afterward), or a single plain
- * string (wrapped into a one-element array). Shared by `paths` and `messages`.
+ * string (wrapped into a one-element array). An unpacked array of more than
+ * {@link maxToolInputElements} elements is refused here, before it is checked.
  */
-const coerceJsonArrayArg = (value: unknown): unknown => {
+const coerceJsonArrayArg = (value: unknown, context: z.RefinementCtx): unknown => {
   if (typeof value !== 'string') return value;
   const trimmed = value.trim();
   if (trimmed.startsWith('[')) {
+    let unpacked: unknown;
     try {
-      return JSON.parse(trimmed);
+      unpacked = JSON.parse(trimmed);
     } catch {
       return value;
     }
+    if (!checkHasMoreElementsThan(unpacked, maxToolInputElements)) return unpacked;
+    context.addIssue({ code: 'custom', message: `more than the maximum of ${maxToolInputElements} elements` });
+    return z.NEVER;
   }
   return [value];
 };

@@ -3,7 +3,7 @@
  * them). An agent that writes `filePath` instead of `path` used to have the key dropped silently — the images never
  * arrived and the tool still said "Delivered 3 messages". Now an unknown key, at the top of a call or inside a nested
  * item, is a tool error that names the key, hints at the nearest allowed one and lists the allowed ones; no tool body
- * runs. Also covered: a wrong value inside an item is named, a call with too many elements is refused, an empty item is refused, and
+ * runs. Also covered: a wrong value inside an item is named, a call with too many elements is refused (an array sent as a JSON string too), an empty item is refused, and
  * the success summary says what was actually sent, per kind.
  */
 
@@ -296,6 +296,20 @@ describe('a call with an enormous number of elements', () => {
     assert.deepEqual(fixture.toolBodyCalls, []);
   });
 
+  for (const [label, messages] of [
+    ['elements', Array.from({ length: maxToolInputElements + 1 }, () => 'x')],
+    ['keys in one item', [Object.fromEntries(Array.from({ length: maxToolInputElements }, (_, index) => [`key${index}`, 1]))]],
+  ] as const) {
+    it(`is refused with one short line when the bridge hands the array over as a JSON string: too many ${label}`, async () => {
+      const client = await connectTelegram();
+      const result = await client.callTool({ name: 'send_messages_to_user', arguments: { messages: JSON.stringify(messages) } });
+      assert.equal(result.isError, true);
+      assert.deepEqual(getRefusals(getText(result)), [`more than the maximum of ${maxToolInputElements} elements at messages`]);
+      assert.deepEqual(fixture.toolBodyCalls, []);
+      assert.deepEqual(fixture.diagnosticLines, []);
+    });
+  }
+
   it('the largest batch the tool takes is far under that limit and goes through', async () => {
     const client = await connectTelegram();
     const result = await client.callTool({
@@ -304,6 +318,12 @@ describe('a call with an enormous number of elements', () => {
     });
     assert.notEqual(result.isError, true, getText(result));
     assert.equal(fixture.sentTextChunks.length, maxDiscreteMessages);
+    const stringResult = await client.callTool({
+      name: 'send_messages_to_user',
+      arguments: { messages: JSON.stringify(Array.from({ length: maxDiscreteMessages }, (_, index) => ({ text: `item ${index}`, as_file: false }))) },
+    });
+    assert.notEqual(stringResult.isError, true, getText(stringResult));
+    assert.equal(fixture.sentTextChunks.length, 2 * maxDiscreteMessages);
   });
 });
 
@@ -350,12 +370,15 @@ describe('send_messages_to_user', () => {
       '`as_file`: Invalid input: expected boolean, received string at messages[1]',
     ]);
     assert.deepEqual(await refuse([{ file: 'a.png', text: 5 }]), [
-      '`text`: Invalid input: expected string, received number',
-      'unknown key `file` — did you mean `path`? Allowed: text, path, as_file. at messages[0]',
+      '`text`: Invalid input: expected string, received number; unknown key `file` — did you mean `path`? Allowed: text, path, as_file. at messages[0]',
+    ]);
+    // Several wrong items: one line each, every line with its place.
+    assert.deepEqual(await refuse([{ file: 'a.png', text: 5 }, 'ok', { text: 6, as_file: 'yes' }]), [
+      '`text`: Invalid input: expected string, received number; unknown key `file` — did you mean `path`? Allowed: text, path, as_file. at messages[0]',
+      '`text`: Invalid input: expected string, received number; `as_file`: Invalid input: expected boolean, received string at messages[2]',
     ]);
     assert.deepEqual(await refuse([5]), [
-      'Invalid input: expected string, received number',
-      'Invalid input: expected object, received number at messages[0]',
+      'Invalid input: expected string, received number; Invalid input: expected object, received number at messages[0]',
     ]);
     assert.deepEqual(fixture.toolBodyCalls, []);
   });

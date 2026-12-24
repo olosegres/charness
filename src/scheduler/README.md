@@ -139,7 +139,8 @@ the scheduler's would owe an answer nobody asked for.
   a tool error naming it, hinting at the nearest allowed key and listing the allowed ones; an object nested in an array
   item is built with `createStrictToolInput` too, and a union around it takes `getUnionRefusalMessage` as its
   `error` so zod's bare "Invalid input" carries that message, or names the key whose value is wrong (the SDK shows the agent only
-  the union's own message). Arguments of more than `maxToolInputElements` elements are refused unchecked. The SDK refuses a call's input before any
+  the union's own message). Arguments of more than `maxToolInputElements` elements are refused unchecked, an array sent as
+  a JSON string too (`coerceJsonArrayArg` counts it; to the SDK it is one element). The SDK refuses a call's input before any
   code of the bot's runs, so a refusal for an unknown key is reported from inside the request: the request handler runs a
   `tools/call` under `runWithRefusalLogging` (an `AsyncLocalStorage` carrying the tool name and `deps.logDiagnostic`),
   and the strict object's error callback leaves ONE bounded line (`[scheduler-mcp] <tool> refused a call: unknown

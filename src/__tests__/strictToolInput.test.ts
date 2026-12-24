@@ -161,7 +161,7 @@ describe('createStrictToolInput', () => {
     assert.equal(result.success, false);
     assert.equal(
       result.error?.issues[0].message,
-      'Invalid input: expected string, received boolean\nInvalid input: expected number, received boolean',
+      'Invalid input: expected string, received boolean; Invalid input: expected number, received boolean',
     );
   });
 });

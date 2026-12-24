@@ -147,13 +147,31 @@ export function createStrictToolInput<Shape extends z.ZodRawShape>(shape: Shape)
 /**
  * @description The `error` of a union with a strict object among its members: zod reports a failed union as a bare
  * "Invalid input" with each member's issues inside, and the SDK shows an agent only the union's own message. Surfaces the
- * members' messages, one per line: an unknown key and a wrong value of a key say what to mend, so while there are any, a
- * member that did not fit at all is left out.
+ * members' messages on ONE line, since the SDK adds the item's place once, at the end: an unknown key and a wrong value of a
+ * key say what to mend, so while there are any, a member that did not fit at all is left out.
  */
 export function getUnionRefusalMessage(issue: z.core.$ZodRawIssue<z.core.$ZodIssueInvalidUnion>): string {
   const memberIssues = issue.errors.flat();
   const keyIssues = memberIssues.filter((memberIssue) => memberIssue.code === 'unrecognized_keys' || memberIssue.path.length > 0);
   return (keyIssues.length > 0 ? keyIssues : memberIssues)
     .map(({ path, message }) => (path.length > 0 ? `\`${path.join('.')}\`: ${message}` : message))
-    .join('\n');
+    .join('; ');
+}
+
+/**
+ * @description Whether a parsed JSON value holds more than `maxElements` array elements and object keys, at any depth; stops
+ * counting there. The count is the one the SDK makes of a call's arguments, for a value the SDK has seen only as a string.
+ */
+export function checkHasMoreElementsThan(value: unknown, maxElements: number): boolean {
+  let elementCount = 0;
+  const pendingValues: unknown[] = [value];
+  while (pendingValues.length > 0) {
+    const pendingValue = pendingValues.pop();
+    if (typeof pendingValue !== 'object' || pendingValue === null) continue;
+    const children: unknown[] = Array.isArray(pendingValue) ? pendingValue : Object.values(pendingValue);
+    elementCount += children.length;
+    if (elementCount > maxElements) return true;
+    for (const child of children) pendingValues.push(child);
+  }
+  return false;
 }
