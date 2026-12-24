@@ -529,6 +529,7 @@ describe('the compaction of Claude inside OpenCode with the Charness plugin', { 
     const ended = await compact(sessionId, 'INSTRUCTION-LOST');
     assert.equal(ended.type, 'session.compaction.failed');
     assert.match(JSON.stringify(ended.data), /Charness could not put its compaction prompt into the request/);
-    assert.deepEqual(fake.readMessages().slice(count), []);
+    // The server names the conversation on its own time: that request is not the compaction's.
+    assert.deepEqual(fake.readMessages().slice(count).filter((texts) => !texts.join('\n').endsWith('Reply with only the title.')), []);
   });
 });
