@@ -60,7 +60,7 @@ import { buildOpenCodeV2ModelRef, findOpenCodeV2Model, getOpenCodeV2ModelLabel, 
 import { createOpenCodeV2Server, OpenCodeV2ServerRefusedError, type OpenCodeV2Connection, type OpenCodeV2Server } from './openCodeV2Server';
 import { OpenCodeV2PromptDelays } from './promptDelays';
 import { OpenCodeV2PromptStore } from './promptStore';
-import { checkHasOpenCodeStepAfter, getOpenCodePromptAction, type OpenCodePromptRecord, type OpenCodePromptView } from './promptTracking';
+import { checkHasOpenCodeStepAfter, getOpenCodePromptAction, type OpenCodePromptAction, type OpenCodePromptRecord, type OpenCodePromptView } from './promptTracking';
 import { getOpenCodeServerCheckLine } from './serverCheck';
 import { OpenCodeV2SessionInputs, type OpenCodeV2SessionInput } from './sessionInputs';
 import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
@@ -1445,7 +1445,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
     // An event that came meanwhile may have ended it.
     const checkIsStillSaved = (input: OpenCodeV2SessionInput) => session.isActive && session.inputs.get(input.messageId) === input;
-    const reportedEndIds = new Set<string>();
+    const endedTurns = new Map<string, { action: Extract<OpenCodePromptAction, { kind: 'over' }>; isUnanswered: boolean }>();
     const toPost: OpenCodeV2SessionInput[] = [];
     for (const { input, action } of decided) {
       if (!checkIsStillSaved(input)) continue;
@@ -1464,19 +1464,27 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         case 'post':
           toPost.push(input);
           break;
-        case 'over':
+        case 'over': {
           session.inputs.delete(input.messageId);
-          // Two prompts of one turn end with one report.
-          if (reportedEndIds.has(action.endId)) break;
-          reportedEndIds.add(action.endId);
-          if (action.outcome === 'failed' && getFailureMessage(action.error) !== session.heardFailure) this.reportTurnFailure(session, action.error, action.model);
-          if (action.outcome === 'succeeded' && !action.hasStep && !input.isNote) this.reportNoResponse(session);
+          const known = endedTurns.get(action.endId);
+          endedTurns.set(action.endId, {
+            // The first prompt's reading covers every step of the turn.
+            action: known?.action ?? action,
+            isUnanswered: known?.isUnanswered === true || (!action.hasStep && !input.isNote),
+          });
           break;
+        }
         case 'lost':
           session.inputs.delete(input.messageId);
           if (!input.isNote) session.isReplyLost = true;
           break;
       }
+    }
+    // One report per turn, whatever it read, and once none of that is left here to pass for a prompt on its way.
+    for (const { action, isUnanswered } of endedTurns.values()) {
+      if (!session.isActive) break;
+      if (action.outcome === 'failed' && getFailureMessage(action.error) !== session.heardFailure) this.reportTurnFailure(session, action.error, action.model);
+      if (action.outcome === 'succeeded' && isUnanswered) this.reportNoResponse(session);
     }
     this.tellLostReply(session);
     // A limit found above parks what waits: one the inbox holds is left there.

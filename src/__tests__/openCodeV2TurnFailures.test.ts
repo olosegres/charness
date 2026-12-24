@@ -156,6 +156,29 @@ describe('a turn on OpenCode 2 that fails', () => {
     assert.equal(failures.noResponses, 1);
   });
 
+  test('a turn that read two prompts and ended with no step, all of it missed, is reported once', async () => {
+    createAdapter();
+    const sessionId = await start();
+    const failures = watchFailures();
+    /** The server reads what waits and the turn ends with no answer to the last of it: no event says so. */
+    const missTurn = (endId: string, ...answersFirst: Array<Record<string, unknown>>) => {
+      const [first, ...others] = fake.inbox.splice(0).map((item) => ({ id: item.id, type: 'user', text: item.text, time: { created: Date.now() } }));
+      store(sessionId, first, ...answersFirst, ...others, idle(endId, 'succeeded'));
+    };
+    for (const text of ['work', 'and this']) adapter.sendInput(key, text);
+    await waitUntil(() => fake.inbox.length === 2, 'both messages');
+    missTurn('msg_end1');
+    await reconnectAndSettle(sessionId);
+    assert.equal(failures.noResponses, 1);
+    assert.deepEqual(getSaved(), []);
+
+    for (const text of ['more work', 'and that']) adapter.sendInput(key, text);
+    await waitUntil(() => fake.inbox.length === 2, 'both messages');
+    missTurn('msg_end2', assistant('msg_a1', [textPart('working')]));
+    await reconnectAndSettle(sessionId);
+    assert.equal(failures.noResponses, 2, 'the second one has no answer, as when its turn is heard to end');
+  });
+
   test('a provider hiccup the server retries is told once, and the turn goes on', async () => {
     createAdapter();
     const sessionId = await startWork();
