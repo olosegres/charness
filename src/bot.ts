@@ -329,7 +329,7 @@ import { consoleFileBase, consoleFileExt } from './utils/consoleFileTap';
 import { clearStatusCoalescer } from './utils/clearStatusCoalescer';
 import { createGroupOutputBacklog, drainGroupOutput, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputBacklog, type GroupOutputDrainDeps, type GroupOutputSendResult } from './utils/groupOutputBacklog';
 import { landStreamedOutputWithinLimit } from './utils/streamedOutputLanding';
-import { runStatusFrameSend, takeBackStatusFrameSend, type StatusFrameSend } from './utils/statusFrameSend';
+import { runStatusFrameSend, takeBackStatusFrameSend, type StatusFrameSend, type StatusFrameSendSlot } from './utils/statusFrameSend';
 import { getFreshStartText, getUntakenStartText } from './utils/startText';
 import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
@@ -1898,6 +1898,10 @@ interface ThreadMessageState {
   statusFrameGeneration: number;
   /** The status frame's send that has not ended yet; `deleteStatusMessage` takes it back (`utils/statusFrameSend.ts`). `null` = none. */
   statusFrameSend: StatusFrameSend | null;
+  /** The same for the thinking line, taken back by {@link clearThinkingMessage}. */
+  thinkingFrameSend: StatusFrameSendSlot;
+  /** The same for the sub-agent line, taken back by {@link clearSubagentStatus}. */
+  subagentFrameSend: StatusFrameSendSlot;
   /**
    * Claude liveness loop (bug #11): a self-disarming per-thread timer that keeps
    * an activity frame on screen for the WHOLE busy period, driven by
@@ -3694,7 +3698,7 @@ function getThreadMessageState(key: SessionKey): ThreadMessageState {
   const k = keyToString(key);
   let s = threadMessageStates.get(k);
   if (!s) {
-    s = { lastMessageId: null, lastMessageText: null, needsNewMessage: true, typingLoaderTimer: null, statusMessageId: null, thinkingMessageId: null, thinkingFrameGeneration: 0, statusFrameGeneration: 0, statusFrameSend: null, livenessTimer: null, lastActivityText: null, livenessGlyphIndex: 0, wasBusy: false, workingSince: null, lastLivenessSentAt: 0, statusIdleSuppressed: false, busyOnsetArmedUntil: 0, subagentStatusMessageId: null, subagentStartedAt: null, subagentTitle: null, subagentTimer: null, lastSubagentText: null, subagentEditInFlight: false, voiceProgressNoteIds: [], undeletedMessageIds: [] };
+    s = { lastMessageId: null, lastMessageText: null, needsNewMessage: true, typingLoaderTimer: null, statusMessageId: null, thinkingMessageId: null, thinkingFrameGeneration: 0, statusFrameGeneration: 0, statusFrameSend: null, thinkingFrameSend: { statusFrameSend: null }, subagentFrameSend: { statusFrameSend: null }, livenessTimer: null, lastActivityText: null, livenessGlyphIndex: 0, wasBusy: false, workingSince: null, lastLivenessSentAt: 0, statusIdleSuppressed: false, busyOnsetArmedUntil: 0, subagentStatusMessageId: null, subagentStartedAt: null, subagentTitle: null, subagentTimer: null, lastSubagentText: null, subagentEditInFlight: false, voiceProgressNoteIds: [], undeletedMessageIds: [] };
     threadMessageStates.set(k, s);
   }
   return s;
@@ -3829,6 +3833,8 @@ function clearThinkingMessage(key: SessionKey): void {
   // may be mid-`await` with its id not yet stored. The bump tells that in-flight
   // create to DISCARD its message instead of resurrecting an orphan.
   s.thinkingFrameGeneration += 1;
+  // One still waiting for its turn in the send queue is not posted (or edited) at all: it would show for a moment under the answer.
+  void takeBackStatusFrameSend(s.thinkingFrameSend);
   if (s.thinkingMessageId === null) return;
   const id = s.thinkingMessageId;
   setThinkingFrameId(key, null);
@@ -16415,12 +16421,17 @@ async function flushThinkingCoalescer(key: SessionKey): Promise<void> {
  * are tail-trimmed to fit) with its source text as the plain twin that goes out
  * if Telegram refuses the markup. Returns `true` when the frame reached Telegram.
  */
-async function sendThinkingFrame(key: SessionKey, frame: AgentFrame): Promise<boolean> {
+function sendThinkingFrame(key: SessionKey, frame: AgentFrame): Promise<boolean> {
+  return runStatusFrameSend(getThreadMessageState(key).thinkingFrameSend, (signal) => postThinkingFrame(key, frame, signal));
+}
+
+/** {@link sendThinkingFrame}'s send; what still waits of it is not made once `signal` aborted (the line was cleared meanwhile). */
+async function postThinkingFrame(key: SessionKey, frame: AgentFrame, signal: AbortSignal): Promise<boolean> {
   const msgState = getThreadMessageState(key);
   try {
     if (msgState.thinkingMessageId !== null) {
       const editId = msgState.thinkingMessageId;
-      const ok = await editThreadMessage(key, editId, frame.html, { parse_mode: 'HTML' }, frame.plain);
+      const ok = await editThreadMessage(key, editId, frame.html, { parse_mode: 'HTML' }, frame.plain, signal);
       // A clear (session end / takeover) may have nulled the id mid-edit — only
       // treat the edit as live if the id still points at the message we edited.
       if (ok && msgState.thinkingMessageId === editId) return true;
@@ -16432,7 +16443,7 @@ async function sendThinkingFrame(key: SessionKey, frame: AgentFrame): Promise<bo
     // just-created message instead of resurrecting it as an orphan under a
     // "session ended" / question UI (the leftover-frame guard).
     const generationAtStart = msgState.thinkingFrameGeneration;
-    const id = await replyChunkWithFallback(key, frame.html, frame.plain);
+    const id = await replyChunkWithFallback(key, frame.html, frame.plain, { signal });
     if (id === null) return false;
     if (msgState.thinkingFrameGeneration !== generationAtStart) {
       await deleteThreadMessage(key, id);
@@ -16766,13 +16777,14 @@ async function refreshSubagentStatus(key: SessionKey): Promise<void> {
   // send finally lands.
   state.lastSubagentText = text;
   try {
-    const sent = await editThreadMessage(
+    const sent = await runStatusFrameSend(state.subagentFrameSend, (signal) => editThreadMessage(
       key,
       messageId,
       renderAgentHtml(text),
       { parse_mode: 'HTML' },
       text,
-    );
+      signal,
+    ));
     // Guard the post-await mutations against a close+reopen that swapped the
     // frame WHILE this edit was draining the pacer: `lastSubagentText` /
     // `subagentEditInFlight` now belong to a DIFFERENT frame that owns its own
@@ -16848,6 +16860,8 @@ function clearSubagentStatus(key: SessionKey): void {
   // teardown that landed mid-edit (an in-flight edit's own `finally` also
   // clears it; this covers the close-before-resolve race).
   state.subagentEditInFlight = false;
+  // One still waiting for its turn in the send queue is not posted (or edited) at all.
+  void takeBackStatusFrameSend(state.subagentFrameSend);
   if (id !== null) deleteThreadMessage(key, id).catch(() => {});
 }
 
@@ -16894,16 +16908,19 @@ function handleSubagentStatus(key: SessionKey, payload: SubagentStatusEvent): vo
         state.lastSubagentText = null;
         state.subagentEditInFlight = false;
         const text = buildSubagentElapsedText(state.subagentTitle, 0);
-        const id = await replyToThread(key, renderAgentHtml(text), { parse_mode: 'HTML' }, { plainFallbackText: text });
-        if (id === null) return;
-        // A close (teardown) may have landed during the create — don't leave the
-        // just-created message orphaned and untracked; remove it.
-        if (state.subagentStartedAt === null) {
-          deleteThreadMessage(key, id).catch(() => {});
-          return;
-        }
-        setSubagentFrameId(key, id);
-        armSubagentTimer(key, state);
+        await runStatusFrameSend(state.subagentFrameSend, async (signal) => {
+          const id = await replyToThread(key, renderAgentHtml(text), { parse_mode: 'HTML' }, { plainFallbackText: text, signal });
+          if (id === null) return;
+          // A close (teardown) may have landed during the create — don't leave the
+          // just-created message orphaned and untracked; remove it. Told by this send's
+          // own signal: a line opened meanwhile has set `subagentStartedAt` again.
+          if (signal.aborted) {
+            await deleteThreadMessage(key, id);
+            return;
+          }
+          setSubagentFrameId(key, id);
+          armSubagentTimer(key, state);
+        });
         return;
       }
       // refresh: keep the sticky title (overwrite only with a non-null one).

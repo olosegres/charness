@@ -24,6 +24,7 @@
  *     never reaches the topic — and neither does a «🔧» / «✅» line of the send itself, which would stay under the answer: nothing
  *     the topic shows follows it, the «•••» line of that last step's reasoning included
  *   → the answer starts while Telegram has not confirmed the «•••» line yet: the line goes all the same, the turn still running
+ *   → the answer starts while the «•••» line still waits for its turn in the send queue: the line is never posted
  *   → (TGC-58) it writes a line and sends files at once, twice in a row and then two calls together: every album stands under the text
  *     written before it (which the bot still batches when the call comes), the albums in the order of their calls
  *   → (TGC-58) with a tool's status line up it calls two sends together — a file and messages, a file and an answer to the request, in
@@ -159,6 +160,14 @@ function waitForThinkingLine(): Promise<unknown> {
 
 function waitForThinkingLineToGo(): Promise<void> {
   return topic.waitForNoMessage('the thinking line to go', (message) => message.text === thinkingLine);
+}
+
+/** Whether the bot has handled the agent's `event` whose text holds `text`: the output trace records it the moment it reaches the bot. */
+function checkIsAgentEventTraced(event: 'output' | 'thinking', text: string): boolean {
+  return fs.readdirSync(getLayout().dataDir)
+    .filter((name) => /^output-trace-\d+\.jsonl(\.1)?$/.test(name))
+    .flatMap((name) => fs.readFileSync(path.join(getLayout().dataDir, name), 'utf8').split('\n'))
+    .some((line) => line.includes(`"event":"${event}"`) && line.includes(text));
 }
 
 /** A turn `label` that works and shows its first words, then the person's `messageLabel` posted into it (mid-turn). */
@@ -396,6 +405,37 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     // The turn has not idled: the start of the answer alone takes the line down.
     await waitForThinkingLineToGo();
     await idleAndWait(sessionId);
+  });
+
+  it('a «•••» line that still waits for its turn in the send queue when the answer starts is never posted', async () => {
+    const sessionId = getTopicSessionId();
+    const textBefore = 'First I read the grammar.';
+    const reasoning = 'The grammar names it.';
+    const answer = 'It is in the second rule.';
+    let confirmTextBefore = (): void => {};
+    const textBeforeConfirmed = new Promise<void>((resolve) => { confirmTextBefore = resolve; });
+    const countThinkingLines = (): number => fakeTelegram.listCalls('sendMessage').filter((call) => call.payload.text === thinkingLine).length;
+    await sendPrompt('OC-23c where is the bug?');
+    fakeOpenCode.emitSessionBusy(sessionId);
+    // The topic's sends go one after another: while this one is not confirmed, what follows it waits.
+    fakeTelegram.holdNextResponse('sendMessage', textBeforeConfirmed, (payload) => String(payload.text).includes(textBefore));
+    try {
+      fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-23c_a', textBefore);
+      await topic.waitForMessage('the text before the thinking', (message) => message.text.includes(textBefore));
+      const thinkingLinesBefore = countThinkingLines();
+      fakeOpenCode.emitReasoningText(sessionId, 'msg_OC-23c_b', reasoning);
+      await getCharness().waitFor('the bot to take the thinking', replyTimeoutMs, () => checkIsAgentEventTraced('thinking', reasoning));
+      fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-23c_b', answer);
+      await getCharness().waitFor('the bot to take the answer', replyTimeoutMs, () => checkIsAgentEventTraced('output', answer));
+      assert.equal(countThinkingLines(), thinkingLinesBefore, 'precondition: the line still waits when the answer starts');
+      confirmTextBefore();
+      await topic.waitForMessage('the answer', (message) => message.text.includes(answer));
+      await idleAndWait(sessionId);
+      await runPlainTurn('OC-23d');
+      assert.equal(countThinkingLines(), thinkingLinesBefore, 'the line was never posted');
+    } finally {
+      confirmTextBefore();
+    }
   });
 
   it('files sent right after a text stand under it, and albums keep the order of their calls', async () => {

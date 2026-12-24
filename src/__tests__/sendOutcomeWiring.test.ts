@@ -92,6 +92,26 @@ test('the topic\'s tool status frame goes before what a send tool posts, a waiti
   assert.equal(edit.match(/if \(signal\?\.aborted && checkIsAbortError\(e2?\)\) return 'failed';/g)?.length, 2, 'at the first edit and at its plain twin, before anything is logged');
 });
 
+test('a thinking line that is cleared while it waits for its turn in the send queue is taken back, its first message and an edit alike', () => {
+  const send = getFunctionBody('sendThinkingFrame');
+  assert.match(send, /return runStatusFrameSend\(getThreadMessageState\(key\)\.thinkingFrameSend, \(signal\) => postThinkingFrame\(key, frame, signal\)\);/);
+  const post = getFunctionBody('postThinkingFrame');
+  assert.match(post, /await editThreadMessage\(key, editId, frame\.html, \{ parse_mode: 'HTML' \}, frame\.plain, signal\);/);
+  assert.match(post, /await replyChunkWithFallback\(key, frame\.html, frame\.plain, \{ signal \}\);/);
+  // Taken back also when no message is known yet: that is the line which still waits.
+  assert.match(getFunctionBody('clearThinkingMessage'), /void takeBackStatusFrameSend\(s\.thinkingFrameSend\);\n\s*if \(s\.thinkingMessageId === null\) return;/);
+});
+
+test('a sub-agent line that is closed while it waits for its turn is taken back, and one opened meanwhile never keeps its message', () => {
+  const open = getFunctionBody('handleSubagentStatus');
+  assert.match(open, /await runStatusFrameSend\(state\.subagentFrameSend, async \(signal\) => \{\n\s*const id = await replyToThread\([^\n]*\{ plainFallbackText: text, signal \}\);/);
+  // Its own send says whether it was closed: a line opened meanwhile has set `subagentStartedAt` again.
+  assert.match(open, /if \(signal\.aborted\) \{\n\s*await deleteThreadMessage\(key, id\);\n\s*return;/);
+  assert.equal(open.includes('state.subagentStartedAt === null) {'), false);
+  assert.match(getFunctionBody('refreshSubagentStatus'), /await runStatusFrameSend\(state\.subagentFrameSend, \(signal\) => editThreadMessage\(/);
+  assert.match(getFunctionBody('clearSubagentStatus'), /void takeBackStatusFrameSend\(state\.subagentFrameSend\);/);
+});
+
 test('the question is posted again as plain text only after a post that failed', () => {
   // The send itself is `sendQuestionMessage`, which the first post, the next question of a call and a late answer's next question share.
   const body = getFunctionBody('sendQuestionMessage');

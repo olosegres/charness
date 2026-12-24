@@ -79,6 +79,21 @@ describe('a status frame dropped before it is on screen', () => {
     assert.deepEqual(calls, ['frame']);
   });
 
+  it('one sent while the frame taken back is still on its way: the late end of the first neither deletes it nor lets go of its send', async () => {
+    let answer: () => void = () => {};
+    const first = sendFrame(new Promise<void>((resolve) => { answer = resolve; }));
+    await new Promise((resolve) => { setTimeout(resolve, 10); });
+    void takeBackStatusFrameSend(slot);
+    const second = sendFrame();
+    const secondSend = slot.statusFrameSend;
+    answer();
+    assert.equal(await first, false);
+    assert.notEqual(secondSend, null);
+    assert.equal(secondSend?.controller.signal.aborted, false);
+    assert.equal(await second, true, 'only the first was taken back');
+    assert.equal(slot.statusFrameSend, null);
+  });
+
   it('a send that throws ends the wait and leaves no send behind', async () => {
     const frame = runStatusFrameSend(slot, () => Promise.reject(new Error('refused')));
     const dropped = takeBackStatusFrameSend(slot);

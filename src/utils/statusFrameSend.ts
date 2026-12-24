@@ -3,6 +3,8 @@
  * waits for its turn in the send queue (one send per 2 s in the whole process), and what replaces it — the agent's text, its answer —
  * usually comes within that wait. A delete that only marks such a frame stale lets it be posted, then deletes it one send AFTER the
  * message queued behind it: the line stands above a pinned answer for seconds.
+ *
+ * The «•••» thinking line and the sub-agent line, which are cleared the same way, keep their sends in slots of their own.
  */
 
 /** @name StatusFrameSend @description One frame's send that has not ended yet. */
@@ -12,7 +14,7 @@ export interface StatusFrameSend {
   settled: Promise<void>;
 }
 
-/** @name StatusFrameSendSlot @description Where a topic keeps its running frame send; `null` = none. */
+/** @name StatusFrameSendSlot @description Where a topic keeps the running send of one of its transient lines; `null` = none. */
 export interface StatusFrameSendSlot {
   statusFrameSend: StatusFrameSend | null;
 }
