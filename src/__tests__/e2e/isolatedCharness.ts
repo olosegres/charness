@@ -48,7 +48,7 @@ const runIsolatedPath = path.join(repoRoot, 'scripts', 'run-isolated.sh');
 export const fakeClaudePath = path.join(__dirname, '..', 'jiraE2e', 'fakeClaude.ts');
 /** The fake interactive Claude Code TUI (the tmux backend's agent). */
 export const fakeClaudeTuiPath = path.join(__dirname, '..', 'tmuxE2e', 'fakeClaudeTui.ts');
-const tsxLoaderPath = path.join(repoRoot, 'node_modules', 'tsx', 'dist', 'loader.mjs');
+export const tsxLoaderPath = path.join(repoRoot, 'node_modules', 'tsx', 'dist', 'loader.mjs');
 const reaperPath = path.join(__dirname, 'isolatedInstanceReaper.ts');
 
 /** The longest path a unix socket can have on Linux: `sun_path` holds 108 bytes, the last is the terminating NUL. */

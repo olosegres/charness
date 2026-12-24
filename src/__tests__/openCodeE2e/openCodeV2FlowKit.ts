@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { FakeTelegram } from '../telegramE2e/fakeTelegram';
 import { TopicDriver } from '../telegramE2e/topicDriver';
 import { getTelegramFlowTestTimingsEnv } from '../telegramE2e/telegramFlowTimings';
@@ -25,10 +26,13 @@ import {
   removeIsolatedInstanceSync,
   writeFakeClaudeLauncher,
   writeInstanceEnvFile,
+  tsxLoaderPath,
   type IsolatedInstanceLayout,
 } from '../e2e/isolatedCharness';
 import { startCharnessOnInstance } from '../e2e/fallbackFlowKit';
+import { getOpenCodeV2BinaryPath, getOpenCodeV2Store } from '../../openCodeV2/openCodeV2Server';
 import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
+import { fakeServeUpstreamEnvName, fakeServeUpstreamPasswordEnvName } from './fakeOpenCodeV2Serve';
 import { writeFakeOpenCodeBinary } from './fakeOpenCodeServer';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Model, type FakeOpenCodeV2Server } from './fakeOpenCodeV2Server';
 
@@ -57,6 +61,8 @@ export interface OpenCodeV2FlowOptions {
   models?: FakeOpenCodeV2Model[];
   timings?: Parameters<typeof getTelegramFlowTestTimingsEnv>[0];
   replyTimeoutMs?: number;
+  /** The bot starts and owns its server (`fakeOpenCodeV2Serve.ts`), instead of using an operator's one. */
+  isServerOwned?: boolean;
   /** Files the instance's folders need before it boots. */
   prepare?: (layout: IsolatedInstanceLayout) => void;
 }
@@ -108,8 +114,45 @@ export class OpenCodeV2Flow {
   }
 
   private readonly removeInstanceSync = (): void => {
+    // The bot's own server outlives the bot.
+    const pid = this.findServerPid();
+    if (pid !== null) this.killServer(pid);
     removeIsolatedInstanceSync(this.layout, this.charness);
   };
+
+  /** Where the bot looks for its own OpenCode 2 binary. */
+  getServerBinaryPath(): string {
+    return getOpenCodeV2BinaryPath(this.getLayout().dataDir);
+  }
+
+  /** The process of the server the bot started, `null` when it runs none. */
+  findServerPid(): number | null {
+    if (!this.options.isServerOwned || !this.layout) return null;
+    const { recordFile } = getOpenCodeV2Store(this.layout.dataDir);
+    if (!fs.existsSync(recordFile)) return null;
+    const record: { pid: number } = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
+    return fs.existsSync(`/proc/${record.pid}/cmdline`) && fs.readFileSync(`/proc/${record.pid}/cmdline`, 'utf8').includes('fakeOpenCodeV2Serve') ? record.pid : null;
+  }
+
+  /** A crash of the bot's own server: nothing of it runs on. */
+  killServer(pid: number): void {
+    process.kill(pid, 'SIGKILL');
+    this.server?.activeSessionIds.clear();
+  }
+
+  /** Put the stand-in at the managed path of the pinned binary. */
+  writeServerBinary(): void {
+    assert.ok(this.server);
+    const binaryPath = this.getServerBinaryPath();
+    fs.mkdirSync(path.dirname(binaryPath), { recursive: true });
+    fs.writeFileSync(binaryPath, [
+      '#!/bin/sh',
+      `export ${fakeServeUpstreamEnvName}='${this.server.url}'`,
+      `export ${fakeServeUpstreamPasswordEnvName}='${serverPassword}'`,
+      `exec '${process.execPath}' --import '${pathToFileURL(tsxLoaderPath).href}' '${path.join(__dirname, 'fakeOpenCodeV2Serve.ts')}' "$@"`,
+      '',
+    ].join('\n'), { mode: 0o755 });
+  }
 
   async setUp(): Promise<void> {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
@@ -128,7 +171,9 @@ export class OpenCodeV2Flow {
     writeFakeOpenCodeBinary(layout.binDir, { version: fakeOpenCodeV1Version, models: ['openai/gpt-5.4'] });
     const activationDirectory = path.join(layout.dataDir, 'opencode2');
     fs.mkdirSync(activationDirectory, { recursive: true });
-    fs.writeFileSync(path.join(activationDirectory, 'ACTIVE.json'), JSON.stringify({ gen: 'g1', pin: pinnedOpenCodeV2Version, externalUrl: this.server.url }));
+    const externalUrl = this.options.isServerOwned ? {} : { externalUrl: this.server.url };
+    fs.writeFileSync(path.join(activationDirectory, 'ACTIVE.json'), JSON.stringify({ gen: 'g1', pin: pinnedOpenCodeV2Version, ...externalUrl }));
+    if (this.options.isServerOwned) this.writeServerBinary();
     writeInstanceEnvFile(layout, {
       TELEGRAM_BOT_TOKEN: fakeBotToken,
       TELEGRAM_API_ROOT: apiRoot,
@@ -150,7 +195,9 @@ export class OpenCodeV2Flow {
 
   async tearDown(): Promise<void> {
     await this.charness?.stop();
+    const serverPid = this.findServerPid();
     this.removeInstanceSync();
+    if (serverPid !== null) assert.ok(!fs.existsSync(`/proc/${serverPid}/cmdline`) || fs.readFileSync(`/proc/${serverPid}/cmdline`, 'utf8') === '', 'the server is stopped');
     await this.telegram?.stop();
     await this.server?.close();
     process.off('exit', this.removeInstanceSync);
