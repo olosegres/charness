@@ -287,6 +287,17 @@ export class OpenCodeV2Flow {
     this.startTurn(childId);
   }
 
+  /** A sub-agent's turn ends; the bot logs no line of its own for it. */
+  endSubagent(childId: string, how: TurnEnd = 'succeeded'): void {
+    this.fake.activeSessionIds.delete(childId);
+    this.emit(`session.execution.${how}`, childId, how === 'interrupted' ? { reason: 'user' } : {});
+  }
+
+  /** What a sub-agent that goes idle puts into its parent's inbox; {@link deliver} takes it by `text`. */
+  addSubagentReport(parentId: string, childId: string, text: string): void {
+    this.fake.inbox.push({ id: `msg_report_${childId}`, sessionID: parentId, text, resume: true, type: 'synthetic', payload: { metadata: { source: 'subagent', childID: childId } } });
+  }
+
   /** The turn ends, and the bot has handled it (its log line). */
   async endTurn(sessionId: string, how: TurnEnd = 'succeeded', error?: FakeTurnError): Promise<void> {
     const line = `${turnEndedLogLine}${sessionId}`;
