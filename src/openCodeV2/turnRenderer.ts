@@ -25,6 +25,8 @@ const subagentToolName = 'subagent';
 const executeToolName = 'execute';
 /** How much of a command or an address a tool line shows. */
 const toolSummaryMaxLength = 80;
+/** What a title that was cut ends with (`getShortenedText`). */
+const cutTitleEnd = '…';
 
 export interface OpenCodeV2TurnRendererOptions {
   /** The session's folder: a tool's path inside it is shown relative to it. */
@@ -343,14 +345,16 @@ export class OpenCodeV2TurnRenderer {
     // Text written before the call lands above its line.
     this.emitTail(isChild ? this.childResponse : this.response, isChild);
     const isDelegating = call.name === subagentToolName && (status === 'pending' || status === 'running');
-    const text = isDelegating
-      ? this.options.translate(() => buildDelegatingStatusText(call.title))
-      : buildOpenCodeToolStatusText(call.name, {
+    if (isDelegating) this.pendingStatus = this.options.translate(() => buildDelegatingStatusText(call.title));
+    // The title brings its own dots.
+    else if (status === 'running' && call.title?.endsWith(cutTitleEnd)) this.pendingStatus = `🔧 ${call.title}`;
+    else {
+      this.pendingStatus = buildOpenCodeToolStatusText(call.name, {
         status,
         ...(call.title === null ? {} : { title: call.title }),
         ...(error === undefined ? {} : { error: getOpenCodeErrorMessage(error) }),
       });
-    this.pendingStatus = text;
+    }
     if (this.statusTimer) clearTimeout(this.statusTimer);
     this.statusTimer = setTimeout(() => this.sendPendingStatus(), statusDebounceMs);
   }

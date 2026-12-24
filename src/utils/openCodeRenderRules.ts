@@ -22,11 +22,8 @@ export function buildOpenCodeToolStatusText(toolName: string, state: OpenCodeToo
   switch (state.status) {
     case 'pending':
       return `🔄 ${toolName}...`;
-    case 'running': {
-      const name = state.title || toolName;
-      // A title that was cut ends with its own dots.
-      return `🔧 ${name}${name.endsWith('…') ? '' : '...'}`;
-    }
+    case 'running':
+      return `🔧 ${state.title || toolName}...`;
     case 'completed':
       return `✅ ${state.title || toolName}`;
     case 'error':

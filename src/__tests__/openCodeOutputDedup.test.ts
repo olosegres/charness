@@ -357,6 +357,19 @@ describe('OpenCode flushPendingOutput (the answer\'s ordering)', () => {
     assert.deepEqual(statuses, ['🔧 bash...'], 'the next tool shows its status as ever');
   });
 
+  it('a running tool\'s line is its title and three dots, whatever the title ends with', () => {
+    const { adapter } = createAdapterWithSession();
+    const statuses: string[] = [];
+    adapter.on('status', (_key: SessionKey, text: string) => { statuses.push(text); });
+    for (const title of ['Run the tests', 'Run the tests and…']) {
+      adapter['routeSseData'](globalEnvelope('message.part.updated', {
+        part: { id: 'prt_1', sessionID: ownSessionId, messageID: 'msg_1', type: 'tool', tool: 'bash', callID: 'call_1', state: { status: 'running', title, input: {} } },
+      }));
+      mock.timers.tick(1000);
+    }
+    assert.deepEqual(statuses, ['🔧 Run the tests...', '🔧 Run the tests and…...']);
+  });
+
   it('with no tail pending, or no session, it emits nothing', () => {
     const { adapter, outputs } = createAdapterWithSession();
     adapter.flushPendingOutput(key);
