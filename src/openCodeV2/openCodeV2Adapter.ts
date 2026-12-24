@@ -30,8 +30,8 @@ import { checkIsMeaningfulPrompt, buildSessionTitleSnippet, checkIsPlaceholderTi
 import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type {
-  AgentAdapter, AgentRuntimeInfo, AgentSession, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap, RecentTurn,
-  ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, ThreadLocaleReader, TopicFolderReader,
+  AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
+  RecentTurn, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, ThreadLocaleReader, TopicFolderReader,
 } from '../types';
 import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
 import { KeyedTransitionQueue } from '../utils/keyedTransitionQueue';
@@ -165,6 +165,8 @@ interface OpenCodeV2Session {
   isModelAnnounced: boolean;
   /** The model of the newest step, and the context size after it. */
   observedModel: string | null;
+  /** The model the running turn's latest call was made on; the topic may have changed its model since. */
+  stepModel: string | null;
   contextUsedTokens: number | null;
   /** A new conversation no prompt has named yet. */
   isAutoNamePending: boolean;
@@ -286,7 +288,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   async resumeSession(key: SessionKey, workDir: string, sessionId: string, options?: ResumeSessionOptions): Promise<void> {
     const conversation = keyToString(key);
     await this.lifecycle.run(conversation, async () => {
-      await this.stopSessionInner(key);
+      await this.stopSessionInner(key, sessionId);
       const { client } = await this.connect();
       this.startingCount += 1;
       let session: OpenCodeV2Session;
@@ -315,7 +317,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       session.subagents.takeUnannouncedLoss();
       this.emit('started', key);
       if (!options?.isWithRecentContext) return;
-      const turns = await this.getRecentTurns(key, workDir, sessionId, resumeContextTurnLimit);
+      const turns = getOpenCodeV2Turns(await this.readNewestMessages(sessionId) ?? [], resumeContextTurnLimit);
       const rendered = this.translate(key, () => formatResumeContext(turns));
       if (rendered) this.emit('output', key, rendered, { isComplete: true });
     });
@@ -437,7 +439,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     });
   }
 
-  private async stopSessionInner(key: SessionKey): Promise<void> {
+  /** `resumedSessionId`: the session the topic comes back to at once, which keeps what waits in it. */
+  private async stopSessionInner(key: SessionKey, resumedSessionId: string | null = null): Promise<void> {
     const conversation = keyToString(key);
     const session = this.sessions.get(conversation);
     if (!session) return;
@@ -445,8 +448,15 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.isActive = false;
     session.renderer.dispose();
     this.sessions.delete(conversation);
-    const interrupted = this.queueCall(session, (client) => this.interruptWithSubagents(client, session))
-      .catch((error: unknown) => console.warn(`[OpenCode 2] the interrupt of a stopped session failed:`, error instanceof Error ? error.message : error));
+    const interrupted = this.queueCall(session, async (client) => {
+      await this.interruptWithSubagents(client, session);
+      if (session.sessionId === resumedSessionId) return;
+      // Left in the inbox, it would run with the first prompt of a later resume.
+      for (const input of session.inputs.list().filter((entry) => entry.isPosted && !entry.isDelivered)) {
+        await client.deleteInboxItem(session.sessionId, input.messageId);
+      }
+    })
+      .catch((error: unknown) => console.warn(`[OpenCode 2] a stopped session could not be cleared on the server:`, error instanceof Error ? error.message : error));
     this.emit('stopped', key);
     await interrupted;
     this.closeEventStreamWhenUnused();
@@ -503,6 +513,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   checkHasUnconsumedInput(key: SessionKey): boolean {
     return this.sessions.get(keyToString(key))?.inputs.checkHasUnread() ?? false;
+  }
+
+  checkIsInputKept(key: SessionKey, fragment: string): boolean {
+    return this.sessions.get(keyToString(key))?.inputs.list().some((input) => input.text.includes(fragment)) ?? false;
   }
 
   getOpenCodeSessionId(key: SessionKey): string | null {
@@ -774,6 +788,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       unlistedModel: null,
       isModelAnnounced: model !== null,
       observedModel: null,
+      stepModel: null,
       contextUsedTokens: null,
       isAutoNamePending: false,
       ...overrides,
@@ -872,6 +887,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           return;
         }
         session.isExecutionRunning = true;
+        session.stepModel = null;
         session.subagents.noteParentTurnStarted();
         return;
       case 'retryScheduled':
@@ -903,7 +919,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         session.inputs.markStepStarted();
         session.renderer.noteMessage(event.assistantMessageId);
         session.midTurnWatch.noteStepStarted(event.assistantMessageId);
-        if (event.model) this.handleModelObserved(session, getOpenCodeV2ModelLabel(event.model));
+        session.stepModel = event.model ? getOpenCodeV2ModelLabel(event.model) : null;
+        if (session.stepModel !== null) this.handleModelObserved(session, session.stepModel);
         return;
       case 'stepEnded':
         session.renderer.handle(event, isChild);
@@ -953,13 +970,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private handleTurnEnd(session: OpenCodeV2Session, event: Extract<OpenCodeV2BotEvent, { kind: 'executionSucceeded' | 'executionInterrupted' | 'executionFailed' }>): void {
     console.log(`[OpenCode 2] turn ended: ${session.sessionId} (${event.kind})`);
     session.isExecutionRunning = false;
+    const isLimitReported = session.retry.isEscalated;
     session.retry = createProviderRetry();
     session.renderer.endTurn();
     const isAnswerMissing = session.midTurnWatch.endTurn(event.kind !== 'executionSucceeded');
     const delivered = session.inputs.takeDelivered();
     this.endInterrupt(session);
     if (isAnswerMissing) this.emit('midTurnAnswerMissing', session.key);
-    if (event.kind === 'executionFailed') this.reportTurnFailure(session, event.error, event.errorFields);
+    if (event.kind === 'executionFailed' && !isLimitReported) this.reportTurnFailure(session, event.error, event.errorFields);
     if (event.kind === 'executionSucceeded' && delivered.some((input) => !input.isNote && !input.hasStep)) this.reportNoResponse(session);
     this.startWaitingPrompts(session);
   }
@@ -988,7 +1006,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       this.stopTurn(session, 'a limit no retry fixes');
       // A short backoff is not the window's reset.
       const retryAt = at !== null && at > now + usageLimitDefaultMs ? at : undefined;
-      this.emit('apiError', session.key, errorClass.kind === 'usageLimit' ? { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) ?? retryAt } : errorClass);
+      this.reportApiError(session, errorClass.kind === 'usageLimit' ? { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) ?? retryAt } : errorClass);
       return;
     }
     const message = error?.message ?? '';
@@ -1012,7 +1030,27 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const errorClass = error ? classifyOpenCodeV2Error(error, now) : null;
     if (errorClass?.kind !== 'conversationTail') this.emit('output', session.key, `OpenCode error: ${getOpenCodeErrorMessage(error?.message ?? null)}`);
     if (!error || !errorClass) return;
-    this.emit('apiError', session.key, errorClass.kind === 'usageLimit' ? { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) } : errorClass);
+    this.reportApiError(session, errorClass.kind === 'usageLimit' ? { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) } : errorClass);
+  }
+
+  /**
+   * Hand a failed call to the bot. After a used-up limit or a lost sign-in it decides where the topic goes on: until its next
+   * prompt nothing that waits is started, or it would run on the very model that has just refused.
+   */
+  private reportApiError(session: OpenCodeV2Session, errorClass: AgentApiErrorClass): void {
+    if (errorClass.kind !== 'usageLimit' && errorClass.kind !== 'auth') {
+      this.emit('apiError', session.key, errorClass);
+      return;
+    }
+    const topicModel = session.model === null ? null : getOpenCodeV2ModelLabel(session.model);
+    if (session.stepModel === null || topicModel === null || session.stepModel === topicModel) {
+      session.inputs.parkWaiting();
+      this.emit('apiError', session.key, errorClass);
+      return;
+    }
+    // The bot would take it for a limit of the model the topic is on by now. The work goes on there: with what waits, or a retry.
+    console.log(`[OpenCode 2] ${keyToString(session.key)}: ${session.stepModel} refused, the topic is on ${topicModel} already`);
+    if (!session.inputs.checkIsPromptOnItsWay()) this.emit('apiError', session.key, { kind: 'transient' });
   }
 
   /** A prompt that reached the server while a turn was being stopped or failed stays in the inbox, started by nothing. */
@@ -1292,7 +1330,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       }
     }
     this.tellLostReply(session);
-    for (const input of toPost.filter(checkIsStillSaved)) {
+    // A limit found above parks what waits: one the inbox holds is left there.
+    for (const input of toPost.filter((entry) => checkIsStillSaved(entry) && !(entry.isParked && inboxIds.has(entry.messageId)))) {
       console.log(`[OpenCode 2] posting ${input.messageId} of ${keyToString(session.key)} again`);
       await this.postSavedInput(client, session, input);
     }
@@ -1379,8 +1418,16 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
   }
 
-  async getRecentTurns(_key: SessionKey, _workDir: string, sessionId: string, limit: number): Promise<RecentTurn[]> {
-    return getOpenCodeV2Turns(await this.readNewestMessages(sessionId) ?? [], limit);
+  /** Read for a hand-over to another agent: what the person sent and the model has not read yet belongs to it, as the last thing said. */
+  async getRecentTurns(key: SessionKey, _workDir: string, sessionId: string, limit: number): Promise<RecentTurn[]> {
+    const session = this.sessions.get(keyToString(key));
+    const inputs = session?.sessionId === sessionId ? session.inputs.list() : [];
+    const waiting = inputs.filter((input) => !input.isNote && !input.isDelivered);
+    const messages = await this.readNewestMessages(sessionId) ?? [];
+    // One taken in while the history was read is in it already.
+    const unread = waiting.filter((input) => !messages.some((message) => message.id === input.messageId));
+    const turns = getOpenCodeV2Turns(messages, limit);
+    return [...turns, ...unread.map((input): RecentTurn => ({ role: 'user', text: input.text }))].slice(-limit);
   }
 
   async getReattachRecap(_key: SessionKey, _workDir: string, sessionId: string, watermark: SeenWatermark | null): Promise<ReattachRecap> {

@@ -40,13 +40,6 @@ const usedUpQuota: FakeTurnError = { type: 'provider.quota', message: 'You excee
 let topic: TopicDriver;
 let sessionId = '';
 
-/** The messages the bot SENT to the topic since `fromCall`, the `/limits` boards (a barrier's own replies) left out. */
-function listSentLines(fromCall: number): string[] {
-  return flow.fakeTelegram.calls.slice(fromCall)
-    .filter((call) => call.method === 'sendMessage' && call.payload.message_thread_id === threadId && !JSON.stringify(call.payload.reply_markup ?? null).includes('lim_'))
-    .map((call) => (typeof call.payload.text === 'string' ? call.payload.text : ''));
-}
-
 describe('Provider limits on OpenCode 2 end to end: built charness, fake Bot API, fake OpenCode 2', () => {
   before(async () => {
     await flow.setUp();
@@ -74,7 +67,7 @@ describe('Provider limits on OpenCode 2 end to end: built charness, fake Bot API
     await flow.endTurn(sessionId);
     await openLimitsBoard(flow.fakeTelegram, topic, threadId);
 
-    const lines = listSentLines(callsBefore);
+    const lines = flow.listSentLines(threadId, callsBefore);
     // Counted in what the topic shows: a repeated line is added to the message of the first.
     const shown = topic.listMessages().map((message) => message.text).join('\n');
     assert.equal(shown.split('⏳ Provider error').length - 1, 1, 'one notice for the same error');
@@ -98,7 +91,7 @@ describe('Provider limits on OpenCode 2 end to end: built charness, fake Bot API
     assert.deepEqual(flow.listSessionIds(folder), [sessionId], 'no new conversation');
     assert.deepEqual(flow.fake.sessions.find((session) => session.id === sessionId)?.model, { providerID: nextModel.providerID, id: nextModel.id });
     await topic.waitForMessage('the switch notice', (message) => message.text.startsWith('🔁'));
-    assert.equal(listSentLines(callsBefore).filter((line) => line.startsWith('🔁')).length, 1);
+    assert.equal(flow.listSentLines(threadId, callsBefore).filter((line) => line.startsWith('🔁')).length, 1);
 
     flow.deliver(sessionId, continueNudge);
     flow.say(sessionId, 'msg_a3', 'The lexer is written.');

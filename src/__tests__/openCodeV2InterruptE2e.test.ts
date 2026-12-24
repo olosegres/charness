@@ -26,13 +26,6 @@ const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2int-', folders: [folder]
 let topic: TopicDriver;
 let sessionId = '';
 
-/** The messages the bot SENT to the topic since `fromCall`, the `/limits` boards (the barrier's own replies) left out. */
-function listSentLines(fromCall: number): string[] {
-  return flow.fakeTelegram.calls.slice(fromCall)
-    .filter((call) => call.method === 'sendMessage' && call.payload.message_thread_id === threadId && !JSON.stringify(call.payload.reply_markup ?? null).includes('lim_'))
-    .map((call) => (typeof call.payload.text === 'string' ? call.payload.text : ''));
-}
-
 /** The `STEER-n` label of each prompt the conversation got, in order (a replay would repeat one). */
 function listPromptLabels(): string[] {
   return flow.listPrompts().filter((prompt) => prompt.sessionId === sessionId).flatMap((prompt) => prompt.text.match(/STEER-\d/) ?? []);
@@ -69,7 +62,7 @@ describe('/interrupt on OpenCode 2 end to end: built charness, fake Bot API, fak
     const callsBefore = flow.fakeTelegram.calls.length;
     await interruptWith('/interrupt');
     await openLimitsBoard(flow.fakeTelegram, topic, threadId);
-    assert.deepEqual(listSentLines(callsBefore), []);
+    assert.deepEqual(flow.listSentLines(threadId, callsBefore), []);
   });
 
   it('the next message reaches the same conversation; the answer is a new message beside the interrupted one', async () => {
@@ -92,7 +85,7 @@ describe('/interrupt on OpenCode 2 end to end: built charness, fake Bot API, fak
     const callsBefore = flow.fakeTelegram.calls.length;
     await interruptWith('/esc');
     await openLimitsBoard(flow.fakeTelegram, topic, threadId);
-    assert.deepEqual(listSentLines(callsBefore), []);
+    assert.deepEqual(flow.listSentLines(threadId, callsBefore), []);
   });
 
   it('an interrupt before the turn produced anything sends nothing again and starts no new conversation', async () => {
@@ -101,7 +94,7 @@ describe('/interrupt on OpenCode 2 end to end: built charness, fake Bot API, fak
     const callsBefore = flow.fakeTelegram.calls.length;
     await interruptWith('/interrupt');
     await openLimitsBoard(flow.fakeTelegram, topic, threadId);
-    assert.deepEqual(listSentLines(callsBefore), []);
+    assert.deepEqual(flow.listSentLines(threadId, callsBefore), []);
     assert.ok(!topic.listMessages().some((message) => message.text === enDict['agent.session_recovering']));
     assert.deepEqual(listPromptLabels(), labelsBefore);
     assert.deepEqual(flow.listSessionIds(folder), [sessionId]);

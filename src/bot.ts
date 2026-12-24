@@ -508,7 +508,7 @@ import { formatLocalClockWithDateIfNotToday } from './utils/localClock';
 import { RequestWakeUpEngine } from './requests/wakeUpEngine';
 import { getRequestScheduleWait, pickRequestToArmUnder } from './requests/scheduleWait';
 import { checkIsWakingStopped, getRequestBackstopMs } from './requests/wakeUpRules';
-import { getPromptsNotTakenIn, type WakeUpMessage } from './requests/requestHeader';
+import { getPromptsNotTakenIn, type PromptsNotTakenIn, type WakeUpMessage } from './requests/requestHeader';
 import type { OpenRequestState, RequestAlertReason, RequestPromptOutcome } from './requests/types';
 import { getThreadKeysForDirectory } from './scheduler/directoryThreads';
 import { resumeSchedulesPausedForUnbound, type RebindResumePorts } from './scheduler/rebindResume';
@@ -2823,6 +2823,16 @@ function checkIsPromptKeptByItsRequest(key: SessionKey, text: string, pauseItem:
 }
 
 /**
+ * @description The prompts a resume after a limit posts again: those of the open requests the agent never took in, unless the backend
+ * still holds the prompt itself (`checkIsInputKept`, by the request id its header names) — the resume's own prompt takes that one along.
+ */
+function getRequestPromptsToPostAgain(key: SessionKey): PromptsNotTakenIn | undefined {
+  const adapter = getThreadAdapter(key);
+  const openRequests = requestLimitWaitAnswerDeps?.ledger.listOpenRequestsOf(key) ?? [];
+  return getPromptsNotTakenIn(openRequests.filter((request) => adapter.checkIsInputKept?.(key, request.id) !== true));
+}
+
+/**
  * @description The retry kick (timer callback): make sure a session is up (after
  * an OpenCode `session.error` it still is, so `ensureAgentSession` is a no-op and
  * the nudge lands in the SAME live session — context intact; only a
@@ -2880,7 +2890,7 @@ const apiRetryKickDeps: ApiRetryKickDeps = {
   getResumeMessage: (key, retryKind) => getLimitResumeMessage({
     continueNudge: t('apiRetry.continueNudge'),
     untakenRequestPrompts: retryKind === 'usageLimit'
-      ? getPromptsNotTakenIn(requestLimitWaitAnswerDeps?.ledger.listOpenRequestsOf(key) ?? [])
+      ? getRequestPromptsToPostAgain(key)
       : undefined,
   }),
   // `ensureAgentSession` is already satisfied by a start ANOTHER caller has under way — the session is
@@ -10162,7 +10172,7 @@ async function releaseAccountWait(key: SessionKey, sinceMs: number): Promise<voi
     modelToPin: null,
     getFirstPrompt: () => getLimitResumeMessage({
       continueNudge: t('apiRetry.continueNudge'),
-      untakenRequestPrompts: getPromptsNotTakenIn(requestLimitWaitAnswerDeps?.ledger.listOpenRequestsOf(key) ?? []),
+      untakenRequestPrompts: getRequestPromptsToPostAgain(key),
     }),
   });
 }
@@ -11545,7 +11555,7 @@ async function switchTopicToFallbackEntryNow(
       // Read after the session is up: the open requests may have changed while it started.
       getFirstPrompt: () => firstPrompt ?? getLimitResumeMessage({
         continueNudge: t('apiRetry.continueNudge'),
-        untakenRequestPrompts: getPromptsNotTakenIn(requestLimitWaitAnswerDeps?.ledger.listOpenRequestsOf(key) ?? []),
+        untakenRequestPrompts: getRequestPromptsToPostAgain(key),
       }),
     });
     return { isSwitched: true, notice };

@@ -60,6 +60,8 @@ Built, on an instance with the activation file:
 - A provider hiccup the server retries by itself posts one notice; a message sent meanwhile stops the waiting turn and starts
   its own. A used-up limit or a lost sign-in stops the turn and takes the bot's usual path (limit wait, next account or
   model, sign-in notice). A failed turn does too, after its one error line.
+- A message is waiting when the limit stops the turn: it is not started on the used-up model. It runs once, with the bot's
+  "continue": on the next model, or after the reset when there is no other account. On a move to Claude the hand-over carries it.
 - A turn that ends without any answer from the model is recovered as on OpenCode 1 (send again, fork, restart).
 - The server crashes: it is started again and the conversation goes on in the same session; one that cannot be started posts
   the «server unavailable» line and closes the conversations, their unsent messages kept for the next resume, those sent while it
@@ -113,9 +115,12 @@ Modules ready for the next parts, not wired yet:
   reply, a dead sub-agent) is kept and told once. What is to be posted goes last, in the order it was sent.
   The first two rows are also looked at after every turn's end: a prompt sent while a turn was being stopped can stay in the
   inbox unstarted. A 409 on the POST means the id belongs to something else: the prompt goes once more under a new one.
-- **Parked** (`isParked`): the person's Esc parks every message not yet taken in; a note into a running turn is parked from
-  its start. A parked record starts nothing and is not unread input, or a topic with no next message would read as busy for
-  good. The next message unparks the prompts.
+- **Parked** (`isParked`): the person's Esc, a used-up limit and a lost sign-in park every message not yet taken in; a note into
+  a running turn is parked from its start. A parked record starts nothing and is not unread input, or a topic with no next message would read as busy for
+  good. The next prompt, the bot's "continue" after a limit too, unparks the prompts. A resume after a limit does not post a request's
+  prompt again while it is held here (`checkIsInputKept`). Ending the conversation takes what waits out of the server's inbox.
+- **A limit belongs to the model of the failed call** (`session.step.started` names it). When the topic is on another one by then,
+  it is not reported: what waits goes on there, else the bot's short retry does.
 - **Sub-agents** are not the conversation's turn: `checkIsBusy` is its own turn, `checkIsWorking` also a running sub-agent. A turn
   with no input of the bot's read in it or on its way is the agent's own (`checkIsCliOwnTurn`). Those that run are saved with the
   records; after a gap one that is not running and has no `idle` message is lost, announced by `started`.

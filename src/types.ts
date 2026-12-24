@@ -1313,6 +1313,12 @@ export interface AgentAdapter extends EventEmitter {
   queueNoteIntoRunningTurn?(key: SessionKey, text: string): Promise<boolean>;
 
   /**
+   * Whether a message that holds `fragment` is with the backend and its turn has not ended: the next prompt takes it along,
+   * so it is never posted again beside that prompt. Optional: only OpenCode 2 keeps a message no turn has read.
+   */
+  checkIsInputKept?(key: SessionKey, fragment: string): boolean;
+
+  /**
    * @description Read the last `limit` conversational turns (user/assistant
    * messages with renderable text, oldest→newest) of `sessionId` from the
    * backend's own transcript — Claude reads its `.jsonl`, OpenCode calls

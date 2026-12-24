@@ -38,13 +38,6 @@ let idle: TopicDriver;
 let busySessionId = '';
 let idleSessionId = '';
 
-/** The messages the bot SENT to `threadId` since `fromCall`, the `/limits` boards (a barrier's own replies) left out. */
-function listSentLines(threadId: number, fromCall: number): string[] {
-  return flow.fakeTelegram.calls.slice(fromCall)
-    .filter((call) => call.method === 'sendMessage' && call.payload.message_thread_id === threadId && !JSON.stringify(call.payload.reply_markup ?? null).includes('lim_'))
-    .map((call) => (typeof call.payload.text === 'string' ? call.payload.text : ''));
-}
-
 function countPrompts(fragment: string): number {
   return flow.listPrompts().filter((prompt) => prompt.text.includes(fragment)).length;
 }
@@ -109,7 +102,7 @@ describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot AP
 
     // Counted in what the topic shows: a repeated line is added to the message of the first.
     assert.equal(busy.listMessages().map((message) => message.text).join('\n').split(lostReplyNotice).length - 1, 1, 'told once');
-    assert.deepEqual(listSentLines(idleThreadId, callsBefore), [], 'the idle topic is told nothing');
+    assert.deepEqual(flow.listSentLines(idleThreadId, callsBefore), [], 'the idle topic is told nothing');
     assert.equal(countPrompts('WORK-2'), 1, 'the cut turn is not run again by itself');
   });
 
@@ -122,7 +115,7 @@ describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot AP
     const nudge = flow.listPrompts().find((prompt) => prompt.text.includes(continueNudge));
     assert.equal(nudge?.sessionId, busySessionId);
     await busy.waitForMessage('the line', (message) => message.text === tailNotice);
-    assert.deepEqual(listSentLines(busyThreadId, callsBefore), [tailNotice], 'no raw provider text beside it');
+    assert.deepEqual(flow.listSentLines(busyThreadId, callsBefore), [tailNotice], 'no raw provider text beside it');
   });
 
   it('the same refusal again ends in the give-up line, with no third prompt', async () => {
@@ -132,7 +125,7 @@ describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot AP
     await busy.waitForMessage('the give-up line', (message) => message.text === giveUpLine);
     await openLimitsBoard(flow.fakeTelegram, busy, busyThreadId);
 
-    assert.deepEqual(listSentLines(busyThreadId, callsBefore), [giveUpLine]);
+    assert.deepEqual(flow.listSentLines(busyThreadId, callsBefore), [giveUpLine]);
     assert.equal(countPrompts(continueNudge), 1);
   });
 

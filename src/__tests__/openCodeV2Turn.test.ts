@@ -1347,6 +1347,103 @@ describe('a turn on OpenCode 2', () => {
     assert.deepEqual(failures.apiErrors[1], { kind: 'auth' });
   });
 
+  /** `work` runs and `and this` waits for its next step. */
+  async function startWorkWithWaiting(): Promise<string> {
+    const sessionId = await startWork();
+    adapter.sendInput(key, 'and this');
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'and this'), 'the second message');
+    return sessionId;
+  }
+
+  const countPromptCalls = (sessionId: string) => fake.requests.filter((request) => request.method === 'POST' && request.path === `/api/session/${sessionId}/prompt`).length;
+
+  for (const [how, hitLimit] of [
+    ['a retry the server scheduled', async (sessionId: string) => {
+      retry(sessionId, 2, quota);
+      await waitUntil(() => countInterruptCalls(sessionId) === 1, 'the turn is stopped');
+      endTurn(sessionId, 'interrupted');
+    }],
+    ['a failed turn', async (sessionId: string) => endTurn(sessionId, 'failed', { error: quota })],
+    ['a failed turn the stream missed', async (sessionId: string) => {
+      store(sessionId, { ...idle('msg_end1', 'failed'), error: quota });
+      fake.activeSessionIds.delete(sessionId);
+      await reconnectAndSettle(sessionId);
+    }],
+  ] as const) {
+    test(`a message waiting at a used-up limit (${how}) starts nothing until the bot's next prompt, which takes it along`, async () => {
+      adapter = createAdapter();
+      const sessionId = await startWorkWithWaiting();
+      const failures = watchFailures();
+      const callsBefore = countPromptCalls(sessionId);
+      await hitLimit(sessionId);
+      await waitUntil(() => failures.apiErrors.length === 1 && !adapter.checkIsBusy(key), 'the limit is reported and the topic is idle');
+      await sleep(quietMs);
+      assert.equal(countPromptCalls(sessionId), callsBefore);
+      assert.equal(adapter.checkHasUnconsumedInput(key), false);
+
+      adapter.sendInput(key, 'continue');
+      await deliver(sessionId, 'and this');
+      await deliver(sessionId, 'continue');
+      step(sessionId, 'msg_a2', 'session.step.started');
+      endTurn(sessionId);
+      await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+      assert.equal(countPromptCalls(sessionId), callsBefore + 1);
+      assert.deepEqual(fake.inbox, []);
+    });
+  }
+
+  test('a limit the server ends the turn with after its retry was stopped is not reported again', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWork();
+    const failures = watchFailures();
+    retry(sessionId, 2, quota);
+    await waitUntil(() => countInterruptCalls(sessionId) === 1, 'the turn is stopped');
+    endTurn(sessionId, 'failed', { error: quota });
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    assert.equal(failures.apiErrors.length, 1);
+    assert.deepEqual(seen.outputs, []);
+  });
+
+  test('a limit of the model the topic has left is no limit of its new one: what waits goes on there, else a retry does', async () => {
+    const left = { providerID: 'openai', id: 'gpt-5.4' };
+    fake.setModels([left, { providerID: 'google', id: 'gemini-2.5-pro' }]);
+    adapter = createAdapter();
+    const sessionId = await startWork();
+    const failures = watchFailures();
+    step(sessionId, 'msg_retry', 'session.step.started', { model: left });
+    await waitUntil(() => adapter['sessions'].values().next().value?.stepModel === 'openai/gpt-5.4', 'the call on the first model');
+    assert.equal(await adapter.setModel(key, 'google/gemini-2.5-pro'), null);
+    adapter.sendInput(key, 'continue');
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'continue'), 'the prompt');
+    const callsBefore = countPromptCalls(sessionId);
+    retry(sessionId, 2, quota);
+    await waitUntil(() => countInterruptCalls(sessionId) === 1, 'the turn is stopped');
+    endTurn(sessionId, 'interrupted');
+    await waitUntil(() => countPromptCalls(sessionId) === callsBefore + 1, 'the waiting prompt starts');
+    assert.deepEqual(failures.apiErrors, []);
+
+    await deliver(sessionId, 'continue');
+    step(sessionId, 'msg_retry2', 'session.step.started', { model: left });
+    retry(sessionId, 2, quota);
+    await waitUntil(() => failures.apiErrors.length === 1, 'the report');
+    assert.deepEqual(failures.apiErrors, [{ kind: 'transient' }]);
+  });
+
+  test('a hand-over to another agent carries what the model has not read, a note apart, and the server does not keep it', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWorkWithWaiting();
+    assert.equal(await adapter.queueNoteIntoRunningTurn(key, 'the board changed'), true);
+    assert.deepEqual(await adapter.getRecentTurns(key, folder, sessionId, 6), [{ role: 'user', text: 'work' }, { role: 'user', text: 'and this' }]);
+    assert.deepEqual(await adapter.getRecentTurns(key, folder, sessionId, 1), [{ role: 'user', text: 'and this' }]);
+    assert.equal(adapter.checkIsInputKept(key, 'and th'), true);
+    assert.equal(adapter.checkIsInputKept(key, 'something else'), false);
+    // Coming back to the same conversation keeps it.
+    await adapter.resumeSession(key, folder, sessionId);
+    assert.ok(fake.inbox.some((item) => item.text === 'and this'));
+    await adapter.stopSessionAndWait(key);
+    assert.deepEqual(fake.inbox, []);
+  });
+
   test('a failed turn says its error once and reports its class; a short Retry-After is not a window\'s reset', async () => {
     adapter = createAdapter();
     const sessionId = await startWork();

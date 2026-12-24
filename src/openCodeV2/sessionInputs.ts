@@ -70,7 +70,7 @@ export class OpenCodeV2SessionInputs {
     return delivered;
   }
 
-  /** @description The person stopped the turn: what still waits, waits for their next prompt. */
+  /** @description The person stopped the turn, or a limit did: what still waits, waits for the next prompt. */
   parkWaiting(): void {
     for (const input of this.inputs.values()) {
       if (!input.isDelivered) input.isParked = true;

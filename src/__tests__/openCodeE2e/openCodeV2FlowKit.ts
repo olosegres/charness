@@ -43,7 +43,7 @@ const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username
 const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
 const serverPassword = 'fake-password-of-the-loopback-server';
 const fakeOpenCodeV1Version = '1.17.11';
-const turnModel = { providerID: 'openai', id: 'gpt-5.4' };
+const defaultTurnModel = { providerID: 'openai', id: 'gpt-5.4' };
 const turnEndedLogLine = '[OpenCode 2] turn ended: ';
 
 export type TurnEnd = 'succeeded' | 'failed' | 'interrupted';
@@ -226,6 +226,13 @@ export class OpenCodeV2Flow {
     });
   }
 
+  /** The messages the bot SENT to `threadId` since `fromCall`, the `/limits` boards (a barrier's own replies) left out. */
+  listSentLines(threadId: number, fromCall: number): string[] {
+    return this.fakeTelegram.calls.slice(fromCall)
+      .filter((call) => call.method === 'sendMessage' && call.payload.message_thread_id === threadId && !JSON.stringify(call.payload.reply_markup ?? null).includes('lim_'))
+      .map((call) => (typeof call.payload.text === 'string' ? call.payload.text : ''));
+  }
+
   countInterrupts(sessionId: string): number {
     return this.fake.requests.filter((request) => request.method === 'POST' && request.path === `/api/session/${sessionId}/interrupt`).length;
   }
@@ -275,11 +282,17 @@ export class OpenCodeV2Flow {
     return sessionId;
   }
 
+  /** A call to the model the conversation is on. */
+  private startStep(sessionId: string, messageId: string): void {
+    const model = this.fake.sessions.find((session) => session.id === sessionId)?.model ?? defaultTurnModel;
+    this.emit('session.step.started', sessionId, { assistantMessageID: messageId, agent: 'build', model });
+  }
+
   /** One event of the step that writes message `messageId`, announced first. */
   private step(sessionId: string, messageId: string, type: string, data: Record<string, unknown>): void {
     if (!this.startedSteps.has(messageId)) {
       this.startedSteps.add(messageId);
-      this.emit('session.step.started', sessionId, { assistantMessageID: messageId, agent: 'build', model: turnModel });
+      this.startStep(sessionId, messageId);
     }
     this.emit(type, sessionId, { assistantMessageID: messageId, ...data });
   }
@@ -320,8 +333,9 @@ export class OpenCodeV2Flow {
     this.finishTool(sessionId, messageId, this.startTool(sessionId, messageId, name, input));
   }
 
-  /** The server will try the failed call again by itself in `delayMs`. */
+  /** A call that fails; the server will make it again by itself in `delayMs`. */
   scheduleRetry(sessionId: string, error: FakeTurnError, delayMs: number): void {
+    this.startStep(sessionId, 'msg_retry');
     // The server counts the failed call as the first attempt.
     this.emit('session.retry.scheduled', sessionId, { assistantMessageID: 'msg_retry', attempt: 2, at: Date.now() + delayMs, error });
   }
