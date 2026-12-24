@@ -331,7 +331,8 @@ import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
  * pauses it lists, in order.
  *
  * A user message that arrives mid-turn gets a turn of its own here: turns run one at a time, in arrival order. The real CLI does
- * that only when the running turn ends first; at a tool call it takes the message into that turn (`claudeSelfStartedTurnFrames.ts`),
+ * that only when the running turn ends first; at a tool call it takes the message into that turn (`claudeSelfStartedTurnFrames.ts`,
+ * `utils/jsonStreamUnconsumedInput.ts`),
  * which only a `[midturn-hold]` turn does here. So a turn that works until something happens must also end for a message waiting
  * behind it, or the message is never read. While the state dir holds
  * `fakeClaudeMergeQueuedPromptsFileName`, the prompts that arrived behind a running prompt turn
@@ -1217,7 +1218,7 @@ async function runScriptedStepsTurn(argv: readonly string[], sessionId: string, 
   endTurn(sessionId, lastText);
 }
 
-/** A holding turn keeps working until the test writes the release file. */
+/** A holding turn or tool keeps working until the test writes the release file, which it removes: one file, one hold. */
 async function waitForHoldRelease(): Promise<void> {
   const releasePath = path.join(getStateDir(), fakeClaudeHoldReleaseFileName);
   while (!fs.existsSync(releasePath)) await new Promise<void>((resolve) => setTimeout(resolve, holdReleasePollMs));

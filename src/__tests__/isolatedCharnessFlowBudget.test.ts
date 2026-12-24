@@ -138,6 +138,30 @@ describe('IsolatedCharness.waitFor under a flow budget', () => {
     }
   });
 
+  it('a trace that cannot be copied never hides which wait failed', async () => {
+    layout.flowDeadlineMs = null;
+    const unreadableTrace = path.join(layout.dataDir, 'output-trace-2026-01-01T01.jsonl');
+    // A folder under a trace's name fails the copy for every user, root too.
+    fs.mkdirSync(unreadableTrace, { recursive: true });
+    // A temp folder of the test's own: a flow that fails at the same time keeps its trace in the shared one.
+    const ownTmpDir = path.join(layout.testRoot, 'kept-traces');
+    fs.mkdirSync(ownTmpDir);
+    const sharedTmpDir = process.env.TMPDIR;
+    process.env.TMPDIR = ownTmpDir;
+    try {
+      await assert.rejects(createCharnessWithOutput().waitFor('the agent\'s answer', shortWaitMs, () => false), (error: Error) => {
+        assert.match(error.message, /^timed out waiting for the agent's answer; its output trace could not be kept \(.+\); charness output tail:\n/);
+        assert.ok(error.message.endsWith(outputTail), 'the tail is quoted');
+        return true;
+      });
+      assert.deepEqual(fs.readdirSync(ownTmpDir), [], 'no half-filled folder is left behind');
+    } finally {
+      if (sharedTmpDir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = sharedTmpDir;
+      fs.rmSync(unreadableTrace, { recursive: true });
+    }
+  });
+
   it('a condition that already holds passes even after the budget has ended', async () => {
     layout.flowDeadlineMs = Date.now() - 1;
     await createCharnessWithOutput().waitFor('the agent\'s answer', longWaitMs, () => true);
