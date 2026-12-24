@@ -9,7 +9,8 @@ Built, on an instance with the activation file:
 
 - `/opencode` starts a new conversation in the topic's folder; the words typed with the command are its first prompt. The topic gets
   the thinking, the text, the tool lines and results as on OpenCode 1; a failed turn posts one `OpenCode error: …` line.
-- A message sent while a turn runs joins it. Esc and `/esc` interrupt it; no error line is posted.
+- A message sent while a turn runs joins it. Esc and `/esc` interrupt it; no error line is posted. A message sent
+  right after Esc starts the next turn.
 - Every permission the server asks is allowed once, a sub-agent's too.
 - A sub-agent keeps the topic busy until it ends; its text and tool lines show only under `/subagent full`.
 - The bot restarts, or its stream drops, in the middle of an answer or a thought: no word of it is lost or shown twice. Its rest comes
@@ -53,7 +54,7 @@ Modules ready for the next parts, not wired yet:
 | File | What it is |
 |------|------------|
 | `openCodeV2Adapter.ts` | The `AgentAdapter` (name `opencode`, label `OpenCode`), kept thin. A member that is not built yet is an optional one and absent. |
-| `eventStream.ts` | The one `GET /api/event` subscription of all topics: reconnects, takes a socket silent past the heartbeat as dead. No replay: after a reconnect the adapter asks what runs, what waits and what is asked. |
+| `eventStream.ts` | The one `GET /api/event` subscription of all topics: reconnects, takes a socket silent past the heartbeat as dead. No replay: after a reconnect the adapter asks what runs, what waits and what is asked; an event that comes meanwhile is newer than those answers and wins. |
 | `events.ts` | One raw frame → one event the adapter acts on, and its session. |
 | `turnRenderer.ts` | One topic's events → `output`, `status`, `thinking`, `toolResult`; batched and worded as OpenCode 1 (`../utils/openCodeRenderRules.ts`, `../utils/openCodeErrorText.ts`). |
 | `botToolServer.ts` | The bot's tool server in a folder, looked at before every prompt. |
@@ -97,7 +98,8 @@ Modules ready for the next parts, not wired yet:
   message) before their first words; their `ended` carries the whole part, also when an interrupt cut it short.
 - A sub-agent runs in the background: the `subagent` tool returns at once, the parent's execution ends, and the child's end puts its
   result into the parent's inbox, which starts another execution. The child is a session with `parentID`.
-- `POST …/interrupt?resume=false` ends the execution; a prompt posted with `resume: false` stays in the inbox.
+- `POST …/interrupt?resume=false` ends the execution and answers `{interrupted}`: `false` when none ran, and then no end follows. A
+  prompt posted with `resume: false` stays in the inbox.
 - The stream sends a `: heartbeat` comment every 15 s and replays nothing.
 - Permissions: `permission.asked {id, sessionID, action}`, answered by `POST /api/session/:id/permission/:id/reply {decision: 'once'}`.
 - A tool server added with `PUT /api/experimental/mcp/:name` lives in the folder's loaded instance: a server restart and an idle

@@ -93,6 +93,8 @@ export interface FakeOpenCodeV2Server {
   readonly environments: Map<string, Record<string, unknown>>;
   /** Keep the answers of the prompts from now on; the returned function sends them. */
   holdPrompts(): () => void;
+  /** Keep the answers of the inbox reads from now on, taken when asked; the returned function sends them. */
+  holdInboxReads(): () => void;
   /** End every open event stream, as a dropped connection does. */
   dropStreams(): void;
   /** How many event streams are open. */
@@ -143,6 +145,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   const activeSessionIds = new Set<string>();
   const permissions = new Map<string, Array<{ id: string; action: string }>>();
   let heldPrompts: Array<() => void> | null = null;
+  let heldInboxReads: Array<() => void> | null = null;
   const toolServers = new Map<string, Map<string, FakeOpenCodeV2ToolServer>>();
   let toolServerStatus = 'connected';
   const environments = new Map<string, Record<string, unknown>>();
@@ -273,7 +276,12 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       }
     }
     else if (method === 'GET' && rest === 'message') answerJson(response, 200, { data: [...(messages.get(sessionId) ?? [])].reverse(), cursor: {} });
-    else if (method === 'GET' && rest === 'inbox') answerJson(response, 200, { data: inbox.filter((item) => item.sessionID === sessionId) });
+    else if (method === 'GET' && rest === 'inbox') {
+      const waiting = inbox.filter((item) => item.sessionID === sessionId);
+      const answer = () => answerJson(response, 200, { data: waiting });
+      if (heldInboxReads) heldInboxReads.push(answer);
+      else answer();
+    }
     else if (method === 'POST' && rest === 'interrupt') answerJson(response, 200, { interrupted: activeSessionIds.has(sessionId) });
     else if (method === 'GET' && rest === 'permission') {
       answerJson(response, 200, { data: (permissions.get(sessionId) ?? []).map((entry) => ({ ...entry, sessionID: sessionId })) });
@@ -388,6 +396,14 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       heldPrompts = held;
       return () => {
         heldPrompts = null;
+        for (const answer of held.splice(0)) answer();
+      };
+    },
+    holdInboxReads: () => {
+      const held: Array<() => void> = [];
+      heldInboxReads = held;
+      return () => {
+        heldInboxReads = null;
         for (const answer of held.splice(0)) answer();
       };
     },

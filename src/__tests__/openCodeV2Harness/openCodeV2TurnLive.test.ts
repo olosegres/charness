@@ -4,7 +4,7 @@
  * and nothing twice; a permission the server asks is allowed and the tool runs; a provider error the server retries posts nothing
  * and a refused request posts one error line; an interrupt ends the turn without a line; two topics of one folder each get only
  * their own; a sub-agent keeps the topic busy and its text shows under `/subagent full`; an answer under way while the bot
- * restarts or its stream drops is shown whole and once.
+ * restarts or its stream drops is shown whole and once, and a turn that ends while a reconnect is being read stays ended.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -14,6 +14,7 @@ import { after, afterEach, before, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { OpenCodeV2Client } from '../../openCodeV2/client';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
 import type { OutboundHints } from '../../platform/outbound';
 import type { SessionKey } from '../../sessionKey';
@@ -226,6 +227,29 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     await waitForTurnEnd();
     assert.equal(texts().join(''), slowAnswer);
     assert.ok(texts().length > 1, 'the head was shown as it came');
+  });
+
+  test('a turn that ends while the bot reads what runs after a reconnect stays ended', async (context) => {
+    await start();
+    server.model.enqueue({ kind: 'hang', text: 'partial words ' });
+    adapter.sendInput(key, 'hang');
+    await waitUntil(() => texts().length > 0, 'the first words');
+    let releaseRead = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    const { listInbox } = OpenCodeV2Client.prototype;
+    const inboxReads = context.mock.method(OpenCodeV2Client.prototype, 'listInbox', async function readHeld(this: OpenCodeV2Client, sessionId: string) {
+      await held;
+      return listInbox.call(this, sessionId);
+    });
+    adapter['eventStream']?.['controller']?.abort();
+    await waitUntil(() => inboxReads.mock.callCount() > 0, 'what runs is read, what waits is not');
+    server.model.releaseHanging();
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    releaseRead();
+    await sleep(quietMs);
+    assert.equal(adapter.checkIsBusy(key), false);
   });
 
   test('two topics of one folder each get only their own turn', async () => {

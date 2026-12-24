@@ -72,6 +72,16 @@ export interface OpenCodeV2AdapterOptions {
   fallbackRenameGraceMs?: number;
 }
 
+/** What the bot sent and the model has not yet taken in. */
+interface WaitingInput {
+  /** A prompt starts a turn when none runs; a note only joins one. */
+  kind: 'prompt' | 'note';
+  /** Its call to the server went out; until then it waits behind the session's earlier calls. */
+  isPosted: boolean;
+  /** Sent behind an interrupt whose turn has not ended yet, so that end does not hold it back. */
+  isAfterInterrupt: boolean;
+}
+
 /** A topic's live session. */
 interface OpenCodeV2Session {
   key: SessionKey;
@@ -82,15 +92,17 @@ interface OpenCodeV2Session {
   renderer: OpenCodeV2TurnRenderer;
   /** An execution of the session itself runs. */
   isExecutionRunning: boolean;
-  /** What the bot posted and the model has not yet taken in: a prompt, or a note into a running turn. */
-  waitingInputs: Map<string, 'prompt' | 'note'>;
+  /** By message id. */
+  waitingInputs: Map<string, WaitingInput>;
   /** Its sub-agents' sessions that run now. */
   busyChildIds: Set<string>;
+  /** While the server is asked what runs: the sessions (its own, its sub-agents') whose execution started or ended meanwhile. */
+  changedDuringResync: Set<string> | null;
   midTurnWatch: OpenCodeV2MidTurnWatch;
   /** The server (address and password) that holds the shell environment; `null` until one took it. */
   environmentServer: string | null;
-  /** An interrupt was sent and the turn has not ended yet: a prompt now joins no running turn. */
-  isInterrupting: boolean;
+  /** The newest interrupt whose turn has not ended yet: a prompt now joins no running turn. */
+  interrupt: object | null;
   /** What the next prompt runs on; `null` leaves it to the server. */
   model: OpenCodeV2ModelRef | null;
   /** The {@link getOpenCodeV2ModelStamp} of what the server holds for the session. */
@@ -354,7 +366,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   /** The session's own turn runs, or a prompt is on its way to one. */
   private checkIsOwnTurnUnderWay(session: OpenCodeV2Session): boolean {
-    return session.isExecutionRunning || [...session.waitingInputs.values()].includes('prompt');
+    return session.isExecutionRunning || [...session.waitingInputs.values()].some((waiting) => waiting.kind === 'prompt');
   }
 
   checkHasUnconsumedInput(key: SessionKey): boolean {
@@ -382,9 +394,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.renderer.flushTails();
     if (!session.isExecutionRunning) session.renderer.startResponse();
     const messageId = createOpenCodeMessageId(null);
-    const isIntoRunningTurn = this.checkIsOwnTurnUnderWay(session) && !session.isInterrupting;
+    const isIntoRunningTurn = this.checkIsOwnTurnUnderWay(session) && session.interrupt === null;
     const disarm = options?.isMidTurnAnswerWatched && isIntoRunningTurn ? session.midTurnWatch.arm(messageId) : null;
-    session.waitingInputs.set(messageId, 'prompt');
+    const waiting: WaitingInput = { kind: 'prompt', isPosted: false, isAfterInterrupt: session.interrupt !== null };
+    session.waitingInputs.set(messageId, waiting);
     this.scheduleFallbackRename(session, input);
     const { model } = session;
     this.queueCall(session, async (client) => {
@@ -394,7 +407,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       }
       if (this.getServerStamp(client) !== session.environmentServer) await this.setShellEnvironment(client, session);
       await this.botToolServer.ensure(client, session.workDir);
-      if (session.isActive) await client.prompt(session.sessionId, { id: messageId, text: input });
+      if (!session.isActive) return;
+      waiting.isPosted = true;
+      await client.prompt(session.sessionId, { id: messageId, text: input });
     }).catch((error: unknown) => {
       disarm?.();
       session.waitingInputs.delete(messageId);
@@ -408,9 +423,13 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const session = this.sessions.get(keyToString(key));
     if (!session || !this.checkIsOwnTurnUnderWay(session)) return false;
     const messageId = createOpenCodeMessageId(null);
-    session.waitingInputs.set(messageId, 'note');
+    const waiting: WaitingInput = { kind: 'note', isPosted: false, isAfterInterrupt: false };
+    session.waitingInputs.set(messageId, waiting);
     try {
-      await this.queueCall(session, (client) => client.prompt(session.sessionId, { id: messageId, text, isResumed: false }));
+      await this.queueCall(session, (client) => {
+        waiting.isPosted = true;
+        return client.prompt(session.sessionId, { id: messageId, text, isResumed: false });
+      });
       return true;
     } catch (error) {
       session.waitingInputs.delete(messageId);
@@ -431,9 +450,22 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const session = this.sessions.get(keyToString(key));
     if (!session) return;
     console.log(`[OpenCode 2] interrupting ${session.sessionId} (${trigger})`);
-    if (this.checkIsOwnTurnUnderWay(session)) session.isInterrupting = true;
+    const interrupt = {};
+    if (this.checkIsOwnTurnUnderWay(session)) session.interrupt = interrupt;
     this.queueCall(session, (client) => client.interrupt(session.sessionId))
-      .catch((error: unknown) => console.error('[OpenCode 2] the interrupt failed:', error instanceof Error ? error.message : error));
+      .catch((error: unknown) => {
+        console.error('[OpenCode 2] the interrupt failed:', error instanceof Error ? error.message : error);
+        return { interrupted: false };
+      })
+      .then(({ interrupted }) => {
+        // Nothing ran: no turn's end will say that it is over.
+        if (!interrupted && session.interrupt === interrupt) this.endInterrupt(session);
+      });
+  }
+
+  private endInterrupt(session: OpenCodeV2Session): void {
+    session.interrupt = null;
+    for (const waiting of session.waitingInputs.values()) waiting.isAfterInterrupt = false;
   }
 
   /** `call` once every call asked before it for this session has ended. */
@@ -506,9 +538,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       isExecutionRunning: false,
       waitingInputs: new Map(),
       busyChildIds: new Set(),
+      changedDuringResync: null,
       midTurnWatch: new OpenCodeV2MidTurnWatch(),
       environmentServer: null,
-      isInterrupting: false,
+      interrupt: null,
       model,
       serverModelStamp: model ? getOpenCodeV2ModelStamp(model) : null,
       observedModel: null,
@@ -573,12 +606,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const { session, isChild } = owner;
     switch (event.kind) {
       case 'executionStarted':
+        session.changedDuringResync?.add(event.sessionId);
         if (isChild) session.busyChildIds.add(event.sessionId);
         else session.isExecutionRunning = true;
         return;
       case 'executionSucceeded':
       case 'executionInterrupted':
       case 'executionFailed':
+        session.changedDuringResync?.add(event.sessionId);
         if (!isChild) {
           this.handleTurnEnd(session, event);
           return;
@@ -631,14 +666,15 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private handleTurnEnd(session: OpenCodeV2Session, event: Extract<OpenCodeV2BotEvent, { kind: 'executionSucceeded' | 'executionInterrupted' | 'executionFailed' }>): void {
     console.log(`[OpenCode 2] turn ended: ${session.sessionId} (${event.kind})`);
     session.isExecutionRunning = false;
-    session.isInterrupting = false;
     session.renderer.endTurn();
     const isAnswerMissing = session.midTurnWatch.endTurn(event.kind !== 'executionSucceeded');
-    // A note the turn did not read waits for the next one. After a failure or an interrupt no turn starts by itself, so a
-    // prompt that is still waiting goes with the next one too.
-    for (const [messageId, kind] of session.waitingInputs) {
-      if (event.kind !== 'executionSucceeded' || kind === 'note') session.waitingInputs.delete(messageId);
+    // A note the turn did not read waits for the next one. A prompt the server held when the turn failed or was interrupted
+    // starts none by itself, so it goes with the next one too; one still on its way, or sent behind the interrupt, starts it.
+    for (const [messageId, waiting] of session.waitingInputs) {
+      const isStartingTurn = event.kind === 'executionSucceeded' || !waiting.isPosted || waiting.isAfterInterrupt;
+      if (waiting.kind === 'note' || !isStartingTurn) session.waitingInputs.delete(messageId);
     }
+    this.endInterrupt(session);
     if (isAnswerMissing) this.emit('midTurnAnswerMissing', session.key);
     if (event.kind !== 'executionFailed' || event.error === null) return;
     console.error(`[OpenCode 2] ${keyToString(session.key)}: the turn failed:`, getOpenCodeErrorLogText(event.error.message));
@@ -665,27 +701,28 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   }
 
   private async resyncSession(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
-    if (await this.checkIsSessionGone(client, session.sessionId)) {
-      this.dropLostSession(session);
-      return;
-    }
-    const children = await client.listSessions({ parentID: session.sessionId });
-    for (const child of children) this.noteLineage(child.id, session.sessionId);
-    const running = await client.getActiveSessions();
-    const waiting = await client.listInbox(session.sessionId);
-    if (!session.isActive) return;
-    session.busyChildIds = new Set(children.filter((child) => child.id in running).map((child) => child.id));
-    const waitingIds = new Set(waiting.map((item) => item.id));
-    for (const messageId of session.waitingInputs.keys()) {
-      if (!waitingIds.has(messageId)) session.waitingInputs.delete(messageId);
-    }
-    const wasRunning = session.isExecutionRunning;
-    session.isExecutionRunning = session.sessionId in running;
-    if (wasRunning && !session.isExecutionRunning) {
-      // How the missed turn ended is not known here, so it owes no reminder.
-      session.isInterrupting = false;
-      session.midTurnWatch.endTurn(true);
-      session.renderer.endTurn();
+    // The answers are older than the events that come while they are read: what those changed is left as it is.
+    const changed = new Set<string>();
+    session.changedDuringResync = changed;
+    try {
+      if (await this.checkIsSessionGone(client, session.sessionId)) {
+        this.dropLostSession(session);
+        return;
+      }
+      const children = await client.listSessions({ parentID: session.sessionId });
+      for (const child of children) this.noteLineage(child.id, session.sessionId);
+      const running = await client.getActiveSessions();
+      const inbox = await client.listInbox(session.sessionId);
+      const waitingIds = new Set(inbox.map((item) => item.id));
+      if (!session.isActive) return;
+      const childIds = new Set([...children.map((child) => child.id), ...session.busyChildIds]);
+      session.busyChildIds = new Set([...childIds].filter((childId) => (changed.has(childId) ? session.busyChildIds.has(childId) : childId in running)));
+      for (const [messageId, waiting] of session.waitingInputs) {
+        if (waiting.isPosted && !waitingIds.has(messageId)) session.waitingInputs.delete(messageId);
+      }
+      if (!changed.has(session.sessionId)) this.takeRunningState(session, session.sessionId in running);
+    } finally {
+      session.changedDuringResync = null;
     }
     // A restarted server has forgotten the environments.
     for (const sessionId of [session.sessionId, ...session.busyChildIds]) await this.setShellEnvironment(client, session, sessionId);
@@ -693,6 +730,17 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       const permissions = await client.listPermissions(sessionId);
       for (const permission of permissions) await client.allowPermission(sessionId, permission.id);
     }
+  }
+
+  /** Whether the session's own turn runs, as the server says after a gap in the events. */
+  private takeRunningState(session: OpenCodeV2Session, isRunning: boolean): void {
+    const wasRunning = session.isExecutionRunning;
+    session.isExecutionRunning = isRunning;
+    if (!wasRunning || isRunning) return;
+    this.endInterrupt(session);
+    // How the missed turn ended is not known here, so it owes no reminder.
+    session.midTurnWatch.endTurn(true);
+    session.renderer.endTurn();
   }
 
   private async checkIsSessionGone(client: OpenCodeV2Client, sessionId: string): Promise<boolean> {

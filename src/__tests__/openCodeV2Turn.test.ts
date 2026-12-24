@@ -80,7 +80,15 @@ describe('a turn on OpenCode 2', () => {
     fs.rmSync(folder, { recursive: true, force: true });
   });
 
+  /** What still holds answers of the fake back; let go after a test, so a failed one holds up nothing. */
+  const heldReleases: Array<() => void> = [];
+  function hold(release: () => void): () => void {
+    heldReleases.push(release);
+    return release;
+  }
+
   afterEach(async () => {
+    for (const release of heldReleases.splice(0)) release();
     await adapter.stopSessionAndWait(key);
     await adapter.stopSessionAndWait(otherKey);
     fake.activeSessionIds.clear();
@@ -455,7 +463,7 @@ describe('a turn on OpenCode 2', () => {
   test('calls that change a session go out in the order the bot asked for them', async () => {
     adapter = createAdapter();
     const sessionId = await start();
-    const release = fake.holdPrompts();
+    const release = hold(fake.holdPrompts());
     const before = fake.requests.length;
     adapter.sendInput(key, 'first');
     adapter.sendEscape(key);
@@ -509,6 +517,118 @@ describe('a turn on OpenCode 2', () => {
     fake.permissions.set(sessionId, [{ id: 'per_2', action: 'shell' }]);
     fake.dropStreams();
     await waitUntil(() => fake.requests.some((request) => request.path.endsWith('/permission/per_2/reply')), 'the permission is allowed');
+  });
+
+  /** Esc, answered by the server. */
+  async function interrupt(sessionId: string): Promise<void> {
+    const countInterrupts = () => fake.requests.filter((request) => request.path === `/api/session/${sessionId}/interrupt`).length;
+    const before = countInterrupts();
+    adapter.sendEscape(key);
+    await waitUntil(() => countInterrupts() > before, 'the interrupt');
+    await sleep(waitStepMs * 5);
+  }
+
+  /** A reconnect stopped in the middle of its read: what runs is answered, the inbox is not. Returns what lets it go on. */
+  async function holdReconnect(sessionId: string): Promise<() => Promise<void>> {
+    const release = hold(fake.holdInboxReads());
+    const countReads = (name: string) => fake.requests.filter((request) => request.method === 'GET' && request.path === `/api/session/${sessionId}/${name}`).length;
+    const inboxReads = countReads('inbox');
+    const permissionReads = countReads('permission');
+    fake.dropStreams();
+    await waitUntil(() => countReads('inbox') > inboxReads && fake.countStreams() === 1, 'the read is under way');
+    return async () => {
+      release();
+      await waitUntil(() => countReads('permission') > permissionReads, 'the read is over');
+    };
+  }
+
+  test('a turn that ends while a reconnect reads what runs stays ended', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'work');
+    await deliver(sessionId, 'work');
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+    const finishRead = await holdReconnect(sessionId);
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    await finishRead();
+    assert.equal(adapter.checkIsBusy(key), false);
+  });
+
+  test('a sub-agent that ends while a reconnect reads what runs stays ended', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    fake.sessions.push({ id: 'ses_child6', directory: folder, parentID: sessionId, created: Date.now() });
+    fake.activeSessionIds.add('ses_child6');
+    const finishRead = await holdReconnect(sessionId);
+    endTurn('ses_child6');
+    await sleep(waitStepMs * 5);
+    await finishRead();
+    assert.equal(adapter.checkIsBusy(key), false);
+  });
+
+  test('a turn that starts while a reconnect reads what runs goes on, its text one message', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'first');
+    await deliver(sessionId, 'first');
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+    fake.activeSessionIds.delete(sessionId);
+    const finishRead = await holdReconnect(sessionId);
+    fake.activeSessionIds.add(sessionId);
+    emit('session.execution.started', sessionId);
+    say(sessionId, 'msg_a1', 'one ');
+    await waitUntil(() => seen.outputs.length === 1, 'the first words');
+    await finishRead();
+    assert.equal(adapter.checkIsBusy(key), true, 'the new turn runs');
+    say(sessionId, 'msg_a1', 'two');
+    endTurn(sessionId);
+    await waitUntil(() => seen.outputs.length === 2, 'the rest');
+    assert.equal(seen.outputs[1].meta.isContinuation, true);
+  });
+
+  test('a prompt sent while a reconnect reads what waits is still on its way after it', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    const finishRead = await holdReconnect(sessionId);
+    const releasePrompts = hold(fake.holdPrompts());
+    adapter.sendInput(key, 'next');
+    await finishRead();
+    assert.equal(adapter.checkIsBusy(key), true);
+    assert.equal(adapter.checkHasUnconsumedInput(key), true);
+    releasePrompts();
+    await deliver(sessionId, 'next');
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+  });
+
+  test('a prompt sent after an interrupt is on its way when the interrupted turn ends; one posted before it is not', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'work');
+    await deliver(sessionId, 'work');
+    adapter.sendInput(key, 'and this');
+    await waitUntil(() => fake.inbox.length === 1, 'the second prompt waits');
+    await interrupt(sessionId);
+    endTurn(sessionId, 'interrupted', { reason: 'user' });
+    await waitUntil(() => !adapter.checkIsBusy(key), 'no turn starts by itself');
+    assert.equal(adapter.checkHasUnconsumedInput(key), false);
+    fake.inbox.length = 0;
+
+    adapter.sendInput(key, 'work again');
+    await deliver(sessionId, 'work again');
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+    const releasePrompts = hold(fake.holdPrompts());
+    adapter.sendEscape(key);
+    adapter.sendInput(key, 'instead');
+    say(sessionId, 'msg_a1', 'cut short');
+    endTurn(sessionId, 'interrupted', { reason: 'user' });
+    await waitUntil(() => seen.outputs.at(-1)?.meta.isFinal === true, 'the interrupted turn ends');
+    assert.equal(adapter.checkIsBusy(key), true, 'the new prompt starts a turn');
+    assert.equal(adapter.checkHasUnconsumedInput(key), true);
+    releasePrompts();
+    await deliver(sessionId, 'instead');
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'its turn ends');
   });
 
   test('a session the server lost is said so and closed', async () => {
@@ -713,6 +833,21 @@ describe('a turn on OpenCode 2', () => {
       assert.equal(await countReminders(sessionId, how), reminders);
     });
   }
+
+  test('an interrupt that met no turn ends nothing: a message into the next turn is watched', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    fake.activeSessionIds.delete(sessionId);
+    adapter.sendInput(key, 'work');
+    // The server answers that nothing ran.
+    await interrupt(sessionId);
+    await deliver(sessionId, 'work');
+    step(sessionId, 'msg_a1', 'session.step.started');
+    adapter.sendInput(key, 'and this?', { isMidTurnAnswerWatched: true });
+    await waitUntil(() => fake.inbox.length === 1, 'the message is posted');
+    deliverWaiting(sessionId);
+    assert.equal(await countReminders(sessionId), 1);
+  });
 
   test('a message that starts a turn is not watched, nor is the reminder itself', async () => {
     adapter = createAdapter();
