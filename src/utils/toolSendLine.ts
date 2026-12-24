@@ -11,6 +11,12 @@ import { waitForAbort } from './waitForAbort';
  */
 export const toolSendTurnLimitMs = 90_000;
 
+/**
+ * @description How long a call waits before its post until the bot's log names what it waits for. An ordinary wait is shorter (a text on its
+ * way out and a deleted status line take the send queue's two seconds each); behind a long batch it is normal, and one line says so.
+ */
+export const toolSendLongWaitMs = 5000;
+
 /** The turn of the send that is being posted. */
 export interface ToolSendTurn {
   /** Something of the send settled: it is not stuck, and keeps its turn for another {@link toolSendTurnLimitMs}. */
@@ -56,6 +62,9 @@ export interface ToolSendLineDeps<TTarget> {
  * posts. The turn passes on when the call is over, when its `signal` ends it (what it already handed to the topic's send queue stays
  * ahead there), or when nothing of it got done for {@link toolSendTurnLimitMs}. Topics never wait for each other. What is not a tool
  * send — the agent's text, a status, a question — does not stand in the line.
+ *
+ * Every call logs that it came, and names each step it waits for over {@link toolSendLongWaitMs}: a send that never reached the topic is
+ * otherwise the same silence whether the call never came, was refused, or stands in this line.
  */
 export function createToolSendLine<TTarget>(deps: ToolSendLineDeps<TTarget>): PostInToolSendTurn<TTarget> {
   /** Per conversation, when the turn of its latest call is over, and of every call before it; gone once that is so. */
@@ -69,8 +78,17 @@ export function createToolSendLine<TTarget>(deps: ToolSendLineDeps<TTarget>): Po
     }
   }
 
+  /** Log it when `step`, what a call of `conversation` waits for, is not over in {@link toolSendLongWaitMs}; `callEnd` ends the wait too. */
+  function warnOfLongWait(conversation: string, what: string, step: Promise<void>, callEnd: Promise<void>): void {
+    const longWaitTimer = setTimeout(() => {
+      console.warn(`[send] ${conversation}: a tool send has waited ${toolSendLongWaitMs / 1000} s for ${what}`);
+    }, toolSendLongWaitMs);
+    void Promise.race([step, callEnd]).then(() => clearTimeout(longWaitTimer));
+  }
+
   return async (target, signal, post) => {
     const conversation = deps.getConversation(target);
+    console.log(`[send] ${conversation}: a tool send came`);
     const earlierTurns = lastTurns.get(conversation);
     let stuckTimer: NodeJS.Timeout | undefined;
     let isTurnOver = false;
@@ -100,9 +118,15 @@ export function createToolSendLine<TTarget>(deps: ToolSendLineDeps<TTarget>): Po
     void callEnd.then(endTurn);
     try {
       const landing = landStreamedOutputWithinLimit(() => deps.landStreamedOutput(target), conversation);
+      warnOfLongWait(conversation, 'the text before it to land', landing, callEnd);
+      if (earlierTurns) warnOfLongWait(conversation, 'an earlier send to end', earlierTurns, callEnd);
       await Promise.race([Promise.all([landing, earlierTurns]), callEnd]);
       noteProgress();
-      if (!signal?.aborted) await Promise.race([dropToolStatusSafely(target, conversation), callEnd]);
+      if (!signal?.aborted) {
+        const statusRemoval = dropToolStatusSafely(target, conversation);
+        warnOfLongWait(conversation, 'the status line to go', statusRemoval, callEnd);
+        await Promise.race([statusRemoval, callEnd]);
+      }
       return await post({ noteProgress });
     } finally {
       endTurn();

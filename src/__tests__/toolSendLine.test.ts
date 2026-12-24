@@ -23,7 +23,7 @@ import type { SendFilesToThread } from '../utils/fileSendService';
 import { createSendMessagesToThread, type MessageChunkSendOutcome, type SendMessagesToThread, type SendMessagesToThreadResult } from '../utils/messageSendService';
 import { getSendTimeLimits, runWithinSendTimeLimit, startSendTimeLimit } from '../utils/sendTimeLimit';
 import { streamedOutputLandingLimitMs } from '../utils/streamedOutputLanding';
-import { createToolSendLine, toolSendTurnLimitMs } from '../utils/toolSendLine';
+import { createToolSendLine, toolSendLongWaitMs, toolSendTurnLimitMs } from '../utils/toolSendLine';
 
 const key = makeTelegramKey(-1001234567890, 42);
 const otherKey = makeTelegramKey(-1001234567890, 43);
@@ -167,8 +167,14 @@ function sendWithin(topic: TopicStandIn, messages: string[], clientTimeoutMs: nu
   return runWithinSendTimeLimit(clientTimeoutMs, undefined, (timeLimit) => topic.sendMessages(keyToString(key), { messages, timeLimit }));
 }
 
-beforeEach(() => { mock.method(console, 'warn', () => {}); });
-afterEach(() => { mock.restoreAll(); });
+beforeEach(() => {
+  mock.method(console, 'warn', () => {});
+  mock.method(console, 'log', () => {});
+});
+afterEach(() => {
+  mock.restoreAll();
+  mock.timers.reset();
+});
 
 // ─── the order of the calls ───
 
@@ -389,4 +395,60 @@ test('the time of a call runs while it waits: it answers before its client gives
   } finally {
     mock.timers.reset();
   }
+});
+
+// ─── what a stalled send leaves in the log ───
+
+/** The log lines of `method`, as the bot's console log would hold them. */
+function captureConsole(method: 'log' | 'warn'): string[] {
+  const lines: string[] = [];
+  mock.method(console, method, (line: string) => { lines.push(line); });
+  return lines;
+}
+
+test('every call logs that it came, and one that waits over 5 s says for what: the text before it, an earlier call, the status line', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const arrivals = captureConsole('log');
+  const warnings = captureConsole('warn');
+  const landing = createHeldStep();
+  const statusRemoval = createHeldStep();
+  const topic = createTopic({ landStreamedOutput: () => landing.promise, dropToolStatus: () => statusRemoval.promise });
+  const conversation = keyToString(key);
+
+  const first = topic.sendMessages(conversation, { messages: ['one'] });
+  const second = topic.sendFile('chart.png');
+  await settlePromises();
+  assert.deepEqual(arrivals, [`[send] ${conversation}: a tool send came`, `[send] ${conversation}: a tool send came`], 'a call that never came leaves none');
+
+  mock.timers.tick(toolSendLongWaitMs - 1);
+  assert.deepEqual(warnings, [], 'a short wait is no news');
+  mock.timers.tick(1);
+  const getLongWaitLine = (what: string): string => `[send] ${conversation}: a tool send has waited ${toolSendLongWaitMs / 1000} s for ${what}`;
+  const textLine = getLongWaitLine('the text before it to land');
+  assert.deepEqual(warnings, [textLine, textLine, getLongWaitLine('an earlier send to end')]);
+
+  warnings.length = 0;
+  landing.finish();
+  await settlePromises();
+  mock.timers.tick(toolSendLongWaitMs);
+  assert.deepEqual(warnings, [getLongWaitLine('the status line to go')], 'the first call; the second still waits for it and has said so');
+
+  statusRemoval.finish();
+  await Promise.all([first, second]);
+  warnings.length = 0;
+  mock.timers.tick(toolSendLongWaitMs);
+  assert.deepEqual(warnings, [], 'a wait that is over leaves no timer behind');
+});
+
+test('a call that ends while it waits says nothing later', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warnings = captureConsole('warn');
+  const topic = createTopic({ landStreamedOutput: () => createHeldStep().promise });
+  const call = new AbortController();
+  const ended = topic.sendFile('chart.png', call.signal);
+  await settlePromises();
+  call.abort();
+  await ended.catch(() => {});
+  mock.timers.tick(toolSendLongWaitMs);
+  assert.deepEqual(warnings, []);
 });

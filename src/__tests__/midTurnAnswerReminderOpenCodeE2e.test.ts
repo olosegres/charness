@@ -394,6 +394,27 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     await idleAndWait(sessionId);
   });
 
+  /**
+   * Wait until `call`, the first call of the pair `label`, deletes the status line. A failure says what became of the call — refused,
+   * failed, or no answer at all — and what the bot asked of Telegram since: without it every one of these reads as «timed out».
+   */
+  async function waitForStatusDelete(label: string, call: Promise<string>, callCountBefore: number, checkIsItsDelete: (payload: Record<string, unknown>) => boolean): Promise<void> {
+    let callState = 'has not ended';
+    void call.then((outcome) => { callState = `ended with «${outcome}»`; }, (error: Error) => { callState = `failed: ${error.message}`; });
+    const listCallsSince = () => fakeTelegram.calls.slice(callCountBefore);
+    const description = `the first call of «${label}» to delete the status line`;
+    try {
+      await getCharness().waitFor(description, replyTimeoutMs, () => {
+        if (listCallsSince().some(({ method, payload }) => method === 'deleteMessage' && checkIsItsDelete(payload))) return true;
+        if (callState !== 'has not ended') throw new Error(`${description}: the call is over without it`);
+        return false;
+      });
+    } catch (error) {
+      const methods = listCallsSince().map(({ method }) => method).filter((method) => method !== 'getUpdates');
+      throw new Error(`the call ${callState}; the bot's Bot API calls since: ${methods.join(', ') || 'none'}`, { cause: error });
+    }
+  }
+
   it('sends called together while a status line is up reach the topic in the order of the calls: files, messages and answers', async () => {
     await topic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
     const sessionId = getTopicSessionId();
@@ -418,8 +439,9 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
       const statusLine = await topic.waitForMessage(`the status line before «${label}»`, (message) => message.text.includes(statusTitle));
       const checkIsItsDelete = (payload: Record<string, unknown>): boolean => Number(payload.message_id) === statusLine.message_id;
       fakeTelegram.holdNextResponse('deleteMessage', statusDeleteHoldMs, checkIsItsDelete);
+      const callCountBefore = fakeTelegram.calls.length;
       const first = callFirst();
-      await getCharness().waitFor(`the first call of «${label}» to delete the status line`, replyTimeoutMs, () => fakeTelegram.listCalls('deleteMessage').some((call) => checkIsItsDelete(call.payload)));
+      await waitForStatusDelete(label, first, callCountBefore, checkIsItsDelete);
       const outcomes = await Promise.all([first, callSecond()]);
       assert.deepEqual(outcomes.filter((outcome) => outcome.startsWith('error')), [], `every call of «${label}» delivered`);
       fakeOpenCode.emitToolStepFinished(sessionId, `msg_OC-24b_${index}`);
