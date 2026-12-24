@@ -57,7 +57,7 @@ import * as http from 'http';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 import type * as openCodeCompactPluginModule from '../../utils/openCodeCompactPlugin';
-import { callBotMcpTool, type BotMcpEndpoint } from '../e2e/botMcpCall';
+import { connectBotMcp, type BotMcpConnection, type BotMcpEndpoint } from '../e2e/botMcpCall';
 import { skillsRestoreHeader } from '../../opencodePlugin/skillsRestoreText';
 import { createOpenCodeMessageId } from '../../utils/openCodeMessageId';
 
@@ -286,6 +286,8 @@ export class FakeOpenCodeServer {
   readonly mcpRegistrations = new Map<string, string[]>();
   /** Per instance directory and server name, where that server listens: what {@link callMcpTool} calls. */
   private readonly mcpEndpoints = new Map<string, BotMcpEndpoint>();
+  /** The one client the server keeps per MCP server it called, by the endpoint it was opened for; a new registration opens a new one. */
+  private readonly mcpConnections = new Map<BotMcpEndpoint, Promise<BotMcpConnection>>();
   private readonly server: http.Server;
   private readonly eventStreams = new Set<http.ServerResponse>();
   /** The sessions a flow marked busy and has not let go idle: the turns an abort ends. */
@@ -330,6 +332,9 @@ export class FakeOpenCodeServer {
   async stop(): Promise<void> {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = null;
+    const connections = await Promise.allSettled(this.mcpConnections.values());
+    await Promise.allSettled(connections.map((connection) => (connection.status === 'fulfilled' ? connection.value.close() : undefined)));
+    this.mcpConnections.clear();
     for (const stream of this.eventStreams) stream.end();
     this.eventStreams.clear();
     this.server.closeAllConnections();
@@ -446,13 +451,20 @@ export class FakeOpenCodeServer {
 
   /**
    * @description The agent of `sessionId` calls `toolName` of the MCP server `serverName` the bot registered for the session's folder:
-   * a real call, with the url and headers of that registration. The parts of the call are the flow's own ({@link emitToolPart}).
+   * a real call, with the url and headers of that registration, over the one client the server keeps for it: calls made together leave
+   * in their order. The parts of the call are the flow's own ({@link emitToolPart}).
    */
   async callMcpTool(sessionId: string, serverName: string, toolName: string, args: Record<string, unknown>): Promise<string> {
     const { directory } = this.getSessionOrThrow(sessionId);
     const endpoint = this.mcpEndpoints.get(getMcpEndpointKey(directory, serverName));
     if (!endpoint) throw new Error(`no MCP server «${serverName}» is registered for ${directory}`);
-    return callBotMcpTool(endpoint, 'fake-opencode', toolName, args);
+    let connecting = this.mcpConnections.get(endpoint);
+    if (!connecting) {
+      connecting = connectBotMcp(endpoint, 'fake-opencode');
+      this.mcpConnections.set(endpoint, connecting);
+    }
+    const connection = await connecting;
+    return connection.callTool(toolName, args);
   }
 
   /**
