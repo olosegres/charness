@@ -162,7 +162,8 @@ Modules ready for a later part, not wired yet:
   the conversation ends. A resume after a limit does not post a request's prompt again while it is held here (`checkIsInputKept`).
 - **Held back** (`isHeldBack`): a parked message only the bot has. The inbox keeps no mark of `resume: false`, and the turn of a
   compaction goes on to run whatever is there, so every call for a compaction, whoever asked and however often, first takes the
-  parked messages and notes out of the inbox (`takeParkedOut`). The next prompt posts them ahead of itself with `resume: false`:
+  parked messages and notes out of the inbox (`takeParkedOut`), newest first: an id posted again goes to the end of the inbox, so
+  a cut between two deletions leaves only older ones there. The next prompt posts them ahead of itself with `resume: false`:
   its turn reads them all. The mark is not saved: a restarted bot sees that the server does not have a parked record. While a
   compaction of the bot's is pending no note is queued: nothing but a turn of its own would read it.
 - **Two stops.** `stopSessionForResume` (`/sleep`, the move to another login) parks what waits and keeps it, saved and in the

@@ -149,9 +149,9 @@ export interface FakeOpenCodeV2Server {
   setDefaultModel(model: FakeOpenCodeV2ModelRef | null): void;
   /**
    * Fail every call whose `METHOD /path` matches from now on: answered with the HTTP status and not done, or the connection
-   * closed without an answer, the call done (`noAnswer`) or not (`unreachable`); with `body`, only a call whose body matches it, and with `count` only the first so many. The returned function ends it.
+   * closed without an answer, the call done (`noAnswer`) or not (`unreachable`); with `body`, only a call whose body matches it, with `count` only the first so many, and with `after` only those behind the first so many. The returned function ends it.
    */
-  failCalls(route: RegExp, failure: FakeCallFailure, options?: { body?: RegExp; count?: number }): () => void;
+  failCalls(route: RegExp, failure: FakeCallFailure, options?: { body?: RegExp; count?: number; after?: number }): () => void;
   readonly plugin: FakeCharnessPlugin;
   /** A session's stored messages, oldest first, by session id. */
   readonly messages: Map<string, Array<Record<string, unknown>>>;
@@ -215,7 +215,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   const admitted = new Map<string, FakeOpenCodeV2InboxItem>();
   const messages = new Map<string, Array<Record<string, unknown>>>();
   const plugin: FakeCharnessPlugin = { isLoaded: true, calls: [], compactRefusals: [], skillsNotes: new Map() };
-  const failures = new Set<{ route: RegExp; failure: FakeCallFailure; body?: RegExp; count: number }>();
+  const failures = new Set<{ route: RegExp; failure: FakeCallFailure; body?: RegExp; count: number; after: number }>();
   /** The calls that are done and get no answer. */
   const unanswered = new WeakSet<http.ServerResponse>();
 
@@ -471,7 +471,10 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     const route = `${method} ${target.pathname}`;
     const held = [...holds].find(([heldRoute]) => heldRoute.test(route))?.[1];
     if (held) await new Promise<void>((resolve) => held.push(resolve));
-    const failing = [...failures].find((entry) => entry.route.test(route) && (entry.body?.test(text) ?? true));
+    const matching = [...failures].find((entry) => entry.route.test(route) && (entry.body?.test(text) ?? true));
+    const isLetThrough = matching !== undefined && matching.after > 0;
+    if (matching && isLetThrough) matching.after -= 1;
+    const failing = isLetThrough ? undefined : matching;
     if (failing) {
       failing.count -= 1;
       if (failing.count <= 0) failures.delete(failing);
@@ -607,8 +610,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       if (directory === undefined) models = next;
       else folderModels.set(directory, next);
     },
-    failCalls: (route, failure, { body, count = Infinity } = {}) => {
-      const entry = { route, failure, body, count };
+    failCalls: (route, failure, { body, count = Infinity, after = 0 } = {}) => {
+      const entry = { route, failure, body, count, after };
       failures.add(entry);
       return () => failures.delete(entry);
     },

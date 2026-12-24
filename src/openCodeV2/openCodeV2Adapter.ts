@@ -1081,7 +1081,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const parked = session.inputs.list().filter((input) => input.isParked && !input.isDelivered && (input.isPosted || input.isHeldBack));
     if (parked.length === 0) return;
     const inboxIds = new Set((await client.listInbox(session.sessionId)).map((item) => item.id));
-    for (const input of parked.filter((entry) => inboxIds.has(entry.messageId))) {
+    // Newest first: an id posted again goes to the end of the inbox, so a cut must leave only older ones on the server.
+    for (const input of parked.filter((entry) => inboxIds.has(entry.messageId)).reverse()) {
       // First: whether a call with no answer has taken it out is not known, and posting an id twice does no harm.
       session.inputs.holdBack(input);
       await client.deleteInboxItem(session.sessionId, input.messageId);

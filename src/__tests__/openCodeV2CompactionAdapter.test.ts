@@ -322,6 +322,24 @@ describe('OpenCode 2 compaction in the backend', () => {
     assert.equal(fake.inbox.some((item) => item.id === messageId), false);
   });
 
+  test('several set aside: a cut between their deletions leaves them in the order they were written', async () => {
+    createAdapter({ pluginRetry });
+    const sessionId = await startWorkWithWaiting();
+    adapter.sendInput(key, 'and that');
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'and that'), 'the third message');
+    await interrupt(sessionId);
+    endTurn(sessionId, 'interrupted');
+    await waitUntil(() => !adapter.checkIsBusy(key), 'stopped');
+    fake.requests.length = 0;
+    // The first deletion goes through, the second does not, nor any after it: the server died between them.
+    hold(fake.failCalls(/^DELETE .*\/inbox\//, 'unreachable', { after: 1 }));
+    compact();
+    await waitUntil(() => getInboxDeletes().length > 1, 'the cut');
+    adapter.sendInput(key, 'go on');
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'go on'), 'the new prompt reaches the server');
+    assert.deepEqual(fake.inbox.filter((item) => item.sessionID === sessionId && item.text !== '').map((item) => item.text), ['and this', 'and that', 'go on']);
+  });
+
   test('a next prompt that is refused leaves no set-aside message waiting for ever', async () => {
     createAdapter({ pluginRetry });
     const { sessionId, messageId } = await setAsideByEsc();
