@@ -903,7 +903,7 @@ describe('A request waits for its schedule in a Telegram topic end to end: built
     const stoppedLine = `[compact-on-idle] ${topicKeyString} process stopped`;
     const exitFlushDelayPath = path.join(getLayout().fakeStateDir, fakeClaudeExitFlushDelayFileName);
     // The picker is posted before the turn: its post is paced, and the tap must land while the stop still runs.
-    const picker = await topic.sendAndAwaitReply('/bind', `Currently bound: \`${topicFolder}\``);
+    const picker = await topic.sendAndAwaitReply('/bind', `Currently bound: ${topicFolder}`);
     try {
       fs.writeFileSync(exitFlushDelayPath, perTurnStopHoldMs.toString());
       const stopsBefore = countOutputLines(stopLine);
@@ -1035,7 +1035,7 @@ describe('A request waits for its schedule in a Telegram topic end to end: built
       jobId = readPersistedSchedules().find((job) => job.name === 'queued XR-48')?.id ?? '';
       assert.ok(jobId, 'the one-shot is stored');
     });
-    const picker = await topic.sendAndAwaitReply('/bind', `Currently bound: \`${topicFolder}\``);
+    const picker = await topic.sendAndAwaitReply('/bind', `Currently bound: ${topicFolder}`);
     const launchesBefore = getSessionLaunches(getLayout()).length;
     const unboundBefore = countTopicMessages('Binding cleared');
     // The tap marks the conversation; its toast is a Bot API round trip, held here past the run's due time, as a slow network would: the

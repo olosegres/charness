@@ -688,7 +688,7 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
   // ── /connect /disconnect ─────────────────────────────────────────────
 
   it('/connect refuses an invalid provider id; /disconnect says there is nothing to disconnect', async () => {
-    await topic.sendAndAwaitReply('/connect bad!id', 'Invalid provider id `bad!id`');
+    await topic.sendAndAwaitReply('/connect bad!id', 'Invalid provider id «bad!id»');
     await topic.sendAndAwaitReply('/disconnect', 'No providers to disconnect.');
   });
 
@@ -696,7 +696,7 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
 
   it('/quitall in a topic is refused with its own spelling, the one the menu lists; the hyphenated form is not offered', async () => {
     const refusal = await topic.sendAndAwaitReply('/quitall', 'only available in the General topic');
-    assert.match(refusal.text, /^`\/quitall` /, 'the refusal names the command as it must be typed');
+    assert.match(refusal.text, /^\/quitall /, 'the refusal names the command as it must be typed');
     assert.doesNotMatch(refusal.text, /quit-all/);
     assert.ok(listMenuCommandNames().includes('quitall'), 'the menu lists /quitall');
     assert.ok(!listMenuCommandNames().includes('quit-all'), 'the menu never lists the hyphenated form');
