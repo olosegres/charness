@@ -31,8 +31,9 @@ export async function runStatusFrameSend<T>(slot: StatusFrameSendSlot, send: (si
 }
 
 /**
- * @description Take back the topic's running frame send, if any: a frame still waiting for its turn is never posted. Resolves once the
- * send is over — one already on its way to Telegram has then been posted AND deleted, so what is sent next stands below no frame.
+ * @description Take back the topic's running frame send, if any: a frame still waiting for its turn is never posted, nor is a waiting
+ * edit of one on screen made. Resolves once the send is over — one already on its way to Telegram has then been posted AND deleted, so
+ * what is sent next stands below no frame.
  *
  * A frame that still waits costs the caller nothing. One on its way costs its delete's turn in the send queue: the delete now goes
  * before the caller's next send, which leaves one send later (2 s at the production pace).
