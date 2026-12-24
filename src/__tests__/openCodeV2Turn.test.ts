@@ -1315,6 +1315,49 @@ describe('a turn on OpenCode 2', () => {
     assert.equal(failures.noResponses, 1);
   });
 
+  test('a turn that ends with no step while another message waits is not recovered: that message\'s turn reads both', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWorkWithWaiting();
+    const failures = watchFailures();
+    endTurn(sessionId);
+    await waitUntil(() => countPromptCalls(sessionId) === 3, 'the waiting message starts its turn');
+    await deliver(sessionId, 'and this');
+    await sleep(quietMs);
+    assert.equal(failures.noResponses, 0);
+    // Its own turn, with no step either, is what is stuck.
+    endTurn(sessionId);
+    await waitUntil(() => failures.noResponses === 1, 'the report');
+  });
+
+  test('a fork of a stuck conversation takes along what the model had not read when it was copied, to wait for the next prompt', async (context) => {
+    adapter = createAdapter();
+    const sessionId = await startWorkWithWaiting();
+    assert.equal(await adapter.queueNoteIntoRunningTurn(key, 'the board changed'), true);
+    const { forkSession } = OpenCodeV2Client.prototype;
+    context.mock.method(OpenCodeV2Client.prototype, 'forkSession', async function forkThenRead(this: OpenCodeV2Client, id: string) {
+      const fork = await forkSession.call(this, id);
+      // Read in the old conversation only: the copy was made without it.
+      await deliver(sessionId, 'and this');
+      await waitUntil(() => adapter['sessions'].values().next().value?.inputs.listUndelivered().every((input) => input.text !== 'and this') === true, 'it is read');
+      return fork;
+    });
+    const forking = adapter.forkSession(key);
+    adapter.sendInput(key, 'sent meanwhile');
+    const forkId = await forking;
+    assert.ok(forkId);
+    await waitUntil(() => fake.inbox.length === 2, 'they wait in the fork');
+    assert.deepEqual(fake.inbox.map((item) => item.text), ['and this', 'sent meanwhile'], 'the note was for the turn that is gone');
+    assert.ok(prompts().filter((request) => request.path === `/api/session/${forkId}/prompt`).every((request) => Reflect.get(Object(request.body), 'resume') === false), 'they start nothing');
+    assert.deepEqual(getSaved().map((entry) => [entry.sessionId, entry.text]), [[forkId, 'and this'], [forkId, 'sent meanwhile']]);
+
+    adapter.sendInput(key, 'work');
+    for (const text of ['and this', 'sent meanwhile', 'work']) await deliver(forkId, text);
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'all are read');
+    endTurn(forkId);
+    await waitUntil(() => getSaved().length === 0, 'the records go with the turn');
+    assert.deepEqual(fake.inbox, []);
+  });
+
   test('a turn with no step that ended while the stream was down is reported too, one whose step was missed is not', async () => {
     adapter = createAdapter();
     const sessionId = await startWork();

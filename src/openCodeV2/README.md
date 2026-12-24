@@ -68,7 +68,8 @@ Built, on an instance with the activation file:
   model, sign-in notice). A failed turn does too, after its one error line.
 - A message is waiting when the limit stops the turn: it is not started on the used-up model. It runs once, with the bot's
   "continue": on the next model, or after the reset when there is no other account. On a move to Claude the hand-over carries it.
-- A turn that ends without any answer from the model is recovered as on OpenCode 1 (send again, fork, restart).
+- A turn that ends without any answer from the model is recovered as on OpenCode 1 (send again, fork, restart), unless another
+  message is on its way, whose turn reads both. A message sent while the conversation is forked goes along into the copy.
 - The server crashes: it is started again and the conversation goes on in the same session; one that cannot be started posts
   the «server unavailable» line and closes the conversations, their unsent messages kept for the next resume, those sent while it
   was being started too.
@@ -133,8 +134,7 @@ Modules ready for the next parts, not wired yet:
   taken out of the inbox, whatever became of the interrupt or of the others. Another conversation from `/sessions` drops them once it
   was found. What the person is told is one of three readings (`../requests/conversationEnd.ts`): ended, handed over, asleep.
 - **A limit belongs to the model of the failed call** (`session.step.started` names it, in the history the turn's last assistant
-  message). When the topic is on another one by then,
-  it is not reported: what waits goes on there, else the bot's short retry does.
+  message). When the topic is on another one by then, it is not reported: what waits goes on there, else the bot's short retry does.
 - **Sub-agents** are not the conversation's turn: `checkIsBusy` is its own turn, `checkIsWorking` also a running sub-agent. A turn
   with no input of the bot's read in it or on its way is the agent's own (`checkIsCliOwnTurn`). Those that run are saved with the
   records; after a gap one that is not running and has no `idle` message is lost, announced by `started`.

@@ -312,6 +312,17 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   }
 
   async resumeSession(key: SessionKey, workDir: string, sessionId: string, options?: ResumeSessionOptions): Promise<void> {
+    await this.takeUpSession(key, workDir, sessionId, options);
+  }
+
+  /** `listCarried`: records the topic brings along into the session, asked once its former one is stopped. */
+  private async takeUpSession(
+    key: SessionKey,
+    workDir: string,
+    sessionId: string,
+    options?: ResumeSessionOptions,
+    listCarried: () => OpenCodePromptRecord[] = () => [],
+  ): Promise<void> {
     const conversation = keyToString(key);
     await this.lifecycle.run(conversation, async () => {
       await this.stopSessionInner(key);
@@ -321,6 +332,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       try {
         await this.openEventStream();
         const info = await this.readSavedSession(client, sessionId);
+        const saved = this.promptStore.load(key);
+        this.promptStore.save(key, { ...saved, records: [...saved.records, ...listCarried()] });
         // Only now is the topic's former conversation left: one that cannot be come back to costs it nothing.
         await this.dropSavedInputs(key, sessionId);
         const { model, unlistedModel } = await this.chooseResumeModel(key, workDir, info.model ?? null);
@@ -410,12 +423,19 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
   }
 
+  /** The copy holds what the model had read; what it had not goes along, to wait for the next prompt there. */
   async forkSession(key: SessionKey): Promise<string | null> {
     const session = this.sessions.get(keyToString(key));
     if (!session) return null;
     try {
-      const fork = await this.queueCall(session, (client) => client.forkSession(session.sessionId));
-      await this.resumeSession(key, session.workDir, fork.id);
+      const copiedIds = new Set<string>();
+      const fork = await this.queueCall(session, (client) => {
+        for (const input of session.inputs.list().filter((entry) => entry.isDelivered)) copiedIds.add(input.messageId);
+        return client.forkSession(session.sessionId);
+      });
+      await this.takeUpSession(key, session.workDir, fork.id, undefined, () => session.inputs.getRecords()
+        .filter((record) => !record.isNote && !copiedIds.has(record.messageId))
+        .map((record) => ({ ...record, sessionId: fork.id, messageId: createOpenCodeMessageId(null), isParked: true })));
       console.log(`[OpenCode 2] forked ${session.sessionId} into ${fork.id} for ${keyToString(key)}`);
       return fork.id;
     } catch (error) {
@@ -1089,8 +1109,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.startWaitingPrompts(session);
   }
 
-  /** A turn took a prompt in and ended with no step of the model: the session is wedged, and the bot recovers it. */
+  /**
+   * A turn took a prompt in and ended with no step of the model: the session is wedged, and the bot recovers it, sending the newest
+   * prompt again. One still on its way is that very prompt, and its turn reads both.
+   */
   private reportNoResponse(session: OpenCodeV2Session): void {
+    if (session.inputs.checkIsPromptOnItsWay()) return;
     console.warn(`[OpenCode 2] a prompt of ${keyToString(session.key)} produced no turn`);
     appendDiagLog(`prompt NO-RESPONSE key=${keyToString(session.key)} session=${session.sessionId}`);
     this.emit('noResponse', session.key);
