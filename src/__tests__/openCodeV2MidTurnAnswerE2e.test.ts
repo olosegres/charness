@@ -10,6 +10,8 @@
  *   → the step that already ran when the message was posted calls the send tool: that is no answer → one reminder
  *   → the person interrupts after the message was taken in: no reminder
  *   → the message is posted while the agent still streams: the words streamed before it reach the topic
+ *   → a send fails and its retry goes to another topic, so nothing is posted here: the «❌» of the failure leaves this topic, and no
+ *     other line of a send was ever shown in it
  *
  * The question cases of the OpenCode 1 flow come with the built-in questions. Every "no reminder" is read after the next
  * plain message reached the server: a reminder is posted at the turn's end, ahead of it. Nothing leaves the machine.
@@ -28,6 +30,7 @@ const threadId = 182;
 const folder = 'ocv2-midturn';
 const sendToolName = `${schedulerMcpServerName}_send_messages_to_user`;
 const tokenIntervalMs = 20;
+const sendFailureText = 'this folder has 2 bound threads; pass threadKey';
 const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2mid-', folders: [folder] });
 let topic: TopicDriver;
 let sessionId = '';
@@ -160,5 +163,17 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode 2, end 
     await flow.endTurn(sessionId);
     await runPlainTurn('OC-21');
     assert.equal(countReminders(), remindersBefore);
+  });
+
+  it('a failed send whose retry posted nothing here: its «❌» leaves the topic, and a send that worked shows no line', async () => {
+    await flow.beginTurn(threadId, 'OC-22 tell the other topic');
+    flow.failTool(sessionId, 'msg_OC-22_a', sendToolName, sendFailureText);
+    const failureMessage = await topic.waitForMessage('the failure line', (message) => message.text.includes(sendFailureText));
+    flow.callTool(sessionId, 'msg_OC-22_b', sendToolName);
+    await flow.waitFor('the failure line to go', () => !topic.listMessages().includes(failureMessage));
+    await flow.endTurn(sessionId);
+    await runPlainTurn('OC-23');
+    const shownTexts = ['sendMessage', 'editMessageText'].flatMap((method) => flow.fakeTelegram.listCalls(method)).map((call) => String(call.payload.text));
+    assert.deepEqual(shownTexts.filter((text) => text.includes(sendToolName)), [`❌ ${sendToolName}: ${sendFailureText}`]);
   });
 });

@@ -1520,6 +1520,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       workDir,
       emitOutput: (text, meta) => this.emit('output', key, text, meta),
       emitStatus: (text) => this.emit('status', key, text),
+      withdrawStatus: () => this.emit('statusWithdrawn', key),
       emitThinking: (event) => this.emit('thinking', key, event),
       emitToolResult: (event) => this.emit('toolResult', key, event),
       getSubagentMode: () => (this.displayPrefsReader?.(key) ?? getDefaultDisplayPrefs()).subagent,

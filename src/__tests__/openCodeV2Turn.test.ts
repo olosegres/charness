@@ -252,6 +252,90 @@ describe('a turn on OpenCode 2', () => {
     assert.equal(seen.outputs[1].meta.isContinuation, false, 'a later message starts its own');
   });
 
+  /** The line of a call of one of the bot's own send tools, as OpenCode 1 (`openCodeOutputDedup.test.ts` › "the status line of a tool call"). */
+  describe('a send of the agent\'s own', () => {
+    const sendTools = ['charness_send_messages_to_user', 'charness_send_file_to_user', 'charness_answer_request'];
+    let sessionId = '';
+    let callCount = 0;
+
+    const startTurn = async (): Promise<void> => {
+      createAdapter();
+      adapter.on('statusWithdrawn', () => seen.statuses.push('withdrawn'));
+      sessionId = await start();
+      adapter.sendInput(key, 'tell me');
+      await deliver(sessionId, 'tell me');
+    };
+    const beginCall = (name: string, input: Record<string, string> = {}): string => {
+      callCount += 1;
+      const id = `call_send${callCount}`;
+      step(sessionId, 'msg_a1', 'session.tool.input.started', { id, name });
+      step(sessionId, 'msg_a1', 'session.tool.called', { id, input });
+      return id;
+    };
+    const succeed = (id: string) => step(sessionId, 'msg_a1', 'session.tool.success', { id, content: [] });
+    const fail = (id: string, message: string) => step(sessionId, 'msg_a1', 'session.tool.failed', { id, error: { message } });
+
+    for (const tool of sendTools) {
+      test(`${tool} shows no line at any stage: what it posted is what the topic sees`, async () => {
+        await startTurn();
+        const id = beginCall(tool);
+        await sleep(quietMs);
+        succeed(id);
+        await sleep(quietMs);
+        assert.deepEqual(seen.statuses, []);
+        // The next tool shows its line as ever.
+        beginCall('shell', { command: 'yarn test' });
+        await waitUntil(() => seen.statuses.length === 1, 'the next tool\'s line');
+        assert.deepEqual(seen.statuses, ['🔧 yarn test...']);
+      });
+
+      test(`${tool} failed: the «❌» is shown, and a retry that delivered takes it back, once`, async () => {
+        await startTurn();
+        fail(beginCall(tool), 'pass threadKey');
+        await waitUntil(() => seen.statuses.length === 1, 'the failure line');
+        const retry = beginCall(tool);
+        await sleep(quietMs);
+        assert.deepEqual(seen.statuses, [`❌ ${tool}: pass threadKey`], 'the failure stays until a send delivered');
+        succeed(retry);
+        succeed(beginCall(tool));
+        await waitUntil(() => seen.statuses.length === 2, 'the failure line to go');
+        await sleep(quietMs);
+        assert.deepEqual(seen.statuses, [`❌ ${tool}: pass threadKey`, 'withdrawn']);
+      });
+    }
+
+    test('the text before it lands though it shows no line', async () => {
+      await startTurn();
+      say(sessionId, 'msg_a1', 'Sending it.');
+      beginCall(sendTools[0]);
+      await waitUntil(() => seen.outputs.length === 1, 'the text');
+      assert.deepEqual(seen.posts, ['Sending it.']);
+    });
+
+    test('a retry that delivers at once: the failure is never shown', async () => {
+      await startTurn();
+      fail(beginCall(sendTools[1]), 'no such file');
+      succeed(beginCall(sendTools[1]));
+      await sleep(quietMs);
+      assert.deepEqual(seen.statuses.filter((status) => status.startsWith('❌')), []);
+    });
+
+    test('it leaves another tool\'s line alone: one still to come, one shown after its failure, another tool\'s failure', async () => {
+      await startTurn();
+      succeed(beginCall('shell', { command: 'yarn test' }));
+      succeed(beginCall(sendTools[0]));
+      await waitUntil(() => seen.statuses.length === 1, 'the line of the tool beside it');
+      fail(beginCall(sendTools[0]), 'pass threadKey');
+      await waitUntil(() => seen.statuses.length === 2, 'the failure line');
+      fail(beginCall('shell', { command: 'yarn build' }), 'exit 1');
+      succeed(beginCall(sendTools[0]));
+      await waitUntil(() => seen.statuses.length === 3, 'the other tool\'s failure');
+      succeed(beginCall(sendTools[0]));
+      await sleep(quietMs);
+      assert.deepEqual(seen.statuses, ['✅ yarn test', `❌ ${sendTools[0]}: pass threadKey`, '❌ shell: exit 1']);
+    });
+  });
+
   test('an `execute` call shows the tool calls it made', async () => {
     createAdapter();
     const sessionId = await start();

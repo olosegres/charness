@@ -328,6 +328,11 @@ export class OpenCodeV2Flow {
     this.step(sessionId, messageId, 'session.tool.success', { id: callId, content: [] });
   }
 
+  /** A tool call from start to failure. */
+  failTool(sessionId: string, messageId: string, name: string, message: string): void {
+    this.step(sessionId, messageId, 'session.tool.failed', { id: this.startTool(sessionId, messageId, name, {}), error: { message } });
+  }
+
   /** A tool call from start to success. */
   callTool(sessionId: string, messageId: string, name: string, input: Record<string, unknown> = {}): void {
     this.finishTool(sessionId, messageId, this.startTool(sessionId, messageId, name, input));

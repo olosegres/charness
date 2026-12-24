@@ -18,6 +18,7 @@
 import * as path from 'node:path';
 import type { OutboundHints } from '../platform/outbound';
 import type { DisplayVerbosityMode, ThinkingEvent, ToolResultEvent } from '../types';
+import { checkIsAnswerTool } from '../utils/midTurnAnswerWatch';
 import { getOpenCodeErrorMessage, redactOpenCodeCredentials } from '../utils/openCodeErrorText';
 import { buildOpenCodeToolStatusText, reasoningLiveEmitMs, sseOutputBatchMs, statusDebounceMs } from '../utils/openCodeRenderRules';
 import { getShortenedText } from '../utils/reminderWizard';
@@ -39,6 +40,8 @@ export interface OpenCodeV2TurnRendererOptions {
   workDir: string;
   emitOutput: (text: string, meta: OutboundHints) => void;
   emitStatus: (text: string) => void;
+  /** The last tool line no longer holds. */
+  withdrawStatus: () => void;
   emitThinking: (event: ThinkingEvent) => void;
   emitToolResult: (event: ToolResultEvent) => void;
   getSubagentMode: () => DisplayVerbosityMode;
@@ -166,6 +169,8 @@ export class OpenCodeV2TurnRenderer {
   private reasoningStartedAt: number | null = null;
   private reasoningTimer: NodeJS.Timeout | null = null;
   private pendingStatus: string | null = null;
+  /** Whether the latest tool line, held back or shown, is the «❌» of a send tool: a send that delivers takes it back. */
+  private isSendFailureLatestStatus = false;
   private statusTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly options: OpenCodeV2TurnRendererOptions) {}
@@ -362,7 +367,7 @@ export class OpenCodeV2TurnRenderer {
 
   /**
    * @description The bot is about to post to the topic: the text so far goes out ahead of it, and a tool line still held back
-   * is dropped — it is of the call that posts, and would land below the post.
+   * is dropped — it is older than the post, and would land below it.
    */
   flushPendingOutput(): void {
     if (this.statusTimer) clearTimeout(this.statusTimer);
@@ -503,6 +508,13 @@ export class OpenCodeV2TurnRenderer {
     if (isChild && getSubagentPartAction(this.options.getSubagentMode(), 'tool') === 'ignore') return;
     // Text written before the call lands above its line.
     this.emitTail(isChild ? this.childResponse : this.response, isChild);
+    // What a send tool posted is what the topic sees of the call: its «✅» would land under the answer and stay there.
+    const isSendTool = checkIsAnswerTool(call.name);
+    if (isSendTool && status !== 'error') {
+      if (status === 'completed') this.withdrawSendFailure();
+      return;
+    }
+    this.isSendFailureLatestStatus = isSendTool;
     const isDelegating = call.name === subagentToolName && (status === 'pending' || status === 'running');
     if (isDelegating) this.pendingStatus = this.options.translate(() => buildDelegatingStatusText(call.title));
     // The title brings its own dots.
@@ -516,6 +528,20 @@ export class OpenCodeV2TurnRenderer {
     }
     if (this.statusTimer) clearTimeout(this.statusTimer);
     this.statusTimer = setTimeout(() => this.sendPendingStatus(), statusDebounceMs);
+  }
+
+  /**
+   * A send delivered: the «❌» of the failed one before it goes, unless another tool's line replaced it. The bot itself clears only
+   * the topic a send posts into, and a retry can go to another one.
+   */
+  private withdrawSendFailure(): void {
+    if (!this.isSendFailureLatestStatus) return;
+    this.isSendFailureLatestStatus = false;
+    if (this.statusTimer) clearTimeout(this.statusTimer);
+    this.statusTimer = null;
+    this.pendingStatus = null;
+    // Also for one still held back: an earlier «❌» may be on the screen.
+    this.options.withdrawStatus();
   }
 
   private sendPendingStatus(): void {

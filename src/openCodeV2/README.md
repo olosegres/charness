@@ -27,6 +27,8 @@ Built, on an instance with the activation file:
 - The agent has the bot's send tools and scheduler by name, also after a server restart and an hour of silence. A tool server that
   does not connect holds a message back for 10 s at most: one wait for all topics of the folder. An Esc sent behind such a message
   waits with it.
+- A send of the agent's own shows no tool line, only what it posted; a failed one shows «❌» until a send gets through or another
+  tool shows its line.
 - A message sent into a running turn that the agent answers only in plain text gets the same one reminder as on OpenCode 1.
 - The agent's shell (and a sub-agent's) sees the person's own `XDG_*` and `TMPDIR`, not the server's, and no server password.
 - With «Bot skills» on, the agent has the bot's skills.
@@ -161,9 +163,8 @@ Built, on an instance with the activation file:
 | `client.ts` | The `/api/*` client. |
 
 - **V1 is left as it is** (`../adapters/openCodeAdapter.ts`, its profile server, plugin, fake and flows) until it is deleted. The V2
-  class follows it through two commits that do not contain each other: `main`'s `5c5dc568` and `4da7da6f` of `TGC-58-flow-fix`, which
-  is not on `main` yet. Each further step of the build starts with
-  `git log origin/main ^5c5dc568 ^4da7da6f -- src/adapters/openCodeAdapter.ts`, carries those changes over and moves the marks.
+  class follows it through `main`'s `cfc79162`. Each further step of the build starts with
+  `git log cfc79162..origin/main -- src/adapters/openCodeAdapter.ts`, carries those changes over and moves the mark.
 - **A prompt's record** `{sessionId, messageId, text, isParked, isNote, isFromPerson}` is saved before its POST and dropped when its
   turn ends or the server refuses it: a 4xx, those about the credential, a right, a deadline or the pace apart; the end of the
   conversation drops them all. After a reconnect, on a resume and after a call that failed any other way, and before any
