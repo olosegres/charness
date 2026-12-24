@@ -1171,7 +1171,7 @@ export const jaDict: Record<string, string> = {
   'toolRequest.header': '{server} からの質問: {title}',
   'toolRequest.linkHeader': '{server} がブラウザでこの操作を完了するよう求めています:',
   'toolRequest.linkHost': 'サイト: {host}',
-  'toolRequest.linkLookalikeWarning': '⚠️ サイト名に英数字以外の文字が含まれています。他のサイトを装っている可能性があります。',
+  'toolRequest.linkLookalikeWarning': '⚠️ サイト名に英語のアルファベット以外の文字（漢字やキリル文字など）が含まれています。他のサイトを装っている可能性があります。',
   'toolRequest.linkLocal': 'このアドレスは、エージェントが動いているマシンでのみ使えます。そのマシンで開いてください。',
   'toolRequest.type.number': '数値を入力してください',
   'toolRequest.type.numberRange': '{min} から {max} までの数値を入力してください',

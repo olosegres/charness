@@ -93,7 +93,7 @@ describe('a tool server\'s request at its longest', () => {
 
   test('warns of a look-alike site by naming the English alphabet, which another language is not', () => {
     const names: Record<string, RegExp> = {
-      en: /English/, ru: /английск/, uk: /англійськ/, de: /englisch/, fr: /anglais/, es: /inglés/, pt: /inglês/, uz: /ingliz/, ka: /ინგლისურ/, hi: /अंग्रेज़ी/, ja: /英数字/, zh: /英文/,
+      en: /English/, ru: /английск/, uk: /англійськ/, de: /englisch/, fr: /anglais/, es: /inglés/, pt: /inglês/, uz: /ingliz/, ka: /ინგლისურ/, hi: /अंग्रेज़ी/, ja: /英語のアルファベット/, zh: /英文/,
     };
     for (const locale of localeCodes) runWithLocale(locale, () => assert.match(t('toolRequest.linkLookalikeWarning'), names[locale], locale));
   });
