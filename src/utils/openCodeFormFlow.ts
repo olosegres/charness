@@ -105,7 +105,7 @@ export interface FormOptionView {
 }
 
 /** @description The progress of a form just asked. */
-export function startFormProgress(form: { id: string; sessionID: string; title?: string; fields: FormField[] }): FormProgress {
+export function createFormProgress(form: { id: string; sessionID: string; title?: string; fields: FormField[] }): FormProgress {
   return { formId: form.id, sessionId: form.sessionID, title: form.title ?? null, fields: form.fields, answers: {}, skipped: [], draft: [] };
 }
 
@@ -127,7 +127,9 @@ export function getCurrentFormField(progress: FormProgress): FormField | null {
     && checkIsFormFieldActive(field, progress.answers)) ?? null;
 }
 
-const isSkippable = (field: FormField) => field.required === false;
+function checkIsFormFieldSkippable(field: FormField): boolean {
+  return field.required === false;
+}
 
 /** @description How to show `field` (see the file's header); a multiselect's toggles follow the progress's draft. */
 export function getFormFieldView(field: FormField, progress: FormProgress): FormFieldView {
@@ -141,7 +143,7 @@ export function getFormFieldView(field: FormField, progress: FormProgress): Form
     case 'external':
       return { kind: 'external', url: field.url ?? '' };
     case 'boolean':
-      return { kind: 'boolean', defaultValue: typeof field.default === 'boolean' ? field.default : null, isSkippable: isSkippable(field) };
+      return { kind: 'boolean', defaultValue: typeof field.default === 'boolean' ? field.default : null, isSkippable: checkIsFormFieldSkippable(field) };
     case 'integer':
     case 'number':
       return {
@@ -150,22 +152,22 @@ export function getFormFieldView(field: FormField, progress: FormProgress): Form
         minimum: field.minimum ?? null,
         maximum: field.maximum ?? null,
         defaultValue: typeof field.default === 'number' ? field.default : null,
-        isSkippable: isSkippable(field),
+        isSkippable: checkIsFormFieldSkippable(field),
       };
     case 'multiselect':
       return {
         kind: 'toggles',
         options: options((value) => progress.draft.includes(value)),
         isCustom: field.custom === true,
-        isSkippable: isSkippable(field),
+        isSkippable: checkIsFormFieldSkippable(field),
         minItems: field.minItems ?? null,
         maxItems: field.maxItems ?? null,
       };
     default:
       if ((field.options ?? []).length > 0) {
-        return { kind: 'options', options: options((value) => value === field.default), isCustom: field.custom === true, isSkippable: isSkippable(field) };
+        return { kind: 'options', options: options((value) => value === field.default), isCustom: field.custom === true, isSkippable: checkIsFormFieldSkippable(field) };
       }
-      return { kind: 'text', defaultValue: typeof field.default === 'string' ? field.default : null, isSkippable: isSkippable(field) };
+      return { kind: 'text', defaultValue: typeof field.default === 'string' ? field.default : null, isSkippable: checkIsFormFieldSkippable(field) };
   }
 }
 
@@ -182,7 +184,7 @@ export function applyFormInput(progress: FormProgress, input: FormInput): FormSt
   const options = field.options ?? [];
   switch (input.kind) {
     case 'skip':
-      return isSkippable(field) ? advance(progress, field, { skipped: [...progress.skipped, field.key] }) : { kind: 'invalid', reason: { kind: 'required' } };
+      return checkIsFormFieldSkippable(field) ? advance(progress, field, { skipped: [...progress.skipped, field.key] }) : { kind: 'invalid', reason: { kind: 'required' } };
     case 'boolean':
       return field.type === 'boolean' ? answer(input.value) : { kind: 'notAnAnswer' };
     case 'option': {
@@ -327,12 +329,12 @@ export function planFormSetAside(progress: FormProgress, setAsideText: string): 
   if (!field || !checkTakesText(field) || getStringInvalid(field, setAsideText) !== null) return { kind: 'cancel' };
   let answers: Record<string, FormValue> = { ...progress.answers, [field.key]: setAsideText };
   const skipped = [...progress.skipped];
-  for (;;) {
-    const next = getCurrentFormField({ ...progress, answers, skipped });
-    if (!next) break;
+  let next = getCurrentFormField({ ...progress, answers, skipped });
+  while (next) {
     if (checkIsFormValue(next.default)) answers = { ...answers, [next.key]: next.default };
-    else if (isSkippable(next)) skipped.push(next.key);
+    else if (checkIsFormFieldSkippable(next)) skipped.push(next.key);
     else return { kind: 'cancel' };
+    next = getCurrentFormField({ ...progress, answers, skipped });
   }
   return { kind: 'reply', answer: buildFormAnswer({ ...progress, answers, skipped }) };
 }

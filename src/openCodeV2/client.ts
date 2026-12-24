@@ -230,12 +230,12 @@ export class OpenCodeV2Client {
   async listAll<T>(path: string, query: Record<string, QueryValue>, maxItems = 1000): Promise<T[]> {
     const items: T[] = [];
     let page = await this.requestPage<T>(path, { query });
-    for (;;) {
+    items.push(...page.data);
+    while (page.cursor.next && page.data.length > 0 && items.length < maxItems) {
+      page = await this.requestPage<T>(path, { query: { cursor: page.cursor.next, limit: query.limit } });
       items.push(...page.data);
-      const next = page.cursor.next;
-      if (!next || page.data.length === 0 || items.length >= maxItems) return items.slice(0, maxItems);
-      page = await this.requestPage<T>(path, { query: { cursor: next, limit: query.limit } });
     }
+    return items.slice(0, maxItems);
   }
 
   getInfo(): Promise<OpenCodeV2ServerInfo> {

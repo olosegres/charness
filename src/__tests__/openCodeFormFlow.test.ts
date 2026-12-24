@@ -18,7 +18,7 @@ import {
   getCurrentFormField,
   getFormFieldView,
   planFormSetAside,
-  startFormProgress,
+  createFormProgress,
   type FormField,
   type FormProgress,
   type FormStep,
@@ -42,7 +42,7 @@ function answered(step: FormStep): FormProgress {
 
 describe('the question tool\'s form', () => {
   test('shown as option buttons that also take typed text', () => {
-    const progress = startFormProgress(questionForm);
+    const progress = createFormProgress(questionForm);
     const view = getFormFieldView(getCurrentFormField(progress)!, progress);
     assert.equal(view.kind, 'options');
     assert.deepEqual(view.kind === 'options' ? view.options.map((option) => `${option.number} ${option.label}`) : [], ['1 staging', '2 prod']);
@@ -50,17 +50,17 @@ describe('the question tool\'s form', () => {
   });
 
   test('a button, a bare number and typed text each answer it; the reply carries the value', () => {
-    const byButton = applyFormInput(startFormProgress(questionForm), { kind: 'option', index: 1 });
+    const byButton = applyFormInput(createFormProgress(questionForm), { kind: 'option', index: 1 });
     assert.deepEqual(byButton.kind === 'answered' ? [byButton.isComplete, buildFormAnswer(byButton.progress)] : null, [true, { q0: 'prod' }]);
-    const byNumber = applyFormInput(startFormProgress(questionForm), { kind: 'text', text: ' 1 ' });
+    const byNumber = applyFormInput(createFormProgress(questionForm), { kind: 'text', text: ' 1 ' });
     assert.deepEqual(buildFormAnswer(answered(byNumber)), { q0: 'staging' });
-    const byText = applyFormInput(startFormProgress(questionForm), { kind: 'text', text: 'the canary pool' });
+    const byText = applyFormInput(createFormProgress(questionForm), { kind: 'text', text: 'the canary pool' });
     assert.deepEqual(buildFormAnswer(answered(byText)), { q0: 'the canary pool' });
   });
 
   test('a number out of range on a custom field is taken as its text; on a field without custom it is no answer', () => {
-    assert.deepEqual(buildFormAnswer(answered(applyFormInput(startFormProgress(questionForm), { kind: 'text', text: '7' }))), { q0: '7' });
-    const strict = startFormProgress({ ...questionForm, fields: [{ ...questionForm.fields[0], custom: false }] });
+    assert.deepEqual(buildFormAnswer(answered(applyFormInput(createFormProgress(questionForm), { kind: 'text', text: '7' }))), { q0: '7' });
+    const strict = createFormProgress({ ...questionForm, fields: [{ ...questionForm.fields[0], custom: false }] });
     assert.deepEqual(applyFormInput(strict, { kind: 'text', text: 'something unrelated' }), { kind: 'notAnAnswer' });
     assert.deepEqual(applyFormInput(strict, { kind: 'text', text: '7' }), { kind: 'notAnAnswer' });
   });
@@ -85,7 +85,7 @@ const richForm = {
 
 describe('a multi-field form', () => {
   test('answered field by field: option values, typed numbers and booleans, Skip, the hidden default, the `when` field', () => {
-    let progress = startFormProgress(richForm);
+    let progress = createFormProgress(richForm);
     assert.equal(getCurrentFormField(progress)?.key, 'checks');
     progress = answered(applyFormInput(progress, { kind: 'toggle', index: 0 }));
     progress = answered(applyFormInput(progress, { kind: 'text', text: '3' }));
@@ -112,12 +112,12 @@ describe('a multi-field form', () => {
   });
 
   test('an invalid value keeps the field pending, with the reason', () => {
-    const atChecks = startFormProgress(richForm);
+    const atChecks = createFormProgress(richForm);
     assert.deepEqual(applyFormInput(atChecks, { kind: 'done' }), { kind: 'invalid', reason: { kind: 'tooFew', minItems: 1 } });
     const three = answered(applyFormInput(answered(applyFormInput(answered(applyFormInput(atChecks, { kind: 'toggle', index: 0 })), { kind: 'toggle', index: 1 })), { kind: 'toggle', index: 2 }));
     assert.deepEqual(applyFormInput(three, { kind: 'done' }), { kind: 'invalid', reason: { kind: 'tooMany', maxItems: 2 } });
 
-    const atRetries: FormProgress = { ...startFormProgress(richForm), answers: { checks: ['u'], target: 'stg', overwrite: false } };
+    const atRetries: FormProgress = { ...createFormProgress(richForm), answers: { checks: ['u'], target: 'stg', overwrite: false } };
     assert.equal(getCurrentFormField(atRetries)?.key, 'retries');
     assert.deepEqual(applyFormInput(atRetries, { kind: 'text', text: '2.5' }), { kind: 'invalid', reason: { kind: 'notWholeNumber' } });
     assert.deepEqual(applyFormInput(atRetries, { kind: 'text', text: 'eleven' }), { kind: 'invalid', reason: { kind: 'notWholeNumber' } });
@@ -131,17 +131,17 @@ describe('a multi-field form', () => {
   });
 
   test('a boolean takes Yes/No and a typed 1 / 2; other text is no answer; a string with options and no custom takes no text', () => {
-    const atBoolean: FormProgress = { ...startFormProgress(richForm), answers: { checks: ['u'], target: 'stg' } };
+    const atBoolean: FormProgress = { ...createFormProgress(richForm), answers: { checks: ['u'], target: 'stg' } };
     assert.equal(getFormFieldView(getCurrentFormField(atBoolean)!, atBoolean).kind, 'boolean');
     assert.deepEqual(buildFormAnswer(answered(applyFormInput(atBoolean, { kind: 'text', text: '2' }))).overwrite, false);
     assert.deepEqual(applyFormInput(atBoolean, { kind: 'text', text: 'maybe' }), { kind: 'notAnAnswer' });
-    const atTarget: FormProgress = { ...startFormProgress(richForm), answers: { checks: ['u'] } };
+    const atTarget: FormProgress = { ...createFormProgress(richForm), answers: { checks: ['u'] } };
     assert.deepEqual(applyFormInput(atTarget, { kind: 'text', text: 'somewhere else' }), { kind: 'notAnAnswer' });
   });
 
   test('formats: email, uri, date', () => {
     const field = (format: FormField['format']): FormField[] => [{ key: 'f', type: 'string', format }];
-    const run = (format: FormField['format'], text: string) => applyFormInput(startFormProgress({ id: 'f', sessionID: 's', fields: field(format) }), { kind: 'text', text }).kind;
+    const run = (format: FormField['format'], text: string) => applyFormInput(createFormProgress({ id: 'f', sessionID: 's', fields: field(format) }), { kind: 'text', text }).kind;
     assert.equal(run('email', 'a@b.co'), 'answered');
     assert.equal(run('email', 'not-an-email'), 'invalid');
     assert.equal(run('uri', 'https://example.com/x'), 'answered');
@@ -151,7 +151,7 @@ describe('a multi-field form', () => {
   });
 
   test('an external field is shown as its link', () => {
-    const external = startFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'login', type: 'external', url: 'https://auth.example.com/device' }] });
+    const external = createFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'login', type: 'external', url: 'https://auth.example.com/device' }] });
     assert.deepEqual(getFormFieldView(getCurrentFormField(external)!, external), { kind: 'external', url: 'https://auth.example.com/device' });
   });
 });
@@ -160,7 +160,7 @@ describe('the set-aside', () => {
   const text = 'No answer in time — go on with your best judgement.';
 
   test('a field that takes text gets the set-aside text; later fields their default, an optional one left out', () => {
-    const progress = startFormProgress({ id: 'f', sessionID: 's', fields: [
+    const progress = createFormProgress({ id: 'f', sessionID: 's', fields: [
       { key: 'q0', type: 'string', options: [{ value: 'a', label: 'a' }], custom: true },
       { key: 'n', type: 'integer', default: 3 },
       { key: 'note', type: 'string', required: false },
@@ -169,12 +169,12 @@ describe('the set-aside', () => {
   });
 
   test('cancelled: a field that takes no text, a later required field with no default, a text its pattern refuses', () => {
-    assert.deepEqual(planFormSetAside(startFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'b', type: 'boolean' }] }), text), { kind: 'cancel' });
-    assert.deepEqual(planFormSetAside(startFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'q0', type: 'string' }, { key: 'n', type: 'integer' }] }), text), { kind: 'cancel' });
-    assert.deepEqual(planFormSetAside(startFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'branch', type: 'string', pattern: '^[a-z-]+$' }] }), text), { kind: 'cancel' });
+    assert.deepEqual(planFormSetAside(createFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'b', type: 'boolean' }] }), text), { kind: 'cancel' });
+    assert.deepEqual(planFormSetAside(createFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'q0', type: 'string' }, { key: 'n', type: 'integer' }] }), text), { kind: 'cancel' });
+    assert.deepEqual(planFormSetAside(createFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'branch', type: 'string', pattern: '^[a-z-]+$' }] }), text), { kind: 'cancel' });
   });
 
   test('the question tool\'s form takes the set-aside text', () => {
-    assert.deepEqual(planFormSetAside(startFormProgress(questionForm), text), { kind: 'reply', answer: { q0: text } });
+    assert.deepEqual(planFormSetAside(createFormProgress(questionForm), text), { kind: 'reply', answer: { q0: text } });
   });
 });

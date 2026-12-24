@@ -104,11 +104,13 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   }
 
   async getAvailableModels(workDir?: string): Promise<string[]> {
-    return (await this.listEnabledChatModels(workDir)).map(getModelLabel);
+    const models = await this.listEnabledChatModels(workDir);
+    return models.map(getModelLabel);
   }
 
   async getCatalogModelVariants(model: string): Promise<string[]> {
-    const found = (await this.listEnabledChatModels()).find((entry) => getModelLabel(entry) === model);
+    const models = await this.listEnabledChatModels();
+    const found = models.find((entry) => getModelLabel(entry) === model);
     return found?.variants.map((variant) => variant.id) ?? [];
   }
 

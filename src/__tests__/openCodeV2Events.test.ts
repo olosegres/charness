@@ -107,6 +107,17 @@ describe('a turn', () => {
     assert.equal(withoutFolder.directory, null);
   });
 
+  test('a form field of an unknown shape is left out: no type, or options that are not a value and a label', () => {
+    const fields = [
+      { key: 'kept', type: 'string', options: [{ value: 'a', label: 'A' }] },
+      { key: 'untyped' },
+      { key: 'numbered', type: 'string', options: [{ value: 1, label: 'One' }] },
+    ];
+    const created = classifyOpenCodeV2Event({ type: 'form.created', location, data: { form: { id: 'frm_1', sessionID: sessionId, fields } } });
+    assert.ok(created?.kind === 'formCreated');
+    assert.deepEqual(created.form.fields, [fields[0]]);
+  });
+
   test('a failed step, a retry, the execution\'s failure and interrupt, compaction', () => {
     const limitError = { type: 'provider.quota', message: 'The usage limit has been reached', status: 429, response: { body: '{}' }, retryAfterMs: 3_600_000 };
     assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.step.failed', location, data: { sessionID: sessionId, assistantMessageID: 'msg_a1', error: limitError } }), {

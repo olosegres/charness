@@ -17,6 +17,7 @@
 
 import { classifyAgentApiError } from '../apiErrorRetry';
 import type { AgentApiErrorClass } from '../types';
+import type { FormField } from '../utils/openCodeFormFlow';
 
 /** A raw frame of `/api/event`. */
 export interface OpenCodeV2RawEvent {
@@ -35,25 +36,12 @@ export interface OpenCodeV2StructuredError {
   retryAfterMs?: number;
 }
 
-/** A form field as the server sends it (`form.created`). */
-export interface OpenCodeV2FormField {
-  key: string;
-  title?: string;
-  description?: string;
-  type: string;
-  options?: Array<{ value: unknown; label: string; description?: string }>;
-  custom?: boolean;
-  required?: boolean;
-  default?: unknown;
-  [key: string]: unknown;
-}
-
 export interface OpenCodeV2Form {
   id: string;
   sessionID: string;
   title?: string;
   metadata?: { kind?: string; tool?: { messageID?: string; id?: string } };
-  fields: OpenCodeV2FormField[];
+  fields: FormField[];
 }
 
 /** What the adapter acts on. `sessionId` is the routing key of every variant. */
@@ -115,7 +103,7 @@ export function classifyOpenCodeV2Event(raw: unknown): OpenCodeV2BotEvent | null
   if (event.type === 'server.connected') return { kind: 'serverConnected' };
   const sessionId = getOpenCodeV2EventSessionId(event);
   if (sessionId === null) return null;
-  const message = getString(data.assistantMessageID) ?? '';
+  const assistantMessageId = getString(data.assistantMessageID) ?? '';
   switch (event.type) {
     case 'session.created': {
       const location = isRecord(data.location) ? getString(data.location.directory) : null;
@@ -128,41 +116,41 @@ export function classifyOpenCodeV2Event(raw: unknown): OpenCodeV2BotEvent | null
     case 'session.execution.started':
       return { kind: 'executionStarted', sessionId };
     case 'session.step.started':
-      return { kind: 'stepStarted', sessionId, assistantMessageId: message, agent: getString(data.agent), model: readModel(data.model) };
+      return { kind: 'stepStarted', sessionId, assistantMessageId, agent: getString(data.agent), model: readModel(data.model) };
     case 'session.step.ended':
-      return { kind: 'stepEnded', sessionId, assistantMessageId: message, finish: getString(data.finish), tokens: readTokens(data.tokens) };
+      return { kind: 'stepEnded', sessionId, assistantMessageId, finish: getString(data.finish), tokens: readTokens(data.tokens) };
     case 'session.step.failed': {
       const error = readStructuredError(data.error);
-      return error === null ? null : { kind: 'stepFailed', sessionId, assistantMessageId: message, error };
+      return error === null ? null : { kind: 'stepFailed', sessionId, assistantMessageId, error };
     }
     case 'session.text.delta':
-      return { kind: 'textDelta', sessionId, assistantMessageId: message, ordinal: getNumber(data.ordinal) ?? 0, delta: getString(data.delta) ?? '' };
+      return { kind: 'textDelta', sessionId, assistantMessageId, ordinal: getNumber(data.ordinal) ?? 0, delta: getString(data.delta) ?? '' };
     case 'session.text.ended':
-      return { kind: 'textEnded', sessionId, assistantMessageId: message, ordinal: getNumber(data.ordinal) ?? 0, text: getString(data.text) ?? '' };
+      return { kind: 'textEnded', sessionId, assistantMessageId, ordinal: getNumber(data.ordinal) ?? 0, text: getString(data.text) ?? '' };
     case 'session.reasoning.delta':
-      return { kind: 'reasoningDelta', sessionId, assistantMessageId: message, delta: getString(data.delta) ?? '' };
+      return { kind: 'reasoningDelta', sessionId, assistantMessageId, delta: getString(data.delta) ?? '' };
     case 'session.reasoning.ended':
-      return { kind: 'reasoningEnded', sessionId, assistantMessageId: message, text: getString(data.text) ?? '' };
+      return { kind: 'reasoningEnded', sessionId, assistantMessageId, text: getString(data.text) ?? '' };
     case 'session.tool.input.started': {
       const callId = getString(data.id);
-      return callId === null ? null : { kind: 'toolStarted', sessionId, assistantMessageId: message, callId, name: getString(data.name) ?? '' };
+      return callId === null ? null : { kind: 'toolStarted', sessionId, assistantMessageId, callId, name: getString(data.name) ?? '' };
     }
     case 'session.tool.called': {
       const callId = getString(data.id);
-      return callId === null ? null : { kind: 'toolCalled', sessionId, assistantMessageId: message, callId, input: data.input };
+      return callId === null ? null : { kind: 'toolCalled', sessionId, assistantMessageId, callId, input: data.input };
     }
     case 'session.tool.progress': {
       const callId = getString(data.id);
-      return callId === null ? null : { kind: 'toolProgress', sessionId, assistantMessageId: message, callId, metadata: data.metadata };
+      return callId === null ? null : { kind: 'toolProgress', sessionId, assistantMessageId, callId, metadata: data.metadata };
     }
     case 'session.tool.success': {
       const callId = getString(data.id);
-      return callId === null ? null : { kind: 'toolSucceeded', sessionId, assistantMessageId: message, callId, text: readContentText(data.content) };
+      return callId === null ? null : { kind: 'toolSucceeded', sessionId, assistantMessageId, callId, text: readContentText(data.content) };
     }
     case 'session.tool.failed': {
       const callId = getString(data.id);
       const error = isRecord(data.error) ? (getString(data.error.message) ?? JSON.stringify(data.error)) : (getString(data.error) ?? '');
-      return callId === null ? null : { kind: 'toolFailed', sessionId, assistantMessageId: message, callId, error };
+      return callId === null ? null : { kind: 'toolFailed', sessionId, assistantMessageId, callId, error };
     }
     case 'session.retry.scheduled':
       return { kind: 'retryScheduled', sessionId, attempt: getNumber(data.attempt), at: getNumber(data.at), error: readStructuredError(data.error) };
@@ -229,10 +217,10 @@ const transientErrorTypes = new Set(['provider.rate-limit', 'provider.internal',
 const authErrorTypes = new Set(['provider.auth', 'provider.go-access']);
 
 /**
- * @description The bot's class of a V2 structured error: by its `type` first; a generic type (`provider.error`, `provider.unknown`,
- * an unknown one) by its message through the shared classifier (`classifyAgentApiError`). A usage limit carries its reset from
- * `retryAfterMs` (counted from `failedAt`) when the provider gave one. `null` = an error no retry or wait fixes (a refused request,
- * a content filter): the turn simply failed.
+ * @description The bot's class of a V2 structured error: by its `type` first; a generic type (`provider.error`, `provider.unknown`)
+ * and one that is not the provider's (no `provider.` prefix) by its message through the shared classifier (`classifyAgentApiError`).
+ * A usage limit carries its reset from `retryAfterMs` (counted from `failedAt`) when the provider gave one. `null` = an error no
+ * retry or wait fixes (a refused request, a content filter, any other `provider.*` type): the turn simply failed.
  */
 export function classifyOpenCodeV2Error(error: OpenCodeV2StructuredError, failedAt: number): AgentApiErrorClass | null {
   if (usageLimitErrorTypes.has(error.type)) {
@@ -294,11 +282,19 @@ function readContentText(value: unknown): string {
   return value.map((part) => (isRecord(part) && typeof part.text === 'string' ? part.text : '')).join('');
 }
 
+/** A field with its key and type, and options (when it has any) of the server's shape. */
+function checkIsFormField(value: unknown): value is FormField {
+  if (!isRecord(value) || typeof value.key !== 'string' || typeof value.type !== 'string') return false;
+  if (value.options === undefined) return true;
+  return Array.isArray(value.options)
+    && value.options.every((option: unknown) => isRecord(option) && typeof option.value === 'string' && typeof option.label === 'string');
+}
+
 function readForm(value: unknown): OpenCodeV2Form | null {
   if (!isRecord(value)) return null;
   const id = getString(value.id);
   const sessionID = getString(value.sessionID);
   if (id === null || sessionID === null || !Array.isArray(value.fields)) return null;
-  const fields = value.fields.filter((field): field is OpenCodeV2FormField => isRecord(field) && typeof field.key === 'string' && typeof field.type === 'string');
+  const fields = value.fields.filter(checkIsFormField);
   return { id, sessionID, title: getString(value.title) ?? undefined, metadata: isRecord(value.metadata) ? (value.metadata as OpenCodeV2Form['metadata']) : undefined, fields };
 }
