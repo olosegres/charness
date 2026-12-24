@@ -134,7 +134,9 @@ describe('a turn', () => {
     });
     assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.execution.failed', data: { sessionID: sessionId, error: limitError } }), {
       kind: 'executionFailed', sessionId, error: { type: 'provider.quota', message: 'The usage limit has been reached', status: 429, retryAfterMs: 3_600_000 },
+      errorFields: ['type', 'message', 'status', 'response', 'retryAfterMs'],
     });
+    assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.execution.failed', data: { sessionID: sessionId } }), { kind: 'executionFailed', sessionId, error: null, errorFields: [] });
     assert.deepEqual(classifyOpenCodeV2Event({ type: 'session.retry.scheduled', data: { sessionID: sessionId, attempt: 1, at: 50, error: { type: 'provider.internal', message: 'overload', status: 503 } } }), {
       kind: 'retryScheduled', sessionId, attempt: 1, at: 50, error: { type: 'provider.internal', message: 'overload', status: 503 },
     });

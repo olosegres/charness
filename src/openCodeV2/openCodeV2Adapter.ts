@@ -704,9 +704,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
     this.endInterrupt(session);
     if (isAnswerMissing) this.emit('midTurnAnswerMissing', session.key);
-    if (event.kind !== 'executionFailed' || event.error === null) return;
-    console.error(`[OpenCode 2] ${keyToString(session.key)}: the turn failed:`, getOpenCodeErrorLogText(event.error.message));
-    this.emit('output', session.key, `OpenCode error: ${getOpenCodeErrorMessage(event.error.message)}`);
+    if (event.kind !== 'executionFailed') return;
+    // Values of an error of an unknown shape are not logged: they may hold a credential.
+    const logged = event.error ? getOpenCodeErrorLogText(event.error.message) : `an error of an unknown shape, its fields: ${event.errorFields.join(', ') || 'none'}`;
+    console.error(`[OpenCode 2] ${keyToString(session.key)}: the turn failed:`, logged);
+    this.emit('output', session.key, `OpenCode error: ${getOpenCodeErrorMessage(event.error?.message ?? null)}`);
   }
 
   /** Every permission is allowed, as the bot's agents run with none asked: the person at the topic is the one who decides. */

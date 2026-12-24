@@ -390,6 +390,20 @@ describe('a turn on OpenCode 2', () => {
     assert.deepEqual(seen.outputs.map((output) => output.text), ['OpenCode error: refused: api_key=[redacted]', 'partial']);
   });
 
+  test('a turn that fails without a readable error still posts one line, and the log names what came', async (context) => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    const errors = context.mock.method(console, 'error', () => {});
+    adapter.sendInput(key, 'fail');
+    await deliver(sessionId, 'fail');
+    endTurn(sessionId, 'failed', { error: { name: 'Oops', apiKey: 'sk-ant-abc123' } });
+    await waitUntil(() => seen.outputs.length === 1, 'the error line');
+    assert.equal(seen.outputs[0].text, 'OpenCode error: OpenCode request failed');
+    const logged = errors.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
+    assert.match(logged, /name, apiKey/);
+    assert.doesNotMatch(logged, /sk-ant/);
+  });
+
   test('the status line still held back is dropped when the bot is about to post', async () => {
     adapter = createAdapter();
     const sessionId = await start();

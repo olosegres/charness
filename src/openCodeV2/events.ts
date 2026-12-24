@@ -67,7 +67,8 @@ export type OpenCodeV2BotEvent =
   | { kind: 'toolFailed'; sessionId: string; assistantMessageId: string; callId: string; error: string }
   | { kind: 'retryScheduled'; sessionId: string; attempt: number | null; at: number | null; error: OpenCodeV2StructuredError | null }
   | { kind: 'executionSucceeded'; sessionId: string }
-  | { kind: 'executionFailed'; sessionId: string; error: OpenCodeV2StructuredError | null }
+  /** `error` is `null` for one of an unknown shape, whose field names `errorFields` has. */
+  | { kind: 'executionFailed'; sessionId: string; error: OpenCodeV2StructuredError | null; errorFields: string[] }
   | { kind: 'executionInterrupted'; sessionId: string; reason: string | null }
   | { kind: 'compactionStarted'; sessionId: string; reason: string | null; inputId: string | null }
   | { kind: 'compactionDelta'; sessionId: string; text: string }
@@ -165,7 +166,7 @@ export function classifyOpenCodeV2Event(raw: unknown): OpenCodeV2BotEvent | null
     case 'session.execution.succeeded':
       return { kind: 'executionSucceeded', sessionId };
     case 'session.execution.failed':
-      return { kind: 'executionFailed', sessionId, error: readStructuredError(data.error) };
+      return { kind: 'executionFailed', sessionId, error: readStructuredError(data.error), errorFields: checkIsRecord(data.error) ? Object.keys(data.error) : [] };
     case 'session.execution.interrupted':
       return { kind: 'executionInterrupted', sessionId, reason: getString(data.reason) };
     case 'session.compaction.started':
