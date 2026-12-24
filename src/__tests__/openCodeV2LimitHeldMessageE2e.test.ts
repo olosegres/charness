@@ -14,6 +14,8 @@
  *   → `/claude <text>` over an idle conversation, to a Claude that does not start, and `/claude <text>` again with nothing left to hand
  *     over: each time the person is told once that the text did not reach an agent (TGC-99)
  *   → an ordinary text to a sleeping Claude conversation that does not come up: the same line, once, under the reason (TGC-99)
+ *   → an album of three photos to one that fails to start once and would start for the second photo: the line once, and no photo reaches
+ *     the agent, since the person is told to send the album again (TGC-99)
  *   → `/quit` during the limit wait, with the message a request: nothing reads it any more, and the person is told
  *   → no other account: nothing is sent while the topic waits for the reset, nor by a restart; the resume takes the message along
  *
@@ -28,7 +30,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { enDict } from '../i18n/en';
 import { assertOnceSaved, listBridgePrompts, openLimitsBoard, readPersistedState, restartCharnessWithState, type PersistedState } from './e2e/fallbackFlowKit';
-import { writeFakeClaudeLauncher } from './e2e/isolatedCharness';
+import { readJsonLines, writeFakeClaudeLauncher } from './e2e/isolatedCharness';
+import { fakeClaudeLogFileNames, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
 import { flowGroup, OpenCodeV2Flow, type FakeTurnError } from './openCodeE2e/openCodeV2FlowKit';
 import type { FallbackChainEntry } from '../utils/fallbackChain';
 
@@ -39,6 +42,7 @@ const ownMoveTopic = { threadId: 221, folder: 'ocv2-held-own-move' };
 const ownBrokenTopic = { threadId: 225, folder: 'ocv2-held-own-broken' };
 const typedBrokenTopic = { threadId: 229, folder: 'ocv2-held-typed-broken' };
 const sleepBrokenTopic = { threadId: 231, folder: 'ocv2-held-sleep-broken' };
+const albumTopic = { threadId: 233, folder: 'ocv2-held-album' };
 const limitBrokenTopic = { threadId: 227, folder: 'ocv2-held-limit-broken' };
 const quitTopic = { threadId: 223, folder: 'ocv2-held-quit' };
 const waitTopic = { threadId: 219, folder: 'ocv2-held-wait' };
@@ -55,7 +59,7 @@ const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
 const notTakenByStartLine = enDict['agent.queued_prompt_dropped'].replace('{label}', 'Claude Code (stream)');
 const flow = new OpenCodeV2Flow({
   prefix: 'charness-ocv2held-',
-  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, limitBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
+  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, albumTopic, limitBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
   models: [usedUpModel, nextModel],
 });
 
@@ -145,6 +149,26 @@ function countNotReadLines(topic: FlowTopic): number {
 function breakClaude(): () => void {
   fs.writeFileSync(path.join(flow.getLayout().binDir, 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   return () => writeFakeClaudeLauncher(flow.getLayout(), null);
+}
+
+/** The next wake of a conversation fails — both its launches: the old session, then a fresh one —, and every later start works; the returned function ends that. */
+function breakNextClaudeWake(): () => void {
+  const { binDir } = flow.getLayout();
+  const claudeBin = writeFakeClaudeLauncher(flow.getLayout(), null);
+  const workingBin = path.join(binDir, 'claude-working');
+  const failedLaunchMarks = [1, 2].map((launch) => path.join(binDir, `claude-failed-launch-${launch}`));
+  fs.renameSync(claudeBin, workingBin);
+  fs.writeFileSync(claudeBin, [
+    '#!/bin/sh',
+    'case " $* " in *" --input-format "*)',
+    ...failedLaunchMarks.map((mark) => `  if [ ! -e '${mark}' ]; then : > '${mark}'; exit 1; fi`),
+    '  ;; esac',
+    `exec '${workingBin}' "$@"`,
+    '',
+  ].join('\n'), { mode: 0o755 });
+  return () => {
+    writeFakeClaudeLauncher(flow.getLayout(), null);
+  };
 }
 
 /** Claude did not start: the topic hears that, and once that the message the hand-over carried is lost. */
@@ -270,6 +294,37 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     const told = listTold();
     assert.equal(told.length, 1, driver.listMessages().map((message) => message.text).join('\n---\n'));
     assert.ok(told[0].includes(claudeNotStartedText), `the reason and what became of the text come together: ${told[0]}`);
+  });
+
+  it('an album to a sleeping conversation whose Claude fails to start once: told once, and no photo reaches the agent the next photo could have started', async () => {
+    const driver = flow.createDriver(albumTopic.threadId);
+    await driver.sendAndAwaitReply(`/bind ${albumTopic.folder}`, `Bound to \`${albumTopic.folder}\``);
+    await driver.sendAndAwaitReply('/claude', 'ready in');
+    await driver.sendAndAwaitReply('/sleep', enDict['sleep.resultTitleText']);
+    const readAlbumPrompts = (caption: string): FakeClaudePrompt[] =>
+      readJsonLines<FakeClaudePrompt>(path.join(flow.getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).filter((prompt) => prompt.text.includes('[Telegram album]') && prompt.text.includes(caption));
+    const sendAlbum = (mediaGroupId: string, caption: string): void => {
+      for (const index of [1, 2, 3]) {
+        const fileId = `${mediaGroupId}-${index}`;
+        flow.fakeTelegram.registerFile(fileId, Buffer.alloc(64, index));
+        // The caption rides the last photo: an album that lost its first one would still carry it.
+        flow.fakeTelegram.pushOperatorFile(albumTopic.threadId, 'photo', fileId, { mediaGroupId, ...(index === 3 ? { caption } : {}) });
+      }
+    };
+    const repairClaude = breakNextClaudeWake();
+    try {
+      sendAlbum('album-broken', 'ALBUM-1 the three screens');
+      await flow.getCharness().waitFor('the failed start to be told', claudeStartTimeoutMs, () => driver.listMessages().some((message) => message.text.includes(claudeNotStartedText)));
+      // Behind the three photos. The second album wakes an agent that starts: whatever the first one left would be read by then.
+      await driver.sendAndAwaitReply('/version', 'Charness');
+      sendAlbum('album-whole', 'ALBUM-2 the three screens again [fake:answer]');
+      await flow.getCharness().waitFor('the second album to reach the agent', claudeStartTimeoutMs, () => readAlbumPrompts('ALBUM-2').length === 1);
+    } finally {
+      repairClaude();
+    }
+    assert.equal(driver.listMessages().filter((message) => message.text.includes(notTakenByStartLine)).length, 1, 'the person is told once');
+    assert.deepEqual(readAlbumPrompts('ALBUM-1').map((prompt) => prompt.text), [], 'nothing of the refused album is handed over');
+    assert.ok(readAlbumPrompts('ALBUM-2')[0].text.includes('3 files'), 'a whole album is');
   });
 
   it('the limit\'s move to a Claude that does not start: told once too', async () => {

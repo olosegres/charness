@@ -1536,7 +1536,8 @@ the agent:
   (bot-owned, never inside your project folder) and announced to the agent
   as `[Telegram file] … saved to: <path>` plus your caption.
 - A media album (several files sent as one message) is batched into ONE
-  combined `[Telegram album]` prompt instead of N separate ones.
+  combined `[Telegram album]` prompt instead of N separate ones. When no agent
+  can take it, none of its files is handed over and the topic says so once.
 - Limits and cleanup: 20 MB per file (Telegram Bot API cap); forwarding a
   bare `/clear` purges the topic's intake dir (the agent's context is gone,
   so the files are useless); files older than 30 days are swept daily.

@@ -211,7 +211,8 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   its own, carries the album's (`The album's caption: …`): Telegram embeds only the replied item, so the bot keeps its own
   record per conversation (`state.json` `mediaGroups`, `utils/mediaGroupRecords.ts`, capped at 50 albums) — fed by the album it
   sends (`recordSentMediaGroup`, from `sendMediaGroup`'s answer) and every album item sent to it (before the intake gate). An
-  album it never recorded reads as a lone photo.
+  album it never recorded reads as a lone photo. The intake gate itself answers once per album (`utils/albumIntakeGate.ts`): its first
+  item may wake a sleeping conversation, and when that fails the whole album is refused, never handed over without that item.
 - **Message context** (`inbound.ts` `getTelegramMessageContext`, folded by `utils/messageContext.ts`): ONE reader
   turns how a message arrived into the block that leads its prompt — the reply quote (`[Replying to an earlier
   message · from: …]`, `utils/replyQuote.ts`), then, for a FORWARDED message (`forward_origin`: user, hidden user, chat or

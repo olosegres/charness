@@ -436,6 +436,7 @@ import {
   findSavedFileName,
 } from './connectors/telegram/fileIntake';
 import type { TelegramFileMeta, AlbumFile } from './connectors/telegram/fileIntake';
+import { createAlbumIntakeGate } from './utils/albumIntakeGate';
 import { createMediaGroupCollector } from './utils/mediaGroupCollector';
 import { createRepliedImageFetcher } from './connectors/telegram/repliedImageFetch';
 import { sessionTitleSnippetMaxLength } from './openCodeSessionTitle';
@@ -5782,6 +5783,9 @@ const FILE_DOWNLOAD_CAP_MB = Math.floor(telegramFileDownloadCapBytes / (1024 * 1
  */
 const ALBUM_DEBOUNCE_MS = 2_000;
 
+/** How long an album's gate answer is kept after an item last used it: far longer than one item's download, retries included, takes. */
+const albumGateAnswerKeepMs = 10 * 60 * 1000;
+
 /**
  * The local speech engine's process (started on demand, adopted across hot reloads, stopped with its owner),
  * the voice settings resolved against it, and the install job that fetches the engine. See `src/stt/README.md`.
@@ -6943,7 +6947,7 @@ type PromptWakeOrigin = 'person' | 'bot';
  * nothing — `isEnded`, which a person's prompt is told as the release's refusal — instead of a fresh conversation the operator just quit
  * (review 25 #2). A resume that fails still starts fresh, as any ensure's does. When that brings nothing up either, a person's message
  * (`isMessage`; a tapped answer is none, its buttons come back) is lost: the notice says so under the reason, in one message, since an
- * album sends only its first (TGC-99).
+ * album, checked once as a whole, sends only its first (TGC-99).
  */
 async function wakeSleepingSessionForPrompt(
   key: SessionKey,
@@ -14228,7 +14232,7 @@ async function sendNoAgentGuidance(
  * path and nothing hits disk. Returns `true` when intake may proceed.
  *
  * The hint reply is routed through `sendHint` rather than sent directly so the
- * album path can dedupe it to once-per-album; the single-file path passes
+ * album path can send the first one only; the single-file path passes
  * `replyToThread` verbatim.
  */
 async function checkFileIntakeGatePassed(
@@ -14456,6 +14460,9 @@ const albumCollector = createMediaGroupCollector<AlbumCollectorItem>({
   },
 });
 
+/** The gate's answer per album ({@link checkFileIntakeGatePassed}), given by its first item. */
+const albumIntakeGate = createAlbumIntakeGate({ keepMs: albumGateAnswerKeepMs });
+
 /** Join a thread key and a media_group_id into the collector's group key. */
 function buildAlbumGroupKey(key: SessionKey, mediaGroupId: string): string {
   return `${keyToString(key)}|${mediaGroupId}`;
@@ -14470,11 +14477,12 @@ function parseAlbumGroupKey(groupKey: string): { key: SessionKey } {
 
 /**
  * @description Handle one media message that is part of an album (carries a
- * `media_group_id`). Gating and download happen per item — but the gating hint
- * and the download-error reply are deduped to once per album via the collector's
- * one-shot guard, and only the COMBINED prompt is debounced (the flush in
- * {@link albumCollector}). A successful download is buffered into the collector;
- * a failed one still lets the album flush announce the rest.
+ * `media_group_id`). The gate decides once for the whole album
+ * ({@link albumIntakeGate}); the download happens per item, its error reply
+ * deduped to once per album via the collector's one-shot guard, and only the
+ * COMBINED prompt is debounced (the flush in {@link albumCollector}). A
+ * successful download is buffered into the collector; a failed one still lets
+ * the album flush announce the rest.
  */
 async function handleAlbumFile(
   ctx: NarrowedContext<Context, Update.MessageUpdate>,
@@ -14485,14 +14493,17 @@ async function handleAlbumFile(
 ): Promise<void> {
   const groupKey = buildAlbumGroupKey(key, mediaGroupId);
 
-  // Gate per item, but reply at most once per album. The guard is claimed
-  // lazily so a passing gate never burns the one-shot slot.
-  const gatePassed = await checkFileIntakeGatePassed(key, async (text, extra) => {
-    if (albumCollector.checkShouldAnnounceOnce(groupKey)) {
+  // One gate for the whole album: a wake that fails for one item and works for the next would tell the person to send the album again
+  // and hand the agent the rest of it (TGC-99). It says one thing: the notice of a failed wake, without the guidance after it.
+  const isLetIn = await albumIntakeGate.check(groupKey, () => {
+    let isHintSent = false;
+    return checkFileIntakeGatePassed(key, async (text, extra) => {
+      if (isHintSent) return;
+      isHintSent = true;
       await replyToThread(key, text, extra);
-    }
-  }, isFromTalker);
-  if (!gatePassed) return;
+    }, isFromTalker);
+  });
+  if (!isLetIn) return;
 
   const savedPath = await downloadIncomingFile(ctx, key, meta, async (text) => {
     if (albumCollector.checkShouldAnnounceOnce(groupKey)) {

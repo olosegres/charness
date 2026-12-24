@@ -18,6 +18,8 @@
 
 **A message to a sleeping conversation is no longer lost without a word when the agent does not wake.** The topic said only why the start failed; now the same message also says that your text, voice note or file did not reach the agent, so you know to send it again.
 
+**An album to a sleeping agent now arrives whole or not at all.** When the agent did not wake for the first photo but did for the next one, it got the album without that photo and often without the caption. The album is now refused as a whole, and the topic says once that it did not reach the agent.
+
 **`/schedule` sent while a topic waits for its usage limit to reset now ends that wait, like any message you send.** Before, the agent took the schedule request, and at the reset the bot still told it to continue the interrupted work on top of it.
 
 **The status line of the agent's own send no longer stays above or below its answer.** The «🔧» line is removed before the answer is posted, and a change of that line that still waits to be sent no longer holds the answer up. On OpenCode a «✅ charness_answer_request» or «✅ charness_send_messages_to_user» line used to appear under the answer and stay there until something else happened in the topic; a send that worked now shows no such line. A failed send still shows its «❌» line, which goes once a later send is delivered, also when that one sends a file or goes to another topic; the lines of other tools are unchanged.
