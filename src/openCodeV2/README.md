@@ -61,8 +61,8 @@ Built, on an instance with the activation file:
 - The stream drops, the bot restarts or the server dies with a message on its way: the message runs once. A turn the server
   died in is not run again; one line says its reply was lost. A turn that failed meanwhile posts its error line.
 - The server refuses a message: the topic is told in one error line and the message is gone. Any other failure (no answer, an error
-  of the server's own) keeps it, and it goes out by itself once the server takes it; if that takes longer than ~30 s, one error
-  line says why.
+  of the server's own) keeps it, and it goes out by itself once the server takes it. One that has not got through after 30 s is
+  told in one error line that says why, each message once.
 - A provider hiccup the server retries by itself posts one notice; a message sent meanwhile stops the waiting turn and starts
   its own. A used-up limit or a lost sign-in stops the turn and takes the bot's usual path (limit wait, next account or
   model, sign-in notice). A failed turn does too, after its one error line.
@@ -91,6 +91,7 @@ Modules ready for the next parts, not wired yet:
 | `botToolServer.ts` | The bot's tool server in a folder, looked at before every prompt. |
 | `sessionInputs.ts` | What the bot sent into one session and whose turn has not ended. |
 | `promptStore.ts` | Those records on disk (`DATA_DIR/opencode2/prompts/`, one file per topic, mode 0600). |
+| `promptDelays.ts` | When a topic is told that a prompt does not get through: 30 s after it was sent, or, a call still unanswered then, when that one gives up. |
 | `promptTracking.ts` | What the server's answers say to do with one saved record. |
 | `midTurnWatch.ts` | Whether a message that joined a running turn was answered with a send tool. |
 | `subagents.ts` | The sub-agents of one conversation: which run, which report is on its way, which were lost; stopping them. |

@@ -58,6 +58,7 @@ import {
 import { OpenCodeV2MidTurnWatch } from './midTurnWatch';
 import { buildOpenCodeV2ModelRef, findOpenCodeV2Model, getOpenCodeV2ModelLabel, getOpenCodeV2ModelStamp } from './modelChoice';
 import { createOpenCodeV2Server, OpenCodeV2ServerRefusedError, type OpenCodeV2Connection, type OpenCodeV2Server } from './openCodeV2Server';
+import { OpenCodeV2PromptDelays } from './promptDelays';
 import { OpenCodeV2PromptStore } from './promptStore';
 import { checkHasOpenCodeStepAfter, getOpenCodePromptAction, type OpenCodePromptRecord, type OpenCodePromptView } from './promptTracking';
 import { getOpenCodeServerCheckLine } from './serverCheck';
@@ -85,8 +86,8 @@ const defaultLostConfirmDelayMs = 1_000;
 /** The wait before a failed check of the saved inputs is made again: it doubles with every failure in a row, up to the limit. */
 const defaultResyncRetryDelayMs = 1_000;
 const maxResyncRetryDelayMs = 60_000;
-/** The topic is told that its prompt does not get through at this failure in a row: after some 30 s. */
-const resyncFailuresBeforeNotice = 6;
+/** The topic is told that its prompt does not get through after this long. */
+const defaultPromptDelayNoticeMs = 30_000;
 
 const msPerMinute = 60_000;
 
@@ -122,6 +123,8 @@ export interface OpenCodeV2AdapterOptions {
   lostConfirmDelayMs?: number;
   /** The first wait before a failed check of the saved inputs is made again; a test seam. */
   resyncRetryDelayMs?: number;
+  /** How long a prompt may not get through before the topic is told; a test seam. */
+  promptDelayNoticeMs?: number;
   /** What runs the server; a test seam. */
   createServer?: typeof createOpenCodeV2Server;
 }
@@ -145,6 +148,7 @@ interface OpenCodeV2Session {
   /** An execution of the session itself runs. */
   isExecutionRunning: boolean;
   inputs: OpenCodeV2SessionInputs;
+  delays: OpenCodeV2PromptDelays;
   /** Events may have been missed, or a call failed, since the saved inputs were last checked against the server. */
   isResyncDue: boolean;
   /** The next try of a check that failed, and how many failed in a row. */
@@ -221,6 +225,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private readonly fallbackRenameGraceMs: number;
   private readonly lostConfirmDelayMs: number;
   private readonly resyncRetryDelayMs: number;
+  private readonly promptDelayNoticeMs: number;
   private readonly promptStore: OpenCodeV2PromptStore;
 
   constructor(options: OpenCodeV2AdapterOptions = {}) {
@@ -230,6 +235,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.fallbackRenameGraceMs = options.fallbackRenameGraceMs ?? defaultFallbackRenameGraceMs;
     this.lostConfirmDelayMs = options.lostConfirmDelayMs ?? defaultLostConfirmDelayMs;
     this.resyncRetryDelayMs = options.resyncRetryDelayMs ?? defaultResyncRetryDelayMs;
+    this.promptDelayNoticeMs = options.promptDelayNoticeMs ?? defaultPromptDelayNoticeMs;
     this.promptStore = new OpenCodeV2PromptStore(resolveDataDir());
     this.botToolServer = new OpenCodeV2BotToolServer(options.toolServerWaitMs ?? defaultToolServerWaitMs);
     this.server = (options.createServer ?? createOpenCodeV2Server)({
@@ -617,6 +623,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (options?.isMidTurnAnswerWatched && isIntoRunningTurn) session.midTurnWatch.arm(messageId);
     session.inputs.unparkPrompts();
     const sent = session.inputs.add({ sessionId: session.sessionId, messageId, text: input, isParked: false, isNote: false, isFromPerson: options?.isPersonInput === true });
+    session.delays.watch(sent);
     this.scheduleFallbackRename(session, input);
     this.queueCall(session, async (client) => {
       await this.resyncAheadOfPrompt(client, session);
@@ -624,8 +631,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }).catch((error: unknown) => {
       // Whether the server has it is not known: from now on the check of the saved inputs decides about it.
       sent.isPosted = true;
+      // A server that is not there has its own line, at once.
+      const isServerAway = error instanceof AgentBackendUnavailableError;
+      if (isServerAway) session.delays.noteTold(sent);
       this.retryResync(session, error);
-      if (session.isActive && error instanceof AgentBackendUnavailableError) this.emit('error', key, error);
+      if (session.isActive && isServerAway) this.emit('error', key, error);
     });
   }
 
@@ -674,6 +684,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       session.inputs.rename(input, messageId);
       await post();
     }
+    session.delays.settle(input);
   }
 
   /** A note waits in the inbox for the running turn's next step; posted with no turn to read it, it starts none. `false`: refused. */
@@ -844,6 +855,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       renderer,
       isExecutionRunning: false,
       inputs: new OpenCodeV2SessionInputs(save),
+      delays: new OpenCodeV2PromptDelays({
+        noticeMs: this.promptDelayNoticeMs,
+        checkIsWaiting: (input) => session.isActive && session.inputs.get(input.messageId) === input && !input.isDelivered && !input.isParked,
+        tell: (error) => this.emit('error', key, error),
+      }),
       isResyncDue: false,
       resyncTimer: null,
       resyncFailureCount: 0,
@@ -1168,12 +1184,13 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (!session.isActive) return;
     console.warn(`[OpenCode 2] ${keyToString(session.key)}: a call failed, the saved prompts are checked again:`, error instanceof Error ? error.message : error);
     session.isResyncDue = true;
+    // One the server has already is late too when no turn runs to take it in.
+    if (!session.isExecutionRunning) {
+      for (const input of session.inputs.listUndelivered().filter((entry) => !entry.isParked)) session.delays.watch(input);
+    }
+    session.delays.noteFailure(error instanceof Error ? error : new Error('the prompt does not get through'));
     if (session.resyncTimer) return;
     session.resyncFailureCount += 1;
-    // A server that is not there has its own line, posted for the prompt itself.
-    if (session.resyncFailureCount === resyncFailuresBeforeNotice && session.inputs.checkIsPromptOnItsWay() && !(error instanceof AgentBackendUnavailableError)) {
-      this.emit('error', session.key, error instanceof Error ? error : new Error('the prompt does not get through'));
-    }
     session.resyncTimer = setTimeout(() => {
       session.resyncTimer = null;
       if (session.isActive) this.queueResync(session);
@@ -1214,6 +1231,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       session.isResyncDue = true;
       throw error;
     }
+    session.delays.noteRecovered();
+    for (const input of session.inputs.list().filter((entry) => entry.isPosted)) session.delays.settle(input);
     session.resyncFailureCount = 0;
     if (session.resyncTimer) clearTimeout(session.resyncTimer);
     session.resyncTimer = null;

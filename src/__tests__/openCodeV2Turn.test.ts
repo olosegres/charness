@@ -1599,16 +1599,47 @@ describe('a turn on OpenCode 2', () => {
     });
   }
 
-  test('a prompt that does not go through for long is told once, and still goes out', async () => {
-    adapter = createAdapter();
+  const promptDelayNoticeMs = 150;
+
+  test('a prompt that does not go through for long is told once, also one sent later, and each still goes out', async () => {
+    adapter = createAdapter({ promptDelayNoticeMs });
     const sessionId = await start();
     const endFailure = failCalls(promptRoute, 500);
     adapter.sendInput(key, 'work');
     await waitUntil(() => seen.errors.length === 1, 'the topic is told');
-    const triesWhenTold = getPosts(sessionId).length;
-    await waitUntil(() => getPosts(sessionId).length > triesWhenTold, 'one more try');
+    // Many tries on: what comes now waits as long, and nothing else says so.
+    await sleep(promptDelayNoticeMs * 3);
+    assert.equal(seen.errors.length, 1);
+    adapter.sendInput(key, 'and this');
+    await waitUntil(() => seen.errors.length === 2, 'the topic is told of the later one');
     endFailure();
+    await waitUntil(() => fake.inbox.length === 2, 'both go out');
+    assert.deepEqual(fake.inbox.map((item) => item.text), ['work', 'and this']);
     await deliver(sessionId, 'work');
+    await sleep(promptDelayNoticeMs * 2);
+    assert.equal(seen.errors.length, 2);
+  });
+
+  test('a message the server has is not said to be held up, however long the turn it waits behind', async () => {
+    adapter = createAdapter({ promptDelayNoticeMs });
+    const sessionId = await startWork();
+    adapter.sendInput(key, 'next');
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'next'), 'the server has it');
+    failCalls(permissionRoute, 500);
+    await reconnect(sessionId);
+    await sleep(promptDelayNoticeMs * 3);
+    assert.deepEqual(seen.errors, []);
+  });
+
+  test('a message the server has and does not start is said to be held up', async () => {
+    adapter = createAdapter({ promptDelayNoticeMs });
+    const sessionId = await startWork();
+    adapter.sendInput(key, 'next');
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'next'), 'the server has it');
+    failCalls(inboxRoute, 500);
+    endTurn(sessionId);
+    await waitUntil(() => seen.errors.length === 1, 'the topic is told');
+    await sleep(promptDelayNoticeMs * 2);
     assert.equal(seen.errors.length, 1);
   });
 
