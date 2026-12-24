@@ -5,8 +5,9 @@ import { waitForAbort } from './waitForAbort';
  * @description The longest a tool send keeps its turn while nothing of it gets done (each try to send a message of a batch, once over,
  * renews it: {@link ToolSendTurn.noteProgress}). Then the next one goes ahead: a misplaced message is better than one held back by a
  * stuck call. It is longer than what the slowest step gives itself — one Bot API call 30 s (`rateLimiter.ts`), a stalled upload 60 s
- * (`fileSendGateway.ts`) — so a slow Telegram alone does not cost the order. An upload that moves may take longer, but it holds the
- * topic's send queue, where the next call's messages wait behind it.
+ * (`fileSendGateway.ts`) — so one slow step alone does not cost the order. The time a message waits in the send queue or out a
+ * «too many requests» pause of Telegram counts too, and can be longer: then the next call may go ahead. An upload that moves may also
+ * take longer, but it holds the topic's send queue, where the next call's messages wait behind it.
  */
 export const toolSendTurnLimitMs = 90_000;
 
