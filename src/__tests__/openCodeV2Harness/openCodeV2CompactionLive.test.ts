@@ -4,7 +4,8 @@
  * streams the summary and succeeds once; `/compact_self_review` off reaches the plugin for a new, a changed and a forked
  * session; asked while the server compacts by itself, or while another compaction is pending, it goes after that one and keeps
  * its instruction; a refused summary is tried twice more, then told once; with nothing new since the last one it says so at
- * once; Esc stops it; the next message after one that was stopped, refused or closed with its conversation is answered; a message
+ * once; Esc stops it; the next message after one that was stopped, refused or closed with its conversation is answered, and so
+ * is one after a turn that failed ahead of a compaction or one sent while an overloaded provider makes it try again; a message
  * and a note Esc has set aside start nothing around a compaction and go with the next prompt, also
  * when the bot restarts in between; a restarted bot, a crashed server and one that was asked to stop still end in one reply;
  * without the plugin it fails with one line.
@@ -39,6 +40,11 @@ const overCeilingTokens = 25_000;
 const compactionConfig = { background: false, buffer: 180_000, keep: { tokens: 200 } };
 const refusedSummary = { kind: 'error', status: 400, body: { error: { message: 'no summary today', type: 'invalid_request_error' } } } as const;
 
+/** Long enough to ask for a compaction while the turn that will fail still runs. */
+const turnBeforeFailureMs = 2_000;
+/** How often the overloaded provider refuses a summary before it gives one. */
+const overloadedAnswers = 2;
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('compactions of the OpenCode 2 backend on the real binary', { skip: binary.skipReason, timeout: 15 * 60_000 }, () => {
@@ -69,7 +75,7 @@ describe('compactions of the OpenCode 2 backend on the real binary', { skip: bin
     const created = new OpenCodeV2Adapter({ externalUrl: target.baseUrl, env: { OPENCODE_PASSWORD: target.password }, ...options });
     adapters.push(created);
     created.setCompactSelfReviewReader(() => isSelfReviewOn);
-    created.on('output', (_of: unknown, text: string, meta: OutboundHints) => {
+    created.on('output', (_of: unknown, text: string, meta: OutboundHints = {}) => {
       if (created === adapter) outputs.push({ text, meta });
     });
     return created;
@@ -337,6 +343,46 @@ describe('compactions of the OpenCode 2 backend on the real binary', { skip: bin
     model.enqueue({ kind: 'text', text: 'answer to AFTER-THE-REFUSAL' });
     adapter.sendInput(key, 'AFTER-THE-REFUSAL');
     await assertAnswered(sessionId, 'AFTER-THE-REFUSAL', compactionCount);
+  });
+
+  test('asked during a turn that then fails, the compaction still runs, and the next message is answered', async () => {
+    const sessionId = await startWithHistory();
+    let isTurnFailing = false;
+    respond = (request) => {
+      if (request.kind !== 'primary' || !JSON.stringify(request.body.input).includes('WILL-FAIL') || isTurnFailing) return undefined;
+      isTurnFailing = true;
+      return { kind: 'error', status: 400, delayMs: turnBeforeFailureMs, body: { error: { message: 'no answer today', type: 'invalid_request_error' } } };
+    };
+    adapter.sendInput(key, 'WILL-FAIL');
+    await waitUntil(() => isTurnFailing, 'the turn runs');
+    const from = server.events.events.length;
+    const followed = compact();
+    assert.equal((await waitForResult(followed)).ok, true);
+    assert.equal(countCompactionStarts(from, sessionId), 1, 'it is told as done because it was');
+    await waitForIdle();
+    const compactionCount = getCompactionRequests().length;
+    model.enqueue({ kind: 'text', text: 'answer to AFTER-THE-FAILED-TURN' });
+    adapter.sendInput(key, 'AFTER-THE-FAILED-TURN');
+    await assertAnswered(sessionId, 'AFTER-THE-FAILED-TURN', compactionCount);
+  });
+
+  test('a message sent while the provider is overloaded and the compaction is tried again is answered', async () => {
+    const sessionId = await startWithHistory();
+    let refusals = 0;
+    respond = (request) => {
+      if (request.kind !== 'compaction' || refusals === overloadedAnswers) return undefined;
+      refusals += 1;
+      return { kind: 'error', status: 503, body: { error: { message: 'overloaded', type: 'server_error' } } };
+    };
+    const followed = compact();
+    await waitUntil(() => refusals === 1, 'the provider refused once');
+    model.enqueue({ kind: 'text', text: 'answer to WHILE-OVERLOADED' });
+    adapter.sendInput(key, 'WHILE-OVERLOADED');
+    const result = await waitForResult(followed);
+    await waitUntil(() => outputs.some((output) => output.text.includes('answer to WHILE-OVERLOADED')), 'the message is answered');
+    await waitForIdle();
+    assert.deepEqual([result.ok, refusals], [true, overloadedAnswers]);
+    assert.equal(await countInHistory(sessionId, 'WHILE-OVERLOADED'), 1);
   });
 
   test('a conversation closed during its compaction answers when it is resumed', async () => {

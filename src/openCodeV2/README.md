@@ -168,8 +168,8 @@ Built, on an instance with the activation file:
 | `client.ts` | The `/api/*` client. |
 
 - **V1 is left as it is** (`../adapters/openCodeAdapter.ts`, its profile server, plugin, fake and flows) until it is deleted. The V2
-  class follows it through «after a stopped or failed /compact on OpenCode the next message got no answer» (TGC-101). Each further step of the
-  build starts with `git log -- src/adapters/openCodeAdapter.ts` down to that commit, carries the newer changes over and moves the mark.
+  class follows it through «after /esc a compaction whose end could not be read left the next message without an answer» (TGC-101). Each
+  further step of the build starts with `git log -- src/adapters/openCodeAdapter.ts` down to that commit, carries the newer changes over and moves the mark.
 - **A prompt's record** `{sessionId, messageId, text, isParked, isNote, isFromPerson}` is saved before its POST and dropped when its
   turn ends or the server refuses it: a 4xx, those about the credential, a right, a deadline or the pace apart; the end of the
   conversation drops them all. After a reconnect, on a resume and after a call that failed any other way, and before any
