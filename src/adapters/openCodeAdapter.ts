@@ -2524,6 +2524,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // The abort's idle may arrive before this request resolves, so arm its
     // one-shot consumer before dispatching rather than in the success handler.
     session.isAwaitingProviderRetryAbortIdle = true;
+    if (session.isBotCompactionInFlight) this.sessionIdsWithPendingCompaction.add(session.sessionId);
     const abortPromise = this.apiRequest('POST', `/session/${session.sessionId}/abort`).then(() => undefined);
     session.providerRetryAbortPromise = abortPromise;
     void abortPromise.then(
@@ -3379,6 +3380,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       const records = await this.apiRequest<unknown>('GET', buildDirectoryScopedPath(messagesPath, session.workDir));
       for (const { messageId, partId } of getPendingOpenCodeCompactionRequests(records)) {
         await this.apiRequest('DELETE', buildDirectoryScopedPath(`${messagesPath}/${messageId}/part/${partId}`, session.workDir));
+        // A prompt can get here before the compaction's own call ends, which would then find a clean history and take it for a success.
+        if (session.isBotCompactionInFlight) session.botCompactionOutcome ??= { isCompleted: false, reason: unfinishedCompactionReason };
       }
       this.sessionIdsWithPendingCompaction.delete(session.sessionId);
     } catch (e) {

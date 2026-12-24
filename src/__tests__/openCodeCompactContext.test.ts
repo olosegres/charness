@@ -610,6 +610,33 @@ describe('OpenCode context compaction', () => {
         assert.deepEqual(listChanges(), [removal, 'prompt next']);
       });
 
+      it('a prompt that interrupts one waiting for its overloaded provider removes the request itself, however late the compaction\'s own call ends', async () => {
+        let isRequestStored = true;
+        let isWorking = true;
+        let answerCall: () => void = () => {};
+        const callAnswered = new Promise<void>((resolve) => { answerCall = resolve; });
+        const { adapter, key, calls } = createSlowServerAdapter({
+          status: () => (isWorking ? { [sessionId]: { type: 'retry' } } : {}),
+          summarize: async () => { await callAnswered; return true; },
+          messages: () => (isRequestStored ? [createStoredRequest(requestMessageId, requestPartId)] : []),
+          deletePart: () => { isRequestStored = false; return true; },
+        });
+        adapter.on('error', () => {});
+        const listPosts = (): string[] => calls.flatMap((call) => {
+          if (call.method === 'GET') return [];
+          return [call.method === 'DELETE' ? 'remove' : call.urlPath.replace(/^.*\/([a-z_]+)(\?.*)?$/, '$1')];
+        });
+        const compaction = adapter.compactContext(key);
+        await wait(1);
+        feedEvent(adapter, 'session.status', { sessionID: sessionId, status: { type: 'retry', attempt: 1, message: 'Overloaded', next: Date.now() + longAgoMs } });
+        adapter.sendInput(key, 'next');
+        isWorking = false;
+        await wait(pollMs);
+        assert.deepEqual(listPosts(), ['summarize', 'abort', 'remove', 'prompt_async']);
+        answerCall();
+        getError(await getResultInTime(compaction));
+      });
+
       it('a prompt that waited goes nowhere when its conversation gave way to a new one meanwhile', async () => {
         const { adapter, key, listChanges, fail } = createCompactingServer();
         const compaction = adapter.compactContext(key);
