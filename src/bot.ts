@@ -15390,7 +15390,7 @@ async function deliverActivePrompt(
     });
     if (requestOutcome === 'consumed') return null;
     // The web search question is rejected by a message as any question: the turn that waits for it is interrupted.
-    if (requestOutcome !== 'kept') isConsentRejected = await webSearchConsent.rejectByMessage(key);
+    if (requestOutcome !== 'kept') isConsentRejected = await webSearchConsent.rejectByMessage(key, messageId);
   }
   const pending = pendingQuestions.get(keyToString(key));
   if (pending && adapter.answerQuestion) {

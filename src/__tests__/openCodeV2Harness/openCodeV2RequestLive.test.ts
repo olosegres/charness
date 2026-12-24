@@ -549,8 +549,8 @@ describe('the web search consent on the OpenCode 2 real binary', { skip: binary.
   test('a message within the minute rejects the question and goes to the agent', async () => {
     await search(keys[0], 'first');
     await waitForQuestion();
-    assert.equal(await bot.consent.rejectByMessage(keys[1]), false, 'another topic\'s message');
-    assert.equal(await bot.consent.rejectByMessage(keys[0]), true);
+    assert.equal(await bot.consent.rejectByMessage(keys[1], laterMessageId), false, 'another topic\'s message');
+    assert.equal(await bot.consent.rejectByMessage(keys[0], laterMessageId), true);
     bot.adapter.sendSignal(keys[0], 'SIGINT');
     model.enqueue({ kind: 'text', text: 'Doing that instead.' });
     bot.adapter.sendInput(keys[0], 'do that instead');
@@ -571,7 +571,7 @@ describe('the web search consent on the OpenCode 2 real binary', { skip: binary.
     const all = keys.flatMap((key) => bot.texts(key));
     assert.ok(lineEnd.length > 0 && !all.some((text) => text.endsWith(lineEnd)), JSON.stringify(all));
     assert.ok(readRecord(), 'the question stays up');
-    assert.equal(await bot.consent.rejectByMessage(keys[0]), false, 'nothing waits to interrupt');
+    assert.equal(await bot.consent.rejectByMessage(keys[0], laterMessageId), false, 'nothing waits to interrupt');
 
     const label = readRecord()?.options.find((option) => option.value === 'allow')?.label ?? '';
     await tap('allow');

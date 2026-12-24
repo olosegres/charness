@@ -108,7 +108,8 @@ Built, on an instance with the activation file:
 - The agent searches the web with no provider chosen: the server asks which one, and the topic of the first such search asks it
   once for the whole server, with the server's own choices. Only an admin's tap chooses. The search waits one minute; the
   question and its buttons stay after it, and a later choice becomes the server's default. A message within that minute rejects
-  the question and ends the turn, as with any question; one after it interrupts nothing.
+  the question and ends the turn, as with any question; one after it, or written before the question, interrupts nothing. Another
+  topic searches later: the question moves there, and the old message says so. Its message was deleted: it is asked again.
 - A request or a question the bot cannot show whole (a field type it does not know, an unreadable field): it is cancelled, the
   asker is told the chat cannot show it, the topic gets one line, and the turn goes on. So is one in a chat without buttons.
 - `/compact` (and the agent's and the idle compaction) posts «compacting», the summary as it is written (under `/compact_summary`)
@@ -234,7 +235,8 @@ Built, on an instance with the activation file:
   (allow / choose / disable), then `provider`. One record for the bot (`state.json` `webSearchConsent`), cleared once the server
   has the choice. A choice tapped while a form waits answers every waiting one; with none waiting it goes to the Charness plugin
   (`setWebSearchDefault`), which sets the server's default provider. Without the plugin the bot keeps it and answers the next
-  form.
+  form. It stands outside the topic's line: only its buttons answer it. The server asks for one search at a time, and a search that
+  waited behind another has only the rest of its minute: the question moves to a topic whose search still waits after 5 s.
 - **A compaction** is saved (`{sessionId, id, instruction, attempt, isStopAsked}`) before its call, and a resume takes it up, with its
   full 15 minutes: the bot then tells its end through `compactionRecovered`, as no call waits for it. An aborted one was stopped only
   when the bot had asked for a stop since it was last sent (`isStopAsked`); a server that shuts down aborts it too, and it is asked

@@ -33,6 +33,14 @@ let unpins: number[] = [];
 let isPluginThere = true;
 let answerError: Error | null = null;
 let speakerRole: 'admin' | 'talker' = 'admin';
+/** The server does not take a cancel: it is made again for as long as it does not. */
+let isCancelHanging = false;
+
+/** A message written after every question of these tests. */
+const laterMessageId = 1_000_000;
+
+/** How long a search of another topic must go on waiting before the question moves to it. */
+const moveDelayMs = 30;
 
 const providers = [{ id: 'exa', name: 'Exa' }, { id: 'parallel', name: 'Parallel' }];
 const choiceOptions = [
@@ -56,6 +64,7 @@ function createModule() {
       cancelFormRequest: async (formId) => {
         waiting = waiting.filter((form) => form.formId !== formId);
         cancels.push(formId);
+        if (isCancelHanging) await new Promise(() => {});
       },
       getWebSearchForms: () => waiting,
       setWebSearchDefault: async (_directory, selection) => {
@@ -66,6 +75,7 @@ function createModule() {
       listWebSearchProviders: async () => providers,
     }),
     checkHasButtons: () => true,
+    moveDelayMs,
     landStreamedOutput: async () => {},
     pinMessage: async (_key, messageId) => {
       pins.push(messageId);
@@ -122,6 +132,8 @@ describe('webSearchConsent: the web search question over its ports', () => {
     isPluginThere = true;
     answerError = null;
     speakerRole = 'admin';
+    isCancelHanging = false;
+    harness.goneMessageIds.clear();
     harness.replies.length = 0;
     harness.edits.length = 0;
     harness.state.setWebSearchConsent(undefined);
@@ -224,23 +236,23 @@ describe('webSearchConsent: the web search question over its ports', () => {
 
   it('a message within the minute rejects the question; one after it interrupts nothing', async () => {
     await ask('frm_1');
-    assert.equal(await consent.rejectByMessage(otherKey), false, 'another topic\'s message is none of its business');
-    assert.equal(await consent.rejectByMessage(harness.key), true);
+    assert.equal(await consent.rejectByMessage(otherKey, laterMessageId), false, 'another topic\'s message is none of its business');
+    assert.equal(await consent.rejectByMessage(harness.key, laterMessageId), true);
     assert.deepEqual(cancels, ['frm_1']);
     assert.match(lastShown().text, /Request cancelled — your message went to the agent as usual\.$/);
     assert.equal(readRecord(), undefined);
 
     await ask('frm_2');
     waiting = [];
-    assert.equal(await consent.rejectByMessage(harness.key), false);
+    assert.equal(await consent.rejectByMessage(harness.key, laterMessageId), false);
     assert.ok(readRecord(), 'the buttons live on');
   });
 
   it('keeps the question while another topic\'s search still waits for it', async () => {
     await ask('frm_1');
     await ask('frm_2', 'choice', otherKey);
-    assert.equal(await consent.rejectByMessage(otherKey), false, 'its own search waits, but the question is not in its topic');
-    assert.equal(await consent.rejectByMessage(harness.key), true);
+    assert.equal(await consent.rejectByMessage(otherKey, laterMessageId), false, 'its own search waits, but the question is not in its topic');
+    assert.equal(await consent.rejectByMessage(harness.key, laterMessageId), true);
     assert.deepEqual(cancels, ['frm_1']);
     assert.ok(readRecord());
     await tap('Allow web search');
@@ -257,5 +269,72 @@ describe('webSearchConsent: the web search question over its ports', () => {
     answerError = null;
     await tap('Allow web search');
     assert.equal(readRecord(), undefined);
+  });
+
+  it('a message written before the question was shown leaves it open', async () => {
+    await ask('frm_1');
+    const messageId = readRecord()?.messageId ?? 0;
+    assert.equal(await consent.rejectByMessage(harness.key, messageId - 1), false);
+    assert.deepEqual(cancels, []);
+    assert.ok(readRecord());
+  });
+
+  it('moves to the topic whose search asks once the first one\'s minute is over, and closes the old message', async () => {
+    await ask('frm_1');
+    const first = harness.replies[0];
+    waiting = [];
+    await ask('frm_2', 'choice', otherKey);
+    const closed = harness.edits.at(-1);
+    assert.equal(closed?.messageId, first.messageId);
+    assert.ok(closed?.text.endsWith(t('webSearchConsent.moved')));
+    assert.deepEqual(harness.getKeyboardData(closed), []);
+    assert.deepEqual(unpins, [first.messageId]);
+    const second = harness.replies.at(-1);
+    assert.deepEqual([harness.replies.length, second?.key.thread], [2, otherKey.thread]);
+    assert.deepEqual([readRecord()?.threadKey.endsWith(otherKey.thread), readRecord()?.messageId], [true, second?.messageId]);
+    assert.deepEqual(pins, [first.messageId, second?.messageId]);
+  });
+
+  it('stays where it is when the other topic\'s search gives up at once: it only waited behind the first one', async () => {
+    await ask('frm_1');
+    waiting = [];
+    const asked = ask('frm_2', 'choice', otherKey);
+    waiting = [];
+    await asked;
+    assert.equal(harness.replies.length, 1);
+    assert.deepEqual([harness.edits, unpins], [[], []]);
+    assert.ok(readRecord());
+  });
+
+  it('a later search of the same topic asks with the message that is there, and anew when it was deleted', async () => {
+    await ask('frm_1');
+    waiting = [];
+    await ask('frm_2');
+    assert.equal(harness.replies.length, 1);
+    harness.goneMessageIds.add(harness.replies[0].messageId ?? 0);
+    waiting = [];
+    await ask('frm_3');
+    assert.equal(harness.replies.length, 2, 'asked anew');
+    await tap('Allow web search');
+    assert.deepEqual(answers, [{ formId: 'frm_3', answer: { choice: 'allow' } }]);
+  });
+
+  it('shows the server\'s words where nothing in them is tappable', async () => {
+    await ask('frm_1');
+    const [{ text, extra }] = harness.replies;
+    assert.deepEqual(extra && 'entities' in extra ? extra.entities : null, [
+      { type: 'code', offset: 0, length: 'Web Search'.length },
+      { type: 'pre', offset: 'Web Search\n'.length, length: text.length - 'Web Search\n'.length },
+    ]);
+  });
+
+  // Last: a queue it blocked would hold up the others.
+  it('a message does not wait for a server that does not take the cancel, and the next search is still asked', { timeout: 2_000 }, async () => {
+    isCancelHanging = true;
+    await ask('frm_1');
+    assert.equal(await consent.rejectByMessage(harness.key, laterMessageId), true);
+    assert.equal(readRecord(), undefined);
+    await ask('frm_2');
+    assert.equal(harness.replies.length, 2);
   });
 });
