@@ -1,11 +1,10 @@
 import { checkIsAbortError } from '../utils';
 import { sendNotSettled, startSendTimeLimit, uploadCutOffAdvice, type SendTimeLimit } from './sendTimeLimit';
-import { landStreamedOutputWithinLimit } from './streamedOutputLanding';
-import { waitForAbort } from './waitForAbort';
 import { cutTextSurrogateSafe } from './surrogateSafeCut';
 import type { SendFilesToThread } from './fileSendService';
 import { formatSentKinds, type SentKind } from './sentKindsSummary';
 import type { ReplyOutcome, SentItem } from './sentIdsSummary';
+import type { PostInToolSendTurn, ToolSendTurn } from './toolSendLine';
 
 /**
  * @description Deliver a batch of DISCRETE messages into a topic. Unlike the
@@ -146,24 +145,14 @@ export interface SendMessagesToThreadDeps<TTarget> {
   /** Rendered-length measure so an over-cap RENDERED message is split like normal output. */
   measureRendered(chunk: string): number;
   /**
-   * Land what the agent streamed before this call into the topic — the text its backend still batches and the output the topic
-   * still debounces or is sending — so the messages of this call are posted BELOW it. The agent writes its text, then calls the
-   * tool: without this the text, held back for a moment, would appear under the messages it led up to. A landing that fails is
-   * logged and never holds the messages back, and one that does not end within `streamedOutputLandingLimitMs` is given up on:
-   * a send that hangs must not hold the agent's tool call.
+   * Run the batch in its turn of the topic's tool sends (`toolSendLine.ts`): below the text the agent streamed before the call, with no
+   * status line above it, after every earlier call and before every later one.
    */
-  landStreamedOutput(target: TTarget): Promise<void>;
+  postInTurn: PostInToolSendTurn<TTarget>;
   /** Whether the agent posted message `messageId` in the target's topic: the only messages a `reply_to` may name. */
   checkIsAgentMessage(target: TTarget, messageId: number): boolean;
   /** Put messages that just landed on that record, attachments too. One that cannot be written is logged and never fails the send. */
   recordAgentMessages(target: TTarget, messageIds: readonly number[]): Promise<void>;
-  /**
-   * Drop the topic's tool status frame before the messages are posted, as real output does: otherwise it would sit just above the
-   * messages (above a pinned answer) until the agent's next output (TGC-43 #7). On Claude it is the «🔧 <this tool>» line of the call
-   * itself; OpenCode shows none for a send tool, so there it is an earlier tool's line or the «❌» of a send that failed. Called after the landing, so a frame that waited for the landing is dropped too. Resolves once no frame can appear
-   * above the messages any more; must not reject.
-   */
-  dropToolStatus(target: TTarget): Promise<void>;
 }
 
 /**
@@ -179,6 +168,14 @@ type NormalizedMessageItem =
 
 /** A validated item ready to deliver — {@link NormalizedMessageItem} minus the fatal `invalid` case. */
 type DeliverableMessageItem = Exclude<NormalizedMessageItem, { kind: 'invalid' }>;
+
+/** One call whose items and target are checked: what is left to do is to post it. */
+interface CheckedBatch<TTarget> extends Omit<SendMessagesToThreadOptions, 'messages' | 'timeLimit'> {
+  threadKey: string;
+  target: TTarget;
+  normalized: DeliverableMessageItem[];
+  timeLimit: SendTimeLimit;
+}
 
 /**
  * @description One message of a batch that did not land: `failed` (with why, and how often it was sent) or `unknown` (with
@@ -308,11 +305,12 @@ function formatUndeliveredLine(message: UndeliveredMessage): string {
 /**
  * @description Send one message, and once more when it failed for a reason that may pass ({@link maxMessageSendAttempts}). An
  * exception nobody expected says nothing about where the message is, so it is `unknown`: it must neither stop the batch nor
- * invite a second copy. An upload rejects when the call is cancelled, which is `cancelled`.
+ * invite a second copy. An upload rejects when the call is cancelled, which is `cancelled`. `noteAttemptEnd` hears the end of each try.
  */
 async function sendWithRetry(
   send: () => Promise<MessageSendOutcome>,
   signal: AbortSignal | undefined,
+  noteAttemptEnd: () => void,
 ): Promise<{ outcome: MessageSendOutcome; attempts: number }> {
   const sendOnce = async (): Promise<MessageSendOutcome> => {
     try {
@@ -320,6 +318,8 @@ async function sendWithRetry(
     } catch (error) {
       if (checkIsAbortError(error)) return { kind: 'cancelled' };
       return { kind: 'unknown', reason: error instanceof Error ? error.message : String(error) };
+    } finally {
+      noteAttemptEnd();
     }
   };
   let attempts = 1;
@@ -354,9 +354,8 @@ async function sendWithRetry(
  * stops, takes back what has not left, and names every item it did not send. That is a partial delivery, not a cancellation: the
  * agent reads it and sends the rest in another call.
  *
- * The agent's streamed text lands first ({@link SendMessagesToThreadDeps.landStreamedOutput}), then the topic's tool status
- * frame is dropped ({@link SendMessagesToThreadDeps.dropToolStatus}): the messages are the last thing the agent has written when they
- * are posted, so they are posted last — the answer of `answer_request` rides this sender too.
+ * The whole batch is posted in its turn ({@link SendMessagesToThreadDeps.postInTurn}): the messages are the last thing the agent has
+ * written when they are posted, so they are posted last — the answer of `answer_request` rides this sender too.
  *
  * Items are validated up front (an all-empty object → error, nothing sent) so
  * the service mirrors the MCP schema's all-or-nothing rejection. Failure is NOT
@@ -369,7 +368,7 @@ async function sendWithRetry(
 export function createSendMessagesToThread<TTarget>(
   deps: SendMessagesToThreadDeps<TTarget>,
 ): SendMessagesToThread {
-  return async (threadKey, { messages, authorizedWorkDir, origin, replyToMessageId, timeLimit = startSendTimeLimit(undefined, undefined) }) => {
+  return async (threadKey, { messages, timeLimit = startSendTimeLimit(undefined, undefined), ...options }) => {
     const normalized: DeliverableMessageItem[] = [];
     for (const rawItem of messages) {
       const item = normalizeDiscreteMessageItem(rawItem);
@@ -380,10 +379,15 @@ export function createSendMessagesToThread<TTarget>(
     const resolved = deps.resolveTarget(threadKey);
     if (!resolved.ok) return { ok: false, error: resolved.error };
     const { target } = resolved;
-    const { signal } = timeLimit;
-    await Promise.race([landStreamedOutputWithinLimit(() => deps.landStreamedOutput(target), threadKey), waitForAbort(signal)]);
-    await Promise.race([deps.dropToolStatus(target), waitForAbort(signal)]);
+    return deps.postInTurn(target, timeLimit.signal, (turn) => postBatch({ ...options, threadKey, target, normalized, timeLimit }, turn));
+  };
 
+  /** Post the checked items of one call, in its turn. */
+  async function postBatch(
+    { threadKey, target, normalized, authorizedWorkDir, origin, replyToMessageId, timeLimit }: CheckedBatch<TTarget>,
+    { noteProgress }: ToolSendTurn,
+  ): Promise<SendMessagesToThreadResult> {
+    const { signal } = timeLimit;
     let attempted = 0;
     let landed = 0;
     const deliveredKinds: SentKind[] = [];
@@ -508,7 +512,7 @@ export function createSendMessagesToThread<TTarget>(
         const isNeverStarted = signal?.aborted === true;
         const settled = isNeverStarted
           ? { outcome: { kind: 'cancelled' as const }, attempts: 0 }
-          : await timeLimit.settleInTime(sendWithRetry(message.send, signal));
+          : await timeLimit.settleInTime(sendWithRetry(message.send, signal, noteProgress));
         const { outcome, attempts } = settled === sendNotSettled
           ? { outcome: { kind: 'unknown' as const, reason: notSettledReason }, attempts: 1 }
           : settled;
@@ -557,5 +561,5 @@ export function createSendMessagesToThread<TTarget>(
     }
 
     return buildResult();
-  };
+  }
 }

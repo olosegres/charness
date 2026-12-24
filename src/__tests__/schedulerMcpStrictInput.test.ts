@@ -34,6 +34,7 @@ import { createSendFilesToThread } from '../utils/fileSendService';
 import { createSendMessagesToThread } from '../utils/messageSendService';
 import { createFileSendTestRecorderGateway, type RecordedFileSendGatewayCall } from './fileSendTestRecorder';
 import { createPngBytes } from './imageFixtures';
+import { postAtOnce } from './postAtOnce';
 import { removeStoreFolder } from './stateStoreTestKit';
 
 const secret = 'c'.repeat(64);
@@ -112,10 +113,9 @@ async function startFixture(): Promise<Fixture> {
     splitMessage,
     maxMessageLength,
     measureRendered: (chunk) => chunk.length,
-    landStreamedOutput: async () => {},
+    postInTurn: postAtOnce,
     checkIsAgentMessage: (_target, messageId) => messageId !== foreignMessageId,
     recordAgentMessages: async () => {},
-    dropToolStatus: async () => {},
   });
   const deps: SchedulerMcpDeps = {
     store,

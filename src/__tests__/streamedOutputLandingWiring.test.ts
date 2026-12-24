@@ -39,20 +39,22 @@ test('every wait of a post on the streamed text goes through the landing limit',
   const bareLandings = getCodeLines(botSource).filter((line) => line.includes('await getOutboundFor(key).finalize(key)'));
   assert.equal(bareLandings.length, 1, bareLandings.join('\n'));
   assert.match(getFunctionBody('landStreamedOutputOfThread'), /await getOutboundFor\(key\)\.finalize\(key\);/);
-  // Its callers: the question path wraps it; `send_messages_to_user` and the answer get it as their port, which
-  // `sendMessagesToThread` wraps (`utils/messageSendService.ts`), and `send_file_to_user` as its own, which `deliverFile` wraps
-  // (`connectors/telegram/outbound.ts`).
+  // Its callers: the question path wraps it; the tool sends — `send_messages_to_user`, the answer, `send_file_to_user` — get it as the
+  // port of the one line they stand in, which wraps it (`utils/toolSendLine.ts`).
   const callers = getCodeLines(botSource).filter((line) => line.includes('landStreamedOutputOfThread') && !line.includes('async function landStreamedOutputOfThread'));
   assert.deepEqual(callers.map((line) => line.trim()), [
-    'landStreamedOutput: (key) => landStreamedOutputOfThread(key),',
     'const streamedOutputLanding = landStreamedOutputWithinLimit(() => landStreamedOutputOfThread(key), keyToString(key));',
     'landStreamedOutput: landStreamedOutputOfThread,',
   ]);
-  const messageSendSource = fs.readFileSync(path.join(__dirname, '..', 'utils', 'messageSendService.ts'), 'utf8');
+  const lineSource = fs.readFileSync(path.join(__dirname, '..', 'utils', 'toolSendLine.ts'), 'utf8');
+  assert.match(lineSource, /const landing = landStreamedOutputWithinLimit\(\(\) => deps\.landStreamedOutput\(target\), conversation\);/);
+  assert.equal(getCodeLines(lineSource).filter((line) => line.includes('deps.landStreamedOutput(')).length, 1);
   // The landing limit, and the time of the agent's call, whichever ends first.
-  assert.match(messageSendSource, /await Promise\.race\(\[landStreamedOutputWithinLimit\(\(\) => deps\.landStreamedOutput\(target\), threadKey\), waitForAbort\(signal\)\]\);/);
-  assert.equal(getCodeLines(messageSendSource).filter((line) => line.includes('deps.landStreamedOutput(')).length, 1);
-  const outboundSource = fs.readFileSync(path.join(__dirname, '..', 'connectors', 'telegram', 'outbound.ts'), 'utf8');
-  assert.match(outboundSource, /landStreamedOutputWithinLimit\(\(\) => deps\.landStreamedOutput\(key\), conversation\)/);
-  assert.equal(getCodeLines(outboundSource).filter((line) => line.includes('deps.landStreamedOutput(')).length, 1);
+  assert.match(lineSource, /await Promise\.race\(\[Promise\.all\(\[landing, earlierTurns\]\), callEnd\]\);/);
+});
+
+test('files, messages and answers stand in ONE line per topic: both senders get the same one', () => {
+  assert.equal(botSource.match(/createToolSendLine</g)?.length, 1);
+  assert.match(botSource, /\n {2}postInTurn: \(key, signal, post\) => postInToolSendTurn\(key, signal, post\),\n/, 'the files');
+  assert.match(botSource, /\n {2}postInTurn: postInToolSendTurn,\n/, 'the messages, and the answers on top of them');
 });

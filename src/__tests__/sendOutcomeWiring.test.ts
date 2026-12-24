@@ -77,8 +77,7 @@ test('a send asked to reply carries the reply parameters in both of its attempts
 
 test('the topic\'s tool status frame goes before what a send tool posts, a waiting one and a posted one alike', () => {
   assert.match(getFunctionBody('dropToolStatusOfThread'), /supersedeStatusFrames\(key\);\n\s*await deleteStatusMessage\(key\)/);
-  assert.match(botSource, /\n {2}dropToolStatus: dropToolStatusOfThread,\n/, 'the messages');
-  assert.match(botSource, /\n {2}dropToolStatus: \(key\) => dropToolStatusOfThread\(key\),\n/, 'the files');
+  assert.match(botSource, /\n {2}dropToolStatus: dropToolStatusOfThread,\n/, 'the one line of files, messages and answers');
   // One that waits for its turn in the send queue is taken back, one on its way is waited for (`statusFrameSend.test.ts`).
   assert.match(getFunctionBody('deleteStatusMessage'), /const frameSendOver = takeBackStatusFrameSend\(s\);\n\s*if \(s\.statusMessageId === null\) return frameSendOver;/);
   assert.match(botSource, /return runStatusFrameSend\(getThreadMessageState\(key\), \(signal\) => postStatusFrame\(key, status, signal\)\);/);

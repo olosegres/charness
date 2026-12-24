@@ -25,6 +25,8 @@
  *     the topic shows follows it
  *   → (TGC-58) it writes a line and sends files at once, twice in a row and then two calls together: every album stands under the text
  *     written before it (which the bot still batches when the call comes), the albums in the order of their calls
+ *   → (TGC-58) with a tool's status line up it calls two sends together — a file and messages, a file and an answer to the request, in
+ *     both orders: the topic shows them in the order of the calls, a call of two messages whole before the file after it
  *   → (TGC-58) a send fails and its retry goes to another topic, so nothing is posted here: the «❌» of the failure leaves this topic
  *
  * Every "no reminder" is read after the next plain message reached the server: a reminder is posted at the turn's idle, ahead of it.
@@ -80,6 +82,10 @@ const sendMessagesAgentToolName = `${schedulerMcpServerName}_send_messages_to_us
 const sendFileToolName = 'send_file_to_user';
 /** Three albums of two images each (the fake Bot API takes photo albums), in the project folder; each named after its place. */
 const albums = [['first-a.png', 'first-b.png'], ['second-a.png', 'second-b.png'], ['third-a.png', 'third-b.png']] as const;
+const sendMessagesToolName = 'send_messages_to_user';
+const answerRequestToolName = 'answer_request';
+/** How long the delete of a status line stays unanswered: the second of two calls made together reaches the bot meanwhile. */
+const statusDeleteHoldMs = 2000;
 const sendFailureText = 'this folder has 2 bound threads; pass threadKey';
 /** What the bot logs for each idle it handles, and for the «Aborted» error of an abort it issued. */
 const sessionIdleLogLine = '[OpenCode] Session idle';
@@ -386,6 +392,45 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     assert.deepEqual(shownIds, [...shownIds].sort((left, right) => left - right), 'the topic reads in the order the agent worked');
     assert.equal(new Set(shownIds).size, shownIds.length, 'no text was appended to one above an album');
     await idleAndWait(sessionId);
+  });
+
+  it('sends called together while a status line is up reach the topic in the order of the calls: files, messages and answers', async () => {
+    await topic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
+    const sessionId = getTopicSessionId();
+    await sendPrompt('OC-24b show and explain');
+    const requestId = /\[Request (req_\w+)/.exec(fakeOpenCode.prompts.find((prompt) => prompt.text.includes('OC-24b'))?.text ?? '')?.[1];
+    assert.ok(requestId, 'the prompt carries a request header');
+    fakeOpenCode.emitSessionBusy(sessionId);
+
+    const callTool = (toolName: string, args: Record<string, unknown>) => fakeOpenCode.callMcpTool(sessionId, schedulerMcpServerName, toolName, args);
+    const sendFile = (caption: string) => () => callTool(sendFileToolName, { paths: albums[0], caption });
+    const sendTexts = (...messages: string[]) => () => callTool(sendMessagesToolName, { messages });
+    const sendAnswer = (kind: string, body: string) => () => callTool(answerRequestToolName, { requestId, kind, body });
+    const pairs = [
+      { label: 'file, message', calls: [sendFile('P1 file'), sendTexts('P1 message')], shown: ['P1 file', 'P1 message'] },
+      { label: 'messages, file', calls: [sendTexts('P2 message one', 'P2 message two'), sendFile('P2 file')], shown: ['P2 message one', 'P2 message two', 'P2 file'] },
+      { label: 'answer, file', calls: [sendAnswer('progress', 'P3 answer'), sendFile('P3 file')], shown: ['P3 answer', 'P3 file'] },
+      { label: 'file, answer', calls: [sendFile('P4 file'), sendAnswer('final', 'P4 answer')], shown: ['P4 file', 'P4 answer'] },
+    ];
+    for (const [index, { label, calls: [callFirst, callSecond], shown }] of pairs.entries()) {
+      const statusTitle = `Check number ${index + 1}`;
+      fakeOpenCode.emitToolPart(sessionId, `msg_OC-24b_${index}`, 'bash', { status: 'completed', title: statusTitle });
+      const statusLine = await topic.waitForMessage(`the status line before «${label}»`, (message) => message.text.includes(statusTitle));
+      const checkIsItsDelete = (payload: Record<string, unknown>): boolean => Number(payload.message_id) === statusLine.message_id;
+      fakeTelegram.holdNextResponse('deleteMessage', statusDeleteHoldMs, checkIsItsDelete);
+      const first = callFirst();
+      await getCharness().waitFor(`the first call of «${label}» to delete the status line`, replyTimeoutMs, () => fakeTelegram.listCalls('deleteMessage').some((call) => checkIsItsDelete(call.payload)));
+      const outcomes = await Promise.all([first, callSecond()]);
+      assert.deepEqual(outcomes.filter((outcome) => outcome.startsWith('error')), [], `every call of «${label}» delivered`);
+      fakeOpenCode.emitToolStepFinished(sessionId, `msg_OC-24b_${index}`);
+      const shownNow = topic.listMessages()
+        .map((message) => ({ id: message.message_id, text: message.caption ?? message.text }))
+        .filter(({ text }) => shown.includes(text))
+        .sort((left, right) => left.id - right.id);
+      assert.deepEqual(shownNow.map(({ text }) => text), shown, `«${label}» in the order of the calls`);
+    }
+    await idleAndWait(sessionId);
+    await topic.sendAndAwaitReply('/verbosity stream', 'This topic shows: Stream only');
   });
 
   it('a failed send whose retry posted nothing here: its «❌» leaves the topic', async () => {

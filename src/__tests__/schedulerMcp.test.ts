@@ -87,6 +87,7 @@ import {
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { holdPort } from './e2e/isolatedCharness';
 import { createPngBytes } from './imageFixtures';
+import { postAtOnce } from './postAtOnce';
 import { telegramPhotoMaxSidePx } from '../utils/fileSendPlan';
 import { formatLocalDateAndClock } from '../utils/localClock';
 import {
@@ -2041,10 +2042,9 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       splitMessage,
       maxMessageLength: 4_096,
       measureRendered: (message) => message.length,
-      landStreamedOutput: async () => {},
+      postInTurn: postAtOnce,
       checkIsAgentMessage: () => true,
       recordAgentMessages: async () => {},
-      dropToolStatus: async () => {},
     });
     const token = buildSchedulerMcpToken(secret, { kind: 'dir', directory: fixture.fileWorkDir });
     const client = await buildClient(fixture.handle.port, token);
@@ -2090,10 +2090,9 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       splitMessage,
       maxMessageLength: 4_096,
       measureRendered: (message) => message.length,
-      landStreamedOutput: async () => {},
+      postInTurn: postAtOnce,
       checkIsAgentMessage: (target, messageId) => target === threadAKey && messageId === questionId,
       recordAgentMessages: async () => {},
-      dropToolStatus: async () => {},
     });
     const client = await buildClient(fixture.handle.port, buildSchedulerMcpToken(secret, { kind: 'dir', directory: fixture.fileWorkDir }));
     const remind = async (threadKey: string): Promise<string> =>
@@ -2370,10 +2369,9 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
         splitMessage: (text) => [text],
         maxMessageLength: 4096,
         measureRendered: (chunk) => chunk.length,
-        landStreamedOutput: async () => {},
+        postInTurn: postAtOnce,
         checkIsAgentMessage: () => true,
         recordAgentMessages: async () => {},
-        dropToolStatus: async () => {},
       });
       try {
         const result = await callWithPatience('send_messages_to_user', { messages: ['intro', { path: 'b.png' }, 'outro'] });

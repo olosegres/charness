@@ -47,6 +47,7 @@ import {
   __setGlobalPacerForTest,
 } from '../rateLimiter';
 import { createPngBytes } from './imageFixtures';
+import { postAtOnce } from './postAtOnce';
 import { keyToString, type SessionKey } from '../sessionKey';
 import type {
   FileDescriptorSnapshot,
@@ -1334,10 +1335,9 @@ test('a server error of Telegram on a file is an unknown outcome: the gateway in
       splitMessage: (text) => [text],
       maxMessageLength: 4096,
       measureRendered: (chunk) => chunk.length,
-      landStreamedOutput: async () => {},
+      postInTurn: postAtOnce,
       checkIsAgentMessage: () => true,
       recordAgentMessages: async () => {},
-      dropToolStatus: async () => {},
     });
 
     const alone = await sendFiles('thread-key', { paths: ['clip.mp4'] });
@@ -1393,10 +1393,9 @@ test('a refusal that comes after sending stopped keeps its reason: the file was 
       splitMessage: (text) => [text],
       maxMessageLength: 4096,
       measureRendered: (chunk) => chunk.length,
-      landStreamedOutput: async () => {},
+      postInTurn: postAtOnce,
       checkIsAgentMessage: () => true,
       recordAgentMessages: async () => {},
-      dropToolStatus: async () => {},
     });
 
     assert.deepEqual(await sendFiles('thread-key', { paths: ['clip.mp4'], signal: stop.signal }), { ok: false, error: '400: Bad Request: wrong file dimensions' });

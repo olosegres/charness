@@ -33,6 +33,8 @@ import { classifyFileSendKind } from '../utils/fileSendPlan';
 import { getAbortError } from '../utils';
 import { startSendTimeLimit, uploadCutOffAdvice } from '../utils/sendTimeLimit';
 import { streamedOutputLandingLimitMs } from '../utils/streamedOutputLanding';
+import { createToolSendLine, type ToolSendLineDeps } from '../utils/toolSendLine';
+import { postAtOnce } from './postAtOnce';
 
 interface FileCall {
   threadKey: string;
@@ -52,8 +54,9 @@ interface Recorder {
   toolStatusDrops: string[];
 }
 
+/** A sender over a line of its own (`toolSendLine.ts`), as the bot wires it; the steps before a post can be overridden with the rest. */
 function createService(
-  overrides: Partial<SendMessagesToThreadDeps<string>> = {},
+  { landStreamedOutput, dropToolStatus, ...overrides }: Partial<SendMessagesToThreadDeps<string> & Omit<ToolSendLineDeps<string>, 'getConversation'>> = {},
 ): { service: ReturnType<typeof createSendMessagesToThread<string>>; recorder: Recorder } {
   const recorder: Recorder = { sent: [], targets: [], fileCalls: [], events: [], toolStatusDrops: [] };
   const defaultSendFiles: SendFilesToThread = async (threadKey, options) => {
@@ -75,10 +78,13 @@ function createService(
     splitMessage,
     maxMessageLength: 10,
     measureRendered: (chunk) => chunk.length,
-    landStreamedOutput: async () => {},
+    postInTurn: createToolSendLine<string>({
+      getConversation: (target) => target,
+      landStreamedOutput: landStreamedOutput ?? (async () => {}),
+      dropToolStatus: dropToolStatus ?? (async (target) => { recorder.toolStatusDrops.push(target); }),
+    }),
     checkIsAgentMessage: () => true,
     recordAgentMessages: async () => {},
-    dropToolStatus: async (target) => { recorder.toolStatusDrops.push(target); },
     ...overrides,
   });
   return { service, recorder };
@@ -186,10 +192,9 @@ test('cancellation between messages stops further delivery', async () => {
     splitMessage,
     maxMessageLength: 10,
     measureRendered: (chunk) => chunk.length,
-    landStreamedOutput: async () => {},
+    postInTurn: postAtOnce,
     checkIsAgentMessage: () => true,
     recordAgentMessages: async () => {},
-    dropToolStatus: async () => {},
   });
   const result = await service('-100:1', {
     messages: ['first', 'second'],

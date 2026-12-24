@@ -14,7 +14,7 @@ import { keyToString, type SessionKey } from '../../sessionKey';
 import type { OutputTransport } from '../../types';
 import type { SendFilesToThread } from '../../utils/fileSendService';
 import { landStreamedOutputWithinLimit } from '../../utils/streamedOutputLanding';
-import { waitForAbort } from '../../utils/waitForAbort';
+import type { PostInToolSendTurn } from '../../utils/toolSendLine';
 import { MAX_MESSAGE_LEN } from './messageSplit';
 import { checkNeedsOwnMessage, getDegradedContent } from '../../platform/capabilityFallback';
 import type {
@@ -103,34 +103,14 @@ export interface TelegramOutboundDeps {
   sendFiles: SendFilesToThread;
   /** Serialize a key for the string-keyed file-send service. */
   encodeKey: (key: SessionKey) => string;
-  /** Post what the agent wrote before a call it just made and the topic does not show yet, as the message sender does before its messages. */
-  landStreamedOutput: (key: SessionKey) => Promise<void>;
-  /** Take the topic's tool status line away (one still waiting is not posted); resolves once it is gone. */
-  dropToolStatus: (key: SessionKey) => Promise<void>;
+  /**
+   * Run a file call in its turn of the topic's tool sends (`utils/toolSendLine.ts`), the same line the message sender stands in: below
+   * the text written before the call, after every earlier call and before every later one.
+   */
+  postInTurn: PostInToolSendTurn<SessionKey>;
 }
 
 export function createTelegramConnectorOutbound(deps: TelegramOutboundDeps): ConnectorOutbound {
-  /** Per conversation, when its latest file call may post; gone once that is over. */
-  const filePlaces = new Map<string, Promise<void>>();
-
-  /**
-   * @description Resolves (never rejects) once a file call may post into `key`: the text written before the call is in the topic, its
-   * status line is gone, and every earlier file call of the topic got that far. The last part keeps the files of parallel calls in the
-   * order of the calls: only the first has a line to delete, and the next would overtake it during that round trip. Each call lands the
-   * text at once, not after the call before it, so a stuck landing holds them all for one landing limit, not for one each.
-   */
-  function waitForFilePlace(key: SessionKey): Promise<void> {
-    const conversation = keyToString(key);
-    const ownPlace = landStreamedOutputWithinLimit(() => deps.landStreamedOutput(key), conversation)
-      .then(() => deps.dropToolStatus(key))
-      .catch((error) => console.warn(`[Bot] the status line above a file of ${conversation} stays:`, error instanceof Error ? error.message : error));
-    const place = Promise.all([filePlaces.get(conversation), ownPlace]).then(() => {
-      if (filePlaces.get(conversation) === place) filePlaces.delete(conversation);
-    });
-    filePlaces.set(conversation, place);
-    return place;
-  }
-
   /**
    * A message the core wants kept prominent (a question) must NOT ride the
    * coalescing output cursor: it needs its own id to pin and to reply to. Land
@@ -164,10 +144,9 @@ export function createTelegramConnectorOutbound(deps: TelegramOutboundDeps): Con
       deps.getOutputTransport().deliverOutput(key, deliverable.text, hints);
     },
 
-    async deliverFile(key: SessionKey, request: OutboundFileRequest): Promise<OutboundFileResult> {
-      // A call whose time ran out meanwhile goes on to the file service, which refuses it in its own words.
-      await Promise.race([waitForFilePlace(key), waitForAbort(request.signal)]);
-      return deps.sendFiles(deps.encodeKey(key), request);
+    deliverFile(key: SessionKey, request: OutboundFileRequest): Promise<OutboundFileResult> {
+      // A call whose time ran out while it waited goes on to the file service, which refuses it in its own words.
+      return deps.postInTurn(key, request.signal, () => deps.sendFiles(deps.encodeKey(key), request));
     },
 
     setActivity(key: SessionKey, activity: ActivityState): void {

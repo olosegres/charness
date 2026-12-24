@@ -24,6 +24,7 @@ import type { SendFilesToThreadOptions, SendFilesToThreadResult } from '../utils
 import { MAX_MESSAGE_LEN } from '../connectors/telegram/messageSplit';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { streamedOutputLandingLimitMs } from '../utils/streamedOutputLanding';
+import { createToolSendLine, type ToolSendLineDeps } from '../utils/toolSendLine';
 import {
   buildOptionsKeyboard,
   createTelegramConnectorOutbound,
@@ -44,8 +45,11 @@ interface Recorder {
   files: { threadKeyString: string; request: SendFilesToThreadOptions }[];
 }
 
+/** What a file call does before it posts, overridden with the other primitives: the line of tool sends is the real one. */
+type TurnSteps = Partial<Omit<ToolSendLineDeps<SessionKey>, 'getConversation'>>;
+
 function makeOutbound(
-  overrides: Partial<TelegramOutboundDeps> = {},
+  { landStreamedOutput = async () => {}, dropToolStatus = async () => {}, ...overrides }: Partial<TelegramOutboundDeps> & TurnSteps = {},
   transportOverrides: Partial<OutputTransport> = {},
 ) {
   const recorder: Recorder = {
@@ -95,8 +99,7 @@ function makeOutbound(
       return { ok: true, summary: 'sent 1 file', sentKinds: ['document'] } satisfies SendFilesToThreadResult;
     },
     encodeKey: keyToString,
-    landStreamedOutput: async () => {},
-    dropToolStatus: async () => {},
+    postInTurn: createToolSendLine<SessionKey>({ getConversation: keyToString, landStreamedOutput, dropToolStatus }),
     ...overrides,
   });
 
@@ -296,7 +299,7 @@ function settlePromises(): Promise<void> {
 }
 
 /** An outbound whose file sends, landings and dropped status lines go into one log, in order. */
-function makeFileOutbound(overrides: Partial<TelegramOutboundDeps> = {}) {
+function makeFileOutbound(overrides: Partial<TelegramOutboundDeps> & TurnSteps = {}) {
   const events: string[] = [];
   const { outbound } = makeOutbound({
     landStreamedOutput: async () => { events.push('text landed'); },

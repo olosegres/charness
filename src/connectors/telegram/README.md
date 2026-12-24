@@ -235,15 +235,22 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   separate records. An answer is the LAST message of its turn: the shared message sender
   (`utils/messageSendService.ts`, also behind `send_messages_to_user`) lands the text the agent streamed ahead of
   it — still unread in the CLI's output, in the adapter's batch window (`flushPendingOutput`), in the 3 s output
-  debounce or already going out — before it posts (`landStreamedOutput`); a landing that fails, or that has not
+  debounce or already going out — before it posts (`landStreamedOutput` of `utils/toolSendLine.ts`); a landing that fails, or that has not
   ended after `streamedOutputLandingLimitMs`, never holds the messages back. Then the topic's tool status line goes
   (`dropToolStatus`) — on Claude the «🔧» of the send's own call; on OpenCode, whose send tools show none, an earlier tool's line or the
   «❌» of a send that failed —, so no status line stands between the text and a pinned answer: a frame still waiting for its turn in the send
   queue is never posted (nor is a waiting edit of one on screen made), one on its way is deleted before the messages go out, which then
   leave one send later (`utils/statusFrameSend.ts`). None follows the answer either: OpenCode's adapter shows no status for a send
   that worked, and takes back the «❌» a retry to another topic would leave (`src/adapters/README.md`). A file (`outbound.ts`
-  `deliverFile`, behind `send_file_to_user`) goes the same way — the text written before it, the status line, then the file — and the
-  files of parallel calls keep the order of the calls. An answer with `reply_to` is a reply to that message of the agent's (§ Send pacing
+  `deliverFile`, behind `send_file_to_user`) goes the same way: the text written before it, the status line, then the file.
+- **Calls made together keep their order** (`utils/toolSendLine.ts`): files, messages and answers stand in ONE line per topic — the topic
+  they are sent TO —, and a call is posted whole (every message of a batch, every part of a long answer, a message sent again) before the
+  next one starts. The streamed text is landed when a call is made, not in its turn, so a stuck landing costs all waiting calls one limit.
+  The turn passes on when the call is over, at once when the agent's client gives up on it or its time runs out, and after
+  `toolSendTurnLimitMs` (90 s) in which nothing of it got done. A waiting call's own time runs: it answers before its client gives up and
+  names what it did not send. The agent's text, statuses and questions do not stand in the line, and the line only orders what enters the
+  topic's send queue (§ Send pacing), so a landing that posts there never waits for a send.
+- An answer with `reply_to` is a reply to that message of the agent's (§ Send pacing
   says how the link can be lost); the sink returns how it ended as `replyOutcome`.
 
 ## Topic status marks (`topicIndicator.ts`)

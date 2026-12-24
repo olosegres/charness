@@ -342,6 +342,7 @@ import { getCompactSelfReviewFlagDirs } from './utils/compactSelfReviewFlags';
 import { resolveOpenCodeGlobalPluginDir } from './utils/openCodeCompactPlugin';
 import { createSendFilesToThread } from './utils/fileSendService';
 import { createSendMessagesToThread } from './utils/messageSendService';
+import { createToolSendLine } from './utils/toolSendLine';
 import { createTelegramFileSendGateway } from './connectors/telegram/fileSendGateway';
 import { getStatusFlushAction } from './utils/statusFlushDecision';
 import { formatOpenCodeAccountDetail } from './utils/accountsScreenPlan';
@@ -1017,8 +1018,7 @@ const telegramOutbound = createTelegramConnectorOutbound({
   },
   sendFiles: (threadKeyString, request) => sendFilesToThread(threadKeyString, request),
   encodeKey: keyToString,
-  landStreamedOutput: (key) => landStreamedOutputOfThread(key),
-  dropToolStatus: (key) => dropToolStatusOfThread(key),
+  postInTurn: (key, signal, post) => postInToolSendTurn(key, signal, post),
 });
 
 /**
@@ -18390,7 +18390,7 @@ async function recordSentMediaGroup(key: SessionKey, sent: readonly Message[]): 
 /**
  * @description Land what the agent streamed before a call it just made — the text its backend still batches (or has written and
  * the bot has not read yet) and the output the topic still debounces or is sending — so what the call posts lands BELOW it.
- * The sender of `answer_request` and `send_messages_to_user`, the file sender and the question path run it first.
+ * The line of the tool sends ({@link postInToolSendTurn}: files, messages, answers) and the question path run it first.
  */
 async function landStreamedOutputOfThread(key: SessionKey): Promise<void> {
   // The text may still sit in the adapter's own batch window (or unread in its output log): it has to reach the output queue
@@ -18417,6 +18417,13 @@ async function dropToolStatusOfThread(key: SessionKey): Promise<void> {
   await deleteStatusMessage(key).catch(() => {});
 }
 
+/** The one line per topic of `send_file_to_user`, `send_messages_to_user` and `answer_request`: they reach it in the order of the calls. */
+const postInToolSendTurn = createToolSendLine<SessionKey>({
+  getConversation: keyToString,
+  landStreamedOutput: landStreamedOutputOfThread,
+  dropToolStatus: dropToolStatusOfThread,
+});
+
 /**
  * Discrete-message sender behind `send_messages_to_user`. Each message is sent as
  * its OWN permanent message through `replyChunkWithFallback` (HTML-first with a
@@ -18442,8 +18449,7 @@ const sendMessagesToThread = createSendMessagesToThread<SessionKey>({
   splitMessage,
   maxMessageLength: MAX_MESSAGE_LEN,
   measureRendered: (chunk) => renderAgentHtml(chunk).length,
-  landStreamedOutput: landStreamedOutputOfThread,
-  dropToolStatus: dropToolStatusOfThread,
+  postInTurn: postInToolSendTurn,
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
