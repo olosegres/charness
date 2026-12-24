@@ -14,7 +14,7 @@ import {
   buildUnknownKeysMessage,
   createStrictToolInput,
   findClosestKey,
-  getUnknownKeysMessageOfUnion,
+  getUnionRefusalMessage,
   runWithRefusalLogging,
 } from '../scheduler/strictToolInput';
 
@@ -142,7 +142,7 @@ describe('createStrictToolInput', () => {
   it('closes a nested object and lifts its message out of a union', () => {
     const item = createStrictToolInput({ text: z.string().optional(), path: z.string().optional() });
     const batch = createStrictToolInput({
-      messages: z.array(z.union([z.string(), item], { error: getUnknownKeysMessageOfUnion })),
+      messages: z.array(z.union([z.string(), item], { error: getUnionRefusalMessage })),
     });
     const result = batch.safeParse({ messages: ['fine', { text: 'x', filePath: 'a.png' }] });
     assert.equal(result.success, false);
@@ -153,23 +153,26 @@ describe('createStrictToolInput', () => {
     assert.deepEqual(result.error?.issues[0].path, ['messages', 1]);
   });
 
-  it('leaves a union failure with no unknown key to its default message', () => {
+  it('a union no member of which fits at all says what each member takes', () => {
     const batch = createStrictToolInput({
-      messages: z.array(z.union([z.string(), z.number()], { error: getUnknownKeysMessageOfUnion })),
+      messages: z.array(z.union([z.string(), z.number()], { error: getUnionRefusalMessage })),
     });
     const result = batch.safeParse({ messages: [true] });
     assert.equal(result.success, false);
-    assert.equal(result.error?.issues[0].message, 'Invalid input');
+    assert.equal(
+      result.error?.issues[0].message,
+      'Invalid input: expected string, received boolean\nInvalid input: expected number, received boolean',
+    );
   });
 });
 
 describe('the diagnostic line for a refused call', () => {
   const input = createStrictToolInput({ name: z.string(), count: z.number().optional() });
 
-  /** The lines logged while `input` parses `value` inside a refusal-logging context for `toolName`. */
+  /** The lines logged while `input` refuses `value` inside a refusal-logging context for `toolName`. The error is read there, as the SDK does: zod runs an error callback only then. */
   function collectRefusalLines(value: object, toolName = 'some_tool'): string[] {
     const lines: string[] = [];
-    runWithRefusalLogging({ toolName, log: (line) => lines.push(line) }, () => input.safeParse(value));
+    runWithRefusalLogging({ toolName, log: (line) => lines.push(line) }, () => input.safeParse(value).error);
     return lines;
   }
 
@@ -181,10 +184,10 @@ describe('the diagnostic line for a refused call', () => {
 
   it('logs once for an unknown key inside a nested object, naming the tool whose call it was', () => {
     const batch = createStrictToolInput({
-      messages: z.array(z.union([z.string(), createStrictToolInput({ path: z.string().optional() })], { error: getUnknownKeysMessageOfUnion })),
+      messages: z.array(z.union([z.string(), createStrictToolInput({ path: z.string().optional() })], { error: getUnionRefusalMessage })),
     });
     const lines: string[] = [];
-    runWithRefusalLogging({ toolName: 'send_things', log: (line) => lines.push(line) }, () => batch.safeParse({ messages: ['ok', { filePath: 'a.png' }] }));
+    runWithRefusalLogging({ toolName: 'send_things', log: (line) => lines.push(line) }, () => batch.safeParse({ messages: ['ok', { filePath: 'a.png' }] }).error);
     assert.deepEqual(lines, ['[scheduler-mcp] send_things refused a call: unknown key(s) ["filePath"]']);
   });
 
@@ -195,7 +198,9 @@ describe('the diagnostic line for a refused call', () => {
   });
 
   it('logs nothing outside a refusal-logging context', () => {
-    assert.equal(input.safeParse({ name: 'a', coutn: 2 }).success, false);
+    const lines = collectRefusalLines({ name: 'a', coutn: 2 });
+    assert.equal(input.safeParse({ name: 'a', coutn: 2 }).error?.issues.length, 1);
+    assert.equal(lines.length, 1, 'only the refusal inside the context is logged');
   });
 
   it('keeps the line to one bounded line whatever the agent put in the keys', () => {
@@ -209,8 +214,13 @@ describe('the diagnostic line for a refused call', () => {
   });
 
   it('a logger that throws does not turn the refusal into another failure', () => {
-    const result = runWithRefusalLogging({ toolName: 'some_tool', log: () => { throw new Error('disk full'); } }, () => input.safeParse({ name: 'a', coutn: 2 }));
-    assert.equal(result.success, false);
-    assert.equal(result.error?.issues[0].message, 'unknown key `coutn` — did you mean `count`? Allowed: name, count.');
+    let logCallCount = 0;
+    const log = (): void => {
+      logCallCount += 1;
+      throw new Error('disk full');
+    };
+    const error = runWithRefusalLogging({ toolName: 'some_tool', log }, () => input.safeParse({ name: 'a', coutn: 2 }).error);
+    assert.equal(logCallCount, 1);
+    assert.equal(error?.issues[0].message, 'unknown key `coutn` — did you mean `count`? Allowed: name, count.');
   });
 });

@@ -49,7 +49,7 @@ import {
 import { checkIsCheckSchedule, checkIsReminderSchedule } from './deliveryKind';
 import { checkTimeoutSecondsDescription, getScheduleToolWording, isUserRequestedDescription, type ScheduleToolPlatform, type ScheduleToolWording, watchPromiseRule } from './scheduleToolWording';
 import { describePhrasedSchedule, describeSchedule, validateScheduleSpec } from './recurrence';
-import { createStrictToolInput, getUnknownKeysMessageOfUnion, runWithRefusalLogging, type StrictToolInput } from './strictToolInput';
+import { createStrictToolInput, getUnionRefusalMessage, runWithRefusalLogging, type StrictToolInput } from './strictToolInput';
 import { createScheduleForThread } from './store';
 import { removeScheduleCompletely } from './scheduleRemoval';
 import { checkIsWorkerWatch, getWorkerWatchRunDir, workerWatchStatusEveryMinutes } from './workerWatch';
@@ -402,6 +402,11 @@ export function buildMcpServerInstructions(platform: PlatformId | null, offered:
 /** Max characters of a free-text job name / prompt accepted by a tool (defensive bound). */
 const maxNameLength = 200;
 const maxPromptLength = 8000;
+/**
+ * The most array elements and object keys a tool call's arguments may hold; the SDK sets no limit by itself, so one call could
+ * exhaust the bot's memory while it is checked. The largest valid call holds a few hundred.
+ */
+export const maxToolInputElements = 10_000;
 
 // ─── scope + token ───────────────────────────────────────────────────
 
@@ -1045,7 +1050,7 @@ const sendMessageShape = {
     .preprocess(
       coerceJsonArrayArg,
       z
-        .array(z.union([z.string().min(1), sendMessageItemObjectSchema], { error: getUnknownKeysMessageOfUnion }))
+        .array(z.union([z.string().min(1), sendMessageItemObjectSchema], { error: getUnionRefusalMessage }))
         .min(1)
         .max(maxDiscreteMessages),
     )
@@ -2097,7 +2102,10 @@ function buildRequestServer(
   const platform = getSchedulerScopePlatform(scope);
   const server = new McpServer(
     { name: mcpServerName, version: mcpServerVersion },
-    { instructions: buildMcpServerInstructions(platform, getOptionalBotTools(deps), checkIsBotSkillsEnabledForScope(deps, scope)) },
+    {
+      instructions: buildMcpServerInstructions(platform, getOptionalBotTools(deps), checkIsBotSkillsEnabledForScope(deps, scope)),
+      maxToolInputElements,
+    },
   );
   registerBotTools(server, deps, scope, platform, call);
   return server;

@@ -137,8 +137,9 @@ the scheduler's would owe an answer nobody asked for.
   tool built on a raw shape does not compile. The SDK wraps a raw shape in a STRIPPING object — a misnamed key
   (`filePath` for `path`) vanished before the handler ran and the call still answered "delivered". An unknown key is now
   a tool error naming it, hinting at the nearest allowed key and listing the allowed ones; an object nested in an array
-  item is built with `createStrictToolInput` too, and a union around it takes `getUnknownKeysMessageOfUnion` as its
-  `error` so zod's bare "Invalid input" carries that message. The SDK refuses a call's input before any
+  item is built with `createStrictToolInput` too, and a union around it takes `getUnionRefusalMessage` as its
+  `error` so zod's bare "Invalid input" carries that message, or names the key whose value is wrong (the SDK shows the agent only
+  the union's own message). Arguments of more than `maxToolInputElements` elements are refused unchecked. The SDK refuses a call's input before any
   code of the bot's runs, so a refusal for an unknown key is reported from inside the request: the request handler runs a
   `tools/call` under `runWithRefusalLogging` (an `AsyncLocalStorage` carrying the tool name and `deps.logDiagnostic`),
   and the strict object's error callback leaves ONE bounded line (`[scheduler-mcp] <tool> refused a call: unknown

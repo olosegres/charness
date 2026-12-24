@@ -146,9 +146,14 @@ export function createStrictToolInput<Shape extends z.ZodRawShape>(shape: Shape)
 
 /**
  * @description The `error` of a union with a strict object among its members: zod reports a failed union as a bare
- * "Invalid input" with each member's issues buried inside, so an unknown key in the object member would be lost in the
- * noise. Surfaces that member's message as the union's own; any other union failure keeps its default.
+ * "Invalid input" with each member's issues inside, and the SDK shows an agent only the union's own message. Surfaces the
+ * members' messages, one per line: an unknown key and a wrong value of a key say what to mend, so while there are any, a
+ * member that did not fit at all is left out.
  */
-export function getUnknownKeysMessageOfUnion(issue: z.core.$ZodRawIssue<z.core.$ZodIssueInvalidUnion>): string | undefined {
-  return issue.errors.flat().find((memberIssue) => memberIssue.code === 'unrecognized_keys')?.message;
+export function getUnionRefusalMessage(issue: z.core.$ZodRawIssue<z.core.$ZodIssueInvalidUnion>): string {
+  const memberIssues = issue.errors.flat();
+  const keyIssues = memberIssues.filter((memberIssue) => memberIssue.code === 'unrecognized_keys' || memberIssue.path.length > 0);
+  return (keyIssues.length > 0 ? keyIssues : memberIssues)
+    .map(({ path, message }) => (path.length > 0 ? `\`${path.join('.')}\`: ${message}` : message))
+    .join('\n');
 }

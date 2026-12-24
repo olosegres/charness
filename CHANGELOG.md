@@ -42,7 +42,7 @@
 
 **A formula, a wildcard or a pointer in an agent's text keeps its asterisks.** «19*21 = 399 is larger than 17*23 = 391» used to arrive as «1921 = 399 is larger than 1723 = 391» with the middle in bold, so the numbers were wrong. The same happened to `2 * 3 and 4 * 5`, `2**10`, `COUNT(*)`, `*.ts and *.js`, `src/*, test/*` and `char *a, *b`, in answers, headings, tables and in the questions an agent asks. Real `*emphasis*` and `**strong emphasis**` are bold as before; only `** Title **`, with a space after its first marks, and a single `*` inside a word (`un*believ*able`) now show their asterisks. A few rare texts that look exactly like emphasis still turn bold, for example `**kwargs and 2**3` or `*foo, bar*` on one line; put such text in backticks. The columns of a narrow table now line up when a cell holds an asterisk or a backtick (such a table can now be wide enough to come as a «▸» list instead), and a question no longer shows a backslash in a name like `my_file` in its title or before a «]».
 
-**An installed Charness now comes with the security fixes of the packages it is built on.** `cross-spawn` and `proxy-addr`, each with a critical advisory, are updated.
+**An installed Charness now comes with the security fixes of the packages it is built on.** `cross-spawn` and `proxy-addr`, each with a critical advisory, are updated, and so are the MCP SDK, the web server packages under it, `form-data` and `zod`. A tool call of an agent with an absurd number of values is now refused before it is checked, so it cannot stall the bot.
 
 ## 4.16.0 — 2026-12-24
 

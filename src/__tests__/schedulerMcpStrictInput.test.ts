@@ -3,7 +3,8 @@
  * them). An agent that writes `filePath` instead of `path` used to have the key dropped silently — the images never
  * arrived and the tool still said "Delivered 3 messages". Now an unknown key, at the top of a call or inside a nested
  * item, is a tool error that names the key, hints at the nearest allowed one and lists the allowed ones; no tool body
- * runs. Also covered: an empty item is refused, and the success summary says what was actually sent, per kind.
+ * runs. Also covered: a wrong value inside an item is named, a call with too many elements is refused, an empty item is refused, and
+ * the success summary says what was actually sent, per kind.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -26,12 +27,13 @@ import { splitMessage } from '../connectors/telegram/messageSplit';
 import {
   buildSchedulerMcpToken,
   createSchedulerMcpServer,
+  maxToolInputElements,
   type SchedulerMcpDeps,
   type SchedulerMcpHandle,
   type SchedulerScope,
 } from '../scheduler/mcpSurface';
 import { createSendFilesToThread } from '../utils/fileSendService';
-import { createSendMessagesToThread } from '../utils/messageSendService';
+import { createSendMessagesToThread, maxDiscreteMessages } from '../utils/messageSendService';
 import { createFileSendTestRecorderGateway, type RecordedFileSendGatewayCall } from './fileSendTestRecorder';
 import { createPngBytes } from './imageFixtures';
 import { postAtOnce } from './postAtOnce';
@@ -195,17 +197,11 @@ function getText(result: Awaited<ReturnType<Client['callTool']>>): string {
   return parsed.content.find((block) => block.type === 'text')?.text ?? '';
 }
 
-/** One entry of the issue list the SDK puts in a validation error; only what this test reads. */
-interface ValidationIssue {
-  path: Array<string | number>;
-  message: string;
-}
-
-/** The issue list inside a tool's validation error, as the agent reads it: `... for tool X: [ {issue}, ... ]`. */
-function getValidationIssues(text: string): ValidationIssue[] {
-  const listStart = text.indexOf('[\n');
-  assert.ok(listStart >= 0, `no issue list in: ${text}`);
-  return JSON.parse(text.slice(listStart));
+/** The refusals in a tool's validation error, as the agent reads them: `... for tool X: <refusal>`, one per line. */
+function getRefusals(text: string): string[] {
+  const [, refusals] = text.match(/Invalid arguments for tool \w+: ([\s\S]*)$/) ?? [];
+  assert.ok(refusals, `no refusal in: ${text}`);
+  return refusals.split('\n');
 }
 
 function writeBoundFile(name: string, contents: string | Buffer = 'bytes'): void {
@@ -287,6 +283,30 @@ describe('every bot tool refuses an unknown key', () => {
   }
 });
 
+describe('a call with an enormous number of elements', () => {
+  it('is refused before its elements are checked one by one, and no tool body runs', async () => {
+    const client = await connectTelegram();
+    const result = await client.callTool({
+      name: 'send_messages_to_user',
+      arguments: { messages: Array.from({ length: maxToolInputElements + 1 }, () => 1) },
+    });
+    const text = getText(result);
+    assert.equal(result.isError, true, text);
+    assert.ok(text.includes(`more than the maximum of ${maxToolInputElements} elements`), text);
+    assert.deepEqual(fixture.toolBodyCalls, []);
+  });
+
+  it('the largest batch the tool takes is far under that limit and goes through', async () => {
+    const client = await connectTelegram();
+    const result = await client.callTool({
+      name: 'send_messages_to_user',
+      arguments: { messages: Array.from({ length: maxDiscreteMessages }, (_, index) => ({ text: `item ${index}`, as_file: false })) },
+    });
+    assert.notEqual(result.isError, true, getText(result));
+    assert.equal(fixture.sentTextChunks.length, maxDiscreteMessages);
+  });
+});
+
 describe('send_messages_to_user', () => {
   it('an item with `filePath` instead of `path` is refused with the nearest allowed key named, and nothing is sent', async () => {
     writeBoundFile('a.png');
@@ -298,10 +318,8 @@ describe('send_messages_to_user', () => {
     const text = getText(result);
     assert.equal(result.isError, true, text);
     assert.ok(text.includes('unknown key `filePath` — did you mean `path`? Allowed: text, path, as_file'), text);
-    // The hint is the message of the issue AT the offending item, not only buried in a union branch's detail.
-    const [issue] = getValidationIssues(text);
-    assert.deepEqual(issue.path, ['messages', 0]);
-    assert.equal(issue.message, 'unknown key `filePath` — did you mean `path`? Allowed: text, path, as_file.');
+    // The hint names the offending item.
+    assert.deepEqual(getRefusals(text), ['unknown key `filePath` — did you mean `path`? Allowed: text, path, as_file. at messages[0]']);
     assert.deepEqual(fixture.toolBodyCalls, []);
     assert.deepEqual(fixture.sentTextChunks, []);
     assert.deepEqual(fixture.fileGatewayCalls, []);
@@ -317,8 +335,28 @@ describe('send_messages_to_user', () => {
     });
     const text = getText(result);
     assert.equal(result.isError, true, text);
-    const [issue] = getValidationIssues(text);
-    assert.equal(issue.message, 'unknown key `file` — did you mean `path`? Allowed: text, path, as_file.');
+    assert.deepEqual(getRefusals(text), ['unknown key `file` — did you mean `path`? Allowed: text, path, as_file. at messages[0]']);
+    assert.deepEqual(fixture.toolBodyCalls, []);
+  });
+
+  it('a wrong value inside an item is refused with the key and what it takes, beside an unknown key too', async () => {
+    const client = await connectTelegram();
+    const refuse = async (messages: unknown[]): Promise<string[]> => {
+      const result = await client.callTool({ name: 'send_messages_to_user', arguments: { messages } });
+      assert.equal(result.isError, true, getText(result));
+      return getRefusals(getText(result));
+    };
+    assert.deepEqual(await refuse(['ok', { text: 'chart one', as_file: 'yes' }]), [
+      '`as_file`: Invalid input: expected boolean, received string at messages[1]',
+    ]);
+    assert.deepEqual(await refuse([{ file: 'a.png', text: 5 }]), [
+      '`text`: Invalid input: expected string, received number',
+      'unknown key `file` — did you mean `path`? Allowed: text, path, as_file. at messages[0]',
+    ]);
+    assert.deepEqual(await refuse([5]), [
+      'Invalid input: expected string, received number',
+      'Invalid input: expected object, received number at messages[0]',
+    ]);
     assert.deepEqual(fixture.toolBodyCalls, []);
   });
 

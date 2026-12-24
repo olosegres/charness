@@ -86,16 +86,16 @@
     "test:live": "node --import tsx --import ./src/__tests__/globalTestSetup.ts --test --test-timeout=1800000 'src/__tests__/{*Live.test.ts,!(live)/**/*Live.test.ts}'"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.0",
     "abort-controller": "^3.0.0",
     "croner": "^10.0.1",
     "dotenv": "^16.4.5",
-    "form-data": "^4.0.5",
+    "form-data": "^4.0.6",
     "marklassian": "^1.2.1",
     "node-pty": "^1.0.0",
     "ssh2": "^1.17.0",
     "telegraf": "^4.16.3",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
