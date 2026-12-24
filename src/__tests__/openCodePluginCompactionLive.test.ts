@@ -12,7 +12,7 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { compactionGapsStartMarker, compactionOpenWorkGuidance, compactionSummaryGuidance } from '../opencodePlugin/compactionGuidance';
+import { compactionGapsStartMarker, compactionOpenWorkGuidance, compactionSummaryGuidance, compactionWaitingQuestionsGuidance } from '../opencodePlugin/compactionGuidance';
 import type { PingResult } from '../opencodePlugin/rpc';
 import { summaryPromptOpening, summaryUpdatePromptOpening } from '../opencodePlugin/summaryPrompt';
 import { openCodeSummaryOpenings } from '../opencodePlugin/replaceCompactionPrompt';
@@ -108,7 +108,7 @@ function assertOurPrompt(request: CapturedModelRequest, opening: string, instruc
   const [prompt] = ours;
   assert.ok(prompt.startsWith(opening), prompt.slice(0, 200));
   assert.deepEqual(getInputTexts(request.body.input?.at(-1)), [prompt]);
-  for (const part of ['<template>', '## Goals', '## Relevant Files', compactionSummaryGuidance, compactionOpenWorkGuidance]) assert.ok(prompt.includes(part), part.slice(0, 60));
+  for (const part of ['<template>', '## Goals', '## Relevant Files', compactionSummaryGuidance, compactionWaitingQuestionsGuidance, compactionOpenWorkGuidance]) assert.ok(prompt.includes(part), part.slice(0, 60));
   if (instruction !== undefined) assert.ok(prompt.endsWith(instruction), prompt.slice(-300));
   assert.ok(!texts.some((text) => openCodeSummaryOpenings.some((other) => text.startsWith(other))), 'OpenCode\'s own prompt is gone');
   return prompt;
