@@ -12,7 +12,7 @@
 
 **`/schedule` sent while a topic waits for its usage limit to reset now ends that wait, like any message you send.** Before, the agent took the schedule request, and at the reset the bot still told it to continue the interrupted work on top of it.
 
-**The «🔧» line of the agent's own send no longer stays above its pinned answer.** It is removed before the answer is posted.
+**The «🔧» line of the agent's own send no longer stays above its pinned answer.** It is removed before the answer is posted, and a change of that line that still waits to be sent no longer holds the answer up.
 
 **A Claude worker started under another home folder no longer takes a place on your main account.** With «Per account at once» set, any `claude -p` of the same system user that named no account folder counted as the main account's, also one signed in elsewhere, so new work went to another account or waited for no reason.
 
