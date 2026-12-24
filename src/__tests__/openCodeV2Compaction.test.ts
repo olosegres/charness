@@ -32,7 +32,6 @@ function createFake(deadlineMs?: number) {
     views: new Map<string, OpenCodeV2CompactionView>(),
     saved: null as OpenCodeV2SavedCompaction | null,
     abandoned: [] as string[],
-    mayStart: true,
     outcomes: [] as OpenCodeV2CompactionOutcome[],
     idCount: 0,
   };
@@ -44,7 +43,6 @@ function createFake(deadlineMs?: number) {
       return answer;
     },
     read: async (id) => fake.views.get(id) ?? nowhere,
-    checkMayStart: () => fake.mayStart,
     save: (saved) => {
       fake.saved = saved;
     },
@@ -304,15 +302,6 @@ describe('OpenCode 2 compaction: taken up from the saved record', () => {
     assert.deepEqual(getSentIds(), []);
   });
 
-  it('waiting while a stop has set input aside: not started', async () => {
-    const fake = createFake();
-    fake.fake.mayStart = false;
-    fake.fake.views.set('msg_saved', waiting);
-    fake.follow(fake.compaction.resume({ ...saved, admittedAt: Date.now() }));
-    await settle();
-    assert.equal(fake.fake.sent.length, 0);
-  });
-
   it('nowhere on the server: the same id again', async () => {
     const { getSentIds } = await takeUp(nowhere);
     assert.deepEqual(getSentIds(), ['msg_saved']);
@@ -331,7 +320,6 @@ describe('OpenCode 2 compaction: taken up from the saved record', () => {
         if (failures-- > 0) throw new Error('no answer');
         return getMessageView('completed', false);
       },
-      checkMayStart: () => true,
       save: () => {},
       abandon: () => {},
       createId: () => 'msg_new',

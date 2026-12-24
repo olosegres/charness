@@ -14,7 +14,7 @@ const noticeMs = 30_000;
 const noAnswer = new Error('no answer');
 
 function createInput(messageId: string, overrides: Partial<OpenCodeV2SessionInput> = {}): OpenCodeV2SessionInput {
-  return { sessionId: 'ses_1', messageId, text: messageId, isParked: false, isNote: false, isFromPerson: true, isPosted: false, isDelivered: false, hasStep: false, ...overrides };
+  return { sessionId: 'ses_1', messageId, text: messageId, isParked: false, isNote: false, isFromPerson: true, isPosted: false, isHeldBack: false, isDelivered: false, hasStep: false, ...overrides };
 }
 
 describe('a prompt the server does not take', () => {

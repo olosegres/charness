@@ -8,6 +8,8 @@ import type { OpenCodePromptRecord } from './promptTracking';
 export interface OpenCodeV2SessionInput extends OpenCodePromptRecord {
   /** Its call to the server went out, or failed before it could; until then it waits behind the session's earlier calls. */
   isPosted: boolean;
+  /** Parked, and with the bot only: the server's inbox does not have it. The next prompt posts it first. Not saved: a restarted bot finds it out from the server. */
+  isHeldBack: boolean;
   /** The model has taken it in. */
   isDelivered: boolean;
   /** A step of the model began after that. */
@@ -21,12 +23,12 @@ export class OpenCodeV2SessionInputs {
 
   /** @description Take over what an earlier run of the bot had saved: it was posted, or was about to be. */
   restore(records: readonly OpenCodePromptRecord[]): void {
-    for (const record of records) this.inputs.set(record.messageId, { ...record, isPosted: true, isDelivered: false, hasStep: false });
+    for (const record of records) this.inputs.set(record.messageId, { ...record, isPosted: true, isHeldBack: false, isDelivered: false, hasStep: false });
   }
 
   /** @description A new input, saved before it is posted. */
   add(record: OpenCodePromptRecord): OpenCodeV2SessionInput {
-    const input = { ...record, isPosted: false, isDelivered: false, hasStep: false };
+    const input = { ...record, isPosted: false, isHeldBack: false, isDelivered: false, hasStep: false };
     this.inputs.set(record.messageId, input);
     this.onChange();
     return input;
@@ -81,6 +83,22 @@ export class OpenCodeV2SessionInputs {
       if (!input.isDelivered) input.isParked = true;
     }
     this.onChange();
+  }
+
+  /** @description The server does not have it, and gets it with the next prompt only. */
+  holdBack(input: OpenCodeV2SessionInput): void {
+    input.isHeldBack = true;
+    input.isPosted = false;
+  }
+
+  /** @description The held-back ones, in order, for the caller to post now: whatever becomes of its calls, they count as posted. */
+  takeHeldBack(): OpenCodeV2SessionInput[] {
+    const held = this.list().filter((input) => input.isHeldBack && !input.isDelivered);
+    for (const input of held) {
+      input.isHeldBack = false;
+      input.isPosted = true;
+    }
+    return held;
   }
 
   /** @description The next prompt takes the waiting prompts along; a note still only joins a turn. */

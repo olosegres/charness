@@ -439,7 +439,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     }
     else if (method === 'DELETE' && /^inbox\/[^/]+$/.test(rest)) {
       const index = inbox.findIndex((item) => item.sessionID === sessionId && item.id === rest.split('/')[1]);
-      if (index >= 0) inbox.splice(index, 1);
+      // Taken back, the id is free: posted again it is a new item (measured on 2.5.1).
+      if (index >= 0) admitted.delete(inbox.splice(index, 1)[0].id);
       response.writeHead(204);
       response.end();
     }

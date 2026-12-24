@@ -4,7 +4,9 @@
  * streams the summary and succeeds once; `/compact_self_review` off reaches the plugin for a new, a changed and a forked
  * session; asked while the server compacts by itself, or while another compaction is pending, it goes after that one and keeps
  * its instruction; a refused summary is tried twice more, then told once; with nothing new since the last one it says so at
- * once; Esc stops it; a restarted bot and a crashed server still end in one reply; without the plugin it fails with one line.
+ * once; Esc stops it; a message and a note Esc has set aside start nothing around a compaction and go with the next prompt, also
+ * when the bot restarts in between; a restarted bot and a crashed server still end in one reply; without the plugin it fails
+ * with one line.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -97,6 +99,32 @@ describe('compactions of the OpenCode 2 backend on the real binary', { skip: bin
     const followed = { results: [] as CompactionResult[] };
     void adapter.compactContext(key, instruction).then((result) => followed.results.push(result));
     return followed;
+  }
+
+  /** A turn runs, `text` waits for its next step, and Esc sets it aside. */
+  async function setAsideByEsc(sessionId: string, text: string, addMore?: () => Promise<unknown>): Promise<void> {
+    model.enqueue({ kind: 'hang', text: 'working' });
+    adapter.sendInput(key, 'work on it');
+    await waitUntil(() => model.hangingCount() === 1, 'the turn runs');
+    adapter.sendInput(key, text);
+    await addMore?.();
+    const deadline = Date.now() + waitLimitMs;
+    let inbox = '';
+    while (!inbox.includes(text)) {
+      if (Date.now() > deadline) assert.fail(`«${text}» never reached the inbox`);
+      await sleep(waitStepMs);
+      inbox = (await server.request('GET', `/api/session/${sessionId}/inbox`)).text;
+    }
+    adapter.sendEscape(key);
+    await waitForIdle();
+  }
+
+  const getTurnRequestsWith = (text: string) => model.requests.filter((request) => request.kind === 'primary' && JSON.stringify(request.body.input).includes(text));
+
+  /** How often the conversation's history holds a message with exactly this text. */
+  async function countInHistory(sessionId: string, text: string): Promise<number> {
+    const history = await server.request<{ data: Array<{ type: string; text?: string }> }>('GET', `/api/session/${sessionId}/message?limit=100`);
+    return history.json?.data.filter((message) => message.type === 'user' && message.text === text).length ?? -1;
   }
 
   async function waitForResult(followed: { results: CompactionResult[] }): Promise<CompactionResult> {
@@ -262,6 +290,57 @@ describe('compactions of the OpenCode 2 backend on the real binary', { skip: bin
     assert.deepEqual(result, { ok: false, error: t('compact.stopped') });
     await sleep(quietMs);
     assert.equal(countCompactionStarts(from, sessionId), 1);
+  });
+
+  test('a message and a note Esc set aside: the compaction starts neither, the next prompt brings both, once', async () => {
+    const sessionId = await startWithHistory();
+    await setAsideByEsc(sessionId, 'SET-ASIDE-MESSAGE', () => adapter.queueNoteIntoRunningTurn(key, 'SET-ASIDE-NOTE'));
+    assert.equal((await waitForResult(compact())).ok, true);
+    await waitForIdle();
+    assert.equal(getTurnRequestsWith('SET-ASIDE').length, 0, 'nothing started by itself');
+
+    await runTurn('NEXT-PROMPT');
+    const [request, ...others] = getTurnRequestsWith('SET-ASIDE-MESSAGE');
+    assert.deepEqual(others, []);
+    const input = JSON.stringify(request?.body.input);
+    assert.ok(input.indexOf('SET-ASIDE-MESSAGE') < input.indexOf('NEXT-PROMPT') && input.includes('SET-ASIDE-NOTE'), 'one request reads all three, the older first');
+    assert.deepEqual([await countInHistory(sessionId, 'SET-ASIDE-MESSAGE'), await countInHistory(sessionId, 'SET-ASIDE-NOTE')], [1, 1]);
+  });
+
+  test('a message Esc set aside survives a bot that dies during the compaction, and still starts nothing', async () => {
+    const sessionId = await startWithHistory();
+    await setAsideByEsc(sessionId, 'KEPT-OVER-RESTART');
+    model.enqueueCompaction({ kind: 'hang', text: '## Objective\n- held' });
+    compact();
+    await waitUntil(() => model.hangingCount() === 1, 'it runs');
+
+    adapter = createAdapter();
+    const recovered: CompactionResult[] = [];
+    adapter.on('compactionRecovered', (_of: unknown, result: Promise<CompactionResult>) => void result.then((end) => recovered.push(end)));
+    await adapter.resumeSession(key, folder, sessionId);
+    model.releaseHanging();
+    assert.equal((await waitForResult({ results: recovered })).ok, true);
+    await waitForIdle();
+    assert.equal(getTurnRequestsWith('KEPT-OVER-RESTART').length, 0);
+
+    await runTurn('go on now');
+    assert.equal(await countInHistory(sessionId, 'KEPT-OVER-RESTART'), 1);
+    assert.ok(getTurnRequestsWith('KEPT-OVER-RESTART').length > 0);
+  });
+
+  test('Esc with a compaction and a message waiting: the compaction runs, the message stays aside', async () => {
+    const sessionId = await startWithHistory();
+    let followed: { results: CompactionResult[] } | null = null;
+    await setAsideByEsc(sessionId, 'ASIDE-BESIDE-IT', async () => {
+      followed = compact();
+      await sleep(quietMs);
+    });
+    assert.ok(followed);
+    assert.equal((await waitForResult(followed)).ok, true);
+    await waitForIdle();
+    assert.equal(getTurnRequestsWith('ASIDE-BESIDE-IT').length, 0);
+    await runTurn('and further');
+    assert.equal(await countInHistory(sessionId, 'ASIDE-BESIDE-IT'), 1);
   });
 
   test('a bot restarted while it runs tells its end once', async () => {

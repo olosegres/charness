@@ -809,9 +809,15 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.scheduleFallbackRename(session, input);
     this.queueCall(session, async (client) => {
       await this.resyncAheadOfPrompt(client, session);
+      // What the bot kept back goes in first, starting nothing: the new prompt's turn reads all of it.
+      const heldBack = session.inputs.takeHeldBack();
+      for (const input of heldBack) await this.postSavedInput(client, session, input, false);
       await this.postSavedInput(client, session, sent);
+      // Refused or given up meanwhile: what went in ahead of it is started without it.
+      if (heldBack.length > 0 && session.inputs.get(sent.messageId) !== sent) this.startWaitingPrompts(session);
     }).catch((error: unknown) => {
-      // Whether the server has it is not known: from now on the check of the saved inputs decides about it.
+      // Whether the server has them is not known: from now on the check of the saved inputs decides about them.
+      session.inputs.takeHeldBack();
       sent.isPosted = true;
       // A server that is not there has its own line, at once.
       const isServerAway = error instanceof AgentBackendUnavailableError;
@@ -821,10 +827,13 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     });
   }
 
-  /** Post a saved input. One the server refuses is dropped, and the topic told; any other failure is thrown, the input kept. */
-  private async postSavedInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput): Promise<void> {
+  /**
+   * Post a saved input. One the server refuses is dropped, and the topic told; any other failure is thrown, the input kept.
+   * `isStarting: false`: another post starts the turn that reads it.
+   */
+  private async postSavedInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput, isStarting = true): Promise<void> {
     try {
-      await this.postInput(client, session, input);
+      await this.postInput(client, session, input, isStarting);
     } catch (error) {
       if (!checkIsOpenCodeV2Refusal(error)) throw error;
       console.error(`[OpenCode 2] ${input.messageId} of ${keyToString(session.key)} was refused:`, error.message);
@@ -851,15 +860,20 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (session.isSkillsNoteDue) await this.takeSkillsNote(client, session).catch((error: unknown) => this.warnPluginCall(session, 'the skills note', error));
   }
 
-  private async postInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput): Promise<void> {
+  private async postInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput, isStarting: boolean): Promise<void> {
     // A note joins the turn that runs, as it runs.
     if (session.isActive && !input.isNote) await this.prepareTurn(client, session);
     await this.deleteLeftBehind(client, session.sessionId);
     // Given up meanwhile, or its conversation is.
     if (!session.isActive || session.inputs.get(input.messageId) !== input) return;
+    // The compaction's turn would run it.
+    if (input.isParked && session.compaction.checkIsPending()) {
+      session.inputs.holdBack(input);
+      return;
+    }
     input.isPosted = true;
     // One that waits for the next prompt starts no turn.
-    const post = () => client.prompt(session.sessionId, { id: input.messageId, text: input.text, isResumed: input.isParked ? false : undefined });
+    const post = () => client.prompt(session.sessionId, { id: input.messageId, text: input.text, isResumed: input.isParked || !isStarting ? false : undefined });
     try {
       await post();
     } catch (error) {
@@ -873,11 +887,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.delays.settle(input);
   }
 
-  /** A note waits in the inbox for the running turn's next step; posted with no turn to read it, it starts none. `false`: refused. */
+  /**
+   * A note waits in the inbox for the running turn's next step; posted with no turn to read it, it starts none. `false`: refused, or
+   * no turn reads it: a compaction would start one of its own on the note.
+   */
   async queueNoteIntoRunningTurn(key: SessionKey, text: string): Promise<boolean> {
     const session = this.sessions.get(keyToString(key));
     // A turn that waits out a retry reads no note before the retry.
-    if (!session || !this.checkIsOwnTurnUnderWay(session) || session.retry.isWaiting) return false;
+    if (!session || !this.checkIsOwnTurnUnderWay(session) || session.retry.isWaiting || session.compaction.checkIsPending()) return false;
     const messageId = createOpenCodeMessageId(null);
     const note = session.inputs.add({ sessionId: session.sessionId, messageId, text, isParked: true, isNote: true, isFromPerson: false });
     try {
@@ -1046,6 +1063,23 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     return this.ownCompactionCounts.get(keyToString(key)) ?? 0;
   }
 
+  /**
+   * Off the server with what waits for the next prompt: the turn of a compaction goes on to run whatever is in the inbox. The bot
+   * has it saved, and posts it with that prompt. Done before every call for a compaction, whoever asked: an answer that was lost
+   * costs nothing.
+   */
+  private async takeParkedOut(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
+    // One whose own post is still to come is held back there.
+    const parked = session.inputs.list().filter((input) => input.isParked && !input.isDelivered && (input.isPosted || input.isHeldBack));
+    if (parked.length === 0) return;
+    const inboxIds = new Set((await client.listInbox(session.sessionId)).map((item) => item.id));
+    for (const input of parked.filter((entry) => inboxIds.has(entry.messageId))) {
+      // First: whether a call with no answer has taken it out is not known, and posting an id twice does no harm.
+      session.inputs.holdBack(input);
+      await client.deleteInboxItem(session.sessionId, input.messageId);
+    }
+  }
+
   private createCompactionPorts(getSession: () => OpenCodeV2Session): OpenCodeV2CompactionPorts {
     return {
       send: (id, instruction) => {
@@ -1056,6 +1090,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           await this.deleteLeftBehind(client, session.sessionId);
           // Given up meanwhile: nothing is asked for any more.
           if (!session.isActive || !session.compaction.checkIsPending()) return { kind: 'admitted' as const };
+          await this.takeParkedOut(client, session);
           return requestOpenCodeV2Compaction(client, session.workDir, { sessionID: session.sessionId, id, ...(instruction === undefined ? {} : { instruction }) });
         }), this.pluginRetry);
       },
@@ -1073,7 +1108,6 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           };
         });
       },
-      checkMayStart: () => !getSession().inputs.list().some((input) => input.isParked && !input.isNote),
       save: (compaction) => {
         const session = getSession();
         if (session.isActive) this.promptStore.saveCompaction(session.key, compaction);
@@ -1990,7 +2024,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private async reconcileInputs(client: OpenCodeV2Client, session: OpenCodeV2Session, sessionView: OpenCodeV2SessionView): Promise<void> {
     const { inboxIds, isRunning, turnEndCount } = sessionView;
     // One still on its way is posted by the call that sent it.
-    const inputs = session.inputs.list().filter((input) => input.isPosted);
+    const inputs = session.inputs.list().filter((input) => input.isPosted || (input.isHeldBack && input.isParked));
     if (inputs.length === 0) {
       this.tellLostReply(session);
       return;
@@ -2029,6 +2063,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         case 'post':
           toPost.push(input);
           break;
+        case 'hold':
+          session.inputs.holdBack(input);
+          break;
         case 'over': {
           session.inputs.delete(input.messageId);
           const known = endedTurns.get(action.endId);
@@ -2052,8 +2089,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       if (action.outcome === 'succeeded' && isUnanswered && action.endId === newestEndId) this.reportNoResponse(session);
     }
     this.tellLostReply(session);
-    // A limit found above parks what waits: one the inbox holds is left there.
-    for (const input of toPost.filter((entry) => checkIsStillSaved(entry) && !(entry.isParked && inboxIds.has(entry.messageId)))) {
+    for (const input of toPost.filter(checkIsStillSaved)) {
+      // A limit found above has parked it: it stays where it is.
+      if (input.isParked && !input.isNote) {
+        if (!inboxIds.has(input.messageId)) session.inputs.holdBack(input);
+        continue;
+      }
       console.log(`[OpenCode 2] posting ${input.messageId} of ${keyToString(session.key)} again`);
       await this.postSavedInput(client, session, input);
     }

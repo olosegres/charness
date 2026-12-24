@@ -133,12 +133,16 @@ describe('what was sent into OpenCode 2 is not lost', () => {
     assert.deepEqual(getSaved().map((entry) => [entry.text, entry.isParked]), [['and this', false], ['now both', false]]);
   });
 
-  test('after a bot restart a parked prompt the server does not have is put back without starting it', async () => {
+  test('after a bot restart a parked prompt the server does not have stays with the bot, and goes in ahead of the next one', async () => {
     const sessionId = await resumeWith((id) => [record(id, { messageId: 'msg_parked', isParked: true })]);
-    await waitUntil(() => fake.inbox.length === 1, 'the prompt is back');
-    assert.deepEqual(getPosts(sessionId), [{ id: 'msg_parked', resume: false }]);
+    await sleep(quietMs);
+    assert.deepEqual(getPosts(sessionId), []);
     assert.equal(adapter.checkIsBusy(key), false);
     assert.equal(adapter.checkHasUnconsumedInput(key), false);
+    adapter.sendInput(key, 'now both');
+    await waitUntil(() => getPosts(sessionId).length === 2, 'both are posted');
+    assert.deepEqual(getPosts(sessionId)[0], { id: 'msg_parked', resume: false });
+    assert.equal(getPosts(sessionId)[1].resume, undefined);
   });
 
   test('a saved prompt the server does not have is posted again under its id', async () => {

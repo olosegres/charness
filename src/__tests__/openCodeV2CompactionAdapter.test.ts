@@ -15,14 +15,20 @@ import {
   endTurn,
   fake,
   folder,
+  getPosts,
+  getSaved,
   getTexts,
+  hold,
+  interrupt,
   key,
   seen,
   start,
   startWork,
+  startWorkWithWaiting,
   step,
   store,
   useOpenCodeV2TurnKit,
+  waitStepMs,
   waitUntil,
   quietMs,
   sleep,
@@ -182,6 +188,131 @@ describe('OpenCode 2 compaction in the backend', () => {
     assert.deepEqual(followed.results, [{ ok: false, error: t('compact.stopped') }]);
     await waitUntil(() => !fake.inbox.some((item) => item.id === id), 'taken off the server');
     assert.equal(promptStore().loadCompaction(key), null);
+  });
+
+  const getInboxDeletes = () => fake.requests.filter((request) => request.method === 'DELETE' && request.path.includes('/inbox/')).map((request) => request.path.split('/').at(-1));
+
+  /** `work` is stopped with «and this» still waiting, and a note too when `isWithNote`. */
+  async function setAsideByEsc(isWithNote = false): Promise<{ sessionId: string; messageId: string; noteId: string | undefined }> {
+    const sessionId = await startWorkWithWaiting();
+    if (isWithNote) assert.equal(await adapter.queueNoteIntoRunningTurn(key, 'a note'), true);
+    const getId = (text: string) => fake.inbox.find((item) => item.text === text)?.id;
+    const messageId = getId('and this') ?? '';
+    const noteId = getId('a note');
+    await interrupt(sessionId);
+    endTurn(sessionId, 'interrupted');
+    await waitUntil(() => !adapter.checkIsBusy(key), 'stopped');
+    fake.requests.length = 0;
+    return { sessionId, messageId, noteId };
+  }
+
+  test('what Esc has set aside is taken off the server ahead of the call, kept saved, and goes in with the next prompt', async () => {
+    createAdapter({ pluginRetry });
+    const { sessionId, messageId, noteId } = await setAsideByEsc(true);
+    const followed = compact();
+    const id = await waitForCompactCall();
+    const calls = fake.requests.map((request) => `${request.method} ${request.path.split('/').slice(-2).join('/')}`);
+    assert.ok(calls.indexOf(`DELETE inbox/${messageId}`) >= 0 && calls.indexOf(`DELETE inbox/${noteId}`) >= 0, 'both are taken off');
+    assert.ok(Math.max(calls.indexOf(`DELETE inbox/${messageId}`), calls.indexOf(`DELETE inbox/${noteId}`)) < calls.indexOf('POST charness/compact'), 'before the compaction is asked for');
+    assert.deepEqual(getSaved().map((record) => record.messageId), [messageId, noteId], 'a bot that dies now still has them');
+    runCompaction(sessionId, id);
+    completeCompaction(sessionId, id, 'summary');
+    await waitUntil(() => followed.results.length === 1, 'the result');
+    await sleep(quietMs);
+    assert.deepEqual(getPosts(sessionId), [], 'nothing goes back by itself');
+    assert.equal(adapter.checkIsInputKept(key, 'and this'), true);
+
+    adapter.sendInput(key, 'go on');
+    await waitUntil(() => getPosts(sessionId).length === 3, 'all three are posted');
+    assert.deepEqual(getPosts(sessionId).map((post) => [post.id, post.resume]).slice(0, 2), [[messageId, false], [noteId, false]]);
+    assert.notEqual(getPosts(sessionId)[2].resume, false, 'the new prompt starts the turn that reads them all');
+    for (const text of ['and this', 'a note', 'go on']) await deliver(sessionId, text);
+    step(sessionId, 'msg_a2', 'session.step.started');
+    endTurn(sessionId);
+    await waitUntil(() => getSaved().length === 0, 'done with');
+  });
+
+  test('a compaction taken up after a bot restart takes what is set aside off the server first', async () => {
+    createAdapter({ pluginRetry });
+    const { sessionId, messageId } = await setAsideByEsc();
+    await adapter.stopSessionForResume(key);
+    promptStore().saveCompaction(key, { sessionId, id: 'msg_waits', admittedAt: Date.now(), attempt: 0 });
+    fake.inbox.push({ id: 'msg_waits', sessionID: sessionId, text: '', resume: true, type: 'compaction' });
+    createAdapter({ pluginRetry });
+    await adapter.resumeSession(key, folder, sessionId);
+    assert.equal(await waitForCompactCall(), 'msg_waits');
+    assert.deepEqual(getInboxDeletes(), [messageId]);
+    assert.deepEqual(getSaved().map((record) => [record.messageId, record.isParked]), [[messageId, true]]);
+  });
+
+  test('taken off the server when the bot died: it stays with the bot, and the next prompt brings it once', async () => {
+    createAdapter({ pluginRetry });
+    const { sessionId, messageId } = await setAsideByEsc();
+    await adapter.stopSessionForResume(key);
+    fake.inbox.length = 0;
+    createAdapter({ pluginRetry });
+    await adapter.resumeSession(key, folder, sessionId);
+    await sleep(quietMs);
+    assert.deepEqual(getPosts(sessionId), []);
+    assert.deepEqual(getSaved().map((record) => record.messageId), [messageId]);
+    adapter.sendInput(key, 'go on');
+    await waitUntil(() => getPosts(sessionId).length === 2, 'both are posted');
+    await sleep(quietMs);
+    assert.deepEqual(getPosts(sessionId).map((post) => post.id)[0], messageId);
+    assert.equal(getPosts(sessionId).length, 2);
+  });
+
+  test('no compaction is asked for while what is set aside could not be taken off the server', async () => {
+    createAdapter({ pluginRetry });
+    const { messageId } = await setAsideByEsc();
+    const recover = hold(fake.failCalls(/^DELETE .*\/inbox\//, 'unreachable'));
+    compact();
+    await waitUntil(() => getInboxDeletes().length > 1, 'tried again');
+    assert.equal(getCompactCalls().length, 0);
+    recover();
+    await waitForCompactCall();
+    assert.equal(fake.inbox.some((item) => item.id === messageId), false);
+  });
+
+  test('a next prompt that is refused leaves no set-aside message waiting for ever', async () => {
+    createAdapter({ pluginRetry });
+    const { sessionId, messageId } = await setAsideByEsc();
+    const followed = compact();
+    const id = await waitForCompactCall();
+    runCompaction(sessionId, id);
+    completeCompaction(sessionId, id, 'summary');
+    await waitUntil(() => followed.results.length === 1, 'the result');
+    hold(fake.failCalls(/\/prompt$/, 422, { body: /refused words/ }));
+    adapter.sendInput(key, 'refused words');
+    await waitUntil(() => getPosts(sessionId).some((post) => post.id === messageId && post.resume !== false), 'the older one is started');
+  });
+
+  test('no note goes into the turn of a compaction: nothing would read it before a turn of its own', async () => {
+    createAdapter({ pluginRetry });
+    const sessionId = await start();
+    compact();
+    const id = await waitForCompactCall();
+    assert.equal(await adapter.queueNoteIntoRunningTurn(key, 'a note'), false);
+    runCompaction(sessionId, id);
+    await sleep(waitStepMs * 5);
+    assert.equal(await adapter.queueNoteIntoRunningTurn(key, 'a note'), false);
+    assert.deepEqual(getPosts(sessionId), []);
+    completeCompaction(sessionId, id, 'summary');
+  });
+
+  test('Esc with a compaction and a message waiting: the compaction is started, the message is not', async () => {
+    createAdapter({ pluginRetry });
+    const sessionId = await startWorkWithWaiting();
+    const followed = compact();
+    const id = await waitForCompactCall();
+    await interrupt(sessionId);
+    endTurn(sessionId, 'interrupted');
+    assert.equal(await waitForCompactCall(2), id, 'asked for again, which starts it');
+    assert.equal(fake.inbox.some((item) => item.text === 'and this'), false);
+    runCompaction(sessionId, id);
+    completeCompaction(sessionId, id, 'summary');
+    await waitUntil(() => followed.results.length === 1 && !adapter.checkIsBusy(key), 'over, and the topic is idle');
+    assert.equal(adapter.checkIsInputKept(key, 'and this'), true);
   });
 
   test('a compaction with no end is «not finished»', async () => {

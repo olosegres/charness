@@ -55,8 +55,6 @@ export interface OpenCodeV2CompactionPorts {
   send(id: string, instruction: string | undefined): Promise<OpenCodeV2CompactAnswer>;
   /** Throws when the server does not answer. */
   read(id: string): Promise<OpenCodeV2CompactionView>;
-  /** `false` while starting one that waits would run what a stop has set aside. */
-  checkMayStart(): boolean;
   save(saved: OpenCodeV2SavedCompaction | null): void;
   /** Take a waiting compaction off the server. */
   abandon(id: string): void;
@@ -321,7 +319,7 @@ export class OpenCodeV2Compaction {
     if (!view || this.saved !== saved) return null;
     const { message } = view;
     if (!message) {
-      if (view.isInInbox && (view.isSessionActive || !this.ports.checkMayStart())) return null;
+      if (view.isInInbox && view.isSessionActive) return null;
       this.isToSend = true;
       return null;
     }
@@ -345,7 +343,7 @@ export class OpenCodeV2Compaction {
       return null;
     }
     // It waits with nothing to start it: asked for again it starts, with the instruction it was given.
-    if (!view.isSessionActive && this.ports.checkMayStart()) {
+    if (!view.isSessionActive) {
       await this.ports.send(blockingId, undefined).catch((error: unknown) => console.warn(`[OpenCode 2] the compaction ${blockingId} could not be started:`, error instanceof Error ? error.message : error));
     }
     return null;

@@ -54,7 +54,7 @@ Built, on an instance with the activation file:
 - The bot restarts while its server is busy: the server is waited for and adopted with its running turns, never killed for being
   silent. Silent to the end of the retry budget (~1 min): the «server unavailable» line, the server left running.
 - Esc or `/esc` with a message still waiting: it does not run, also after a bot restart, and the topic reads idle; the next
-  message takes it along.
+  message takes it along. A compaction meanwhile (`/compact`, the idle one, the agent's own) does not start it either.
 - `/sleep` with a message still waiting: the next message wakes the conversation and takes it along, each run once. In a view that
   answers each message it is said not to have reached the agent instead, and never runs.
 - `/quit`, `/new` or another conversation from `/sessions` with a message still waiting, also one held by Esc, a limit or `/sleep`:
@@ -91,7 +91,8 @@ Built, on an instance with the activation file:
 - A tool server asks the person for input, or a question has a field the bot cannot read: the request is cancelled, the asker
   is told the chat cannot show it, the topic gets one line, and the turn goes on.
 - `/compact` (and the agent's and the idle compaction) posts «compacting», the summary as it is written (under `/compact_summary`)
-  and one «compacted». Asked while another compaction runs or waits, it starts after that one.
+  and one «compacted». Asked while another compaction runs or waits, it starts after that one. Esc on a turn with a compaction
+  waiting behind it stops the turn only: the compaction starts.
 - A compaction is reported as failed only when it failed, after two more tries; one the person stopped says it was stopped; with
   no end after 15 minutes one line says it has not finished. With nothing new since the last one, `/compact` says so at once.
 - The bot or its server restarts in the middle of a compaction: the topic still gets its one reply.
@@ -140,7 +141,7 @@ Modules ready for a later part, not wired yet:
   |---|---|
   | in the inbox, session active | keep |
   | in the inbox, session not active | the same id posted again, which starts it; a parked one is left |
-  | nowhere | the same id posted again; a parked one with `resume: false` |
+  | nowhere | the same id posted again; a parked one is held back for the next prompt, but for a note whose turn still runs |
   | in history, session active | keep |
   | in history, an `idle` message after it | over: a `failed` one posts its error, a turn with no step is recovered if it read the newest prompt read; drop |
   | in history, not active, no `idle` | read again a second later; still so → «reply was lost», once; drop |
@@ -155,6 +156,11 @@ Modules ready for a later part, not wired yet:
   running turn is parked from its start. A parked message does not hold the topic busy (`checkHasUnconsumedInput`), or one with no
   next message would read as busy for good. It is still unread: `checkHasUnreadMessage` counts it, for the line a person gets when
   the conversation ends. A resume after a limit does not post a request's prompt again while it is held here (`checkIsInputKept`).
+- **Held back** (`isHeldBack`): a parked message only the bot has. The inbox keeps no mark of `resume: false`, and the turn of a
+  compaction goes on to run whatever is there, so every call for a compaction, whoever asked and however often, first takes the
+  parked messages and notes out of the inbox (`takeParkedOut`). The next prompt posts them ahead of itself with `resume: false`:
+  its turn reads them all. The mark is not saved: a restarted bot sees that the server does not have a parked record. While a
+  compaction of the bot's is pending no note is queued: nothing but a turn of its own would read it.
 - **Two stops.** `stopSessionForResume` (`/sleep`, the move to another login) parks what waits and keeps it, saved and in the
   server's inbox. `stopSessionAndWait` (`/quit`, `/new`, a move to Claude) ends the conversation: every saved message is dropped ahead
   of the interrupt and taken out of the inbox after it, whatever became of the interrupt or of the others. Another conversation from
@@ -209,7 +215,7 @@ Modules ready for a later part, not wired yet:
   in another session answers 409 `ConflictError` (the id belongs to something else: post under a new one).
 - A prompt with `resume: false` waits in the inbox and starts no turn. A waiting item is listed by
   `GET /api/session/:id/inbox` and is not in the history yet (`GET …/message/:id` → 404 `MessageNotFoundError`);
-  `DELETE …/inbox/:id` answers 204, also for an item the inbox no longer holds.
+  `DELETE …/inbox/:id` answers 204, also for an item the inbox no longer holds; its id can then be posted anew.
 - A create with the same session id returns the existing session.
 - `POST …/fork` copies the messages under new ids, titles the copy «<title> (fork #1)» and leaves a fork notice in its inbox.
 - A folder's catalog loads on its first request, in steps: `/api/model` answers an empty list for ~300 ms, then only the server's
@@ -261,5 +267,5 @@ Modules ready for a later part, not wired yet:
   `running` → `completed` | `failed`. `session.compaction.started` names it (`inputID`; the server's own has none), `.failed`
   too, `.ended` does not. A failed one ends its execution as succeeded; an interrupted one fails with `aborted`, then
   `execution.interrupted`. One asked while a turn runs starts at its next step; interrupted while it still waits, it stays in the
-  inbox, and the same id asked again starts it. A prompt posted while it runs is delivered after it. With nothing said since
+  inbox, and the same id asked again starts it. A prompt that waits, one posted with `resume: false` too, is delivered after it. With nothing said since
   the last one it fails with `compaction.unavailable` («Nothing to compact yet»).

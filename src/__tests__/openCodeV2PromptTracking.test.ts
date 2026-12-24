@@ -35,7 +35,7 @@ describe('a prompt in the inbox', () => {
   });
 
   test('nothing runs: posted again under its id, which starts it', () => {
-    assert.deepEqual(getOpenCodePromptAction(prompt, getView({ inbox: ['msg_a'] })), { kind: 'post', isResumed: true });
+    assert.deepEqual(getOpenCodePromptAction(prompt, getView({ inbox: ['msg_a'] })), { kind: 'post' });
   });
 
   test('parked: left where it is, never started by the bot', () => {
@@ -45,12 +45,19 @@ describe('a prompt in the inbox', () => {
 
 describe('a prompt the server shows nowhere', () => {
   test('posted again under its id', () => {
-    assert.deepEqual(getOpenCodePromptAction(prompt, getView()), { kind: 'post', isResumed: true });
-    assert.deepEqual(getOpenCodePromptAction(prompt, getView({ isActive: true })), { kind: 'post', isResumed: true });
+    assert.deepEqual(getOpenCodePromptAction(prompt, getView()), { kind: 'post' });
+    assert.deepEqual(getOpenCodePromptAction(prompt, getView({ isActive: true })), { kind: 'post' });
   });
 
-  test('parked: posted to wait, starting nothing', () => {
-    assert.deepEqual(getOpenCodePromptAction(parked, getView()), { kind: 'post', isResumed: false });
+  test('parked: held back for the next prompt, not posted', () => {
+    assert.deepEqual(getOpenCodePromptAction(parked, getView()), { kind: 'hold' });
+    assert.deepEqual(getOpenCodePromptAction(parked, getView({ isActive: true })), { kind: 'hold' });
+  });
+
+  test('a note: posted only while a turn runs that can read it', () => {
+    const note: OpenCodePromptRecord = { ...parked, isNote: true };
+    assert.deepEqual(getOpenCodePromptAction(note, getView()), { kind: 'hold' });
+    assert.deepEqual(getOpenCodePromptAction(note, getView({ isActive: true })), { kind: 'post' });
   });
 });
 
