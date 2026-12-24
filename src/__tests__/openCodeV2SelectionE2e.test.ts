@@ -8,8 +8,8 @@
  *   → `/opencode` in a new topic starts a conversation on OpenCode 2 and `/sessions` lists it; a prompt in the old topic
  *     says its OpenCode 1 conversation could not be resumed and reaches a new one
  *   → `/model` lists the OpenCode 2 server's models of the topic's folder
- *   → a topic whose folder alone has a model: `/model` picks it before the start, `/opencode` starts on it; after another pick the
- *     first answer's `Model:` line names what runs
+ *   → a topic whose folder alone has a model: after `/quit`, `/model` picks it and the next `/opencode` starts on it; after another
+ *     pick the first answer's `Model:` line names what runs
  *   → another version behind the server's URL: a start and `/model` tell the topic which one was found
  *
  * What the unit tests cover instead: which file selects which backend and the adapter's members (`openCodeV2Selector.test.ts`,
@@ -74,6 +74,8 @@ let fakeOpenCode: FakeOpenCodeServer;
 let fakeOpenCodeV2: FakeOpenCodeV2Server;
 let instanceVariables: Record<string, string> = {};
 let defaultTmuxSessionsBefore: string[] = [];
+/** The conversation of `configuredTopic` that started on its folder's own model. */
+let configuredSessionId = '';
 
 function getLayout(): IsolatedInstanceLayout {
   if (!layout) throw new Error('the instance layout is not created yet');
@@ -186,25 +188,33 @@ describe('an instance moved to OpenCode 2 end to end: built charness, fake Bot A
     await createDriver(newTopic.threadId).waitForMessage('the model picker', (message) => JSON.stringify(message).includes('gpt-5.4'));
   });
 
-  it('a model only the topic\'s folder has is picked before the start, and the conversation starts on it', async () => {
+  it('after /quit a model only the topic\'s folder has is picked, and the next conversation starts on it', async () => {
     const directory = path.join(getLayout().workRoot, configuredTopic.folder);
     fakeOpenCodeV2.setModels([defaultModel, folderOnlyModel], directory);
     const topic = createDriver(configuredTopic.threadId);
     await topic.sendAndAwaitReply(`/bind ${configuredTopic.folder}`, `Bound to \`${configuredTopic.folder}\``);
-    await topic.sendAndAwaitReply('/model project/own', 'Model set to: project/own');
+    // A topic that never chose an agent is on Claude: its first start puts it on OpenCode, and `/quit` leaves it there with no conversation.
     await topic.sendAndAwaitReply('/opencode', 'ready in');
-    const session = fakeOpenCodeV2.sessions.find((candidate) => candidate.directory === directory);
-    assert.deepEqual([session?.model?.providerID, session?.model?.id], [folderOnlyModel.providerID, folderOnlyModel.id]);
+    await topic.sendAndAwaitReply('/quit', 'OpenCode stopped');
+    await topic.sendAndAwaitReply('/model project/own', 'Model saved: project/own');
+    await topic.sendAndAwaitReply('/opencode', 'ready in');
+    const sessions = fakeOpenCodeV2.sessions.filter((session) => session.directory === directory);
+    assert.deepEqual(
+      sessions.map((session) => [session.model?.providerID, session.model?.id]),
+      [[defaultModel.providerID, defaultModel.id], [folderOnlyModel.providerID, folderOnlyModel.id]],
+    );
+    configuredSessionId = sessions[1].id;
   });
 
   it('after a /model pick the first answer on it is announced', async () => {
-    const directory = path.join(getLayout().workRoot, configuredTopic.folder);
     const topic = createDriver(configuredTopic.threadId);
     await topic.sendAndAwaitReply('/model openai/gpt-5.4', 'Model set to: openai/gpt-5.4');
     fakeTelegram.pushOperatorMessage(configuredTopic.threadId, 'MOVE-3 go on');
     await getCharness().waitFor('the prompt to reach the server', replyTimeoutMs, () => fakeOpenCodeV2.inbox.some((item) => item.text.includes('MOVE-3')));
-    const sessionID = fakeOpenCodeV2.sessions.find((candidate) => candidate.directory === directory)?.id;
-    const inboxID = fakeOpenCodeV2.inbox.find((item) => item.text.includes('MOVE-3'))?.id;
+    const item = fakeOpenCodeV2.inbox.find((candidate) => candidate.text.includes('MOVE-3'));
+    assert.equal(item?.sessionID, configuredSessionId, 'the prompt went into the newest conversation');
+    const sessionID = configuredSessionId;
+    const inboxID = item?.id;
     fakeOpenCodeV2.emit('session.execution.started', { sessionID });
     fakeOpenCodeV2.emit('session.inbox.delivered', { sessionID, inboxID });
     fakeOpenCodeV2.emit('session.step.started', { sessionID, assistantMessageID: 'msg_m1', agent: 'build', model: defaultModel });
