@@ -4888,6 +4888,8 @@ async function replyToThreadDetailed(
  * `plainFallbackText`: the text for the retry without `parse_mode` when Telegram cannot parse the Markdown one — the
  * same text when absent, which shows a Markdown render's escape marks as they are; a caller that has a real plain
  * rendering passes it.
+ *
+ * `signal` takes back an edit that has not started yet (`false`, without a word); one on the wire is not called back.
  */
 async function editThreadMessage(
   key: SessionKey,
@@ -4895,8 +4897,9 @@ async function editThreadMessage(
   text: string,
   extra: SendExtra = {},
   plainFallbackText: string = text,
+  signal?: AbortSignal,
 ): Promise<boolean> {
-  return (await editThreadMessageDetailed(key, messageId, text, extra, plainFallbackText)) === 'edited';
+  return (await editThreadMessageDetailed(key, messageId, text, extra, plainFallbackText, signal)) === 'edited';
 }
 
 /**
@@ -4910,8 +4913,9 @@ async function editThreadMessageDetailed(
   text: string,
   extra: SendExtra = {},
   plainFallbackText: string = text,
+  signal?: AbortSignal,
 ): Promise<ThreadMessageEdit> {
-  return getCallerEditResult(await editThreadMessageWithOutcome(key, messageId, text, extra, plainFallbackText));
+  return getCallerEditResult(await editThreadMessageWithOutcome(key, messageId, text, extra, plainFallbackText, signal));
 }
 
 /**
@@ -4924,6 +4928,7 @@ async function editThreadMessageWithOutcome(
   text: string,
   extra: SendExtra = {},
   plainFallbackText: string = text,
+  signal?: AbortSignal,
 ): Promise<ThreadEditOutcome> {
   if (!checkIsTelegramPrimitiveKey(key, 'editThreadMessage')) return 'failed';
   const editOnce = (editText: string, editExtra: Record<string, unknown>) =>
@@ -4932,12 +4937,14 @@ async function editThreadMessageWithOutcome(
         getTelegramChatId(key), messageId, undefined, editText,
         editExtra as Parameters<typeof bot.telegram.editMessageText>[4],
       ),
+      signal,
     );
 
   try {
     await editOnce(text, extra as Record<string, unknown>);
     return 'edited';
   } catch (e) {
+    if (signal?.aborted && checkIsAbortError(e)) return 'failed';
     if (checkIsSendOutcomeUnknownError(e)) return reportUnknownEdit(key, messageId);
     const desc = checkIsApiError(e) ? getErrorDescription(e) : '';
     if (/message is not modified/i.test(desc)) return 'edited'; // benign
@@ -4962,6 +4969,7 @@ async function editThreadMessageWithOutcome(
         await editOnce(plainFallbackText, plainExtra);
         return 'edited';
       } catch (e2) {
+        if (signal?.aborted && checkIsAbortError(e2)) return 'failed';
         if (checkIsSendOutcomeUnknownError(e2)) return reportUnknownEdit(key, messageId);
         const desc2 = checkIsApiError(e2) ? getErrorDescription(e2) : '';
         if (/message is not modified/i.test(desc2)) return 'edited';
@@ -5549,7 +5557,7 @@ async function deleteStatusMessage(key: SessionKey): Promise<void> {
   // null `statusMessageId` removes nothing and the create resurrects a frame
   // that idle/output already meant to clear → the leftover spinner of bug #11.
   s.statusFrameGeneration += 1;
-  // A frame still waiting for its turn in the send queue is not posted at all; one on its way is deleted before this resolves.
+  // A frame still waiting for its turn in the send queue is not posted (or edited) at all; one on its way is deleted before this resolves.
   const frameSendOver = takeBackStatusFrameSend(s);
   if (s.statusMessageId === null) return frameSendOver;
   const id = s.statusMessageId;
@@ -15928,7 +15936,7 @@ function sendStatusFrame(key: SessionKey, status: string): Promise<boolean> {
   return runStatusFrameSend(getThreadMessageState(key), (signal) => postStatusFrame(key, status, signal));
 }
 
-/** {@link sendStatusFrame}'s send; a message it would create is not posted once `signal` aborted (the frame was deleted meanwhile). */
+/** {@link sendStatusFrame}'s send; what still waits of it, a new message or an edit, is not made once `signal` aborted (the frame was deleted meanwhile). */
 async function postStatusFrame(key: SessionKey, status: string, signal: AbortSignal): Promise<boolean> {
   const msgState = getThreadMessageState(key);
   // Render-aware split: status frames are sent through `renderAgentHtml` below,
@@ -15959,7 +15967,7 @@ async function postStatusFrame(key: SessionKey, status: string, signal: AbortSig
       const editId = msgState.statusMessageId;
       const ok = await editThreadMessage(key, editId, firstRendered, {
         parse_mode: 'HTML',
-      }, chunks[0]);
+      }, chunks[0], signal);
       // A delete that landed during the edit already nulled (or replaced) the id;
       // don't claim the frame as live — let the create path below re-evaluate.
       if (ok && msgState.statusMessageId === editId) {

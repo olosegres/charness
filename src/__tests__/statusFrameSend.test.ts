@@ -48,6 +48,16 @@ describe('a status frame dropped before it is on screen', () => {
     assert.equal(slot.statusFrameSend, null);
   });
 
+  it('an edit of a frame on screen that still waits: never made, so the frame\'s delete and the message each go out one send earlier', async () => {
+    assert.equal(await sendFrame(), true);
+    const edit = runStatusFrameSend(slot, (signal) => enqueueSend(key, async () => { calls.push('edit frame'); }, signal));
+    const isEditTakenBack = assert.rejects(edit, { name: 'AbortError' });
+    const dropped = takeBackStatusFrameSend(slot);
+    await Promise.all([dropped, enqueueSend(key, async () => { calls.push('delete frame'); }), enqueueSend(key, async () => { calls.push('answer'); })]);
+    await isEditTakenBack;
+    assert.deepEqual(calls, ['frame', 'delete frame', 'answer']);
+  });
+
   it('already on its way: it is deleted before the message goes out', async () => {
     let answer: () => void = () => {};
     const frame = sendFrame(new Promise<void>((resolve) => { answer = resolve; }));

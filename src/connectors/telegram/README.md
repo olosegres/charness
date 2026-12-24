@@ -235,7 +235,8 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   debounce or already going out — before it posts (`landStreamedOutput`); a landing that fails, or that has not
   ended after `streamedOutputLandingLimitMs`, never holds the messages back. Then the «🔧» frame of the tool call itself goes
   (`dropToolStatus`), so no status line stands between the text and a pinned answer: a frame still waiting for its turn in the send
-  queue is never posted, one on its way is deleted before the messages go out (`utils/statusFrameSend.ts`).
+  queue is never posted (nor is a waiting edit of one on screen made), one on its way is deleted before the messages go out, which then
+  leave one send later (`utils/statusFrameSend.ts`).
 
 ## Topic status marks (`topicIndicator.ts`)
 

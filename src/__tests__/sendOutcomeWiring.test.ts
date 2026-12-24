@@ -67,6 +67,13 @@ test('the tool\'s own status frame goes before the messages of its call, a waiti
   assert.match(botSource, /return runStatusFrameSend\(getThreadMessageState\(key\), \(signal\) => postStatusFrame\(key, status, signal\)\);/);
   const creates = getFunctionBody('postStatusFrame').match(/replyChunkWithFallback\([^\n]*\)/g) ?? [];
   assert.deepEqual([creates.length, creates.every((create) => create.includes('{ signal }'))], [3, true], 'every message a frame creates can be taken back');
+  // A frame already on screen is edited: that edit is taken back too, and quietly — the caller asked for it.
+  assert.match(getFunctionBody('postStatusFrame'), /await editThreadMessage\(key, editId, firstRendered, \{\n\s*parse_mode: 'HTML',\n\s*\}, chunks\[0\], signal\);/);
+  assert.match(getFunctionBody('editThreadMessage'), /editThreadMessageDetailed\([^)]*, signal\)/);
+  assert.match(getFunctionBody('editThreadMessageDetailed'), /editThreadMessageWithOutcome\([^)]*, signal\)/);
+  const edit = getFunctionBody('editThreadMessageWithOutcome');
+  assert.match(edit, /enqueueSend\(key, \(\) =>\n[^;]*\),\n\s*signal,\n\s*\);/);
+  assert.equal(edit.match(/if \(signal\?\.aborted && checkIsAbortError\(e2?\)\) return 'failed';/g)?.length, 2, 'at the first edit and at its plain twin, before anything is logged');
 });
 
 test('the question is posted again as plain text only after a post that failed', () => {
