@@ -997,7 +997,15 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     clearEffortPref(key);
     if (!this.checkIsActive(key)) return;
     const model = await this.findTopicModel(key);
-    if (model) this.applyEffort(key, model, null);
+    if (model) {
+      this.applyEffort(key, model, null);
+      return;
+    }
+    // The model left the folder's list, so no default level is known for it: it goes on with none asked.
+    const session = this.sessions.get(keyToString(key));
+    if (!session?.model) return;
+    const { providerID, id } = session.model;
+    session.model = { providerID, id };
   }
 
   /** The live session's next prompt runs `model` with the effort of `pick`, also when its start had left the model to the server. */

@@ -239,6 +239,19 @@ describe('model and effort on OpenCode 2', () => {
     assert.equal(getServerModel(sessionId)?.variant, defaultEffort);
   });
 
+  test('an effort is dropped from the conversation also when its model has left the folder\'s list', async () => {
+    createTopic();
+    const sessionId = await start();
+    await adapter.setEffort(key, 'high');
+    await send(sessionId, 'one');
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: 'high' });
+    fake.setModels([models[1]]);
+    await adapter.clearEffort(key);
+    assert.equal(adapter.getEffort(key), null);
+    await send(sessionId, 'two');
+    assert.deepEqual(getServerModel(sessionId), defaultModel, 'the same model, with no effort asked');
+  });
+
   test('a picked effort the new model lacks is dropped with a notice', async () => {
     createTopic();
     const sessionId = await start();
