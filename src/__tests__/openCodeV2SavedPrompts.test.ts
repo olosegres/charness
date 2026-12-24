@@ -106,6 +106,40 @@ describe('what was sent into OpenCode 2 is not lost', () => {
     await waitUntil(() => getSaved().length === 0, 'dropped with the turn');
   });
 
+  /** The first message of a conversation, held up in the calls ahead of its post while the person stops it. */
+  async function stopAheadOfPost(sessionId: string, stop: () => void): Promise<void> {
+    const environmentRoute = /^PUT .*\/environment$/;
+    const release = hold(fake.holdCalls(environmentRoute));
+    adapter.sendInput(key, 'work');
+    await waitUntil(() => fake.requests.some((request) => environmentRoute.test(`${request.method} ${request.path}`)), 'the call ahead of the post');
+    stop();
+    assert.deepEqual(getPosts(sessionId), []);
+    release();
+  }
+
+  test('a prompt stopped by `/esc` before it was posted starts no turn, and the next message takes it along', async () => {
+    createAdapter();
+    const sessionId = await start();
+    await stopAheadOfPost(sessionId, () => adapter.sendEscape(key));
+    await waitUntil(() => getPosts(sessionId).length === 1, 'it waits in the inbox');
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the topic is idle');
+    assert.deepEqual(getPosts(sessionId).map((post) => post.resume), [false], 'nothing starts it');
+    adapter.sendInput(key, 'next');
+    await waitUntil(() => getPosts(sessionId).length === 2, 'the next message');
+    assert.notEqual(getPosts(sessionId)[1].resume, false);
+    assert.deepEqual(fake.inbox.map((item) => item.text), ['work', 'next']);
+  });
+
+  test('a prompt whose conversation ends before it was posted is never posted', async () => {
+    createAdapter();
+    const sessionId = await start();
+    let stopped = Promise.resolve();
+    await stopAheadOfPost(sessionId, () => { stopped = adapter.stopSessionAndWait(key); });
+    await stopped;
+    assert.deepEqual(getPosts(sessionId), []);
+    assert.deepEqual(getSaved(), []);
+  });
+
   test('a prompt waiting when `/esc` comes is kept parked: nothing starts it, also after a bot restart, until the next message', async () => {
     createAdapter();
     const sessionId = await start();

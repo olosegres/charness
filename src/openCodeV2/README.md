@@ -56,8 +56,9 @@ Built, on an instance with the activation file:
   today's «server unavailable» line; `/model` then says no models are available.
 - The bot restarts while its server is busy: the server is waited for and adopted with its running turns, never killed for being
   silent. Silent to the end of the retry budget (~1 min): the «server unavailable» line, the server left running.
-- Esc or `/esc` with a message still waiting: it does not run, also after a bot restart, and the topic reads idle; the next
-  message takes it along. A compaction meanwhile (`/compact`, the idle one, the agent's own) does not start it either.
+- Esc or `/esc` with a message still waiting, also one on its way to the server: it does not run, also after a bot restart, and the
+  topic reads idle; the next message takes it along. A compaction meanwhile (`/compact`, the idle one, the agent's own) does not
+  start it either.
 - `/sleep` with a message still waiting: the next message wakes the conversation and takes it along, each run once. In a view that
   answers each message it is said not to have reached the agent instead, and never runs.
 - `/quit`, `/new` or another conversation from `/sessions` with a message still waiting, also one held by Esc, a limit or `/sleep`:
@@ -168,7 +169,7 @@ Built, on an instance with the activation file:
 | `client.ts` | The `/api/*` client. |
 
 - **V1 is left as it is** (`../adapters/openCodeAdapter.ts`, its profile server, plugin, fake and flows) until it is deleted. The V2
-  class follows it through «after /esc a compaction whose end could not be read left the next message without an answer» (TGC-101). Each
+  class follows it through «a message stopped before it reached OpenCode was sent to the agent all the same» (TGC-101). Each
   further step of the build starts with `git log -- src/adapters/openCodeAdapter.ts` down to that commit, carries the newer changes over and moves the mark.
 - **A prompt's record** `{sessionId, messageId, text, isParked, isNote, isFromPerson}` is saved before its POST and dropped when its
   turn ends or the server refuses it: a 4xx, those about the credential, a right, a deadline or the pace apart; the end of the

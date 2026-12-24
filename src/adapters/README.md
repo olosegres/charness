@@ -764,9 +764,10 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   OpenCode started itself), one whose end the history did not tell, and every resumed conversation — the bot may have restarted in the
   middle of one.
 - **A prompt taken but not posted yet.** `sendPromptAsync` can wait before it posts: for a server restart, for an ending compaction, for
-  the abort of a provider retry, for the look at the history above. A person's stop meanwhile (`/esc`, `/c`, `/quit`, `/new`) raises
-  `promptStopCounts`, and a prompt taken before it is not posted any more (`checkIsPromptWanted`); a new wait ahead of the post needs
-  the same check after it. The conversation is compared by its id: a server restart replaces the session object and is no stop.
+  the abort of a provider retry, for the look at the history above. A stop meanwhile (`/esc`, `/c`, `/quit`, `/new`, and the bot's own: its
+  interrupt of a question it lost track of, a move to another login) raises `promptStopCounts`, and a prompt taken before it is not
+  posted any more (`checkIsPromptWanted`), which only the log says; a new wait ahead of the post needs the same check after it. The
+  conversation is compared by its id: a server restart replaces the session object and is no stop.
 - **Background sub-agents.** OpenCode's `task` tool is synchronous: the parent session is LOCKED for the whole
   sub-agent run, so a new message queues behind it and the topic looks hung (abort does not free it). The server
   is spawned with `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=true` and `forwardPromptToAgent` calls
