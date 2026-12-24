@@ -750,7 +750,8 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
 - **The wait for a compaction** (`compactContext`, limits in `utils/openCodeCompactionWait.ts`). `POST /session/:id/summarize`
   answers only when the compaction is over, minutes later on a slow model, so the call has no time limit; the adapter looks at
   `GET /session/status` meanwhile and gives up only when the server stops answering or works on the session no longer. The answer
-  is `true` for a failed or interrupted compaction too: the verdict is `session.compacted`, or the error on the summary message.
+  is `true` for a failed or interrupted compaction too: the verdict is `session.compacted`, or the error on the summary message. When
+  neither event came (the stream reconnected meanwhile), the stored summary message is read once.
   A stop (`/new`, `/quit`) drops the session before it aborts it, so those events reach nobody while the call still answers `true`:
   a topic that no longer holds the conversation gets a failure, never a success.
 - **Background sub-agents.** OpenCode's `task` tool is synchronous: the parent session is LOCKED for the whole

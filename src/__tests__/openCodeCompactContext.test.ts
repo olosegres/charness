@@ -205,11 +205,14 @@ describe('OpenCode context compaction', () => {
     /** Comfortably more than any wait below takes, for a wait that must end by itself. */
     const endlessWaitMs = 5_000;
     const statusPath = '/session/status';
+    const messagesPath = `/session/${sessionId}/message`;
 
     /** How the server treats the `/summarize` call and what it says of the session meanwhile. */
     interface SlowServer {
       summarize: (adapter: OpenCodeAdapter) => Promise<JsonValue>;
       status: () => JsonValue | Promise<JsonValue>;
+      /** The conversation's stored messages; none when left out. */
+      messages?: () => JsonValue;
     }
 
     const busyStatus: JsonValue = { [sessionId]: { type: 'busy' } };
@@ -250,6 +253,7 @@ describe('OpenCode context compaction', () => {
         calls.push(request);
         if (request.urlPath.startsWith(statusPath)) return server.status();
         if (request.urlPath.startsWith(`/session/${sessionId}/summarize`)) return server.summarize(adapter);
+        if (request.urlPath.startsWith(messagesPath)) return server.messages?.();
         return undefined;
       });
       adapter['connectSse'] = () => {};
@@ -416,6 +420,51 @@ describe('OpenCode context compaction', () => {
         },
       });
       assert.match(getError(await getResultInTime(adapter.compactContext(key))), /Aborted/);
+    });
+
+    /** A stored summary message as OpenCode keeps it, created `ageMs` ago. */
+    function createStoredSummary(id: string, ageMs: number, error?: JsonValue): JsonValue {
+      return {
+        info: { id, sessionID: sessionId, role: 'assistant', summary: true, time: { created: Date.now() - ageMs }, ...(error === undefined ? {} : { error }) },
+        parts: [],
+      };
+    }
+
+    const longAgoMs = 60_000;
+    const refusedError: JsonValue = { name: 'APIError', data: { message: 'the model is not available' } };
+
+    it('a failure whose event was lost is read from the stored summary, once', async () => {
+      const { adapter, key, calls } = createSlowServerAdapter({
+        status: () => busyStatus,
+        summarize: async () => true,
+        messages: () => [createStoredSummary('msg_earlier', longAgoMs), createStoredSummary(summaryMessageId, 0, refusedError)],
+      });
+      assert.match(getError(await getResultInTime(adapter.compactContext(key))), /the model is not available/);
+      const reads = calls.filter((call) => call.urlPath.startsWith(messagesPath));
+      assert.deepEqual(reads.map((call) => [call.method, call.urlPath]), [['GET', `${messagesPath}?directory=${encodeURIComponent(workDir)}`]]);
+    });
+
+    it('a compaction whose event was lost is a success when its summary is stored without an error, or when the history does not tell', async () => {
+      const histories: Array<[string, () => JsonValue]> = [
+        ['stored without an error, after an earlier one that failed', () => [createStoredSummary('msg_earlier', longAgoMs, refusedError), createStoredSummary(summaryMessageId, 0)]],
+        ['only an earlier compaction\'s failure', () => [createStoredSummary('msg_earlier', longAgoMs, refusedError)]],
+        ['no history', () => null],
+        ['a history that cannot be read', () => { throw new Error('refused'); }],
+      ];
+      for (const [name, messages] of histories) {
+        const { adapter, key } = createSlowServerAdapter({ status: () => busyStatus, summarize: async () => true, messages });
+        const result = await getResultInTime(adapter.compactContext(key));
+        assert.equal(result.ok, true, name);
+      }
+    });
+
+    it('a compaction the event stream spoke of needs no look at the history', async () => {
+      const { adapter, key, calls } = createSlowServerAdapter({
+        status: () => busyStatus,
+        summarize: async (compactingAdapter) => { feedCompacted(compactingAdapter); return true; },
+      });
+      assert.equal((await getResultInTime(adapter.compactContext(key))).ok, true);
+      assert.deepEqual(calls.filter((call) => call.urlPath.startsWith(messagesPath)), []);
     });
 
     it('a second compaction of the same conversation is refused while one runs', async () => {

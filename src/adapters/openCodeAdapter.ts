@@ -536,6 +536,8 @@ interface OpenCodeMessageInfo {
   tokens?: OpenCodeContextUsage;
   /** An assistant message's: the user message its step read (the newest one when the step began). */
   parentID?: string;
+  /** When the server created the message, epoch ms. */
+  time?: { created?: number };
 }
 
 /**
@@ -688,6 +690,22 @@ export function getLatestOpenCodeCompactionSummary(records: unknown): string | n
     if (chunks.length > 0) summaryText = chunks.join('\n\n');
   }
   return summaryText;
+}
+
+/**
+ * @description Why the compaction that started at `startedAtMs` failed, by a `GET /session/:id/message` payload: the error of the newest
+ * summary message stored since then. `null` when that message has none, and when the payload does not tell (no such message, no history).
+ */
+export function getOpenCodeCompactionFailure(records: unknown, startedAtMs: number): string | null {
+  if (!Array.isArray(records)) return null;
+  let failure: string | null = null;
+  for (const record of records) {
+    if (!record || typeof record !== 'object') continue;
+    const { info } = record as OpenCodeMessageRecord;
+    if (info?.role !== 'assistant' || info.summary !== true || (info.time?.created ?? 0) < startedAtMs) continue;
+    failure = info.error ? getOpenCodeErrorMessage(info.error) : null;
+  }
+  return failure;
 }
 
 /**
@@ -3300,6 +3318,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * does for one a stop aborted, whose events reach nobody any more: a conversation the topic has left has no compaction to report.
    */
   private async waitForBotCompaction(session: OpenCodeSession, body: Record<string, unknown>): Promise<void> {
+    const startedAtMs = Date.now();
     const waitEnd = new AbortController();
     const watch = this.watchBotCompaction(session, waitEnd.signal);
     const call = this.apiRequest(
@@ -3318,6 +3337,11 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     } finally {
       // A dropped call does not stop the server, and one the watch gave up on must not hold its socket.
       waitEnd.abort();
+    }
+    if (session.botCompactionOutcome === null && this.checkIsConversationHeld(session)) {
+      // The call was answered and no event came, e.g. the stream reconnected meanwhile: the stored summary knows.
+      const reason = getOpenCodeCompactionFailure(await this.readSessionMessages(session), startedAtMs);
+      if (reason !== null) session.botCompactionOutcome = { isCompleted: false, reason };
     }
     if (!this.checkIsConversationHeld(session)) throw new Error(closedConversationReason);
     const outcome = session.botCompactionOutcome;
@@ -3389,12 +3413,13 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   async getLatestCompactionSummary(key: SessionKey): Promise<string | null> {
     const session = this.sessions.get(keyToString(key));
     if (!session?.isActive) return null;
+    return getLatestOpenCodeCompactionSummary(await this.readSessionMessages(session));
+  }
+
+  /** The stored messages of `session`, for a look at its compaction summary; `null` when they cannot be read. */
+  private async readSessionMessages(session: OpenCodeSession): Promise<unknown> {
     try {
-      const records = await this.apiRequest<unknown>(
-        'GET',
-        buildDirectoryScopedPath(`/session/${session.sessionId}/message`, session.workDir),
-      );
-      return getLatestOpenCodeCompactionSummary(records);
+      return await this.apiRequest<unknown>('GET', buildDirectoryScopedPath(`/session/${session.sessionId}/message`, session.workDir));
     } catch (e) {
       console.warn(`[OpenCode] reading compaction summary failed:`, e instanceof Error ? e.message : e);
       return null;
