@@ -1629,6 +1629,23 @@ describe('a turn on OpenCode 2', () => {
     assert.deepEqual(getTexts(), ['a new answer']);
   });
 
+  test('the same words said twice in one message are shown twice, also when the second time was missed', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWork();
+    step(sessionId, 'msg_twice', 'session.step.started');
+    say(sessionId, 'msg_twice', 'Checking.');
+    step(sessionId, 'msg_twice', 'session.text.ended', { ordinal: 0, text: 'Checking.' });
+    await waitUntil(() => seen.outputs.length === 1, 'the first time');
+    const call = { type: 'tool', id: 'call_1', name: 'read', state: { status: 'completed' } };
+    store(sessionId, assistant('msg_twice', [textPart('Checking.'), call, textPart('Checking.')], 'tool-calls'));
+    await reconnectAndSettle(sessionId);
+    assert.deepEqual(getTexts(), ['Checking.', 'Checking.']);
+    // The event of the one the history gave.
+    step(sessionId, 'msg_twice', 'session.text.ended', { ordinal: 1, text: 'Checking.' });
+    await reconnectAndSettle(sessionId);
+    assert.deepEqual(getTexts(), ['Checking.', 'Checking.']);
+  });
+
   // — Sub-agents —
 
   const getInterrupted = () => fake.requests.filter((request) => request.path.endsWith('/interrupt')).map((request) => request.path.split('/')[3]);

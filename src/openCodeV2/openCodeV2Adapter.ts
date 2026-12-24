@@ -1206,9 +1206,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       // Read at once, all of it is older; the clocks of the bot and the server are compared only when that read had failed.
       const isReadLate = session.resyncFailureCount > 0;
       for (const message of [...messages].reverse()) {
-        if (isReadLate && message.time.created >= cameBackAt) continue;
-        const shown = renderer.noteMessage(message.id);
-        for (const text of getOpenCodeV2WholeTexts(message)) shown.add(text);
+        if (!isReadLate || message.time.created < cameBackAt) renderer.noteStoredTexts(message.id, getOpenCodeV2WholeTexts(message));
       }
       session.cameBackAt = null;
     }

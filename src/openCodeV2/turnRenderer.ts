@@ -63,6 +63,13 @@ interface OpenPart {
   isHeld: boolean;
 }
 
+/** A message's texts that were shown whole. One message may say the same words twice, so each time is kept. */
+interface SeenMessage {
+  shown: string[];
+  /** Those of them the history gave: their own events may still come. */
+  stored: string[];
+}
+
 interface ToolCall {
   childId: string | null;
   name: string;
@@ -87,6 +94,13 @@ function deleteEntries<TEntry>(entries: Map<string, TEntry>, checkIsDeleted: (en
   for (const [entryKey, entry] of entries) {
     if (checkIsDeleted(entry)) entries.delete(entryKey);
   }
+}
+
+/** Take one `text` out of `texts`; `false` when there is none. */
+function takeText(texts: string[], text: string): boolean {
+  const index = texts.indexOf(text);
+  if (index >= 0) texts.splice(index, 1);
+  return index >= 0;
 }
 
 function getCommonPrefixLength(first: string, second: string): number {
@@ -124,8 +138,8 @@ export class OpenCodeV2TurnRenderer {
   /** The parts whose start was seen and end was not, by {@link getPartKey}. */
   private readonly openParts = new Map<string, OpenPart>();
   private readonly toolCalls = new Map<string, ToolCall>();
-  /** The conversation's own messages this process has seen, each with its texts already shown whole. */
-  private readonly seenMessages = new Map<string, Set<string>>();
+  /** The conversation's own messages this process has seen. */
+  private readonly seenMessages = new Map<string, SeenMessage>();
   private reasoningText = '';
   private reasoningStartedAt: number | null = null;
   private reasoningTimer: NodeJS.Timeout | null = null;
@@ -196,23 +210,35 @@ export class OpenCodeV2TurnRenderer {
     return this.seenMessages.has(messageId);
   }
 
-  /** @description A message of the conversation began, or is known from the history; returns its texts shown whole. */
-  noteMessage(messageId: string): Set<string> {
-    let shown = this.seenMessages.get(messageId);
-    if (!shown) {
-      shown = new Set();
-      this.seenMessages.set(messageId, shown);
+  /** @description A message of the conversation began. */
+  noteMessage(messageId: string): void {
+    this.getSeenMessage(messageId);
+  }
+
+  private getSeenMessage(messageId: string): SeenMessage {
+    let seen = this.seenMessages.get(messageId);
+    if (!seen) {
+      seen = { shown: [], stored: [] };
+      this.seenMessages.set(messageId, seen);
       const [oldest] = this.seenMessages.keys();
       if (this.seenMessages.size > seenMessagesMax) this.seenMessages.delete(oldest);
     }
-    return shown;
+    return seen;
+  }
+
+  /** @description Count a stored message's whole texts as shown; returns those that were not yet. */
+  noteStoredTexts(messageId: string, texts: readonly string[]): string[] {
+    const seen = this.getSeenMessage(messageId);
+    const known = [...seen.shown];
+    const added = texts.filter((text) => !takeText(known, text));
+    seen.shown.push(...added);
+    seen.stored.push(...added);
+    return added;
   }
 
   /** @description What of a stored message's whole texts the topic has not got yet goes out. */
   showStoredTexts(messageId: string, texts: readonly string[]): void {
-    const shown = this.noteMessage(messageId);
-    for (const text of texts) {
-      if (shown.has(text)) continue;
+    for (const text of this.noteStoredTexts(messageId, texts)) {
       // A part cut by the gap showed its first words.
       const part = [...this.openParts.values()].find((open) => open.messageId === messageId && open.kind === 'text' && open.received && text.startsWith(open.received));
       const rest = text.slice(part?.received.length ?? 0);
@@ -220,7 +246,6 @@ export class OpenCodeV2TurnRenderer {
         part.received = text;
         part.isHeld = true;
       }
-      shown.add(text);
       if (rest) this.addText(this.response, messageId, rest, false);
     }
   }
@@ -305,10 +330,10 @@ export class OpenCodeV2TurnRenderer {
         const received = part?.received ?? '';
         if (!isShown) return '';
         if (event.kind === 'textEnded' && childId === null) {
-          const shown = this.noteMessage(event.assistantMessageId);
-          // Already brought from the history.
-          if (shown.has(event.text)) return '';
-          shown.add(event.text);
+          const seen = this.getSeenMessage(event.assistantMessageId);
+          // Already brought from the history, unless all its words were seen coming.
+          if ((!part || part.isHeld) && takeText(seen.stored, event.text)) return '';
+          seen.shown.push(event.text);
         }
         return event.text.slice(getCommonPrefixLength(received, event.text));
       }
