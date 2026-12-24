@@ -374,7 +374,7 @@ const pauseAwareToolCallMs = 250;
 /** The longest a `pause-aware` turn works without a pause notice before it answers anyway (a flow never waits that long). */
 const pauseAwareMaxWorkMs = 15 * 60 * 1000;
 
-/** How often a held `hold-once` turn looks for the test's release file. */
+/** How often a holding turn or tool looks for the test's release file. */
 const holdReleasePollMs = 100;
 
 const requestIdRe = /req_[A-Za-z0-9_-]+/;

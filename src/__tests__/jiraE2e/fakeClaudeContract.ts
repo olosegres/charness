@@ -436,8 +436,8 @@ export const getFakeAskQuestionText = (variant?: number): string => (variant ===
  */
 export const fakeClaudeBackgroundReleaseFileName = 'background-release';
 /**
- * While this file is absent, the first turn of a `hold-once` conversation keeps working; the test writes it to END that
- * turn (its content is ignored) — the fake removes it and answers.
+ * While this file is absent, a holding turn or tool (`hold-once`, `[closing-hold]`, `[tool-hold]`, …) keeps working; the
+ * test writes it to release ONE hold (its content is ignored), and the fake removes it.
  */
 export const fakeClaudeHoldReleaseFileName = 'hold-release';
 /**
