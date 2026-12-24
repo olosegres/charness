@@ -409,6 +409,45 @@ describe('the built-in question on OpenCode 2', () => {
     assert.equal(await adapter.checkIsWedgedOnQuestion?.(key), true);
   });
 
+  const closings: Array<[string, (formId: string) => void]> = [
+    ['answered', () => adapter.answerQuestion?.(key, [['arm']])],
+    ['rejected', () => adapter.rejectQuestion?.(key)],
+    ['closed by another client', (formId) => fake.settleForm(formId, { cancelMessage: null })],
+  ];
+  for (const [how, close] of closings) {
+    test(`of two questions open at once the older is shown again when the newer is ${how}`, async () => {
+      const heard = createAsking();
+      const sessionId = await startWork();
+      runSubagent(sessionId, 'ses_child1');
+      const older = askQuestion('ses_child1', [lexerField]);
+      const newer = askQuestion(sessionId, [targetsField]);
+      assert.equal((await waitForQuestion(heard, 2)).requestId, newer);
+      close(newer);
+      assert.equal((await waitForQuestion(heard, 3)).requestId, older);
+      adapter.answerQuestion?.(key, [['regex']]);
+      assert.deepEqual(await waitForFormEnd(older), { answer: { q0: 'regex' } });
+      await sleep(waitStepMs * 10);
+      assert.equal(heard.questions.length, 3);
+    });
+  }
+
+  test('a message written instead of an answer brings no other question of the turn it stops', async () => {
+    const heard = createAsking();
+    const sessionId = await startWork();
+    const older = askQuestion(sessionId, [lexerField]);
+    askQuestion(sessionId, [targetsField]);
+    await waitForQuestion(heard, 2);
+    const release = hold(fake.holdCalls(/^POST .*\/interrupt$/));
+    adapter.rejectQuestion?.(key);
+    adapter.sendSignal(key, 'SIGINT');
+    await waitUntil(() => fake.requests.some((request) => request.path.endsWith('/interrupt')), 'the interrupt');
+    // The interrupted turn closes what it asked, as the server does.
+    fake.settleForm(older, { cancelMessage: null });
+    release();
+    await sleep(waitStepMs * 20);
+    assert.equal(heard.questions.length, 2);
+  });
+
   test('a question with a field the bot cannot read is cancelled with the line, never shown without it', async () => {
     const heard = createAsking();
     const sessionId = await startWork();

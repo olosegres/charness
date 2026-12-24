@@ -968,6 +968,20 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (this.eventStream) await this.cancelFormUntilClosed(session, form, options, failureCount + 1);
   }
 
+  /**
+   * Two questions may wait at once, the agent's and a sub-agent's, and the topic shows the newest: once that one is closed, another
+   * is shown. Read behind the calls asked by now: an interrupt among them closes what its turn asked.
+   */
+  private showOtherQuestion(session: OpenCodeV2Session): void {
+    this.queueCall(session, async (client) => {
+      if (!session.isActive || session.question) return;
+      const revision = session.questionRevision;
+      const forms = await client.listForms(session.workDir);
+      const [other] = this.listOwnQuestions(session, forms);
+      if (other && session.isActive && session.questionRevision === revision) this.showQuestion(session, other);
+    }).catch((error: unknown) => this.retryResync(session, error));
+  }
+
   private handleFormCreated(form: OpenCodeV2Form, directory: string | null): void {
     if (form.sessionID === globalFormSessionId) {
       if (directory !== null) this.refuseServerForm(form, directory);
@@ -1052,11 +1066,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const question = session?.question;
     if (!session || !question) return;
     this.closeQuestion(session, question, (client) => client.replyForm(question.formSessionId, question.requestId, buildOpenCodeV2FormAnswer(question, answers)))
-      .catch((error: unknown) => {
-        console.error('[OpenCode 2] the answer to a question was not taken:', error instanceof Error ? error.message : error);
-        this.emit('error', key, error instanceof Error ? error : new Error(String(error)));
-        this.retryResync(session, error);
-      });
+      .then(
+        () => this.showOtherQuestion(session),
+        (error: unknown) => {
+          console.error('[OpenCode 2] the answer to a question was not taken:', error instanceof Error ? error.message : error);
+          this.emit('error', key, error instanceof Error ? error : new Error(String(error)));
+          this.retryResync(session, error);
+        },
+      );
   }
 
   /** The person left the question: cancelled with no message, so its turn ends and does not go on to what nobody asked. */
@@ -1065,7 +1082,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const question = session?.question;
     if (!session || !question) return;
     this.setQuestion(session, null);
-    void this.cancelFormUntilClosed(session, { id: question.requestId, sessionID: question.formSessionId }, {});
+    void this.cancelFormUntilClosed(session, { id: question.requestId, sessionID: question.formSessionId }, {}).then(() => this.showOtherQuestion(session));
   }
 
   /** Cancelled with `text` as its message: the agent reads it and goes on. The text holds the answers already given. */
@@ -1386,7 +1403,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       case 'formReplied':
       case 'formCancelled':
         // What the bot closed itself it no longer holds here.
-        if (session.question?.requestId === event.formId) this.loseQuestion(session, event.formId);
+        if (session.question?.requestId !== event.formId) return;
+        this.loseQuestion(session, event.formId);
+        this.showOtherQuestion(session);
         return;
       default:
         if (!isChild && event.kind === 'toolStarted') session.midTurnWatch.noteToolStarted(event.callId, event.name);
