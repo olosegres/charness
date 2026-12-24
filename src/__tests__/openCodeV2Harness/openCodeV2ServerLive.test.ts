@@ -4,7 +4,7 @@
  * mtime-identical and nothing new in HOME; a bot restart adopts the same process; a record with another pin, a reused or dead pid,
  * or other settings is not adopted; a server with other settings stays while a session runs in it; a server that dies is started
  * again; an operator's `externalUrl` is only checked; the adapter's model list of a folder has the models of that folder's own
- * config and of no other's.
+ * config and of no other's; the server loads the Charness plugin the bot wrote for it (needs `yarn build`).
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -18,6 +18,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { getOpenCodeV2BinaryPath, createOpenCodeV2Server, getOpenCodeV2Store, type OpenCodeV2Connection, type OpenCodeV2Server, type OpenCodeV2ServerRecord } from '../../openCodeV2/openCodeV2Server';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
+import { pingOpenCodeV2Plugin, retryOpenCodeV2PluginCall } from '../../openCodeV2/pluginRpc';
+import { getBuildHash } from '../../opencodePlugin/buildHash';
+import { shippedOpenCodePluginDirectory } from '../../utils/installOpenCodePlugin';
 import { checkIsProcessIdentityCurrent, getProcessIdentity, signalExternallyHostedProcess } from '../../installManager';
 import { createOpenCodeMessageId } from '../../utils/openCodeMessageId';
 import { resolveOpenCodeV2Binary } from './binary';
@@ -146,6 +149,13 @@ describe('the bot\'s OpenCode 2 server on the real binary', { skip: binary.skipR
     assert.equal(fs.statSync(store.passwordFile).mode & 0o777, 0o600);
     assert.equal(fs.statSync(store.root).mode & 0o777, 0o700);
     assert.equal(fs.readFileSync(store.recordFile, 'utf8').includes(connection.password), false, 'the password is not in server.json');
+  });
+
+  test('the server loads the Charness plugin the bot wrote', async () => {
+    const { connection } = await connectAfterRestart();
+    const ping = await retryOpenCodeV2PluginCall(() => pingOpenCodeV2Plugin(connection.client, project), { budgetMs: waitTimeoutMs, delayMs: 100 });
+    assert.equal(ping.build, getBuildHash(shippedOpenCodePluginDirectory));
+    assert.equal(ping.loadError, undefined);
   });
 
   test('after a bot restart the same process is adopted', async () => {
