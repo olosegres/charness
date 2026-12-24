@@ -72,8 +72,8 @@ Modules ready for the next parts, not wired yet:
 | `client.ts` | The `/api/*` client. |
 
 - **V1 is left as it is** (`../adapters/openCodeAdapter.ts`, its profile server, plugin, fake and flows) until it is deleted. The V2
-  class follows it through `main`'s `5fabe7c1`: each further step of the build starts with
-  `git log 5fabe7c1..origin/main -- src/adapters/openCodeAdapter.ts`, carries those changes over and moves this mark.
+  class follows it through `main`'s `4da7da6f`: each further step of the build starts with
+  `git log 4da7da6f..origin/main -- src/adapters/openCodeAdapter.ts`, carries those changes over and moves this mark.
 - **The server outlives the bot**, so nothing stops it at shutdown; the next bot adopts it. Only a definite answer (another version,
   OpenCode 1, no OpenCode API, a refused password), another pin or a missing password replaces it at once; other settings, once it says
   that no session runs in it. A timeout, a refused connection or a 5xx is no answer: the start fails and is tried again, the process stays.

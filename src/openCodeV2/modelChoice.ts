@@ -1,7 +1,7 @@
 /**
  * @description Which model and effort (a model variant) a topic's session runs on OpenCode 2. The server takes any model name,
- * so only one its catalog lists is ever sent: the topic's `/model` pick, else the folder's default; the effort is the topic's
- * `/effort` pick, else the instance default, as the nearest level the model offers.
+ * so only one its catalog lists, or the one the conversation already runs, is ever sent: the topic's `/model` pick, else the
+ * folder's default; the effort is the topic's `/effort` pick, else the instance default, as the nearest level the model offers.
  */
 
 import { clampEffortToAvailable, getInstanceDefaultEffort } from '../effortLevels';
