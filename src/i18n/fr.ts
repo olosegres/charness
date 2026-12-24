@@ -16,28 +16,28 @@ export const frDict: Record<string, string> = {
   'thread.welcome_pick':
     '👋 Fil créé. Liez un dossier : /bind <subdir>, ou choisissez-en un ci-dessous.',
   'thread.no_agent_with_binding':
-    '📁 Le dossier `{subdir}` est lié. Lancez /claude ou /opencode pour commencer le dialogue.',
+    '📁 Le dossier «{subdir}» est lié. Lancez /claude ou /opencode pour commencer le dialogue.',
 
   'bind.usage': 'Utilisation : /bind <subdir>\nExemple : /bind overview',
-  'bind.current': '📂 Actuellement lié : `{subdir}`',
+  'bind.current': '📂 Actuellement lié : {subdir}',
   'bind.current_none': '📂 Pas encore lié',
   'bind.in_general': '/bind ne fonctionne que dans les fils thématiques, pas dans General.',
   'bind.invalid_chars': '❌ Le nom du dossier ne doit pas contenir de caractères de contrôle.',
-  'bind.not_found': '❌ Dossier `{subdir}` introuvable sous `WORK_ROOT` (`{workRoot}`).',
-  'bind.outside_root': '❌ Le chemin sort de `WORK_ROOT`.',
-  'bind.not_directory': '❌ `{subdir}` existe mais n\'est pas un dossier.',
+  'bind.not_found': '❌ Dossier «{subdir}» introuvable sous WORK_ROOT ({workRoot}).',
+  'bind.outside_root': '❌ Le chemin sort de WORK_ROOT.',
+  'bind.not_directory': '❌ «{subdir}» existe mais n\'est pas un dossier.',
 
   'bind.leave_button': '⬅️ Quitter le dossier actuel',
   'bind.create_button': '➕ Créer un nouveau dossier',
   'bind.create_prompt':
-    '✏️ Envoyez le nom du nouveau dossier (il sera créé sous `WORK_ROOT`). Toute commande annule.',
+    '✏️ Envoyez le nom du nouveau dossier (il sera créé sous WORK_ROOT). Toute commande annule.',
   'bind.create_cb': 'Création d\'un nouveau dossier…',
   'bind.create_empty': '❌ Le nom est vide. Envoyez un nom de dossier.',
-  'bind.create_separator': '❌ Le nom ne doit pas contenir `/` ou `\\`. Envoyez un nom simple.',
-  'bind.create_dot_segment': '❌ `.` et `..` ne peuvent pas être utilisés comme nom de dossier.',
+  'bind.create_separator': '❌ Le nom ne doit pas contenir «/» ou «\\». Envoyez un nom simple.',
+  'bind.create_dot_segment': '❌ «.» et «..» ne peuvent pas être utilisés comme nom de dossier.',
   'bind.create_hidden': '❌ Le nom ne doit pas commencer par un point.',
   'bind.create_invalid_chars': '❌ Le nom du dossier ne doit pas contenir de caractères de contrôle.',
-  'bind.create_exists': '📁 Le dossier `{subdir}` existe déjà — liaison en cours.',
+  'bind.create_exists': '📁 Le dossier «{subdir}» existe déjà — liaison en cours.',
   'bind.create_failed': '❌ Échec de la création du dossier : {error}',
 
   'topic.askName': '🆕 Comment nommer le nouveau fil ? Envoyez son nom.',
@@ -58,7 +58,7 @@ export const frDict: Record<string, string> = {
   'topic.cancelButton': '✖️ Annuler',
 
   'ls.header': '📁 Sous-dossiers de `{workRoot}` :',
-  'ls.empty': '📁 Aucun sous-dossier liaisable sous `WORK_ROOT`.',
+  'ls.empty': '📁 Aucun sous-dossier liaisable sous WORK_ROOT.',
   'list.header': '🧵 Liens de fils ({count}) :',
   'list.empty': '🧵 Aucun lien pour l\'instant. Créez un fil et lancez /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
@@ -211,9 +211,9 @@ export const frDict: Record<string, string> = {
     '🔐 allowed : {allowed}\n📁 binding : {binding}',
   'whoami.binding_unbound': '(aucun lien)',
 
-  'pair.success': '✅ Groupe apparié. id : `{groupId}`. Le bot sert désormais ce super-groupe.',
+  'pair.success': '✅ Groupe apparié. id : {groupId}. Le bot sert désormais ce super-groupe.',
   'pair.locked':
-    'ℹ️ L\'id du groupe est défini via `ALLOWED_GROUP_ID` — l\'auto-appariement est désactivé. ' +
+    'ℹ️ L\'id du groupe est défini via ALLOWED_GROUP_ID — l\'auto-appariement est désactivé. ' +
     'Pour changer de groupe, modifiez la variable et redémarrez le bot.',
   'pair.only_forum': '❌ /pair ne fonctionne que dans un super-groupe forum (activez Topics).',
   'pair.not_admin': '❌ Seul un administrateur ou créateur du groupe peut apparier le bot.',
@@ -266,9 +266,9 @@ export const frDict: Record<string, string> = {
   'status.thread_worker_line': '  · {name} — {elapsed}',
   'status.thread_agentTmuxDeprecated': '{agent} — backend tmux, obsolète',
   'language.status': '🌐 Langue : {display}',
-  'language.set_success': '✅ Langue définie sur `{locale}` pour ce chat.',
+  'language.set_success': '✅ Langue définie sur {locale} pour ce chat.',
   'language.auto_success': '✅ Langue réinitialisée en automatique. Actuelle : {display}.',
-  'language.invalid': '⚠️ Locale `{locale}` non prise en charge. Disponibles : {locales}.',
+  'language.invalid': '⚠️ Locale «{locale}» non prise en charge. Disponibles : {locales}.',
 
   'timezone.status': '🌍 Fuseau horaire : {zone} — il est {now}',
   'timezone.usage':
@@ -277,16 +277,16 @@ export const frDict: Record<string, string> = {
   'timezone.auto_success':
     '✅ Fuseau horaire réinitialisé sur celui de l’hôte : {zone} — il est {now}\nPlanifications recalculées : {count}',
   'timezone.invalid':
-    '⚠️ Fuseau horaire `{zone}` inconnu. Utilise un nom IANA (par ex. `Europe/Moscow`) ou un décalage fixe (par ex. `+04:00`). Envoie /timezone pour choisir dans une liste.',
+    '⚠️ Fuseau horaire «{zone}» inconnu. Utilise un nom IANA (par ex. Europe/Moscow) ou un décalage fixe (par ex. +04:00). Envoie /timezone pour choisir dans une liste.',
   'timezone.offset_unsupported':
-    '⚠️ Le décalage `{zone}` ne peut pas être appliqué — seuls les décalages en heures entières fonctionnent. Utilise plutôt le nom IANA de ta zone (par exemple `Asia/Kolkata` pour +05:30).',
+    '⚠️ Le décalage «{zone}» ne peut pas être appliqué — seuls les décalages en heures entières fonctionnent. Utilise plutôt le nom IANA de ta zone (par exemple Asia/Kolkata pour +05:30).',
   'timezone.fixed_offset_warning':
     '⚠️ Un décalage fixe ne suit pas l’heure d’été — il sera décalé d’une heure la moitié de l’année.',
   'timezone.picker_regions': '🌍 Fuseau horaire : {zone}\nMaintenant : {now}\n\nChoisis une région :',
   'timezone.picker_zones': '🌍 {region} — page {page}/{total}',
   'timezone.picker_expired': 'Cette liste est obsolète — renvoie /timezone.',
 
-  'agent.ready': '{label} prêt dans `{subdir}`{argsSuffix}\n{infoBlock}Envoyez un message :',
+  'agent.ready': '{label} prêt dans {subdir}{argsSuffix}\n{infoBlock}Envoyez un message :',
   'agent.ready_model': '🧠 Modèle : {model}',
   'agent.no_session': 'Aucun agent en cours. /claude ou /opencode pour démarrer.',
   'agent.prompt_not_delivered': '⚠️ L\'agent n\'a pas reçu votre dernier message : son écriture dans l\'entrée de l\'agent a échoué ({error}). Renvoyez-le.',
@@ -308,7 +308,7 @@ export const frDict: Record<string, string> = {
   'agent.resume_failed_fresh': '⚠️ La conversation précédente n\'a pas pu être reprise — une nouvelle session a été démarrée.',
   'agent.exit_signal_sent': 'Double Ctrl+C envoyé — {label} en cours d\'arrêt',
   'agent.already_active': '{label} fonctionne déjà ici. Envoyez un message ou /quit.',
-  'agent.starting': 'Démarrage de {label} dans `{subdir}`…',
+  'agent.starting': 'Démarrage de {label} dans {subdir}…',
   'agent.queued_starting': '⏳ {label} démarre encore — votre message est en file d\'attente et sera envoyé dès qu\'il sera prêt.',
   'agent.queued_prompt_dropped': '⚠️ Un message envoyé pendant le démarrage de {label} ne lui est pas parvenu. Renvoyez-le.',
   'agent.queued_prompt_dropped_by_command': '⚠️ Un message que vous avez envoyé n\'est pas parvenu à l\'agent : cette conversation a été terminée ou changée avant qu\'il ne le lise. Renvoyez-le si vous en avez encore besoin.',
@@ -334,7 +334,7 @@ export const frDict: Record<string, string> = {
   'login.waiting_code': '⏳ En attente du code de connexion — colle le code du lien de connexion dans ton prochain message.',
   'login.cancelled': '✖ Connexion annulée. Les messages repartent vers l\'agent.',
   'agent.workingIndicator': '{glyph} travail…',
-  'terminal.ready': '🖥 Terminal prêt dans `{subdir}`{argsSuffix}\nChaque message est exécuté comme une commande. /c — Ctrl+C, /up /down — historique, /tab — complétion, /quit — fermer.',
+  'terminal.ready': '🖥 Terminal prêt dans {subdir}{argsSuffix}\nChaque message est exécuté comme une commande. /c — Ctrl+C, /up /down — historique, /tab — complétion, /quit — fermer.',
 
   'effort.choose': '⚙️ Effort dans ce sujet : {current} — {source}',
   'effort.chooseNextStart': '⚙️ Effort dans ce sujet : {current} ({next} dès le prochain démarrage) — {source}',
@@ -365,7 +365,7 @@ export const frDict: Record<string, string> = {
   'update.checkFailing': '⚠️ Impossible de vérifier s\'il existe une nouvelle version : {reason}. Je réessaie chaque heure.',
   'update.featureAnnounced.on': 'ℹ️ Les mises à jour automatiques sont activées — /update pour changer.',
   'update.featureAnnounced.notify': 'ℹ️ Charness vous prévient quand une nouvelle version sort — /update pour changer.',
-  'update.restartSupervisor': 'ℹ️ Cette mise à jour change le superviseur lui-même : redémarrez `charness hot` une fois (Docker : `charness-restart-bot`) pour la terminer.',
+  'update.restartSupervisor': 'ℹ️ Cette mise à jour change le superviseur lui-même : redémarrez «charness hot» une fois (Docker : charness-restart-bot) pour la terminer.',
   'update.screen.install.npm': 'Charness {version} · npm ({prefix})',
   'update.screen.install.git': 'Charness {version} · git @ {commit}',
   'update.screen.install.gitHot': 'Charness {version} · git @ {commit} · hot',
@@ -433,9 +433,9 @@ export const frDict: Record<string, string> = {
   'version.updateAvailable': '⬆️ Mise à jour disponible : {version} — /update',
   'effort.set_success': '✅ Effort : {level}',
   'effort.current_hint': '⚙️ Effort : {effort}\nLancez /effort pour le changer',
-  'effort.invalid_level': '⚠️ Niveau `{level}` invalide. Disponibles : {valid}.',
+  'effort.invalid_level': '⚠️ Niveau «{level}» invalide. Disponibles : {valid}.',
   'effort.not_available': 'ℹ️ Aucun niveau de reasoning effort disponible pour le modèle actuel.',
-  'effort.not_supported': 'ℹ️ Le modèle `{model}` n\'a pas de niveaux de reasoning effort.',
+  'effort.not_supported': 'ℹ️ Le modèle {model} n\'a pas de niveaux de reasoning effort.',
   'effort.start_agent_first': 'ℹ️ Niveau enregistré. Aucun agent en cours — sera appliqué au prochain démarrage.',
   'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` effacé : le nouveau modèle `{model}` ne le prend pas en charge.',
   'effort.unsupported_backend': 'Le contrôle d\'effort n\'est pas pris en charge pour {label}.',
@@ -445,14 +445,14 @@ export const frDict: Record<string, string> = {
   'thinking.thoughtForSeconds': '💭 a réfléchi pendant {seconds}s',
   'thinking.choose': '☁️ Mode de thinking actuel : {current}\nChoisissez un mode :',
   'thinking.set_success': '✅ Mode de thinking : {mode}',
-  'thinking.invalid_mode': '⚠️ Mode `{mode}` invalide. Disponibles : {valid}.',
+  'thinking.invalid_mode': '⚠️ Mode «{mode}» invalide. Disponibles : {valid}.',
   'thinking.mode.minimal': 'minimal',
   'thinking.mode.short': 'court',
   'thinking.mode.full': 'complet',
 
   'toolResults.choose': '🔧 Mode de résultats d\'outils actuel : {current}\nChoisissez un mode :',
   'toolResults.set_success': '✅ Mode de résultats d\'outils : {mode}',
-  'toolResults.invalid_mode': '⚠️ Mode `{mode}` invalide. Disponibles : {valid}.',
+  'toolResults.invalid_mode': '⚠️ Mode «{mode}» invalide. Disponibles : {valid}.',
   'toolResults.mode.minimal': 'minimal',
   'toolResults.mode.short': 'court',
   'toolResults.mode.full': 'complet',
@@ -467,14 +467,14 @@ export const frDict: Record<string, string> = {
   'subagent.fallback_title': 'sous-agent',
   'subagent.choose': '🤖 Mode de sous-agent actuel : {current}\nChoisissez un mode :',
   'subagent.set_success': '✅ Mode de sous-agent : {mode}',
-  'subagent.invalid_mode': '⚠️ Mode `{mode}` invalide. Disponibles : {valid}.',
+  'subagent.invalid_mode': '⚠️ Mode «{mode}» invalide. Disponibles : {valid}.',
   'subagent.mode.minimal': 'minimal',
   'subagent.mode.short': 'court',
   'subagent.mode.full': 'complet',
 
   'verbosity.choose': '🔊 Sortie — détail : {current} · vue : {view}\nLigne 1 — détail du flux · Ligne 2 — ce que ce sujet affiche :',
   'verbosity.set_success': '✅ Verbosité de sortie : {mode} (thinking, résultats d\'outils, sous-agents)',
-  'verbosity.invalid_mode': "⚠️ `{mode}` n'est pas valide. Niveaux de détail : {valid}. Vues : {views}.",
+  'verbosity.invalid_mode': "⚠️ «{mode}» n'est pas valide. Niveaux de détail : {valid}. Vues : {views}.",
   'verbosity.custom': 'personnalisé (thinking : {thinking} · outils : {toolResults} · sous-agents : {subagent})',
   'verbosity.mode.minimal': 'minimal',
   'verbosity.mode.short': 'court',
@@ -719,8 +719,8 @@ export const frDict: Record<string, string> = {
 
   'connect.empty_key': '❌ La clé API est vide. Envoyez la clé comme prochain message.',
   'connect.invalid_key': '❌ Cela ne ressemble pas à une API key (elle contient des espaces ou des caractères non latins). Envoyez uniquement la key comme prochain message, ou relancez /connect.',
-  'connect.invalid_provider': '❌ ID de provider invalide `{provider}`. Exemple : /connect openai',
-  'connect.unsupported_provider': '⚠️ Le provider `{provider}` ne prend pas en charge la connexion par clé API simple via ce flux. Utilisez l\'UI/CLI OpenCode pour ce provider.',
+  'connect.invalid_provider': '❌ ID de provider invalide «{provider}». Exemple : /connect openai',
+  'connect.unsupported_provider': '⚠️ Le provider «{provider}» ne prend pas en charge la connexion par clé API simple via ce flux. Utilisez l\'UI/CLI OpenCode pour ce provider.',
   'connect.unsupported_backend': 'L\'auth de provider OpenCode n\'est pas disponible dans ce build.',
   'connect.failed': '❌ {account} n\'a pas été connecté : {reason}',
   'connect.cancelled': 'Saisie de clé API annulée.',
@@ -732,8 +732,8 @@ export const frDict: Record<string, string> = {
   'connect.oauth_paste': '🔑 Après autorisation, colle le code ici comme prochain message — je le supprimerai de l\'historique.',
   'connect.oauth_waiting': '⏳ En attente d\'autorisation…',
   'connect.oauth_loopback': '🔑 Ton navigateur ouvre ensuite une page localhost qui ne se charge pas — c\'est normal. Copie l\'adresse de cette page et envoie-la ici dans les minutes qui suivent (ou juste sa valeur code). Je la supprime du chat et termine la connexion.',
-  'connect.oauth_invalid_reply': '❌ Cela ne ressemble ni à une URL de callback ni à un code d\'autorisation. Après autorisation, collez l\'URL de callback `localhost` depuis votre navigateur (ou la valeur `code`).',
-  'connect.oauth_otherCallbackAddress': '❌ Ce lien vient d\'une autre connexion : il pointe vers une autre adresse locale. Collez l\'adresse `localhost` que votre navigateur a ouverte après cette connexion (ou seulement la valeur `code`).',
+  'connect.oauth_invalid_reply': '❌ Cela ne ressemble ni à une URL de callback ni à un code d\'autorisation. Après autorisation, collez l\'URL de callback localhost depuis votre navigateur (ou la valeur «code»).',
+  'connect.oauth_otherCallbackAddress': '❌ Ce lien vient d\'une autre connexion : il pointe vers une autre adresse locale. Collez l\'adresse localhost que votre navigateur a ouverte après cette connexion (ou seulement la valeur «code»).',
   'connect.oauth_callback_no_flow': '⚠️ Cela ressemble à une URL de callback OAuth, mais aucune connexion n\'est en cours ici — je l\'ai supprimée. Lancez /connect pour recommencer.',
   'connect.oauth_success': '✅ Compte OpenCode «{name}» connecté : {provider}.',
   'connect.oauth_failed': '❌ {account} n\'a pas été connecté : {reason}. Reconnecte-toi depuis /accounts.',
@@ -761,7 +761,7 @@ export const frDict: Record<string, string> = {
   'connect.keyNotSaved': 'la clé n\'a pas pu être enregistrée',
   'quit_all.none_active': 'Aucun agent en cours — rien à arrêter.',
   'quit_all.summary': '🚪 {stopped} sur {total} agents actifs arrêtés.',
-  'quit_all.general_only': '`/quitall` n\'est disponible que dans le topic General.',
+  'quit_all.general_only': '/quitall n\'est disponible que dans le topic General.',
 
   'clearMessages.summary':
     '🗑 {deleted} sur {total} messages supprimés. ' +
@@ -887,7 +887,7 @@ export const frDict: Record<string, string> = {
   'file.localBotApiFileNoAccessReason': 'Le serveur Telegram Bot API local garde ce fichier sur son propre disque, et le bot n\'a pas le droit de le lire. Donnez à l\'utilisateur du bot le droit de lire le dossier de travail du serveur.',
 
   'error.workdir.gone':
-    '📁 Le dossier `{subdir}` a disparu du disque. Lancez /bind <newdir>.',
+    '📁 Le dossier «{subdir}» a disparu du disque. Lancez /bind <newdir>.',
   'error.tg.thread.deleted':
     '⚠️ Le fil a été supprimé dans Telegram ; lien effacé.',
   'error.tg.thread.closed':

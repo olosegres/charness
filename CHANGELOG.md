@@ -32,6 +32,8 @@
 
 **A runner on ARM Linux now shows the name of its CPU.** `/runners`, `charness runners` and the screen that pairs a machine said only «CPU, 10 cores» or «unknown», because the kernel names no model there. The name now comes from `lscpu`; a chip with two kinds of cores shows both.
 
+**The folder in «OpenCode ready in …» no longer stands between visible backticks.** About thirty of the bot's own messages showed such marks around a name: the start messages, the refusals of `/bind`, `/thinking`, `/effort`, `/language` and `/timezone`, the sign-in hints. They now read as plain text in every language. The hint that the bot may not delete messages shows the name of the missing right as code.
+
 ## 4.16.0 — 2026-12-24
 
 **Charness can now balance task agents across Jira projects, so one project no longer takes every slot.** Turn it on with «⚖️ Balance projects» in `/task_agents` in General (or `taskAgents.projectBalance` in `settings.json`). A project with nothing running then goes first within its priority. Its first waiting issue gets one comment from the AI that offers its requester a slot now, by pausing the most recently started issue of a project that runs several. «take the slot» does it; «not urgent» or no reply keeps the queue order. `/task_agents` also shows the running issues by project.

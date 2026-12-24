@@ -16,28 +16,28 @@ export const ptDict: Record<string, string> = {
   'thread.welcome_pick':
     '👋 Tópico criado. Vincula uma pasta: /bind <subdir>, ou escolhe uma da lista.',
   'thread.no_agent_with_binding':
-    '📁 A pasta `{subdir}` está vinculada. Inicia /claude ou /opencode para começar o diálogo.',
+    '📁 A pasta «{subdir}» está vinculada. Inicia /claude ou /opencode para começar o diálogo.',
 
   'bind.usage': 'Uso: /bind <subdir>\nExemplo: /bind overview',
-  'bind.current': '📂 Vinculado atualmente: `{subdir}`',
+  'bind.current': '📂 Vinculado atualmente: {subdir}',
   'bind.current_none': '📂 Ainda não vinculado',
   'bind.in_general': '/bind só funciona em tópicos temáticos, não no General.',
   'bind.invalid_chars': '❌ O nome da pasta não deve conter caracteres de controlo.',
-  'bind.not_found': '❌ Pasta `{subdir}` não encontrada sob `WORK_ROOT` (`{workRoot}`).',
-  'bind.outside_root': '❌ O caminho sai de `WORK_ROOT`.',
-  'bind.not_directory': '❌ `{subdir}` existe mas não é uma pasta.',
+  'bind.not_found': '❌ Pasta «{subdir}» não encontrada sob WORK_ROOT ({workRoot}).',
+  'bind.outside_root': '❌ O caminho sai de WORK_ROOT.',
+  'bind.not_directory': '❌ «{subdir}» existe mas não é uma pasta.',
 
   'bind.leave_button': '⬅️ Sair da pasta atual',
   'bind.create_button': '➕ Criar nova pasta',
   'bind.create_prompt':
-    '✏️ Envia o nome da nova pasta (será criada sob `WORK_ROOT`). Qualquer comando cancela.',
+    '✏️ Envia o nome da nova pasta (será criada sob WORK_ROOT). Qualquer comando cancela.',
   'bind.create_cb': 'A criar nova pasta…',
   'bind.create_empty': '❌ Nome vazio. Envia um nome de pasta.',
-  'bind.create_separator': '❌ O nome não deve conter `/` ou `\\`. Envia um nome simples.',
-  'bind.create_dot_segment': '❌ `.` e `..` não podem ser usados como nome de pasta.',
+  'bind.create_separator': '❌ O nome não deve conter «/» ou «\\». Envia um nome simples.',
+  'bind.create_dot_segment': '❌ «.» e «..» não podem ser usados como nome de pasta.',
   'bind.create_hidden': '❌ O nome não deve começar com um ponto.',
   'bind.create_invalid_chars': '❌ O nome da pasta não deve conter caracteres de controlo.',
-  'bind.create_exists': '📁 A pasta `{subdir}` já existe — a vincular.',
+  'bind.create_exists': '📁 A pasta «{subdir}» já existe — a vincular.',
   'bind.create_failed': '❌ Falha ao criar a pasta: {error}',
 
   'topic.askName': '🆕 Como se vai chamar o novo tópico? Envia o nome.',
@@ -58,7 +58,7 @@ export const ptDict: Record<string, string> = {
   'topic.cancelButton': '✖️ Cancelar',
 
   'ls.header': '📁 Subpastas de `{workRoot}`:',
-  'ls.empty': '📁 Sem subpastas vinculáveis sob `WORK_ROOT`.',
+  'ls.empty': '📁 Sem subpastas vinculáveis sob WORK_ROOT.',
   'list.header': '🧵 Vínculos de tópicos ({count}):',
   'list.empty': '🧵 Ainda sem vínculos. Cria um tópico e executa /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
@@ -211,9 +211,9 @@ export const ptDict: Record<string, string> = {
     '🔐 allowed: {allowed}\n📁 binding: {binding}',
   'whoami.binding_unbound': '(sem vínculo)',
 
-  'pair.success': '✅ Grupo emparelhado. id: `{groupId}`. O bot agora serve este supergrupo.',
+  'pair.success': '✅ Grupo emparelhado. id: {groupId}. O bot agora serve este supergrupo.',
   'pair.locked':
-    'ℹ️ O id do grupo está definido via `ALLOWED_GROUP_ID` — o auto-emparelhamento está desativado. ' +
+    'ℹ️ O id do grupo está definido via ALLOWED_GROUP_ID — o auto-emparelhamento está desativado. ' +
     'Para mudar de grupo, altera a variável e reinicia o bot.',
   'pair.only_forum': '❌ /pair só funciona num supergrupo fórum (ativa Topics).',
   'pair.not_admin': '❌ Apenas um administrador ou criador do grupo pode emparelhar o bot.',
@@ -266,9 +266,9 @@ export const ptDict: Record<string, string> = {
   'status.thread_worker_line': '  · {name} — {elapsed}',
   'status.thread_agentTmuxDeprecated': '{agent} — backend tmux, descontinuado',
   'language.status': '🌐 Idioma: {display}',
-  'language.set_success': '✅ Idioma definido para `{locale}` neste chat.',
+  'language.set_success': '✅ Idioma definido para {locale} neste chat.',
   'language.auto_success': '✅ Idioma reposto para automático. Atual: {display}.',
-  'language.invalid': '⚠️ A locale `{locale}` não é suportada. Disponíveis: {locales}.',
+  'language.invalid': '⚠️ A locale «{locale}» não é suportada. Disponíveis: {locales}.',
 
   'timezone.status': '🌍 Fuso horário: {zone} — agora {now}',
   'timezone.usage':
@@ -277,16 +277,16 @@ export const ptDict: Record<string, string> = {
   'timezone.auto_success':
     '✅ Fuso horário reposto para o do host: {zone} — agora {now}\nAgendamentos recalculados: {count}',
   'timezone.invalid':
-    '⚠️ Fuso horário `{zone}` desconhecido. Usa um nome IANA (p. ex. `Europe/Moscow`) ou um desvio fixo (p. ex. `+04:00`). Envia /timezone para escolher de uma lista.',
+    '⚠️ Fuso horário «{zone}» desconhecido. Usa um nome IANA (p. ex. Europe/Moscow) ou um desvio fixo (p. ex. +04:00). Envia /timezone para escolher de uma lista.',
   'timezone.offset_unsupported':
-    '⚠️ O desvio `{zone}` não pode ser aplicado — só funcionam desvios de horas inteiras. Usa antes o nome IANA do teu fuso (por exemplo, `Asia/Kolkata` para +05:30).',
+    '⚠️ O desvio «{zone}» não pode ser aplicado — só funcionam desvios de horas inteiras. Usa antes o nome IANA do teu fuso (por exemplo, Asia/Kolkata para +05:30).',
   'timezone.fixed_offset_warning':
     '⚠️ Um desvio fixo não acompanha a hora de verão — fica uma hora errado metade do ano.',
   'timezone.picker_regions': '🌍 Fuso horário: {zone}\nAgora: {now}\n\nEscolhe uma região:',
   'timezone.picker_zones': '🌍 {region} — página {page}/{total}',
   'timezone.picker_expired': 'Essa lista está desatualizada — envia /timezone outra vez.',
 
-  'agent.ready': '{label} pronto em `{subdir}`{argsSuffix}\n{infoBlock}Envia uma mensagem:',
+  'agent.ready': '{label} pronto em {subdir}{argsSuffix}\n{infoBlock}Envia uma mensagem:',
   'agent.ready_model': '🧠 Modelo: {model}',
   'agent.no_session': 'Sem agente em execução. /claude ou /opencode para iniciar.',
   'agent.prompt_not_delivered': '⚠️ O agente não recebeu a tua última mensagem: a escrita na entrada do agente falhou ({error}). Envia-a de novo.',
@@ -308,7 +308,7 @@ export const ptDict: Record<string, string> = {
   'agent.resume_failed_fresh': '⚠️ Não foi possível retomar a conversa anterior — uma nova sessão foi iniciada.',
   'agent.exit_signal_sent': 'Duplo Ctrl+C enviado — {label} a sair',
   'agent.already_active': '{label} já está em execução aqui. Envia uma mensagem ou /quit.',
-  'agent.starting': 'A iniciar {label} em `{subdir}`…',
+  'agent.starting': 'A iniciar {label} em {subdir}…',
   'agent.queued_starting': '⏳ {label} ainda está a iniciar — a tua mensagem está na fila e será enviada quando estiver pronto.',
   'agent.queued_prompt_dropped': '⚠️ Uma mensagem que enviaste enquanto {label} estava a iniciar não lhe chegou. Envia-a de novo.',
   'agent.queued_prompt_dropped_by_command': '⚠️ Uma mensagem que enviaste não chegou ao agente: esta conversa foi terminada ou trocada antes de o agente a ler. Envia-a de novo se ainda precisares dela.',
@@ -334,7 +334,7 @@ export const ptDict: Record<string, string> = {
   'login.waiting_code': '⏳ Aguardando o código de login — cole o código do link de login como sua próxima mensagem.',
   'login.cancelled': '✖ Login cancelado. As mensagens voltam a ir para o agente.',
   'agent.workingIndicator': '{glyph} a trabalhar…',
-  'terminal.ready': '🖥 Terminal pronto em `{subdir}`{argsSuffix}\nCada mensagem executa como um comando. /c — Ctrl+C, /up /down — histórico, /tab — autocompletar, /quit — fechar.',
+  'terminal.ready': '🖥 Terminal pronto em {subdir}{argsSuffix}\nCada mensagem executa como um comando. /c — Ctrl+C, /up /down — histórico, /tab — autocompletar, /quit — fechar.',
 
   'effort.choose': '⚙️ Effort neste tópico: {current} — {source}',
   'effort.chooseNextStart': '⚙️ Effort neste tópico: {current} ({next} a partir do próximo início) — {source}',
@@ -365,7 +365,7 @@ export const ptDict: Record<string, string> = {
   'update.checkFailing': '⚠️ Não foi possível verificar se há uma versão nova: {reason}. Continuo a tentar a cada hora.',
   'update.featureAnnounced.on': 'ℹ️ As atualizações automáticas estão ativadas — /update para alterar.',
   'update.featureAnnounced.notify': 'ℹ️ O Charness avisa quando sair uma versão nova — /update para alterar.',
-  'update.restartSupervisor': 'ℹ️ Esta atualização muda o próprio supervisor: reinicie o `charness hot` uma vez (Docker: `charness-restart-bot`) para a concluir.',
+  'update.restartSupervisor': 'ℹ️ Esta atualização muda o próprio supervisor: reinicie o «charness hot» uma vez (Docker: charness-restart-bot) para a concluir.',
   'update.screen.install.npm': 'Charness {version} · npm ({prefix})',
   'update.screen.install.git': 'Charness {version} · git @ {commit}',
   'update.screen.install.gitHot': 'Charness {version} · git @ {commit} · hot',
@@ -433,9 +433,9 @@ export const ptDict: Record<string, string> = {
   'version.updateAvailable': '⬆️ Atualização disponível: {version} — /update',
   'effort.set_success': '✅ Effort: {level}',
   'effort.current_hint': '⚙️ Effort: {effort}\nUsa /effort para alterar',
-  'effort.invalid_level': '⚠️ Nível `{level}` inválido. Disponíveis: {valid}.',
+  'effort.invalid_level': '⚠️ Nível «{level}» inválido. Disponíveis: {valid}.',
   'effort.not_available': 'ℹ️ Sem níveis de reasoning effort disponíveis para o modelo atual.',
-  'effort.not_supported': 'ℹ️ O modelo `{model}` não tem níveis de reasoning effort.',
+  'effort.not_supported': 'ℹ️ O modelo {model} não tem níveis de reasoning effort.',
   'effort.start_agent_first': 'ℹ️ Nível guardado. Sem agente em execução — será aplicado no próximo início.',
   'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` removido: o novo modelo `{model}` não o suporta.',
   'effort.unsupported_backend': 'O controlo de effort não é suportado para {label}.',
@@ -445,14 +445,14 @@ export const ptDict: Record<string, string> = {
   'thinking.thoughtForSeconds': '💭 pensou durante {seconds}s',
   'thinking.choose': '☁️ Modo de thinking atual: {current}\nEscolhe um modo:',
   'thinking.set_success': '✅ Modo de thinking: {mode}',
-  'thinking.invalid_mode': '⚠️ Modo `{mode}` inválido. Disponíveis: {valid}.',
+  'thinking.invalid_mode': '⚠️ Modo «{mode}» inválido. Disponíveis: {valid}.',
   'thinking.mode.minimal': 'mínimo',
   'thinking.mode.short': 'curto',
   'thinking.mode.full': 'completo',
 
   'toolResults.choose': '🔧 Modo de resultados de ferramentas atual: {current}\nEscolhe um modo:',
   'toolResults.set_success': '✅ Modo de resultados de ferramentas: {mode}',
-  'toolResults.invalid_mode': '⚠️ Modo `{mode}` inválido. Disponíveis: {valid}.',
+  'toolResults.invalid_mode': '⚠️ Modo «{mode}» inválido. Disponíveis: {valid}.',
   'toolResults.mode.minimal': 'mínimo',
   'toolResults.mode.short': 'curto',
   'toolResults.mode.full': 'completo',
@@ -467,14 +467,14 @@ export const ptDict: Record<string, string> = {
   'subagent.fallback_title': 'sub-agente',
   'subagent.choose': '🤖 Modo de sub-agente atual: {current}\nEscolhe um modo:',
   'subagent.set_success': '✅ Modo de sub-agente: {mode}',
-  'subagent.invalid_mode': '⚠️ Modo `{mode}` inválido. Disponíveis: {valid}.',
+  'subagent.invalid_mode': '⚠️ Modo «{mode}» inválido. Disponíveis: {valid}.',
   'subagent.mode.minimal': 'mínimo',
   'subagent.mode.short': 'curto',
   'subagent.mode.full': 'completo',
 
   'verbosity.choose': '🔊 Saída — detalhe: {current} · vista: {view}\nLinha 1 — detalhe do stream · Linha 2 — o que este tópico mostra:',
   'verbosity.set_success': '✅ Verbosidade de saída: {mode} (thinking, resultados de ferramentas, sub-agentes)',
-  'verbosity.invalid_mode': '⚠️ `{mode}` não é válido. Níveis de detalhe: {valid}. Vistas: {views}.',
+  'verbosity.invalid_mode': '⚠️ «{mode}» não é válido. Níveis de detalhe: {valid}. Vistas: {views}.',
   'verbosity.custom': 'personalizado (thinking: {thinking} · ferramentas: {toolResults} · sub-agentes: {subagent})',
   'verbosity.mode.minimal': 'mínimo',
   'verbosity.mode.short': 'curto',
@@ -719,8 +719,8 @@ export const ptDict: Record<string, string> = {
 
   'connect.empty_key': '❌ A API key está vazia. Envia a chave como próxima mensagem.',
   'connect.invalid_key': '❌ Isto não parece uma API key (tem espaços ou caracteres não latinos). Envia apenas a key como próxima mensagem, ou executa /connect novamente.',
-  'connect.invalid_provider': '❌ ID de provider inválido `{provider}`. Exemplo: /connect openai',
-  'connect.unsupported_provider': '⚠️ O provider `{provider}` não suporta um login por API key simples neste fluxo. Usa a UI/CLI do OpenCode para este provider.',
+  'connect.invalid_provider': '❌ ID de provider inválido «{provider}». Exemplo: /connect openai',
+  'connect.unsupported_provider': '⚠️ O provider «{provider}» não suporta um login por API key simples neste fluxo. Usa a UI/CLI do OpenCode para este provider.',
   'connect.unsupported_backend': 'A auth de provider OpenCode não está disponível neste build.',
   'connect.failed': '❌ {account} não foi ligada: {reason}',
   'connect.cancelled': 'Introdução de API key cancelada.',
@@ -732,8 +732,8 @@ export const ptDict: Record<string, string> = {
   'connect.oauth_paste': '🔑 Após autorizar, cola o código aqui como próxima mensagem — vou apagá-lo do histórico.',
   'connect.oauth_waiting': '⏳ A aguardar autorização…',
   'connect.oauth_loopback': '🔑 Depois o navegador abre uma página localhost que não carrega — é o esperado. Copia o endereço dessa página e envia-o aqui em poucos minutos (ou só o valor code). Apago-o do chat e concluo o início de sessão.',
-  'connect.oauth_invalid_reply': '❌ Isto não parece um URL de callback nem um código de autorização. Após autorizares, cola o URL de callback `localhost` do teu navegador (ou o valor `code`).',
-  'connect.oauth_otherCallbackAddress': '❌ Esse link é de outro início de sessão: aponta para outro endereço local. Cola o endereço `localhost` que o teu navegador abriu após este início de sessão (ou só o valor `code`).',
+  'connect.oauth_invalid_reply': '❌ Isto não parece um URL de callback nem um código de autorização. Após autorizares, cola o URL de callback localhost do teu navegador (ou o valor «code»).',
+  'connect.oauth_otherCallbackAddress': '❌ Esse link é de outro início de sessão: aponta para outro endereço local. Cola o endereço localhost que o teu navegador abriu após este início de sessão (ou só o valor «code»).',
   'connect.oauth_callback_no_flow': '⚠️ Isto parece um URL de callback OAuth, mas não há nenhum início de sessão em curso aqui — apaguei-o. Executa /connect para começar de novo.',
   'connect.oauth_success': '✅ Conta OpenCode «{name}» ligada: {provider}.',
   'connect.oauth_failed': '❌ {account} não foi ligada: {reason}. Inicia sessão de novo em /accounts.',
@@ -761,7 +761,7 @@ export const ptDict: Record<string, string> = {
   'connect.keyNotSaved': 'não foi possível guardar a chave',
   'quit_all.none_active': 'Sem agentes em execução — nada a parar.',
   'quit_all.summary': '🚪 Parados {stopped} de {total} agentes ativos.',
-  'quit_all.general_only': '`/quitall` só está disponível no tópico General.',
+  'quit_all.general_only': '/quitall só está disponível no tópico General.',
 
   'clearMessages.summary':
     '🗑 Apagadas {deleted} de {total} mensagens. ' +
@@ -887,7 +887,7 @@ export const ptDict: Record<string, string> = {
   'file.localBotApiFileNoAccessReason': 'O servidor local da Telegram Bot API guarda este ficheiro no seu próprio disco, e o bot não tem permissão para o ler. Dá ao utilizador do bot permissão de leitura na pasta de trabalho do servidor.',
 
   'error.workdir.gone':
-    '📁 A pasta `{subdir}` desapareceu do disco. Executa /bind <newdir>.',
+    '📁 A pasta «{subdir}» desapareceu do disco. Executa /bind <newdir>.',
   'error.tg.thread.deleted':
     '⚠️ O tópico foi apagado no Telegram; vínculo removido.',
   'error.tg.thread.closed':

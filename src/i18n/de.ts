@@ -16,28 +16,28 @@ export const deDict: Record<string, string> = {
   'thread.welcome_pick':
     '👋 Thread erstellt. Verknüpfe einen Ordner: /bind <subdir>, oder wähle einen aus der Liste.',
   'thread.no_agent_with_binding':
-    '📁 Ordner `{subdir}` ist verknüpft. Starte /claude oder /opencode, um den Dialog zu beginnen.',
+    '📁 Ordner «{subdir}» ist verknüpft. Starte /claude oder /opencode, um den Dialog zu beginnen.',
 
   'bind.usage': 'Verwendung: /bind <subdir>\nBeispiel: /bind overview',
-  'bind.current': '📂 Aktuell verknüpft: `{subdir}`',
+  'bind.current': '📂 Aktuell verknüpft: {subdir}',
   'bind.current_none': '📂 Noch nicht verknüpft',
   'bind.in_general': '/bind funktioniert nur in thematischen Threads, nicht in General.',
   'bind.invalid_chars': '❌ Der Ordnername darf keine Steuerzeichen enthalten.',
-  'bind.not_found': '❌ Ordner `{subdir}` nicht unter `WORK_ROOT` (`{workRoot}`) gefunden.',
-  'bind.outside_root': '❌ Pfad verlässt `WORK_ROOT`.',
-  'bind.not_directory': '❌ `{subdir}` existiert, ist aber kein Ordner.',
+  'bind.not_found': '❌ Ordner «{subdir}» nicht unter WORK_ROOT ({workRoot}) gefunden.',
+  'bind.outside_root': '❌ Pfad verlässt WORK_ROOT.',
+  'bind.not_directory': '❌ «{subdir}» existiert, ist aber kein Ordner.',
 
   'bind.leave_button': '⬅️ Aktuellen Ordner verlassen',
   'bind.create_button': '➕ Neuen Ordner erstellen',
   'bind.create_prompt':
-    '✏️ Sende den Namen des neuen Ordners (wird unter `WORK_ROOT` erstellt). Jeder Befehl bricht ab.',
+    '✏️ Sende den Namen des neuen Ordners (wird unter WORK_ROOT erstellt). Jeder Befehl bricht ab.',
   'bind.create_cb': 'Erstelle neuen Ordner…',
   'bind.create_empty': '❌ Name ist leer. Sende einen Ordnernamen.',
-  'bind.create_separator': '❌ Name darf kein `/` oder `\\` enthalten. Sende einen einfachen Namen.',
-  'bind.create_dot_segment': '❌ `.` und `..` können nicht als Ordnername verwendet werden.',
+  'bind.create_separator': '❌ Name darf kein «/» oder «\\» enthalten. Sende einen einfachen Namen.',
+  'bind.create_dot_segment': '❌ «.» und «..» können nicht als Ordnername verwendet werden.',
   'bind.create_hidden': '❌ Name darf nicht mit einem Punkt beginnen.',
   'bind.create_invalid_chars': '❌ Ordnername darf keine Steuerzeichen enthalten.',
-  'bind.create_exists': '📁 Ordner `{subdir}` existiert bereits — verknüpfe damit.',
+  'bind.create_exists': '📁 Ordner «{subdir}» existiert bereits — verknüpfe damit.',
   'bind.create_failed': '❌ Ordner konnte nicht erstellt werden: {error}',
 
   'topic.askName': '🆕 Wie soll der neue Thread heißen? Sende den Namen.',
@@ -58,7 +58,7 @@ export const deDict: Record<string, string> = {
   'topic.cancelButton': '✖️ Abbrechen',
 
   'ls.header': '📁 Unterordner von `{workRoot}`:',
-  'ls.empty': '📁 Keine verknüpfbaren Unterordner unter `WORK_ROOT`.',
+  'ls.empty': '📁 Keine verknüpfbaren Unterordner unter WORK_ROOT.',
   'list.header': '🧵 Thread-Verknüpfungen ({count}):',
   'list.empty': '🧵 Noch keine Verknüpfungen. Erstelle einen Thread und führe /bind aus.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
@@ -211,9 +211,9 @@ export const deDict: Record<string, string> = {
     '🔐 allowed: {allowed}\n📁 binding: {binding}',
   'whoami.binding_unbound': '(keine Verknüpfung)',
 
-  'pair.success': '✅ Gruppe verknüpft. id: `{groupId}`. Der Bot bedient nun diese Supergroup.',
+  'pair.success': '✅ Gruppe verknüpft. id: {groupId}. Der Bot bedient nun diese Supergroup.',
   'pair.locked':
-    'ℹ️ Die Gruppen-ID ist über `ALLOWED_GROUP_ID` gesetzt — Auto-Pairing ist deaktiviert. ' +
+    'ℹ️ Die Gruppen-ID ist über ALLOWED_GROUP_ID gesetzt — Auto-Pairing ist deaktiviert. ' +
     'Um die Gruppe zu wechseln, ändere die Variable und starte den Bot neu.',
   'pair.only_forum': '❌ /pair funktioniert nur in einer Forum-Supergroup (Topics aktivieren).',
   'pair.not_admin': '❌ Nur ein Gruppen-Administrator oder Ersteller kann den Bot verknüpfen.',
@@ -266,9 +266,9 @@ export const deDict: Record<string, string> = {
   'status.thread_worker_line': '  · {name} — {elapsed}',
   'status.thread_agentTmuxDeprecated': '{agent} — tmux-Backend, veraltet',
   'language.status': '🌐 Sprache: {display}',
-  'language.set_success': '✅ Sprache für diesen Chat auf `{locale}` gesetzt.',
+  'language.set_success': '✅ Sprache für diesen Chat auf {locale} gesetzt.',
   'language.auto_success': '✅ Sprache auf automatisch zurückgesetzt. Aktuell: {display}.',
-  'language.invalid': '⚠️ Locale `{locale}` wird nicht unterstützt. Verfügbar: {locales}.',
+  'language.invalid': '⚠️ Locale «{locale}» wird nicht unterstützt. Verfügbar: {locales}.',
 
   'timezone.status': '🌍 Zeitzone: {zone} — jetzt {now}',
   'timezone.usage':
@@ -277,16 +277,16 @@ export const deDict: Record<string, string> = {
   'timezone.auto_success':
     '✅ Zeitzone auf die Host-Zone zurückgesetzt: {zone} — jetzt {now}\nNeu berechnete Zeitpläne: {count}',
   'timezone.invalid':
-    '⚠️ Unbekannte Zeitzone `{zone}`. Nutze einen IANA-Namen (z. B. `Europe/Moscow`) oder einen festen Offset (z. B. `+04:00`). Sende /timezone, um aus einer Liste zu wählen.',
+    '⚠️ Unbekannte Zeitzone «{zone}». Nutze einen IANA-Namen (z. B. Europe/Moscow) oder einen festen Offset (z. B. +04:00). Sende /timezone, um aus einer Liste zu wählen.',
   'timezone.offset_unsupported':
-    '⚠️ Der Offset `{zone}` lässt sich nicht anwenden — nur volle Stunden wirken. Nutze stattdessen den IANA-Namen deiner Zone (z. B. `Asia/Kolkata` für +05:30).',
+    '⚠️ Der Offset «{zone}» lässt sich nicht anwenden — nur volle Stunden wirken. Nutze stattdessen den IANA-Namen deiner Zone (z. B. Asia/Kolkata für +05:30).',
   'timezone.fixed_offset_warning':
     '⚠️ Ein fester Offset folgt der Sommerzeit nicht — er liegt das halbe Jahr über eine Stunde daneben.',
   'timezone.picker_regions': '🌍 Zeitzone: {zone}\nJetzt: {now}\n\nWähle eine Region:',
   'timezone.picker_zones': '🌍 {region} — Seite {page}/{total}',
   'timezone.picker_expired': 'Diese Liste ist veraltet — sende /timezone erneut.',
 
-  'agent.ready': '{label} bereit in `{subdir}`{argsSuffix}\n{infoBlock}Sende eine Nachricht:',
+  'agent.ready': '{label} bereit in {subdir}{argsSuffix}\n{infoBlock}Sende eine Nachricht:',
   'agent.ready_model': '🧠 Modell: {model}',
   'agent.no_session': 'Kein Agent läuft. /claude oder /opencode zum Starten.',
   'agent.prompt_not_delivered': '⚠️ Der Agent hat deine letzte Nachricht nicht erhalten: Sie ließ sich nicht in seine Eingabe schreiben ({error}). Sende sie noch einmal.',
@@ -308,7 +308,7 @@ export const deDict: Record<string, string> = {
   'agent.resume_failed_fresh': '⚠️ Das vorherige Gespräch konnte nicht fortgesetzt werden — eine neue Sitzung wurde gestartet.',
   'agent.exit_signal_sent': 'Doppeltes Ctrl+C gesendet — {label} wird beendet',
   'agent.already_active': '{label} läuft hier bereits. Sende eine Nachricht oder /quit.',
-  'agent.starting': 'Starte {label} in `{subdir}`…',
+  'agent.starting': 'Starte {label} in {subdir}…',
   'agent.queued_starting': '⏳ {label} startet noch — deine Nachricht ist in der Warteschlange und wird gesendet, sobald der Agent bereit ist.',
   'agent.queued_prompt_dropped': '⚠️ Eine Nachricht, die du gesendet hast, während {label} startete, hat ihn nicht erreicht. Sende sie noch einmal.',
   'agent.queued_prompt_dropped_by_command': '⚠️ Eine Nachricht, die du gesendet hast, hat den Agenten nicht erreicht: Dieses Gespräch wurde beendet oder gewechselt, bevor der Agent sie gelesen hat. Sende sie noch einmal, wenn du sie noch brauchst.',
@@ -334,7 +334,7 @@ export const deDict: Record<string, string> = {
   'login.waiting_code': '⏳ Warte auf den Login-Code — füge den Code aus dem Anmeldelink als nächste Nachricht ein.',
   'login.cancelled': '✖ Anmeldung abgebrochen. Nachrichten gehen wieder an den Agenten.',
   'agent.workingIndicator': '{glyph} arbeite…',
-  'terminal.ready': '🖥 Terminal bereit in `{subdir}`{argsSuffix}\nJede Nachricht wird als Befehl ausgeführt. /c — Ctrl+C, /up /down — Verlauf, /tab — Vervollständigung, /quit — schließen.',
+  'terminal.ready': '🖥 Terminal bereit in {subdir}{argsSuffix}\nJede Nachricht wird als Befehl ausgeführt. /c — Ctrl+C, /up /down — Verlauf, /tab — Vervollständigung, /quit — schließen.',
 
   'effort.choose': '⚙️ Effort in diesem Thema: {current} — {source}',
   'effort.chooseNextStart': '⚙️ Effort in diesem Thema: {current} ({next} ab dem nächsten Start) — {source}',
@@ -365,7 +365,7 @@ export const deDict: Record<string, string> = {
   'update.checkFailing': '⚠️ Die Suche nach einer neuen Version schlägt fehl: {reason}. Ich versuche es stündlich weiter.',
   'update.featureAnnounced.on': 'ℹ️ Automatische Updates sind an — /update zum Ändern.',
   'update.featureAnnounced.notify': 'ℹ️ Charness meldet dir, wenn eine neue Version erscheint — /update zum Ändern.',
-  'update.restartSupervisor': 'ℹ️ Dieses Update ändert den Supervisor selbst: starte `charness hot` einmal neu (Docker: `charness-restart-bot`), um es abzuschließen.',
+  'update.restartSupervisor': 'ℹ️ Dieses Update ändert den Supervisor selbst: starte «charness hot» einmal neu (Docker: charness-restart-bot), um es abzuschließen.',
   'update.screen.install.npm': 'Charness {version} · npm ({prefix})',
   'update.screen.install.git': 'Charness {version} · git @ {commit}',
   'update.screen.install.gitHot': 'Charness {version} · git @ {commit} · hot',
@@ -433,9 +433,9 @@ export const deDict: Record<string, string> = {
   'version.updateAvailable': '⬆️ Update verfügbar: {version} — /update',
   'effort.set_success': '✅ Effort: {level}',
   'effort.current_hint': '⚙️ Effort: {effort}\nMit /effort änderbar',
-  'effort.invalid_level': '⚠️ Stufe `{level}` ist ungültig. Verfügbar: {valid}.',
+  'effort.invalid_level': '⚠️ Stufe «{level}» ist ungültig. Verfügbar: {valid}.',
   'effort.not_available': 'ℹ️ Für das aktuelle Modell sind keine Reasoning-Effort-Stufen verfügbar.',
-  'effort.not_supported': 'ℹ️ Modell `{model}` hat keine Reasoning-Effort-Stufen.',
+  'effort.not_supported': 'ℹ️ Modell {model} hat keine Reasoning-Effort-Stufen.',
   'effort.start_agent_first': 'ℹ️ Stufe gespeichert. Kein Agent läuft — wird beim nächsten Start angewendet.',
   'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` zurückgesetzt: das neue Modell `{model}` unterstützt ihn nicht.',
   'effort.unsupported_backend': 'Effort-Steuerung wird für {label} nicht unterstützt.',
@@ -445,14 +445,14 @@ export const deDict: Record<string, string> = {
   'thinking.thoughtForSeconds': '💭 dachte {seconds}s nach',
   'thinking.choose': '☁️ Aktueller Thinking-Modus: {current}\nWähle einen Modus:',
   'thinking.set_success': '✅ Thinking-Modus: {mode}',
-  'thinking.invalid_mode': '⚠️ Modus `{mode}` ist ungültig. Verfügbar: {valid}.',
+  'thinking.invalid_mode': '⚠️ Modus «{mode}» ist ungültig. Verfügbar: {valid}.',
   'thinking.mode.minimal': 'minimal',
   'thinking.mode.short': 'kurz',
   'thinking.mode.full': 'voll',
 
   'toolResults.choose': '🔧 Aktueller Tool-Ergebnis-Modus: {current}\nWähle einen Modus:',
   'toolResults.set_success': '✅ Tool-Ergebnis-Modus: {mode}',
-  'toolResults.invalid_mode': '⚠️ Modus `{mode}` ist ungültig. Verfügbar: {valid}.',
+  'toolResults.invalid_mode': '⚠️ Modus «{mode}» ist ungültig. Verfügbar: {valid}.',
   'toolResults.mode.minimal': 'minimal',
   'toolResults.mode.short': 'kurz',
   'toolResults.mode.full': 'voll',
@@ -467,14 +467,14 @@ export const deDict: Record<string, string> = {
   'subagent.fallback_title': 'Sub-Agent',
   'subagent.choose': '🤖 Aktueller Sub-Agent-Modus: {current}\nWähle einen Modus:',
   'subagent.set_success': '✅ Sub-Agent-Modus: {mode}',
-  'subagent.invalid_mode': '⚠️ Modus `{mode}` ist ungültig. Verfügbar: {valid}.',
+  'subagent.invalid_mode': '⚠️ Modus «{mode}» ist ungültig. Verfügbar: {valid}.',
   'subagent.mode.minimal': 'minimal',
   'subagent.mode.short': 'kurz',
   'subagent.mode.full': 'voll',
 
   'verbosity.choose': '🔊 Ausgabe — Detail: {current} · Ansicht: {view}\nZeile 1 — Detail des Streams · Zeile 2 — was dieses Thema zeigt:',
   'verbosity.set_success': '✅ Ausgabedetaillierung: {mode} (Thinking, Tool-Ergebnisse, Sub-Agenten)',
-  'verbosity.invalid_mode': '⚠️ `{mode}` ist ungültig. Detailstufen: {valid}. Ansichten: {views}.',
+  'verbosity.invalid_mode': '⚠️ «{mode}» ist ungültig. Detailstufen: {valid}. Ansichten: {views}.',
   'verbosity.custom': 'benutzerdefiniert (Thinking: {thinking} · Tools: {toolResults} · Sub-Agenten: {subagent})',
   'verbosity.mode.minimal': 'minimal',
   'verbosity.mode.short': 'kurz',
@@ -719,8 +719,8 @@ export const deDict: Record<string, string> = {
 
   'connect.empty_key': '❌ API-Key ist leer. Sende den Key als nächste Nachricht.',
   'connect.invalid_key': '❌ Das sieht nicht wie ein API key aus (er enthält Leerzeichen oder nicht-lateinische Zeichen). Sende als nächste Nachricht nur den Key oder starte /connect erneut.',
-  'connect.invalid_provider': '❌ Ungültige Provider-ID `{provider}`. Beispiel: /connect openai',
-  'connect.unsupported_provider': '⚠️ Provider `{provider}` unterstützt keinen einfachen API-Key-Login über diesen Ablauf. Verwende die OpenCode-UI/CLI für diesen Provider.',
+  'connect.invalid_provider': '❌ Ungültige Provider-ID «{provider}». Beispiel: /connect openai',
+  'connect.unsupported_provider': '⚠️ Provider «{provider}» unterstützt keinen einfachen API-Key-Login über diesen Ablauf. Verwende die OpenCode-UI/CLI für diesen Provider.',
   'connect.unsupported_backend': 'OpenCode-Provider-Auth ist in diesem Build nicht verfügbar.',
   'connect.failed': '❌ {account} wurde nicht angemeldet: {reason}',
   'connect.cancelled': 'API-Key-Eingabe abgebrochen.',
@@ -732,8 +732,8 @@ export const deDict: Record<string, string> = {
   'connect.oauth_paste': '🔑 Füge nach der Bestätigung den Code als nächste Nachricht hier ein — ich lösche ihn aus dem Verlauf.',
   'connect.oauth_waiting': '⏳ Warte auf Autorisierung…',
   'connect.oauth_loopback': '🔑 Danach öffnet dein Browser eine localhost-Seite, die nicht lädt — das ist so gewollt. Kopiere die Adresse dieser Seite und sende sie innerhalb weniger Minuten hierher (oder nur ihren code-Wert). Ich lösche sie aus dem Chat und schließe die Anmeldung ab.',
-  'connect.oauth_invalid_reply': '❌ Das sieht weder nach einer Callback-URL noch nach einem Auth-Code aus. Füge nach der Autorisierung die `localhost`-Callback-URL aus deinem Browser ein (oder den `code`-Wert).',
-  'connect.oauth_otherCallbackAddress': '❌ Dieser Link stammt von einer anderen Anmeldung: Er zeigt auf eine andere lokale Adresse. Füge die `localhost`-Adresse ein, die dein Browser nach dieser Anmeldung geöffnet hat (oder nur den `code`-Wert).',
+  'connect.oauth_invalid_reply': '❌ Das sieht weder nach einer Callback-URL noch nach einem Auth-Code aus. Füge nach der Autorisierung die localhost-Callback-URL aus deinem Browser ein (oder den «code»-Wert).',
+  'connect.oauth_otherCallbackAddress': '❌ Dieser Link stammt von einer anderen Anmeldung: Er zeigt auf eine andere lokale Adresse. Füge die localhost-Adresse ein, die dein Browser nach dieser Anmeldung geöffnet hat (oder nur den «code»-Wert).',
   'connect.oauth_callback_no_flow': '⚠️ Das sieht nach einer OAuth-Callback-URL aus, aber hier läuft gerade keine Anmeldung — ich habe sie gelöscht. Starte /connect, um erneut zu beginnen.',
   'connect.oauth_success': '✅ OpenCode-Konto «{name}» angemeldet: {provider}.',
   'connect.oauth_failed': '❌ {account} wurde nicht angemeldet: {reason}. Melde dich über /accounts erneut an.',
@@ -761,7 +761,7 @@ export const deDict: Record<string, string> = {
   'connect.keyNotSaved': 'der Key konnte nicht gespeichert werden',
   'quit_all.none_active': 'Keine Agenten laufen — nichts zu stoppen.',
   'quit_all.summary': '🚪 {stopped} von {total} aktiven Agenten beendet.',
-  'quit_all.general_only': '`/quitall` ist nur im General-Topic verfügbar.',
+  'quit_all.general_only': '/quitall ist nur im General-Topic verfügbar.',
 
   'clearMessages.summary':
     '🗑 {deleted} von {total} Nachrichten gelöscht. ' +
@@ -887,7 +887,7 @@ export const deDict: Record<string, string> = {
   'file.localBotApiFileNoAccessReason': 'Der lokale Telegram-Bot-API-Server speichert diese Datei auf seiner eigenen Festplatte, und der Bot darf sie nicht lesen. Gib dem Benutzer des Bots Leserechte für den Arbeitsordner des Servers.',
 
   'error.workdir.gone':
-    '📁 Ordner `{subdir}` ist von der Festplatte verschwunden. Führe /bind <newdir> aus.',
+    '📁 Ordner «{subdir}» ist von der Festplatte verschwunden. Führe /bind <newdir> aus.',
   'error.tg.thread.deleted':
     '⚠️ Thread wurde in Telegram gelöscht; Verknüpfung aufgehoben.',
   'error.tg.thread.closed':

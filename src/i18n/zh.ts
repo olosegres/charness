@@ -16,28 +16,28 @@ export const zhDict: Record<string, string> = {
   'thread.welcome_pick':
     '👋 话题已创建。绑定文件夹：/bind <subdir>，或从下方列表选择。',
   'thread.no_agent_with_binding':
-    '📁 文件夹 `{subdir}` 已绑定。运行 /claude 或 /opencode 开始对话。',
+    '📁 文件夹 «{subdir}» 已绑定。运行 /claude 或 /opencode 开始对话。',
 
   'bind.usage': '用法：/bind <subdir>\n示例：/bind overview',
-  'bind.current': '📂 当前绑定：`{subdir}`',
+  'bind.current': '📂 当前绑定：{subdir}',
   'bind.current_none': '📂 尚未绑定',
   'bind.in_general': '/bind 仅在主题话题中有效，不在 General 中。',
   'bind.invalid_chars': '❌ 文件夹名不得包含控制字符。',
-  'bind.not_found': '❌ 在 `WORK_ROOT` (`{workRoot}`) 下未找到文件夹 `{subdir}`。',
-  'bind.outside_root': '❌ 路径超出 `WORK_ROOT`。',
-  'bind.not_directory': '❌ `{subdir}` 存在，但不是文件夹。',
+  'bind.not_found': '❌ 在 WORK_ROOT ({workRoot}) 下未找到文件夹 «{subdir}»。',
+  'bind.outside_root': '❌ 路径超出 WORK_ROOT。',
+  'bind.not_directory': '❌ «{subdir}» 存在，但不是文件夹。',
 
   'bind.leave_button': '⬅️ 离开当前目录',
   'bind.create_button': '➕ 创建新文件夹',
   'bind.create_prompt':
-    '✏️ 发送新文件夹名称（将在 `WORK_ROOT` 下创建）。任何命令都会取消。',
+    '✏️ 发送新文件夹名称（将在 WORK_ROOT 下创建）。任何命令都会取消。',
   'bind.create_cb': '正在创建新文件夹…',
   'bind.create_empty': '❌ 名称为空。请发送文件夹名称。',
-  'bind.create_separator': '❌ 名称不得包含 `/` 或 `\\`。请发送简单名称。',
-  'bind.create_dot_segment': '❌ `.` 和 `..` 不能用作文件夹名。',
+  'bind.create_separator': '❌ 名称不得包含 «/» 或 «\\»。请发送简单名称。',
+  'bind.create_dot_segment': '❌ «.» 和 «..» 不能用作文件夹名。',
   'bind.create_hidden': '❌ 名称不得以点开头。',
   'bind.create_invalid_chars': '❌ 文件夹名不得包含控制字符。',
-  'bind.create_exists': '📁 文件夹 `{subdir}` 已存在 — 正在绑定。',
+  'bind.create_exists': '📁 文件夹 «{subdir}» 已存在 — 正在绑定。',
   'bind.create_failed': '❌ 创建文件夹失败：{error}',
 
   'topic.askName': '🆕 新话题叫什么名字？请发送名称。',
@@ -58,7 +58,7 @@ export const zhDict: Record<string, string> = {
   'topic.cancelButton': '✖️ 取消',
 
   'ls.header': '📁 `{workRoot}` 的子文件夹：',
-  'ls.empty': '📁 `WORK_ROOT` 下没有可绑定的子文件夹。',
+  'ls.empty': '📁 WORK_ROOT 下没有可绑定的子文件夹。',
   'list.header': '🧵 话题绑定（{count}）：',
   'list.empty': '🧵 暂无绑定。创建话题并运行 /bind。',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
@@ -211,9 +211,9 @@ export const zhDict: Record<string, string> = {
     '🔐 allowed: {allowed}\n📁 binding: {binding}',
   'whoami.binding_unbound': '（无绑定）',
 
-  'pair.success': '✅ 群组已配对。id: `{groupId}`。Bot 现在为此超级群组服务。',
+  'pair.success': '✅ 群组已配对。id: {groupId}。Bot 现在为此超级群组服务。',
   'pair.locked':
-    'ℹ️ 群组 id 通过 `ALLOWED_GROUP_ID` 设置 — 自动配对已禁用。 ' +
+    'ℹ️ 群组 id 通过 ALLOWED_GROUP_ID 设置 — 自动配对已禁用。 ' +
     '要切换群组，请更改变量并重启 bot。',
   'pair.only_forum': '❌ /pair 仅在论坛超级群组中有效（启用 Topics）。',
   'pair.not_admin': '❌ 只有群组管理员或创建者才能配对 bot。',
@@ -266,9 +266,9 @@ export const zhDict: Record<string, string> = {
   'status.thread_worker_line': '  · {name} — {elapsed}',
   'status.thread_agentTmuxDeprecated': '{agent} — tmux 后端（已弃用）',
   'language.status': '🌐 语言：{display}',
-  'language.set_success': '✅ 此聊天的语言已设为 `{locale}`。',
+  'language.set_success': '✅ 此聊天的语言已设为 {locale}。',
   'language.auto_success': '✅ 语言已重置为自动。当前：{display}。',
-  'language.invalid': '⚠️ 不支持 locale `{locale}`。可用：{locales}。',
+  'language.invalid': '⚠️ 不支持 locale «{locale}»。可用：{locales}。',
 
   'timezone.status': '🌍 时区：{zone} — 当前 {now}',
   'timezone.usage':
@@ -277,16 +277,16 @@ export const zhDict: Record<string, string> = {
   'timezone.auto_success':
     '✅ 时区已重置为主机时区：{zone} — 当前 {now}\n已重新计算的计划任务：{count}',
   'timezone.invalid':
-    '⚠️ 未知时区 `{zone}`。请使用 IANA 名称（如 `Europe/Moscow`）或固定偏移（如 `+04:00`）。发送 /timezone 可从列表中选择。',
+    '⚠️ 未知时区 «{zone}»。请使用 IANA 名称（如 Europe/Moscow）或固定偏移（如 +04:00）。发送 /timezone 可从列表中选择。',
   'timezone.offset_unsupported':
-    '⚠️ 偏移 `{zone}` 无法生效——只有整小时偏移可用。请改用所在时区的 IANA 名称（例如 +05:30 对应 `Asia/Kolkata`）。',
+    '⚠️ 偏移 «{zone}» 无法生效——只有整小时偏移可用。请改用所在时区的 IANA 名称（例如 +05:30 对应 Asia/Kolkata）。',
   'timezone.fixed_offset_warning':
     '⚠️ 固定偏移不跟随夏令时——半年内会相差一小时。',
   'timezone.picker_regions': '🌍 时区：{zone}\n当前：{now}\n\n请选择区域：',
   'timezone.picker_zones': '🌍 {region} — 第 {page}/{total} 页',
   'timezone.picker_expired': '该列表已过期——请重新发送 /timezone。',
 
-  'agent.ready': '{label} 已就绪，在 `{subdir}`{argsSuffix}\n{infoBlock}发送消息：',
+  'agent.ready': '{label} 已就绪，在 {subdir}{argsSuffix}\n{infoBlock}发送消息：',
   'agent.ready_model': '🧠 模型：{model}',
   'agent.no_session': '没有运行中的代理。运行 /claude 或 /opencode 启动。',
   'agent.prompt_not_delivered': '⚠️ 代理没有收到你的上一条消息：写入代理输入失败（{error}）。请再发送一次。',
@@ -308,7 +308,7 @@ export const zhDict: Record<string, string> = {
   'agent.resume_failed_fresh': '⚠️ 无法恢复之前的对话——已启动新的会话。',
   'agent.exit_signal_sent': '已发送两次 Ctrl+C — {label} 正在退出',
   'agent.already_active': '{label} 已在此运行。发送消息或 /quit。',
-  'agent.starting': '正在 `{subdir}` 中启动 {label}…',
+  'agent.starting': '正在 {subdir} 中启动 {label}…',
   'agent.queued_starting': '⏳ {label} 仍在启动中 — 你的消息已排队，就绪后发送。',
   'agent.queued_prompt_dropped': '⚠️ 你在 {label} 启动期间发送的一条消息没有送达。请重新发送。',
   'agent.queued_prompt_dropped_by_command': '⚠️ 你发送的一条消息没有送达代理：在代理读取之前，此会话已结束或切换。如仍需要，请重新发送。',
@@ -334,7 +334,7 @@ export const zhDict: Record<string, string> = {
   'login.waiting_code': '⏳ 正在等待登录代码——请把登录链接中的代码作为下一条消息粘贴过来。',
   'login.cancelled': '✖ 登录已取消。消息重新发送给代理。',
   'agent.workingIndicator': '{glyph} 工作中…',
-  'terminal.ready': '🖥 终端已就绪，在 `{subdir}`{argsSuffix}\n每条消息作为命令执行。/c — Ctrl+C，/up /down — 历史，/tab — 补全，/quit — 关闭。',
+  'terminal.ready': '🖥 终端已就绪，在 {subdir}{argsSuffix}\n每条消息作为命令执行。/c — Ctrl+C，/up /down — 历史，/tab — 补全，/quit — 关闭。',
 
   'effort.choose': '⚙️ 此话题的 effort：{current} — {source}',
   'effort.chooseNextStart': '⚙️ 此话题的 effort：{current}（下次启动起为 {next}）— {source}',
@@ -365,7 +365,7 @@ export const zhDict: Record<string, string> = {
   'update.checkFailing': '⚠️ 无法检查是否有新版本：{reason}。我会每小时重试。',
   'update.featureAnnounced.on': 'ℹ️ 自动更新已开启 — 用 /update 更改。',
   'update.featureAnnounced.notify': 'ℹ️ 有新版本发布时 Charness 会通知你 — 用 /update 更改。',
-  'update.restartSupervisor': 'ℹ️ 此更新会更改 supervisor 本身：请重启一次 `charness hot`（Docker：`charness-restart-bot`）以完成。',
+  'update.restartSupervisor': 'ℹ️ 此更新会更改 supervisor 本身：请重启一次 «charness hot»（Docker：charness-restart-bot）以完成。',
   'update.screen.install.npm': 'Charness {version} · npm（{prefix}）',
   'update.screen.install.git': 'Charness {version} · git @ {commit}',
   'update.screen.install.gitHot': 'Charness {version} · git @ {commit} · hot',
@@ -433,9 +433,9 @@ export const zhDict: Record<string, string> = {
   'version.updateAvailable': '⬆️ 有可用更新：{version} — /update',
   'effort.set_success': '✅ Effort: {level}',
   'effort.current_hint': '⚙️ Effort：{effort}\n运行 /effort 可更改',
-  'effort.invalid_level': '⚠️ 级别 `{level}` 无效。可用：{valid}。',
+  'effort.invalid_level': '⚠️ 级别 «{level}» 无效。可用：{valid}。',
   'effort.not_available': 'ℹ️ 当前模型没有可用的 reasoning effort 级别。',
-  'effort.not_supported': 'ℹ️ 模型 `{model}` 没有 reasoning effort 级别。',
+  'effort.not_supported': 'ℹ️ 模型 {model} 没有 reasoning effort 级别。',
   'effort.start_agent_first': 'ℹ️ 级别已保存。没有运行中的代理 — 下次启动时应用。',
   'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` 已清除：新模型 `{model}` 不支持它。',
   'effort.unsupported_backend': '{label} 不支持 effort 控制。',
@@ -445,14 +445,14 @@ export const zhDict: Record<string, string> = {
   'thinking.thoughtForSeconds': '💭 思考了 {seconds} 秒',
   'thinking.choose': '☁️ 当前 thinking 模式: {current}\n选择模式：',
   'thinking.set_success': '✅ Thinking 模式: {mode}',
-  'thinking.invalid_mode': '⚠️ 模式 `{mode}` 无效。可用：{valid}。',
+  'thinking.invalid_mode': '⚠️ 模式 «{mode}» 无效。可用：{valid}。',
   'thinking.mode.minimal': '最简',
   'thinking.mode.short': '简短',
   'thinking.mode.full': '完整',
 
   'toolResults.choose': '🔧 当前工具结果模式: {current}\n选择模式：',
   'toolResults.set_success': '✅ 工具结果模式: {mode}',
-  'toolResults.invalid_mode': '⚠️ 模式 `{mode}` 无效。可用：{valid}。',
+  'toolResults.invalid_mode': '⚠️ 模式 «{mode}» 无效。可用：{valid}。',
   'toolResults.mode.minimal': '最简',
   'toolResults.mode.short': '简短',
   'toolResults.mode.full': '完整',
@@ -467,14 +467,14 @@ export const zhDict: Record<string, string> = {
   'subagent.fallback_title': '子代理',
   'subagent.choose': '🤖 当前子代理模式: {current}\n选择模式：',
   'subagent.set_success': '✅ 子代理模式: {mode}',
-  'subagent.invalid_mode': '⚠️ 模式 `{mode}` 无效。可用：{valid}。',
+  'subagent.invalid_mode': '⚠️ 模式 «{mode}» 无效。可用：{valid}。',
   'subagent.mode.minimal': '最简',
   'subagent.mode.short': '简短',
   'subagent.mode.full': '完整',
 
   'verbosity.choose': '🔊 输出 — 详细度：{current} · 视图：{view}\n第 1 行 — 流的详细度 · 第 2 行 — 本话题显示的内容：',
   'verbosity.set_success': '✅ 输出详细度: {mode}（thinking、工具结果、子代理）',
-  'verbosity.invalid_mode': '⚠️ `{mode}` 无效。详细度：{valid}。视图：{views}。',
+  'verbosity.invalid_mode': '⚠️ «{mode}» 无效。详细度：{valid}。视图：{views}。',
   'verbosity.custom': '自定义（thinking: {thinking} · 工具: {toolResults} · 子代理: {subagent}）',
   'verbosity.mode.minimal': '最简',
   'verbosity.mode.short': '简短',
@@ -719,8 +719,8 @@ export const zhDict: Record<string, string> = {
 
   'connect.empty_key': '❌ API key 为空。请在下一条消息中发送 key。',
   'connect.invalid_key': '❌ 这看起来不像 API key（包含空格或非拉丁字符）。请在下一条消息中仅发送 key，或重新运行 /connect。',
-  'connect.invalid_provider': '❌ 无效的 provider id `{provider}`。示例：/connect openai',
-  'connect.unsupported_provider': '⚠️ Provider `{provider}` 不支持通过此流程的简单 API key 登录。请为此 provider 使用 OpenCode UI/CLI。',
+  'connect.invalid_provider': '❌ 无效的 provider id «{provider}»。示例：/connect openai',
+  'connect.unsupported_provider': '⚠️ Provider «{provider}» 不支持通过此流程的简单 API key 登录。请为此 provider 使用 OpenCode UI/CLI。',
   'connect.unsupported_backend': '此构建中不可用 OpenCode provider 认证。',
   'connect.failed': '❌ {account} 未能登录：{reason}',
   'connect.cancelled': 'API key 输入已取消。',
@@ -732,8 +732,8 @@ export const zhDict: Record<string, string> = {
   'connect.oauth_paste': '🔑 授权后，将代码作为下一条消息粘贴到这里 — 我会从历史中删除它。',
   'connect.oauth_waiting': '⏳ 等待授权…',
   'connect.oauth_loopback': '🔑 随后浏览器会打开一个无法加载的 localhost 页面——这是正常的。请复制该页面的地址，并在几分钟内发到这里（或只发它的 code 值）。我会把它从聊天中删除并完成登录。',
-  'connect.oauth_invalid_reply': '❌ 这看起来既不像回调 URL，也不像授权码。授权后，请从浏览器粘贴 `localhost` 回调 URL（或 `code` 值）。',
-  'connect.oauth_otherCallbackAddress': '❌ 这个链接来自另一次登录：它指向另一个本地地址。请粘贴本次登录后浏览器打开的 `localhost` 地址（或只粘贴 `code` 的值）。',
+  'connect.oauth_invalid_reply': '❌ 这看起来既不像回调 URL，也不像授权码。授权后，请从浏览器粘贴 localhost 回调 URL（或 «code» 值）。',
+  'connect.oauth_otherCallbackAddress': '❌ 这个链接来自另一次登录：它指向另一个本地地址。请粘贴本次登录后浏览器打开的 localhost 地址（或只粘贴 «code» 的值）。',
   'connect.oauth_callback_no_flow': '⚠️ 这看起来像是一个 OAuth 回调 URL，但这里当前没有正在进行的登录——我已将其删除。请运行 /connect 重新开始。',
   'connect.oauth_success': '✅ OpenCode 账号 «{name}» 已登录：{provider}。',
   'connect.oauth_failed': '❌ {account} 未能登录：{reason}。请通过 /accounts 重新登录。',
@@ -761,7 +761,7 @@ export const zhDict: Record<string, string> = {
   'connect.keyNotSaved': '无法保存密钥',
   'quit_all.none_active': '没有运行中的代理 — 无需停止。',
   'quit_all.summary': '🚪 已停止 {stopped}/{total} 个活跃代理。',
-  'quit_all.general_only': '`/quitall` 仅在 General 话题中可用。',
+  'quit_all.general_only': '/quitall 仅在 General 话题中可用。',
 
   'clearMessages.summary':
     '🗑 已删除 {deleted}/{total} 条消息。 ' +
@@ -887,7 +887,7 @@ export const zhDict: Record<string, string> = {
   'file.localBotApiFileNoAccessReason': '本地 Telegram Bot API 服务器把这个文件存在它自己的磁盘上，机器人无权读取它。请给机器人的用户授予服务器工作目录的读取权限。',
 
   'error.workdir.gone':
-    '📁 文件夹 `{subdir}` 已从磁盘消失。运行 /bind <newdir>。',
+    '📁 文件夹 «{subdir}» 已从磁盘消失。运行 /bind <newdir>。',
   'error.tg.thread.deleted':
     '⚠️ 话题已在 Telegram 中删除；绑定已清除。',
   'error.tg.thread.closed':

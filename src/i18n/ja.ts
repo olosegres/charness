@@ -16,28 +16,28 @@ export const jaDict: Record<string, string> = {
   'thread.welcome_pick':
     '👋 スレッドを作成しました。フォルダをバインド: /bind <subdir>、または下から選んでください。',
   'thread.no_agent_with_binding':
-    '📁 フォルダ `{subdir}` がバインドされています。/claude または /opencode を実行してダイアログを開始してください。',
+    '📁 フォルダ «{subdir}» がバインドされています。/claude または /opencode を実行してダイアログを開始してください。',
 
   'bind.usage': '使い方: /bind <subdir>\n例: /bind overview',
-  'bind.current': '📂 現在のバインド: `{subdir}`',
+  'bind.current': '📂 現在のバインド: {subdir}',
   'bind.current_none': '📂 まだバインドされていません',
   'bind.in_general': '/bind はトピックスレッドでのみ動作します。General では使えません。',
   'bind.invalid_chars': '❌ フォルダ名に制御文字を含めることはできません。',
-  'bind.not_found': '❌ フォルダ `{subdir}` が `WORK_ROOT` (`{workRoot}`) に見つかりません。',
-  'bind.outside_root': '❌ パスが `WORK_ROOT` の外に出ています。',
-  'bind.not_directory': '❌ `{subdir}` は存在しますが、フォルダではありません。',
+  'bind.not_found': '❌ フォルダ «{subdir}» が WORK_ROOT ({workRoot}) に見つかりません。',
+  'bind.outside_root': '❌ パスが WORK_ROOT の外に出ています。',
+  'bind.not_directory': '❌ «{subdir}» は存在しますが、フォルダではありません。',
 
   'bind.leave_button': '⬅️ 現在のディレクトリを離れる',
   'bind.create_button': '➕ 新しいフォルダを作成',
   'bind.create_prompt':
-    '✏️ 新しいフォルダ名を送信してください（`WORK_ROOT` の下に作成されます）。コマンドを送るとキャンセルされます。',
+    '✏️ 新しいフォルダ名を送信してください（WORK_ROOT の下に作成されます）。コマンドを送るとキャンセルされます。',
   'bind.create_cb': '新しいフォルダを作成中…',
   'bind.create_empty': '❌ 名前が空です。フォルダ名を送信してください。',
-  'bind.create_separator': '❌ 名前に `/` や `\\` を含めることはできません。シンプルな名前を送信してください。',
-  'bind.create_dot_segment': '❌ `.` や `..` はフォルダ名として使えません。',
+  'bind.create_separator': '❌ 名前に «/» や «\\» を含めることはできません。シンプルな名前を送信してください。',
+  'bind.create_dot_segment': '❌ «.» や «..» はフォルダ名として使えません。',
   'bind.create_hidden': '❌ 名前をドットで始めることはできません。',
   'bind.create_invalid_chars': '❌ フォルダ名に制御文字を含めることはできません。',
-  'bind.create_exists': '📁 フォルダ `{subdir}` は既に存在します — バインドしています。',
+  'bind.create_exists': '📁 フォルダ «{subdir}» は既に存在します — バインドしています。',
   'bind.create_failed': '❌ フォルダの作成に失敗しました: {error}',
 
   'topic.askName': '🆕 新しいトピックの名前は？ 名前を送信してください。',
@@ -58,7 +58,7 @@ export const jaDict: Record<string, string> = {
   'topic.cancelButton': '✖️ キャンセル',
 
   'ls.header': '📁 `{workRoot}` のサブフォルダ:',
-  'ls.empty': '📁 `WORK_ROOT` の下にバインド可能なサブフォルダがありません。',
+  'ls.empty': '📁 WORK_ROOT の下にバインド可能なサブフォルダがありません。',
   'list.header': '🧵 スレッドバインド ({count}):',
   'list.empty': '🧵 バインドがまだありません。スレッドを作成して /bind を実行してください。',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
@@ -211,9 +211,9 @@ export const jaDict: Record<string, string> = {
     '🔐 allowed: {allowed}\n📁 binding: {binding}',
   'whoami.binding_unbound': '（バインドなし）',
 
-  'pair.success': '✅ グループをペアリングしました。id: `{groupId}`。Bot がこのスーパーグループを提供します。',
+  'pair.success': '✅ グループをペアリングしました。id: {groupId}。Bot がこのスーパーグループを提供します。',
   'pair.locked':
-    'ℹ️ グループ id は `ALLOWED_GROUP_ID` で設定されています — 自動ペアリングは無効です。 ' +
+    'ℹ️ グループ id は ALLOWED_GROUP_ID で設定されています — 自動ペアリングは無効です。 ' +
     'グループを切り替えるには変数を変更して Bot を再起動してください。',
   'pair.only_forum': '❌ /pair はフォーラムスーパーグループ内でのみ動作します（Topics を有効化）。',
   'pair.not_admin': '❌ グループの管理者または作成者のみが Bot をペアリングできます。',
@@ -266,9 +266,9 @@ export const jaDict: Record<string, string> = {
   'status.thread_worker_line': '  · {name} — {elapsed}',
   'status.thread_agentTmuxDeprecated': '{agent} — tmux バックエンド（非推奨）',
   'language.status': '🌐 言語: {display}',
-  'language.set_success': '✅ このチャットの言語を `{locale}` に設定しました。',
+  'language.set_success': '✅ このチャットの言語を {locale} に設定しました。',
   'language.auto_success': '✅ 言語を自動に戻しました。現在: {display}。',
-  'language.invalid': '⚠️ locale `{locale}` はサポートされていません。利用可能: {locales}。',
+  'language.invalid': '⚠️ locale «{locale}» はサポートされていません。利用可能: {locales}。',
 
   'timezone.status': '🌍 タイムゾーン: {zone} — 現在 {now}',
   'timezone.usage':
@@ -277,16 +277,16 @@ export const jaDict: Record<string, string> = {
   'timezone.auto_success':
     '✅ タイムゾーンをホストのゾーンにリセットしました: {zone} — 現在 {now}\n再計算したスケジュール: {count}',
   'timezone.invalid':
-    '⚠️ 不明なタイムゾーン `{zone}`。IANA 名（例: `Europe/Moscow`）か固定オフセット（例: `+04:00`）を指定してください。/timezone を送ると一覧から選べます。',
+    '⚠️ 不明なタイムゾーン «{zone}»。IANA 名（例: Europe/Moscow）か固定オフセット（例: +04:00）を指定してください。/timezone を送ると一覧から選べます。',
   'timezone.offset_unsupported':
-    '⚠️ オフセット `{zone}` は適用できません — 1時間単位のオフセットのみ有効です。代わりにゾーンの IANA 名を指定してください（+05:30 なら `Asia/Kolkata`）。',
+    '⚠️ オフセット «{zone}» は適用できません — 1時間単位のオフセットのみ有効です。代わりにゾーンの IANA 名を指定してください（+05:30 なら Asia/Kolkata）。',
   'timezone.fixed_offset_warning':
     '⚠️ 固定オフセットは夏時間に追従しません — 半年は1時間ずれます。',
   'timezone.picker_regions': '🌍 タイムゾーン: {zone}\n現在: {now}\n\n地域を選択:',
   'timezone.picker_zones': '🌍 {region} — ページ {page}/{total}',
   'timezone.picker_expired': 'この一覧は古くなっています — もう一度 /timezone を送ってください。',
 
-  'agent.ready': '{label} が `{subdir}`{argsSuffix} で準備完了\n{infoBlock}メッセージを送信:',
+  'agent.ready': '{label} が {subdir}{argsSuffix} で準備完了\n{infoBlock}メッセージを送信:',
   'agent.ready_model': '🧠 モデル: {model}',
   'agent.no_session': 'エージェントが実行中ではありません。/claude または /opencode で起動。',
   'agent.prompt_not_delivered': '⚠️ エージェントは最後のメッセージを受け取っていません: エージェントの入力への書き込みに失敗しました（{error}）。もう一度送ってください。',
@@ -308,7 +308,7 @@ export const jaDict: Record<string, string> = {
   'agent.resume_failed_fresh': '⚠️ 前回の会話を再開できませんでした — 新しいセッションを開始しました。',
   'agent.exit_signal_sent': 'Ctrl+C を2回送信 — {label} が終了中',
   'agent.already_active': '{label} は既にここで実行中です。メッセージを送るか /quit。',
-  'agent.starting': '`{subdir}` で {label} を起動中…',
+  'agent.starting': '{subdir} で {label} を起動中…',
   'agent.queued_starting': '⏳ {label} はまだ起動中 — メッセージはキューに入り、準備完了次第送信されます。',
   'agent.queued_prompt_dropped': '⚠️ {label} の起動中に送ったメッセージは届きませんでした。もう一度送ってください。',
   'agent.queued_prompt_dropped_by_command': '⚠️ 送ったメッセージはエージェントに届きませんでした：エージェントが読む前にこの会話が終了または切り替えられました。まだ必要ならもう一度送ってください。',
@@ -334,7 +334,7 @@ export const jaDict: Record<string, string> = {
   'login.waiting_code': '⏳ ログインコードを待っています。サインインリンクで取得したコードを次のメッセージとして貼り付けてください。',
   'login.cancelled': '✖ ログインをキャンセルしました。メッセージは再びエージェントに届きます。',
   'agent.workingIndicator': '{glyph} 作業中…',
-  'terminal.ready': '🖥 `{subdir}`{argsSuffix} でターミナル準備完了\n各メッセージはコマンドとして実行されます。/c — Ctrl+C、/up /down — 履歴、/tab — 補完、/quit — 閉じる。',
+  'terminal.ready': '🖥 {subdir}{argsSuffix} でターミナル準備完了\n各メッセージはコマンドとして実行されます。/c — Ctrl+C、/up /down — 履歴、/tab — 補完、/quit — 閉じる。',
 
   'effort.choose': '⚙️ このトピックの effort: {current} — {source}',
   'effort.chooseNextStart': '⚙️ このトピックの effort: {current}（次回の起動から {next}）— {source}',
@@ -365,7 +365,7 @@ export const jaDict: Record<string, string> = {
   'update.checkFailing': '⚠️ 新しいバージョンを確認できません：{reason}。1 時間ごとに再試行します。',
   'update.featureAnnounced.on': 'ℹ️ 自動更新は有効です — 変更は /update から。',
   'update.featureAnnounced.notify': 'ℹ️ 新しいバージョンが出たら Charness がお知らせします — 変更は /update から。',
-  'update.restartSupervisor': 'ℹ️ この更新はスーパーバイザー自体を変更します：完了するには `charness hot` を一度再起動してください（Docker：`charness-restart-bot`）。',
+  'update.restartSupervisor': 'ℹ️ この更新はスーパーバイザー自体を変更します：完了するには «charness hot» を一度再起動してください（Docker：charness-restart-bot）。',
   'update.screen.install.npm': 'Charness {version} · npm（{prefix}）',
   'update.screen.install.git': 'Charness {version} · git @ {commit}',
   'update.screen.install.gitHot': 'Charness {version} · git @ {commit} · hot',
@@ -433,9 +433,9 @@ export const jaDict: Record<string, string> = {
   'version.updateAvailable': '⬆️ 更新があります：{version} — /update',
   'effort.set_success': '✅ Effort: {level}',
   'effort.current_hint': '⚙️ Effort: {effort}\n変更するには /effort',
-  'effort.invalid_level': '⚠️ レベル `{level}` は無効です。利用可能: {valid}。',
+  'effort.invalid_level': '⚠️ レベル «{level}» は無効です。利用可能: {valid}。',
   'effort.not_available': 'ℹ️ 現在のモデルでは reasoning effort レベルは利用できません。',
-  'effort.not_supported': 'ℹ️ モデル `{model}` には reasoning effort レベルがありません。',
+  'effort.not_supported': 'ℹ️ モデル {model} には reasoning effort レベルがありません。',
   'effort.start_agent_first': 'ℹ️ レベルを保存しました。エージェント未実行 — 次回起動時に適用されます。',
   'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` をクリア: 新しいモデル `{model}` はサポートしていません。',
   'effort.unsupported_backend': '{label} の effort 制御はサポートされていません。',
@@ -445,14 +445,14 @@ export const jaDict: Record<string, string> = {
   'thinking.thoughtForSeconds': '💭 {seconds}秒間考えました',
   'thinking.choose': '☁️ 現在の thinking モード: {current}\nモードを選択:',
   'thinking.set_success': '✅ Thinking モード: {mode}',
-  'thinking.invalid_mode': '⚠️ モード `{mode}` は無効です。利用可能: {valid}。',
+  'thinking.invalid_mode': '⚠️ モード «{mode}» は無効です。利用可能: {valid}。',
   'thinking.mode.minimal': '最小',
   'thinking.mode.short': '短縮',
   'thinking.mode.full': '詳細',
 
   'toolResults.choose': '🔧 現在のツール結果モード: {current}\nモードを選択:',
   'toolResults.set_success': '✅ ツール結果モード: {mode}',
-  'toolResults.invalid_mode': '⚠️ モード `{mode}` は無効です。利用可能: {valid}。',
+  'toolResults.invalid_mode': '⚠️ モード «{mode}» は無効です。利用可能: {valid}。',
   'toolResults.mode.minimal': '最小',
   'toolResults.mode.short': '短縮',
   'toolResults.mode.full': '詳細',
@@ -467,14 +467,14 @@ export const jaDict: Record<string, string> = {
   'subagent.fallback_title': 'サブエージェント',
   'subagent.choose': '🤖 現在のサブエージェントモード: {current}\nモードを選択:',
   'subagent.set_success': '✅ サブエージェントモード: {mode}',
-  'subagent.invalid_mode': '⚠️ モード `{mode}` は無効です。利用可能: {valid}。',
+  'subagent.invalid_mode': '⚠️ モード «{mode}» は無効です。利用可能: {valid}。',
   'subagent.mode.minimal': '最小',
   'subagent.mode.short': '短縮',
   'subagent.mode.full': '詳細',
 
   'verbosity.choose': '🔊 出力 — 詳細度: {current} · 表示: {view}\n1行目 — ストリームの詳細度 · 2行目 — このトピックに表示するもの:',
   'verbosity.set_success': '✅ 出力の詳細度: {mode}（thinking、ツール結果、サブエージェント）',
-  'verbosity.invalid_mode': '⚠️ `{mode}` は無効です。詳細度: {valid}。表示: {views}。',
+  'verbosity.invalid_mode': '⚠️ «{mode}» は無効です。詳細度: {valid}。表示: {views}。',
   'verbosity.custom': 'カスタム（thinking: {thinking} · ツール: {toolResults} · サブエージェント: {subagent}）',
   'verbosity.mode.minimal': '最小',
   'verbosity.mode.short': '短縮',
@@ -719,8 +719,8 @@ export const jaDict: Record<string, string> = {
 
   'connect.empty_key': '❌ API key が空です。次のメッセージでキーを送信してください。',
   'connect.invalid_key': '❌ これは API key のようには見えません（スペースや非ラテン文字が含まれています）。次のメッセージで key だけを送信するか、/connect をもう一度実行してください。',
-  'connect.invalid_provider': '❌ 無効なプロバイダー id `{provider}`。例: /connect openai',
-  'connect.unsupported_provider': '⚠️ プロバイダー `{provider}` はこのフローでのシンプル API key ログインをサポートしていません。このプロバイダーには OpenCode UI/CLI を使用してください。',
+  'connect.invalid_provider': '❌ 無効なプロバイダー id «{provider}»。例: /connect openai',
+  'connect.unsupported_provider': '⚠️ プロバイダー «{provider}» はこのフローでのシンプル API key ログインをサポートしていません。このプロバイダーには OpenCode UI/CLI を使用してください。',
   'connect.unsupported_backend': 'このビルドでは OpenCode プロバイダー認証は利用できません。',
   'connect.failed': '❌ {account} はサインインされませんでした：{reason}',
   'connect.cancelled': 'API key 入力がキャンセルされました。',
@@ -732,8 +732,8 @@ export const jaDict: Record<string, string> = {
   'connect.oauth_paste': '🔑 承認後、コードを次のメッセージとしてここに貼り付けてください — 履歴から削除します。',
   'connect.oauth_waiting': '⏳ 承認を待っています…',
   'connect.oauth_loopback': '🔑 その後ブラウザが読み込めない localhost ページを開きます — それで正常です。そのページのアドレスをコピーし、数分以内にここへ送ってください（または code の値だけ）。チャットから削除してサインインを完了します。',
-  'connect.oauth_invalid_reply': '❌ これはコールバックURLにも認証コードにも見えません。承認後、ブラウザから `localhost` のコールバックURL（または `code` の値）を貼り付けてください。',
-  'connect.oauth_otherCallbackAddress': '❌ このリンクは別のサインインのものです。別のローカルアドレスを指しています。今回のサインイン後にブラウザが開いた `localhost` のアドレス（または `code` の値だけ）を貼り付けてください。',
+  'connect.oauth_invalid_reply': '❌ これはコールバックURLにも認証コードにも見えません。承認後、ブラウザから localhost のコールバックURL（または «code» の値）を貼り付けてください。',
+  'connect.oauth_otherCallbackAddress': '❌ このリンクは別のサインインのものです。別のローカルアドレスを指しています。今回のサインイン後にブラウザが開いた localhost のアドレス（または «code» の値だけ）を貼り付けてください。',
   'connect.oauth_callback_no_flow': '⚠️ これは OAuth コールバックURLのようですが、ここでは現在サインインが進行していません — 削除しました。/connect を実行してもう一度始めてください。',
   'connect.oauth_success': '✅ OpenCode アカウント «{name}» にサインインしました：{provider}。',
   'connect.oauth_failed': '❌ {account} はサインインされませんでした：{reason}。/accounts からもう一度サインインしてください。',
@@ -761,7 +761,7 @@ export const jaDict: Record<string, string> = {
   'connect.keyNotSaved': 'キーを保存できませんでした',
   'quit_all.none_active': '実行中のエージェントがいません — 停止するものはありません。',
   'quit_all.summary': '🚪 アクティブなエージェント {total} 件中 {stopped} 件を終了しました。',
-  'quit_all.general_only': '`/quitall` は General トピックでのみ利用可能です。',
+  'quit_all.general_only': '/quitall は General トピックでのみ利用可能です。',
 
   'clearMessages.summary':
     '🗑 {total} 件中 {deleted} 件のメッセージを削除しました。 ' +
@@ -887,7 +887,7 @@ export const jaDict: Record<string, string> = {
   'file.localBotApiFileNoAccessReason': 'ローカルの Telegram Bot API サーバーはこのファイルを自分のディスクに保存していますが、ボットには読み取る権限がありません。ボットのユーザーにサーバーの作業フォルダーの読み取り権限を与えてください。',
 
   'error.workdir.gone':
-    '📁 フォルダ `{subdir}` がディスクから消滅しました。/bind <newdir> を実行してください。',
+    '📁 フォルダ «{subdir}» がディスクから消滅しました。/bind <newdir> を実行してください。',
   'error.tg.thread.deleted':
     '⚠️ スレッドが Telegram で削除されました; バインドを解除しました。',
   'error.tg.thread.closed':

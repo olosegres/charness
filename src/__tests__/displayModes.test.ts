@@ -62,7 +62,7 @@ describe('displayModes: the display-mode commands over their ports', () => {
     const repliesBefore = harness.replies.length;
     await harness.runCommand('thinking', 'loud');
     assert.equal(harness.replies.length, repliesBefore + 1);
-    assert.match(harness.replies.at(-1)?.text ?? '', /`loud` is not valid/);
+    assert.match(harness.replies.at(-1)?.text ?? '', /«loud» is not valid/);
     assert.equal(harness.state.getDisplayPrefs(harness.key).thinking, 'full', 'a refused word changes nothing');
   });
 

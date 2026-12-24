@@ -16,28 +16,28 @@ export const kaDict: Record<string, string> = {
   'thread.welcome_pick':
     '👋 თემა შეიქმნა. დააკავშირეთ საქაღალდე: /bind <subdir>, ან აირჩიეთ ქვემოდან.',
   'thread.no_agent_with_binding':
-    '📁 საქაღალდე `{subdir}` დაკავშირებულია. გაუშვით /claude ან /opencode დიალოგის დასაწყებად.',
+    '📁 საქაღალდე «{subdir}» დაკავშირებულია. გაუშვით /claude ან /opencode დიალოგის დასაწყებად.',
 
   'bind.usage': 'გამოყენება: /bind <subdir>\nმაგალითი: /bind overview',
-  'bind.current': '📂 მიმდინარე კავშირი: `{subdir}`',
+  'bind.current': '📂 მიმდინარე კავშირი: {subdir}',
   'bind.current_none': '📂 ჯერ არ არის დაკავშირებული',
   'bind.in_general': '/bind მუშაობს მხოლოდ თემატურ თემებში, General-ში არა.',
   'bind.invalid_chars': '❌ საქაღალდის სახელი არ უნდა შეიცავდეს კონტროლის სიმბოლოებს.',
-  'bind.not_found': '❌ საქაღალდე `{subdir}` ვერ მოიძებნა `WORK_ROOT`-ის ქვეშ (`{workRoot}`).',
-  'bind.outside_root': '❌ ბილიკი გადადის `WORK_ROOT`-ის ფარგლებს გარეთ.',
-  'bind.not_directory': '❌ `{subdir}` არსებობს, მაგრამ საქაღალდე არ არის.',
+  'bind.not_found': '❌ საქაღალდე «{subdir}» ვერ მოიძებნა WORK_ROOT-ის ქვეშ ({workRoot}).',
+  'bind.outside_root': '❌ ბილიკი გადადის WORK_ROOT-ის ფარგლებს გარეთ.',
+  'bind.not_directory': '❌ «{subdir}» არსებობს, მაგრამ საქაღალდე არ არის.',
 
   'bind.leave_button': '⬅️ მიმდინარე დირექტორიის დატოვება',
   'bind.create_button': '➕ ახალი საქაღალდის შექმნა',
   'bind.create_prompt':
-    '✏️ გამოგვიგზავნეთ ახალი საქაღალდის სახელი (შეიქმნება `WORK_ROOT`-ის ქვეშ). ნებისმიერი ბრძანება აუქმებს.',
+    '✏️ გამოგვიგზავნეთ ახალი საქაღალდის სახელი (შეიქმნება WORK_ROOT-ის ქვეშ). ნებისმიერი ბრძანება აუქმებს.',
   'bind.create_cb': 'ახალი საქაღალდის შექმნა…',
   'bind.create_empty': '❌ სახელი ცარიელია. გამოგვიგზავნეთ საქაღალდის სახელი.',
-  'bind.create_separator': '❌ სახელი არ უნდა შეიცავდეს `/` ან `\\`. გამოგვიგზავნეთ მარტივი სახელი.',
-  'bind.create_dot_segment': '❌ `.` და `..` არ შეიძლება გამოყენებულ იქნას როგორც საქაღალდის სახელი.',
+  'bind.create_separator': '❌ სახელი არ უნდა შეიცავდეს «/» ან «\\». გამოგვიგზავნეთ მარტივი სახელი.',
+  'bind.create_dot_segment': '❌ «.» და «..» არ შეიძლება გამოყენებულ იქნას როგორც საქაღალდის სახელი.',
   'bind.create_hidden': '❌ სახელი არ უნდა იწყებოდეს წერტილით.',
   'bind.create_invalid_chars': '❌ საქაღალდის სახელი არ უნდა შეიცავდეს კონტროლის სიმბოლოებს.',
-  'bind.create_exists': '📁 საქაღალდე `{subdir}` უკვე არსებობს — მიმდინარეობს დაკავშირება.',
+  'bind.create_exists': '📁 საქაღალდე «{subdir}» უკვე არსებობს — მიმდინარეობს დაკავშირება.',
   'bind.create_failed': '❌ საქაღალდის შექმნა ვერ მოხერხდა: {error}',
 
   'topic.askName': '🆕 როგორ დავარქვათ ახალ თემას? გამოგვიგზავნეთ სახელი.',
@@ -58,7 +58,7 @@ export const kaDict: Record<string, string> = {
   'topic.cancelButton': '✖️ გაუქმება',
 
   'ls.header': '📁 `{workRoot}`-ის ქვესაქაღალდეები:',
-  'ls.empty': '📁 `WORK_ROOT`-ის ქვეშ დასაკავშირებელი ქვესაქაღალდეები არ არის.',
+  'ls.empty': '📁 WORK_ROOT-ის ქვეშ დასაკავშირებელი ქვესაქაღალდეები არ არის.',
   'list.header': '🧵 თემების კავშირები ({count}):',
   'list.empty': '🧵 ჯერ კავშირები არ არის. შექმენით თემა და გაუშვით /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
@@ -211,9 +211,9 @@ export const kaDict: Record<string, string> = {
     '🔐 allowed: {allowed}\n📁 binding: {binding}',
   'whoami.binding_unbound': '(კავშირი არ არის)',
 
-  'pair.success': '✅ ჯგუფი დაკავშირდა. id: `{groupId}`. Bot ახლა ამ სუპერჯგუფს ემსახურება.',
+  'pair.success': '✅ ჯგუფი დაკავშირდა. id: {groupId}. Bot ახლა ამ სუპერჯგუფს ემსახურება.',
   'pair.locked':
-    'ℹ️ ჯგუფის id დაყენებულია `ALLOWED_GROUP_ID`-ით — ავტო-დაკავშირება გამორთულია. ' +
+    'ℹ️ ჯგუფის id დაყენებულია ALLOWED_GROUP_ID-ით — ავტო-დაკავშირება გამორთულია. ' +
     'ჯგუფის შესაცვლელად შეცვალეთ ცვლადი და გადატვირთეთ Bot.',
   'pair.only_forum': '❌ /pair მუშაობს მხოლოდ ფორუმ სუპერჯგუფში (ჩართეთ Topics).',
   'pair.not_admin': '❌ მხოლოდ ჯგუფის ადმინისტრატორი ან შემქმნელი შეიძლება დააკავშიროს Bot.',
@@ -266,9 +266,9 @@ export const kaDict: Record<string, string> = {
   'status.thread_worker_line': '  · {name} — {elapsed}',
   'status.thread_agentTmuxDeprecated': '{agent} — tmux ბექენდი, მოძველებული',
   'language.status': '🌐 ენა: {display}',
-  'language.set_success': '✅ ამ ჩატის ენა დაყენდა `{locale}`-ზე.',
+  'language.set_success': '✅ ამ ჩატის ენა დაყენდა {locale}-ზე.',
   'language.auto_success': '✅ ენა დაბრუნდა ავტომატურ რეჟიმზე. მიმდინარე: {display}.',
-  'language.invalid': '⚠️ locale `{locale}` არ არის მხარდაჭერილი. ხელმისაწვდომია: {locales}.',
+  'language.invalid': '⚠️ locale «{locale}» არ არის მხარდაჭერილი. ხელმისაწვდომია: {locales}.',
 
   'timezone.status': '🌍 დროის სარტყელი: {zone} — ახლა {now}',
   'timezone.usage':
@@ -277,16 +277,16 @@ export const kaDict: Record<string, string> = {
   'timezone.auto_success':
     '✅ დროის სარტყელი დაბრუნდა ჰოსტის სარტყელზე: {zone} — ახლა {now}\nგადათვლილი განრიგები: {count}',
   'timezone.invalid':
-    '⚠️ უცნობი დროის სარტყელი `{zone}`. გამოიყენეთ IANA სახელი (მაგ. `Europe/Moscow`) ან ფიქსირებული წანაცვლება (მაგ. `+04:00`). სიიდან ასარჩევად გამოაგზავნეთ /timezone.',
+    '⚠️ უცნობი დროის სარტყელი «{zone}». გამოიყენეთ IANA სახელი (მაგ. Europe/Moscow) ან ფიქსირებული წანაცვლება (მაგ. +04:00). სიიდან ასარჩევად გამოაგზავნეთ /timezone.',
   'timezone.offset_unsupported':
-    '⚠️ წანაცვლება `{zone}` ვერ გამოიყენება — მუშაობს მხოლოდ მთელი საათის წანაცვლებები. ამის ნაცვლად მიუთითე შენი სარტყლის IANA სახელი (მაგალითად, `Asia/Kolkata` +05:30-ისთვის).',
+    '⚠️ წანაცვლება «{zone}» ვერ გამოიყენება — მუშაობს მხოლოდ მთელი საათის წანაცვლებები. ამის ნაცვლად მიუთითე შენი სარტყლის IANA სახელი (მაგალითად, Asia/Kolkata +05:30-ისთვის).',
   'timezone.fixed_offset_warning':
     '⚠️ ფიქსირებული წანაცვლება ზაფხულის დროს არ მიჰყვება — წელიწადის ნახევარი ერთი საათით აცდება.',
   'timezone.picker_regions': '🌍 დროის სარტყელი: {zone}\nახლა: {now}\n\nაირჩიეთ რეგიონი:',
   'timezone.picker_zones': '🌍 {region} — გვერდი {page}/{total}',
   'timezone.picker_expired': 'ეს სია მოძველდა — გამოაგზავნეთ /timezone ხელახლა.',
 
-  'agent.ready': '{label} მზადაა `{subdir}`{argsSuffix}-ში\n{infoBlock}გამოგვიგზავნეთ შეტყობინება:',
+  'agent.ready': '{label} მზადაა {subdir}{argsSuffix}-ში\n{infoBlock}გამოგვიგზავნეთ შეტყობინება:',
   'agent.ready_model': '🧠 მოდელი: {model}',
   'agent.no_session': 'აგენტი არ არის გაშვებული. /claude ან /opencode გასაშვებად.',
   'agent.prompt_not_delivered': '⚠️ აგენტმა თქვენი ბოლო შეტყობინება ვერ მიიღო: მისი აგენტის შესასვლელში ჩაწერა ვერ მოხერხდა ({error}). გაგზავნეთ ხელახლა.',
@@ -308,7 +308,7 @@ export const kaDict: Record<string, string> = {
   'agent.resume_failed_fresh': '⚠️ წინა საუბრის გაგრძელება ვერ მოხერხდა — ახალი სესია დაიწყო.',
   'agent.exit_signal_sent': 'ორმაგი Ctrl+C გაგზავნილია — {label} იხურება',
   'agent.already_active': '{label} უკვე მუშაობს აქ. გამოგვიგზავნეთ შეტყობინება ან /quit.',
-  'agent.starting': 'გაშვება {label} `{subdir}`-ში…',
+  'agent.starting': 'გაშვება {label} «{subdir}»-ში…',
   'agent.queued_starting': '⏳ {label} ჯერ იწყება — თქვენი შეტყობინება რიგშია და გაგზავნილი იქნება როგორც კი მზად იქნება.',
   'agent.queued_prompt_dropped': '⚠️ შეტყობინება, რომელიც {label}-ის გაშვებისას გაგზავნეთ, მას არ მიუვიდა. გაგზავნეთ ხელახლა.',
   'agent.queued_prompt_dropped_by_command': '⚠️ თქვენ მიერ გაგზავნილი შეტყობინება აგენტს არ მიუვიდა: ეს საუბარი დასრულდა ან გადაირთო, სანამ აგენტი მას წაიკითხავდა. თუ ჯერ კიდევ გჭირდებათ, გაგზავნეთ ხელახლა.',
@@ -334,7 +334,7 @@ export const kaDict: Record<string, string> = {
   'login.waiting_code': '⏳ ველოდები შესვლის კოდს — ჩასვით კოდი შესვლის ბმულიდან შემდეგ შეტყობინებად.',
   'login.cancelled': '✖ შესვლა გაუქმდა. შეტყობინებები ისევ აგენტს მიუვა.',
   'agent.workingIndicator': '{glyph} ვმუშაობ…',
-  'terminal.ready': '🖥 ტერმინალი მზადაა `{subdir}`{argsSuffix}-ში\nთითოეული შეტყობინება შესრულდება როგორც ბრძანება. /c — Ctrl+C, /up /down — ისტორია, /tab — შევსება, /quit — დახურვა.',
+  'terminal.ready': '🖥 ტერმინალი მზადაა {subdir}{argsSuffix}-ში\nთითოეული შეტყობინება შესრულდება როგორც ბრძანება. /c — Ctrl+C, /up /down — ისტორია, /tab — შევსება, /quit — დახურვა.',
 
   'effort.choose': '⚙️ Effort ამ თემაში: {current} — {source}',
   'effort.chooseNextStart': '⚙️ Effort ამ თემაში: {current} (შემდეგი გაშვებიდან {next}) — {source}',
@@ -365,7 +365,7 @@ export const kaDict: Record<string, string> = {
   'update.checkFailing': '⚠️ ახალი ვერსიის შემოწმება ვერ ხერხდება: {reason}. ყოველ საათში ვცდი თავიდან.',
   'update.featureAnnounced.on': 'ℹ️ ავტომატური განახლებები ჩართულია — შესაცვლელად /update.',
   'update.featureAnnounced.notify': 'ℹ️ ახალი ვერსიის გამოსვლისას Charness გაცნობებთ — შესაცვლელად /update.',
-  'update.restartSupervisor': 'ℹ️ ეს განახლება თავად supervisor-ს ცვლის: დასასრულებლად ერთხელ გადატვირთეთ `charness hot` (Docker: `charness-restart-bot`).',
+  'update.restartSupervisor': 'ℹ️ ეს განახლება თავად supervisor-ს ცვლის: დასასრულებლად ერთხელ გადატვირთეთ «charness hot» (Docker: charness-restart-bot).',
   'update.screen.install.npm': 'Charness {version} · npm ({prefix})',
   'update.screen.install.git': 'Charness {version} · git @ {commit}',
   'update.screen.install.gitHot': 'Charness {version} · git @ {commit} · hot',
@@ -433,9 +433,9 @@ export const kaDict: Record<string, string> = {
   'version.updateAvailable': '⬆️ ხელმისაწვდომია განახლება: {version} — /update',
   'effort.set_success': '✅ Effort: {level}',
   'effort.current_hint': '⚙️ Effort: {effort}\nშესაცვლელად გაუშვით /effort',
-  'effort.invalid_level': '⚠️ დონე `{level}` არასწორია. ხელმისაწვდომი: {valid}.',
+  'effort.invalid_level': '⚠️ დონე «{level}» არასწორია. ხელმისაწვდომი: {valid}.',
   'effort.not_available': 'ℹ️ მიმდინარე მოდელისთვის reasoning effort დონეები არ არის ხელმისაწვდომი.',
-  'effort.not_supported': 'ℹ️ მოდელს `{model}` არ აქვს reasoning effort დონეები.',
+  'effort.not_supported': 'ℹ️ მოდელს {model} არ აქვს reasoning effort დონეები.',
   'effort.start_agent_first': 'ℹ️ დონე შენახულია. აგენტი არ არის გაშვებული — მოქმედებს შემდეგ გაშვებაზე.',
   'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` გასუფთავდა: ახალი მოდელი `{model}` არ უჭერს მხარს.',
   'effort.unsupported_backend': '{label}-ისთვის effort კონტროლი არ არის მხარდაჭერილი.',
@@ -445,14 +445,14 @@ export const kaDict: Record<string, string> = {
   'thinking.thoughtForSeconds': '💭 {seconds}წმ ფიქრობდა',
   'thinking.choose': '☁️ მიმდინარე thinking რეჟიმი: {current}\nაირჩიეთ რეჟიმი:',
   'thinking.set_success': '✅ Thinking რეჟიმი: {mode}',
-  'thinking.invalid_mode': '⚠️ რეჟიმი `{mode}` არასწორია. ხელმისაწვდომი: {valid}.',
+  'thinking.invalid_mode': '⚠️ რეჟიმი «{mode}» არასწორია. ხელმისაწვდომი: {valid}.',
   'thinking.mode.minimal': 'მინიმალური',
   'thinking.mode.short': 'მოკლე',
   'thinking.mode.full': 'სრული',
 
   'toolResults.choose': '🔧 მიმდინარე ხელსაწყოს-შედეგის რეჟიმი: {current}\nაირჩიეთ რეჟიმი:',
   'toolResults.set_success': '✅ ხელსაწყოს-შედეგის რეჟიმი: {mode}',
-  'toolResults.invalid_mode': '⚠️ რეჟიმი `{mode}` არასწორია. ხელმისაწვდომი: {valid}.',
+  'toolResults.invalid_mode': '⚠️ რეჟიმი «{mode}» არასწორია. ხელმისაწვდომი: {valid}.',
   'toolResults.mode.minimal': 'მინიმალური',
   'toolResults.mode.short': 'მოკლე',
   'toolResults.mode.full': 'სრული',
@@ -467,14 +467,14 @@ export const kaDict: Record<string, string> = {
   'subagent.fallback_title': 'ქვე-აგენტი',
   'subagent.choose': '🤖 მიმდინარე ქვე-აგენტის რეჟიმი: {current}\nაირჩიეთ რეჟიმი:',
   'subagent.set_success': '✅ ქვე-აგენტის რეჟიმი: {mode}',
-  'subagent.invalid_mode': '⚠️ რეჟიმი `{mode}` არასწორია. ხელმისაწვდომი: {valid}.',
+  'subagent.invalid_mode': '⚠️ რეჟიმი «{mode}» არასწორია. ხელმისაწვდომი: {valid}.',
   'subagent.mode.minimal': 'მინიმალური',
   'subagent.mode.short': 'მოკლე',
   'subagent.mode.full': 'სრული',
 
   'verbosity.choose': '🔊 გამოტანა — დეტალურობა: {current} · ხედი: {view}\nრიგი 1 — ნაკადის დეტალურობა · რიგი 2 — რას აჩვენებს ეს თემა:',
   'verbosity.set_success': '✅ გამოტანის დეტალურობა: {mode} (thinking, ხელსაწყოს შედეგები, ქვე-აგენტები)',
-  'verbosity.invalid_mode': '⚠️ `{mode}` არასწორია. დეტალურობის დონეები: {valid}. ხედები: {views}.',
+  'verbosity.invalid_mode': '⚠️ «{mode}» არასწორია. დეტალურობის დონეები: {valid}. ხედები: {views}.',
   'verbosity.custom': 'მორგინილი (thinking: {thinking} · ხელსაწყოები: {toolResults} · ქვე-აგენტები: {subagent})',
   'verbosity.mode.minimal': 'მინიმალური',
   'verbosity.mode.short': 'მოკლე',
@@ -719,8 +719,8 @@ export const kaDict: Record<string, string> = {
 
   'connect.empty_key': '❌ API გასაღები ცარიელია. შემდეგ შეტყობინებად გამოგვიგზავნეთ გასაღები.',
   'connect.invalid_key': '❌ ეს არ ჰგავს API key-ს (შეიცავს ჰარებს ან არა-ლათინურ სიმბოლოებს). შემდეგ შეტყობინებად გამოგზავნეთ მხოლოდ key, ან თავიდან გაუშვით /connect.',
-  'connect.invalid_provider': '❌ არასწორი პროვაიდერის id `{provider}`. მაგალითი: /connect openai',
-  'connect.unsupported_provider': '⚠️ პროვაიდერი `{provider}` არ უჭერს მხარს მარტივი API-გასაღებით შესვლას ამ პროცესით. გამოიყენეთ OpenCode UI/CLI ამ პროვაიდერისთვის.',
+  'connect.invalid_provider': '❌ არასწორი პროვაიდერის id «{provider}». მაგალითი: /connect openai',
+  'connect.unsupported_provider': '⚠️ პროვაიდერი «{provider}» არ უჭერს მხარს მარტივი API-გასაღებით შესვლას ამ პროცესით. გამოიყენეთ OpenCode UI/CLI ამ პროვაიდერისთვის.',
   'connect.unsupported_backend': 'ამ ბილდში OpenCode პროვაიდერის ავთენტიფიკაცია მიუწვდომელია.',
   'connect.failed': '❌ {account} არ დაკავშირდა: {reason}',
   'connect.cancelled': 'API გასაღების შეყვანა გაუქმებულია.',
@@ -732,8 +732,8 @@ export const kaDict: Record<string, string> = {
   'connect.oauth_paste': '🔑 დადასტურების შემდეგ ჩასვით კოდი აქ შემდეგ შეტყობინებად — ისტორიიდან წავშლი.',
   'connect.oauth_waiting': '⏳ ველოდები ავტორიზაციას…',
   'connect.oauth_loopback': '🔑 შემდეგ ბრაუზერი გახსნის localhost გვერდს, რომელიც ვერ ჩაიტვირთება — ასეც უნდა იყოს. დააკოპირეთ ამ გვერდის მისამართი და რამდენიმე წუთში გამოგზავნეთ აქ (ან მხოლოდ მისი code მნიშვნელობა). წავშლი ჩატიდან და დავასრულებ შესვლას.',
-  'connect.oauth_invalid_reply': '❌ ეს არც callback URL-ს ჰგავს და არც ავტორიზაციის კოდს. ავტორიზაციის შემდეგ ჩასვით `localhost` callback URL თქვენი ბრაუზერიდან (ან `code` მნიშვნელობა).',
-  'connect.oauth_otherCallbackAddress': '❌ ეს ბმული სხვა შესვლისაა: ის სხვა ლოკალურ მისამართზე მიუთითებს. ჩასვით `localhost` მისამართი, რომელიც ბრაუზერმა ამ შესვლის შემდეგ გახსნა (ან მხოლოდ `code` მნიშვნელობა).',
+  'connect.oauth_invalid_reply': '❌ ეს არც callback URL-ს ჰგავს და არც ავტორიზაციის კოდს. ავტორიზაციის შემდეგ ჩასვით localhost callback URL თქვენი ბრაუზერიდან (ან «code» მნიშვნელობა).',
+  'connect.oauth_otherCallbackAddress': '❌ ეს ბმული სხვა შესვლისაა: ის სხვა ლოკალურ მისამართზე მიუთითებს. ჩასვით localhost მისამართი, რომელიც ბრაუზერმა ამ შესვლის შემდეგ გახსნა (ან მხოლოდ «code» მნიშვნელობა).',
   'connect.oauth_callback_no_flow': '⚠️ ეს OAuth callback URL-ს ჰგავს, მაგრამ აქ ამჟამად შესვლა არ მიმდინარეობს — მე წავშალე იგი. თავიდან დასაწყებად გაუშვით /connect.',
   'connect.oauth_success': '✅ OpenCode-ის ანგარიში «{name}» დაკავშირდა: {provider}.',
   'connect.oauth_failed': '❌ {account} არ დაკავშირდა: {reason}. ხელახლა შედით /accounts-იდან.',
@@ -761,7 +761,7 @@ export const kaDict: Record<string, string> = {
   'connect.keyNotSaved': 'გასაღების შენახვა ვერ მოხერხდა',
   'quit_all.none_active': 'აგენტები არ არის გაშვებული — გასაჩერებელი არაფერია.',
   'quit_all.summary': '🚪 გაჩერდა {stopped} / {total} აქტიური აგენტი.',
-  'quit_all.general_only': '`/quitall` ხელმისაწვდომია მხოლოდ General თემაში.',
+  'quit_all.general_only': '/quitall ხელმისაწვდომია მხოლოდ General თემაში.',
 
   'clearMessages.summary':
     '🗑 წაიშალა {deleted} / {total} შეტყობინება. ' +
@@ -887,7 +887,7 @@ export const kaDict: Record<string, string> = {
   'file.localBotApiFileNoAccessReason': 'ლოკალური Telegram Bot API სერვერი ამ ფაილს საკუთარ დისკზე ინახავს და ბოტს მისი წაკითხვის უფლება არ აქვს. მიეცით ბოტის მომხმარებელს სერვერის სამუშაო საქაღალდის წაკითხვის უფლება.',
 
   'error.workdir.gone':
-    '📁 საქაღალდე `{subdir}` დისკიდან გაქრა. გაუშვით /bind <newdir>.',
+    '📁 საქაღალდე «{subdir}» დისკიდან გაქრა. გაუშვით /bind <newdir>.',
   'error.tg.thread.deleted':
     '⚠️ თემა წაიშალა Telegram-ში; კავშირი გასუფთავდა.',
   'error.tg.thread.closed':

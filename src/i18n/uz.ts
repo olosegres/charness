@@ -16,28 +16,28 @@ export const uzDict: Record<string, string> = {
   'thread.welcome_pick':
     '👋 Mavzu yaratildi. Papkani bog‘lang: /bind <subdir>, yoki quyidan tanlang.',
   'thread.no_agent_with_binding':
-    '📁 `{subdir}` papkasi bog‘langan. Dialogni boshlash uchun /claude yoki /opencode ni ishga tushiring.',
+    '📁 «{subdir}» papkasi bog‘langan. Dialogni boshlash uchun /claude yoki /opencode ni ishga tushiring.',
 
   'bind.usage': 'Foydalanish: /bind <subdir>\nMisol: /bind overview',
-  'bind.current': '📂 Joriy bog‘lanish: `{subdir}`',
+  'bind.current': '📂 Joriy bog‘lanish: {subdir}',
   'bind.current_none': '📂 Hali bog‘lanmagan',
   'bind.in_general': '/bind faqat mavzu mavzularida ishlaydi, General da emas.',
   'bind.invalid_chars': '❌ Papka nomida boshqaruv belgilari bo‘lmasligi kerak.',
-  'bind.not_found': '❌ `{subdir}` papkasi `WORK_ROOT` (`{workRoot}`) ostida topilmadi.',
-  'bind.outside_root': '❌ Yo‘l `WORK_ROOT` dan tashqariga chiqadi.',
-  'bind.not_directory': '❌ `{subdir}` mavjud, lekin papka emas.',
+  'bind.not_found': '❌ «{subdir}» papkasi WORK_ROOT ({workRoot}) ostida topilmadi.',
+  'bind.outside_root': '❌ Yo‘l WORK_ROOT dan tashqariga chiqadi.',
+  'bind.not_directory': '❌ «{subdir}» mavjud, lekin papka emas.',
 
   'bind.leave_button': '⬅️ Joriy katalogni tark etish',
   'bind.create_button': '➕ Yangi papka yaratish',
   'bind.create_prompt':
-    '✏️ Yangi papka nomini yuboring (`WORK_ROOT` ostida yaratiladi). Har qanday buyruq bekor qiladi.',
+    '✏️ Yangi papka nomini yuboring (WORK_ROOT ostida yaratiladi). Har qanday buyruq bekor qiladi.',
   'bind.create_cb': 'Yangi papka yaratilmoqda…',
   'bind.create_empty': '❌ Nom bo‘sh. Papka nomini yuboring.',
-  'bind.create_separator': '❌ Nomda `/` yoki `\\` bo‘lmasligi kerak. Oddiy nom yuboring.',
-  'bind.create_dot_segment': '❌ `.` va `..` papka nomi sifatida ishlatilmaydi.',
+  'bind.create_separator': '❌ Nomda «/» yoki «\\» bo‘lmasligi kerak. Oddiy nom yuboring.',
+  'bind.create_dot_segment': '❌ «.» va «..» papka nomi sifatida ishlatilmaydi.',
   'bind.create_hidden': '❌ Nom nuqta bilan boshlanmasligi kerak.',
   'bind.create_invalid_chars': '❌ Papka nomida boshqaruv belgilari bo‘lmasligi kerak.',
-  'bind.create_exists': '📁 `{subdir}` papkasi allaqachon mavjud — bog‘lanmoqda.',
+  'bind.create_exists': '📁 «{subdir}» papkasi allaqachon mavjud — bog‘lanmoqda.',
   'bind.create_failed': '❌ Papkani yaratib bo‘lmadi: {error}',
 
   'topic.askName': '🆕 Yangi mavzu qanday nomlansin? Nomini yuboring.',
@@ -58,7 +58,7 @@ export const uzDict: Record<string, string> = {
   'topic.cancelButton': '✖️ Bekor qilish',
 
   'ls.header': '📁 `{workRoot}` quyi papkalari:',
-  'ls.empty': '📁 `WORK_ROOT` ostida bog‘lanadigan quyi papkalar yo‘q.',
+  'ls.empty': '📁 WORK_ROOT ostida bog‘lanadigan quyi papkalar yo‘q.',
   'list.header': '🧵 Mavzu bog‘lanishlari ({count}):',
   'list.empty': '🧵 Hali bog‘lanishlar yo‘q. Mavzu yarating va /bind ni ishga tushiring.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
@@ -211,9 +211,9 @@ export const uzDict: Record<string, string> = {
     '🔐 allowed: {allowed}\n📁 binding: {binding}',
   'whoami.binding_unbound': '(bog‘lanish yo‘q)',
 
-  'pair.success': '✅ Guruh bog‘landi. id: `{groupId}`. Bot endi bu supergruppaga xizmat qiladi.',
+  'pair.success': '✅ Guruh bog‘landi. id: {groupId}. Bot endi bu supergruppaga xizmat qiladi.',
   'pair.locked':
-    'ℹ️ Guruh id si `ALLOWED_GROUP_ID` orqali o‘rnatilgan — avto-bog‘lanish o‘chirilgan. ' +
+    'ℹ️ Guruh id si ALLOWED_GROUP_ID orqali o‘rnatilgan — avto-bog‘lanish o‘chirilgan. ' +
     'Guruhni o‘zgartirish uchun o‘zgaruvchini o‘zgartiring va Bot ni qayta ishga tushiring.',
   'pair.only_forum': '❌ /pair faqat forum supergruppada ishlaydi (Topics ni yoqing).',
   'pair.not_admin': '❌ Faqat guruh administratori yoki yaratuvchisi Bot ni bog‘lay oladi.',
@@ -266,9 +266,9 @@ export const uzDict: Record<string, string> = {
   'status.thread_worker_line': '  · {name} — {elapsed}',
   'status.thread_agentTmuxDeprecated': '{agent} — tmux backend, eskirgan',
   'language.status': '🌐 Til: {display}',
-  'language.set_success': '✅ Bu chat tili `{locale}` qilib o‘rnatildi.',
+  'language.set_success': '✅ Bu chat tili {locale} qilib o‘rnatildi.',
   'language.auto_success': '✅ Til avtomatik rejimga qaytarildi. Joriy: {display}.',
-  'language.invalid': '⚠️ `{locale}` locale qo‘llab-quvvatlanmaydi. Mavjud: {locales}.',
+  'language.invalid': '⚠️ «{locale}» locale qo‘llab-quvvatlanmaydi. Mavjud: {locales}.',
 
   'timezone.status': '🌍 Vaqt mintaqasi: {zone} — hozir {now}',
   'timezone.usage':
@@ -277,16 +277,16 @@ export const uzDict: Record<string, string> = {
   'timezone.auto_success':
     '✅ Vaqt mintaqasi host mintaqasiga qaytarildi: {zone} — hozir {now}\nQayta hisoblangan jadvallar: {count}',
   'timezone.invalid':
-    '⚠️ Noma’lum vaqt mintaqasi `{zone}`. IANA nomini (masalan, `Europe/Moscow`) yoki qat’iy siljishni (masalan, `+04:00`) kiriting. Ro‘yxatdan tanlash uchun /timezone yuboring.',
+    '⚠️ Noma’lum vaqt mintaqasi «{zone}». IANA nomini (masalan, Europe/Moscow) yoki qat’iy siljishni (masalan, +04:00) kiriting. Ro‘yxatdan tanlash uchun /timezone yuboring.',
   'timezone.offset_unsupported':
-    '⚠️ `{zone}` siljishini qo‘llab bo‘lmaydi — faqat butun soatli siljishlar ishlaydi. Buning o‘rniga mintaqangizning IANA nomini kiriting (masalan, +05:30 uchun `Asia/Kolkata`).',
+    '⚠️ «{zone}» siljishini qo‘llab bo‘lmaydi — faqat butun soatli siljishlar ishlaydi. Buning o‘rniga mintaqangizning IANA nomini kiriting (masalan, +05:30 uchun Asia/Kolkata).',
   'timezone.fixed_offset_warning':
     '⚠️ Qat’iy siljish yozgi vaqtga ergashmaydi — yilning yarmida bir soat xato bo‘ladi.',
   'timezone.picker_regions': '🌍 Vaqt mintaqasi: {zone}\nHozir: {now}\n\nMintaqani tanlang:',
   'timezone.picker_zones': '🌍 {region} — {page}/{total}-sahifa',
   'timezone.picker_expired': 'Bu ro‘yxat eskirgan — /timezone ni qayta yuboring.',
 
-  'agent.ready': '{label} `{subdir}`{argsSuffix} da tayyor\n{infoBlock}Xabar yuboring:',
+  'agent.ready': '{label} «{subdir}»{argsSuffix} da tayyor\n{infoBlock}Xabar yuboring:',
   'agent.ready_model': '🧠 Model: {model}',
   'agent.no_session': 'Agent ishlamayapti. /claude yoki /opencode bilan boshlang.',
   'agent.prompt_not_delivered': '⚠️ Agent oxirgi xabaringizni olmadi: uni agent kirishiga yozib bo\'lmadi ({error}). Qaytadan yuboring.',
@@ -308,7 +308,7 @@ export const uzDict: Record<string, string> = {
   'agent.resume_failed_fresh': '⚠️ Oldingi suhbatni davom ettirib boʻlmadi — yangi seans boshlandi.',
   'agent.exit_signal_sent': 'Ikki marta Ctrl+C yuborildi — {label} chiqmoqda',
   'agent.already_active': '{label} bu yerda allaqachon ishlamoqda. Xabar yuboring yoki /quit.',
-  'agent.starting': '`{subdir}` da {label} boshlanmoqda…',
+  'agent.starting': '{subdir} da {label} boshlanmoqda…',
   'agent.queued_starting': '⏳ {label} hali boshlanmoqda — xabarizingiz navbatda va tayyor bo‘lgach yuboriladi.',
   'agent.queued_prompt_dropped': '⚠️ {label} ishga tushayotganda yuborgan xabaringiz unga yetib bormadi. Uni qayta yuboring.',
   'agent.queued_prompt_dropped_by_command': '⚠️ Yuborgan xabaringiz agentga yetib bormadi: agent uni oʻqishidan oldin bu suhbat yakunlandi yoki almashtirildi. Hali kerak bo‘lsa, uni qayta yuboring.',
@@ -334,7 +334,7 @@ export const uzDict: Record<string, string> = {
   'login.waiting_code': '⏳ Kirish kodini kutyapman — kirish havolasidagi kodni keyingi xabar sifatida yuboring.',
   'login.cancelled': '✖ Kirish bekor qilindi. Xabarlar yana agentga boradi.',
   'agent.workingIndicator': '{glyph} ishlamoqda…',
-  'terminal.ready': '🖥 `{subdir}`{argsSuffix} da terminal tayyor\nHar bir xabar buyruq sifatida bajariladi. /c — Ctrl+C, /up /down — tarix, /tab — to‘ldirish, /quit — yopish.',
+  'terminal.ready': '🖥 {subdir}{argsSuffix} da terminal tayyor\nHar bir xabar buyruq sifatida bajariladi. /c — Ctrl+C, /up /down — tarix, /tab — to‘ldirish, /quit — yopish.',
 
   'effort.choose': '⚙️ Shu mavzudagi effort: {current} — {source}',
   'effort.chooseNextStart': '⚙️ Shu mavzudagi effort: {current} (keyingi boshlashdan {next}) — {source}',
@@ -365,7 +365,7 @@ export const uzDict: Record<string, string> = {
   'update.checkFailing': '⚠️ Yangi versiyani tekshirib bo‘lmayapti: {reason}. Har soatda qayta urinaman.',
   'update.featureAnnounced.on': 'ℹ️ Avtomatik yangilanishlar yoqilgan — o‘zgartirish uchun /update.',
   'update.featureAnnounced.notify': 'ℹ️ Yangi versiya chiqsa, Charness sizga xabar beradi — o‘zgartirish uchun /update.',
-  'update.restartSupervisor': 'ℹ️ Bu yangilanish supervisorning o‘zini o‘zgartiradi: tugatish uchun `charness hot` ni bir marta qayta ishga tushiring (Docker: `charness-restart-bot`).',
+  'update.restartSupervisor': 'ℹ️ Bu yangilanish supervisorning o‘zini o‘zgartiradi: tugatish uchun «charness hot» ni bir marta qayta ishga tushiring (Docker: charness-restart-bot).',
   'update.screen.install.npm': 'Charness {version} · npm ({prefix})',
   'update.screen.install.git': 'Charness {version} · git @ {commit}',
   'update.screen.install.gitHot': 'Charness {version} · git @ {commit} · hot',
@@ -433,9 +433,9 @@ export const uzDict: Record<string, string> = {
   'version.updateAvailable': '⬆️ Yangilanish mavjud: {version} — /update',
   'effort.set_success': '✅ Effort: {level}',
   'effort.current_hint': '⚙️ Effort: {effort}\nO‘zgartirish uchun /effort',
-  'effort.invalid_level': '⚠️ `{level}` darajasi yaroqsiz. Mavjud: {valid}.',
+  'effort.invalid_level': '⚠️ «{level}» darajasi yaroqsiz. Mavjud: {valid}.',
   'effort.not_available': 'ℹ️ Joriy model uchun reasoning effort darajalari mavjud emas.',
-  'effort.not_supported': 'ℹ️ `{model}` modelida reasoning effort darajalari yo‘q.',
+  'effort.not_supported': 'ℹ️ {model} modelida reasoning effort darajalari yo‘q.',
   'effort.start_agent_first': 'ℹ️ Daraja saqlandi. Agent ishlamayapti — keyingi boshlashda qo‘llanadi.',
   'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` tozalandi: yangi `{model}` model uni qo‘llab-quvvatlamaydi.',
   'effort.unsupported_backend': '{label} uchun effort boshqaruvi qo‘llab-quvvatlanmaydi.',
@@ -445,14 +445,14 @@ export const uzDict: Record<string, string> = {
   'thinking.thoughtForSeconds': '💭 {seconds}s o‘yladi',
   'thinking.choose': '☁️ Joriy thinking rejimi: {current}\nRejim tanlang:',
   'thinking.set_success': '✅ Thinking rejimi: {mode}',
-  'thinking.invalid_mode': '⚠️ `{mode}` rejimi yaroqsiz. Mavjud: {valid}.',
+  'thinking.invalid_mode': '⚠️ «{mode}» rejimi yaroqsiz. Mavjud: {valid}.',
   'thinking.mode.minimal': 'minimal',
   'thinking.mode.short': 'qisqa',
   'thinking.mode.full': "to'liq",
 
   'toolResults.choose': '🔧 Joriy tool-natija rejimi: {current}\nRejim tanlang:',
   'toolResults.set_success': '✅ Tool-natija rejimi: {mode}',
-  'toolResults.invalid_mode': '⚠️ `{mode}` rejimi yaroqsiz. Mavjud: {valid}.',
+  'toolResults.invalid_mode': '⚠️ «{mode}» rejimi yaroqsiz. Mavjud: {valid}.',
   'toolResults.mode.minimal': 'minimal',
   'toolResults.mode.short': 'qisqa',
   'toolResults.mode.full': "to'liq",
@@ -467,14 +467,14 @@ export const uzDict: Record<string, string> = {
   'subagent.fallback_title': 'sub-agent',
   'subagent.choose': '🤖 Joriy sub-agent rejimi: {current}\nRejim tanlang:',
   'subagent.set_success': '✅ Sub-agent rejimi: {mode}',
-  'subagent.invalid_mode': '⚠️ `{mode}` rejimi yaroqsiz. Mavjud: {valid}.',
+  'subagent.invalid_mode': '⚠️ «{mode}» rejimi yaroqsiz. Mavjud: {valid}.',
   'subagent.mode.minimal': 'minimal',
   'subagent.mode.short': 'qisqa',
   'subagent.mode.full': "to'liq",
 
   'verbosity.choose': "🔊 Chiqish — batafsillik: {current} · ko'rinish: {view}\n1-qator — oqim batafsilligi · 2-qator — bu mavzu nimani ko'rsatadi:",
   'verbosity.set_success': '✅ Chiqish batafsilligi: {mode} (thinking, tool-natijalar, sub-agentlar)',
-  'verbosity.invalid_mode': "⚠️ `{mode}` noto'g'ri. Batafsillik darajalari: {valid}. Ko'rinishlar: {views}.",
+  'verbosity.invalid_mode': "⚠️ «{mode}» noto'g'ri. Batafsillik darajalari: {valid}. Ko'rinishlar: {views}.",
   'verbosity.custom': 'maxsus (thinking: {thinking} · vositalar: {toolResults} · sub-agentlar: {subagent})',
   'verbosity.mode.minimal': 'minimal',
   'verbosity.mode.short': 'qisqa',
@@ -719,8 +719,8 @@ export const uzDict: Record<string, string> = {
 
   'connect.empty_key': '❌ API kalit bo‘sh. Keyingi xabar sifatida kalitni yuboring.',
   'connect.invalid_key': '❌ Bu API kalitiga o‘xshamaydi (unda bo‘shliqlar yoki lotin bo‘lmagan belgilar bor). Keyingi xabar sifatida faqat kalitni yuboring yoki /connect ni qayta ishga tushiring.',
-  'connect.invalid_provider': '❌ Yaroqsiz provayder id `{provider}`. Misol: /connect openai',
-  'connect.unsupported_provider': '⚠️ `{provider}` provayderi ushbu oqim orqali oddiy API-kalit kirishini qo‘llab-quvvatlamaydi. Ushbu provayder uchun OpenCode UI/CLI dan foydalaning.',
+  'connect.invalid_provider': '❌ Yaroqsiz provayder id «{provider}». Misol: /connect openai',
+  'connect.unsupported_provider': '⚠️ «{provider}» provayderi ushbu oqim orqali oddiy API-kalit kirishini qo‘llab-quvvatlamaydi. Ushbu provayder uchun OpenCode UI/CLI dan foydalaning.',
   'connect.unsupported_backend': 'Ushbu build da OpenCode provayder autentifikatsiyasi mavjud emas.',
   'connect.failed': '❌ {account} ulanmadi: {reason}',
   'connect.cancelled': 'API kalit kiritish bekor qilindi.',
@@ -732,8 +732,8 @@ export const uzDict: Record<string, string> = {
   'connect.oauth_paste': '🔑 Tasdiqlagach, kodni keyingi xabar sifatida shu yerga joylang — uni tarixdan o‘chiraman.',
   'connect.oauth_waiting': '⏳ Avtorizatsiya kutilmoqda…',
   'connect.oauth_loopback': '🔑 Keyin brauzer yuklanmaydigan localhost sahifasini ochadi — shunday bo‘lishi kerak. O‘sha sahifa manzilini nusxalab, bir necha daqiqa ichida shu yerga yuboring (yoki faqat code qiymatini). Uni chatdan o‘chirib, kirishni yakunlayman.',
-  'connect.oauth_invalid_reply': '❌ Bu na callback URL ga, na avtorizatsiya kodiga o‘xshaydi. Tasdiqlagandan so‘ng brauzeringizdan `localhost` callback URL manzilini joylang (yoki `code` qiymatini).',
-  'connect.oauth_otherCallbackAddress': '❌ Bu havola boshqa kirishga tegishli: u boshqa mahalliy manzilga olib boradi. Shu kirishdan keyin brauzer ochgan `localhost` manzilini joylang (yoki faqat `code` qiymatini).',
+  'connect.oauth_invalid_reply': '❌ Bu na callback URL ga, na avtorizatsiya kodiga o‘xshaydi. Tasdiqlagandan so‘ng brauzeringizdan localhost callback URL manzilini joylang (yoki «code» qiymatini).',
+  'connect.oauth_otherCallbackAddress': '❌ Bu havola boshqa kirishga tegishli: u boshqa mahalliy manzilga olib boradi. Shu kirishdan keyin brauzer ochgan localhost manzilini joylang (yoki faqat «code» qiymatini).',
   'connect.oauth_callback_no_flow': '⚠️ Bu OAuth callback URL ga o‘xshaydi, lekin hozir bu yerda kirish jarayoni yo‘q — men uni o‘chirdim. Qaytadan boshlash uchun /connect ni ishga tushiring.',
   'connect.oauth_success': '✅ OpenCode hisobi «{name}» ulandi: {provider}.',
   'connect.oauth_failed': '❌ {account} ulanmadi: {reason}. /accounts orqali qayta kiring.',
@@ -761,7 +761,7 @@ export const uzDict: Record<string, string> = {
   'connect.keyNotSaved': 'kalitni saqlab bo‘lmadi',
   'quit_all.none_active': 'Ishlayotgan agentlar yo‘q — to‘xtatishga hech narsa yo‘q.',
   'quit_all.summary': '🚪 {total} faol agentdan {stopped} to‘xtatildi.',
-  'quit_all.general_only': '`/quitall` faqat General mavzusida mavjud.',
+  'quit_all.general_only': '/quitall faqat General mavzusida mavjud.',
 
   'clearMessages.summary':
     '🗑 {total} dan {deleted} xabar o‘chirildi. ' +
@@ -887,7 +887,7 @@ export const uzDict: Record<string, string> = {
   'file.localBotApiFileNoAccessReason': 'Mahalliy Telegram Bot API serveri bu faylni o‘z diskida saqlaydi, botga esa uni o‘qishga ruxsat yo‘q. Bot foydalanuvchisiga server ishchi papkasini o‘qish huquqini bering.',
 
   'error.workdir.gone':
-    '📁 `{subdir}` papkasi diskdan g‘oyib bo‘ldi. /bind <newdir> ni ishga tushiring.',
+    '📁 «{subdir}» papkasi diskdan g‘oyib bo‘ldi. /bind <newdir> ni ishga tushiring.',
   'error.tg.thread.deleted':
     '⚠️ Mavzu Telegram da o‘chirildi; bog‘lanish tozalandi.',
   'error.tg.thread.closed':

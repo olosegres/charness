@@ -298,7 +298,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     assert.equal(harness.pinnedStatusUpdateKeys.length, bannerUpdatesBefore + 1, 'the pick is stored: the banner follows');
 
     await harness.runCommand('effort', 'turbo');
-    assert.match(harness.replies.at(-1)?.text ?? '', /`turbo` is not valid/);
+    assert.match(harness.replies.at(-1)?.text ?? '', /«turbo» is not valid/);
     assert.equal(harness.pinnedStatusUpdateKeys.length, bannerUpdatesBefore + 1, 'a refusal changes nothing, so the banner is not touched');
     clearEffortPref(harness.key);
   });
@@ -494,7 +494,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { defaultEffort: 'max' });
 
       await harness.runCommand('effort', 'turbo');
-      assert.match(harness.replies.at(-1)?.text ?? '', /`turbo` is not valid\. Available: low, medium, high, xhigh, max, auto, ultracode\./);
+      assert.match(harness.replies.at(-1)?.text ?? '', /«turbo» is not valid\. Available: low, medium, high, xhigh, max, auto, ultracode\./);
       assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { defaultEffort: 'max' });
     } finally {
       harness.isGeneral = false;
@@ -546,7 +546,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
 
   it('/connect refuses an invalid provider id and deletes a secret typed beside it', async () => {
     await harness.runCommand('connect', 'bad!id');
-    assert.match(harness.replies.at(-1)?.text ?? '', /Invalid provider id `bad!id`/);
+    assert.match(harness.replies.at(-1)?.text ?? '', /Invalid provider id «bad!id»/);
     assert.deepEqual(harness.deletedMessageIds, [], 'no key was typed, nothing to delete');
 
     await harness.runCommand('connect', 'bad!id sk-not-a-real-key', secretMessageId);

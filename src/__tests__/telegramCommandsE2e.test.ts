@@ -666,7 +666,7 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     await topic.sendAndAwaitReply('/thinking short', '✅ Thinking mode: short');
     await topic.sendAndAwaitReply('/tool_results short', '✅ Tool-results mode: short');
     await topic.sendAndAwaitReply('/subagent short', '✅ Sub-agent mode: short');
-    await topic.sendAndAwaitReply('/thinking loud', 'Mode `loud` is not valid');
+    await topic.sendAndAwaitReply('/thinking loud', 'Mode «loud» is not valid');
     await getCharness().waitFor('the typed modes persisted', replyTimeoutMs, () => {
       const prefs = readPersistedTopicPrefs();
       return prefs?.thinking === 'short' && prefs?.toolResults === 'short' && prefs?.subagent === 'short';

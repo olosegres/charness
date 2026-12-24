@@ -19,29 +19,29 @@ export const ruDict: Record<string, string> = {
   'thread.welcome_pick':
     '👋 Тред создан. Привяжи папку: /bind <subdir>, или выбери из списка ниже.',
   'thread.no_agent_with_binding':
-    '📁 Папка `{subdir}` привязана. Запусти /claude или /opencode чтобы начать диалог.',
+    '📁 Папка «{subdir}» привязана. Запусти /claude или /opencode чтобы начать диалог.',
 
   'bind.usage': 'Использование: /bind <subdir>\nПример: /bind overview',
-  'bind.current': '📂 Сейчас привязано: `{subdir}`',
+  'bind.current': '📂 Сейчас привязано: {subdir}',
   'bind.current_none': '📂 Пока не привязано',
   'bind.in_general':
     '/bind работает только в тематических тредах, не в General.',
   'bind.invalid_chars': '❌ В имени папки запрещены управляющие символы.',
-  'bind.not_found': '❌ Папка `{subdir}` не найдена в `WORK_ROOT` (`{workRoot}`).',
-  'bind.outside_root': '❌ Путь выходит за пределы `WORK_ROOT`.',
-  'bind.not_directory': '❌ `{subdir}` существует, но это не папка.',
+  'bind.not_found': '❌ Папка «{subdir}» не найдена в WORK_ROOT ({workRoot}).',
+  'bind.outside_root': '❌ Путь выходит за пределы WORK_ROOT.',
+  'bind.not_directory': '❌ «{subdir}» существует, но это не папка.',
 
   'bind.leave_button': '⬅️ Покинуть текущую папку',
   'bind.create_button': '➕ Создать новую папку',
   'bind.create_prompt':
-    '✏️ Пришли название новой папки (будет создана в `WORK_ROOT`). Любая команда отменяет.',
+    '✏️ Пришли название новой папки (будет создана в WORK_ROOT). Любая команда отменяет.',
   'bind.create_cb': 'Создаю новую папку…',
   'bind.create_empty': '❌ Название пустое. Пришли название папки.',
-  'bind.create_separator': '❌ Название не должно содержать `/` или `\\`. Пришли простое имя.',
-  'bind.create_dot_segment': '❌ `.` и `..` нельзя использовать как имя папки.',
+  'bind.create_separator': '❌ Название не должно содержать «/» или «\\». Пришли простое имя.',
+  'bind.create_dot_segment': '❌ «.» и «..» нельзя использовать как имя папки.',
   'bind.create_hidden': '❌ Имя не должно начинаться с точки.',
   'bind.create_invalid_chars': '❌ В названии папки запрещены управляющие символы.',
-  'bind.create_exists': '📁 Папка `{subdir}` уже существует — привязываю к ней.',
+  'bind.create_exists': '📁 Папка «{subdir}» уже существует — привязываю к ней.',
   'bind.create_failed': '❌ Не удалось создать папку: {error}',
 
   'topic.askName': '🆕 Как назвать новый тред? Пришли название.',
@@ -62,7 +62,7 @@ export const ruDict: Record<string, string> = {
   'topic.cancelButton': '✖️ Отмена',
 
   'ls.header': '📁 Подпапки `{workRoot}`:',
-  'ls.empty': '📁 В `WORK_ROOT` нет подходящих подпапок.',
+  'ls.empty': '📁 В WORK_ROOT нет подходящих подпапок.',
   'list.header': '🧵 Привязки тредов ({count}):',
   'list.empty': '🧵 Привязок ещё нет. Создай тред и напиши /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
@@ -215,9 +215,9 @@ export const ruDict: Record<string, string> = {
     '🔐 allowed: {allowed}\n📁 binding: {binding}',
   'whoami.binding_unbound': '(нет привязки)',
 
-  'pair.success': '✅ Группа привязана. id: `{groupId}`. Бот готов к работе в этой супергруппе.',
+  'pair.success': '✅ Группа привязана. id: {groupId}. Бот готов к работе в этой супергруппе.',
   'pair.locked':
-    'ℹ️ id группы задан через `ALLOWED_GROUP_ID` — авто-привязка отключена. ' +
+    'ℹ️ id группы задан через ALLOWED_GROUP_ID — авто-привязка отключена. ' +
     'Чтобы сменить группу, измени переменную и перезапусти бота.',
   'pair.only_forum': '❌ /pair работает только в forum-супергруппе (включи Topics).',
   'pair.not_admin': '❌ Привязать бота может только администратор или создатель группы.',
@@ -270,9 +270,9 @@ export const ruDict: Record<string, string> = {
   'status.thread_worker_line': '  · {name} — {elapsed}',
   'status.thread_agentTmuxDeprecated': '{agent} — бэкенд tmux, устарел',
   'language.status': '🌐 Язык: {display}',
-  'language.set_success': '✅ Язык для этого чата: `{locale}`.',
+  'language.set_success': '✅ Язык для этого чата: {locale}.',
   'language.auto_success': '✅ Автовыбор языка включён. Сейчас: {display}.',
-  'language.invalid': '⚠️ Локаль `{locale}` не поддерживается. Доступно: {locales}.',
+  'language.invalid': '⚠️ Локаль «{locale}» не поддерживается. Доступно: {locales}.',
 
   'timezone.status': '🌍 Часовой пояс: {zone} — сейчас {now}',
   'timezone.usage':
@@ -281,16 +281,16 @@ export const ruDict: Record<string, string> = {
   'timezone.auto_success':
     '✅ Часовой пояс сброшен на зону хоста: {zone} — сейчас {now}\nРасписаний пересчитано: {count}',
   'timezone.invalid':
-    '⚠️ Неизвестный часовой пояс `{zone}`. Укажи имя IANA (например, `Europe/Moscow`) или фиксированное смещение (например, `+04:00`). Отправь /timezone, чтобы выбрать из списка.',
+    '⚠️ Неизвестный часовой пояс «{zone}». Укажи имя IANA (например, Europe/Moscow) или фиксированное смещение (например, +04:00). Отправь /timezone, чтобы выбрать из списка.',
   'timezone.offset_unsupported':
-    '⚠️ Смещение `{zone}` применить нельзя — работают только смещения, кратные целому часу. Укажи имя зоны IANA (например, `Asia/Kolkata` для +05:30).',
+    '⚠️ Смещение «{zone}» применить нельзя — работают только смещения, кратные целому часу. Укажи имя зоны IANA (например, Asia/Kolkata для +05:30).',
   'timezone.fixed_offset_warning':
     '⚠️ Фиксированное смещение не учитывает переход на летнее время — полгода оно будет ошибаться на час.',
   'timezone.picker_regions': '🌍 Часовой пояс: {zone}\nСейчас: {now}\n\nВыбери регион:',
   'timezone.picker_zones': '🌍 {region} — страница {page}/{total}',
   'timezone.picker_expired': 'Этот список устарел — отправь /timezone ещё раз.',
 
-  'agent.ready': '{label} готов в `{subdir}`{argsSuffix}\n{infoBlock}Отправь сообщение:',
+  'agent.ready': '{label} готов в {subdir}{argsSuffix}\n{infoBlock}Отправь сообщение:',
   'agent.ready_model': '🧠 Модель: {model}',
   'agent.no_session': 'Агент не запущен. /claude или /opencode — старт.',
   'agent.prompt_not_delivered': '⚠️ Агент не получил ваше последнее сообщение: не удалось записать его во ввод агента ({error}). Отправьте его ещё раз.',
@@ -312,7 +312,7 @@ export const ruDict: Record<string, string> = {
   'agent.resume_failed_fresh': '⚠️ Не удалось возобновить предыдущий разговор — запущена новая сессия.',
   'agent.exit_signal_sent': 'Послан двойной Ctrl+C — {label} завершает работу',
   'agent.already_active': '{label} уже работает в этом треде. Отправь сообщение или /quit.',
-  'agent.starting': 'Запускаю {label} в `{subdir}`…',
+  'agent.starting': 'Запускаю {label} в {subdir}…',
   'agent.queued_starting': '⏳ {label} ещё запускается — сообщение в очереди, отправлю как только будет готов.',
   'agent.queued_prompt_dropped': '⚠️ Сообщение, отправленное, пока {label} запускался, до него не дошло. Отправьте его ещё раз.',
   'agent.queued_prompt_dropped_by_command': '⚠️ Отправленное вами сообщение не дошло до агента: этот разговор был завершён или переключён раньше, чем агент его прочитал. Отправьте его ещё раз, если оно ещё нужно.',
@@ -338,7 +338,7 @@ export const ruDict: Record<string, string> = {
   'login.waiting_code': '⏳ Жду код входа — пришлите код из ссылки для входа следующим сообщением.',
   'login.cancelled': '✖ Вход отменён. Сообщения снова идут агенту.',
   'agent.workingIndicator': '{glyph} работаю…',
-  'terminal.ready': '🖥 Терминал готов в `{subdir}`{argsSuffix}\nЛюбое сообщение выполнится как команда. /c — Ctrl+C, /up /down — история, /tab — автодополнение, /quit — закрыть.',
+  'terminal.ready': '🖥 Терминал готов в {subdir}{argsSuffix}\nЛюбое сообщение выполнится как команда. /c — Ctrl+C, /up /down — история, /tab — автодополнение, /quit — закрыть.',
 
   'effort.choose': '⚙️ Effort в этом топике: {current} — {source}',
   'effort.chooseNextStart': '⚙️ Effort в этом топике: {current} ({next} со следующего старта) — {source}',
@@ -369,7 +369,7 @@ export const ruDict: Record<string, string> = {
   'update.checkFailing': '⚠️ Не удаётся проверить, есть ли новая версия: {reason}. Пробую снова каждый час.',
   'update.featureAnnounced.on': 'ℹ️ Автоматические обновления включены — /update, чтобы изменить.',
   'update.featureAnnounced.notify': 'ℹ️ Charness сообщит, когда выйдет новая версия — /update, чтобы изменить.',
-  'update.restartSupervisor': 'ℹ️ Это обновление меняет сам супервизор: перезапустите `charness hot` один раз (Docker: `charness-restart-bot`), чтобы завершить его.',
+  'update.restartSupervisor': 'ℹ️ Это обновление меняет сам супервизор: перезапустите «charness hot» один раз (Docker: charness-restart-bot), чтобы завершить его.',
   'update.screen.install.npm': 'Charness {version} · npm ({prefix})',
   'update.screen.install.git': 'Charness {version} · git @ {commit}',
   'update.screen.install.gitHot': 'Charness {version} · git @ {commit} · hot',
@@ -437,9 +437,9 @@ export const ruDict: Record<string, string> = {
   'version.updateAvailable': '⬆️ Доступно обновление: {version} — /update',
   'effort.set_success': '✅ Effort: {level}',
   'effort.current_hint': '⚙️ Effort: {effort}\nИзменить — /effort',
-  'effort.invalid_level': '⚠️ Уровень `{level}` недопустим. Доступные: {valid}.',
+  'effort.invalid_level': '⚠️ Уровень «{level}» недопустим. Доступные: {valid}.',
   'effort.not_available': 'ℹ️ Для текущей модели уровни reasoning effort недоступны.',
-  'effort.not_supported': 'ℹ️ Модель `{model}` не поддерживает уровни reasoning effort.',
+  'effort.not_supported': 'ℹ️ Модель {model} не поддерживает уровни reasoning effort.',
   'effort.start_agent_first': 'ℹ️ Уровень сохранён. Агент не запущен — применю при следующем старте.',
   'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` сброшен: новая модель `{model}` его не поддерживает.',
   'effort.unsupported_backend': 'Управление effort не поддерживается для {label}.',
@@ -449,14 +449,14 @@ export const ruDict: Record<string, string> = {
   'thinking.thoughtForSeconds': '💭 думал {seconds} с',
   'thinking.choose': '☁️ Текущий режим размышлений: {current}\nВыбери режим:',
   'thinking.set_success': '✅ Режим размышлений: {mode}',
-  'thinking.invalid_mode': '⚠️ Режим `{mode}` недопустим. Доступные: {valid}.',
+  'thinking.invalid_mode': '⚠️ Режим «{mode}» недопустим. Доступные: {valid}.',
   'thinking.mode.minimal': 'минимум',
   'thinking.mode.short': 'кратко',
   'thinking.mode.full': 'подробно',
 
   'toolResults.choose': '🔧 Текущий режим результатов инструментов: {current}\nВыбери режим:',
   'toolResults.set_success': '✅ Режим результатов инструментов: {mode}',
-  'toolResults.invalid_mode': '⚠️ Режим `{mode}` недопустим. Доступные: {valid}.',
+  'toolResults.invalid_mode': '⚠️ Режим «{mode}» недопустим. Доступные: {valid}.',
   'toolResults.mode.minimal': 'минимум',
   'toolResults.mode.short': 'кратко',
   'toolResults.mode.full': 'подробно',
@@ -471,14 +471,14 @@ export const ruDict: Record<string, string> = {
   'subagent.fallback_title': 'суб-агент',
   'subagent.choose': '🤖 Текущий режим суб-агентов: {current}\nВыбери режим:',
   'subagent.set_success': '✅ Режим суб-агентов: {mode}',
-  'subagent.invalid_mode': '⚠️ Режим `{mode}` недопустим. Доступные: {valid}.',
+  'subagent.invalid_mode': '⚠️ Режим «{mode}» недопустим. Доступные: {valid}.',
   'subagent.mode.minimal': 'минимум',
   'subagent.mode.short': 'кратко',
   'subagent.mode.full': 'подробно',
 
   'verbosity.choose': '🔊 Вывод — детализация: {current} · вид: {view}\nРяд 1 — детализация потока · Ряд 2 — что показывает этот топик:',
   'verbosity.set_success': '✅ Детализация вывода: {mode} (размышления, инструменты, суб-агенты)',
-  'verbosity.invalid_mode': '⚠️ `{mode}` недопустимо. Уровни детализации: {valid}. Виды: {views}.',
+  'verbosity.invalid_mode': '⚠️ «{mode}» недопустимо. Уровни детализации: {valid}. Виды: {views}.',
   'verbosity.custom': 'смешанный (размышления: {thinking} · инструменты: {toolResults} · суб-агенты: {subagent})',
   'verbosity.mode.minimal': 'минимум',
   'verbosity.mode.short': 'кратко',
@@ -723,8 +723,8 @@ export const ruDict: Record<string, string> = {
 
   'connect.empty_key': '❌ API key пустой. Пришли ключ следующим сообщением.',
   'connect.invalid_key': '❌ Это не похоже на API-ключ (есть пробелы или не-латинские символы). Пришли следующим сообщением только сам ключ или запусти /connect заново.',
-  'connect.invalid_provider': '❌ Некорректный provider id `{provider}`. Например: /connect openai',
-  'connect.unsupported_provider': '⚠️ Provider `{provider}` не поддерживает простой API-key вход через этот flow. Используй OpenCode UI/CLI для этого provider.',
+  'connect.invalid_provider': '❌ Некорректный provider id «{provider}». Например: /connect openai',
+  'connect.unsupported_provider': '⚠️ Provider «{provider}» не поддерживает простой API-key вход через этот flow. Используй OpenCode UI/CLI для этого provider.',
   'connect.unsupported_backend': 'OpenCode provider auth недоступен в этом билде.',
   'connect.failed': '❌ {account} не подключён: {reason}',
   'connect.cancelled': 'Ввод API key отменён.',
@@ -736,8 +736,8 @@ export const ruDict: Record<string, string> = {
   'connect.oauth_paste': '🔑 После подтверждения пришлите код следующим сообщением — я удалю его из истории.',
   'connect.oauth_waiting': '⏳ Ожидаю авторизацию…',
   'connect.oauth_loopback': '🔑 Потом браузер откроет страницу localhost, которая не загрузится, — так и должно быть. Скопируйте адрес этой страницы и пришлите сюда в течение нескольких минут (или только значение code). Я удалю его из чата и завершу вход.',
-  'connect.oauth_invalid_reply': '❌ Это не похоже ни на callback-URL, ни на код авторизации. После подтверждения пришли `localhost`-callback URL из браузера (или значение `code`).',
-  'connect.oauth_otherCallbackAddress': '❌ Эта ссылка от другого входа: она ведёт на другой локальный адрес. Пришли адрес `localhost`, который открыл браузер после этого входа (или только значение `code`).',
+  'connect.oauth_invalid_reply': '❌ Это не похоже ни на callback-URL, ни на код авторизации. После подтверждения пришли localhost-callback URL из браузера (или значение «code»).',
+  'connect.oauth_otherCallbackAddress': '❌ Эта ссылка от другого входа: она ведёт на другой локальный адрес. Пришли адрес localhost, который открыл браузер после этого входа (или только значение «code»).',
   'connect.oauth_callback_no_flow': '⚠️ Похоже на OAuth callback-URL, но сейчас вход не выполняется — я его удалил. Запусти /connect, чтобы начать заново.',
   'connect.oauth_success': '✅ Аккаунт OpenCode «{name}» подключён: {provider}.',
   'connect.oauth_failed': '❌ {account} не подключён: {reason}. Войдите снова через /accounts.',
@@ -765,7 +765,7 @@ export const ruDict: Record<string, string> = {
   'connect.keyNotSaved': 'ключ не удалось сохранить',
   'quit_all.none_active': 'Нет активных агентов — нечего останавливать.',
   'quit_all.summary': '🚪 Завершено {stopped} из {total} активных агентов.',
-  'quit_all.general_only': 'Команда `/quitall` доступна только в General-топике.',
+  'quit_all.general_only': 'Команда /quitall доступна только в General-топике.',
 
   'clearMessages.summary':
     '🗑 Удалено {deleted} сообщений из {total}. ' +
@@ -891,7 +891,7 @@ export const ruDict: Record<string, string> = {
   'file.localBotApiFileNoAccessReason': 'Локальный сервер Telegram Bot API хранит этот файл на своём диске, а боту не разрешено его читать. Дай пользователю бота право на чтение рабочей папки сервера.',
 
   'error.workdir.gone':
-    '📁 Папка `{subdir}` исчезла с диска. Сделай /bind <newdir>.',
+    '📁 Папка «{subdir}» исчезла с диска. Сделай /bind <newdir>.',
   'error.tg.thread.deleted':
     '⚠️ Тред удалён в Telegram, binding очищен.',
   'error.tg.thread.closed':

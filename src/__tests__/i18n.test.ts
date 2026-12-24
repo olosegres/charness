@@ -56,6 +56,50 @@ test('runWithLocale scopes t across async work and restores the previous locale'
   assert.equal(getActiveLang(), 'en');
 });
 
+/**
+ * The texts the bot posts with `parse_mode` (or as agent output, which it renders): only there does a pair of backticks become code. Every other
+ * text goes out as it is, so its backticks would be read as they stand («OpenCode ready in `sample`»).
+ */
+const markedUpTextKeys = new Set([
+  'access.bindNote',
+  'binding.welcome.git',
+  'binding.welcome.header',
+  'binding.welcome.mcp_json',
+  'doctor.can_delete_messages',
+  'doctor.can_manage_topics',
+  'doctor.can_pin_messages',
+  'doctor.cli_version_unreadable',
+  'doctor.datadir_path',
+  'doctor.workroot_subdirs',
+  'effort.cleared_on_model_switch',
+  'error.tg.perm.delete',
+  'error.tg.perm.manage_topics',
+  'help.general',
+  'help.thread_bound',
+  'help.thread_unbound',
+  'list.row',
+  'list.row_closed',
+  'ls.header',
+  'mcp.row',
+  'mcp.source_group',
+  'mcp.source_project',
+  'mcp.source_thread',
+  'onboarding.welcome',
+  'status.global_row',
+  'whoami.report',
+]);
+
+test('a text carries backticks only when the bot posts it with markup — anywhere else a person would read the backticks themselves', () => {
+  const rawlyPosted = Object.keys(enDict).flatMap((key) => {
+    if (markedUpTextKeys.has(key)) return [];
+    const locales = localeCodes.filter((locale) => getKeyInLang(locale, key)?.includes('`'));
+    return locales.length === 0 ? [] : [`${key} (${locales.join(', ')})`];
+  });
+  assert.deepEqual(rawlyPosted, [], 'write a name bare or in «…», or post the text with `parse_mode` and list its key here');
+  const withoutMarks = [...markedUpTextKeys].filter((key) => !getKeyInLang('en', key)?.includes('`'));
+  assert.deepEqual(withoutMarks, [], 'listed here, but no backticks left in the text');
+});
+
 test('t substitutes single {name} placeholder', () => {
   // Use any known key that takes a placeholder. `cb.binding_to` was
   // added in S18.
@@ -1474,7 +1518,7 @@ test('the timezone.* strings substitute their placeholders in every locale', () 
 test('the General-only refusal names /quitall in every locale: a hyphen ends a Telegram command, so /quit-all would run /quit', () => {
   for (const locale of localeCodes) {
     const text = getKeyInLang(locale, 'quit_all.general_only');
-    assert.ok(text?.includes('`/quitall`'), `quit_all.general_only in ${locale} must name /quitall literally`);
+    assert.match(text ?? '', /(^|\s)\/quitall\s/, `quit_all.general_only in ${locale} must name /quitall literally`);
     assert.ok(!text?.includes('/quit-all'), `quit_all.general_only in ${locale} must not name the hyphenated spelling`);
   }
 });

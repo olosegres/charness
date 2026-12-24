@@ -21,29 +21,29 @@ export const ukDict: Record<string, string> = {
   'thread.welcome_pick':
     '👋 Тред створено. Прив\'яжи папку: /bind <subdir>, або обери одну нижче.',
   'thread.no_agent_with_binding':
-    '📁 Папка `{subdir}` прив\'язана. Запусти /claude або /opencode, щоб почати діалог.',
+    '📁 Папка «{subdir}» прив\'язана. Запусти /claude або /opencode, щоб почати діалог.',
 
   'bind.usage': 'Використання: /bind <subdir>\nПриклад: /bind overview',
-  'bind.current': '📂 Зараз прив\'язано: `{subdir}`',
+  'bind.current': '📂 Зараз прив\'язано: {subdir}',
   'bind.current_none': '📂 Ще не прив\'язано',
   'bind.in_general':
     '/bind працює лише в тематичних тредах, не в General.',
   'bind.invalid_chars': '❌ Назва папки не повинна містити керуючих символів.',
-  'bind.not_found': '❌ Папку `{subdir}` не знайдено в `WORK_ROOT` (`{workRoot}`).',
-  'bind.outside_root': '❌ Шлях виходить за межі `WORK_ROOT`.',
-  'bind.not_directory': '❌ `{subdir}` існує, але це не папка.',
+  'bind.not_found': '❌ Папку «{subdir}» не знайдено в WORK_ROOT ({workRoot}).',
+  'bind.outside_root': '❌ Шлях виходить за межі WORK_ROOT.',
+  'bind.not_directory': '❌ «{subdir}» існує, але це не папка.',
 
   'bind.leave_button': '⬅️ Покинути поточну папку',
   'bind.create_button': '➕ Створити нову папку',
   'bind.create_prompt':
-    '✏️ Надішли назву нової папки (її буде створено в `WORK_ROOT`). Будь-яка команда скасовує.',
+    '✏️ Надішли назву нової папки (її буде створено в WORK_ROOT). Будь-яка команда скасовує.',
   'bind.create_cb': 'Створюю нову папку…',
   'bind.create_empty': '❌ Назва порожня. Надішли назву папки.',
-  'bind.create_separator': '❌ Назва не повинна містити `/` чи `\\`. Надішли просте ім\'я.',
-  'bind.create_dot_segment': '❌ `.` та `..` не можна використовувати як назву папки.',
+  'bind.create_separator': '❌ Назва не повинна містити «/» чи «\\». Надішли просте ім\'я.',
+  'bind.create_dot_segment': '❌ «.» та «..» не можна використовувати як назву папки.',
   'bind.create_hidden': '❌ Назва не повинна починатися з крапки.',
   'bind.create_invalid_chars': '❌ Назва папки не повинна містити керуючих символів.',
-  'bind.create_exists': '📁 Папка `{subdir}` вже існує — прив\'язуюся до неї.',
+  'bind.create_exists': '📁 Папка «{subdir}» вже існує — прив\'язуюся до неї.',
   'bind.create_failed': '❌ Не вдалося створити папку: {error}',
 
   'topic.askName': '🆕 Як назвати новий тред? Надішли назву.',
@@ -64,7 +64,7 @@ export const ukDict: Record<string, string> = {
   'topic.cancelButton': '✖️ Скасувати',
 
   'ls.header': '📁 Підпапки `{workRoot}`:',
-  'ls.empty': '📁 У `WORK_ROOT` немає придатних підпапок.',
+  'ls.empty': '📁 У WORK_ROOT немає придатних підпапок.',
   'list.header': '🧵 Прив\'язки тредів ({count}):',
   'list.empty': '🧵 Прив\'язок ще немає. Створи тред і виконай /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
@@ -217,9 +217,9 @@ export const ukDict: Record<string, string> = {
     '🔐 allowed: {allowed}\n📁 binding: {binding}',
   'whoami.binding_unbound': '(немає прив\'язки)',
 
-  'pair.success': '✅ Групу прив\'язано. id: `{groupId}`. Бот тепер обслуговує цю супергрупу.',
+  'pair.success': '✅ Групу прив\'язано. id: {groupId}. Бот тепер обслуговує цю супергрупу.',
   'pair.locked':
-    'ℹ️ id групи задано через `ALLOWED_GROUP_ID` — авто-прив\'язку вимкнено. ' +
+    'ℹ️ id групи задано через ALLOWED_GROUP_ID — авто-прив\'язку вимкнено. ' +
     'Щоб змінити групу, зміни змінну й перезапусти бота.',
   'pair.only_forum': '❌ /pair працює лише в forum-супергрупі (увімкни Topics).',
   'pair.not_admin': '❌ Прив\'язати бота може лише адміністратор або творець групи.',
@@ -272,9 +272,9 @@ export const ukDict: Record<string, string> = {
   'status.thread_worker_line': '  · {name} — {elapsed}',
   'status.thread_agentTmuxDeprecated': '{agent} — бекенд tmux, застарів',
   'language.status': '🌐 Мова: {display}',
-  'language.set_success': '✅ Мову для цього чату встановлено: `{locale}`.',
+  'language.set_success': '✅ Мову для цього чату встановлено: {locale}.',
   'language.auto_success': '✅ Мову скинуто на авто. Зараз: {display}.',
-  'language.invalid': '⚠️ Локаль `{locale}` не підтримується. Доступні: {locales}.',
+  'language.invalid': '⚠️ Локаль «{locale}» не підтримується. Доступні: {locales}.',
 
   'timezone.status': '🌍 Часовий пояс: {zone} — зараз {now}',
   'timezone.usage':
@@ -283,16 +283,16 @@ export const ukDict: Record<string, string> = {
   'timezone.auto_success':
     '✅ Часовий пояс скинуто на зону хоста: {zone} — зараз {now}\nПерераховано розкладів: {count}',
   'timezone.invalid':
-    '⚠️ Невідомий часовий пояс `{zone}`. Укажи назву IANA (наприклад, `Europe/Moscow`) або фіксоване зміщення (наприклад, `+04:00`). Надішли /timezone, щоб обрати зі списку.',
+    '⚠️ Невідомий часовий пояс «{zone}». Укажи назву IANA (наприклад, Europe/Moscow) або фіксоване зміщення (наприклад, +04:00). Надішли /timezone, щоб обрати зі списку.',
   'timezone.offset_unsupported':
-    '⚠️ Зміщення `{zone}` застосувати не можна — працюють лише зміщення, кратні цілій годині. Вкажи натомість назву зони IANA (наприклад, `Asia/Kolkata` для +05:30).',
+    '⚠️ Зміщення «{zone}» застосувати не можна — працюють лише зміщення, кратні цілій годині. Вкажи натомість назву зони IANA (наприклад, Asia/Kolkata для +05:30).',
   'timezone.fixed_offset_warning':
     '⚠️ Фіксоване зміщення не враховує перехід на літній час — пів року воно помилятиметься на годину.',
   'timezone.picker_regions': '🌍 Часовий пояс: {zone}\nЗараз: {now}\n\nОбери регіон:',
   'timezone.picker_zones': '🌍 {region} — сторінка {page}/{total}',
   'timezone.picker_expired': 'Цей список застарів — надішли /timezone ще раз.',
 
-  'agent.ready': '{label} готовий у `{subdir}`{argsSuffix}\n{infoBlock}Надішли повідомлення:',
+  'agent.ready': '{label} готовий у {subdir}{argsSuffix}\n{infoBlock}Надішли повідомлення:',
   'agent.ready_model': '🧠 Модель: {model}',
   'agent.no_session': 'Агент не запущений. /claude або /opencode — щоб запустити.',
   'agent.prompt_not_delivered': '⚠️ Агент не отримав ваше останнє повідомлення: не вдалося записати його у ввід агента ({error}). Надішліть його ще раз.',
@@ -314,7 +314,7 @@ export const ukDict: Record<string, string> = {
   'agent.resume_failed_fresh': '⚠️ Не вдалося відновити попередню розмову — запущено нову сесію.',
   'agent.exit_signal_sent': 'Надіслано подвійний Ctrl+C — {label} завершує роботу',
   'agent.already_active': '{label} вже працює тут. Надішли повідомлення або /quit.',
-  'agent.starting': 'Запускаю {label} у `{subdir}`…',
+  'agent.starting': 'Запускаю {label} у {subdir}…',
   'agent.queued_starting': '⏳ {label} ще запускається — твоє повідомлення в черзі й буде надіслане, щойно він буде готовий.',
   'agent.queued_prompt_dropped': '⚠️ Повідомлення, надіслане, поки {label} запускався, до нього не дійшло. Надішли його ще раз.',
   'agent.queued_prompt_dropped_by_command': '⚠️ Надіслане тобою повідомлення не дійшло до агента: цю розмову завершили або перемкнули раніше, ніж агент його прочитав. Надішли його ще раз, якщо воно ще потрібне.',
@@ -340,7 +340,7 @@ export const ukDict: Record<string, string> = {
   'login.waiting_code': '⏳ Чекаю код входу — надішліть код із посилання для входу наступним повідомленням.',
   'login.cancelled': '✖ Вхід скасовано. Повідомлення знову йдуть агенту.',
   'agent.workingIndicator': '{glyph} працюю…',
-  'terminal.ready': '🖥 Термінал готовий у `{subdir}`{argsSuffix}\nКожне повідомлення виконується як команда. /c — Ctrl+C, /up /down — історія, /tab — автодоповнення, /quit — закрити.',
+  'terminal.ready': '🖥 Термінал готовий у {subdir}{argsSuffix}\nКожне повідомлення виконується як команда. /c — Ctrl+C, /up /down — історія, /tab — автодоповнення, /quit — закрити.',
 
   'effort.choose': '⚙️ Effort у цьому топіку: {current} — {source}',
   'effort.chooseNextStart': '⚙️ Effort у цьому топіку: {current} ({next} з наступного старту) — {source}',
@@ -371,7 +371,7 @@ export const ukDict: Record<string, string> = {
   'update.checkFailing': '⚠️ Не вдається перевірити, чи є нова версія: {reason}. Пробую знову щогодини.',
   'update.featureAnnounced.on': 'ℹ️ Автоматичні оновлення ввімкнено — /update, щоб змінити.',
   'update.featureAnnounced.notify': 'ℹ️ Charness повідомить, коли вийде нова версія — /update, щоб змінити.',
-  'update.restartSupervisor': 'ℹ️ Це оновлення змінює сам супервізор: перезапустіть `charness hot` один раз (Docker: `charness-restart-bot`), щоб завершити його.',
+  'update.restartSupervisor': 'ℹ️ Це оновлення змінює сам супервізор: перезапустіть «charness hot» один раз (Docker: charness-restart-bot), щоб завершити його.',
   'update.screen.install.npm': 'Charness {version} · npm ({prefix})',
   'update.screen.install.git': 'Charness {version} · git @ {commit}',
   'update.screen.install.gitHot': 'Charness {version} · git @ {commit} · hot',
@@ -439,9 +439,9 @@ export const ukDict: Record<string, string> = {
   'version.updateAvailable': '⬆️ Доступне оновлення: {version} — /update',
   'effort.set_success': '✅ Effort: {level}',
   'effort.current_hint': '⚙️ Effort: {effort}\nЗмінити — /effort',
-  'effort.invalid_level': '⚠️ Рівень `{level}` недопустимий. Доступні: {valid}.',
+  'effort.invalid_level': '⚠️ Рівень «{level}» недопустимий. Доступні: {valid}.',
   'effort.not_available': 'ℹ️ Для поточної моделі рівні reasoning effort недоступні.',
-  'effort.not_supported': 'ℹ️ Модель `{model}` не має рівнів reasoning effort.',
+  'effort.not_supported': 'ℹ️ Модель {model} не має рівнів reasoning effort.',
   'effort.start_agent_first': 'ℹ️ Рівень збережено. Агент не запущений — застосується при наступному старті.',
   'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` скинуто: нова модель `{model}` його не підтримує.',
   'effort.unsupported_backend': 'Керування effort не підтримується для {label}.',
@@ -451,14 +451,14 @@ export const ukDict: Record<string, string> = {
   'thinking.thoughtForSeconds': '💭 думав {seconds} с',
   'thinking.choose': '☁️ Поточний режим розмірковувань: {current}\nОбери режим:',
   'thinking.set_success': '✅ Режим розмірковувань: {mode}',
-  'thinking.invalid_mode': '⚠️ Режим `{mode}` недопустимий. Доступні: {valid}.',
+  'thinking.invalid_mode': '⚠️ Режим «{mode}» недопустимий. Доступні: {valid}.',
   'thinking.mode.minimal': 'мінімум',
   'thinking.mode.short': 'коротко',
   'thinking.mode.full': 'докладно',
 
   'toolResults.choose': '🔧 Поточний режим результатів інструментів: {current}\nОбери режим:',
   'toolResults.set_success': '✅ Режим результатів інструментів: {mode}',
-  'toolResults.invalid_mode': '⚠️ Режим `{mode}` недопустимий. Доступні: {valid}.',
+  'toolResults.invalid_mode': '⚠️ Режим «{mode}» недопустимий. Доступні: {valid}.',
   'toolResults.mode.minimal': 'мінімум',
   'toolResults.mode.short': 'коротко',
   'toolResults.mode.full': 'докладно',
@@ -473,14 +473,14 @@ export const ukDict: Record<string, string> = {
   'subagent.fallback_title': 'суб-агент',
   'subagent.choose': '🤖 Поточний режим суб-агентів: {current}\nОбери режим:',
   'subagent.set_success': '✅ Режим суб-агентів: {mode}',
-  'subagent.invalid_mode': '⚠️ Режим `{mode}` недопустимий. Доступні: {valid}.',
+  'subagent.invalid_mode': '⚠️ Режим «{mode}» недопустимий. Доступні: {valid}.',
   'subagent.mode.minimal': 'мінімум',
   'subagent.mode.short': 'коротко',
   'subagent.mode.full': 'докладно',
 
   'verbosity.choose': '🔊 Вивід — деталізація: {current} · вигляд: {view}\nРяд 1 — деталізація потоку · Ряд 2 — що показує цей топік:',
   'verbosity.set_success': '✅ Деталізація виводу: {mode} (розмірковування, інструменти, суб-агенти)',
-  'verbosity.invalid_mode': '⚠️ `{mode}` неприпустимо. Рівні деталізації: {valid}. Вигляди: {views}.',
+  'verbosity.invalid_mode': '⚠️ «{mode}» неприпустимо. Рівні деталізації: {valid}. Вигляди: {views}.',
   'verbosity.custom': 'змішаний (розмірковування: {thinking} · інструменти: {toolResults} · суб-агенти: {subagent})',
   'verbosity.mode.minimal': 'мінімум',
   'verbosity.mode.short': 'коротко',
@@ -725,8 +725,8 @@ export const ukDict: Record<string, string> = {
 
   'connect.empty_key': '❌ API key порожній. Надішли ключ наступним повідомленням.',
   'connect.invalid_key': '❌ Це не схоже на API key (є пробіли або нелатинські символи). Надішли наступним повідомленням лише сам ключ або запусти /connect знову.',
-  'connect.invalid_provider': '❌ Некоректний provider id `{provider}`. Наприклад: /connect openai',
-  'connect.unsupported_provider': '⚠️ Provider `{provider}` не підтримує простий вхід через API key у цьому flow. Скористайся OpenCode UI/CLI для цього provider.',
+  'connect.invalid_provider': '❌ Некоректний provider id «{provider}». Наприклад: /connect openai',
+  'connect.unsupported_provider': '⚠️ Provider «{provider}» не підтримує простий вхід через API key у цьому flow. Скористайся OpenCode UI/CLI для цього provider.',
   'connect.unsupported_backend': 'OpenCode provider auth недоступний у цій збірці.',
   'connect.failed': '❌ {account} не підключено: {reason}',
   'connect.cancelled': 'Введення API key скасовано.',
@@ -738,8 +738,8 @@ export const ukDict: Record<string, string> = {
   'connect.oauth_paste': '🔑 Після авторизації встав код сюди наступним повідомленням — я видалю його з історії.',
   'connect.oauth_waiting': '⏳ Очікую авторизацію…',
   'connect.oauth_loopback': '🔑 Потім браузер відкриє сторінку localhost, яка не завантажиться, — так і має бути. Скопіюйте адресу цієї сторінки й надішліть сюди протягом кількох хвилин (або лише значення code). Я видалю її з чату й завершу вхід.',
-  'connect.oauth_invalid_reply': '❌ Це не схоже ні на callback-URL, ні на код авторизації. Після підтвердження надішли `localhost`-callback URL з браузера (або значення `code`).',
-  'connect.oauth_otherCallbackAddress': '❌ Це посилання від іншого входу: воно веде на іншу локальну адресу. Надішли адресу `localhost`, яку відкрив браузер після цього входу (або лише значення `code`).',
+  'connect.oauth_invalid_reply': '❌ Це не схоже ні на callback-URL, ні на код авторизації. Після підтвердження надішли localhost-callback URL з браузера (або значення «code»).',
+  'connect.oauth_otherCallbackAddress': '❌ Це посилання від іншого входу: воно веде на іншу локальну адресу. Надішли адресу localhost, яку відкрив браузер після цього входу (або лише значення «code»).',
   'connect.oauth_callback_no_flow': '⚠️ Схоже на OAuth callback-URL, але зараз вхід не виконується — я його видалив. Запусти /connect, щоб почати заново.',
   'connect.oauth_success': '✅ Обліковий запис OpenCode «{name}» підключено: {provider}.',
   'connect.oauth_failed': '❌ {account} не підключено: {reason}. Увійдіть знову через /accounts.',
@@ -767,7 +767,7 @@ export const ukDict: Record<string, string> = {
   'connect.keyNotSaved': 'ключ не вдалося зберегти',
   'quit_all.none_active': 'Немає запущених агентів — нема чого зупиняти.',
   'quit_all.summary': '🚪 Завершено {stopped} з {total} активних агентів.',
-  'quit_all.general_only': 'Команда `/quitall` доступна лише в топіку General.',
+  'quit_all.general_only': 'Команда /quitall доступна лише в топіку General.',
 
   'clearMessages.summary':
     '🗑 Видалено {deleted} з {total} повідомлень. ' +
@@ -893,7 +893,7 @@ export const ukDict: Record<string, string> = {
   'file.localBotApiFileNoAccessReason': 'Локальний сервер Telegram Bot API зберігає цей файл на своєму диску, а боту не дозволено його читати. Дай користувачу бота право на читання робочої папки сервера.',
 
   'error.workdir.gone':
-    '📁 Папка `{subdir}` зникла з диска. Виконай /bind <newdir>.',
+    '📁 Папка «{subdir}» зникла з диска. Виконай /bind <newdir>.',
   'error.tg.thread.deleted':
     '⚠️ Тред видалено в Telegram; прив\'язку знято.',
   'error.tg.thread.closed':

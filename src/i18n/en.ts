@@ -20,28 +20,28 @@ export const enDict: Record<string, string> = {
   'thread.welcome_pick':
     '👋 Thread created. Bind a folder: /bind <subdir>, or pick one below.',
   'thread.no_agent_with_binding':
-    '📁 Folder `{subdir}` is bound. Run /claude or /opencode to start the dialog.',
+    '📁 Folder «{subdir}» is bound. Run /claude or /opencode to start the dialog.',
 
   'bind.usage': 'Usage: /bind <subdir>\nExample: /bind overview',
-  'bind.current': '📂 Currently bound: `{subdir}`',
+  'bind.current': '📂 Currently bound: {subdir}',
   'bind.current_none': '📂 Not bound yet',
   'bind.in_general': '/bind only works in topical threads, not in General.',
   'bind.invalid_chars': '❌ Folder name must not contain control characters.',
-  'bind.not_found': '❌ Folder `{subdir}` not found under `WORK_ROOT` (`{workRoot}`).',
-  'bind.outside_root': '❌ Path escapes `WORK_ROOT`.',
-  'bind.not_directory': '❌ `{subdir}` exists but is not a directory.',
+  'bind.not_found': '❌ Folder «{subdir}» not found under WORK_ROOT ({workRoot}).',
+  'bind.outside_root': '❌ Path escapes WORK_ROOT.',
+  'bind.not_directory': '❌ «{subdir}» exists but is not a directory.',
 
   'bind.leave_button': '⬅️ Leave current dir',
   'bind.create_button': '➕ Create new folder',
   'bind.create_prompt':
-    '✏️ Send the new folder name (it will be created under `WORK_ROOT`). Any command cancels.',
+    '✏️ Send the new folder name (it will be created under WORK_ROOT). Any command cancels.',
   'bind.create_cb': 'Creating a new folder…',
   'bind.create_empty': '❌ Name is empty. Send a folder name.',
-  'bind.create_separator': '❌ Name must not contain `/` or `\\`. Send a plain name.',
-  'bind.create_dot_segment': '❌ `.` and `..` cannot be used as a folder name.',
+  'bind.create_separator': '❌ Name must not contain «/» or «\\». Send a plain name.',
+  'bind.create_dot_segment': '❌ «.» and «..» cannot be used as a folder name.',
   'bind.create_hidden': '❌ Name must not start with a dot.',
   'bind.create_invalid_chars': '❌ Folder name must not contain control characters.',
-  'bind.create_exists': '📁 Folder `{subdir}` already exists — binding to it.',
+  'bind.create_exists': '📁 Folder «{subdir}» already exists — binding to it.',
   'bind.create_failed': '❌ Failed to create the folder: {error}',
 
   'topic.askName': '🆕 What should the new topic be called? Send its name.',
@@ -62,7 +62,7 @@ export const enDict: Record<string, string> = {
   'topic.cancelButton': '✖️ Cancel',
 
   'ls.header': '📁 Subfolders of `{workRoot}`:',
-  'ls.empty': '📁 No bindable subfolders under `WORK_ROOT`.',
+  'ls.empty': '📁 No bindable subfolders under WORK_ROOT.',
   'list.header': '🧵 Thread bindings ({count}):',
   'list.empty': '🧵 No bindings yet. Create a thread and run /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
@@ -215,9 +215,9 @@ export const enDict: Record<string, string> = {
     '🔐 allowed: {allowed}\n📁 binding: {binding}',
   'whoami.binding_unbound': '(no binding)',
 
-  'pair.success': '✅ Group paired. id: `{groupId}`. The bot is now serving this supergroup.',
+  'pair.success': '✅ Group paired. id: {groupId}. The bot is now serving this supergroup.',
   'pair.locked':
-    'ℹ️ The group id is set via `ALLOWED_GROUP_ID` — auto-pairing is disabled. ' +
+    'ℹ️ The group id is set via ALLOWED_GROUP_ID — auto-pairing is disabled. ' +
     'To switch groups, change the variable and restart the bot.',
   'pair.only_forum': '❌ /pair only works inside a forum supergroup (enable Topics).',
   'pair.not_admin': '❌ Only a group administrator or creator can pair the bot.',
@@ -270,9 +270,9 @@ export const enDict: Record<string, string> = {
   'status.thread_worker_line': '  · {name} — {elapsed}',
   'status.thread_agentTmuxDeprecated': '{agent} — tmux backend, deprecated',
   'language.status': '🌐 Language: {display}',
-  'language.set_success': '✅ Language set to `{locale}` for this chat.',
+  'language.set_success': '✅ Language set to {locale} for this chat.',
   'language.auto_success': '✅ Language reset to auto. Current: {display}.',
-  'language.invalid': '⚠️ Locale `{locale}` is not supported. Available: {locales}.',
+  'language.invalid': '⚠️ Locale «{locale}» is not supported. Available: {locales}.',
 
   'timezone.status': '🌍 Timezone: {zone} — now {now}',
   'timezone.usage':
@@ -281,16 +281,16 @@ export const enDict: Record<string, string> = {
   'timezone.auto_success':
     '✅ Timezone reset to the host zone: {zone} — now {now}\nSchedules recomputed: {count}',
   'timezone.invalid':
-    '⚠️ Unknown timezone `{zone}`. Use an IANA name (e.g. `Europe/Moscow`) or a fixed offset (e.g. `+04:00`). Send /timezone to pick from a list.',
+    '⚠️ Unknown timezone «{zone}». Use an IANA name (e.g. Europe/Moscow) or a fixed offset (e.g. +04:00). Send /timezone to pick from a list.',
   'timezone.offset_unsupported':
-    '⚠️ The offset `{zone}` cannot be applied — only whole-hour offsets take effect. Use your zone\'s IANA name instead (e.g. `Asia/Kolkata` for +05:30).',
+    '⚠️ The offset «{zone}» cannot be applied — only whole-hour offsets take effect. Use your zone\'s IANA name instead (e.g. Asia/Kolkata for +05:30).',
   'timezone.fixed_offset_warning':
     '⚠️ A fixed offset does not follow daylight saving time — it will be an hour off for half the year.',
   'timezone.picker_regions': '🌍 Timezone: {zone}\nNow: {now}\n\nPick a region:',
   'timezone.picker_zones': '🌍 {region} — page {page}/{total}',
   'timezone.picker_expired': 'That list is out of date — send /timezone again.',
 
-  'agent.ready': '{label} ready in `{subdir}`{argsSuffix}\n{infoBlock}Send a message:',
+  'agent.ready': '{label} ready in {subdir}{argsSuffix}\n{infoBlock}Send a message:',
   'agent.ready_model': '🧠 Model: {model}',
   'agent.no_session': 'No agent running. /claude or /opencode to start.',
   'agent.prompt_not_delivered': '⚠️ The agent did not get your last message: writing it into the agent\'s input failed ({error}). Send it again.',
@@ -312,7 +312,7 @@ export const enDict: Record<string, string> = {
   'agent.resume_failed_fresh': '⚠️ The previous conversation could not be resumed — a fresh session was started.',
   'agent.exit_signal_sent': 'Double Ctrl+C sent — {label} exiting',
   'agent.already_active': '{label} is already running here. Send a message or /quit.',
-  'agent.starting': 'Starting {label} in `{subdir}`…',
+  'agent.starting': 'Starting {label} in {subdir}…',
   'agent.queued_starting': '⏳ {label} is still starting — your message is queued and will be sent once it is ready.',
   'agent.queued_prompt_dropped': '⚠️ A message you sent while {label} was starting did not reach it. Send it again.',
   'agent.queued_prompt_dropped_by_command': '⚠️ A message you sent did not reach the agent: this conversation was ended or switched before the agent read it. Send it again if you still need it.',
@@ -338,7 +338,7 @@ export const enDict: Record<string, string> = {
   'login.waiting_code': '⏳ Waiting for the login code — paste the code from the sign-in link as your next message.',
   'login.cancelled': '✖ Login cancelled. Messages go to the agent again.',
   'agent.workingIndicator': '{glyph} working…',
-  'terminal.ready': '🖥 Terminal ready in `{subdir}`{argsSuffix}\nEvery message runs as a command. /c — Ctrl+C, /up /down — history, /tab — completion, /quit — close.',
+  'terminal.ready': '🖥 Terminal ready in {subdir}{argsSuffix}\nEvery message runs as a command. /c — Ctrl+C, /up /down — history, /tab — completion, /quit — close.',
 
   'effort.choose': '⚙️ Effort in this topic: {current} — {source}',
   'effort.chooseNextStart': '⚙️ Effort in this topic: {current} ({next} from the next start) — {source}',
@@ -369,7 +369,7 @@ export const enDict: Record<string, string> = {
   'update.checkFailing': '⚠️ Cannot check for a new version: {reason}. I keep trying every hour.',
   'update.featureAnnounced.on': 'ℹ️ Automatic updates are on — /update to change.',
   'update.featureAnnounced.notify': 'ℹ️ Charness will tell you when a new version is out — /update to change.',
-  'update.restartSupervisor': 'ℹ️ This update changes the supervisor itself: restart `charness hot` once (Docker: `charness-restart-bot`) to finish it.',
+  'update.restartSupervisor': 'ℹ️ This update changes the supervisor itself: restart «charness hot» once (Docker: charness-restart-bot) to finish it.',
   'update.screen.install.npm': 'Charness {version} · npm ({prefix})',
   'update.screen.install.git': 'Charness {version} · git @ {commit}',
   'update.screen.install.gitHot': 'Charness {version} · git @ {commit} · hot',
@@ -437,9 +437,9 @@ export const enDict: Record<string, string> = {
   'version.updateAvailable': '⬆️ Update available: {version} — /update',
   'effort.set_success': '✅ Effort: {level}',
   'effort.current_hint': '⚙️ Effort: {effort}\nRun /effort to change it',
-  'effort.invalid_level': '⚠️ Level `{level}` is not valid. Available: {valid}.',
+  'effort.invalid_level': '⚠️ Level «{level}» is not valid. Available: {valid}.',
   'effort.not_available': 'ℹ️ No reasoning-effort levels are available for the current model.',
-  'effort.not_supported': 'ℹ️ Model `{model}` has no reasoning-effort levels.',
+  'effort.not_supported': 'ℹ️ Model {model} has no reasoning-effort levels.',
   'effort.start_agent_first': 'ℹ️ Level saved. No agent running — it will apply on next start.',
   'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` cleared: the new model `{model}` does not support it.',
   'effort.unsupported_backend': 'Effort control is not supported for {label}.',
@@ -449,14 +449,14 @@ export const enDict: Record<string, string> = {
   'thinking.thoughtForSeconds': '💭 thought for {seconds}s',
   'thinking.choose': '☁️ Current thinking mode: {current}\nPick a mode:',
   'thinking.set_success': '✅ Thinking mode: {mode}',
-  'thinking.invalid_mode': '⚠️ Mode `{mode}` is not valid. Available: {valid}.',
+  'thinking.invalid_mode': '⚠️ Mode «{mode}» is not valid. Available: {valid}.',
   'thinking.mode.minimal': 'minimal',
   'thinking.mode.short': 'short',
   'thinking.mode.full': 'full',
 
   'toolResults.choose': '🔧 Current tool-results mode: {current}\nPick a mode:',
   'toolResults.set_success': '✅ Tool-results mode: {mode}',
-  'toolResults.invalid_mode': '⚠️ Mode `{mode}` is not valid. Available: {valid}.',
+  'toolResults.invalid_mode': '⚠️ Mode «{mode}» is not valid. Available: {valid}.',
   'toolResults.mode.minimal': 'minimal',
   'toolResults.mode.short': 'short',
   'toolResults.mode.full': 'full',
@@ -471,14 +471,14 @@ export const enDict: Record<string, string> = {
   'subagent.fallback_title': 'sub-agent',
   'subagent.choose': '🤖 Current sub-agent mode: {current}\nPick a mode:',
   'subagent.set_success': '✅ Sub-agent mode: {mode}',
-  'subagent.invalid_mode': '⚠️ Mode `{mode}` is not valid. Available: {valid}.',
+  'subagent.invalid_mode': '⚠️ Mode «{mode}» is not valid. Available: {valid}.',
   'subagent.mode.minimal': 'minimal',
   'subagent.mode.short': 'short',
   'subagent.mode.full': 'full',
 
   'verbosity.choose': '🔊 Verbosity — detail: {current} · view: {view}\nRow 1 — detail of the stream · Row 2 — what this topic shows:',
   'verbosity.set_success': '✅ Output verbosity: {mode} (thinking, tool results, sub-agents)',
-  'verbosity.invalid_mode': '⚠️ `{mode}` is not valid. Detail levels: {valid}. Views: {views}.',
+  'verbosity.invalid_mode': '⚠️ «{mode}» is not valid. Detail levels: {valid}. Views: {views}.',
   'verbosity.custom': 'custom (thinking: {thinking} · tools: {toolResults} · sub-agents: {subagent})',
   'verbosity.mode.minimal': 'minimal',
   'verbosity.mode.short': 'short',
@@ -729,8 +729,8 @@ export const enDict: Record<string, string> = {
 
   'connect.empty_key': '❌ API key is empty. Send the key as the next message.',
   'connect.invalid_key': '❌ That does not look like an API key (it has spaces or non-Latin characters). Send just the key as the next message, or run /connect again.',
-  'connect.invalid_provider': '❌ Invalid provider id `{provider}`. Example: /connect openai',
-  'connect.unsupported_provider': '⚠️ Provider `{provider}` does not support a simple API-key login through this flow. Use the OpenCode UI/CLI for this provider.',
+  'connect.invalid_provider': '❌ Invalid provider id «{provider}». Example: /connect openai',
+  'connect.unsupported_provider': '⚠️ Provider «{provider}» does not support a simple API-key login through this flow. Use the OpenCode UI/CLI for this provider.',
   'connect.unsupported_backend': 'OpenCode provider auth is not available in this build.',
   'connect.failed': '❌ {account} was not signed in: {reason}',
   'connect.cancelled': 'API key entry cancelled.',
@@ -742,8 +742,8 @@ export const enDict: Record<string, string> = {
   'connect.oauth_paste': '🔑 After authorizing, paste the code here as the next message — I\'ll delete it from history.',
   'connect.oauth_waiting': '⏳ Waiting for authorization…',
   'connect.oauth_loopback': '🔑 Your browser then opens a localhost page that fails to load — that\'s expected. Copy that page\'s address and send it here within a few minutes (or just its code value). I delete it from the chat and finish the sign-in.',
-  'connect.oauth_invalid_reply': '❌ That does not look like a callback URL or an auth code. After authorizing, paste the `localhost` callback URL from your browser (or the `code` value).',
-  'connect.oauth_otherCallbackAddress': '❌ That link is from another sign-in: it points to another local address. Paste the `localhost` address your browser opened after this sign-in (or just its `code` value).',
+  'connect.oauth_invalid_reply': '❌ That does not look like a callback URL or an auth code. After authorizing, paste the localhost callback URL from your browser (or the «code» value).',
+  'connect.oauth_otherCallbackAddress': '❌ That link is from another sign-in: it points to another local address. Paste the localhost address your browser opened after this sign-in (or just its «code» value).',
   'connect.oauth_callback_no_flow': '⚠️ That looks like an OAuth callback URL, but no sign-in is in progress here — I deleted it. Run /connect to start again.',
   'connect.oauth_success': '✅ OpenCode account «{name}» signed in: {provider}.',
   'connect.oauth_failed': '❌ {account} was not signed in: {reason}. Sign in again from /accounts.',
@@ -772,7 +772,7 @@ export const enDict: Record<string, string> = {
 
   'quit_all.none_active': 'No agents running — nothing to stop.',
   'quit_all.summary': '🚪 Quit {stopped} of {total} active agents.',
-  'quit_all.general_only': '`/quitall` is only available in the General topic.',
+  'quit_all.general_only': '/quitall is only available in the General topic.',
 
   'clearMessages.summary':
     '🗑 Deleted {deleted} of {total} messages. ' +
@@ -898,7 +898,7 @@ export const enDict: Record<string, string> = {
   'file.localBotApiFileNoAccessReason': 'The local Telegram Bot API server keeps this file on its own disk, and the bot is not allowed to read it. Give the bot\'s user read access to the server\'s working folder.',
 
   'error.workdir.gone':
-    '📁 Folder `{subdir}` is gone from disk. Run /bind <newdir>.',
+    '📁 Folder «{subdir}» is gone from disk. Run /bind <newdir>.',
   'error.tg.thread.deleted':
     '⚠️ Thread was deleted in Telegram; binding cleared.',
   'error.tg.thread.closed':

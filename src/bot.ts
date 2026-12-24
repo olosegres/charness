@@ -13484,7 +13484,7 @@ command('clear_messages', async (ctx, key) => {
     } catch (e) {
       const desc = checkIsApiError(e) ? getErrorDescription(e) : String(e);
       if (/not enough rights|can't delete/i.test(desc)) {
-        await replyToThread(key, t('error.tg.perm.delete'));
+        await replyToThread(key, t('error.tg.perm.delete'), { parse_mode: 'Markdown' });
         await showDeletedRequestsAgain(key);
         return;
       }

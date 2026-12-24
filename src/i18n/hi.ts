@@ -16,28 +16,28 @@ export const hiDict: Record<string, string> = {
   'thread.welcome_pick':
     '👋 थ्रेड बनाया गया। फ़ोल्डर बाइंड करें: /bind <subdir>, या नीचे से चुनें।',
   'thread.no_agent_with_binding':
-    '📁 फ़ोल्डर `{subdir}` बाउंड है। संवाद शुरू करने के लिए /claude या /opencode चलाएँ।',
+    '📁 फ़ोल्डर «{subdir}» बाउंड है। संवाद शुरू करने के लिए /claude या /opencode चलाएँ।',
 
   'bind.usage': 'उपयोग: /bind <subdir>\nउदाहरण: /bind overview',
-  'bind.current': '📂 वर्तमान बाइंडिंग: `{subdir}`',
+  'bind.current': '📂 वर्तमान बाइंडिंग: {subdir}',
   'bind.current_none': '📂 अभी तक बाउंड नहीं',
   'bind.in_general': '/bind केवल विषय-वस्तु थ्रेड्स में काम करता है, General में नहीं।',
   'bind.invalid_chars': '❌ फ़ोल्डर नाम में नियंत्रण वर्ण नहीं होने चाहिए।',
-  'bind.not_found': '❌ फ़ोल्डर `{subdir}` `WORK_ROOT` (`{workRoot}`) के अंतर्गत नहीं मिला।',
-  'bind.outside_root': '❌ पथ `WORK_ROOT` के बाहर जाता है।',
-  'bind.not_directory': '❌ `{subdir}` मौजूद है लेकिन एक फ़ोल्डर नहीं है।',
+  'bind.not_found': '❌ फ़ोल्डर «{subdir}» WORK_ROOT ({workRoot}) के अंतर्गत नहीं मिला।',
+  'bind.outside_root': '❌ पथ WORK_ROOT के बाहर जाता है।',
+  'bind.not_directory': '❌ «{subdir}» मौजूद है लेकिन एक फ़ोल्डर नहीं है।',
 
   'bind.leave_button': '⬅️ वर्तमान डायरेक्टरी छोड़ें',
   'bind.create_button': '➕ नया फ़ोल्डर बनाएँ',
   'bind.create_prompt':
-    '✏️ नए फ़ोल्डर का नाम भेजें (`WORK_ROOT` के अंतर्गत बनाया जाएगा)। कोई भी कमांड रद्द करता है।',
+    '✏️ नए फ़ोल्डर का नाम भेजें (WORK_ROOT के अंतर्गत बनाया जाएगा)। कोई भी कमांड रद्द करता है।',
   'bind.create_cb': 'नया फ़ोल्डर बनाया जा रहा है…',
   'bind.create_empty': '❌ नाम खाली है। फ़ोल्डर नाम भेजें।',
-  'bind.create_separator': '❌ नाम में `/` या `\\` नहीं होना चाहिए। सरल नाम भेजें।',
-  'bind.create_dot_segment': '❌ `.` और `..` को फ़ोल्डर नाम के रूप में नहीं इस्तेमाल किया जा सकता।',
+  'bind.create_separator': '❌ नाम में «/» या «\\» नहीं होना चाहिए। सरल नाम भेजें।',
+  'bind.create_dot_segment': '❌ «.» और «..» को फ़ोल्डर नाम के रूप में नहीं इस्तेमाल किया जा सकता।',
   'bind.create_hidden': '❌ नाम बिंदु से शुरू नहीं होना चाहिए।',
   'bind.create_invalid_chars': '❌ फ़ोल्डर नाम में नियंत्रण वर्ण नहीं होने चाहिए।',
-  'bind.create_exists': '📁 फ़ोल्डर `{subdir}` पहले से मौजूद है — बाइंड किया जा रहा है।',
+  'bind.create_exists': '📁 फ़ोल्डर «{subdir}» पहले से मौजूद है — बाइंड किया जा रहा है।',
   'bind.create_failed': '❌ फ़ोल्डर बनाने में विफल: {error}',
 
   'topic.askName': '🆕 नए थ्रेड का नाम क्या हो? नाम भेजें।',
@@ -58,7 +58,7 @@ export const hiDict: Record<string, string> = {
   'topic.cancelButton': '✖️ रद्द करें',
 
   'ls.header': '📁 `{workRoot}` के सबफ़ोल्डर:',
-  'ls.empty': '📁 `WORK_ROOT` के अंतर्गत कोई बाइंड करने योग्य सबफ़ोल्डर नहीं।',
+  'ls.empty': '📁 WORK_ROOT के अंतर्गत कोई बाइंड करने योग्य सबफ़ोल्डर नहीं।',
   'list.header': '🧵 थ्रेड बाइंडिंग ({count}):',
   'list.empty': '🧵 अभी तक कोई बाइंडिंग नहीं। एक थ्रेड बनाएँ और /bind चलाएँ।',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
@@ -211,9 +211,9 @@ export const hiDict: Record<string, string> = {
     '🔐 allowed: {allowed}\n📁 binding: {binding}',
   'whoami.binding_unbound': '(कोई बाइंडिंग नहीं)',
 
-  'pair.success': '✅ ग्रुप जोड़ा गया। id: `{groupId}`। Bot अब इस सुपरग्रुप को सेवा दे रहा है।',
+  'pair.success': '✅ ग्रुप जोड़ा गया। id: {groupId}। Bot अब इस सुपरग्रुप को सेवा दे रहा है।',
   'pair.locked':
-    'ℹ️ ग्रुप id `ALLOWED_GROUP_ID` के माध्यम से सेट है — ऑटो-पेयरिंग अक्षम है। ' +
+    'ℹ️ ग्रुप id ALLOWED_GROUP_ID के माध्यम से सेट है — ऑटो-पेयरिंग अक्षम है। ' +
     'ग्रुप बदलने के लिए वेरिएबल बदलें और Bot पुनः प्रारंभ करें।',
   'pair.only_forum': '❌ /pair केवल फ़ोरम सुपरग्रुप में काम करता है (Topics सक्षम करें)।',
   'pair.not_admin': '❌ केवल ग्रुप व्यवस्थापक या निर्माता Bot को जोड़ सकता है।',
@@ -266,9 +266,9 @@ export const hiDict: Record<string, string> = {
   'status.thread_worker_line': '  · {name} — {elapsed}',
   'status.thread_agentTmuxDeprecated': '{agent} — tmux बैकएंड, अप्रचलित',
   'language.status': '🌐 भाषा: {display}',
-  'language.set_success': '✅ इस चैट की भाषा `{locale}` सेट की गई।',
+  'language.set_success': '✅ इस चैट की भाषा {locale} सेट की गई।',
   'language.auto_success': '✅ भाषा ऑटो पर रीसेट की गई। मौजूदा: {display}।',
-  'language.invalid': '⚠️ locale `{locale}` समर्थित नहीं है। उपलब्ध: {locales}.',
+  'language.invalid': '⚠️ locale «{locale}» समर्थित नहीं है। उपलब्ध: {locales}.',
 
   'timezone.status': '🌍 समय क्षेत्र: {zone} — अभी {now}',
   'timezone.usage':
@@ -277,16 +277,16 @@ export const hiDict: Record<string, string> = {
   'timezone.auto_success':
     '✅ समय क्षेत्र होस्ट क्षेत्र पर रीसेट: {zone} — अभी {now}\nपुनर्गणना किए गए शेड्यूल: {count}',
   'timezone.invalid':
-    '⚠️ अज्ञात समय क्षेत्र `{zone}`। IANA नाम (जैसे `Europe/Moscow`) या स्थिर ऑफसेट (जैसे `+04:00`) का उपयोग करें। सूची से चुनने के लिए /timezone भेजें।',
+    '⚠️ अज्ञात समय क्षेत्र «{zone}»। IANA नाम (जैसे Europe/Moscow) या स्थिर ऑफसेट (जैसे +04:00) का उपयोग करें। सूची से चुनने के लिए /timezone भेजें।',
   'timezone.offset_unsupported':
-    '⚠️ ऑफसेट `{zone}` लागू नहीं हो सकता — केवल पूरे घंटे वाले ऑफसेट काम करते हैं। इसके बजाय अपने क्षेत्र का IANA नाम दें (जैसे +05:30 के लिए `Asia/Kolkata`)।',
+    '⚠️ ऑफसेट «{zone}» लागू नहीं हो सकता — केवल पूरे घंटे वाले ऑफसेट काम करते हैं। इसके बजाय अपने क्षेत्र का IANA नाम दें (जैसे +05:30 के लिए Asia/Kolkata)।',
   'timezone.fixed_offset_warning':
     '⚠️ स्थिर ऑफसेट डेलाइट सेविंग का पालन नहीं करता — आधे साल यह एक घंटा गलत रहेगा।',
   'timezone.picker_regions': '🌍 समय क्षेत्र: {zone}\nअभी: {now}\n\nक्षेत्र चुनें:',
   'timezone.picker_zones': '🌍 {region} — पृष्ठ {page}/{total}',
   'timezone.picker_expired': 'यह सूची पुरानी है — /timezone दोबारा भेजें।',
 
-  'agent.ready': '{label} `{subdir}`{argsSuffix} में तैयार\n{infoBlock}एक संदेश भेजें:',
+  'agent.ready': '{label} «{subdir}»{argsSuffix} में तैयार\n{infoBlock}एक संदेश भेजें:',
   'agent.ready_model': '🧠 मॉडल: {model}',
   'agent.no_session': 'कोई एजेंट नहीं चल रहा। /claude या /opencode से शुरू करें।',
   'agent.prompt_not_delivered': '⚠️ एजेंट को आपका पिछला संदेश नहीं मिला: उसे एजेंट के इनपुट में लिखना विफल रहा ({error})। इसे फिर से भेजें।',
@@ -308,7 +308,7 @@ export const hiDict: Record<string, string> = {
   'agent.resume_failed_fresh': '⚠️ पिछली बातचीत फिर से शुरू नहीं हो सकी — एक नया सत्र शुरू किया गया।',
   'agent.exit_signal_sent': 'दोहरा Ctrl+C भेजा गया — {label} बंद हो रहा है',
   'agent.already_active': '{label} पहले से यहाँ चल रहा है। संदेश भेजें या /quit।',
-  'agent.starting': '`{subdir}` में {label} शुरू हो रहा है…',
+  'agent.starting': '{subdir} में {label} शुरू हो रहा है…',
   'agent.queued_starting': '⏳ {label} अभी शुरू हो रहा है — आपका संदेश कतार में है, तैयार होने पर भेजा जाएगा।',
   'agent.queued_prompt_dropped': '⚠️ {label} के शुरू होते समय भेजा गया एक संदेश उस तक नहीं पहुँचा। उसे फिर से भेजें।',
   'agent.queued_prompt_dropped_by_command': '⚠️ आपका भेजा एक संदेश एजेंट तक नहीं पहुँचा: एजेंट के पढ़ने से पहले यह बातचीत समाप्त या बदल दी गई। अगर अब भी ज़रूरत हो तो उसे फिर से भेजें।',
@@ -334,7 +334,7 @@ export const hiDict: Record<string, string> = {
   'login.waiting_code': '⏳ लॉगिन कोड का इंतज़ार है — साइन-इन लिंक से कोड अगले संदेश में पेस्ट करें।',
   'login.cancelled': '✖ लॉगिन रद्द किया गया। संदेश फिर से एजेंट को जाएँगे।',
   'agent.workingIndicator': '{glyph} काम कर रहा है…',
-  'terminal.ready': '🖥 `{subdir}`{argsSuffix} में टर्मिनल तैयार\nहर संदेश एक कमांड के रूप में चलता है। /c — Ctrl+C, /up /down — इतिहास, /tab — पूर्णता, /quit — बंद।',
+  'terminal.ready': '🖥 {subdir}{argsSuffix} में टर्मिनल तैयार\nहर संदेश एक कमांड के रूप में चलता है। /c — Ctrl+C, /up /down — इतिहास, /tab — पूर्णता, /quit — बंद।',
 
   'effort.choose': '⚙️ इस टॉपिक का effort: {current} — {source}',
   'effort.chooseNextStart': '⚙️ इस टॉपिक का effort: {current} (अगली शुरुआत से {next}) — {source}',
@@ -365,7 +365,7 @@ export const hiDict: Record<string, string> = {
   'update.checkFailing': '⚠️ नए वर्ज़न की जाँच नहीं हो पा रही: {reason}। मैं हर घंटे फिर कोशिश करता हूँ।',
   'update.featureAnnounced.on': 'ℹ️ ऑटोमैटिक अपडेट चालू हैं — बदलने के लिए /update।',
   'update.featureAnnounced.notify': 'ℹ️ नया वर्ज़न आने पर Charness आपको बताएगा — बदलने के लिए /update।',
-  'update.restartSupervisor': 'ℹ️ यह अपडेट सुपरवाइज़र को ही बदलता है: इसे पूरा करने के लिए `charness hot` को एक बार रीस्टार्ट करें (Docker: `charness-restart-bot`)।',
+  'update.restartSupervisor': 'ℹ️ यह अपडेट सुपरवाइज़र को ही बदलता है: इसे पूरा करने के लिए «charness hot» को एक बार रीस्टार्ट करें (Docker: charness-restart-bot)।',
   'update.screen.install.npm': 'Charness {version} · npm ({prefix})',
   'update.screen.install.git': 'Charness {version} · git @ {commit}',
   'update.screen.install.gitHot': 'Charness {version} · git @ {commit} · hot',
@@ -433,9 +433,9 @@ export const hiDict: Record<string, string> = {
   'version.updateAvailable': '⬆️ अपडेट उपलब्ध: {version} — /update',
   'effort.set_success': '✅ Effort: {level}',
   'effort.current_hint': '⚙️ Effort: {effort}\nबदलने के लिए /effort चलाएँ',
-  'effort.invalid_level': '⚠️ स्तर `{level}` अमान्य है। उपलब्ध: {valid}।',
+  'effort.invalid_level': '⚠️ स्तर «{level}» अमान्य है। उपलब्ध: {valid}।',
   'effort.not_available': 'ℹ️ वर्तमान मॉडल के लिए कोई reasoning effort स्तर उपलब्ध नहीं।',
-  'effort.not_supported': 'ℹ️ मॉडल `{model}` में कोई reasoning effort स्तर नहीं है।',
+  'effort.not_supported': 'ℹ️ मॉडल {model} में कोई reasoning effort स्तर नहीं है।',
   'effort.start_agent_first': 'ℹ️ स्तर सहेजा गया। कोई एजेंट नहीं चल रहा — अगली शुरुआत पर लागू होगा।',
   'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` हटाया गया: नया मॉडल `{model}` इसे समर्थन नहीं करता।',
   'effort.unsupported_backend': '{label} के लिए effort नियंत्रण समर्थित नहीं।',
@@ -445,14 +445,14 @@ export const hiDict: Record<string, string> = {
   'thinking.thoughtForSeconds': '💭 {seconds} सेकंड तक सोचा',
   'thinking.choose': '☁️ वर्तमान thinking मोड: {current}\nएक मोड चुनें:',
   'thinking.set_success': '✅ Thinking मोड: {mode}',
-  'thinking.invalid_mode': '⚠️ मोड `{mode}` अमान्य है। उपलब्ध: {valid}।',
+  'thinking.invalid_mode': '⚠️ मोड «{mode}» अमान्य है। उपलब्ध: {valid}।',
   'thinking.mode.minimal': 'न्यून',
   'thinking.mode.short': 'संक्षिप्त',
   'thinking.mode.full': 'पूर्ण',
 
   'toolResults.choose': '🔧 वर्तमान टूल-परिणाम मोड: {current}\nएक मोड चुनें:',
   'toolResults.set_success': '✅ टूल-परिणाम मोड: {mode}',
-  'toolResults.invalid_mode': '⚠️ मोड `{mode}` अमान्य है। उपलब्ध: {valid}।',
+  'toolResults.invalid_mode': '⚠️ मोड «{mode}» अमान्य है। उपलब्ध: {valid}।',
   'toolResults.mode.minimal': 'न्यून',
   'toolResults.mode.short': 'संक्षिप्त',
   'toolResults.mode.full': 'पूर्ण',
@@ -467,14 +467,14 @@ export const hiDict: Record<string, string> = {
   'subagent.fallback_title': 'सब-एजेंट',
   'subagent.choose': '🤖 वर्तमान सब-एजेंट मोड: {current}\nएक मोड चुनें:',
   'subagent.set_success': '✅ सब-एजेंट मोड: {mode}',
-  'subagent.invalid_mode': '⚠️ मोड `{mode}` अमान्य है। उपलब्ध: {valid}।',
+  'subagent.invalid_mode': '⚠️ मोड «{mode}» अमान्य है। उपलब्ध: {valid}।',
   'subagent.mode.minimal': 'न्यून',
   'subagent.mode.short': 'संक्षिप्त',
   'subagent.mode.full': 'पूर्ण',
 
   'verbosity.choose': '🔊 आउटपुट — विस्तार: {current} · व्यू: {view}\nपंक्ति 1 — स्ट्रीम का विस्तार · पंक्ति 2 — यह टॉपिक क्या दिखाता है:',
   'verbosity.set_success': '✅ आउटपुट विस्तार: {mode} (thinking, टूल-परिणाम, सब-एजेंट)',
-  'verbosity.invalid_mode': '⚠️ `{mode}` मान्य नहीं है। विस्तार स्तर: {valid}। व्यू: {views}।',
+  'verbosity.invalid_mode': '⚠️ «{mode}» मान्य नहीं है। विस्तार स्तर: {valid}। व्यू: {views}।',
   'verbosity.custom': 'कस्टम (thinking: {thinking} · टूल: {toolResults} · सब-एजेंट: {subagent})',
   'verbosity.mode.minimal': 'न्यून',
   'verbosity.mode.short': 'संक्षिप्त',
@@ -719,8 +719,8 @@ export const hiDict: Record<string, string> = {
 
   'connect.empty_key': '❌ API key खाली है। अगले संदेश में key भेजें।',
   'connect.invalid_key': '❌ यह API key जैसा नहीं लगता (इसमें स्पेस या गैर-लैटिन अक्षर हैं)। अगले संदेश में केवल key भेजें, या /connect फिर से चलाएँ।',
-  'connect.invalid_provider': '❌ अमान्य प्रदाता id `{provider}`। उदाहरण: /connect openai',
-  'connect.unsupported_provider': '⚠️ प्रदाता `{provider}` इस प्रवाह के माध्यम से सरल API-key लॉगिन का समर्थन नहीं करता। इस प्रदाता के लिए OpenCode UI/CLI का उपयोग करें।',
+  'connect.invalid_provider': '❌ अमान्य प्रदाता id «{provider}»। उदाहरण: /connect openai',
+  'connect.unsupported_provider': '⚠️ प्रदाता «{provider}» इस प्रवाह के माध्यम से सरल API-key लॉगिन का समर्थन नहीं करता। इस प्रदाता के लिए OpenCode UI/CLI का उपयोग करें।',
   'connect.unsupported_backend': 'इस बिल्ड में OpenCode प्रदाता प्रमाणीकरण उपलब्ध नहीं।',
   'connect.failed': '❌ {account} साइन इन नहीं हुआ: {reason}',
   'connect.cancelled': 'API key प्रविष्टि रद्द।',
@@ -732,8 +732,8 @@ export const hiDict: Record<string, string> = {
   'connect.oauth_paste': '🔑 अधिकृत करने के बाद, कोड को अगले संदेश के रूप में यहाँ पेस्ट करें — मैं इसे इतिहास से हटा दूँगा।',
   'connect.oauth_waiting': '⏳ अधिकृतिकरण की प्रतीक्षा…',
   'connect.oauth_loopback': '🔑 फिर आपका ब्राउज़र एक localhost पेज खोलेगा जो लोड नहीं होगा — यह अपेक्षित है। उस पेज का पता कॉपी करके कुछ मिनटों के भीतर यहाँ भेजें (या केवल उसका code मान)। मैं इसे चैट से हटाकर साइन-इन पूरा करूँगा।',
-  'connect.oauth_invalid_reply': '❌ यह न तो callback URL जैसा लगता है और न ही auth code जैसा। अधिकृत करने के बाद, अपने ब्राउज़र से `localhost` callback URL (या `code` मान) पेस्ट करें।',
-  'connect.oauth_otherCallbackAddress': '❌ यह लिंक किसी दूसरे साइन-इन का है: यह किसी दूसरे लोकल पते की ओर ले जाता है। इस साइन-इन के बाद ब्राउज़र ने जो `localhost` पता खोला, उसे पेस्ट करें (या केवल `code` मान)।',
+  'connect.oauth_invalid_reply': '❌ यह न तो callback URL जैसा लगता है और न ही auth code जैसा। अधिकृत करने के बाद, अपने ब्राउज़र से localhost callback URL (या «code» मान) पेस्ट करें।',
+  'connect.oauth_otherCallbackAddress': '❌ यह लिंक किसी दूसरे साइन-इन का है: यह किसी दूसरे लोकल पते की ओर ले जाता है। इस साइन-इन के बाद ब्राउज़र ने जो localhost पता खोला, उसे पेस्ट करें (या केवल «code» मान)।',
   'connect.oauth_callback_no_flow': '⚠️ यह OAuth callback URL जैसा लगता है, लेकिन यहाँ कोई साइन-इन प्रगति में नहीं है — मैंने इसे हटा दिया। फिर से शुरू करने के लिए /connect चलाएँ।',
   'connect.oauth_success': '✅ OpenCode खाता «{name}» साइन इन हुआ: {provider}।',
   'connect.oauth_failed': '❌ {account} साइन इन नहीं हुआ: {reason}। /accounts से फिर साइन इन करें।',
@@ -761,7 +761,7 @@ export const hiDict: Record<string, string> = {
   'connect.keyNotSaved': 'key सहेजी नहीं जा सकी',
   'quit_all.none_active': 'कोई एजेंट नहीं चल रहा — रोकने के लिए कुछ नहीं।',
   'quit_all.summary': '🚪 {total} में से {stopped} सक्रिय एजेंट बंद किए।',
-  'quit_all.general_only': '`/quitall` केवल General टॉपिक में उपलब्ध है।',
+  'quit_all.general_only': '/quitall केवल General टॉपिक में उपलब्ध है।',
 
   'clearMessages.summary':
     '🗑 {total} में से {deleted} संदेश हटाए। ' +
@@ -887,7 +887,7 @@ export const hiDict: Record<string, string> = {
   'file.localBotApiFileNoAccessReason': 'स्थानीय Telegram Bot API सर्वर यह फ़ाइल अपनी डिस्क पर रखता है, और बॉट को उसे पढ़ने की अनुमति नहीं है। बॉट के उपयोगकर्ता को सर्वर के कार्य फ़ोल्डर को पढ़ने की अनुमति दें।',
 
   'error.workdir.gone':
-    '📁 फ़ोल्डर `{subdir}` डिस्क से गायब हो गया। /bind <newdir> चलाएँ।',
+    '📁 फ़ोल्डर «{subdir}» डिस्क से गायब हो गया। /bind <newdir> चलाएँ।',
   'error.tg.thread.deleted':
     '⚠️ थ्रेड Telegram में हटा दिया गया; बाइंडिंग हटाई गई।',
   'error.tg.thread.closed':

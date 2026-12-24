@@ -22,7 +22,7 @@ test('a failed key sign-in names the account in every locale, with the reason an
 });
 
 test('an id that is no provider\'s and a provider with no API-key sign-in name the id; an empty key asks for the key again', () => {
-  assert.match(getProviderConnectFailureReply({ kind: 'invalidProvider' }, names), /`openrouter`/);
-  assert.match(getProviderConnectFailureReply({ kind: 'unsupportedProvider' }, names), /`openrouter`/);
+  assert.match(getProviderConnectFailureReply({ kind: 'invalidProvider' }, names), /«openrouter»/);
+  assert.match(getProviderConnectFailureReply({ kind: 'unsupportedProvider' }, names), /«openrouter»/);
   assert.equal(getProviderConnectFailureReply({ kind: 'emptyKey' }, names), '❌ API key is empty. Send the key as the next message.');
 });

@@ -16,28 +16,28 @@ export const esDict: Record<string, string> = {
   'thread.welcome_pick':
     '👋 Hilo creado. Vincula una carpeta: /bind <subdir>, o elige una de la lista.',
   'thread.no_agent_with_binding':
-    '📁 La carpeta `{subdir}` está vinculada. Ejecuta /claude o /opencode para iniciar el diálogo.',
+    '📁 La carpeta «{subdir}» está vinculada. Ejecuta /claude o /opencode para iniciar el diálogo.',
 
   'bind.usage': 'Uso: /bind <subdir>\nEjemplo: /bind overview',
-  'bind.current': '📂 Vinculado actualmente: `{subdir}`',
+  'bind.current': '📂 Vinculado actualmente: {subdir}',
   'bind.current_none': '📂 Sin vincular todavía',
   'bind.in_general': '/bind solo funciona en hilos temáticos, no en General.',
   'bind.invalid_chars': '❌ El nombre de la carpeta no debe contener caracteres de control.',
-  'bind.not_found': '❌ Carpeta `{subdir}` no encontrada bajo `WORK_ROOT` (`{workRoot}`).',
-  'bind.outside_root': '❌ La ruta sale de `WORK_ROOT`.',
-  'bind.not_directory': '❌ `{subdir}` existe pero no es una carpeta.',
+  'bind.not_found': '❌ Carpeta «{subdir}» no encontrada bajo WORK_ROOT ({workRoot}).',
+  'bind.outside_root': '❌ La ruta sale de WORK_ROOT.',
+  'bind.not_directory': '❌ «{subdir}» existe pero no es una carpeta.',
 
   'bind.leave_button': '⬅️ Salir del directorio actual',
   'bind.create_button': '➕ Crear nueva carpeta',
   'bind.create_prompt':
-    '✏️ Envía el nombre de la nueva carpeta (se creará bajo `WORK_ROOT`). Cualquier comando cancela.',
+    '✏️ Envía el nombre de la nueva carpeta (se creará bajo WORK_ROOT). Cualquier comando cancela.',
   'bind.create_cb': 'Creando nueva carpeta…',
   'bind.create_empty': '❌ El nombre está vacío. Envía un nombre de carpeta.',
-  'bind.create_separator': '❌ El nombre no debe contener `/` o `\\`. Envía un nombre simple.',
-  'bind.create_dot_segment': '❌ `.` y `..` no se pueden usar como nombre de carpeta.',
+  'bind.create_separator': '❌ El nombre no debe contener «/» o «\\». Envía un nombre simple.',
+  'bind.create_dot_segment': '❌ «.» y «..» no se pueden usar como nombre de carpeta.',
   'bind.create_hidden': '❌ El nombre no debe empezar con un punto.',
   'bind.create_invalid_chars': '❌ El nombre de la carpeta no debe contener caracteres de control.',
-  'bind.create_exists': '📁 La carpeta `{subdir}` ya existe — vinculando a ella.',
+  'bind.create_exists': '📁 La carpeta «{subdir}» ya existe — vinculando a ella.',
   'bind.create_failed': '❌ Error al crear la carpeta: {error}',
 
   'topic.askName': '🆕 ¿Cómo se llamará el nuevo hilo? Envía el nombre.',
@@ -58,7 +58,7 @@ export const esDict: Record<string, string> = {
   'topic.cancelButton': '✖️ Cancelar',
 
   'ls.header': '📁 Subcarpetas de `{workRoot}`:',
-  'ls.empty': '📁 No hay subcarpetas vinculables bajo `WORK_ROOT`.',
+  'ls.empty': '📁 No hay subcarpetas vinculables bajo WORK_ROOT.',
   'list.header': '🧵 Vínculos de hilos ({count}):',
   'list.empty': '🧵 Aún no hay vínculos. Crea un hilo y ejecuta /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
@@ -211,9 +211,9 @@ export const esDict: Record<string, string> = {
     '🔐 allowed: {allowed}\n📁 binding: {binding}',
   'whoami.binding_unbound': '(sin vínculo)',
 
-  'pair.success': '✅ Grupo emparejado. id: `{groupId}`. El bot ahora sirve a este supergrupo.',
+  'pair.success': '✅ Grupo emparejado. id: {groupId}. El bot ahora sirve a este supergrupo.',
   'pair.locked':
-    'ℹ️ El id del grupo está definido vía `ALLOWED_GROUP_ID` — el auto-emparejamiento está desactivado. ' +
+    'ℹ️ El id del grupo está definido vía ALLOWED_GROUP_ID — el auto-emparejamiento está desactivado. ' +
     'Para cambiar de grupo, modifica la variable y reinicia el bot.',
   'pair.only_forum': '❌ /pair solo funciona en un supergrupo foro (activa Topics).',
   'pair.not_admin': '❌ Solo un administrador o creador del grupo puede emparejar el bot.',
@@ -266,9 +266,9 @@ export const esDict: Record<string, string> = {
   'status.thread_worker_line': '  · {name} — {elapsed}',
   'status.thread_agentTmuxDeprecated': '{agent} — backend tmux, obsoleto',
   'language.status': '🌐 Idioma: {display}',
-  'language.set_success': '✅ Idioma establecido en `{locale}` para este chat.',
+  'language.set_success': '✅ Idioma establecido en {locale} para este chat.',
   'language.auto_success': '✅ Idioma restablecido a automático. Actual: {display}.',
-  'language.invalid': '⚠️ La locale `{locale}` no es compatible. Disponibles: {locales}.',
+  'language.invalid': '⚠️ La locale «{locale}» no es compatible. Disponibles: {locales}.',
 
   'timezone.status': '🌍 Zona horaria: {zone} — ahora {now}',
   'timezone.usage':
@@ -277,16 +277,16 @@ export const esDict: Record<string, string> = {
   'timezone.auto_success':
     '✅ Zona horaria restablecida a la del host: {zone} — ahora {now}\nProgramaciones recalculadas: {count}',
   'timezone.invalid':
-    '⚠️ Zona horaria `{zone}` desconocida. Usa un nombre IANA (p. ej. `Europe/Moscow`) o un desfase fijo (p. ej. `+04:00`). Envía /timezone para elegir de una lista.',
+    '⚠️ Zona horaria «{zone}» desconocida. Usa un nombre IANA (p. ej. Europe/Moscow) o un desfase fijo (p. ej. +04:00). Envía /timezone para elegir de una lista.',
   'timezone.offset_unsupported':
-    '⚠️ El desfase `{zone}` no se puede aplicar: solo funcionan los desfases de horas completas. Usa el nombre IANA de tu zona (por ejemplo, `Asia/Kolkata` para +05:30).',
+    '⚠️ El desfase «{zone}» no se puede aplicar: solo funcionan los desfases de horas completas. Usa el nombre IANA de tu zona (por ejemplo, Asia/Kolkata para +05:30).',
   'timezone.fixed_offset_warning':
     '⚠️ Un desfase fijo no sigue el horario de verano: estará una hora desviado medio año.',
   'timezone.picker_regions': '🌍 Zona horaria: {zone}\nAhora: {now}\n\nElige una región:',
   'timezone.picker_zones': '🌍 {region} — página {page}/{total}',
   'timezone.picker_expired': 'Esa lista está desactualizada: envía /timezone de nuevo.',
 
-  'agent.ready': '{label} listo en `{subdir}`{argsSuffix}\n{infoBlock}Envía un mensaje:',
+  'agent.ready': '{label} listo en {subdir}{argsSuffix}\n{infoBlock}Envía un mensaje:',
   'agent.ready_model': '🧠 Modelo: {model}',
   'agent.no_session': 'No hay agente en ejecución. /claude o /opencode para iniciar.',
   'agent.prompt_not_delivered': '⚠️ El agente no recibió tu último mensaje: no se pudo escribir en su entrada ({error}). Envíalo de nuevo.',
@@ -308,7 +308,7 @@ export const esDict: Record<string, string> = {
   'agent.resume_failed_fresh': '⚠️ No se pudo reanudar la conversación anterior — se inició una sesión nueva.',
   'agent.exit_signal_sent': 'Doble Ctrl+C enviado — {label} saliendo',
   'agent.already_active': '{label} ya está en ejecución aquí. Envía un mensaje o /quit.',
-  'agent.starting': 'Iniciando {label} en `{subdir}`…',
+  'agent.starting': 'Iniciando {label} en {subdir}…',
   'agent.queued_starting': '⏳ {label} aún está iniciando — tu mensaje está en cola y se enviará cuando esté listo.',
   'agent.queued_prompt_dropped': '⚠️ Un mensaje que enviaste mientras {label} se iniciaba no le llegó. Envíalo de nuevo.',
   'agent.queued_prompt_dropped_by_command': '⚠️ Un mensaje que enviaste no llegó al agente: esta conversación se cerró o se cambió antes de que el agente lo leyera. Envíalo de nuevo si aún lo necesitas.',
@@ -334,7 +334,7 @@ export const esDict: Record<string, string> = {
   'login.waiting_code': '⏳ Esperando el código de inicio de sesión: pega el código del enlace como tu próximo mensaje.',
   'login.cancelled': '✖ Inicio de sesión cancelado. Los mensajes vuelven a ir al agente.',
   'agent.workingIndicator': '{glyph} trabajando…',
-  'terminal.ready': '🖥 Terminal listo en `{subdir}`{argsSuffix}\nCada mensaje se ejecuta como un comando. /c — Ctrl+C, /up /down — historial, /tab — autocompletar, /quit — cerrar.',
+  'terminal.ready': '🖥 Terminal listo en {subdir}{argsSuffix}\nCada mensaje se ejecuta como un comando. /c — Ctrl+C, /up /down — historial, /tab — autocompletar, /quit — cerrar.',
 
   'effort.choose': '⚙️ Effort en este tema: {current} — {source}',
   'effort.chooseNextStart': '⚙️ Effort en este tema: {current} ({next} desde el próximo inicio) — {source}',
@@ -365,7 +365,7 @@ export const esDict: Record<string, string> = {
   'update.checkFailing': '⚠️ No se puede comprobar si hay una versión nueva: {reason}. Lo sigo intentando cada hora.',
   'update.featureAnnounced.on': 'ℹ️ Las actualizaciones automáticas están activadas — /update para cambiarlo.',
   'update.featureAnnounced.notify': 'ℹ️ Charness te avisará cuando salga una versión nueva — /update para cambiarlo.',
-  'update.restartSupervisor': 'ℹ️ Esta actualización cambia el propio supervisor: reinicia `charness hot` una vez (Docker: `charness-restart-bot`) para terminarla.',
+  'update.restartSupervisor': 'ℹ️ Esta actualización cambia el propio supervisor: reinicia «charness hot» una vez (Docker: charness-restart-bot) para terminarla.',
   'update.screen.install.npm': 'Charness {version} · npm ({prefix})',
   'update.screen.install.git': 'Charness {version} · git @ {commit}',
   'update.screen.install.gitHot': 'Charness {version} · git @ {commit} · hot',
@@ -433,9 +433,9 @@ export const esDict: Record<string, string> = {
   'version.updateAvailable': '⬆️ Actualización disponible: {version} — /update',
   'effort.set_success': '✅ Effort: {level}',
   'effort.current_hint': '⚙️ Effort: {effort}\nUsa /effort para cambiarlo',
-  'effort.invalid_level': '⚠️ Nivel `{level}` inválido. Disponibles: {valid}.',
+  'effort.invalid_level': '⚠️ Nivel «{level}» inválido. Disponibles: {valid}.',
   'effort.not_available': 'ℹ️ No hay niveles de reasoning effort disponibles para el modelo actual.',
-  'effort.not_supported': 'ℹ️ El modelo `{model}` no tiene niveles de reasoning effort.',
+  'effort.not_supported': 'ℹ️ El modelo {model} no tiene niveles de reasoning effort.',
   'effort.start_agent_first': 'ℹ️ Nivel guardado. No hay agente en ejecución — se aplicará en el próximo inicio.',
   'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` eliminado: el nuevo modelo `{model}` no lo soporta.',
   'effort.unsupported_backend': 'El control de effort no es compatible con {label}.',
@@ -445,14 +445,14 @@ export const esDict: Record<string, string> = {
   'thinking.thoughtForSeconds': '💭 pensó durante {seconds}s',
   'thinking.choose': '☁️ Modo de thinking actual: {current}\nElige un modo:',
   'thinking.set_success': '✅ Modo de thinking: {mode}',
-  'thinking.invalid_mode': '⚠️ Modo `{mode}` inválido. Disponibles: {valid}.',
+  'thinking.invalid_mode': '⚠️ Modo «{mode}» inválido. Disponibles: {valid}.',
   'thinking.mode.minimal': 'mínimo',
   'thinking.mode.short': 'corto',
   'thinking.mode.full': 'completo',
 
   'toolResults.choose': '🔧 Modo de resultados de herramientas actual: {current}\nElige un modo:',
   'toolResults.set_success': '✅ Modo de resultados de herramientas: {mode}',
-  'toolResults.invalid_mode': '⚠️ Modo `{mode}` inválido. Disponibles: {valid}.',
+  'toolResults.invalid_mode': '⚠️ Modo «{mode}» inválido. Disponibles: {valid}.',
   'toolResults.mode.minimal': 'mínimo',
   'toolResults.mode.short': 'corto',
   'toolResults.mode.full': 'completo',
@@ -467,14 +467,14 @@ export const esDict: Record<string, string> = {
   'subagent.fallback_title': 'sub-agente',
   'subagent.choose': '🤖 Modo de sub-agente actual: {current}\nElige un modo:',
   'subagent.set_success': '✅ Modo de sub-agente: {mode}',
-  'subagent.invalid_mode': '⚠️ Modo `{mode}` inválido. Disponibles: {valid}.',
+  'subagent.invalid_mode': '⚠️ Modo «{mode}» inválido. Disponibles: {valid}.',
   'subagent.mode.minimal': 'mínimo',
   'subagent.mode.short': 'corto',
   'subagent.mode.full': 'completo',
 
   'verbosity.choose': '🔊 Salida — detalle: {current} · vista: {view}\nFila 1 — detalle del stream · Fila 2 — qué muestra este tema:',
   'verbosity.set_success': '✅ Verbosidad de salida: {mode} (thinking, resultados de herramientas, sub-agentes)',
-  'verbosity.invalid_mode': '⚠️ `{mode}` no es válido. Niveles de detalle: {valid}. Vistas: {views}.',
+  'verbosity.invalid_mode': '⚠️ «{mode}» no es válido. Niveles de detalle: {valid}. Vistas: {views}.',
   'verbosity.custom': 'personalizado (thinking: {thinking} · herramientas: {toolResults} · sub-agentes: {subagent})',
   'verbosity.mode.minimal': 'mínimo',
   'verbosity.mode.short': 'corto',
@@ -719,8 +719,8 @@ export const esDict: Record<string, string> = {
 
   'connect.empty_key': '❌ La API key está vacía. Envía la clave como próximo mensaje.',
   'connect.invalid_key': '❌ Eso no parece una API key (tiene espacios o caracteres no latinos). Envía solo la key como próximo mensaje, o ejecuta /connect de nuevo.',
-  'connect.invalid_provider': '❌ ID de provider inválido `{provider}`. Ejemplo: /connect openai',
-  'connect.unsupported_provider': '⚠️ El provider `{provider}` no soporta un inicio de sesión por API key simple mediante este flujo. Usa la UI/CLI de OpenCode para este provider.',
+  'connect.invalid_provider': '❌ ID de provider inválido «{provider}». Ejemplo: /connect openai',
+  'connect.unsupported_provider': '⚠️ El provider «{provider}» no soporta un inicio de sesión por API key simple mediante este flujo. Usa la UI/CLI de OpenCode para este provider.',
   'connect.unsupported_backend': 'La auth de provider OpenCode no está disponible en este build.',
   'connect.failed': '❌ {account} no se conectó: {reason}',
   'connect.cancelled': 'Entrada de API key cancelada.',
@@ -732,8 +732,8 @@ export const esDict: Record<string, string> = {
   'connect.oauth_paste': '🔑 Tras autorizar, pega el código aquí como próximo mensaje — lo eliminaré del historial.',
   'connect.oauth_waiting': '⏳ Esperando autorización…',
   'connect.oauth_loopback': '🔑 Después tu navegador abre una página localhost que no carga — es lo esperado. Copia la dirección de esa página y envíala aquí en unos minutos (o solo su valor code). La borro del chat y termino el inicio de sesión.',
-  'connect.oauth_invalid_reply': '❌ Eso no parece una URL de callback ni un código de autorización. Tras autorizar, pega la URL de callback `localhost` de tu navegador (o el valor `code`).',
-  'connect.oauth_otherCallbackAddress': '❌ Ese enlace es de otro inicio de sesión: apunta a otra dirección local. Pega la dirección `localhost` que abrió tu navegador tras este inicio de sesión (o solo el valor `code`).',
+  'connect.oauth_invalid_reply': '❌ Eso no parece una URL de callback ni un código de autorización. Tras autorizar, pega la URL de callback localhost de tu navegador (o el valor «code»).',
+  'connect.oauth_otherCallbackAddress': '❌ Ese enlace es de otro inicio de sesión: apunta a otra dirección local. Pega la dirección localhost que abrió tu navegador tras este inicio de sesión (o solo el valor «code»).',
   'connect.oauth_callback_no_flow': '⚠️ Eso parece una URL de callback de OAuth, pero aquí no hay ningún inicio de sesión en curso — la eliminé. Ejecuta /connect para empezar de nuevo.',
   'connect.oauth_success': '✅ Cuenta de OpenCode «{name}» conectada: {provider}.',
   'connect.oauth_failed': '❌ {account} no se conectó: {reason}. Vuelve a iniciar sesión desde /accounts.',
@@ -761,7 +761,7 @@ export const esDict: Record<string, string> = {
   'connect.keyNotSaved': 'no se pudo guardar la clave',
   'quit_all.none_active': 'No hay agentes en ejecución — nada que detener.',
   'quit_all.summary': '🚪 Detenidos {stopped} de {total} agentes activos.',
-  'quit_all.general_only': '`/quitall` solo está disponible en el topic General.',
+  'quit_all.general_only': '/quitall solo está disponible en el topic General.',
 
   'clearMessages.summary':
     '🗑 Eliminados {deleted} de {total} mensajes. ' +
@@ -887,7 +887,7 @@ export const esDict: Record<string, string> = {
   'file.localBotApiFileNoAccessReason': 'El servidor local de Telegram Bot API guarda este archivo en su propio disco, y el bot no tiene permiso para leerlo. Da al usuario del bot permiso de lectura sobre la carpeta de trabajo del servidor.',
 
   'error.workdir.gone':
-    '📁 La carpeta `{subdir}` ya no está en el disco. Ejecuta /bind <newdir>.',
+    '📁 La carpeta «{subdir}» ya no está en el disco. Ejecuta /bind <newdir>.',
   'error.tg.thread.deleted':
     '⚠️ El hilo fue eliminado en Telegram; vínculo eliminado.',
   'error.tg.thread.closed':

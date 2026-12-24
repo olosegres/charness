@@ -120,7 +120,7 @@ describe('failures', () => {
     assert.equal(render({ kind: 'checkFailing', reason: 'the registry did not answer' }).text, '⚠️ Cannot check for a new version: the registry did not answer. I keep trying every hour.');
     assert.equal(render({ kind: 'featureAnnounced', mode: 'on' }).text, 'ℹ️ Automatic updates are on — /update to change.');
     assert.match(render({ kind: 'featureAnnounced', mode: 'notify' }).text, /will tell you when a new version is out/);
-    assert.match(render({ kind: 'restartSupervisor' }).text, /restart `charness hot` once \(Docker: `charness-restart-bot`\)/);
+    assert.match(render({ kind: 'restartSupervisor' }).text, /restart «charness hot» once \(Docker: charness-restart-bot\)/);
   });
 });
 

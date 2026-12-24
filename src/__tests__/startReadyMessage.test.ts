@@ -158,7 +158,7 @@ describe('getStartReadyMessage — model + effort info block', () => {
     // byte-identical to how it read before the block existed.
     assert.equal(
       message,
-      `${adapter.label} ready in \`${subdir}\`\nSend a message:`,
+      `${adapter.label} ready in ${subdir}\nSend a message:`,
     );
     assert.ok(!message.includes('\n\n'), 'an empty info block must not leave a blank line');
   });
