@@ -7,8 +7,15 @@ The move to OpenCode 2. An instance runs it only with `DATA_DIR/opencode2/ACTIVE
 
 Built, on an instance with the activation file:
 
-- `/opencode`, or a prompt to a sleeping conversation: the bot brings its server up and checks it, then says «OpenCode: not built
-  yet, part 2»; `/sessions` and `/c` answer the same. The saved conversation is kept, never replaced by a fresh one.
+- `/opencode` starts a new conversation in the topic's folder; the words typed with the command are its first prompt. The topic gets
+  the thinking, the text, the tool lines and results as on OpenCode 1; a failed turn posts one `OpenCode error: …` line.
+- A message sent while a turn runs joins it. Esc and `/esc` interrupt it; no error line is posted.
+- Every permission the server asks is allowed once, a sub-agent's too.
+- A sub-agent keeps the topic busy until it ends; its text and tool lines show only under `/subagent full`.
+- Two topics of one folder have a conversation each.
+- The server restarts and no longer has the conversation: one line says so, and the next prompt starts a new one.
+- A resume of a saved conversation and `/sessions` say «OpenCode: not built yet, part 2». The saved conversation is kept, never
+  replaced by a fresh one.
 - `/model` lists the models of the topic's folder; the display commands work as on OpenCode 1.
 - The server at the URL is not the pinned OpenCode 2 (OpenCode 1, another release, a page that is no OpenCode API) or refuses the
   password: one line says which (`serverCheck.ts`), on a start, a prompt and `/model` (a toast on its buttons). No answer at all:
@@ -24,21 +31,23 @@ Modules ready for the next parts, not wired yet:
   never runs it twice or loses it (the same id is sent again only when the server shows it nowhere).
 - A form the agent asks (`form.created`) is asked field by field in the topic by `../utils/openCodeFormFlow.ts`: buttons, typed
   values checked against the field, a bare number for option N, the set-aside after the question wait.
-- The event stream is read by `events.ts`: one raw frame → one event the adapter acts on, its session, and the class of a
-  provider error (usage limit, hiccup, sign-in) from V2's structured error.
+- The class of a provider error (usage limit, hiccup, sign-in) from V2's structured error (`classifyOpenCodeV2Error` in
+  `events.ts`).
 
 ## Mechanics
 
 | File | What it is |
 |------|------------|
 | `openCodeV2Adapter.ts` | The `AgentAdapter` (name `opencode`, label `OpenCode`), kept thin. A required member of a later part throws `OpenCodeV2NotBuiltError`; an optional one is absent. |
+| `eventStream.ts` | The one `GET /api/event` subscription of all topics: reconnects, takes a socket silent past the heartbeat as dead. No replay: after a reconnect the adapter asks what runs, what waits and what is asked. |
+| `events.ts` | One raw frame → one event the adapter acts on, and its session. |
+| `turnRenderer.ts` | One topic's events → `output`, `status`, `thinking`, `toolResult`; batched and worded as OpenCode 1 (`../utils/openCodeRenderRules.ts`, `../utils/openCodeErrorText.ts`). |
 | `openCodeV2Server.ts` | The server's binary, store, environment and life: start, adopt, replace, crash restart, `externalUrl` (checked, never started). Its file header has the paths. |
 | `client.ts` | The `/api/*` client. |
 
 - **V1 is left as it is** (`../adapters/openCodeAdapter.ts`, its profile server, plugin, fake and flows) until it is deleted. The V2
   class follows it through `main`'s `5fabe7c1`: each further step of the build starts with
-  `git log 5fabe7c1..origin/main -- src/adapters/openCodeAdapter.ts`, carries those changes over and moves this mark. Still to carry,
-  with the turn: `isStartTextTakenOnFreshStart`, the line for the agent's own send.
+  `git log 5fabe7c1..origin/main -- src/adapters/openCodeAdapter.ts`, carries those changes over and moves this mark.
 - **The server outlives the bot**, so nothing stops it at shutdown; the next bot adopts it. Only a definite answer (another version,
   OpenCode 1, no OpenCode API, a refused password), another pin or a missing password replaces it at once; other settings, once it says
   that no session runs in it. A timeout, a refused connection or a 5xx is no answer: the start fails and is tried again, the process stays.
@@ -62,3 +71,11 @@ Modules ready for the next parts, not wired yet:
 - `/global/health` (OpenCode 1's health route) answers no health JSON on OpenCode 2, so a V2 server is never taken for V1.
 - After a server restart on the same port, the first call may meet a pooled socket of the stopped process (ECONNRESET): the
   client retries a connection error that came before any answer, for a GET and for a POST that carries the bot's own id.
+- A turn: `session.inbox.delivered` (the bot's id) → steps with their text, reasoning and tool parts →
+  `session.execution.succeeded | failed | interrupted`, the only end of a turn (`session.status` and `session.idle` are declared and
+  never sent). `session.text.ended` carries the whole part.
+- A sub-agent runs in the background: the `subagent` tool returns at once, the parent's execution ends, and the child's end puts its
+  result into the parent's inbox, which starts another execution. The child is a session with `parentID`.
+- `POST …/interrupt?resume=false` ends the execution; a prompt posted with `resume: false` stays in the inbox.
+- The stream sends a `: heartbeat` comment every 15 s and replays nothing.
+- Permissions: `permission.asked {id, sessionID, action}`, answered by `POST /api/session/:id/permission/:id/reply {decision: 'once'}`.

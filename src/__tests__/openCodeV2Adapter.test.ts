@@ -70,18 +70,15 @@ describe('the OpenCode 2 backend of a topic', () => {
     assert.equal(keyToString(key), '-1001111111111:7');
   });
 
-  test('a start and a resume check the server, then say they are not built', async () => {
+  test('a resume checks the server, then says it is not built', async () => {
     const adapter = createAdapterFor(fake.url);
     const checksBefore = fake.requests.filter((request) => request.path === '/api/info').length;
-    assertIsNotBuilt(await readFailure(adapter.startSession(key, folder)));
     assertIsNotBuilt(await readFailure(adapter.resumeSession(key, folder, 'ses_1')));
-    assert.equal(fake.requests.filter((request) => request.path === '/api/info').length, checksBefore + 2);
+    assert.equal(fake.requests.filter((request) => request.path === '/api/info').length, checksBefore + 1);
   });
 
   test('every other required member of a later part throws its error; the optional ones are absent', async () => {
     const adapter = createAdapterFor(fake.url);
-    assert.throws(() => adapter.sendInput(key, 'hi'), assertIsNotBuilt);
-    assert.throws(() => adapter.sendSignal(key, 'SIGINT'), assertIsNotBuilt);
     assertIsNotBuilt(await readFailure(adapter.getSessions(key, folder)));
     const asContract: AgentAdapter = adapter;
     for (const member of ['setModel', 'getEffort', 'answerQuestion', 'compactContext', 'connectProvider', 'getRecentTurns'] as const) {

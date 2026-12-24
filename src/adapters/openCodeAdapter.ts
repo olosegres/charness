@@ -86,6 +86,10 @@ import {
   type OpenCodeAuthMethod,
 } from '../utils/openCodeAuthLogin';
 import { checkMayWriteAt, dataDirFs } from '../dataDirFs';
+import { getOpenCodeErrorLogText, getOpenCodeErrorMessage } from '../utils/openCodeErrorText';
+import { buildOpenCodeToolStatusText, reasoningLiveEmitMs, sseOutputBatchMs, statusDebounceMs } from '../utils/openCodeRenderRules';
+
+export { getOpenCodeErrorLogText, getOpenCodeErrorMessage, openCodeErrorMessageMaxLength } from '../utils/openCodeErrorText';
 
 const execFileAsync = promisify(execFile);
 
@@ -840,9 +844,6 @@ interface OpenCodeSessionUpdatedInfo {
   parentID?: string;
 }
 
-/** Delay (ms) to batch SSE text deltas before emitting output event */
-const sseOutputBatchMs = 500;
-
 /**
  * Name of OpenCode's delegation tool — the parent session invokes it to run a
  * sub-agent in a CHILD session (verified live 2026-06-10: its tool part carries
@@ -999,119 +1000,6 @@ export function checkIsOpenCodeAbortError(errorMsg: string): boolean {
   return errorMsg.trim().toLowerCase() === 'aborted';
 }
 
-const genericOpenCodeErrorMessage = 'OpenCode request failed';
-
-/** The two channels OpenCode reports a turn's failure on, and the line each one posts. */
-const openCodeFailurePrefixes = { 'session.error': 'OpenCode error: ', 'message.error': 'Error: ' } as const;
-type OpenCodeFailureChannel = keyof typeof openCodeFailurePrefixes;
-/** Placeholder written over every redacted credential. */
-const openCodeErrorRedactedMarker = '[redacted]';
-/**
- * Cap for a surfaced error string. A provider can attach a whole
- * request/response dump; the head carries the readable reason, the tail is
- * noise that would flood the topic.
- */
-export const openCodeErrorMessageMaxLength = 500;
-
-const openCodeErrorAuthSchemeRe = /\b(Bearer|Basic)\s+\S+/gi;
-/**
- * Redaction is BEST-EFFORT and exists for the STRING path only — a provider's
- * prose message or an HTTP error-response body, which must be surfaced for the
- * user to act on. Being name-based it cannot promise to catch a credential a
- * provider ships under a field name (or in a shape) nobody has seen yet.
- *
- * That is precisely why an unrecognised STRUCTURED payload is deliberately NOT
- * rendered: it collapses to {@link genericOpenCodeErrorMessage} instead of
- * being serialised through these rules. Escaped nested JSON, header-pair
- * arrays (`[["x-api-key","…"]]`), unlisted field names and bare values all slip
- * past a name-based rule, and the rendered text goes straight into a Telegram
- * topic and the console log.
- *
- * The value branch stops at a JSON/prose separator instead of running to the
- * next whitespace: a greedy `\S+` swallowed the rest of the object, taking the
- * later fields with it — including the `429` / "rate limited" markers
- * {@link classifyAgentApiError} needs to arm the auto-retry.
- */
-const openCodeErrorSecretAssignmentRe =
-  /\b((?:api|auth|access|refresh|id|app|client|private|session|user|x)?[_ -]?(?:api[_ -]?key|key|token|secret|password|passwd|pwd|authorization|credential|cookie|signature)s?)\b("?\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,{}\]"']+)/gi;
-/**
- * Credential VALUE shapes, redacted whatever carries them: a provider echoes a
- * rejected key in prose with no field name at all ("401 invalid credential
- * sk-ant-…"), inside a header-pair array, or in a URL query string — none of
- * which the name-based rule above can see.
- */
-const openCodeErrorCredentialValueRe = /\bsk-[A-Za-z0-9_-]+|\bghp_[A-Za-z0-9]+|\bAIza[A-Za-z0-9_-]+|\beyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/g;
-/**
- * URL userinfo (`https://user:password@host`). The password half is not
- * required: a bare `https://<token>@host` is just as much a credential.
- */
-const openCodeErrorUrlUserInfoRe = /(\w+:\/\/)[^\s/@]+@/g;
-
-/** @description Redact the credentials an error string is known to carry (see the rules above). */
-function redactOpenCodeErrorCredentials(message: string): string {
-  return message
-    .replace(openCodeErrorSecretAssignmentRe, `$1$2${openCodeErrorRedactedMarker}`)
-    .replace(openCodeErrorAuthSchemeRe, `$1 ${openCodeErrorRedactedMarker}`)
-    .replace(openCodeErrorCredentialValueRe, openCodeErrorRedactedMarker)
-    .replace(openCodeErrorUrlUserInfoRe, `$1${openCodeErrorRedactedMarker}@`);
-}
-
-/**
- * The start of the diagnostics block an auth plugin appends to every provider error it relays
- * (opencode-antigravity-auth: `\n\n[Debug Info]\nRequested Model: …\nProject: …\nEndpoint: …\nTool Debug Payload: …`): the
- * user's Google project id and part of the tool schema — nothing the person in the topic can act on, and it pushed the
- * provider's own reason out of the capped line. Cut before the text is surfaced; the bot log keeps it
- * ({@link getOpenCodeErrorLogText}).
- */
-const openCodePluginDiagnosticsMarker = '\n\n[Debug Info]';
-
-/**
- * @description The surfaced form of an error string: the plugin diagnostics cut ({@link openCodePluginDiagnosticsMarker}),
- * the credentials redacted, the length capped. Redaction runs BEFORE the cap: capping first could cut a secret
- * assignment in half and leave the head of the credential visible.
- */
-function redactOpenCodeErrorMessage(message: string): string {
-  const diagnosticsStart = message.indexOf(openCodePluginDiagnosticsMarker);
-  const reason = diagnosticsStart >= 0 ? message.slice(0, diagnosticsStart) : message;
-  return redactOpenCodeErrorCredentials(reason).slice(0, openCodeErrorMessageMaxLength);
-}
-
-/** @description The message string of OpenCode's known error shapes (`{ data: { message } }`, `{ message }`, a string), else `null`. */
-function readOpenCodeErrorString(error: unknown): string | null {
-  if (typeof error === 'string') return error;
-  if (!error || typeof error !== 'object') return null;
-  const errorRecord = error as Record<string, unknown>;
-  if (errorRecord.data && typeof errorRecord.data === 'object') {
-    const errorData = errorRecord.data as Record<string, unknown>;
-    if (typeof errorData.message === 'string') return errorData.message;
-  }
-  return typeof errorRecord.message === 'string' ? errorRecord.message : null;
-}
-
-/**
- * @description Extract the readable, SAFE-TO-SURFACE error form from OpenCode's
- * persisted and SSE payload shapes. Every return value of this function reaches
- * a Telegram topic and the console log, so a payload whose shape carries no
- * known message field yields the fixed {@link genericOpenCodeErrorMessage}: such
- * a payload is an arbitrary provider dump (a rejected request body, a header
- * list, a response echo) and `/connect` PUTs the user's provider key, so
- * rendering it is a credential-leak path that name-based redaction cannot close.
- * The retry classifier reads {@link getOpenCodeErrorClassificationText} instead.
- */
-export function getOpenCodeErrorMessage(error: unknown): string {
-  const errorString = readOpenCodeErrorString(error);
-  return errorString === null ? genericOpenCodeErrorMessage : redactOpenCodeErrorMessage(errorString);
-}
-
-/**
- * @description The bot-log form of an error: the whole message string, plugin diagnostics included, credentials
- * redacted — what {@link getOpenCodeErrorMessage} cuts for the topic stays findable in the log.
- */
-export function getOpenCodeErrorLogText(error: unknown): string {
-  const errorString = readOpenCodeErrorString(error);
-  return errorString === null ? genericOpenCodeErrorMessage : redactOpenCodeErrorCredentials(errorString);
-}
-
 /**
  * @description Serialise an error payload FOR CLASSIFICATION ONLY. The result
  * is UNREDACTED and may contain the user's provider key verbatim: it must never
@@ -1153,6 +1041,10 @@ function getOpenCodeErrorClassificationText(error: unknown): string {
     return '';
   }
 }
+
+/** The two channels OpenCode reports a turn's failure on, and the line each one posts. */
+const openCodeFailurePrefixes = { 'session.error': 'OpenCode error: ', 'message.error': 'Error: ' } as const;
+type OpenCodeFailureChannel = keyof typeof openCodeFailurePrefixes;
 
 const msPerSecond = 1000;
 
@@ -5482,23 +5374,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       }
       statusText = this.tl(key, () => buildDelegatingStatusText(this.getDelegationTitle(state)));
     } else {
-      switch (state.status) {
-        case 'pending':
-          statusText = `🔄 ${toolName}...`;
-          break;
-        case 'running':
-          statusText = `🔧 ${state.title || toolName}...`;
-          break;
-        case 'completed':
-          statusText = `✅ ${state.title || toolName}`;
-          break;
-        case 'error':
-          statusText = `❌ ${toolName}: ${state.error || 'failed'}`;
-          break;
-        default:
-          statusText = `🔧 ${toolName}`;
-          break;
-      }
+      statusText = buildOpenCodeToolStatusText(toolName, state);
     }
 
     // What a send tool posted is what the topic sees of the call. Its «✅» would land under the answer and stay there: the turn's
@@ -5531,10 +5407,6 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     if (toolState.title) payload.title = toolState.title;
     this.emit('toolResult', key, payload);
   }
-
-  /** Debounce delay (ms) for live `thinking` emits — the reasoning delta
-   * stream is chatty, so live frames are coalesced like text deltas. */
-  private static readonly reasoningLiveEmitMs = 400;
 
   /**
    * @description Handle a reasoning (chain-of-thought) part.
@@ -5573,7 +5445,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     session.reasoningTimer = setTimeout(() => {
       session.reasoningTimer = null;
       this.emitThinking(key, session, 'live');
-    }, OpenCodeAdapter.reasoningLiveEmitMs);
+    }, reasoningLiveEmitMs);
   }
 
   /**
@@ -5607,9 +5479,6 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     session.reasoningStartedAt = null;
   }
 
-  /** Debounce delay (ms) for status updates to avoid Telegram rate limits */
-  private static readonly statusDebounceMs = 400;
-
   /**
    * @description Debounced emit of 'status' event.
    * Rapid status updates (e.g. multiple tool state changes) are batched —
@@ -5629,7 +5498,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         this.emit('status', key, session.pendingStatus);
         session.pendingStatus = null;
       }
-    }, OpenCodeAdapter.statusDebounceMs);
+    }, statusDebounceMs);
   }
 
   /**

@@ -60,7 +60,7 @@ export type OpenCodeV2BotEvent =
   | { kind: 'toolStarted'; sessionId: string; assistantMessageId: string; callId: string; name: string }
   | { kind: 'toolCalled'; sessionId: string; assistantMessageId: string; callId: string; input: unknown }
   | { kind: 'toolProgress'; sessionId: string; assistantMessageId: string; callId: string; metadata: unknown }
-  | { kind: 'toolSucceeded'; sessionId: string; assistantMessageId: string; callId: string; text: string }
+  | { kind: 'toolSucceeded'; sessionId: string; assistantMessageId: string; callId: string; text: string; metadata: unknown }
   | { kind: 'toolFailed'; sessionId: string; assistantMessageId: string; callId: string; error: string }
   | { kind: 'retryScheduled'; sessionId: string; attempt: number | null; at: number | null; error: OpenCodeV2StructuredError | null }
   | { kind: 'executionSucceeded'; sessionId: string }
@@ -145,7 +145,7 @@ export function classifyOpenCodeV2Event(raw: unknown): OpenCodeV2BotEvent | null
     }
     case 'session.tool.success': {
       const callId = getString(data.id);
-      return callId === null ? null : { kind: 'toolSucceeded', sessionId, assistantMessageId, callId, text: readContentText(data.content) };
+      return callId === null ? null : { kind: 'toolSucceeded', sessionId, assistantMessageId, callId, text: readContentText(data.content), metadata: data.metadata };
     }
     case 'session.tool.failed': {
       const callId = getString(data.id);

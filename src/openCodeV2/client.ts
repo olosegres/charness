@@ -84,6 +84,13 @@ export interface OpenCodeV2InboxUser {
   time: { created: number };
 }
 
+/** A permission the session waits for (a tool that asks before it acts). */
+export interface OpenCodeV2PermissionRequest {
+  id: string;
+  sessionID: string;
+  action: string;
+}
+
 /** One page of a paged list and the cursors around it. */
 export interface OpenCodeV2Page<T> {
   data: T[];
@@ -301,6 +308,19 @@ export class OpenCodeV2Client {
   /** @description Stop the running execution; queued steering input waits (`resume=false`). */
   interrupt(sessionId: string): Promise<{ interrupted: boolean }> {
     return this.request<{ interrupted: boolean }>('POST', `/api/session/${encodeURIComponent(sessionId)}/interrupt`, { query: { resume: 'false' }, isUnwrapped: true });
+  }
+
+  /** @description The permissions the session waits for. */
+  listPermissions(sessionId: string): Promise<OpenCodeV2PermissionRequest[]> {
+    return this.request<OpenCodeV2PermissionRequest[]>('GET', `/api/session/${encodeURIComponent(sessionId)}/permission`);
+  }
+
+  /** @description Allow the one call that asks (`once`: nothing is remembered for later calls). */
+  async allowPermission(sessionId: string, requestId: string): Promise<void> {
+    await this.request<undefined>('POST', `/api/session/${encodeURIComponent(sessionId)}/permission/${encodeURIComponent(requestId)}/reply`, {
+      body: { decision: 'once' },
+      isUnwrapped: true,
+    });
   }
 
   /** @description Set the session's model (and variant = effort) for its next steps. */

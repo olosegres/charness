@@ -1,0 +1,379 @@
+/**
+ * @description A turn of the OpenCode 2 backend (`openCodeV2/openCodeV2Adapter.ts`, `turnRenderer.ts`, `eventStream.ts`): a
+ * session is started, a prompt goes in, and what the server's events show reaches the topic as the bot's events — text,
+ * thinking, tool lines and results, errors — with permissions allowed, calls in order, sub-agents and a dropped stream.
+ * Against the fake server, reached as an operator's own; the same on the real binary: `openCodeV2Harness/openCodeV2TurnLive.test.ts`.
+ *
+ * Test case: N/A — Charness has no Jira tracker.
+ */
+
+import { after, afterEach, before, describe, test } from 'node:test';
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { t } from '../i18n';
+import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
+import type { OutboundHints } from '../platform/outbound';
+import type { SessionKey } from '../sessionKey';
+import type { DisplayVerbosityMode, ThinkingEvent, ToolResultEvent } from '../types';
+import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
+import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
+
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-turn-'));
+const key = { platform: 'telegram', space: '-1001111111111', thread: '7' } as const;
+const otherKey = { platform: 'telegram', space: '-1001111111111', thread: '8' } as const;
+const password = 'pw';
+const waitStepMs = 10;
+const waitLimitMs = 5_000;
+/** Longer than every batch window of the rendering, so nothing is still held back after it. */
+const quietMs = 700;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitUntil(check: () => boolean, label: string): Promise<void> {
+  const deadline = Date.now() + waitLimitMs;
+  while (!check()) {
+    if (Date.now() > deadline) assert.fail(`did not happen: ${label}`);
+    await sleep(waitStepMs);
+  }
+}
+
+/** What the adapter told the bot, in order. */
+interface Recorded {
+  outputs: Array<{ thread: string; text: string; meta: OutboundHints }>;
+  statuses: string[];
+  thinking: ThinkingEvent[];
+  toolResults: ToolResultEvent[];
+  errors: string[];
+  /** Outputs and statuses as one sequence. */
+  posts: string[];
+}
+
+describe('a turn on OpenCode 2', () => {
+  let fake: FakeOpenCodeV2Server;
+  let adapter: OpenCodeV2Adapter;
+  let seen: Recorded;
+  let subagentMode: DisplayVerbosityMode;
+
+  before(async () => {
+    fake = await startFakeOpenCodeV2Server({ password });
+  });
+
+  after(async () => {
+    await fake?.close();
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+
+  afterEach(async () => {
+    await adapter.stopSessionAndWait(key);
+    await adapter.stopSessionAndWait(otherKey);
+    fake.activeSessionIds.clear();
+    fake.permissions.clear();
+    fake.inbox.length = 0;
+  });
+
+  async function start(topic: SessionKey = key, args?: string): Promise<string> {
+    await adapter.startSession(topic, folder, args);
+    const sessionId = adapter.getOpenCodeSessionId(topic);
+    assert.ok(sessionId);
+    return sessionId;
+  }
+
+  function createAdapter(): OpenCodeV2Adapter {
+    const created = new OpenCodeV2Adapter({ externalUrl: fake.url, env: { OPENCODE_PASSWORD: password } });
+    seen = { outputs: [], statuses: [], thinking: [], toolResults: [], errors: [], posts: [] };
+    subagentMode = 'short';
+    created.setDisplayPrefsReader(() => ({ ...getDefaultDisplayPrefs(), subagent: subagentMode }));
+    created.on('output', (topic: SessionKey, text: string, meta: OutboundHints) => {
+      seen.outputs.push({ thread: topic.thread, text, meta });
+      seen.posts.push(text);
+    });
+    created.on('status', (_topic: SessionKey, text: string) => {
+      seen.statuses.push(text);
+      seen.posts.push(text);
+    });
+    created.on('thinking', (_topic: SessionKey, event: ThinkingEvent) => seen.thinking.push(event));
+    created.on('toolResult', (_topic: SessionKey, event: ToolResultEvent) => seen.toolResults.push(event));
+    created.on('error', (_topic: SessionKey, error: Error) => seen.errors.push(error.message));
+    return created;
+  }
+
+  const emit = (type: string, sessionID: string, data: Record<string, unknown> = {}) => fake.emit(type, { sessionID, ...data });
+  const step = (sessionID: string, assistantMessageID: string, type: string, data: Record<string, unknown> = {}) => emit(type, sessionID, { assistantMessageID, ...data });
+  const say = (sessionID: string, message: string, text: string) => step(sessionID, message, 'session.text.delta', { ordinal: 0, delta: text });
+  const prompts = () => fake.requests.filter((request) => request.method === 'POST' && request.path.endsWith('/prompt'));
+
+  /** The server takes the waiting prompt into a turn. */
+  async function deliver(sessionId: string, text: string): Promise<void> {
+    await waitUntil(() => fake.inbox.some((item) => item.text === text), `the prompt «${text}» reaches the server`);
+    const item = fake.inbox.splice(fake.inbox.findIndex((entry) => entry.text === text), 1)[0];
+    fake.activeSessionIds.add(sessionId);
+    emit('session.execution.started', sessionId);
+    emit('session.inbox.delivered', sessionId, { inboxID: item.id });
+  }
+
+  const endTurn = (sessionId: string, how: 'succeeded' | 'failed' | 'interrupted' = 'succeeded', data: Record<string, unknown> = {}) => {
+    fake.activeSessionIds.delete(sessionId);
+    emit(`session.execution.${how}`, sessionId, data);
+  };
+
+  test('a start creates a session of the folder without a title, reports it, and sends the text typed with the command', async () => {
+    adapter = createAdapter();
+    let startedCount = 0;
+    adapter.on('started', () => {
+      startedCount += 1;
+    });
+    const sessionId = await start(key, 'fix the build');
+    assert.equal(startedCount, 1);
+    assert.equal(adapter.isStartTextTakenOnFreshStart, true);
+    assert.equal(adapter.checkIsActive(key), true);
+    assert.deepEqual(fake.sessions.at(-1), { id: sessionId, directory: folder, created: fake.sessions.at(-1)?.created });
+    await waitUntil(() => prompts().some((request) => request.path === `/api/session/${sessionId}/prompt`), 'the first prompt');
+    assert.equal(fake.inbox[0].text, 'fix the build');
+  });
+
+  test('text and thinking reach the topic, the last tail marked final, and the turn is busy until it ends', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'hi');
+    assert.equal(adapter.checkIsBusy(key), true);
+    assert.equal(adapter.checkHasUnconsumedInput(key), true);
+    await deliver(sessionId, 'hi');
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+    assert.equal(adapter.checkIsBusy(key), true);
+    step(sessionId, 'msg_a1', 'session.reasoning.delta', { ordinal: 0, delta: 'Let me ' });
+    step(sessionId, 'msg_a1', 'session.reasoning.ended', { ordinal: 0, text: 'Let me think.' });
+    say(sessionId, 'msg_a1', 'Hello ');
+    await waitUntil(() => seen.outputs.length === 1, 'the first tail');
+    say(sessionId, 'msg_a1', 'there');
+    // The delta of « you» is lost: the end of the part brings the whole text.
+    step(sessionId, 'msg_a1', 'session.text.ended', { ordinal: 0, text: 'Hello there, you' });
+    step(sessionId, 'msg_a1', 'session.step.ended', { finish: 'stop' });
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    assert.deepEqual(seen.outputs.map((output) => [output.text, output.meta.isContinuation, output.meta.isFinal]), [
+      ['Hello ', false, false],
+      ['there, you', true, true],
+    ]);
+    assert.deepEqual(seen.thinking.map((event) => [event.phase, event.text]), [['done', 'Let me think.']]);
+  });
+
+  test('the text before a tool lands above its line; its result is told once, a failure names its error', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'read it');
+    await deliver(sessionId, 'read it');
+    say(sessionId, 'msg_a1', 'Reading.');
+    step(sessionId, 'msg_a1', 'session.tool.input.started', { id: 'call_1', name: 'read' });
+    step(sessionId, 'msg_a1', 'session.tool.called', { id: 'call_1', input: { path: path.join(folder, 'src', 'a.txt') } });
+    await waitUntil(() => seen.statuses.length === 1, 'the tool line');
+    assert.deepEqual(seen.posts, ['Reading.', '🔧 src/a.txt...']);
+    step(sessionId, 'msg_a1', 'session.tool.success', { id: 'call_1', content: [{ type: 'text', text: '1: a' }] });
+    await waitUntil(() => seen.statuses.length === 2, 'the done line');
+    step(sessionId, 'msg_a1', 'session.step.ended', { finish: 'tool-calls' });
+    step(sessionId, 'msg_a2', 'session.tool.input.started', { id: 'call_2', name: 'shell' });
+    step(sessionId, 'msg_a2', 'session.tool.failed', { id: 'call_2', error: { message: 'denied, token=abc123secret' } });
+    await waitUntil(() => seen.statuses.length === 3, 'the failure line');
+    say(sessionId, 'msg_a3', 'Done.');
+    endTurn(sessionId);
+    await waitUntil(() => seen.outputs.length === 2, 'the answer');
+    assert.deepEqual(seen.statuses, ['🔧 src/a.txt...', '✅ src/a.txt', '❌ shell: denied, token=[redacted]']);
+    assert.deepEqual(seen.toolResults, [{ tool: 'read', output: '1: a', title: 'src/a.txt' }]);
+    assert.equal(seen.outputs[1].meta.isContinuation, false, 'a later message starts its own');
+  });
+
+  test('an `execute` call shows the tool calls it made', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'run it');
+    await deliver(sessionId, 'run it');
+    step(sessionId, 'msg_a1', 'session.tool.input.started', { id: 'call_1', name: 'execute' });
+    step(sessionId, 'msg_a1', 'session.tool.success', {
+      id: 'call_1',
+      content: [{ type: 'text', text: 'ok' }],
+      metadata: { toolCalls: [{ tool: 'charness.send_messages_to_user', status: 'completed' }, { tool: 'github.list', status: 'completed' }] },
+    });
+    await waitUntil(() => seen.toolResults.length === 1, 'the result');
+    assert.equal(seen.toolResults[0].output, 'charness.send_messages_to_user\ngithub.list\nok');
+  });
+
+  test('a failed turn posts one redacted error line; an interrupted one posts none', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'fail');
+    await deliver(sessionId, 'fail');
+    endTurn(sessionId, 'failed', { error: { type: 'provider.invalid-request', message: 'refused: api_key=sk-ant-abc123' } });
+    await waitUntil(() => seen.outputs.length === 1, 'the error line');
+    assert.equal(seen.outputs[0].text, 'OpenCode error: refused: api_key=[redacted]');
+    adapter.sendInput(key, 'stop me');
+    await deliver(sessionId, 'stop me');
+    say(sessionId, 'msg_a1', 'partial');
+    endTurn(sessionId, 'interrupted', { reason: 'user' });
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    await sleep(quietMs);
+    assert.deepEqual(seen.outputs.map((output) => output.text), ['OpenCode error: refused: api_key=[redacted]', 'partial']);
+  });
+
+  test('the status line still held back is dropped when the bot is about to post', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'send');
+    await deliver(sessionId, 'send');
+    say(sessionId, 'msg_a1', 'Here it is.');
+    step(sessionId, 'msg_a1', 'session.tool.input.started', { id: 'call_1', name: 'charness_send_messages_to_user' });
+    await waitUntil(() => seen.outputs.length === 1, 'the text ahead of the call');
+    adapter.flushPendingOutput(key);
+    await sleep(quietMs);
+    // Nor does the turn's end bring it back.
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    assert.deepEqual(seen.statuses, []);
+  });
+
+  test('a permission is allowed once, on the session that asks — a sub-agent\'s too', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    const child = { id: 'ses_child1', directory: folder, parentID: sessionId, created: Date.now() };
+    fake.sessions.push(child);
+    emit('session.created', child.id, { parentID: sessionId, location: { directory: folder } });
+    emit('permission.asked', child.id, { id: 'per_1', action: 'external_directory', resources: ['/etc/*'] });
+    await waitUntil(() => fake.requests.some((request) => request.path === `/api/session/${child.id}/permission/per_1/reply`), 'the reply');
+    assert.deepEqual(fake.requests.find((request) => request.path.endsWith('/permission/per_1/reply'))?.body, { decision: 'once' });
+  });
+
+  for (const mode of ['short', 'full'] as const) {
+    test(`a sub-agent keeps the topic busy after the turn that started it; its text shows under /subagent full (${mode})`, async () => {
+      adapter = createAdapter();
+      subagentMode = mode;
+      const sessionId = await start();
+      adapter.sendInput(key, 'delegate');
+      await deliver(sessionId, 'delegate');
+      step(sessionId, 'msg_a1', 'session.tool.input.started', { id: 'call_1', name: 'subagent' });
+      step(sessionId, 'msg_a1', 'session.tool.called', { id: 'call_1', input: { agent: 'general', description: 'count files', prompt: 'count' } });
+      await waitUntil(() => seen.statuses.length === 1, 'the delegating line');
+      assert.match(seen.statuses[0], /count files/);
+      emit('session.created', 'ses_child2', { parentID: sessionId, location: { directory: folder } });
+      emit('session.execution.started', 'ses_child2');
+      endTurn(sessionId);
+      say('ses_child2', 'msg_c1', 'seven files');
+      step('ses_child2', 'msg_c1', 'session.reasoning.delta', { ordinal: 0, delta: 'hidden' });
+      await sleep(quietMs);
+      assert.equal(adapter.checkIsBusy(key), true, 'the sub-agent still runs');
+      emit('session.execution.succeeded', 'ses_child2');
+      await waitUntil(() => !adapter.checkIsBusy(key), 'the sub-agent ends');
+      const childOutputs = seen.outputs.filter((output) => output.meta.isSubagent);
+      assert.deepEqual(childOutputs.map((output) => output.text), mode === 'full' ? ['seven files'] : []);
+      assert.deepEqual(seen.thinking, [], 'a sub-agent\'s reasoning is never shown');
+    });
+  }
+
+  test('each topic gets its own session\'s events, over one stream', async () => {
+    adapter = createAdapter();
+    const first = await start();
+    const second = await start(otherKey);
+    assert.equal(fake.countStreams(), 1);
+    say(second, 'msg_b1', 'for the second');
+    say(first, 'msg_a1', 'for the first');
+    say('ses_stranger', 'msg_x1', 'for nobody');
+    await waitUntil(() => seen.outputs.length === 2, 'both');
+    await sleep(quietMs);
+    assert.deepEqual(seen.outputs.map((output) => [output.thread, output.text]).sort(), [['7', 'for the first'], ['8', 'for the second']]);
+    await adapter.stopSessionAndWait(key);
+    assert.equal(fake.countStreams(), 1, 'the other topic still listens');
+    await adapter.stopSessionAndWait(otherKey);
+    await waitUntil(() => fake.countStreams() === 0, 'the stream is closed with the last session');
+  });
+
+  test('calls that change a session go out in the order the bot asked for them', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    const release = fake.holdPrompts();
+    const before = fake.requests.length;
+    adapter.sendInput(key, 'first');
+    adapter.sendEscape(key);
+    adapter.sendInput(key, 'second');
+    await waitUntil(() => prompts().some((request) => fake.requests.indexOf(request) >= before), 'the first call');
+    await sleep(quietMs);
+    const calls = () => fake.requests.slice(before).filter((request) => request.method === 'POST').map((request) => request.path.split('/').at(-1));
+    assert.deepEqual(calls(), ['prompt'], 'nothing overtakes a call that is not answered yet');
+    release();
+    await waitUntil(() => calls().length === 3, 'the other two');
+    assert.deepEqual(calls(), ['prompt', 'interrupt', 'prompt']);
+    assert.equal(fake.requests.slice(before).find((request) => request.path === `/api/session/${sessionId}/interrupt`)?.query.resume, 'false');
+  });
+
+  test('a note goes into a running turn without starting one, and is not owed after it', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    assert.equal(await adapter.queueNoteIntoRunningTurn(key, 'idle note'), false);
+    adapter.sendInput(key, 'work');
+    await deliver(sessionId, 'work');
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+    assert.equal(await adapter.queueNoteIntoRunningTurn(key, 'the board changed'), true);
+    assert.equal(fake.inbox.find((item) => item.text === 'the board changed')?.resume, false);
+    assert.equal(adapter.checkHasUnconsumedInput(key), true);
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the note is not owed');
+    assert.equal(adapter.checkIsBusy(key), false);
+  });
+
+  test('a prompt the server refuses is reported and owes no turn', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    fake.sessions.splice(fake.sessions.findIndex((session) => session.id === sessionId), 1);
+    adapter.sendInput(key, 'lost');
+    await waitUntil(() => seen.errors.length === 1, 'the error');
+    assert.match(seen.errors[0], /SessionNotFoundError/);
+    assert.equal(adapter.checkIsBusy(key), false);
+  });
+
+  test('a turn that ended while the stream was down is ended after the reconnect, and a waiting permission is allowed', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'long');
+    await deliver(sessionId, 'long');
+    say(sessionId, 'msg_a1', 'half');
+    await waitUntil(() => seen.outputs.length === 1, 'the tail');
+    fake.dropStreams();
+    fake.activeSessionIds.delete(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn is seen over');
+    assert.equal(fake.countStreams(), 1);
+    fake.permissions.set(sessionId, [{ id: 'per_2', action: 'shell' }]);
+    fake.dropStreams();
+    await waitUntil(() => fake.requests.some((request) => request.path.endsWith('/permission/per_2/reply')), 'the permission is allowed');
+  });
+
+  test('a session the server lost is said so and closed', async () => {
+    adapter = createAdapter();
+    let closedCount = 0;
+    adapter.on('closed', () => {
+      closedCount += 1;
+    });
+    const sessionId = await start();
+    fake.sessions.splice(fake.sessions.findIndex((session) => session.id === sessionId), 1);
+    fake.dropStreams();
+    await waitUntil(() => closedCount === 1, 'the session is closed');
+    assert.equal(adapter.checkIsActive(key), false);
+    assert.deepEqual(seen.outputs.map((output) => output.text), [t('openCodeServer.restartedSessionLostNotice')]);
+    await waitUntil(() => fake.countStreams() === 0, 'the stream is closed');
+  });
+
+  test('a stop interrupts the session, says stopped, and shows nothing more of it', async () => {
+    adapter = createAdapter();
+    let stoppedCount = 0;
+    adapter.on('stopped', () => {
+      stoppedCount += 1;
+    });
+    const sessionId = await start();
+    say(sessionId, 'msg_a1', 'held back');
+    await sleep(waitStepMs * 5);
+    await adapter.stopSessionAndWait(key);
+    say(sessionId, 'msg_a1', 'late');
+    await sleep(quietMs);
+    assert.equal(stoppedCount, 1);
+    assert.equal(adapter.checkIsActive(key), false);
+    assert.ok(fake.requests.some((request) => request.path === `/api/session/${sessionId}/interrupt`));
+    assert.deepEqual(seen.outputs, []);
+  });
+});

@@ -4,7 +4,9 @@
  * the bot calls so far:
  *
  *   • `GET /api/info` — the version (the pin unless a test says otherwise);
- *   • `POST /api/session`, `GET /api/session?directory=`, `GET /api/session/:id`, `GET /api/session/active`;
+ *   • `POST /api/session`, `GET /api/session?directory=&parentID=`, `GET /api/session/:id`, `GET /api/session/active`;
+ *   • `POST /api/session/:id/prompt` (the item waits in the inbox until a test delivers it), `GET …/inbox`,
+ *     `POST …/interrupt`, `GET …/permission`, `POST …/permission/:r/reply`;
  *   • `GET /api/model` — the catalog, for the folder of `location[directory]` or the server's own;
  *   • `GET /api/event` — the stream, its `server.connected` frame and whatever a test emits.
  *
@@ -31,8 +33,16 @@ export interface FakeOpenCodeV2Model {
 export interface FakeOpenCodeV2Session {
   id: string;
   directory: string;
+  parentID?: string;
   title?: string;
   created: number;
+}
+
+export interface FakeOpenCodeV2InboxItem {
+  id: string;
+  sessionID: string;
+  text: string;
+  resume: boolean;
 }
 
 export interface FakeOpenCodeV2Request {
@@ -54,6 +64,18 @@ export interface FakeOpenCodeV2Server {
   /** `METHOD /path` of every `/api/*` call the fake does not model. */
   readonly unhandled: string[];
   readonly sessions: FakeOpenCodeV2Session[];
+  /** What was prompted and no test has delivered yet. */
+  readonly inbox: FakeOpenCodeV2InboxItem[];
+  /** The sessions `GET /api/session/active` reports. */
+  readonly activeSessionIds: Set<string>;
+  /** The permissions a session waits for, by session id. */
+  readonly permissions: Map<string, Array<{ id: string; action: string }>>;
+  /** Keep the answers of the prompts from now on; the returned function sends them. */
+  holdPrompts(): () => void;
+  /** End every open event stream, as a dropped connection does. */
+  dropStreams(): void;
+  /** How many event streams are open. */
+  countStreams(): number;
   /** What `/api/info` answers from now on: the server behind the URL was swapped. */
   setVersion(version: string): void;
   /** What `/api/model` lists from now on. */
@@ -87,6 +109,10 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   const unhandled: string[] = [];
   const sessions: FakeOpenCodeV2Session[] = [];
   const streams = new Set<http.ServerResponse>();
+  const inbox: FakeOpenCodeV2InboxItem[] = [];
+  const activeSessionIds = new Set<string>();
+  const permissions = new Map<string, Array<{ id: string; action: string }>>();
+  let heldPrompts: Array<() => void> | null = null;
   let url = '';
 
   const answerJson = (response: http.ServerResponse, status: number, body: unknown) => {
@@ -102,6 +128,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     time: { created: session.created, updated: session.created },
     ...(session.title === undefined ? {} : { title: session.title }),
+    ...(session.parentID === undefined ? {} : { parentID: session.parentID }),
     location: { directory: session.directory },
   });
   const checkIsFolder = (directory: string) => fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory() === true;
@@ -143,6 +170,37 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     answerJson(response, 200, { data: getSessionInfo(session) });
   }
 
+  function handlePrompt(response: http.ServerResponse, sessionId: string, body: unknown): void {
+    const record = typeof body === 'object' && body !== null ? body : {};
+    const id: unknown = Reflect.get(record, 'id');
+    const text: unknown = Reflect.get(record, 'text');
+    if (typeof id !== 'string' || !id.startsWith('msg_') || typeof text !== 'string') return answerError(response, 400, 'InvalidRequestError', 'a prompt has a msg_ id and a text');
+    const item: FakeOpenCodeV2InboxItem = { id, sessionID: sessionId, text, resume: Reflect.get(record, 'resume') !== false };
+    const answer = () => {
+      inbox.push(item);
+      answerJson(response, 200, { data: { id, sessionID: sessionId, type: 'user', delivery: 'steer', payload: { text }, time: { created: Date.now() } } });
+    };
+    if (heldPrompts) heldPrompts.push(answer);
+    else answer();
+  }
+
+  /** The routes of one session (`/api/session/<id>/…`); `false` for one the fake does not model. */
+  function handleSessionCall(response: http.ServerResponse, method: string, sessionId: string, rest: string, body: unknown): boolean {
+    if (!sessions.some((entry) => entry.id === sessionId)) {
+      answerError(response, 404, 'SessionNotFoundError', `Session not found: ${sessionId}`);
+    } else if (method === 'POST' && rest === 'prompt') handlePrompt(response, sessionId, body);
+    else if (method === 'GET' && rest === 'inbox') answerJson(response, 200, { data: inbox.filter((item) => item.sessionID === sessionId) });
+    else if (method === 'POST' && rest === 'interrupt') answerJson(response, 200, { interrupted: activeSessionIds.has(sessionId) });
+    else if (method === 'GET' && rest === 'permission') {
+      answerJson(response, 200, { data: (permissions.get(sessionId) ?? []).map((entry) => ({ ...entry, sessionID: sessionId })) });
+    } else if (method === 'POST' && /^permission\/[^/]+\/reply$/.test(rest)) {
+      permissions.set(sessionId, (permissions.get(sessionId) ?? []).filter((entry) => entry.id !== rest.split('/')[1]));
+      response.writeHead(204);
+      response.end();
+    } else return false;
+    return true;
+  }
+
   async function handle(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
     const target = new URL(request.url ?? '/', 'http://fake');
     const method = request.method ?? 'GET';
@@ -167,9 +225,11 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     }
     if (route === 'GET /api/model') return handleModels(response, query);
     if (route === 'POST /api/session') return handleCreateSession(response, body);
-    if (route === 'GET /api/session/active') return answerJson(response, 200, { data: {} });
+    if (route === 'GET /api/session/active') {
+      return answerJson(response, 200, { data: Object.fromEntries([...activeSessionIds].map((id) => [id, { type: 'running' }])) });
+    }
     if (route === 'GET /api/session') {
-      const listed = sessions.filter((session) => query.directory === undefined || session.directory === query.directory);
+      const listed = sessions.filter((session) => (query.directory === undefined || session.directory === query.directory) && (query.parentID === undefined || session.parentID === query.parentID));
       // Newest first, one page: the flows hold far fewer sessions than the bot's page size.
       return answerJson(response, 200, { data: [...listed].reverse().map(getSessionInfo), cursor: {} });
     }
@@ -178,6 +238,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       const session = sessions.find((entry) => entry.id === sessionRoute[1]);
       return session ? answerJson(response, 200, { data: getSessionInfo(session) }) : answerError(response, 404, 'SessionNotFoundError', `Session not found: ${sessionRoute[1]}`);
     }
+    const sessionCall = /^\/api\/session\/(ses_[^/]+)\/(.+)$/.exec(target.pathname);
+    if (sessionCall && handleSessionCall(response, method, sessionCall[1], sessionCall[2], body)) return;
     unhandled.push(route);
     response.writeHead(404);
     response.end();
@@ -199,6 +261,22 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     requests,
     unhandled,
     sessions,
+    inbox,
+    activeSessionIds,
+    permissions,
+    holdPrompts: () => {
+      const held: Array<() => void> = [];
+      heldPrompts = held;
+      return () => {
+        heldPrompts = null;
+        for (const answer of held.splice(0)) answer();
+      };
+    },
+    dropStreams: () => {
+      for (const stream of streams) stream.end();
+      streams.clear();
+    },
+    countStreams: () => streams.size,
     setVersion: (next) => {
       version = next;
     },

@@ -1,0 +1,216 @@
+/**
+ * @description Turns of the bot's OpenCode 2 backend (`openCodeV2/openCodeV2Adapter.ts`) on the REAL pinned binary, reached as an
+ * operator's own server: the topic gets the thinking, the text, the tool lines and results (a failed tool and a non-zero exit too)
+ * and nothing twice; a permission the server asks is allowed and the tool runs; a provider error the server retries posts nothing
+ * and a refused request posts one error line; an interrupt ends the turn without a line; two topics of one folder each get only
+ * their own; a sub-agent keeps the topic busy and its text shows under `/subagent full`.
+ *
+ * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
+ * Jira tracker.
+ */
+
+import { after, afterEach, before, describe, test } from 'node:test';
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
+import type { OutboundHints } from '../../platform/outbound';
+import type { SessionKey } from '../../sessionKey';
+import type { DisplayVerbosityMode, ThinkingEvent, ToolResultEvent } from '../../types';
+import { getDefaultDisplayPrefs } from '../../utils/displayVerbosity';
+import { resolveOpenCodeV2Binary } from './binary';
+import { startOpenCodeV2Server, type OpenCodeV2Server } from './server';
+
+const binary = resolveOpenCodeV2Binary();
+const turnTimeoutMs = 180_000;
+const waitStepMs = 50;
+/** Longer than every batch window of the rendering. */
+const quietMs = 1_000;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+interface TopicRecord {
+  outputs: Array<{ text: string; meta: OutboundHints }>;
+  statuses: string[];
+  thinking: ThinkingEvent[];
+  toolResults: ToolResultEvent[];
+  errors: string[];
+}
+
+describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.skipReason, timeout: 15 * 60_000 }, () => {
+  const key = { platform: 'telegram', space: '-1001111111111', thread: '7' } as const;
+  const otherKey = { platform: 'telegram', space: '-1001111111111', thread: '8' } as const;
+  let server: OpenCodeV2Server;
+  let adapter: OpenCodeV2Adapter;
+  let folder: string;
+  let subagentMode: DisplayVerbosityMode;
+  const topics = new Map<string, TopicRecord>();
+
+  const topic = (of: SessionKey = key): TopicRecord => {
+    let record = topics.get(of.thread);
+    if (!record) {
+      record = { outputs: [], statuses: [], thinking: [], toolResults: [], errors: [] };
+      topics.set(of.thread, record);
+    }
+    return record;
+  };
+  const texts = (of: SessionKey = key) => topic(of).outputs.map((output) => output.text);
+
+  async function waitUntil(check: () => boolean, label: string): Promise<void> {
+    const deadline = Date.now() + turnTimeoutMs;
+    while (!check()) {
+      if (Date.now() > deadline) assert.fail(`did not happen: ${label}; outputs ${JSON.stringify(texts())}, statuses ${JSON.stringify(topic().statuses)}\n${server.log().slice(-2000)}`);
+      await sleep(waitStepMs);
+    }
+  }
+
+  /** The turn of the topic is over and everything of it has been posted. */
+  async function waitForTurnEnd(of: SessionKey = key): Promise<void> {
+    await waitUntil(() => !adapter.checkIsBusy(of), 'the turn ends');
+    await sleep(quietMs);
+  }
+
+  before(async () => {
+    // The binary asks for nothing by default; one rule that asks proves the answer.
+    server = await startOpenCodeV2Server({
+      binaryPath: binary.binaryPath ?? '',
+      config: { permissions: [{ action: 'external_directory', resource: '*', effect: 'ask' }] },
+    });
+    folder = server.projects[0];
+    fs.writeFileSync(path.join(folder, 'a.txt'), 'the content of a\n');
+    fs.writeFileSync(path.join(server.root, 'outside.txt'), 'the content outside\n');
+    adapter = new OpenCodeV2Adapter({ externalUrl: server.baseUrl, env: { OPENCODE_PASSWORD: server.password } });
+    adapter.setDisplayPrefsReader(() => ({ ...getDefaultDisplayPrefs(), subagent: subagentMode }));
+    adapter.on('output', (of: SessionKey, text: string, meta: OutboundHints) => topic(of).outputs.push({ text, meta }));
+    adapter.on('status', (of: SessionKey, text: string) => topic(of).statuses.push(text));
+    adapter.on('thinking', (of: SessionKey, event: ThinkingEvent) => topic(of).thinking.push(event));
+    adapter.on('toolResult', (of: SessionKey, event: ToolResultEvent) => topic(of).toolResults.push(event));
+    adapter.on('error', (of: SessionKey, error: Error) => topic(of).errors.push(error.message));
+  });
+
+  afterEach(async () => {
+    await adapter?.stopSessionAndWait(key);
+    await adapter?.stopSessionAndWait(otherKey);
+    topics.clear();
+  });
+
+  after(async () => {
+    await server?.stop();
+  });
+
+  async function start(of: SessionKey = key): Promise<void> {
+    subagentMode = 'short';
+    await adapter.startSession(of, folder);
+  }
+
+  test('thinking and text reach the topic, each once', async () => {
+    await start();
+    server.model.enqueue({ kind: 'text', reasoning: 'Let me think about it.', text: 'Hello there, this is the answer.', chunks: 3, delayMs: 50 });
+    adapter.sendInput(key, 'say hello');
+    await waitForTurnEnd();
+    assert.equal(texts().join(''), 'Hello there, this is the answer.');
+    assert.equal(topic().outputs.at(-1)?.meta.isFinal, true);
+    assert.deepEqual(topic().thinking.filter((event) => event.phase === 'done').map((event) => event.text), ['Let me think about it.']);
+    assert.equal(adapter.checkHasUnconsumedInput(key), false);
+    assert.deepEqual(topic().errors, []);
+  });
+
+  test('a tool shows its line and its result; a failed one names its error', async () => {
+    await start();
+    // Lines that follow each other quickly replace one another, so the failure is the last call.
+    server.model.enqueue(
+      { kind: 'toolCall', text: 'Reading it.', name: 'read', input: { path: 'a.txt' } },
+      { kind: 'toolCall', name: 'shell', input: { command: 'echo hi; false', description: 'Say hi' } },
+      { kind: 'toolCall', name: 'read', input: { path: 'missing.txt' } },
+      { kind: 'text', text: 'All done.' },
+    );
+    adapter.sendInput(key, 'read the files');
+    await waitForTurnEnd();
+    assert.deepEqual(texts(), ['Reading it.', 'All done.']);
+    assert.ok(topic().statuses.some((status) => status.startsWith('❌ read')), JSON.stringify(topic().statuses));
+    const read = topic().toolResults.find((result) => result.tool === 'read');
+    assert.equal(read?.title, 'a.txt');
+    assert.match(read?.output ?? '', /the content of a/);
+    const shell = topic().toolResults.find((result) => result.tool === 'shell');
+    assert.equal(shell?.title, 'Say hi');
+    assert.match(shell?.output ?? '', /hi/);
+    assert.match(shell?.output ?? '', /Exit code: 1/);
+  });
+
+  test('a permission the server asks is allowed, and the tool runs', async () => {
+    await start();
+    server.model.enqueue(
+      { kind: 'toolCall', name: 'read', input: { path: path.join(server.root, 'outside.txt') } },
+      { kind: 'text', text: 'Read outside.' },
+    );
+    const from = server.events.events.length;
+    adapter.sendInput(key, 'read outside');
+    await waitForTurnEnd();
+    const seen = server.events.events.slice(from).map((event) => event.type);
+    assert.ok(seen.includes('permission.asked'), 'the server asked');
+    assert.match(topic().toolResults[0]?.output ?? '', /the content outside/);
+    assert.deepEqual(texts(), ['Read outside.']);
+  });
+
+  test('a retried provider error posts nothing; a refused request posts one error line', async () => {
+    await start();
+    server.model.enqueue(
+      { kind: 'error', status: 500, body: { error: { message: 'boom', type: 'server_error' } } },
+      { kind: 'text', text: 'after the retry' },
+    );
+    adapter.sendInput(key, 'retry please');
+    await waitForTurnEnd();
+    assert.deepEqual(texts(), ['after the retry']);
+    server.model.enqueue({ kind: 'error', status: 400, body: { error: { message: 'bad request here', type: 'invalid_request_error' } } });
+    adapter.sendInput(key, 'refused please');
+    await waitForTurnEnd();
+    assert.equal(texts().length, 2);
+    assert.match(texts()[1], /^OpenCode error: .*bad request here/);
+  });
+
+  test('an interrupt ends the turn with no error line, and the next prompt runs', async () => {
+    await start();
+    server.model.enqueue({ kind: 'hang', text: 'partial words ' });
+    adapter.sendInput(key, 'hang');
+    await waitUntil(() => texts().join('').includes('partial words'), 'the first words');
+    assert.equal(adapter.checkIsBusy(key), true);
+    adapter.sendEscape(key);
+    await waitForTurnEnd();
+    assert.equal(texts().join('').trim(), 'partial words');
+    server.model.enqueue({ kind: 'text', text: 'still here' });
+    adapter.sendInput(key, 'are you there');
+    await waitForTurnEnd();
+    assert.equal(texts().at(-1), 'still here');
+  });
+
+  test('two topics of one folder each get only their own turn', async () => {
+    await start();
+    await start(otherKey);
+    assert.notEqual(adapter.getOpenCodeSessionId(key), adapter.getOpenCodeSessionId(otherKey));
+    server.model.enqueue({ kind: 'text', text: 'answer of the first' });
+    adapter.sendInput(key, 'first');
+    await waitForTurnEnd();
+    server.model.enqueue({ kind: 'text', text: 'answer of the second' });
+    adapter.sendInput(otherKey, 'second');
+    await waitForTurnEnd(otherKey);
+    assert.deepEqual(texts(), ['answer of the first']);
+    assert.deepEqual(texts(otherKey), ['answer of the second']);
+  });
+
+  test('a sub-agent keeps the topic busy, and its text shows under /subagent full', async () => {
+    await start();
+    subagentMode = 'full';
+    // The sub-agent runs beside the turn that started it: the model answers by what each request carries.
+    const answers = [
+      { kind: 'toolCall' as const, name: 'subagent', input: { agent: 'general', description: 'child job', prompt: 'say the child words' } },
+      { kind: 'text' as const, text: 'the same words for whoever asks', delayMs: 100 },
+    ];
+    server.model.enqueue(...answers, { kind: 'text', text: 'the same words for whoever asks' }, { kind: 'text', text: 'the same words for whoever asks' });
+    adapter.sendInput(key, 'delegate it');
+    await waitUntil(() => topic().outputs.some((output) => output.meta.isSubagent), 'the sub-agent\'s text');
+    await waitForTurnEnd();
+    assert.ok(topic().statuses.some((status) => status.includes('child job')), JSON.stringify(topic().statuses));
+    assert.deepEqual(texts(), texts().map(() => 'the same words for whoever asks'));
+    assert.ok(topic().outputs.some((output) => !output.meta.isSubagent), 'the parent\'s own answer');
+  });
+});

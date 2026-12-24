@@ -5,7 +5,7 @@
  *
  *   • every request is CAPTURED whole — path, headers (the credential included), parsed body — so a test asserts on what the
  *     server really sent (system prompt, tools, history, compaction input), never on what the script answered;
- *   • a primary call takes the next scripted turn from the queue ({@link ScriptedModelServer.enqueue}): text, a tool call, an
+ *   • a primary call takes the next scripted turn from the queue ({@link ScriptedModelServer.enqueue}): text (with or without reasoning), a tool call, an
  *     HTTP error (a limit, a refused request), or a stream that hangs until released (an interrupt, a dropped turn);
  *   • the server's own side calls are answered by themselves, so a script never has to make room for them: the session title (the
  *     "You name conversations" request) gets a fixed title, a compaction (its last message carries a summary prompt, OpenCode's or
@@ -30,6 +30,8 @@ export type ScriptedTurn =
   | {
       kind: 'text';
       text: string;
+      /** The model's reasoning summary, streamed before the text. */
+      reasoning?: string;
       /** The text arrives in this many deltas (default 1). */
       chunks?: number;
       /** Pause between deltas. */
@@ -329,12 +331,21 @@ async function playTurn(turn: ScriptedTurn, responseId: string, response: http.S
     }
     send({ type: 'response.output_item.done', item: { type: 'message', id: messageId, content: [{ type: 'output_text', text }] } });
   };
+  const sayReasoning = (text: string) => {
+    const item = { type: 'reasoning', id: `${responseId}_rs` };
+    send({ type: 'response.output_item.added', item });
+    send({ type: 'response.reasoning_summary_part.added', item_id: item.id, summary_index: 0 });
+    send({ type: 'response.reasoning_summary_text.delta', item_id: item.id, summary_index: 0, delta: text });
+    send({ type: 'response.reasoning_summary_part.done', item_id: item.id, summary_index: 0 });
+    send({ type: 'response.output_item.done', item: { ...item, summary: [{ type: 'summary_text', text }] } });
+  };
   const complete = (usage?: ScriptedUsage) => {
     send({ type: 'response.completed', response: { id: responseId, usage: formatUsage(usage) } });
     response.end('data: [DONE]\n\n');
   };
 
   if (turn.kind === 'text') {
+    if (turn.reasoning) sayReasoning(turn.reasoning);
     await sayText(turn.text, turn.chunks, turn.delayMs);
     complete(turn.usage);
     return;
