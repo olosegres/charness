@@ -1,0 +1,263 @@
+/**
+ * @description Compaction on an instance moved to OpenCode 2, at PROCESS level (`openCodeE2e/openCodeV2FlowKit.ts`): the fake
+ * OpenCode 2 takes the Charness plugin's calls and the flow plays each compaction out as the server does (the item taken from
+ * the inbox, the summary streamed in pieces that cut lines and markers, the history message, the end). The OpenCode 1 runs
+ * are `compactionInstructionGapsOpenCodeE2e`, `skillsRestoreOpenCodeE2e` and the `/compact` failure of `openCodeModelTurnE2e`;
+ * what the plugin itself puts into the model's requests is covered by its live tests. One flow, in order:
+ *
+ *   boot → a topic bound to a folder runs a conversation with one turn
+ *   → summary HIDDEN, `/compact`: the start notice, the completion line and then the self-review section alone
+ *   → summary HIDDEN, the server compacts by itself mid-turn: the section once, the agent's words before and after it
+ *   → summary SHOWN, `/compact`: the stream whole, with no marker, no skills block, the section in one message
+ *   → `/compact_self_review off`, then on: the plugin is told, and the section is left out, then posted again
+ *   → a turn fails, then `/compact` fails the same way: asked three times, its failure posted once beside the turn's
+ *   → the plugin notes a skill given twice: with the operator's line on, ONE silent line at the turn's end
+ *
+ * Nothing leaves the machine.
+ */
+
+/** Test case: N/A — Charness has no Jira tracker. */
+
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { enDict } from '../i18n/en';
+import { instanceSettingsFileName } from '../instanceSettings';
+import {
+  compactionGapsEndMarker,
+  compactionGapsStartMarker,
+  compactionSkillsBlockEndMarker,
+  compactionSkillsBlockStartMarker,
+} from '../opencodePlugin/compactionGuidance';
+import { OpenCodeV2Flow } from './openCodeE2e/openCodeV2FlowKit';
+import type { TopicDriver } from './telegramE2e/topicDriver';
+
+const threadId = 186;
+const folder = 'ocv2-compaction';
+const summaryBody = 'FAKE-SUMMARY-BODY: the refactor is half done.';
+const checklistLine = '2. run the suite';
+const sectionText = '1. Mistake (repeated): pushed without asking. Change: add a never-push-without-permission rule to CLAUDE.md.';
+const skillName = 'fake-review-skill';
+const failureReason = 'FAKE-FAILURE: the provider refused this request';
+const summary = [
+  '## Goals',
+  summaryBody,
+  compactionSkillsBlockStartMarker,
+  skillName,
+  compactionSkillsBlockEndMarker,
+  compactionGapsStartMarker,
+  sectionText,
+  compactionGapsEndMarker,
+  '1. load the skills',
+  checklistLine,
+].join('\n');
+const sectionMessage = `${enDict['compact.selfReviewHeader']}\n\n${sectionText}`;
+
+const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2compact-', folders: [folder] });
+let topic: TopicDriver;
+let sessionId = '';
+let serverCompactionCount = 0;
+
+const listCompactionCalls = () => flow.fake.plugin.calls.filter((call) => call.method === 'compact');
+const listToldSelfReviewOff = () => flow.fake.plugin.calls.filter((call) => call.method === 'setSessionFlags').map((call) => call.input.selfReviewOff);
+const getNewestMessageId = () => topic.listMessages().at(-1)?.message_id ?? 0;
+const listTextsAfter = (messageId: number) => topic.listMessages().filter((message) => message.message_id > messageId).map((message) => message.text);
+/** A marker as it is, or HTML-escaped by the bot's formatting. */
+const hasMarker = (text: string) => text.includes('<<<') || text.includes('&lt;&lt;&lt;');
+
+/** The summary cut in the middle of its lines and markers, as a model streams it. */
+function cutSummary(): string[] {
+  const cuts = [summaryBody, compactionSkillsBlockStartMarker, skillName, compactionGapsStartMarker, sectionText.slice(0, 20), compactionGapsEndMarker]
+    .map((part) => summary.indexOf(part) + Math.floor(part.length / 2));
+  return [...cuts, summary.length].map((cut, index) => summary.slice(index === 0 ? 0 : cuts[index - 1], cut));
+}
+
+function emit(type: string, data: Record<string, unknown> = {}): void {
+  flow.fake.emit(type, { sessionID: sessionId, ...data });
+}
+
+function setHistoryMessage(id: string, status: string, fields: Record<string, unknown> = {}): void {
+  const others = (flow.fake.messages.get(sessionId) ?? []).filter((message) => message.id !== id);
+  flow.fake.messages.set(sessionId, [...others, { id, type: 'compaction', status, time: { created: Date.now() }, ...fields }]);
+}
+
+/** The summary as it is written, and its end. */
+function streamSummary(id: string, reason: 'manual' | 'auto'): void {
+  for (const piece of cutSummary()) emit('session.compaction.delta', { text: piece });
+  setHistoryMessage(id, 'completed', { summary });
+  emit('session.compaction.ended', { reason, text: summary });
+}
+
+/** The server takes the compaction the bot asked for into a turn of its own; resolves with its id. */
+async function takeCompaction(callsBefore: number): Promise<string> {
+  await flow.waitFor('the compaction to be asked for', () => listCompactionCalls().length > callsBefore);
+  const id = String(listCompactionCalls()[callsBefore].input.id);
+  flow.fake.inbox.splice(flow.fake.inbox.findIndex((item) => item.id === id), 1);
+  flow.startTurn(sessionId);
+  emit('session.inbox.delivered', { inboxID: id });
+  setHistoryMessage(id, 'running');
+  emit('session.compaction.started', { reason: 'manual', inputID: id });
+  return id;
+}
+
+async function runCompact(): Promise<void> {
+  const callsBefore = listCompactionCalls().length;
+  flow.fakeTelegram.pushOperatorMessage(threadId, '/compact');
+  streamSummary(await takeCompaction(callsBefore), 'manual');
+  await flow.endTurn(sessionId);
+}
+
+/** The server's own compaction, inside a running turn. */
+function runServerCompaction(): void {
+  serverCompactionCount += 1;
+  emit('session.compaction.started', { reason: 'auto' });
+  streamSummary(`msg_server_compaction_${serverCompactionCount}`, 'auto');
+}
+
+/** A picker that changes nothing, answered after every send queued before it (sends are first come, first served). */
+async function waitForSendsToDrain(): Promise<void> {
+  await topic.sendAndAwaitReply('/compact_summary', enDict['compactSummary.title'].split('{state}')[0]);
+}
+
+async function setSwitch(command: 'compact_summary' | 'compact_self_review', isOn: boolean): Promise<void> {
+  const key = command === 'compact_summary' ? 'compactSummary' : 'compactSelfReview';
+  const state = enDict[isOn ? `${key}.on` : `${key}.off`];
+  await topic.sendAndAwaitReply(`/${command} ${isOn ? 'on' : 'off'}`, enDict[`${key}.setThisTopic`].replace('{state}', state));
+}
+
+async function runTurn(text: string): Promise<void> {
+  await flow.beginTurn(threadId, `${text} a message`);
+  flow.say(sessionId, `msg_${text}`, `Done with ${text}.`);
+  await topic.waitForMessage(`the answer to ${text}`, (message) => message.text.includes(`Done with ${text}.`));
+  await flow.endTurn(sessionId);
+}
+
+describe('Compaction on OpenCode 2, end to end', () => {
+  before(async () => {
+    await flow.setUp();
+    topic = flow.createDriver(threadId);
+  });
+
+  after(() => flow.tearDown());
+
+  it('boots, binds the topic and runs a turn', async () => {
+    await flow.boot();
+    await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
+    await topic.sendAndAwaitReply('/opencode', 'ready in');
+    await flow.waitFor('the conversation', () => flow.listSessionIds(folder).length === 1);
+    [sessionId] = flow.listSessionIds(folder);
+    await runTurn('OC-1');
+    assert.deepEqual(listToldSelfReviewOff(), [false], 'the plugin is told the setting of a new conversation');
+  });
+
+  it('summary HIDDEN, /compact: the notices, then the self-review section ALONE', async () => {
+    const before = getNewestMessageId();
+    await runCompact();
+    await topic.waitForMessage('the section', (message) => message.message_id > before && message.text === sectionMessage);
+    await waitForSendsToDrain();
+
+    const texts = listTextsAfter(before);
+    const startedAt = texts.indexOf(enDict['compact.started']);
+    const doneAt = texts.findIndex((text) => text.startsWith('✅'));
+    assert.ok(startedAt >= 0 && doneAt > startedAt && texts.indexOf(sectionMessage) > doneAt, `the start notice, the completion line, the section: ${JSON.stringify(texts)}`);
+    assert.equal(texts.filter((text) => text.includes(sectionText)).length, 1, 'once');
+    assert.ok(!texts.some((text) => text.includes(summaryBody) || text.includes(checklistLine) || hasMarker(text)), `the summary stays hidden: ${JSON.stringify(texts)}`);
+  });
+
+  it('summary HIDDEN, the server compacts by itself mid-turn: the section once, the agent\'s words around it', async () => {
+    const before = getNewestMessageId();
+    await flow.beginTurn(threadId, 'OC-2 a long task');
+    flow.say(sessionId, 'msg_OC-2_a', 'Words before the compaction.');
+    runServerCompaction();
+    flow.say(sessionId, 'msg_OC-2_b', 'Words after the compaction.');
+    await topic.waitForMessage('the words after it', (message) => message.message_id > before && message.text.includes('Words after the compaction.'));
+    await flow.endTurn(sessionId);
+    await topic.waitForMessage('the section', (message) => message.message_id > before && message.text.includes(sectionText));
+    await waitForSendsToDrain();
+
+    const texts = listTextsAfter(before);
+    assert.ok(texts.some((text) => text.includes('Words before the compaction.')), JSON.stringify(texts));
+    assert.deepEqual(texts.filter((text) => text.includes(sectionText)), [sectionMessage]);
+    assert.ok(!texts.some((text) => text.includes(summaryBody) || hasMarker(text)), `the summary stays hidden: ${JSON.stringify(texts)}`);
+  });
+
+  it('summary SHOWN, /compact: the stream whole, with no marker and no skills block, the section in one message', async () => {
+    await setSwitch('compact_summary', true);
+    const before = getNewestMessageId();
+    await runCompact();
+    await topic.waitForMessage('the end of the summary', (message) => message.message_id > before && message.text.includes(checklistLine));
+    await waitForSendsToDrain();
+
+    const texts = listTextsAfter(before);
+    const shown = texts.join('\n');
+    assert.ok(shown.includes(summaryBody), shown);
+    assert.ok(shown.includes(`${enDict['compact.selfReviewHeader']}\n${sectionText}`), `the section under its header: ${shown}`);
+    assert.ok(!hasMarker(shown) && !shown.includes(skillName), `no marker and no skills block: ${shown}`);
+    assert.equal(texts.filter((text) => text.includes(sectionText)).length, 1);
+    await setSwitch('compact_summary', false);
+  });
+
+  it('/compact_self_review off and on: the plugin is told, and the section is left out, then posted again', async () => {
+    await setSwitch('compact_self_review', false);
+    await flow.waitFor('the plugin to be told', () => listToldSelfReviewOff().at(-1) === true);
+    const before = getNewestMessageId();
+    await runCompact();
+    await topic.waitForMessage('the completion line', (message) => message.message_id > before && message.text.startsWith('✅'));
+    await flow.beginTurn(threadId, 'OC-3 a long task');
+    flow.say(sessionId, 'msg_OC-3_a', 'Working on OC-3.');
+    runServerCompaction();
+    await flow.endTurn(sessionId);
+    await waitForSendsToDrain();
+    assert.deepEqual(listTextsAfter(before).filter((text) => text.includes(sectionText)), [], 'although the fake\'s summaries hold a section');
+
+    await setSwitch('compact_self_review', true);
+    await flow.waitFor('the plugin to be told again', () => listToldSelfReviewOff().at(-1) === false);
+    const onBefore = getNewestMessageId();
+    await runCompact();
+    await topic.waitForMessage('the section', (message) => message.message_id > onBefore && message.text === sectionMessage);
+  });
+
+  it('/compact that fails the way the turn before it did: asked three times, posted once beside the turn\'s failure', async () => {
+    const error = { type: 'provider.unknown', message: failureReason };
+    const before = getNewestMessageId();
+    await flow.beginTurn(threadId, 'OC-4 a message');
+    await flow.endTurn(sessionId, 'failed', error);
+    await topic.waitForMessage('the turn\'s failure', (message) => message.message_id > before && message.text.includes(failureReason));
+
+    const callsBefore = listCompactionCalls().length;
+    flow.fakeTelegram.pushOperatorMessage(threadId, '/compact');
+    for (const attempt of [0, 1, 2]) {
+      const id = await takeCompaction(callsBefore + attempt);
+      setHistoryMessage(id, 'failed', { error });
+      emit('session.compaction.failed', { reason: 'manual', inputID: id, error });
+      await flow.endTurn(sessionId, 'failed', error);
+    }
+    const failureLine = enDict['compact.failed'].replace('{reason}', failureReason);
+    await topic.waitForMessage('the compaction\'s failure', (message) => message.message_id > before && message.text === failureLine);
+    await waitForSendsToDrain();
+
+    const failures = listTextsAfter(before).filter((text) => text.includes(failureReason));
+    assert.equal(failures.length, 2, `the turn's and the compaction's: ${JSON.stringify(failures)}`);
+    assert.equal(listCompactionCalls().length, callsBefore + 3);
+    assert.equal(new Set(listCompactionCalls().slice(callsBefore).map((call) => call.input.id)).size, 3, 'each attempt under its own id');
+  });
+
+  it('a skill given twice: with the operator\'s line on, ONE silent line at the turn\'s end', async () => {
+    const noticeStart = enDict['compact.skillsGivenTwiceNoticeOne'].split('{skills}')[0];
+    const listNotices = () => topic.listMessages().filter((message) => message.text.startsWith(noticeStart));
+    const settingsPath = path.join(path.dirname(flow.getLayout().envFile), instanceSettingsFileName);
+    const settings = fs.existsSync(settingsPath) ? JSON.parse(fs.readFileSync(settingsPath, 'utf8')) : {};
+    fs.writeFileSync(settingsPath, JSON.stringify({ ...settings, compaction: { ...settings.compaction, skillsGivenTwiceAlert: true } }));
+    assert.deepEqual(listNotices(), []);
+
+    flow.fake.plugin.skillsNotes.set(sessionId, { summaryId: 'msg_server_compaction_note', skills: [{ name: skillName, chars: 4_000 }] });
+    await runTurn('OC-5');
+    const notice = await topic.waitForMessage('the line', (message) => message.text.startsWith(noticeStart));
+    assert.ok(notice.text.startsWith(`${noticeStart}${skillName} — about `), notice.text);
+    assert.equal(notice.isSilent, true);
+    await runTurn('OC-6');
+    await waitForSendsToDrain();
+    assert.equal(listNotices().length, 1, 'once');
+  });
+});
