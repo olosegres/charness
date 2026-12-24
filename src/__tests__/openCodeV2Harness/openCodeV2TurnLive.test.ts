@@ -3,8 +3,9 @@
  * operator's own server: the topic gets the thinking, the text, the tool lines and results (a failed tool and a non-zero exit too)
  * and nothing twice; a permission the server asks is allowed and the tool runs; a provider error the server retries posts nothing
  * and a refused request posts one error line; an interrupt ends the turn without a line; two topics of one folder each get only
- * their own; a sub-agent keeps the topic busy and its text shows under `/subagent full`; an answer under way while the bot
- * restarts or its stream drops is shown whole and once, and a turn that ends while a reconnect is being read stays ended.
+ * their own; a sub-agent keeps the topic busy and its text shows under `/subagent full`; an answer under way goes on after a
+ * dropped stream with no word lost or twice, also when the provider then breaks it off, and is posted whole again by a restarted
+ * bot; a turn that ends while a reconnect is being read stays ended.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -229,6 +230,22 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     await waitForTurnEnd();
     assert.equal(texts().join(''), slowAnswer);
     assert.ok(texts().length > 1, 'the head was shown as it came');
+  });
+
+  // The words held after the drop come only with the text's end, so the server must send that end for a text it could not finish.
+  test('the stream drops and then the provider breaks the answer off: every word it said is shown, then the error', async () => {
+    await start();
+    server.model.enqueue({
+      ...slowTurn,
+      kind: 'cut',
+      lastChunk: { type: 'response.failed', response: { id: 'cut', error: { code: 'invalid_prompt', message: 'refused in the middle' } } },
+    });
+    adapter.sendInput(key, 'break off');
+    await waitUntil(() => texts().length > 0, 'the first words');
+    adapter['eventStream']?.['controller']?.abort();
+    await waitForTurnEnd();
+    assert.equal(texts().slice(0, -1).join(''), slowAnswer);
+    assert.match(texts().at(-1) ?? '', /^OpenCode error: .*refused in the middle/);
   });
 
   test('a turn that ends while the bot reads what runs after a reconnect stays ended', async (context) => {

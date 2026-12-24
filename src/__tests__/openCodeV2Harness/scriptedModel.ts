@@ -59,6 +59,15 @@ export type ScriptedTurn =
       delayMs?: number;
     }
   | {
+      /** Says some words, then the provider breaks the answer off, the text item still open. */
+      kind: 'cut';
+      text: string;
+      chunks?: number;
+      delayMs?: number;
+      /** The last chunk of the stream (the provider's error), or none: the connection is closed. */
+      lastChunk: Record<string, unknown> | null;
+    }
+  | {
       /** Starts a text stream and stops sending until {@link ScriptedModelServer.releaseHanging} or the client goes away. */
       kind: 'hang';
       text?: string;
@@ -312,6 +321,8 @@ function splitText(text: string, chunks: number): string[] {
   return parts;
 }
 
+/** Long enough for what was written to reach the server. */
+const cutPauseMs = 100;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** @description Write one scripted turn as a Responses SSE stream (or an HTTP error). */
@@ -360,6 +371,22 @@ async function playTurn(turn: ScriptedTurn, responseId: string, response: http.S
     send({ type: 'response.output_item.added', item: { ...item, arguments: '' } });
     send({ type: 'response.output_item.done', item });
     complete(turn.usage);
+    return;
+  }
+  if (turn.kind === 'cut') {
+    send({ type: 'response.output_item.added', item: { type: 'message', id: messageId } });
+    for (const [index, delta] of splitText(turn.text, turn.chunks ?? 1).entries()) {
+      if (index > 0 && turn.delayMs) await sleep(turn.delayMs);
+      send({ type: 'response.output_text.delta', item_id: messageId, delta });
+    }
+    if (turn.lastChunk === null) {
+      // The words must have left before the connection goes.
+      await sleep(cutPauseMs);
+      response.destroy();
+      return;
+    }
+    send(turn.lastChunk);
+    response.end();
     return;
   }
   // hang: some text, then nothing until released or the client goes away.

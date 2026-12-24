@@ -101,7 +101,8 @@ Modules ready for the next parts, not wired yet:
 - A turn: `session.inbox.delivered` (the bot's id) → steps with their text, reasoning and tool parts →
   `session.execution.succeeded | failed | interrupted`, the only end of a turn (`session.status` and `session.idle` are declared and
   never sent). A text and a thought are announced (`session.text.started`, `session.reasoning.started`, with an `ordinal` in their
-  message) before their first words; their `ended` carries the whole part, also when an interrupt cut it short.
+  message) before their first words; their `ended` carries the whole part, also when an interrupt cut it short. A text that the
+  provider breaks off (an error in the stream, a lost connection) gets its `ended` with every word so far too, before `step.failed`.
 - A sub-agent runs in the background: the `subagent` tool returns at once, the parent's execution ends, and the child's end puts its
   result into the parent's inbox, which starts another execution. The child is a session with `parentID`.
 - `POST …/interrupt?resume=false` ends the execution and answers `{interrupted}`: `false` when none ran, and then no end follows. A
