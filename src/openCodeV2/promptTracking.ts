@@ -15,6 +15,7 @@
  */
 
 import type { OpenCodeV2Message } from './client';
+import { getOpenCodeV2MessageModel } from './history';
 import { readStructuredError, type OpenCodeV2StructuredError } from './events';
 
 /** One thing the bot sent into a session, as saved for the topic. */
@@ -49,8 +50,8 @@ export type OpenCodePromptAction =
   | { kind: 'keep' }
   /** POST it again with the SAME id; `isResumed: false` starts no turn. */
   | { kind: 'post'; isResumed: boolean }
-  /** Its turn ended with the message `endId`; `hasStep`: the model answered after it. */
-  | { kind: 'over'; endId: string; outcome: OpenCodeTurnOutcome; error: OpenCodeV2StructuredError | null; hasStep: boolean }
+  /** Its turn ended with the message `endId`; `hasStep`: the model answered after it; `model`: the one its last call was made on. */
+  | { kind: 'over'; endId: string; outcome: OpenCodeTurnOutcome; error: OpenCodeV2StructuredError | null; hasStep: boolean; model: string | null }
   /** The server died in its turn: nothing resumes it. */
   | { kind: 'lost' };
 
@@ -82,11 +83,13 @@ export function getOpenCodePromptAction(record: OpenCodePromptRecord, view: Open
   while (endPosition >= 0 && newer[endPosition].type !== 'idle') endPosition -= 1;
   if (endPosition < 0) return { kind: 'lost' };
   const end = newer[endPosition];
+  const lastStep = newer.slice(endPosition + 1).find((message) => message.type === 'assistant');
   return {
     kind: 'over',
     endId: end.id,
     outcome: getOutcome(end.outcome),
     error: readStructuredError(end.error),
-    hasStep: newer.slice(endPosition + 1).some((message) => message.type === 'assistant'),
+    hasStep: lastStep !== undefined,
+    model: lastStep ? getOpenCodeV2MessageModel(lastStep) : null,
   };
 }

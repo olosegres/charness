@@ -1457,6 +1457,27 @@ describe('a turn on OpenCode 2', () => {
     assert.deepEqual(failures.apiErrors, [{ kind: 'transient' }]);
   });
 
+  for (const { title, refused, expected } of [
+    { title: 'the model the topic is on is its limit, whatever the call before ran on', refused: 'gemini-2.5-pro', expected: 'usageLimit' },
+    { title: 'the model the topic has left brings a retry on the new one', refused: 'gpt-5.4', expected: 'transient' },
+  ] as const) {
+    test(`a limit found in the history: that of ${title}`, async () => {
+      const models = [{ providerID: 'openai', id: 'gpt-5.4' }, { providerID: 'google', id: 'gemini-2.5-pro' }];
+      fake.setModels(models);
+      adapter = createAdapter();
+      const sessionId = await startWork();
+      const failures = watchFailures();
+      // The last call heard of ran on the other one of the two.
+      step(sessionId, 'msg_heard', 'session.step.started', { model: models.find((model) => model.id !== refused) });
+      await waitUntil(() => typeof adapter['sessions'].values().next().value?.stepModel === 'string', 'a call is heard');
+      assert.equal(await adapter.setModel(key, 'google/gemini-2.5-pro'), null);
+      store(sessionId, { ...assistant('msg_refused', [], null), model: models.find((model) => model.id === refused) }, { ...idle('msg_end1', 'failed'), error: quota });
+      fake.activeSessionIds.delete(sessionId);
+      await reconnectAndSettle(sessionId);
+      assert.deepEqual(failures.apiErrors.map((error) => error.kind), [expected]);
+    });
+  }
+
   test('a hand-over to another agent carries what the model has not read, a note apart, and the server does not keep it', async () => {
     adapter = createAdapter();
     const sessionId = await startWorkWithWaiting();
@@ -1653,6 +1674,31 @@ describe('a turn on OpenCode 2', () => {
     assert.deepEqual(getSaved().map((entry) => entry.messageId), ['msg_good']);
     await sleep(fewRetriesMs);
     assert.equal(getPosts(sessionId).filter((post) => post.id === 'msg_bad').length, 1, 'not tried again');
+  });
+
+  test('a failure heard while the checks after a reconnect still fail is not told again from the history; an earlier one is', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'work');
+    adapter.sendInput(key, 'next');
+    await waitUntil(() => fake.inbox.length === 2, 'the messages');
+    const [first, second] = getSaved();
+    const endFailure = failCalls(permissionRoute, 500);
+    await reconnect(sessionId);
+    // In the gap: the first turn failed, and the next message was taken into another.
+    fake.activeSessionIds.add(sessionId);
+    fake.inbox.length = 0;
+    store(sessionId, userMessage(first.messageId, 'work'), idle('msg_end1', 'failed', { type: 'provider.error', message: 'the first failure' }), userMessage(second.messageId, 'next'));
+    const heard = { type: 'provider.error', message: 'the second failure' };
+    endTurn(sessionId, 'failed', { error: heard });
+    store(sessionId, idle('msg_end2', 'failed', heard));
+    const countLines = (words: string) => getTexts().filter((text) => text.includes(words)).length;
+    await waitUntil(() => countLines('the second failure') === 1, 'the failure is told as it is heard');
+    endFailure();
+    await waitUntil(() => getSaved().length === 0, 'the check goes through');
+    await sleep(quietMs);
+    assert.equal(countLines('the second failure'), 1);
+    assert.equal(countLines('the first failure'), 1);
   });
 
   test('a check that fails after a server died is made again: what was lost is told once, and the next prompt waits for it', async () => {

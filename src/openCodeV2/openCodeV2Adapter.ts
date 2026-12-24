@@ -156,6 +156,11 @@ interface OpenCodeV2Session {
   resyncFailureCount: number;
   /** A turn was found cut with its server and the topic has not been told yet. */
   isReplyLost: boolean;
+  /**
+   * The message of the newest failure told as it was heard since the stream last dropped: until the saved inputs were checked,
+   * the history still shows that failure as one the topic may have missed.
+   */
+  heardFailure: string | null;
   /** When the bot came back to the conversation, until its history was read: what is older is the recap's to tell. */
   cameBackAt: number | null;
   subagents: OpenCodeV2Subagents;
@@ -195,6 +200,11 @@ function getModelNotFoundNotice(model: string): string {
 function getStatedReset(error: OpenCodeV2StructuredError, resetAt: number | undefined, now: number): number | undefined {
   const isShortPause = error.retryAfterMs !== undefined && resetAt !== undefined && checkIsShortStatedReset(resetAt, now);
   return isShortPause ? undefined : resetAt;
+}
+
+/** What tells one failure from another; `''` for one of an unknown shape. */
+function getFailureMessage(error: OpenCodeV2StructuredError | null): string {
+  return error?.message ?? '';
 }
 
 export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
@@ -864,6 +874,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       resyncTimer: null,
       resyncFailureCount: 0,
       isReplyLost: false,
+      heardFailure: null,
       cameBackAt: null,
       subagents: new OpenCodeV2Subagents(save),
       changedDuringResync: null,
@@ -915,7 +926,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       onEvent: (event) => this.handleEvent(event),
       onDropped: () => {
         this.forgetShellEnvironments();
-        for (const session of this.sessions.values()) session.isResyncDue = true;
+        for (const session of this.sessions.values()) {
+          session.isResyncDue = true;
+          session.heardFailure = null;
+        }
       },
       onReconnected: () => {
         // Also what was sent since the drop: the server may have been replaced once more before this connection.
@@ -1067,7 +1081,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const delivered = session.inputs.takeDelivered();
     this.endInterrupt(session);
     if (isAnswerMissing) this.emit('midTurnAnswerMissing', session.key);
-    if (event.kind === 'executionFailed' && !isLimitReported) this.reportTurnFailure(session, event.error, event.errorFields);
+    if (event.kind === 'executionFailed' && !isLimitReported) {
+      session.heardFailure = getFailureMessage(event.error);
+      this.reportTurnFailure(session, event.error, session.stepModel, event.errorFields);
+    }
     if (event.kind === 'executionSucceeded' && delivered.some((input) => !input.isNote && !input.hasStep)) this.reportNoResponse(session);
     this.startWaitingPrompts(session);
   }
@@ -1093,10 +1110,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     console.warn(`[OpenCode 2] ${keyToString(session.key)}: provider retry attempt=${event.attempt ?? '?'} (${error?.type ?? 'an error of an unknown shape'})`);
     if (error && errorClass && (errorClass.kind === 'usageLimit' || errorClass.kind === 'auth')) {
       retry.isEscalated = true;
+      session.heardFailure = getFailureMessage(error);
       this.stopTurn(session, 'a limit no retry fixes');
       // A short backoff is not the window's reset.
       const retryAt = at !== null && at > now + usageLimitDefaultMs ? at : undefined;
-      this.reportApiError(session, errorClass.kind === 'usageLimit' ? { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) ?? retryAt } : errorClass);
+      const reported = errorClass.kind === 'usageLimit' ? { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) ?? retryAt } : errorClass;
+      this.reportApiError(session, reported, session.stepModel);
       return;
     }
     const message = error?.message ?? '';
@@ -1111,8 +1130,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     })));
   }
 
-  /** A failed turn: one error line, and its class for the bot's own handling (retry, limit wait, sign-in notice). */
-  private reportTurnFailure(session: OpenCodeV2Session, error: OpenCodeV2StructuredError | null, errorFields: string[] = []): void {
+  /**
+   * A failed turn: one error line, and its class for the bot's own handling (retry, limit wait, sign-in notice). `failedModel`:
+   * see {@link reportApiError}.
+   */
+  private reportTurnFailure(session: OpenCodeV2Session, error: OpenCodeV2StructuredError | null, failedModel: string | null, errorFields: string[] = []): void {
     // Values of an error of an unknown shape are not logged: they may hold a credential.
     const logged = error ? getOpenCodeErrorLogText(error.message) : `an error of an unknown shape, its fields: ${errorFields.join(', ') || 'none'}`;
     console.error(`[OpenCode 2] ${keyToString(session.key)}: the turn failed:`, logged);
@@ -1120,26 +1142,28 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const errorClass = error ? classifyOpenCodeV2Error(error, now) : null;
     if (errorClass?.kind !== 'conversationTail') this.emit('output', session.key, `OpenCode error: ${getOpenCodeErrorMessage(error?.message ?? null)}`);
     if (!error || !errorClass) return;
-    this.reportApiError(session, errorClass.kind === 'usageLimit' ? { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) } : errorClass);
+    const reported = errorClass.kind === 'usageLimit' ? { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) } : errorClass;
+    this.reportApiError(session, reported, failedModel);
   }
 
   /**
    * Hand a failed call to the bot. After a used-up limit or a lost sign-in it decides where the topic goes on: until its next
-   * prompt nothing that waits is started, or it would run on the very model that has just refused.
+   * prompt nothing that waits is started, or it would run on the very model that has just refused. `failedModel` is the model of
+   * the failed call, as the events or the history name it; `null`, not known, is taken for the topic's.
    */
-  private reportApiError(session: OpenCodeV2Session, errorClass: AgentApiErrorClass): void {
+  private reportApiError(session: OpenCodeV2Session, errorClass: AgentApiErrorClass, failedModel: string | null): void {
     if (errorClass.kind !== 'usageLimit' && errorClass.kind !== 'auth') {
       this.emit('apiError', session.key, errorClass);
       return;
     }
     const topicModel = session.model === null ? null : getOpenCodeV2ModelLabel(session.model);
-    if (session.stepModel === null || topicModel === null || session.stepModel === topicModel) {
+    if (failedModel === null || topicModel === null || failedModel === topicModel) {
       session.inputs.parkWaiting();
       this.emit('apiError', session.key, errorClass);
       return;
     }
     // The bot would take it for a limit of the model the topic is on by now. The work goes on there: with what waits, or a retry.
-    console.log(`[OpenCode 2] ${keyToString(session.key)}: ${session.stepModel} refused, the topic is on ${topicModel} already`);
+    console.log(`[OpenCode 2] ${keyToString(session.key)}: ${failedModel} refused, the topic is on ${topicModel} already`);
     if (!session.inputs.checkIsPromptOnItsWay()) this.emit('apiError', session.key, { kind: 'transient' });
   }
 
@@ -1231,6 +1255,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       session.isResyncDue = true;
       throw error;
     }
+    session.heardFailure = null;
     session.delays.noteRecovered();
     for (const input of session.inputs.list().filter((entry) => entry.isPosted)) session.delays.settle(input);
     session.resyncFailureCount = 0;
@@ -1420,7 +1445,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           // Two prompts of one turn end with one report.
           if (reportedEndIds.has(action.endId)) break;
           reportedEndIds.add(action.endId);
-          if (action.outcome === 'failed') this.reportTurnFailure(session, action.error);
+          if (action.outcome === 'failed' && getFailureMessage(action.error) !== session.heardFailure) this.reportTurnFailure(session, action.error, action.model);
           if (action.outcome === 'succeeded' && !action.hasStep && !input.isNote) this.reportNoResponse(session);
           break;
         case 'lost':

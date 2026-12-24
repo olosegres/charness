@@ -120,6 +120,7 @@ Modules ready for the next parts, not wired yet:
 
   A check that fails anywhere is made again, after 1 s, 2 s, … 60 s, and before the next prompt; what it had found by then (a lost
   reply, a dead sub-agent) is kept and told once. What is to be posted goes last, in the order it was sent.
+  A failure heard live after a reconnect is not posted again when a later check finds it in the history.
   The first two rows are also looked at after every turn's end: a prompt sent while a turn was being stopped can stay in the
   inbox unstarted. A 409 on the POST means the id belongs to something else: the prompt goes once more under a new one.
 - **Parked** (`isParked`) says only what starts a message: the next prompt, the bot's "continue" after a limit too. The person's
@@ -131,7 +132,8 @@ Modules ready for the next parts, not wired yet:
   server's inbox. `stopSessionAndWait` (`/quit`, `/new`, a move to Claude) ends the conversation: every saved message is dropped and
   taken out of the inbox, whatever became of the interrupt or of the others. Another conversation from `/sessions` drops them once it
   was found. What the person is told is one of three readings (`../requests/conversationEnd.ts`): ended, handed over, asleep.
-- **A limit belongs to the model of the failed call** (`session.step.started` names it). When the topic is on another one by then,
+- **A limit belongs to the model of the failed call** (`session.step.started` names it, in the history the turn's last assistant
+  message). When the topic is on another one by then,
   it is not reported: what waits goes on there, else the bot's short retry does.
 - **Sub-agents** are not the conversation's turn: `checkIsBusy` is its own turn, `checkIsWorking` also a running sub-agent. A turn
   with no input of the bot's read in it or on its way is the agent's own (`checkIsCliOwnTurn`). Those that run are saved with the

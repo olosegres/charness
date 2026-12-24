@@ -81,6 +81,12 @@ export function buildOpenCodeV2Recap(
   };
 }
 
+/** @description The model an assistant message ran on, as `provider/model`. */
+export function getOpenCodeV2MessageModel({ model }: OpenCodeV2Message): string | null {
+  if (!checkIsRecord(model) || typeof model.providerID !== 'string' || typeof model.id !== 'string') return null;
+  return getOpenCodeV2ModelLabel({ providerID: model.providerID, id: model.id });
+}
+
 /** The model and the context size of the newest counted answer; `null` after a compaction no call has followed. */
 export function getLatestOpenCodeV2Answer(messages: readonly OpenCodeV2Message[]): { model: string | null; contextUsedTokens: number } | null {
   for (const message of messages) {
@@ -88,11 +94,7 @@ export function getLatestOpenCodeV2Answer(messages: readonly OpenCodeV2Message[]
     if (message.type !== 'assistant') continue;
     const contextUsedTokens = getOpenCodeV2ContextUsedTokens(message.tokens, typeof message.finish === 'string' ? message.finish : null);
     if (contextUsedTokens === null) continue;
-    const { model } = message;
-    const label = checkIsRecord(model) && typeof model.providerID === 'string' && typeof model.id === 'string'
-      ? getOpenCodeV2ModelLabel({ providerID: model.providerID, id: model.id })
-      : null;
-    return { model: label, contextUsedTokens };
+    return { model: getOpenCodeV2MessageModel(message), contextUsedTokens };
   }
   return null;
 }

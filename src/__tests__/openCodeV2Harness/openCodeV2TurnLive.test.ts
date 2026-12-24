@@ -21,9 +21,10 @@ import { after, afterEach, before, describe, test, type TestContext } from 'node
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { OpenCodeV2Client } from '../../openCodeV2/client';
+import { OpenCodeV2Client, type OpenCodeV2Message } from '../../openCodeV2/client';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
 import { OpenCodeV2PromptStore } from '../../openCodeV2/promptStore';
+import { getOpenCodePromptAction } from '../../openCodeV2/promptTracking';
 import { t } from '../../i18n';
 import type { OutboundHints } from '../../platform/outbound';
 import type { SessionKey } from '../../sessionKey';
@@ -464,6 +465,42 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
       assert.deepEqual(topic().failures, []);
     });
   }
+
+  test('a conversation put to sleep with a message waiting: nothing runs it until the next one, which takes it along', async () => {
+    await start();
+    const sessionId = await startHanging('cut by the sleep');
+    await sendWaiting(sessionId, 'sent before the sleep');
+    await adapter.stopSessionForResume(key);
+    server.model.releaseHanging();
+    await waitForIdleServer();
+    await adapter.resumeSession(key, folder, sessionId);
+    const callsBefore = primaryCalls().length;
+    await sleep(quietMs);
+    assert.equal(primaryCalls().length, callsBefore, 'the resume starts nothing');
+    server.model.enqueue({ kind: 'text', text: 'both read' });
+    adapter.sendInput(key, 'sent after the sleep');
+    await waitUntil(() => texts().includes('both read'), 'the answer');
+    await waitForTurnEnd();
+    assert.equal(primaryCalls().length - callsBefore, 1);
+    for (const text of ['sent before the sleep', 'sent after the sleep']) assert.equal(countInCall(primaryCalls().at(-1), text), 1, text);
+    assert.deepEqual(getSavedRecords(), []);
+  });
+
+  test('a refused call is in the history with its model and its error, as a check after a gap reads them', async () => {
+    await start();
+    server.model.enqueue({ kind: 'error', status: 429, body: { error: { message: 'You exceeded your current quota', type: 'insufficient_quota', code: 'insufficient_quota' } } });
+    adapter.sendInput(key, 'over the limit');
+    const [record] = getSavedRecords();
+    await waitUntil(() => topic().failures.length === 1, 'the limit is reported');
+    await waitForTurnEnd();
+    const history = await server.request<{ data: OpenCodeV2Message[] }>('GET', `/api/session/${record.sessionId}/message?limit=50&order=desc`);
+    const action = getOpenCodePromptAction(record, { inboxIds: new Set(), isSessionActive: false, historyIds: new Set([record.messageId]), messages: history.json?.data ?? [] });
+    assert.ok(action.kind === 'over', JSON.stringify(history.json?.data).slice(0, 2000));
+    assert.equal(action.outcome, 'failed');
+    assert.equal(action.error?.type, 'provider.quota');
+    assert.equal(action.model, adapter['sessions'].values().next().value?.stepModel);
+    assert.ok(action.model);
+  });
 
   test('a prompt posted twice, as after a lost answer, runs once', async (context) => {
     await start();

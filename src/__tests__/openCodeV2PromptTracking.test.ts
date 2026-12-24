@@ -61,16 +61,25 @@ describe('a prompt in the history', () => {
 
   test('its turn ended: over, with the outcome, the error and whether a step ran', () => {
     const done = getView({ history: ['msg_a'], messages: [user(), answer('msg_s'), idle('msg_end')] });
-    assert.deepEqual(getOpenCodePromptAction(prompt, done), { kind: 'over', endId: 'msg_end', outcome: 'succeeded', error: null, hasStep: true });
+    assert.deepEqual(getOpenCodePromptAction(prompt, done), { kind: 'over', endId: 'msg_end', outcome: 'succeeded', error: null, hasStep: true, model: null });
 
     const error = { type: 'provider.quota', message: 'no more', status: 429 };
     const failed = getView({ history: ['msg_a'], messages: [user(), answer('msg_s'), idle('msg_end', 'failed', error)] });
-    assert.deepEqual(getOpenCodePromptAction(prompt, failed), { kind: 'over', endId: 'msg_end', outcome: 'failed', error, hasStep: true });
+    assert.deepEqual(getOpenCodePromptAction(prompt, failed), { kind: 'over', endId: 'msg_end', outcome: 'failed', error, hasStep: true, model: null });
+  });
+
+  test('the model named is that of its turn\'s last answer, not of a later turn', () => {
+    const ran = (id: string, model: string) => message(id, 'assistant', { model: { providerID: 'openai', id: model } });
+    const view = getView({
+      history: ['msg_a'],
+      messages: [ran('msg_s0', 'before'), user(), ran('msg_s1', 'first'), ran('msg_s2', 'last'), idle('msg_end', 'failed'), user('msg_b'), ran('msg_s3', 'after'), idle('msg_end2')],
+    });
+    assert.deepEqual(getOpenCodePromptAction(prompt, view), { kind: 'over', endId: 'msg_end', outcome: 'failed', error: null, hasStep: true, model: 'openai/last' });
   });
 
   test('a turn that ended with no step after the prompt', () => {
     const view = getView({ history: ['msg_a'], messages: [answer('msg_earlier'), idle('msg_end0'), user(), idle('msg_end')] });
-    assert.deepEqual(getOpenCodePromptAction(prompt, view), { kind: 'over', endId: 'msg_end', outcome: 'succeeded', error: null, hasStep: false });
+    assert.deepEqual(getOpenCodePromptAction(prompt, view), { kind: 'over', endId: 'msg_end', outcome: 'succeeded', error: null, hasStep: false, model: null });
   });
 
   test('the end of ITS turn counts, not a later one and not an earlier one', () => {
@@ -78,12 +87,12 @@ describe('a prompt in the history', () => {
       history: ['msg_a'],
       messages: [idle('msg_end0', 'failed'), user(), idle('msg_end', 'interrupted'), user('msg_b'), answer('msg_s2'), idle('msg_end2')],
     });
-    assert.deepEqual(getOpenCodePromptAction(prompt, view), { kind: 'over', endId: 'msg_end', outcome: 'interrupted', error: null, hasStep: false });
+    assert.deepEqual(getOpenCodePromptAction(prompt, view), { kind: 'over', endId: 'msg_end', outcome: 'interrupted', error: null, hasStep: false, model: null });
   });
 
   test('older than every message read: the oldest end read is taken', () => {
     const view = getView({ history: ['msg_a'], messages: [answer('msg_s'), idle('msg_end'), idle('msg_end2', 'failed')] });
-    assert.deepEqual(getOpenCodePromptAction(prompt, view), { kind: 'over', endId: 'msg_end', outcome: 'succeeded', error: null, hasStep: true });
+    assert.deepEqual(getOpenCodePromptAction(prompt, view), { kind: 'over', endId: 'msg_end', outcome: 'succeeded', error: null, hasStep: true, model: null });
   });
 
   test('nothing runs and no end after it: the server died in this turn', () => {
