@@ -102,11 +102,18 @@ describe('OpenCode wedged-turn noResponse event', () => {
     // suppressed (live miss 2026-08-16). Driven through the real resume path so the
     // session is the one a reattach actually produces.
     const adapter = new OpenCodeAdapter();
+    let notePromptPosted: () => void = () => {};
+    const promptPosted = new Promise<void>((resolve) => { notePromptPosted = resolve; });
     openCodeServer.answerApiWith(({ method, urlPath }) => {
       if (method === 'GET' && urlPath === `/session/${ownSessionId}`) return { id: ownSessionId };
-      if (method === 'GET' && urlPath === `/session/${ownSessionId}/message`) return [];
+      // The history is read by the resume, and again (for this folder) before the first prompt of a resumed conversation.
+      if (method === 'GET' && urlPath.split('?')[0] === `/session/${ownSessionId}/message`) return [];
+      if (method === 'GET' && urlPath.startsWith('/session/status?')) return {};
       if (method === 'GET' && urlPath.startsWith('/question?')) return [];
-      if (method === 'POST' && urlPath === `/session/${ownSessionId}/prompt_async`) return undefined;
+      if (method === 'POST' && urlPath === `/session/${ownSessionId}/prompt_async`) {
+        notePromptPosted();
+        return undefined;
+      }
       throw new Error(`unexpected API request in test: ${method} ${urlPath}`);
     });
     adapter['connectSse'] = () => {};
@@ -121,6 +128,7 @@ describe('OpenCode wedged-turn noResponse event', () => {
     feedSessionIdle(adapter);
 
     assert.equal(noResponseKeys.length, 1);
+    await promptPosted;
   });
 
   it('a turn that produced assistant activity → idle emits NO noResponse', () => {

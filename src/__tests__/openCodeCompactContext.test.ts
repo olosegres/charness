@@ -563,6 +563,25 @@ describe('OpenCode context compaction', () => {
         });
       }
 
+      it('interrupted, and the history could not be read to tell how it ended: the next prompt looks again', async () => {
+        let isHistoryReadable = false;
+        const { adapter, key, calls } = createSlowServerAdapter({
+          status: () => ({}),
+          summarize: async () => true,
+          messages: () => {
+            if (!isHistoryReadable) throw new OpenCodeApiFailure(500, 'boom');
+            return [createStoredRequest(requestMessageId, requestPartId)];
+          },
+        });
+        const compaction = adapter.compactContext(key);
+        adapter.sendEscape(key);
+        await getResultInTime(compaction);
+        isHistoryReadable = true;
+        adapter.sendInput(key, 'next');
+        await wait(pollMs);
+        assert.equal(calls.filter((call) => call.method === 'DELETE').length, 1);
+      });
+
       it('ended with its conversation (`/quit`): it goes too, the conversation can be resumed', async () => {
         const { adapter, key, listChanges, fail } = createCompactingServer();
         const compaction = adapter.compactContext(key);

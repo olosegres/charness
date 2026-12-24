@@ -3338,7 +3338,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       console.log(
         `[OpenCode] Compacting session ${session.sessionId} with ${modelRef.providerID}/${modelRef.modelID}`,
       );
-      this.sessionIdsWithPendingCompaction.delete(session.sessionId);
+      // With no word on how it ended, a mark an interrupt left stays: the next prompt looks at the history.
+      if (session.botCompactionOutcome !== null) this.sessionIdsWithPendingCompaction.delete(session.sessionId);
       // Counts are always `null` here: `/summarize` reports none, so the bot's
       // completion message drops the numbers rather than inventing them.
       return { ok: true, preTokens: null, postTokens: null };
