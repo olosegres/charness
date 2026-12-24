@@ -110,7 +110,8 @@ Modules ready for the next parts, not wired yet:
   unload (`experimental.location_idle_timeout`, 60 min by default) drop it. `codemode: false` offers its tools to the model as
   `<server>_<tool>`; without it they sit behind `execute`. One whose server is gone still reads `connected`.
 - `PUT /api/session/:id/environment {variables}` replaces the environment of the session's shell commands; the server keeps it in
-  memory only.
+  memory only, so it is sent again after every drop of the stream, ahead of the next prompt. A sub-agent's session inherits none and
+  can be given none at its creation: it has it ~65 ms after `session.created`; a command run sooner sees the server's own folders.
 - A folder's skills load on its first request, like its catalog.
 - A session keeps one model and variant: given at create, changed by `POST …/model`, used from its next model call, kept over a
   restart. The server takes any name. A choice without a variant is stored as `default`.

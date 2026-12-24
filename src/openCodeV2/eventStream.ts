@@ -22,6 +22,8 @@ export interface OpenCodeV2EventStreamOptions {
   connect: () => Promise<OpenCodeV2EventStreamTarget>;
   /** Every frame as sent, parsed. */
   onEvent: (event: unknown) => void;
+  /** An open stream ended: whatever answers next at this address may be another server. */
+  onDropped?: () => void;
   /** The stream is open again after a drop. */
   onReconnected: () => void;
   /** Test seams. */
@@ -90,6 +92,7 @@ export class OpenCodeV2EventStream {
     }
     this.isConnected = false;
     if (this.isClosed) return;
+    if (isOpened) this.options.onDropped?.();
     // A stream that had opened starts the pauses over.
     const failureCount = isOpened ? 0 : failures + 1;
     const delayMs = Math.min((this.options.reconnectDelayMs ?? defaultReconnectDelayMs) * 2 ** failureCount, maxReconnectDelayMs);

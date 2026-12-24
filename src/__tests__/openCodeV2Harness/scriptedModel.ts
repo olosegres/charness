@@ -46,6 +46,8 @@ export type ScriptedTurn =
       callId?: string;
       /** Text the model says before the call. */
       text?: string;
+      /** How long the model thinks before it says anything. */
+      thinkingMs?: number;
       usage?: ScriptedUsage;
     }
   | {
@@ -351,6 +353,7 @@ async function playTurn(turn: ScriptedTurn, responseId: string, response: http.S
     return;
   }
   if (turn.kind === 'toolCall') {
+    if (turn.thinkingMs) await sleep(turn.thinkingMs);
     if (turn.text) await sayText(turn.text);
     const callId = turn.callId ?? `call_${responseId}`;
     const item = { type: 'function_call', id: `${responseId}_fc`, call_id: callId, name: turn.name, arguments: JSON.stringify(turn.input) };

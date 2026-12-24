@@ -31,6 +31,8 @@ const waitStepMs = 10;
 const waitLimitMs = 5_000;
 /** Longer than every batch window of the rendering, so nothing is still held back after it. */
 const quietMs = 700;
+/** The bot has seen the end of its stream, and its next try (500 ms later) is still ahead. */
+const dropNoticeMs = 100;
 const toolServerWaitMs = 600;
 const botToolServerName = 'charness';
 /** The bot's environment: the person's own variables beside the bot's secrets. */
@@ -775,6 +777,22 @@ describe('a turn on OpenCode 2', () => {
     fake.environments.clear();
     fake.dropStreams();
     await waitUntil(() => fake.environments.has(sessionId), 'the environment again');
+  });
+
+  // An operator's server comes back behind the same address and password: nothing but the drop says it is a new one.
+  test('a prompt sent before the reconnect waits for the shell environment too', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    await runTurn(sessionId, 'before');
+    fake.environments.clear();
+    const before = fake.requests.length;
+    fake.dropStreams();
+    await sleep(dropNoticeMs);
+    assert.equal(fake.countStreams(), 0, 'not reconnected yet');
+    adapter.sendInput(key, 'after');
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'after'), 'the prompt');
+    const changes = fake.requests.slice(before).filter((request) => request.method !== 'GET').map((request) => request.path.split('/').at(-1));
+    assert.deepEqual(changes.slice(0, 2), ['environment', 'prompt']);
   });
 
   /** A turn under way that takes a watched message in; returns once the server delivered it. */

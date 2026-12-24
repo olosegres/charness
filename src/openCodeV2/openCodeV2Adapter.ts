@@ -516,6 +516,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
   }
 
+  /** An operator's server may come back behind the same address and password without them: the next prompt brings its own. */
+  private forgetShellEnvironments(): void {
+    for (const session of this.sessions.values()) session.environmentServer = null;
+  }
+
   private listSessionFolders(): string[] {
     return [...new Set([...this.sessions.values()].map((session) => session.workDir))];
   }
@@ -578,6 +583,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         return { baseUrl, authorization: client.authorization };
       },
       onEvent: (event) => this.handleEvent(event),
+      onDropped: () => this.forgetShellEnvironments(),
       onReconnected: () => this.resyncSessions(),
     });
     try {
@@ -681,6 +687,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.emit('output', session.key, `Model: ${label}`);
   }
 
+  /**
+   * A sub-agent's session takes no environment at its creation and inherits none: it gets it some 65 ms later (measured), ahead of
+   * the first command of any model that thinks longer than that.
+   */
   private handleSubagentCreated(childId: string, parentId: string): void {
     this.noteLineage(childId, parentId);
     const owner = this.findOwner(childId);

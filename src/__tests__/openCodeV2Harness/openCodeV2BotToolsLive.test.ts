@@ -32,6 +32,8 @@ const binary = resolveOpenCodeV2Binary();
 const turnTimeoutMs = 180_000;
 const waitStepMs = 50;
 const quietMs = 1_000;
+/** A real model's first words take at least this long; the bot gives a new sub-agent its shell environment ~65 ms after its start. */
+const childThinkingMs = 500;
 const idleUnload = '5 seconds';
 const idleWaitMs = 9_000;
 const secret = 'b'.repeat(64);
@@ -274,7 +276,9 @@ describe('the bot\'s tools and the shell of the OpenCode 2 backend on the real b
     const readEnvironment = (name: string) => Object.fromEntries(
       fs.readFileSync(path.join(folder, name), 'utf8').split('\n').filter((line) => line.includes('=')).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
     );
-    const writeEnvironment = (name: string): ScriptedTurn => ({ kind: 'toolCall', name: 'shell', input: { command: `env > ${name}`, description: 'Write the environment' } });
+    const writeEnvironment = (name: string, thinkingMs = 0): ScriptedTurn => (
+      { kind: 'toolCall', name: 'shell', input: { command: `env > ${name}`, description: 'Write the environment' }, thinkingMs }
+    );
     const assertPersons = (name: string) => {
       const environment = readEnvironment(name);
       assert.deepEqual(
@@ -289,7 +293,7 @@ describe('the bot\'s tools and the shell of the OpenCode 2 backend on the real b
       const last = getItems(request).at(-1);
       const asked = last?.role === 'user' ? JSON.stringify(last.content) : '';
       if (asked.includes('background-result')) return { kind: 'text', text: 'all right' };
-      if (asked.includes('CHILD-TASK')) return writeEnvironment('env-child.txt');
+      if (asked.includes('CHILD-TASK')) return writeEnvironment('env-child.txt', childThinkingMs);
       if (asked.includes('DELEGATE-NOW')) return { kind: 'toolCall', name: 'subagent', input: { agent: 'general', description: 'write it', prompt: 'CHILD-TASK' } };
       if (asked.includes('WRITE-AGAIN')) return writeEnvironment('env-after.txt');
       if (asked.includes('WRITE-IT')) return writeEnvironment('env-parent.txt');
