@@ -67,9 +67,10 @@ Numeric bounds are named constants in the files below; this README says only wha
 - Agent-facing, English on every surface (not localized). A request that superseded others gets a line
   naming them and asking for only what this request adds — "if you already answered them, do not repeat
   that answer; if it adds nothing new, say briefly that the answer is above". The line is honest in both
-  timings: an agent that reads the new prompt mid-turn gives one answer; Claude Code delivers a message
-  written mid-turn only AFTER that turn ends, so the agent has by then answered the replaced request (the
-  answer is delivered — content is never dropped) and must not redo the work. `getPromptsNotTakenIn` is
+  timings of a message written mid-turn: Claude Code hands it to the agent at the turn's next tool call, and the
+  agent gives one answer; or, when the turn makes none any more, in a turn of its own after the running one — the
+  agent has by then answered the replaced request (the answer is delivered — content is never dropped) and must
+  not redo the work (`adapters/README.md` § Unconsumed input). `getPromptsNotTakenIn` is
   the re-post text of a conversation's untaken prompts (one per requester at most), with the ids of the requests it carries.
 - **How an answer is written is ONE sentence, `answerStyle.ts`**: like for a manager or QA, brief and to
   the point. Every surface that asks for an `answer_request` answer joins that constant — the header, the
