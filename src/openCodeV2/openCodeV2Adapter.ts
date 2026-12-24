@@ -584,7 +584,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       },
       onEvent: (event) => this.handleEvent(event),
       onDropped: () => this.forgetShellEnvironments(),
-      onReconnected: () => this.resyncSessions(),
+      onReconnected: () => {
+        // Also what was sent since the drop: the server may have been replaced once more before this connection.
+        this.forgetShellEnvironments();
+        this.resyncSessions();
+      },
     });
     try {
       await this.eventStream.waitConnected();

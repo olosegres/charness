@@ -795,6 +795,32 @@ describe('a turn on OpenCode 2', () => {
     assert.deepEqual(changes.slice(0, 2), ['environment', 'prompt']);
   });
 
+  // The server is replaced once more within the same pause: the next try opens at once, and the read that follows may fail.
+  test('a prompt after a reconnect brings the shell environment although one went out while the stream was down', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    await runTurn(sessionId, 'before');
+    fake.dropStreams();
+    await sleep(dropNoticeMs);
+    adapter.sendInput(key, 'during');
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'during'), 'the prompt sent while the stream is down');
+    assert.equal(fake.countStreams(), 0, 'not reconnected yet');
+    fake.environments.clear();
+    const countSessionReads = () => fake.requests.filter((request) => request.method === 'GET' && request.path === `/api/session/${sessionId}`).length;
+    const readsBefore = countSessionReads();
+    fake.setSessionReadFailing(true);
+    hold(() => fake.setSessionReadFailing(false));
+    await waitUntil(() => countSessionReads() > readsBefore && fake.countStreams() === 1, 'the reconnect\'s read fails');
+    await sleep(waitStepMs * 5);
+    fake.setSessionReadFailing(false);
+    assert.equal(fake.environments.has(sessionId), false, 'the failed read sent none');
+    const before = fake.requests.length;
+    adapter.sendInput(key, 'after');
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'after'), 'the prompt after the reconnect');
+    const changes = fake.requests.slice(before).filter((request) => request.method !== 'GET').map((request) => request.path.split('/').at(-1));
+    assert.deepEqual(changes, ['environment', 'prompt']);
+  });
+
   /** A turn under way that takes a watched message in; returns once the server delivered it. */
   async function takeWatchedMessageIn(sessionId: string): Promise<void> {
     adapter.sendInput(key, 'work');
