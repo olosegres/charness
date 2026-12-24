@@ -172,7 +172,9 @@ General edits recheck only conversations inheriting the changed setting, so a ti
 Execution always goes through
 `runThreadCompaction`: only it marks the topic as compacting, so the summary a compaction produces is never
 counted as a turn (a manual compaction used to push the idle stamp back and be compacted again one window
-later). EVERY compaction summary OPENS with the open work of the WHOLE session (`compactionOpenWorkGuidance`: what was worked on at any
+later). A conversation that ENDS while its compaction runs (`clearThreadCompaction`, which every end of a conversation
+reaches: a stop, a process that died, a hand-over to another topic) gets no result line and no compaction stamp,
+whatever the backend answers: the topic may hold another conversation by then. EVERY compaction summary OPENS with the open work of the WHOLE session (`compactionOpenWorkGuidance`: what was worked on at any
 point, not only in the latest topic, what of it is unfinished, what the user deferred — carried over from an earlier summary too; no markers,
 the bot reads nothing out of it, and the sentence itself says it goes ahead of any template section, e.g. the OpenCode fork's `## Goals`),
 lists there the questions still waiting for the user with their message ids (`compactionWaitingQuestionsGuidance`: a later reminder replies to one) and

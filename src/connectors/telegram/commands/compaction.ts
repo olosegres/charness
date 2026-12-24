@@ -119,6 +119,8 @@ interface ThreadCompactionResult {
   error?: string;
   /** The backend put the compaction off and told the topic why: its one reply comes when it is taken up ({@link CompactionResult}). */
   isPostponed?: boolean;
+  /** The conversation ended before the compaction did: there is nothing to report, the topic may hold another conversation by now. */
+  isConversationOver?: boolean;
   /**
    * The full compaction summary to post into the topic, marker-stripped and ready
    * to send, or `null` when it must not be posted (the setting is off, the backend
@@ -138,6 +140,8 @@ interface ThreadCompactionResult {
   preTokens?: number | null;
   postTokens?: number | null;
 }
+
+const conversationOverResult: ThreadCompactionResult = { ok: false, error: 'the conversation ended meanwhile', isConversationOver: true };
 
 /**
  * Per-thread bookkeeping for the idle watchdog (F2) — the live TIMER only. The
@@ -427,6 +431,20 @@ export function createCompaction(ports: CompactionPorts) {
   }
 
   /**
+   * How many of a topic's conversations have ended ({@link clearThreadCompaction}, every backend's and every way's one place). A
+   * compaction lasts minutes, and `/new`, `/quit`, a switch of the backend or a process that died can end its conversation meanwhile;
+   * what the backend then says of it, done or failed, is about a conversation that is gone.
+   */
+  const endedConversationCounts = new Map<string, number>();
+
+  /** A check of whether the conversation the topic holds NOW has ended since. */
+  function createConversationOverCheck(key: SessionKey): () => boolean {
+    const kStr = keyToString(key);
+    const endedCount = endedConversationCounts.get(kStr);
+    return () => endedConversationCounts.get(kStr) !== endedCount;
+  }
+
+  /**
    * @description Shared execution seam for the compaction triggers. Resolves the
    * `/compact` route (same pure decision as the manual command), optionally
    * appends the F2 closing-section instruction, runs the REAL compaction, and reads
@@ -439,11 +457,16 @@ export function createCompaction(ports: CompactionPorts) {
    * in the `finally`: dropping the key from {@link threadsCompacting} makes the
    * existing keep-alive rule self-stop on the loader's next tick, whereas an explicit
    * stop here could kill a loader a CONCURRENT prompt had armed.
+   *
+   * `checkIsConversationOver` is the caller's when it did something before that takes time: a conversation that ended meanwhile is
+   * not compacted, nor is the one that took its place.
    */
   async function runThreadCompaction(
     key: SessionKey,
     opts: { withClosingSection: boolean },
+    checkIsConversationOver: () => boolean = createConversationOverCheck(key),
   ): Promise<ThreadCompactionResult> {
+    if (checkIsConversationOver()) return conversationOverResult;
     const adapter = getThreadAdapter(key);
     if (!adapter.checkIsActive(key)) return { ok: false, error: t('compact.start_agent_first') };
     const route = getThreadCompactRoute(key);
@@ -456,6 +479,8 @@ export function createCompaction(ports: CompactionPorts) {
     // the F2 closing-section directive when requested.
     const isSelfReviewEnabled = getState().checkIsCompactSelfReviewEnabled(key);
     const instruction = await getCompactionInstruction(adapter, key, { withClosingSection: opts.withClosingSection, isWithInstructionGaps: isSelfReviewEnabled });
+
+    if (checkIsConversationOver()) return conversationOverResult;
 
     const kStr = keyToString(key);
     threadsCompacting.add(kStr);
@@ -478,15 +503,24 @@ export function createCompaction(ports: CompactionPorts) {
       // interface, so the absence is answered rather than non-null-asserted.
       if (!adapter.compactContext) return { ok: false, error: t('compact.unsupported_backend', { label: adapter.label }) };
       const compaction = await adapter.compactContext(key, instruction);
-      return await readCompactionReport(key, compaction, isSelfReviewEnabled);
+      return await readCompactionReport(key, compaction, { isSelfReviewEnabled, checkIsConversationOver });
     } finally {
       threadsCompacting.delete(kStr);
     }
   }
 
-  /** @description What the topic is told about a finished compaction: its outcome, and what of its summary is posted. */
-  async function readCompactionReport(key: SessionKey, compaction: CompactionResult, isSelfReviewEnabled: boolean): Promise<ThreadCompactionResult> {
-    if (!compaction.ok) return { ok: false, error: compaction.error, isPostponed: compaction.isPostponed };
+  /**
+   * @description What the topic is told about a finished compaction: its outcome, and what of its summary is posted. One put off is not
+   * over with its session: the conversation is taken up again, and the compaction with it.
+   */
+  async function readCompactionReport(
+    key: SessionKey,
+    compaction: CompactionResult,
+    { isSelfReviewEnabled, checkIsConversationOver }: { isSelfReviewEnabled: boolean; checkIsConversationOver: () => boolean },
+  ): Promise<ThreadCompactionResult> {
+    if (!compaction.ok && compaction.isPostponed) return { ok: false, error: compaction.error, isPostponed: true };
+    if (checkIsConversationOver()) return conversationOverResult;
+    if (!compaction.ok) return { ok: false, error: compaction.error };
     const adapter = getThreadAdapter(key);
     const route = getThreadCompactRoute(key);
     const isSummaryEnabled = getState().checkIsCompactSummaryEnabled(key);
@@ -497,6 +531,7 @@ export function createCompaction(ports: CompactionPorts) {
     const summary = (isWithSummary || isWithInstructionGaps) && adapter.getLatestCompactionSummary
       ? await adapter.getLatestCompactionSummary(key).catch(() => null)
       : null;
+    if (checkIsConversationOver()) return conversationOverResult;
     return {
       ok: true,
       summary: isWithSummary && summary ? formatCompactionSummaryForTopic(summary, t('compact.selfReviewHeader')) : null,
@@ -521,12 +556,15 @@ export function createCompaction(ports: CompactionPorts) {
    * Claude backend) the TUI parses `/compact` and renders its own progress, and the
    * bot has no completion signal to await there — announcing "compacted" the instant
    * the text was typed in would be a claim the bot cannot back.
+   *
+   * A conversation that ended meanwhile gets no end line and no stamp: the topic said how it ended, and what is there now is another one.
    */
   async function runNarratedCompaction(key: SessionKey, route: CompactCommandRoute, logTag: string): Promise<void> {
     // A tracker issue has no topic to narrate into (R6): its agent asked for the compaction through the bot MCP, and
     // the compaction runs, and fails, silently there — the failure is in the log.
     const isInTopic = checkIsTelegramKey(key);
     const isNarrated = route === 'adapterCompact' && isInTopic;
+    const checkIsConversationOver = createConversationOverCheck(key);
     // The START notice also needs the session to be live (pure rule): the seam refuses
     // a dead session as its first act, and a "compacting…" ahead of that refusal is a
     // promise the very next message retracts. The seam still re-checks, so a session
@@ -537,22 +575,23 @@ export function createCompaction(ports: CompactionPorts) {
 
     // No closing section: the operator is right here, so there is nothing to recap
     // to a future reader of the topic.
-    const result = await runThreadCompaction(key, { withClosingSection: false });
+    const result = await runThreadCompaction(key, { withClosingSection: false }, checkIsConversationOver);
     await tellNarratedCompactionResult(key, result, { isNarrated, logTag });
   }
 
   /**
    * @description A compaction asked for before the bot restarted, or put off, and ending now (the adapters'
-   * `compactionRecovered`): the topic was told it started, so it is told how it ends.
+   * `compactionRecovered`): the topic was told it started, so it is told how it ends, unless its conversation ended first.
    */
   async function narrateRecoveredCompaction(key: SessionKey, outcome: Promise<CompactionResult>): Promise<void> {
     const kStr = keyToString(key);
+    const checkIsConversationOver = createConversationOverCheck(key);
     threadsCompacting.add(kStr);
     if (checkIsTelegramKey(key)) startTypingLoader(key);
     let result: ThreadCompactionResult;
     try {
       const compaction = await outcome;
-      result = await readCompactionReport(key, compaction, getState().checkIsCompactSelfReviewEnabled(key));
+      result = await readCompactionReport(key, compaction, { isSelfReviewEnabled: getState().checkIsCompactSelfReviewEnabled(key), checkIsConversationOver });
     } finally {
       threadsCompacting.delete(kStr);
     }
@@ -560,6 +599,10 @@ export function createCompaction(ports: CompactionPorts) {
   }
 
   async function tellNarratedCompactionResult(key: SessionKey, result: ThreadCompactionResult, { isNarrated, logTag }: { isNarrated: boolean; logTag: string }): Promise<void> {
+    if (result.isConversationOver) {
+      console.log(`[${logTag}] ${keyToString(key)} the conversation ended before its compaction did`);
+      return;
+    }
     if (result.isPostponed) {
       console.log(`[${logTag}] ${keyToString(key)} compaction put off: ${result.error}`);
       return;
@@ -933,6 +976,7 @@ export function createCompaction(ports: CompactionPorts) {
   /** Clear all compaction timers/arms for a thread (session teardown / unbind). */
   function clearThreadCompaction(key: SessionKey): void {
     const kStr = keyToString(key);
+    endedConversationCounts.set(kStr, (endedConversationCounts.get(kStr) ?? 0) + 1);
     const compactionState = threadCompactionStates.get(kStr);
     if (compactionState?.idleTimer) clearTimeout(compactionState.idleTimer);
     if (compactionState?.contextSampleTimer) clearTimeout(compactionState.contextSampleTimer);

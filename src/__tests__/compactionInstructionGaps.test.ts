@@ -85,6 +85,8 @@ async function waitUntil(description: string, check: () => boolean, timeoutMs = 
   }
 }
 
+const successfulCompaction: CompactionResult = { ok: true, preTokens: 25_600, postTokens: 2_800 };
+
 /** A conversation that compacts and hands back the summary the test set; counts the reads of that summary. */
 class StubAdapter extends EventEmitter implements AgentAdapter {
   name = stubAdapterName;
@@ -109,10 +111,13 @@ class StubAdapter extends EventEmitter implements AgentAdapter {
   rejectQuestion(): void {}
   /** Set by a test: the compaction runs until this settles. */
   compactionEnd: Promise<void> = Promise.resolve();
+  compactionResult: CompactionResult = successfulCompaction;
+  compactions = 0;
   async compactContext(_key: SessionKey, instruction?: string): Promise<CompactionResult> {
+    this.compactions += 1;
     this.lastInstruction = instruction;
     await this.compactionEnd;
-    return { ok: true, preTokens: 25_600, postTokens: 2_800 };
+    return this.compactionResult;
   }
   async getLatestCompactionSummary(): Promise<string | null> {
     this.summaryReads += 1;
@@ -126,6 +131,8 @@ const adapter = new StubAdapter();
 const pendingQuestions = new Map<string, PendingQuestionState>();
 /** Set by a test: Telegram refuses every self-review message. */
 let isSelfReviewRefused = false;
+/** Set by a test: a message of the topic is recorded at once, but its send is over only when this settles (the send queue's wait). */
+let holdReplies: Promise<void> = Promise.resolve();
 let idleFireFinished = createDeferredFlag();
 
 function createDeferredFlag(): { promise: Promise<void>; resolve: () => void } {
@@ -159,7 +166,9 @@ describe('the self-review section of a compaction summary, through the compactio
       ...harness.core,
       replyToThread: async (replyKey, text, extra, options) => {
         if (isSelfReviewRefused && text.includes(enDict['compact.selfReviewHeader'])) return null;
-        return harness.core.replyToThread(replyKey, text, extra, options);
+        const messageId = await harness.core.replyToThread(replyKey, text, extra, options);
+        await holdReplies;
+        return messageId;
       },
       compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
       ...harness.compactionSettingsPorts,
@@ -194,8 +203,11 @@ describe('the self-review section of a compaction summary, through the compactio
 
   beforeEach(async () => {
     isSelfReviewRefused = false;
+    holdReplies = Promise.resolve();
     adapter.name = stubAdapterName;
     adapter.compactionEnd = Promise.resolve();
+    adapter.compactionResult = successfulCompaction;
+    adapter.compactions = 0;
     adapter.isActive = true;
     adapter.streamsCompactionSummary = false;
     adapter.summary = null;
@@ -248,6 +260,71 @@ describe('the self-review section of a compaction summary, through the compactio
       adapter.compactionEnd = new Promise((resolve) => setTimeout(resolve, slowCompactionMs));
       await harness.runCommand('compact');
       assert.deepEqual(getNoticeMarks(), ['🧹', '✅']);
+    });
+  });
+
+  describe('the conversation ends while its compaction runs (`/new`, `/quit`, another backend, a process that died)', () => {
+    /** Start the compaction the agent asked for: nothing holds the topic's next messages meanwhile. */
+    async function startAgentAskedCompaction(): Promise<void> {
+      compaction.armDeferredCompaction(key);
+      await waitUntil('the agent-asked compaction to start', () => compaction.checkIsThreadCompacting(key));
+    }
+
+    async function getCompactionStamp(): Promise<number> {
+      return harness.state.getCompactIdleTracking(key).lastCompactionAt;
+    }
+
+    /** What a compaction that lost its conversation comes back with: OpenCode answers its call as done, Claude Code's process is gone. */
+    const lateResults: Array<{ name: string; result: CompactionResult }> = [
+      { name: 'reported as done', result: { ok: true, preTokens: null, postTokens: null } },
+      { name: 'reported as failed', result: { ok: false, error: 'the session ended before the compaction confirmed' } },
+    ];
+
+    for (const { name, result } of lateResults) {
+      it(`${name}: the topic hears nothing of it, and the next conversation does not count as compacted`, async () => {
+        const compactionEnd = createDeferredFlag();
+        adapter.compactionEnd = compactionEnd.promise;
+        adapter.compactionResult = result;
+        await startAgentAskedCompaction();
+        compaction.clearThreadCompaction(key);
+        await harness.state.setAgent(key, { name: adapter.name, claudeSessionId: 'session-after-new' });
+        compactionEnd.resolve();
+        await waitUntil('the compaction to be over', () => !compaction.checkIsThreadCompacting(key));
+        await new Promise((resolve) => setTimeout(resolve, waitStepMs));
+        assert.deepEqual(getReplyTexts(), [enDict['compact.started']], 'only the start line, posted while the old conversation was there');
+        assert.equal(await getCompactionStamp(), 0, 'the new conversation was never compacted');
+      });
+    }
+
+    for (const { name, result } of lateResults) {
+      it(`one taken up after a bot restart, ${name}: the same silence`, async () => {
+        const compactionEnd = createDeferredFlag();
+        const told = compaction.narrateRecoveredCompaction(key, compactionEnd.promise.then(() => result));
+        compaction.clearThreadCompaction(key);
+        await harness.state.setAgent(key, { name: adapter.name, claudeSessionId: 'session-after-new' });
+        compactionEnd.resolve();
+        await told;
+        assert.deepEqual(getReplyTexts(), []);
+        assert.equal(await getCompactionStamp(), 0, 'the new conversation was never compacted');
+      });
+    }
+
+    it('while the start line still waits to be sent: the conversation that took its place is not compacted', async () => {
+      const startLineSent = createDeferredFlag();
+      holdReplies = startLineSent.promise;
+      const command = harness.runCommand('compact');
+      await waitUntil('the start line', () => getReplyTexts().length === 1);
+      compaction.clearThreadCompaction(key);
+      startLineSent.resolve();
+      await command;
+      assert.equal(adapter.compactions, 0);
+      assert.deepEqual(getReplyTexts(), [enDict['compact.started']]);
+    });
+
+    it('a compaction that failed in a conversation that lives on still says so', async () => {
+      adapter.compactionResult = { ok: false, error: 'the model is not available' };
+      await harness.runCommand('compact');
+      assert.deepEqual(getReplyTexts(), [enDict['compact.started'], 'the model is not available']);
     });
   });
 

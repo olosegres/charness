@@ -719,6 +719,9 @@ interface OpenCodeSessionUpdatedInfo {
   parentID?: string;
 }
 
+/** Why the wait for a compaction ended without one: the topic left the conversation. */
+const closedConversationReason = 'the conversation was closed';
+
 /**
  * Name of OpenCode's delegation tool — the parent session invokes it to run a
  * sub-agent in a CHILD session (verified live 2026-06-10: its tool part carries
@@ -3293,7 +3296,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   /**
    * @description Run the `/summarize` call to its end. It has no time limit of its own: {@link watchBotCompaction} asks the server
    * meanwhile whether it still works on the session, and ends the wait when it does not. Rejects with the reason when the compaction
-   * failed — an answered call is no proof of success, OpenCode answers `true` for a failed or interrupted compaction as well.
+   * failed — an answered call is no proof of success, OpenCode answers `true` for a failed or interrupted compaction as well. So it
+   * does for one a stop aborted, whose events reach nobody any more: a conversation the topic has left has no compaction to report.
    */
   private async waitForBotCompaction(session: OpenCodeSession, body: Record<string, unknown>): Promise<void> {
     const waitEnd = new AbortController();
@@ -3310,13 +3314,19 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     });
     try {
       await Promise.race([call, watch]);
-      if (session.botCompactionOutcome === null) await sleep(this.compactionWaitPolicy.outcomeEventGraceMs, waitEnd.signal);
+      if (session.botCompactionOutcome === null && this.checkIsConversationHeld(session)) await sleep(this.compactionWaitPolicy.outcomeEventGraceMs, waitEnd.signal);
     } finally {
       // A dropped call does not stop the server, and one the watch gave up on must not hold its socket.
       waitEnd.abort();
     }
+    if (!this.checkIsConversationHeld(session)) throw new Error(closedConversationReason);
     const outcome = session.botCompactionOutcome;
     if (outcome?.isCompleted === false) throw new Error(outcome.reason);
+  }
+
+  /** Whether `session`'s topic still holds its conversation: not after a stop, a hand-over to another topic or a new conversation; a server restart takes the same one up again. */
+  private checkIsConversationHeld(session: OpenCodeSession): boolean {
+    return this.sessions.get(keyToString(session.key))?.sessionId === session.sessionId;
   }
 
   /**
@@ -3330,7 +3340,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     let idleReads = 0;
     await sleep(pollMs, signal);
     while (session.botCompactionOutcome === null) {
-      if (this.sessions.get(keyToString(session.key)) !== session) throw new Error('the conversation was closed');
+      if (!this.checkIsConversationHeld(session)) throw new Error(closedConversationReason);
       try {
         const sessionStatus = await this.apiRequest<unknown>('GET', buildDirectoryScopedPath('/session/status', session.workDir), undefined, { signal });
         unansweredReads = 0;

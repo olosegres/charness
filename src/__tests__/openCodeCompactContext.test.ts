@@ -362,6 +362,40 @@ describe('OpenCode context compaction', () => {
       assert.match(getError(await getResultInTime(compaction)), /conversation was closed/);
     });
 
+    it('a conversation closed meanwhile is no success, although OpenCode answers the call with `true` once the stop aborts it', async () => {
+      const { adapter, key, calls } = createSlowServerAdapter({
+        status: () => busyStatus,
+        summarize: async (compactingAdapter) => {
+          compactingAdapter.stopSession(key);
+          return true;
+        },
+      });
+      assert.match(getError(await getResultInTime(adapter.compactContext(key))), /conversation was closed/);
+      assert.ok(calls.some((call) => call.method === 'POST' && call.urlPath === `/session/${sessionId}/abort`), 'the stop aborted the compaction on the server');
+    });
+
+    it('a conversation another one took the place of meanwhile is no success either', async () => {
+      const { adapter, key } = createSlowServerAdapter({
+        status: () => busyStatus,
+        summarize: async (compactingAdapter) => {
+          compactingAdapter['sessions'].set(keyToString(key), createOpenCodeSessionFixture({ key, sessionId: 'ses_after_new', workDir }));
+          return true;
+        },
+      });
+      assert.match(getError(await getResultInTime(adapter.compactContext(key))), /conversation was closed/);
+    });
+
+    it('a conversation taken up again on a restarted server is the same one: its compaction is not called closed', async () => {
+      const { adapter, key } = createSlowServerAdapter({
+        status: () => ({}),
+        summarize: (compactingAdapter) => {
+          injectSession(compactingAdapter, key, sessionOverrideModel);
+          return neverAnswered;
+        },
+      });
+      assert.match(getError(await getResultInTime(adapter.compactContext(key))), /stopped working on it/);
+    });
+
     it('a compaction the provider refused is a failure with its reason, although the call answers `true`', async () => {
       const { adapter, key } = createSlowServerAdapter({
         status: () => busyStatus,
