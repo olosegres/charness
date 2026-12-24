@@ -21,6 +21,7 @@ import {
   hold,
   interrupt,
   key,
+  otherKey,
   seen,
   start,
   startWork,
@@ -187,6 +188,24 @@ describe('OpenCode 2 compaction in the backend', () => {
     assert.deepEqual(await adapter.compactContext(key), { ok: false, error: t('compact.failed', { reason: 'no model' }) });
     assert.equal(getCompactCalls().length, 1);
     assert.equal(adapter.checkIsBusy(key), false);
+  });
+
+  test('a model the server refuses ahead of the call is told at once, and the topic is idle', async () => {
+    createAdapter({ pluginRetry });
+    // A topic of its own: the pick is kept for it.
+    await start(otherKey);
+    fake.setModels([{ providerID: 'openai', id: 'gpt-5.4', variants: ['low'] }, { providerID: 'local', id: 'gone' }], folder);
+    assert.equal(await adapter.setModel(otherKey, 'local/gone'), null);
+    const isModelCall = (request: { method: string; path: string }) => request.method === 'POST' && request.path.endsWith('/model');
+    fake.requests.length = 0;
+    hold(fake.failCalls(/^POST .*\/model$/, 400));
+    const results: CompactionResult[] = [];
+    void adapter.compactContext(otherKey).then((result) => results.push(result));
+    await waitUntil(() => results.length === 1, 'the result');
+    assert.equal(results[0].ok, false);
+    assert.equal(fake.requests.filter(isModelCall).length, 1);
+    assert.equal(getCompactCalls().length, 0);
+    assert.equal(adapter.checkIsBusy(otherKey), false);
   });
 
   test('waits a while for the folder\'s plugin, then says it does not answer', async () => {

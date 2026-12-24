@@ -10,11 +10,13 @@
  * A new id is taken at most twice; one the person stopped is not asked again, nor one the server had nothing to compact for. The
  * server writes the same `aborted` for every interrupt, its own polite shutdown included: only one that came after the bot asked
  * for a stop ({@link OpenCodeV2Compaction.noteInterrupted}) was stopped, any other failed.
- * Only a compaction that failed is reported as failed; with no end for 15 minutes it is «not finished». A call with no answer is no failure: it is made again.
+ * Only a compaction that failed is reported as failed; with no end for 15 minutes it is «not finished». A call with no answer is no
+ * failure: it is made again. One the server refuses for good, such as the topic's model ahead of it, is.
  *
  * It waits while another compaction runs or is pending: an instruction reaches only the compaction it was sent with.
  */
 
+import { checkIsOpenCodeV2Refusal, type OpenCodeV2HttpError } from './client';
 import type { OpenCodeV2StructuredError } from './events';
 import { checkIsOpenCodeV2PluginMissing, type OpenCodeV2CompactAnswer } from './pluginRpc';
 
@@ -25,6 +27,9 @@ const maxNewAttempts = 2;
 const interruptedErrorType = 'aborted';
 /** The error type of one the server refuses because nothing new is there since the last: asked again it says the same. */
 const unavailableErrorType = 'compaction.unavailable';
+
+/** The error tag of every refusal of a plugin's method. */
+const pluginErrorTag = 'RpcError';
 
 /** A compaction asked for whose end is not known yet; saved, so that a restarted bot takes it up. */
 export interface OpenCodeV2SavedCompaction {
@@ -77,6 +82,11 @@ type CompactionSignal =
   | { kind: 'resend'; id: string }
   | { kind: 'deadline' }
   | { kind: 'stopped' };
+
+/** Did the server refuse for good what goes ahead of the plugin's call, such as the topic's model? The plugin's own refusals are its answers. */
+function checkIsRefusedAheadOfCall(error: unknown): error is OpenCodeV2HttpError {
+  return checkIsOpenCodeV2Refusal(error) && error.tag !== pluginErrorTag;
+}
 
 export class OpenCodeV2Compaction {
   private saved: OpenCodeV2SavedCompaction | null = null;
@@ -250,7 +260,10 @@ export class OpenCodeV2Compaction {
     try {
       answer = await this.ports.send(id, instruction);
     } catch (error) {
+      // Given up meanwhile: how the call went says nothing any more.
+      if (this.saved !== saved) return null;
       if (checkIsOpenCodeV2PluginMissing(error)) return { kind: 'pluginMissing' };
+      if (checkIsRefusedAheadOfCall(error)) return { kind: 'failed', reason: error.serverMessage };
       console.warn(`[OpenCode 2] the compaction ${id} got no answer and is asked for again:`, error instanceof Error ? error.message : error);
       this.pushLater({ kind: 'resend', id });
       return null;

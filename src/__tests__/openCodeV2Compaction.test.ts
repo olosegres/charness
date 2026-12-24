@@ -212,6 +212,25 @@ describe('OpenCode 2 compaction: a failure', () => {
     assert.deepEqual(fake.outcomes, []);
   });
 
+  it('ends at once with the reason when the call is refused for good', async () => {
+    const { fake, compaction, follow } = createFake();
+    fake.answers.push(new OpenCodeV2HttpError('POST', '/api/session/ses_1/model', 400, 'InvalidRequestError', 'no such model', {}));
+    follow(compaction.request('ses_1', undefined));
+    await settle();
+    assert.deepEqual(fake.outcomes, [{ kind: 'failed', reason: 'no such model' }]);
+    assert.equal(fake.sent.length, 1);
+    assert.equal(fake.saved, null);
+  });
+
+  it('asks again after an error the plugin itself gives', async () => {
+    const { fake, compaction, follow } = createFake();
+    fake.answers.push(new OpenCodeV2HttpError('POST', '/api/rpc/charness/compact', 400, 'RpcError', 'broken', { type: 'rpc.internal' }));
+    follow(compaction.request('ses_1', undefined));
+    await settle();
+    assert.equal(fake.sent.length, 2);
+    assert.deepEqual(fake.outcomes, []);
+  });
+
   it('tells at once that the server has nothing to compact: asked again it says the same', async () => {
     const { fake, compaction, follow } = createFake();
     follow(compaction.request('ses_1', undefined));
