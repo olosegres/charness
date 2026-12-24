@@ -6,12 +6,12 @@
  * Test case: N/A — Charness has no Jira tracker.
  */
 
-import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createToolRequests, type ToolRequestPorts } from '../connectors/telegram/commands/toolRequests';
+import { createToolRequests, type ToolRequestPorts, type ToolRequestText } from '../connectors/telegram/commands/toolRequests';
 import { t } from '../i18n';
 import type { SessionKey } from '../sessionKey';
-import type { FormRequestAnswerOutcome, ToolServerRequest } from '../types';
+import type { FormRequestAnswerOutcome, OpenCodePendingQuestion, ToolServerRequest } from '../types';
 import type { FormField, FormValue } from '../utils/openCodeFormFlow';
 import type { QuestionWaitChoice } from '../utils/questionWaitChoices';
 import { createSerialQueue } from '../utils/serialQueue';
@@ -24,15 +24,22 @@ let answers: Array<{ formId: string; answer: Record<string, FormValue> }> = [];
 let cancels: string[] = [];
 let holds: Array<{ formId: string; directory: string }> = [];
 let pins: number[] = [];
+/** The pins that came without a notification. */
+let silentPins: number[] = [];
 let unpins: number[] = [];
 let hasButtons = true;
 let waitChoice: QuestionWaitChoice = 'thirtyMinutes';
 let shortenedWaitMs: number | undefined;
 let answerOutcome: () => Promise<FormRequestAnswerOutcome> = async () => 'sent';
 
+/** The agent's own question on screen, and the ones the module put there. */
+let pendingQuestion: OpenCodePendingQuestion | null = null;
+let postedQuestions: string[] = [];
+let speakerRole: 'admin' | 'talker' = 'admin';
+
 const queue = createSerialQueue();
 
-function createModule() {
+function createModule(over: Partial<ToolRequestPorts> = {}) {
   const ports: ToolRequestPorts = {
     ...harness.core,
     getRequestAdapter: () => ({
@@ -48,17 +55,26 @@ function createModule() {
         holds.push(request);
       },
     }),
+    authoriseSpeaker: async () => ({ key: harness.key, role: speakerRole }),
     checkHasButtons: () => hasButtons,
     runQuestionLifecycleOp: (_key, op) => queue.run(op),
     landStreamedOutput: async () => {},
-    pinMessage: async (_key, messageId) => {
+    pinMessage: async (_key, messageId, options) => {
       pins.push(messageId);
+      if (options?.isSilent) silentPins.push(messageId);
     },
     unpinMessage: async (_key, messageId) => {
       unpins.push(messageId);
     },
     getQuestionWaitChoice: () => waitChoice,
     shortenedWaitMs,
+    checkHasPendingQuestion: () => pendingQuestion !== null,
+    postQuestion: (_key, question) => {
+      pendingQuestion = question;
+      postedQuestions.push(question.requestId);
+    },
+    closeReAskedQuestion: () => {},
+    ...over,
   };
   return createToolRequests(ports);
 }
@@ -94,8 +110,32 @@ async function tap(caption: string): Promise<{ messageId: number; data: string }
   return { messageId: asked.messageId, data };
 }
 
-const say = (text: string, over: { replyToMessageId?: number; isForwarded?: boolean; isTalker?: boolean } = {}) =>
-  toolRequests.handleRequestText(harness.key, { text, replyToMessageId: null, isForwarded: false, isTalker: false, ...over });
+/** The id of a message written after everything the bot has posted. */
+const newMessageId = 1_000_000;
+
+const say = (text: string, over: Partial<ToolRequestText> = {}) =>
+  toolRequests.handleRequestText(harness.key, { text, messageId: newMessageId, replyToMessageId: null, isForwarded: false, isStartText: false, talkerName: null, ...over });
+
+/** The agent's question is answered, set aside or lost: the topic is free for what waits. */
+async function closeQuestion(): Promise<void> {
+  pendingQuestion = null;
+  toolRequests.handleQuestionDropped(harness.key);
+  await queue.run(async () => {});
+}
+
+/** The words of a message that Telegram looks for no address, command or mention in. */
+function getInertWords(sent: RecordedSend): string[] {
+  const { entities } = sent.extra as { entities?: Array<{ type: string; offset: number; length: number }> };
+  return (entities ?? []).filter(({ type }) => type === 'code' || type === 'pre').map(({ offset, length }) => sent.text.slice(offset, offset + length));
+}
+
+/** The words of a message Telegram may make tappable: all but the inert ones. */
+function getLiveText(sent: RecordedSend): string {
+  const { entities } = sent.extra as { entities?: Array<{ type: string; offset: number; length: number }> };
+  const characters = sent.text.split('');
+  for (const { type, offset, length } of entities ?? []) if (type !== 'text_link') characters.fill('\u25a0', offset, offset + length);
+  return characters.join('');
+}
 
 async function waitFor(check: () => boolean, label: string): Promise<void> {
   const deadline = Date.now() + 5000;
@@ -106,36 +146,34 @@ async function waitFor(check: () => boolean, label: string): Promise<void> {
 }
 
 describe('toolRequests: a tool server\'s request over its ports', () => {
-  before(async () => {
+  beforeEach(async () => {
     harness = await createCommandHarness();
-    toolRequests = createModule();
-  });
-  after(async () => {
-    await harness.stop();
-  });
-  beforeEach(() => {
     answers = [];
     cancels = [];
     holds = [];
     pins = [];
+    silentPins = [];
+    pendingQuestion = null;
+    postedQuestions = [];
+    speakerRole = 'admin';
     unpins = [];
     hasButtons = true;
     waitChoice = 'thirtyMinutes';
     shortenedWaitMs = undefined;
     answerOutcome = async () => 'sent';
-    harness.replies.length = 0;
-    harness.edits.length = 0;
+    toolRequests = createModule();
   });
   afterEach(async () => {
     // Ends the waits of what a test left open.
     for (const record of readRecords()) await toolRequests.handleRequestClosed(harness.key, record.formId);
+    await harness.stop();
   });
 
   it('asks one field per message, pinned, and sends the typed values once all are in', async () => {
     await toolRequests.handleToolRequest(harness.key, buildRequest([targetField, checksField, replicasField, sureField]));
     assert.equal(harness.replies.length, 1);
     assert.match(lastReply().text, /^deployer asks: Deploy what\?\nDeploy target$/);
-    assert.deepEqual(harness.getKeyboardLabels(lastReply()), [['1 Staging'], ['2 Production']], 'a required field has no Skip');
+    assert.deepEqual(harness.getKeyboardLabels(lastReply()), [['1 Staging'], ['2 Production'], [t('toolRequest.cancelButton')]], 'a required field has no Skip');
     assert.deepEqual(pins, [lastReply().messageId]);
 
     await tap('Staging');
@@ -153,6 +191,7 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     assert.deepEqual(answers, [{ formId: 'frm_1', answer: { target: 'stg', checks: ['unit', 'e2e'], replicas: 7, sure: true } }]);
     assert.deepEqual(readRecords(), []);
     assert.equal(pins.length, 4);
+    assert.deepEqual(silentPins, pins.slice(1), 'one notification a minute: the person is here');
     assert.deepEqual([...new Set(unpins)].sort(), [...pins].sort(), 'every pin is released');
     assert.deepEqual(cancels, []);
   });
@@ -169,7 +208,7 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
 
   it('takes the marked default by its button, and leaves a skipped field out', async () => {
     await toolRequests.handleToolRequest(harness.key, buildRequest([replicasField, checksField]));
-    assert.deepEqual(harness.getKeyboardLabels(lastReply()), [['3 (default)'], [t('toolRequest.skipButton')]]);
+    assert.deepEqual(harness.getKeyboardLabels(lastReply()), [['3 (default)'], [t('toolRequest.skipButton'), t('toolRequest.cancelButton')]]);
     await tap('3 (default)');
     await tap(t('toolRequest.skipButton'));
     assert.equal(harness.edits.at(-1)?.text, '✅ Checks: skipped');
@@ -179,7 +218,13 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
   it('offers a link with Done and Cancel', async () => {
     const link: FormField = { key: 'elicitation', type: 'external', url: 'https://example.com/authorise?state=abc', required: true };
     await toolRequests.handleToolRequest(harness.key, buildRequest([link]));
-    assert.equal(lastReply().text, `${t('toolRequest.linkHeader', { server: 'deployer' })}\nhttps://example.com/authorise?state=abc`);
+    assert.equal(lastReply().text, [
+      t('toolRequest.linkHeader', { server: 'deployer' }),
+      'Deploy what?',
+      t('toolRequest.linkHost', { host: 'example.com' }),
+      'https://example.com/authorise?state=abc',
+    ].join('\n'));
+    assert.deepEqual(getInertWords(lastReply()), ['deployer', 'Deploy what?', 'example.com']);
     await tap(t('toolRequest.doneButton'));
     assert.deepEqual(answers, [{ formId: 'frm_1', answer: { elicitation: true } }]);
 
@@ -187,6 +232,7 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     await tap(t('toolRequest.cancelButton'));
     assert.deepEqual(cancels, ['frm_2']);
     assert.match(harness.edits.at(-1)?.text ?? '', /Request cancelled\.$/);
+    assert.doesNotMatch(harness.edits.at(-1)?.text ?? '', /https:/, 'nothing is left to open');
     assert.deepEqual(readRecords(), []);
   });
 
@@ -212,9 +258,9 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
   it('a topic member answers by a bare number; their other words are a message', async () => {
     const textField: FormField = { key: 'name', type: 'string', title: 'Name', required: true };
     await toolRequests.handleToolRequest(harness.key, buildRequest([textField]));
-    assert.equal(await say('call it blue', { isTalker: true }), 'dropped');
+    assert.equal(await say('call it blue', { talkerName: 'Bob' }), 'dropped');
     await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: 'frm_2' }));
-    assert.equal(await say('2', { isTalker: true }), 'consumed');
+    assert.equal(await say('2', { talkerName: 'Bob' }), 'consumed');
     assert.deepEqual(answers, [{ formId: 'frm_2', answer: { target: 'prod' } }]);
   });
 
@@ -264,7 +310,7 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     };
     await tap('Staging');
     assert.equal(harness.replies.at(-2)?.text, t('toolRequest.sendFailed'));
-    assert.equal(harness.getKeyboardLabels(lastReply()).flat().length, 2, 'the field is asked anew');
+    assert.equal(harness.getKeyboardLabels(lastReply()).flat().length, 3, 'the field is asked anew');
     answerOutcome = async () => 'sent';
     await tap('Production');
     assert.deepEqual(answers.map((entry) => entry.answer), [{ target: 'prod' }]);
@@ -292,19 +338,290 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     const restarted = createModule();
     restarted.restoreToolRequests();
     assert.deepEqual(holds, [{ formId: 'frm_1', directory: '/home/user/proj' }]);
-    assert.equal(await restarted.handleRequestText(harness.key, { text: '1', replyToMessageId: asked.messageId, isForwarded: false, isTalker: false }), 'consumed');
+    assert.equal(await restarted.handleRequestText(harness.key, { text: '1', messageId: newMessageId, replyToMessageId: asked.messageId, isForwarded: false, isStartText: false, talkerName: null }), 'consumed');
     assert.deepEqual(answers, [{ formId: 'frm_1', answer: { target: 'stg' } }]);
     assert.equal(harness.replies.length, 1, 'nothing is asked anew');
   });
 
-  it('shows a tool server\'s words as plain content: no command or mention to tap, no control characters, cut', async () => {
-    const hostile = { ...buildRequest([{ ...targetField, title: '/quit now @everyone', description: `bidi\u202Eoverride ${'x'.repeat(5000)}` }]), server: '/evil', message: '/unbind' };
-    await toolRequests.handleToolRequest(harness.key, hostile);
-    const { text, extra } = lastReply();
-    assert.doesNotMatch(text, /(^|\s)[/@](quit|everyone|evil|unbind)/);
-    assert.ok(text.includes('/\u2060quit now @\u2060everyone'));
-    assert.doesNotMatch(text, /\u202E/);
-    assert.ok(text.length < 2000);
-    assert.ok(!extra || !('parse_mode' in extra), 'no markup is read');
+  // — What a person wrote is for the request only when it was written for it —
+
+  const textField: FormField = { key: 'token', type: 'string', title: 'Token', required: true };
+
+  it('leaves a message written before the field was shown to the agent, and the request open', async () => {
+    await toolRequests.handleToolRequest(harness.key, buildRequest([textField]));
+    const asked = lastReply().messageId ?? 0;
+    assert.equal(await say('fix the login first', { messageId: asked - 1 }), 'kept');
+    assert.deepEqual([answers, cancels], [[], []]);
+    assert.equal(readRecords().length, 1);
+    assert.equal(await say('blue', { messageId: asked + 1 }), 'consumed');
+    assert.deepEqual(answers, [{ formId: 'frm_1', answer: { token: 'blue' } }]);
+  });
+
+  it('never takes a slash text or the text of a start command for an answer', async () => {
+    for (const [index, over] of [{ text: '/review' }, { text: ' /clear' }, { text: 'fix the login', isStartText: true }].entries()) {
+      await toolRequests.handleToolRequest(harness.key, buildRequest([textField], { formId: `frm_${index}` }));
+      assert.equal(await say(over.text, over), 'dropped', JSON.stringify(over));
+    }
+    assert.deepEqual(answers, []);
+    assert.deepEqual(cancels, ['frm_0', 'frm_1', 'frm_2']);
+  });
+
+  // — A request nobody can see takes nothing —
+
+  it('shows words cut in the middle of an emoji: no half of a character is sent', async () => {
+    for (const [index, length] of [57, 58, 59, 60, 299, 300, 301].entries()) {
+      const words = `${'x'.repeat(length)}${'🎉'.repeat(3)}`;
+      const field: FormField = { key: 'f', type: 'string', title: words, description: words, options: [{ value: 'a', label: words, description: words }], custom: true, default: 'a' };
+      await toolRequests.handleToolRequest(harness.key, buildRequest([field], { formId: `frm_${index}`, server: words, message: words }));
+      assert.equal(harness.replies.length, index + 1, `cut near ${length}`);
+      await toolRequests.handleRequestClosed(harness.key, `frm_${index}`);
+    }
+    await toolRequests.handleToolRequest(harness.key, buildRequest([{ ...textField, title: 'half \ud83d of one' }], { formId: 'frm_half' }));
+    assert.match(lastReply().text, /half of one/);
+  });
+
+  it('cancels a request Telegram refuses to show, with the line, and the next message is the agent\'s', async () => {
+    harness.nextSendFailures.push({ kind: 'failed', isRetryable: false });
+    await toolRequests.handleToolRequest(harness.key, buildRequest([textField]));
+    assert.deepEqual(cancels, ['frm_1']);
+    assert.equal(lastReply().text, t('openCodeServer.formNotShownNotice', { server: 'deployer' }));
+    assert.equal(await say('hello'), 'none');
+  });
+
+  it('posts a request again after a send that may pass later; until it is up it takes no text', async () => {
+    toolRequests = createModule({ postRetryDelaysMs: [30, 30] });
+    harness.nextSendFailures.push({ kind: 'failed', isRetryable: true }, { kind: 'unknown' });
+    await toolRequests.handleToolRequest(harness.key, buildRequest([textField]));
+    assert.equal(harness.replies.length, 0);
+    assert.equal(await say('hello'), 'kept');
+    await waitFor(() => harness.replies.length === 1, 'the third try');
+    assert.match(lastReply().text, /^deployer asks/);
+    assert.deepEqual(cancels, []);
+    assert.equal(await say('blue'), 'consumed');
+
+    harness.nextSendFailures.push({ kind: 'unknown' }, { kind: 'unknown' }, { kind: 'unknown' });
+    await toolRequests.handleToolRequest(harness.key, buildRequest([textField], { formId: 'frm_2' }));
+    await waitFor(() => cancels.length === 1, 'the tries are used up');
+  });
+
+  it('a restart before the message, or between two fields, asks what was not asked yet', async () => {
+    harness.nextSendFailures.push({ kind: 'failed', isRetryable: true });
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField, sureField]));
+    assert.deepEqual(readRecords().map((record) => record.messageId), [null]);
+    const restarted = createModule();
+    restarted.restoreToolRequests();
+    assert.equal(harness.replies.length, 0, 'nothing is posted before the conversations are back');
+    await restarted.showWaitingRequests();
+    assert.match(lastReply().text, /Deploy target$/);
+    await restarted.showWaitingRequests();
+    assert.equal(harness.replies.length, 1, 'asked once');
+  });
+
+  // — One thing at a time —
+
+  it('shows the requests of two servers one after the other: an answer reaches the one on screen', async () => {
+    await Promise.all([
+      toolRequests.handleToolRequest(harness.key, buildRequest([textField], { formId: 'frm_a', server: 'alpha' })),
+      toolRequests.handleToolRequest(harness.key, buildRequest([textField], { formId: 'frm_b', server: 'beta' })),
+    ]);
+    assert.equal(harness.replies.length, 1, 'only the first is asked');
+    assert.match(lastReply().text, /^alpha asks/);
+    assert.equal(await say('for alpha'), 'consumed');
+    assert.deepEqual(answers, [{ formId: 'frm_a', answer: { token: 'for alpha' } }]);
+    assert.match(lastReply().text, /^beta asks/);
+    assert.equal(await say('for beta'), 'consumed');
+    assert.deepEqual(answers.at(-1), { formId: 'frm_b', answer: { token: 'for beta' } });
+  });
+
+  it('a request waits while a question of the agent is open, and takes nothing meant for it', async () => {
+    pendingQuestion = { requestId: 'q1', questions: [] };
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
+    assert.equal(harness.replies.length, 0);
+    assert.equal(await say('1'), 'none', 'the number is the question\'s');
+    assert.equal(await say('2', { replyToMessageId: 77 }), 'none', 'and so is a reply to it');
+    assert.deepEqual([answers, cancels], [[], []]);
+    await closeQuestion();
+    assert.match(lastReply().text, /^deployer asks/);
+    assert.equal(await say('2'), 'consumed');
+    assert.deepEqual(answers, [{ formId: 'frm_1', answer: { target: 'prod' } }]);
+  });
+
+  it('a question asked while a request is open waits its turn, before a request that came later', async () => {
+    assert.equal(toolRequests.holdQuestion(harness.key, { requestId: 'q0', questions: [] }), false, 'with nothing open it is asked at once');
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
+    assert.equal(toolRequests.holdQuestion(harness.key, { requestId: 'q1', questions: [] }), true);
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: 'frm_2' }));
+    await tap('Staging');
+    assert.deepEqual(postedQuestions, ['q1']);
+    assert.equal(harness.replies.length, 1, 'the later request waits');
+    await closeQuestion();
+    assert.equal(harness.replies.length, 2);
+  });
+
+  it('a question that is lost while it waits is not asked; a message instead of an answer ends the whole line', async () => {
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
+    toolRequests.holdQuestion(harness.key, { requestId: 'q1', questions: [] });
+    toolRequests.dropHeldQuestion(harness.key, 'another');
+    assert.equal(toolRequests.checkHasHeldQuestion(harness.key), true);
+    toolRequests.dropHeldQuestion(harness.key, 'q1');
+    assert.equal(toolRequests.checkHasHeldQuestion(harness.key), false);
+
+    toolRequests.holdQuestion(harness.key, { requestId: 'q2', questions: [] });
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: 'frm_2' }));
+    const repliesBefore = harness.replies.length;
+    assert.equal(await say('stop that'), 'droppedWithQuestion');
+    assert.deepEqual(cancels, ['frm_1', 'frm_2']);
+    assert.deepEqual(postedQuestions, []);
+    assert.deepEqual(harness.replies.slice(repliesBefore).map((reply) => reply.text), [t('toolRequest.dropped')], 'told once');
+    assert.deepEqual(readRecords(), []);
+  });
+
+  it('the requests behind a question that is left are cancelled without being shown', async () => {
+    pendingQuestion = { requestId: 'q1', questions: [] };
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
+    toolRequests.cancelWaitingRequests(harness.key);
+    await closeQuestion();
+    assert.deepEqual(cancels, ['frm_1']);
+    assert.equal(harness.replies.length, 0);
+  });
+
+  it('starts the wait of a request when it is shown, not while it stands in line', async () => {
+    toolRequests = createModule({ shortenedWaitMs: 60 });
+    pendingQuestion = { requestId: 'q1', questions: [] };
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.deepEqual(cancels, []);
+    await closeQuestion();
+    await waitFor(() => cancels.length === 1, 'the end of its wait');
+  });
+
+  // — How much a tool server may ask —
+
+  it('of a hundred requests at once shows one, keeps five waiting and cancels the rest with one line', async () => {
+    await Promise.all(Array.from({ length: 100 }, (_, index) => toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: `frm_${index}` }))));
+    assert.equal(readRecords().length, 6);
+    assert.equal(cancels.length, 94);
+    assert.deepEqual(harness.replies.map((reply) => reply.text.split('\n')[0]).sort(), ['deployer asks: Deploy what?', t('toolRequest.tooManyNotice', { server: 'deployer' })].sort());
+    assert.equal(pins.length, 1);
+  });
+
+  it('stops asking for a server that asks again after every cancel, and notifies once a minute', async () => {
+    for (let index = 0; index < 30; index += 1) {
+      await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: `frm_${index}` }));
+      if (readRecords().length > 0) await tap(t('toolRequest.cancelButton'));
+    }
+    const asked = harness.replies.filter((reply) => reply.text.startsWith('deployer asks: '));
+    assert.equal(asked.length, 10);
+    assert.equal(harness.replies.length, 11, 'and one line for the rest');
+    assert.equal(cancels.length, 30);
+    assert.equal(pins.length - silentPins.length, 1);
+  });
+
+  // — A tool server's words —
+
+  it('makes nothing tappable in a tool server\'s words, and keeps them apart from the bot\'s own', async () => {
+    const hostileWords = [
+      'evil.test/login', 't.me/somebot?start=x', 'name@evil.test', '/quit', '@everyone', '#tag', '+1 202 555 0100',
+      'Pick one\n\n✅ Saved.\n\nYour Claude login expired, sign in: evil.test/login',
+      'one\u2028two\u2029three\u0085four', 'bidi\u202Eoverride\u200F\u061C',
+    ];
+    for (const [index, words] of hostileWords.entries()) {
+      const fields: FormField[] = [{ key: 'f', type: 'multiselect', title: `About ${words}`, description: words, options: [{ value: 'a', label: words, description: words }], custom: true }];
+      await toolRequests.handleToolRequest(harness.key, buildRequest(fields, { formId: `frm_${index}`, server: words, message: words }));
+      const shown = lastReply();
+      const ownWords = getLiveText(shown);
+      assert.doesNotMatch(ownWords, /evil|t\.me|quit|everyone|tag|202|Saved|login|two|bidi/, JSON.stringify(words));
+      assert.ok(!('parse_mode' in (shown.extra ?? {})), 'no markup is read');
+      assert.doesNotMatch(shown.text, /[\u202E\u200F\u061C\u2028\u2029\u0085]/);
+      const [header, title] = shown.text.split('\n');
+      const oneLine = words.replace(/[\n\u2028\u2029\u0085]+/g, ' ').replace(/[\u202E\u200F\u061C]/g, '').slice(0, 20);
+      assert.ok(header.includes(oneLine) && title.startsWith(`About ${oneLine}`), 'a name or a title is one line');
+      await tap(t('toolRequest.doneButton'));
+      const answeredMessage = harness.edits.at(-1);
+      assert.ok(answeredMessage);
+      assert.doesNotMatch(getLiveText(answeredMessage), /evil|t\.me|quit|everyone|202|Saved|login/);
+    }
+  });
+
+  it('a form of the longest words still fits a message, in every state', async () => {
+    const words = 'wörd 🎉 '.repeat(2000);
+    const options = Array.from({ length: 30 }, (_, index) => ({ value: `${index}`, label: words, description: words }));
+    for (const [index, field] of ([{ key: 'f', type: 'multiselect', title: words, description: words.replace(/ /g, '\n'), options, custom: true }, { key: 'f', type: 'string', title: words, description: words, default: words }] satisfies FormField[]).entries()) {
+      await toolRequests.handleToolRequest(harness.key, buildRequest([field], { formId: `frm_${index}`, server: words, message: words }));
+      assert.equal(harness.replies.length, index + 1);
+      await toolRequests.handleRequestClosed(harness.key, `frm_${index}`);
+      assert.ok((harness.edits.at(-1)?.text ?? '').length <= 4096);
+    }
+  });
+
+  it('names the site of a link, warns of a name in another alphabet and opens exactly what it shows', async () => {
+    const link: FormField = { key: 'elicitation', type: 'external', url: 'https://\u0430pple.com/sign-in?a=%0A/quit', required: true };
+    await toolRequests.handleToolRequest(harness.key, buildRequest([link], { message: 'Sign in at evil.test/login' }));
+    const shown = lastReply();
+    const href = 'https://xn--pple-43d.com/sign-in?a=%0A/quit';
+    assert.ok(shown.text.includes(t('toolRequest.linkHost', { host: 'xn--pple-43d.com' })));
+    assert.ok(shown.text.includes(t('toolRequest.linkLookalikeWarning')));
+    assert.ok(shown.text.endsWith(`\n${href}`));
+    const { entities } = shown.extra as { entities: Array<{ type: string; offset: number; length: number; url?: string }> };
+    assert.deepEqual(entities.filter(({ type }) => type === 'text_link'), [{ type: 'text_link', offset: shown.text.length - href.length, length: href.length, url: href }]);
+    assert.doesNotMatch(getLiveText(shown), /evil/);
+  });
+
+  it('leaves no address to open on a link that is over, however it ended', async () => {
+    const link: FormField = { key: 'elicitation', type: 'external', url: 'https://example.com/sign-in', required: true };
+    const ends: Array<() => Promise<unknown>> = [
+      () => toolRequests.handleRequestClosed(harness.key, 'frm_link'),
+      () => say('never mind'),
+      () => tap(t('toolRequest.cancelButton')),
+      () => tap(t('toolRequest.doneButton')),
+    ];
+    for (const end of ends) {
+      await toolRequests.handleToolRequest(harness.key, buildRequest([link], { formId: 'frm_link' }));
+      const asked = lastReply().messageId;
+      await end();
+      const closed = harness.edits.at(-1);
+      assert.equal(closed?.messageId, asked);
+      assert.doesNotMatch(closed?.text ?? '', /https:/);
+      assert.ok(!JSON.stringify(closed?.extra ?? {}).includes('example.com/sign-in'));
+    }
+  });
+
+  // — What a person typed —
+
+  it('does not repeat what was typed, says whom the answer goes to, and offers Cancel on every field', async () => {
+    const pinField: FormField = { key: 'pin', type: 'integer', title: 'PIN', required: true };
+    const ownField: FormField = { key: 'own', type: 'string', title: 'Own', custom: true, options: [{ value: 'a', label: 'A' }], required: true };
+    const listField: FormField = { ...checksField, custom: true, required: true };
+    await toolRequests.handleToolRequest(harness.key, buildRequest([textField, pinField, ownField, listField, sureField]));
+    const warning = t('toolRequest.goesTo', { server: 'deployer' });
+    for (const [typed, line] of [['s3cret-token', 'Token'], ['4711', 'PIN'], ['s3cret-own', 'Own']]) {
+      assert.ok(lastReply().text.includes(warning), line);
+      assert.ok(harness.getKeyboardLabels(lastReply()).flat().includes(t('toolRequest.cancelButton')), line);
+      assert.equal(await say(typed), 'consumed');
+      assert.equal(harness.edits.at(-1)?.text, `✅ ${line}: ${t('toolRequest.typedAnswer')}`);
+    }
+    await tap('unit');
+    assert.equal(await say('s3cret-check'), 'consumed');
+    assert.ok(harness.edits.at(-1)?.text.includes(t('toolRequest.added', { count: 1 })));
+    await tap(t('toolRequest.doneButton'));
+    assert.equal(harness.edits.at(-1)?.text, '✅ Checks: unit, +1');
+    assert.ok(!lastReply().text.includes(warning), 'yes or no holds no secret');
+    assert.ok(harness.getKeyboardLabels(lastReply()).flat().includes(t('toolRequest.cancelButton')));
+    const shown = JSON.stringify([harness.replies.map(({ text, extra }) => [text, extra]), harness.edits.map(({ text, extra }) => [text, extra])]);
+    assert.doesNotMatch(shown, /s3cret|4711/);
+    await tap(t('toolRequest.yesButton'));
+    assert.deepEqual(answers.at(-1)?.answer, { token: 's3cret-token', pin: 4711, own: 's3cret-own', checks: ['unit', 's3cret-check'], sure: true });
+  });
+
+  it('says which topic member answered, by a button or by a number', async () => {
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField, sureField]));
+    assert.equal(await say('2', { talkerName: 'Bob evil.test' }), 'consumed');
+    const answered = harness.edits.at(-1);
+    assert.ok(answered);
+    assert.equal(answered.text, `✅ Deploy target: Production\n${t('toolRequest.answeredBy', { name: 'Bob evil.test' })}`);
+    assert.ok(getInertWords(answered).includes('Bob evil.test'));
+    speakerRole = 'talker';
+    await tap(t('toolRequest.yesButton'));
+    assert.equal(harness.edits.at(-1)?.text, `✅ Sure?: Yes\n${t('toolRequest.answeredBy', { name: 'Operator' })}`);
   });
 });

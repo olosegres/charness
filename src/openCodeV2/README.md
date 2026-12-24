@@ -90,12 +90,21 @@ Built, on an instance with the activation file:
   time: the second question is shown once the first is closed.
 - A tool server asks the person for input (MCP elicitation): the topic of the conversation that uses the server asks it, one
   field per message, pinned: «deployer asks: …», buttons for options and yes / no, toggles and «Done» for several choices, a
-  typed number or text, a link with «Done» and «Cancel». The default is marked, «Skip» stands on every field not required. A
-  value that does not fit is told and the field stays open; an answered field's message says what was chosen. Topic members
-  may answer (a button or a bare number).
+  typed number or text. The default is marked, «Cancel» stands on every field and «Skip» on every one not required. A value that
+  does not fit is told and the field stays open; an answered field's message says what was chosen, but never repeats what was
+  typed: it only says that it is answered. A field that takes typed words says which server gets them. Topic members may answer
+  (a button or a bare number), and the message names them.
+- A tool server asks to open a page: the message says who asks and why, names the site on its own line, warns of a name in another
+  alphabet, and shows the address whole, with «Done» and «Cancel». Closed without an answer, the message no longer has the address.
+- One thing at a time waits for a person in a topic: a question of the agent and the requests of tool servers stand in one line,
+  first come first shown, the next once the one on screen is over. A message that is no answer cancels all that waits.
 - A tool server's request is cancelled, and its server reads it as cancelled: nobody answered within the question wait (under
-  «don't wait» after 10 minutes, as it cannot be answered later), a message is written instead (which then reaches the agent as
-  usual), Esc, `/quit`. It stays answerable over a restart of the bot.
+  «don't wait» after 10 minutes, as it cannot be answered later; counted from when it was shown), a message is written instead
+  (which then reaches the agent as usual), Esc, `/quit`. It stays answerable over a restart of the bot, and one not shown yet is
+  shown then.
+- A message written before the request was shown (a voice note still being transcribed) goes to the agent and leaves it open. A
+  text with a `/` first, or typed with a command that starts an agent, is never an answer.
+- A tool server that asks too much (more than 5 requests in line or 10 a minute in a topic): the rest are cancelled, with one line.
 - The agent searches the web with no provider chosen: the server asks which one, and the topic of the first such search asks it
   once for the whole server, with the server's own choices. Only an admin's tap chooses. The search waits one minute; the
   question and its buttons stay after it, and a later choice becomes the server's default. A message within that minute rejects
@@ -207,13 +216,19 @@ Built, on an instance with the activation file:
 - **A tool server's form names no conversation** (`sessionID: "global"`): it goes to the one topic of the folder whose
   running call is that server's (direct or inside `execute`), else to the one that works; with no single answer it is
   cancelled without a line. A form of a folder no topic is in is left alone.
-- **A tool server is foreign code.** Its words are sent as plain text, control and direction characters removed, `/commands`
-  and `@names` made untappable, lengths cut; a form of more than 20 fields or 30 options is not shown. Its `pattern` is run
+- **A tool server is foreign code.** Its words go out under `code` and `pre` entities (`../utils/entityText.ts`), in which Telegram
+  looks for no address, command or mention, on one line but for a description, control and direction characters removed, lengths cut
+  (`../utils/toolRequestScreen.ts`). A form of more than 20 fields or 30 options is not shown. An address (`../utils/formLink.ts`) is `https:` (`http:` only on this machine), without a user name,
+  at most 2000 characters, and is shown as parsed. Its `pattern` is run
   as the server runs it (no flags), only if at most 1000 characters long and under a 100 ms limit (`node:vm`), else the value
   does not match.
 - **Nothing else ends a tool server's wait**: an interrupt of the turn does not cancel its form, so every stop of a
   conversation cancels what its topic was asked. The open requests of a topic are saved (`state.json` `toolRequests`) and held
   by the adapter before the sessions are taken up at boot, so a reading of the server's forms does not ask them again.
+- **The line of a topic** is the saved requests in the order they came; the first one is on screen once it has a `messageId`. A
+  question of the agent that comes behind it is held in memory (the server gives it again after a restart). A request without a
+  message takes no text; one whose message did not land is posted again after 5, 15, 30 and 60 s, then cancelled, and one Telegram
+  refuses is cancelled at once. At most one pin a minute notifies.
 - **The web search consent** is a form of the asking session (`metadata.kind: "websearch.provider"`): `choice`
   (allow / choose / disable), then `provider`. One record for the bot (`state.json` `webSearchConsent`), cleared once the server
   has the choice. A choice tapped while a form waits answers every waiting one; with none waiting it goes to the Charness plugin

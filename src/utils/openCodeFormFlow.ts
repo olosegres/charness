@@ -20,6 +20,7 @@
  */
 
 import * as vm from 'node:vm';
+import { readFormLink } from './formLink';
 
 /** How long a tool server's `pattern` may take on one typed text: a runaway regex is stopped, and the text refused. */
 export const patternCheckTimeoutMs = 100;
@@ -128,7 +129,7 @@ export function createFormProgress(form: { id: string; sessionID: string; title?
 /** @description Is `field` active under the answers so far (every `when` holds; an unanswered referenced field fails it)? */
 export function checkIsFormFieldActive(field: FormField, answers: Record<string, FormValue>): boolean {
   return (field.when ?? []).every((condition) => {
-    if (!(condition.key in answers)) return false;
+    if (!Object.hasOwn(answers, condition.key)) return false;
     const answer = answers[condition.key];
     const isEqual = Array.isArray(answer) ? answer.includes(String(condition.value)) : answer === condition.value;
     return condition.op === 'eq' ? isEqual : !isEqual;
@@ -138,7 +139,7 @@ export function checkIsFormFieldActive(field: FormField, answers: Record<string,
 /** @description The field to ask now: the first active, not hidden, not yet answered or skipped; `null` = the form is complete. */
 export function getCurrentFormField(progress: FormProgress): FormField | null {
   return progress.fields.find((field) => !field.hidden
-    && !(field.key in progress.answers)
+    && !Object.hasOwn(progress.answers, field.key)
     && !progress.skipped.includes(field.key)
     && checkIsFormFieldActive(field, progress.answers)) ?? null;
 }
@@ -149,15 +150,15 @@ function checkIsFormFieldSkippable(field: FormField): boolean {
 }
 
 /**
- * @description Can the bot ask this form? Not one with a field it does not know, a link without an address, more fields or
- * options than a chat holds, a required value nobody is shown, or nothing to ask at all.
+ * @description Can the bot ask this form? Not one with a field it does not know, a link it would not show ({@link readFormLink}),
+ * more fields or options than a chat holds, a required value nobody is shown, or nothing to ask first.
  */
 export function checkIsFormShowable(fields: readonly FormField[]): boolean {
   if (fields.length > maxFormFields) return false;
-  if (!fields.some((field) => !field.hidden)) return false;
+  if (getCurrentFormField(createFormProgress({ id: '', sessionID: '', fields: [...fields] })) === null) return false;
   return fields.every((field) => knownFieldTypes.includes(field.type)
     && (field.options ?? []).length <= maxFormOptions
-    && (field.type !== 'external' || (field.url ?? '') !== '')
+    && (field.type !== 'external' || readFormLink(field.url) !== null)
     && !(field.hidden && field.required && field.default === undefined));
 }
 
@@ -354,13 +355,12 @@ function checkMatchesFormat(format: string, text: string): boolean {
  * when nobody answered it; skipped and inactive fields are left out.
  */
 export function buildFormAnswer(progress: FormProgress): Record<string, FormValue> {
-  const answer: Record<string, FormValue> = {};
-  for (const field of progress.fields) {
-    if (!checkIsFormFieldActive(field, progress.answers)) continue;
-    if (field.key in progress.answers) answer[field.key] = progress.answers[field.key];
-    else if (field.hidden && checkIsFormValue(field.default)) answer[field.key] = field.default;
-  }
-  return answer;
+  // `fromEntries` makes a property of any name, `__proto__` too.
+  return Object.fromEntries(progress.fields.flatMap((field): Array<[string, FormValue]> => {
+    if (!checkIsFormFieldActive(field, progress.answers)) return [];
+    if (Object.hasOwn(progress.answers, field.key)) return [[field.key, progress.answers[field.key]]];
+    return field.hidden && checkIsFormValue(field.default) ? [[field.key, field.default]] : [];
+  }));
 }
 
 function checkIsFormValue(value: unknown): value is FormValue {

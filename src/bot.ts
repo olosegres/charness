@@ -76,7 +76,7 @@ import {
 } from './openCodeQuestionFlow';
 import { checkShouldRepostPendingQuestion } from './pendingQuestionRepost';
 import { createQuestionSetAside } from './connectors/telegram/commands/questionSetAside';
-import { createToolRequests } from './connectors/telegram/commands/toolRequests';
+import { createToolRequests, type ToolRequestTextOutcome } from './connectors/telegram/commands/toolRequests';
 import { createWebSearchConsent } from './connectors/telegram/commands/webSearchConsent';
 import { resolveQuestionWait } from './utils/questionWaitPlan';
 import { getOwnerRenameOutcome, indicatorBootWaveDelayMs, indicatorMinRenameGapMs, indicatorSettleMs, indicatorSweepIntervalMs, resolveTopicStatusPrefs, type TopicStatusInputs } from './utils/topicIndicatorPlan';
@@ -2226,6 +2226,8 @@ function dropPendingQuestion(key: SessionKey, options: { isPinKept: boolean }): 
   );
   clearQuestionRepostState(key);
   clearQuestionSetAsideTimer(key);
+  // What a tool server asked meanwhile stood in line behind it.
+  toolRequests.handleQuestionDropped(key);
   return Promise.all([pinStep, savedStateStep]).then(() => undefined);
 }
 
@@ -7698,7 +7700,7 @@ const {
   getQuestionWaitChoice: (key) => resolveQuestionWait(state.getQuestionWaitOverride(key), readInstanceQuestionWait() ?? undefined),
   shortenedWaitMs: ENV.testTimings.questionSetAsideWaitMs,
   retryDelayMs: ENV.testTimings.questionSetAsideRetryMs,
-  postQuestionAnew: postAgentQuestion,
+  postQuestionAnew: postAgentQuestionInTurn,
 });
 
 /** What a tool server's request and the web search question (OpenCode 2) take from this file. */
@@ -7711,13 +7713,22 @@ const agentRequestPorts = {
     // The request replaces the "working" cue: a person is waited for.
     getOutboundFor(key).setActivity(key, 'idle');
   },
-  pinMessage: async (key: SessionKey, messageId: number) => { await pinMessageQuiet(key, messageId, { disableNotification: false }); },
+  pinMessage: async (key: SessionKey, messageId: number, { isSilent }: { isSilent: boolean }) => { await pinMessageQuiet(key, messageId, { disableNotification: isSilent }); },
   unpinMessage: unpinMessageQuiet,
 };
+
+/** Until the saved questions are back after a boot, one on disk is on screen though `pendingQuestions` does not hold it yet. */
+let arePendingQuestionsRestored = false;
 
 const toolRequests = createToolRequests({
   ...agentRequestPorts,
   runQuestionLifecycleOp,
+  checkHasPendingQuestion: (key) => {
+    const kStr = keyToString(key);
+    return pendingQuestions.has(kStr) || (!arePendingQuestionsRestored && state.getPendingQuestions()[kStr] !== undefined);
+  },
+  postQuestion: postAgentQuestion,
+  closeReAskedQuestion: (key) => closeReAskedQuestion(key),
   getQuestionWaitChoice: (key) => resolveQuestionWait(state.getQuestionWaitOverride(key), readInstanceQuestionWait() ?? undefined),
   shortenedWaitMs: ENV.testTimings.questionSetAsideWaitMs,
 });
@@ -8607,7 +8618,7 @@ async function unbindThread(key: SessionKey, ending: ConversationEnding): Promis
     // A question still on screen ends here with its «not answered» note: the stop below is reported only after the process
     // is gone (json-stream stops in the background), by which time the teardown has cleared the question's state and the
     // report finds nothing to close — the buttons would stay, dead, with no note.
-    if (pendingQuestions.has(kStr)) await retirePendingQuestion(key);
+    if (checkHasUnansweredQuestion(key)) await retirePendingQuestion(key);
 
     // Stop any running session before discarding the binding so we don't leave
     // an orphan tmux/SSE stream pointing at a directory we no longer track. As the
@@ -9467,6 +9478,20 @@ async function finishAgentStart(key: SessionKey, outcome: AgentStartOutcome, sta
   if (startText !== undefined && outcome.untakenText !== null) await deliverStartText(key, { ...startText, text: outcome.untakenText });
 }
 
+/** The message a prompt was written in. */
+interface PersonMessage {
+  messageId: number;
+  /** The message it is genuinely a reply to (`getTelegramReplyTargetId`), `null` for none. */
+  replyToMessageId: number | null;
+  senderName: string;
+}
+
+const getSenderName = (from: User | undefined): string => (from ? getDisplayName(from) : '');
+
+function getPersonMessage(message: CommandContext['message']): PersonMessage {
+  return { messageId: message.message_id, replyToMessageId: getTelegramReplyTargetId(message), senderName: getSenderName(message.from) };
+}
+
 /** The text a person typed with a start command, and what a message of theirs is delivered with. */
 interface StartCommandText {
   text: string;
@@ -9474,8 +9499,8 @@ interface StartCommandText {
   sentAtMs: number;
   /** The message the command replies to, folded in as for a typed reply ({@link getMessageContext}). */
   messageContext?: MessageContext;
-  /** `getTelegramReplyTargetId`, `null` for none. */
-  replyToMessageId: number | null;
+  /** The command's own message. */
+  message: PersonMessage;
 }
 
 /**
@@ -9483,7 +9508,7 @@ interface StartCommandText {
  * the same text typed into the topic is sent ({@link checkIsArrivalRoutedAtWrite}): it opens its request in a view with requests, joins
  * or answers what the agent is busy with, and is told about if it is lost.
  */
-async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs, messageContext, replyToMessageId }: StartCommandText): Promise<void> {
+async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs, messageContext, message }: StartCommandText): Promise<void> {
   // The tmux Claude's `/login` waits for its code: a prompt would press Escape first and end the sign-in, as a talker's would.
   if (getThreadAdapter(key).isLoginPastePending?.(key)) {
     await replyToThread(key, t('access.loginPendingForTalkerNotice'));
@@ -9494,7 +9519,7 @@ async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs, 
     await deliverPromptDuringStartup(key, text, intake, messageContext);
     return;
   }
-  await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId });
+  await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId: message.replyToMessageId, message, isStartText: true });
 }
 
 /**
@@ -9524,7 +9549,7 @@ async function handleStartCommand(
     sentAtMs: ctx.message.date * 1000,
     // A shell takes no text, so nothing is fetched for it.
     messageContext: adapterName === 'terminal' ? undefined : await getMessageContext(key, ctx.message),
-    replyToMessageId: getTelegramReplyTargetId(ctx.message),
+    message: getPersonMessage(ctx.message),
   };
   return handleAgentStart(key, adapterName, startText);
 }
@@ -12924,7 +12949,7 @@ async function interruptTurnForSleep(key: SessionKey, adapter: AgentAdapter): Pr
   markNeedsNewMessage(key);
   adapter.rejectQuestion?.(key);
   adapter.sendEscape?.(key);
-  if (pendingQuestions.has(keyToString(key))) await retirePendingQuestion(key);
+  if (checkHasUnansweredQuestion(key)) await retirePendingQuestion(key);
   for (let waitedMs = 0; adapter.checkIsBusy?.(key) === true && waitedMs < sleepInterruptWaitMs; waitedMs += sleepInterruptPollMs) {
     await new Promise((resolve) => setTimeout(resolve, sleepInterruptPollMs));
   }
@@ -13171,7 +13196,7 @@ command(escapeCommandNames, async (ctx, key) => {
     // then the question's buttons are retired, as when a prompt walks away from it (that edit goes through the send pacer).
     adapter.rejectQuestion?.(key);
     adapter.sendEscape(key);
-    if (pendingQuestions.has(keyToString(key))) await retirePendingQuestion(key);
+    if (checkHasUnansweredQuestion(key)) await retirePendingQuestion(key);
   } else {
     await replyToThread(key, `Not supported for ${adapter.label}`);
   }
@@ -13532,12 +13557,12 @@ async function handleTalkerText(ctx: NarrowedContext<Context, Update.MessageUpda
     return;
   }
   if (adapter.checkIsActive(key)) {
-    await deliverActivePrompt(key, adapter, text, intake, sentAtMs, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message) });
+    await deliverActivePrompt(key, adapter, text, intake, sentAtMs, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message) });
     return;
   }
   // A sleeping conversation is resumed by the message itself, as for anybody (L-D4).
   if (await resumeSleepingSessionForPrompt(key)) {
-    await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message) });
+    await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message) });
     return;
   }
   await replyToThread(key, t('access.noAgentForTalkerNotice'));
@@ -13871,14 +13896,14 @@ bot.on(message('text'), async (ctx) => {
   // unix seconds) rides along for the `/timestamps` injection, and a Telegram
   // REPLY or FORWARD folds its context into the prompt (see `getMessageContext`).
   if (adapter.checkIsActive(key)) {
-    await deliverActivePrompt(key, adapter, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message) });
+    await deliverActivePrompt(key, adapter, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message) });
     return;
   }
 
   // A sleeping conversation (its process stopped, its session kept) is resumed by
   // the message itself (L-D4) — the prompt continues the same conversation.
   if (await resumeSleepingSessionForPrompt(key)) {
-    await deliverActivePrompt(key, getThreadAdapter(key), text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message) });
+    await deliverActivePrompt(key, getThreadAdapter(key), text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message) });
     return;
   }
 
@@ -14102,7 +14127,9 @@ async function processVoiceJob(
     // delivered as a fresh prompt — closing the gap where voice queued behind a
     // blocked question-turn and the user got no reply.
     // Read AFTER the wake: the resume may have switched the thread's adapter.
-    await deliverActivePrompt(key, getThreadAdapter(key), transcript, { source: 'voice', requesterId }, sentAtMs, messageContext);
+    await deliverActivePrompt(key, getThreadAdapter(key), transcript, { source: 'voice', requesterId }, sentAtMs, messageContext, {
+      message: { messageId: reply.messageId, replyToMessageId: reply.replyToMessageId, senderName: getSenderName(reply.from) },
+    });
   } catch (err) {
     console.error('[Bot] Voice handling error:', err);
     if (!isRecognitionSettled) recordVoiceOutcome({ isRecognised: false, error: err instanceof Error ? err.message : String(err) });
@@ -15330,8 +15357,11 @@ async function deliverActivePrompt(
   intake: TopicRequestIntake | null,
   sentAtMs?: number,
   messageContext?: MessageContext,
-  /** `replyToMessageId`: the message the text is genuinely a reply to (`getTelegramReplyTargetId`), `null` for none. */
-  options: { replyToMessageId?: number | null } = {},
+  /**
+   * `replyToMessageId`: the message the text is genuinely a reply to (`getTelegramReplyTargetId`), `null` for none; a voice note's is
+   * in `message` alone. `message`: the message of a person's own words. `isStartText`: typed with a command that starts an agent.
+   */
+  options: { replyToMessageId?: number | null; message?: PersonMessage; isStartText?: boolean } = {},
 ): Promise<LatePromptOutcome | null> {
   // A FORWARDED message is content, never control input: it answers no question and purges no context, whatever its words are.
   // A topic member's words are not the operator's either — but a bare option number of theirs DOES answer the agent's question
@@ -15344,18 +15374,24 @@ async function deliverActivePrompt(
   // question or is a fresh prompt.
   notePersonActivity(key);
   // A message while a request of OpenCode 2 waits for a person: a field's answer, or the request is cancelled and the message
-  // goes on. Only a person's own words (`intake`): the label of a tapped button is no answer.
-  if (intake !== null) {
-    const requestOutcome = await toolRequests.handleRequestText(key, {
+  // goes on; one written before the request was shown goes on and leaves it open. Only a person's own words (`message`): the label
+  // of a tapped button is no answer.
+  let requestOutcome: ToolRequestTextOutcome = 'none';
+  let isConsentRejected = false;
+  if (intake !== null && options.message) {
+    const { messageId, replyToMessageId, senderName } = options.message;
+    requestOutcome = await toolRequests.handleRequestText(key, {
       text,
-      replyToMessageId: options.replyToMessageId ?? null,
+      messageId,
+      replyToMessageId,
       isForwarded,
-      isTalker: messageContext?.nonOperatorSender !== undefined,
+      isStartText: options.isStartText === true,
+      talkerName: messageContext?.nonOperatorSender === undefined ? null : senderName,
     });
     if (requestOutcome === 'consumed') return null;
+    // The web search question is rejected by a message as any question: the turn that waits for it is interrupted.
+    if (requestOutcome !== 'kept') isConsentRejected = await webSearchConsent.rejectByMessage(key);
   }
-  // The web search question is rejected by a message as any question: the turn that waits for it is interrupted.
-  const isConsentRejected = intake !== null && await webSearchConsent.rejectByMessage(key);
   const pending = pendingQuestions.get(keyToString(key));
   if (pending && adapter.answerQuestion) {
     // A REPLY to a message other than the question that waits NOW (one that was answered, closed or set aside, or any other message)
@@ -15398,10 +15434,15 @@ async function deliverActivePrompt(
   // — THEN forward. Strict check (open question for THIS session only), so a
   // genuinely streaming turn / live sub-agent is never aborted. Claude has no
   // such method → unchanged.
-  if (isConsentRejected) {
+  // Not while a request stays on screen: the interrupt would cancel it.
+  if (requestOutcome === 'droppedWithQuestion') {
+    // The agent's question stood in line behind the request and was never shown; the person is told already.
+    adapter.rejectQuestion?.(key);
+    adapter.sendSignal(key, 'SIGINT');
+  } else if (isConsentRejected) {
     // Its message already says the question was not answered.
     adapter.sendSignal(key, 'SIGINT');
-  } else if (await adapter.checkIsWedgedOnQuestion?.(key)) {
+  } else if (requestOutcome !== 'kept' && await adapter.checkIsWedgedOnQuestion?.(key)) {
     adapter.sendSignal(key, 'SIGINT');
     await replyToThread(key, t('agent.question_cancelled_for_prompt'));
   }
@@ -15581,6 +15622,11 @@ async function deliverLateAnswerPrompt(key: SessionKey, text: string): Promise<L
   return deliverPromptByState(key, text, null);
 }
 
+/** Does a question of the agent wait: on screen, or in line behind a tool server's request? */
+function checkHasUnansweredQuestion(key: SessionKey): boolean {
+  return pendingQuestions.has(keyToString(key)) || toolRequests.checkHasHeldQuestion(key);
+}
+
 /**
  * @description Close the on-screen state of a pending question that ends without an answer: clear the bot's
  * pending-question state (which unpins it) and edit the question's message so its buttons are gone and a note says that
@@ -15593,6 +15639,8 @@ async function deliverLateAnswerPrompt(key: SessionKey, text: string): Promise<L
  */
 async function retirePendingQuestion(key: SessionKey): Promise<boolean> {
   const pending = pendingQuestions.get(keyToString(key));
+  // The person left it, or the session is gone: what a tool server asked behind it goes too, never shown.
+  if (pending) toolRequests.cancelWaitingRequests(key);
   clearPendingQuestion(key);
   return closeCapturedQuestionMessage(key, pending?.messageId ?? null, pending?.data.questions[pending.currentIndex]);
 }
@@ -16859,7 +16907,12 @@ function handleAgentQuestion(key: SessionKey, questionData: OpenCodePendingQuest
   }
   // A question whose set-aside copy is still open in the topic is not posted again: the agent is told it is the same one.
   if (answerQuestionAskedAgain(key, questionData)) return;
-  postAgentQuestion(key, questionData);
+  postAgentQuestionInTurn(key, questionData);
+}
+
+/** Ask the agent's question now, or once a tool server's request on screen is over: one thing at a time waits for a person. */
+function postAgentQuestionInTurn(key: SessionKey, questionData: OpenCodePendingQuestion): void {
+  if (!toolRequests.holdQuestion(key, questionData)) postAgentQuestion(key, questionData);
 }
 
 /**
@@ -17060,6 +17113,7 @@ function handleQuestionGone(key: SessionKey): void {
  * conversation come back to at boot says so before the saved question is restored, so the saved state is read too.
  */
 function handleQuestionLost(key: SessionKey, requestId: string | null): void {
+  toolRequests.dropHeldQuestion(key, requestId);
   const kStr = keyToString(key);
   const saved = pendingQuestions.get(kStr) ?? state.getPendingQuestions()[kStr];
   if (!saved) return;
@@ -18055,6 +18109,7 @@ function restorePendingQuestions(): void {
       dropped += 1;
     }
   }
+  arePendingQuestionsRestored = true;
   console.log(`[reattach] pending questions: restored ${restored}, dropped ${dropped}`);
 }
 
@@ -20251,6 +20306,8 @@ export async function startBot(): Promise<void> {
       // existing option buttons keep working. A question is restored only for a
       // thread whose session came back; otherwise it is unreachable, dropped.
       restorePendingQuestions();
+      // A tool server's request the old bot had saved and not posted yet is asked now, behind a question that came back.
+      toolRequests.showWaitingRequests().catch((error) => console.error('[toolRequest] showing the saved requests failed:', error));
       // The questions the idle compaction re-asked: their buttons come back while the conversation can be resumed,
       // else the message is closed.
       restoreReAskedQuestions();

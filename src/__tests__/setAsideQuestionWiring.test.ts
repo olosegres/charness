@@ -109,8 +109,8 @@ test('a reply to a message other than the question that waits is no pick for it,
   assert.ok(active.indexOf('cancelPendingQuestionAndForward(') > active.indexOf("route.kind === 'answer'"), 'the cancel stays after the pick');
   assert.doesNotMatch(active.slice(active.indexOf('isReplyToAnotherMessage'), active.indexOf('cancelPendingQuestionAndForward(')), /deliverPromptByState/, 'a reply elsewhere does not skip the cancel');
   const handler = getSourceSlice("bot.on(message('text'), async (ctx) => {", "//  Voice message handler");
-  assert.equal(handler.match(/deliverActivePrompt\([^;]*\{\s*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\)\s*\}\)/g)?.length, 2, 'the operator\'s two routes read the genuine reply target');
-  assert.equal(getFunctionBody('handleTalkerText').match(/deliverActivePrompt\([^;]*\{\s*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\)\s*\}\)/g)?.length, 2, 'and a topic member\'s');
+  assert.equal(handler.match(/deliverActivePrompt\([^;]*\{\s*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\),\s*message:\s*getPersonMessage\(ctx\.message\)\s*\}\)/g)?.length, 2, 'the operator\'s two routes read the genuine reply target');
+  assert.equal(getFunctionBody('handleTalkerText').match(/deliverActivePrompt\([^;]*\{\s*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\),\s*message:\s*getPersonMessage\(ctx\.message\)\s*\}\)/g)?.length, 2, 'and a topic member\'s');
   assert.match(handler, /answerSetAsideQuestionByReply\(ctx\.from,\s*key,\s*\{[^}]*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\)[^}]*\}/, 'the late-answer route reads the same value');
   assert.doesNotMatch(botSource, /reply_to_message\??\.message_id/, 'no route reads the raw reply: «post in this topic» is no reply');
 });
@@ -136,11 +136,12 @@ test('a question the agent asks again is taken over by the set-aside module befo
   const handler = getFunctionBody('handleAgentQuestion');
   const persistedCheckAt = handler.indexOf('persistedQuestion.data.requestId === questionData.requestId');
   const askedAgainAt = handler.indexOf('answerQuestionAskedAgain(key, questionData)');
-  const postAt = handler.indexOf('postAgentQuestion(key, questionData)');
+  const postAt = handler.indexOf('postAgentQuestionInTurn(key, questionData)');
   assert.ok(persistedCheckAt !== -1 && askedAgainAt > persistedCheckAt, 'after the restart-idempotence check');
   assert.ok(postAt > askedAgainAt, 'and before the question is posted');
   assert.match(handler, /if \(answerQuestionAskedAgain\(key, questionData\)\) return;/, 'a question taken over is not posted');
-  assert.match(botSource, /postQuestionAnew:\s*postAgentQuestion\b/, 'the module hands a question it cannot answer back to the function that posts one');
+  assert.match(botSource, /postQuestionAnew:\s*postAgentQuestionInTurn\b/, 'the module hands a question it cannot answer back to the function that posts one');
+  assert.match(getFunctionBody('postAgentQuestionInTurn'), /if \(!toolRequests\.holdQuestion\(key, questionData\)\) postAgentQuestion\(key, questionData\);/, 'at once, unless a tool server\'s request is on screen');
   const posting = getFunctionBody('postAgentQuestion');
   for (const step of ['closeReAskedQuestion(key)', 'setPendingQuestion(key,', 'armQuestionSetAsideTimer(key)', 'postPendingQuestionAt(key)']) assert.ok(posting.includes(step), `a new question still ${step}`);
   assert.doesNotMatch(posting, /answerQuestionAskedAgain/, 'the posting function never takes a question over: the module posts through it');

@@ -35,7 +35,7 @@ export interface WebSearchConsentPorts extends Pick<BotCore, 'bot' | 'withThread
   /** What the agent said before the question lands first. */
   landStreamedOutput: (key: SessionKey) => Promise<void>;
   /** Pin with a notification: the topic is muted, and the question waits for a person. */
-  pinMessage: (key: SessionKey, messageId: number) => Promise<void>;
+  pinMessage: (key: SessionKey, messageId: number, options: { isSilent: boolean }) => Promise<void>;
   unpinMessage: (key: SessionKey, messageId: number) => Promise<void>;
 }
 
@@ -92,7 +92,7 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
     const messageId = await withThreadLocale(key, () => replyToThread(key, getText(record), { reply_markup: buildKeyboard(record) }));
     if (messageId === null) return;
     getState().setWebSearchConsent({ ...record, messageId });
-    await pinMessage(key, messageId);
+    await pinMessage(key, messageId, { isSilent: false });
   }
 
   /** Answer one waiting form with the choice: `final` once the server has it, `sent` while the provider's form is still to come. */

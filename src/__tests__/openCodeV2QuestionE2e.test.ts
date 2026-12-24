@@ -13,6 +13,7 @@
  *     stay, a later tap arrives as a prompt
  *   → a tool server asks for input: asked in the topic, answered by a talker's button and a typed number; still answerable
  *     after a bot restart; one the bot cannot show is cancelled with one line; one nobody answers is cancelled after the wait
+ *   → two tool servers and the agent ask at once: one at a time is on screen, a typed number goes to that one
  *   → the web search consent: only an admin's tap chooses; a message within the minute rejects it; after the minute the
  *     buttons still choose, for the whole server
  *   → the server restarts with a question open: the question is closed as not answered
@@ -267,9 +268,44 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     const promptsBefore = flow.listPrompts().length;
     flow.fakeTelegram.pushOperatorMessage(askThreadId, '5');
     assert.deepEqual(await waitForFormEnd(formId), { answer: { project: 'beta', count: 5 } });
-    await ask.waitForMessageText('the number under its field', second, (text) => text.includes('5'));
+    const typedLine = enDict['toolRequest.typedAnswer'];
+    await ask.waitForMessageText('the field to say it is answered', second, (text) => text.includes(typedLine));
+    assert.ok(!second.text.includes('5'), `what was typed is not repeated: ${second.text}`);
+    // The topic says which member chose, as with a question of the agent.
+    await ask.waitForMessageText('who answered', first, (text) => text.includes('Tess Talker'));
     await flow.waitFor('the pins to be released', () => [first, second].every((message) => !flow.fakeTelegram.listPinnedMessageIds().includes(message.message_id)));
     assert.equal(flow.listPrompts().length, promptsBefore, 'the typed number is no prompt');
+  });
+
+  it('two tool servers and the agent ask at once: one thing at a time is shown, and each answer reaches its own', async () => {
+    const after = ask.listMessages().at(-1)?.message_id ?? 0;
+    const listAsked = () => ask.listMessages().filter((message) => message.message_id > after && ask.getKeyboardData(message).flat().some((data) => /^(tf|qa)_/.test(data)));
+    const firstForm = askToolServer(askFolder, [ticketFields[1]]);
+    const first = await waitForRequest(ask, 'Count', after);
+    const question = askQuestion(askSessionId, askFolder, [colorField]);
+    const secondForm = askToolServer(askFolder, [ticketFields[0]]);
+    await flow.waitFor('the second request to stand in line', () => readPersistedState(flow.getLayout()).toolRequests?.[askKey]?.length === 2);
+    assert.deepEqual(listAsked().map((message) => message.message_id), [first.message_id], 'only the first is on screen');
+
+    flow.fakeTelegram.pushOperatorMessage(askThreadId, '2');
+    assert.deepEqual(await waitForFormEnd(firstForm), { answer: { count: 2 } });
+    await waitForQuestion(ask, 'Which color?', first.message_id);
+    assert.equal(listAsked().length, 1, 'the question alone');
+    flow.fakeTelegram.pushOperatorMessage(askThreadId, '1');
+    assert.deepEqual(await waitForFormEnd(question), { answer: { q0: 'red' } });
+    const last = await waitForRequest(ask, 'Project', first.message_id);
+    assert.equal(flow.fake.formEnds.has(secondForm), false, 'neither number was its answer');
+    await ask.tapAndAwaitAnswer(last, getButtonData(last, enDict['toolRequest.cancelButton']));
+    assert.deepEqual(await waitForFormEnd(secondForm), { cancelMessage: null });
+  });
+
+  it('a text typed with a start command while a text field is open goes to the agent, never to the tool server', async () => {
+    const after = ask.listMessages().at(-1)?.message_id;
+    const formId = askToolServer(askFolder, [{ key: 'summary', title: 'Summary', type: 'string', required: true }]);
+    await waitForRequest(ask, 'Summary', after);
+    await flow.sendPrompt(askThreadId, '/opencode ASK-5b fix the login', 'ASK-5b fix the login');
+    assert.deepEqual(await waitForFormEnd(formId), { cancelMessage: null });
+    await ask.waitForMessage('the line of the cancelled request', (message) => message.message_id > (after ?? 0) && message.text === enDict['toolRequest.dropped']);
   });
 
   it('the bot restarts with a request open: the same message still answers it', async () => {

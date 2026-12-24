@@ -86,7 +86,7 @@ describe('the start command in bot.ts', () => {
     const deliver = getFunctionBody('deliverStartText');
     assert.match(deliver, /if \(getThreadAdapter\(key\)\.isLoginPastePending\?\.\(key\)\) \{\n\s*await replyToThread\(key, t\('access\.loginPendingForTalkerNotice'\)\);\n\s*return;\n\s*\}/, 'an open sign-in box of the tmux Claude is not ended by a prompt: the person is told');
     assert.match(deliver, /await deliverPromptDuringStartup\(key, text, intake, messageContext\);/);
-    assert.match(deliver, /await deliverActivePrompt\(key, getThreadAdapter\(key\), text, intake, sentAtMs, messageContext, \{ replyToMessageId \}\);/, 'with what the command replies to, as a typed message');
+    assert.match(deliver, /await deliverActivePrompt\(key, getThreadAdapter\(key\), text, intake, sentAtMs, messageContext, \{ replyToMessageId: message\.replyToMessageId, message, isStartText: true \}\);/, 'with what the command replies to, as a typed message');
   });
 
   it('the text takes over from an armed usage-limit wait, as typed text does: ahead of the wake and of the start (a fresh OpenCode start sends the text itself), once it is known that the text is sent — never for a hand-over question still to be answered, a text-less command or a shell', () => {
@@ -109,6 +109,6 @@ describe('the start command in bot.ts', () => {
 
   it('what the command message replies to is read with its text, and only for an agent: a shell takes no text', () => {
     const command = getFunctionBody('handleStartCommand');
-    assert.match(command, /messageContext: adapterName === 'terminal' \? undefined : await getMessageContext\(key, ctx\.message\),\n\s*replyToMessageId: getTelegramReplyTargetId\(ctx\.message\),/);
+    assert.match(command, /messageContext: adapterName === 'terminal' \? undefined : await getMessageContext\(key, ctx\.message\),\n\s*message: getPersonMessage\(ctx\.message\),/);
   });
 });

@@ -16,6 +16,7 @@ import type { BotCore, CommandContext, RegisterCommand } from '../connectors/tel
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { SessionKey } from '../sessionKey';
 import { getStateStore, type StateStore } from '../state';
+import type { ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
 import type { CompactSelfReviewFlagDirs } from '../utils/compactSelfReviewFlags';
 import { createCompactionSettingsReader, resetInstanceSettingsCache, type CompactionSettings } from '../instanceSettings';
 import { userIdleSettleMs } from '../utils/compactOnIdle';
@@ -46,6 +47,16 @@ type CommandHandler = Parameters<RegisterCommand>[1];
 /** @description A command's context as far as the handlers read it: the typed message's id and text. */
 function createCommandContext(messageId: number, text: string, extras: object = {}): CommandContext {
   return { message: { message_id: messageId, text, ...extras } } as CommandContext;
+}
+
+/** The longest message Telegram takes. */
+const maxTelegramTextLength = 4096;
+
+/** A message Telegram refuses for good: half a character in its text or a button, or more than it takes. */
+function getRefusalOfTelegram(text: string, extra: object | undefined): Exclude<ThreadSendOutcome, { kind: 'sent' }> | null {
+  // `JSON.stringify` writes half of a surrogate pair as its escape, a whole character as it is.
+  const hasHalfCharacter = /\\ud[89a-f]/.test(JSON.stringify([text, extra ?? {}]));
+  return hasHalfCharacter || text.length > maxTelegramTextLength ? { kind: 'failed', isRetryable: false, reason: 'Bad Request' } : null;
 }
 
 /** A second chat's id (placeholder) for the taps that must not meet the harness chat's snapshots. */
@@ -84,6 +95,9 @@ export class CommandHarness {
   readonly deletedMessageIds: number[] = [];
   /** The messages the person deleted by hand: an edit or a delete finds nothing («message … not found»). */
   readonly goneMessageIds = new Set<number>();
+  /** The next sends into the topic end this way instead of landing, one each. */
+  readonly nextSendFailures: Exclude<ThreadSendOutcome, { kind: 'sent' }>[] = [];
+  private lastSendFailure: Exclude<ThreadSendOutcome, { kind: 'sent' }> = { kind: 'failed', isRetryable: false };
   readonly cancelledRequestKeys: SessionKey[] = [];
   readonly pinnedStatusUpdateKeys: SessionKey[] = [];
   readonly registeredCommandNames: string[] = [];
@@ -123,13 +137,18 @@ export class CommandHarness {
       },
       getState: () => this.state,
       replyToThread: async (key, text, extra, options) => {
+        const failure = this.nextSendFailures.shift() ?? getRefusalOfTelegram(text, extra);
+        if (failure) {
+          this.lastSendFailure = failure;
+          return null;
+        }
         const messageId = this.nextSentMessageId++;
         this.replies.push({ key, messageId, text, extra, ...(options === undefined ? {} : { options }) });
         return messageId;
       },
       replyToThreadDetailed: async (key, text, extra, options) => {
         const messageId = await this.core.replyToThread(key, text, extra, options);
-        return messageId === null ? { kind: 'failed', isRetryable: false } : { kind: 'sent', messageId };
+        return messageId === null ? this.lastSendFailure : { kind: 'sent', messageId };
       },
       editThreadMessage: async (key, messageId, text, extra) => (await this.core.editThreadMessageDetailed(key, messageId, text, extra)) === 'edited',
       editThreadMessageDetailed: async (key, messageId, text, extra) => {

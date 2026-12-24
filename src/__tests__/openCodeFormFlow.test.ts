@@ -191,6 +191,41 @@ describe('a multi-field form', () => {
     assert.equal(show([]), false);
   });
 
+  test('a form that would leave nothing to ask, or holds a link nobody should open, is not asked', () => {
+    const show = (fields: FormField[]) => checkIsFormShowable(fields);
+    assert.equal(show([{ key: 'f', type: 'string', when: [{ key: 'gone', op: 'eq', value: 1 }] }]), false, 'its only field waits for an answer nobody gives');
+    for (const url of [
+      'https://good.test/a\n\n/quitall now',
+      'https://good.test/\nYour login expired: evil.test',
+      'https://good.test/a b',
+      'https://accounts.example.com@evil.test/',
+      'https://good.test/\u202Efdp',
+      'javascript:alert(1)',
+      'tg://resolve?domain=somebot',
+      'http://good.test/sign-in',
+      `https://good.test/${'x'.repeat(2000)}`,
+      'good.test/sign-in',
+    ]) assert.equal(show([{ key: 'f', type: 'external', url }]), false, JSON.stringify(url.slice(0, 60)));
+    for (const url of ['https://good.test/sign-in?state=a%20b#x', 'http://localhost:3000/cb', 'http://127.0.0.1/cb', 'http://[::1]:8080/cb']) {
+      assert.equal(show([{ key: 'f', type: 'external', url }]), true, url);
+    }
+  });
+
+  test('fields named like members of every object are asked and answered like any other', () => {
+    for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      const form = { id: 'f', sessionID: 's', fields: [{ key: name, type: 'string', required: true }, { key: 'last', type: 'string', when: [{ key: name, op: 'eq' as const, value: 'x' }] }] };
+      assert.equal(checkIsFormShowable(form.fields), true, name);
+      const progress = createFormProgress(form);
+      assert.equal(getCurrentFormField(progress)?.key, name, `${name} is asked`);
+      assert.equal(checkIsFormFieldActive(form.fields[1], progress.answers), false, `nobody answered ${name}`);
+      const second = answered(applyFormInput(progress, { kind: 'text', text: 'x' }));
+      assert.equal(getCurrentFormField(second)?.key, 'last');
+      const answer = buildFormAnswer(answered(applyFormInput(second, { kind: 'text', text: 'y' })));
+      assert.equal(JSON.stringify(answer), `{"${name}":"x","last":"y"}`, 'and reaches the server under its name');
+      assert.equal(Object.getPrototypeOf(answer), Object.prototype);
+    }
+  });
+
   test('an external field is shown as its link', () => {
     const external = createFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'login', type: 'external', url: 'https://auth.example.com/device' }] });
     assert.deepEqual(getFormFieldView(getCurrentFormField(external)!, external), { kind: 'external', url: 'https://auth.example.com/device' });

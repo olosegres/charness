@@ -27,6 +27,8 @@ import { getLocationQuery, startOpenCodeV2Server, type OpenCodeV2Server } from '
 const binary = resolveOpenCodeV2Binary();
 const stepTimeoutMs = 180_000;
 const waitStepMs = 50;
+/** A message written after everything the recording topic was shown. */
+const laterMessageId = 1_000_000;
 /** Longer than every batch window of the rendering. */
 const quietMs = 1_000;
 const shortenedWaitMs = 3_000;
@@ -65,6 +67,10 @@ class BotAround {
       pinMessage: async () => {},
       unpinMessage: async () => {},
       getQuestionWaitChoice: () => 'tenMinutes' as const,
+      // The agent's own question is not part of these tests: a request never stands in line behind one.
+      checkHasPendingQuestion: () => false,
+      postQuestion: () => assert.fail('no question of the agent is held'),
+      closeReAskedQuestion: () => {},
     };
     this.toolRequests = createToolRequests({ ...requestPorts, shortenedWaitMs: undefined });
     this.hurriedToolRequests = createToolRequests({ ...requestPorts, shortenedWaitMs });
@@ -187,7 +193,7 @@ describe('requests of tool servers on the OpenCode 2 real binary', { skip: binar
     assert.ok(record && record.messageId !== null, 'a request is asked');
     const screen = buildToolRequestScreen(record);
     assert.ok(screen);
-    return { record, messageId: record.messageId, text: screen.text, buttons: screen.buttons.flat() };
+    return { record, messageId: record.messageId, text: screen.text.text, buttons: screen.buttons.flat() };
   }
 
   async function tap(caption: string): Promise<void> {
@@ -199,7 +205,7 @@ describe('requests of tool servers on the OpenCode 2 real binary', { skip: binar
     await bot.waitUntil(() => JSON.stringify(records()[0]) !== before && records()[0]?.messageId !== null, `«${caption}» is taken`);
   }
 
-  const type = (text: string) => bot.toolRequests.handleRequestText(key, { text, replyToMessageId: null, isForwarded: false, isTalker: false });
+  const type = (text: string) => bot.toolRequests.handleRequestText(key, { text, messageId: laterMessageId, replyToMessageId: null, isForwarded: false, isStartText: false, talkerName: null });
 
   /**
    * The turn of `key` calls `tool`, then says `after` (`null`: the turn is stopped before the model is asked again); resolves
@@ -272,10 +278,10 @@ describe('requests of tool servers on the OpenCode 2 real binary', { skip: binar
     await bot.waitUntil(() => records().length === 0, `«${caption}» ends the request`);
   }
 
-  test('a link: its address in the message, Done accepts', async () => {
+  test('a link: who asks, why, the site and its address in the message, Done accepts', async () => {
     const from = await startCall(callTracker('link'), 'Signed in.');
     await waitForScreen();
-    assert.ok(readScreen().text.endsWith('\nhttps://example.com/sign-in'), readScreen().text);
+    assert.ok(readScreen().text.endsWith(`\n${t('toolRequest.linkHost', { host: 'example.com' })}\nhttps://example.com/sign-in`), readScreen().text);
     await tapLast(t('toolRequest.doneButton'));
     await bot.waitForTurnEnd(key);
     assert.equal(readAsked(from).action, 'accept');

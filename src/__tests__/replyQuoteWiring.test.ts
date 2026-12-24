@@ -123,7 +123,7 @@ test('a voice transcript that arrives in a session\'s start window keeps its rep
 test('a voice transcript forwarded to a live session keeps its reply quote', () => {
   assert.match(
     getFunctionBody('processVoiceJob'),
-    /await\s+deliverActivePrompt\([^;]*\{\s*source:\s*'voice'\s*,\s*requesterId\s*\}\s*,\s*sentAtMs\s*,\s*messageContext\s*\)/,
+    /await\s+deliverActivePrompt\([^;]*\{\s*source:\s*'voice'\s*,\s*requesterId\s*\}\s*,\s*sentAtMs\s*,\s*messageContext\s*[,)]/,
   );
 });
 

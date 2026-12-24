@@ -880,7 +880,8 @@ export interface ToolRequestRecord {
   progress: FormProgress;
   /** The message of the field asked now; `null` while none is up. */
   messageId: number | null;
-  askedAtMs: number;
+  /** When its first field was shown, from which its wait runs; `null` while it stands in line behind another. */
+  askedAtMs: number | null;
 }
 
 /** What the person chose of the web search: a provider's id, `random` (any), or `false` (no web search). */

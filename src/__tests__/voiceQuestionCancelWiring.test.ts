@@ -51,7 +51,7 @@ test('S4: processVoiceJob delivers the transcript via the shared deliverActivePr
   // `getThreadAdapter(key)` rather than a variable captured before it.
   assert.match(
     body,
-    /await\s+deliverActivePrompt\(\s*key\s*,\s*(?:adapter|getThreadAdapter\(key\))\s*,\s*transcript\s*,\s*\{\s*source:\s*'voice'\s*,\s*requesterId\s*\}\s*(?:,\s*sentAtMs\s*)?(?:,\s*messageContext\s*)?\)/,
+    /await\s+deliverActivePrompt\(\s*key\s*,\s*(?:adapter|getThreadAdapter\(key\))\s*,\s*transcript\s*,\s*\{\s*source:\s*'voice'\s*,\s*requesterId\s*\}\s*(?:,\s*sentAtMs\s*)?(?:,\s*messageContext\s*)?[,)]/,
     'voice must route the transcript through deliverActivePrompt (the text+voice choke point)',
   );
 });
