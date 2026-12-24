@@ -7,14 +7,28 @@
  *   string, no options → typed reply checked against format / pattern / minLength / maxLength
  *   multiselect        → toggle buttons + Done (minItems / maxItems); `custom` → typed text is added as a value
  *   boolean            → Yes / No            integer | number → typed, checked against minimum / maximum (integer: whole)
- *   external           → its link only (answered outside)
+ *   external           → its link and Done (which answers true)
  *   hidden             → never asked (its default goes in)      `when` → evaluated against the answers so far
- *   required: false    → a Skip button                          default → preselected / shown as the suggested value
+ *   not required       → a Skip button                          default → preselected / shown as the suggested value
  *
  * Typed text on a pending field: a bare number in the range of its options picks option N (as OpenCode 1); else it is the
  * answer where the field takes text (`custom`, or a string / number without options — invalid → an error, the field stays
  * pending); else it is no answer: the caller cancels the form and forwards the text to the agent as an ordinary prompt.
+ *
+ * The form is a tool server's words: nothing here reads them as markup or a command, and its `pattern` is checked within a
+ * time limit ({@link patternCheckTimeoutMs}).
  */
+
+import * as vm from 'node:vm';
+
+/** How long a tool server's `pattern` may take on one typed text: a runaway regex is stopped, and the text refused. */
+export const patternCheckTimeoutMs = 100;
+/** A longer pattern is not compiled: the text is refused. */
+const maxPatternLength = 1000;
+/** What a form may hold for the bot to ask it: one keyboard carries a field's options. */
+export const maxFormFields = 20;
+export const maxFormOptions = 30;
+const knownFieldTypes: readonly string[] = ['string', 'number', 'integer', 'boolean', 'multiselect', 'external'];
 
 /** A field of a form, as the server sends it (pinned 2.5.1 `Form.Field`). */
 export interface FormField {
@@ -72,7 +86,9 @@ export type FormInvalidReason =
 export type FormInput =
   | { kind: 'option'; index: number }
   | { kind: 'toggle'; index: number }
+  /** A multiselect's Done, or a link's: the person finished in the browser. */
   | { kind: 'done' }
+  | { kind: 'default' }
   | { kind: 'skip' }
   | { kind: 'boolean'; value: boolean }
   | { kind: 'text'; text: string };
@@ -127,8 +143,22 @@ export function getCurrentFormField(progress: FormProgress): FormField | null {
     && checkIsFormFieldActive(field, progress.answers)) ?? null;
 }
 
+/** The server takes a form without a field that is not marked required. A link is finished or cancelled. */
 function checkIsFormFieldSkippable(field: FormField): boolean {
-  return field.required === false;
+  return field.required !== true && field.type !== 'external';
+}
+
+/**
+ * @description Can the bot ask this form? Not one with a field it does not know, a link without an address, more fields or
+ * options than a chat holds, a required value nobody is shown, or nothing to ask at all.
+ */
+export function checkIsFormShowable(fields: readonly FormField[]): boolean {
+  if (fields.length > maxFormFields) return false;
+  if (!fields.some((field) => !field.hidden)) return false;
+  return fields.every((field) => knownFieldTypes.includes(field.type)
+    && (field.options ?? []).length <= maxFormOptions
+    && (field.type !== 'external' || (field.url ?? '') !== '')
+    && !(field.hidden && field.required && field.default === undefined));
 }
 
 /** @description How to show `field` (see the file's header); a multiselect's toggles follow the progress's draft. */
@@ -197,7 +227,13 @@ export function applyFormInput(progress: FormProgress, input: FormInput): FormSt
       if (!option || field.type !== 'multiselect') return { kind: 'notAnAnswer' };
       return { kind: 'toggled', progress: { ...progress, draft: toggle(progress.draft, option.value) } };
     }
+    case 'default': {
+      const { default: value } = field;
+      const isFitting = field.type === 'string' ? typeof value === 'string' : (field.type === 'integer' || field.type === 'number') && typeof value === 'number';
+      return isFitting && checkIsFormValue(value) ? answer(value) : { kind: 'notAnAnswer' };
+    }
     case 'done': {
+      if (field.type === 'external') return answer(true);
       if (field.type !== 'multiselect') return { kind: 'notAnAnswer' };
       const invalid = getMultiselectInvalid(field, progress.draft);
       return invalid ? { kind: 'invalid', reason: invalid } : answer([...progress.draft]);
@@ -267,17 +303,31 @@ const dateRe = /^\d{4}-\d{2}-\d{2}$/;
 export function getStringInvalid(field: FormField, text: string): FormInvalidReason | null {
   if (field.minLength !== undefined && text.length < field.minLength) return { kind: 'tooShort', minLength: field.minLength };
   if (field.maxLength !== undefined && text.length > field.maxLength) return { kind: 'tooLong', maxLength: field.maxLength };
-  if (field.pattern !== undefined) {
-    let pattern: RegExp | null = null;
-    try {
-      pattern = new RegExp(field.pattern, 'u');
-    } catch {
-      pattern = null;
-    }
-    if (pattern && !pattern.test(text)) return { kind: 'noMatch' };
-  }
+  if (field.pattern !== undefined && !checkMatchesPattern(field.pattern, text)) return { kind: 'noMatch' };
   if (field.format !== undefined && !checkMatchesFormat(field.format, text)) return { kind: 'badFormat', format: field.format };
   return null;
+}
+
+const patternScript = new vm.Script('pattern.test(text)');
+
+/**
+ * The server checks a reply with `new RegExp(pattern)` and no time limit, so a text is sent only when the same check here
+ * ends in time: one that does not would hold the whole server.
+ */
+function checkMatchesPattern(source: string, text: string): boolean {
+  if (source.length > maxPatternLength) return false;
+  let pattern: RegExp;
+  try {
+    pattern = new RegExp(source);
+  } catch {
+    // The server refuses every value of such a field and says why.
+    return true;
+  }
+  try {
+    return patternScript.runInNewContext({ pattern, text }, { timeout: patternCheckTimeoutMs }) === true;
+  } catch {
+    return false;
+  }
 }
 
 function checkMatchesFormat(format: string, text: string): boolean {

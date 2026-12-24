@@ -18,6 +18,7 @@ import {
   getCurrentFormField,
   getFormFieldView,
   createFormProgress,
+  checkIsFormShowable,
   type FormField,
   type FormProgress,
   type FormStep,
@@ -75,7 +76,7 @@ const richForm = {
     { key: 'target', type: 'string', options: [{ value: 'stg', label: 'staging' }, { value: 'prd', label: 'prod' }] },
     { key: 'overwrite', type: 'boolean', default: false },
     { key: 'retries', type: 'integer', minimum: 1, maximum: 10, default: 3 },
-    { key: 'branch', type: 'string', pattern: '^[a-z0-9-]+$' },
+    { key: 'branch', type: 'string', pattern: '^[a-z0-9-]+$', required: true },
     { key: 'note', type: 'string', required: false },
     { key: 'token', type: 'string', hidden: true, default: 'preset' },
     { key: 'reason', type: 'string', when: [{ key: 'target', op: 'eq', value: 'prd' }] },
@@ -122,7 +123,7 @@ describe('a multi-field form', () => {
     assert.deepEqual(applyFormInput(atRetries, { kind: 'text', text: 'eleven' }), { kind: 'invalid', reason: { kind: 'notWholeNumber' } });
     assert.deepEqual(applyFormInput(atRetries, { kind: 'text', text: '11' }), { kind: 'invalid', reason: { kind: 'outOfRange', minimum: 1, maximum: 10 } });
     const view = getFormFieldView(getCurrentFormField(atRetries)!, atRetries);
-    assert.deepEqual(view, { kind: 'number', isInteger: true, minimum: 1, maximum: 10, defaultValue: 3, isSkippable: false });
+    assert.deepEqual(view, { kind: 'number', isInteger: true, minimum: 1, maximum: 10, defaultValue: 3, isSkippable: true });
 
     const atBranch: FormProgress = { ...atRetries, answers: { ...atRetries.answers, retries: 3 } };
     assert.deepEqual(applyFormInput(atBranch, { kind: 'text', text: 'Bad Branch' }), { kind: 'invalid', reason: { kind: 'noMatch' } });
@@ -147,6 +148,47 @@ describe('a multi-field form', () => {
     assert.equal(run('uri', 'example'), 'invalid');
     assert.equal(run('date', '2026-12-23'), 'answered');
     assert.equal(run('date', '23.12.2026'), 'invalid');
+  });
+
+  test('every field not marked required can be skipped: the server takes a form without it', () => {
+    const skippable = (required: boolean | undefined) => {
+      const progress = createFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'f', type: 'string', required }] });
+      return applyFormInput(progress, { kind: 'skip' }).kind;
+    };
+    assert.equal(skippable(undefined), 'answered');
+    assert.equal(skippable(false), 'answered');
+    assert.equal(skippable(true), 'invalid');
+  });
+
+  test('a pattern is read as the server reads it, and one that takes too long to check refuses the text at once', () => {
+    const run = (pattern: string, text: string) => applyFormInput(createFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'f', type: 'string', pattern }] }), { kind: 'text', text });
+    assert.equal(run('^\\d{2}\\-\\d{2}$', '12-34').kind, 'answered');
+    assert.deepEqual(run('^\\d{2}\\-\\d{2}$', 'abc'), { kind: 'invalid', reason: { kind: 'noMatch' } });
+    const startedAt = Date.now();
+    assert.deepEqual(run('^(a+)+$', `${'a'.repeat(28)}!`), { kind: 'invalid', reason: { kind: 'noMatch' } });
+    assert.ok(Date.now() - startedAt < 1000, `the check took ${Date.now() - startedAt} ms`);
+  });
+
+  test('a default is taken by its button, on a number and on a text', () => {
+    const progress = createFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'n', type: 'integer', default: 3 }, { key: 't', type: 'string', default: 'main' }] });
+    const first = answered(applyFormInput(progress, { kind: 'default' }));
+    assert.deepEqual(buildFormAnswer(answered(applyFormInput(first, { kind: 'default' }))), { n: 3, t: 'main' });
+  });
+
+  test('a link is confirmed with Done, which answers true', () => {
+    const external = createFormProgress({ id: 'f', sessionID: 's', fields: [{ key: 'login', type: 'external', url: 'https://auth.example.com/device' }] });
+    const step = applyFormInput(external, { kind: 'done' });
+    assert.deepEqual(buildFormAnswer(answered(step)), { login: true });
+  });
+
+  test('a form the bot cannot ask whole is told apart: an unknown type, too many options, nothing to ask', () => {
+    const show = (fields: FormField[]) => checkIsFormShowable(fields);
+    assert.equal(show([{ key: 'f', type: 'string' }]), true);
+    assert.equal(show([{ key: 'f', type: 'file' }]), false);
+    assert.equal(show([{ key: 'f', type: 'string', options: Array.from({ length: 31 }, (_, index) => ({ value: `${index}`, label: `${index}` })) }]), false);
+    assert.equal(show([{ key: 'f', type: 'external' }]), false);
+    assert.equal(show([{ key: 'f', type: 'string', hidden: true }]), false);
+    assert.equal(show([]), false);
   });
 
   test('an external field is shown as its link', () => {
