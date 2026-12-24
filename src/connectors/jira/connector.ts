@@ -46,6 +46,7 @@ export class JiraConnectorStartError extends Error {
 export type JiraConnectorSessionDeps = Pick<
   JiraInboundDeps,
   'bindConversation' | 'createRequest' | 'postRequest' | 'postUpdate' | 'listOpenRequests' | 'listRequestWindows' | 'slots' | 'liftPauseBeforeRequest' | 'resumePausedConversation' | 'retryPausedNotices'
+  | 'postQueueRequest' | 'cancelRequest'
 >;
 
 export interface JiraConnector {
@@ -341,6 +342,8 @@ export async function prepareJiraConnector(context: {
     answerThreads,
     progressComments,
     attachFiles,
+    // The balancer's offer comment landed (S4c): the poller reads a queue reply against it.
+    onQueueOfferPosted: (issueKey, requestId, commentId) => inbound?.noteOfferPosted(issueKey, requestId, commentId),
   });
   let inbound: JiraInbound | null = null;
   /** Issue key → the summary its last fetched context showed the agent (trust-filtered); memory only. */

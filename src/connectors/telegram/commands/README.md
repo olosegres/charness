@@ -439,7 +439,12 @@ seed, the built-in default), what the cap limits, the slots in use (only on an i
 message into its confirmation) with ✓ on the number in force (a number typed by hand is on no button, so none is marked). The typed form takes digits
 only, `0` or `off` for no limit, up to the bound; anything else is refused with the range and changes nothing. In a topic the screen only reports
 the value and says it is changed in General; a typed number or an old picker's tap there is refused. Not gated on an adapter or a session. The text
-names no slash command (Telegram would auto-link it).
+names no slash command (Telegram would auto-link it). With a tracker served the screen also shows the running issues by project
+(`Working by project: ABC 14 · DEF 4`, the status's `runningByProject`, while any runs) and the per-project balancer's line (on, with the
+open offers, or off — S4c, `trackers/projectBalance.ts`); a paused issue ends the Waiting line `· paused: n` (S4b, `pausedCount`). In General
+a row under the picker, `tkb_on` / `tkb_off`, writes `settings.json` `taskAgents.projectBalance` through the `writeProjectBalance` port (the
+bot keeps the rest of `taskAgents`; turning it on wakes the poll) — a one-shot like the picker: a tap edits the screen into its confirmation,
+a failed write says so; a topic shows the lines without the row, and a tap on an old row there is refused.
 
 ## `runners.ts`
 

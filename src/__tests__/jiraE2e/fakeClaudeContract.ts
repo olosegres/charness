@@ -560,6 +560,8 @@ export interface FakeClaudeTurn {
   supersededRequestIds: string[];
   turnCount: number;
   pid: number;
+  /** Set on a queue run's turn (S4c): the balancer's offer or a person's reply to it. */
+  queueKind?: 'offer' | 'reply';
 }
 
 /** One line of the fake's `prompts.jsonl`: a user message it read. */

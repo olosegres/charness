@@ -397,6 +397,8 @@ export interface JiraFlowConfig {
   extraTimings?: TestTimings;
   /** Projects allowlisted besides `PROJ`, in the same folder and trigger status (several projects' issues); absent = none. */
   extraProjectKeys?: string[];
+  /** `AGENT_IDLE_MINUTES`; absent = the kit's 0.5 (a flow whose idle process must outlive a restart and a poll sets it longer). */
+  idleMinutes?: string;
 }
 
 /** What the flow's files were written from: a restart that changes the poll writes them again from the same. */
@@ -425,7 +427,7 @@ function writeInstanceFiles(ports: InstancePorts, config: JiraFlowConfig, pollSe
     OPENCODE_URL: `http://127.0.0.1:${ports.openCode}`,
     SCHEDULER_MCP_PORT: ports.botMcp.toString(),
     REQUEST_BACKSTOP_MINUTES: config.backstopMinutes ?? backstopMinutes,
-    AGENT_IDLE_MINUTES: idleMinutes,
+    AGENT_IDLE_MINUTES: config.idleMinutes ?? idleMinutes,
     [testTimingsEnvName]: JSON.stringify(getFlowTestTimings(config.extraTimings, pollSeconds)),
     [instanceTokenEnvName]: aiCredentials.apiToken,
   });

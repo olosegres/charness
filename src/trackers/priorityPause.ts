@@ -34,6 +34,11 @@ export function getTrackerProject(key: Pick<SessionKey, 'platform' | 'space'>): 
   return `${key.platform}:${key.space}`;
 }
 
+/** @description A project's space alone, as screens and agents name it (`jira:ABC` → `ABC`). */
+export function getTrackerProjectSpace(project: string): string {
+  return project.slice(project.indexOf(':') + 1);
+}
+
 /** @description How many of `holders` each project runs. */
 export function countRunningByProject(holders: ReadonlyArray<Pick<PauseHolder, 'project'>>): Map<string, number> {
   const counts = new Map<string, number>();

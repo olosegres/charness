@@ -72,7 +72,7 @@ export function createTestSlots(
     waitList?: TaskAgentWaitEntry[];
     priorities?: Record<string, StoredTrackerPriority>;
     now?: () => number;
-  } & Pick<TaskAgentSlotsDeps, 'onConversationPaused' | 'onPauseEnded' | 'pauseProtectionMs'> = {},
+  } & Pick<TaskAgentSlotsDeps, 'onConversationPaused' | 'onPauseEnded' | 'pauseProtectionMs' | 'getIsProjectBalanceOn'> = {},
 ): TestSlots {
   let maxConcurrent = options.maxConcurrent ?? 0;
   let openRequests: readonly TestOpenRequest[] = [];
@@ -103,6 +103,7 @@ export function createTestSlots(
     ...(options.onConversationPaused ? { onConversationPaused: options.onConversationPaused } : {}),
     ...(options.onPauseEnded ? { onPauseEnded: options.onPauseEnded } : {}),
     ...(options.pauseProtectionMs === undefined ? {} : { pauseProtectionMs: options.pauseProtectionMs }),
+    ...(options.getIsProjectBalanceOn ? { getIsProjectBalanceOn: options.getIsProjectBalanceOn } : {}),
     store: {
       getTaskAgentWaitList: () => waitList.map((entry) => ({ ...entry })),
       setTaskAgentWaitList: (list) => {

@@ -12,7 +12,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
-import { buildJiraDeltaPrompt, buildJiraRequestPrompt, buildJiraUpdatePrompt, getJiraOriginDescription, type JiraRequestPromptInput, type JiraUpdatePromptBase } from '../connectors/jira/prompt';
+import { buildJiraDeltaPrompt, buildJiraQueuePrompt, buildJiraQueueSettledLine, buildJiraRequestPrompt, buildJiraUpdatePrompt, getJiraOriginDescription, type JiraRequestPromptInput, type JiraUpdatePromptBase } from '../connectors/jira/prompt';
 import { getIssueDelta } from '../connectors/jira/issueDelta';
 import { buildSupersededRequestsLine } from '../requests/requestHeader';
 import { buildJiraContextPreamble, jiraContextPreambleHeader } from '../connectors/jira/contextPreamble';
@@ -577,5 +577,42 @@ describe('the launch model and effort of a Jira session (R15)', () => {
     const spawns = [...adapterSource.matchAll(/await this\.spawnSession\(key, workDir, \w+, \{ \.\.\.this\.getLaunchOptions\(key\), conversation: '(new|resume)', configDir: this\.resolveConfigDir\(key\)(?:, \w+: [^}]+)? \}\);/g)];
     assert.deepEqual(spawns.map((match) => match[1]).sort(), ['new', 'resume']);
     assert.ok(!/model: null, conversation/.test(adapterSource), 'no launch path pins the model to null');
+  });
+});
+
+describe('the queue prompts (S4c)', () => {
+  const requester = { accountId: 'anna-account', displayName: 'Anna Müller' };
+
+  it('the offer: the queue header, no issue context, the picture, the victim by key, the two choices, ONE question comment', () => {
+    const text = buildJiraQueuePrompt({
+      kind: 'offer', requestId: 'req_offer', issueKey: 'XYZ-15', issueUrl: 'https://example.atlassian.net/browse/XYZ-15', requester,
+      pictureText: 'Slots: 2 of 2 in use (cap 2) · project balance on', starvedProjectKey: 'XYZ', victimText: 'ABC-1302, Medium, 9 min',
+    });
+    assert.match(text, /^\[Task queue · request req_offer is open\]\n/);
+    assert.match(text, /not the work on the issue: do not start the work/);
+    assert.match(text, /project XYZ has nothing running/);
+    assert.match(text, /by pausing ABC-1302, Medium, 9 min, the most recently started task/);
+    assert.match(text, /kind "question"; it mentions Anna Müller for you/);
+    assert.match(text, /"take the slot"/);
+    assert.match(text, /if nobody replies, it waits in the queue/);
+    assert.ok(!text.includes('Fields:'), 'never the issue itself');
+  });
+
+  it('a reply: the replies with where they stand, the decide tool and the one-line final', () => {
+    const text = buildJiraQueuePrompt({
+      kind: 'reply', requestId: 'req_reply', issueKey: 'XYZ-15', issueUrl: 'https://example.atlassian.net/browse/XYZ-15', requester,
+      pictureText: 'Slots: 2 of 2', starvedProjectKey: 'XYZ', victimText: null,
+      replies: [{ commentId: '200', author: requester, threadNote: 'in the thread of your queue question', text: 'yes, take it' }],
+    });
+    assert.match(text, /^\[Task queue · request req_reply is open\]\n/);
+    assert.match(text, /- comment 200 by Anna Müller \(in the thread of your queue question\):\n> yes, take it/);
+    assert.match(text, /task_queue_decide with decision "take"/);
+    assert.match(text, /answer kind "question" asking once more/);
+    assert.match(text, /If task_queue_decide is not among your tools, nothing can be recorded: .*ask them to reply again a little later — never say the slot was taken\./, 'an agent on an older tool list never claims a take');
+  });
+
+  it('the start after a queue question: one line saying it is settled and that this request is the work', () => {
+    assert.equal(buildJiraQueueSettledLine(null), 'Queue: the queue question on this issue is settled (a slot freed up). This request is the work itself: start on it; do not ask about the queue again.');
+    assert.match(buildJiraQueueSettledLine('Anna'), /settled \(Anna chose to take the slot\)/);
   });
 });

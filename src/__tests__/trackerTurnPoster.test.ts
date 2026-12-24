@@ -7,7 +7,9 @@
  *   • an issue update HELD over a usage-limit wait starts no turn, yet the request owes an answer from the moment it is held
  *     (persisted), so the turn that finally carries it — a restart during the wait included — ends silent, never quiet under a watch;
  *   • a held request prompt is not tracked (its prompt rides the wait's resume), a failed post is handed to the engine's retries
- *     before it is thrown back, and the person's activity is noted before the post.
+ *     before it is thrown back, and the person's activity is noted before the post;
+ *   • a queue run (S4c) refreshes a stale tool list first; its reply is a person's request (retried, R28), its offer the bot's own
+ *     wake: no person's activity, dropped once its request closed, a failure only thrown back (the connector fails the offer).
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -21,7 +23,7 @@ import { StateStore } from '../state';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { RequestLedger, requestHistoryMaxBytes } from '../requests/requestLedger';
 import { RequestWakeUpEngine } from '../requests/wakeUpEngine';
-import { createTrackerTurnPoster, type TrackerTurnPoster } from '../requests/trackerTurnPoster';
+import { createTrackerTurnPoster, type TrackerTurnPoster, type TrackerTurnPosterPorts } from '../requests/trackerTurnPoster';
 import type { SessionTurnProbe } from '../requests/wakeUpRules';
 import type { OpenRequestState, RequestAlertReason, RequestWakeUpReason } from '../requests/types';
 import type { PostToSessionResult, SessionPromptText } from '../postToSession';
@@ -83,7 +85,7 @@ function createEngine(ledger: RequestLedger): RequestWakeUpEngine {
   return engine;
 }
 
-function createPoster(engine: RequestWakeUpEngine): TrackerTurnPoster {
+function createPoster(engine: RequestWakeUpEngine, extraPorts: Partial<TrackerTurnPosterPorts> = {}): TrackerTurnPoster {
   return createTrackerTurnPoster({
     post: async (key, _prompt, options) => {
       posts.push(keyToString(key));
@@ -94,6 +96,7 @@ function createPoster(engine: RequestWakeUpEngine): TrackerTurnPoster {
     },
     notePersonActivity: (key) => { activity.push(`${keyToString(key)} @${posts.length} posts`); },
     getEngine: () => engine,
+    ...extraPorts,
   });
 }
 
@@ -246,5 +249,74 @@ describe('postUpdate', () => {
     await poster.postUpdate(issueKey, prompt, () => request.id);
     await poster.postUpdate(issueKey, prompt, () => 'req_gone0001');
     assert.equal(ledger.getNewestOpenRequest(issueKey)?.isPersonInputUnanswered, true);
+  });
+});
+
+describe('postQueueRequest (S4c)', () => {
+  /** The bot-wake post: records the post and what its `checkIsStillDue` read, returns `nextPostResult` like the person's post does. */
+  function createQueuePoster(engine: RequestWakeUpEngine, steps: string[], isRequestOpen = true): TrackerTurnPoster {
+    return createPoster(engine, {
+      refreshStaleToolList: async (key) => { steps.push(`refresh ${keyToString(key)}`); },
+      checkIsRequestOpen: () => isRequestOpen,
+      postBotWake: async (key, _prompt, options) => {
+        if (options.checkIsStillDue?.() === false) {
+          steps.push('dropped');
+          return { ok: false, reason: 'no-longer-due' };
+        }
+        steps.push(`bot wake ${keyToString(key)}`);
+        if (nextPostResult.ok && !nextPostResult.isHeld) await options.afterForward?.();
+        return nextPostResult;
+      },
+    });
+  }
+
+  it('a reply: the stale tool list is refreshed first, then it is a person\'s request — activity noted, turn watched', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger);
+    const request = await ledger.createRequest(issueKey, handOver);
+    const steps: string[] = [];
+    await createQueuePoster(engine, steps).postQueueRequest(issueKey, request.id, prompt, 'reply');
+    assert.deepEqual(steps, [`refresh ${keyToString(issueKey)}`]);
+    assert.deepEqual(posts, [keyToString(issueKey)], 'the person\'s post, not the bot wake');
+    assert.equal(activity.length, 1);
+    assert.equal(engine.getWatchedRequestIdsOf(issueKey).includes(request.id), true);
+  });
+
+  it('a reply whose post fails is handed to the R28 retries before it is thrown back', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger);
+    const request = await ledger.createRequest(issueKey, handOver, { createPrompt: (id) => `[Task queue · request ${id} is open]` });
+    nextPostResult = { ok: false, reason: 'forward-failed', error: 'the pipe is gone' };
+    await assert.rejects(createQueuePoster(engine, []).postQueueRequest(issueKey, request.id, prompt, 'reply'), /the pipe is gone/);
+    assert.notEqual(ledger.getNewestOpenRequest(issueKey)?.nextPostRetryAt, undefined, 'a retry is scheduled');
+  });
+
+  it('an offer is the bot\'s own wake: refreshed first, no person\'s activity, its turn watched', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger);
+    const request = await ledger.createRequest(issueKey, handOver);
+    const steps: string[] = [];
+    await createQueuePoster(engine, steps).postQueueRequest(issueKey, request.id, prompt, 'offer');
+    assert.deepEqual(steps, [`refresh ${keyToString(issueKey)}`, `bot wake ${keyToString(issueKey)}`]);
+    assert.deepEqual([posts, activity], [[], []]);
+    assert.equal(engine.getWatchedRequestIdsOf(issueKey).includes(request.id), true);
+  });
+
+  it('an offer whose post fails is only thrown back — no R28 retry: the connector fails the offer and closes its request', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger);
+    const request = await ledger.createRequest(issueKey, handOver, { createPrompt: (id) => `[Task queue · request ${id} is open]` });
+    nextPostResult = { ok: false, reason: 'start-failed' };
+    await assert.rejects(createQueuePoster(engine, []).postQueueRequest(issueKey, request.id, prompt, 'offer'), /session start-failed/);
+    assert.equal(ledger.getNewestOpenRequest(issueKey)?.nextPostRetryAt, undefined);
+  });
+
+  it('an offer whose request closed meanwhile is dropped unwritten (and the connector hears it failed)', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger);
+    const request = await ledger.createRequest(issueKey, handOver);
+    const steps: string[] = [];
+    await assert.rejects(createQueuePoster(engine, steps, false).postQueueRequest(issueKey, request.id, prompt, 'offer'), /no-longer-due/);
+    assert.deepEqual(steps, [`refresh ${keyToString(issueKey)}`, 'dropped']);
   });
 });

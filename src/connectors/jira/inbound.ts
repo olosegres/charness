@@ -1,4 +1,4 @@
-import type { SessionKey } from '../../sessionKey';
+import { keyToString, type SessionKey } from '../../sessionKey';
 import type { OpenRequestState, RequestOrigin, RequestWindow } from '../../requests/types';
 import { emptyRequester, getRequestRequester, requestRequesterAttribute } from '../../requests/requestGroup';
 import { getCommentParentId, JiraAuthError, JiraHttpError, jiraChangelogPageSize, type JiraAccount, type JiraChangelogHistory, type JiraClient, type JiraComment, type JiraIssue } from './client';
@@ -18,15 +18,20 @@ import {
   heldMentionTriggerIdPrefix,
   jiraReplyThreadAttribute,
   mentionTriggerIdPrefix,
+  queueOfferTriggerIdPrefix,
+  queueReplyTriggerIdPrefix,
   updatesPausedTriggerIdPrefix,
   type JiraIssueTrigger,
 } from './trigger';
 import type { JiraTriggerLog, JiraTriggerRecord, JiraUpdateCapWindow } from './triggerLog';
 import { buildIssueBlocks, checkIsCommentTrusted, getShownIssueSummary, type JiraBlockTrust, type JiraExtraField } from './issueBlocks';
 import { fetchJiraIssueContext, findAccountInContext, type JiraIssueContext } from './issueContext';
-import { buildJiraDeltaPrompt, buildJiraRequestPrompt, buildJiraUpdatePrompt, type JiraNewComment, type JiraOpenHandOver, type JiraUpdatePromptBase } from './prompt';
+import { buildJiraDeltaPrompt, buildJiraQueuePrompt, buildJiraQueueSettledLine, buildJiraRequestPrompt, buildJiraUpdatePrompt, type JiraNewComment, type JiraOpenHandOver, type JiraQueueReply, type JiraUpdatePromptBase } from './prompt';
 import type { JiraMentionMode } from './config';
 import { actingMentionAttribute, checkIsSlotHoldingOrigin, pausePlaceTriggerIdPrefix } from '../../trackers/taskAgentSlots';
+import { queueRequestAttribute, queueRequesterNameAttribute, type QueueRequestKind } from '../../trackers/projectBalance';
+import { formatTaskQueueIssue, formatTaskQueuePicture } from '../../trackers/taskQueueText';
+import { getAdfText } from './adf';
 import { getIssueDelta } from './issueDelta';
 import type { JiraContextLedger } from './contextLedger';
 import type { SessionPromptText } from '../../postToSession';
@@ -305,7 +310,11 @@ export interface JiraInboundDeps {
   /** The caps on one issue's updates in force (`settings.json`, re-read on every check); absent = the built-in ones. */
   getIssueUpdateCaps?: () => JiraIssueUpdateCaps;
   /** The bot's one cap on task agents and its wait list; a mention request that answers only bypasses it. */
-  slots: Pick<TaskAgentSlots, 'checkIn' | 'noteStarted' | 'noteStartFailed' | 'dropWaiting' | 'listWaiting' | 'pruneWaiting' | 'onSlotFreed' | 'notePriorities' | 'listPaused' | 'cancelPause'>;
+  slots: Pick<
+    TaskAgentSlots,
+    'checkIn' | 'noteStarted' | 'noteStartFailed' | 'dropWaiting' | 'listWaiting' | 'pruneWaiting' | 'onSlotFreed' | 'notePriorities' | 'listPaused' | 'cancelPause'
+    | 'listOfferPlaces' | 'noteOffer' | 'getOffer' | 'getQueuePicture' | 'getOfferVictim' | 'describeWaiting'
+  >;
   /** The site's priority order: what each issue's priority ranks as in the wait list. */
   priorities: Pick<JiraPriorityOrder, 'refreshFor' | 'toTrackerPriority'>;
   /**
@@ -324,6 +333,14 @@ export interface JiraInboundDeps {
   resumePausedConversation?: (key: SessionKey) => Promise<void>;
   /** Every pause comment that did not land is tried again (once per poll). */
   retryPausedNotices?: () => void;
+  /**
+   * Post a queue request's prompt (S4c, the per-project balancer): the offer as a bot wake (S2's gate, no person's activity), a person's
+   * reply as a person's request (a failed post retried, R28); its turn is watched. Rejects when it did not reach the session. Absent: no
+   * offers.
+   */
+  postQueueRequest?: (key: SessionKey, requestId: string, prompt: SessionPromptText, kind: QueueRequestKind) => Promise<void>;
+  /** Close an open request as `cancelled` (an offer whose post failed: no backstop wakes it later). Absent: it stays open. */
+  cancelRequest?: (requestId: string) => Promise<void>;
 }
 
 /**
@@ -558,6 +575,10 @@ export class JiraInbound {
       if (issue) await this.decideReadIssues([issue], mentionWindowMs, decisions);
     }
     for (const [decisionKey, decision] of await this.resumePausedPlaces(returnedIssueKeys)) decisions.set(decisionKey, decision);
+    // The balancer (S4c): an offer whose run ended without its comment fails (the plain queued comment instead, when it took its place);
+    // then the starved projects' places due an offer get one.
+    await this.settleFailedOffers();
+    for (const [decisionKey, decision] of await this.openDueOffers(returnedIssues)) decisions.set(decisionKey, decision);
     // An issue that left the results is read from scratch if it comes back; the seen-log keeps that from waking twice.
     for (const issueKey of this.lastUpdatedByIssue.keys()) {
       if (!returnedIssueKeys.has(issueKey)) this.lastUpdatedByIssue.delete(issueKey);
@@ -695,6 +716,10 @@ export class JiraInbound {
       this.handedThisPoll.add(issue.key);
       // A mention on a handed issue is a comment like any other: a mention still waiting for a slot gives its place up.
       this.deps.slots.dropWaiting(key, (triggerId) => triggerId.startsWith(mentionTriggerIdPrefix));
+      // A waiting issue with an open queue offer (S4c): its new comments are read for a person's reply to it.
+      if (decision === 'waiting' || decision === 'queued') {
+        for (const [decisionKey, replyDecision] of await this.getQueueReplyDecisionsSafely(issue)) decisions.set(decisionKey, replyDecision);
+      }
       if (decision === 'seen') {
         for (const [decisionKey, commentDecision] of await this.getCommentDecisionsSafely(issue, project)) decisions.set(decisionKey, commentDecision);
         this.noteHanded(key);
@@ -925,11 +950,15 @@ export class JiraInbound {
     const slot = await deps.slots.checkIn(key, trigger.triggerId, { mayPause: true });
     if (slot.kind === 'queued') {
       if (!slot.isNewlyQueued) return 'waiting';
+      // The balancer (S4c): a starved project's first hand-over place gets the offer INSTEAD of the queued comment — one comment, not two.
+      if (await this.openOfferIfDue(issue, project, requester, true)) return 'queued';
       await deps.postQueuedNotice(issue.key, slot, trigger.parentId ?? null);
       return 'queued';
     }
+    // Read before the start drops the place: a queue question it had is settled now, and the prompt says so.
+    const queueSettledLine = this.getQueueSettledLine(key);
     try {
-      const decision = await this.openRequest(issue, project, trigger, requester, at);
+      const decision = await this.openRequest(issue, project, trigger, requester, at, [], queueSettledLine);
       deps.slots.noteStarted(key);
       return decision;
     } catch (error) {
@@ -1522,6 +1551,245 @@ export class JiraInbound {
     return this.findLinkedRunRequester({ issueKey: issue.key, fields: read.fields, childKeys: [], tiedKeys: new Set(), atMs: this.getChangeTimeMs(issue, trigger) ?? deps.now(), context: null });
   }
 
+  /** The issue's page link. */
+  private getIssueUrl(issueKey: string): string {
+    return `${this.deps.siteUrl.replace(/\/+$/, '')}/browse/${issueKey}`;
+  }
+
+  /**
+   * The line a hand-over's prompt carries when its place had a queue question (S4c): settled by a free slot, or by the person whose
+   * «take» paused an issue for it; `null` when the place had none (or its offer never opened).
+   */
+  private getQueueSettledLine(key: SessionKey): string | null {
+    const offer = this.deps.slots.getOffer(key);
+    if (offer === undefined || offer.state === 'failed') return null;
+    return buildJiraQueueSettledLine(offer.decision === 'take' && offer.isTakeSpent === true ? (offer.decidedBy ?? 'a person') : null);
+  }
+
+  /**
+   * @description The balancer's offer on a waiting hand-over place (S4c): with comment wakes on (a reply must be readable), a person as
+   * requester, the place named by the slots (`listOfferPlaces`: a starved project's first hand-over place, an issue it could pause) —
+   * the offer is recorded on the place (flushed), the conversation bound, the offer request opened (its requester the hand-over's, no
+   * person's word) and its prompt posted as a bot wake, not awaited and not counted as a post in flight: the poll keeps deciding the
+   * issue's hand-over, which may start meanwhile. `isInsteadOfQueuedNotice` — the place joined the list just now: the offer takes the
+   * queued comment's place. Resolves whether the offer opened; one that failed is marked so (no second offer for the place).
+   */
+  private async openOfferIfDue(issue: JiraIssue, project: JiraProjectTrigger, requester: JiraAccount | null, isInsteadOfQueuedNotice: boolean): Promise<boolean> {
+    const { deps } = this;
+    if (!deps.postQueueRequest || !this.checkIsCommentWakeOn() || requester === null || !checkIsPersonAccount(requester)) return false;
+    const key = makeJiraKey(issue.key);
+    if (!deps.slots.listOfferPlaces('jira', checkIsHandOverTriggerId).some((placeKey) => placeKey.thread === issue.key)) return false;
+    const victim = deps.slots.getOfferVictim(key);
+    if (victim === null) return false;
+    const at = deps.now();
+    const triggerId = `${queueOfferTriggerIdPrefix}${at}`;
+    await deps.slots.noteOffer(key, {
+      offeredAt: at,
+      state: 'open',
+      requester: requester.accountId,
+      victimKey: keyToString(victim.key),
+      ...(isInsteadOfQueuedNotice ? { isInsteadOfQueuedNotice: true as const } : {}),
+    });
+    try {
+      await deps.bindConversation(key, project.folder);
+      const pictureText = formatTaskQueuePicture(deps.slots.getQueuePicture(key), at);
+      const createPrompt = (requestId: string): string => buildJiraQueuePrompt({
+        kind: 'offer',
+        requestId,
+        issueKey: issue.key,
+        issueUrl: this.getIssueUrl(issue.key),
+        requester,
+        pictureText,
+        starvedProjectKey: getJiraIssueProjectKey(issue.key) ?? '',
+        victimText: formatTaskQueueIssue(victim, at),
+      });
+      const request = await deps.createRequest(key, {
+        kind: 'trackerMention',
+        attributes: {
+          issueKey: issue.key,
+          triggerId,
+          [requestRequesterAttribute]: requester.accountId,
+          [queueRequestAttribute]: 'offer',
+          ...(requester.displayName === undefined ? {} : { [queueRequesterNameAttribute]: requester.displayName }),
+        },
+      }, createPrompt);
+      await deps.slots.noteOffer(key, (current) => ({ ...(current ?? { offeredAt: at, state: 'open' as const }), requestId: request.id }));
+      console.log(`[tasks] balance: ${getJiraIssueProjectKey(issue.key)} has nothing running → offer on ${issue.key} (pause ${victim.key.thread})`);
+      void this.postQueueAndRecord(key, request.id, createPrompt(request.id), 'offer', [{ issueKey: issue.key, triggerId, outcome: 'queue', at, requestId: request.id }]);
+      return true;
+    } catch (error) {
+      if (error instanceof JiraAuthError) throw error;
+      console.warn(`[jira] ${issue.key}: the queue offer could not be opened (${error instanceof Error ? error.message : String(error)})${isInsteadOfQueuedNotice ? '; the plain queued comment goes instead' : ''}`);
+      await deps.slots.noteOffer(key, (current) => ({ ...(current ?? { offeredAt: at }), state: 'failed' }));
+      return false;
+    }
+  }
+
+  /**
+   * Post a queue request's prompt (not awaited by the poll), then record its triggers — also when the post failed (a queue trigger is
+   * never decided twice). An offer whose post failed fails (see {@link failOffer}). Never rejects.
+   */
+  private async postQueueAndRecord(key: SessionKey, requestId: string, text: string, kind: QueueRequestKind, records: readonly JiraTriggerRecord[]): Promise<void> {
+    try {
+      await this.deps.postQueueRequest?.(key, requestId, { fullText: text, buildText: () => text }, kind);
+    } catch (error) {
+      console.warn(`[jira] ${key.thread}: the queue ${kind} ${requestId} was not posted: ${error instanceof Error ? error.message : String(error)}`);
+      if (kind === 'offer') await this.failOffer(key, requestId).catch((failure: unknown) => console.warn(`[jira] ${key.thread}: marking the offer failed: ${failure instanceof Error ? failure.message : String(failure)}`));
+    }
+    for (const record of records) {
+      if (!this.recordOrWarn(record)) this.deps.triggerLog.remember(record);
+    }
+  }
+
+  /**
+   * The offer of `key`'s place (its request `requestId`) never posted its comment — its post failed, or its run ended without it: marked
+   * `failed` (the place gets no second one), its request closed `cancelled` if still open (a later wake of it would post an offer nothing
+   * reads) and, when it took the place of the queued comment, that comment goes now. Logged.
+   */
+  private async failOffer(key: SessionKey, requestId: string): Promise<void> {
+    const { deps } = this;
+    const offer = deps.slots.getOffer(key);
+    if (offer?.requestId !== requestId || offer.state !== 'open' || offer.commentId !== undefined) return;
+    await deps.slots.noteOffer(key, { ...offer, state: 'failed' });
+    if (deps.listOpenRequests(key).some((request) => request.id === requestId)) {
+      await deps.cancelRequest?.(requestId).catch((error: unknown) => console.warn(`[jira] ${key.thread}: the failed offer's request ${requestId} was not closed: ${error instanceof Error ? error.message : String(error)}`));
+    }
+    console.log(`[tasks] ${keyToString(key)} offer: failed (no comment)${offer.isInsteadOfQueuedNotice ? '; the plain queued comment instead' : ''}`);
+    if (offer.isInsteadOfQueuedNotice !== true) return;
+    const queued = deps.slots.describeWaiting(key);
+    if (queued !== null) await deps.postQueuedNotice(key.thread, queued, null);
+  }
+
+  /** Every open offer whose request closed without its comment (a silent run, a close): failed ({@link failOffer}). */
+  private async settleFailedOffers(): Promise<void> {
+    const { deps } = this;
+    for (const { key } of deps.slots.listWaiting('jira')) {
+      const offer = deps.slots.getOffer(key);
+      if (offer?.state !== 'open' || offer.requestId === undefined || offer.commentId !== undefined) continue;
+      const { requestId } = offer;
+      if (deps.listOpenRequests(key).some((request) => request.id === requestId)) continue;
+      await this.failOffer(key, requestId);
+    }
+  }
+
+  /** After the pages: the places the slots name for an offer, whose issue this poll found handed, each get one. */
+  private async openDueOffers(returnedIssues: ReadonlyMap<string, JiraIssue>): Promise<Map<string, JiraIssueDecision>> {
+    const decisions = new Map<string, JiraIssueDecision>();
+    if (!this.deps.postQueueRequest || !this.checkIsCommentWakeOn()) return decisions;
+    for (const key of this.deps.slots.listOfferPlaces('jira', checkIsHandOverTriggerId)) {
+      const issue = returnedIssues.get(key.thread);
+      const project = issue === undefined ? undefined : this.getAllowlistedProject(issue);
+      if (issue === undefined || project === undefined || !this.handedIssueKeysThisPoll.has(issue.key)) continue;
+      // The waiting hand-over's requester, as its decision names them (its trigger is not recorded while it waits).
+      const found = await this.runOrWarn(issue.key, 'the queue offer\'s requester could not be read: ', () => this.findTrigger(issue, project), null);
+      if (found === null || 'seen' in found) continue;
+      if (await this.openOfferIfDue(issue, project, found.requester, false)) decisions.set(`${issue.key}${mentionDecisionKeySeparator}queue`, 'request');
+    }
+    return decisions;
+  }
+
+  /**
+   * @description The offer of `issueKey`'s place posted its comment (the answer sink, S4c): kept on the offer, so a queue reply is read
+   * against it. An offer that was replaced meanwhile (another request id) is left alone.
+   */
+  noteOfferPosted(issueKey: string, requestId: string, commentId: string): void {
+    const key = makeJiraKey(issueKey);
+    const offer = this.deps.slots.getOffer(key);
+    if (offer?.requestId !== requestId) return;
+    void this.deps.slots.noteOffer(key, { ...offer, commentId, postedAt: this.deps.now() })
+      .catch((error: unknown) => console.warn(`[jira] ${issueKey}: the offer comment could not be recorded: ${error instanceof Error ? error.message : String(error)}`));
+  }
+
+  private getQueueReplyDecisionsSafely(issue: JiraIssue): Promise<Map<string, JiraIssueDecision>> {
+    return this.runOrWarn(issue.key, 'queue reply scan: ', () => this.getQueueReplyDecisions(issue), new Map<string, JiraIssueDecision>());
+  }
+
+  /**
+   * @description A waiting issue's replies to its open queue offer (S4c): a trusted person's comment (author and last editor) newer than
+   * the offer's comment that stands in the offer's thread or the thread of any comment the AI account posted after it, OR is by the
+   * requester, OR mentions the AI account — all of one poll in ONE answer-only request, the newest's author its requester and its thread
+   * the answer's; each decided once (`queue-reply:<id>`, counted against no budget). Any other comment rides the issue's first prompt.
+   * Skipped while the issue's `updated` is what the last scan saw.
+   */
+  private async getQueueReplyDecisions(issue: JiraIssue): Promise<Map<string, JiraIssueDecision>> {
+    const { deps } = this;
+    const decisions = new Map<string, JiraIssueDecision>();
+    const { trust } = deps;
+    const key = makeJiraKey(issue.key);
+    const offer = deps.slots.getOffer(key);
+    if (trust === null || !deps.postQueueRequest || offer?.state !== 'open' || offer.commentId === undefined) return decisions;
+    const offerCommentId = offer.commentId;
+    const { updated } = issue.fields;
+    if (updated !== undefined && this.lastUpdatedByIssue.get(issue.key) === updated) return decisions;
+    if (this.postingIssueKeys.has(issue.key)) return decisions;
+    const comments = await deps.client.getRecentComments(issue.key, jiraMentionScanCommentCount);
+    const aiThreadIds = new Set([offerCommentId, ...comments
+      .filter((comment) => comment.author?.accountId === deps.aiAccountId && compareJiraCommentIds(comment.id, offerCommentId) > 0)
+      .map((comment) => comment.id)]);
+    const replies = comments
+      .filter((comment) => comment.author !== undefined && comment.author !== null && checkIsPersonAccount(comment.author)
+        && comment.author.accountId !== deps.aiAccountId
+        && compareJiraCommentIds(comment.id, offerCommentId) > 0
+        && !deps.triggerLog.checkIsSeen(issue.key, `${queueReplyTriggerIdPrefix}${comment.id}`)
+        && checkIsCommentTrusted(comment, trust)
+        && (aiThreadIds.has(getCommentParentId(comment) ?? '') || comment.author.accountId === offer.requester || getMentionedAccountIds(comment.body).includes(deps.aiAccountId)))
+      .sort((left, right) => compareJiraCommentIds(left.id, right.id));
+    const newest = replies.at(-1);
+    if (newest === undefined || newest.author === undefined || newest.author === null) {
+      if (updated !== undefined) this.lastUpdatedByIssue.set(issue.key, updated);
+      return decisions;
+    }
+    const author = newest.author;
+    const at = deps.now();
+    const triggerId = `${queueReplyTriggerIdPrefix}${newest.id}`;
+    const parentId = getCommentParentId(newest);
+    const replyItems: JiraQueueReply[] = replies.map((comment) => ({
+      commentId: comment.id,
+      author: comment.author ?? null,
+      threadNote: this.describeQueueReplyPlace(comment, offerCommentId, aiThreadIds, offer.requester),
+      text: getAdfText(comment.body),
+    }));
+    const pictureText = formatTaskQueuePicture(deps.slots.getQueuePicture(key), at);
+    const createPrompt = (requestId: string): string => buildJiraQueuePrompt({
+      kind: 'reply',
+      requestId,
+      issueKey: issue.key,
+      issueUrl: this.getIssueUrl(issue.key),
+      requester: author,
+      pictureText,
+      starvedProjectKey: getJiraIssueProjectKey(issue.key) ?? '',
+      victimText: null,
+      replies: replyItems,
+    });
+    const request = await deps.createRequest(key, {
+      kind: 'trackerMention',
+      attributes: {
+        issueKey: issue.key,
+        triggerId,
+        [requestRequesterAttribute]: author.accountId,
+        [queueRequestAttribute]: 'reply',
+        ...(author.displayName === undefined ? {} : { [queueRequesterNameAttribute]: author.displayName }),
+        ...(parentId === null ? {} : { [jiraReplyThreadAttribute]: parentId }),
+      },
+    }, createPrompt);
+    console.log(`[tasks] ${keyToString(key)} offer: reply ${replies.map((comment) => comment.id).join(', ')} → request ${request.id}`);
+    void this.postQueueAndRecord(key, request.id, createPrompt(request.id), 'reply', replies.map((comment) => ({
+      issueKey: issue.key, triggerId: `${queueReplyTriggerIdPrefix}${comment.id}`, outcome: 'queue', at, requestId: request.id,
+    })));
+    if (updated !== undefined) this.lastUpdatedByIssue.set(issue.key, updated);
+    decisions.set(`${issue.key}${mentionDecisionKeySeparator}${triggerId}`, 'request');
+    return decisions;
+  }
+
+  /** Where a queue reply stands, for its prompt: in the offer's thread, in a later AI comment's, top-level by the requester, or mentioning the AI. */
+  private describeQueueReplyPlace(comment: JiraComment, offerCommentId: string, aiThreadIds: ReadonlySet<string>, requesterAccountId: string | undefined): string {
+    const parentId = getCommentParentId(comment);
+    if (parentId === offerCommentId) return 'in the thread of your queue question';
+    if (parentId !== null && aiThreadIds.has(parentId)) return `in the thread of your comment ${parentId}`;
+    const place = parentId === null ? 'top-level' : `in the thread of comment ${parentId}`;
+    return comment.author?.accountId === requesterAccountId ? `${place}, by the requester` : `${place}, mentioning you`;
+  }
+
   /**
    * Open the request of `trigger` and post it (not awaited); `extraRecords` are recorded with its trigger once the post
    * settled (the older comments a comment's request carries). Every record names the newest comment the prompt was built from.
@@ -1533,6 +1801,7 @@ export class JiraInbound {
     knownRequester: JiraAccount | null,
     at: number,
     extraRecords: readonly JiraTriggerRecord[] = [],
+    queueSettledLine: string | null = null,
   ): Promise<JiraIssueDecision> {
     const { deps } = this;
     const { trust } = deps;
@@ -1578,6 +1847,7 @@ export class JiraInbound {
       isTextFiltered: trust !== null,
       mentionMode: deps.mentionMode,
       newComments,
+      queueSettledLine,
     };
     // Rendered and written BEFORE the request opens: the ledger builds the prompt inside its own synchronous update.
     const fitted = await fitBlocksToPrompt({

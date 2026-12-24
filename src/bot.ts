@@ -329,7 +329,7 @@ import { AgentBackendUnavailableError } from './adapters/backendUnavailableError
 import { getPerTurnRefusedVersion, minAutoStopClaudeCodeVersion } from './utils/claudeCodeVersion';
 import { KeyedInFlight } from './utils/keyedInFlight';
 import { KeyedTransitionQueue } from './utils/keyedTransitionQueue';
-import { checkIsAdoptedToolListStale } from './utils/adoptedToolList';
+import { checkIsAdoptedToolListStale, checkIsQueueRunToolListStale } from './utils/adoptedToolList';
 import { buildLostWorkNote, checkHasLostBackgroundWork, checkHasLostWork, type LostWorkRecord, type LostWorkTelling, formatLostWorkTopicLine, getHeldLostWorkPlan, getLostWorkFromTailRecord, getLostWorkPlan, getTailRecordWithoutPendingWork, lostWorkResumeCooldownMs, mergeLostWorkRecords, type LostWork, type LostWorkReason } from './utils/lostWork';
 import { planLostWorkResumesAtBoot, resumeConversationWithLostWorkNote, type LostWorkNotePost } from './utils/lostWorkResume';
 import { pendingWorkHoldDefaultMs } from './utils/jsonStreamPendingWork';
@@ -387,9 +387,12 @@ import {
 } from './utils/claudeLivenessAction';
 import { formatIsoLocalOffset } from './utils/isoTimestamp';
 import { getThreadEffortView, setInstanceDefaultEffortReader, type ThreadEffortView } from './effortLevels';
-import { createAccountLoadSettingsReader, createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTodoSettingsReader, createTopicIsolationReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, getTopicIsolationUnknownError, readOpenCodeWorkerRoot, restoreTopicIsolation, saveInstanceSettingsChange } from './instanceSettings';
+import { createAccountLoadSettingsReader, createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTaskAgentsProjectBalanceReader, createTodoSettingsReader, createTopicIsolationReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, getTopicIsolationUnknownError, loadInstanceSettingsForUpdate, readOpenCodeWorkerRoot, restoreTopicIsolation, saveInstanceSettingsChange } from './instanceSettings';
 import { readTaskAgentLimit, type TaskAgentLimitSources } from './trackers/taskAgentLimit';
 import { TaskAgentSlots, checkIsSlotHoldingRequest } from './trackers/taskAgentSlots';
+import { getQueueRequestKind, queueRequesterNameAttribute } from './trackers/projectBalance';
+import { requestRequesterAttribute } from './requests/requestGroup';
+import { formatTaskQueueIssue, formatTaskQueuePicture } from './trackers/taskQueueText';
 import { TaskPause, taskPauseCompactionThresholdTokens, type TaskPauseContinuePrompt } from './trackers/taskPause';
 import { buildTaskPauseInTurnNotice, buildTaskPauseNote, buildTaskPauseResumeHeader } from './trackers/taskPauseText';
 import type { LimitHeldPrompt, PauseHeldKind } from './utils/limitHeldPrompts';
@@ -1532,6 +1535,9 @@ const taskAgentLimitSources: TaskAgentLimitSources = {
   getGeneralValue: () => state.getTaskAgentsMaxConcurrentGlobalValue(),
   getSettingsValue: createTaskAgentsMaxConcurrentReader(() => getInstanceSettingsPath(), (line) => console.error(line)),
 };
+
+/** `settings.json` `taskAgents.projectBalance` (S4c), re-read when the file changes. */
+const readProjectBalance = createTaskAgentsProjectBalanceReader(() => getInstanceSettingsPath(), (line) => console.error(line));
 
 /** The slots of the tracker task agents and their wait list; built at boot, once the request ledger is loaded. */
 let taskAgentSlots: TaskAgentSlots | null = null;
@@ -9612,6 +9618,13 @@ const { registerTaskAgentsCommands, registerTaskAgentsCallbacks } = createTaskAg
   noteTaskAgentLimitChanged: () => taskAgentSlots?.noteLimitMayHaveChanged(),
   // The slots decide nothing on an instance that serves no tracker: its screen says nothing of them.
   readTaskAgentStatus: () => ([...ENV.servedPlatforms].some((platform) => platform !== 'telegram') ? taskAgentSlots?.getStatus() ?? null : null),
+  // The balancer (S4c) lives in settings.json beside the cap's seed: the write keeps the rest of `taskAgents`; turned on, the poll looks again.
+  writeProjectBalance: (isOn) => {
+    const settingsPath = getInstanceSettingsPath();
+    const errorCode = saveInstanceSettingsChange(settingsPath, { taskAgents: { ...loadInstanceSettingsForUpdate(settingsPath).taskAgents, projectBalance: isOn } });
+    if (errorCode === null) taskAgentSlots?.noteProjectBalanceMayHaveChanged();
+    return errorCode;
+  },
 });
 
 registerTaskAgentsCommands();
@@ -18887,6 +18900,9 @@ function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
     ...(jiraConnector
       ? {
         fetchJiraAttachment: (threadKeyStr: string, attachmentId: string) => jiraConnector.fetchAttachment(keyFromString(threadKeyStr), attachmentId),
+        // The task queue (S4c): the picture, and a person's answer to the issue's offer as its agent read it.
+        readTaskQueue: (threadKeyStr: string) => readTaskQueueText(keyFromString(threadKeyStr)),
+        decideTaskQueue: (threadKeyStr: string, decision: 'take' | 'wait') => decideTaskQueueOffer(keyFromString(threadKeyStr), decision, wiring.requestLedger),
         // Through the issue's outbound, like a topic's file send: the agent-facing tool is a connector delivery.
         sendJiraFiles: (threadKeyStr: string, request: OutboundFileRequest) => {
           const key = keyFromString(threadKeyStr);
@@ -19158,6 +19174,20 @@ function createJiraSessionDeps(requestLedger: RequestLedger, slots: TaskAgentSlo
   // D5: one conversation per issue — a session that sleeps between requests is resumed by the ensure (L-D4). A requester's post is a
   // person's: never queued for an account's slot.
   const sessionPostDeps = createSessionPostDeps('person');
+  // A request is the issue's "user message" (L-D5): posting it restarts the idle countdown, like a topic's message does. An issue
+  // update (a comment for an open hand-over request) opens no request: the turn it starts is that request's. The balancer's queue runs
+  // (S4c): the offer is the bot's own wake (S2's gate, no person's activity), a reply a person's request.
+  const trackerTurnPoster = createTrackerTurnPoster({
+    post: (key, prompt, options) => postToSession(sessionPostDeps, keyToString(key), prompt, adapterName, options),
+    notePersonActivity,
+    getEngine: () => requestWakeUpEngine,
+    notePersonWord: async (_key, requestId) => {
+      await requestLedger.updateOpenRequest(requestId, (current) => ({ lastPersonWordAt: Math.max(current.lastPersonWordAt ?? 0, Date.now()) }));
+    },
+    postBotWake: (key, prompt, options) => postToSession(createSessionPostDeps('bot'), keyToString(key), prompt, adapterName, options),
+    checkIsRequestOpen: (requestId) => requestLedger.getOpenRequestById(requestId) !== undefined,
+    refreshStaleToolList: refreshStaleToolListBeforeQueueRun,
+  });
   return {
     slots,
     bindConversation: async (key, folder) => {
@@ -19167,24 +19197,42 @@ function createJiraSessionDeps(requestLedger: RequestLedger, slots: TaskAgentSlo
         await resumeTrackerSchedulesOnRebind(key).catch((e) => console.warn(`[scheduler] resume-on-rebind failed for ${keyToString(key)}:`, e));
       }
     },
-    // Every Jira request is a person's word (a hand-over, a comment, a mention): it protects the conversation's work from a pause.
-    createRequest: (key, origin, createPrompt) => requestLedger.createRequest(key, origin, { createPrompt, isPersonWord: true }),
+    // A Jira request is a person's word (a hand-over, a comment, a mention, a queue reply) — not the balancer's offer: it protects the
+    // conversation's work from a pause.
+    createRequest: (key, origin, createPrompt) => requestLedger.createRequest(key, origin, { createPrompt, isPersonWord: getQueueRequestKind(origin) !== 'offer' }),
+    postRequest: trackerTurnPoster.postRequest,
+    postUpdate: trackerTurnPoster.postUpdate,
+    postQueueRequest: trackerTurnPoster.postQueueRequest,
     liftPauseBeforeRequest: async (key) => { await taskPause?.liftForNewRequest(key); },
     resumePausedConversation: async (key) => { await taskPause?.resume(key); },
     retryPausedNotices: () => taskPause?.retryPendingNotices(),
     listOpenRequests: (key) => requestLedger.listOpenRequestsOf(key),
     listRequestWindows: (key) => requestLedger.listRequestWindowsOf(key),
-    // A request is the issue's "user message" (L-D5): posting it restarts the idle countdown, like a topic's message does. An issue
-    // update (a comment for an open hand-over request) opens no request: the turn it starts is that request's.
-    ...createTrackerTurnPoster({
-      post: (key, prompt, options) => postToSession(sessionPostDeps, keyToString(key), prompt, adapterName, options),
-      notePersonActivity,
-      getEngine: () => requestWakeUpEngine,
-      notePersonWord: async (_key, requestId) => {
-        await requestLedger.updateOpenRequest(requestId, (current) => ({ lastPersonWordAt: Math.max(current.lastPersonWordAt ?? 0, Date.now()) }));
-      },
-    }),
+    cancelRequest: async (requestId) => { await requestLedger.closeRequest(requestId, 'cancelled'); },
   };
+}
+
+/**
+ * Before a queue run of `key` (S4c): a live json-stream process that runs a bot-MCP tool list older than the bot's — adopted across the
+ * update that brought `task_queue` / `task_queue_decide` — is stopped NON-forced (refused while it works or has its own work pending, so
+ * the L4 rule holds), and the queue post's own ensure resumes the conversation with the current tools. A process that refuses keeps its
+ * old tools: the reply prompt tells its agent to ask for the reply again. Never rejects.
+ */
+async function refreshStaleToolListBeforeQueueRun(key: SessionKey): Promise<void> {
+  try {
+    const adapter = getThreadAdapter(key);
+    const isStale = checkIsQueueRunToolListStale({
+      isJsonStream: checkIsJsonStreamBackend(adapter.name),
+      isLive: adapter.checkIsActive(key),
+      persistedDigest: state.getAgent(key)?.mcpToolDigest,
+      currentDigest: botMcpToolDigestReader?.(key) ?? '',
+    });
+    if (!isStale) return;
+    console.log(`[tasks] ${keyToString(key)}: its process runs an older tool list; stopped when idle, so the queue run resumes it with the current tools`);
+    await suspendThreadSession(key);
+  } catch (error) {
+    console.warn(`[tasks] ${keyToString(key)}: the stale tool list was not refreshed before the queue run: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /** Whether `key`'s conversation has a turn running, a start under way, input not taken in or a compaction running: no pause stop yet. */
@@ -19326,6 +19374,39 @@ function createTaskPause(requestLedger: RequestLedger, slots: TaskAgentSlots, ji
   });
 }
 
+/** `task_queue`'s answer (S4c): the picture from `key`'s conversation, and the one rule of acting on it. */
+function readTaskQueueText(key: SessionKey): string {
+  if (taskAgentSlots === null) return 'The task queue is not available on this instance.';
+  return `${formatTaskQueuePicture(taskAgentSlots.getQueuePicture(key), Date.now())}\nAct only on a person's reply in this issue: task_queue_decide take | wait.`;
+}
+
+/**
+ * `task_queue_decide` (S4c): accepted only while a person's queue reply is open in `key`'s conversation — the agent can never take a slot
+ * on its own; the reply's author is who decided. The answer names what happens.
+ */
+async function decideTaskQueueOffer(key: SessionKey, decision: 'take' | 'wait', ledger: RequestLedger): Promise<string> {
+  const reply = ledger.listOpenRequestsOf(key).find((request) => getQueueRequestKind(request.origin) === 'reply');
+  if (reply === undefined || taskAgentSlots === null) {
+    return 'refused: no person\'s reply to the queue question is open in this issue. Only a person decides, by replying to your queue comment.';
+  }
+  const by = reply.origin.attributes[queueRequesterNameAttribute] ?? reply.origin.attributes[requestRequesterAttribute] ?? 'a person';
+  const result = await taskAgentSlots.decideOffer(key, decision, by);
+  switch (result.kind) {
+    case 'taken':
+      return `taken: ${formatTaskQueueIssue(result.victim, Date.now())} is paused at the next check-in and this issue starts then. Name that issue in your one-line final.`;
+    case 'waiting':
+      return 'waiting: recorded as not urgent; nothing is paused, the issue keeps its place and starts by itself.';
+    case 'notNeeded':
+      return 'notNeeded: a free slot reaches this issue, or its project runs a task now — nothing needs pausing; it starts at its turn.';
+    case 'noCandidate':
+      return 'noCandidate: no running issue may be paused now (all protected or of a higher priority). The «take» stays and acts once one may.';
+    case 'off':
+      return 'off: the per-project balancer is off; the issue waits its turn in the queue.';
+    case 'noPlace':
+      return 'notNeeded: this issue does not wait for a slot (it started, or it is no longer handed over).';
+  }
+}
+
 /** The name of the top level of the trackers' priority lists, as the stored priorities last read it; `null` when none is known. */
 function getTopPriorityLabel(): string | null {
   return Object.values(state.getTrackerPriorities()).find((priority) => priority.isTop)?.label ?? null;
@@ -19465,6 +19546,7 @@ export async function startBot(): Promise<void> {
       void taskPause?.end(key, end).catch((e) => console.warn(`[tasks] the end of the pause of ${keyToString(key)} failed:`, e instanceof Error ? e.message : e));
     },
     pauseProtectionMs: ENV.testTimings.taskPauseProtectionMs,
+    getIsProjectBalanceOn: readProjectBalance,
   });
   // A place held for a connector this process no longer serves could never start, and would hold up the others.
   slots.dropUnserved((key) => checkIsServedConversation(key, ENV.servedPlatforms));

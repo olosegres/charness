@@ -186,6 +186,28 @@ the trust check and the run budget (an untrusted or over-budget hand-over never 
   the request is created. While paused, a requester's comment is an issue update the post holds (`kind: 'update'`), and an answer-only
   mention request is held unwoken; both ride the resume. Every Jira request stamps the conversation's other slot-holding requests with a
   person's word (`isPersonWord`), and a comment stamps its target: a word after an issue's start protects it from a pause for 30 min.
+- **The per-project balancer (S4c, `trackers/README.md` «The per-project balancer»).** With `taskAgents.projectBalance` on and comment wakes on
+  (a reply must be readable), a hand-over place the slots name for an offer (`listOfferPlaces`) gets one INSTEAD of the queued comment when it
+  joins the list (else after the pages, for a place named later): `openOfferIfDue` records the offer on the place, binds the conversation and
+  opens an answer-only request of the queue (`trackerMention`, `queue: 'offer'`, trigger `queue:<offeredAt>` — the requester is the hand-over's,
+  no person's word) whose prompt (`prompt.ts` `buildJiraQueuePrompt`) carries the queue picture and the issue the bot offers to pause — never the
+  issue's context — and asks for ONE top-level `question` comment that mentions the requester (`answerSink.ts` names them from the origin's
+  `queueRequesterName`). It is posted as a BOT wake (`postQueueRequest`, `requests/trackerTurnPoster.ts`: S2's gate, no person's activity), not counted as a post in flight
+  (the hand-over is still decided at every poll, and may start), and recorded with the outcome `queue` (no run budget). ANY answer settles the
+  offer request (`answerRequest.ts`); its comment's id comes back from the sink (`onQueueOfferPosted` → `noteOfferPosted`). An offer whose post
+  failed, or whose run ended without the comment (the engine closes it quietly: `scheduleWait.ts`), fails — its request, if still open, closed
+  `cancelled` (`cancelRequest`: no backstop wakes it into an offer nothing reads), the plain queued comment then, when it took that comment's
+  place — and the place gets no second one. Before either queue run, a LIVE json-stream process whose bot-MCP tool list is older than the
+  bot's (adopted across the update, so without the queue tools) is stopped non-forced (`refreshStaleToolListBeforeQueueRun` in `bot.ts`:
+  refused while it works or has its own work pending), and the post's own ensure resumes it with the current tools. An answer to an offer its issue's start closed posts nothing (the agent is told).
+- **Queue replies.** While a waiting issue's offer is open with its comment, the poll reads that issue's new comments (`getQueueReplyDecisions`):
+  a trusted person's comment newer than the offer's, in the offer's thread or the thread of a later AI comment, or by the requester, or
+  mentioning the AI account — all of one poll in ONE answer-only request (`queue: 'reply'`, `queue-reply:<newest id>`, the newest's author
+  its requester and its thread the answer's; each comment recorded `queue`). The agent decides through `task_queue_decide` (accepted only while a
+  queue reply is open) and answers one line; an agent without the tool (a process that kept an older tool list) answers that the choice could
+  not be recorded and asks for the reply again. A reply is a person's request: a failed post is retried (R28). Any other comment rides the issue's first prompt. When the place starts, the hand-over's prompt
+  carries `buildJiraQueueSettledLine` (by a free slot, or by whose «take»), and the ledger leaves a replaced queue request out of its header.
+  The tools `task_queue` / `task_queue_decide` are the bot MCP's, for Jira sessions only (`scheduler/mcpSurface.ts`).
 
 ### A comment on an issue handed to the AI reaches it (`inbound.ts` `getCommentDecisions`)
 

@@ -4,8 +4,9 @@ import type { ClosedRequestRecord, OpenRequestState, RequestOrigin } from '../re
 import type { StateStore } from '../state';
 import { checkIsTaskAgentLimitRaised, taskAgentsNoLimit } from './taskAgentLimit';
 import { getTrackerPriorityRank, orderWaitPlaces } from './priority';
-import { countRunningByProject, getTrackerProject, pickPauseVictim, taskPauseProtectionMs, type PauseHolder } from './priorityPause';
-import type { StoredTrackerPriority, TaskAgentWaitEntry, TaskPauseReason, TrackerPriority } from './types';
+import { countRunningByProject, getTrackerProject, getTrackerProjectSpace, pickPauseVictim, taskPauseProtectionMs, type PauseHolder } from './priorityPause';
+import { findOfferPlaces, getStarvedProjects, orderBalancedWaitPlaces, pickBalanceVictim, pickOfferedBalanceVictim } from './projectBalance';
+import type { StoredTrackerPriority, TaskAgentOffer, TaskAgentWaitEntry, TaskPauseReason, TrackerPriority } from './types';
 
 /**
  * @description The slots of the tracker task agents (decision D10): ONE cap for the whole bot on how many tracker
@@ -33,6 +34,11 @@ import type { StoredTrackerPriority, TaskAgentWaitEntry, TaskPauseReason, Tracke
  * working conversation in its own check-in and takes the slot that freed (`priorityPause.ts` picks it, `taskPause.ts` winds it down),
  * once per place. The paused conversation's requests hold no slot; it waits in a PAUSE place at the head of its rank (behind the
  * earlier pause places of that rank) and resumes when that place reaches a free slot.
+ *
+ * With the per-project BALANCER on (`settings.json` `taskAgents.projectBalance`, S4c, `projectBalance.ts`), within one rank the places
+ * of a project that runs nothing start first; a starved project's first hand-over place may carry an OFFER its agent writes to the
+ * requester ({@link TaskAgentSlots.listOfferPlaces}, {@link TaskAgentSlots.noteOffer}); a person's «take» ({@link TaskAgentSlots.decideOffer})
+ * pauses the newest issue of a crowded project once, in the place's own check-in, and takes that slot.
  *
  * A place whose last start FAILED (the issue could not be fetched, the folder not bound) does not count as ahead of the places
  * behind it, so one broken issue never holds the others up; after {@link taskAgentStartFailureLimit} failed starts in a row it
@@ -62,6 +68,12 @@ export function checkIsSlotHoldingRequest(request: Pick<OpenRequestState, 'origi
 function getPausePlaceIndex(entries: readonly TaskAgentWaitEntry[], priorities: Readonly<Record<string, StoredTrackerPriority>>, rank: number): number {
   const index = entries.findIndex((entry) => !checkIsPausePlace(entry) && getTrackerPriorityRank(priorities[entry.conversationKey]) === rank);
   return index === -1 ? entries.length : index;
+}
+
+/** A waiting place's tracker project (`platform:space`); `''` for a key that no longer decodes. */
+function getEntryProject(entry: Pick<TaskAgentWaitEntry, 'conversationKey'>): string {
+  const key = tryKeyFromString(entry.conversationKey);
+  return key === null ? '' : getTrackerProject(key);
 }
 
 /** How many starts of one waiting issue may fail in a row before it moves behind the other places of its priority. */
@@ -111,6 +123,8 @@ export type TaskAgentSlotDecision =
     maxConcurrent: number;
     /** The name of the priority the conversation waits with, as its tracker gave it; `null` = none (it ranks with the middle level). */
     priorityLabel: string | null;
+    /** The per-project balancer is on (S4c): a project with nothing running goes first, which the notice says. Absent = off. */
+    isProjectBalanceOn?: true;
   };
 
 /** @name WaitingPriorityCount @description How many waiting conversations have one priority (`label`; `null` = no priority). */
@@ -131,6 +145,65 @@ export interface TaskAgentSlotStatus {
   waitingByLabel: WaitingPriorityCount[];
   /** Of the waiting ones, how many are paused (a working conversation paused to make room for another). */
   pausedCount: number;
+  /** The conversations holding a slot, by tracker project (`platform:space`), most first. */
+  runningByProject: Array<{ project: string; count: number }>;
+  /** How many balancer offers are open (written, not answered «wait», not ended). */
+  openOfferCount: number;
+  /** Whether the per-project balancer is on. */
+  isProjectBalanceOn: boolean;
+}
+
+/**
+ * @name DecideOfferResult
+ * @description What a person's answer to an offer did ({@link TaskAgentSlots.decideOffer}): `taken` — the «take» is recorded with the
+ * victim chosen now (`victim`, which the agent names); `waiting` — «not urgent» recorded; `notNeeded` — a free slot reaches the place, or its
+ * project runs an issue now (the offer is void); `noCandidate` — nothing may be paused now (a «take» stays and acts once a victim qualifies);
+ * `off` — the balancer is off; `noPlace` — the conversation waits for nothing.
+ */
+export type DecideOfferResult =
+  | { kind: 'taken'; victim: TaskQueueIssue }
+  | { kind: 'waiting' | 'notNeeded' | 'noCandidate' | 'off' | 'noPlace' };
+
+/** @name TaskQueueIssue @description An issue as the queue picture names it: its conversation, its priority's name (`null`: none), when its work started or it queued. */
+export interface TaskQueueIssue {
+  key: SessionKey;
+  priorityLabel: string | null;
+  sinceMs: number;
+}
+
+/**
+ * @name TaskQueuePicture
+ * @description What `task_queue` shows of the queue from one conversation (`key`): the cap and the slots in use, the running issues per
+ * project (the newest of each crowded project named), the wait list in start order (`isThis` marks the asking conversation's place), and
+ * that place's offer with the victim it names.
+ */
+export interface TaskQueuePicture {
+  maxConcurrent: number;
+  runningCount: number;
+  isProjectBalanceOn: boolean;
+  runningByProject: TaskQueueProjectRunning[];
+  starvedSpaces: string[];
+  waiting: TaskQueueWaitingIssue[];
+  offer: TaskQueueOffer | null;
+}
+
+/** @name TaskQueueProjectRunning @description A project in the queue picture: its key, its space, how many it runs, the newest of a crowded one. */
+export interface TaskQueueProjectRunning {
+  project: string;
+  space: string;
+  count: number;
+  newest: TaskQueueIssue | null;
+}
+
+/** @name TaskQueueWaitingIssue @description A waiting place in the queue picture: the asking conversation's own (`isThis`), a pause place (`isPaused`). */
+export interface TaskQueueWaitingIssue extends TaskQueueIssue {
+  isThis: boolean;
+  isPaused: boolean;
+}
+
+/** @name TaskQueueOffer @description The asking place's offer in the queue picture, with the issue it names to pause (`null`: none may be). */
+export interface TaskQueueOffer extends TaskAgentOffer {
+  victim: TaskQueueIssue | null;
 }
 
 /**
@@ -180,6 +253,8 @@ export interface TaskAgentSlotsDeps {
   onPauseEnded?: (key: SessionKey, end: TaskPauseEnd) => void;
   /** How long a person's word after an issue's start, and a resume, protect it from a pause (a test's shorter window); absent: 30 min. */
   pauseProtectionMs?: number;
+  /** Whether the per-project balancer is on (`settings.json` `taskAgents.projectBalance`, read at every question); absent: off. */
+  getIsProjectBalanceOn?: () => boolean;
   /** Where the wait list and the conversations' priorities live (`state.json`). */
   store: Pick<StateStore, 'getTaskAgentWaitList' | 'setTaskAgentWaitList' | 'getTrackerPriorities' | 'setTrackerPriorities' | 'flush'>;
   now?: () => number;
@@ -257,9 +332,45 @@ export class TaskAgentSlots {
     return this.deps.store.getTaskAgentWaitList().filter((entry) => !occupied.has(entry.conversationKey));
   }
 
-  /** `entries` (in their persisted order) in the order they start: by priority, then their place in the list. */
+  /**
+   * `entries` (in their persisted order) in the order they start: by priority, then their place in the list — with the balancer on, a
+   * starved project's places first within a rank (`projectBalance.ts`).
+   */
   private orderWaitingEntries(entries: readonly TaskAgentWaitEntry[], priorities: Readonly<Record<string, StoredTrackerPriority>>): TaskAgentWaitEntry[] {
-    return orderWaitPlaces(entries, (entry) => getTrackerPriorityRank(priorities[entry.conversationKey]));
+    const getRank = (entry: TaskAgentWaitEntry): number => getTrackerPriorityRank(priorities[entry.conversationKey]);
+    if (!this.checkIsProjectBalanceOn()) return orderWaitPlaces(entries, getRank);
+    return orderBalancedWaitPlaces(entries, getRank, getEntryProject, this.getStarvedProjects(entries, priorities), true);
+  }
+
+  private checkIsProjectBalanceOn(): boolean {
+    return this.deps.getIsProjectBalanceOn?.() === true;
+  }
+
+  /** The projects of `entries` that run nothing now (a slot held, a reservation counted). */
+  private getStarvedProjects(entries: readonly TaskAgentWaitEntry[], priorities: Readonly<Record<string, StoredTrackerPriority>>): Set<string> {
+    return getStarvedProjects(entries.map(getEntryProject), countRunningByProject(this.getPauseHolders(priorities)));
+  }
+
+  /**
+   * An open offer, or a «take», of a place whose project runs an issue again — or every one with the balancer off — ends (a «take» is
+   * cleared, a «wait» kept), logged; written when anything changed. It ends without a start: the place keeps waiting in the fair order.
+   */
+  private endStaleOffers(): void {
+    const waitList = this.deps.store.getTaskAgentWaitList();
+    const isOn = this.checkIsProjectBalanceOn();
+    const runningByProject = isOn ? countRunningByProject(this.getPauseHolders(this.deps.store.getTrackerPriorities())) : new Map<string, number>();
+    let isChanged = false;
+    const updated = waitList.map((entry) => {
+      const { offer } = entry;
+      if (offer === undefined || offer.state !== 'open') return entry;
+      if (isOn && (runningByProject.get(getEntryProject(entry)) ?? 0) === 0) return entry;
+      isChanged = true;
+      console.log(`[tasks] ${entry.conversationKey} offer: ended (${isOn ? 'its project runs an issue again' : 'the balancer is off'})`);
+      const { victimKey: _victimKey, isTakeSpent: _isTakeSpent, ...rest } = offer;
+      const ended: TaskAgentOffer = { ...rest, state: 'ended', ...(offer.decision === 'take' ? { decision: undefined, decidedAt: undefined, decidedBy: undefined } : {}) };
+      return { ...entry, offer: ended };
+    });
+    if (isChanged) this.deps.store.setTaskAgentWaitList(updated);
   }
 
   /**
@@ -271,6 +382,7 @@ export class TaskAgentSlots {
    */
   async checkIn(key: SessionKey, triggerId: string, options: TaskAgentCheckInOptions = {}): Promise<TaskAgentSlotDecision> {
     const conversationKey = keyToString(key);
+    this.endStaleOffers();
     // A check-in is made by the poll that deals with every waiting issue, so a raised cap needs no wake-up here.
     const maxConcurrent = this.readMaxConcurrent(false);
     const occupied = this.getOccupiedConversationKeys();
@@ -281,21 +393,22 @@ export class TaskAgentSlots {
     const ownEntry = isNewlyQueued ? waiting[waiting.length - 1] : waiting[ownIndex];
     const priorities = this.deps.store.getTrackerPriorities();
     const ordered = this.orderWaitingEntries(waiting, priorities);
-    const placesAhead = ordered.slice(0, ordered.indexOf(ownEntry));
-    // A place whose last start failed does not hold up the ones behind it.
-    const position = placesAhead.filter((entry) => !this.failedStartCounts.has(entry.conversationKey)).length;
+    const position = this.getWaitPosition(ordered, conversationKey);
     const freeCount = maxConcurrent === taskAgentsNoLimit ? Number.POSITIVE_INFINITY : maxConcurrent - occupied.size;
     if (occupied.has(conversationKey) || position < freeCount) {
       this.reservedConversationKeys.add(conversationKey);
       return { kind: 'granted' };
     }
+    // A person's «take» on this place's offer (S4c): ONE pause of a crowded project's issue, and the slot it frees is this place's own —
+    // even with places of a higher priority ahead (they keep their turn for the free slots).
+    const takeVictimKey = this.getTakeVictim(ownEntry, priorities);
+    if (takeVictimKey !== null && this.deps.onConversationPaused && ownEntry.offer !== undefined) {
+      console.log(`[tasks] ${conversationKey} offer: take → pause ${keyToString(takeVictimKey)}`);
+      await this.pauseFor(takeVictimKey, { reason: 'balance', forKey: key }, waiting, { ...ownEntry, triggerId, offer: { ...ownEntry.offer, isTakeSpent: true } });
+      return { kind: 'granted' };
+    }
     if (options.mayPause === true && priorities[conversationKey]?.isTop === true && !ownEntry.isPauseSpent && !checkIsPausePlace(ownEntry)) {
-      const victimConversationKey = pickPauseVictim({
-        holders: this.getPauseHolders(priorities),
-        takerRank: getTrackerPriorityRank(priorities[conversationKey]),
-        nowMs: this.now(),
-        protectionMs: this.deps.pauseProtectionMs ?? taskPauseProtectionMs,
-      });
+      const victimConversationKey = pickPauseVictim(this.getVictimInput(conversationKey, priorities, this.getPauseHolders(priorities)));
       const victimKey = victimConversationKey === null ? null : tryKeyFromString(victimConversationKey);
       if (victimKey !== null && this.deps.onConversationPaused) {
         await this.pauseFor(victimKey, { reason: 'top', forKey: key }, waiting, { ...ownEntry, triggerId, isPauseSpent: true });
@@ -313,7 +426,209 @@ export class TaskAgentSlots {
       this.deps.store.setTaskAgentWaitList(waiting);
       await this.deps.store.flush();
     }
-    return { kind: 'queued', isNewlyQueued, aheadCount: position, maxConcurrent, priorityLabel: priorities[conversationKey]?.label ?? null };
+    return {
+      kind: 'queued',
+      isNewlyQueued,
+      aheadCount: position,
+      maxConcurrent,
+      priorityLabel: priorities[conversationKey]?.label ?? null,
+      ...(this.checkIsProjectBalanceOn() ? { isProjectBalanceOn: true as const } : {}),
+    };
+  }
+
+  /**
+   * The victim a place's unspent «take» pauses now — the one its offer names while still eligible, else a new pick
+   * ({@link pickOfferedBalanceVictim}) — or `null` (no take, the balancer off, its project runs an issue again, nothing eligible: the take
+   * stays and acts once a victim qualifies).
+   */
+  private getTakeVictim(entry: TaskAgentWaitEntry, priorities: Readonly<Record<string, StoredTrackerPriority>>): SessionKey | null {
+    const { offer } = entry;
+    if (offer?.decision !== 'take' || offer.isTakeSpent === true || offer.state !== 'open' || !this.checkIsProjectBalanceOn()) return null;
+    const holders = this.getPauseHolders(priorities);
+    if ((countRunningByProject(holders).get(getEntryProject(entry)) ?? 0) > 0) return null;
+    const victimConversationKey = pickOfferedBalanceVictim(this.getVictimInput(entry.conversationKey, priorities, holders), offer.victimKey);
+    return victimConversationKey === null ? null : tryKeyFromString(victimConversationKey);
+  }
+
+  /**
+   * @description A person's answer to `key`'s offer, read by its agent (`task_queue_decide`): see {@link DecideOfferResult}. A «take»
+   * keeps the victim chosen now — the issue the offer named while it may still be paused, else a fresh pick — and wakes the poll at once:
+   * the next check-in of the place pauses it and starts the issue. A «wait» keeps the offered issue. Flushed.
+   */
+  async decideOffer(key: SessionKey, decision: 'take' | 'wait', by: string): Promise<DecideOfferResult> {
+    if (!this.checkIsProjectBalanceOn()) return { kind: 'off' };
+    this.endStaleOffers();
+    const conversationKey = keyToString(key);
+    const waitList = this.deps.store.getTaskAgentWaitList();
+    const entry = waitList.find((candidate) => candidate.conversationKey === conversationKey);
+    if (entry === undefined) return { kind: 'noPlace' };
+    const priorities = this.deps.store.getTrackerPriorities();
+    const holders = this.getPauseHolders(priorities);
+    if ((countRunningByProject(holders).get(getEntryProject(entry)) ?? 0) > 0 || this.checkIsReachedByFreeSlot(entry, priorities)) return { kind: 'notNeeded' };
+    const nowMs = this.now();
+    const currentOffer: TaskAgentOffer = entry.offer ?? { offeredAt: nowMs, state: 'open' };
+    const victimConversationKey = decision === 'take' ? pickOfferedBalanceVictim(this.getVictimInput(conversationKey, priorities, holders), currentOffer.victimKey) : null;
+    const offer: TaskAgentOffer = {
+      ...currentOffer,
+      state: 'open',
+      decision,
+      decidedAt: nowMs,
+      decidedBy: by,
+      // A «wait» keeps the issue the offer named: the picture and a later «take» prefer it while it may still be paused.
+      victimKey: decision === 'take' ? (victimConversationKey ?? undefined) : currentOffer.victimKey,
+      isTakeSpent: undefined,
+    };
+    this.deps.store.setTaskAgentWaitList(waitList.map((candidate) => (candidate === entry ? { ...candidate, offer } : candidate)));
+    await this.deps.store.flush();
+    console.log(`[tasks] ${conversationKey} offer: ${decision}${victimConversationKey === null ? '' : ` (pause ${victimConversationKey})`}`);
+    if (decision === 'wait') return { kind: 'waiting' };
+    const victimKey = victimConversationKey === null ? null : tryKeyFromString(victimConversationKey);
+    if (victimKey === null) return { kind: 'noCandidate' };
+    this.wakeListenersWhileWaiting();
+    const victimHolder = holders.find((holder) => holder.conversationKey === victimConversationKey);
+    return { kind: 'taken', victim: { key: victimKey, priorityLabel: priorities[victimConversationKey ?? '']?.label ?? null, sinceMs: victimHolder?.startedAt ?? nowMs } };
+  }
+
+  /** Whether a free slot reaches `entry` now: its position in the wait order is within the free slots. */
+  private checkIsReachedByFreeSlot(entry: TaskAgentWaitEntry, priorities: Readonly<Record<string, StoredTrackerPriority>>): boolean {
+    const maxConcurrent = this.readMaxConcurrent(false);
+    if (maxConcurrent === taskAgentsNoLimit) return true;
+    const occupied = this.getOccupiedConversationKeys();
+    const ordered = this.orderWaitingEntries(this.getWaitingEntries(occupied), priorities);
+    return this.getWaitPosition(ordered, entry.conversationKey) < maxConcurrent - occupied.size;
+  }
+
+  /**
+   * @description The places of `platform` that get an offer now (`projectBalance.ts` `findOfferPlaces`): with the balancer on, per starved
+   * project its first hand-over place (`checkIsHandOverPlace` over its trigger) of an issue a poll found handed, with no offer and no
+   * «wait» — none while another of the project has one pending. Stale offers end first.
+   */
+  listOfferPlaces(platform: PlatformId, checkIsHandOverPlace: (triggerId: string) => boolean): SessionKey[] {
+    if (!this.checkIsProjectBalanceOn()) {
+      this.endStaleOffers();
+      return [];
+    }
+    this.endStaleOffers();
+    const priorities = this.deps.store.getTrackerPriorities();
+    const occupied = this.getOccupiedConversationKeys();
+    const ordered = this.orderWaitingEntries(this.getWaitingEntries(occupied), priorities).filter((entry) => tryKeyFromString(entry.conversationKey)?.platform === platform);
+    const candidates = ordered.map((entry) => {
+      const key = tryKeyFromString(entry.conversationKey);
+      return {
+        conversationKey: entry.conversationKey,
+        project: getEntryProject(entry),
+        isHandOverPlace: !checkIsPausePlace(entry) && checkIsHandOverPlace(entry.triggerId),
+        isHanded: key !== null && this.checkIsSeenHanded(key),
+        ...(entry.offer === undefined ? {} : { offer: entry.offer }),
+      };
+    });
+    // A top-level issue is the automatic pause's (A1), and an offer needs an issue it could pause.
+    return findOfferPlaces(candidates, this.getStarvedProjects(ordered, priorities)).flatMap((conversationKey) => {
+      const key = tryKeyFromString(conversationKey);
+      return key === null || priorities[conversationKey]?.isTop === true || this.getOfferVictim(key) === null ? [] : [key];
+    });
+  }
+
+  /** @description The issue an offer of `key`'s place names to pause now (`pickBalanceVictim`), or `null` when none may be. */
+  getOfferVictim(key: SessionKey): TaskQueueIssue | null {
+    const conversationKey = keyToString(key);
+    const priorities = this.deps.store.getTrackerPriorities();
+    const holders = this.getPauseHolders(priorities);
+    const victimConversationKey = pickBalanceVictim(this.getVictimInput(conversationKey, priorities, holders));
+    return victimConversationKey === null ? null : this.createQueueIssue(victimConversationKey, priorities, holders.find((holder) => holder.conversationKey === victimConversationKey)?.startedAt ?? this.now());
+  }
+
+  /**
+   * @description What a queued answer for `key`'s place would say now — its place in the order, the cap, its priority — without asking
+   * for a slot (nothing reserved, nothing written); `null` when it has no place. The plain queued comment of a place whose offer failed.
+   */
+  describeWaiting(key: SessionKey): Extract<TaskAgentSlotDecision, { kind: 'queued' }> | null {
+    const conversationKey = keyToString(key);
+    const maxConcurrent = this.readMaxConcurrent(false);
+    const priorities = this.deps.store.getTrackerPriorities();
+    const ordered = this.orderWaitingEntries(this.getWaitingEntries(this.getOccupiedConversationKeys()), priorities);
+    if (!ordered.some((entry) => entry.conversationKey === conversationKey)) return null;
+    return {
+      kind: 'queued',
+      isNewlyQueued: false,
+      aheadCount: this.getWaitPosition(ordered, conversationKey),
+      maxConcurrent,
+      priorityLabel: priorities[conversationKey]?.label ?? null,
+      ...(this.checkIsProjectBalanceOn() ? { isProjectBalanceOn: true as const } : {}),
+    };
+  }
+
+  /** @description `key`'s place's offer, or `undefined` (no place, or none). */
+  getOffer(key: SessionKey): TaskAgentOffer | undefined {
+    const conversationKey = keyToString(key);
+    return this.deps.store.getTaskAgentWaitList().find((entry) => entry.conversationKey === conversationKey)?.offer;
+  }
+
+  /**
+   * @description Record `key`'s offer: `offer` replaces it whole, or `update` changes the one there; nothing when the place is gone (it
+   * started meanwhile). Logged by the caller. Flushed.
+   */
+  async noteOffer(key: SessionKey, offer: TaskAgentOffer | ((current: TaskAgentOffer | undefined) => TaskAgentOffer)): Promise<void> {
+    const conversationKey = keyToString(key);
+    const waitList = this.deps.store.getTaskAgentWaitList();
+    if (!waitList.some((entry) => entry.conversationKey === conversationKey)) return;
+    this.deps.store.setTaskAgentWaitList(waitList.map((entry) => (entry.conversationKey === conversationKey
+      ? { ...entry, offer: typeof offer === 'function' ? offer(entry.offer) : offer }
+      : entry)));
+    // Persisted with the list, flushed: a restart keeps an open offer, a «take» and a «wait».
+    await this.deps.store.flush();
+  }
+
+  /** @description The queue as `task_queue` shows it from `key`'s conversation ({@link TaskQueuePicture}). */
+  getQueuePicture(key: SessionKey): TaskQueuePicture {
+    this.endStaleOffers();
+    const conversationKey = keyToString(key);
+    const maxConcurrent = this.readMaxConcurrent(true);
+    const priorities = this.deps.store.getTrackerPriorities();
+    const holders = this.getPauseHolders(priorities);
+    const runningByProject = countRunningByProject(holders);
+    const occupied = this.getOccupiedConversationKeys();
+    const waiting = this.orderWaitingEntries(this.getWaitingEntries(occupied), priorities);
+    const projects = [...runningByProject].sort((left, right) => right[1] - left[1]).map(([project, count]): TaskQueueProjectRunning => {
+      const newestHolder = count >= 2 ? [...holders].filter((holder) => holder.project === project && holder.isHandOverHeld).sort((left, right) => right.startedAt - left.startedAt)[0] : undefined;
+      return { project, space: getTrackerProjectSpace(project), count, newest: newestHolder === undefined ? null : this.createQueueIssue(newestHolder.conversationKey, priorities, newestHolder.startedAt) };
+    });
+    const ownEntry = waiting.find((entry) => entry.conversationKey === conversationKey);
+    const offer = ownEntry?.offer;
+    // The issue a «take» would pause now (the next reply reads it): the one the offer named while it may still be paused, else a fresh pick.
+    const victimConversationKey = offer === undefined ? null : pickOfferedBalanceVictim(this.getVictimInput(conversationKey, priorities, holders), offer.victimKey);
+    return {
+      maxConcurrent,
+      runningCount: occupied.size,
+      isProjectBalanceOn: this.checkIsProjectBalanceOn(),
+      runningByProject: projects,
+      starvedSpaces: [...getStarvedProjects(waiting.map(getEntryProject), runningByProject)].map(getTrackerProjectSpace),
+      waiting: waiting.flatMap((entry): TaskQueueWaitingIssue[] => {
+        const issue = this.createQueueIssue(entry.conversationKey, priorities, entry.queuedAt);
+        return issue === null ? [] : [{ ...issue, isThis: entry.conversationKey === conversationKey, isPaused: checkIsPausePlace(entry) }];
+      }),
+      offer: offer === undefined ? null : {
+        ...offer,
+        victim: victimConversationKey === null ? null : this.createQueueIssue(victimConversationKey, priorities, holders.find((holder) => holder.conversationKey === victimConversationKey)?.startedAt ?? 0),
+      },
+    };
+  }
+
+  /** An issue as the queue picture names it: its conversation, its priority's name, since when; `null` for a key that no longer decodes. */
+  private createQueueIssue(conversationKey: string, priorities: Readonly<Record<string, StoredTrackerPriority>>, sinceMs: number): TaskQueueIssue | null {
+    const issueKey = tryKeyFromString(conversationKey);
+    return issueKey === null ? null : { key: issueKey, priorityLabel: priorities[conversationKey]?.label ?? null, sinceMs };
+  }
+
+  /** How many places stand ahead of `conversationKey` in `ordered` (the start order), a place whose last start failed not counted. */
+  private getWaitPosition(ordered: readonly TaskAgentWaitEntry[], conversationKey: string): number {
+    const index = ordered.findIndex((entry) => entry.conversationKey === conversationKey);
+    return ordered.slice(0, Math.max(index, 0)).filter((entry) => !this.failedStartCounts.has(entry.conversationKey)).length;
+  }
+
+  /** What a pick of a victim for `conversationKey`'s place is given: the holders, its rank, the clock, the protection window in force. */
+  private getVictimInput(conversationKey: string, priorities: Readonly<Record<string, StoredTrackerPriority>>, holders: readonly PauseHolder[]): { holders: readonly PauseHolder[]; takerRank: number; nowMs: number; protectionMs: number } {
+    return { holders, takerRank: getTrackerPriorityRank(priorities[conversationKey]), nowMs: this.now(), protectionMs: this.deps.pauseProtectionMs ?? taskPauseProtectionMs };
   }
 
   /**
@@ -605,6 +920,10 @@ export class TaskAgentSlots {
     const priorities = this.deps.store.getTrackerPriorities();
     const waiting = this.orderWaitingEntries(this.getWaitingEntries(occupied), priorities);
     const pausedCount = waiting.filter(checkIsPausePlace).length;
+    const runningByProject = [...countRunningByProject(this.getPauseHolders(priorities))]
+      .sort((left, right) => right[1] - left[1])
+      .map(([project, count]) => ({ project, count }));
+    const openOfferCount = waiting.filter((entry) => entry.offer?.state === 'open' && entry.offer.decision !== 'wait').length;
     const waitingByLabel: WaitingPriorityCount[] = [];
     for (const entry of waiting) {
       const label = priorities[entry.conversationKey]?.label ?? null;
@@ -612,7 +931,7 @@ export class TaskAgentSlots {
       if (group) group.count += 1;
       else waitingByLabel.push({ label, count: 1 });
     }
-    return { maxConcurrent, runningCount: occupied.size, waitingCount: waiting.length, waitingByLabel, pausedCount };
+    return { maxConcurrent, runningCount: occupied.size, waitingCount: waiting.length, waitingByLabel, pausedCount, runningByProject, openOfferCount, isProjectBalanceOn: this.checkIsProjectBalanceOn() };
   }
 
   /**
@@ -633,6 +952,14 @@ export class TaskAgentSlots {
    */
   noteLimitMayHaveChanged(): void {
     this.readMaxConcurrent(true);
+  }
+
+  /**
+   * @description The balancer may have been turned on or off (General's row): the listeners look again while somebody waits — the fair
+   * order and the offers apply at once; an off ends the open offers at the next question.
+   */
+  noteProjectBalanceMayHaveChanged(): void {
+    this.wakeListenersWhileWaiting();
   }
 
   /**

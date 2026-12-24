@@ -1627,6 +1627,48 @@ function startClaudeWorkers(content: string): void {
   }
 }
 
+/** What a queue run's prompt opens with (S4c, `buildJiraQueuePrompt`). */
+const queueRunHeaderStart = '[Task queue · request ';
+/** A reply that asks for the slot, as the fake agent reads it. */
+const queueTakeReplyRe = /^> .*\btake\b/im;
+/** A reply that says it is not urgent. */
+const queueWaitReplyRe = /^> .*\b(?:not urgent|wait)\b/im;
+/** A reply with neither: the fake asks once more. */
+export const fakeQueueAskAgainBody = 'Should I take the slot now, or wait in the queue?';
+
+/**
+ * A queue run (S4c): the offer — ONE `question` comment naming the issue it would pause (as the prompt names it); a reply — `take`
+ * or `wait` through `task_queue_decide`, then a one-line `final` carrying the tool's answer; an unclear reply — a question once more.
+ * Logged as a turn of its request, with the queue kind.
+ */
+async function runQueueTurn(argv: readonly string[], sessionId: string, content: string, requestId: string): Promise<void> {
+  const issueKey = getPromptIssueKey(content) ?? 'unknown';
+  const isOffer = content.includes('The bot\'s offer:');
+  appendJsonLine(fakeClaudeLogFileNames.turns, { requestId, issueKey, isRequestPrompt: true, isPlainTextHidden: true, supersededRequestIds: [], turnCount: 1, pid: process.pid, queueKind: isOffer ? 'offer' : 'reply' });
+  emitTurnActivity(sessionId, issueKey);
+  const server = getBotMcpServer(argv);
+  if (server === null) {
+    endTurn(sessionId, 'No bot MCP.');
+    return;
+  }
+  if (isOffer) {
+    const victim = /by pausing ([A-Z]+-\d+)/.exec(content)?.[1] ?? 'nothing';
+    await callAnswerRequest(server, sessionId, { requestId, kind: 'question', body: `${issueKey} waits for a slot. I can start it now by pausing ${victim}. Reply "take the slot" or "not urgent"; if nobody replies, it waits in the queue.` });
+    endTurn(sessionId, 'Offer posted.');
+    return;
+  }
+  const decision = queueTakeReplyRe.test(content) ? 'take' : queueWaitReplyRe.test(content) ? 'wait' : null;
+  if (decision === null) {
+    await callAnswerRequest(server, sessionId, { requestId, kind: 'question', body: fakeQueueAskAgainBody });
+    endTurn(sessionId, 'Asked again.');
+    return;
+  }
+  const decided = await callBotToolAsAgent(server, sessionId, 'task_queue_decide', { decision });
+  appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: 'task_queue_decide', args: { decision }, outcome: decided });
+  await callAnswerRequest(server, sessionId, { requestId, kind: 'final', body: `Queue: ${decided}` });
+  endTurn(sessionId, 'Decided.');
+}
+
 async function runTurn(argv: readonly string[], sessionId: string, content: string, answeredContent: string = content): Promise<void> {
   recordTranscriptMessage(sessionId, content);
   writeTurnStart(argv, sessionId);
@@ -1653,6 +1695,10 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     return;
   }
   const requestId = requestIdRe.exec(answeredContent)?.[0];
+  if (requestId && content.includes(queueRunHeaderStart)) {
+    await runQueueTurn(argv, sessionId, content, requestId);
+    return;
+  }
   const watchMode = modeRe.exec(content)?.[1];
   if (content.includes(fakeKeepWatchToken)) {
     // The wake of a watch whose orchestrator only keeps it: a turn with no tool call and no answer.

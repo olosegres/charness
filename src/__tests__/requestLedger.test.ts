@@ -888,6 +888,15 @@ describe('RequestLedger — the task pause\'s stamps (S4b)', () => {
     assert.equal(replacing.resumedAt, 2_000);
   });
 
+  it('a replaced request of a tracker\'s queue (S4c: an offer, a reply) is not named by the request that replaces it', async () => {
+    const ledger = await createLoadedLedger(await createStore());
+    const offer = await ledger.createRequest(issueKey, { kind: 'trackerMention', attributes: { issueKey: 'PROJ-7', triggerId: 'queue:1', [requestRequesterAttribute]: 'alice', queue: 'offer' } });
+    const handOverRequest = await ledger.createRequest(issueKey, handOver('alice', '100'), { isPersonWord: true });
+    assert.equal(handOverRequest.supersededRequestIds, undefined);
+    const closed = ledger.getRequest(offer.id);
+    assert.equal(closed?.isOpen === false ? closed.request.closeReason : null, 'superseded', 'still closed as replaced');
+  });
+
   it('updateOpenRequestsOfSync changes every open request of the conversation in one tick, and only those the update names', async () => {
     const ledger = await createLoadedLedger(await createStore());
     const handOverRequest = await ledger.createRequest(issueKey, handOver('alice', '100'));

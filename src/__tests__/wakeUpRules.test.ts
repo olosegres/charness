@@ -454,6 +454,14 @@ describe('a request that waits for its schedule (scheduleWait) and a scheduled r
     assert.equal(unanswered.kind === 'quiet' ? unanswered.isRequestSettled : null, true);
   });
 
+  it('turn end: a tracker balancer\'s offer (S4c) that ends without its comment closes quietly — no re-prod, no give-up — under a tracker\'s rules too; a reply to it keeps the normal rules', () => {
+    const offer = createRequest({ origin: { kind: 'trackerMention', attributes: { queue: 'offer' } } });
+    const ended = decideTurnEnd(offer, 0, nowMs, { rules: 'tracker' });
+    assert.equal(ended.kind === 'quiet' ? ended.isRequestSettled : null, true);
+    const reply = decideTurnEnd(createRequest({ origin: { kind: 'trackerMention', attributes: { queue: 'reply' } } }), 0, nowMs, { rules: 'tracker' });
+    assert.notEqual(reply.kind, 'quiet');
+  });
+
   it('turn end: nothing armed and not a scheduled run — the silent-turn rules are unchanged', () => {
     assert.equal(decideTurnEnd(createRequest(), 0, nowMs, { scheduleWait: 'none', isScheduledRun: false }).kind, 'wake');
     assert.equal(decideTurnEnd(createRequest({ silentTurnCount: 1 }), 0, nowMs, {}).kind, 'alert');

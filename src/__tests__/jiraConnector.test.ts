@@ -1036,14 +1036,18 @@ describe('bot.ts wires the Jira connector (J5)', () => {
     assert.match(startBody.slice(startBody.indexOf('cleanupTimers: () => {')), /jiraConnector\?\.stop\(\);/);
   });
 
-  it('the connector\'s request and update posts go through the tracker turn poster, over the shared session post and the wake-up engine (its behaviour: trackerTurnPoster.test.ts)', () => {
+  it('the connector\'s request, update and queue posts go through the tracker turn poster, over the shared session post and the wake-up engine (its behaviour: trackerTurnPoster.test.ts)', () => {
     const deps = botSource.slice(botSource.indexOf('function createJiraSessionDeps('), botSource.indexOf('export async function startBot('));
-    assert.ok(deps.includes('...createTrackerTurnPoster({'));
+    assert.ok(deps.includes('const trackerTurnPoster = createTrackerTurnPoster({'));
     // The poster's `afterForward` (it watches the turn) rides into the post, which runs it right after the write.
     assert.ok(deps.includes('post: (key, prompt, options) => postToSession(sessionPostDeps, keyToString(key), prompt, adapterName, options),'));
     assert.ok(deps.includes('notePersonActivity,'));
     assert.ok(deps.includes('getEngine: () => requestWakeUpEngine,'));
-    assert.ok(!deps.includes('postRequest:') && !deps.includes('postUpdate:'), 'no second, hand-written copy of either post');
+    // The balancer's offer is the bot's own wake (S2's gate); a stale tool list is refreshed before either queue run (S4c).
+    assert.ok(deps.includes("postBotWake: (key, prompt, options) => postToSession(createSessionPostDeps('bot'), keyToString(key), prompt, adapterName, options),"));
+    assert.ok(deps.includes('refreshStaleToolList: refreshStaleToolListBeforeQueueRun,'));
+    assert.ok(deps.includes('postRequest: trackerTurnPoster.postRequest,') && deps.includes('postUpdate: trackerTurnPoster.postUpdate,') && deps.includes('postQueueRequest: trackerTurnPoster.postQueueRequest,'));
+    assert.ok(!/post(Request|Update|QueueRequest): async/.test(deps), 'no second, hand-written copy of any post');
   });
 
   it('a mention is judged against the ledger: the connector lists the open requests of an issue\'s conversation from it', () => {

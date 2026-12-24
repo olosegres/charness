@@ -582,6 +582,16 @@ export interface SchedulerMcpDeps {
    */
   fetchJiraAttachment?: (threadKey: string, attachmentId: string) => Promise<{ ok: true; message: string } | { ok: false; error: string }>;
   /**
+   * `task_queue` (S4c): the task queue as the agent of the conversation `threadKey` sees it (`trackers/taskQueueText.ts`). Supplied with the
+   * Jira connector; absent without it, and then the queue tools are not offered.
+   */
+  readTaskQueue?: (threadKey: string) => string;
+  /**
+   * `task_queue_decide` (S4c): a person's answer to this conversation's queue offer, as its agent read their reply — accepted only while a
+   * person's queue reply is open in the conversation (else `refused`); resolves the agent-facing result.
+   */
+  decideTaskQueue?: (threadKey: string, decision: 'take' | 'wait') => Promise<string>;
+  /**
    * `send_file_to_user` in a Jira session: attach files of the issue's folder to the issue `threadKey` names and post a
    * comment that shows them — the issue's outbound `deliverFile`. Supplied by the Jira connector; absent without it,
    * and then a Jira session is not offered the tool.
@@ -1639,6 +1649,55 @@ function registerJiraAttachmentTool(
 }
 
 /**
+ * `task_queue` and `task_queue_decide` (S4c): the conversation is the one this session's token names — never an argument. The rule that
+ * only a person's reply may decide is the tool's own (it refuses otherwise) and is said in its description: no MCP instructions line.
+ */
+function registerTaskQueueTools(
+  server: ToolRegistrar,
+  deps: SchedulerMcpDeps,
+  readTaskQueue: NonNullable<SchedulerMcpDeps['readTaskQueue']>,
+  decideTaskQueue: NonNullable<SchedulerMcpDeps['decideTaskQueue']>,
+  scope: SchedulerScope,
+): void {
+  server.registerTool(
+    'task_queue',
+    {
+      title: 'Read the task queue',
+      description:
+        'Read the bot\'s task queue as this issue sees it: the cap and the slots in use, the running issues per project (the newest of ' +
+        'each project that runs several), the waiting issues in start order with this issue\'s place, and this issue\'s offer of a slot ' +
+        '(the issue it would pause, since when, answered or not). Issues are named by key, priority and age only.',
+      inputSchema: createStrictToolInput({}),
+    },
+    async () => {
+      await deps.whenSessionsRestored();
+      const resolved = resolveTargetThreadKey(scope, undefined, deps.getThreadsForDirectory);
+      if (!resolved.ok) return errorResult(resolved.error);
+      return textResult(readTaskQueue(resolved.threadKey));
+    },
+  );
+  server.registerTool(
+    'task_queue_decide',
+    {
+      title: 'Decide this issue\'s queue offer',
+      description:
+        'Record a person\'s answer to this issue\'s offer of a slot, as you read their reply in this issue: "take" — pause the offered ' +
+        'issue and start this one now (the result names the issue paused); "wait" — not urgent, it waits in the queue. Only while a ' +
+        'person\'s reply to the queue question is open in this issue; never on your own judgement — otherwise it is refused.',
+      inputSchema: createStrictToolInput({
+        decision: z.enum(['take', 'wait']).describe('"take" to pause the offered issue and start now, "wait" to keep the queue order.'),
+      }),
+    },
+    async (args) => {
+      await deps.whenSessionsRestored();
+      const resolved = resolveTargetThreadKey(scope, undefined, deps.getThreadsForDirectory);
+      if (!resolved.ok) return errorResult(resolved.error);
+      return textResult(await decideTaskQueue(resolved.threadKey, args.decision));
+    },
+  );
+}
+
+/**
  * @description Whether a token's scope covers a conversation (serialized key): a
  * `thread:` token covers exactly its thread, a `dir:` token every thread bound to
  * its directory. Unlike {@link resolveTargetThreadKey} it never picks a target —
@@ -1997,6 +2056,8 @@ function registerBotTools(
   if (platform === 'jira' && deps.fetchJiraAttachment) registerJiraAttachmentTool(server, deps, deps.fetchJiraAttachment, scope);
   // Files shown on the conversation's own issue: only a Jira session, and only with the connector loaded.
   if (platform === 'jira' && deps.sendJiraFiles) registerJiraFileSendTool(server, deps, deps.sendJiraFiles, scope);
+  // The task queue (S4c): only a Jira session, its own conversation; the rule lives in the descriptions (no instructions line).
+  if (platform === 'jira' && deps.readTaskQueue && deps.decideTaskQueue) registerTaskQueueTools(server, deps, deps.readTaskQueue, deps.decideTaskQueue, scope);
   registerCompactConversationTool(server, deps, scope);
   // A published list belongs to a conversation of a platform that has one (D54): a topic or a Jira issue.
   if (deps.todos && (platform === 'telegram' || platform === 'jira')) registerTodoTools(server, deps, deps.todos, scope);
