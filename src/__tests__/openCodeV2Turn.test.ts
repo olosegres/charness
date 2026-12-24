@@ -372,6 +372,8 @@ describe('a turn on OpenCode 2', () => {
   test('calls that change a session go out in the order the bot asked for them', async () => {
     createAdapter();
     const sessionId = await start();
+    // A new session first tells the plugin its self-review setting.
+    await waitUntil(() => fake.plugin.calls.length === 1, 'the setting');
     const release = hold(fake.holdPrompts());
     const before = fake.requests.length;
     adapter.sendInput(key, 'first');
@@ -647,7 +649,7 @@ describe('a turn on OpenCode 2', () => {
     const sessionId = await start(key, 'first words');
     await deliver(sessionId, 'first words');
     const changes = fake.requests.slice(before).filter((request) => request.method !== 'GET').map((request) => request.path.split('/').at(-1));
-    assert.deepEqual(changes, ['session', 'environment', 'prompt']);
+    assert.deepEqual(changes, ['session', 'setSessionFlags', 'environment', 'prompt']);
     const expected = { XDG_CONFIG_HOME: botEnvironment.XDG_CONFIG_HOME, TMPDIR: botEnvironment.TMPDIR };
     assert.deepEqual(fake.environments.get(sessionId), expected);
     fake.sessions.push({ id: 'ses_child3', directory: folder, parentID: sessionId, created: Date.now() });

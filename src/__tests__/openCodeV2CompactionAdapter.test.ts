@@ -10,6 +10,7 @@ import type { CompactionResult } from '../types';
 import {
   adapter,
   createAdapter,
+  deliver,
   emit,
   endTurn,
   fake,
@@ -76,9 +77,9 @@ function failCompaction(sessionId: string, id: string, message: string): void {
 
 const getSummaryOutputs = () => seen.outputs.filter((output) => output.meta.isCompactionSummary);
 
-describe('OpenCode 2 compaction in the backend', () => {
-  useOpenCodeV2TurnKit();
+useOpenCodeV2TurnKit();
 
+describe('OpenCode 2 compaction in the backend', () => {
   test('asks the plugin in the session\'s folder, is busy until the end, streams the summary and succeeds', async () => {
     createAdapter({ pluginRetry });
     const sessionId = await start();
@@ -258,5 +259,86 @@ describe('OpenCode 2 compaction in the backend', () => {
     store(sessionId);
     await waitUntil(() => followed.results.length === 1, 'the result');
     assert.equal(followed.results[0].ok, true);
+  });
+});
+
+describe('OpenCode 2: what the plugin is told and asked', () => {
+  const getFlagCalls = () => fake.plugin.calls.filter((call) => call.method === 'setSessionFlags').map((call) => call.input);
+  const getNoteCalls = () => fake.plugin.calls.filter((call) => call.method === 'takeSkillsGivenTwiceNote');
+
+  /** An adapter whose topic has `/compact_self_review` at `setting.isOn`. */
+  function createWithSelfReview(isOn: boolean): { isOn: boolean } {
+    const setting = { isOn };
+    createAdapter({ pluginRetry }).setCompactSelfReviewReader(() => setting.isOn);
+    return setting;
+  }
+
+  test('the plugin is told `/compact_self_review` for a new, a changed and a forked session, once each', async () => {
+    const setting = createWithSelfReview(false);
+    const sessionId = await start();
+    await waitUntil(() => getFlagCalls().length === 1, 'told at the start');
+    assert.deepEqual(getFlagCalls(), [{ sessionID: sessionId, selfReviewOff: true }]);
+
+    // A prompt asks again only what changed.
+    adapter.sendInput(key, 'work');
+    await deliver(sessionId, 'work');
+    assert.equal(getFlagCalls().length, 1);
+    endTurn(sessionId);
+
+    setting.isOn = true;
+    adapter.syncCompactSelfReview();
+    await waitUntil(() => getFlagCalls().length === 2, 'told of the change');
+    assert.deepEqual(getFlagCalls()[1], { sessionID: sessionId, selfReviewOff: false });
+
+    const forkId = await adapter.forkSession(key);
+    await waitUntil(() => getFlagCalls().length === 3, 'told of the fork');
+    assert.deepEqual(getFlagCalls()[2], { sessionID: forkId, selfReviewOff: false });
+  });
+
+  test('a setting the plugin did not take is sent again ahead of the next prompt', async () => {
+    createWithSelfReview(false);
+    fake.plugin.isLoaded = false;
+    const sessionId = await start();
+    await sleep(quietMs);
+    assert.deepEqual(getFlagCalls(), []);
+    fake.plugin.isLoaded = true;
+    adapter.sendInput(key, 'work');
+    await deliver(sessionId, 'work');
+    assert.deepEqual(getFlagCalls(), [{ sessionID: sessionId, selfReviewOff: true }]);
+    endTurn(sessionId);
+  });
+
+  test('asks for the skills note at the end of every turn and tells it to the bot once', async () => {
+    createAdapter({ pluginRetry });
+    const told: unknown[] = [];
+    adapter.on('skillsGivenTwice', (_topic: unknown, skills: unknown) => told.push(skills));
+    const sessionId = await startWork();
+    assert.equal(getNoteCalls().length, 0);
+    fake.plugin.skillsNotes.set(sessionId, { summaryId: 'msg_c1', skills: [{ name: 'code', chars: 1200 }] });
+    endTurn(sessionId);
+    await waitUntil(() => told.length === 1, 'the note');
+    assert.deepEqual(told, [[{ name: 'code', chars: 1200 }]]);
+
+    adapter.sendInput(key, 'more');
+    await deliver(sessionId, 'more');
+    endTurn(sessionId);
+    await waitUntil(() => getNoteCalls().length === 2, 'asked again');
+    await sleep(quietMs);
+    assert.equal(told.length, 1);
+  });
+
+  test('a skills note the plugin did not give at the turn\'s end is asked for before the next prompt', async () => {
+    createAdapter({ pluginRetry });
+    const told: unknown[] = [];
+    adapter.on('skillsGivenTwice', (_topic: unknown, skills: unknown) => told.push(skills));
+    const sessionId = await startWork();
+    fake.plugin.isLoaded = false;
+    fake.plugin.skillsNotes.set(sessionId, { summaryId: 'msg_c1', skills: [{ name: 'code', chars: 1200 }] });
+    endTurn(sessionId);
+    await sleep(quietMs);
+    assert.equal(told.length, 0);
+    fake.plugin.isLoaded = true;
+    adapter.sendInput(key, 'more');
+    await waitUntil(() => told.length === 1, 'the note');
   });
 });

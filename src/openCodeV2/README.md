@@ -96,6 +96,8 @@ Built, on an instance with the activation file:
   no end after 15 minutes one line says it has not finished.
 - The bot or its server restarts in the middle of a compaction: the topic still gets its one reply.
 - The Charness plugin does not answer for 5 s: `/compact` fails with one line that says so.
+- `/compact_self_review` OFF reaches the compactions OpenCode makes too, and a change applies to the running conversation.
+- A skill given to the agent twice after a compaction is noted as on OpenCode 1, once, when the turn ends.
 
 Modules ready for a later part, not wired yet:
 
@@ -188,6 +190,9 @@ Modules ready for a later part, not wired yet:
 - **A compaction** is saved (`{sessionId, id, instruction, admittedAt, attempt}`) before its call, and a resume takes it up: the
   bot then tells its end through `compactionRecovered`, as no call waits for it. The topic reads busy while it is pending. Leaving
   the conversation gives it up and takes it out of the inbox; a server that stays down keeps it for the next resume.
+- **What the plugin is told and asked besides `compact`**: the self-review setting when a session is created or taken up and when
+  it changes, again before a prompt if it did not take it (a new server process is told again); the note of a skill given twice at
+  the end of every turn, as a model request writes it after the compaction, and again before the next prompt if that failed.
 - **A restarted server that no longer has a session** drops it with a line; the bot keeps the saved id, so the next prompt
   tries it once more and says if it cannot be resumed.
 - **The server outlives the bot**, so nothing stops it at shutdown; the next bot adopts it. Only a definite answer (another version,

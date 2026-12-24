@@ -556,6 +556,9 @@ export type ThreadLocaleReader = (key: SessionKey) => Locale;
  */
 export type TopicFolderReader = (key: SessionKey) => string | undefined;
 
+/** @description What `/compact_self_review` resolves to for a topic, for an adapter whose backend compacts by itself (OpenCode 2). */
+export type CompactSelfReviewReader = (key: SessionKey) => boolean;
+
 /**
  * @description Per-thread bot-rendering preferences for agent output
  * verbosity. Each field is optional: an absent field means "use the locked
@@ -1279,6 +1282,12 @@ export interface AgentAdapter extends EventEmitter {
    * means the notice omits the closing prose.
    */
   getLatestCompactionSummary?(key: SessionKey): Promise<string | null>;
+
+  /**
+   * Tell the live sessions' backend what `/compact_self_review` now says for their topics: the compactions it runs by itself
+   * read it too. Optional — the others read the bot's flag files (`utils/compactSelfReviewFlags.ts`).
+   */
+  syncCompactSelfReview?(): void;
 
   /**
    * Resume an existing backend session under this `key` and `workDir`.

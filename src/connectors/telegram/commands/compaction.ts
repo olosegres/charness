@@ -2,6 +2,7 @@ import { Markup, type Context } from 'telegraf';
 // Decides whether the D3 summary guidance rides the compaction instruction: OpenCode bakes it into its fork
 // compaction prompt (covering auto/overflow compaction too), the Claude backends need it every time.
 import { checkIsJsonStreamBackend, claudeJsonStreamAdapterName, claudePerTurnAdapterName, openCodeAdapterName } from '../../../adapters/adapterNames';
+import { syncCompactSelfReviewOfLiveSessions } from '../../../adapters/createAdapter';
 import type { AgentAdapter, CompactionResult, PendingQuestionState, OpenCodeQuestion, ReAskedQuestionRecord, TurnEndedEvent } from '../../../types';
 import type { SessionKey } from '../../../sessionKey';
 import { keyToString } from '../../../sessionKey';
@@ -2196,6 +2197,7 @@ export function createCompaction(ports: CompactionPorts) {
    */
   function syncThreadCompactSelfReviewFlags(key: SessionKey): void {
     syncCompactSelfReviewFlags([{ ...getState().getAgentSessionIds(key), isEnabled: getState().checkIsCompactSelfReviewEnabled(key) }], compactSelfReviewFlagDirs);
+    syncCompactSelfReviewOfLiveSessions();
   }
 
   /**
@@ -2210,6 +2212,7 @@ export function createCompaction(ports: CompactionPorts) {
     }));
     syncCompactSelfReviewFlags(sessions, compactSelfReviewFlagDirs);
     pruneStaleClaudeCompactSelfReviewFlags(sessions, compactSelfReviewFlagDirs.claudeOffDir);
+    syncCompactSelfReviewOfLiveSessions();
   }
 
   /**

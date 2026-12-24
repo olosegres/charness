@@ -11,7 +11,9 @@
  * with nothing known of its outcome, so then the history gives the topic the texts it missed, and each saved input is checked
  * against the server, before any new prompt goes out (`promptTracking.ts`). A check that fails is made again until it goes through.
  *
- * A compaction is the Charness plugin's call, followed to its end by `compaction.ts`.
+ * A compaction is the Charness plugin's call, followed to its end by `compaction.ts`. The plugin is also told each topic's
+ * `/compact_self_review`, and asked at every turn's end for a skill a compaction gave twice; a call of these two that does not
+ * get through is made again before the next prompt.
  *
  * A member that is not built yet is an optional one and absent, which the bot already handles.
  */
@@ -33,7 +35,7 @@ import { checkIsMeaningfulPrompt, buildSessionTitleSnippet, checkIsPlaceholderTi
 import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type {
-  AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionResult, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
+  AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
   RecentTurn, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThreadLocaleReader, TopicFolderReader,
 } from '../types';
 import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
@@ -71,7 +73,15 @@ import {
 import { OpenCodeV2MidTurnWatch } from './midTurnWatch';
 import { buildOpenCodeV2ModelRef, findOpenCodeV2Model, getOpenCodeV2ModelLabel, getOpenCodeV2ModelStamp } from './modelChoice';
 import { createOpenCodeV2Server, OpenCodeV2ServerRefusedError, type OpenCodeV2Connection, type OpenCodeV2Server } from './openCodeV2Server';
-import { defaultOpenCodeV2PluginRetry, pingOpenCodeV2Plugin, requestOpenCodeV2Compaction, retryOpenCodeV2PluginCall, type OpenCodeV2PluginRetry } from './pluginRpc';
+import {
+  defaultOpenCodeV2PluginRetry,
+  pingOpenCodeV2Plugin,
+  requestOpenCodeV2Compaction,
+  retryOpenCodeV2PluginCall,
+  setOpenCodeV2SessionFlags,
+  takeOpenCodeV2SkillsGivenTwiceNote,
+  type OpenCodeV2PluginRetry,
+} from './pluginRpc';
 import { OpenCodeV2PromptDelays } from './promptDelays';
 import { OpenCodeV2PromptStore } from './promptStore';
 import { checkHasOpenCodeStepAfter, getOpenCodePromptAction, type OpenCodePromptAction, type OpenCodePromptRecord, type OpenCodePromptView } from './promptTracking';
@@ -190,6 +200,10 @@ interface OpenCodeV2Session {
   changedDuringResync: Set<string> | null;
   midTurnWatch: OpenCodeV2MidTurnWatch;
   compaction: OpenCodeV2Compaction;
+  /** The server and the `/compact_self_review` value its plugin was last told; `null` before the first. */
+  sentFlagsStamp: string | null;
+  /** A turn's end asked for the skills note and got no answer. */
+  isSkillsNoteDue: boolean;
   retry: OpenCodeV2ProviderRetry;
   /** The server (address and password) that holds the shell environment; `null` until one took it. */
   environmentServer: string | null;
@@ -265,6 +279,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private threadLocaleReader: ThreadLocaleReader | null = null;
   private seenWatermarkWriter: SeenWatermarkWriter | null = null;
   private topicFolderReader: TopicFolderReader | null = null;
+  private compactSelfReviewReader: CompactSelfReviewReader | null = null;
   private readonly fallbackRenameGraceMs: number;
   private readonly lostConfirmDelayMs: number;
   private readonly resyncRetryDelayMs: number;
@@ -307,6 +322,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.topicFolderReader = reader;
   }
 
+  setCompactSelfReviewReader(reader: CompactSelfReviewReader): void {
+    this.compactSelfReviewReader = reader;
+  }
+
   setSeenWatermarkWriter(writer: SeenWatermarkWriter): void {
     this.seenWatermarkWriter = writer;
   }
@@ -341,7 +360,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         console.log(`[OpenCode 2] started session ${id} for ${conversation} in ${workDir}`);
         await this.dropSavedInputs(key, null);
         this.ownCompactionCounts.delete(conversation);
-        this.sessions.set(conversation, this.createSession(key, id, workDir, model, { isAutoNamePending: true }));
+        const session = this.createSession(key, id, workDir, model, { isAutoNamePending: true });
+        this.sessions.set(conversation, session);
+        void this.syncSessionFlags(session);
       } finally {
         this.startingCount -= 1;
         this.closeEventStreamWhenUnused();
@@ -390,6 +411,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         // Only a person's pick: at a bot start two topics may still name one conversation, and which is come back to first says nothing.
         if (options?.isWithRecentContext) this.detachSleepingOwners(conversation, sessionId);
         this.sessions.set(conversation, session);
+        void this.syncSessionFlags(session);
         // Taken up after what waits is restored: whether a compaction still in the inbox may be started depends on it.
         const savedCompaction = this.promptStore.loadCompaction(key);
         if (savedCompaction?.sessionId === sessionId) recovered = session.compaction.resume(savedCompaction);
@@ -824,6 +846,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
     if (this.getServerStamp(client) !== session.environmentServer) await this.setShellEnvironment(client, session);
     await this.botToolServer.ensure(client, session.workDir);
+    // A plugin that does not answer holds up no prompt: asked once here, and again before the next.
+    await this.sendSessionFlags(client, session).catch((error: unknown) => this.warnPluginCall(session, 'its self-review setting', error));
+    if (session.isSkillsNoteDue) await this.takeSkillsNote(client, session).catch((error: unknown) => this.warnPluginCall(session, 'the skills note', error));
   }
 
   private async postInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput): Promise<void> {
@@ -982,6 +1007,39 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       console.warn(`[OpenCode 2] the Charness plugin of ${session.workDir} does not answer:`, error instanceof Error ? error.message : error);
       return false;
     }
+  }
+
+  syncCompactSelfReview(): void {
+    for (const session of this.sessions.values()) void this.syncSessionFlags(session);
+  }
+
+  /** Never rejects. */
+  private async syncSessionFlags(session: OpenCodeV2Session): Promise<void> {
+    try {
+      await retryOpenCodeV2PluginCall(() => this.queueCall(session, (client) => this.sendSessionFlags(client, session)), this.pluginRetry);
+    } catch (error) {
+      this.warnPluginCall(session, 'its self-review setting', error);
+    }
+  }
+
+  private async sendSessionFlags(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
+    const selfReviewOff = !(this.compactSelfReviewReader?.(session.key) ?? true);
+    const stamp = `${this.getServerStamp(client)} ${selfReviewOff}`;
+    if (!session.isActive || stamp === session.sentFlagsStamp) return;
+    await setOpenCodeV2SessionFlags(client, session.workDir, { sessionID: session.sessionId, selfReviewOff });
+    session.sentFlagsStamp = stamp;
+  }
+
+  private async takeSkillsNote(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
+    if (!session.isActive) return;
+    session.isSkillsNoteDue = true;
+    const note = await takeOpenCodeV2SkillsGivenTwiceNote(client, session.workDir, session.sessionId);
+    session.isSkillsNoteDue = false;
+    if (note && session.isActive) this.emit('skillsGivenTwice', session.key, note.skills);
+  }
+
+  private warnPluginCall(session: OpenCodeV2Session, what: string, error: unknown): void {
+    console.warn(`[OpenCode 2] ${keyToString(session.key)}: the Charness plugin did not take ${what}:`, error instanceof Error ? error.message : error);
   }
 
   getOwnCompactionCount(key: SessionKey): number {
@@ -1359,6 +1417,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       changedDuringResync: null,
       midTurnWatch: new OpenCodeV2MidTurnWatch(),
       compaction: new OpenCodeV2Compaction(this.createCompactionPorts(() => session), this.compactionDeadlineMs),
+      sentFlagsStamp: null,
+      isSkillsNoteDue: false,
       retry: createProviderRetry(),
       environmentServer: null,
       interrupt: null,
@@ -1596,6 +1656,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (event.kind === 'executionSucceeded' && delivered.some((input) => !input.isNote && !input.hasStep)) this.reportNoResponse(session);
     this.startWaitingPrompts(session);
     session.compaction.noteTurnEnded();
+    // The note is written by a model request after the compaction: at the compaction's end there is none yet.
+    retryOpenCodeV2PluginCall(() => this.queueCall(session, (client) => this.takeSkillsNote(client, session)), this.pluginRetry)
+      .catch((error: unknown) => this.warnPluginCall(session, 'the skills note', error));
   }
 
   /**

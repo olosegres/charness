@@ -20,6 +20,7 @@ import {
   getAvailableAdapters,
   getDefaultClaudeBackendName,
   registerAdapterEventHandlers,
+  registerCompactSelfReviewReader,
   registerDisplayPrefsReader,
   registerSeenWatermarkWriter,
   registerJsonStreamTailWriter,
@@ -20087,6 +20088,7 @@ export async function startBot(): Promise<void> {
   // to en regardless of the chat's resolved locale.
   registerThreadLocaleReader((key) => getLocaleForKey(key));
   registerTopicFolderReader(getBoundWorkDir);
+  registerCompactSelfReviewReader((key) => state.checkIsCompactSelfReviewEnabled(key));
   // Both adapters advance the per-thread seen-watermark at TURN END through this
   // writer (OpenCode on session.idle, Claude at the ready-prompt turn end) so a
   // later restart can recover output produced while the bot was down. Same

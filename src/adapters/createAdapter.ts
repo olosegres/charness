@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentApiErrorClass, CompactionResult, DisplayPrefsReader, JsonStreamTailWriter, SeenWatermarkWriter, SubagentStatusEvent, ThinkingEvent, ThreadLocaleReader, ToolResultEvent, TopicFolderReader, TurnEndedEvent } from '../types';
+import type { AgentAdapter, AgentApiErrorClass, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, JsonStreamTailWriter, SeenWatermarkWriter, SubagentStatusEvent, ThinkingEvent, ThreadLocaleReader, ToolResultEvent, TopicFolderReader, TurnEndedEvent } from '../types';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
@@ -53,6 +53,10 @@ function checkAdapterTakesLocaleReader(adapter: AgentAdapter): adapter is AgentA
 
 function checkAdapterTakesTopicFolderReader(adapter: AgentAdapter): adapter is AgentAdapter & { setTopicFolderReader(reader: TopicFolderReader): void } {
   return typeof (adapter as { setTopicFolderReader?: unknown }).setTopicFolderReader === 'function';
+}
+
+function checkAdapterTakesCompactSelfReviewReader(adapter: AgentAdapter): adapter is AgentAdapter & { setCompactSelfReviewReader(reader: CompactSelfReviewReader): void } {
+  return typeof (adapter as { setCompactSelfReviewReader?: unknown }).setCompactSelfReviewReader === 'function';
 }
 
 function checkAdapterTakesWatermarkWriter(adapter: AgentAdapter): adapter is AgentAdapter & { setSeenWatermarkWriter(writer: SeenWatermarkWriter): void } {
@@ -181,6 +185,22 @@ export function registerTopicFolderReader(reader: TopicFolderReader): void {
   for (const adapter of adapterInstances.values()) {
     if (checkAdapterTakesTopicFolderReader(adapter)) adapter.setTopicFolderReader(reader);
   }
+}
+
+/** `/compact_self_review` per topic — same late-wiring idiom. */
+let compactSelfReviewReader: CompactSelfReviewReader | null = null;
+
+/** @description Register the reader of a topic's `/compact_self_review` (OpenCode 2 tells its server's plugin). */
+export function registerCompactSelfReviewReader(reader: CompactSelfReviewReader): void {
+  compactSelfReviewReader = reader;
+  for (const adapter of adapterInstances.values()) {
+    if (checkAdapterTakesCompactSelfReviewReader(adapter)) adapter.setCompactSelfReviewReader(reader);
+  }
+}
+
+/** @description After `/compact_self_review` changed: every adapter in use tells its live sessions' backend. */
+export function syncCompactSelfReviewOfLiveSessions(): void {
+  for (const adapter of adapterInstances.values()) adapter.syncCompactSelfReview?.();
 }
 
 /** Per-thread seen-watermark writer for BOTH adapters — same late-wiring idiom
@@ -450,6 +470,9 @@ function getAdapterInstance(name: string, profile?: OpenCodeProfile): AgentAdapt
     }
     if (topicFolderReader && checkAdapterTakesTopicFolderReader(adapter)) {
       adapter.setTopicFolderReader(topicFolderReader);
+    }
+    if (compactSelfReviewReader && checkAdapterTakesCompactSelfReviewReader(adapter)) {
+      adapter.setCompactSelfReviewReader(compactSelfReviewReader);
     }
     if (seenWatermarkWriter && checkAdapterTakesWatermarkWriter(adapter)) {
       adapter.setSeenWatermarkWriter(seenWatermarkWriter);
