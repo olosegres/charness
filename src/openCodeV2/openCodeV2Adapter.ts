@@ -15,16 +15,19 @@ import { openCodeAdapterName } from '../adapters/adapterNames';
 import { AgentBackendNoticeError, AgentBackendUnavailableError } from '../adapters/backendUnavailableError';
 import { appendDiagLog } from '../diagLog';
 import { defaultLocale, runWithLocale, t } from '../i18n';
+import { getOpenCodeChildEnv } from '../installManager';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { resolveDataDir } from '../state';
-import type { AgentAdapter, AgentSession, DisplayPrefsReader, ThreadLocaleReader } from '../types';
+import type { AgentAdapter, AgentSession, DisplayPrefsReader, SendInputOptions, ThreadLocaleReader } from '../types';
 import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
 import { KeyedTransitionQueue } from '../utils/keyedTransitionQueue';
 import { getOpenCodeErrorLogText, getOpenCodeErrorMessage } from '../utils/openCodeErrorText';
 import { createOpenCodeMessageId } from '../utils/openCodeMessageId';
+import { defaultToolServerWaitMs, OpenCodeV2BotToolServer } from './botToolServer';
 import { checkIsOpenCodeV2Error, type OpenCodeV2Client, type OpenCodeV2ModelInfo } from './client';
 import { classifyOpenCodeV2Event, type OpenCodeV2BotEvent } from './events';
 import { OpenCodeV2EventStream } from './eventStream';
+import { OpenCodeV2MidTurnWatch } from './midTurnWatch';
 import { createOpenCodeV2Server, OpenCodeV2ServerRefusedError, type OpenCodeV2Connection, type OpenCodeV2Server } from './openCodeV2Server';
 import { getOpenCodeServerCheckLine } from './serverCheck';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
@@ -34,6 +37,9 @@ const openCodeV2Label = 'OpenCode';
 const maxTrackedLineageEntries = 1000;
 /** How deep a sub-agent of a sub-agent is followed back to the topic's session. */
 const maxLineageDepth = 10;
+
+/** A password of an OpenCode server is the bot's business, never the shell's (the other bot secrets are dropped for every child). */
+const serverPasswordVariable = 'OPENCODE_SERVER_PASSWORD';
 
 /** A member of the OpenCode 2 backend that is not built yet; `part` is the step of the move that brings it. */
 export class OpenCodeV2NotBuiltError extends AgentBackendNoticeError {
@@ -50,6 +56,8 @@ export interface OpenCodeV2AdapterOptions {
   env?: NodeJS.ProcessEnv;
   /** Set for a named login, which OpenCode 2 does not run yet: every call that needs the server is refused. */
   refusedAccountName?: string;
+  /** How long a prompt waits for the bot's tool server; a test seam. */
+  toolServerWaitMs?: number;
 }
 
 /** A topic's live session. */
@@ -66,6 +74,11 @@ interface OpenCodeV2Session {
   waitingInputs: Map<string, 'prompt' | 'note'>;
   /** Its sub-agents' sessions that run now. */
   busyChildIds: Set<string>;
+  midTurnWatch: OpenCodeV2MidTurnWatch;
+  /** The server (address and password) that holds the shell environment; `null` until one took it. */
+  environmentServer: string | null;
+  /** An interrupt was sent and the turn has not ended yet: a prompt now joins no running turn. */
+  isInterrupting: boolean;
 }
 
 /** `provider/model`, how the bot names a model everywhere. */
@@ -79,6 +92,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   readonly isStartTextTakenOnFreshStart = true;
   private readonly server: OpenCodeV2Server;
   private readonly refusedAccountName: string | undefined;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly botToolServer: OpenCodeV2BotToolServer;
   /** By `keyToString`. */
   private readonly sessions = new Map<string, OpenCodeV2Session>();
   /** Child session → the session that started it. */
@@ -96,6 +111,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   constructor(options: OpenCodeV2AdapterOptions = {}) {
     super();
     this.refusedAccountName = options.refusedAccountName;
+    this.env = options.env ?? process.env;
+    this.botToolServer = new OpenCodeV2BotToolServer(options.toolServerWaitMs ?? defaultToolServerWaitMs);
     this.server = createOpenCodeV2Server({ dataDirectory: resolveDataDir(), externalUrl: options.externalUrl, env: options.env });
   }
 
@@ -201,7 +218,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   // — Input —
 
-  sendInput(key: SessionKey, input: string): void {
+  sendInput(key: SessionKey, input: string, options?: SendInputOptions): void {
     const session = this.sessions.get(keyToString(key));
     if (!session) {
       console.log(`[OpenCode 2] no session for ${keyToString(key)}, the prompt is dropped`);
@@ -212,10 +229,15 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.renderer.flushTails();
     if (!session.isExecutionRunning) session.renderer.startResponse();
     const messageId = createOpenCodeMessageId(null);
+    const isIntoRunningTurn = this.checkIsOwnTurnUnderWay(session) && !session.isInterrupting;
+    const disarm = options?.isMidTurnAnswerWatched && isIntoRunningTurn ? session.midTurnWatch.arm(messageId) : null;
     session.waitingInputs.set(messageId, 'prompt');
     this.queueCall(session, async (client) => {
+      if (this.getServerStamp(client) !== session.environmentServer) await this.setShellEnvironment(client, session);
+      await this.botToolServer.ensure(client, session.workDir);
       if (session.isActive) await client.prompt(session.sessionId, { id: messageId, text: input });
     }).catch((error: unknown) => {
+      disarm?.();
       session.waitingInputs.delete(messageId);
       console.error('[OpenCode 2] the prompt was not accepted:', error instanceof Error ? error.message : error);
       if (session.isActive) this.emit('error', key, error instanceof Error ? error : new Error('the prompt was not accepted'));
@@ -250,6 +272,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const session = this.sessions.get(keyToString(key));
     if (!session) return;
     console.log(`[OpenCode 2] interrupting ${session.sessionId} (${trigger})`);
+    if (this.checkIsOwnTurnUnderWay(session)) session.isInterrupting = true;
     this.queueCall(session, (client) => client.interrupt(session.sessionId))
       .catch((error: unknown) => console.error('[OpenCode 2] the interrupt failed:', error instanceof Error ? error.message : error));
   }
@@ -260,6 +283,47 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       const { client } = await this.connect();
       return call(client);
     });
+  }
+
+  // — The bot's tools and the shell's environment —
+
+  private getServerStamp(client: OpenCodeV2Client): string {
+    return `${client.baseUrl} ${client.authorization}`;
+  }
+
+  /**
+   * The server's own environment is the bot's store; a session's shell gets the person's instead (their `XDG_*`, `TMPDIR`),
+   * without the bot's secrets. The server keeps it in memory, so it is sent again to a restarted one. Never rejects.
+   */
+  private async setShellEnvironment(client: OpenCodeV2Client, session: OpenCodeV2Session, sessionId = session.sessionId): Promise<void> {
+    const variables = Object.fromEntries(
+      Object.entries(getOpenCodeChildEnv(this.env)).filter((entry): entry is [string, string] => entry[1] !== undefined && entry[0] !== serverPasswordVariable),
+    );
+    try {
+      await client.setSessionEnvironment(sessionId, variables);
+      if (sessionId === session.sessionId) session.environmentServer = this.getServerStamp(client);
+    } catch (error) {
+      console.warn(`[OpenCode 2] the shell of ${sessionId} did not get its environment:`, error instanceof Error ? error.message : error);
+    }
+  }
+
+  private listSessionFolders(): string[] {
+    return [...new Set([...this.sessions.values()].map((session) => session.workDir))];
+  }
+
+  registerSchedulerMcpForActiveSessions(): void {
+    void this.reconcileSchedulerMcpForActiveSessions();
+  }
+
+  async reconcileSchedulerMcpForActiveSessions(): Promise<void> {
+    const folders = this.listSessionFolders();
+    if (folders.length === 0) return;
+    try {
+      const { client } = await this.connect();
+      await Promise.all(folders.map((folder) => this.botToolServer.ensure(client, folder)));
+    } catch (error) {
+      console.warn(`[OpenCode 2] the bot's tool server could not be added:`, error instanceof Error ? error.message : error);
+    }
   }
 
   // — Events —
@@ -274,7 +338,19 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       getSubagentMode: () => (this.displayPrefsReader?.(key) ?? getDefaultDisplayPrefs()).subagent,
       translate: (build) => this.translate(key, build),
     });
-    return { key, sessionId, workDir, isActive: true, renderer, isExecutionRunning: false, waitingInputs: new Map(), busyChildIds: new Set() };
+    return {
+      key,
+      sessionId,
+      workDir,
+      isActive: true,
+      renderer,
+      isExecutionRunning: false,
+      waitingInputs: new Map(),
+      busyChildIds: new Set(),
+      midTurnWatch: new OpenCodeV2MidTurnWatch(),
+      environmentServer: null,
+      isInterrupting: false,
+    };
   }
 
   /** Open the stream the topics share, if it is not, and wait until the server sends on it: nothing of a turn may be missed. */
@@ -325,7 +401,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const event = classifyOpenCodeV2Event(raw);
     if (!event || event.kind === 'serverConnected') return;
     if (event.kind === 'sessionCreated') {
-      if (event.parentId !== null) this.noteLineage(event.sessionId, event.parentId);
+      if (event.parentId !== null) this.handleSubagentCreated(event.sessionId, event.parentId);
       return;
     }
     const owner = this.findOwner(event.sessionId);
@@ -348,24 +424,44 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         session.renderer.endChildTurn();
         return;
       case 'inboxDelivered':
-        if (!isChild) session.waitingInputs.delete(event.inboxId);
+        if (isChild) return;
+        session.waitingInputs.delete(event.inboxId);
+        session.midTurnWatch.noteDelivered(event.inboxId);
+        return;
+      case 'stepStarted':
+        if (!isChild) session.midTurnWatch.noteStepStarted(event.assistantMessageId);
         return;
       case 'permissionAsked':
         this.allowPermission(session, event.sessionId, event.requestId);
         return;
       default:
+        if (!isChild && event.kind === 'toolStarted') session.midTurnWatch.noteToolStarted(event.callId, event.name);
+        if (!isChild && event.kind === 'toolSucceeded') session.midTurnWatch.noteToolSucceeded(event.callId, event.assistantMessageId);
         session.renderer.handle(event, isChild);
     }
   }
 
+  private handleSubagentCreated(childId: string, parentId: string): void {
+    this.noteLineage(childId, parentId);
+    const owner = this.findOwner(childId);
+    if (!owner) return;
+    this.sessionCalls.run(childId, async () => {
+      const { client } = await this.connect();
+      await this.setShellEnvironment(client, owner.session, childId);
+    }).catch((error: unknown) => console.warn(`[OpenCode 2] the sub-agent ${childId} did not get its environment:`, error instanceof Error ? error.message : error));
+  }
+
   private handleTurnEnd(session: OpenCodeV2Session, event: Extract<OpenCodeV2BotEvent, { kind: 'executionSucceeded' | 'executionInterrupted' | 'executionFailed' }>): void {
     session.isExecutionRunning = false;
+    session.isInterrupting = false;
     session.renderer.endTurn();
+    const isAnswerMissing = session.midTurnWatch.endTurn(event.kind !== 'executionSucceeded');
     // A note the turn did not read waits for the next one. After a failure or an interrupt no turn starts by itself, so a
     // prompt that is still waiting goes with the next one too.
     for (const [messageId, kind] of session.waitingInputs) {
       if (event.kind !== 'executionSucceeded' || kind === 'note') session.waitingInputs.delete(messageId);
     }
+    if (isAnswerMissing) this.emit('midTurnAnswerMissing', session.key);
     if (event.kind !== 'executionFailed' || event.error === null) return;
     console.error(`[OpenCode 2] ${keyToString(session.key)}: the turn failed:`, getOpenCodeErrorLogText(event.error.message));
     this.emit('output', session.key, `OpenCode error: ${getOpenCodeErrorMessage(event.error.message)}`);
@@ -406,7 +502,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
     const wasRunning = session.isExecutionRunning;
     session.isExecutionRunning = session.sessionId in running;
-    if (wasRunning && !session.isExecutionRunning) session.renderer.endTurn();
+    if (wasRunning && !session.isExecutionRunning) {
+      // How the missed turn ended is not known here, so it owes no reminder.
+      session.isInterrupting = false;
+      session.midTurnWatch.endTurn(true);
+      session.renderer.endTurn();
+    }
+    // A restarted server has forgotten the environments.
+    for (const sessionId of [session.sessionId, ...session.busyChildIds]) await this.setShellEnvironment(client, session, sessionId);
     for (const sessionId of [session.sessionId, ...session.busyChildIds]) {
       const permissions = await client.listPermissions(sessionId);
       for (const permission of permissions) await client.allowPermission(sessionId, permission.id);

@@ -91,6 +91,23 @@ export interface OpenCodeV2PermissionRequest {
   action: string;
 }
 
+/** A tool (MCP) server of a folder and how it stands: `connected`, `pending`, `failed`, … */
+export interface OpenCodeV2ToolServer {
+  name: string;
+  status: { status: string; error?: string };
+}
+
+/** A tool server reached over HTTP, as the runtime call takes it. */
+export interface OpenCodeV2RemoteToolServerConfig {
+  type: 'remote';
+  url: string;
+  headers: Record<string, string>;
+  oauth: false;
+  /** `false`: its tools are offered to the model by name, not behind `execute`. */
+  codemode: boolean;
+  timeout: { startup: number; execution: number };
+}
+
 /** One page of a paged list and the cursors around it. */
 export interface OpenCodeV2Page<T> {
   data: T[];
@@ -321,6 +338,21 @@ export class OpenCodeV2Client {
       body: { decision: 'once' },
       isUnwrapped: true,
     });
+  }
+
+  /** @description The environment the session's shell commands run in, replaced whole. */
+  async setSessionEnvironment(sessionId: string, variables: Record<string, string>): Promise<void> {
+    await this.request<undefined>('PUT', `/api/session/${encodeURIComponent(sessionId)}/environment`, { body: { variables }, isUnwrapped: true });
+  }
+
+  /** @description The tool servers of a folder's loaded instance. */
+  listToolServers(directory: string): Promise<OpenCodeV2ToolServer[]> {
+    return this.request<OpenCodeV2ToolServer[]>('GET', '/api/mcp', { locationDirectory: directory });
+  }
+
+  /** @description Add a tool server to a folder's loaded instance, or replace the one of that name. */
+  async putToolServer(directory: string, name: string, config: OpenCodeV2RemoteToolServerConfig): Promise<void> {
+    await this.request<undefined>('PUT', `/api/experimental/mcp/${encodeURIComponent(name)}`, { locationDirectory: directory, body: { config }, isUnwrapped: true });
   }
 
   /** @description Set the session's model (and variant = effort) for its next steps. */

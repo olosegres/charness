@@ -14,6 +14,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { t } from '../i18n';
 import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
+import { configureSchedulerMcpInjection, resetSchedulerMcpInjection } from '../scheduler/injection';
+import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import type { DisplayVerbosityMode, ThinkingEvent, ToolResultEvent } from '../types';
@@ -28,6 +30,16 @@ const waitStepMs = 10;
 const waitLimitMs = 5_000;
 /** Longer than every batch window of the rendering, so nothing is still held back after it. */
 const quietMs = 700;
+const toolServerWaitMs = 600;
+const botToolServerName = 'charness';
+/** The bot's environment: the person's own variables beside the bot's secrets. */
+const botEnvironment = {
+  XDG_CONFIG_HOME: '/home/user/.config',
+  TMPDIR: '/tmp/user',
+  TELEGRAM_BOT_TOKEN: 'bot-token',
+  OPENCODE_PASSWORD: password,
+  OPENCODE_SERVER_PASSWORD: 'server-password',
+};
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -56,11 +68,14 @@ describe('a turn on OpenCode 2', () => {
   let seen: Recorded;
   let subagentMode: DisplayVerbosityMode;
 
+  let toolServerPort = 4001;
+
   before(async () => {
     fake = await startFakeOpenCodeV2Server({ password });
   });
 
   after(async () => {
+    resetSchedulerMcpInjection();
     await fake?.close();
     fs.rmSync(folder, { recursive: true, force: true });
   });
@@ -71,6 +86,9 @@ describe('a turn on OpenCode 2', () => {
     fake.activeSessionIds.clear();
     fake.permissions.clear();
     fake.inbox.length = 0;
+    fake.toolServers.clear();
+    fake.setToolServerStatus('connected');
+    resetSchedulerMcpInjection();
   });
 
   async function start(topic: SessionKey = key, args?: string): Promise<string> {
@@ -81,7 +99,7 @@ describe('a turn on OpenCode 2', () => {
   }
 
   function createAdapter(): OpenCodeV2Adapter {
-    const created = new OpenCodeV2Adapter({ externalUrl: fake.url, env: { OPENCODE_PASSWORD: password } });
+    const created = new OpenCodeV2Adapter({ externalUrl: fake.url, env: botEnvironment, toolServerWaitMs });
     seen = { outputs: [], statuses: [], thinking: [], toolResults: [], errors: [], posts: [] };
     subagentMode = 'short';
     created.setDisplayPrefsReader(() => ({ ...getDefaultDisplayPrefs(), subagent: subagentMode }));
@@ -375,5 +393,186 @@ describe('a turn on OpenCode 2', () => {
     assert.equal(adapter.checkIsActive(key), false);
     assert.ok(fake.requests.some((request) => request.path === `/api/session/${sessionId}/interrupt`));
     assert.deepEqual(seen.outputs, []);
+  });
+
+  /** The bot's own tool server is up on `port`, as after the bot's boot. */
+  function serveBotTools(port = toolServerPort): void {
+    toolServerPort = port;
+    configureSchedulerMcpInjection({ getSecret: async () => 'secret', port });
+  }
+
+  const toolServerPuts = () => fake.requests.filter((request) => request.method === 'PUT' && request.path === `/api/experimental/mcp/${botToolServerName}`);
+
+  /** One prompt that reaches the server and whose turn ends. */
+  async function runTurn(sessionId: string, text: string): Promise<void> {
+    adapter.sendInput(key, text);
+    await deliver(sessionId, text);
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+  }
+
+  test('the bot\'s tool server is in the folder before a prompt goes out, its tools not hidden behind `execute`', async () => {
+    serveBotTools();
+    adapter = createAdapter();
+    const sessionId = await start();
+    const before = fake.requests.length;
+    const putsBefore = toolServerPuts().length;
+    await runTurn(sessionId, 'first');
+    const changes = fake.requests.slice(before).filter((request) => request.method !== 'GET').map((request) => request.path.split('/').at(-1));
+    assert.deepEqual(changes.filter((name) => name === botToolServerName || name === 'prompt'), [botToolServerName, 'prompt']);
+    const put = toolServerPuts()[putsBefore];
+    assert.equal(put.query['location[directory]'], folder);
+    const { config } = put.body as { config: { type: string; url: string; codemode: boolean; oauth: boolean; headers: Record<string, string> } };
+    assert.deepEqual([config.type, config.url, config.codemode, config.oauth], ['remote', `http://127.0.0.1:${toolServerPort}/mcp`, false, false]);
+    assert.match(config.headers.Authorization, /^Bearer /);
+    await runTurn(sessionId, 'second');
+    assert.equal(toolServerPuts().length, putsBefore + 1, 'a connected one stays');
+  });
+
+  test('it is put again when the server lost it, when it is not connected, and when the bot moved to another port', async () => {
+    serveBotTools();
+    adapter = createAdapter();
+    const sessionId = await start();
+    await runTurn(sessionId, 'one');
+    const putsAfterFirst = toolServerPuts().length;
+    fake.toolServers.clear();
+    await runTurn(sessionId, 'two');
+    assert.equal(toolServerPuts().length, putsAfterFirst + 1, 'lost');
+    fake.toolServers.get(folder)!.get(botToolServerName)!.status = 'failed';
+    await runTurn(sessionId, 'three');
+    assert.equal(toolServerPuts().length, putsAfterFirst + 2, 'failed');
+    serveBotTools(toolServerPort + 1);
+    await runTurn(sessionId, 'four');
+    assert.equal(toolServerPuts().length, putsAfterFirst + 3, 'another port');
+  });
+
+  test('a tool server that does not connect holds the prompt back only for the wait, with one log line', async (context) => {
+    serveBotTools();
+    adapter = createAdapter();
+    const sessionId = await start();
+    fake.setToolServerStatus('pending');
+    const warnings = context.mock.method(console, 'warn', () => {});
+    const sentAt = Date.now();
+    await runTurn(sessionId, 'go on');
+    assert.ok(Date.now() - sentAt >= toolServerWaitMs, 'waited');
+    assert.equal(warnings.mock.calls.filter((call) => String(call.arguments[0]).includes('tool server')).length, 1);
+  });
+
+  test('a session\'s shell gets the person\'s environment without the bot\'s secrets, before its first prompt; a sub-agent\'s too', async () => {
+    adapter = createAdapter();
+    const before = fake.requests.length;
+    const sessionId = await start(key, 'first words');
+    await deliver(sessionId, 'first words');
+    const changes = fake.requests.slice(before).filter((request) => request.method !== 'GET').map((request) => request.path.split('/').at(-1));
+    assert.deepEqual(changes, ['session', 'environment', 'prompt']);
+    const expected = { XDG_CONFIG_HOME: botEnvironment.XDG_CONFIG_HOME, TMPDIR: botEnvironment.TMPDIR };
+    assert.deepEqual(fake.environments.get(sessionId), expected);
+    fake.sessions.push({ id: 'ses_child3', directory: folder, parentID: sessionId, created: Date.now() });
+    emit('session.created', 'ses_child3', { parentID: sessionId, location: { directory: folder } });
+    await waitUntil(() => fake.environments.has('ses_child3'), 'the sub-agent\'s environment');
+    assert.deepEqual(fake.environments.get('ses_child3'), expected);
+  });
+
+  test('a restarted server gets the environment again, after the reconnect', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    await runTurn(sessionId, 'before');
+    fake.environments.clear();
+    fake.dropStreams();
+    await waitUntil(() => fake.environments.has(sessionId), 'the environment again');
+  });
+
+  /** A turn under way that takes a watched message in; returns once the server delivered it. */
+  async function takeWatchedMessageIn(sessionId: string): Promise<void> {
+    adapter.sendInput(key, 'work');
+    await deliver(sessionId, 'work');
+    step(sessionId, 'msg_a1', 'session.step.started');
+    adapter.sendInput(key, 'and this?', { isMidTurnAnswerWatched: true });
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'and this?'), 'the message is posted');
+  }
+
+  function deliverWaiting(sessionId: string): void {
+    const [item] = fake.inbox.splice(0, 1);
+    emit('session.inbox.delivered', sessionId, { inboxID: item.id });
+  }
+
+  function callSendTool(sessionId: string, message: string, how: 'success' | 'failed' = 'success'): void {
+    step(sessionId, message, 'session.tool.input.started', { id: `call_${message}`, name: `${botToolServerName}_send_messages_to_user` });
+    step(sessionId, message, `session.tool.${how}`, how === 'success' ? { id: `call_${message}`, content: [] } : { id: `call_${message}`, error: { message: 'no' } });
+  }
+
+  async function countReminders(sessionId: string, how: 'succeeded' | 'failed' | 'interrupted' = 'succeeded'): Promise<number> {
+    let count = 0;
+    adapter.on('midTurnAnswerMissing', () => {
+      count += 1;
+    });
+    endTurn(sessionId, how, how === 'failed' ? { error: { type: 'provider.error', message: 'no' } } : {});
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    await sleep(quietMs);
+    return count;
+  }
+
+  const watchCases: Array<{ title: string; reminders: number; how?: 'failed' | 'interrupted'; act: (sessionId: string) => void }> = [
+    {
+      title: 'a send by a step that read the message answers it',
+      reminders: 0,
+      act: (sessionId) => {
+        deliverWaiting(sessionId);
+        step(sessionId, 'msg_a2', 'session.step.started');
+        callSendTool(sessionId, 'msg_a2');
+      },
+    },
+    {
+      title: 'plain text, a send that failed and another tool do not',
+      reminders: 1,
+      act: (sessionId) => {
+        deliverWaiting(sessionId);
+        step(sessionId, 'msg_a2', 'session.step.started');
+        say(sessionId, 'msg_a2', 'yes');
+        callSendTool(sessionId, 'msg_a2', 'failed');
+        step(sessionId, 'msg_a2', 'session.tool.input.started', { id: 'call_read', name: 'read' });
+        step(sessionId, 'msg_a2', 'session.tool.success', { id: 'call_read', content: [] });
+      },
+    },
+    {
+      title: 'a send by the step that was under way when it arrived does not',
+      reminders: 1,
+      act: (sessionId) => {
+        deliverWaiting(sessionId);
+        callSendTool(sessionId, 'msg_a1');
+      },
+    },
+    {
+      title: 'a message the turn never read, taken by the next one, owes nothing',
+      reminders: 0,
+      act: (sessionId) => {
+        endTurn(sessionId);
+        emit('session.execution.started', sessionId);
+        deliverWaiting(sessionId);
+      },
+    },
+    { title: 'a failed turn owes nothing', reminders: 0, how: 'failed', act: (sessionId) => deliverWaiting(sessionId) },
+    { title: 'an interrupted turn owes nothing', reminders: 0, how: 'interrupted', act: (sessionId) => deliverWaiting(sessionId) },
+  ];
+
+  for (const { title, reminders, how, act } of watchCases) {
+    test(`a message into a running turn: ${title}`, async () => {
+      adapter = createAdapter();
+      const sessionId = await start();
+      await takeWatchedMessageIn(sessionId);
+      act(sessionId);
+      assert.equal(await countReminders(sessionId, how), reminders);
+    });
+  }
+
+  test('a message that starts a turn is not watched, nor is the reminder itself', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'hello', { isMidTurnAnswerWatched: true });
+    await deliver(sessionId, 'hello');
+    adapter.sendInput(key, midTurnAnswerReminderPrompt);
+    await waitUntil(() => fake.inbox.length === 1, 'the reminder is posted');
+    deliverWaiting(sessionId);
+    assert.equal(await countReminders(sessionId), 0);
   });
 });

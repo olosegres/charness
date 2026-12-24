@@ -13,6 +13,11 @@ Built, on an instance with the activation file:
 - Every permission the server asks is allowed once, a sub-agent's too.
 - A sub-agent keeps the topic busy until it ends; its text and tool lines show only under `/subagent full`.
 - Two topics of one folder have a conversation each.
+- The agent has the bot's send tools and scheduler by name, also after a server restart and an hour of silence. A tool server that
+  does not connect holds a message back for 10 s at most.
+- A message sent into a running turn that the agent answers only in plain text gets the same one reminder as on OpenCode 1.
+- The agent's shell (and a sub-agent's) sees the person's own `XDG_*` and `TMPDIR`, not the server's, and no server password.
+- With «Bot skills» on, the agent has the bot's skills.
 - The server restarts and no longer has the conversation: one line says so, and the next prompt starts a new one.
 - A resume of a saved conversation and `/sessions` say «OpenCode: not built yet, part 2». The saved conversation is kept, never
   replaced by a fresh one.
@@ -42,6 +47,8 @@ Modules ready for the next parts, not wired yet:
 | `eventStream.ts` | The one `GET /api/event` subscription of all topics: reconnects, takes a socket silent past the heartbeat as dead. No replay: after a reconnect the adapter asks what runs, what waits and what is asked. |
 | `events.ts` | One raw frame → one event the adapter acts on, and its session. |
 | `turnRenderer.ts` | One topic's events → `output`, `status`, `thinking`, `toolResult`; batched and worded as OpenCode 1 (`../utils/openCodeRenderRules.ts`, `../utils/openCodeErrorText.ts`). |
+| `botToolServer.ts` | The bot's tool server in a folder, looked at before every prompt. |
+| `midTurnWatch.ts` | Whether a message that joined a running turn was answered with a send tool. |
 | `openCodeV2Server.ts` | The server's binary, store, environment and life: start, adopt, replace, crash restart, `externalUrl` (checked, never started). Its file header has the paths. |
 | `client.ts` | The `/api/*` client. |
 
@@ -79,3 +86,9 @@ Modules ready for the next parts, not wired yet:
 - `POST …/interrupt?resume=false` ends the execution; a prompt posted with `resume: false` stays in the inbox.
 - The stream sends a `: heartbeat` comment every 15 s and replays nothing.
 - Permissions: `permission.asked {id, sessionID, action}`, answered by `POST /api/session/:id/permission/:id/reply {decision: 'once'}`.
+- A tool server added with `PUT /api/experimental/mcp/:name` lives in the folder's loaded instance: a server restart and an idle
+  unload (`experimental.location_idle_timeout`, 60 min by default) drop it. `codemode: false` offers its tools to the model as
+  `<server>_<tool>`; without it they sit behind `execute`. One whose server is gone still reads `connected`.
+- `PUT /api/session/:id/environment {variables}` replaces the environment of the session's shell commands; the server keeps it in
+  memory only.
+- A folder's skills load on its first request, like its catalog.

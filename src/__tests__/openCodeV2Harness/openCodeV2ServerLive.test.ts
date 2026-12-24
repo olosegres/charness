@@ -247,4 +247,30 @@ describe('the bot\'s OpenCode 2 server on the real binary', { skip: binary.skipR
     assert.equal(checkIsProcessIdentityCurrent(own.record), true);
     assert.equal(fs.existsSync(path.join(otherDataDirectory, 'opencode2')), false);
   });
+
+  test('the bot\'s skills are listed with «Bot skills» on, and not with it off', async () => {
+    const botSkills = ['charness-delegate-claude', 'charness-delegate-opencode', 'charness-delivery-loop', 'charness-orchestration'];
+    /** A folder's skills load on its first request, in steps: asked until the list holds still for a second. */
+    const listBotSkills = async (connection: OpenCodeV2Connection): Promise<string[]> => {
+      const read = async () => {
+        const skills = await connection.client.request<Array<{ name: string }>>('GET', '/api/skill', { locationDirectory: project });
+        return skills.map((skill) => skill.name).sort();
+      };
+      let names = await read();
+      let heldSince = Date.now();
+      const deadline = Date.now() + waitTimeoutMs;
+      while (names.length === 0 || Date.now() - heldSince < 1_000) {
+        assert.ok(Date.now() < deadline, 'the skills did not load');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const next = await read();
+        if (next.join() !== names.join()) heldSince = Date.now();
+        names = next;
+      }
+      return names.filter((name) => name.startsWith('charness-'));
+    };
+    const withSkills = await connectAfterRestart();
+    assert.deepEqual(await listBotSkills(withSkills.connection), botSkills);
+    const without = await connectAfterRestart(false);
+    assert.deepEqual(await listBotSkills(without.connection), []);
+  });
 });

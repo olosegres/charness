@@ -6,7 +6,8 @@
  *   • `GET /api/info` — the version (the pin unless a test says otherwise);
  *   • `POST /api/session`, `GET /api/session?directory=&parentID=`, `GET /api/session/:id`, `GET /api/session/active`;
  *   • `POST /api/session/:id/prompt` (the item waits in the inbox until a test delivers it), `GET …/inbox`,
- *     `POST …/interrupt`, `GET …/permission`, `POST …/permission/:r/reply`;
+ *     `POST …/interrupt`, `GET …/permission`, `POST …/permission/:r/reply`, `PUT …/environment`;
+ *   • `GET /api/mcp`, `PUT /api/experimental/mcp/:server` — the tool servers added to a folder at runtime;
  *   • `GET /api/model` — the catalog, for the folder of `location[directory]` or the server's own;
  *   • `GET /api/event` — the stream, its `server.connected` frame and whatever a test emits.
  *
@@ -45,6 +46,11 @@ export interface FakeOpenCodeV2InboxItem {
   resume: boolean;
 }
 
+export interface FakeOpenCodeV2ToolServer {
+  config: Record<string, unknown>;
+  status: string;
+}
+
 export interface FakeOpenCodeV2Request {
   method: string;
   path: string;
@@ -70,6 +76,12 @@ export interface FakeOpenCodeV2Server {
   readonly activeSessionIds: Set<string>;
   /** The permissions a session waits for, by session id. */
   readonly permissions: Map<string, Array<{ id: string; action: string }>>;
+  /** The tool servers added at runtime: folder → name → server. */
+  readonly toolServers: Map<string, Map<string, FakeOpenCodeV2ToolServer>>;
+  /** What a tool server added from now on reports (`connected` unless a test says otherwise). */
+  setToolServerStatus(status: string): void;
+  /** The shell environment each session was given, by session id. */
+  readonly environments: Map<string, Record<string, unknown>>;
   /** Keep the answers of the prompts from now on; the returned function sends them. */
   holdPrompts(): () => void;
   /** End every open event stream, as a dropped connection does. */
@@ -113,6 +125,9 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   const activeSessionIds = new Set<string>();
   const permissions = new Map<string, Array<{ id: string; action: string }>>();
   let heldPrompts: Array<() => void> | null = null;
+  const toolServers = new Map<string, Map<string, FakeOpenCodeV2ToolServer>>();
+  let toolServerStatus = 'connected';
+  const environments = new Map<string, Record<string, unknown>>();
   let url = '';
 
   const answerJson = (response: http.ServerResponse, status: number, body: unknown) => {
@@ -189,6 +204,15 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     if (!sessions.some((entry) => entry.id === sessionId)) {
       answerError(response, 404, 'SessionNotFoundError', `Session not found: ${sessionId}`);
     } else if (method === 'POST' && rest === 'prompt') handlePrompt(response, sessionId, body);
+    else if (method === 'PUT' && rest === 'environment') {
+      const variables: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, 'variables') : undefined;
+      if (typeof variables !== 'object' || variables === null) answerError(response, 400, 'InvalidRequestError', 'variables are required');
+      else {
+        environments.set(sessionId, { ...variables });
+        response.writeHead(204);
+        response.end();
+      }
+    }
     else if (method === 'GET' && rest === 'inbox') answerJson(response, 200, { data: inbox.filter((item) => item.sessionID === sessionId) });
     else if (method === 'POST' && rest === 'interrupt') answerJson(response, 200, { interrupted: activeSessionIds.has(sessionId) });
     else if (method === 'GET' && rest === 'permission') {
@@ -224,6 +248,22 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       return;
     }
     if (route === 'GET /api/model') return handleModels(response, query);
+    if (route === 'GET /api/mcp') {
+      const listed = [...(toolServers.get(query['location[directory]'] ?? '') ?? [])].map(([name, server]) => ({ name, status: { status: server.status } }));
+      return answerJson(response, 200, { location: { directory: query['location[directory]'] }, data: listed });
+    }
+    const toolServerRoute = /^PUT \/api\/experimental\/mcp\/([^/]+)$/.exec(route);
+    if (toolServerRoute) {
+      const config: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, 'config') : undefined;
+      if (typeof config !== 'object' || config === null) return answerError(response, 400, 'InvalidRequestError', 'config is required');
+      const directory = query['location[directory]'] ?? '';
+      const servers = toolServers.get(directory) ?? new Map<string, FakeOpenCodeV2ToolServer>();
+      servers.set(toolServerRoute[1], { config: { ...config }, status: toolServerStatus });
+      toolServers.set(directory, servers);
+      response.writeHead(204);
+      response.end();
+      return;
+    }
     if (route === 'POST /api/session') return handleCreateSession(response, body);
     if (route === 'GET /api/session/active') {
       return answerJson(response, 200, { data: Object.fromEntries([...activeSessionIds].map((id) => [id, { type: 'running' }])) });
@@ -264,6 +304,11 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     inbox,
     activeSessionIds,
     permissions,
+    toolServers,
+    setToolServerStatus: (status) => {
+      toolServerStatus = status;
+    },
+    environments,
     holdPrompts: () => {
       const held: Array<() => void> = [];
       heldPrompts = held;
