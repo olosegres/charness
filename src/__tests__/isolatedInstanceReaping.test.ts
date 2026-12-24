@@ -22,6 +22,7 @@ import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { fakeClaudeLogFileNames } from './jiraE2e/fakeClaudeContract';
 import {
+  checkIsIsolatedInstanceOwnerAlive,
   checkIsProcessRunning,
   createIsolatedInstanceLayout,
   fakeClaudePath,
@@ -127,16 +128,24 @@ function listRunningProcessesWithHome(home: string): number[] {
   });
 }
 
-/** End what killed runs of this file left: no later run shares their prefix, so the sweep of the instances' own prefix never would. */
+/**
+ * End what killed runs of this file left: no later run shares their prefix, so the sweep of the instances' own prefix never would.
+ * The temp folder may be shared with another account, whose folders are not ours to touch; a folder that cannot be removed is left.
+ */
 function removeLeftoversOfKilledRuns(): void {
   for (const entry of fs.readdirSync(os.tmpdir(), { withFileTypes: true })) {
     if (!entry.isDirectory() || !entry.name.startsWith(prefixOfAllRuns)) continue;
     const testRoot = path.join(os.tmpdir(), entry.name);
     const stat = fs.statSync(testRoot, { throwIfNoEntry: false });
-    if (stat === undefined || Date.now() - stat.mtimeMs < leftoverMinAgeMs) continue;
+    if (stat === undefined || stat.uid !== process.getuid?.() || Date.now() - stat.mtimeMs < leftoverMinAgeMs) continue;
     const owner = readIsolatedInstanceOwner(testRoot);
-    if (owner === null) fs.rmSync(testRoot, { recursive: true, force: true });
-    else removeDeadIsolatedInstanceSync(testRoot, owner);
+    if (owner !== null && checkIsIsolatedInstanceOwnerAlive(owner)) continue;
+    try {
+      if (owner === null) fs.rmSync(testRoot, { recursive: true, force: true });
+      else removeDeadIsolatedInstanceSync(testRoot, owner);
+    } catch (error) {
+      console.warn(`the leftover ${testRoot} was not removed:`, error instanceof Error ? error.message : error);
+    }
   }
 }
 
@@ -180,6 +189,24 @@ describe('a private tmux server of a process-level test never outlives the test'
     assert.ok(!fs.existsSync(dead.testRoot), 'the dead instance\'s folder is gone');
     assert.ok(fs.existsSync(path.join(live.testRoot, isolatedInstanceOwnerFileName)), 'the live instance is untouched');
     assert.deepEqual(readIsolatedInstanceOwner(otherRunRoot), otherRunOwner, 'the dead instance of another run is untouched');
+  });
+
+  it('the clean-up of old leftovers ends a dead one, leaves one whose run still goes on, and does not fail over a folder it cannot remove', () => {
+    const dead = createStaleLayout({ pid: gonePid, startTicks: 1 }, false);
+    const live = createStaleLayout({ pid: process.pid, startTicks: getOwnStartTicks() }, false);
+    const locked = createStaleLayout({ pid: gonePid, startTicks: 1 }, false);
+    const longAgo = new Date(Date.now() - 2 * leftoverMinAgeMs);
+    for (const { testRoot } of [dead, live, locked]) fs.utimesSync(testRoot, longAgo, longAgo);
+    // Unreadable, as a folder of another account is: neither its owner record nor its content can be reached.
+    fs.chmodSync(locked.testRoot, 0o000);
+    try {
+      removeLeftoversOfKilledRuns();
+    } finally {
+      if (fs.existsSync(locked.testRoot)) fs.chmodSync(locked.testRoot, 0o700);
+      fs.rmSync(locked.testRoot, { recursive: true, force: true });
+    }
+    assert.ok(!fs.existsSync(dead.testRoot), 'the dead one is gone');
+    assert.ok(fs.existsSync(path.join(live.testRoot, isolatedInstanceOwnerFileName)), 'the live one is untouched');
   });
 
   it('a layout owned by a reused pid (same pid, another start time) counts as dead', () => {
