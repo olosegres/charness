@@ -304,20 +304,23 @@ describe('the summarizer of large reads and pages', { skip: binary.skipReason, t
 
   test('a cheap model that does not answer in time: the call to the provider is ended, not left running', async () => {
     const timeout = 'summaryTimeoutMs = 60_000';
-    const impatient = folder.install({ 'summarizeText.js': (shipped) => {
-      assert.ok(shipped.includes(timeout));
-      return shipped.replace(timeout, 'summaryTimeoutMs = 1_000');
-    } });
-    await waitForPing(server, server.projects[0], (ping) => ping.build === impatient.buildHash);
-    answerGeneration = () => ({ kind: 'hang', text: 'SUMMARY: it goes on' });
-    const { output, generations } = await callTool(await createSummarySession(), 'read', { path: 'big.md', intent: 'the launch code' });
-    assert.equal(generations.length, 1);
-    assert.ok(output.startsWith(`[No summary of big.md (${summaryModelId} did not answer within 1 s)`), output.slice(0, 300));
-    const deadline = Date.now() + 5000;
-    while (model.hangingCount() > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(model.hangingCount(), 0);
-    const shipped = folder.install();
-    await waitForPing(server, server.projects[0], (ping) => ping.build === shipped.buildHash);
+    try {
+      const impatient = folder.install({ 'summarizeText.js': (shipped) => {
+        assert.ok(shipped.includes(timeout));
+        return shipped.replace(timeout, 'summaryTimeoutMs = 1_000');
+      } });
+      await waitForPing(server, server.projects[0], (ping) => ping.build === impatient.buildHash);
+      answerGeneration = () => ({ kind: 'hang', text: 'SUMMARY: it goes on' });
+      const { output, generations } = await callTool(await createSummarySession(), 'read', { path: 'big.md', intent: 'the launch code' });
+      assert.equal(generations.length, 1);
+      assert.ok(output.startsWith(`[No summary of big.md (${summaryModelId} did not answer within 1 s)`), output.slice(0, 300));
+      const deadline = Date.now() + 5000;
+      while (model.hangingCount() > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(model.hangingCount(), 0);
+    } finally {
+      const shipped = folder.install();
+      await waitForPing(server, server.projects[0], (ping) => ping.build === shipped.buildHash);
+    }
   });
 
   test('a session whose provider has no summary model gets the built-in result', async () => {
