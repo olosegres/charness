@@ -1116,9 +1116,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   async checkIsWedgedOnQuestion(key: SessionKey): Promise<boolean> {
     const session = this.sessions.get(keyToString(key));
     // Only a turn under way waits on a question; after a gap in the stream the next reading of the forms shows it itself.
-    if (!session || session.isResyncDue || !(session.isExecutionRunning || session.subagents.count > 0)) return false;
+    if (!session || session.isResyncDue || !session.isExecutionRunning) return false;
     try {
-      return (await this.readOwnQuestions(session)).length > 0;
+      const questions = await this.readOwnQuestions(session);
+      // A sub-agent's holds only the sub-agent: stopping this turn would not close it.
+      return questions.some((question) => question.formSessionId === session.sessionId);
     } catch (error) {
       console.warn('[OpenCode 2] the check for a waiting question failed:', error instanceof Error ? error.message : error);
       return false;

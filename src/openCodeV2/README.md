@@ -166,7 +166,8 @@ Modules ready for a later part, not wired yet:
   bot's text (the agent reads it). The forms are read with every other check after a gap: one not shown yet is shown, one the
   server no longer holds is told to the bot (`questionLost`, which closes its message). A question the bot closed is skipped by
   later readings, its close maybe still on the way. Reading the questions waits behind no other call: a person's message waits
-  for that read (`checkIsWedgedOnQuestion`).
+  for that read (`checkIsWedgedOnQuestion`), which counts only a question of the conversation's own session: stopping its turn would
+  not close a sub-agent's.
 - **Closing a form that failed.** An answer or a cancel goes again after a connection error; a repeat of an answer that was taken
   reads the form's state and is no failure. An answer the server did not take is told and the question asked again. A cancel is made
   again after 1 s, 2 s, … 60 s until the server has the form closed, its line posted once: the asker waits for it.

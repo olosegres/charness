@@ -397,6 +397,18 @@ describe('the built-in question on OpenCode 2', () => {
     assert.deepEqual(seen.errors, []);
   });
 
+  test('a sub-agent\'s question does not block the conversation\'s own turn, a question of its own does', async () => {
+    const heard = createAsking();
+    const sessionId = await startWork();
+    runSubagent(sessionId, 'ses_child1');
+    askQuestion('ses_child1', [lexerField]);
+    await waitForQuestion(heard);
+    assert.equal(await adapter.checkIsWedgedOnQuestion?.(key), false);
+    askQuestion(sessionId, [targetsField]);
+    await waitForQuestion(heard, 2);
+    assert.equal(await adapter.checkIsWedgedOnQuestion?.(key), true);
+  });
+
   test('a question with a field the bot cannot read is cancelled with the line, never shown without it', async () => {
     const heard = createAsking();
     const sessionId = await startWork();
