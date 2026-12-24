@@ -8,6 +8,8 @@
  *     typed meanwhile goes to the same conversation
  *   → the provider refuses a history that ends on the model's turn: one line and the bot's "continue"; the same refusal again
  *     ends in the give-up line, with no third prompt
+ *   → a session that takes a message and answers nothing: the message is sent again, then into a fork, then into a new
+ *     conversation, then the topic is told
  *
  * Nothing leaves the machine.
  */
@@ -132,5 +134,28 @@ describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot AP
 
     assert.deepEqual(listSentLines(busyThreadId, callsBefore), [giveUpLine]);
     assert.equal(countPrompts(continueNudge), 1);
+  });
+
+  it('a session that answers nothing: the message goes again, then into a fork, then into a new conversation, then the topic is told', async () => {
+    const sessionIds = [await flow.beginTurn(idleThreadId, 'SILENT-1 are you there')];
+    for (let attempt = 2; attempt <= 4; attempt += 1) {
+      // Taken in, and the turn ends with no step of the model's.
+      await flow.endTurn(sessionIds[sessionIds.length - 1]);
+      await flow.waitFor(`attempt ${attempt} to reach a conversation`, () => countPrompts('SILENT-1') === attempt);
+      const prompt = flow.listPrompts().filter((candidate) => candidate.text.includes('SILENT-1'))[attempt - 1];
+      sessionIds.push(prompt.sessionId);
+      flow.deliver(prompt.sessionId, 'SILENT-1');
+    }
+    await flow.endTurn(sessionIds[3]);
+    await idle.waitForMessage('the line that nothing answers', (message) => message.text.includes(enDict['agent.no_response']));
+
+    const [first, again, forked, restarted] = sessionIds;
+    assert.equal(first, idleSessionId);
+    assert.equal(again, first, 'the first try is in the same conversation');
+    assert.ok(flow.fake.requests.some((request) => request.method === 'POST' && request.path === `/api/session/${first}/fork`));
+    assert.equal(new Set([first, forked, restarted]).size, 3, 'then a fork, then a new conversation');
+    assert.equal(countPrompts('SILENT-1'), 4, 'and no fifth try');
+    const shown = idle.listMessages().map((message) => message.text).join('\n');
+    for (const line of [enDict['agent.session_recovering'], enDict['agent.session_restarting']]) assert.ok(shown.includes(line), line);
   });
 });
