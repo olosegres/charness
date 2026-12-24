@@ -7,7 +7,8 @@
  * bot asked for them.
  *
  * What was sent is saved for the topic before its POST (`promptStore.ts`). Events can be missed (a dropped stream, a restarted
- * server or bot), so then each saved input is checked against the server, before any new prompt goes out (`promptTracking.ts`).
+ * server or bot), so then the history gives the topic the texts it missed, and each saved input is checked against the server,
+ * before any new prompt goes out (`promptTracking.ts`).
  *
  * A member that is not built yet is an optional one and absent, which the bot already handles.
  */
@@ -39,7 +40,15 @@ import { checkIsOpenCodeV2Error, type OpenCodeV2Client, type OpenCodeV2Message, 
 import { getFirstOpenCodeV2CallTokens, getOpenCodeV2ContextUsedTokens } from './contextTokens';
 import { classifyOpenCodeV2Event, type OpenCodeV2BotEvent, type OpenCodeV2StructuredError } from './events';
 import { OpenCodeV2EventStream } from './eventStream';
-import { buildOpenCodeV2Recap, getLatestOpenCodeV2Answer, getOpenCodeV2CompactionSummary, getOpenCodeV2Turns } from './history';
+import {
+  buildOpenCodeV2Recap,
+  getLatestOpenCodeV2Answer,
+  getOpenCodeV2CompactionSummary,
+  getOpenCodeV2MissedMessages,
+  getOpenCodeV2SucceededTools,
+  getOpenCodeV2Turns,
+  getOpenCodeV2WholeTexts,
+} from './history';
 import { OpenCodeV2MidTurnWatch } from './midTurnWatch';
 import { buildOpenCodeV2ModelRef, findOpenCodeV2Model, getOpenCodeV2ModelLabel, getOpenCodeV2ModelStamp } from './modelChoice';
 import { createOpenCodeV2Server, OpenCodeV2ServerRefusedError, type OpenCodeV2Connection, type OpenCodeV2Server } from './openCodeV2Server';
@@ -97,6 +106,8 @@ interface OpenCodeV2Session {
   inputs: OpenCodeV2SessionInputs;
   /** Events may have been missed since the saved inputs were last checked against the server. */
   isResyncDue: boolean;
+  /** What the history holds is known to have reached the topic up to the newest message seen, so what follows it was missed. */
+  isHistorySeen: boolean;
   /** Its sub-agents' sessions that run now. */
   busyChildIds: Set<string>;
   /** While the server is asked what runs: the sessions (its own, its sub-agents') whose execution started or ended meanwhile. */
@@ -211,7 +222,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         const { id } = await client.createSession({ directory: workDir, ...(model ? { model } : {}) });
         console.log(`[OpenCode 2] started session ${id} for ${conversation} in ${workDir}`);
         this.promptStore.remove(key);
-        this.sessions.set(conversation, { ...this.createSession(key, id, workDir, model), isAutoNamePending: true });
+        this.sessions.set(conversation, { ...this.createSession(key, id, workDir, model), isAutoNamePending: true, isHistorySeen: true });
       } finally {
         this.startingCount -= 1;
         this.closeEventStreamWhenUnused();
@@ -593,6 +604,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       isExecutionRunning: false,
       inputs,
       isResyncDue: false,
+      isHistorySeen: false,
       busyChildIds: new Set(),
       changedDuringResync: null,
       midTurnWatch: new OpenCodeV2MidTurnWatch(),
@@ -702,6 +714,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       case 'stepStarted':
         if (isChild) return;
         session.inputs.markStepStarted();
+        session.renderer.noteMessage(event.assistantMessageId);
         session.midTurnWatch.noteStepStarted(event.assistantMessageId);
         if (event.model) this.handleModelObserved(session, getOpenCodeV2ModelLabel(event.model));
         return;
@@ -832,10 +845,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       for (const child of children) this.noteLineage(child.id, session.sessionId);
       inboxIds = new Set((await client.listInbox(session.sessionId)).map((item) => item.id));
       running = await client.getActiveSessions();
+      const messages = await client.listMessages(session.sessionId, { limit: historyPageSize }, historyPageSize);
       if (!session.isActive) return;
+      this.showMissedMessages(session, messages);
       const childIds = new Set([...children.map((child) => child.id), ...session.busyChildIds]);
       session.busyChildIds = new Set([...childIds].filter((childId) => (changed.has(childId) ? session.busyChildIds.has(childId) : childId in running)));
       if (!changed.has(session.sessionId)) this.takeRunningState(session, session.sessionId in running);
+      // What came from the history for a turn that is over goes out as its last words.
+      if (!session.isExecutionRunning) session.renderer.endTurn();
     } catch (error) {
       // Still to be read: the next prompt tries again.
       session.isResyncDue = true;
@@ -850,6 +867,33 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       for (const permission of permissions) await client.allowPermission(sessionId, permission.id);
     }
     await this.reconcileInputs(client, session, inboxIds, session.sessionId in running);
+  }
+
+  /**
+   * What the topic missed of the history (newest first): the texts, and the sends the mid-turn watch counts. On coming back to
+   * a conversation nothing is posted, only noted as seen: the recap tells what was missed.
+   */
+  private showMissedMessages(session: OpenCodeV2Session, messages: readonly OpenCodeV2Message[]): void {
+    const { renderer, midTurnWatch } = session;
+    if (!session.isHistorySeen) {
+      for (const message of [...messages].reverse()) {
+        const shown = renderer.noteMessage(message.id);
+        for (const text of getOpenCodeV2WholeTexts(message)) shown.add(text);
+      }
+      session.isHistorySeen = true;
+      return;
+    }
+    for (const message of getOpenCodeV2MissedMessages(messages, (messageId) => renderer.checkIsSeen(messageId))) {
+      if (message.type === 'user') midTurnWatch.noteDelivered(message.id);
+      if (message.type !== 'assistant') continue;
+      // A step seen by its events was counted then.
+      if (!renderer.checkIsSeen(message.id)) midTurnWatch.noteStepStarted(message.id);
+      for (const tool of getOpenCodeV2SucceededTools(message)) {
+        midTurnWatch.noteToolStarted(tool.callId, tool.name);
+        midTurnWatch.noteToolSucceeded(tool.callId, message.id);
+      }
+      renderer.showStoredTexts(message.id, getOpenCodeV2WholeTexts(message));
+    }
   }
 
   /** The server's answers about the saved inputs, the inbox and whether the session runs read before. */

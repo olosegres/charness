@@ -16,6 +16,8 @@ Built, on an instance with the activation file:
 - The bot's stream drops in the middle of an answer or a thought: no word of it is lost or shown twice, its rest comes in one piece
   when it ends. The bot restarts there: the new one posts it whole when it ends, below the first words the old one had shown, which
   the topic so reads twice. What follows streams as usual. One that also ended meanwhile is not shown yet.
+- What the agent wrote while the stream was down (a whole turn, or a text of one that goes on) is posted when the stream is
+  back, each text once; a send it made then counts, so no reminder follows it.
 - Two topics of one folder have a conversation each.
 - The agent has the bot's send tools and scheduler by name, also after a server restart and an hour of silence. A tool server that
   does not connect holds a message back for 10 s at most: one wait for all topics of the folder. An Esc sent behind such a message
@@ -64,7 +66,7 @@ Modules ready for the next parts, not wired yet:
 | `openCodeV2Adapter.ts` | The `AgentAdapter` (name `opencode`, label `OpenCode`), kept thin. A member that is not built yet is an optional one and absent. |
 | `eventStream.ts` | The one `GET /api/event` subscription of all topics: reconnects, takes a socket silent past the heartbeat as dead. No replay: after a reconnect the adapter asks what runs, what waits and what is asked; an event that comes meanwhile is newer than those answers and wins. |
 | `events.ts` | One raw frame → one event the adapter acts on, and its session. |
-| `turnRenderer.ts` | One topic's events → `output`, `status`, `thinking`, `toolResult`; batched and worded as OpenCode 1 (`../utils/openCodeRenderRules.ts`, `../utils/openCodeErrorText.ts`). |
+| `turnRenderer.ts` | One topic's events → `output`, `status`, `thinking`, `toolResult`; batched and worded as OpenCode 1 (`../utils/openCodeRenderRules.ts`, `../utils/openCodeErrorText.ts`). It remembers what it showed of each message, so the history fills a gap without a repeat. |
 | `botToolServer.ts` | The bot's tool server in a folder, looked at before every prompt. |
 | `sessionInputs.ts` | What the bot sent into one session and whose turn has not ended. |
 | `promptStore.ts` | Those records on disk (`DATA_DIR/opencode2/prompts/`, one file per topic, mode 0600). |

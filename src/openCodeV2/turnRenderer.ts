@@ -8,7 +8,8 @@
  *     stream dropped (from its start, when that was not seen) it is held, and its end, which carries it whole, brings the rest;
  *   • reasoning: live frames, then one `done` at the first text, tool call or step end;
  *   • a tool: `🔄` when its input starts, `🔧` when it is called, `✅` / `❌` at its end, its output once;
- *   • a sub-agent: its text and tool lines only under `/subagent full`, its reasoning never.
+ *   • a sub-agent: its text and tool lines only under `/subagent full`, its reasoning never;
+ *   • a message whose events were missed: its whole texts that are not shown yet come from the history (`showStoredTexts`).
  */
 
 import * as path from 'node:path';
@@ -27,6 +28,8 @@ const executeToolName = 'execute';
 const toolSummaryMaxLength = 80;
 /** What a title that was cut ends with (`getShortenedText`). */
 const cutTitleEnd = '…';
+/** Of how many messages what was shown is remembered: more than one read of the history holds. */
+const seenMessagesMax = 500;
 
 export interface OpenCodeV2TurnRendererOptions {
   /** The session's folder: a tool's path inside it is shown relative to it. */
@@ -52,6 +55,8 @@ interface ResponseBuffer {
 interface OpenPart {
   /** The sub-agent that writes it; `null` for the conversation itself. */
   childId: string | null;
+  messageId: string;
+  kind: 'text' | 'reasoning';
   /** Its words so far, with none missing before them. */
   received: string;
   /** Some of its words were missed: the next ones wait for its end. */
@@ -70,9 +75,12 @@ function createResponseBuffer(): ResponseBuffer {
 
 type PartEvent = Extract<OpenCodeV2BotEvent, { kind: 'textStarted' | 'textDelta' | 'textEnded' | 'reasoningStarted' | 'reasoningDelta' | 'reasoningEnded' }>;
 
+function getPartKind(event: PartEvent): OpenPart['kind'] {
+  return event.kind.startsWith('text') ? 'text' : 'reasoning';
+}
+
 function getPartKey(event: PartEvent): string {
-  const kind = event.kind.startsWith('text') ? 'text' : 'reasoning';
-  return `${event.sessionId}:${event.assistantMessageId}:${kind}:${event.ordinal}`;
+  return `${event.sessionId}:${event.assistantMessageId}:${getPartKind(event)}:${event.ordinal}`;
 }
 
 function deleteEntries<TEntry>(entries: Map<string, TEntry>, checkIsDeleted: (entry: TEntry) => boolean): void {
@@ -116,6 +124,8 @@ export class OpenCodeV2TurnRenderer {
   /** The parts whose start was seen and end was not, by {@link getPartKey}. */
   private readonly openParts = new Map<string, OpenPart>();
   private readonly toolCalls = new Map<string, ToolCall>();
+  /** The conversation's own messages this process has seen, each with its texts already shown whole. */
+  private readonly seenMessages = new Map<string, Set<string>>();
   private reasoningText = '';
   private reasoningStartedAt: number | null = null;
   private reasoningTimer: NodeJS.Timeout | null = null;
@@ -179,6 +189,39 @@ export class OpenCodeV2TurnRenderer {
         return;
       default:
         return;
+    }
+  }
+
+  checkIsSeen(messageId: string): boolean {
+    return this.seenMessages.has(messageId);
+  }
+
+  /** @description A message of the conversation began, or is known from the history; returns its texts shown whole. */
+  noteMessage(messageId: string): Set<string> {
+    let shown = this.seenMessages.get(messageId);
+    if (!shown) {
+      shown = new Set();
+      this.seenMessages.set(messageId, shown);
+      const [oldest] = this.seenMessages.keys();
+      if (this.seenMessages.size > seenMessagesMax) this.seenMessages.delete(oldest);
+    }
+    return shown;
+  }
+
+  /** @description What of a stored message's whole texts the topic has not got yet goes out. */
+  showStoredTexts(messageId: string, texts: readonly string[]): void {
+    const shown = this.noteMessage(messageId);
+    for (const text of texts) {
+      if (shown.has(text)) continue;
+      // A part cut by the gap showed its first words.
+      const part = [...this.openParts.values()].find((open) => open.messageId === messageId && open.kind === 'text' && open.received && text.startsWith(open.received));
+      const rest = text.slice(part?.received.length ?? 0);
+      if (part) {
+        part.received = text;
+        part.isHeld = true;
+      }
+      shown.add(text);
+      if (rest) this.addText(this.response, messageId, rest, false);
     }
   }
 
@@ -248,7 +291,7 @@ export class OpenCodeV2TurnRenderer {
     switch (event.kind) {
       case 'textStarted':
       case 'reasoningStarted':
-        this.openParts.set(partKey, { childId, received: '', isHeld: false });
+        this.openParts.set(partKey, { childId, messageId: event.assistantMessageId, kind: getPartKind(event), received: '', isHeld: false });
         return '';
       case 'textDelta':
       case 'reasoningDelta':
@@ -260,7 +303,14 @@ export class OpenCodeV2TurnRenderer {
       case 'reasoningEnded': {
         this.openParts.delete(partKey);
         const received = part?.received ?? '';
-        return isShown ? event.text.slice(getCommonPrefixLength(received, event.text)) : '';
+        if (!isShown) return '';
+        if (event.kind === 'textEnded' && childId === null) {
+          const shown = this.noteMessage(event.assistantMessageId);
+          // Already brought from the history.
+          if (shown.has(event.text)) return '';
+          shown.add(event.text);
+        }
+        return event.text.slice(getCommonPrefixLength(received, event.text));
       }
     }
   }

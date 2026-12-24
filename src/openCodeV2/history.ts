@@ -18,6 +18,38 @@ function getMessageText(message: OpenCodeV2Message): string {
     .join('\n\n');
 }
 
+/**
+ * @description The messages a topic may have missed in a gap of the events, oldest first: everything from the newest message
+ * whose events were seen (it may have gone on since) to the newest one. With none seen, all of them.
+ */
+export function getOpenCodeV2MissedMessages(messages: readonly OpenCodeV2Message[], checkIsSeen: (messageId: string) => boolean): OpenCodeV2Message[] {
+  const seenIndex = messages.findIndex((message) => checkIsSeen(message.id));
+  return messages.slice(0, seenIndex < 0 ? messages.length : seenIndex + 1).reverse();
+}
+
+/**
+ * @description The texts of an assistant message that are whole: all of them once the message has ended, and of one still
+ * written those something already follows.
+ */
+export function getOpenCodeV2WholeTexts(message: OpenCodeV2Message): string[] {
+  if (message.type !== 'assistant' || !Array.isArray(message.content)) return [];
+  const { content } = message;
+  const isEnded = typeof message.finish === 'string';
+  return content.flatMap((part: unknown, index) => {
+    const isWhole = isEnded || index < content.length - 1;
+    return isWhole && checkIsRecord(part) && part.type === 'text' && typeof part.text === 'string' && part.text ? [part.text] : [];
+  });
+}
+
+/** @description The tool calls of an assistant message that succeeded. */
+export function getOpenCodeV2SucceededTools(message: OpenCodeV2Message): Array<{ callId: string; name: string }> {
+  if (message.type !== 'assistant' || !Array.isArray(message.content)) return [];
+  return message.content.flatMap((part: unknown) => {
+    if (!checkIsRecord(part) || part.type !== 'tool' || !checkIsRecord(part.state) || part.state.status !== 'completed') return [];
+    return typeof part.id === 'string' && typeof part.name === 'string' ? [{ callId: part.id, name: part.name }] : [];
+  });
+}
+
 /** The last `limit` things said, oldest first. */
 export function getOpenCodeV2Turns(messages: readonly OpenCodeV2Message[], limit: number): RecentTurn[] {
   const turns = messages.flatMap((message): RecentTurn[] => {

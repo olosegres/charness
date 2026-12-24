@@ -1152,4 +1152,88 @@ describe('a turn on OpenCode 2', () => {
     const paths = fake.requests.slice(before).map((request) => `${request.method} ${request.path.split('/').at(-1)}`);
     assert.ok(paths.indexOf('GET inbox') >= 0 && paths.indexOf('GET inbox') < paths.indexOf('POST prompt'), paths.join(', '));
   });
+
+  // — Output missed while the stream was down —
+
+  const assistant = (id: string, content: unknown[], finish: string | null = 'stop') => ({
+    id,
+    type: 'assistant',
+    content,
+    ...(finish === null ? {} : { finish }),
+    time: { created: Date.now() },
+  });
+  const textPart = (text: string) => ({ type: 'text', text });
+  const store = (sessionId: string, ...messages: Array<Record<string, unknown>>) => fake.messages.set(sessionId, [...(fake.messages.get(sessionId) ?? []), ...messages]);
+  const getTexts = () => seen.outputs.map((output) => output.text);
+
+  /** One whole turn the topic saw: its step, its words, and the same words in the history. */
+  async function runSeenTurn(sessionId: string): Promise<void> {
+    adapter.sendInput(key, 'before');
+    await deliver(sessionId, 'before');
+    step(sessionId, 'msg_seen', 'session.step.started');
+    say(sessionId, 'msg_seen', 'old words');
+    step(sessionId, 'msg_seen', 'session.text.ended', { ordinal: 0, text: 'old words' });
+    store(sessionId, assistant('msg_seen', [textPart('old words')]));
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+  }
+
+  async function reconnectAndSettle(sessionId: string): Promise<void> {
+    await reconnect(sessionId);
+    await sleep(quietMs);
+  }
+
+  test('a turn that ran whole while the stream was down is posted once, text by text', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    await runSeenTurn(sessionId);
+    store(sessionId, assistant('msg_missed1', [textPart('the report came'), { type: 'tool', id: 'call_1', name: 'read', state: { status: 'completed' } }], 'tool-calls'), assistant('msg_missed2', [textPart('all done')]), idle('msg_end', 'succeeded'));
+    await reconnectAndSettle(sessionId);
+    assert.deepEqual(getTexts(), ['old words', 'the report came', 'all done']);
+    assert.equal(seen.outputs.at(-1)?.meta.isFinal, true);
+    await reconnectAndSettle(sessionId);
+    assert.equal(getTexts().length, 3, 'a second read posts nothing');
+  });
+
+  test('a text cut by the gap gets its rest, and one the turn still writes waits for its end', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'work');
+    await deliver(sessionId, 'work');
+    step(sessionId, 'msg_a1', 'session.step.started');
+    say(sessionId, 'msg_a1', 'the first ');
+    await waitUntil(() => seen.outputs.length === 1, 'the first words');
+    store(sessionId, assistant('msg_a1', [textPart('the first half and the rest')], 'tool-calls'), assistant('msg_a2', [textPart('between'), { type: 'tool', id: 'call_2', name: 'read', state: { status: 'running' } }], null), assistant('msg_a3', [textPart('still wri')], null));
+    await reconnectAndSettle(sessionId);
+    assert.deepEqual(getTexts(), ['the first ', 'half and the rest', 'between']);
+    assert.equal(seen.outputs[1].meta.isContinuation, true);
+    // Events of what the history already gave.
+    step(sessionId, 'msg_a1', 'session.text.ended', { ordinal: 0, text: 'the first half and the rest' });
+    step(sessionId, 'msg_a2', 'session.text.ended', { ordinal: 0, text: 'between' });
+    step(sessionId, 'msg_a3', 'session.text.ended', { ordinal: 0, text: 'still writing' });
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    assert.deepEqual(getTexts(), ['the first ', 'half and the rest', 'between', 'still writing']);
+  });
+
+  test('a send the watched message got while the stream was down brings no reminder', async () => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    await takeWatchedMessageIn(sessionId);
+    const watched = fake.inbox.splice(0, 1)[0];
+    store(sessionId, userMessage(watched.id, watched.text), assistant('msg_answer', [{ type: 'tool', id: 'call_gap', name: `${botToolServerName}_send_messages_to_user`, state: { status: 'completed' } }], 'tool-calls'));
+    await reconnectAndSettle(sessionId);
+    assert.equal(await countReminders(sessionId), 0);
+  });
+
+  test('coming back to a conversation posts none of its history, also after the next dropped stream', async () => {
+    const sessionId = await resumeWith(() => [], (id) => {
+      store(id, userMessage('msg_old_question', 'q'), assistant('msg_old_answer', [textPart('an old answer')]), idle('msg_old_end', 'succeeded'));
+    });
+    await sleep(quietMs);
+    assert.deepEqual(getTexts(), []);
+    store(sessionId, assistant('msg_new_answer', [textPart('a new answer')]), idle('msg_new_end', 'succeeded'));
+    await reconnectAndSettle(sessionId);
+    assert.deepEqual(getTexts(), ['a new answer']);
+  });
 });
