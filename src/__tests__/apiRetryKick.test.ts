@@ -717,7 +717,12 @@ describe('the bot wires the kick and the restore, and keeps the saved record mea
   });
 
   it('what it hands over is the nudge, or the open request\'s prompt the agent never took in — only for a limit wait (R21)', () => {
-    assert.match(kickPorts, /getResumeMessage: \(key, retryKind\) => getLimitResumeMessage\(\{\n\s*continueNudge: t\('apiRetry\.continueNudge'\),\n\s*untakenRequestPrompts: retryKind === 'usageLimit'\n\s*\? getPromptsNotTakenIn\(requestLimitWaitAnswerDeps\?\.ledger\.listOpenRequestsOf\(key\) \?\? \[\]\)\n\s*: undefined,\n\s*\}\),/);
+    assert.match(kickPorts, /getResumeMessage: \(key, retryKind\) => getLimitResumeMessage\(\{\n\s*continueNudge: t\('apiRetry\.continueNudge'\),\n\s*untakenRequestPrompts: retryKind === 'usageLimit'\n\s*\? getRequestPromptsToPostAgain\(key\)\n\s*: undefined,\n\s*\}\),/);
+    // A prompt the backend still holds goes out with the nudge: posted again beside it, it would run twice. A backend that cannot say holds none.
+    const promptsToPostAgain = getFunction('function getRequestPromptsToPostAgain(');
+    assert.ok(promptsToPostAgain.includes('const openRequests = requestLimitWaitAnswerDeps?.ledger.listOpenRequestsOf(key) ?? [];'));
+    assert.ok(promptsToPostAgain.includes('return getPromptsNotTakenIn(openRequests.filter((request) => adapter.checkIsInputKept?.(key, request.id) !== true));'));
+    assert.equal(botSource.split('untakenRequestPrompts: getRequestPromptsToPostAgain(key)').length - 1, 2, 'so do the move to another account and the end of an account wait');
     assert.ok(kickPorts.includes('await requestWakeUpEngine?.trackContinuationTurn(key, options);'));
   });
 
