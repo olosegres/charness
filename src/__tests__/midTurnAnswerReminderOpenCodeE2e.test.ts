@@ -419,7 +419,7 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     await topic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
     const sessionId = getTopicSessionId();
     await sendPrompt('OC-24b show and explain');
-    const requestId = /\[Request (req_\w+)/.exec(fakeOpenCode.prompts.find((prompt) => prompt.text.includes('OC-24b'))?.text ?? '')?.[1];
+    const requestId = /\[Request (req_[A-Za-z0-9_-]+)/.exec(fakeOpenCode.prompts.find((prompt) => prompt.text.includes('OC-24b'))?.text ?? '')?.[1];
     assert.ok(requestId, 'the prompt carries a request header');
     fakeOpenCode.emitSessionBusy(sessionId);
 
