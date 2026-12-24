@@ -14,7 +14,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { openCodeAdapterName } from '../adapters/adapterNames';
 import { AgentBackendNoticeError } from '../adapters/backendUnavailableError';
-import { getAdapter, getOpenCodeProfileAdapter, setThreadAdapter } from '../adapters/createAdapter';
+import { getAdapter, getOpenCodeProfileAdapter, registerTopicFolderReader, setThreadAdapter } from '../adapters/createAdapter';
 import { createDisplayModes } from '../connectors/telegram/commands/displayModes';
 import { createModelProviders } from '../connectors/telegram/commands/modelProviders';
 import { t } from '../i18n';
@@ -86,6 +86,7 @@ describe('an instance moved to OpenCode 2', () => {
     // Before the first OpenCode adapter is made: the file is read once.
     writeActivation(getTestDataDir(), JSON.stringify({ gen: 'g1', pin: pinnedOpenCodeV2Version, externalUrl: fake.url }));
     harness = await createCommandHarness();
+    registerTopicFolderReader(() => folder);
     setThreadAdapter(harness.key, openCodeAdapterName);
     const modelProviders = createModelProviders({
       ...harness.core,
@@ -131,6 +132,13 @@ describe('an instance moved to OpenCode 2', () => {
     assert.ok(harness.getKeyboardLabels(picker).flat().includes('gpt-5.4'));
     assert.equal(fake.requests.filter((request) => request.path === '/api/model').at(-1)?.query['location[directory]'], folder);
     assert.deepEqual(fake.unhandled, []);
+  });
+
+  test('a model only the topic\'s folder has is picked before a start', async () => {
+    fake.setModels([{ providerID: 'openai', id: 'gpt-5.4' }, { providerID: 'project', id: 'own' }], folder);
+    await harness.runCommand('model', 'project/own');
+    assert.equal(getAdapter(openCodeAdapterName).getCurrentModel?.(harness.key), 'project/own');
+    fake.setModels([{ providerID: 'openai', id: 'gpt-5.4' }], folder);
   });
 
   test('/model and its buttons name a wrong server instead of «no models available»', async () => {

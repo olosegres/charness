@@ -1,8 +1,9 @@
 /**
  * @description Model and effort of the bot's OpenCode 2 backend on the REAL pinned binary, reached as an operator's own server:
  * a session runs the default model with the default effort as a variant the model offers, a `/model` and an `/effort` pick
- * reach the model request of the next prompt, an unknown name is not sent, and the context figures of `/status` and the idle
- * compaction are the server's own.
+ * reach the model request of the next prompt, an unknown name is not sent, a model only the topic's folder configures is picked
+ * before a start, the first answer after a pick is announced, and the context figures of `/status` and the idle compaction are the
+ * server's own.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -10,7 +11,10 @@
 
 import { after, before, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
+import type { SessionKey } from '../../sessionKey';
 import { resolveOpenCodeV2Binary } from './binary';
 import { startScriptedModel, type ScriptedModelServer, type ScriptedTurn } from './scriptedModel';
 import { scriptedModelId, scriptedProviderId, startOpenCodeV2Server, type OpenCodeV2Server } from './server';
@@ -19,6 +23,7 @@ const binary = resolveOpenCodeV2Binary();
 const turnTimeoutMs = 180_000;
 const waitStepMs = 50;
 const otherModelId = 'other-model';
+const folderOnlyModelId = 'folder-model';
 const variantHeader = 'x-scripted-variant';
 const contextLimit = 200_000;
 /** 40 of the 100 input tokens came from the cache. */
@@ -34,12 +39,14 @@ describe('model and effort of the OpenCode 2 backend on the real binary', { skip
   let server: OpenCodeV2Server;
   let adapter: OpenCodeV2Adapter;
   let folder: string;
+  const outputs: string[] = [];
 
   before(async () => {
     model = await startScriptedModel();
     server = await startOpenCodeV2Server({
       binaryPath: binary.binaryPath ?? '',
       model,
+      projects: ['project', 'configured'],
       config: {
         providers: {
           [scriptedProviderId]: {
@@ -56,6 +63,10 @@ describe('model and effort of the OpenCode 2 backend on the real binary', { skip
     });
     folder = server.projects[0];
     adapter = new OpenCodeV2Adapter({ externalUrl: server.baseUrl, env: { ...process.env, OPENCODE_PASSWORD: server.password } });
+    adapter.on('output', (_topic: SessionKey, text: string) => outputs.push(text));
+    // A model only this project's own config names.
+    const [, configuredFolder] = server.projects;
+    fs.writeFileSync(path.join(configuredFolder, 'opencode.json'), JSON.stringify({ providers: { [scriptedProviderId]: { models: { [folderOnlyModelId]: { name: 'Folder model' } } } } }));
     await adapter.startSession(key, folder);
   });
 
@@ -109,6 +120,7 @@ describe('model and effort of the OpenCode 2 backend on the real binary', { skip
     assert.equal(await adapter.setModel(key, 'other'), null);
     const onOther = await runTurn('three');
     assert.equal(onOther.body.model, otherModelId);
+    assert.deepEqual(outputs.filter((text) => text.startsWith('Model: ')), [`Model: ${scriptedProviderId}/${otherModelId}`]);
     // The server gives a model with no efforts configured its own list, so the pick holds and goes out as its setting.
     assert.ok((await adapter.getAvailableEffortLevels(key)).includes('high'));
     assert.deepEqual(await getSessionModel(), { providerID: scriptedProviderId, id: otherModelId, variant: 'high' });
@@ -117,5 +129,18 @@ describe('model and effort of the OpenCode 2 backend on the real binary', { skip
     // The first call is still the conversation's first: nothing was compacted.
     assert.equal(await adapter.getFirstCallContextTokens(key), 100);
     assert.deepEqual(model.unscripted, []);
+  });
+
+  test('a model only the topic\'s folder configures is picked before a start, and the conversation starts on it', async () => {
+    const configuredKey = { ...key, thread: '8' };
+    const label = `${scriptedProviderId}/${folderOnlyModelId}`;
+    const [, configuredFolder] = server.projects;
+    assert.equal(await adapter.setModel(configuredKey, label), `Model "${label}" not found. Use /model to see available models.`, 'without the folder it is unknown');
+    adapter.setTopicFolderReader((topic) => (topic.thread === configuredKey.thread ? configuredFolder : undefined));
+    assert.equal(await adapter.setModel(configuredKey, label), null);
+    await adapter.startSession(configuredKey, configuredFolder);
+    const response = await server.request<{ data: { model?: { id?: string } } }>('GET', `/api/session/${adapter.getOpenCodeSessionId(configuredKey)}`);
+    assert.equal(response.json?.data.model?.id, folderOnlyModelId);
+    await adapter.stopSessionAndWait(configuredKey);
   });
 });

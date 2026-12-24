@@ -18,6 +18,8 @@ import type { SessionKey } from '../sessionKey';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Model, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-model-'));
+/** A project whose own OpenCode config names a model. */
+const configuredFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-model-own-'));
 const password = 'pw';
 const waitStepMs = 10;
 const waitLimitMs = 5_000;
@@ -50,11 +52,12 @@ describe('model and effort on OpenCode 2', () => {
 
   before(async () => {
     fake = await startFakeOpenCodeV2Server({ password, models });
+    fake.setModels([...models, { providerID: 'project', id: 'own', variants: ['high'] }], configuredFolder);
   });
 
   after(async () => {
     await fake?.close();
-    fs.rmSync(folder, { recursive: true, force: true });
+    for (const directory of [folder, configuredFolder]) fs.rmSync(directory, { recursive: true, force: true });
   });
 
   afterEach(async () => {
@@ -128,6 +131,76 @@ describe('model and effort on OpenCode 2', () => {
     assert.equal(await adapter.getProspectiveModelLabel(key), 'openai/gpt-5.4-mini');
     const sessionId = await start();
     assert.equal(getServerModel(sessionId)?.id, 'gpt-5.4-mini');
+  });
+
+  test('before a start and after a stop, the models and efforts are those of the topic\'s folder', async () => {
+    createTopic();
+    adapter.setTopicFolderReader((topic) => (topic.thread === key.thread ? configuredFolder : undefined));
+    assert.equal(await adapter.setModel(key, 'project/own'), null, 'a model only this folder has');
+    assert.equal(await adapter.getProspectiveModelLabel(key), 'project/own');
+    assert.deepEqual(await adapter.getAvailableEffortLevels(key), ['high']);
+    assert.deepEqual(await adapter.setEffort(key, 'high'), { status: 'applied' });
+    await adapter.startSession(key, configuredFolder);
+    const sessionId = adapter.getOpenCodeSessionId(key) ?? '';
+    assert.deepEqual(getServerModel(sessionId), { providerID: 'project', id: 'own', variant: 'high' });
+    await adapter.stopSessionAndWait(key);
+    assert.deepEqual(await adapter.getAvailableEffortLevels(key), ['high']);
+  });
+
+  /** A turn's step of the session on `model`, as the server announces it. */
+  const beginStep = (sessionId: string, message: string, model: { providerID: string; id: string }) =>
+    fake.emit('session.step.started', { sessionID: sessionId, assistantMessageID: message, agent: 'build', model });
+  const mini = { providerID: 'openai', id: 'gpt-5.4-mini' };
+
+  test('after a `/model` pick the first answer on it is announced, once; an ordinary start announces nothing', async () => {
+    createTopic();
+    const sessionId = await start();
+    await send(sessionId, 'one');
+    beginStep(sessionId, 'msg_a1', defaultModel);
+    assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
+    // The turn under way still runs on the old one, and a sub-agent on its own.
+    beginStep(sessionId, 'msg_a2', defaultModel);
+    fake.emit('session.created', { sessionID: 'ses_child', parentID: sessionId, location: { directory: folder } });
+    beginStep('ses_child', 'msg_c1', mini);
+    await sleep(100);
+    assert.deepEqual(outputs, []);
+    await send(sessionId, 'two');
+    beginStep(sessionId, 'msg_a3', mini);
+    beginStep(sessionId, 'msg_a4', mini);
+    await waitUntil(() => outputs.length > 0, 'the line');
+    await sleep(100);
+    assert.deepEqual(outputs, ['Model: openai/gpt-5.4-mini']);
+  });
+
+  /** A start at which the server could not say which model runs. */
+  async function startWithoutModel(): Promise<string> {
+    fake.setDefaultModel(null);
+    const sessionId = await start();
+    assert.equal(getServerModel(sessionId), undefined, 'precondition: the start chose none');
+    fake.setDefaultModel(defaultModel);
+    return sessionId;
+  }
+
+  test('a start that could not choose a model announces the one the first answer runs', async () => {
+    createTopic();
+    const sessionId = await startWithoutModel();
+    await send(sessionId, 'one');
+    beginStep(sessionId, 'msg_a1', defaultModel);
+    beginStep(sessionId, 'msg_a2', defaultModel);
+    await waitUntil(() => outputs.length > 0, 'the line');
+    await sleep(100);
+    assert.deepEqual(outputs, ['Model: openai/gpt-5.4']);
+  });
+
+  test('an effort picked in a conversation whose model was left to the server reaches it, and can be dropped again', async () => {
+    createTopic();
+    const sessionId = await startWithoutModel();
+    assert.deepEqual(await adapter.setEffort(key, 'high'), { status: 'applied' });
+    await send(sessionId, 'one');
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: 'high' });
+    await adapter.clearEffort(key);
+    await send(sessionId, 'two');
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
   });
 
   test('without a pick the next start would run the folder default', async () => {

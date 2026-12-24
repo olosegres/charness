@@ -143,6 +143,33 @@ describe('coming back to a conversation on OpenCode 2', () => {
     assert.equal(await adapter.getContextUsedTokens(key), null);
   });
 
+  test('a model that left the folder\'s list is said so when the resumed conversation goes on with the default, once', async () => {
+    createTopic();
+    const saved = addSession({ model: { providerID: 'openai', id: 'gone' } });
+    await adapter.resumeSession(key, folder, saved.id);
+    assert.equal(outputs.length, 0, 'coming back alone says nothing: a bot restart is not a message');
+    adapter.sendInput(key, 'one');
+    adapter.sendInput(key, 'two');
+    await waitUntil(() => getPrompts(saved.id).length === 2, 'the prompts');
+    assert.deepEqual(outputs.map((output) => output.text), ['Model "openai/gone" not found. Use /model to see available models.']);
+    assert.equal(saved.model?.id, 'gpt-5.4');
+    // The next bot finds the conversation on the default.
+    await adapter.resumeSession(key, folder, saved.id);
+    adapter.sendInput(key, 'three');
+    await waitUntil(() => getPrompts(saved.id).length === 3, 'the prompt');
+    assert.equal(outputs.length, 1);
+  });
+
+  test('a new `/model` pick made before the next message leaves nothing to say about the old model', async () => {
+    createTopic();
+    const saved = addSession({ model: { providerID: 'openai', id: 'gone' } });
+    await adapter.resumeSession(key, folder, saved.id);
+    assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
+    adapter.sendInput(key, 'one');
+    await waitUntil(() => getPrompts(saved.id).length === 1, 'the prompt');
+    assert.deepEqual(outputs, []);
+  });
+
   test('a resume keeps the model the conversation ran; the topic\'s own `/model` pick wins over it', async () => {
     createTopic();
     const ran = (id: string) => ({ model: { providerID: 'openai', id, variant: 'low' } });

@@ -30,6 +30,7 @@ import {
   registerOpenCodeServerUpBudgetMs,
   registerPendingWorkHoldMs,
   registerThreadLocaleReader,
+  registerTopicFolderReader,
   stopAllAdaptersFor as sweepAdapters,
   stopAndWaitAllAdaptersFor as sweepAdaptersAndWait,
   getKnownAdapterNames,
@@ -5922,6 +5923,12 @@ function getWorkDirStartDecision(key: SessionKey): { ok: true; workDir: string }
   });
 }
 
+/** @description The folder this thread's agent would start in; `undefined` when a start would be refused. */
+function getBoundWorkDir(key: SessionKey): string | undefined {
+  const decision = getWorkDirStartDecision(key);
+  return decision.ok ? decision.workDir : undefined;
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 //  Subdir validation + discovery (plan §13.7 / T1)
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -9451,10 +9458,7 @@ const {
   registerModelCallbacks,
 } = createModelProviders({
   ...botCore,
-  getTopicWorkDir: (key) => {
-    const decision = getWorkDirStartDecision(key);
-    return decision.ok ? decision.workDir : undefined;
-  },
+  getTopicWorkDir: getBoundWorkDir,
   checkIsNewOpenCodeLogin: (profileId) => newOpenCodeLogins.checkIsNew(profileId),
   awaitingModelSelection,
   awaitingSessionSelection,
@@ -19942,6 +19946,7 @@ export async function startBot(): Promise<void> {
   // lets them resolve the thread's locale so those t(...) calls don't fall back
   // to en regardless of the chat's resolved locale.
   registerThreadLocaleReader((key) => getLocaleForKey(key));
+  registerTopicFolderReader(getBoundWorkDir);
   // Both adapters advance the per-thread seen-watermark at TURN END through this
   // writer (OpenCode on session.idle, Claude at the ready-prompt turn end) so a
   // later restart can recover output produced while the bot was down. Same

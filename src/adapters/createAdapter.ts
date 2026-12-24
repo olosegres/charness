@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentApiErrorClass, DisplayPrefsReader, JsonStreamTailWriter, SeenWatermarkWriter, SubagentStatusEvent, ThinkingEvent, ThreadLocaleReader, ToolResultEvent, TurnEndedEvent } from '../types';
+import type { AgentAdapter, AgentApiErrorClass, DisplayPrefsReader, JsonStreamTailWriter, SeenWatermarkWriter, SubagentStatusEvent, ThinkingEvent, ThreadLocaleReader, ToolResultEvent, TopicFolderReader, TurnEndedEvent } from '../types';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
@@ -49,6 +49,10 @@ function checkAdapterTakesDisplayPrefs(adapter: AgentAdapter): adapter is AgentA
 
 function checkAdapterTakesLocaleReader(adapter: AgentAdapter): adapter is AgentAdapter & { setThreadLocaleReader(reader: ThreadLocaleReader): void } {
   return typeof (adapter as { setThreadLocaleReader?: unknown }).setThreadLocaleReader === 'function';
+}
+
+function checkAdapterTakesTopicFolderReader(adapter: AgentAdapter): adapter is AgentAdapter & { setTopicFolderReader(reader: TopicFolderReader): void } {
+  return typeof (adapter as { setTopicFolderReader?: unknown }).setTopicFolderReader === 'function';
 }
 
 function checkAdapterTakesWatermarkWriter(adapter: AgentAdapter): adapter is AgentAdapter & { setSeenWatermarkWriter(writer: SeenWatermarkWriter): void } {
@@ -159,6 +163,17 @@ export function registerThreadLocaleReader(reader: ThreadLocaleReader): void {
   threadLocaleReader = reader;
   for (const adapter of adapterInstances.values()) {
     if (checkAdapterTakesLocaleReader(adapter)) adapter.setThreadLocaleReader(reader);
+  }
+}
+
+/** Late-wired like {@link registerThreadLocaleReader}. */
+let topicFolderReader: TopicFolderReader | null = null;
+
+/** @description Register the reader of a topic's folder, for a question about a topic with no live session (OpenCode 2). */
+export function registerTopicFolderReader(reader: TopicFolderReader): void {
+  topicFolderReader = reader;
+  for (const adapter of adapterInstances.values()) {
+    if (checkAdapterTakesTopicFolderReader(adapter)) adapter.setTopicFolderReader(reader);
   }
 }
 
@@ -417,6 +432,9 @@ function getAdapterInstance(name: string, profile?: OpenCodeProfile): AgentAdapt
     }
     if (threadLocaleReader && checkAdapterTakesLocaleReader(adapter)) {
       adapter.setThreadLocaleReader(threadLocaleReader);
+    }
+    if (topicFolderReader && checkAdapterTakesTopicFolderReader(adapter)) {
+      adapter.setTopicFolderReader(topicFolderReader);
     }
     if (seenWatermarkWriter && checkAdapterTakesWatermarkWriter(adapter)) {
       adapter.setSeenWatermarkWriter(seenWatermarkWriter);

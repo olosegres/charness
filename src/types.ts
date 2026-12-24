@@ -548,6 +548,12 @@ export type DisplayPrefsReader = (key: SessionKey) => ResolvedThreadDisplayPrefs
 export type ThreadLocaleReader = (key: SessionKey) => Locale;
 
 /**
+ * @description The folder a topic is bound to (`undefined`: none, or it is gone), for an adapter asked about a topic it has no
+ * live session of: which models and efforts there are depends on the folder's own config.
+ */
+export type TopicFolderReader = (key: SessionKey) => string | undefined;
+
+/**
  * @description Per-thread bot-rendering preferences for agent output
  * verbosity. Each field is optional: an absent field means "use the locked
  * default" (`minimal` for all three), so the persisted record only stores

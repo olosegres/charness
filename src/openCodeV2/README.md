@@ -21,8 +21,11 @@ Built, on an instance with the activation file:
 - A message sent into a running turn that the agent answers only in plain text gets the same one reminder as on OpenCode 1.
 - The agent's shell (and a sub-agent's) sees the person's own `XDG_*` and `TMPDIR`, not the server's, and no server password.
 - With «Bot skills» on, the agent has the bot's skills.
-- `/model` and `/effort` work as on OpenCode 1, before a start too, and apply from the next message; a pick holds across the move.
-  A name the folder's list lacks is refused, and a saved pick that left the list gives way to the default with one line.
+- `/model` and `/effort` work as on OpenCode 1 and apply from the next message; a pick holds across the move. Before a start they
+  offer what the topic's folder has, its own config's models too. A name the folder's list lacks is refused. A saved model that left
+  the list gives way to the default with one line: at a start, or with the first message after coming back to a conversation.
+- The first answer after a `/model` pick posts `Model: <provider/model>`, and so does the first one of a conversation whose model the
+  server chose; any other start and resume says nothing.
 - `/status` shows the model of the last answer, its window and how full it is; the idle compaction gets the same figures.
 - The server restarts and no longer has the conversation: one line says so, and the next prompt starts a new one.
 - A saved conversation is resumed (by the next prompt, after a restart, from `/sessions`) with the model it ran unless the topic has

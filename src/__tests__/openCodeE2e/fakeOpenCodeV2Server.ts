@@ -101,8 +101,8 @@ export interface FakeOpenCodeV2Server {
   countStreams(): number;
   /** What `/api/info` answers from now on: the server behind the URL was swapped. */
   setVersion(version: string): void;
-  /** What `/api/model` lists from now on. */
-  setModels(models: FakeOpenCodeV2Model[]): void;
+  /** What `/api/model` lists from now on; with a folder, in that folder only (its own config names more). */
+  setModels(models: FakeOpenCodeV2Model[], directory?: string): void;
   /** What `/api/model/default` answers (`null`: none); until then the first enabled model. */
   setDefaultModel(model: FakeOpenCodeV2ModelRef | null): void;
   /** Answer every read of one session with `500` from now on (`false` ends it). */
@@ -137,6 +137,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   let version = options.version ?? pinnedOpenCodeV2Version;
   const authorization = `Basic ${Buffer.from(`opencode:${options.password}`).toString('base64')}`;
   let models = options.models ?? defaultModels;
+  const folderModels = new Map<string, FakeOpenCodeV2Model[]>();
   const requests: FakeOpenCodeV2Request[] = [];
   const unhandled: string[] = [];
   const sessions: FakeOpenCodeV2Session[] = [];
@@ -192,7 +193,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     if (query.directory !== undefined) return answerError(response, 400, 'InvalidRequestError', 'a folder view takes location[directory]');
     const directory = query['location[directory]'] ?? process.cwd();
     if (!checkIsFolder(directory)) return answerUnknownLocation(response, directory);
-    const listed = models.map(getModelInfo);
+    const listed = (folderModels.get(directory) ?? models).map(getModelInfo);
     const chosen = defaultModel === undefined
       ? listed.find((model) => model.enabled)
       : listed.find((model) => model.providerID === defaultModel?.providerID && model.id === defaultModel.id);
@@ -415,8 +416,9 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     setVersion: (next) => {
       version = next;
     },
-    setModels: (next) => {
-      models = next;
+    setModels: (next, directory) => {
+      if (directory === undefined) models = next;
+      else folderModels.set(directory, next);
     },
     setSessionReadFailing: (isFailing) => {
       isSessionReadFailing = isFailing;
