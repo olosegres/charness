@@ -390,6 +390,42 @@ test('replacement busy arms its wedge detector before prompt_async resolves', as
   assert.equal(session.awaitingTurnResponse, true, 'the delayed HTTP response cannot reset the armed detector');
 });
 
+for (const { moment, heldPath } of [
+  { moment: 'the retry is still being aborted', heldPath: '/abort' },
+  { moment: 'the history is looked at after it', heldPath: '/session/status' },
+]) {
+  test(`/esc while a prompt replaces a provider retry (${moment}): the prompt is not posted, and nothing reports a turn that never started`, async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const { adapter, requests } = createRetryingAdapter();
+      const key = makeTelegramKey(-100123, 42);
+      let answerHeld: () => void = () => {};
+      const heldAnswered = new Promise<void>((resolve) => { answerHeld = resolve; });
+      adapter['apiRequest'] = (async (method: string, path: string, body?: Record<string, unknown>) => {
+        requests.push({ method, path, body });
+        if (path.includes(heldPath)) await heldAnswered;
+        return path.includes('/message') ? [] : {};
+      }) as OpenCodeAdapter['apiRequest'];
+      let noResponseCount = 0;
+      adapter.on('noResponse', () => { noResponseCount += 1; });
+      adapter['sessionIdsWithPendingCompaction'].add(own);
+
+      adapter.sendInput(key, 'continue');
+      await new Promise(resolve => setImmediate(resolve));
+      adapter.sendEscape(key);
+      answerHeld();
+      await new Promise(resolve => setImmediate(resolve));
+
+      assert.equal(requests.filter((request) => request.path.endsWith('/prompt_async')).length, 0);
+      assert.equal(adapter.checkIsBusy(key), false);
+      mock.timers.tick(replacementStartTimeoutMs + 1);
+      assert.equal(noResponseCount, 0, 'the recovery would send the stopped prompt again');
+    } finally {
+      mock.timers.reset();
+    }
+  });
+}
+
 test('a replacement retry after busy remains interruptible', async () => {
   const { adapter, outputs, requests } = createRetryingAdapter();
   const key = makeTelegramKey(-100123, 42);

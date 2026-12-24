@@ -1513,6 +1513,12 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * (a server restart that restores it) would start the count over. Dropped with the session ({@link dropSession}).
    */
   private ownCompactionCounts = new Map<string, number>();
+  /**
+   * How often a person stopped each topic's agent (`/esc`, `/c`, `/quit`, `/new`), by conversation key: a prompt taken before a stop and
+   * not posted yet is not posted after it ({@link checkIsPromptWanted}). Kept beside the sessions and never dropped with one: a prompt
+   * can outwait its session object, and a restore after a server restart, which drops it too, is no stop.
+   */
+  private readonly promptStopCounts = new Map<string, number>();
   /** The summary whose skills-given-twice note was told last, by conversation key: a compaction's note is told once. Dropped with the session. */
   private readonly skillsNoteSummaryIds = new Map<string, string>();
   /** Where the bot's compaction plugin leaves its skills-given-twice notes (beside the plugin folder it is installed in). */
@@ -2177,10 +2183,12 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // Public API contract: stop is fire-and-forget. We still queue it on
     // the lifecycle chain so an in-flight start finishes first.
     const k = keyToString(key);
+    this.notePromptStop(key);
     void this.withLifecycleLock(k, () => this.stopSessionInner(key));
   }
 
   async stopSessionAndWait(key: SessionKey): Promise<void> {
+    this.notePromptStop(key);
     await this.withLifecycleLock(keyToString(key), () => this.stopSessionInner(key));
   }
 
@@ -2380,14 +2388,21 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * (a model variant), it's sent as `body.variant` alongside `body.model`
    * — the same per-prompt override the prompt endpoint already uses for the
    * model selector. No separate request, no env configuration.
+   *
+   * Every wait between here and the post ends with a look whether the prompt is still wanted ({@link checkIsPromptWanted}); a held prompt
+   * comes back with the `stopCountWhenTaken` it was first taken with.
    */
-  private sendPromptAsync(key: SessionKey, input: string, isMidTurnAnswerWatched = false): void {
+  private sendPromptAsync(key: SessionKey, input: string, isMidTurnAnswerWatched = false, stopCountWhenTaken = this.getPromptStopCount(key)): void {
+    if (this.getPromptStopCount(key) !== stopCountWhenTaken) {
+      this.logStoppedPrompt(key);
+      return;
+    }
     if (this.serverRestart) {
       // Posted now, the prompt would hit the server that is down and be lost with
       // a raw `fetch failed`; it goes out once the restart has restored the session.
       // A restart that failed has stopped the session: the topic was told to send again.
       console.log(`[OpenCode] holding a prompt for ${keyToString(key)} until the server restart ends`);
-      void this.serverRestart.then(() => this.sendPromptAsync(key, input, isMidTurnAnswerWatched));
+      void this.serverRestart.then(() => this.sendPromptAsync(key, input, isMidTurnAnswerWatched, stopCountWhenTaken));
       return;
     }
     const session = this.sessions.get(keyToString(key));
@@ -2399,7 +2414,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
     if (this.checkIsBotCompactionEnding(session)) {
       console.log(`[OpenCode] holding a prompt for ${keyToString(key)} until its unfinished compaction is off the history`);
-      session.promptsHeldByCompaction.push(() => this.sendPromptAsync(key, input, isMidTurnAnswerWatched));
+      session.promptsHeldByCompaction.push(() => this.sendPromptAsync(key, input, isMidTurnAnswerWatched, stopCountWhenTaken));
       return;
     }
 
@@ -2474,13 +2489,21 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         const retryAbortPromise = this.getProviderRetryAbortPromise(session);
         if (retryAbortPromise) await retryAbortPromise;
         if (isReplacingProviderRetry) {
-          const current = this.sessions.get(keyToString(key));
-          if (current !== session || !current.isActive) return;
+          if (!this.checkIsPromptWanted(session, stopCountWhenTaken)) {
+            this.takeBackStoppedPrompt(session);
+            return;
+          }
           // SSE can report busy before prompt_async resolves. Arm the boundary
           // before sending so that busy unambiguously belongs to this prompt.
-          this.armProviderRetryReplacementStart(current);
+          if (this.sessions.get(keyToString(key)) === session) this.armProviderRetryReplacementStart(session);
         }
-        if (this.sessionIdsWithPendingCompaction.has(session.sessionId)) await this.removePendingCompaction(session);
+        if (this.sessionIdsWithPendingCompaction.has(session.sessionId)) {
+          await this.removePendingCompaction(session);
+          if (!this.checkIsPromptWanted(session, stopCountWhenTaken)) {
+            this.takeBackStoppedPrompt(session);
+            return;
+          }
+        }
         await this.apiRequest('POST', `/session/${session.sessionId}/prompt_async`, body);
       } catch (e) {
         // A prompt OpenCode never accepted will never show up as a user message,
@@ -2508,6 +2531,39 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         this.emit('error', key, e instanceof Error ? e : new Error(String(e)));
       }
     })();
+  }
+
+  private getPromptStopCount(key: SessionKey): number {
+    return this.promptStopCounts.get(keyToString(key)) ?? 0;
+  }
+
+  /** A person stops the topic's agent: what was taken for it and not posted yet stays unposted. */
+  private notePromptStop(key: SessionKey): void {
+    this.promptStopCounts.set(keyToString(key), this.getPromptStopCount(key) + 1);
+  }
+
+  private logStoppedPrompt(key: SessionKey): void {
+    console.log(`[OpenCode] a prompt for ${keyToString(key)} was stopped before it was posted`);
+    appendDiagLog(`prompt STOPPED before-post key=${keyToString(key)}`);
+  }
+
+  /**
+   * @description Whether a prompt taken for `session` may still be posted: nobody stopped the agent since, and the topic holds the same
+   * conversation. While a server restart puts the sessions back a topic holds none for a moment: that is no reason to drop a message.
+   */
+  private checkIsPromptWanted(session: OpenCodeSession, stopCountWhenTaken: number): boolean {
+    if (this.getPromptStopCount(session.key) !== stopCountWhenTaken) return false;
+    return this.serverRestart !== null || this.checkIsConversationHeld(session);
+  }
+
+  /** Undo what {@link sendPromptAsync} had set for a prompt that is not posted; a later prompt on its way keeps the turn marked as running. */
+  private takeBackStoppedPrompt(session: OpenCodeSession): void {
+    this.logStoppedPrompt(session.key);
+    session.unconsumedInputCount = Math.max(0, session.unconsumedInputCount - 1);
+    if (session.unconsumedInputCount > 0) return;
+    session.isBusy = false;
+    session.awaitingTurnResponse = false;
+    this.clearProviderRetryReplacementBoundary(session);
   }
 
   /**
@@ -2686,6 +2742,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * abort and not a session that accepted the prompt and never ran it (that would replay the prompt on a fresh session).
    */
   private abortTurn(key: SessionKey, trigger: string): void {
+    this.notePromptStop(key);
     const session = this.sessions.get(keyToString(key));
     if (!session?.isActive) return;
 
@@ -3338,7 +3395,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       console.log(
         `[OpenCode] Compacting session ${session.sessionId} with ${modelRef.providerID}/${modelRef.modelID}`,
       );
-      // With no word on how it ended, a mark an interrupt left stays: the next prompt looks at the history.
+      // With no word on how it ended, a mark set meanwhile stays: the next prompt looks at the history.
       if (session.botCompactionOutcome !== null) this.sessionIdsWithPendingCompaction.delete(session.sessionId);
       // Counts are always `null` here: `/summarize` reports none, so the bot's
       // completion message drops the numbers rather than inventing them.
@@ -3424,6 +3481,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       // The call was answered and no event came: the stream reconnected meanwhile, and the stored summary knows; or the compaction waited
       // behind a turn that was interrupted or failed and never ran, and its request still waits.
       const records = await this.readSessionMessages(session);
+      // The history did not tell: the next prompt looks at it.
+      if (records === null) this.sessionIdsWithPendingCompaction.add(session.sessionId);
       const isRequestPending = getPendingOpenCodeCompactionRequests(records).length > 0;
       const reason = getOpenCodeCompactionFailure(records, startedAtMs) ?? (isRequestPending ? unfinishedCompactionReason : null);
       if (reason !== null) session.botCompactionOutcome = { isCompleted: false, reason };

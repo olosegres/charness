@@ -321,6 +321,35 @@ describe('OpenCode crash-resume in restartServer', () => {
     assert.deepEqual(outputs, [], 'no error, no notice');
   });
 
+  for (const { name, stop } of [
+    { name: '`/esc`', stop: (adapter: OpenCodeAdapter): void => adapter.sendEscape(key) },
+    { name: '`/quit`, and the conversation taken up again', stop: (adapter: OpenCodeAdapter): void => adapter.stopSession(key) },
+  ]) {
+    it(`${name} while the restart runs stops the prompt it holds, not one sent after it`, async () => {
+      const { adapter, promptPosts } = createAdapter(true);
+      const promptTexts: string[] = [];
+      const createSessionPromptBody = adapter['createSessionPromptBody'].bind(adapter);
+      adapter['createSessionPromptBody'] = (session, text) => {
+        promptTexts.push(text);
+        return createSessionPromptBody(session, text);
+      };
+      let releaseStart: () => void = () => {};
+      const startGate = new Promise<void>((resolve) => { releaseStart = resolve; });
+      scriptServerRestart(adapter, { startGate });
+
+      const restart = adapter['restartServer']();
+      adapter.sendInput(key, 'stopped');
+      stop(adapter);
+      adapter['sessions'].set(keyToString(key), createActiveSession());
+      adapter.sendInput(key, 'after it');
+      releaseStart();
+      assert.equal(await restart, true);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.deepEqual(promptTexts, ['after it']);
+      assert.equal(promptPosts.length, 1);
+    });
+  }
+
   it('a session start or resume brings a down server up through the same retries, telling the topic in its language', async () => {
     const { adapter, outputs } = createAdapter(true);
     adapter['sessions'].clear();

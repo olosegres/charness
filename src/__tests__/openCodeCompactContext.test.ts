@@ -214,7 +214,7 @@ describe('OpenCode context compaction', () => {
       summarize: (adapter: OpenCodeAdapter) => Promise<JsonValue>;
       status: () => JsonValue | Promise<JsonValue>;
       /** The conversation's stored messages; none when left out. */
-      messages?: () => JsonValue;
+      messages?: () => JsonValue | Promise<JsonValue>;
       /** The answer to a request that removes a part of a message; done when left out. */
       deletePart?: () => JsonValue;
     }
@@ -563,24 +563,26 @@ describe('OpenCode context compaction', () => {
         });
       }
 
-      it('interrupted, and the history could not be read to tell how it ended: the next prompt looks again', async () => {
-        let isHistoryReadable = false;
-        const { adapter, key, calls } = createSlowServerAdapter({
-          status: () => ({}),
-          summarize: async () => true,
-          messages: () => {
-            if (!isHistoryReadable) throw new OpenCodeApiFailure(500, 'boom');
-            return [createStoredRequest(requestMessageId, requestPartId)];
-          },
+      for (const { name, isInterrupted } of [{ name: 'interrupted', isInterrupted: true }, { name: 'behind a turn that failed by itself', isInterrupted: false }]) {
+        it(`${name}, and the history could not be read to tell how it ended: the next prompt looks again`, async () => {
+          let isHistoryReadable = false;
+          const { adapter, key, calls } = createSlowServerAdapter({
+            status: () => ({}),
+            summarize: async () => true,
+            messages: () => {
+              if (!isHistoryReadable) throw new OpenCodeApiFailure(500, 'boom');
+              return [createStoredRequest(requestMessageId, requestPartId)];
+            },
+          });
+          const compaction = adapter.compactContext(key);
+          if (isInterrupted) adapter.sendEscape(key);
+          await getResultInTime(compaction);
+          isHistoryReadable = true;
+          adapter.sendInput(key, 'next');
+          await wait(pollMs);
+          assert.equal(calls.filter((call) => call.method === 'DELETE').length, 1);
         });
-        const compaction = adapter.compactContext(key);
-        adapter.sendEscape(key);
-        await getResultInTime(compaction);
-        isHistoryReadable = true;
-        adapter.sendInput(key, 'next');
-        await wait(pollMs);
-        assert.equal(calls.filter((call) => call.method === 'DELETE').length, 1);
-      });
+      }
 
       it('ended with its conversation (`/quit`): it goes too, the conversation can be resumed', async () => {
         const { adapter, key, listChanges, fail } = createCompactingServer();
@@ -696,6 +698,125 @@ describe('OpenCode context compaction', () => {
           adapter.sendInput(key, 'next');
           await wait(pollMs);
           assert.deepEqual(listChanges(), ['remove', 'prompt']);
+        });
+      });
+
+      it('interrupted, and interrupted again: a prompt written in between, which still waits for the removal, is stopped too', async () => {
+        const { adapter, key, listChanges, fail } = createCompactingServer();
+        const compaction = adapter.compactContext(key);
+        await wait(1);
+        adapter.sendEscape(key);
+        adapter.sendInput(key, 'stopped');
+        adapter.sendEscape(key);
+        adapter.sendInput(key, 'after it');
+        fail(abortedError);
+        getError(await getResultInTime(compaction));
+        await wait(pollMs);
+        assert.deepEqual(listChanges(), [removal, 'prompt after it']);
+      });
+
+      describe('a stop while the first prompt of a resumed conversation still looks at the history', () => {
+        interface LookingPrompt {
+          adapter: OpenCodeAdapter;
+          key: SessionKey;
+          listPrompts: () => string[];
+          /** The held history read answers, and what follows from it is done. */
+          endLook: () => Promise<void>;
+        }
+
+        /** A resumed conversation whose first prompt was taken and waits for the server to answer the history read. */
+        async function createLookingPrompt(): Promise<LookingPrompt> {
+          let answerRead: () => void = () => {};
+          const readAnswered = new Promise<void>((resolve) => { answerRead = resolve; });
+          const { adapter, key, calls } = createSlowServerAdapter({
+            status: () => ({}),
+            summarize: async () => true,
+            messages: async () => { await readAnswered; return []; },
+          });
+          adapter['sessions'].clear();
+          adapter['ensureServerForSession'] = async () => {};
+          await adapter.resumeSession(key, workDir, sessionId);
+          const readsBefore = calls.filter((call) => call.urlPath.startsWith(messagesPath)).length;
+          adapter.sendInput(key, 'first');
+          await wait(1);
+          assert.equal(calls.filter((call) => call.urlPath.startsWith(messagesPath)).length, readsBefore + 1, 'the prompt looks at the history');
+          const listPrompts = (): string[] => calls.flatMap((call) => (
+            call.urlPath.includes('/prompt_async') ? [/"text":"([^"]*)"/.exec(JSON.stringify(call.body))?.[1] ?? ''] : []
+          ));
+          const endLook = async (): Promise<void> => {
+            answerRead();
+            await wait(pollMs);
+          };
+          return { adapter, key, listPrompts, endLook };
+        }
+
+        it('control: without a stop it is posted once the look ends', async () => {
+          const { listPrompts, endLook } = await createLookingPrompt();
+          assert.deepEqual(listPrompts(), []);
+          await endLook();
+          assert.deepEqual(listPrompts(), ['first']);
+        });
+
+        it('`/quit`: it is not posted into the conversation the topic has left', async () => {
+          const { adapter, key, listPrompts, endLook } = await createLookingPrompt();
+          adapter.stopSession(key);
+          await endLook();
+          assert.deepEqual(listPrompts(), []);
+        });
+
+        it('`/quit`, and the same conversation taken up again at once: it is not posted either', async () => {
+          const { adapter, key, listPrompts, endLook } = await createLookingPrompt();
+          await adapter.stopSessionAndWait(key);
+          await adapter.resumeSession(key, workDir, sessionId);
+          await endLook();
+          assert.deepEqual(listPrompts(), []);
+        });
+
+        it('a new conversation took its place without a stop: it is posted into neither', async () => {
+          const { adapter, key, listPrompts, endLook } = await createLookingPrompt();
+          injectSession(adapter, key, sessionOverrideModel);
+          const newSession = adapter['sessions'].get(keyToString(key));
+          assert.ok(newSession);
+          newSession.sessionId = 'ses_new_conversation';
+          await endLook();
+          assert.deepEqual(listPrompts(), []);
+        });
+
+        it('`/esc`: it is not posted, and the conversation is idle, with no message on its way', async () => {
+          const { adapter, key, listPrompts, endLook } = await createLookingPrompt();
+          adapter.sendEscape(key);
+          await endLook();
+          assert.deepEqual(listPrompts(), []);
+          assert.equal(adapter.checkIsBusy(key), false);
+          assert.equal(adapter.checkHasUnconsumedInput(key), false);
+          assert.equal(adapter['sessions'].get(keyToString(key))?.awaitingTurnResponse, false);
+        });
+
+        it('`/esc` stops every prompt taken before it and none taken after it, whose turn stays marked as running', async () => {
+          const { adapter, key, listPrompts, endLook } = await createLookingPrompt();
+          adapter.sendInput(key, 'second');
+          adapter.sendEscape(key);
+          adapter.sendInput(key, 'after it');
+          await endLook();
+          assert.deepEqual(listPrompts(), ['after it']);
+          assert.equal(adapter.checkIsBusy(key), true);
+          assert.equal(adapter['sessions'].get(keyToString(key))?.unconsumedInputCount, 1);
+          assert.equal(adapter['sessions'].get(keyToString(key))?.awaitingTurnResponse, true);
+        });
+
+        it('a server restart that takes the conversation up again is no stop: it is posted', async () => {
+          const { adapter, key, listPrompts, endLook } = await createLookingPrompt();
+          injectSession(adapter, key, sessionOverrideModel);
+          await endLook();
+          assert.deepEqual(listPrompts(), ['first']);
+        });
+
+        it('nor is the moment of a server restart in which the conversation is out of the topic\'s hands: it is not dropped unsaid', async () => {
+          const { adapter, key, listPrompts, endLook } = await createLookingPrompt();
+          adapter['serverRestart'] = new Promise<boolean>(() => {});
+          adapter['sessions'].delete(keyToString(key));
+          await endLook();
+          assert.deepEqual(listPrompts(), ['first']);
         });
       });
 
