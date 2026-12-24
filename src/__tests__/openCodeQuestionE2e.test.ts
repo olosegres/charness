@@ -533,7 +533,7 @@ describe('An option whose description only repeats its label is printed once on 
       message.text.includes(describedQuestion.question) && topic.getKeyboardData(message).flat().some((data) => data.startsWith('qa_')));
     await waitForPinned(question);
 
-    assert.deepEqual(question.text.split('\n'), [`❓ *${describedQuestion.header}*`, describedQuestion.question, '1. Red', '2. Blue', `   ${describedQuestion.options[1].description}`], 'no line repeats «Red» under it');
+    assert.deepEqual(question.text.split('\n'), [`❓ <b>${describedQuestion.header}</b>`, describedQuestion.question, '1. Red', '2. Blue', `   ${describedQuestion.options[1].description}`], 'no line repeats «Red» under it');
 
     await topic.tapAndAwaitAnswer(question, 'qa_0_0');
     const answerNote = enDict['agent.question_answered_note'].replace('{answer}', describedQuestion.options[0].label);

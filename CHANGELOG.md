@@ -40,6 +40,8 @@
 
 **In a private chat with the bot, the agent's next turn no longer joins the end of the message before it.** It could happen when an earlier text was still being sent while the turn ended and the next one began within seconds.
 
+**A formula, a wildcard or a pointer in an agent's text keeps its asterisks.** «19*21 = 399 is larger than 17*23 = 391» used to arrive as «1921 = 399 is larger than 1723 = 391» with the middle in bold, so the numbers were wrong. The same happened to `2 * 3 and 4 * 5`, `2**10`, `*.ts and *.js` and `char *a, *b`, in answers, headings, tables and in the questions an agent asks. Real `*emphasis*` and `**strong emphasis**` are bold as before, but marks with a space on their inner side (`** Title **`) now stay as typed. The columns of a narrow table now line up when a cell holds an asterisk or a backtick, and a question no longer shows a backslash in a name like `my_file` in its title or before a «]».
+
 ## 4.16.0 — 2026-12-24
 
 **Charness can now balance task agents across Jira projects, so one project no longer takes every slot.** Turn it on with «⚖️ Balance projects» in `/task_agents` in General (or `taskAgents.projectBalance` in `settings.json`). A project with nothing running then goes first within its priority. Its first waiting issue gets one comment from the AI that offers its requester a slot now, by pausing the most recently started issue of a project that runs several. «take the slot» does it; «not urgent» or no reply keeps the queue order. `/task_agents` also shows the running issues by project.

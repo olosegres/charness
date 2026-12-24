@@ -30,14 +30,15 @@ import {
   migratePendingQuestionState,
   getQuestionReplyRoute,
 } from '../openCodeQuestionFlow';
+import { renderAgentEmphasisHtml } from '../connectors/telegram/renderAgentHtml';
 import type {
   OpenCodeQuestion,
   PendingQuestionState,
 } from '../types';
 
-// An identity "escape" makes the assertions read the raw text; the escaper is
-// the bot's `escapeMarkdown` (tested elsewhere) — what matters here is the line
-// SHAPE (numbering, description placement), not the escape rules.
+// An identity "escape" makes the assertions read the raw text; the renderer is
+// `renderAgentEmphasisHtml` — what matters here is the line SHAPE (numbering,
+// description placement), not the escape rules.
 const noEscape = (text: string): string => text;
 
 function makeQuestion(partial: Partial<OpenCodeQuestion>): OpenCodeQuestion {
@@ -76,7 +77,7 @@ test('S1: option WITH a description renders the description on an indented sub-l
   const lines = buildQuestionBodyLines(question, noEscape);
 
   assert.deepEqual(lines, [
-    '❓ *Pick a DB*',
+    '❓ <b>Pick a DB</b>',
     'Which database?',
     '1. Postgres',
     '   relational, ACID',
@@ -94,7 +95,7 @@ test('S1: when header equals question, the question line is not duplicated', () 
   const lines = buildQuestionBodyLines(question, noEscape);
 
   assert.deepEqual(lines, [
-    '❓ *Confirm?*',
+    '❓ <b>Confirm?</b>',
     '1. Yes',
     '   do it',
     '2. No',
@@ -111,7 +112,7 @@ test('S1: no descriptions → just the numbered labels, no stray indented lines'
   const lines = buildQuestionBodyLines(question, noEscape);
 
   assert.deepEqual(lines, [
-    '❓ *Pick*',
+    '❓ <b>Pick</b>',
     'Pick one',
     '1. A',
     '2. B',
@@ -119,7 +120,7 @@ test('S1: no descriptions → just the numbered labels, no stray indented lines'
   ]);
 });
 
-test('S1: the escape function is applied to header, question, label and description', () => {
+test('S1: the text renderer is applied to header, question, label and description', () => {
   const question = makeQuestion({
     header: 'H*',
     question: 'Q*',
@@ -129,7 +130,7 @@ test('S1: the escape function is applied to header, question, label and descript
   const lines = buildQuestionBodyLines(question, text => text.replace(/\*/g, '\\*'));
 
   assert.deepEqual(lines, [
-    '❓ *H\\**',
+    '❓ <b>H\\*</b>',
     'Q\\*',
     '1. L\\*',
     '   D\\*',
@@ -168,7 +169,7 @@ test('an option whose description is its label shows the label once, in the body
   });
 
   assert.deepEqual(buildQuestionBodyLines(question, noEscape), [
-    '❓ *Color*',
+    '❓ <b>Color</b>',
     'Which color do you prefer?',
     '1. Red',
     '2. Blue',
@@ -202,7 +203,7 @@ test('a repeat is the same words trimmed, in any case, with or without trailing 
   for (const repeat of repeats) {
     assert.equal(getOptionDescriptionToShow(repeat), undefined, `«${repeat.description}» repeats «${repeat.label}»`);
     const question = makeQuestion({ options: [repeat] });
-    assert.deepEqual(buildQuestionBodyLines(question, noEscape), ['❓ *Q?*', `1. ${repeat.label}`], `body: «${repeat.description}»`);
+    assert.deepEqual(buildQuestionBodyLines(question, noEscape), ['❓ <b>Q?</b>', `1. ${repeat.label}`], `body: «${repeat.description}»`);
     assert.deepEqual(buildQuestionBodyLinesPlain(question), ['❓ Q?', `1. ${repeat.label}`], `plain: «${repeat.description}»`);
   }
 });
@@ -219,7 +220,7 @@ test('a description that says more than the label stays, even when it starts wit
 
   for (const option of stays) {
     assert.equal(getOptionDescriptionToShow(option), option.description, `«${option.description}» is kept for «${option.label}»`);
-    assert.deepEqual(buildQuestionBodyLines(makeQuestion({ options: [option] }), noEscape), ['❓ *Q?*', `1. ${option.label}`, `   ${option.description}`]);
+    assert.deepEqual(buildQuestionBodyLines(makeQuestion({ options: [option] }), noEscape), ['❓ <b>Q?</b>', `1. ${option.label}`, `   ${option.description}`]);
   }
 });
 
@@ -240,7 +241,7 @@ test('only the repeating options lose their sub-line: the numbering and the othe
   });
 
   assert.deepEqual(buildQuestionBodyLines(question, noEscape), [
-    '❓ *Pick a DB*',
+    '❓ <b>Pick a DB</b>',
     'Which database?',
     '1. Postgres',
     '2. SQLite',
@@ -254,7 +255,7 @@ test('the text a closed question is edited to leaves the repeat out too, as the 
     options: [{ label: 'Red', description: 'Red.' }, { label: 'Blue', description: 'Cold' }],
   });
 
-  assert.deepEqual(buildClosedQuestionText(question, '✅ Answer: Red', noEscape).split('\n'), ['❓ *Q?*', '1. Red', '2. Blue', '   Cold', '', '✅ Answer: Red']);
+  assert.deepEqual(buildClosedQuestionText(question, '✅ Answer: Red', noEscape).split('\n'), ['❓ <b>Q?</b>', '1. Red', '2. Blue', '   Cold', '', '✅ Answer: Red']);
   assert.deepEqual(buildClosedQuestionPlainText(question, '✅ Answer: Red').split('\n'), ['❓ Q?', '1. Red', '2. Blue', '   Cold', '', '✅ Answer: Red']);
 });
 
@@ -467,7 +468,7 @@ test('the closed text is the question exactly as it was posted, a blank line, th
   const closedLines = buildClosedQuestionText(question, '✅ Answer: Pear', noEscape).split('\n');
   assert.deepEqual(closedLines, [...buildQuestionBodyLines(question, noEscape), '', '✅ Answer: Pear']);
   // The question, every option and its description are still there to read.
-  for (const expected of ['❓ *Fruit*', 'Which fruit do you prefer?', '1. Apple', '   Crisp.', '2. Pear']) {
+  for (const expected of ['❓ <b>Fruit</b>', 'Which fruit do you prefer?', '1. Apple', '   Crisp.', '2. Pear']) {
     assert.ok(closedLines.includes(expected), `${expected} survives the closing`);
   }
 });
@@ -478,6 +479,23 @@ test('the note goes through the same escaper as the body: a chosen label with ma
   const closedText = buildClosedQuestionText(question, '✅ Answer: get_user_id', escapeUnderscore);
   assert.ok(closedText.endsWith('✅ Answer: get\\_user\\_id'), closedText);
   assert.ok(!closedText.includes('get_user_id'), 'no unescaped underscore is left anywhere');
+});
+
+test('a formula, a wildcard and a name of a question reach the person as the agent wrote them, its emphasis bold', () => {
+  const question = makeQuestion({
+    header: 'Is 19*21 larger than 17*23?',
+    question: 'Pick for `my_file_name` [x] & <y>, *one* only.',
+    options: [{ label: '*.ts and *.js', description: '2 * 3 and 4 * 5' }, { label: '**Both** a_b' }],
+  });
+  assert.deepEqual(buildClosedQuestionText(question, '✅ Answer: *.ts and *.js', renderAgentEmphasisHtml).split('\n'), [
+    '❓ <b>Is 19*21 larger than 17*23?</b>',
+    'Pick for `my_file_name` [x] &amp; &lt;y&gt;, <b>one</b> only.',
+    '1. *.ts and *.js',
+    '   2 * 3 and 4 * 5',
+    '2. <b>Both</b> a_b',
+    '',
+    '✅ Answer: *.ts and *.js',
+  ]);
 });
 
 test('the plain closed text is the plain body and the raw note: no bold marker, no escaping', () => {

@@ -125,6 +125,11 @@ describe('renderAligned — code-point width, columns line up', () => {
     );
   });
 
+  it('counts the asterisks of a cell: the frame is monospace, so a formula there shows every one of them', () => {
+    const aligned = renderAligned(parseTable('| f | v |\n|---|---|\n| 2*3 | 6 |\n| 2**3 | 8 |\n| x | 0 |'));
+    assert.deepEqual(getBoxLines(aligned), ['│ f    │ v │', '│ 2*3  │ 6 │', '│ 2**3 │ 8 │', '│ x    │ 0 │']);
+  });
+
   it('renders the full frame for the ratchet fixture', () => {
     const aligned = renderAligned(parseTable(ratchetTable));
     assert.ok(aligned.startsWith('┌'));

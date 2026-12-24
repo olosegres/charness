@@ -298,7 +298,7 @@ import { formatPinnedStatus } from './pinnedStatus';
 import { checkIsProgressChunk, collapseProgressChunk } from './progressLine';
 import { StartupPromptBuffer, type BufferedPromptSettled } from './startupPromptBuffer';
 import { ConversationEndings, type ConversationEnding } from './utils/conversationEnding';
-import { renderAgentFrame, renderAgentHtml, type AgentFrame } from './connectors/telegram/renderAgentHtml';
+import { renderAgentEmphasisHtml, renderAgentFrame, renderAgentHtml, type AgentFrame } from './connectors/telegram/renderAgentHtml';
 import { splitMessage, MAX_MESSAGE_LEN } from './connectors/telegram/messageSplit';
 import { buildFoldedMessage } from './connectors/telegram/foldedMessage';
 import { unpinMessagesReportingRetryable } from './connectors/telegram/unpinMessages';
@@ -2409,18 +2409,18 @@ const questionClosingNoteKeys: Record<QuestionClosing, string> = {
  * with `keyboard` they are replaced by it (a question the bot set aside keeps option buttons, which now name its record).
  * Resolves whether the text edit landed.
  *
- * Telegram that cannot parse the Markdown render gets the plain one (no escape marks shown), and a question too long for
+ * Telegram that cannot parse the HTML render gets the plain one (no tags shown), and a question too long for
  * the note gets a shortened plain one. An edit that fails (the message gone, say) leaves the old text — and with it the buttons
  * of a question that is NO LONGER the one waiting here, which would answer whatever the agent asks next: they are replaced by
  * `keyboard`, or taken off when there is none or that edit fails too.
  */
 async function editQuestionMessageWithNote(key: SessionKey, messageId: number, question: OpenCodeQuestion, note: string, keyboard?: InlineKeyboardMarkup): Promise<boolean> {
-  const markdownText = buildClosedQuestionText(question, note, escapeMarkdown);
+  const html = buildClosedQuestionText(question, note, renderAgentEmphasisHtml);
   const plainText = buildClosedQuestionPlainText(question, note, MAX_MESSAGE_LEN);
   // A question that filled a message when it was asked has no room for the note under it, and Telegram refuses the text:
   // the note is the result, so the body gives way (descriptions first) and goes out as plain text, which cutting cannot break.
-  const isEdited = markdownText.length <= MAX_MESSAGE_LEN
-    ? await editThreadMessage(key, messageId, markdownText, buildKeyboardExtra(keyboard, { parse_mode: 'Markdown' }), plainText)
+  const isEdited = html.length <= MAX_MESSAGE_LEN
+    ? await editThreadMessage(key, messageId, html, buildKeyboardExtra(keyboard, { parse_mode: 'HTML' }), plainText)
     : await editThreadMessage(key, messageId, plainText, buildKeyboardExtra(keyboard));
   if (isEdited) return true;
   const isKeyboardReplaced = keyboard !== undefined && await editThreadKeyboard(key, messageId, keyboard, 'questionNote');
@@ -5271,54 +5271,8 @@ function stopTypingLoader(key: SessionKey): void {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-//  Output rendering — split, escape, queued edits
+//  Output rendering — queued edits
 // ═══════════════════════════════════════════════════════════════════════════════
-
-function escapeMarkdownChars(text: string): string {
-  return text
-    .replace(/\*/g, '\\*')
-    .replace(/_/g, '\\_')
-    .replace(/\[/g, '\\[')
-    .replace(/\]/g, '\\]')
-    .replace(/`/g, '\\`');
-}
-
-// Audit S13 / #29: hoisted to module scope so `escapeMarkdown` doesn't
-// recompile the regex on every output chunk. `g`-flag regexes are stateful
-// (`lastIndex`), so we explicitly reset before each use.
-const ESCAPE_BOLD_REGEX = /\*([^*\n]+)\*/g;
-
-/**
- * @description Best-effort escape that preserves existing `*bold*` runs
- * while escaping incidental Markdown chars elsewhere. Same heuristic as
- * the legacy bot — Telegram's classic Markdown is loose enough that this
- * holds for the agent output we render.
- */
-function escapeMarkdown(text: string): string {
-  ESCAPE_BOLD_REGEX.lastIndex = 0;
-  const boldMatches: Array<{ start: number; end: number; content: string }> = [];
-
-  let match;
-  while ((match = ESCAPE_BOLD_REGEX.exec(text)) !== null) {
-    boldMatches.push({
-      start: match.index,
-      end: match.index + match[0].length,
-      content: match[1],
-    });
-  }
-
-  let result = '';
-  let lastIndex = 0;
-  for (const m of boldMatches) {
-    const before = text.slice(lastIndex, m.start);
-    result += escapeMarkdownChars(before);
-    const escapedContent = m.content.replace(/_/g, '\\_').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
-    result += `*${escapedContent}*`;
-    lastIndex = m.end;
-  }
-  result += escapeMarkdownChars(text.slice(lastIndex));
-  return result;
-}
 
 /**
  * @description Queue an output text for a thread with debounce.
@@ -17059,21 +17013,19 @@ function postAgentQuestion(key: SessionKey, questionData: OpenCodePendingQuestio
  * @description Post a question as a NEW message of the topic — its text (header, question, numbered options with their descriptions)
  * with `keyboard` as its buttons. Resolves the id of the message, `null` when no send landed.
  *
- * Markdown first, then plain when Telegram refuses it. Only a post that FAILED is retried: one whose outcome is unknown may already
+ * HTML first, then plain when Telegram refuses it. Only a post that FAILED is retried: one whose outcome is unknown may already
  * be in the topic, and a second copy of the question would be posted under it (its id stays unknown; its buttons still answer it).
  */
 async function sendQuestionMessage(key: SessionKey, question: OpenCodeQuestion, keyboard: InlineKeyboardMarkup | undefined): Promise<number | null> {
+  const plainText = buildQuestionBodyLinesPlain(question).join('\n');
   let outcome = await replyToThreadDetailed(
     key,
-    buildQuestionBodyLines(question, escapeMarkdown).join('\n'),
-    buildKeyboardExtra(keyboard, { parse_mode: 'Markdown' }),
+    buildQuestionBodyLines(question, renderAgentEmphasisHtml).join('\n'),
+    buildKeyboardExtra(keyboard, { parse_mode: 'HTML' }),
+    { plainFallbackText: plainText },
   );
   if (outcome.kind === 'failed') {
-    outcome = await replyToThreadDetailed(
-      key,
-      buildQuestionBodyLinesPlain(question).join('\n'),
-      buildKeyboardExtra(keyboard),
-    );
+    outcome = await replyToThreadDetailed(key, plainText, buildKeyboardExtra(keyboard));
   }
   return outcome.kind === 'sent' ? outcome.messageId : null;
 }
@@ -17095,18 +17047,16 @@ async function sendQuestionMessage(key: SessionKey, question: OpenCodeQuestion, 
  *
  * **Why the send does NOT go through `ConnectorOutbound.deliver`** (unlike the
  * sibling Claude question path, which does):
- *  - `deliver` renders through `renderAgentHtml` and sends as HTML. This body is
- *    classic Markdown escaped by `escapeMarkdown`, so the backslashes it adds
- *    would reach the user literally (`get\_user\_id`, a broken
- *    `\<code>…\</code>`). Re-escaping it for HTML instead is a different render,
- *    which cannot be proven without a live Telegram smoke.
+ *  - `deliver` renders its text through `renderAgentHtml`. This body is HTML
+ *    already (its header is bold by the bot, only the agent's emphasis is
+ *    rendered), so its tags would be escaped and reach the user literally.
  *  - `deliver` resolves `void`, and this path is the single owner of the pending
  *    `messageId`: it persists it (so buttons still resolve after a restart),
  *    registers it, deletes the message when the question advanced mid-send, and
  *    pins ONLY after that staleness re-check — `deliverStandalone` pins as soon
  *    as the send returns, with no such check.
- * Closing this properly means moving bot-authored Markdown templates onto the
- * connector's dialect, which is a follow-up plan, not a question-path change.
+ * Closing this properly means giving the connector's dialect a bot-authored
+ * layout, which is a follow-up plan, not a question-path change.
  */
 async function postPendingQuestionAt(key: SessionKey): Promise<void> {
   const kStr = keyToString(key);

@@ -46,24 +46,24 @@ export function getOptionDescriptionToShow(option: OpenCodeQuestionOption): stri
  * the digit. Descriptions go ONLY in the body (indented under the label), never
  * on the button — buttons stay label-only under Telegram's 40-char cap.
  *
- * `escape` is injected (Markdown or HTML escaper) so this stays pure and
- * backend-agnostic; the bot passes its own `escapeMarkdown`.
+ * The lines are HTML; `renderText` turns a text of the agent into it. Injected so
+ * this stays pure: the bot passes `renderAgentEmphasisHtml`.
  */
 export function buildQuestionBodyLines(
   question: OpenCodeQuestion,
-  escape: (text: string) => string,
+  renderText: (text: string) => string,
 ): string[] {
   const header = question.header || question.question || 'Question';
-  const lines: string[] = [`❓ *${escape(header)}*`];
+  const lines: string[] = [`❓ <b>${renderText(header)}</b>`];
   if (question.question && question.question !== header) {
-    lines.push(escape(question.question));
+    lines.push(renderText(question.question));
   }
   question.options.forEach((option, optIdx) => {
-    lines.push(`${optIdx + 1}. ${escape(option.label)}`);
+    lines.push(`${optIdx + 1}. ${renderText(option.label)}`);
     const description = getOptionDescriptionToShow(option);
     if (description) {
       // Indented under the label so it reads as that option's sub-line.
-      lines.push(`   ${escape(description)}`);
+      lines.push(`   ${renderText(description)}`);
     }
   });
   return lines;
@@ -72,7 +72,7 @@ export function buildQuestionBodyLines(
 /**
  * @description Build the same body as {@link buildQuestionBodyLines} but with NO
  * escaping and no bold markers — the plain-text fallback used when Telegram
- * rejects the Markdown render of a question.
+ * rejects the HTML render of a question.
  */
 export function buildQuestionBodyLinesPlain(question: OpenCodeQuestion): string[] {
   const header = question.header || question.question || 'Question';
@@ -103,15 +103,15 @@ export type QuestionEnd = QuestionClosing | { answer: string };
 
 /**
  * @description The text a question's message is edited to when it ends: the same body it was posted with (header,
- * question, numbered options with their descriptions), a blank line, then `note`. `escape` is the one
+ * question, numbered options with their descriptions), a blank line, then `note`. `renderText` is the one
  * {@link buildQuestionBodyLines} takes; the note goes through it too, since it may carry the chosen label.
  */
 export function buildClosedQuestionText(
   question: OpenCodeQuestion,
   note: string,
-  escape: (text: string) => string,
+  renderText: (text: string) => string,
 ): string {
-  return [...buildQuestionBodyLines(question, escape), '', escape(note)].join('\n');
+  return [...buildQuestionBodyLines(question, renderText), '', renderText(note)].join('\n');
 }
 
 /** What stands where a cut body ends. */
@@ -119,7 +119,7 @@ const cutBodyEllipsis = '…';
 
 /**
  * @description {@link buildClosedQuestionText} as plain text: no escaping, no bold marker — what the close is edited to
- * when Telegram cannot parse the Markdown render of it, the way {@link buildQuestionBodyLinesPlain} is for a post.
+ * when Telegram cannot parse the HTML render of it, the way {@link buildQuestionBodyLinesPlain} is for a post.
  *
  * `maxLength` is the most characters the text may have (a Telegram message holds a few thousand): a question that
  * filled a message when it was asked cannot take an answer note under it, and the note is the result the person looks

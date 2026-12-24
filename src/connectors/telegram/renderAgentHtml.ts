@@ -15,6 +15,7 @@
  */
 
 import { renderMarkdownTables } from '../../utils/markdownTableRender';
+import { renderAsteriskEmphasis } from './renderAsteriskEmphasis';
 
 /** HTML-escape the three characters Telegram's HTML parse_mode treats as
  *  special. Nothing else needs escaping in HTML text nodes / code spans. */
@@ -39,17 +40,19 @@ export function renderAgentFrame(text: string): AgentFrame {
   return { html: renderAgentHtml(text), plain: text };
 }
 
+/**
+ * @description The HTML of an agent text that shows only its emphasis: code marks, links and headings stay as typed. For the lines
+ * of a question, whose layout is the bot's own.
+ */
+export function renderAgentEmphasisHtml(text: string): string {
+  return renderAsteriskEmphasis(escapeHtmlText(stripControlChars(text)));
+}
+
 // Matchers for the adapter's "markdown-ish" intermediate. Hoisted so they
 // aren't recompiled per chunk; `g`-flag regexes are stateful, so every use
 // goes through `String.replace` (which resets `lastIndex`), never `.exec`.
 const FENCE_REGEX = /```([^\n`]*)\n?([\s\S]*?)```/g;
 const INLINE_CODE_REGEX = /`([^`\n]+)`/g;
-// `**bold**` must run BEFORE the single-star `*bold*` matcher: otherwise the
-// single-star regex matches from the 2nd asterisk of `**` and leaves a stray
-// leading `*` (live OpenCode trace: `*<b>bold</b>*`). Non-greedy so adjacent
-// pairs `**a** **b**` don't merge into one span.
-const DOUBLE_BOLD_REGEX = /\*\*([^\n]+?)\*\*/g;
-const BOLD_REGEX = /\*([^*\n]+)\*/g;
 const LINK_REGEX = /\[([^\]\n]+)\]\(([^)\s]+)\)/g;
 // Markdown ATX headings (`#`…`######` + text). Telegram has no heading
 // element, so render the line as bold — the established convention. Anchored
@@ -114,9 +117,8 @@ export function renderAgentHtml(text: string): string {
 
   // 4. Bold + links + headings on the escaped prose. Label/URL are already
   //    escaped by step 3, so we only additionally guard `"` in the href
-  //    attribute. `**bold**` runs before `*bold*` (see DOUBLE_BOLD_REGEX).
-  work = work.replace(DOUBLE_BOLD_REGEX, '<b>$1</b>');
-  work = work.replace(BOLD_REGEX, '<b>$1</b>');
+  //    attribute.
+  work = renderAsteriskEmphasis(work);
   work = work.replace(LINK_REGEX, (_match, label: string, url: string) =>
     `<a href="${url.replace(/"/g, '&quot;')}">${label}</a>`,
   );

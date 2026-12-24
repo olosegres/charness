@@ -13,7 +13,7 @@
  *     buttons, the pin is gone, and the message reaches the agent as a prompt
  *   → `/esc`: the same note
  *   → a close whose edit Telegram refuses to apply to the text (too long): the buttons are taken off all the same
- *   → a close whose Markdown Telegram cannot parse: the question is kept as plain text, without escape marks
+ *   → a close whose HTML Telegram cannot parse: the question is kept as plain text, without tags
  *   → a question so long that its answer note does not fit under it: the option descriptions are left out, the answer shows
  *   → an option whose description only repeats its label: the label is printed once, the option whose description says more
  *     keeps it — in the question as posted and as it stays after the answer
@@ -449,15 +449,15 @@ describe('A question the agent asks stays in the topic however it ends, end to e
     await waitForUnpinned(question);
   });
 
-  it('a close whose Markdown Telegram cannot parse: the question is kept as plain text, without escape marks', async () => {
+  it('a close whose HTML Telegram cannot parse: the question is kept as plain text, without tags', async () => {
     const question = await askQuestion(topic, 'KEPT-PLAIN');
     await waitForPinned(question);
-    fakeTelegram.failNextCall('editMessageText', "Bad Request: can't parse entities: Can't find end of the entity starting at byte offset 12", (payload) => payload.parse_mode === 'Markdown' && String(payload.text).endsWith(unansweredNote));
+    fakeTelegram.failNextCall('editMessageText', "Bad Request: can't parse entities: Can't find end of the entity starting at byte offset 12", (payload) => payload.parse_mode === 'HTML' && String(payload.text).endsWith(unansweredNote));
 
     fakeTelegram.pushOperatorMessage(topicThreadId, 'PLAIN-1 [fake:answer] never mind the question');
     await topic.waitForMessageText('the note under the question', question, (text) => text.endsWith(`\n\n${unansweredNote}`));
     assertQuestionKeptWithNote(question, unansweredNote);
-    assert.ok(!readKeptMessage(question).text.includes('*'), `plain text: no bold mark is left: ${readKeptMessage(question).text}`);
+    assert.ok(!readKeptMessage(question).text.includes('<b>'), `plain text: no bold mark is left: ${readKeptMessage(question).text}`);
     await waitForUnpinned(question);
   });
 

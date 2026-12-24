@@ -192,22 +192,13 @@ export function parseTable(block: string): ParsedTable {
   return { headers, rows };
 }
 
-/**
- * Strip the inline-markdown markers (`**`, `*`, `` ` ``) that are invisible in
- * the final render, so column width is measured on the VISIBLE text. Used for
- * width math only — the rendered cell keeps its markers.
- */
-function getVisibleCellText(cell: string): string {
-  return cell.replace(/\*\*/g, '').replace(/\*/g, '').replace(/`/g, '');
-}
-
-/** Display width of a cell in CODE POINTS (not UTF-16 units), counted on the
- *  visible text so Cyrillic / emoji columns align. */
+/** Display width of a cell in CODE POINTS (not UTF-16 units), so Cyrillic / emoji columns align. Markdown marks count: the
+ *  aligned frame is a code block, which shows `*` and `` ` `` as they are. */
 function getCellDisplayWidth(cell: string): number {
-  return [...getVisibleCellText(cell)].length;
+  return [...cell].length;
 }
 
-/** Right-pad `cell` with spaces to `width` code points (visible width). */
+/** Right-pad `cell` with spaces to `width` code points. */
 function padCellToWidth(cell: string, width: number): string {
   const padding = width - getCellDisplayWidth(cell);
   return padding > 0 ? cell + ' '.repeat(padding) : cell;
