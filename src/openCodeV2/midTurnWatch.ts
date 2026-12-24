@@ -7,7 +7,6 @@
 import {
   checkIsAnswerTool,
   checkIsMidTurnAnswerReminderDue,
-  createIdleMidTurnAnswerWatch,
   getWatchAfterDeliveredAnswer,
   getWatchAfterMidTurnMessage,
   type MidTurnAnswerWatch,
@@ -18,48 +17,52 @@ interface WatchedMessage {
   isDelivered: boolean;
   /** The steps that started after the delivery. */
   stepIds: Set<string>;
+  watch: MidTurnAnswerWatch;
 }
 
 export class OpenCodeV2MidTurnWatch {
-  private watch: MidTurnAnswerWatch = createIdleMidTurnAnswerWatch();
-  private message: WatchedMessage | null = null;
+  /** The watched messages of the running turn. */
+  private messages: WatchedMessage[] = [];
   /** The turn's calls of the bot's send tools, by call id. */
   private readonly answerCallIds = new Set<string>();
 
   /** @description A watched message is posted into the running turn. The returned function takes it back (the post failed). */
   arm(inboxId: string): () => void {
-    const before = { watch: this.watch, message: this.message };
-    const armed: WatchedMessage = { inboxId, isDelivered: false, stepIds: new Set() };
-    this.watch = getWatchAfterMidTurnMessage();
-    this.message = armed;
+    const armed: WatchedMessage = { inboxId, isDelivered: false, stepIds: new Set(), watch: getWatchAfterMidTurnMessage() };
+    this.messages.push(armed);
     return () => {
-      if (this.message !== armed) return;
-      this.watch = before.watch;
-      this.message = before.message;
+      this.messages = this.messages.filter((message) => message !== armed);
     };
   }
 
   noteDelivered(inboxId: string): void {
-    if (this.message?.inboxId === inboxId) this.message.isDelivered = true;
+    for (const message of this.messages) {
+      if (message.inboxId === inboxId) message.isDelivered = true;
+    }
   }
 
   noteStepStarted(assistantMessageId: string): void {
-    if (this.message?.isDelivered) this.message.stepIds.add(assistantMessageId);
+    for (const message of this.messages) {
+      if (message.isDelivered) message.stepIds.add(assistantMessageId);
+    }
   }
 
   noteToolStarted(callId: string, toolName: string): void {
     if (checkIsAnswerTool(toolName)) this.answerCallIds.add(callId);
   }
 
+  /** One send answers every message its step had read. */
   noteToolSucceeded(callId: string, assistantMessageId: string): void {
-    if (this.answerCallIds.has(callId) && this.message?.stepIds.has(assistantMessageId)) this.watch = getWatchAfterDeliveredAnswer(this.watch);
+    if (!this.answerCallIds.has(callId)) return;
+    for (const message of this.messages) {
+      if (message.stepIds.has(assistantMessageId)) message.watch = getWatchAfterDeliveredAnswer(message.watch);
+    }
   }
 
-  /** @description The turn is over; `true` when it owes the reminder. A message no step of it read owes nothing. */
+  /** @description The turn is over; `true` when it owes the reminder for any message. One that no step of it read owes nothing. */
   endTurn(isFailedOrInterrupted: boolean): boolean {
-    const isDue = this.message?.isDelivered === true && checkIsMidTurnAnswerReminderDue(this.watch, { isFailedOrInterrupted });
-    this.watch = createIdleMidTurnAnswerWatch();
-    this.message = null;
+    const isDue = this.messages.some((message) => message.isDelivered && checkIsMidTurnAnswerReminderDue(message.watch, { isFailedOrInterrupted }));
+    this.messages = [];
     this.answerCallIds.clear();
     return isDue;
   }

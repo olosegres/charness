@@ -788,12 +788,13 @@ describe('a turn on OpenCode 2', () => {
       count += 1;
     });
     endTurn(sessionId, how, how === 'failed' ? { error: { type: 'provider.error', message: 'no' } } : {});
-    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    // A message the turn did not get to starts the next one.
+    await waitUntil(() => !adapter.checkIsBusy(key) || adapter.checkHasUnconsumedInput(key), 'the turn ends');
     await sleep(quietMs);
     return count;
   }
 
-  const watchCases: Array<{ title: string; reminders: number; how?: 'failed' | 'interrupted'; act: (sessionId: string) => void }> = [
+  const watchCases: Array<{ title: string; reminders: number; how?: 'failed' | 'interrupted'; act: (sessionId: string) => void | Promise<void> }> = [
     {
       title: 'a send by a step that read the message answers it',
       reminders: 0,
@@ -824,6 +825,42 @@ describe('a turn on OpenCode 2', () => {
       },
     },
     {
+      title: 'a second one the turn did not get to leaves the first one owed',
+      reminders: 1,
+      act: async (sessionId) => {
+        deliverWaiting(sessionId);
+        step(sessionId, 'msg_a2', 'session.step.started');
+        adapter.sendInput(key, 'and that?', { isMidTurnAnswerWatched: true });
+        await waitUntil(() => fake.inbox.length === 1, 'the second message is posted');
+      },
+    },
+    {
+      title: 'one send answers every message its step had read',
+      reminders: 0,
+      act: async (sessionId) => {
+        deliverWaiting(sessionId);
+        step(sessionId, 'msg_a2', 'session.step.started');
+        adapter.sendInput(key, 'and that?', { isMidTurnAnswerWatched: true });
+        await waitUntil(() => fake.inbox.length === 1, 'the second message is posted');
+        deliverWaiting(sessionId);
+        step(sessionId, 'msg_a3', 'session.step.started');
+        callSendTool(sessionId, 'msg_a3');
+      },
+    },
+    {
+      title: 'a second one taken in after the first was answered is owed its own answer',
+      reminders: 1,
+      act: async (sessionId) => {
+        deliverWaiting(sessionId);
+        step(sessionId, 'msg_a2', 'session.step.started');
+        callSendTool(sessionId, 'msg_a2');
+        adapter.sendInput(key, 'and that?', { isMidTurnAnswerWatched: true });
+        await waitUntil(() => fake.inbox.length === 1, 'the second message is posted');
+        deliverWaiting(sessionId);
+        step(sessionId, 'msg_a3', 'session.step.started');
+      },
+    },
+    {
       title: 'a message the turn never read, taken by the next one, owes nothing',
       reminders: 0,
       act: (sessionId) => {
@@ -841,7 +878,7 @@ describe('a turn on OpenCode 2', () => {
       adapter = createAdapter();
       const sessionId = await start();
       await takeWatchedMessageIn(sessionId);
-      act(sessionId);
+      await act(sessionId);
       assert.equal(await countReminders(sessionId, how), reminders);
     });
   }
