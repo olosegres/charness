@@ -4,7 +4,8 @@
  * streams the summary and succeeds once; `/compact_self_review` off reaches the plugin for a new, a changed and a forked
  * session; asked while the server compacts by itself, or while another compaction is pending, it goes after that one and keeps
  * its instruction; a refused summary is tried twice more, then told once; with nothing new since the last one it says so at
- * once; Esc stops it; a message and a note Esc has set aside start nothing around a compaction and go with the next prompt, also
+ * once; Esc stops it; the next message after one that was stopped, refused or closed with its conversation is answered; a message
+ * and a note Esc has set aside start nothing around a compaction and go with the next prompt, also
  * when the bot restarts in between; a restarted bot, a crashed server and one that was asked to stop still end in one reply;
  * without the plugin it fails with one line.
  *
@@ -300,6 +301,57 @@ describe('compactions of the OpenCode 2 backend on the real binary', { skip: bin
     assert.deepEqual(result, { ok: false, error: t('compact.stopped') });
     await sleep(quietMs);
     assert.equal(countCompactionStarts(from, sessionId), 1);
+  });
+
+  /** `text` starts a turn of its own that ends in its own answer, and no compaction beside it. */
+  async function assertAnswered(sessionId: string, text: string, compactionCount: number): Promise<void> {
+    await waitUntil(() => outputs.some((output) => !output.meta.isCompactionSummary && output.text.includes(`answer to ${text}`)), `«${text}» is answered`);
+    await waitForIdle();
+    assert.equal(getCompactionRequests().length, compactionCount, 'the compaction that did not succeed is not run again');
+    assert.equal(getTurnRequestsWith(text).length, 1);
+    assert.equal(await countInHistory(sessionId, text), 1);
+  }
+
+  test('the message after a compaction Esc stopped is answered, written after the notice or at once', async () => {
+    const sessionId = await startWithHistory();
+    for (const [text, isWrittenAtOnce] of [['AFTER-THE-NOTICE', false], ['RIGHT-AFTER-ESC', true]] as const) {
+      model.enqueueCompaction({ kind: 'hang' });
+      const followed = compact();
+      await waitUntil(() => model.hangingCount() === 1, 'it runs');
+      const compactionCount = getCompactionRequests().length;
+      model.enqueue({ kind: 'text', text: `answer to ${text}` });
+      adapter.sendEscape(key);
+      if (isWrittenAtOnce) adapter.sendInput(key, text);
+      assert.deepEqual(await waitForResult(followed), { ok: false, error: t('compact.stopped') });
+      if (!isWrittenAtOnce) adapter.sendInput(key, text);
+      await assertAnswered(sessionId, text, compactionCount);
+    }
+  });
+
+  test('the message after a refused compaction is answered', async () => {
+    const sessionId = await startWithHistory();
+    respond = (request) => (request.kind === 'compaction' ? refusedSummary : undefined);
+    assert.equal((await waitForResult(compact())).ok, false);
+    await waitForIdle();
+    const compactionCount = getCompactionRequests().length;
+    model.enqueue({ kind: 'text', text: 'answer to AFTER-THE-REFUSAL' });
+    adapter.sendInput(key, 'AFTER-THE-REFUSAL');
+    await assertAnswered(sessionId, 'AFTER-THE-REFUSAL', compactionCount);
+  });
+
+  test('a conversation closed during its compaction answers when it is resumed', async () => {
+    const sessionId = await startWithHistory();
+    model.enqueueCompaction({ kind: 'hang' });
+    const followed = compact();
+    await waitUntil(() => model.hangingCount() === 1, 'it runs');
+    await adapter.stopSessionAndWait(key);
+    assert.deepEqual(await waitForResult(followed), { ok: false, error: t('compact.stopped') });
+
+    await adapter.resumeSession(key, folder, sessionId);
+    const compactionCount = getCompactionRequests().length;
+    model.enqueue({ kind: 'text', text: 'answer to AFTER-THE-RESUME' });
+    adapter.sendInput(key, 'AFTER-THE-RESUME');
+    await assertAnswered(sessionId, 'AFTER-THE-RESUME', compactionCount);
   });
 
   test('a message and a note Esc set aside: the compaction starts neither, the next prompt brings both, once', async () => {
