@@ -21,7 +21,9 @@
  *   - a POST rejection resolves to the failure notice (not a throw);
  *   - the wait lasts as long as OpenCode works on the compaction, not the general request limit, and still ends when the
  *     server died, went silent or stopped working on it; a compaction that failed or was interrupted is a failure although
- *     `/summarize` answers `true` for it.
+ *     `/summarize` answers `true` for it;
+ *   - what a failed or interrupted compaction left in OpenCode's history is removed before any prompt goes out, so the next message
+ *     gets its answer.
  *
  * Harness mirrors openCodeRenameSession.test.ts: real adapter, the server's API
  * answered at the stubbed HTTP boundary, sessions injected via bracket access.
@@ -213,6 +215,8 @@ describe('OpenCode context compaction', () => {
       status: () => JsonValue | Promise<JsonValue>;
       /** The conversation's stored messages; none when left out. */
       messages?: () => JsonValue;
+      /** The answer to a request that removes a part of a message; done when left out. */
+      deletePart?: () => JsonValue;
     }
 
     const busyStatus: JsonValue = { [sessionId]: { type: 'busy' } };
@@ -253,6 +257,7 @@ describe('OpenCode context compaction', () => {
         calls.push(request);
         if (request.urlPath.startsWith(statusPath)) return server.status();
         if (request.urlPath.startsWith(`/session/${sessionId}/summarize`)) return server.summarize(adapter);
+        if (request.method === 'DELETE') return server.deletePart === undefined ? true : server.deletePart();
         if (request.urlPath.startsWith(messagesPath)) return server.messages?.();
         return undefined;
       });
@@ -433,15 +438,15 @@ describe('OpenCode context compaction', () => {
     const longAgoMs = 60_000;
     const refusedError: JsonValue = { name: 'APIError', data: { message: 'the model is not available' } };
 
-    it('a failure whose event was lost is read from the stored summary, once', async () => {
+    it('a failure whose event was lost is read from the stored summary', async () => {
       const { adapter, key, calls } = createSlowServerAdapter({
         status: () => busyStatus,
         summarize: async () => true,
         messages: () => [createStoredSummary('msg_earlier', longAgoMs), createStoredSummary(summaryMessageId, 0, refusedError)],
       });
       assert.match(getError(await getResultInTime(adapter.compactContext(key))), /the model is not available/);
-      const reads = calls.filter((call) => call.urlPath.startsWith(messagesPath));
-      assert.deepEqual(reads.map((call) => [call.method, call.urlPath]), [['GET', `${messagesPath}?directory=${encodeURIComponent(workDir)}`]]);
+      const reads = calls.filter((call) => call.method === 'GET' && call.urlPath.startsWith(messagesPath));
+      assert.equal(reads[0]?.urlPath, `${messagesPath}?directory=${encodeURIComponent(workDir)}`);
     });
 
     it('a compaction whose event was lost is a success when its summary is stored without an error, or when the history does not tell', async () => {
@@ -465,6 +470,170 @@ describe('OpenCode context compaction', () => {
       });
       assert.equal((await getResultInTime(adapter.compactContext(key))).ok, true);
       assert.deepEqual(calls.filter((call) => call.urlPath.startsWith(messagesPath)), []);
+    });
+
+    describe('one that did not succeed is taken off the history: OpenCode would run it again on the next prompt, whose message then gets a summary and no answer', () => {
+      const requestMessageId = 'msg_compaction_request';
+      const requestPartId = 'prt_compaction_request';
+      const removal = `remove ${requestMessageId}/${requestPartId}`;
+      const abortedError: JsonValue = { name: 'MessageAbortedError', data: { message: 'Aborted' } };
+
+      function createStoredRequest(id: string, partId: string): JsonValue {
+        return { info: { id, sessionID: sessionId, role: 'user' }, parts: [{ id: partId, type: 'compaction' }] };
+      }
+
+      interface UnfinishedCompaction {
+        adapter: OpenCodeAdapter;
+        key: SessionKey;
+        /** What the server was asked to change since, in order: the parts removed and the prompts posted. */
+        listChanges: () => string[];
+        /** The compaction ends with `error`, as OpenCode reports it: the summary's error, then `true` for the call. */
+        fail: (error: JsonValue) => void;
+      }
+
+      /** A server that works on a compaction until it is failed; an earlier one that succeeded stands in the history too. */
+      function createCompactingServer(options: { failedDeletes?: number; isWorkingAfterwards?: boolean } = {}): UnfinishedCompaction {
+        let failedDeletesLeft = options.failedDeletes ?? 0;
+        let isWorking = true;
+        let answerCall: () => void = () => {};
+        const callAnswered = new Promise<void>((resolve) => { answerCall = resolve; });
+        const { adapter, key, calls } = createSlowServerAdapter({
+          status: () => (isWorking ? busyStatus : {}),
+          summarize: async () => { await callAnswered; return true; },
+          messages: () => [
+            createStoredRequest('msg_done_request', 'prt_done_request'),
+            { info: { id: 'msg_done', sessionID: sessionId, role: 'assistant', summary: true, finish: 'stop' }, parts: [] },
+            createStoredRequest(requestMessageId, requestPartId),
+            createStoredSummary(summaryMessageId, 0, abortedError),
+          ],
+          deletePart: () => {
+            if (failedDeletesLeft > 0) {
+              failedDeletesLeft -= 1;
+              throw new OpenCodeApiFailure(500, 'boom');
+            }
+            return true;
+          },
+        });
+        const listChanges = (): string[] => calls.flatMap((call) => {
+          const removed = /\/message\/([^/]+)\/part\/([^/?]+)\?directory=/.exec(call.urlPath);
+          if (call.method === 'DELETE') return [removed ? `remove ${removed[1]}/${removed[2]}` : `DELETE ${call.urlPath}`];
+          if (!call.urlPath.includes('/prompt_async')) return [];
+          return [`prompt ${/"text":"([^"]*)"/.exec(JSON.stringify(call.body))?.[1]}`];
+        });
+        const fail = (error: JsonValue): void => {
+          feedFailedSummary(adapter, { ...(error as Record<string, unknown>) });
+          isWorking = options.isWorkingAfterwards === true;
+          answerCall();
+        };
+        return { adapter, key, listChanges, fail };
+      }
+
+      for (const { name, error } of [{ name: 'stopped', error: abortedError }, { name: 'refused by the provider', error: refusedError }]) {
+        it(`${name}: its request alone goes, before the failure is reported`, async () => {
+          const { adapter, key, listChanges, fail } = createCompactingServer();
+          const compaction = adapter.compactContext(key);
+          await wait(pollMs);
+          fail(error);
+          getError(await getResultInTime(compaction));
+          assert.deepEqual(listChanges(), [removal]);
+        });
+      }
+
+      it('ended with its conversation (`/quit`): it goes too, the conversation can be resumed', async () => {
+        const { adapter, key, listChanges, fail } = createCompactingServer();
+        const compaction = adapter.compactContext(key);
+        await wait(pollMs);
+        adapter['sessions'].delete(keyToString(key));
+        fail(abortedError);
+        getError(await getResultInTime(compaction));
+        assert.deepEqual(listChanges(), [removal]);
+      });
+
+      it('one OpenCode still works on, its conversation taken over by another topic, is left alone', async () => {
+        const { adapter, key, listChanges } = createCompactingServer();
+        const compaction = adapter.compactContext(key);
+        await wait(1);
+        adapter['sessions'].delete(keyToString(key));
+        getError(await getResultInTime(compaction));
+        assert.deepEqual(listChanges(), []);
+      });
+
+      it('prompts written right after the interrupt wait for the removal and keep their order; one written before it went at once', async () => {
+        const { adapter, key, listChanges, fail } = createCompactingServer();
+        const compaction = adapter.compactContext(key);
+        await wait(1);
+        adapter.sendInput(key, 'before');
+        await wait(1);
+        assert.deepEqual(listChanges(), ['prompt before'], 'the server queues it behind the compaction itself');
+        adapter.sendEscape(key);
+        adapter.sendInput(key, 'first');
+        adapter.sendInput(key, 'second');
+        await wait(1);
+        assert.deepEqual(listChanges(), ['prompt before']);
+        fail(abortedError);
+        getError(await getResultInTime(compaction));
+        await wait(pollMs);
+        assert.deepEqual(listChanges(), ['prompt before', removal, 'prompt first', 'prompt second']);
+      });
+
+      it('a prompt sent the moment it failed by itself waits too', async () => {
+        const { adapter, key, listChanges, fail } = createCompactingServer();
+        const compaction = adapter.compactContext(key);
+        await wait(1);
+        fail(refusedError);
+        adapter.sendInput(key, 'next');
+        getError(await getResultInTime(compaction));
+        await wait(pollMs);
+        assert.deepEqual(listChanges(), [removal, 'prompt next']);
+      });
+
+      it('a prompt that waited goes nowhere when its conversation gave way to a new one meanwhile', async () => {
+        const { adapter, key, listChanges, fail } = createCompactingServer();
+        const compaction = adapter.compactContext(key);
+        await wait(1);
+        adapter.sendEscape(key);
+        adapter.sendInput(key, 'for the old one');
+        injectSession(adapter, key, sessionOverrideModel);
+        const newSession = adapter['sessions'].get(keyToString(key));
+        assert.ok(newSession);
+        newSession.sessionId = 'ses_new_conversation';
+        fail(abortedError);
+        getError(await getResultInTime(compaction));
+        await wait(pollMs);
+        assert.deepEqual(listChanges(), [removal]);
+      });
+
+      it('a server that said nothing of its end is not asked again before the failure is reported, only before the next prompt', async () => {
+        const { adapter, key, calls } = createSlowServerAdapter({
+          status: () => ({}),
+          summarize: async () => { throw new OpenCodeApiFailure(500, 'boom'); },
+          messages: () => [createStoredRequest(requestMessageId, requestPartId)],
+        });
+        getError(await getResultInTime(adapter.compactContext(key)));
+        assert.equal(calls.length, getSummarizePosts(calls).length);
+        adapter.sendInput(key, 'next');
+        await wait(pollMs);
+        assert.deepEqual(calls.slice(1).map((call) => `${call.method} ${call.urlPath.split('?')[0]}`), [
+          `GET ${statusPath}`,
+          `GET ${messagesPath}`,
+          `DELETE ${messagesPath}/${requestMessageId}/part/${requestPartId}`,
+          `POST /session/${sessionId}/prompt_async`,
+        ]);
+      });
+
+      it('a removal the server did not take is made up for before the next prompt, once', async () => {
+        const { adapter, key, listChanges, fail } = createCompactingServer({ failedDeletes: 1 });
+        const compaction = adapter.compactContext(key);
+        await wait(1);
+        fail(abortedError);
+        getError(await getResultInTime(compaction));
+        assert.deepEqual(listChanges(), [removal]);
+        adapter.sendInput(key, 'next');
+        await wait(pollMs);
+        adapter.sendInput(key, 'later');
+        await wait(pollMs);
+        assert.deepEqual(listChanges(), [removal, removal, 'prompt next', 'prompt later']);
+      });
     });
 
     it('a second compaction of the same conversation is refused while one runs', async () => {

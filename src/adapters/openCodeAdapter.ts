@@ -135,6 +135,8 @@ export interface OpenCodeSession {
   isBotCompactionInFlight: boolean;
   /** How that compaction ended, as the event stream told it; `null` until it did ({@link OpenCodeAdapter.compactContext}). */
   botCompactionOutcome: OpenCodeCompactionOutcome | null;
+  /** Prompts written after that compaction was interrupted or failed, posted once its request is off the history ({@link OpenCodeAdapter.compactContext}). */
+  promptsHeldByCompaction: Array<() => void>;
   /** The id of the summary message the bot's own compaction wrote (learned while its call was open), kept after the call returned: the last of its text may stream later. */
   botCompactionSummaryMessageId: string | null;
   /** The message the text in {@link currentResponseText} belongs to (the `messageID` of its deltas); `null` before the first delta. Reset alongside it. */
@@ -735,6 +737,30 @@ export function checkIsOpenCodeTurnInFlight(records: unknown): boolean {
 interface OpenCodeSessionUpdatedInfo {
   id?: string;
   parentID?: string;
+}
+
+/** A part of a stored message, the way OpenCode's part endpoints name it. */
+interface OpenCodePartReference {
+  messageId: string;
+  partId: string;
+}
+
+/**
+ * @description The compaction requests in a `GET /session/:id/message` payload that OpenCode still counts as to be done, by its own rule:
+ * every one after the newest assistant message that finished. A compaction that failed or was stopped leaves its request behind so.
+ */
+export function getPendingOpenCodeCompactionRequests(records: unknown): OpenCodePartReference[] {
+  if (!Array.isArray(records)) return [];
+  let pending: OpenCodePartReference[] = [];
+  for (const record of records) {
+    if (!record || typeof record !== 'object') continue;
+    const { info, parts } = record as OpenCodeMessageRecord;
+    if (info?.role === 'assistant' && info.finish) pending = [];
+    const messageId = info?.id;
+    if (!messageId || !Array.isArray(parts)) continue;
+    pending.push(...parts.flatMap((part) => (part.type === 'compaction' && part.id ? [{ messageId, partId: part.id }] : [])));
+  }
+  return pending;
 }
 
 /** Why the wait for a compaction ended without one: the topic left the conversation. */
@@ -2055,6 +2081,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
           compactionSummaryMessageId: null,
           isBotCompactionInFlight: false,
           botCompactionOutcome: null,
+          promptsHeldByCompaction: [],
           botCompactionSummaryMessageId: null,
           responseMessageId: null,
           isResponseCompactionSummary: false,
@@ -2324,6 +2351,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const session = this.sessions.get(keyToString(key));
     if (this.serverRestart || !session?.isActive || !this.checkIsBusy(key)) return false;
     if (session.providerRetrySignature !== null || session.providerRetryAbortPromise !== null) return false;
+    if (this.checkIsBotCompactionEnding(session)) return false;
     session.unconsumedInputCount += 1;
     try {
       // Named like every post of the bot: a note sent just before a watched message sorts before it.
@@ -2363,6 +2391,12 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     if (!session?.isActive) {
       console.log(`[OpenCode] sendInput: no active session for ${keyToString(key)}`);
       appendDiagLog(`prompt DROPPED no-active-session key=${keyToString(key)}`);
+      return;
+    }
+
+    if (this.checkIsBotCompactionEnding(session)) {
+      console.log(`[OpenCode] holding a prompt for ${keyToString(key)} until its unfinished compaction is off the history`);
+      session.promptsHeldByCompaction.push(() => this.sendPromptAsync(key, input, isMidTurnAnswerWatched));
       return;
     }
 
@@ -2443,6 +2477,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
           // before sending so that busy unambiguously belongs to this prompt.
           this.armProviderRetryReplacementStart(current);
         }
+        if (this.sessionIdsWithPendingCompaction.has(session.sessionId)) await this.removePendingCompaction(session);
         await this.apiRequest('POST', `/session/${session.sessionId}/prompt_async`, body);
       } catch (e) {
         // A prompt OpenCode never accepted will never show up as a user message,
@@ -2656,6 +2691,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
     // A message posted before the abort's idle joins no running turn.
     session.isAbortIdlePending = true;
+    if (session.isBotCompactionInFlight) this.sessionIdsWithPendingCompaction.add(session.sessionId);
     this.apiRequest('POST', `/session/${session.sessionId}/abort`).catch((e) => {
       console.error(`[OpenCode] abort error:`, e);
     });
@@ -3287,6 +3323,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // reads its section itself after the call, so its streamed tails are marked as the bot's.
     session.isBotCompactionInFlight = true;
     session.botCompactionOutcome = null;
+    // One left from before is this one's now: done with it, or removed with it.
+    this.sessionIdsWithPendingCompaction.delete(session.sessionId);
     try {
       await this.waitForBotCompaction(session, {
         providerID: modelRef.providerID,
@@ -3296,15 +3334,52 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       console.log(
         `[OpenCode] Compacting session ${session.sessionId} with ${modelRef.providerID}/${modelRef.modelID}`,
       );
+      this.sessionIdsWithPendingCompaction.delete(session.sessionId);
       // Counts are always `null` here: `/summarize` reports none, so the bot's
       // completion message drops the numbers rather than inventing them.
       return { ok: true, preTokens: null, postTokens: null };
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
       console.warn(`[OpenCode] context compaction failed:`, reason);
+      this.sessionIdsWithPendingCompaction.add(session.sessionId);
+      // A server that did not say how it ended may be gone: the failure is not held back for it, the next prompt asks.
+      if (session.botCompactionOutcome !== null || !this.checkIsConversationHeld(session)) await this.removePendingCompaction(session);
       return { ok: false, error: t('compact.failed', { reason }) };
     } finally {
       session.isBotCompactionInFlight = false;
+      const heldPrompts = session.promptsHeldByCompaction.splice(0);
+      if (this.checkIsConversationHeld(session)) {
+        for (const postPrompt of heldPrompts) postPrompt();
+      }
+    }
+  }
+
+  /** OpenCode sessions whose history may still hold the request of a compaction that did not succeed ({@link removePendingCompaction}). */
+  private readonly sessionIdsWithPendingCompaction = new Set<string>();
+
+  /** The bot's compaction was interrupted or has failed, and {@link compactContext} is not done with it: a prompt posted now would start it again. */
+  private checkIsBotCompactionEnding(session: OpenCodeSession): boolean {
+    return session.isBotCompactionInFlight && (session.botCompactionOutcome?.isCompleted === false || this.sessionIdsWithPendingCompaction.has(session.sessionId));
+  }
+
+  /**
+   * @description Take the request of a compaction that did not succeed off the session's history. OpenCode keeps it there and would run
+   * it again on the next prompt, whose message then gets the summary for a reply and no answer (measured on 1.18.30, for a stopped
+   * compaction and for one the provider refused). A compaction OpenCode still works on is left alone. Never rejects: what could not be
+   * removed is tried again before the next prompt goes out.
+   */
+  private async removePendingCompaction(session: OpenCodeSession): Promise<void> {
+    try {
+      const sessionStatus = await this.apiRequest<unknown>('GET', buildDirectoryScopedPath('/session/status', session.workDir));
+      if (checkIsOpenCodeSessionWorking(sessionStatus, session.sessionId)) return;
+      const messagesPath = `/session/${session.sessionId}/message`;
+      const records = await this.apiRequest<unknown>('GET', buildDirectoryScopedPath(messagesPath, session.workDir));
+      for (const { messageId, partId } of getPendingOpenCodeCompactionRequests(records)) {
+        await this.apiRequest('DELETE', buildDirectoryScopedPath(`${messagesPath}/${messageId}/part/${partId}`, session.workDir));
+      }
+      this.sessionIdsWithPendingCompaction.delete(session.sessionId);
+    } catch (e) {
+      console.warn(`[OpenCode] an unfinished compaction stays in the history of ${session.sessionId} for now:`, e instanceof Error ? e.message : e);
     }
   }
 
@@ -3613,6 +3688,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         compactionSummaryMessageId: null,
         isBotCompactionInFlight: false,
         botCompactionOutcome: null,
+        promptsHeldByCompaction: [],
         botCompactionSummaryMessageId: null,
         responseMessageId: null,
         isResponseCompactionSummary: false,

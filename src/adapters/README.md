@@ -754,6 +754,10 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   neither event came (the stream reconnected meanwhile), the stored summary message is read once.
   A stop (`/new`, `/quit`) drops the session before it aborts it, so those events reach nobody while the call still answers `true`:
   a topic that no longer holds the conversation gets a failure, never a success.
+  A compaction that failed or was stopped leaves its request (a `compaction` part) in OpenCode's history, and OpenCode runs it again on
+  the next prompt, whose message then gets the summary for a reply and no answer (1.18.30). `removePendingCompaction` deletes that part
+  once the session is idle; prompts written meanwhile wait for it, and a removal that did not go through is tried again before the next
+  prompt.
 - **Background sub-agents.** OpenCode's `task` tool is synchronous: the parent session is LOCKED for the whole
   sub-agent run, so a new message queues behind it and the topic looks hung (abort does not free it). The server
   is spawned with `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=true` and `forwardPromptToAgent` calls
