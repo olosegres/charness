@@ -1220,6 +1220,7 @@ export const hiDict: Record<string, string> = {
   'toolRequest.dropped': 'अनुरोध रद्द किया गया — आपका संदेश हमेशा की तरह एजेंट को गया।',
   'toolRequest.sendFailed': 'उत्तर नहीं भेजा गया। फिर कोशिश करें।',
   'toolRequest.tooManyNotice': '{server} ने बहुत बार इनपुट माँगा, इसलिए उसके कुछ अनुरोध रद्द कर दिए गए।',
+  'toolRequest.answerRefusedNotice': '{server} ने उत्तर स्वीकार नहीं किया, इसलिए उसका अनुरोध रद्द कर दिया गया।',
   'webSearchConsent.saved': '✅ {label}\nसभी विषयों के लिए सहेजा गया। बदलने के लिए OpenCode कॉन्फ़िग में "websearch" सेट करें।',
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nअगली वेब खोज से लागू होगा।',

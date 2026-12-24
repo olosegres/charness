@@ -1221,6 +1221,7 @@ export const uzDict: Record<string, string> = {
   'toolRequest.dropped': 'Soʻrov bekor qilindi — xabaringiz agentga odatdagidek yuborildi.',
   'toolRequest.sendFailed': 'Javob yuborilmadi. Qayta urinib koʻring.',
   'toolRequest.tooManyNotice': '{server} juda koʻp marta maʼlumot soʻradi, shuning uchun baʼzi soʻrovlari bekor qilindi.',
+  'toolRequest.answerRefusedNotice': '{server} javobni qabul qilmadi, shuning uchun soʻrovi bekor qilindi.',
   'webSearchConsent.saved': '✅ {label}\nBarcha mavzular uchun saqlandi. Oʻzgartirish uchun OpenCode sozlamasida "websearch" ni belgilang.',
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nKeyingi veb-qidiruvdan boshlab qoʻllanadi.',

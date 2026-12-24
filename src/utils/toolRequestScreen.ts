@@ -128,8 +128,8 @@ function getLinkLines(record: ToolRequestRecord, url: string, isOpen: boolean): 
   return lines;
 }
 
-/** The lines of a field that is answered in the topic. */
-function getFieldLines(record: ToolRequestRecord, field: FormField, view: Exclude<FormFieldView, { kind: 'external' }>): EntityText[] {
+/** The lines of a field that is answered in the topic; how to answer it is said only while it is open. */
+function getFieldLines(record: ToolRequestRecord, field: FormField, view: Exclude<FormFieldView, { kind: 'external' }>, isOpen: boolean): EntityText[] {
   const asked = getToolServerWords(record.message || record.progress.title || '', maxHeaderLength);
   const lines = [getTranslatedEntityText('toolRequest.header', { server: getServer(record), title: createForeignWords(asked) })];
   const title = getFieldName(field);
@@ -145,6 +145,7 @@ function getFieldLines(record: ToolRequestRecord, field: FormField, view: Exclud
     if (typedCount > 0) hints.push(t('toolRequest.added', { count: typedCount }));
     if (view.isCustom) hints.push(t('toolRequest.type.orOwn'));
   }
+  if (!isOpen) return lines;
   if (view.kind === 'number') hints.push(getNumberHint(view.isInteger, view.minimum, view.maximum));
   if (view.kind === 'text') hints.push(t('toolRequest.type.answer'));
   if (hints.length > 0) lines.push(createPlainText(''), ...hints.map(createPlainText));
@@ -200,7 +201,7 @@ export function buildToolRequestScreen(record: ToolRequestRecord): ToolRequestSc
       break;
   }
   buttons.push(view.isSkippable ? [button(t('toolRequest.skipButton'), 's'), cancel] : [cancel]);
-  return { text: joinEntityTexts(getFieldLines(record, field, view), '\n'), buttons };
+  return { text: joinEntityTexts(getFieldLines(record, field, view, true), '\n'), buttons };
 }
 
 /** @description The field's message once the request ended without an answer, `line` saying how: no buttons, and no address to open. */
@@ -208,7 +209,7 @@ export function buildClosedToolRequestText(record: ToolRequestRecord, line: stri
   const field = getCurrentFormField(record.progress);
   const view = field && getFormFieldView(field, record.progress);
   if (!field || !view) return createPlainText(line);
-  const lines = view.kind === 'external' ? getLinkLines(record, view.url, false) : getFieldLines(record, field, view);
+  const lines = view.kind === 'external' ? getLinkLines(record, view.url, false) : getFieldLines(record, field, view, false);
   return joinEntityTexts([...lines, createPlainText(''), createPlainText(line)], '\n');
 }
 
@@ -301,6 +302,6 @@ function getRangeLine(kind: 'number' | 'wholeNumber', minimum: number | null, ma
 }
 
 /** @description The line for a request the bot does not show or an answer its server does not take; the name is the tool server's own. */
-export function buildToolServerNotice(code: 'openCodeServer.formNotShownNotice' | 'toolRequest.tooManyNotice', server: string): EntityText {
+export function buildToolServerNotice(code: 'openCodeServer.formNotShownNotice' | 'toolRequest.tooManyNotice' | 'toolRequest.answerRefusedNotice', server: string): EntityText {
   return getTranslatedEntityText(code, { server: createForeignWords(getToolServerName(server)) });
 }

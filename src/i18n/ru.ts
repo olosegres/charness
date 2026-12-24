@@ -1225,6 +1225,7 @@ export const ruDict: Record<string, string> = {
   'toolRequest.dropped': 'Запрос отменён — ваше сообщение ушло агенту как обычно.',
   'toolRequest.sendFailed': 'Ответ не отправлен. Попробуйте ещё раз.',
   'toolRequest.tooManyNotice': '{server} слишком часто запрашивал данные, поэтому часть его запросов отменена.',
+  'toolRequest.answerRefusedNotice': 'Сервер инструментов {server} не принял ответ, поэтому его запрос отменён.',
   'webSearchConsent.saved': '✅ {label}\nСохранено для всех тем. Чтобы изменить, задайте "websearch" в конфиге OpenCode.',
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nПрименится при следующем веб-поиске.',

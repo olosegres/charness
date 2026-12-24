@@ -1215,6 +1215,7 @@ export const zhDict: Record<string, string> = {
   'toolRequest.dropped': '请求已取消——你的消息已照常发给代理。',
   'toolRequest.sendFailed': '回答未发送，请重试。',
   'toolRequest.tooManyNotice': '{server} 请求输入的次数过多，因此它的部分请求已取消。',
+  'toolRequest.answerRefusedNotice': '{server} 未接受该回答，因此它的请求已取消。',
   'webSearchConsent.saved': '✅ {label}\n已为所有话题保存。要更改，请在 OpenCode 配置中设置 "websearch"。',
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\n将在下次网页搜索时生效。',

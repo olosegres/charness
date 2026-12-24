@@ -3,9 +3,10 @@
  * answers, a link with Done and Cancel. A topic shows ONE thing at a time — a request, or a question of the agent — and the
  * next once that one is over, first come first shown; a tool server is foreign code, so how much it may ask is limited. A
  * request waits as long as the question wait lets a question (it cannot be answered later, so «don't wait» gives it the
- * shortest wait offered), then is cancelled. Only a message written after the field was shown can answer it; one that is no
- * answer cancels what waits and goes to the agent as usual. What is open is saved, so a restarted bot goes on with the same
- * messages. Contracts: `openCodeV2/README.md`.
+ * shortest wait offered), then is cancelled. Only a message written after the field was shown can answer it, and only while the
+ * field's message is there; one that is no answer cancels what waits and goes to the agent as usual. A conversation that ends
+ * takes its requests along. What is open is saved, so a restarted bot goes on with the same messages. Contracts:
+ * `openCodeV2/README.md`.
  */
 import type { InlineKeyboardMarkup } from 'telegraf/typings/core/types/typegram';
 import type { SessionKey } from '../../../sessionKey';
@@ -30,7 +31,7 @@ import {
 import { getDisplayName } from '../inbound';
 import { getCallbackMessageId } from './callbackMessage';
 import { answerCallbackWithFittedText } from './callbackToast';
-import type { BotCore } from './botCore';
+import type { BotCore, ThreadMessageEdit } from './botCore';
 
 /** The session of a tool server's form: it names no conversation. */
 const toolServerSessionId = 'global';
@@ -51,10 +52,14 @@ const defaultPostRetryDelaysMs: readonly number[] = [5_000, 15_000, 30_000, msPe
 
 type ToolServerNoticeCode = Parameters<typeof buildToolServerNotice>[0];
 
-export interface ToolRequestPorts extends Pick<BotCore, 'bot' | 'withThreadLocale' | 'authoriseSpeaker' | 'replyToThread' | 'replyToThreadDetailed' | 'editThreadMessage' | 'editThreadKeyboard'> {
+export interface ToolRequestPorts extends Pick<BotCore, 'bot' | 'withThreadLocale' | 'authoriseSpeaker' | 'replyToThread' | 'replyToThreadDetailed' | 'editThreadMessageDetailed' | 'editThreadKeyboard'> {
   getState: () => Pick<StateStore, 'getToolRequests' | 'setToolRequests' | 'takeNextRequestSequence'>;
   /** The OpenCode backend, which holds the requests: whatever the topic runs now, and before its session is taken up at boot. */
   getRequestAdapter: () => Pick<AgentAdapter, 'answerFormRequest' | 'cancelFormRequest' | 'holdToolRequest'>;
+  /** Does the topic run the backend that holds the requests? A question of any other agent never stands in line behind one. */
+  checkIsRequestBackend: (key: SessionKey) => boolean;
+  /** Is the topic's conversation on that backend up? Asked at boot: nobody waits for the requests of one that did not come back. */
+  checkIsConversationUp: (key: SessionKey) => boolean;
   /** Does the topic's platform have buttons? A request it cannot show is cancelled. */
   checkHasButtons: (key: SessionKey) => boolean;
   /** The serial queue of the topic's question messages. */
@@ -92,7 +97,7 @@ export interface ToolRequestText {
 
 /**
  * What became of a text. `none`: no request is on screen, it is an ordinary message. `kept`: written before the request was shown,
- * so it goes to the agent and the request stays. `consumed`: the request took it. `dropped`: it is no answer, what waited is
+ * or once its message was gone, so it goes to the agent and the request stays. `consumed`: the request took it. `dropped`: it is no answer, what waited is
  * cancelled and the text goes to the agent; `droppedWithQuestion`: a question of the agent waited too, never shown.
  */
 export type ToolRequestTextOutcome = 'none' | 'kept' | 'consumed' | 'dropped' | 'droppedWithQuestion';
@@ -114,8 +119,8 @@ const getRecordSequence = (record: ToolRequestRecord): number => Number.parseInt
 /** @description Build the tool requests over their ports and register their buttons. */
 export function createToolRequests(ports: ToolRequestPorts) {
   const {
-    bot, withThreadLocale, authoriseSpeaker, replyToThread, replyToThreadDetailed, editThreadMessage, editThreadKeyboard, getState, getRequestAdapter,
-    checkHasButtons, runQuestionLifecycleOp, checkHasPendingQuestion, postQuestion, closeReAskedQuestion, landStreamedOutput, pinMessage, unpinMessage,
+    bot, withThreadLocale, authoriseSpeaker, replyToThread, replyToThreadDetailed, editThreadMessageDetailed, editThreadKeyboard, getState, getRequestAdapter,
+    checkIsRequestBackend, checkIsConversationUp, checkHasButtons, runQuestionLifecycleOp, checkHasPendingQuestion, postQuestion, closeReAskedQuestion, landStreamedOutput, pinMessage, unpinMessage,
     getQuestionWaitChoice, shortenedWaitMs, postRetryDelaysMs = defaultPostRetryDelaysMs,
   } = ports;
 
@@ -159,8 +164,8 @@ export function createToolRequests(ports: ToolRequestPorts) {
     if (record.messageId !== null) void unpinMessage(key, record.messageId);
   }
 
-  function editMessage(key: SessionKey, messageId: number, { text, entities }: EntityText, buttons?: ToolRequestButton[][]): Promise<boolean> {
-    return editThreadMessage(key, messageId, text, { entities, ...(buttons ? { reply_markup: buildKeyboard(buttons) } : {}) });
+  function editMessage(key: SessionKey, messageId: number, { text, entities }: EntityText, buttons?: ToolRequestButton[][]): Promise<ThreadMessageEdit> {
+    return editThreadMessageDetailed(key, messageId, text, { entities, ...(buttons ? { reply_markup: buildKeyboard(buttons) } : {}) });
   }
 
   /** End the field's message without its buttons, saying how the request ended. */
@@ -168,8 +173,32 @@ export function createToolRequests(ports: ToolRequestPorts) {
     if (record.messageId !== null) await editMessage(key, record.messageId, buildClosedToolRequestText(record, line));
   }
 
+  /**
+   * Is the field's message still in the topic? Telegram tells no bot of a message a person deleted, so it is drawn again. One that is
+   * gone is forgotten: the request takes no text until {@link showNext} has posted it anew.
+   */
+  async function checkIsStillShown(key: SessionKey, record: ToolRequestRecord): Promise<boolean> {
+    const screen = buildToolRequestScreen(record);
+    if (!screen || record.messageId === null) return false;
+    const edit = await editMessage(key, record.messageId, screen.text, screen.buttons);
+    const current = findRecord(key, record.id);
+    if (!current) return false;
+    if (edit !== 'gone') return true;
+    updateRecord(key, { ...current, messageId: null });
+    void unpinMessage(key, record.messageId);
+    return false;
+  }
+
   function cancelOnServer(formId: string): void {
     getRequestAdapter().cancelFormRequest?.(formId).catch((error: unknown) => console.warn('[toolRequest] the cancel was not sent:', error instanceof Error ? error.message : error));
+  }
+
+  /** Out of the line at once, before the server has them closed. */
+  function cancelRecords(key: SessionKey, records: readonly ToolRequestRecord[]): void {
+    for (const record of records) {
+      removeRecord(key, record);
+      cancelOnServer(record.formId);
+    }
   }
 
   /** A line about requests cancelled unseen, once in a while: a tool server could ask for one after another. */
@@ -212,12 +241,22 @@ export function createToolRequests(ports: ToolRequestPorts) {
     await showNext(key);
   }
 
-  /** A request the topic cannot show, or whose answer its server does not take. */
+  /** A request the topic cannot show. */
   async function refuseRequest(key: SessionKey, record: ToolRequestRecord): Promise<void> {
     removeRecord(key, record);
     cancelOnServer(record.formId);
     await postNotice(key, 'openCodeServer.formNotShownNotice', record.server);
     await showNext(key);
+  }
+
+  /** The conversation is over: what it asked is cancelled at once, the message on screen closed later, and nothing is shown next. */
+  function endRequests(key: SessionKey): void {
+    heldQuestions.delete(keyToString(key));
+    const records = getRecords(key);
+    cancelRecords(key, records);
+    const shown = records.find((record) => record.messageId !== null);
+    if (!shown) return;
+    runInLine(key, () => closeMessage(key, shown, t('toolRequest.closed'))).catch((error: unknown) => console.error('[toolRequest] closing the message of an ended request failed:', error));
   }
 
   /** Runs in the topic's queue: with nothing on screen, show what came first of the requests and the agent's question. */
@@ -295,8 +334,12 @@ export function createToolRequests(ports: ToolRequestPorts) {
       if (findRecord(key, record.id)) await replyToThread(key, t('toolRequest.sendFailed'));
       return showNext(key);
     }
-    if (outcome === 'refused') return refuseRequest(key, record);
     removeRecord(key, record);
+    if (outcome === 'refused') {
+      cancelOnServer(record.formId);
+      const { text, entities } = buildToolServerNotice('toolRequest.answerRefusedNotice', record.server);
+      await replyToThread(key, text, { entities });
+    }
     if (outcome === 'closed') await replyToThread(key, t('toolRequest.closed'));
     await showNext(key);
   }
@@ -383,14 +426,9 @@ export function createToolRequests(ports: ToolRequestPorts) {
 
   /** A person left what was asked: everything that waits is cancelled, the message on screen loses its buttons. */
   async function dropLine(key: SessionKey, shown: ToolRequestRecord): Promise<ToolRequestTextOutcome> {
-    for (const record of getRecords(key)) {
-      removeRecord(key, record);
-      cancelOnServer(record.formId);
-    }
+    cancelRecords(key, getRecords(key));
     const isQuestionHeld = heldQuestions.delete(keyToString(key));
-    // A link's message is rewritten: its address would stay tappable.
-    if (getCurrentFormField(shown.progress)?.type === 'external') await closeMessage(key, shown, t('toolRequest.cancelled'));
-    else if (shown.messageId !== null) await editThreadKeyboard(key, shown.messageId, null, 'toolRequest');
+    await closeMessage(key, shown, t('toolRequest.cancelled'));
     await replyToThread(key, t('toolRequest.dropped'));
     return isQuestionHeld ? 'droppedWithQuestion' : 'dropped';
   }
@@ -403,9 +441,14 @@ export function createToolRequests(ports: ToolRequestPorts) {
       // Behind a question of the agent: the message is that question's.
       if (!record || checkHasPendingQuestion(key)) return 'none';
       if (record.messageId === null || message.messageId < record.messageId) return 'kept';
-      const isReplyElsewhere = message.replyToMessageId !== null && message.replyToMessageId !== record.messageId;
-      const isAnswerText = !message.isForwarded && !message.isStartText && !isReplyElsewhere
-        && !message.text.trimStart().startsWith('/')
+      if (!await checkIsStillShown(key, record)) {
+        showNextInBackground(key);
+        return 'kept';
+      }
+      const isReplyToField = message.replyToMessageId === record.messageId;
+      const isAnswerText = !message.isForwarded && !message.isStartText && (isReplyToField || message.replyToMessageId === null)
+        // A command is for the agent, unless it is a reply to the field: a folder's path begins with a slash too.
+        && (isReplyToField || !message.text.trimStart().startsWith('/'))
         && (message.talkerName === null || /^\d+$/.test(message.text.trim()));
       const step: FormStep = isAnswerText ? applyFormInput(record.progress, { kind: 'text', text: message.text }) : { kind: 'notAnAnswer' };
       if (step.kind === 'notAnAnswer') return dropLine(key, record);
@@ -428,7 +471,9 @@ export function createToolRequests(ports: ToolRequestPorts) {
     const toast = await runInLine(key, async () => {
       const [record] = getRecords(key);
       const field = record && getCurrentFormField(record.progress);
-      if (!record || record.id !== id || !field || record.progress.fields.indexOf(field) !== Number(fieldIndex)) {
+      // The send of a field's message may get no answer and land after all: of the two copies only the known one is live.
+      const isOtherCopy = record !== undefined && record.messageId !== null && record.messageId !== messageId;
+      if (!record || record.id !== id || !field || isOtherCopy || record.progress.fields.indexOf(field) !== Number(fieldIndex)) {
         if (messageId !== null) await editThreadKeyboard(key, messageId, null, 'toolRequest');
         return t('toolRequest.closed');
       }
@@ -452,7 +497,7 @@ export function createToolRequests(ports: ToolRequestPorts) {
     checkHasToolRequest: (key: SessionKey) => getRecords(key).length > 0,
     /** @description The agent asks a question: while a request is on screen it stands in line (`true`), else the caller asks it now. */
     holdQuestion(key: SessionKey, question: OpenCodePendingQuestion): boolean {
-      if (getRecords(key).length === 0 || checkHasPendingQuestion(key)) return false;
+      if (getRecords(key).length === 0 || checkHasPendingQuestion(key) || !checkIsRequestBackend(key)) return false;
       const conversation = keyToString(key);
       heldQuestions.set(conversation, { question, sequence: heldQuestions.get(conversation)?.sequence ?? getState().takeNextRequestSequence() });
       return true;
@@ -470,11 +515,17 @@ export function createToolRequests(ports: ToolRequestPorts) {
     },
     /** @description The person left the question these requests stand behind: they are cancelled, never shown. */
     cancelWaitingRequests(key: SessionKey): void {
-      for (const record of getRecords(key)) {
-        if (record.messageId !== null) continue;
-        removeRecord(key, record);
-        cancelOnServer(record.formId);
-      }
+      cancelRecords(key, getRecords(key).filter((record) => record.messageId === null));
+    },
+    /** @description The conversation that asked is over, whether it still ran or not: its requests go, whoever the topic talks to next. */
+    endRequests,
+    /** @description Messages of the topic were deleted: a request whose message went with them is posted again. */
+    async showAgainWhenGone(key: SessionKey): Promise<void> {
+      if (getRecords(key).length === 0) return;
+      await runInLine(key, async () => {
+        const [record] = getRecords(key);
+        if (record && record.messageId !== null && !await checkIsStillShown(key, record)) await showNext(key);
+      });
     },
     /** At boot, before the conversations are taken up again: the saved requests are the topics' still, and timed again. */
     restoreToolRequests(): void {
@@ -487,9 +538,13 @@ export function createToolRequests(ports: ToolRequestPorts) {
         }
       }
     },
-    /** At boot, once the conversations and their questions are back: a request the old bot had saved but not posted is asked. */
+    /**
+     * At boot, once the conversations and their questions are back: a request the old bot had saved but not posted is asked, and those
+     * of a conversation that did not come back are ended.
+     */
     async showWaitingRequests(): Promise<void> {
       const keys = Object.keys(getState().getToolRequests()).flatMap((keyString) => tryKeyFromString(keyString) ?? []);
+      for (const key of keys) if (!checkIsConversationUp(key)) endRequests(key);
       await Promise.all(keys.map((key) => runInLine(key, () => showNext(key))));
     },
     /** The question wait changed: what waits is timed anew. */

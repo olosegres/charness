@@ -1227,6 +1227,7 @@ export const ukDict: Record<string, string> = {
   'toolRequest.dropped': 'Запит скасовано — ваше повідомлення пішло агенту як зазвичай.',
   'toolRequest.sendFailed': 'Відповідь не надіслано. Спробуйте ще раз.',
   'toolRequest.tooManyNotice': '{server} надто часто просив увести дані, тому частину його запитів скасовано.',
+  'toolRequest.answerRefusedNotice': 'Сервер інструментів {server} не прийняв відповідь, тому його запит скасовано.',
   'webSearchConsent.saved': '✅ {label}\nЗбережено для всіх тем. Щоб змінити, задайте "websearch" у конфігу OpenCode.',
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nЗастосується під час наступного вебпошуку.',

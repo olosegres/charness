@@ -1263,6 +1263,7 @@ export const enDict: Record<string, string> = {
   'toolRequest.dropped': 'Request cancelled — your message went to the agent as usual.',
   'toolRequest.sendFailed': 'The answer was not sent. Try again.',
   'toolRequest.tooManyNotice': '{server} asked for input too many times, so some of its requests were cancelled.',
+  'toolRequest.answerRefusedNotice': '{server} did not accept the answer, so its request was cancelled.',
   'webSearchConsent.saved': '✅ {label}\nSaved for all topics. To change it, set "websearch" in the OpenCode config.',
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nIt applies at the next web search.',

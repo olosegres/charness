@@ -100,10 +100,14 @@ Built, on an instance with the activation file:
   first come first shown, the next once the one on screen is over. A message that is no answer cancels all that waits.
 - A tool server's request is cancelled, and its server reads it as cancelled: nobody answered within the question wait (under
   «don't wait» after 10 minutes, as it cannot be answered later; counted from when it was shown), a message is written instead
-  (which then reaches the agent as usual), Esc, `/quit`. It stays answerable over a restart of the bot, and one not shown yet is
+  (which then reaches the agent as usual), Esc, `/quit`, `/new`, a change of the backend or the folder: whatever ends the
+  conversation, one that did not come back after a restart included. It stays answerable over a restart of the bot, and one not shown yet is
   shown then. When the server cannot be started again, its buttons are closed.
 - A message written before the request was shown (a voice note still being transcribed) goes to the agent and leaves it open. A
-  text with a `/` first, or typed with a command that starts an agent, is never an answer.
+  text with a `/` first is no answer unless it is a reply to the field's message; one typed with a command that starts an agent never is.
+- The message of a request was deleted, by hand or with `/clear_messages`: the next message goes to the agent, never to the tool
+  server, and the request is posted again.
+- A tool server does not take the answer: the topic says so, and the request is cancelled.
 - A tool server that asks too much (more than 5 requests in line or 10 a minute in a topic): the rest are cancelled, with one line.
 - The agent searches the web with no provider chosen: the server asks which one, and the topic of the first such search asks it
   once for the whole server, with the server's own choices. Only an admin's tap chooses. The search waits one minute; the
@@ -231,7 +235,10 @@ Built, on an instance with the activation file:
 - **The line of a topic** is the saved requests in the order they came; the first one is on screen once it has a `messageId`. A
   question of the agent that comes behind it is held in memory (the server gives it again after a restart). A request without a
   message takes no text; one whose message did not land is posted again after 5, 15, 30 and 60 s, then cancelled, and one Telegram
-  refuses is cancelled at once. At most one pin a minute notifies.
+  refuses is cancelled at once. Telegram tells no bot of a deleted message, so the field is drawn again before a typed text is taken
+  as its answer. A send that got no answer may have landed, and is posted again: only the message the record names takes a tap.
+- **A request belongs to its conversation**: what ends or replaces one calls `endRequests`, whether its session is up or not, and
+  only a topic on the backend that holds the requests puts a question of the agent in line behind them.
 - **The web search consent** is a form of the asking session (`metadata.kind: "websearch.provider"`): `choice`
   (allow / choose / disable), then `provider`. One record for the bot (`state.json` `webSearchConsent`), cleared once the server
   has the choice. A choice tapped while a form waits answers every waiting one; with none waiting it goes to the Charness plugin

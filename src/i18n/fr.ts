@@ -1221,6 +1221,7 @@ export const frDict: Record<string, string> = {
   'toolRequest.dropped': 'Demande annulée : votre message est parti à l\'agent comme d\'habitude.',
   'toolRequest.sendFailed': 'La réponse n\'a pas été envoyée. Réessayez.',
   'toolRequest.tooManyNotice': '{server} a demandé une saisie trop souvent : certaines de ses demandes ont été annulées.',
+  'toolRequest.answerRefusedNotice': '{server} n\'a pas accepté la réponse : sa demande a été annulée.',
   'webSearchConsent.saved': '✅ {label}\nEnregistré pour tous les sujets. Pour le changer, définissez "websearch" dans la configuration d\'OpenCode.',
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nCela s\'applique à la prochaine recherche web.',

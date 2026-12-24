@@ -1221,6 +1221,7 @@ export const deDict: Record<string, string> = {
   'toolRequest.dropped': 'Anfrage abgebrochen – deine Nachricht ging wie gewohnt an den Agenten.',
   'toolRequest.sendFailed': 'Die Antwort wurde nicht gesendet. Versuche es erneut.',
   'toolRequest.tooManyNotice': '{server} hat zu oft um eine Eingabe gebeten. Einige Anfragen wurden deshalb abgebrochen.',
+  'toolRequest.answerRefusedNotice': '{server} hat die Antwort nicht angenommen. Die Anfrage wurde deshalb abgebrochen.',
   'webSearchConsent.saved': '✅ {label}\nFür alle Themen gespeichert. Zum Ändern setze "websearch" in der OpenCode-Konfiguration.',
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nGilt ab der nächsten Websuche.',

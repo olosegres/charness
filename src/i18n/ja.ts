@@ -1215,6 +1215,7 @@ export const jaDict: Record<string, string> = {
   'toolRequest.dropped': '要求をキャンセルしました。メッセージは通常どおりエージェントに送られました。',
   'toolRequest.sendFailed': '回答を送信できませんでした。もう一度お試しください。',
   'toolRequest.tooManyNotice': '{server} からの入力の要求が多すぎるため、一部の要求はキャンセルされました。',
+  'toolRequest.answerRefusedNotice': '{server} が回答を受け付けなかったため、そのリクエストはキャンセルされました。',
   'webSearchConsent.saved': '✅ {label}\nすべてのトピックに保存しました。変更するには OpenCode の設定で "websearch" を指定してください。',
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\n次回の Web 検索から適用されます。',

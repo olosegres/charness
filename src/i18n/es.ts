@@ -1221,6 +1221,7 @@ export const esDict: Record<string, string> = {
   'toolRequest.dropped': 'Solicitud cancelada: tu mensaje llegó al agente como siempre.',
   'toolRequest.sendFailed': 'La respuesta no se envió. Inténtalo de nuevo.',
   'toolRequest.tooManyNotice': '{server} pidió datos demasiadas veces, así que algunas de sus solicitudes se cancelaron.',
+  'toolRequest.answerRefusedNotice': '{server} no aceptó la respuesta, así que su solicitud se canceló.',
   'webSearchConsent.saved': '✅ {label}\nGuardado para todos los temas. Para cambiarlo, define "websearch" en la configuración de OpenCode.',
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nSe aplica en la próxima búsqueda web.',

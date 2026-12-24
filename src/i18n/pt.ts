@@ -1222,6 +1222,7 @@ export const ptDict: Record<string, string> = {
   'toolRequest.dropped': 'Pedido cancelado: sua mensagem foi para o agente como sempre.',
   'toolRequest.sendFailed': 'A resposta não foi enviada. Tente novamente.',
   'toolRequest.tooManyNotice': '{server} pediu dados vezes demais, por isso alguns pedidos foram cancelados.',
+  'toolRequest.answerRefusedNotice': '{server} não aceitou a resposta, por isso o pedido foi cancelado.',
   'webSearchConsent.saved': '✅ {label}\nSalvo para todos os tópicos. Para mudar, defina "websearch" na configuração do OpenCode.',
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nVale a partir da próxima pesquisa na web.',

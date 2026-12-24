@@ -4262,6 +4262,7 @@ function clearInMemoryThreadState(key: SessionKey): void {
   getOutboundFor(key).setActivity(key, 'idle');
   threadMessageStates.delete(k);
   outputQueues.delete(k);
+  toolRequests.endRequests(key);
   clearPendingQuestion(key);
   // The thread is going away (/unbind, topic deleted) → cancel any pending
   // API-error retry silently; there's nothing left to resume into.
@@ -6099,6 +6100,9 @@ async function releaseConversationIds(key: SessionKey): Promise<void> {
   await state.setWaitingForClaudeAccount(key, false);
   await state.clearAgentSessionIds(key);
   clearThreadCompaction(key);
+  // Stopping a session cancels what it asked; one that is not up has nobody else to do it, and its requests would stand in the way
+  // of the next agent's questions.
+  toolRequests.endRequests(key);
   closeSetAsideQuestionsInBackground(key);
 }
 
@@ -6146,6 +6150,8 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
     cancelEndingConversationRequests(key, options.endReading);
     // Nor does the conversation left behind get its re-asked question answered: its buttons would send the label into the new one.
     closeReAskedQuestion(key);
+    // What a tool server asked in it goes too: the stop below reaches only a session that is up.
+    toolRequests.endRequests(key);
     // The same for the questions it had set aside — unless the bot moved the conversation itself (an automatic usage-limit
     // fallback): it parks the conversation and bridges its context, so a late answer goes to the one now running.
     if (options.isConversationKept !== true) closeSetAsideQuestionsInBackground(key);
@@ -7721,9 +7727,17 @@ const agentRequestPorts = {
 /** Until the saved questions are back after a boot, one on disk is on screen though `pendingQuestions` does not hold it yet. */
 let arePendingQuestionsRestored = false;
 
+/** Does the topic run the OpenCode backend that holds the requests: OpenCode 2 of the store login? */
+function checkIsRequestBackend(key: SessionKey): boolean {
+  const adapter = getThreadAdapter(key);
+  return adapter === getAdapter(openCodeAdapterName) && adapter.answerFormRequest !== undefined;
+}
+
 const toolRequests = createToolRequests({
   ...agentRequestPorts,
   runQuestionLifecycleOp,
+  checkIsRequestBackend,
+  checkIsConversationUp: (key) => checkIsRequestBackend(key) && getThreadAdapter(key).checkIsActive(key),
   checkHasPendingQuestion: (key) => {
     const kStr = keyToString(key);
     return pendingQuestions.has(kStr) || (!arePendingQuestionsRestored && state.getPendingQuestions()[kStr] !== undefined);
@@ -12625,6 +12639,9 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
   // What the conversation being left took in, read off its process before the resume replaces it: the requests close only once the pick
   // came up (a failed pick keeps the conversation it meant to leave), and by then the probe reads the picked one (review 26 #1).
   const endReading = getResumableSessionId(key) === sessionId ? readHandedOverConversation(key) : readEndedConversation(key);
+  // A session that is up ends its tool servers' requests itself as the resume replaces it; those of one that is not end here, ahead of
+  // the picked one's own.
+  if (!adapter.checkIsActive(key)) toolRequests.endRequests(key);
   try {
     // The ONLY resume path that posts the "last N messages" context block —
     // silent re-attach (bot restart) and crash recovery must stay quiet.
@@ -13108,6 +13125,7 @@ command('c', async (_ctx, key) => {
     await replyToThread(key, e.notice);
     return;
   }
+  toolRequests.endRequests(key);
   await replyToThread(key, 'Ctrl+C sent');
 });
 
@@ -13200,6 +13218,8 @@ command(escapeCommandNames, async (ctx, key) => {
     // then the question's buttons are retired, as when a prompt walks away from it (that edit goes through the send pacer).
     adapter.rejectQuestion?.(key);
     adapter.sendEscape(key);
+    // What a tool server asked ends too, also when no session is up to be interrupted.
+    toolRequests.endRequests(key);
     if (checkHasUnansweredQuestion(key)) await retirePendingQuestion(key);
   } else {
     await replyToThread(key, `Not supported for ${adapter.label}`);
@@ -13426,6 +13446,12 @@ registerReminderCommands();
  *   - Requires `can_delete_messages` admin right; we degrade gracefully
  *     if Telegram says we can't.
  */
+/** What OpenCode 2 still waits for a person with in the topic is posted again when its message was deleted: nobody would see it. */
+async function showDeletedRequestsAgain(key: SessionKey): Promise<void> {
+  await toolRequests.showAgainWhenGone(key);
+  await webSearchConsent.showAgainWhenGone(key);
+}
+
 // `/clear_messages` (formerly `/clear`): delete the thread's Telegram
 // messages. The bare `/clear` was freed for the agent — it now falls through
 // to the verbatim-forward path (Claude TUI wipes its context, OpenCode treats
@@ -13459,6 +13485,7 @@ command('clear_messages', async (ctx, key) => {
       const desc = checkIsApiError(e) ? getErrorDescription(e) : String(e);
       if (/not enough rights|can't delete/i.test(desc)) {
         await replyToThread(key, t('error.tg.perm.delete'));
+        await showDeletedRequestsAgain(key);
         return;
       }
       // `deleteMessages` is all-or-nothing per batch: a single un-deletable
@@ -13482,6 +13509,7 @@ command('clear_messages', async (ctx, key) => {
 
   console.log(`[clear_messages] ${keyToString(key)}: deleted ${deleted}/${all.length}`);
   await replyToThread(key, t('clearMessages.summary', { deleted, total: all.length }));
+  await showDeletedRequestsAgain(key);
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════

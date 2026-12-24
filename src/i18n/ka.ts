@@ -1221,6 +1221,7 @@ export const kaDict: Record<string, string> = {
   'toolRequest.dropped': 'მოთხოვნა გაუქმდა — თქვენი შეტყობინება ჩვეულებრივ გადაეცა აგენტს.',
   'toolRequest.sendFailed': 'პასუხი არ გაიგზავნა. სცადეთ ხელახლა.',
   'toolRequest.tooManyNotice': '{server}-მა მონაცემების შეყვანა ძალიან ბევრჯერ მოითხოვა, ამიტომ მისი მოთხოვნების ნაწილი გაუქმდა.',
+  'toolRequest.answerRefusedNotice': 'ხელსაწყოების სერვერმა {server} პასუხი არ მიიღო, ამიტომ მისი მოთხოვნა გაუქმდა.',
   'webSearchConsent.saved': '✅ {label}\nშენახულია ყველა თემისთვის. შესაცვლელად მიუთითეთ "websearch" OpenCode-ის კონფიგურაციაში.',
   'webSearchConsent.chosen': '✅ {label}',
   'webSearchConsent.later': '✅ {label}\nამოქმედდება შემდეგი ვებძებნიდან.',

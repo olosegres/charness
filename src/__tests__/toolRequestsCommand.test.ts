@@ -36,6 +36,9 @@ let answerOutcome: () => Promise<FormRequestAnswerOutcome> = async () => 'sent';
 let pendingQuestion: OpenCodePendingQuestion | null = null;
 let postedQuestions: string[] = [];
 let speakerRole: 'admin' | 'talker' = 'admin';
+/** Does the topic run the backend that holds the requests, and is its conversation up? */
+let isRequestBackend = true;
+let isConversationUp = true;
 
 const queue = createSerialQueue();
 
@@ -74,6 +77,8 @@ function createModule(over: Partial<ToolRequestPorts> = {}) {
       postedQuestions.push(question.requestId);
     },
     closeReAskedQuestion: () => {},
+    checkIsRequestBackend: () => isRequestBackend,
+    checkIsConversationUp: () => isConversationUp,
     ...over,
   };
   return createToolRequests(ports);
@@ -156,6 +161,8 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     pendingQuestion = null;
     postedQuestions = [];
     speakerRole = 'admin';
+    isRequestBackend = true;
+    isConversationUp = true;
     unpins = [];
     hasButtons = true;
     waitChoice = 'thirtyMinutes';
@@ -316,12 +323,15 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     assert.deepEqual(answers.map((entry) => entry.answer), [{ target: 'prod' }]);
   });
 
-  it('cancels a request whose answer the server does not take, with the line', async () => {
-    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
+  it('cancels a request whose answer the server does not take, and says so each time', async () => {
     answerOutcome = async () => 'refused';
-    await tap('Staging');
-    assert.deepEqual(cancels, ['frm_1']);
-    assert.equal(lastReply().text, t('openCodeServer.formNotShownNotice', { server: 'deployer' }));
+    for (const formId of ['frm_1', 'frm_2']) {
+      await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId }));
+      await tap('Staging');
+      assert.equal(cancels.at(-1), formId);
+      assert.equal(lastReply().text, t('toolRequest.answerRefusedNotice', { server: 'deployer' }));
+      assert.deepEqual(getInertWords(lastReply()), ['deployer']);
+    }
   });
 
   it('cancels a request of a conversation that has no buttons', async () => {
@@ -364,6 +374,24 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     }
     assert.deepEqual(answers, []);
     assert.deepEqual(cancels, ['frm_0', 'frm_1', 'frm_2']);
+  });
+
+  it('takes a reply to the field\'s own message that begins with a slash: a folder\'s path', async () => {
+    await toolRequests.handleToolRequest(harness.key, buildRequest([textField]));
+    assert.equal(await say('/home/user/proj', { replyToMessageId: lastReply().messageId }), 'consumed');
+    assert.deepEqual(answers, [{ formId: 'frm_1', answer: { token: '/home/user/proj' } }]);
+    await toolRequests.handleToolRequest(harness.key, buildRequest([textField], { formId: 'frm_2' }));
+    assert.equal(await say('/home/user/proj', { replyToMessageId: lastReply().messageId, isStartText: true }), 'dropped');
+  });
+
+  it('a request that is over no longer asks for an answer', async () => {
+    const customField: FormField = { ...targetField, custom: true, description: 'Where to' };
+    for (const field of [textField, replicasField, customField]) {
+      await toolRequests.handleToolRequest(harness.key, buildRequest([field]));
+      await toolRequests.handleRequestClosed(harness.key, 'frm_1');
+      const lines = (harness.edits.at(-1)?.text ?? '').split('\n');
+      assert.deepEqual(lines, ['deployer asks: Deploy what?', field.title, ...(field.description ? ['Where to'] : []), '', t('toolRequest.closed')]);
+    }
   });
 
   // — A request nobody can see takes nothing —
@@ -415,6 +443,121 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     assert.match(lastReply().text, /Deploy target$/);
     await restarted.showWaitingRequests();
     assert.equal(harness.replies.length, 1, 'asked once');
+  });
+
+  /** The person clears the topic, or deletes the message by hand: Telegram tells no bot. */
+  const deleteMessage = (messageId: number | null) => harness.goneMessageIds.add(messageId ?? 0);
+
+  it('a text after the field\'s message was deleted reaches no server: the agent gets it, and the field is asked anew', async () => {
+    const customField: FormField = { ...targetField, custom: true };
+    for (const [index, [field, text]] of ([[textField, 'now fix the login'], [replicasField, '5'], [customField, 'now fix the login']] as Array<[FormField, string]>).entries()) {
+      const formId = `frm_${index}`;
+      await toolRequests.handleToolRequest(harness.key, buildRequest([field], { formId }));
+      const asked = lastReply();
+      deleteMessage(asked.messageId);
+      assert.equal(await say(text), 'kept', field.key);
+      assert.deepEqual([answers, cancels.filter((id) => id === formId)], [[], []]);
+      await queue.run(async () => {});
+      assert.notEqual(lastReply().messageId, asked.messageId, 'asked anew');
+      assert.equal(lastReply().text, asked.text);
+      assert.deepEqual(harness.getKeyboardData(lastReply()), harness.getKeyboardData(asked));
+      assert.equal(pins.at(-1), lastReply().messageId);
+      await tap(t('toolRequest.cancelButton'));
+    }
+  });
+
+  it('a request asked anew goes on: its wait is not longer, and it takes what is written after it', async () => {
+    await toolRequests.handleToolRequest(harness.key, buildRequest([textField]));
+    const [{ askedAtMs }] = readRecords();
+    deleteMessage(lastReply().messageId);
+    await say('now fix the login');
+    await queue.run(async () => {});
+    assert.equal(readRecords()[0].askedAtMs, askedAtMs);
+    assert.equal(await say('blue'), 'consumed');
+    assert.deepEqual(answers, [{ formId: 'frm_1', answer: { token: 'blue' } }]);
+  });
+
+  it('a cleared topic gets its open request back at once; one that is still there is not repeated', async () => {
+    await toolRequests.showAgainWhenGone(harness.key);
+    assert.equal(harness.replies.length, 0, 'nothing is open');
+    await toolRequests.handleToolRequest(harness.key, buildRequest([textField]));
+    await toolRequests.showAgainWhenGone(harness.key);
+    assert.equal(harness.replies.length, 1);
+    deleteMessage(lastReply().messageId);
+    await toolRequests.showAgainWhenGone(harness.key);
+    assert.equal(harness.replies.length, 2);
+    assert.match(lastReply().text, /^deployer asks/);
+    assert.equal(readRecords()[0].messageId, lastReply().messageId);
+  });
+
+  it('a request that is closed while its message is looked for takes nothing and is not asked anew', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const editThreadMessageDetailed: ToolRequestPorts['editThreadMessageDetailed'] = async () => {
+      await held;
+      return 'gone';
+    };
+    toolRequests = createModule({ editThreadMessageDetailed });
+    await toolRequests.handleToolRequest(harness.key, buildRequest([textField]));
+    const said = say('now fix the login');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const closed = toolRequests.handleRequestClosed(harness.key, 'frm_1');
+    release();
+    assert.equal(await said, 'kept');
+    await closed;
+    assert.deepEqual([answers, harness.replies.length], [[], 1]);
+  });
+
+  it('of two copies of a field only the known one takes a tap: the send of the other got no answer', async () => {
+    toolRequests = createModule({ postRetryDelaysMs: [5] });
+    harness.nextSendFailures.push({ kind: 'unknown' });
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
+    await waitFor(() => harness.replies.length === 1, 'the second copy');
+    const [data] = harness.getKeyboardData(lastReply())[0];
+    const strayCopyId = harness.fakeTelegram.pushOperatorMessage(111, 'the copy that landed after all');
+    const editsBefore = harness.fakeTelegram.callbackAnswers.length;
+    await harness.tapButton(strayCopyId, data);
+    assert.equal(harness.fakeTelegram.callbackAnswers.length, editsBefore + 1);
+    assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), t('toolRequest.closed'));
+    assert.deepEqual(answers, []);
+    await tap('Staging');
+    assert.deepEqual(answers, [{ formId: 'frm_1', answer: { target: 'stg' } }]);
+  });
+
+  // — A conversation that is over leaves no request —
+
+  it('ends what the topic\'s conversation left: cancelled, its message closed, nothing shown next', async () => {
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: 'frm_2' }));
+    toolRequests.holdQuestion(harness.key, { requestId: 'q1', questions: [] });
+    toolRequests.endRequests(harness.key);
+    assert.deepEqual(readRecords(), [], 'at once: the next agent finds none');
+    assert.equal(toolRequests.checkHasHeldQuestion(harness.key), false);
+    await queue.run(async () => {});
+    assert.deepEqual(cancels, ['frm_1', 'frm_2']);
+    assert.match(harness.edits.at(-1)?.text ?? '', /This request is closed\.$/);
+    assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), []);
+    assert.deepEqual([harness.replies.length, postedQuestions], [1, []]);
+  });
+
+  it('holds back no question of an agent that is not the requests\' own', async () => {
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
+    isRequestBackend = false;
+    assert.equal(toolRequests.holdQuestion(harness.key, { requestId: 'q1', questions: [] }), false);
+  });
+
+  it('at boot ends the requests of a conversation that did not come back', async () => {
+    waitChoice = 'untilAnswered';
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: 'frm_2' }));
+    const restarted = createModule();
+    restarted.restoreToolRequests();
+    isConversationUp = false;
+    await restarted.showWaitingRequests();
+    await queue.run(async () => {});
+    assert.deepEqual([readRecords(), cancels], [[], ['frm_1', 'frm_2']]);
+    assert.match(harness.edits.at(-1)?.text ?? '', /This request is closed\.$/);
+    assert.equal(harness.replies.length, 1);
   });
 
   // — One thing at a time —

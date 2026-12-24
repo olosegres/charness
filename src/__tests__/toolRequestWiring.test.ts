@@ -52,3 +52,31 @@ test('the saved requests are shown only after the saved questions are back', () 
   const restore = botSource.indexOf('      restorePendingQuestions();');
   assert.ok(restore !== -1 && botSource.indexOf('toolRequests.showWaitingRequests()') > restore);
 });
+
+/** What a command does, up to the end of its registration. */
+function getCommandBody(registration: string): string {
+  const startIdx = botSource.indexOf(registration);
+  assert.notEqual(startIdx, -1, `${registration} must exist in bot.ts`);
+  return botSource.slice(startIdx, botSource.indexOf('\n});', startIdx));
+}
+
+test('a cleared topic gets what still waits for the person back, also when only some messages could be deleted', () => {
+  const body = getCommandBody("command('clear_messages'");
+  const again = /await showDeletedRequestsAgain\(key\);/g;
+  assert.equal(body.match(again)?.length, 2);
+  assert.match(body, /await showDeletedRequestsAgain\(key\);\n\s+return;/, 'the way out for missing rights');
+  assert.match(getFunctionBody('showDeletedRequestsAgain'), /toolRequests\.showAgainWhenGone\(key\)[\s\S]*webSearchConsent\.showAgainWhenGone\(key\)/);
+});
+
+test('a conversation that ends takes its requests along, whether it still ran or not', () => {
+  const end = /toolRequests\.endRequests\(key\);/;
+  // Every release for good: /new, /quit, /quitall, leaving the folder.
+  assert.match(getFunctionBody('releaseConversationIds'), end);
+  // Another agent takes the topic: before the old one is stopped, which reaches only one that runs.
+  assert.match(getFunctionBody('switchThreadAdapter').split('prev.stopSession(key)')[0], end);
+  // Another conversation is picked: before it is up, whose own requests are not to be ended.
+  assert.match(getFunctionBody('resumePickedSession').split('await adapter.resumeSession(')[0], end);
+  // The topic is gone: before the question's end shows what waits behind it.
+  assert.match(getFunctionBody('clearInMemoryThreadState').split('clearPendingQuestion(key)')[0], end);
+  for (const registration of ["command('c'", "command(escapeCommandNames"]) assert.match(getCommandBody(registration), end, registration);
+});
