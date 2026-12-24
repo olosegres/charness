@@ -35,6 +35,11 @@ export function parseOpenCodeSkillsGivenTwiceNote(text: string): OpenCodeSkillsG
   } catch {
     return null;
   }
+  return readOpenCodeSkillsGivenTwiceNote(note);
+}
+
+/** @description `note` as a skills note, `null` for a value of another shape. */
+export function readOpenCodeSkillsGivenTwiceNote(note: unknown): OpenCodeSkillsGivenTwiceNote | null {
   if (!checkIsRecord(note) || typeof note.summaryId !== 'string' || !Array.isArray(note.skills)) return null;
   const skills = note.skills.flatMap((skill): SkillGivenTwice[] => (checkIsRecord(skill) && typeof skill.name === 'string' && typeof skill.chars === 'number' ? [{ name: skill.name, chars: skill.chars }] : []));
   return { summaryId: note.summaryId, skills };

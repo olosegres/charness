@@ -6,8 +6,8 @@
  *   • the location shapes: a body `location: { directory }` where a call creates (a session), a deep-object
  *     query `location[directory]=` where it reads a folder's view (models, providers, config, MCP, skills, RPC);
  *   • the `{ data }` envelope of every answer and cursor paging (`cursor.next` / `cursor.previous`);
- *   • errors as {@link OpenCodeV2HttpError}: the HTTP status, the server's `_tag` (`SessionNotFoundError`, `ConflictError`, …)
- *     and message — a caller tells «id taken» (409) or «gone» (404) apart without parsing text;
+ *   • errors as {@link OpenCodeV2HttpError}: the HTTP status, the server's `_tag` (`SessionNotFoundError`, `ConflictError`, …),
+ *     message and body — a caller tells «id taken» (409) or «gone» (404) apart without parsing text;
  *   • the retry of a connection error that came before any answer ({@link fetchWithConnectionRetry}): a GET, a POST that
  *     carries the bot's own id (the server answers a repeat with the first item), and a form's answer or cancel (a repeat meets
  *     the form closed). Nothing else is sent twice.
@@ -132,6 +132,8 @@ export class OpenCodeV2HttpError extends Error {
     /** The server's error tag (`SessionNotFoundError`, `ConflictError`, …); `null` when the body was not a tagged error. */
     readonly tag: string | null,
     readonly serverMessage: string,
+    /** The whole error body, `{}` when it was none: a plugin's refusal carries its `type` and `data` there. */
+    readonly body: Readonly<Record<string, unknown>> = {},
   ) {
     super(`OpenCode ${method} ${path} → ${status}${tag ? ` ${tag}` : ''}: ${serverMessage}`);
     this.name = 'OpenCodeV2HttpError';
@@ -262,7 +264,7 @@ export class OpenCodeV2Client {
       const record = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
       const tag = typeof record._tag === 'string' ? record._tag : null;
       const message = typeof record.message === 'string' ? record.message : text.slice(0, 200);
-      throw new OpenCodeV2HttpError(method, path, response.status, tag, message);
+      throw new OpenCodeV2HttpError(method, path, response.status, tag, message, record);
     }
     if (options.isUnwrapped) return parsed as T;
     if (typeof parsed !== 'object' || parsed === null || !('data' in parsed)) {
@@ -291,6 +293,17 @@ export class OpenCodeV2Client {
       items.push(...page.data);
     }
     return items.slice(0, maxItems);
+  }
+
+  /** @description One method of a plugin's RPC, as registered for `directory`; resolves with its output. */
+  async callRpc<TOutput>(rpcId: string, method: string, directory: string, input: object, options: { isRepeatSafe?: boolean } = {}): Promise<TOutput> {
+    const answer = await this.request<{ output: TOutput }>('POST', `/api/rpc/${rpcId}/${method}`, {
+      locationDirectory: directory,
+      body: { input },
+      isUnwrapped: true,
+      isRepeatSafe: options.isRepeatSafe,
+    });
+    return answer.output;
   }
 
   getInfo(): Promise<OpenCodeV2ServerInfo> {
