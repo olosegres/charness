@@ -411,6 +411,30 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     assert.deepEqual(topic().failures, []);
   });
 
+  for (const moment of ['as it is taken in', 'as it is handed to the model'] as const) {
+    test(`the stream drops ${moment}: the message runs once and is answered once`, async (context) => {
+      await start();
+      const { prompt } = OpenCodeV2Client.prototype;
+      context.mock.method(OpenCodeV2Client.prototype, 'prompt', async function dropStream(this: OpenCodeV2Client, ...args: Parameters<typeof prompt>) {
+        // Before the POST, what says it was taken in is lost; after its answer, what says it was delivered.
+        if (moment === 'as it is taken in') adapter['eventStream']?.['controller']?.abort();
+        const answer = await prompt.apply(this, args);
+        if (moment === 'as it is handed to the model') adapter['eventStream']?.['controller']?.abort();
+        return answer;
+      });
+      server.model.enqueue({ kind: 'text', text: 'heard you' });
+      const callsBefore = primaryCalls().length;
+      adapter.sendInput(key, 'through the gap');
+      await waitUntil(() => texts().includes('heard you'), 'the answer');
+      await waitForTurnEnd();
+      assert.equal(primaryCalls().length - callsBefore, 1);
+      assert.equal(countInCall(primaryCalls().at(-1), 'through the gap'), 1);
+      assert.deepEqual(texts(), ['heard you']);
+      assert.deepEqual(getSavedRecords(), []);
+      assert.deepEqual(topic().failures, []);
+    });
+  }
+
   test('a prompt posted twice, as after a lost answer, runs once', async (context) => {
     await start();
     const { prompt } = OpenCodeV2Client.prototype;

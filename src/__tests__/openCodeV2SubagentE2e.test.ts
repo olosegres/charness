@@ -4,6 +4,8 @@
  *
  *   boot → a turn starts two sub-agents and ends: one status line in the topic
  *   → one ends and reports: the parent's own turn on the report is shown; the last one ends: the status line goes
+ *   → the provider makes the conversation's turn retry while a sub-agent runs, and a message comes: the turn is stopped for
+ *     it, the sub-agent is not
  *   → `/esc` while a sub-agent runs after its parent's turn: the sub-agent is stopped, then the parent
  *   → the server restarts while a sub-agent runs: the topic is told what was lost, and the conversation is told too
  *
@@ -70,12 +72,32 @@ describe('Sub-agents on OpenCode 2 end to end: built charness, fake Bot API, fak
     await flow.waitFor('the status line to go', () => listStatusLines().length === 0);
   });
 
+  it('a message during a provider retry stops the waiting turn and leaves the sub-agent running', async () => {
+    await flow.beginTurn(threadId, 'SUB-RETRY lint the module');
+    flow.callTool(sessionId, 'msg_lint', 'subagent');
+    flow.startSubagent(folder, sessionId, 'ses_lint', 'lint module');
+    flow.scheduleRetry(sessionId, { type: 'provider.rate-limit', message: 'Rate limit reached for requests per minute.' }, 40 * 1000);
+    await topic.waitForMessage('the retry notice', (message) => message.text.includes('⏳ Provider error'));
+    flow.fakeTelegram.pushOperatorMessage(threadId, 'SUB-WAKE and the tests');
+    await flow.waitFor('the waiting turn to be stopped', () => flow.countInterrupts(sessionId) === 1);
+    await flow.endTurn(sessionId, 'interrupted');
+    await flow.waitFor('the message to reach the conversation', () => flow.listPrompts().some((prompt) => prompt.text.includes('SUB-WAKE')));
+    assert.equal(flow.countInterrupts('ses_lint'), 0, 'the sub-agent is left to finish');
+    flow.deliver(sessionId, 'SUB-WAKE');
+    flow.say(sessionId, 'msg_wake', 'Running the tests too.');
+    await topic.waitForMessage('the answer', (message) => message.text.includes('Running the tests too.'));
+    await flow.endTurn(sessionId);
+    flow.endSubagent('ses_lint');
+    await flow.waitFor('the status line to go', () => listStatusLines().length === 0);
+  });
+
   it('`/esc` while a sub-agent runs after its parent\'s turn stops the sub-agent, then the parent', async () => {
     await startWithSubagents('SUB-2 watch the build', { ses_build: 'watch build' });
     await topic.waitForMessage('the status line', (message) => message.text.startsWith(statusLineStart));
     const requestsBefore = flow.fake.requests.length;
+    const interruptsBefore = flow.countInterrupts(sessionId);
     flow.fakeTelegram.pushOperatorMessage(threadId, '/esc');
-    await flow.waitFor('the parent to be stopped', () => flow.countInterrupts(sessionId) === 1);
+    await flow.waitFor('the parent to be stopped', () => flow.countInterrupts(sessionId) === interruptsBefore + 1);
 
     const interrupted = flow.fake.requests.slice(requestsBefore).filter((request) => request.path.endsWith('/interrupt')).map((request) => request.path);
     assert.deepEqual(interrupted, ['/api/session/ses_build/interrupt', `/api/session/${sessionId}/interrupt`]);

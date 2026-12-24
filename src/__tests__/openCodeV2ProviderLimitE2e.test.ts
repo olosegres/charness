@@ -10,6 +10,8 @@
  *   → the next model's quota is used up too, the list's next rung is a Claude account: a new Claude conversation starts with the
  *     OpenCode history as its first prompt
  *   → `/opencode` by hand asks, ✅ resumes the SAME OpenCode conversation
+ *   → another topic runs Claude, which hits its subscription's limit: the list's rung is OpenCode, whose new conversation
+ *     starts with the Claude history
  *
  * Nothing leaves the machine.
  */
@@ -19,15 +21,17 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { enDict } from '../i18n/en';
-import { listBridgePrompts, openLimitsBoard, restartCharnessWithState } from './e2e/fallbackFlowKit';
+import { computeResetsAtIso, listBridgePrompts, openLimitsBoard, restartCharnessWithState } from './e2e/fallbackFlowKit';
 import { OpenCodeV2Flow, type FakeTurnError } from './openCodeE2e/openCodeV2FlowKit';
 import type { TopicDriver } from './telegramE2e/topicDriver';
 
 const threadId = 193;
 const folder = 'ocv2-limit';
+const claudeThreadId = 197;
+const claudeFolder = 'ocv2-limit-claude';
 const firstModel = { providerID: 'openai', id: 'gpt-5.4', name: 'GPT-5.4' };
 const nextModel = { providerID: 'google', id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' };
-const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2lim-', folders: [folder], models: [firstModel, nextModel] });
+const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2lim-', folders: [folder, claudeFolder], models: [firstModel, nextModel] });
 const continueNudge = enDict['apiRetry.continueNudge'];
 const claudeStartTimeoutMs = 60 * 1000;
 const handOverHeader = '[Backend switch]';
@@ -130,5 +134,24 @@ describe('Provider limits on OpenCode 2 end to end: built charness, fake Bot API
     const handOver = flow.listPrompts().find((prompt) => prompt.text.includes(handOverHeader));
     assert.equal(handOver?.sessionId, sessionId, 'the parked conversation, not a new one');
     assert.deepEqual(flow.listSessionIds(folder), [sessionId]);
+  });
+
+  it('a Claude topic at its limit moves to OpenCode: a new conversation in its folder starts with the Claude history', async () => {
+    flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), (state) => {
+      state.fallbackChain = [{ backend: 'opencode', providerId: nextModel.providerID, modelId: nextModel.id }];
+      // The earlier scenarios used that model up: this one is another day.
+      delete state.openCodeModelLimits;
+    }));
+    const claudeTopic = flow.createDriver(claudeThreadId);
+    await claudeTopic.sendAndAwaitReply(`/bind ${claudeFolder}`, `Bound to \`${claudeFolder}\``);
+    await claudeTopic.sendAndAwaitReply('/claude', 'ready in');
+    flow.fakeTelegram.pushOperatorMessage(claudeThreadId, `CLAUDE-1 [fake:usage-limit-once] [limit-resets:${computeResetsAtIso(2)}] please carry on`);
+
+    await flow.getCharness().waitFor('the history to reach OpenCode', claudeStartTimeoutMs, () => flow.listPrompts().some((prompt) => prompt.text.includes('CLAUDE-1')));
+    const handOver = flow.listPrompts().find((prompt) => prompt.text.includes('CLAUDE-1'));
+    assert.ok(handOver?.text.includes(handOverHeader), handOver?.text);
+    assert.deepEqual(flow.listSessionIds(claudeFolder), [handOver?.sessionId], 'one conversation, in the topic\'s folder');
+    assert.deepEqual(flow.fake.sessions.find((session) => session.id === handOver?.sessionId)?.model, { providerID: nextModel.providerID, id: nextModel.id });
+    await claudeTopic.waitForMessage('the switch notice', (message) => message.text.startsWith('🔁'));
   });
 });
