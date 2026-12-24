@@ -7,6 +7,8 @@
  *           database named by `OPENCODE_DB` — with only a password OpenCode 2 opens OpenCode 1's `opencode.db`, so a store path
  *           equal to or inside an OpenCode 1 folder refuses the start
  *   record  `<store>/server.json` {pid, startToken, port, pin, configHash}; the password alone in `<store>/server-password`
+ *   plugin  `DATA_DIR/opencode2/plugin`, the bot's copy of the Charness plugin (`opencodePlugin/`), written before every start
+ *           and adoption; one that cannot be written leaves the server without it, and only what calls it fails
  *
  * The server is started outside the bot's process tree (hot mode kills that tree on every reload) and outlives the bot: the
  * next bot adopts it when the process, the pin and the password match. One that is alive but gives no answer (busy, still
@@ -35,6 +37,7 @@ import { sleep } from '../utils';
 import { agentPluginSkillsDirName, resolveAgentPluginDir } from '../utils/agentPlugin';
 import { checkIsBotSkillsEnabled } from '../utils/botSkills';
 import { getValidatedOpenCodeUrl } from '../utils/getValidatedOpenCodeUrl';
+import { getOpenCodePluginDirectory, installOpenCodePlugin, shippedOpenCodePluginDirectory } from '../utils/installOpenCodePlugin';
 import { listAllOpenCodeProviderKeyVariables } from '../utils/openCodeProfiles';
 import {
   getOpenCodeServerRestartRetryDelayMs,
@@ -174,11 +177,16 @@ export function assertStoreOutsideOpenCodeV1Homes(store: OpenCodeV2Store, env: N
   }
 }
 
-/** @description The settings the bot puts over the store's own config (`OPENCODE_CONFIG_CONTENT`); `skills` are added to the user's. */
-export function buildOpenCodeV2ConfigContent(botSkillsDirectory: string | null): string {
+/**
+ * @description The settings the bot puts over the store's own config (`OPENCODE_CONFIG_CONTENT`); `plugins` and `skills` are
+ * added to the user's. A background compaction is off: the plugin's prompt does not reach a summary written before its
+ * compaction exists.
+ */
+export function buildOpenCodeV2ConfigContent(pluginDirectory: string, botSkillsDirectory: string | null): string {
   return JSON.stringify({
     update: 'disable',
     compaction: { background: false },
+    plugins: [pluginDirectory],
     ...(botSkillsDirectory === null ? {} : { skills: [botSkillsDirectory] }),
   });
 }
@@ -220,6 +228,8 @@ export interface OpenCodeV2ServerOptions {
   env?: NodeJS.ProcessEnv;
   /** The instance's «Bot skills» value. */
   checkAreBotSkillsEnabled?: () => boolean;
+  /** The built plugin that is copied for the server; default: the one the running package ships. A test seam. */
+  pluginSourceDirectory?: string;
   /** The server the bot started died; a restart is under way. */
   onCrash?: () => void;
   /** Test seam: a test shortens the waits. */
@@ -278,6 +288,8 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   const { dataDirectory, externalUrl } = options;
   const { readyTimeoutMs, stopGraceMs, recheckDelayMs, crashCheckIntervalMs } = { ...defaultTimings, ...options.timings };
   const store = getOpenCodeV2Store(dataDirectory);
+  const pluginDirectory = getOpenCodePluginDirectory(path.resolve(dataDirectory));
+  const pluginSourceDirectory = options.pluginSourceDirectory ?? shippedOpenCodePluginDirectory;
   const checkAreBotSkillsEnabled = options.checkAreBotSkillsEnabled ?? (() => checkIsBotSkillsEnabled(null));
   let retryDelaysMs = openCodeServerRestartRetryDelaysMs;
   let retryBudgetMs = openCodeServerRestartRetryBudgetMs;
@@ -288,8 +300,18 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   let isClosed = false;
 
   function buildConfigContent(): string {
-    const pluginDirectory = checkAreBotSkillsEnabled() ? resolveAgentPluginDir() : null;
-    return buildOpenCodeV2ConfigContent(pluginDirectory === null ? null : path.join(pluginDirectory, agentPluginSkillsDirName));
+    const agentPluginDirectory = checkAreBotSkillsEnabled() ? resolveAgentPluginDir() : null;
+    return buildOpenCodeV2ConfigContent(pluginDirectory, agentPluginDirectory === null ? null : path.join(agentPluginDirectory, agentPluginSkillsDirName));
+  }
+
+  /** A server that runs picks a changed copy up by itself. Never throws: conversations go on without the plugin. */
+  function installPlugin(): void {
+    try {
+      const { isWritten, buildHash } = installOpenCodePlugin({ sourceDirectory: pluginSourceDirectory, targetDirectory: pluginDirectory });
+      if (isWritten) console.log(`[OpenCode 2] the Charness plugin is written (build ${buildHash})`);
+    } catch (error) {
+      console.error('[OpenCode 2] the Charness plugin could not be written; the server runs without it:', error instanceof Error ? error.message : error);
+    }
   }
 
   function getConfigHash(configContent: string): string {
@@ -441,6 +463,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     if (externalUrl !== undefined) return connectExternal(externalUrl);
     assertMayManage();
     assertStoreOutsideOpenCodeV1Homes(store, env, dataDirectory);
+    installPlugin();
     const configContent = buildConfigContent();
     const adopted = await adopt(getConfigHash(configContent));
     return adopted ?? launch(configContent);

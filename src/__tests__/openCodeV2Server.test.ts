@@ -30,6 +30,7 @@ import {
   type OpenCodeV2ServerRecord,
 } from '../openCodeV2/openCodeV2Server';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
+import { getOpenCodePluginDirectory } from '../utils/installOpenCodePlugin';
 import { reserveLoopbackPort } from '../utils/reserveLoopbackPort';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
 
@@ -114,6 +115,26 @@ describe('a server that must not be started', () => {
     await assert.rejects(server.ensure(), unavailable(/belongs to the running instance/));
     server.close();
     assert.equal(fs.existsSync(path.join(dataDirectory, 'opencode2')), false);
+  });
+
+  test('the plugin is written before a start: a server may only ever load a whole copy of it', async () => {
+    const dataDirectory = makeFolder();
+    const built = makeFolder();
+    fs.writeFileSync(path.join(built, 'index.js'), 'module.exports = {};');
+    fs.writeFileSync(path.join(built, 'helper.js'), 'module.exports = 1;');
+    const server = createOpenCodeV2Server({ dataDirectory, env: { HOME: makeFolder() }, pluginSourceDirectory: built });
+    await assert.rejects(server.ensure(), unavailable(/is not installed/));
+    server.close();
+    assert.deepEqual(
+      fs.readdirSync(getOpenCodePluginDirectory(dataDirectory)).filter((name) => name.endsWith('.js')).sort(),
+      ['helper.js', 'index.js'],
+    );
+  });
+
+  test('a plugin that cannot be written stops no start: only what calls it fails', async () => {
+    const server = createOpenCodeV2Server({ dataDirectory: makeFolder(), env: { HOME: makeFolder() }, pluginSourceDirectory: makeFolder() });
+    await assert.rejects(server.ensure(), unavailable(/is not installed/));
+    server.close();
   });
 
   test('no binary at the managed path', async () => {
@@ -219,7 +240,9 @@ process.send({ path: 'started' });
 describe('the server an earlier bot left', () => {
   const pollMs = 20;
   const waitTimeoutMs = 20_000;
-  const currentConfigHash = createHash('sha256').update(buildOpenCodeV2ConfigContent(null)).digest('hex');
+  /** The settings of a bot with its skills off, for the data dir it is started on. */
+  const getCurrentConfigHash = (dataDirectory: string) => createHash('sha256')
+    .update(buildOpenCodeV2ConfigContent(getOpenCodePluginDirectory(dataDirectory), null)).digest('hex');
   const cleanups: Array<() => void> = [];
   after(() => {
     for (const cleanup of cleanups) cleanup();
@@ -252,7 +275,7 @@ describe('the server an earlier bot left', () => {
     assert.ok(identity);
     const store = getOpenCodeV2Store(dataDirectory);
     fs.mkdirSync(store.root, { recursive: true });
-    const record: OpenCodeV2ServerRecord = { ...identity, port, pin: pinnedOpenCodeV2Version, configHash: currentConfigHash, ...recordChange };
+    const record: OpenCodeV2ServerRecord = { ...identity, port, pin: pinnedOpenCodeV2Version, configHash: getCurrentConfigHash(dataDirectory), ...recordChange };
     fs.writeFileSync(store.recordFile, JSON.stringify(record));
     if (isPasswordSaved) fs.writeFileSync(store.passwordFile, 'pw');
     return {
