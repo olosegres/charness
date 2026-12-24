@@ -84,7 +84,7 @@ export function getStatePath(layout: IsolatedInstanceLayout): string {
 
 /**
  * The state file as last SAVED: a save waits for a pause in the changes (`DEFAULT_SAVE_DEBOUNCE_MS`), so right after something the bot just did,
- * assert it with {@link assertOnceSaved} (or wait for the field), never with one read.
+ * a value that must appear, change or go is asserted with {@link assertOnceSaved} (or waited for), one that must stay as it is with one read.
  */
 export function readPersistedState(layout: IsolatedInstanceLayout): PersistedState {
   return JSON.parse(fs.readFileSync(getStatePath(layout), 'utf8'));
@@ -93,18 +93,22 @@ export function readPersistedState(layout: IsolatedInstanceLayout): PersistedSta
 /**
  * Assert what the bot saves in `state.json`: the same assertions again until they hold, for the save comes a moment after what the flow
  * saw (a message, a launch, a log line). When they never hold, the last failure is thrown as it is, the values in it.
+ * Not for a value that must stay absent or unchanged, nor where something else in the bot (a timer, a retry) can make it true within the
+ * timeout: the wait would then pass on a broken bot.
  */
 export async function assertOnceSaved(assertSaved: () => void, timeoutMs: number = savedStateTimeoutMs): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  for (;;) {
+  let lastError: unknown;
+  do {
     try {
       assertSaved();
       return;
     } catch (e) {
-      if (Date.now() >= deadline) throw e;
+      lastError = e;
     }
     await new Promise((resolve) => setTimeout(resolve, savedStatePollMs));
-  }
+  } while (Date.now() < deadline);
+  throw lastError;
 }
 
 /** The `askedAt` the bot saved for the question that waits now, the one `questionMessageId` shows, once the save is there. */
