@@ -100,6 +100,11 @@ export interface CapturedModelRequest {
   headers: http.IncomingHttpHeaders;
   body: ModelRequestBody;
   receivedAt: number;
+  /** What was played to it; absent for one with no scripted turn. */
+  playedKind?: ScriptedTurn['kind'];
+  /** When its answer's connection was done with, and whether all of the answer had been written out by then. */
+  closedAt?: number;
+  isFullyWritten?: boolean;
 }
 
 /** The parts of a Responses request body the tests read; the rest is kept as sent. */
@@ -191,6 +196,10 @@ export async function startScriptedModel(options: ScriptedModelOptions = {}): Pr
       receivedAt: Date.now(),
     };
     requests.push(captured);
+    response.on('close', () => {
+      captured.closedAt = Date.now();
+      captured.isFullyWritten = response.writableFinished;
+    });
     notify();
     const turn = options.respond?.(captured) ?? takeTurn(captured.kind);
     if (!turn) {
@@ -198,6 +207,7 @@ export async function startScriptedModel(options: ScriptedModelOptions = {}): Pr
       writeJson(response, 500, { error: { message: 'scripted model: no scripted turn left for this call', type: 'server_error' } });
       return;
     }
+    captured.playedKind = turn.kind;
     responseCount += 1;
     await playTurn(turn, `resp_${responseCount}`, response, hanging);
   };

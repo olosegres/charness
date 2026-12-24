@@ -22,7 +22,8 @@ No second harness: a piece of work that needs more extends this one.
 - `binary.ts` — the pin (`pinnedOpenCodeV2Version`) and `resolveOpenCodeV2Binary`: the variable, executable, `--version` equal to
   the pin (read with a throwaway home), else a clear error.
 - `scriptedModel.ts` — a loopback OpenAI Responses endpoint (`POST /v1/responses`, SSE): plays queued turns (`text`, `toolCall`,
-  `error`, `cut`, `hang`), captures every request whole (headers incl. the credential, body; `gzip` / `zstd` bodies decoded) and
+  `error`, `cut`, `hang`), captures every request whole (headers incl. the credential, body; `gzip` / `zstd` bodies decoded;
+  what was played to it and when its answer closed) and
   tells four kinds of call apart: `primary` (the script's queue; an empty queue is answered 500 and listed in `unscripted`),
   `title`, `compaction` (its last message starts a summary prompt) and `generate` (a one-off generation: no session header).
   `hangingCount` tells whether the client left a hanging stream; `contextOverflowError` is the refusal of a context too long.

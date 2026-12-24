@@ -27,6 +27,10 @@ import { getSummaryProviderConfig, summaryMainModelId, summaryProviderId } from 
 const binary = resolveOpenCodeV2Binary();
 const turnTimeoutMs = 120_000;
 const busyMs = 4000;
+/** What the fetched page repeats: a summary call of it holds these words. */
+const pageWords = 'a long page to summarize. ';
+/** How much of a call's last input a failure shows. */
+const promptStartLength = 80;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -44,7 +48,7 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
     site = http.createServer((_request, response) => {
       setTimeout(() => {
         response.writeHead(200, { 'content-type': 'text/html' });
-        response.end(`<h1>PAGE-DONE</h1><p>${'a long page to summarize. '.repeat(1500)}</p>`);
+        response.end(`<h1>PAGE-DONE</h1><p>${pageWords.repeat(1500)}</p>`);
       }, busyMs);
     });
     await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
@@ -157,7 +161,26 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
     }
   });
 
+  /** Every model call since `from`, one line each: what tells a failure's cause apart once the server's store is gone. */
+  const describeModelCalls = (from: number): string => model.requests.map((entry) => {
+    const last = entry.body.input?.at(-1);
+    const start = (getInputTexts(last)[0] ?? JSON.stringify(last ?? null)).slice(0, promptStartLength);
+    const closed = entry.closedAt === undefined ? 'still open' : `closed at ${entry.closedAt - from} ms, ${entry.isFullyWritten ? 'fully written' : 'cut'}`;
+    return `${entry.receivedAt - from} ms ${entry.method} ${entry.path} ${entry.kind}, played ${entry.playedKind ?? 'nothing'}, ${closed}: ${JSON.stringify(start)}`;
+  }).join('\n');
+
   test('a new build written while everything is busy is picked up in both folders, and everything goes on', async () => {
+    const startedAt = Date.now();
+    const notes: string[] = [];
+    try {
+      await updateWhileBusy(startedAt, notes);
+    } catch (error) {
+      const log = [...notes, describeModelCalls(startedAt)].join('\n');
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\n${log}`, { cause: error });
+    }
+  });
+
+  async function updateWhileBusy(startedAt: number, notes: string[]): Promise<void> {
     const [first, second] = server.projects;
     const folders: Record<string, string> = { SHELL: first, QUESTION: first, PERMISSION: second, PAGE: first, MCP: second, COMPACT: second };
     const sessions: Record<string, string> = {};
@@ -186,7 +209,9 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
     const checkWasCalled = (name: string) => server.events.ofSession(sessions[name]).some((event) => event.type === 'session.tool.called');
     await waitUntil(async () => checkWasCalled('SHELL') && checkWasCalled('PAGE') && checkWasCalled('MCP')
       && model.requests.filter((entry) => entry.kind === 'compaction').length > compactionsBefore
-      && model.requests.some((entry) => entry.kind === 'generate')
+      // The page's own summary call, hanging beside the compaction: another one-off call must not pass for it.
+      && model.requests.some((entry) => entry.kind === 'generate' && JSON.stringify(entry.body.input ?? '').includes(pageWords))
+      && model.hangingCount() === 2
       && (await getPending(sessions.QUESTION, 'form')).length === 1
       && (await getPending(sessions.PERMISSION, 'permission')).length === 1, 'everything being busy');
 
@@ -203,6 +228,7 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
     assert.deepEqual(broken, []);
     assert.ok((await server.request('POST', `/api/session/${sessions.QUESTION}/form/${form.id}/reply`, { answer: { q0: 'Yes' } })).status < 300);
     assert.ok((await server.request('POST', `/api/session/${sessions.PERMISSION}/permission/${permission.id}/reply`, { decision: 'once' })).status < 300);
+    notes.push(`released at ${Date.now() - startedAt} ms with ${model.hangingCount()} hanging`);
     model.releaseHanging();
 
     for (const name of ['SHELL', 'QUESTION', 'PERMISSION', 'PAGE', 'MCP']) await waitForSessionEvent(sessions[name], /^session\.execution\.succeeded$/, from);
@@ -216,7 +242,7 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
     await prompt(sessions.MCP, 'CASE-AFTER');
     await waitForSessionEvent(sessions.MCP, /^session\.execution\.succeeded$/, from);
     assert.match(getToolOutput('AFTER'), /MCP-echo-DONE/);
-  });
+  }
 
   test('three updates in a row are each picked up, and the same build again writes nothing', async () => {
     let installed = folder.installLabelled('first of three');
