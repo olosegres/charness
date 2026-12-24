@@ -23,6 +23,7 @@ export const adapterEventNames = [
   'apiError',
   'noResponse',
   'questionGone',
+  'questionLost',
   'closed',
   'started',
   'stopped',
@@ -62,6 +63,7 @@ export const foreignKeyEventRoutes = {
   // A wedged turn's recovery replays the request's prompt.
   noResponse: 'all',
   questionGone: 'none',
+  questionLost: 'none',
   // Drop the retry, compaction and preamble state a gone session leaves behind.
   closed: 'requestSide',
   stopped: 'requestSide',

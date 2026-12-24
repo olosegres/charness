@@ -81,11 +81,18 @@ Built, on an instance with the activation file:
   was being started too.
 - A named login is refused with one line (its accounts come later).
 - The pinned binary is not at its managed path: the «server unavailable» line, the path in the log.
+- The agent asks with its question tool: the topic asks it as on OpenCode 1 (buttons, a typed option number, the same people may
+  answer), the pin and `/question_wait` included. A message written instead of an answer closes the question, ends its turn and
+  is run once. Set aside, the agent reads that there is no answer yet, with the parts already answered, and goes on; a late
+  answer reaches it as a new message.
+- The bot restarts with a question open: it is still answerable. The server restarts: the question is closed as not answered.
+- A tool server asks the person for input, or a question has a field the bot cannot read: the request is cancelled, the asker
+  is told the chat cannot show it, the topic gets one line, and the turn goes on.
 
-Modules ready for the next parts, not wired yet:
+Modules ready for a later part, not wired yet:
 
-- A form the agent asks (`form.created`) is asked field by field in the topic by `../utils/openCodeFormFlow.ts`: buttons, typed
-  values checked against the field, a bare number for option N, the set-aside after the question wait.
+- A tool server's request is to be asked field by field in the topic by `../utils/openCodeFormFlow.ts`: buttons, typed values
+  checked against the field, a bare number for option N, the set-aside after the question wait.
 
 ## Mechanics
 
@@ -94,6 +101,7 @@ Modules ready for the next parts, not wired yet:
 | `openCodeV2Adapter.ts` | The `AgentAdapter` (name `opencode`, label `OpenCode`), kept thin. A member that is not built yet is an optional one and absent. |
 | `eventStream.ts` | The one `GET /api/event` subscription of all topics: reconnects, takes a socket silent past the heartbeat as dead. No replay: after a reconnect the adapter asks what runs, what waits and what is asked; an event that comes meanwhile is newer than those answers and wins. |
 | `events.ts` | One raw frame → one event the adapter acts on, and its session. |
+| `forms.ts` | A form → the built-in question of `../openCodeQuestionFlow.ts`, its answers → the reply; whose a tool server's form is. |
 | `turnRenderer.ts` | One topic's events → `output`, `status`, `thinking`, `toolResult`; batched and worded as OpenCode 1 (`../utils/openCodeRenderRules.ts`, `../utils/openCodeErrorText.ts`). It remembers what it showed of each message, so the history fills a gap without a repeat. |
 | `botToolServer.ts` | The bot's tool server in a folder, looked at before every prompt. |
 | `sessionInputs.ts` | What the bot sent into one session and whose turn has not ended. |
@@ -151,6 +159,15 @@ Modules ready for the next parts, not wired yet:
 - **Stopping a conversation** with sub-agents interrupts them first, deepest first, waits until the reports of its own ones are
   in its inbox (3 s at most), then interrupts it, and once more if a report started it meanwhile. The other order would let a
   report start it again.
+- **A question is a form** (`metadata.kind: "question"`): it takes today's `question` event and `answerQuestion` /
+  `rejectQuestion` / `setQuestionAside`. A rejected one is cancelled with no message (its turn ends), a set-aside one with the
+  bot's text (the agent reads it). The forms are read with every other check after a gap: one not shown yet is shown, one the
+  server no longer holds is told to the bot (`questionLost`, which closes its message). A question the bot closed is skipped by
+  later readings, its close maybe still on the way. Reading the questions waits behind no other call: a person's message waits
+  for that read (`checkIsWedgedOnQuestion`).
+- **A tool server's form names no conversation** (`sessionID: "global"`): its line goes to the one topic of the folder whose
+  running call is that server's (direct or inside `execute`), else to the one that works; with no single answer it is
+  cancelled without a line. A form of a folder no topic is in is left alone.
 - **A restarted server that no longer has a session** drops it with a line; the bot keeps the saved id, so the next prompt
   tries it once more and says if it cannot be resumed.
 - **The server outlives the bot**, so nothing stops it at shutdown; the next bot adopts it. Only a definite answer (another version,
@@ -192,6 +209,13 @@ Modules ready for the next parts, not wired yet:
 - `POST …/interrupt?resume=false` ends the execution and answers `{interrupted}`: `false` when none ran, and then no end follows. A
   prompt posted with `resume: false` stays in the inbox.
 - The stream sends a `: heartbeat` comment every 15 s and replays nothing.
+- A form: `form.created { form }`, listed by `GET /api/form?location[directory]=` (session and tool-server forms),
+  answered by `POST /api/session/:id/form/:form/reply { answer }` (a key left out is unanswered) or cancelled by
+  `DELETE …/form/:form?message=`. With a message the model reads it and the turn goes on; without one the turn ends. A settled
+  form answers 409 `FormAlreadySettledError`. The server keeps forms in memory only.
+- A tool server's form (MCP elicitation) has `sessionID: "global"`, names the server in `metadata.server`, and is answered
+  under `global` with the folder's location. Cancelled, the tool server reads `{ action: "cancel" }`.
+- A call inside `execute` is named `<server>.<tool>` in the `toolCalls` of the progress event, `<server>_<tool>` when direct.
 - Permissions: `permission.asked {id, sessionID, action}`, answered by `POST /api/session/:id/permission/:id/reply {decision: 'once'}`.
 - A tool server added with `PUT /api/experimental/mcp/:name` lives in the folder's loaded instance: a server restart and an idle
   unload (`experimental.location_idle_timeout`, 60 min by default) drop it. `codemode: false` offers its tools to the model as

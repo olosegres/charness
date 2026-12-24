@@ -1176,6 +1176,7 @@ export const ukDict: Record<string, string> = {
     'Встановлюю OpenCode…',
   'openCodeServer.wrongVersionNotice': 'Версія сервера OpenCode — не {version} (виявлено: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'це не API OpenCode',
+  'openCodeServer.formNotShownNotice': '{server} попросив увести дані, які бот не може показати тут, тому запит скасовано.',
   'openCodeServer.passwordRefusedNotice': 'Сервер OpenCode відхилив пароль бота. /doctor',
   'openCodeServer.startingNotice':
     'Запускаю сервер OpenCode…',

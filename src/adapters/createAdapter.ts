@@ -99,6 +99,7 @@ type ToolResultHandler = (key: SessionKey, payload: ToolResultEvent) => void;
 type SubagentStatusHandler = (key: SessionKey, payload: SubagentStatusEvent) => void;
 type ApiErrorHandler = (key: SessionKey, error: AgentApiErrorClass) => void;
 type SessionKeyHandler = (key: SessionKey) => void;
+type QuestionLostHandler = (key: SessionKey, requestId: string | null) => void;
 type ErrorHandler = (key: SessionKey, error: Error) => void;
 /** `trigger` — the CLI's own word for what started the compaction (`manual`, `auto`), when it gave one. */
 type ContextCompactedHandler = (key: SessionKey, trigger: string | null) => void;
@@ -116,6 +117,7 @@ let onSubagentStatus: SubagentStatusHandler | null = null;
 let onApiError: ApiErrorHandler | null = null;
 let onNoResponse: SessionKeyHandler | null = null;
 let onQuestionGone: SessionKeyHandler | null = null;
+let onQuestionLost: QuestionLostHandler | null = null;
 let onClosed: SessionKeyHandler | null = null;
 let onStarted: SessionKeyHandler | null = null;
 let onStopped: SessionKeyHandler | null = null;
@@ -313,6 +315,7 @@ function wireAdapterEvents(adapter: AgentAdapter): void {
   if (onApiError) adapter.on('apiError', onApiError);
   if (onNoResponse) adapter.on('noResponse', onNoResponse);
   if (onQuestionGone) adapter.on('questionGone', onQuestionGone);
+  if (onQuestionLost) adapter.on('questionLost', onQuestionLost);
   if (onClosed) adapter.on('closed', onClosed);
   if (onStarted) adapter.on('started', onStarted);
   if (onStopped) adapter.on('stopped', onStopped);
@@ -348,6 +351,7 @@ export function registerAdapterEventHandlers(handlers: {
   onApiError?: ApiErrorHandler;
   onNoResponse?: SessionKeyHandler;
   onQuestionGone?: SessionKeyHandler;
+  onQuestionLost?: QuestionLostHandler;
   onClosed: SessionKeyHandler;
   onStarted?: SessionKeyHandler;
   onStopped?: SessionKeyHandler;
@@ -370,6 +374,7 @@ export function registerAdapterEventHandlers(handlers: {
   onApiError = handlers.onApiError ?? null;
   onNoResponse = handlers.onNoResponse ?? null;
   onQuestionGone = handlers.onQuestionGone ?? null;
+  onQuestionLost = handlers.onQuestionLost ?? null;
   onClosed = handlers.onClosed;
   onStarted = handlers.onStarted ?? null;
   onStopped = handlers.onStopped ?? null;

@@ -11,6 +11,8 @@
  *     `POST …/interrupt`, `GET …/permission`, `POST …/permission/:r/reply`, `PUT …/environment`;
  *   • `PATCH /api/session/:id` (the title), `POST …/fork`, `POST …/model`, `GET …/message`, `GET …/message/:id`, `GET …/context/usage`;
  *   • `GET /api/mcp`, `PUT /api/experimental/mcp/:server` — the tool servers added to a folder at runtime;
+ *   • `GET /api/form` — the forms of a folder that wait; `POST /api/session/:id/form/:f/reply`, `DELETE …/form/:f` (`:id` is
+ *     `global` for a tool server's own), each answered once, with the event the server sends for it;
  *   • `GET /api/model` and `…/default` — the catalog, for the folder of `location[directory]` or the server's own;
  *   • `GET /api/event` — the stream, its `server.connected` frame and whatever a test emits.
  *
@@ -57,6 +59,21 @@ export interface FakeOpenCodeV2InboxItem {
 export interface FakeOpenCodeV2ToolServer {
   config: Record<string, unknown>;
   status: string;
+}
+
+/** A form as the server lists it: a built-in question, or a tool server's request. */
+export interface FakeOpenCodeV2Form {
+  id: string;
+  sessionID: string;
+  title?: string;
+  metadata?: Record<string, unknown>;
+  fields: Array<Record<string, unknown>>;
+}
+
+/** How a form ended: answered, or cancelled with what the asker is told. */
+export interface FakeOpenCodeV2FormEnd {
+  answer?: Record<string, unknown>;
+  cancelMessage?: string | null;
 }
 
 export interface FakeOpenCodeV2Request {
@@ -122,6 +139,14 @@ export interface FakeOpenCodeV2Server {
   failCalls(route: RegExp, failure: FakeCallFailure, body?: RegExp): () => void;
   /** A session's stored messages, oldest first, by session id. */
   readonly messages: Map<string, Array<Record<string, unknown>>>;
+  /** A form starts to wait in the folder, and the server says so; resolves its id. */
+  askForm(form: Omit<FakeOpenCodeV2Form, 'id'> & { id?: string }, directory: string): string;
+  /** A form ends as another client would end it: the event goes out, nothing is asked of the bot. */
+  settleForm(formId: string, end: FakeOpenCodeV2FormEnd): void;
+  /** The server forgot its forms, as a restarted one has: nothing is said about it. */
+  dropForms(): void;
+  /** How each settled form ended, by its id. */
+  readonly formEnds: Map<string, FakeOpenCodeV2FormEnd>;
   /** Send one event to every open stream. */
   emit(type: string, data: Record<string, unknown>, directory?: string): void;
   close(): Promise<void>;
@@ -164,6 +189,9 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   const toolServers = new Map<string, Map<string, FakeOpenCodeV2ToolServer>>();
   let toolServerStatus = 'connected';
   const environments = new Map<string, Record<string, unknown>>();
+  /** The forms that wait, with their folder. */
+  const forms = new Map<string, { form: FakeOpenCodeV2Form; directory: string }>();
+  const formEnds = new Map<string, FakeOpenCodeV2FormEnd>();
   let url = '';
   /** `undefined`: the first enabled model. */
   let defaultModel: FakeOpenCodeV2ModelRef | null | undefined;
@@ -256,6 +284,42 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     sessions.push(fork);
     messages.set(fork.id, (messages.get(source.id) ?? []).map((message) => ({ ...message, id: createId('msg') })));
     answerJson(response, 200, { data: getSessionInfo(fork) });
+  }
+
+  const emit = (type: string, data: Record<string, unknown>, directory?: string): void => {
+    const event = { id: createId('evt'), created: Date.now(), type, ...(directory === undefined ? {} : { location: { directory } }), data };
+    if (type === 'session.inbox.delivered') keepDelivered(data);
+    for (const stream of streams) sendFrame(stream, event);
+  };
+
+  function settleForm(formId: string, end: FakeOpenCodeV2FormEnd): void {
+    const waiting = forms.get(formId);
+    if (!waiting) return;
+    forms.delete(formId);
+    formEnds.set(formId, end);
+    const ids = { id: formId, sessionID: waiting.form.sessionID };
+    if (end.answer) emit('form.replied', { ...ids, answer: end.answer }, waiting.directory);
+    else emit('form.cancelled', ids, waiting.directory);
+  }
+
+  /** `POST …/form/:f/reply` and `DELETE …/form/:f`, of a session or of `global` (a folder's own). */
+  function handleForm(response: http.ServerResponse, method: string, sessionId: string, formId: string, isReply: boolean, query: Record<string, string>, body: unknown): boolean {
+    if (method !== (isReply ? 'POST' : 'DELETE')) return false;
+    const waiting = forms.get(formId);
+    if (sessionId === 'global' && query['location[directory]'] === undefined) {
+      answerError(response, 400, 'InvalidRequestError', 'a form of `global` takes location[directory]');
+    } else if (formEnds.has(formId)) answerError(response, 409, 'FormAlreadySettledError', `Form already settled: ${formId}`);
+    else if (!waiting || waiting.form.sessionID !== sessionId) answerError(response, 404, 'FormNotFoundError', `Form not found: ${formId}`);
+    else {
+      const answer: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, 'answer') : undefined;
+      if (isReply && (typeof answer !== 'object' || answer === null)) answerError(response, 400, 'FormInvalidAnswerError', 'answer is required');
+      else {
+        response.writeHead(204);
+        response.end();
+        settleForm(formId, isReply ? { answer: { ...(answer as object) } } : { cancelMessage: query.message ?? null });
+      }
+    }
+    return true;
   }
 
   /** A delivered prompt leaves the inbox and stays in its session's history. */
@@ -388,6 +452,13 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       response.end();
       return;
     }
+    if (route === 'GET /api/form') {
+      const directory = query['location[directory]'] ?? '';
+      const data = [...forms.values()].filter((entry) => entry.directory === directory).map((entry) => entry.form);
+      return answerJson(response, 200, { location: { directory }, data });
+    }
+    const formCall = /^\/api\/session\/([^/]+)\/form\/([^/]+?)(\/reply)?$/.exec(target.pathname);
+    if (formCall && handleForm(response, method, formCall[1], formCall[2], formCall[3] !== undefined, query, body)) return;
     if (route === 'POST /api/session') return handleCreateSession(response, body);
     if (route === 'GET /api/session/active') {
       return answerJson(response, 200, { data: Object.fromEntries([...activeSessionIds].map((id) => [id, { type: 'running' }])) });
@@ -485,11 +556,16 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       defaultModel = next;
     },
     messages,
-    emit: (type, data, directory) => {
-      const event = { id: createId('evt'), created: Date.now(), type, ...(directory === undefined ? {} : { location: { directory } }), data };
-      if (type === 'session.inbox.delivered') keepDelivered(data);
-      for (const stream of streams) sendFrame(stream, event);
+    emit,
+    askForm: (asked, directory) => {
+      const form: FakeOpenCodeV2Form = { ...asked, id: asked.id ?? createId('frm') };
+      forms.set(form.id, { form, directory });
+      emit('form.created', { form }, directory);
+      return form.id;
     },
+    settleForm,
+    dropForms: () => forms.clear(),
+    formEnds,
     close: () => new Promise((resolve) => {
       for (const stream of streams) stream.end();
       server.close(() => resolve());

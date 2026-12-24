@@ -1170,6 +1170,7 @@ export const frDict: Record<string, string> = {
     'Installation d\'OpenCode…',
   'openCodeServer.wrongVersionNotice': "Le serveur OpenCode n'est pas en version {version} (trouvé : {found}). /doctor",
   'openCodeServer.notOpenCodeApiFinding': 'pas une API OpenCode',
+  'openCodeServer.formNotShownNotice': '{server} a demandé une saisie que le bot ne peut pas afficher ici : sa demande a été annulée.',
   'openCodeServer.passwordRefusedNotice': 'Le serveur OpenCode a refusé le mot de passe du bot. /doctor',
   'openCodeServer.startingNotice':
     'Démarrage du serveur OpenCode…',

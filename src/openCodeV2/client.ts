@@ -141,6 +141,11 @@ export function checkIsOpenCodeV2Error(error: unknown, status: number, tag?: str
   return error instanceof OpenCodeV2HttpError && error.status === status && (tag === undefined || error.tag === tag);
 }
 
+/** @description Has the form been answered or cancelled already, or gone with its session? */
+export function checkIsSettledForm(error: unknown): boolean {
+  return checkIsOpenCodeV2Error(error, 409, 'FormAlreadySettledError') || checkIsOpenCodeV2Error(error, 404, 'FormNotFoundError') || checkIsOpenCodeV2Error(error, 404, 'SessionNotFoundError');
+}
+
 /** Refusals that are not about what was sent: the credential, a right, the server's own deadline, its pace. */
 const unrelatedRefusalStatuses: readonly number[] = [401, 403, 408, 429];
 
@@ -364,6 +369,28 @@ export class OpenCodeV2Client {
   async allowPermission(sessionId: string, requestId: string): Promise<void> {
     await this.request<undefined>('POST', `/api/session/${encodeURIComponent(sessionId)}/permission/${encodeURIComponent(requestId)}/reply`, {
       body: { decision: 'once' },
+      isUnwrapped: true,
+    });
+  }
+
+  /** @description The forms of a folder that wait, as the server sends them: of its sessions, and of `global`. */
+  listForms(directory: string): Promise<unknown[]> {
+    return this.request<unknown[]>('GET', '/api/form', { locationDirectory: directory });
+  }
+
+  /** @description Answer a form: each field's value by its key. */
+  async replyForm(sessionId: string, formId: string, answer: Record<string, string | string[]>): Promise<void> {
+    await this.request<undefined>('POST', `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}/reply`, { body: { answer }, isUnwrapped: true });
+  }
+
+  /**
+   * @description Cancel a form. With a `message` the asker reads it and goes on; without one a built-in question ends the turn.
+   * A form of `global` is found by its folder.
+   */
+  async cancelForm(sessionId: string, formId: string, options: { message?: string; locationDirectory?: string } = {}): Promise<void> {
+    await this.request<undefined>('DELETE', `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}`, {
+      query: { message: options.message },
+      locationDirectory: options.locationDirectory,
       isUnwrapped: true,
     });
   }

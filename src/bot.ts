@@ -16996,6 +16996,24 @@ function handleQuestionGone(key: SessionKey): void {
   void unpinThreadQuestion(key);
 }
 
+/**
+ * @description `questionLost` (OpenCode 2): the question the bot shows can no longer be answered — its turn ended, its server
+ * restarted, another client closed it — so it is closed as not answered. `requestId` null: whatever question waits is lost. A
+ * conversation come back to at boot says so before the saved question is restored, so the saved state is read too.
+ */
+function handleQuestionLost(key: SessionKey, requestId: string | null): void {
+  const kStr = keyToString(key);
+  const saved = pendingQuestions.get(kStr) ?? state.getPendingQuestions()[kStr];
+  if (!saved) return;
+  const lost = migratePendingQuestionState(saved);
+  if (requestId !== null && lost.data.requestId !== requestId) return;
+  // At boot the pin map is empty: the saved message id is what the clear unpins.
+  if (lost.messageId !== null) questionPinnedMessageId.set(kStr, lost.messageId);
+  clearPendingQuestion(key);
+  closeCapturedQuestionMessage(key, lost.messageId, lost.data.questions[lost.currentIndex])
+    .catch((e) => console.error('[pendingQuestion] closing the lost question failed:', e));
+}
+
 function handleAgentClosed(key: SessionKey): void {
   // A process that is gone takes no mid-turn accounts note.
   withdrawAccountsInbox(key);
@@ -20014,6 +20032,7 @@ export async function startBot(): Promise<void> {
     onApiError: (key, error) => dispatchAdapterEvent(key, 'apiError', () => withThreadLocale(key, () => handleApiError(key, error))),
     onNoResponse: (key) => dispatchAdapterEvent(key, 'noResponse', () => handleNoResponse(key)),
     onQuestionGone: (key) => dispatchAdapterEvent(key, 'questionGone', () => withThreadLocale(key, () => handleQuestionGone(key))),
+    onQuestionLost: (key, requestId) => dispatchAdapterEvent(key, 'questionLost', () => withThreadLocale(key, () => handleQuestionLost(key, requestId))),
     onClosed: (key) => dispatchAdapterEvent(key, 'closed', () => withThreadLocale(key, () => handleAgentClosed(key)), () => {
       const lostWork = takeLostWorkOf(key);
       clearForeignSessionState(key);

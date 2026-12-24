@@ -1170,6 +1170,7 @@ export const uzDict: Record<string, string> = {
     'OpenCode o\'rnatilmoqda…',
   'openCodeServer.wrongVersionNotice': 'OpenCode serveri {version} versiyasida emas (topildi: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'OpenCode API emas',
+  'openCodeServer.formNotShownNotice': '{server} bot bu yerda koʻrsata olmaydigan maʼlumot soʻradi, shuning uchun soʻrovi bekor qilindi.',
   'openCodeServer.passwordRefusedNotice': 'OpenCode serveri botning parolini rad etdi. /doctor',
   'openCodeServer.startingNotice':
     'OpenCode serveri ishga tushirilmoqda…',

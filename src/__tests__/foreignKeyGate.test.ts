@@ -36,6 +36,7 @@ const expectedJiraRoutes: Record<AdapterEventName, 'telegramHandler' | 'requestS
   apiError: 'telegramHandler',
   noResponse: 'telegramHandler',
   questionGone: 'nothing',
+  questionLost: 'nothing',
   closed: 'requestSideHandler',
   // An adopted issue's process needs its idle countdown too; no banner.
   started: 'requestSideHandler',

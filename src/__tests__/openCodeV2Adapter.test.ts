@@ -66,7 +66,7 @@ describe('the OpenCode 2 backend of a topic', () => {
 
   test('the optional members that are not built are absent', () => {
     const asContract: AgentAdapter = createAdapterFor(fake.url);
-    for (const member of ['answerQuestion', 'compactContext', 'connectProvider'] as const) {
+    for (const member of ['compactContext', 'connectProvider'] as const) {
       assert.equal(asContract[member], undefined, member);
     }
   });

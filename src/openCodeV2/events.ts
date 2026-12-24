@@ -41,8 +41,11 @@ export interface OpenCodeV2Form {
   id: string;
   sessionID: string;
   title?: string;
-  metadata?: { kind?: string; tool?: { messageID?: string; id?: string } };
+  /** `server`: the tool server that asks. */
+  metadata?: { kind?: string; server?: string; tool?: { messageID?: string; id?: string } };
   fields: FormField[];
+  /** The server sent a field {@link fields} does not hold. */
+  hasUnreadableField: boolean;
 }
 
 /** What the adapter acts on. `sessionId` is the routing key of every variant. */
@@ -178,7 +181,7 @@ export function classifyOpenCodeV2Event(raw: unknown): OpenCodeV2BotEvent | null
     case 'session.compaction.failed':
       return { kind: 'compactionFailed', sessionId, reason: getString(data.reason), inputId: getString(data.inputID), error: readStructuredError(data.error) };
     case 'form.created': {
-      const form = readForm(data.form);
+      const form = readOpenCodeV2Form(data.form);
       return form === null ? null : { kind: 'formCreated', sessionId, directory: event.location?.directory ?? null, form };
     }
     case 'form.replied':
@@ -299,11 +302,19 @@ function checkIsFormField(value: unknown): value is FormField {
     && value.options.every((option: unknown) => checkIsRecord(option) && typeof option.value === 'string' && typeof option.label === 'string');
 }
 
-function readForm(value: unknown): OpenCodeV2Form | null {
+/** @description A form of a `form.created` frame or of a list; `null` for one without an id, a session or fields. */
+export function readOpenCodeV2Form(value: unknown): OpenCodeV2Form | null {
   if (!checkIsRecord(value)) return null;
   const id = getString(value.id);
   const sessionID = getString(value.sessionID);
   if (id === null || sessionID === null || !Array.isArray(value.fields)) return null;
   const fields = value.fields.filter(checkIsFormField);
-  return { id, sessionID, title: getString(value.title) ?? undefined, metadata: checkIsRecord(value.metadata) ? (value.metadata as OpenCodeV2Form['metadata']) : undefined, fields };
+  return {
+    id,
+    sessionID,
+    title: getString(value.title) ?? undefined,
+    metadata: checkIsRecord(value.metadata) ? (value.metadata as OpenCodeV2Form['metadata']) : undefined,
+    fields,
+    hasUnreadableField: fields.length !== value.fields.length,
+  };
 }

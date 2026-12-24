@@ -74,6 +74,8 @@ interface ToolCall {
   childId: string | null;
   name: string;
   title: string | null;
+  /** The calls running inside an `execute`, `<server>.<tool>`. */
+  runningNested?: string[];
 }
 
 function createResponseBuffer(): ResponseBuffer {
@@ -125,11 +127,14 @@ function getInputSummary(input: unknown): string | null {
 }
 
 /** @description The `<server>.<tool>` lines of the calls an `execute` program made (`metadata.toolCalls`). */
-function getNestedCallLines(metadata: unknown): string[] {
+function getNestedCallLines(metadata: unknown, status?: string): string[] {
   if (typeof metadata !== 'object' || metadata === null) return [];
   const calls: unknown = Reflect.get(metadata, 'toolCalls');
   if (!Array.isArray(calls)) return [];
-  return calls.map((call: unknown) => getInputString(call, 'tool')).filter((name): name is string => name !== null);
+  return calls
+    .filter((call: unknown) => status === undefined || getInputString(call, 'status') === status)
+    .map((call: unknown) => getInputString(call, 'tool'))
+    .filter((name): name is string => name !== null);
 }
 
 export class OpenCodeV2TurnRenderer {
@@ -175,6 +180,11 @@ export class OpenCodeV2TurnRenderer {
         const call = this.getToolCall(event.callId, childId);
         call.title = this.getToolTitle(call.name, event.input);
         this.showToolStatus(event.callId, childId, 'running');
+        return;
+      }
+      case 'toolProgress': {
+        const call = this.toolCalls.get(event.callId);
+        if (call?.name === executeToolName) call.runningNested = getNestedCallLines(event.metadata, 'running');
         return;
       }
       case 'toolSucceeded': {
@@ -271,6 +281,12 @@ export class OpenCodeV2TurnRenderer {
     this.emitTail(this.childResponse, true);
     deleteEntries(this.openParts, (part) => part.childId === childId);
     deleteEntries(this.toolCalls, (call) => call.childId === childId);
+  }
+
+  /** @description The tool calls under way, a sub-agent's too: their names, and those of the calls running inside `execute`. */
+  listRunningToolNames(): { direct: string[]; nested: string[] } {
+    const calls = [...this.toolCalls.values()];
+    return { direct: calls.map((call) => call.name), nested: calls.flatMap((call) => call.runningNested ?? []) };
   }
 
   /** @description Send the text still gathering (before a prompt goes out). */

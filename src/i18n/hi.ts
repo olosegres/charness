@@ -1169,6 +1169,7 @@ export const hiDict: Record<string, string> = {
     'OpenCode इंस्टॉल कर रहा हूँ…',
   'openCodeServer.wrongVersionNotice': 'OpenCode सर्वर का संस्करण {version} नहीं है (मिला: {found})। /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'OpenCode API नहीं',
+  'openCodeServer.formNotShownNotice': '{server} ने ऐसा इनपुट माँगा जिसे बॉट यहाँ दिखा नहीं सकता, इसलिए उसका अनुरोध रद्द कर दिया गया।',
   'openCodeServer.passwordRefusedNotice': 'OpenCode सर्वर ने बॉट का पासवर्ड अस्वीकार कर दिया। /doctor',
   'openCodeServer.startingNotice':
     'OpenCode सर्वर शुरू कर रहा हूँ…',

@@ -1164,6 +1164,7 @@ export const jaDict: Record<string, string> = {
     'OpenCode をインストールしています…',
   'openCodeServer.wrongVersionNotice': 'OpenCode サーバーのバージョンが {version} ではありません（検出: {found}）。/doctor',
   'openCodeServer.notOpenCodeApiFinding': 'OpenCode API ではないもの',
+  'openCodeServer.formNotShownNotice': '{server} がここでは表示できない入力を求めたため、その要求はキャンセルされました。',
   'openCodeServer.passwordRefusedNotice': 'OpenCode サーバーがボットのパスワードを拒否しました。/doctor',
   'openCodeServer.startingNotice':
     'OpenCode サーバーを起動しています…',

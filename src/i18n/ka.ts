@@ -1170,6 +1170,7 @@ export const kaDict: Record<string, string> = {
     'ვაყენებ OpenCode-ს…',
   'openCodeServer.wrongVersionNotice': 'OpenCode სერვერის ვერსია არ არის {version} (ნაპოვნია: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'არ არის OpenCode API',
+  'openCodeServer.formNotShownNotice': '{server}-მა ისეთი მონაცემების შეყვანა მოითხოვა, რომლის ჩვენებაც ბოტს აქ არ შეუძლია, ამიტომ მისი მოთხოვნა გაუქმდა.',
   'openCodeServer.passwordRefusedNotice': 'OpenCode სერვერმა უარყო ბოტის პაროლი. /doctor',
   'openCodeServer.startingNotice':
     'ვრთავ OpenCode სერვერს…',

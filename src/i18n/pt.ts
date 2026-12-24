@@ -1171,6 +1171,7 @@ export const ptDict: Record<string, string> = {
     'Instalando o OpenCode…',
   'openCodeServer.wrongVersionNotice': 'O servidor OpenCode não está na versão {version} (encontrado: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'não é uma API do OpenCode',
+  'openCodeServer.formNotShownNotice': '{server} pediu dados que o bot não consegue mostrar aqui, por isso o pedido foi cancelado.',
   'openCodeServer.passwordRefusedNotice': 'O servidor OpenCode recusou a senha do bot. /doctor',
   'openCodeServer.startingNotice':
     'Iniciando o servidor do OpenCode…',

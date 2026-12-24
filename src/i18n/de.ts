@@ -1170,6 +1170,7 @@ export const deDict: Record<string, string> = {
     'Installiere OpenCode…',
   'openCodeServer.wrongVersionNotice': 'Der OpenCode-Server hat nicht Version {version} (gefunden: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'keine OpenCode-API',
+  'openCodeServer.formNotShownNotice': '{server} hat um eine Eingabe gebeten, die der Bot hier nicht anzeigen kann. Die Anfrage wurde deshalb abgebrochen.',
   'openCodeServer.passwordRefusedNotice': 'Der OpenCode-Server hat das Passwort des Bots abgelehnt. /doctor',
   'openCodeServer.startingNotice':
     'Starte den OpenCode-Server…',

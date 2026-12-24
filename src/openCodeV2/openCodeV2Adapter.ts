@@ -31,7 +31,7 @@ import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type {
   AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
-  RecentTurn, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, ThreadLocaleReader, TopicFolderReader,
+  RecentTurn, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThreadLocaleReader, TopicFolderReader,
 } from '../types';
 import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
 import { KeyedTransitionQueue } from '../utils/keyedTransitionQueue';
@@ -42,9 +42,18 @@ import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveM
 import { getSubagentPartAction } from '../utils/subagentRender';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { defaultToolServerWaitMs, OpenCodeV2BotToolServer } from './botToolServer';
-import { checkIsOpenCodeV2Error, checkIsOpenCodeV2Refusal, OpenCodeV2HttpError, type OpenCodeV2Client, type OpenCodeV2Message, type OpenCodeV2ModelInfo, type OpenCodeV2ModelRef, type OpenCodeV2SessionInfo } from './client';
+import { checkIsOpenCodeV2Error, checkIsOpenCodeV2Refusal, checkIsSettledForm, OpenCodeV2HttpError, type OpenCodeV2Client, type OpenCodeV2Message, type OpenCodeV2ModelInfo, type OpenCodeV2ModelRef, type OpenCodeV2SessionInfo } from './client';
 import { getFirstOpenCodeV2CallTokens, getOpenCodeV2ContextUsedTokens } from './contextTokens';
-import { classifyOpenCodeV2Error, classifyOpenCodeV2Event, type OpenCodeV2BotEvent, type OpenCodeV2StructuredError } from './events';
+import { classifyOpenCodeV2Error, classifyOpenCodeV2Event, readOpenCodeV2Form, type OpenCodeV2BotEvent, type OpenCodeV2Form, type OpenCodeV2StructuredError } from './events';
+import {
+  buildOpenCodeV2FormAnswer,
+  checkIsToolServerCall,
+  globalFormSessionId,
+  openCodeV2RefusedFormMessage,
+  pickOpenCodeV2FormTopic,
+  readOpenCodeV2Question,
+  type OpenCodeV2Question,
+} from './forms';
 import { OpenCodeV2EventStream } from './eventStream';
 import {
   buildOpenCodeV2Recap,
@@ -69,6 +78,7 @@ import { OpenCodeV2TurnRenderer } from './turnRenderer';
 const openCodeV2Label = 'OpenCode';
 /** Sub-agent links kept; the oldest goes first. */
 const maxTrackedLineageEntries = 1000;
+const maxClosedForms = 1000;
 /** How deep a sub-agent of a sub-agent is followed back to the topic's session. */
 const maxLineageDepth = 10;
 /** How much of a history is read to find the first call after a compaction, a page at a time. */
@@ -189,6 +199,12 @@ interface OpenCodeV2Session {
   contextUsedTokens: number | null;
   /** A new conversation no prompt has named yet. */
   isAutoNamePending: boolean;
+  /** The built-in question the agent waits on, the newest one shown to the bot. */
+  question: OpenCodeV2Question | null;
+  /** Counts its changes: a reading of the server's forms that began before one leaves it alone. */
+  questionRevision: number;
+  /** Come back to, and the server's forms not read yet: the bot may hold a question nobody can answer. */
+  isQuestionUnchecked: boolean;
 }
 
 /** The line `/model` answers for a name the catalog lacks. */
@@ -221,6 +237,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private readonly knownVariants = new Map<string, string[]>();
   /** Child session → the session that started it. */
   private readonly parentIds = new Map<string, string>();
+  /** The forms the bot has answered or cancelled: a reading of the server's forms may still list one whose close is on its way. */
+  private readonly closedFormIds = new Set<string>();
   /** Starts and stops of a topic, one at a time. */
   private readonly lifecycle = new KeyedTransitionQueue();
   /** The calls that change a session, by session id. */
@@ -342,6 +360,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           serverModelStamp: info.model ? getOpenCodeV2ModelStamp(info.model) : null,
           isResyncDue: true,
           cameBackAt: Date.now(),
+          isQuestionUnchecked: true,
         });
         this.restoreSavedWork(session);
         this.detachOtherOwners(conversation, sessionId);
@@ -868,6 +887,211 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     });
   }
 
+  // — Questions and other forms —
+
+  private setQuestion(session: OpenCodeV2Session, question: OpenCodeV2Question | null): void {
+    session.question = question;
+    session.questionRevision += 1;
+  }
+
+  /** Hand a question to the bot, behind the words the agent said before it. */
+  private showQuestion(session: OpenCodeV2Session, question: OpenCodeV2Question): void {
+    if (session.question?.requestId === question.requestId) return;
+    session.renderer.flushPendingOutput();
+    this.setQuestion(session, question);
+    console.log(`[OpenCode 2] ${keyToString(session.key)}: a question waits (${question.requestId})`);
+    this.emit('question', session.key, { requestId: question.requestId, questions: question.questions });
+  }
+
+  private noteFormClosed(formId: string): void {
+    this.closedFormIds.add(formId);
+    if (this.closedFormIds.size > maxClosedForms) this.closedFormIds.delete(this.closedFormIds.values().next().value!);
+  }
+
+  /** The bot lets go of the question it shows: what closes it goes to the server behind the calls asked before. */
+  private closeQuestion(session: OpenCodeV2Session, question: OpenCodeV2Question, send: (client: OpenCodeV2Client) => Promise<void>): Promise<void> {
+    this.setQuestion(session, null);
+    this.noteFormClosed(question.requestId);
+    return this.queueCall(session, send).catch((error: unknown) => {
+      // One the server did not take is open still.
+      if (!checkIsSettledForm(error)) this.closedFormIds.delete(question.requestId);
+      throw error;
+    });
+  }
+
+  /** The question the bot shows can no longer be answered: its turn ended, its server restarted, or another client closed it. */
+  private loseQuestion(session: OpenCodeV2Session, requestId: string): void {
+    this.setQuestion(session, null);
+    console.warn(`[OpenCode 2] ${keyToString(session.key)}: the question ${requestId} is gone`);
+    this.emit('questionLost', session.key, requestId);
+  }
+
+  private handleFormCreated(form: OpenCodeV2Form, directory: string | null): void {
+    if (form.sessionID === globalFormSessionId) {
+      if (directory !== null) this.refuseServerForm(form, directory);
+      return;
+    }
+    const owner = this.findOwner(form.sessionID);
+    if (!owner) return;
+    const question = readOpenCodeV2Question(form);
+    if (question) this.showQuestion(owner.session, question);
+    else this.refuseForm(owner.session, form);
+  }
+
+  /** A tool server's request names no conversation: it is told apart by the folder and by what runs in it. */
+  private refuseServerForm(form: OpenCodeV2Form, directory: string): void {
+    const inFolder = [...this.sessions.values()].filter((session) => session.workDir === directory);
+    // A folder no topic is in: the form belongs to another client of the server.
+    if (inFolder.length === 0) return;
+    const server = form.metadata?.server;
+    const owner = pickOpenCodeV2FormTopic(inFolder.map((session) => {
+      const { direct, nested } = session.renderer.listRunningToolNames();
+      return {
+        topic: session,
+        isCallingServer: server !== undefined && checkIsToolServerCall(server, direct, nested),
+        isWorking: session.isExecutionRunning || session.subagents.count > 0,
+      };
+    }));
+    this.refuseForm(owner, form, directory);
+  }
+
+  /** The bot shows no form but the built-in question: it is cancelled, the asker is told, and the topic gets one line. */
+  private refuseForm(session: OpenCodeV2Session | null, form: OpenCodeV2Form, directory?: string): void {
+    if (this.closedFormIds.has(form.id)) return;
+    this.noteFormClosed(form.id);
+    const server = form.metadata?.server;
+    console.warn(`[OpenCode 2] the form ${form.id} of ${server ?? form.sessionID} cannot be shown and is cancelled (${session ? keyToString(session.key) : 'no topic is known to be its own'})`);
+    const cancel = (client: OpenCodeV2Client) => client.cancelForm(form.sessionID, form.id, { message: openCodeV2RefusedFormMessage, locationDirectory: directory });
+    const sent = session ? this.queueCall(session, cancel) : this.connect().then(({ client }) => cancel(client));
+    sent.catch((error: unknown) => {
+      if (checkIsSettledForm(error)) return;
+      // The next reading of the forms tries again.
+      this.closedFormIds.delete(form.id);
+      console.warn(`[OpenCode 2] the form ${form.id} could not be cancelled:`, error instanceof Error ? error.message : error);
+    });
+    if (!session) return;
+    session.renderer.flushPendingOutput();
+    this.emit('output', session.key, this.translate(session.key, () => t('openCodeServer.formNotShownNotice', { server: server ?? openCodeV2Label })), { isComplete: true });
+  }
+
+  /** The forms of a folder that belong to the session: its own and its sub-agents'. */
+  private filterOwnForms(session: OpenCodeV2Session, forms: readonly unknown[]): OpenCodeV2Form[] {
+    return forms.map(readOpenCodeV2Form).filter((form): form is OpenCodeV2Form => form !== null && this.findOwner(form.sessionID)?.session === session);
+  }
+
+  private listOwnQuestions(session: OpenCodeV2Session, forms: readonly unknown[]): OpenCodeV2Question[] {
+    return this.filterOwnForms(session, forms)
+      .filter((form) => !this.closedFormIds.has(form.id))
+      .map(readOpenCodeV2Question)
+      .filter((question): question is OpenCodeV2Question => question !== null);
+  }
+
+  /** What waits on the server, read after events may have been missed; `revision` is the question's at the start of the reading. */
+  private takeForms(session: OpenCodeV2Session, forms: readonly unknown[], revision: number): void {
+    for (const form of this.filterOwnForms(session, forms)) {
+      if (!readOpenCodeV2Question(form)) this.refuseForm(session, form);
+    }
+    for (const form of forms.map(readOpenCodeV2Form)) {
+      if (form?.sessionID === globalFormSessionId) this.refuseServerForm(form, session.workDir);
+    }
+    // An event that came meanwhile is newer than the reading.
+    if (session.questionRevision !== revision) return;
+    const questions = this.listOwnQuestions(session, forms);
+    const held = session.question?.requestId;
+    const isStillHeld = questions.some((question) => question.requestId === held);
+    if (held !== undefined && !isStillHeld) this.loseQuestion(session, held);
+    if (!isStillHeld && questions.length > 0) this.showQuestion(session, questions[0]);
+    else if (session.isQuestionUnchecked && questions.length === 0) this.emit('questionLost', session.key, null);
+    session.isQuestionUnchecked = false;
+  }
+
+  /** The session's questions as the server holds them now. A read waits for no call under way: a person's message waits for it. */
+  private async readOwnQuestions(session: OpenCodeV2Session): Promise<OpenCodeV2Question[]> {
+    const { client } = await this.connect();
+    const forms = await client.listForms(session.workDir);
+    return this.listOwnQuestions(session, forms);
+  }
+
+  answerQuestion(key: SessionKey, answers: string[][]): void {
+    const session = this.sessions.get(keyToString(key));
+    const question = session?.question;
+    if (!session || !question) return;
+    this.closeQuestion(session, question, (client) => client.replyForm(question.formSessionId, question.requestId, buildOpenCodeV2FormAnswer(question, answers)))
+      .catch((error: unknown) => {
+        console.error('[OpenCode 2] the answer to a question was not taken:', error instanceof Error ? error.message : error);
+        this.emit('error', key, error instanceof Error ? error : new Error(String(error)));
+      });
+  }
+
+  /** The person left the question: cancelled with no message, so its turn ends and does not go on to what nobody asked. */
+  rejectQuestion(key: SessionKey): void {
+    const session = this.sessions.get(keyToString(key));
+    const question = session?.question;
+    if (!session || !question) return;
+    this.closeQuestion(session, question, (client) => client.cancelForm(question.formSessionId, question.requestId)).catch((error: unknown) => {
+      console.error('[OpenCode 2] a question could not be rejected:', error instanceof Error ? error.message : error);
+      // One the server closed itself is what was wanted.
+      if (!checkIsSettledForm(error)) this.emit('error', key, error instanceof Error ? error : new Error(String(error)));
+    });
+  }
+
+  /** Cancelled with `text` as its message: the agent reads it and goes on. The text holds the answers already given. */
+  setQuestionAside(key: SessionKey, requestId: string, text: string, _givenAnswers: (string[] | null)[], onSettled?: (isSent: boolean) => void): boolean {
+    const session = this.sessions.get(keyToString(key));
+    const question = session?.question;
+    if (!session || !question || question.requestId !== requestId) return false;
+    this.closeQuestion(session, question, (client) => client.cancelForm(question.formSessionId, requestId, { message: text })).then(
+      () => onSettled?.(true),
+      (error: unknown) => {
+        console.error(`[OpenCode 2] the question ${requestId} could not be set aside:`, error instanceof Error ? error.message : error);
+        onSettled?.(false);
+      },
+    );
+    return true;
+  }
+
+  async resyncOpenQuestion(key: SessionKey, requestId: string): Promise<'held' | 'none' | 'unknown'> {
+    const session = this.sessions.get(keyToString(key));
+    if (!session) return 'unknown';
+    try {
+      const held = (await this.readOwnQuestions(session)).find((question) => question.requestId === requestId);
+      if (!held) return 'none';
+      if (!session.isActive) return 'unknown';
+      this.setQuestion(session, held);
+      return 'held';
+    } catch (error) {
+      console.warn('[OpenCode 2] re-reading the open question failed:', error instanceof Error ? error.message : error);
+      return 'unknown';
+    }
+  }
+
+  async surfaceOpenQuestion(key: SessionKey, exceptRequestId?: string): Promise<SurfaceOpenQuestionOutcome> {
+    const session = this.sessions.get(keyToString(key));
+    if (!session) return 'none';
+    try {
+      const question = (await this.readOwnQuestions(session)).find((entry) => entry.requestId !== exceptRequestId);
+      if (!question || !session.isActive) return 'none';
+      this.setQuestion(session, question);
+      this.emit('question', key, { requestId: question.requestId, questions: question.questions });
+      return 'emitted';
+    } catch (error) {
+      console.warn('[OpenCode 2] the open question could not be read:', error instanceof Error ? error.message : error);
+      return 'readFailed';
+    }
+  }
+
+  async checkIsWedgedOnQuestion(key: SessionKey): Promise<boolean> {
+    const session = this.sessions.get(keyToString(key));
+    // Only a turn under way waits on a question; after a gap in the stream the next reading of the forms shows it itself.
+    if (!session || session.isResyncDue || !(session.isExecutionRunning || session.subagents.count > 0)) return false;
+    try {
+      return (await this.readOwnQuestions(session)).length > 0;
+    } catch (error) {
+      console.warn('[OpenCode 2] the check for a waiting question failed:', error instanceof Error ? error.message : error);
+      return false;
+    }
+  }
+
   // — The bot's tools and the shell's environment —
 
   private getServerStamp(client: OpenCodeV2Client): string {
@@ -946,6 +1170,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         checkIsWaiting: (input) => session.isActive && session.inputs.get(input.messageId) === input && !input.isDelivered && !input.isParked,
         tell: (error) => this.emit('error', key, error),
       }),
+      question: null,
+      questionRevision: 0,
+      isQuestionUnchecked: false,
       isResyncDue: false,
       resyncTimer: null,
       resyncFailureCount: 0,
@@ -1054,6 +1281,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       if (event.parentId !== null) this.handleSubagentCreated(event.sessionId, event.parentId, event.title);
       return;
     }
+    // A tool server's form names no session.
+    if (event.kind === 'formCreated') {
+      this.handleFormCreated(event.form, event.directory);
+      return;
+    }
     const owner = this.findOwner(event.sessionId);
     if (!owner) return;
     const { session, isChild } = owner;
@@ -1115,6 +1347,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         return;
       case 'permissionAsked':
         this.allowPermission(session, event.sessionId, event.requestId);
+        return;
+      case 'formReplied':
+      case 'formCancelled':
+        // What the bot closed itself it no longer holds here.
+        if (session.question?.requestId === event.formId) this.loseQuestion(session, event.formId);
         return;
       default:
         if (!isChild && event.kind === 'toolStarted') session.midTurnWatch.noteToolStarted(event.callId, event.name);
@@ -1345,7 +1582,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   /** What the server shows of the session, the rest of its state taken over; `null` when the topic has let go of it. */
   private async readSessionState(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<OpenCodeV2SessionView | null> {
-    const { turnEndCount } = session;
+    const { turnEndCount, questionRevision } = session;
     // The answers are older than the events that come while they are read: what those changed is left as it is.
     const changed = new Set<string>();
     session.changedDuringResync = changed;
@@ -1362,6 +1599,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       const inbox = await client.listInbox(session.sessionId);
       const running = await client.getActiveSessions();
       const messages = await client.listMessages(session.sessionId, { limit: historyPageSize }, historyPageSize);
+      const forms = await client.listForms(session.workDir);
       if (!session.isActive) return null;
       this.showMissedMessages(session, messages);
       await this.resyncSubagents(client, session, children.map((child) => child.id), running, changed);
@@ -1373,6 +1611,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       }
       // What came from the history for a turn that is over goes out as its last words.
       if (!session.isExecutionRunning) session.renderer.endTurn();
+      // A question comes behind the words the history brought.
+      this.takeForms(session, forms, questionRevision);
       return { inboxIds: new Set(inbox.map((item) => item.id)), isRunning, turnEndCount };
     } finally {
       session.changedDuringResync = null;

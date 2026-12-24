@@ -1212,6 +1212,7 @@ export const enDict: Record<string, string> = {
     'Installing OpenCode…',
   'openCodeServer.wrongVersionNotice': 'OpenCode server is not version {version} (found: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'not an OpenCode API',
+  'openCodeServer.formNotShownNotice': '{server} asked for input the bot cannot show here, so its request was cancelled.',
   'openCodeServer.passwordRefusedNotice': "The OpenCode server refused the bot's password. /doctor",
   'openCodeServer.startingNotice':
     'Starting the OpenCode server…',

@@ -1164,6 +1164,7 @@ export const zhDict: Record<string, string> = {
     '正在安装 OpenCode…',
   'openCodeServer.wrongVersionNotice': 'OpenCode 服务器的版本不是 {version}（实际：{found}）。/doctor',
   'openCodeServer.notOpenCodeApiFinding': '不是 OpenCode API',
+  'openCodeServer.formNotShownNotice': '{server} 请求了机器人无法在此显示的输入，因此该请求已取消。',
   'openCodeServer.passwordRefusedNotice': 'OpenCode 服务器拒绝了机器人的密码。/doctor',
   'openCodeServer.startingNotice':
     '正在启动 OpenCode 服务器…',

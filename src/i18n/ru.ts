@@ -1174,6 +1174,7 @@ export const ruDict: Record<string, string> = {
     'Устанавливаю OpenCode…',
   'openCodeServer.wrongVersionNotice': 'Версия сервера OpenCode — не {version} (обнаружено: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'это не API OpenCode',
+  'openCodeServer.formNotShownNotice': '{server} запросил ввод, который бот не может показать здесь, поэтому запрос отменён.',
   'openCodeServer.passwordRefusedNotice': 'Сервер OpenCode отклонил пароль бота. /doctor',
   'openCodeServer.startingNotice':
     'Запускаю сервер OpenCode…',

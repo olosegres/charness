@@ -1170,6 +1170,7 @@ export const esDict: Record<string, string> = {
     'Instalando OpenCode…',
   'openCodeServer.wrongVersionNotice': 'El servidor OpenCode no es la versión {version} (encontrado: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'no es una API de OpenCode',
+  'openCodeServer.formNotShownNotice': '{server} pidió datos que el bot no puede mostrar aquí, así que su solicitud se canceló.',
   'openCodeServer.passwordRefusedNotice': 'El servidor OpenCode rechazó la contraseña del bot. /doctor',
   'openCodeServer.startingNotice':
     'Iniciando el servidor de OpenCode…',
