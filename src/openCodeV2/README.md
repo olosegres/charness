@@ -49,6 +49,10 @@ Built, on an instance with the activation file:
   message takes it along.
 - The stream drops, the bot restarts or the server dies with a message on its way: the message runs once. A turn the server
   died in is not run again; one line says its reply was lost. A turn that failed meanwhile posts its error line.
+- A provider hiccup the server retries by itself posts one notice; a message sent meanwhile stops the waiting turn and starts
+  its own. A used-up limit or a lost sign-in stops the turn and takes the bot's usual path (limit wait, next account or
+  model, sign-in notice). A failed turn does too, after its one error line.
+- A turn that ends without any answer from the model is recovered as on OpenCode 1 (send again, fork, restart).
 - A named login is refused with one line (its accounts come later).
 - The pinned binary is not at its managed path: the «server unavailable» line, the path in the log.
 
@@ -56,8 +60,6 @@ Modules ready for the next parts, not wired yet:
 
 - A form the agent asks (`form.created`) is asked field by field in the topic by `../utils/openCodeFormFlow.ts`: buttons, typed
   values checked against the field, a bare number for option N, the set-aside after the question wait.
-- The class of a provider error (usage limit, hiccup, sign-in) from V2's structured error (`classifyOpenCodeV2Error` in
-  `events.ts`).
 
 ## Mechanics
 
@@ -128,6 +130,9 @@ Modules ready for the next parts, not wired yet:
   never sent). A text and a thought are announced (`session.text.started`, `session.reasoning.started`, with an `ordinal` in their
   message) before their first words; their `ended` carries the whole part, also when an interrupt cut it short. A text that the
   provider breaks off (an error in the stream, a lost connection) gets its `ended` with every word so far too, before `step.failed`.
+- A provider retry: `session.step.started` then `session.retry.scheduled {attempt, at, error}` for each try, `attempt` counting
+  the failed call as 1 (the first retry says 2); the session stays in `/active` while it waits, and an interrupt ends it. An
+  exhausted quota (`insufficient_quota`) is not retried: `step.failed` and `execution.failed` with `provider.quota`.
 - A sub-agent runs in the background: the `subagent` tool returns at once, the parent's execution ends, and the child's end puts its
   result into the parent's inbox, which starts another execution. The child is a session with `parentID`.
 - `POST …/interrupt?resume=false` ends the execution and answers `{interrupted}`: `false` when none ran, and then no end follows. A

@@ -20,7 +20,7 @@ import { configureSchedulerMcpInjection, resetSchedulerMcpInjection } from '../s
 import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
-import type { DisplayVerbosityMode, ThinkingEvent, ToolResultEvent } from '../types';
+import type { AgentApiErrorClass, DisplayVerbosityMode, ThinkingEvent, ToolResultEvent } from '../types';
 import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 import { getTestDataDir } from './testOwnedDirectory';
@@ -1235,5 +1235,127 @@ describe('a turn on OpenCode 2', () => {
     store(sessionId, assistant('msg_new_answer', [textPart('a new answer')]), idle('msg_new_end', 'succeeded'));
     await reconnectAndSettle(sessionId);
     assert.deepEqual(getTexts(), ['a new answer']);
+  });
+
+  // — Wedge, provider retry and limits —
+
+  const retryAfterMs = 40_000;
+  const rateLimit = { type: 'provider.rate-limit', message: 'Rate limit reached', status: 429 };
+  const quota = { type: 'provider.quota', message: 'You exceeded your current quota', status: 429 };
+
+  function watchFailures() {
+    const failures = { apiErrors: [] as AgentApiErrorClass[], noResponses: 0 };
+    adapter.on('apiError', (_topic: SessionKey, error: AgentApiErrorClass) => failures.apiErrors.push(error));
+    adapter.on('noResponse', () => {
+      failures.noResponses += 1;
+    });
+    return failures;
+  }
+
+  const countInterruptCalls = (sessionId: string) => fake.requests.filter((request) => request.path === `/api/session/${sessionId}/interrupt`).length;
+  const retry = (sessionId: string, attempt: number, error: Record<string, unknown>, at = Date.now() + retryAfterMs) =>
+    emit('session.retry.scheduled', sessionId, { assistantMessageID: 'msg_retry', attempt, at, error });
+
+  async function startWork(): Promise<string> {
+    const sessionId = await start();
+    adapter.sendInput(key, 'work');
+    await deliver(sessionId, 'work');
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+    return sessionId;
+  }
+
+  test('a turn that takes a prompt in and ends with no step of the model is reported as no response', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWork();
+    const failures = watchFailures();
+    endTurn(sessionId);
+    await waitUntil(() => failures.noResponses === 1, 'the report');
+    adapter.sendInput(key, 'again');
+    await deliver(sessionId, 'again');
+    step(sessionId, 'msg_a1', 'session.step.started');
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    assert.equal(failures.noResponses, 1);
+  });
+
+  test('a turn with no step that ended while the stream was down is reported too, one whose step was missed is not', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWork();
+    const failures = watchFailures();
+    store(sessionId, idle('msg_end1', 'succeeded'));
+    fake.activeSessionIds.delete(sessionId);
+    await reconnectAndSettle(sessionId);
+    assert.equal(failures.noResponses, 1);
+
+    adapter.sendInput(key, 'again');
+    await deliver(sessionId, 'again');
+    await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
+    store(sessionId, assistant('msg_unseen', [textPart('working')], null));
+    await reconnectAndSettle(sessionId);
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    assert.equal(failures.noResponses, 1);
+  });
+
+  test('a provider hiccup the server retries is told once, and the turn goes on', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWork();
+    const failures = watchFailures();
+    const notice = t('apiRetry.openCodeRetryNotice', { minutes: 1, attempt: 1, detail: ': Rate limit reached' });
+    step(sessionId, 'msg_retry', 'session.step.started');
+    retry(sessionId, 2, rateLimit);
+    step(sessionId, 'msg_retry', 'session.step.started');
+    retry(sessionId, 3, rateLimit);
+    await sleep(quietMs);
+    assert.deepEqual(seen.outputs.map((output) => output.text), [notice]);
+    assert.equal(countInterruptCalls(sessionId), 0);
+    assert.deepEqual(failures.apiErrors, []);
+  });
+
+  test('a used-up limit or a lost sign-in the server would retry stops the turn and is reported once', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWork();
+    const failures = watchFailures();
+    const at = Date.now() + 3 * 24 * 60 * 60_000;
+    retry(sessionId, 2, quota, at);
+    retry(sessionId, 3, quota, at);
+    await waitUntil(() => countInterruptCalls(sessionId) === 1, 'the turn is stopped');
+    await sleep(quietMs);
+    assert.equal(countInterruptCalls(sessionId), 1);
+    assert.deepEqual(failures.apiErrors, [{ kind: 'usageLimit', resetAt: at }]);
+    assert.deepEqual(seen.outputs, []);
+    endTurn(sessionId, 'interrupted');
+
+    adapter.sendInput(key, 'again');
+    await deliver(sessionId, 'again');
+    retry(sessionId, 2, { type: 'provider.auth', message: 'invalid x-api-key', status: 401 });
+    await waitUntil(() => failures.apiErrors.length === 2, 'the sign-in');
+    assert.deepEqual(failures.apiErrors[1], { kind: 'auth' });
+  });
+
+  test('a failed turn says its error once and reports its class; a short Retry-After is not a window\'s reset', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWork();
+    const failures = watchFailures();
+    step(sessionId, 'msg_a1', 'session.step.started');
+    step(sessionId, 'msg_a1', 'session.step.failed', { error: { ...quota, retryAfterMs } });
+    endTurn(sessionId, 'failed', { error: { ...quota, retryAfterMs } });
+    await waitUntil(() => failures.apiErrors.length === 1, 'the report');
+    assert.deepEqual(failures.apiErrors, [{ kind: 'usageLimit', resetAt: undefined }]);
+    assert.deepEqual(seen.outputs.map((output) => output.text), [`OpenCode error: ${quota.message}`]);
+  });
+
+  test('a message during a provider retry stops the waiting turn first, and no note joins it', async () => {
+    adapter = createAdapter();
+    const sessionId = await startWork();
+    retry(sessionId, 2, rateLimit);
+    await waitUntil(() => seen.outputs.length === 1, 'the notice');
+    assert.equal(await adapter.queueNoteIntoRunningTurn(key, 'the board changed'), false);
+    const before = fake.requests.length;
+    adapter.sendInput(key, 'never mind, do this');
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'never mind, do this'), 'the prompt');
+    const changes = fake.requests.slice(before).filter((request) => request.method === 'POST').map((request) => request.path.split('/').at(-1));
+    assert.deepEqual(changes, ['interrupt', 'prompt']);
+    assert.equal(fake.inbox.at(-1)?.resume, true);
   });
 });

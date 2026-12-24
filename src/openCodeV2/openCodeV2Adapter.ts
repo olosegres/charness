@@ -23,6 +23,8 @@ import { getOpenCodeChildEnv } from '../installManager';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { resolveDataDir } from '../state';
 import { sleep } from '../utils';
+import { checkIsShortStatedReset, usageLimitDefaultMs } from '../apiErrorRetry';
+import { summarizeProviderRetryReason } from '../utils/openCodeRenderRules';
 import { checkIsMeaningfulPrompt, buildSessionTitleSnippet, checkIsPlaceholderTitle } from '../openCodeSessionTitle';
 import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
@@ -38,7 +40,7 @@ import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveM
 import { defaultToolServerWaitMs, OpenCodeV2BotToolServer } from './botToolServer';
 import { checkIsOpenCodeV2Error, type OpenCodeV2Client, type OpenCodeV2Message, type OpenCodeV2ModelInfo, type OpenCodeV2ModelRef, type OpenCodeV2SessionInfo } from './client';
 import { getFirstOpenCodeV2CallTokens, getOpenCodeV2ContextUsedTokens } from './contextTokens';
-import { classifyOpenCodeV2Event, type OpenCodeV2BotEvent, type OpenCodeV2StructuredError } from './events';
+import { classifyOpenCodeV2Error, classifyOpenCodeV2Event, type OpenCodeV2BotEvent, type OpenCodeV2StructuredError } from './events';
 import { OpenCodeV2EventStream } from './eventStream';
 import {
   buildOpenCodeV2Recap,
@@ -53,7 +55,7 @@ import { OpenCodeV2MidTurnWatch } from './midTurnWatch';
 import { buildOpenCodeV2ModelRef, findOpenCodeV2Model, getOpenCodeV2ModelLabel, getOpenCodeV2ModelStamp } from './modelChoice';
 import { createOpenCodeV2Server, OpenCodeV2ServerRefusedError, type OpenCodeV2Connection, type OpenCodeV2Server } from './openCodeV2Server';
 import { OpenCodeV2PromptStore } from './promptStore';
-import { getOpenCodePromptAction, type OpenCodePromptView } from './promptTracking';
+import { checkHasOpenCodeStepAfter, getOpenCodePromptAction, type OpenCodePromptView } from './promptTracking';
 import { getOpenCodeServerCheckLine } from './serverCheck';
 import { OpenCodeV2SessionInputs, type OpenCodeV2SessionInput } from './sessionInputs';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
@@ -74,6 +76,22 @@ const defaultFallbackRenameGraceMs = 8_000;
 
 /** A turn with no end in the history is read once more after this long, before its reply is called lost. */
 const defaultLostConfirmDelayMs = 1_000;
+
+const msPerMinute = 60_000;
+
+/** The provider's retries of the running turn's model call, as the server announces them. */
+interface OpenCodeV2ProviderRetry {
+  /** The next try is still ahead. */
+  isWaiting: boolean;
+  /** The turn was stopped for a limit or a sign-in that no retry fixes; it is reported once. */
+  isEscalated: boolean;
+  /** The reason of the last posted notice: a retry loop repeats it every attempt. */
+  noticeMessage: string | null;
+}
+
+function createProviderRetry(): OpenCodeV2ProviderRetry {
+  return { isWaiting: false, isEscalated: false, noticeMessage: null };
+}
 
 /** A password of an OpenCode server is the bot's business, never the shell's (the other bot secrets are dropped for every child). */
 const serverPasswordVariable = 'OPENCODE_SERVER_PASSWORD';
@@ -113,6 +131,7 @@ interface OpenCodeV2Session {
   /** While the server is asked what runs: the sessions (its own, its sub-agents') whose execution started or ended meanwhile. */
   changedDuringResync: Set<string> | null;
   midTurnWatch: OpenCodeV2MidTurnWatch;
+  retry: OpenCodeV2ProviderRetry;
   /** The server (address and password) that holds the shell environment; `null` until one took it. */
   environmentServer: string | null;
   /** The newest interrupt whose turn has not ended yet: a prompt now joins no running turn. */
@@ -135,6 +154,12 @@ interface OpenCodeV2Session {
 /** The line `/model` answers for a name the catalog lacks. */
 function getModelNotFoundNotice(model: string): string {
   return `Model "${model}" not found. Use /model to see available models.`;
+}
+
+/** The reset an error of a usage limit states; a short `Retry-After` is a pause, not the window's end. */
+function getStatedReset(error: OpenCodeV2StructuredError, resetAt: number | undefined, now: number): number | undefined {
+  const isShortPause = error.retryAfterMs !== undefined && resetAt !== undefined && checkIsShortStatedReset(resetAt, now);
+  return isShortPause ? undefined : resetAt;
 }
 
 export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
@@ -434,6 +459,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     // What is still gathering goes out ahead of the prompt; a prompt that starts a turn starts its own message.
     session.renderer.flushTails();
     if (!session.isExecutionRunning) session.renderer.startResponse();
+    // The server reads nothing before its next try: the turn that waits for it is stopped, then the prompt goes in.
+    if (session.retry.isWaiting) this.stopTurn(session, 'a prompt during a provider retry');
     const messageId = createOpenCodeMessageId(null);
     const isIntoRunningTurn = this.checkIsOwnTurnUnderWay(session) && session.interrupt === null;
     const disarm = options?.isMidTurnAnswerWatched && isIntoRunningTurn ? session.midTurnWatch.arm(messageId) : null;
@@ -482,7 +509,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   /** A note waits in the inbox for the running turn's next step; posted with no turn to read it, it starts none. */
   async queueNoteIntoRunningTurn(key: SessionKey, text: string): Promise<boolean> {
     const session = this.sessions.get(keyToString(key));
-    if (!session || !this.checkIsOwnTurnUnderWay(session)) return false;
+    // A turn that waits out a retry reads no note before the retry.
+    if (!session || !this.checkIsOwnTurnUnderWay(session) || session.retry.isWaiting) return false;
     const messageId = createOpenCodeMessageId(null);
     const note = session.inputs.add({ sessionId: session.sessionId, messageId, text, isParked: true, isNote: true });
     try {
@@ -509,8 +537,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private interruptTurn(key: SessionKey, trigger: string): void {
     const session = this.sessions.get(keyToString(key));
     if (!session) return;
-    console.log(`[OpenCode 2] interrupting ${session.sessionId} (${trigger})`);
     session.inputs.parkWaiting();
+    this.stopTurn(session, trigger);
+  }
+
+  /** Stop the session's own turn; what waits in its inbox is left as it is. */
+  private stopTurn(session: OpenCodeV2Session, trigger: string): void {
+    console.log(`[OpenCode 2] interrupting ${session.sessionId} (${trigger})`);
+    session.retry.isWaiting = false;
     const interrupt = {};
     if (this.checkIsOwnTurnUnderWay(session)) session.interrupt = interrupt;
     this.queueCall(session, (client) => client.interrupt(session.sessionId))
@@ -608,6 +642,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       busyChildIds: new Set(),
       changedDuringResync: null,
       midTurnWatch: new OpenCodeV2MidTurnWatch(),
+      retry: createProviderRetry(),
       environmentServer: null,
       interrupt: null,
       model,
@@ -692,6 +727,13 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         if (isChild) session.busyChildIds.add(event.sessionId);
         else session.isExecutionRunning = true;
         return;
+      case 'retryScheduled':
+        if (!isChild) this.handleRetryScheduled(session, event);
+        return;
+      case 'stepEnded':
+        if (!isChild) session.retry.noticeMessage = null;
+        session.renderer.handle(event, isChild);
+        return;
       case 'executionSucceeded':
       case 'executionInterrupted':
       case 'executionFailed':
@@ -713,6 +755,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       }
       case 'stepStarted':
         if (isChild) return;
+        session.retry.isWaiting = false;
         session.inputs.markStepStarted();
         session.renderer.noteMessage(event.assistantMessageId);
         session.midTurnWatch.noteStepStarted(event.assistantMessageId);
@@ -764,20 +807,66 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private handleTurnEnd(session: OpenCodeV2Session, event: Extract<OpenCodeV2BotEvent, { kind: 'executionSucceeded' | 'executionInterrupted' | 'executionFailed' }>): void {
     console.log(`[OpenCode 2] turn ended: ${session.sessionId} (${event.kind})`);
     session.isExecutionRunning = false;
+    session.retry = createProviderRetry();
     session.renderer.endTurn();
     const isAnswerMissing = session.midTurnWatch.endTurn(event.kind !== 'executionSucceeded');
-    session.inputs.takeDelivered();
+    const delivered = session.inputs.takeDelivered();
     this.endInterrupt(session);
     if (isAnswerMissing) this.emit('midTurnAnswerMissing', session.key);
     if (event.kind === 'executionFailed') this.reportTurnFailure(session, event.error, event.errorFields);
+    if (event.kind === 'executionSucceeded' && delivered.some((input) => !input.isNote && !input.hasStep)) this.reportNoResponse(session);
     this.startWaitingPrompts(session);
   }
 
+  /** A turn took a prompt in and ended with no step of the model: the session is wedged, and the bot recovers it. */
+  private reportNoResponse(session: OpenCodeV2Session): void {
+    console.warn(`[OpenCode 2] a prompt of ${keyToString(session.key)} produced no turn`);
+    appendDiagLog(`prompt NO-RESPONSE key=${keyToString(session.key)} session=${session.sessionId}`);
+    this.emit('noResponse', session.key);
+  }
+
+  /**
+   * The server retries a provider hiccup by itself, and the topic is told. A used-up limit or a lost sign-in it would retry for
+   * as long: the turn is stopped and the bot's own handling takes over (the limit wait, the next account or model).
+   */
+  private handleRetryScheduled(session: OpenCodeV2Session, event: Extract<OpenCodeV2BotEvent, { kind: 'retryScheduled' }>): void {
+    const { retry } = session;
+    if (retry.isEscalated) return;
+    retry.isWaiting = true;
+    const now = Date.now();
+    const { error, at } = event;
+    const errorClass = error ? classifyOpenCodeV2Error(error, now) : null;
+    console.warn(`[OpenCode 2] ${keyToString(session.key)}: provider retry attempt=${event.attempt ?? '?'} (${error?.type ?? 'an error of an unknown shape'})`);
+    if (error && errorClass && (errorClass.kind === 'usageLimit' || errorClass.kind === 'auth')) {
+      retry.isEscalated = true;
+      this.stopTurn(session, 'a limit no retry fixes');
+      // A short backoff is not the window's reset.
+      const retryAt = at !== null && at > now + usageLimitDefaultMs ? at : undefined;
+      this.emit('apiError', session.key, errorClass.kind === 'usageLimit' ? { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) ?? retryAt } : errorClass);
+      return;
+    }
+    const message = error?.message ?? '';
+    if (retry.noticeMessage === message) return;
+    retry.noticeMessage = message;
+    const reason = summarizeProviderRetryReason(getOpenCodeErrorMessage(message));
+    this.emit('output', session.key, this.translate(session.key, () => t('apiRetry.openCodeRetryNotice', {
+      minutes: Math.max(1, Math.ceil(((at ?? now) - now) / msPerMinute)),
+      // The server counts the failed call as the first attempt.
+      attempt: Math.max(1, (event.attempt ?? 2) - 1),
+      detail: reason ? `: ${reason}` : '',
+    })));
+  }
+
+  /** A failed turn: one error line, and its class for the bot's own handling (retry, limit wait, sign-in notice). */
   private reportTurnFailure(session: OpenCodeV2Session, error: OpenCodeV2StructuredError | null, errorFields: string[] = []): void {
     // Values of an error of an unknown shape are not logged: they may hold a credential.
     const logged = error ? getOpenCodeErrorLogText(error.message) : `an error of an unknown shape, its fields: ${errorFields.join(', ') || 'none'}`;
     console.error(`[OpenCode 2] ${keyToString(session.key)}: the turn failed:`, logged);
-    this.emit('output', session.key, `OpenCode error: ${getOpenCodeErrorMessage(error?.message ?? null)}`);
+    const now = Date.now();
+    const errorClass = error ? classifyOpenCodeV2Error(error, now) : null;
+    if (errorClass?.kind !== 'conversationTail') this.emit('output', session.key, `OpenCode error: ${getOpenCodeErrorMessage(error?.message ?? null)}`);
+    if (!error || !errorClass) return;
+    this.emit('apiError', session.key, errorClass.kind === 'usageLimit' ? { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) } : errorClass);
   }
 
   /** A prompt that reached the server while a turn was being stopped or failed stays in the inbox, started by nothing. */
@@ -937,6 +1026,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         case 'keep':
           if (!view.historyIds.has(input.messageId)) break;
           input.isDelivered = true;
+          // Its step may have begun in the gap.
+          input.hasStep ||= checkHasOpenCodeStepAfter(view.messages, input.messageId);
           break;
         case 'post':
           console.log(`[OpenCode 2] posting ${input.messageId} of ${keyToString(session.key)} again`);
@@ -948,6 +1039,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           if (reportedEndIds.has(action.endId)) break;
           reportedEndIds.add(action.endId);
           if (action.outcome === 'failed') this.reportTurnFailure(session, action.error);
+          if (action.outcome === 'succeeded' && !action.hasStep && !input.isNote) this.reportNoResponse(session);
           break;
         case 'lost':
           session.inputs.delete(input.messageId);
@@ -967,6 +1059,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.isExecutionRunning = isRunning;
     if (!wasRunning || isRunning) return;
     this.endInterrupt(session);
+    session.retry = createProviderRetry();
     // How the missed turn ended is not known here, so it owes no reminder.
     session.midTurnWatch.endTurn(true);
     session.renderer.endTurn();

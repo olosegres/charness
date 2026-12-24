@@ -32,3 +32,16 @@ export function buildOpenCodeToolStatusText(toolName: string, state: OpenCodeToo
       return `🔧 ${toolName}`;
   }
 }
+
+const providerRetryReasonMaxChars = 120;
+
+/**
+ * @description One-line, length-bounded form of a provider's retry message for
+ * the user notice.
+ */
+export function summarizeProviderRetryReason(message: string): string {
+  const oneLine = message.replace(/\s+/g, ' ').trim();
+  return oneLine.length > providerRetryReasonMaxChars
+    ? `${oneLine.slice(0, providerRetryReasonMaxChars - 1)}…`
+    : oneLine;
+}

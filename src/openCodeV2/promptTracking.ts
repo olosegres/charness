@@ -56,6 +56,17 @@ function getOutcome(value: unknown): OpenCodeTurnOutcome {
   return value === 'failed' || value === 'interrupted' ? value : 'succeeded';
 }
 
+/** The messages newer than `messageId`, newest first; all of them when it is older than what was read. */
+function getNewerMessages(messages: readonly OpenCodeV2Message[], messageId: string): readonly OpenCodeV2Message[] {
+  const position = messages.findIndex((message) => message.id === messageId);
+  return position < 0 ? messages : messages.slice(0, position);
+}
+
+/** @description The model has begun an answer since `messageId` entered the history. */
+export function checkHasOpenCodeStepAfter(messages: readonly OpenCodeV2Message[], messageId: string): boolean {
+  return getNewerMessages(messages, messageId).some((message) => message.type === 'assistant');
+}
+
 /** @description What becomes of `record`, by the table in the file's header. */
 export function getOpenCodePromptAction(record: OpenCodePromptRecord, view: OpenCodePromptView): OpenCodePromptAction {
   if (view.inboxIds.has(record.messageId)) {
@@ -63,9 +74,7 @@ export function getOpenCodePromptAction(record: OpenCodePromptRecord, view: Open
   }
   if (!view.historyIds.has(record.messageId)) return { kind: 'post', isResumed: !record.isParked };
   if (view.isSessionActive) return { kind: 'keep' };
-  const position = view.messages.findIndex((message) => message.id === record.messageId);
-  // Newest first: what is newer than the record; all of them when the record is older than what was read.
-  const newer = position < 0 ? view.messages : view.messages.slice(0, position);
+  const newer = getNewerMessages(view.messages, record.messageId);
   // The first end after the record: the oldest of them.
   let endPosition = newer.length - 1;
   while (endPosition >= 0 && newer[endPosition].type !== 'idle') endPosition -= 1;

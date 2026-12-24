@@ -87,7 +87,7 @@ import { getOpenCodeErrorLogText, getOpenCodeErrorMessage } from '../utils/openC
 import { findModelByQuery } from '../utils/openCodeModelQuery';
 import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveModelPref } from '../utils/openCodePrefs';
 import { checkIsOpenCodePendingContextPlaceholder, checkIsOpenCodeTokenCount, getOpenCodeCallInputTokens, getOpenCodeContextUsedTokens } from '../utils/openCodeTokens';
-import { buildOpenCodeToolStatusText, reasoningLiveEmitMs, sseOutputBatchMs, statusDebounceMs } from '../utils/openCodeRenderRules';
+import { buildOpenCodeToolStatusText, reasoningLiveEmitMs, sseOutputBatchMs, statusDebounceMs, summarizeProviderRetryReason } from '../utils/openCodeRenderRules';
 
 export { getOpenCodeErrorLogText, getOpenCodeErrorMessage, openCodeErrorMessageMaxLength } from '../utils/openCodeErrorText';
 export { listSavedOpenCodeModelPicks } from '../utils/openCodePrefs';
@@ -811,18 +811,6 @@ const ignoredSseEventTypes = new Set<string>(['sync', 'session.diff']);
 const fallbackRenameGraceMs = 8000;
 /** Milliseconds per minute for rendering OpenCode's provider-retry notice. */
 const providerRetryMsPerMinute = 60_000;
-const providerRetryReasonMaxChars = 120;
-
-/**
- * @description One-line, length-bounded form of a provider's retry message for
- * the user notice.
- */
-export function summarizeProviderRetryReason(message: string): string {
-  const oneLine = message.replace(/\s+/g, ' ').trim();
-  return oneLine.length > providerRetryReasonMaxChars
-    ? `${oneLine.slice(0, providerRetryReasonMaxChars - 1)}…`
-    : oneLine;
-}
 /**
  * @description Headroom on top of the worst-case event-stream gap before a
  * replacement prompt is declared never-started.
