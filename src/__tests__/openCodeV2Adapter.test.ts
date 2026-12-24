@@ -1,7 +1,7 @@
 /**
- * @description The OpenCode 2 backend of a topic (`openCodeV2/openCodeV2Adapter.ts`) as far as it is built: the server is brought
- * up and checked (a wrong one is told in its own line), the model list of the topic's folder is the server's, and everything
- * that needs a turn says it is not built yet. Against the fake server, reached as an operator's own (`externalUrl`); the server's
+ * @description The OpenCode 2 backend of a topic (`openCodeV2/openCodeV2Adapter.ts`): the server is brought up and checked (a
+ * wrong one is told in its own line), the model list of the topic's folder is the server's, and what is not built is absent.
+ * Against the fake server, reached as an operator's own (`externalUrl`); the server's
  * own life is `openCodeV2Server.test.ts` and, with the real binary, `openCodeV2Harness/openCodeV2ServerLive.test.ts`.
  *
  * Test case: N/A — Charness has no Jira tracker.
@@ -14,7 +14,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { AgentBackendNoticeError, AgentBackendUnavailableError, getAgentBackendUnavailableText } from '../adapters/backendUnavailableError';
 import { t } from '../i18n';
-import { OpenCodeV2Adapter, OpenCodeV2NotBuiltError } from '../openCodeV2/openCodeV2Adapter';
+import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { keyToString } from '../sessionKey';
 import type { AgentAdapter } from '../types';
@@ -30,12 +30,6 @@ function createAdapterFor(url: string, serverPassword = password): OpenCodeV2Ada
 
 async function readFailure(started: Promise<unknown>): Promise<unknown> {
   return started.then(() => assert.fail('it did not fail'), (error: unknown) => error);
-}
-
-function assertIsNotBuilt(error: unknown): boolean {
-  assert.ok(error instanceof OpenCodeV2NotBuiltError, String(error));
-  assert.equal(error.notice, 'OpenCode: not built yet, part 2');
-  return true;
 }
 
 describe('the OpenCode 2 backend of a topic', () => {
@@ -70,18 +64,9 @@ describe('the OpenCode 2 backend of a topic', () => {
     assert.equal(keyToString(key), '-1001111111111:7');
   });
 
-  test('a resume checks the server, then says it is not built', async () => {
-    const adapter = createAdapterFor(fake.url);
-    const checksBefore = fake.requests.filter((request) => request.path === '/api/info').length;
-    assertIsNotBuilt(await readFailure(adapter.resumeSession(key, folder, 'ses_1')));
-    assert.equal(fake.requests.filter((request) => request.path === '/api/info').length, checksBefore + 1);
-  });
-
-  test('every other required member of a later part throws its error; the optional ones are absent', async () => {
-    const adapter = createAdapterFor(fake.url);
-    assertIsNotBuilt(await readFailure(adapter.getSessions(key, folder)));
-    const asContract: AgentAdapter = adapter;
-    for (const member of ['answerQuestion', 'compactContext', 'connectProvider', 'getRecentTurns'] as const) {
+  test('the optional members that are not built are absent', () => {
+    const asContract: AgentAdapter = createAdapterFor(fake.url);
+    for (const member of ['answerQuestion', 'compactContext', 'connectProvider'] as const) {
       assert.equal(asContract[member], undefined, member);
     }
   });
@@ -95,6 +80,8 @@ describe('the OpenCode 2 backend of a topic', () => {
     const refused = await readFailure(createAdapterFor(fake.url, 'not-it').resumeSession(key, folder, 'ses_1'));
     assert.ok(refused instanceof AgentBackendNoticeError);
     assert.equal(refused.notice, t('openCodeServer.passwordRefusedNotice'));
+    // `/sessions` says the same, not an empty list.
+    assert.ok(await readFailure(createAdapterFor(other.url).getSessions(key, folder)) instanceof AgentBackendNoticeError);
   });
 
   test('a server that does not answer is the «server unavailable» line', async () => {

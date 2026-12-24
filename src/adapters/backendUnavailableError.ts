@@ -14,7 +14,7 @@ export class AgentBackendUnavailableError extends Error {
 }
 
 /**
- * @description A backend that cannot serve the topic and has its own line for it (a wrong server, a part of it not built yet). The
+ * @description A backend that cannot serve the topic and has its own line for it (a wrong server, a refused password). The
  * conversation is intact, as for the class above.
  */
 export class AgentBackendNoticeError extends AgentBackendUnavailableError {

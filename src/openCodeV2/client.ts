@@ -281,6 +281,16 @@ export class OpenCodeV2Client {
     return this.request<OpenCodeV2SessionInfo>('GET', `/api/session/${encodeURIComponent(sessionId)}`);
   }
 
+  /** @description Name a session. */
+  async renameSession(sessionId: string, title: string): Promise<void> {
+    await this.request<undefined>('PATCH', `/api/session/${encodeURIComponent(sessionId)}`, { body: { title }, isUnwrapped: true });
+  }
+
+  /** @description A new session that carries the whole conversation of this one. */
+  forkSession(sessionId: string): Promise<OpenCodeV2SessionInfo> {
+    return this.request<OpenCodeV2SessionInfo>('POST', `/api/session/${encodeURIComponent(sessionId)}/fork`, { body: {} });
+  }
+
   /** @description The sessions of one folder (or the children of `parentID`), newest first, every page. */
   listSessions(filter: { directory?: string; parentID?: string; limit?: number }, maxItems?: number): Promise<OpenCodeV2SessionInfo[]> {
     return this.listAll<OpenCodeV2SessionInfo>('/api/session', { directory: filter.directory, parentID: filter.parentID, limit: filter.limit, order: 'desc' }, maxItems);

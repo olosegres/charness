@@ -7,8 +7,9 @@
  *   • `POST /api/session`, `GET /api/session?directory=&parentID=`, `GET /api/session/:id`, `GET /api/session/active`;
  *   • `POST /api/session/:id/prompt` (the item waits in the inbox until a test delivers it), `GET …/inbox`,
  *     `POST …/interrupt`, `GET …/permission`, `POST …/permission/:r/reply`, `PUT …/environment`;
+ *   • `PATCH /api/session/:id` (the title), `POST …/fork`, `POST …/model`, `GET …/message`, `GET …/context/usage`;
  *   • `GET /api/mcp`, `PUT /api/experimental/mcp/:server` — the tool servers added to a folder at runtime;
- *   • `GET /api/model` — the catalog, for the folder of `location[directory]` or the server's own;
+ *   • `GET /api/model` and `…/default` — the catalog, for the folder of `location[directory]` or the server's own;
  *   • `GET /api/event` — the stream, its `server.connected` frame and whatever a test emits.
  *
  * It refuses what the real server would silently ignore: a folder given any other way than the API's (`location` in the body,
@@ -102,6 +103,8 @@ export interface FakeOpenCodeV2Server {
   setModels(models: FakeOpenCodeV2Model[]): void;
   /** What `/api/model/default` answers (`null`: none); until then the first enabled model. */
   setDefaultModel(model: FakeOpenCodeV2ModelRef | null): void;
+  /** Answer every read of one session with `500` from now on (`false` ends it). */
+  setSessionReadFailing(isFailing: boolean): void;
   /** A session's stored messages, oldest first, by session id. */
   readonly messages: Map<string, Array<Record<string, unknown>>>;
   /** Send one event to every open stream. */
@@ -147,6 +150,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   /** `undefined`: the first enabled model. */
   let defaultModel: FakeOpenCodeV2ModelRef | null | undefined;
   const messages = new Map<string, Array<Record<string, unknown>>>();
+  let isSessionReadFailing = false;
 
   const answerJson = (response: http.ServerResponse, status: number, body: unknown) => {
     response.writeHead(status, { 'content-type': 'application/json' });
@@ -220,6 +224,14 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     answerJson(response, 200, { data: getSessionInfo(session) });
   }
 
+  /** A copy of the session with its history under new ids, as the server forks one. */
+  function handleFork(response: http.ServerResponse, source: FakeOpenCodeV2Session): void {
+    const fork: FakeOpenCodeV2Session = { ...source, id: createId('ses'), created: Date.now(), title: `${source.title ?? 'Session'} (fork #1)` };
+    sessions.push(fork);
+    messages.set(fork.id, (messages.get(source.id) ?? []).map((message) => ({ ...message, id: createId('msg') })));
+    answerJson(response, 200, { data: getSessionInfo(fork) });
+  }
+
   function handlePrompt(response: http.ServerResponse, sessionId: string, body: unknown): void {
     const record = typeof body === 'object' && body !== null ? body : {};
     const id: unknown = Reflect.get(record, 'id');
@@ -249,6 +261,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
         response.end();
       }
     }
+    else if (method === 'POST' && rest === 'fork') handleFork(response, session);
     else if (method === 'POST' && rest === 'model') {
       const model = readModelRef(body);
       if (!model) answerError(response, 400, 'InvalidRequestError', 'model is required');
@@ -324,7 +337,18 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     const sessionRoute = /^GET \/api\/session\/(ses_[^/]+)$/.exec(route);
     if (sessionRoute) {
       const session = sessions.find((entry) => entry.id === sessionRoute[1]);
+      if (isSessionReadFailing) return answerError(response, 500, 'UnknownError', 'the store cannot be read');
       return session ? answerJson(response, 200, { data: getSessionInfo(session) }) : answerError(response, 404, 'SessionNotFoundError', `Session not found: ${sessionRoute[1]}`);
+    }
+    const renameRoute = /^PATCH \/api\/session\/(ses_[^/]+)$/.exec(route);
+    if (renameRoute) {
+      const session = sessions.find((entry) => entry.id === renameRoute[1]);
+      if (!session) return answerError(response, 404, 'SessionNotFoundError', `Session not found: ${renameRoute[1]}`);
+      const title: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, 'title') : undefined;
+      if (typeof title === 'string') session.title = title;
+      response.writeHead(204);
+      response.end();
+      return;
     }
     const usageRoute = /^GET \/api\/experimental\/session\/(ses_[^/]+)\/context\/usage$/.exec(route);
     if (usageRoute) return answerJson(response, 200, { data: { sessionID: usageRoute[1], window: { measured: 0, limit: contextWindowLimit } } });
@@ -377,6 +401,9 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     },
     setModels: (next) => {
       models = next;
+    },
+    setSessionReadFailing: (isFailing) => {
+      isSessionReadFailing = isFailing;
     },
     setDefaultModel: (next) => {
       defaultModel = next;

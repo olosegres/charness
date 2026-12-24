@@ -22,8 +22,12 @@ Built, on an instance with the activation file:
   A name the folder's list lacks is refused, and a saved pick that left the list gives way to the default with one line.
 - `/status` shows the model of the last answer, its window and how full it is; the idle compaction gets the same figures.
 - The server restarts and no longer has the conversation: one line says so, and the next prompt starts a new one.
-- A resume of a saved conversation and `/sessions` say «OpenCode: not built yet, part 2». The saved conversation is kept, never
-  replaced by a fresh one.
+- A saved conversation is resumed (by the next prompt, after a restart, from `/sessions`) with the model it ran unless the topic has
+  a `/model` pick; `/status` shows its last answer's figures. One the server does not have, an OpenCode 1 one too, is replaced by a
+  fresh one with the usual «could not resume» line; a server that cannot answer keeps it.
+- `/sessions` lists the folder's conversations, without sub-agents. Taking one another topic holds moves it here, its turn running on.
+- `/rename_session` names the conversation. A new one the server left unnamed gets the first real prompt's words as its name.
+- Coming back to a conversation shows what was missed, as on OpenCode 1.
 - `/model` lists the models of the topic's folder; the display commands work as on OpenCode 1.
 - The server at the URL is not the pinned OpenCode 2 (OpenCode 1, another release, a page that is no OpenCode API) or refuses the
   password: one line says which (`serverCheck.ts`), on a start, a prompt and `/model` (a toast on its buttons). No answer at all:
@@ -46,13 +50,14 @@ Modules ready for the next parts, not wired yet:
 
 | File | What it is |
 |------|------------|
-| `openCodeV2Adapter.ts` | The `AgentAdapter` (name `opencode`, label `OpenCode`), kept thin. A required member of a later part throws `OpenCodeV2NotBuiltError`; an optional one is absent. |
+| `openCodeV2Adapter.ts` | The `AgentAdapter` (name `opencode`, label `OpenCode`), kept thin. A member that is not built yet is an optional one and absent. |
 | `eventStream.ts` | The one `GET /api/event` subscription of all topics: reconnects, takes a socket silent past the heartbeat as dead. No replay: after a reconnect the adapter asks what runs, what waits and what is asked. |
 | `events.ts` | One raw frame → one event the adapter acts on, and its session. |
 | `turnRenderer.ts` | One topic's events → `output`, `status`, `thinking`, `toolResult`; batched and worded as OpenCode 1 (`../utils/openCodeRenderRules.ts`, `../utils/openCodeErrorText.ts`). |
 | `botToolServer.ts` | The bot's tool server in a folder, looked at before every prompt. |
 | `midTurnWatch.ts` | Whether a message that joined a running turn was answered with a send tool. |
 | `modelChoice.ts` | Which model and effort (variant) a session runs; picks are `../utils/openCodePrefs.ts`, shared with OpenCode 1. |
+| `history.ts` | The stored messages → recent turns, the recap of what a topic missed, the last answer's figures, the compaction summary. |
 | `contextTokens.ts` | The context figures, from a step and from the history; the sums are `../utils/openCodeTokens.ts`. |
 | `openCodeV2Server.ts` | The server's binary, store, environment and life: start, adopt, replace, crash restart, `externalUrl` (checked, never started). Its file header has the paths. |
 | `client.ts` | The `/api/*` client. |
@@ -76,6 +81,7 @@ Modules ready for the next parts, not wired yet:
   `GET /api/session/:id/inbox` and is not in the history yet (`GET …/message/:id` → 404 `MessageNotFoundError`);
   `DELETE …/inbox/:id` answers 204, also for an item the inbox no longer holds.
 - A create with the same session id returns the existing session.
+- `POST …/fork` copies the messages under new ids, titles the copy «<title> (fork #1)» and leaves a fork notice in its inbox.
 - A folder's catalog loads on its first request, in steps: `/api/model` answers an empty list for ~300 ms, then only the server's
   built-in models, ~60 ms later also those of the config (then `model.updated` with the location). The client asks again until two
   answers are the same.
