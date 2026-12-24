@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.16.0 — 2026-12-24
+
 **Charness can now balance task agents across Jira projects, so one project no longer takes every slot.** Turn it on with «⚖️ Balance projects» in `/task_agents` in General (or `taskAgents.projectBalance` in `settings.json`). A project with nothing running then goes first within its priority. Its first waiting issue gets one comment from the AI that offers its requester a slot now, by pausing the most recently started issue of a project that runs several. «take the slot» does it; «not urgent» or no reply keeps the queue order. `/task_agents` also shows the running issues by project.
 
 **The agent's self-review after a compaction no longer repeats the same list: a topic gets each proposal once.** The agent carries its unanswered proposals from one compaction summary to the next, so with the idle compaction on, the bot posted the whole list again every half hour. Now it posts only the items the topic has not been shown yet, and no self-review message when there are none; it remembers them over a restart.
