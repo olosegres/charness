@@ -12,9 +12,10 @@
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
-import { after, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'child_process';
+import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -33,13 +34,21 @@ import {
   listTmuxSessions,
   reapDeadIsolatedInstances,
   readIsolatedInstanceOwner,
+  removeDeadIsolatedInstanceSync,
   removeIsolatedInstanceSync,
   type IsolatedInstanceLayout,
   type IsolatedInstanceOwner,
 } from './e2e/isolatedCharness';
 
-/** A prefix of this test's own, so the sweep under test can never touch another suite's instance. */
-const prefix = 'charness-reaptest-';
+/** What the folders of every run of this file start with (short: the prefix is twice in a tmux socket's path, which is capped). */
+const prefixOfAllRuns = 'reaptest-';
+/**
+ * The prefix of THIS run, so the sweep under test can never touch another suite's instance, and never meets a layout of another
+ * run of this file: one killed midway leaves its layouts in the shared temp folder, one that runs at the same time has a dead one of its own there.
+ */
+const prefix = `${prefixOfAllRuns}${randomBytes(3).toString('hex')}-`;
+/** Far beyond the file's time limit: a layout this old belongs to no run in progress. */
+const leftoverMinAgeMs = 60 * 60 * 1000;
 const reaperWaitMs = 15 * 1000;
 const waitStepMs = 250;
 const isolatedCharnessPath = path.join(__dirname, 'e2e', 'isolatedCharness.ts');
@@ -118,6 +127,19 @@ function listRunningProcessesWithHome(home: string): number[] {
   });
 }
 
+/** End what killed runs of this file left: no later run shares their prefix, so the sweep of the instances' own prefix never would. */
+function removeLeftoversOfKilledRuns(): void {
+  for (const entry of fs.readdirSync(os.tmpdir(), { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith(prefixOfAllRuns)) continue;
+    const testRoot = path.join(os.tmpdir(), entry.name);
+    const stat = fs.statSync(testRoot, { throwIfNoEntry: false });
+    if (stat === undefined || Date.now() - stat.mtimeMs < leftoverMinAgeMs) continue;
+    const owner = readIsolatedInstanceOwner(testRoot);
+    if (owner === null) fs.rmSync(testRoot, { recursive: true, force: true });
+    else removeDeadIsolatedInstanceSync(testRoot, owner);
+  }
+}
+
 async function waitUntil(description: string, timeoutMs: number, check: () => boolean): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!check()) {
@@ -127,6 +149,8 @@ async function waitUntil(description: string, timeoutMs: number, check: () => bo
 }
 
 describe('a private tmux server of a process-level test never outlives the test', () => {
+  before(removeLeftoversOfKilledRuns);
+
   after(() => {
     for (const testRoot of createdRoots) {
       for (const socketName of fs.existsSync(getTmuxSocketDir(path.join(testRoot, 'tmux'))) ? fs.readdirSync(getTmuxSocketDir(path.join(testRoot, 'tmux'))) : []) {
@@ -142,6 +166,12 @@ describe('a private tmux server of a process-level test never outlives the test'
     assert.ok(exited.pid, 'the short-lived process ran');
     const dead = createStaleLayout({ pid: exited.pid, startTicks: 1 }, true);
     const live = createStaleLayout({ pid: process.pid, startTicks: getOwnStartTicks() }, false);
+    // A dead instance under another prefix, as another run of this file has: not this sweep's to reap.
+    const otherRunRoot = dead.testRoot.replace(prefix, `${prefixOfAllRuns}other-`);
+    fs.cpSync(live.testRoot, otherRunRoot, { recursive: true });
+    createdRoots.push(otherRunRoot);
+    const otherRunOwner: IsolatedInstanceOwner = { pid: exited.pid, startTicks: 1, tmuxTmpDir: path.join(otherRunRoot, 'tmux'), tmuxSocketName: `${prefixOfAllRuns}other` };
+    fs.writeFileSync(path.join(otherRunRoot, isolatedInstanceOwnerFileName), JSON.stringify(otherRunOwner));
 
     const reaped = reapDeadIsolatedInstances(prefix);
 
@@ -149,6 +179,7 @@ describe('a private tmux server of a process-level test never outlives the test'
     assert.equal(checkIsServerRunning(dead.socketPath), false, 'the dead instance\'s server is gone');
     assert.ok(!fs.existsSync(dead.testRoot), 'the dead instance\'s folder is gone');
     assert.ok(fs.existsSync(path.join(live.testRoot, isolatedInstanceOwnerFileName)), 'the live instance is untouched');
+    assert.deepEqual(readIsolatedInstanceOwner(otherRunRoot), otherRunOwner, 'the dead instance of another run is untouched');
   });
 
   it('a layout owned by a reused pid (same pid, another start time) counts as dead', () => {
