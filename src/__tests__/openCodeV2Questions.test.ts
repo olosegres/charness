@@ -20,6 +20,7 @@ import {
   fake,
   folder,
   getPosts,
+  hold,
   key,
   otherKey,
   reconnect,
@@ -99,6 +100,9 @@ async function waitForFormEnd(formId: string) {
   await waitUntil(() => fake.formEnds.has(formId), `the end of the form ${formId}`);
   return fake.formEnds.get(formId);
 }
+
+const cancelRoute = /^DELETE \/api\/session\/[^/]+\/form\//;
+const replyRoute = /^POST \/api\/session\/[^/]+\/form\/[^/]+\/reply$/;
 
 /** A tool call of the step that runs now. */
 function runTool(sessionId: string, callId: string, name: string): void {
@@ -336,6 +340,47 @@ describe('the built-in question on OpenCode 2', () => {
     assert.ok(listFormCalls(formId).some((request) => request.path === `/api/session/ses_child1/form/${formId}/reply`));
   });
 
+  test('an answer the server took and did not confirm is no failure: the same answer sent again meets its own', async () => {
+    const heard = createAsking();
+    const sessionId = await startWork();
+    const formId = askQuestion(sessionId, [lexerField]);
+    await waitForQuestion(heard);
+    hold(fake.failCalls(replyRoute, 'noAnswer', { count: 1 }));
+    adapter.answerQuestion?.(key, [['regex']]);
+    assert.deepEqual(await waitForFormEnd(formId), { answer: { q0: 'regex' } });
+    await waitUntil(() => listFormCalls(formId).filter((request) => request.method === 'POST').length === 2, 'the repeat');
+    await sleep(waitStepMs * 10);
+    assert.deepEqual(seen.errors, []);
+    assert.equal(heard.questions.length, 1);
+  });
+
+  test('an answer to a question another client has closed is told as not taken', async () => {
+    const heard = createAsking();
+    const sessionId = await startWork();
+    const formId = askQuestion(sessionId, [lexerField]);
+    await waitForQuestion(heard);
+    fake.dropStreams();
+    fake.settleForm(formId, { answer: { q0: 'hand-written' } });
+    adapter.answerQuestion?.(key, [['regex']]);
+    await waitUntil(() => seen.errors.length === 1, 'the error');
+    assert.match(seen.errors[0], /already settled/);
+  });
+
+  test('a rejection the server did not take is made again until it does; the question is not shown again', async () => {
+    const heard = createAsking();
+    const sessionId = await startWork();
+    runSubagent(sessionId, 'ses_child1');
+    const formId = askQuestion('ses_child1', [lexerField]);
+    await waitForQuestion(heard);
+    hold(fake.failCalls(cancelRoute, 500, { count: 3 }));
+    adapter.rejectQuestion?.(key);
+    assert.deepEqual(await waitForFormEnd(formId), { cancelMessage: null });
+    await sleep(waitStepMs * 10);
+    assert.equal(heard.questions.length, 1);
+    assert.deepEqual(heard.lost, []);
+    assert.deepEqual(seen.errors, []);
+  });
+
   test('a question with a field the bot cannot read is cancelled with the line, never shown without it', async () => {
     const heard = createAsking();
     const sessionId = await startWork();
@@ -413,6 +458,42 @@ describe('a form of a tool server on OpenCode 2', () => {
     await waitForFormEnd(formId);
     await sleep(waitStepMs * 10);
     assert.deepEqual(getLineThreads('tracker'), []);
+  });
+
+  test('a cancel the server did not take is made again until it does; the line comes once, also when the forms are read meanwhile', async () => {
+    createAsking();
+    const sessionId = await startWork();
+    const endFailure = hold(fake.failCalls(cancelRoute, 500));
+    const formId = askServerForm('tracker');
+    await waitUntil(() => listFormCalls(formId).length >= 2, 'the cancel is made again, the stream still open');
+    await reconnect(sessionId);
+    await sleep(waitStepMs * 10);
+    assert.equal(fake.formEnds.has(formId), false);
+    endFailure();
+    assert.ok((await waitForFormEnd(formId))?.cancelMessage?.startsWith('[Charness] '));
+    await sleep(waitStepMs * 10);
+    assert.equal(countLines(cannotShow('tracker')), 1);
+    assert.deepEqual(seen.errors, []);
+  });
+
+  test('a cancel with no known topic is made again too', async () => {
+    createAsking();
+    await startTwoWorking();
+    hold(fake.failCalls(cancelRoute, 500, { count: 2 }));
+    const formId = askServerForm('tracker');
+    await waitForFormEnd(formId);
+    assert.deepEqual(getLineThreads('tracker'), []);
+  });
+
+  test('a cancel the server took and did not confirm is not made for ever', async () => {
+    createAsking();
+    await startWork();
+    hold(fake.failCalls(cancelRoute, 'noAnswer', { count: 1 }));
+    const formId = askServerForm('tracker');
+    await waitUntil(() => listFormCalls(formId).length === 2, 'the repeat');
+    await sleep(waitStepMs * 20);
+    assert.equal(listFormCalls(formId).length, 2);
+    assert.equal(countLines(cannotShow('tracker')), 1);
   });
 
   test('one of a folder no topic is in is left to whoever it belongs to', async () => {

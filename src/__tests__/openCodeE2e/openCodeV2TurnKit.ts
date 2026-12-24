@@ -281,6 +281,7 @@ export function useOpenCodeV2TurnKit(): void {
     for (const topic of [key, otherKey, thirdKey]) await adapter.stopSessionAndWait(topic);
     fake.activeSessionIds.clear();
     fake.permissions.clear();
+    fake.dropForms();
     fake.inbox.length = 0;
     fake.toolServers.clear();
     announcedParts.clear();

@@ -15,6 +15,7 @@
  */
 
 import { EventEmitter } from 'node:events';
+import { setTimeout as wait } from 'node:timers/promises';
 import { openCodeAdapterName } from '../adapters/adapterNames';
 import { AgentBackendNoticeError, AgentBackendUnavailableError } from '../adapters/backendUnavailableError';
 import { appendDiagLog } from '../diagLog';
@@ -78,6 +79,7 @@ import { OpenCodeV2TurnRenderer } from './turnRenderer';
 const openCodeV2Label = 'OpenCode';
 /** Sub-agent links kept; the oldest goes first. */
 const maxTrackedLineageEntries = 1000;
+/** Closed forms remembered; the oldest goes first, and one the server still lists would then be shown or refused once more. */
 const maxClosedForms = 1000;
 /** How deep a sub-agent of a sub-agent is followed back to the topic's session. */
 const maxLineageDepth = 10;
@@ -93,7 +95,7 @@ const defaultFallbackRenameGraceMs = 8_000;
 /** A turn with no end in the history is read once more after this long, before its reply is called lost. */
 const defaultLostConfirmDelayMs = 1_000;
 
-/** The wait before a failed check of the saved inputs is made again: it doubles with every failure in a row, up to the limit. */
+/** The wait before a failed check of the saved inputs, or a failed cancel of a form, is made again: it doubles with every failure in a row, up to the limit. */
 const defaultResyncRetryDelayMs = 1_000;
 const maxResyncRetryDelayMs = 60_000;
 /** The topic is told that its prompt does not get through after this long. */
@@ -131,7 +133,7 @@ export interface OpenCodeV2AdapterOptions {
   fallbackRenameGraceMs?: number;
   /** The wait before a turn with no end is read again; a test seam. */
   lostConfirmDelayMs?: number;
-  /** The first wait before a failed check of the saved inputs is made again; a test seam. */
+  /** The first wait before a failed check of the saved inputs, or a failed cancel of a form, is made again; a test seam. */
   resyncRetryDelayMs?: number;
   /** How long a prompt may not get through before the topic is told; a test seam. */
   promptDelayNoticeMs?: number;
@@ -940,6 +942,32 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.emit('questionLost', session.key, requestId);
   }
 
+  /**
+   * Cancel a form, again until the server has it closed: its asker waits for that, and nothing else would end the wait. `session`:
+   * the topic whose calls it goes out in order with. Never rejects.
+   */
+  private async cancelFormUntilClosed(
+    session: OpenCodeV2Session | null,
+    form: { id: string; sessionID: string },
+    options: { message?: string; locationDirectory?: string },
+    failureCount = 0,
+  ): Promise<void> {
+    this.noteFormClosed(form.id);
+    const cancel = (client: OpenCodeV2Client) => client.cancelForm(form.sessionID, form.id, options);
+    try {
+      if (session) await this.queueCall(session, cancel);
+      else await this.connect().then(({ client }) => cancel(client));
+      return;
+    } catch (error) {
+      if (checkIsSettledForm(error)) return;
+      console.warn(`[OpenCode 2] the form ${form.id} could not be cancelled:`, error instanceof Error ? error.message : error);
+      if (checkIsOpenCodeV2Refusal(error)) return;
+    }
+    await wait(this.getRetryDelayMs(failureCount + 1), undefined, { ref: false });
+    // With no topic left the turn that asked was stopped, and its form went with it.
+    if (this.eventStream) await this.cancelFormUntilClosed(session, form, options, failureCount + 1);
+  }
+
   private handleFormCreated(form: OpenCodeV2Form, directory: string | null): void {
     if (form.sessionID === globalFormSessionId) {
       if (directory !== null) this.refuseServerForm(form, directory);
@@ -972,17 +1000,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   /** The bot shows no form but the built-in question: it is cancelled, the asker is told, and the topic gets one line. */
   private refuseForm(session: OpenCodeV2Session | null, form: OpenCodeV2Form, directory?: string): void {
     if (this.closedFormIds.has(form.id)) return;
-    this.noteFormClosed(form.id);
     const server = form.metadata?.server;
     console.warn(`[OpenCode 2] the form ${form.id} of ${server ?? form.sessionID} cannot be shown and is cancelled (${session ? keyToString(session.key) : 'no topic is known to be its own'})`);
-    const cancel = (client: OpenCodeV2Client) => client.cancelForm(form.sessionID, form.id, { message: openCodeV2RefusedFormMessage, locationDirectory: directory });
-    const sent = session ? this.queueCall(session, cancel) : this.connect().then(({ client }) => cancel(client));
-    sent.catch((error: unknown) => {
-      if (checkIsSettledForm(error)) return;
-      // The next reading of the forms tries again.
-      this.closedFormIds.delete(form.id);
-      console.warn(`[OpenCode 2] the form ${form.id} could not be cancelled:`, error instanceof Error ? error.message : error);
-    });
+    void this.cancelFormUntilClosed(session, form, { message: openCodeV2RefusedFormMessage, locationDirectory: directory });
     if (!session) return;
     session.renderer.flushPendingOutput();
     this.emit('output', session.key, this.translate(session.key, () => t('openCodeServer.formNotShownNotice', { server: server ?? openCodeV2Label })), { isComplete: true });
@@ -1042,11 +1062,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const session = this.sessions.get(keyToString(key));
     const question = session?.question;
     if (!session || !question) return;
-    this.closeQuestion(session, question, (client) => client.cancelForm(question.formSessionId, question.requestId)).catch((error: unknown) => {
-      console.error('[OpenCode 2] a question could not be rejected:', error instanceof Error ? error.message : error);
-      // One the server closed itself is what was wanted.
-      if (!checkIsSettledForm(error)) this.emit('error', key, error instanceof Error ? error : new Error(String(error)));
-    });
+    this.setQuestion(session, null);
+    void this.cancelFormUntilClosed(session, { id: question.requestId, sessionID: question.formSessionId }, {});
   }
 
   /** Cancelled with `text` as its message: the agent reads it and goes on. The text holds the answers already given. */
@@ -1534,6 +1551,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.queueCall(session, (client) => this.resyncWhenDue(client, session)).catch((error: unknown) => this.retryResync(session, error));
   }
 
+  /** The wait after so many failures in a row. */
+  private getRetryDelayMs(failureCount: number): number {
+    return Math.min(this.resyncRetryDelayMs * 2 ** (failureCount - 1), maxResyncRetryDelayMs);
+  }
+
   /** What could not be checked or posted is taken up again by itself, and before the next prompt. */
   private retryResync(session: OpenCodeV2Session, error: unknown): void {
     if (!session.isActive) return;
@@ -1549,7 +1571,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.resyncTimer = setTimeout(() => {
       session.resyncTimer = null;
       if (session.isActive) this.queueResync(session);
-    }, Math.min(this.resyncRetryDelayMs * 2 ** (session.resyncFailureCount - 1), maxResyncRetryDelayMs));
+    }, this.getRetryDelayMs(session.resyncFailureCount));
     session.resyncTimer.unref();
   }
 

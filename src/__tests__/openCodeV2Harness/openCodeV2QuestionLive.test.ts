@@ -1,9 +1,10 @@
 /**
  * @description The agent's question and the other forms of the bot's OpenCode 2 backend (`openCodeV2/openCodeV2Adapter.ts`) on the
- * REAL pinned binary, reached as an operator's own server: an answer of two parts reaches the agent; a question set aside with one
- * part answered is read with its answer and the turn goes on; a message written instead of an answer runs once, also when the
- * bot's three calls are fired without waiting; a restarted bot still answers the question; a restarted server leaves it lost; a
- * tool server's request is cancelled with one line in the topic that calls it, called directly and from code, and the turn goes on.
+ * REAL pinned binary, reached as an operator's own server: an answer of two parts reaches the agent; the same answer sent twice is
+ * no failure; a question set aside with one part answered is read with its answer and the turn goes on; a message written instead of
+ * an answer runs once, also when the bot's three calls are fired without waiting; a restarted bot still answers the question; a
+ * restarted server leaves it lost; a tool server's request is cancelled with one line in the topic that calls it, called directly
+ * and from code, and the turn goes on.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -13,6 +14,7 @@ import { after, afterEach, before, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { t } from '../../i18n';
+import { OpenCodeV2Client } from '../../openCodeV2/client';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
 import { openCodeV2RefusedFormMessage } from '../../openCodeV2/forms';
 import type { SessionKey } from '../../sessionKey';
@@ -151,6 +153,20 @@ describe('the agent\'s question and other forms of the OpenCode 2 backend on the
     assert.deepEqual(texts(), ['Shipping to prod.']);
     assert.deepEqual(topic().errors, []);
     assert.deepEqual(topic().lostQuestions, []);
+  });
+
+  test('the same answer sent twice is no failure; another answer to an answered question is refused', async () => {
+    const { requestId } = await askQuestion();
+    const sessionId = adapter.getOpenCodeSessionId(key) ?? '';
+    const client = new OpenCodeV2Client({ baseUrl: server.baseUrl, password: server.password });
+    const listed = await server.request<{ data: Array<{ id: string; fields: Array<{ key: string }> }> }>('GET', `/api/form?${getLocationQuery(folder)}`);
+    const [target, checks] = listed.json?.data.find((form) => form.id === requestId)?.fields.map((field) => field.key) ?? [];
+    server.model.enqueue({ kind: 'text', text: 'Shipping to prod.' });
+    await client.replyForm(sessionId, requestId, { [target]: 'prod', [checks]: ['e2e'] });
+    await client.replyForm(sessionId, requestId, { [target]: 'prod', [checks]: ['e2e'] });
+    await assert.rejects(client.replyForm(sessionId, requestId, { [target]: 'staging', [checks]: ['e2e'] }), /409 FormAlreadySettledError/);
+    await waitForTurnEnd();
+    assert.deepEqual(texts(), ['Shipping to prod.']);
   });
 
   test('a question set aside with one part answered: the agent reads the answer and the text, and goes on', async () => {

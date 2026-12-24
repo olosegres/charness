@@ -12,7 +12,7 @@
  *   • `PATCH /api/session/:id` (the title), `POST …/fork`, `POST …/model`, `GET …/message`, `GET …/message/:id`, `GET …/context/usage`;
  *   • `GET /api/mcp`, `PUT /api/experimental/mcp/:server` — the tool servers added to a folder at runtime;
  *   • `GET /api/form` — the forms of a folder that wait; `POST /api/session/:id/form/:f/reply`, `DELETE …/form/:f` (`:id` is
- *     `global` for a tool server's own), each answered once, with the event the server sends for it;
+ *     `global` for a tool server's own), each answered once, with the event the server sends for it; `GET …/form/:f` — how it ended;
  *   • `GET /api/model` and `…/default` — the catalog, for the folder of `location[directory]` or the server's own;
  *   • `GET /api/event` — the stream, its `server.connected` frame and whatever a test emits.
  *
@@ -304,20 +304,25 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     else emit('form.cancelled', ids, waiting.directory);
   }
 
-  /** `POST …/form/:f/reply` and `DELETE …/form/:f`, of a session or of `global` (a folder's own). */
+  /** `POST …/form/:f/reply`, `GET` and `DELETE …/form/:f`, of a session or of `global` (a folder's own). */
   function handleForm(response: http.ServerResponse, method: string, sessionId: string, formId: string, isReply: boolean, query: Record<string, string>, body: unknown): boolean {
-    if (method !== (isReply ? 'POST' : 'DELETE')) return false;
+    if (method !== (isReply ? 'POST' : 'DELETE') && (isReply || method !== 'GET')) return false;
     const waiting = forms.get(formId);
+    const end = formEnds.get(formId);
     if (sessionId === 'global' && query['location[directory]'] === undefined) {
       answerError(response, 400, 'InvalidRequestError', 'a form of `global` takes location[directory]');
-    } else if (formEnds.has(formId)) answerError(response, 409, 'FormAlreadySettledError', `Form already settled: ${formId}`);
+    } else if (method === 'GET' && end) {
+      const cancelled = { status: 'cancelled', ...(typeof end.cancelMessage !== 'string' ? {} : { message: end.cancelMessage }) };
+      answerJson(response, 200, { data: { id: formId, sessionID: sessionId, state: end.answer ? { status: 'answered', answer: end.answer } : cancelled } });
+    } else if (end) answerError(response, 409, 'FormAlreadySettledError', `Form already settled: ${formId}`);
     else if (!waiting || waiting.form.sessionID !== sessionId) answerError(response, 404, 'FormNotFoundError', `Form not found: ${formId}`);
+    else if (method === 'GET') answerJson(response, 200, { data: { ...waiting.form, state: { status: 'pending' } } });
     else {
       const answer: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, 'answer') : undefined;
       if (isReply && (typeof answer !== 'object' || answer === null)) answerError(response, 400, 'FormInvalidAnswerError', 'answer is required');
       else {
-        response.writeHead(204);
-        response.end();
+        if (unanswered.has(response)) response.destroy();
+        else response.writeHead(204).end();
         settleForm(formId, isReply ? { answer: { ...(answer as object) } } : { cancelMessage: query.message ?? null });
       }
     }

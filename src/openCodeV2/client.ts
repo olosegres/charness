@@ -8,13 +8,15 @@
  *   • the `{ data }` envelope of every answer and cursor paging (`cursor.next` / `cursor.previous`);
  *   • errors as {@link OpenCodeV2HttpError}: the HTTP status, the server's `_tag` (`SessionNotFoundError`, `ConflictError`, …)
  *     and message — a caller tells «id taken» (409) or «gone» (404) apart without parsing text;
- *   • the retry of a connection error that came before any answer ({@link fetchWithConnectionRetry}): a GET, and a POST that
- *     carries the bot's own id (the server answers a repeat with the first item). Nothing else is sent twice.
+ *   • the retry of a connection error that came before any answer ({@link fetchWithConnectionRetry}): a GET, a POST that
+ *     carries the bot's own id (the server answers a repeat with the first item), and a form's answer or cancel (a repeat meets
+ *     the form closed). Nothing else is sent twice.
  *
  * Types are hand-written from the pin's OpenAPI and proven on the real binary (`openCodeV2ClientLive.test.ts`), not taken from
  * `@opencode/client` (its types bring Effect 4 schemas into the build). Only the fields the bot reads are typed; the rest stays.
  */
 
+import { isDeepStrictEqual } from 'node:util';
 import { sleep } from '../utils';
 
 /** A folder a session lives in, as the server returns it. */
@@ -134,6 +136,12 @@ export class OpenCodeV2HttpError extends Error {
     super(`OpenCode ${method} ${path} → ${status}${tag ? ` ${tag}` : ''}: ${serverMessage}`);
     this.name = 'OpenCodeV2HttpError';
   }
+}
+
+/** How a form stands: it waits, or how it ended. */
+interface OpenCodeV2FormState {
+  status: 'pending' | 'answered' | 'cancelled';
+  answer?: Record<string, unknown>;
 }
 
 /** @description Is `error` the server's answer `status` (and `tag`, when given)? */
@@ -378,9 +386,21 @@ export class OpenCodeV2Client {
     return this.request<unknown[]>('GET', '/api/form', { locationDirectory: directory });
   }
 
-  /** @description Answer a form: each field's value by its key. */
+  /** @description How a form stands; the server keeps a closed one for 10 minutes. */
+  private async getFormState(sessionId: string, formId: string): Promise<OpenCodeV2FormState> {
+    const form = await this.request<{ state: OpenCodeV2FormState }>('GET', `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}`);
+    return form.state;
+  }
+
+  /** @description Answer a form: each field's value by its key. A repeat that finds this very answer taken already is no failure. */
   async replyForm(sessionId: string, formId: string, answer: Record<string, string | string[]>): Promise<void> {
-    await this.request<undefined>('POST', `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}/reply`, { body: { answer }, isUnwrapped: true });
+    try {
+      await this.request<undefined>('POST', `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}/reply`, { body: { answer }, isUnwrapped: true, isRepeatSafe: true });
+    } catch (error) {
+      if (!checkIsOpenCodeV2Error(error, 409, 'FormAlreadySettledError')) throw error;
+      const state = await this.getFormState(sessionId, formId);
+      if (state.status !== 'answered' || !isDeepStrictEqual(state.answer, answer)) throw error;
+    }
   }
 
   /**
@@ -392,6 +412,7 @@ export class OpenCodeV2Client {
       query: { message: options.message },
       locationDirectory: options.locationDirectory,
       isUnwrapped: true,
+      isRepeatSafe: true,
     });
   }
 

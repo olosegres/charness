@@ -166,6 +166,9 @@ Modules ready for a later part, not wired yet:
   server no longer holds is told to the bot (`questionLost`, which closes its message). A question the bot closed is skipped by
   later readings, its close maybe still on the way. Reading the questions waits behind no other call: a person's message waits
   for that read (`checkIsWedgedOnQuestion`).
+- **Closing a form that failed.** An answer or a cancel goes again after a connection error; a repeat of an answer that was taken
+  reads the form's state and is no failure. An answer the server did not take is told. A cancel is made
+  again after 1 s, 2 s, … 60 s until the server has the form closed, its line posted once: the asker waits for it.
 - **A tool server's form names no conversation** (`sessionID: "global"`): its line goes to the one topic of the folder whose
   running call is that server's (direct or inside `execute`), else to the one that works; with no single answer it is
   cancelled without a line. A form of a folder no topic is in is left alone.
@@ -213,7 +216,8 @@ Modules ready for a later part, not wired yet:
 - A form: `form.created { form }`, listed by `GET /api/form?location[directory]=` (session and tool-server forms),
   answered by `POST /api/session/:id/form/:form/reply { answer }` (a key left out is unanswered) or cancelled by
   `DELETE …/form/:form?message=`. With a message the model reads it and the turn goes on; without one the turn ends. A settled
-  form answers 409 `FormAlreadySettledError`. The server keeps forms in memory only.
+  form answers 409 `FormAlreadySettledError`, also to the same answer again; `GET …/form/:form` tells its state and answer for 10
+  minutes more. The server keeps forms in memory only.
 - A tool server's form (MCP elicitation) has `sessionID: "global"`, names the server in `metadata.server`, and is answered
   under `global` with the folder's location. Cancelled, the tool server reads `{ action: "cancel" }`.
 - A call inside `execute` is named `<server>.<tool>` in the `toolCalls` of the progress event, `<server>_<tool>` when direct.
