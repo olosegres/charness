@@ -31,6 +31,7 @@ export const adapterEventNames = [
   'turnEnded',
   'midTurnAnswerMissing',
   'contextCompacted',
+  'compactionRecovered',
   'skillsGivenTwice',
   'conversationLost',
   'messagesLost',
@@ -75,6 +76,8 @@ export const foreignKeyEventRoutes = {
   midTurnAnswerMissing: 'none',
   // A completed compaction resets what the conversation was told: its connector sends the whole issue next (C6).
   contextCompacted: 'all',
+  // A compaction asked for before a restart: told as one that was just asked for, which posts into a topic only.
+  compactionRecovered: 'all',
   // A tracker issue has no topic for the operator's note: the request side only logs it.
   skillsGivenTwice: 'requestSide',
   // A live re-spawn began a new conversation where one was lost: a connector that tracks what it told starts over (C6); only a topic gets the notice.

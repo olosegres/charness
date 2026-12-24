@@ -9,6 +9,8 @@
  *   • reasoning: live frames, then one `done` at the first text, tool call or step end;
  *   • a tool: `🔄` when its input starts, `🔧` when it is called, `✅` / `❌` at its end, its output once;
  *   • a sub-agent: its text and tool lines only under `/subagent full`, its reasoning never;
+ *   • a compaction of the conversation: its summary streams into a message of its own, marked `isCompactionSummary` (the bot
+ *     decides how much of it the topic shows); held where the stream dropped, as a text is;
  *   • a message whose events were missed: its whole texts that are not shown yet come from the history (`showStoredTexts`).
  */
 
@@ -49,6 +51,15 @@ interface ResponseBuffer {
   text: string;
   sentLength: number;
   timer: NodeJS.Timeout | null;
+  /** What every tail says beside being a continuation and final: a compaction's summary is marked as one. */
+  hints?: OutboundHints;
+}
+
+/** The summary a running compaction writes. */
+interface OpenSummary {
+  id: string;
+  /** Words of it were missed: the next ones wait for its end. */
+  isHeld: boolean;
 }
 
 /** A text or a thought the model is still writing. */
@@ -140,6 +151,9 @@ function getNestedCallLines(metadata: unknown, status?: string): string[] {
 export class OpenCodeV2TurnRenderer {
   private readonly response = createResponseBuffer();
   private readonly childResponse = createResponseBuffer();
+  private readonly summaryResponse = createResponseBuffer();
+  private summary: OpenSummary | null = null;
+  private summaryCount = 0;
   /** The parts whose start was seen and end was not, by {@link getPartKey}. */
   private readonly openParts = new Map<string, OpenPart>();
   private readonly toolCalls = new Map<string, ToolCall>();
@@ -202,6 +216,23 @@ export class OpenCodeV2TurnRenderer {
         this.showToolStatus(event.callId, childId, 'error', event.error);
         this.toolCalls.delete(event.callId);
         return;
+      case 'compactionDelta':
+        if (isChild || !this.summary || this.summary.isHeld) return;
+        this.addText(this.summaryResponse, this.summary.id, event.text, false);
+        return;
+      case 'compactionEnded': {
+        if (isChild || !this.summary) return;
+        const received = this.summaryResponse.messageId === this.summary.id ? this.summaryResponse.text : '';
+        this.addText(this.summaryResponse, this.summary.id, event.text.slice(getCommonPrefixLength(received, event.text)), false);
+        this.endCompactionSummary();
+        return;
+      }
+      case 'compactionFailed':
+        // What is still gathering of a summary that was never made goes nowhere.
+        if (isChild) return;
+        this.summary = null;
+        this.resetBuffer(this.summaryResponse);
+        return;
       case 'stepEnded':
         if (isChild) {
           this.emitTail(this.childResponse, true);
@@ -214,6 +245,24 @@ export class OpenCodeV2TurnRenderer {
       default:
         return;
     }
+  }
+
+  /** @description A compaction of the conversation began; `isBotIssued`: the bot asked for it. */
+  startCompactionSummary(isBotIssued: boolean): void {
+    // The words said before it stay above it, and what is said after it starts a message of its own.
+    this.emitTail(this.response, false);
+    this.resetBuffer(this.response);
+    this.endCompactionSummary();
+    this.summaryCount += 1;
+    const id = `compaction-${this.summaryCount}`;
+    this.summary = { id, isHeld: false };
+    this.summaryResponse.hints = { isCompactionSummary: true, compactionSummaryMessageId: id, isBotIssuedCompaction: isBotIssued };
+  }
+
+  private endCompactionSummary(): void {
+    this.emitTail(this.summaryResponse, false, true);
+    this.resetBuffer(this.summaryResponse);
+    this.summary = null;
   }
 
   checkIsSeen(messageId: string): boolean {
@@ -263,6 +312,7 @@ export class OpenCodeV2TurnRenderer {
   /** @description Events may have been missed: what follows of the parts under way waits for their ends. */
   noteStreamGap(): void {
     for (const part of this.openParts.values()) part.isHeld = true;
+    if (this.summary) this.summary.isHeld = true;
   }
 
   /** @description The turn is over: everything held back goes out, the text's last tail marked final. A sub-agent may go on. */
@@ -272,6 +322,8 @@ export class OpenCodeV2TurnRenderer {
     this.emitTail(this.response, false, true);
     this.emitTail(this.childResponse, true);
     this.startResponse();
+    // A turn may end with a compaction's end unheard.
+    this.endCompactionSummary();
     deleteEntries(this.openParts, (part) => part.childId === null);
     deleteEntries(this.toolCalls, (call) => call.childId === null);
   }
@@ -293,6 +345,7 @@ export class OpenCodeV2TurnRenderer {
   flushTails(): void {
     this.emitTail(this.response, false);
     this.emitTail(this.childResponse, true);
+    this.emitTail(this.summaryResponse, false);
   }
 
   /**
@@ -304,6 +357,7 @@ export class OpenCodeV2TurnRenderer {
     this.statusTimer = null;
     this.pendingStatus = null;
     this.emitTail(this.response, false);
+    this.emitTail(this.summaryResponse, false);
   }
 
   /** @description The next text starts a message of its own. */
@@ -316,6 +370,8 @@ export class OpenCodeV2TurnRenderer {
   dispose(): void {
     this.resetBuffer(this.response);
     this.resetBuffer(this.childResponse);
+    this.resetBuffer(this.summaryResponse);
+    this.summary = null;
     if (this.statusTimer) clearTimeout(this.statusTimer);
     if (this.reasoningTimer) clearTimeout(this.reasoningTimer);
     this.statusTimer = null;
@@ -373,7 +429,7 @@ export class OpenCodeV2TurnRenderer {
     buffer.timer = null;
     const tail = buffer.text.slice(buffer.sentLength);
     if (!tail.trim()) return;
-    const meta: OutboundHints = isChild ? { isSubagent: true } : { isContinuation: buffer.sentLength > 0, isFinal };
+    const meta: OutboundHints = isChild ? { isSubagent: true } : { ...buffer.hints, isContinuation: buffer.sentLength > 0, isFinal };
     buffer.sentLength = buffer.text.length;
     this.options.emitOutput(tail, meta);
   }

@@ -90,6 +90,12 @@ Built, on an instance with the activation file:
   time: the second question is shown once the first is closed.
 - A tool server asks the person for input, or a question has a field the bot cannot read: the request is cancelled, the asker
   is told the chat cannot show it, the topic gets one line, and the turn goes on.
+- `/compact` (and the agent's and the idle compaction) posts «compacting», the summary as it is written (under `/compact_summary`)
+  and one «compacted». Asked while another compaction runs or waits, it starts after that one.
+- A compaction is reported as failed only when it failed, after two more tries; one the person stopped says it was stopped; with
+  no end after 15 minutes one line says it has not finished.
+- The bot or its server restarts in the middle of a compaction: the topic still gets its one reply.
+- The Charness plugin does not answer for 5 s: `/compact` fails with one line that says so.
 
 Modules ready for a later part, not wired yet:
 
@@ -105,9 +111,11 @@ Modules ready for a later part, not wired yet:
 | `events.ts` | One raw frame → one event the adapter acts on, and its session. |
 | `forms.ts` | A form → the built-in question of `../openCodeQuestionFlow.ts`, its answers → the reply; whose a tool server's form is. |
 | `turnRenderer.ts` | One topic's events → `output`, `status`, `thinking`, `toolResult`; batched and worded as OpenCode 1 (`../utils/openCodeRenderRules.ts`, `../utils/openCodeErrorText.ts`). It remembers what it showed of each message, so the history fills a gap without a repeat. |
+| `pluginRpc.ts` | What the bot asks the Charness plugin (`../opencodePlugin/rpc.ts`), at the session's folder, and what its refusals mean. |
+| `compaction.ts` | One compaction the bot asked for, from the request to its end; its file header has the rules. |
 | `botToolServer.ts` | The bot's tool server in a folder, looked at before every prompt. |
 | `sessionInputs.ts` | What the bot sent into one session and whose turn has not ended. |
-| `promptStore.ts` | Those records on disk (`DATA_DIR/opencode2/prompts/`, one file per topic, mode 0600), and the given-up messages the server has not taken back yet (`left-behind.json`, ids by session). |
+| `promptStore.ts` | Those records on disk (`DATA_DIR/opencode2/prompts/`, one file per topic, mode 0600), the compaction under way (`compactions/`), and the given-up messages the server has not taken back yet (`left-behind.json`, ids by session). |
 | `promptDelays.ts` | When a topic is told that a prompt does not get through: 30 s after it was sent, or, a call still unanswered then, when that one gives up. |
 | `promptTracking.ts` | What the server's answers say to do with one saved record. |
 | `midTurnWatch.ts` | Whether a message that joined a running turn was answered with a send tool. |
@@ -177,6 +185,9 @@ Modules ready for a later part, not wired yet:
 - **A tool server's form names no conversation** (`sessionID: "global"`): its line goes to the one topic of the folder whose
   running call is that server's (direct or inside `execute`), else to the one that works; with no single answer it is
   cancelled without a line. A form of a folder no topic is in is left alone.
+- **A compaction** is saved (`{sessionId, id, instruction, admittedAt, attempt}`) before its call, and a resume takes it up: the
+  bot then tells its end through `compactionRecovered`, as no call waits for it. The topic reads busy while it is pending. Leaving
+  the conversation gives it up and takes it out of the inbox; a server that stays down keeps it for the next resume.
 - **A restarted server that no longer has a session** drops it with a line; the bot keeps the saved id, so the next prompt
   tries it once more and says if it cannot be resumed.
 - **The server outlives the bot**, so nothing stops it at shutdown; the next bot adopts it. Only a definite answer (another version,
@@ -239,3 +250,10 @@ Modules ready for a later part, not wired yet:
 - A model with no efforts configured gets the server's own list (`none` … `xhigh` for an OpenAI-shaped provider).
 - `GET /api/model/default` (of a folder) is what a session without a model runs.
 - `GET /api/experimental/session/:id/context/usage` → the model's window (`window.limit`).
+- A plugin's method: `POST /api/rpc/<id>/<method>?location[directory]=` with `{ input }` → `{ output }`; a refusal is HTTP 400
+  `{ _tag: "RpcError", type, message, data? }`, `rpc.unavailable` while the folder's plugins are not loaded (its first request).
+- A compaction is an inbox item of type `compaction` until it starts, then a history message of that type with `status`
+  `running` → `completed` | `failed`. `session.compaction.started` names it (`inputID`; the server's own has none), `.failed`
+  too, `.ended` does not. A failed one ends its execution as succeeded; an interrupted one fails with `aborted`, then
+  `execution.interrupted`. One asked while a turn runs starts at its next step; interrupted while it still waits, it stays in the
+  inbox, and the same id asked again starts it. A prompt posted while it runs is delivered after it.

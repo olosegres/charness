@@ -14,7 +14,9 @@
  *   • `GET /api/form` — the forms of a folder that wait; `POST /api/session/:id/form/:f/reply`, `DELETE …/form/:f` (`:id` is
  *     `global` for a tool server's own), each answered once, with the event the server sends for it; `GET …/form/:f` — how it ended;
  *   • `GET /api/model` and `…/default` — the catalog, for the folder of `location[directory]` or the server's own;
- *   • `GET /api/event` — the stream, its `server.connected` frame and whatever a test emits.
+ *   • `GET /api/event` — the stream, its `server.connected` frame and whatever a test emits;
+ *   • `POST /api/rpc/charness/:method` — the Charness plugin ({@link FakeCharnessPlugin}): `ping`, `compact` (the item waits
+ *     in the inbox until a test starts it), `setSessionFlags`, `takeSkillsGivenTwiceNote`.
  *
  * It refuses what the real server would silently ignore: a folder given any other way than the API's (`location` in the body,
  * `location[directory]` in the query) is answered `400`. An `/api/*` route that is not modelled is `404` AND listed in
@@ -51,14 +53,25 @@ export interface FakeOpenCodeV2InboxItem {
   sessionID: string;
   text: string;
   resume: boolean;
-  /** Of a sub-agent's report, which a test puts into its parent's inbox. */
-  type?: 'synthetic';
+  /** Of a sub-agent's report, which a test puts into its parent's inbox, or of a compaction the plugin was asked for. */
+  type?: 'synthetic' | 'compaction';
   payload?: { metadata: Record<string, unknown> };
 }
 
 export interface FakeOpenCodeV2ToolServer {
   config: Record<string, unknown>;
   status: string;
+}
+
+/** The Charness plugin of the server's folders, as a test sets it up and reads it. */
+export interface FakeCharnessPlugin {
+  /** `false`: every call answers `rpc.unavailable`, as before the folder's plugins loaded. */
+  isLoaded: boolean;
+  readonly calls: Array<{ method: string; directory: string; input: Record<string, unknown> }>;
+  /** What the next calls of `compact` answer instead of taking the compaction in, in order. */
+  readonly compactRefusals: Array<{ type: string; message?: string; data?: Record<string, unknown> }>;
+  /** By session id; a note is given once. */
+  readonly skillsNotes: Map<string, unknown>;
 }
 
 /** A form as the server lists it: a built-in question, or a tool server's request. */
@@ -139,6 +152,7 @@ export interface FakeOpenCodeV2Server {
    * closed without an answer, the call done (`noAnswer`) or not (`unreachable`); with `body`, only a call whose body matches it, and with `count` only the first so many. The returned function ends it.
    */
   failCalls(route: RegExp, failure: FakeCallFailure, options?: { body?: RegExp; count?: number }): () => void;
+  readonly plugin: FakeCharnessPlugin;
   /** A session's stored messages, oldest first, by session id. */
   readonly messages: Map<string, Array<Record<string, unknown>>>;
   /** A form starts to wait in the folder, and the server says so; resolves its id. */
@@ -200,6 +214,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   /** Every prompt taken in, by its id: what a repeated post and a delivery are answered from. */
   const admitted = new Map<string, FakeOpenCodeV2InboxItem>();
   const messages = new Map<string, Array<Record<string, unknown>>>();
+  const plugin: FakeCharnessPlugin = { isLoaded: true, calls: [], compactRefusals: [], skillsNotes: new Map() };
   const failures = new Set<{ route: RegExp; failure: FakeCallFailure; body?: RegExp; count: number }>();
   /** The calls that are done and get no answer. */
   const unanswered = new WeakSet<http.ServerResponse>();
@@ -354,6 +369,35 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     answerJson(response, 200, { data: { id, sessionID: sessionId, type: 'user', delivery: 'steer', payload: { text }, time: { created: Date.now() } } });
   }
 
+  /** `POST /api/rpc/charness/:method`, with the plugin's answers and refusals. */
+  function handlePluginCall(response: http.ServerResponse, method: string, directory: string, body: unknown): void {
+    const refuse = (type: string, message: string, data?: Record<string, unknown>) => answerJson(response, 400, { _tag: 'RpcError', type, message, ...(data ? { data } : {}) });
+    if (!checkIsFolder(directory)) return answerUnknownLocation(response, directory);
+    if (!plugin.isLoaded) return refuse('rpc.unavailable', 'RPC charness is not available');
+    const given: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, 'input') : undefined;
+    const input: Record<string, unknown> = typeof given === 'object' && given !== null ? { ...given } : {};
+    plugin.calls.push({ method, directory, input });
+    if (method === 'ping') return answerJson(response, 200, { output: { version: 'fake', build: 'fake' } });
+    const sessionId = typeof input.sessionID === 'string' ? input.sessionID : '';
+    if (!sessions.some((session) => session.id === sessionId)) return refuse('sessionNotFound', `Session not found: ${sessionId}`);
+    if (method === 'compact') {
+      const refusal = plugin.compactRefusals.shift();
+      if (refusal) return refuse(refusal.type, refusal.message ?? refusal.type, refusal.data);
+      const { id } = input;
+      if (typeof id !== 'string') return refuse('rpc.invalid_input', 'id is required');
+      if (messages.get(sessionId)?.some((message) => message.id === id)) return refuse('alreadyStarted', `Compaction already started: ${id}`);
+      if (!inbox.some((item) => item.id === id)) inbox.push({ id, sessionID: sessionId, text: '', resume: true, type: 'compaction' });
+      return answerJson(response, 200, { output: {} });
+    }
+    if (method === 'setSessionFlags') return answerJson(response, 200, { output: {} });
+    if (method === 'takeSkillsGivenTwiceNote') {
+      const note = plugin.skillsNotes.get(sessionId) ?? null;
+      plugin.skillsNotes.delete(sessionId);
+      return answerJson(response, 200, { output: { note } });
+    }
+    refuse('rpc.method_not_found', `RPC method not found: ${method}`);
+  }
+
   /** The routes of one session (`/api/session/<id>/…`); `false` for one the fake does not model. */
   function handleSessionCall(response: http.ServerResponse, method: string, sessionId: string, rest: string, body: unknown): boolean {
     const session = sessions.find((entry) => entry.id === sessionId);
@@ -446,6 +490,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       sendFrame(response, { id: createId('evt'), type: 'server.connected', data: {} });
       return;
     }
+    const pluginCall = /^POST \/api\/rpc\/charness\/([^/]+)$/.exec(route);
+    if (pluginCall) return handlePluginCall(response, pluginCall[1], query['location[directory]'] ?? '', body);
     if (route === 'GET /api/model') return handleModels(response, query, false);
     if (route === 'GET /api/model/default') return handleModels(response, query, true);
     if (route === 'GET /api/mcp') {
@@ -568,6 +614,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     setDefaultModel: (next) => {
       defaultModel = next;
     },
+    plugin,
     messages,
     emit,
     askForm: (asked, directory) => {

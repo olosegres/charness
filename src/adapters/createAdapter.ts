@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentApiErrorClass, DisplayPrefsReader, JsonStreamTailWriter, SeenWatermarkWriter, SubagentStatusEvent, ThinkingEvent, ThreadLocaleReader, ToolResultEvent, TopicFolderReader, TurnEndedEvent } from '../types';
+import type { AgentAdapter, AgentApiErrorClass, CompactionResult, DisplayPrefsReader, JsonStreamTailWriter, SeenWatermarkWriter, SubagentStatusEvent, ThinkingEvent, ThreadLocaleReader, ToolResultEvent, TopicFolderReader, TurnEndedEvent } from '../types';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
@@ -106,6 +106,7 @@ type ContextCompactedHandler = (key: SessionKey, trigger: string | null) => void
 type TurnEndedHandler = (key: SessionKey, event: TurnEndedEvent) => void;
 type MessagesLostHandler = (key: SessionKey, texts: string[]) => void;
 type SkillsGivenTwiceHandler = (key: SessionKey, skills: SkillGivenTwice[]) => void;
+type CompactionRecoveredHandler = (key: SessionKey, outcome: Promise<CompactionResult>) => void;
 
 let onOutput: OutputHandler | null = null;
 let onStatus: StatusHandler | null = null;
@@ -126,6 +127,7 @@ let onTurnEnded: TurnEndedHandler | null = null;
 let onMidTurnAnswerMissing: SessionKeyHandler | null = null;
 let onContextCompacted: ContextCompactedHandler | null = null;
 let onSkillsGivenTwice: SkillsGivenTwiceHandler | null = null;
+let onCompactionRecovered: CompactionRecoveredHandler | null = null;
 let onConversationLost: SessionKeyHandler | null = null;
 let onMessagesLost: MessagesLostHandler | null = null;
 let onError: ErrorHandler | null = null;
@@ -323,6 +325,7 @@ function wireAdapterEvents(adapter: AgentAdapter): void {
   if (onTurnEnded) adapter.on('turnEnded', onTurnEnded);
   if (onMidTurnAnswerMissing) adapter.on('midTurnAnswerMissing', onMidTurnAnswerMissing);
   if (onContextCompacted) adapter.on('contextCompacted', onContextCompacted);
+  if (onCompactionRecovered) adapter.on('compactionRecovered', onCompactionRecovered);
   if (onSkillsGivenTwice) adapter.on('skillsGivenTwice', onSkillsGivenTwice);
   if (onConversationLost) adapter.on('conversationLost', onConversationLost);
   if (onMessagesLost) adapter.on('messagesLost', onMessagesLost);
@@ -360,6 +363,7 @@ export function registerAdapterEventHandlers(handlers: {
   onMidTurnAnswerMissing?: SessionKeyHandler;
   onContextCompacted?: ContextCompactedHandler;
   onSkillsGivenTwice?: SkillsGivenTwiceHandler;
+  onCompactionRecovered?: CompactionRecoveredHandler;
   onConversationLost?: SessionKeyHandler;
   onMessagesLost?: MessagesLostHandler;
   onError?: ErrorHandler;
@@ -383,6 +387,7 @@ export function registerAdapterEventHandlers(handlers: {
   onMidTurnAnswerMissing = handlers.onMidTurnAnswerMissing ?? null;
   onContextCompacted = handlers.onContextCompacted ?? null;
   onSkillsGivenTwice = handlers.onSkillsGivenTwice ?? null;
+  onCompactionRecovered = handlers.onCompactionRecovered ?? null;
   onConversationLost = handlers.onConversationLost ?? null;
   onMessagesLost = handlers.onMessagesLost ?? null;
   onError = handlers.onError ?? null;

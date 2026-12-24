@@ -7610,6 +7610,7 @@ const {
   markThreadTurnProducedOutput,
   postOwnCompactionInstructionGaps,
   noteSkillsGivenTwice,
+  narrateRecoveredCompaction,
   routeStreamedCompactionSummaryTail,
   clearThreadCompaction,
   clearThreadIdleWork,
@@ -20061,6 +20062,10 @@ export async function startBot(): Promise<void> {
       noteConversationContextReset(key, `compaction (${trigger ?? 'bot'})`);
       // The CLI's own overflow compaction: nobody else posts its self-review section (a bot-issued one is its caller's).
       void postOwnCompactionInstructionGaps(key).catch((e) => console.warn(`[compact] ${keyToString(key)} the self-review section of the CLI's own compaction was not posted:`, e instanceof Error ? e.message : e));
+    }),
+    onCompactionRecovered: (key, outcome) => dispatchAdapterEvent(key, 'compactionRecovered', () => {
+      void withThreadLocale(key, () => narrateRecoveredCompaction(key, outcome))
+        .catch((e) => console.warn(`[compact] ${keyToString(key)} the end of a compaction asked for before the restart was not told:`, e instanceof Error ? e.message : e));
     }),
     onSkillsGivenTwice: (key, skills) => dispatchAdapterEvent(key, 'skillsGivenTwice', () => noteSkillsGivenTwiceOf(key, skills), () => noteSkillsGivenTwiceOf(key, skills)),
     onConversationLost: (key) => dispatchAdapterEvent(key, 'conversationLost', () => withThreadLocale(key, () => handleConversationLost(key)), () => { dropLostConversationWatermark(key); noteConversationContextReset(key, 'its transcript was lost'); }),

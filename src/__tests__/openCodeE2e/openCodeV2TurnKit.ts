@@ -284,6 +284,10 @@ export function useOpenCodeV2TurnKit(): void {
     fake.dropForms();
     fake.inbox.length = 0;
     fake.toolServers.clear();
+    fake.plugin.isLoaded = true;
+    fake.plugin.calls.length = 0;
+    fake.plugin.compactRefusals.length = 0;
+    fake.plugin.skillsNotes.clear();
     announcedParts.clear();
     fake.setToolServerStatus('connected');
     resetSchedulerMcpInjection();

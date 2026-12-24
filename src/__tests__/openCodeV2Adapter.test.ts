@@ -64,11 +64,9 @@ describe('the OpenCode 2 backend of a topic', () => {
     assert.equal(keyToString(key), '-1001111111111:7');
   });
 
-  test('the optional members that are not built are absent', () => {
+  test('the optional member that is not built is absent', () => {
     const asContract: AgentAdapter = createAdapterFor(fake.url);
-    for (const member of ['compactContext', 'connectProvider'] as const) {
-      assert.equal(asContract[member], undefined, member);
-    }
+    assert.equal(asContract.connectProvider, undefined);
   });
 
   test('a wrong server is told in its own line, on a start and on a resume', async () => {

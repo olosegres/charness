@@ -11,6 +11,8 @@
  * with nothing known of its outcome, so then the history gives the topic the texts it missed, and each saved input is checked
  * against the server, before any new prompt goes out (`promptTracking.ts`). A check that fails is made again until it goes through.
  *
+ * A compaction is the Charness plugin's call, followed to its end by `compaction.ts`.
+ *
  * A member that is not built yet is an optional one and absent, which the bot already handles.
  */
 
@@ -31,7 +33,7 @@ import { checkIsMeaningfulPrompt, buildSessionTitleSnippet, checkIsPlaceholderTi
 import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type {
-  AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
+  AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionResult, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
   RecentTurn, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThreadLocaleReader, TopicFolderReader,
 } from '../types';
 import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
@@ -43,9 +45,10 @@ import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveM
 import { getSubagentPartAction } from '../utils/subagentRender';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { defaultToolServerWaitMs, OpenCodeV2BotToolServer } from './botToolServer';
+import { OpenCodeV2Compaction, type OpenCodeV2CompactionOutcome, type OpenCodeV2CompactionPorts, type OpenCodeV2CompactionView } from './compaction';
 import { checkIsOpenCodeV2Error, checkIsOpenCodeV2Refusal, checkIsSettledForm, OpenCodeV2HttpError, type OpenCodeV2Client, type OpenCodeV2Message, type OpenCodeV2ModelInfo, type OpenCodeV2ModelRef, type OpenCodeV2SessionInfo } from './client';
 import { getFirstOpenCodeV2CallTokens, getOpenCodeV2ContextUsedTokens } from './contextTokens';
-import { classifyOpenCodeV2Error, classifyOpenCodeV2Event, readOpenCodeV2Form, type OpenCodeV2BotEvent, type OpenCodeV2Form, type OpenCodeV2StructuredError } from './events';
+import { classifyOpenCodeV2Error, classifyOpenCodeV2Event, readOpenCodeV2Form, readStructuredError, type OpenCodeV2BotEvent, type OpenCodeV2Form, type OpenCodeV2StructuredError } from './events';
 import {
   buildOpenCodeV2FormAnswer,
   checkIsToolServerCall,
@@ -68,6 +71,7 @@ import {
 import { OpenCodeV2MidTurnWatch } from './midTurnWatch';
 import { buildOpenCodeV2ModelRef, findOpenCodeV2Model, getOpenCodeV2ModelLabel, getOpenCodeV2ModelStamp } from './modelChoice';
 import { createOpenCodeV2Server, OpenCodeV2ServerRefusedError, type OpenCodeV2Connection, type OpenCodeV2Server } from './openCodeV2Server';
+import { defaultOpenCodeV2PluginRetry, pingOpenCodeV2Plugin, requestOpenCodeV2Compaction, retryOpenCodeV2PluginCall, type OpenCodeV2PluginRetry } from './pluginRpc';
 import { OpenCodeV2PromptDelays } from './promptDelays';
 import { OpenCodeV2PromptStore } from './promptStore';
 import { checkHasOpenCodeStepAfter, getOpenCodePromptAction, type OpenCodePromptAction, type OpenCodePromptRecord, type OpenCodePromptView } from './promptTracking';
@@ -77,6 +81,8 @@ import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
 
 const openCodeV2Label = 'OpenCode';
+/** What a session's inbox holds under an id: a prompt or a compaction. */
+type InboxItem = Pick<OpenCodePromptRecord, 'sessionId' | 'messageId'>;
 /** Sub-agent links kept; the oldest goes first. */
 const maxTrackedLineageEntries = 1000;
 /** Closed forms remembered; the oldest goes first, and one the server still lists would then be shown or refused once more. */
@@ -139,6 +145,10 @@ export interface OpenCodeV2AdapterOptions {
   promptDelayNoticeMs?: number;
   /** What runs the server; a test seam. */
   createServer?: typeof createOpenCodeV2Server;
+  /** How long a call waits for the folder's Charness plugin; a test seam. */
+  pluginRetry?: OpenCodeV2PluginRetry;
+  /** How long a compaction may go without an end before it is «not finished»; a test seam. */
+  compactionDeadlineMs?: number;
 }
 
 /** What the server showed of a session after a gap in the events. */
@@ -179,6 +189,7 @@ interface OpenCodeV2Session {
   /** While the server is asked what runs: the sessions (its own, its sub-agents') whose execution started or ended meanwhile. */
   changedDuringResync: Set<string> | null;
   midTurnWatch: OpenCodeV2MidTurnWatch;
+  compaction: OpenCodeV2Compaction;
   retry: OpenCodeV2ProviderRetry;
   /** The server (address and password) that holds the shell environment; `null` until one took it. */
   environmentServer: string | null;
@@ -229,6 +240,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   readonly name = openCodeAdapterName;
   readonly label = openCodeV2Label;
   readonly isStartTextTakenOnFreshStart = true;
+  /** A compaction's summary reaches the topic as it is written. */
+  readonly streamsCompactionSummary = true;
   private readonly server: OpenCodeV2Server;
   private readonly refusedAccountName: string | undefined;
   private readonly env: NodeJS.ProcessEnv;
@@ -257,6 +270,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private readonly resyncRetryDelayMs: number;
   private readonly promptDelayNoticeMs: number;
   private readonly promptStore: OpenCodeV2PromptStore;
+  private readonly pluginRetry: OpenCodeV2PluginRetry;
+  private readonly compactionDeadlineMs: number | undefined;
+  /** By `keyToString`: the compactions of the conversation the bot did not ask for. */
+  private readonly ownCompactionCounts = new Map<string, number>();
 
   constructor(options: OpenCodeV2AdapterOptions = {}) {
     super();
@@ -267,6 +284,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.resyncRetryDelayMs = options.resyncRetryDelayMs ?? defaultResyncRetryDelayMs;
     this.promptDelayNoticeMs = options.promptDelayNoticeMs ?? defaultPromptDelayNoticeMs;
     this.promptStore = new OpenCodeV2PromptStore(resolveDataDir());
+    this.pluginRetry = options.pluginRetry ?? defaultOpenCodeV2PluginRetry;
+    this.compactionDeadlineMs = options.compactionDeadlineMs;
     this.botToolServer = new OpenCodeV2BotToolServer(options.toolServerWaitMs ?? defaultToolServerWaitMs);
     this.server = (options.createServer ?? createOpenCodeV2Server)({
       dataDirectory: resolveDataDir(),
@@ -321,6 +340,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         const { id } = await client.createSession({ directory: workDir, ...(model ? { model } : {}) });
         console.log(`[OpenCode 2] started session ${id} for ${conversation} in ${workDir}`);
         await this.dropSavedInputs(key, null);
+        this.ownCompactionCounts.delete(conversation);
         this.sessions.set(conversation, this.createSession(key, id, workDir, model, { isAutoNamePending: true }));
       } finally {
         this.startingCount -= 1;
@@ -349,6 +369,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       const { client } = await this.connect();
       this.startingCount += 1;
       let session: OpenCodeV2Session;
+      let recovered: Promise<OpenCodeV2CompactionOutcome> | null = null;
       try {
         await this.openEventStream();
         const info = await this.readSavedSession(client, sessionId);
@@ -369,6 +390,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         // Only a person's pick: at a bot start two topics may still name one conversation, and which is come back to first says nothing.
         if (options?.isWithRecentContext) this.detachSleepingOwners(conversation, sessionId);
         this.sessions.set(conversation, session);
+        // Taken up after what waits is restored: whether a compaction still in the inbox may be started depends on it.
+        const savedCompaction = this.promptStore.loadCompaction(key);
+        if (savedCompaction?.sessionId === sessionId) recovered = session.compaction.resume(savedCompaction);
       } finally {
         this.startingCount -= 1;
         this.closeEventStreamWhenUnused();
@@ -380,6 +404,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       // «started» is where the bot reads what was lost.
       session.subagents.takeUnannouncedLoss();
       this.emit('started', key);
+      // Nobody waits for the call that asked for it any more: the bot is told how it ends.
+      if (recovered) this.emit('compactionRecovered', key, recovered.then((outcome) => this.getCompactionResult(key, outcome)));
       if (!options?.isWithRecentContext) return;
       const turns = getOpenCodeV2Turns(await this.readNewestMessages(sessionId) ?? [], resumeContextTurnLimit);
       const rendered = this.translate(key, () => formatResumeContext(turns));
@@ -440,6 +466,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       if (other === conversation || session.sessionId !== sessionId) continue;
       console.warn(`[OpenCode 2] ${conversation} takes session ${sessionId} over from ${other}`);
       appendDiagLog(`session dup-owner-detach session=${sessionId} from=${other} to=${conversation}`);
+      session.compaction.stop();
       session.isActive = false;
       session.renderer.dispose();
       this.sessions.delete(other);
@@ -456,6 +483,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private detachSleepingOwners(conversation: string, sessionId: string): void {
     for (const key of this.promptStore.listTopicsWith(sessionId)) {
       if (keyToString(key) === conversation) continue;
+      const compaction = this.promptStore.loadCompaction(key);
+      if (compaction?.sessionId === sessionId) {
+        this.promptStore.saveCompaction(key, null);
+        void this.deleteFromInbox({ sessionId, messageId: compaction.id });
+      }
       const { records, runningChildren } = this.promptStore.load(key);
       const lost = records.filter((record) => record.sessionId === sessionId);
       this.promptStore.save(key, {
@@ -533,6 +565,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     await this.lifecycle.run(keyToString(key), async () => {
       // Given up before the server is asked for anything: it may take long to answer, and the bot may restart meanwhile.
       const dropped = this.giveUpSavedInputs(key, null);
+      this.ownCompactionCounts.delete(keyToString(key));
       await this.stopSessionInner(key);
       await Promise.all(dropped.map((record) => this.deleteFromInbox(record)));
     });
@@ -554,6 +587,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const session = this.sessions.get(conversation);
     if (!session) return;
     console.log(`[OpenCode 2] stopping session ${session.sessionId} of ${conversation}`);
+    session.compaction.stop();
     session.isActive = false;
     session.renderer.dispose();
     this.sessions.delete(conversation);
@@ -573,9 +607,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   }
 
   /** The part of {@link dropSavedInputs} on the bot's side: what is returned is still to be taken off the server. */
-  private giveUpSavedInputs(key: SessionKey, keptSessionId: string | null): OpenCodePromptRecord[] {
+  private giveUpSavedInputs(key: SessionKey, keptSessionId: string | null): InboxItem[] {
     const { records, runningChildren } = this.promptStore.load(key);
-    const dropped = records.filter((record) => record.sessionId !== keptSessionId);
+    const dropped: InboxItem[] = records.filter((record) => record.sessionId !== keptSessionId);
+    const compaction = this.promptStore.loadCompaction(key);
+    if (compaction && compaction.sessionId !== keptSessionId) {
+      this.promptStore.saveCompaction(key, null);
+      dropped.push({ sessionId: compaction.sessionId, messageId: compaction.id });
+    }
     for (const { sessionId, messageId } of dropped) this.promptStore.addLeftBehind(sessionId, messageId);
     this.promptStore.save(key, {
       records: records.filter((record) => record.sessionId === keptSessionId),
@@ -588,7 +627,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
    * Never rejects: one that stays costs the others nothing, and goes ahead of the next prompt ({@link deleteLeftBehind}). Its id is
    * saved before the call: a silent server may take longer than the bot runs.
    */
-  private async deleteFromInbox({ sessionId, messageId }: OpenCodePromptRecord): Promise<void> {
+  private async deleteFromInbox({ sessionId, messageId }: InboxItem): Promise<void> {
     this.promptStore.addLeftBehind(sessionId, messageId);
     await this.sessionCalls.run(sessionId, async () => {
       try {
@@ -623,9 +662,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     return this.sessions.has(keyToString(key));
   }
 
+  /** A compaction the bot asked for counts until its end, also while it only waits. */
   checkIsBusy(key: SessionKey): boolean {
     const session = this.sessions.get(keyToString(key));
-    return session !== undefined && this.checkIsOwnTurnUnderWay(session);
+    return session !== undefined && (this.checkIsOwnTurnUnderWay(session) || session.compaction.checkIsPending());
   }
 
   checkIsWorking(key: SessionKey): boolean {
@@ -901,6 +941,89 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       const { client } = await this.connect();
       return call(client);
     });
+  }
+
+  // — Compaction —
+
+  async compactContext(key: SessionKey, instruction?: string): Promise<CompactionResult> {
+    const session = this.sessions.get(keyToString(key));
+    if (!session) return { ok: false, error: this.translate(key, () => t('compact.start_agent_first')) };
+    if (session.compaction.checkIsPending()) return { ok: false, error: this.translate(key, () => t('compact.busy')) };
+    // The words said so far stay above the summary.
+    session.renderer.flushTails();
+    return this.getCompactionResult(key, await session.compaction.request(session.sessionId, instruction));
+  }
+
+  private getCompactionResult(key: SessionKey, outcome: OpenCodeV2CompactionOutcome): CompactionResult {
+    if (outcome.kind === 'done') return { ok: true, preTokens: null, postTokens: null };
+    const error = this.translate(key, () => {
+      switch (outcome.kind) {
+        case 'failed':
+          return t('compact.failed', { reason: getOpenCodeErrorMessage(outcome.reason) });
+        case 'pluginMissing':
+          return t('compact.failed', { reason: t('compact.pluginMissing') });
+        case 'stopped':
+          return t('compact.stopped');
+        case 'notFinished':
+          return t('compact.notFinished');
+      }
+    });
+    return { ok: false, error };
+  }
+
+  /** The plugin's ping: with it the server runs the compaction hook, which adds the standing guidance itself. */
+  async checkHasCompactionResumeHook(key: SessionKey): Promise<boolean> {
+    const session = this.sessions.get(keyToString(key));
+    if (!session) return false;
+    try {
+      await retryOpenCodeV2PluginCall(() => this.queueCall(session, (client) => pingOpenCodeV2Plugin(client, session.workDir)), this.pluginRetry);
+      return true;
+    } catch (error) {
+      console.warn(`[OpenCode 2] the Charness plugin of ${session.workDir} does not answer:`, error instanceof Error ? error.message : error);
+      return false;
+    }
+  }
+
+  getOwnCompactionCount(key: SessionKey): number {
+    return this.ownCompactionCounts.get(keyToString(key)) ?? 0;
+  }
+
+  private createCompactionPorts(getSession: () => OpenCodeV2Session): OpenCodeV2CompactionPorts {
+    return {
+      send: (id, instruction) => {
+        const session = getSession();
+        return retryOpenCodeV2PluginCall(() => this.queueCall(session, async (client) => {
+          // The summary is made by the topic's model, and a restarted server has forgotten the rest.
+          if (session.isActive) await this.prepareTurn(client, session);
+          await this.deleteLeftBehind(client, session.sessionId);
+          // Given up meanwhile: nothing is asked for any more.
+          if (!session.isActive || !session.compaction.checkIsPending()) return { kind: 'admitted' as const };
+          return requestOpenCodeV2Compaction(client, session.workDir, { sessionID: session.sessionId, id, ...(instruction === undefined ? {} : { instruction }) });
+        }), this.pluginRetry);
+      },
+      read: (id) => {
+        const session = getSession();
+        return this.queueCall(session, async (client): Promise<OpenCodeV2CompactionView> => {
+          // The inbox first: what leaves it between the two reads is in the history by the second.
+          const inbox = await client.listInbox(session.sessionId);
+          const message = await client.getMessage(session.sessionId, id);
+          const running = await client.getActiveSessions();
+          return {
+            message: message && { status: typeof message.status === 'string' ? message.status : '', error: readStructuredError(message.error) },
+            isInInbox: inbox.some((item) => item.id === id),
+            isSessionActive: session.sessionId in running,
+          };
+        });
+      },
+      checkMayStart: () => !getSession().inputs.list().some((input) => input.isParked && !input.isNote),
+      save: (compaction) => {
+        const session = getSession();
+        if (session.isActive) this.promptStore.saveCompaction(session.key, compaction);
+      },
+      abandon: (id) => void this.deleteFromInbox({ sessionId: getSession().sessionId, messageId: id }),
+      createId: () => createOpenCodeMessageId(null),
+      getRetryDelayMs: (failureCount) => this.getRetryDelayMs(failureCount),
+    };
   }
 
   // — Questions and other forms —
@@ -1235,6 +1358,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       subagents: new OpenCodeV2Subagents(save),
       changedDuringResync: null,
       midTurnWatch: new OpenCodeV2MidTurnWatch(),
+      compaction: new OpenCodeV2Compaction(this.createCompactionPorts(() => session), this.compactionDeadlineMs),
       retry: createProviderRetry(),
       environmentServer: null,
       interrupt: null,
@@ -1351,6 +1475,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           return;
         }
         session.isExecutionRunning = true;
+        session.compaction.noteTurnProgress();
         session.stepModel = null;
         session.subagents.noteParentTurnStarted();
         return;
@@ -1379,6 +1504,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       }
       case 'stepStarted':
         if (isChild) return;
+        session.compaction.noteTurnProgress();
         session.retry.isWaiting = false;
         session.inputs.markStepStarted();
         session.renderer.noteMessage(event.assistantMessageId);
@@ -1393,9 +1519,21 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         session.contextUsedTokens = getOpenCodeV2ContextUsedTokens(event.tokens, event.finish) ?? session.contextUsedTokens;
         this.seenWatermarkWriter?.(session.key, { sessionId: session.sessionId, opencodeMessageId: event.assistantMessageId });
         return;
+      case 'compactionStarted':
+        if (isChild) return;
+        session.compaction.noteStarted(event.inputId);
+        session.renderer.startCompactionSummary(session.compaction.checkIsOwn(event.inputId));
+        return;
       case 'compactionEnded':
-        // The newest step's figure is the context the compaction replaced.
-        if (!isChild) session.contextUsedTokens = null;
+        if (!isChild) {
+          // The newest step's figure is the context the compaction replaced.
+          session.contextUsedTokens = null;
+          if (!session.compaction.noteEnded()) this.ownCompactionCounts.set(keyToString(session.key), this.getOwnCompactionCount(session.key) + 1);
+        }
+        session.renderer.handle(event, isChild);
+        return;
+      case 'compactionFailed':
+        if (!isChild) session.compaction.noteFailed(event.inputId, event.error);
         session.renderer.handle(event, isChild);
         return;
       case 'permissionAsked':
@@ -1449,12 +1587,15 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const delivered = session.inputs.takeDelivered();
     this.endInterrupt(session);
     if (isAnswerMissing) this.emit('midTurnAnswerMissing', session.key);
-    if (event.kind === 'executionFailed' && !isLimitReported) {
+    // A compaction of the bot's that failed is told by its own reply.
+    const isCompactionFailure = session.compaction.takeOwnTurnFailure();
+    if (event.kind === 'executionFailed' && !isLimitReported && !isCompactionFailure) {
       session.heardFailure = getFailureMessage(event.error);
       this.reportTurnFailure(session, event.error, session.stepModel, event.errorFields);
     }
     if (event.kind === 'executionSucceeded' && delivered.some((input) => !input.isNote && !input.hasStep)) this.reportNoResponse(session);
     this.startWaitingPrompts(session);
+    session.compaction.noteTurnEnded();
   }
 
   /**
@@ -1567,6 +1708,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private resyncSessions(): void {
     for (const session of this.sessions.values()) {
       session.renderer.noteStreamGap();
+      session.compaction.noteStreamGap();
       this.queueResync(session);
     }
   }
@@ -1638,6 +1780,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.resyncFailureCount = 0;
     if (session.resyncTimer) clearTimeout(session.resyncTimer);
     session.resyncTimer = null;
+    session.compaction.check();
   }
 
   /** What the server shows of the session, the rest of its state taken over; `null` when the topic has let go of it. */
@@ -1880,6 +2023,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.server.ensure().catch(() => {
       for (const [conversation, session] of this.sessions) {
         this.emit('output', session.key, this.translate(session.key, () => t('agent.serverUnavailableNotice', { label: this.label })));
+        session.compaction.release();
         session.isActive = false;
         session.renderer.dispose();
         this.sessions.delete(conversation);
@@ -1899,6 +2043,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const conversation = keyToString(session.key);
     console.error(`[OpenCode 2] the server no longer has session ${session.sessionId} of ${conversation}`);
     this.emit('output', session.key, this.translate(session.key, () => t('openCodeServer.restartedSessionLostNotice')));
+    session.compaction.stop();
+    this.ownCompactionCounts.delete(conversation);
     session.isActive = false;
     session.renderer.dispose();
     this.sessions.delete(conversation);

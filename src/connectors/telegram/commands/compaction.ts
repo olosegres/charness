@@ -2,7 +2,7 @@ import { Markup, type Context } from 'telegraf';
 // Decides whether the D3 summary guidance rides the compaction instruction: OpenCode bakes it into its fork
 // compaction prompt (covering auto/overflow compaction too), the Claude backends need it every time.
 import { checkIsJsonStreamBackend, claudeJsonStreamAdapterName, claudePerTurnAdapterName, openCodeAdapterName } from '../../../adapters/adapterNames';
-import type { AgentAdapter, PendingQuestionState, OpenCodeQuestion, ReAskedQuestionRecord, TurnEndedEvent } from '../../../types';
+import type { AgentAdapter, CompactionResult, PendingQuestionState, OpenCodeQuestion, ReAskedQuestionRecord, TurnEndedEvent } from '../../../types';
 import type { SessionKey } from '../../../sessionKey';
 import { keyToString } from '../../../sessionKey';
 import { checkIsTelegramKey } from '../sessionKeyCodec';
@@ -466,26 +466,32 @@ export function createCompaction(ports: CompactionPorts) {
       // interface, so the absence is answered rather than non-null-asserted.
       if (!adapter.compactContext) return { ok: false, error: t('compact.unsupported_backend', { label: adapter.label }) };
       const compaction = await adapter.compactContext(key, instruction);
-      if (!compaction.ok) return { ok: false, error: compaction.error };
-
-      const isSummaryEnabled = getState().checkIsCompactSummaryEnabled(key);
-      const streamsOwnSummary = Boolean(adapter.streamsCompactionSummary);
-      const isWithSummary = checkShouldPostCompactionSummary({ isEnabled: isSummaryEnabled, streamsOwnSummary, route });
-      const isWithInstructionGaps = checkShouldPostInstructionGaps({ isEnabled: isSelfReviewEnabled, isSummaryEnabled, streamsOwnSummary, isBotIssued: true, route });
-      // A transcript / HTTP read, made only when something of the summary will be posted.
-      const summary = (isWithSummary || isWithInstructionGaps) && adapter.getLatestCompactionSummary
-        ? await adapter.getLatestCompactionSummary(key).catch(() => null)
-        : null;
-      return {
-        ok: true,
-        summary: isWithSummary && summary ? formatCompactionSummaryForTopic(summary, t('compact.selfReviewHeader')) : null,
-        instructionGaps: isWithInstructionGaps && summary ? extractCompactionInstructionGaps(summary) : null,
-        preTokens: compaction.preTokens,
-        postTokens: compaction.postTokens,
-      };
+      return await readCompactionReport(key, compaction, isSelfReviewEnabled);
     } finally {
       threadsCompacting.delete(kStr);
     }
+  }
+
+  /** @description What the topic is told about a finished compaction: its outcome, and what of its summary is posted. */
+  async function readCompactionReport(key: SessionKey, compaction: CompactionResult, isSelfReviewEnabled: boolean): Promise<ThreadCompactionResult> {
+    if (!compaction.ok) return { ok: false, error: compaction.error };
+    const adapter = getThreadAdapter(key);
+    const route = getThreadCompactRoute(key);
+    const isSummaryEnabled = getState().checkIsCompactSummaryEnabled(key);
+    const streamsOwnSummary = Boolean(adapter.streamsCompactionSummary);
+    const isWithSummary = checkShouldPostCompactionSummary({ isEnabled: isSummaryEnabled, streamsOwnSummary, route });
+    const isWithInstructionGaps = checkShouldPostInstructionGaps({ isEnabled: isSelfReviewEnabled, isSummaryEnabled, streamsOwnSummary, isBotIssued: true, route });
+    // A transcript / HTTP read, made only when something of the summary will be posted.
+    const summary = (isWithSummary || isWithInstructionGaps) && adapter.getLatestCompactionSummary
+      ? await adapter.getLatestCompactionSummary(key).catch(() => null)
+      : null;
+    return {
+      ok: true,
+      summary: isWithSummary && summary ? formatCompactionSummaryForTopic(summary, t('compact.selfReviewHeader')) : null,
+      instructionGaps: isWithInstructionGaps && summary ? extractCompactionInstructionGaps(summary) : null,
+      preTokens: compaction.preTokens,
+      postTokens: compaction.postTokens,
+    };
   }
 
   /**
@@ -520,12 +526,34 @@ export function createCompaction(ports: CompactionPorts) {
     // No closing section: the operator is right here, so there is nothing to recap
     // to a future reader of the topic.
     const result = await runThreadCompaction(key, { withClosingSection: false });
+    await tellNarratedCompactionResult(key, result, { isNarrated, logTag });
+  }
+
+  /**
+   * @description A compaction asked for before the bot restarted, and ending now (the adapters' `compactionRecovered`): the
+   * topic was told it started, so it is told how it ends.
+   */
+  async function narrateRecoveredCompaction(key: SessionKey, outcome: Promise<CompactionResult>): Promise<void> {
+    const kStr = keyToString(key);
+    threadsCompacting.add(kStr);
+    if (checkIsTelegramKey(key)) startTypingLoader(key);
+    let result: ThreadCompactionResult;
+    try {
+      const compaction = await outcome;
+      result = await readCompactionReport(key, compaction, getState().checkIsCompactSelfReviewEnabled(key));
+    } finally {
+      threadsCompacting.delete(kStr);
+    }
+    await tellNarratedCompactionResult(key, result, { isNarrated: checkIsTelegramKey(key), logTag: 'compact-recovered' });
+  }
+
+  async function tellNarratedCompactionResult(key: SessionKey, result: ThreadCompactionResult, { isNarrated, logTag }: { isNarrated: boolean; logTag: string }): Promise<void> {
     if (!result.ok) {
       console.warn(`[${logTag}] ${keyToString(key)} compaction failed: ${result.error ?? 'unknown'}`);
       // Always surfaced, even on the drain, which used to only log: having just
       // announced a start, going silent would leave the operator waiting on a
       // compaction that already gave up.
-      if (isInTopic) await replyToThread(key, result.error ?? t('compact.failed', { reason: 'unknown' }));
+      if (checkIsTelegramKey(key)) await replyToThread(key, result.error ?? t('compact.failed', { reason: 'unknown' }));
       return;
     }
 
@@ -2437,6 +2465,7 @@ export function createCompaction(ports: CompactionPorts) {
     markThreadTurnProducedOutput,
     postOwnCompactionInstructionGaps,
     noteSkillsGivenTwice,
+    narrateRecoveredCompaction,
     syncThreadCompactSelfReviewFlags,
     syncAllCompactSelfReviewFlags,
     routeStreamedCompactionSummaryTail,

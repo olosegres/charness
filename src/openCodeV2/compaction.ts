@@ -175,6 +175,13 @@ export class OpenCodeV2Compaction {
     if (this.saved) this.push({ kind: 'check' });
   }
 
+  /** @description The server is gone for good: the compaction stays saved, for the session's next resume. */
+  release(): void {
+    if (!this.saved) return;
+    this.saved = null;
+    this.push({ kind: 'stopped' });
+  }
+
   /** @description The session is being left: the compaction is given up, and taken off the server if it still waits. */
   stop(): void {
     const { saved } = this;
@@ -204,6 +211,7 @@ export class OpenCodeV2Compaction {
     let outcome: OpenCodeV2CompactionOutcome | null = null;
     while (outcome === null) outcome = await this.takeStep();
     clearTimeout(deadlineTimer);
+    // Nothing left to forget after a stop, and a released one stays saved.
     if (this.saved) {
       this.saved = null;
       this.ports.save(null);
