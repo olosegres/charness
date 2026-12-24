@@ -90,6 +90,9 @@ function deliverIntoTurn(sessionId: string, text: string): void {
   emit('session.inbox.delivered', sessionId, { inboxID: item.id });
 }
 
+/** Each piece of a summary shown: its words, whether it goes on the message before it, and whether the bot had asked for it. */
+const getShownSummaries = () => getSummaryOutputs().map((output) => [output.text, output.meta.isContinuation, output.meta.isBotIssuedCompaction]);
+
 const getSummaryOutputs = () => seen.outputs.filter((output) => output.meta.isCompactionSummary);
 
 useOpenCodeV2TurnKit();
@@ -426,6 +429,22 @@ describe('OpenCode 2 compaction in the backend', () => {
     await waitUntil(() => results.length === 1, 'the result');
     assert.deepEqual(results, [{ ok: true, preTokens: null, postTokens: null }]);
     assert.equal(getCompactCalls().length, 0);
+    assert.deepEqual(getShownSummaries(), [['done', false, true]], 'the summary nobody saw is shown, whole and once');
+  });
+
+  test('after a bot restart shows the whole summary of a compaction that ends then', async () => {
+    const { sessionId, id, results } = await resumeWithCompaction((session, compactionId) => {
+      fake.activeSessionIds.add(session);
+      setCompactionMessage(session, compactionId, 'running');
+    });
+    await sleep(quietMs);
+    emit('session.compaction.delta', sessionId, { text: 'none.' });
+    completeCompaction(sessionId, id, 'Open work: none.');
+    await waitUntil(() => results.length === 1, 'the result');
+    await sleep(quietMs);
+    assert.equal(results[0].ok, true);
+    assert.deepEqual(getShownSummaries(), [['Open work: none.', false, true]]);
+    assert.equal(adapter.getOwnCompactionCount(key), 0);
   });
 
   test('after a bot restart starts a compaction that waits in an idle session\'s inbox', async () => {
@@ -492,12 +511,42 @@ describe('OpenCode 2 compaction in the backend', () => {
     const id = await waitForCompactCall();
     runCompaction(sessionId, id);
     await sleep(quietMs);
+    emit('session.compaction.delta', sessionId, { text: 'Open work: ' });
+    await sleep(quietMs);
     fake.dropStreams();
-    setCompactionMessage(sessionId, id, 'completed', { summary: 'done' });
+    setCompactionMessage(sessionId, id, 'completed', { summary: 'Open work: none.' });
     fake.activeSessionIds.delete(sessionId);
     store(sessionId);
     await waitUntil(() => followed.results.length === 1, 'the result');
     assert.equal(followed.results[0].ok, true);
+    await sleep(quietMs);
+    assert.deepEqual(getShownSummaries(), [['Open work: ', false, true], ['none.', true, true]], 'the rest of it goes on in the same message');
+    assert.equal(new Set(getSummaryOutputs().map((output) => output.meta.compactionSummaryMessageId)).size, 1);
+  });
+
+  test('a compaction whose start alone was missed shows its whole summary, once', async () => {
+    createAdapter({ pluginRetry });
+    const sessionId = await start();
+    const followed = compact();
+    const id = await waitForCompactCall();
+    const [item] = fake.inbox.splice(0);
+    assert.equal(item.id, id);
+    fake.activeSessionIds.add(sessionId);
+    setCompactionMessage(sessionId, id, 'running');
+    completeCompaction(sessionId, id, 'Open work: none.');
+    await waitUntil(() => followed.results.length === 1, 'the result');
+    await sleep(quietMs);
+    assert.deepEqual(getShownSummaries(), [['Open work: none.', false, true]]);
+  });
+
+  test('the server\'s own compaction whose start was missed shows its summary as its own', async () => {
+    createAdapter({ pluginRetry });
+    const sessionId = await startWork();
+    emit('session.compaction.ended', sessionId, { reason: 'auto', text: 'A short story so far.' });
+    await waitUntil(() => adapter.getOwnCompactionCount(key) === 1, 'counted');
+    await sleep(quietMs);
+    assert.deepEqual(getShownSummaries(), [['A short story so far.', false, false]]);
+    endTurn(sessionId);
   });
 });
 

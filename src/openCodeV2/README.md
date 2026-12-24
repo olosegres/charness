@@ -96,9 +96,9 @@ Built, on an instance with the activation file:
 - A compaction is reported as failed only when it failed, after two more tries; one the person stopped says it was stopped; with
   no end after 15 minutes one line says it has not finished. With nothing new since the last one, or
   a model the server refuses, `/compact` says so at once.
-- The bot or its server restarts in the middle of a compaction: the topic still gets its one reply. A server that cannot be started
-  again posts the «server unavailable» line and nothing of the compaction; it is asked for again when the conversation is resumed,
-  and then told once.
+- The bot or its server restarts in the middle of a compaction: the topic still gets its one reply, and what it has not
+  seen of the summary (under `/compact_summary`) or its self-review. A server that cannot be started again posts the
+  «server unavailable» line and nothing of the compaction; it is asked for again when the conversation is resumed, and then told once.
 - The Charness plugin does not answer for 5 s: `/compact` fails with one line that says so.
 - `/compact_self_review` OFF reaches the compactions OpenCode makes too, and a change applies to the running conversation.
 - A skill given to the agent twice after a compaction is noted as on OpenCode 1, once, when the turn ends.
@@ -201,6 +201,9 @@ Modules ready for a later part, not wired yet:
   when the bot had asked for a stop since it was last sent (`isStopAsked`); a server that shuts down aborts it too, and it is asked
   again. The topic reads busy while it is pending. Leaving the conversation gives it up and takes it out of the inbox; a server that
   stays down puts it off to the next resume, its caller told so (`isPostponed`) and posting nothing.
+- **A compaction's summary** comes with its deltas, whole again with its end, and from the history when the bot asks the server how its
+  own compaction ended; the renderer shows what is missing, once. One the server makes by itself is not looked up: when its end is
+  lost in a gap, the topic keeps the words it got.
 - **What the plugin is told and asked besides `compact`**: the self-review setting when a session is created or taken up and when
   it changes, again before a prompt if it did not take it (a new server process is told again); the note of a skill given twice at
   the end of every turn, as a model request writes it after the compaction, and again before the next prompt if that failed.

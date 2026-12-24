@@ -47,7 +47,8 @@ export interface OpenCodeV2SavedCompaction {
 }
 
 export type OpenCodeV2CompactionOutcome =
-  | { kind: 'done' }
+  /** `summary`: what the server holds of one whose end it was asked for, as the events may not have brought it. */
+  | { kind: 'done'; summary?: string }
   | { kind: 'failed'; reason: string }
   | { kind: 'pluginMissing' }
   | { kind: 'stopped' }
@@ -58,7 +59,7 @@ export type OpenCodeV2CompactionOutcome =
 /** What the server holds under a compaction's id. */
 export interface OpenCodeV2CompactionView {
   /** The history's message; `null` while it only waits, or when the server never had it. */
-  message: { status: string; error: OpenCodeV2StructuredError | null } | null;
+  message: { status: string; error: OpenCodeV2StructuredError | null; summary?: string } | null;
   isInInbox: boolean;
   isSessionActive: boolean;
 }
@@ -91,6 +92,10 @@ type CompactionSignal =
 /** Did the server refuse for good what goes ahead of the plugin's call, such as the topic's model? The plugin's own refusals are its answers. */
 function checkIsRefusedAheadOfCall(error: unknown): error is OpenCodeV2HttpError {
   return checkIsOpenCodeV2Refusal(error) && error.tag !== pluginErrorTag;
+}
+
+function getDoneOutcome(summary: string | undefined): OpenCodeV2CompactionOutcome {
+  return { kind: 'done', ...(summary === undefined ? {} : { summary }) };
 }
 
 export class OpenCodeV2Compaction {
@@ -318,7 +323,7 @@ export class OpenCodeV2Compaction {
       case 'deadline': {
         const view = await this.ports.read(saved.id).catch(() => null);
         if (this.saved !== saved) return null;
-        return view?.message?.status === 'completed' ? { kind: 'done' } : { kind: 'notFinished' };
+        return view?.message?.status === 'completed' ? getDoneOutcome(view.message.summary) : { kind: 'notFinished' };
       }
     }
   }
@@ -364,7 +369,7 @@ export class OpenCodeV2Compaction {
       this.isToSend = true;
       return null;
     }
-    if (message.status === 'completed') return { kind: 'done' };
+    if (message.status === 'completed') return getDoneOutcome(message.summary);
     if (message.status === 'failed') return this.takeFailure(saved, message.error);
     if (view.isSessionActive) {
       this.running = { id: saved.id };

@@ -427,7 +427,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       session.subagents.takeUnannouncedLoss();
       this.emit('started', key);
       // Nobody waits for the call that asked for it any more: the bot is told how it ends.
-      if (recovered) this.emit('compactionRecovered', key, recovered.then((outcome) => this.getCompactionResult(key, outcome)));
+      if (recovered) this.emit('compactionRecovered', key, recovered.then((outcome) => this.takeCompactionOutcome(session, outcome)));
       if (!options?.isWithRecentContext) return;
       const turns = getOpenCodeV2Turns(await this.readNewestMessages(sessionId) ?? [], resumeContextTurnLimit);
       const rendered = this.translate(key, () => formatResumeContext(turns));
@@ -994,12 +994,17 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (session.compaction.checkIsPending()) return { ok: false, error: this.translate(key, () => t('compact.busy')) };
     // The words said so far stay above the summary.
     session.renderer.flushTails();
-    return this.getCompactionResult(key, await session.compaction.request(session.sessionId, instruction));
+    const outcome = await session.compaction.request(session.sessionId, instruction);
+    return this.takeCompactionOutcome(session, outcome);
   }
 
-  private getCompactionResult(key: SessionKey, outcome: OpenCodeV2CompactionOutcome): CompactionResult {
-    if (outcome.kind === 'done') return { ok: true, preTokens: null, postTokens: null };
-    const error = this.translate(key, () => {
+  /** The end of a compaction of the bot's, as the bot's own reply says it; a summary the events did not bring is shown ahead of it. */
+  private takeCompactionOutcome(session: OpenCodeV2Session, outcome: OpenCodeV2CompactionOutcome): CompactionResult {
+    if (outcome.kind === 'done') {
+      if (outcome.summary && session.isActive) session.renderer.showWholeSummary(outcome.summary, true);
+      return { ok: true, preTokens: null, postTokens: null };
+    }
+    const error = this.translate(session.key, () => {
       switch (outcome.kind) {
         case 'failed':
           return t('compact.failed', { reason: getOpenCodeErrorMessage(outcome.reason) });
@@ -1105,7 +1110,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           const message = await client.getMessage(session.sessionId, id);
           const running = await client.getActiveSessions();
           return {
-            message: message && { status: typeof message.status === 'string' ? message.status : '', error: readStructuredError(message.error) },
+            message: message && {
+              status: typeof message.status === 'string' ? message.status : '',
+              error: readStructuredError(message.error),
+              ...(typeof message.summary === 'string' ? { summary: message.summary } : {}),
+            },
             isInInbox: inbox.some((item) => item.id === id),
             isSessionActive: session.sessionId in running,
           };
@@ -1624,12 +1633,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         session.renderer.startCompactionSummary(session.compaction.checkIsOwn(event.inputId));
         return;
       case 'compactionEnded':
-        if (!isChild) {
-          // The newest step's figure is the context the compaction replaced.
-          session.contextUsedTokens = null;
-          if (!session.compaction.noteEnded()) this.ownCompactionCounts.set(keyToString(session.key), this.getOwnCompactionCount(session.key) + 1);
-        }
-        session.renderer.handle(event, isChild);
+        if (isChild) return;
+        // The newest step's figure is the context the compaction replaced.
+        session.contextUsedTokens = null;
+        // Of one whose start was missed: the bot's when one is waited for.
+        session.renderer.showWholeSummary(event.text, session.compaction.checkIsPending());
+        if (!session.compaction.noteEnded()) this.ownCompactionCounts.set(keyToString(session.key), this.getOwnCompactionCount(session.key) + 1);
         return;
       case 'compactionFailed':
         if (!isChild) session.compaction.noteFailed(event.inputId, event.error);

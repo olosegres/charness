@@ -10,7 +10,8 @@
  *   • a tool: `🔄` when its input starts, `🔧` when it is called, `✅` / `❌` at its end, its output once;
  *   • a sub-agent: its text and tool lines only under `/subagent full`, its reasoning never;
  *   • a compaction of the conversation: its summary streams into a message of its own, marked `isCompactionSummary` (the bot
- *     decides how much of it the topic shows); held where the stream dropped, as a text is;
+ *     decides how much of it the topic shows); held where the stream dropped, as a text is. What was not heard of it comes
+ *     with its end, or from the history when that was missed too (`showWholeSummary`);
  *   • a message whose events were missed: its whole texts that are not shown yet come from the history (`showStoredTexts`).
  */
 
@@ -154,6 +155,8 @@ export class OpenCodeV2TurnRenderer {
   private readonly summaryResponse = createResponseBuffer();
   private summary: OpenSummary | null = null;
   private summaryCount = 0;
+  /** The newest summary that was shown whole. */
+  private shownSummary = '';
   /** The parts whose start was seen and end was not, by {@link getPartKey}. */
   private readonly openParts = new Map<string, OpenPart>();
   private readonly toolCalls = new Map<string, ToolCall>();
@@ -220,13 +223,6 @@ export class OpenCodeV2TurnRenderer {
         if (isChild || !this.summary || this.summary.isHeld) return;
         this.addText(this.summaryResponse, this.summary.id, event.text, false);
         return;
-      case 'compactionEnded': {
-        if (isChild || !this.summary) return;
-        const received = this.summaryResponse.messageId === this.summary.id ? this.summaryResponse.text : '';
-        this.addText(this.summaryResponse, this.summary.id, event.text.slice(getCommonPrefixLength(received, event.text)), false);
-        this.endCompactionSummary();
-        return;
-      }
       case 'compactionFailed':
         // What is still gathering of a summary that was never made goes nowhere.
         if (isChild) return;
@@ -257,6 +253,21 @@ export class OpenCodeV2TurnRenderer {
     const id = `compaction-${this.summaryCount}`;
     this.summary = { id, isHeld: false };
     this.summaryResponse.hints = { isCompactionSummary: true, compactionSummaryMessageId: id, isBotIssuedCompaction: isBotIssued };
+  }
+
+  /**
+   * @description A compaction is over: what the topic has not got of its summary goes out. With its start missed too (a restarted
+   * bot, a dropped stream) the whole of it does; `isBotIssued` is for that one.
+   */
+  showWholeSummary(text: string, isBotIssued: boolean): void {
+    // Told by the event and by the history.
+    if (!this.summary && text === this.shownSummary) return;
+    // One whose end was missed may be an older one.
+    if (!this.summary || (this.summary.isHeld && !text.startsWith(this.summaryResponse.text))) this.startCompactionSummary(isBotIssued);
+    if (!this.summary) return;
+    this.addText(this.summaryResponse, this.summary.id, text.slice(getCommonPrefixLength(this.summaryResponse.text, text)), false);
+    this.shownSummary = text;
+    this.endCompactionSummary();
   }
 
   private endCompactionSummary(): void {
@@ -322,8 +333,9 @@ export class OpenCodeV2TurnRenderer {
     this.emitTail(this.response, false, true);
     this.emitTail(this.childResponse, true);
     this.startResponse();
-    // A turn may end with a compaction's end unheard.
-    this.endCompactionSummary();
+    // A turn may end with a compaction's end unheard. After a gap the rest of the summary may still come.
+    if (this.summary?.isHeld) this.emitTail(this.summaryResponse, false);
+    else this.endCompactionSummary();
     deleteEntries(this.openParts, (part) => part.childId === null);
     deleteEntries(this.toolCalls, (call) => call.childId === null);
   }
