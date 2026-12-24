@@ -13,6 +13,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { t } from '../i18n';
+import { OpenCodeV2Client } from '../openCodeV2/client';
 import { OpenCodeV2Adapter, type OpenCodeV2AdapterOptions } from '../openCodeV2/openCodeV2Adapter';
 import type { OpenCodePromptRecord } from '../openCodeV2/promptTracking';
 import { createOpenCodeV2Server, type OpenCodeV2ServerOptions } from '../openCodeV2/openCodeV2Server';
@@ -1272,6 +1273,32 @@ describe('a turn on OpenCode 2', () => {
     await waitUntil(() => !adapter.checkHasUnconsumedInput(key), 'the prompt is taken in');
     return sessionId;
   }
+
+  test('a turn that ends while the server is read after a drop leaves nothing saved', async (context) => {
+    adapter = createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'work');
+    await waitUntil(() => fake.inbox.length === 1, 'the message');
+    fake.dropStreams();
+    // Delivered in the gap: only the server's history says so.
+    const [item] = fake.inbox;
+    fake.activeSessionIds.add(sessionId);
+    emit('session.inbox.delivered', sessionId, { inboxID: item.id });
+    store(sessionId, assistant('msg_a1', [textPart('half')], null));
+    const { listPermissions } = OpenCodeV2Client.prototype;
+    context.mock.method(OpenCodeV2Client.prototype, 'listPermissions', async function endMeanwhile(this: OpenCodeV2Client, ...args: Parameters<typeof listPermissions>) {
+      // The server was seen running; now the end is heard, before the saved messages are decided.
+      if (fake.activeSessionIds.has(sessionId)) {
+        endTurn(sessionId);
+        await waitUntil(() => !adapter['sessions'].values().next().value?.isExecutionRunning, 'the end is heard');
+      }
+      return listPermissions.apply(this, args);
+    });
+    await waitUntil(() => fake.countStreams() === 1, 'the stream is back');
+    await waitUntil(() => !fake.activeSessionIds.has(sessionId), 'the turn ended meanwhile');
+    await sleep(quietMs);
+    assert.deepEqual(adapter['sessions'].values().next().value?.inputs.list(), []);
+  });
 
   test('a turn that takes a prompt in and ends with no step of the model is reported as no response', async () => {
     adapter = createAdapter();

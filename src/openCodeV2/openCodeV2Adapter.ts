@@ -126,6 +126,14 @@ export interface OpenCodeV2AdapterOptions {
   createServer?: typeof createOpenCodeV2Server;
 }
 
+/** What the server showed of a session after a gap in the events. */
+interface OpenCodeV2SessionView {
+  inboxIds: ReadonlySet<string>;
+  isRunning: boolean;
+  /** The ends heard when the reading began: more of them by now make `isRunning` old. */
+  turnEndCount: number;
+}
+
 /** A topic's live session. */
 interface OpenCodeV2Session {
   key: SessionKey;
@@ -165,6 +173,8 @@ interface OpenCodeV2Session {
   isModelAnnounced: boolean;
   /** The model of the newest step, and the context size after it. */
   observedModel: string | null;
+  /** How many ends of its turns were heard. */
+  turnEndCount: number;
   /** The model the running turn's latest call was made on; the topic may have changed its model since. */
   stepModel: string | null;
   contextUsedTokens: number | null;
@@ -788,6 +798,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       unlistedModel: null,
       isModelAnnounced: model !== null,
       observedModel: null,
+      turnEndCount: 0,
       stepModel: null,
       contextUsedTokens: null,
       isAutoNamePending: false,
@@ -970,6 +981,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private handleTurnEnd(session: OpenCodeV2Session, event: Extract<OpenCodeV2BotEvent, { kind: 'executionSucceeded' | 'executionInterrupted' | 'executionFailed' }>): void {
     console.log(`[OpenCode 2] turn ended: ${session.sessionId} (${event.kind})`);
     session.isExecutionRunning = false;
+    session.turnEndCount += 1;
     const isLimitReported = session.retry.isEscalated;
     session.retry = createProviderRetry();
     session.renderer.endTurn();
@@ -1146,7 +1158,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   }
 
   /** What the server shows of the session, the rest of its state taken over; `null` when the topic has let go of it. */
-  private async readSessionState(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<{ inboxIds: ReadonlySet<string>; isRunning: boolean } | null> {
+  private async readSessionState(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<OpenCodeV2SessionView | null> {
+    const { turnEndCount } = session;
     // The answers are older than the events that come while they are read: what those changed is left as it is.
     const changed = new Set<string>();
     session.changedDuringResync = changed;
@@ -1174,14 +1187,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       }
       // What came from the history for a turn that is over goes out as its last words.
       if (!session.isExecutionRunning) session.renderer.endTurn();
-      return { inboxIds: new Set(inbox.map((item) => item.id)), isRunning };
+      return { inboxIds: new Set(inbox.map((item) => item.id)), isRunning, turnEndCount };
     } finally {
       session.changedDuringResync = null;
     }
   }
 
   /** Give a server that may be another one what it needs, answer what it asks, and settle the saved inputs. */
-  private async settleSession(client: OpenCodeV2Client, session: OpenCodeV2Session, view: { inboxIds: ReadonlySet<string>; isRunning: boolean }): Promise<void> {
+  private async settleSession(client: OpenCodeV2Client, session: OpenCodeV2Session, view: OpenCodeV2SessionView): Promise<void> {
     // A restarted server has forgotten the environments.
     const runningIds = [session.sessionId, ...session.subagents.getRunningIds()];
     for (const sessionId of runningIds) await this.setShellEnvironment(client, session, sessionId);
@@ -1189,7 +1202,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       const permissions = await client.listPermissions(sessionId);
       for (const permission of permissions) await client.allowPermission(sessionId, permission.id);
     }
-    await this.reconcileInputs(client, session, view.inboxIds, view.isRunning);
+    await this.reconcileInputs(client, session, view);
   }
 
   /** The one line for a turn the server died in, whether a prompt or a sub-agent's report had started it. */
@@ -1282,14 +1295,15 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
    * Each saved input, by what the server shows of it (`promptTracking.ts`): all decided from one read, then acted on, those to
    * post last: one that does not get through holds up no other decision.
    */
-  private async reconcileInputs(client: OpenCodeV2Client, session: OpenCodeV2Session, inboxIds: ReadonlySet<string>, isSessionActive: boolean): Promise<void> {
+  private async reconcileInputs(client: OpenCodeV2Client, session: OpenCodeV2Session, sessionView: OpenCodeV2SessionView): Promise<void> {
+    const { inboxIds, isRunning, turnEndCount } = sessionView;
     // One still on its way is posted by the call that sent it.
     const inputs = session.inputs.list().filter((input) => input.isPosted);
     if (inputs.length === 0) {
       this.tellLostReply(session);
       return;
     }
-    const view = await this.readPromptView(client, session, inputs, inboxIds, isSessionActive);
+    const view = await this.readPromptView(client, session, inputs, inboxIds, isRunning);
     let decided = inputs.map((input) => ({ input, action: getOpenCodePromptAction(input, view) }));
     if (decided.some(({ action }) => action.kind === 'lost')) {
       // The turn may have started between two reads of the first look.
@@ -1308,6 +1322,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       switch (action.kind) {
         case 'keep':
           if (!view.historyIds.has(input.messageId)) break;
+          // The turn seen running has ended since, heard and handled, without a word that this one was in it.
+          if (!input.isDelivered && session.turnEndCount !== turnEndCount) {
+            session.inputs.delete(input.messageId);
+            break;
+          }
           input.isDelivered = true;
           // Its step may have begun in the gap.
           input.hasStep ||= checkHasOpenCodeStepAfter(view.messages, input.messageId);
