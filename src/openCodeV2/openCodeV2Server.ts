@@ -289,9 +289,19 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     throw new OpenCodeV2ServerRefusedError(check, connection.baseUrl);
   }
 
+  /** A setting no retry can mend, so a wrong one is a setup error. */
+  function readExternalBaseUrl(url: string): string {
+    try {
+      return getValidatedOpenCodeUrl(url, 'externalUrl', env);
+    } catch (error) {
+      throw new OpenCodeV2SetupError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   async function connectExternal(url: string): Promise<OpenCodeV2Connection> {
-    const connection = createConnection(getValidatedOpenCodeUrl(url, 'externalUrl', env), env.OPENCODE_PASSWORD ?? '');
-    if (!(await checkConnection(connection))) throw new Error(`no answer from ${connection.baseUrl}`);
+    const connection = createConnection(readExternalBaseUrl(url), env.OPENCODE_PASSWORD ?? '');
+    const answered = await checkConnection(connection);
+    if (!answered) throw new Error(`no answer from ${connection.baseUrl}`);
     running = { connection, record: null };
     return connection;
   }

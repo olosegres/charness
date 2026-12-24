@@ -28,6 +28,7 @@ import { writeLiveInstanceLock } from './testOwnedDirectory';
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-server-'));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 const makeFolder = () => fs.mkdtempSync(path.join(root, 'case-'));
+const unavailable = (pattern: RegExp) => (error: unknown) => error instanceof AgentBackendUnavailableError && pattern.test(error.message);
 
 describe('the environment of the server', () => {
   const store = getOpenCodeV2Store('/data');
@@ -81,8 +82,6 @@ describe('the environment of the server', () => {
 });
 
 describe('a server that must not be started', () => {
-  const unavailable = (pattern: RegExp) => (error: unknown) => error instanceof AgentBackendUnavailableError && pattern.test(error.message);
-
   test('a data dir inside an OpenCode 1 folder, also through a link', async () => {
     const home = makeFolder();
     const dataDirectory = path.join(home, '.config', 'opencode', 'bot');
@@ -168,10 +167,12 @@ describe('an operator\'s own server', () => {
     }
   });
 
-  test('a host that is not loopback is refused without a request', async () => {
-    const server = createOpenCodeV2Server({ dataDirectory: makeFolder(), externalUrl: 'http://192.0.2.1:4096', env: { HOME: makeFolder() } });
-    server.setRestartRetryBudgetMs(0);
-    await assert.rejects(server.ensure(), /non-loopback host/);
-    server.close();
+  // With the real retry budget: a wrong setting must not be tried again for a minute before the topic hears of it.
+  test('a host that is not loopback, or no URL at all, is refused at once, without a request', { timeout: 5_000 }, async () => {
+    for (const [externalUrl, reason] of [['http://192.0.2.1:4096', /non-loopback host/], ['not a url', /not a valid URL/]] as const) {
+      const server = createOpenCodeV2Server({ dataDirectory: makeFolder(), externalUrl, env: { HOME: makeFolder() } });
+      await assert.rejects(server.ensure(), unavailable(reason));
+      server.close();
+    }
   });
 });
