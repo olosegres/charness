@@ -201,6 +201,9 @@ export interface ResumeSessionOptions {
    * Set ONLY on the explicit user resume (`/sessions` pick) — silent
    * re-attach after a bot restart and crash-recovery resumes must stay
    * quiet, otherwise every hot rebuild spams every active topic.
+   *
+   * It also means «a person picked this conversation», so never set it for the block alone: on OpenCode 2 the pick takes
+   * the conversation from a topic where it sleeps, and the messages that waited there are dropped and told as lost.
    */
   isWithRecentContext?: boolean;
   /**
