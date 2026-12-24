@@ -1,9 +1,10 @@
 /**
- * @description The bot's OpenCode 2 server (`openCodeV2/openCodeV2Server.ts`) with the REAL pinned binary at the managed path
- * (TGC-88 VERIFICATION 1, the server's part): started with a hostile environment and a fake HOME holding OpenCode 1 files, a
- * session leaves every V1 file byte- and mtime-identical and nothing new in HOME; a bot restart adopts the same process; a
- * record with another pin, a reused or dead pid, or other settings is not adopted; a server with other settings stays while a
- * session runs in it; a server that dies is started again; an operator's `externalUrl` is only checked.
+ * @description The bot's OpenCode 2 server (`openCodeV2/openCodeV2Server.ts`) with the REAL pinned binary at the managed path:
+ * started with a hostile environment and a fake HOME holding OpenCode 1 files, a session leaves every V1 file byte- and
+ * mtime-identical and nothing new in HOME; a bot restart adopts the same process; a record with another pin, a reused or dead pid,
+ * or other settings is not adopted; a server with other settings stays while a session runs in it; a server that dies is started
+ * again; an operator's `externalUrl` is only checked; the adapter's model list of a folder has the models of that folder's own
+ * config and of no other's.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -16,6 +17,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { getOpenCodeV2BinaryPath, createOpenCodeV2Server, getOpenCodeV2Store, type OpenCodeV2Connection, type OpenCodeV2Server, type OpenCodeV2ServerRecord } from '../../openCodeV2/openCodeV2Server';
+import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
 import { checkIsProcessIdentityCurrent, getProcessIdentity, signalExternallyHostedProcess } from '../../installManager';
 import { createOpenCodeMessageId } from '../../utils/openCodeMessageId';
 import { resolveOpenCodeV2Binary } from './binary';
@@ -118,8 +120,8 @@ describe('the bot\'s OpenCode 2 server on the real binary', { skip: binary.skipR
     writeConfig(getOpenCodeV2Store(dataDirectory).config, model.baseUrl);
     const managedBinary = getOpenCodeV2BinaryPath(dataDirectory);
     fs.mkdirSync(path.dirname(managedBinary), { recursive: true });
-    // The real binary behind a wrapper that keeps the test off the network and out of `~/.claude`; `exec` keeps the pid.
-    fs.writeFileSync(managedBinary, `#!/bin/sh\nexport OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_CLAUDE_CODE=1\nexec '${binary.binaryPath}' "$@"\n`, { mode: 0o755 });
+    // The real binary behind a wrapper that keeps the test off the network, the only thing here the bot does not set; `exec` keeps the pid.
+    fs.writeFileSync(managedBinary, `#!/bin/sh\nexport OPENCODE_DISABLE_MODELS_FETCH=1\nexec '${binary.binaryPath}' "$@"\n`, { mode: 0o755 });
   });
 
   after(async () => {
@@ -211,6 +213,24 @@ describe('the bot\'s OpenCode 2 server on the real binary', { skip: binary.skipR
     }, 'a new server');
     const connection = await bot.ensure();
     assert.equal((await connection.client.getInfo()).version.length > 0, true);
+  });
+
+  test('the model list of a folder: a model of one project\'s config is offered there and nowhere else', async () => {
+    const { connection } = await connectAfterRestart();
+    const projectOnlyModelId = 'project-only-model';
+    const withOwnModel = path.join(root, 'project-with-model');
+    const withoutModel = path.join(root, 'project-without-model');
+    for (const directory of [withOwnModel, withoutModel]) fs.mkdirSync(directory);
+    fs.writeFileSync(path.join(withOwnModel, 'opencode.json'), JSON.stringify({
+      providers: { [scriptedProviderId]: { models: { [projectOnlyModelId]: { name: 'Only here', limit: { context: 200_000, output: 32_000 } } } } },
+    }));
+    const adapter = new OpenCodeV2Adapter({ externalUrl: connection.baseUrl, env: { ...environment, OPENCODE_PASSWORD: connection.password } });
+    const storeModel = `${scriptedProviderId}/${scriptedModelId}`;
+    const projectModel = `${scriptedProviderId}/${projectOnlyModelId}`;
+    const listed = await adapter.getAvailableModels(withOwnModel);
+    assert.deepEqual([listed.includes(storeModel), listed.includes(projectModel)], [true, true], listed.join(', '));
+    const listedElsewhere = await adapter.getAvailableModels(withoutModel);
+    assert.deepEqual([listedElsewhere.includes(storeModel), listedElsewhere.includes(projectModel)], [true, false], listedElsewhere.join(', '));
   });
 
   test('an operator\'s own server is checked and used, never recorded or stopped', async () => {
