@@ -5,8 +5,8 @@
  * session; asked while the server compacts by itself, or while another compaction is pending, it goes after that one and keeps
  * its instruction; a refused summary is tried twice more, then told once; with nothing new since the last one it says so at
  * once; Esc stops it; a message and a note Esc has set aside start nothing around a compaction and go with the next prompt, also
- * when the bot restarts in between; a restarted bot and a crashed server still end in one reply; without the plugin it fails
- * with one line.
+ * when the bot restarts in between; a restarted bot, a crashed server and one that was asked to stop still end in one reply;
+ * without the plugin it fails with one line.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -15,10 +15,12 @@
 import { after, afterEach, before, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { OpenCodeV2Adapter, type OpenCodeV2AdapterOptions } from '../../openCodeV2/openCodeV2Adapter';
+import { OpenCodeV2PromptStore } from '../../openCodeV2/promptStore';
 import { t } from '../../i18n';
 import { compactionGapsStartMarker } from '../../opencodePlugin/compactionGuidance';
 import type { OutboundHints } from '../../platform/outbound';
 import type { CompactionResult } from '../../types';
+import { getTestDataDir } from '../testOwnedDirectory';
 import { resolveOpenCodeV2Binary } from './binary';
 import { createPluginFolder, waitForPing, type PluginFolder } from './charnessPlugin';
 import { getEventSessionId } from './eventStream';
@@ -46,6 +48,7 @@ describe('compactions of the OpenCode 2 backend on the real binary', { skip: bin
   let folder: string;
   let adapter: OpenCodeV2Adapter;
   const adapters: OpenCodeV2Adapter[] = [];
+  const promptStore = new OpenCodeV2PromptStore(getTestDataDir());
   let outputs: Array<{ text: string; meta: OutboundHints }> = [];
   let isSelfReviewOn = true;
   /** A test's own answers; `undefined` leaves a request to the queue. */
@@ -372,6 +375,21 @@ describe('compactions of the OpenCode 2 backend on the real binary', { skip: bin
     assert.equal((await waitForResult(followed)).ok, true);
     assert.ok(getPrompt(getCompactionRequests().at(-1)).endsWith('INSTRUCTION-CRASH'));
     assert.ok(getCompactionRequests().length > count, 'a summary was asked of the model again');
+    await waitForIdle();
+  });
+
+  test('a server asked to stop while it runs: nobody stopped the compaction, it is asked again, one reply', async () => {
+    const sessionId = await startWithHistory();
+    model.enqueueCompaction({ kind: 'hang' });
+    const followed = compact('INSTRUCTION-SIGTERM');
+    await waitUntil(() => model.hangingCount() === 1, 'it runs');
+    const stopped = String(promptStore.loadCompaction(key)?.id);
+    await server.restart();
+
+    assert.deepEqual(await waitForResult(followed), { ok: true, preTokens: null, postTokens: null });
+    assert.ok(getPrompt(getCompactionRequests().at(-1)).endsWith('INSTRUCTION-SIGTERM'));
+    const first = await server.request<{ data: { status?: string; error?: { type?: string } } }>('GET', `/api/session/${sessionId}/message/${stopped}`);
+    assert.deepEqual([first.json?.data.status, first.json?.data.error?.type], ['failed', 'aborted'], 'precondition: the server wrote the end an Esc writes');
     await waitForIdle();
   });
 

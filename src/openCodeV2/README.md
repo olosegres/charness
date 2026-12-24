@@ -193,8 +193,9 @@ Modules ready for a later part, not wired yet:
 - **A tool server's form names no conversation** (`sessionID: "global"`): its line goes to the one topic of the folder whose
   running call is that server's (direct or inside `execute`), else to the one that works; with no single answer it is
   cancelled without a line. A form of a folder no topic is in is left alone.
-- **A compaction** is saved (`{sessionId, id, instruction, admittedAt, attempt}`) before its call, and a resume takes it up: the
-  bot then tells its end through `compactionRecovered`, as no call waits for it. The topic reads busy while it is pending. Leaving
+- **A compaction** is saved (`{sessionId, id, instruction, admittedAt, attempt, isStopAsked}`) before its call, and a resume takes it
+  up: the bot then tells its end through `compactionRecovered`, as no call waits for it. An aborted one was stopped only when the bot
+  had asked for a stop since it was last sent (`isStopAsked`); a server that shuts down aborts it too, and it is asked again. The topic reads busy while it is pending. Leaving
   the conversation gives it up and takes it out of the inbox; a server that stays down keeps it for the next resume.
 - **What the plugin is told and asked besides `compact`**: the self-review setting when a session is created or taken up and when
   it changes, again before a prompt if it did not take it (a new server process is told again); the note of a skill given twice at
@@ -265,7 +266,7 @@ Modules ready for a later part, not wired yet:
   `{ _tag: "RpcError", type, message, data? }`, `rpc.unavailable` while the folder's plugins are not loaded (its first request).
 - A compaction is an inbox item of type `compaction` until it starts, then a history message of that type with `status`
   `running` → `completed` | `failed`. `session.compaction.started` names it (`inputID`; the server's own has none), `.failed`
-  too, `.ended` does not. A failed one ends its execution as succeeded; an interrupted one fails with `aborted`, then
-  `execution.interrupted`. One asked while a turn runs starts at its next step; interrupted while it still waits, it stays in the
+  too, `.ended` does not. A failed one ends its execution as succeeded; an interrupted one, by a call or by the server's
+  own SIGTERM, fails with `aborted`, then `execution.interrupted`. One asked while a turn runs starts at its next step; interrupted while it still waits, it stays in the
   inbox, and the same id asked again starts it. A prompt that waits, one posted with `resume: false` too, is delivered after it. With nothing said since
   the last one it fails with `compaction.unavailable` («Nothing to compact yet»).

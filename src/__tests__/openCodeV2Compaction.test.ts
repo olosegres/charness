@@ -18,6 +18,8 @@ import { OpenCodeV2HttpError } from '../openCodeV2/client';
 import type { OpenCodeV2CompactAnswer } from '../openCodeV2/pluginRpc';
 
 const nowhere: OpenCodeV2CompactionView = { message: null, isInInbox: false, isSessionActive: false };
+/** What the server writes for every interrupt, its own shutdown included. */
+const aborted = { type: 'aborted', message: 'Compaction cancelled' };
 const waiting: OpenCodeV2CompactionView = { message: null, isInInbox: true, isSessionActive: false };
 
 function getMessageView(status: string, isSessionActive: boolean, errorMessage?: string): OpenCodeV2CompactionView {
@@ -169,10 +171,45 @@ describe('OpenCode 2 compaction: a failure', () => {
     follow(compaction.request('ses_1', undefined));
     await settle();
     compaction.noteStarted('msg_1');
-    compaction.noteFailed('msg_1', { type: 'aborted', message: 'Compaction cancelled' });
+    compaction.noteInterrupted();
+    assert.equal(fake.saved?.isStopAsked, true, 'a bot that restarts now still knows who stopped it');
+    compaction.noteFailed('msg_1', aborted);
     await settle();
     assert.deepEqual(fake.outcomes, [{ kind: 'stopped' }]);
     assert.equal(fake.sent.length, 1);
+  });
+
+  it('asks again for a compaction its server aborted by itself, as one that is stopped politely does', async () => {
+    const { fake, compaction, follow, getSentIds } = createFake();
+    follow(compaction.request('ses_1', 'keep the plan'));
+    await settle();
+    compaction.noteStarted('msg_1');
+    compaction.noteFailed('msg_1', aborted);
+    await settle();
+    assert.deepEqual(fake.outcomes, []);
+    assert.deepEqual(getSentIds(), ['msg_1', 'msg_2']);
+    compaction.noteStarted('msg_2');
+    compaction.noteEnded();
+    await settle();
+    assert.deepEqual(fake.outcomes, [{ kind: 'done' }]);
+  });
+
+  it('a stop of the turn a compaction waits behind is no stop of the compaction that starts after it', async () => {
+    const { fake, compaction, follow, getSentIds } = createFake();
+    follow(compaction.request('ses_1', undefined));
+    await settle();
+    compaction.noteInterrupted();
+    // The turn is over, and the compaction still waits: asked for again, which starts it.
+    fake.views.set('msg_1', waiting);
+    compaction.noteTurnEnded();
+    await settle();
+    assert.deepEqual(getSentIds(), ['msg_1', 'msg_1']);
+    assert.notEqual(fake.saved?.isStopAsked, true);
+    compaction.noteStarted('msg_1');
+    compaction.noteFailed('msg_1', aborted);
+    await settle();
+    assert.deepEqual(getSentIds(), ['msg_1', 'msg_1', 'msg_2']);
+    assert.deepEqual(fake.outcomes, []);
   });
 
   it('tells at once that the server has nothing to compact: asked again it says the same', async () => {
@@ -268,6 +305,13 @@ describe('OpenCode 2 compaction: taken up from the saved record', () => {
     const { fake, getSentIds } = await takeUp(getMessageView('failed', false, 'overloaded'));
     assert.deepEqual(getSentIds(), ['msg_1']);
     assert.equal(fake.saved?.attempt, 1);
+  });
+
+  it('aborted, and the person had asked for the stop before the bot restarted: stopped', async () => {
+    const view: OpenCodeV2CompactionView = { message: { status: 'failed', error: aborted }, isInInbox: false, isSessionActive: false };
+    const { fake } = await takeUp(view, { isStopAsked: true });
+    assert.deepEqual(fake.outcomes, [{ kind: 'stopped' }]);
+    assert.equal(fake.sent.length, 0);
   });
 
   it('failed with no attempt left: one failure', async () => {

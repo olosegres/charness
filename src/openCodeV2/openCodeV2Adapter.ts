@@ -928,6 +928,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.retry.isWaiting = false;
     const interrupt = {};
     if (this.checkIsOwnTurnUnderWay(session)) session.interrupt = interrupt;
+    session.compaction.noteInterrupted();
     this.queueCall(session, (client) => (isWithSubagents ? this.interruptWithSubagents(client, session) : client.interrupt(session.sessionId)))
       .catch((error: unknown) => {
         console.error('[OpenCode 2] the interrupt failed:', error instanceof Error ? error.message : error);

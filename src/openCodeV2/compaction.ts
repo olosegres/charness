@@ -7,7 +7,9 @@
  *   running, not active → it died with its server: asked again under a new id (the same one would be refused)
  *   in the inbox, not active → asked again under the same id: that starts it  nowhere → the same id again
  *
- * A new id is taken at most twice; one the person stopped is not asked again, nor one the server had nothing to compact for.
+ * A new id is taken at most twice; one the person stopped is not asked again, nor one the server had nothing to compact for. The
+ * server writes the same `aborted` for every interrupt, its own polite shutdown included: only one that came after the bot asked
+ * for a stop ({@link OpenCodeV2Compaction.noteInterrupted}) was stopped, any other failed.
  * Only a compaction that failed is reported as failed; with no end for 15 minutes it is «not finished». A call with no answer is no failure: it is made again.
  *
  * It waits while another compaction runs or is pending: an instruction reaches only the compaction it was sent with.
@@ -19,8 +21,8 @@ import { checkIsOpenCodeV2PluginMissing, type OpenCodeV2CompactAnswer } from './
 export const openCodeV2CompactionDeadlineMs = 15 * 60_000;
 /** How often a failed compaction is asked for again under a new id. */
 const maxNewAttempts = 2;
-/** The error type of a compaction the person stopped. */
-const stoppedErrorType = 'aborted';
+/** The error type of a compaction that was interrupted, by whom it does not say. */
+const interruptedErrorType = 'aborted';
 /** The error type of one the server refuses because nothing new is there since the last: asked again it says the same. */
 const unavailableErrorType = 'compaction.unavailable';
 
@@ -33,6 +35,8 @@ export interface OpenCodeV2SavedCompaction {
   admittedAt: number;
   /** 0 for the first. */
   attempt: number;
+  /** The bot asked for a stop of the session's turn since this attempt was last sent. */
+  isStopAsked?: boolean;
 }
 
 export type OpenCodeV2CompactionOutcome =
@@ -147,6 +151,13 @@ export class OpenCodeV2Compaction {
     this.push({ kind: 'failed', id: inputId, error });
   }
 
+  /** @description The bot asks the server to stop the session's turn: a pending compaction that is aborted now was stopped by it. */
+  noteInterrupted(): void {
+    if (!this.saved) return;
+    this.saved.isStopAsked = true;
+    this.ports.save(this.saved);
+  }
+
   /** @description A turn started, took a message in or went on to a model call: a later failure of it is its own. */
   noteTurnProgress(): void {
     this.isTurnFailureOwn = false;
@@ -227,8 +238,14 @@ export class OpenCodeV2Compaction {
     return this.handle(signal);
   }
 
-  private async send({ id, instruction }: OpenCodeV2SavedCompaction): Promise<OpenCodeV2CompactionOutcome | null> {
+  private async send(saved: OpenCodeV2SavedCompaction): Promise<OpenCodeV2CompactionOutcome | null> {
+    const { id, instruction } = saved;
     this.isToSend = false;
+    if (saved.isStopAsked) {
+      // That stop ended the turn it waited behind, not this compaction.
+      delete saved.isStopAsked;
+      this.ports.save(saved);
+    }
     let answer: OpenCodeV2CompactAnswer;
     try {
       answer = await this.ports.send(id, instruction);
@@ -284,7 +301,7 @@ export class OpenCodeV2Compaction {
   }
 
   private takeFailure(saved: OpenCodeV2SavedCompaction, error: OpenCodeV2StructuredError | null): OpenCodeV2CompactionOutcome | null {
-    if (error?.type === stoppedErrorType) return { kind: 'stopped' };
+    if (error?.type === interruptedErrorType && saved.isStopAsked) return { kind: 'stopped' };
     if (error?.type === unavailableErrorType) return { kind: 'failed', reason: error.message };
     return this.askAgain(saved, error?.message ?? 'unknown error');
   }
@@ -294,7 +311,8 @@ export class OpenCodeV2Compaction {
     if (saved.attempt >= maxNewAttempts) return { kind: 'failed', reason };
     // Its id may still be taken as running: the server it ran on is gone without an end.
     if (this.running?.id === saved.id) this.running = null;
-    this.saved = { ...saved, id: this.ports.createId(), attempt: saved.attempt + 1 };
+    const { isStopAsked: _isStopAsked, ...kept } = saved;
+    this.saved = { ...kept, id: this.ports.createId(), attempt: saved.attempt + 1 };
     this.ownIds.add(this.saved.id);
     console.warn(`[OpenCode 2] the compaction ${saved.id} failed and is asked for again as ${this.saved.id}: ${reason}`);
     this.ports.save(this.saved);

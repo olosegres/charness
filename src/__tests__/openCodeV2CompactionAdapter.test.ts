@@ -75,8 +75,8 @@ function completeCompaction(sessionId: string, id: string | null, text: string):
   if (id !== null) endTurn(sessionId);
 }
 
-function failCompaction(sessionId: string, id: string, message: string): void {
-  const error = { type: 'provider.unknown', message };
+function failCompaction(sessionId: string, id: string, message: string, type = 'provider.unknown'): void {
+  const error = { type, message };
   setCompactionMessage(sessionId, id, 'failed', { error });
   emit('session.compaction.failed', sessionId, { reason: 'manual', inputID: id, error });
 }
@@ -337,6 +337,42 @@ describe('OpenCode 2 compaction in the backend', () => {
     completeCompaction(sessionId, id, 'summary');
     await waitUntil(() => followed.results.length === 1 && !adapter.checkIsBusy(key), 'over, and the topic is idle');
     assert.equal(adapter.checkIsInputKept(key, 'and this'), true);
+  });
+
+  const abortCompaction = (sessionId: string, id: string) => {
+    failCompaction(sessionId, id, 'Compaction cancelled', 'aborted');
+    endTurn(sessionId, 'interrupted');
+  };
+
+  test('Esc on a running compaction stops it: one «stopped», and nothing is asked again', async () => {
+    createAdapter({ pluginRetry });
+    const sessionId = await start();
+    const followed = compact();
+    const id = await waitForCompactCall();
+    runCompaction(sessionId, id);
+    await sleep(waitStepMs * 5);
+    await interrupt(sessionId);
+    abortCompaction(sessionId, id);
+    await waitUntil(() => followed.results.length === 1, 'the result');
+    assert.deepEqual(followed.results, [{ ok: false, error: t('compact.stopped') }]);
+    await sleep(quietMs);
+    assert.equal(getCompactCalls().length, 1);
+  });
+
+  test('a compaction its server aborted with nobody stopping it is asked again, and gets one reply', async () => {
+    createAdapter({ pluginRetry });
+    const sessionId = await start();
+    const followed = compact('keep the plan');
+    const first = await waitForCompactCall();
+    runCompaction(sessionId, first);
+    abortCompaction(sessionId, first);
+    const second = await waitForCompactCall(2);
+    assert.notEqual(second, first);
+    assert.equal(getCompactCalls()[1].input.instruction, 'keep the plan');
+    runCompaction(sessionId, second);
+    completeCompaction(sessionId, second, 'summary');
+    await waitUntil(() => followed.results.length === 1, 'the result');
+    assert.equal(followed.results[0].ok, true);
   });
 
   test('a compaction with no end is «not finished»', async () => {
