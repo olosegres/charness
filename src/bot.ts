@@ -15577,6 +15577,19 @@ function retirePendingQuestionInBackground(key: SessionKey): void {
 }
 
 /**
+ * @description Close a question nobody can answer any more, from its saved state: its message stays with the «not answered»
+ * note in place of the buttons, its pin is released. At boot the pin map is empty, so it is seeded from the saved message id for
+ * the clear to unpin that message. Does not wait for the edit: a failure is logged.
+ */
+function closeUnanswerableQuestion(key: SessionKey, saved: PendingQuestionState): void {
+  const { messageId, data, currentIndex } = migratePendingQuestionState(saved);
+  if (messageId !== null) questionPinnedMessageId.set(keyToString(key), messageId);
+  clearPendingQuestion(key);
+  closeCapturedQuestionMessage(key, messageId, data.questions[currentIndex])
+    .catch((e) => console.error('[pendingQuestion] closing a question nobody can answer failed:', e));
+}
+
+/**
  * @description Cancel a pending OpenCode question because the user sent free-form
  * input instead of answering it, then deliver that input as a fresh prompt. In
  * order: retire the question's on-screen state ({@link retirePendingQuestion}),
@@ -17005,13 +17018,8 @@ function handleQuestionLost(key: SessionKey, requestId: string | null): void {
   const kStr = keyToString(key);
   const saved = pendingQuestions.get(kStr) ?? state.getPendingQuestions()[kStr];
   if (!saved) return;
-  const lost = migratePendingQuestionState(saved);
-  if (requestId !== null && lost.data.requestId !== requestId) return;
-  // At boot the pin map is empty: the saved message id is what the clear unpins.
-  if (lost.messageId !== null) questionPinnedMessageId.set(kStr, lost.messageId);
-  clearPendingQuestion(key);
-  closeCapturedQuestionMessage(key, lost.messageId, lost.data.questions[lost.currentIndex])
-    .catch((e) => console.error('[pendingQuestion] closing the lost question failed:', e));
+  if (requestId !== null && saved.data.requestId !== requestId) return;
+  closeUnanswerableQuestion(key, saved);
 }
 
 function handleAgentClosed(key: SessionKey): void {
@@ -17997,14 +18005,8 @@ function restorePendingQuestions(): void {
       armQuestionSetAsideTimer(key);
       restored += 1;
     } else {
-      // The agent that asked it is gone, so nobody can answer it: it is closed like any question that ends unanswered —
-      // its message stays with the «not answered» note in place of the buttons and its pin is released. The pin map is
-      // lost with the restart, so it is seeded from the saved message id for the clear to unpin that message.
-      const orphaned = migratePendingQuestionState(value);
-      if (orphaned.messageId !== null) questionPinnedMessageId.set(keyStr, orphaned.messageId);
-      clearPendingQuestion(key);
-      closeCapturedQuestionMessage(key, orphaned.messageId, orphaned.data.questions[orphaned.currentIndex])
-        .catch((e) => console.error('[pendingQuestion] closing the dropped question failed:', e));
+      // The agent that asked it is gone, so nobody can answer it.
+      closeUnanswerableQuestion(key, value);
       dropped += 1;
     }
   }

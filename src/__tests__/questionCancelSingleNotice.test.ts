@@ -85,3 +85,15 @@ test('retirePendingQuestion says «closed» only when there was a bubble and a q
   assert.match(closeBody, /if\s*\(\s*messageId\s*===\s*null\s*\|\|\s*!question\s*\)\s*return\s+false/, 'no bubble, no close');
   assert.match(closeBody, /return\s+runQuestionLifecycleOp\(key,\s*\(\)\s*=>\s*closeQuestionMessage\(key,\s*messageId,\s*question,\s*'unanswered'\)\)/, 'the close is the edit, and its outcome is what is reported');
 });
+
+test('a question nobody can answer any more is closed in one place, for a lost one and for the boot\'s orphan', () => {
+  const closeBody = getFunctionBody('function closeUnanswerableQuestion');
+  // The clear unpins what the pin map names, so the saved message id has to be in the map before it.
+  assert.match(closeBody, /questionPinnedMessageId\.set\([\s\S]*?clearPendingQuestion\(key\)[\s\S]*?closeCapturedQuestionMessage\(key,/, 'the pin is seeded, the state cleared, the message closed');
+
+  for (const declaration of ['function handleQuestionLost', 'function restorePendingQuestions']) {
+    const body = getFunctionBody(declaration);
+    assert.match(body, /closeUnanswerableQuestion\(key,/, `${declaration} closes through the one helper`);
+    assert.doesNotMatch(body, /questionPinnedMessageId|closeCapturedQuestionMessage/, `${declaration} has no copy of its steps`);
+  }
+});
