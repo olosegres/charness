@@ -96,8 +96,9 @@ Built, on an instance with the activation file:
 - A compaction is reported as failed only when it failed, after two more tries; one the person stopped says it was stopped; with
   no end after 15 minutes one line says it has not finished. With nothing new since the last one, or
   a model the server refuses, `/compact` says so at once.
-- The bot or its server restarts in the middle of a compaction: the topic still gets its one reply, and what it has not
-  seen of the summary (under `/compact_summary`) or its self-review. A server that cannot be started again posts the
+- The bot or its server restarts in the middle of a compaction: the topic still gets its one reply, and the summary (under
+  `/compact_summary`) or its self-review: after a server restart what it has not seen of it, after a bot restart all of it, the
+  words the old bot had posted too. A server that cannot be started again posts the
   «server unavailable» line and nothing of the compaction; it is asked for again when the conversation is resumed, and then told once.
 - The Charness plugin does not answer for 5 s: `/compact` fails with one line that says so.
 - `/compact_self_review` OFF reaches the compactions OpenCode makes too, and a change applies to the running conversation.

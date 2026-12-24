@@ -811,7 +811,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       await this.resyncAheadOfPrompt(client, session);
       // What the bot kept back goes in first, starting nothing: the new prompt's turn reads all of it.
       const heldBack = session.inputs.takeHeldBack();
-      for (const input of heldBack) await this.postSavedInput(client, session, input, false);
+      for (const earlier of heldBack) await this.postSavedInput(client, session, earlier, false);
       await this.postSavedInput(client, session, sent);
       // Refused or given up meanwhile: what went in ahead of it is started without it.
       if (heldBack.length > 0 && session.inputs.get(sent.messageId) !== sent) this.startWaitingPrompts(session);
