@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fakeClaudeLogFileNames, getFlagValues, getLaunchSessionId, type FakeClaudePrompt, type FakeClaudeTurn } from '../jiraE2e/fakeClaudeContract';
-import { IsolatedCharness, readJsonLines, type IsolatedInstanceLayout } from './isolatedCharness';
+import { IsolatedCharness, readJsonLines, type IsolatedCharnessOptions, type IsolatedInstanceLayout } from './isolatedCharness';
 import type { FakeTelegram, FakeTelegramMessage } from '../telegramE2e/fakeTelegram';
 import type { TopicDriver } from '../telegramE2e/topicDriver';
 import type { AgentData, BindingData, ClaudeAccountWaitRecord, ClaudeProfileRecord, CompactIdleTrackingEntry, ParkedSession } from '../../state';
@@ -250,11 +250,21 @@ export function listBridgePrompts(layout: IsolatedInstanceLayout): FakeClaudePro
   return readJsonLines<FakeClaudePrompt>(path.join(layout.fakeLogDir, fakeClaudeLogFileNames.prompts)).filter((prompt) => prompt.text.includes('[Backend switch]'));
 }
 
+/** What a flow starts in place of the checkout's plain `charness`, and how long its first boot may take. */
+export interface InstanceLaunch {
+  options?: IsolatedCharnessOptions;
+  bootTimeoutMs?: number;
+}
+
 /** Start charness on the instance and wait for its first poll to reach the fake Bot API. */
-export async function startCharnessOnInstance(layout: IsolatedInstanceLayout, fakeTelegram: FakeTelegram): Promise<IsolatedCharness> {
-  const charness = new IsolatedCharness(layout);
+export async function startCharnessOnInstance(
+  layout: IsolatedInstanceLayout,
+  fakeTelegram: FakeTelegram,
+  launch: InstanceLaunch = {},
+): Promise<IsolatedCharness> {
+  const charness = new IsolatedCharness(layout, launch.options);
   const pollsBefore = fakeTelegram.listCalls('getUpdates').length;
-  await charness.start(bootTimeoutMs, (runOutput) => runOutput.includes(launchLine) && fakeTelegram.listCalls('getUpdates').length > pollsBefore);
+  await charness.start(launch.bootTimeoutMs ?? bootTimeoutMs, (runOutput) => runOutput.includes(launchLine) && fakeTelegram.listCalls('getUpdates').length > pollsBefore);
   return charness;
 }
 

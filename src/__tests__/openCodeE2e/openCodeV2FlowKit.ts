@@ -29,7 +29,7 @@ import {
   tsxLoaderPath,
   type IsolatedInstanceLayout,
 } from '../e2e/isolatedCharness';
-import { startCharnessOnInstance } from '../e2e/fallbackFlowKit';
+import { startCharnessOnInstance, type InstanceLaunch } from '../e2e/fallbackFlowKit';
 import { getOpenCodeV2BinaryPath, getOpenCodeV2Store } from '../../openCodeV2/openCodeV2Server';
 import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
 import { fakeServeUpstreamEnvName, fakeServeUpstreamPasswordEnvName } from './fakeOpenCodeV2Serve';
@@ -189,8 +189,8 @@ export class OpenCodeV2Flow {
     });
   }
 
-  async boot(): Promise<void> {
-    this.charness = await startCharnessOnInstance(this.getLayout(), this.fakeTelegram);
+  async boot(launch?: InstanceLaunch): Promise<void> {
+    this.charness = await startCharnessOnInstance(this.getLayout(), this.fakeTelegram, launch);
   }
 
   async tearDown(): Promise<void> {

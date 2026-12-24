@@ -21,6 +21,10 @@
  * The supervisor also owns an OpenCode server (a fake `opencode serve` it spawned and a fake server answering on its port): the
  * re-executed supervisor adopts that very server — no second one is spawned and the first one lives on.
  *
+ * On OpenCode 2 the WORKER starts the server, so nodemon's kill of the worker's whole process tree could take it along. A second
+ * instance (`openCodeE2e/openCodeV2FlowKit.ts`): a source changes in the middle of a turn → a new worker → the same server process,
+ * the turn never interrupted, and its answer reaches the topic.
+ *
  * Nothing leaves the machine; everything the test starts is stopped in `after`.
  */
 
@@ -34,6 +38,7 @@ import * as path from 'node:path';
 import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { FakeOpenCodeServer, writeFakeOpenCodeBinary } from './openCodeE2e/fakeOpenCodeServer';
+import { OpenCodeV2Flow } from './openCodeE2e/openCodeV2FlowKit';
 import { createCheckoutFixture, writeYarnStandIn, type CheckoutFixture } from './e2e/checkoutFixture';
 import {
   createIsolatedInstanceLayout,
@@ -53,6 +58,7 @@ import { tscWatchStaleGraceMs } from '../cli/tscWatchGuard';
 import { readHotSupervisorRecord } from '../selfUpdate/hotSupervisor';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { checkIsProcessAlive } from './recordedProcess';
+import { enDict } from '../i18n/en';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
@@ -106,6 +112,15 @@ function listServePids(): number[] {
   return fs.existsSync(servePidFile) ? fs.readFileSync(servePidFile, 'utf8').split('\n').filter(Boolean).map(Number) : [];
 }
 
+/** A checkout with `dist/` as `tsc` itself writes it for THIS tree, so the watcher's first emit changes nothing the supervisor has hashed. */
+function createCompiledCheckout(instance: IsolatedInstanceLayout): CheckoutFixture {
+  if (!fs.existsSync(path.join(__dirname, '..', '..', 'dist', 'cli.js'))) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
+  const checkout = createCheckoutFixture(instance.testRoot, instance.instanceHome);
+  const compiled = spawnSync(process.execPath, [path.join('node_modules', 'typescript', 'bin', 'tsc')], { cwd: checkout.checkoutDir, encoding: 'utf8', timeout: tscTimeoutMs });
+  assert.equal(compiled.status, 0, `the checkout compiles: ${compiled.stdout}${compiled.stderr}`);
+  return checkout;
+}
+
 /** Start the HOT supervisor from the checkout and wait for its first worker's first poll to reach the fake Bot API. */
 async function startCharness(): Promise<void> {
   charness = new IsolatedCharness(getLayout(), { cliPath: fixture.cliPath, cliArgs: ['hot'] });
@@ -155,17 +170,13 @@ describe('Automatic updates, git checkout (hot mode): the real supervisor, tsc -
   let supervisorCommit = '';
 
   before(async () => {
-    if (!fs.existsSync(path.join(__dirname, '..', '..', 'dist', 'cli.js'))) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
     layout = createIsolatedInstanceLayout('charness-upd-hot-', ['project'], getFlowDeadlineMs());
     defaultTmuxSessionsBefore = listTmuxSessions([]);
     process.on('exit', removeInstanceSync);
     process.once('SIGINT', exitOnSignal);
     process.once('SIGTERM', exitOnSignal);
 
-    fixture = createCheckoutFixture(getLayout().testRoot, getLayout().instanceHome);
-    // `dist/` as `tsc` itself writes it for THIS tree, so the watcher's first emit changes nothing the supervisor has hashed.
-    const compiled = spawnSync(process.execPath, [path.join('node_modules', 'typescript', 'bin', 'tsc')], { cwd: fixture.checkoutDir, encoding: 'utf8', timeout: tscTimeoutMs });
-    assert.equal(compiled.status, 0, `the checkout compiles: ${compiled.stdout}${compiled.stderr}`);
+    fixture = createCompiledCheckout(getLayout());
     writeYarnStandIn(getLayout().binDir);
     firstCommit = fixture.getHead();
 
@@ -333,5 +344,53 @@ describe('Automatic updates, git checkout (hot mode): the real supervisor, tsc -
     const newWatcherPid = findTscWatcherPid(supervisorPid);
     assert.ok(newWatcherPid && newWatcherPid !== watcherPid, 'a new tsc -w');
     assert.ok(!checkIsProcessAlive(watcherPid), 'the blind one is gone');
+  });
+});
+
+describe('A worker reload of the real hot supervisor on OpenCode 2, in the middle of a turn', () => {
+  const threadId = 197;
+  const folder = 'ocv2-hot';
+  const openCodeV2 = new OpenCodeV2Flow({ prefix: 'charness-hot-ocv2-', folders: [folder], isServerOwned: true });
+  let checkout: CheckoutFixture;
+  let topic: TopicDriver;
+
+  before(async () => {
+    await openCodeV2.setUp();
+    checkout = createCompiledCheckout(openCodeV2.getLayout());
+    topic = openCodeV2.createDriver(threadId);
+  });
+
+  after(() => openCodeV2.tearDown());
+
+  it('the server and the turn outlive the worker; the answer reaches the topic', async () => {
+    await openCodeV2.boot({ options: { cliPath: checkout.cliPath, cliArgs: ['hot'] }, bootTimeoutMs: hotBootTimeoutMs });
+    const supervisorPid = openCodeV2.getCharness().pid;
+    await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
+    await topic.sendAndAwaitReply('/opencode', 'ready in');
+    const sessionId = await openCodeV2.beginTurn(threadId, 'HOT-1 write the parser');
+    openCodeV2.say(sessionId, 'msg_h1', 'Reading the grammar.');
+    await topic.waitForMessage('the words before the reload', (message) => message.text.includes('Reading the grammar.'));
+    const serverPid = openCodeV2.findServerPid();
+    assert.ok(serverPid, 'the worker started the server');
+    const countStreamRequests = () => openCodeV2.fake.requests.filter((request) => request.path === '/api/event').length;
+    const bootsBefore = openCodeV2.countLogLines(launchLine);
+    const streamRequestsBefore = countStreamRequests();
+
+    const botSourcePath = path.join(checkout.checkoutDir, 'src', 'bot.ts');
+    replaceFileAtomically(botSourcePath, `${fs.readFileSync(botSourcePath, 'utf8')}\n// a change in the middle of a turn\n`);
+    await openCodeV2.getCharness().waitFor('a new worker, listening to the server', reloadTimeoutMs, () =>
+      openCodeV2.countLogLines(launchLine) > bootsBefore && countStreamRequests() > streamRequestsBefore && openCodeV2.fake.countStreams() > 0);
+
+    assert.equal(openCodeV2.getCharness().pid, supervisorPid, 'the same supervisor');
+    assert.equal(openCodeV2.findServerPid(), serverPid, 'the same server process');
+    assert.ok(openCodeV2.fake.activeSessionIds.has(sessionId), 'the turn still runs');
+    openCodeV2.say(sessionId, 'msg_h2', 'The parser is written.');
+    await topic.waitForMessage('the answer', (message) => message.text.includes('The parser is written.'));
+    await openCodeV2.endTurn(sessionId);
+    assert.equal(openCodeV2.countInterrupts(sessionId), 0);
+    assert.equal(openCodeV2.listPrompts().filter((prompt) => prompt.text.includes('HOT-1')).length, 1, 'the message ran once');
+    const shown = topic.listMessages().map((message) => message.text).join('\n');
+    assert.equal(shown.split('Reading the grammar.').length - 1, 1, 'nothing is said twice');
+    assert.ok(!shown.includes(enDict['openCodeServer.restartedSessionRestoredNotice']), 'no reply is reported lost');
   });
 });

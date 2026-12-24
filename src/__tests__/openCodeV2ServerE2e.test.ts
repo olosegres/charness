@@ -1,7 +1,6 @@
 /**
  * @description The bot's OWN OpenCode 2 server, at PROCESS level (`openCodeE2e/openCodeV2FlowKit.ts`, its server a stand-in
- * process at the managed path); the OpenCode 1 runs are `openCodeRestartE2e.test.ts` and, for the server surviving a reload,
- * `selfUpdateHotE2e.test.ts`. One flow, in order:
+ * process at the managed path); the OpenCode 1 run is `openCodeRestartE2e.test.ts`. One flow, in order:
  *
  *   boot → the bot starts one server; two topics, each with a conversation
  *   → the bot is replaced in the middle of a turn (what a hot reload or an update does to it): the same server process is
@@ -11,8 +10,8 @@
  *   → the server is killed and cannot be started again: each topic is told in one line; once it can, the next message brings
  *     it up and reaches the same conversation
  *
- * The reload by the hot supervisor's tree kill is the server's start outside that tree (`startExternallyParentedProcess`),
- * asserted here by the server not being a child of the bot. Nothing leaves the machine.
+ * The reload by the real hot supervisor, whose nodemon kills the worker's whole process tree: `selfUpdateHotE2e.test.ts` › «A
+ * worker reload of the real hot supervisor on OpenCode 2». Nothing leaves the machine.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
