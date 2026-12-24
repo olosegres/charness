@@ -135,8 +135,10 @@ export function getSelfReviewPostPlan(section: string, postedItems: readonly str
     const best = Math.max(0, ...similarities);
     (best > 0 ? carriedPostedItems : droppedPostedItems).push(postedItem.fingerprint);
     if (best === 0) continue;
-    for (const [index, similarity] of similarities.entries()) {
-      if (similarity === best) repeatedIndexes.add(index);
+    // One item even when several are equally alike; only an item the agent wrote twice in the same words goes with it.
+    const repeatedFingerprint = comparedItems[similarities.indexOf(best)].fingerprint;
+    for (const [index, item] of comparedItems.entries()) {
+      if (item.fingerprint === repeatedFingerprint) repeatedIndexes.add(index);
     }
   }
   const newItems = items.filter((_, index) => !repeatedIndexes.has(index));

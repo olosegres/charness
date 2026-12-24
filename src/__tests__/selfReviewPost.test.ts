@@ -20,6 +20,7 @@ const longItemShortened = '3. Mistake: `cd` moved the folder. Change: «read in 
 const otherLongItem = '4. Mistake (six times): a report was sent to the user after every single check at night. Change: in the talking section of the orchestration skill, «one short line in quiet hours».';
 const lintItem = '1. Mistake: skipped the lint step. Change: a lint line in the commit skill.';
 const testsItem = '1. Mistake: skipped the tests step. Change: a tests line in the commit skill.';
+const docsItem = '2. Mistake: skipped the docs step. Change: a docs line in the commit skill.';
 
 /** How alike two items are by their fingerprints: what the wording of a test item has to stay at for the test to mean anything. */
 function getSimilarity(item: string, otherItem: string): number {
@@ -85,6 +86,10 @@ describe('getSelfReviewPostPlan', () => {
     const section = `${lintItem}\n${testsItem.replace('1.', '2.')}`;
     assert.equal(getPlanAfter([], section).text, section, 'nor do they hide each other when both are new');
     assert.equal(getPlanAfter([section], section).text, null, 'and both are remembered');
+    // Equally like the posted one, which is not listed itself: one of them may be its new wording, never both.
+    assert.equal(getSimilarity(lintItem, testsItem), getSimilarity(lintItem, docsItem));
+    assert.equal(getPlanAfter([lintItem], `${testsItem}\n${docsItem}`).text, docsItem);
+    assert.equal(getPlanAfter([lintItem], `${lintItem}\n${lintItem.replace('1.', '2.')}`).text, null, 'an item the agent wrote twice is one');
   });
 
   it('a very short item is a repeat only word for word: one other word makes it another mistake', () => {
