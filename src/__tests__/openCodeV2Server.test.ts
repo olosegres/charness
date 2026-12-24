@@ -316,6 +316,28 @@ describe('the server an earlier bot left', () => {
     }
   });
 
+  test('one that dies is reported once, also when a caller meets it before the watch does', async () => {
+    const decoy = await startDecoy(answering);
+    let crashCount = 0;
+    const bot = createOpenCodeV2Server({
+      dataDirectory: decoy.dataDirectory,
+      env: { HOME: makeFolder() },
+      checkAreBotSkillsEnabled: () => false,
+      // Far off: the callers below find the death first, as the event stream's reconnect does.
+      timings: { crashCheckIntervalMs: 60_000 },
+      onCrash: () => {
+        crashCount += 1;
+      },
+    });
+    cleanups.push(() => bot.close());
+    await bot.ensure();
+    decoy.child.kill('SIGKILL');
+    await waitFor(() => !decoy.checkIsAlive(), 'the server is gone');
+    await Promise.allSettled([bot.ensure(), bot.ensure()]);
+    await Promise.allSettled([bot.ensure()]);
+    assert.equal(crashCount, 1);
+  });
+
   test('one that dies while it is waited for is replaced at once', async () => {
     const decoy = await startDecoy({ ...answering, isListening: false });
     const started = createBot(decoy.dataDirectory).ensure();

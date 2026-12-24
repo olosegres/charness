@@ -51,7 +51,7 @@ const storeDirectoryMode = 0o700;
 const secretFileMode = 0o600;
 const passwordByteCount = 32;
 const probeIntervalMs = 250;
-const crashCheckIntervalMs = 2_000;
+const defaultCrashCheckIntervalMs = 2_000;
 
 /** The waits of the server's life. */
 export interface OpenCodeV2ServerTimings {
@@ -61,9 +61,12 @@ export interface OpenCodeV2ServerTimings {
   stopGraceMs: number;
   /** The pause before the next look at a server that must be replaced and cannot be yet. */
   recheckDelayMs: number;
+  /** How often the server is looked for, to see that it died with no call to tell it. */
+  crashCheckIntervalMs: number;
 }
 
 const defaultTimings: OpenCodeV2ServerTimings = {
+  crashCheckIntervalMs: defaultCrashCheckIntervalMs,
   readyTimeoutMs: 30_000,
   stopGraceMs: 10_000,
   recheckDelayMs: mislaunchedServerRecheckDelayMs,
@@ -273,7 +276,7 @@ async function stopServerProcess(identity: ExternalProcessIdentity, stopGraceMs:
 export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   const env = options.env ?? process.env;
   const { dataDirectory, externalUrl } = options;
-  const { readyTimeoutMs, stopGraceMs, recheckDelayMs } = { ...defaultTimings, ...options.timings };
+  const { readyTimeoutMs, stopGraceMs, recheckDelayMs, crashCheckIntervalMs } = { ...defaultTimings, ...options.timings };
   const store = getOpenCodeV2Store(dataDirectory);
   const checkAreBotSkillsEnabled = options.checkAreBotSkillsEnabled ?? (() => checkIsBotSkillsEnabled(null));
   let retryDelaysMs = openCodeServerRestartRetryDelaysMs;
@@ -475,7 +478,13 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     // An external server can be swapped behind its URL, so it is checked on every connect.
     if (current?.record && checkIsProcessIdentityCurrent(current.record)) return Promise.resolve(current.connection);
     running = null;
-    return trackStartup(connectWithRetries());
+    const started = trackStartup(connectWithRetries());
+    // The one in use died: said once, by whoever meets it first. After the start above, so what is told can wait for it.
+    if (current?.record) {
+      console.warn(`[OpenCode 2] the server (pid ${current.record.pid}) died; starting it again`);
+      options.onCrash?.();
+    }
+    return started;
   }
 
   /** Every caller that comes while the server is being brought up gets the same answer. */
@@ -526,11 +535,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   }
 
   const crashWatch = setInterval(() => {
-    const current = running;
-    if (!current?.record || checkIsProcessIdentityCurrent(current.record)) return;
-    console.warn(`[OpenCode 2] the server (pid ${current.record.pid}) died; starting it again`);
-    running = null;
-    options.onCrash?.();
+    if (!running?.record || checkIsProcessIdentityCurrent(running.record)) return;
     // `connectWithRetries` logs why it gave up; the next call tries again.
     ensure().catch(() => undefined);
   }, crashCheckIntervalMs);
