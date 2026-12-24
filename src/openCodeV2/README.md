@@ -55,8 +55,9 @@ Modules ready for the next parts, not wired yet:
   `GET /api/session/:id/inbox` and is not in the history yet (`GET …/message/:id` → 404 `MessageNotFoundError`);
   `DELETE …/inbox/:id` answers 204, also for an item the inbox no longer holds.
 - A create with the same session id returns the existing session.
-- A folder's catalog loads on its first request: `/api/model` answers an empty list for some hundred milliseconds after a
-  server start and for each new folder (then `model.updated` with the location). The client asks again while it is empty.
+- A folder's catalog loads on its first request, in steps: `/api/model` answers an empty list for ~300 ms, then only the server's
+  built-in models, ~60 ms later also those of the config (then `model.updated` with the location). The client asks again until two
+  answers are the same.
 - `GET /api/session/active` → `{ data: { <sessionID>: { type: 'running' } } }`.
 - `/global/health` (OpenCode 1's health route) answers no health JSON on OpenCode 2, so a V2 server is never taken for V1.
 - After a server restart on the same port, the first call may meet a pooled socket of the stopped process (ECONNRESET): the

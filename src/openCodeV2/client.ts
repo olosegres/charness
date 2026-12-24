@@ -137,7 +137,10 @@ const serverUsername = 'opencode';
 const defaultTimeoutMs = 30_000;
 /** Tries of a call a connection error may repeat: after a server restart the first one can meet the old process's socket. */
 const connectionTries = 3;
-/** The server loads a folder's catalog on its first request and answers an empty list until then (measured: under half a second). */
+/**
+ * The server loads a folder's catalog on its first request: it answers an empty list, then its built-in models alone, then those of
+ * the config too (measured on 2.5.1: ~300 ms to the first models, ~60 ms more to the whole list).
+ */
 const defaultCatalogWaitMs = 5_000;
 const catalogPollMs = 200;
 
@@ -177,6 +180,8 @@ export class OpenCodeV2Client {
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
   private readonly catalogWaitMs: number;
+  /** The folders whose catalog was seen whole ({@link listModels}). */
+  private readonly loadedCatalogFolders = new Set<string>();
 
   constructor(options: OpenCodeV2ClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/$/, '');
@@ -305,17 +310,31 @@ export class OpenCodeV2Client {
 
   /**
    * @description The chat models a folder may use (the catalog of the topic model picker and `/workers`); no folder = the
-   * server's own. An empty answer is asked again until the catalog is loaded or `catalogWaitMs` passed.
+   * server's own. The server loads a folder's catalog in steps, so until it was seen whole it is asked again: whole = two answers
+   * in a row are the same and not empty, or `catalogWaitMs` passed. An empty answer later means it is loaded anew.
    */
   async listModels(directory?: string): Promise<OpenCodeV2ModelInfo[]> {
     const deadline = Date.now() + this.catalogWaitMs;
-    let models = await this.request<OpenCodeV2ModelInfo[]>('GET', '/api/model', { locationDirectory: directory });
-    while (models.length === 0 && Date.now() < deadline) {
+    const folder = directory ?? '';
+    let models = await this.requestModels(directory);
+    let isWhole = models.length > 0 && this.loadedCatalogFolders.has(folder);
+    while (!isWhole && Date.now() < deadline) {
       await sleep(catalogPollMs);
-      models = await this.request<OpenCodeV2ModelInfo[]>('GET', '/api/model', { locationDirectory: directory });
+      const next = await this.requestModels(directory);
+      isWhole = next.length > 0 && getModelsFingerprint(next) === getModelsFingerprint(models);
+      models = next;
     }
+    if (isWhole) this.loadedCatalogFolders.add(folder);
     return models;
   }
+
+  private requestModels(directory: string | undefined): Promise<OpenCodeV2ModelInfo[]> {
+    return this.request<OpenCodeV2ModelInfo[]>('GET', '/api/model', { locationDirectory: directory });
+  }
+}
+
+function getModelsFingerprint(models: readonly OpenCodeV2ModelInfo[]): string {
+  return JSON.stringify(models.map((model) => [model.providerID, model.id]));
 }
 
 function parseJson(text: string, contentType: string | null): unknown {

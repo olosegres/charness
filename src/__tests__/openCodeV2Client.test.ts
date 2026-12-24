@@ -64,15 +64,22 @@ describe('the client', () => {
     assert.equal(requests[1].url, 'http://h/api/model?location%5Bdirectory%5D=%2Fw%2Fa%20b');
   });
 
-  test('the model list of a folder the server has not loaded yet is asked again until it arrives, within a bound', async () => {
-    let calls = 0;
-    const booting = createFetch(() => {
-      calls += 1;
-      return json({ data: calls < 3 ? [] : [{ id: 'm', providerID: 'p' }] });
-    });
-    const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch: booting.fetch });
-    assert.equal((await client.listModels('/w')).length, 1);
-    assert.equal(calls, 3);
+  test('the model list of a folder the server has not loaded yet is asked again until it is whole, within a bound', async () => {
+    // As the real server loads it: nothing, its built-in models alone, then those of the config too.
+    const builtIn = { id: 'free', providerID: 'opencode' };
+    const own = { id: 'mine', providerID: 'local' };
+    const stages = [[], [builtIn], [builtIn, own]];
+    const loading = createFetch(() => json({ data: stages.length > 1 ? stages.shift() : stages[0] }));
+    const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch: loading.fetch });
+    const getIds = async () => (await client.listModels('/w')).map((model) => model.id);
+    assert.deepEqual(await getIds(), ['free', 'mine']);
+    const callsToLoad = loading.requests.length;
+    assert.deepEqual(await getIds(), ['free', 'mine']);
+    assert.equal(loading.requests.length, callsToLoad + 1, 'a folder seen whole is asked once');
+
+    const partial = createFetch(() => json({ data: partial.requests.length === 1 ? [builtIn] : [builtIn, own] }));
+    const other = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch: partial.fetch });
+    assert.equal((await other.listModels('/w')).length, 2, 'another request began the loading: the first answer is a part already');
 
     const none = createFetch(() => json({ data: [] }));
     const startedAt = Date.now();
@@ -242,6 +249,12 @@ describe('the server check', () => {
     assert.equal(unreachable.kind, 'unreachable');
   });
 
+  test('a server error, or an answer cut off half-way, says nothing of what the server is: no answer', async () => {
+    assert.equal((await check(() => json({ message: 'overloaded' }, 503))).kind, 'unreachable');
+    const cutOff = () => new Response(new ReadableStream({ start: (controller) => controller.error(new TypeError('terminated')) }), { headers: { 'content-type': 'application/json' } });
+    assert.equal((await check(cutOff)).kind, 'unreachable');
+  });
+
   test('each result has its line; a right or unreachable server has none', () => {
     const wrong = (found: string) => `OpenCode server is not version ${pinnedOpenCodeV2Version} (found: ${found}). /doctor`;
     assert.equal(getOpenCodeServerCheckLine({ kind: 'otherVersion', version: '2.6.0' }), wrong('2.6.0'));
@@ -249,12 +262,6 @@ describe('the server check', () => {
     assert.equal(getOpenCodeServerCheckLine({ kind: 'notOpenCode' }), wrong('not an OpenCode API'));
     assert.equal(getOpenCodeServerCheckLine({ kind: 'unauthorized' }), "The OpenCode server refused the bot's password. /doctor");
     assert.equal(getOpenCodeServerCheckLine({ kind: 'ok', version: pinnedOpenCodeV2Version }), null);
-  test('a server error, or an answer cut off half-way, says nothing of what the server is: no answer', async () => {
-    assert.equal((await check(() => json({ message: 'overloaded' }, 503))).kind, 'unreachable');
-    const cutOff = () => new Response(new ReadableStream({ start: (controller) => controller.error(new TypeError('terminated')) }), { headers: { 'content-type': 'application/json' } });
-    assert.equal((await check(cutOff)).kind, 'unreachable');
-  });
-
     assert.equal(getOpenCodeServerCheckLine({ kind: 'unreachable', reason: 'x' }), null);
     const russian = runWithLocale('ru', () => getOpenCodeServerCheckLine({ kind: 'notOpenCode' }));
     assert.match(russian ?? '', /2\.5\.1.*\/doctor$/);
