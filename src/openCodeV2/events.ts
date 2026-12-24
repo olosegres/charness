@@ -82,7 +82,8 @@ export type OpenCodeV2BotEvent =
   | { kind: 'compactionDelta'; sessionId: string; text: string }
   | { kind: 'compactionEnded'; sessionId: string; reason: string | null; inputId: string | null; text: string }
   | { kind: 'compactionFailed'; sessionId: string; reason: string | null; inputId: string | null; error: OpenCodeV2StructuredError | null }
-  | { kind: 'formCreated'; sessionId: string; form: OpenCodeV2Form }
+  /** `directory` routes the form of a tool server, whose session is `global`. */
+  | { kind: 'formCreated'; sessionId: string; directory: string | null; form: OpenCodeV2Form }
   | { kind: 'formReplied'; sessionId: string; formId: string }
   | { kind: 'formCancelled'; sessionId: string; formId: string }
   | { kind: 'permissionAsked'; sessionId: string; requestId: string; action: string; resources: string[] }
@@ -181,7 +182,7 @@ export function classifyOpenCodeV2Event(raw: unknown): OpenCodeV2BotEvent | null
       return { kind: 'compactionFailed', sessionId, reason: getString(data.reason), inputId: getString(data.inputID), error: readStructuredError(data.error) };
     case 'form.created': {
       const form = readForm(data.form);
-      return form === null ? null : { kind: 'formCreated', sessionId, form };
+      return form === null ? null : { kind: 'formCreated', sessionId, directory: event.location?.directory ?? null, form };
     }
     case 'form.replied':
     case 'form.cancelled': {

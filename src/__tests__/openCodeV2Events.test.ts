@@ -87,6 +87,7 @@ describe('a turn', () => {
     assert.equal(created?.kind, 'formCreated');
     assert.equal(created?.kind === 'formCreated' ? created.form.fields[0].options?.[1].value : null, 'prod');
     assert.equal(created?.kind === 'formCreated' ? created.form.metadata?.kind : null, 'question');
+    assert.equal(created?.kind === 'formCreated' ? created.directory : null, location.directory);
     assert.deepEqual(classifyOpenCodeV2Event({ type: 'form.replied', location, data: { id: 'frm_1', sessionID: sessionId, answer: { q0: 'staging' } } }), { kind: 'formReplied', sessionId, formId: 'frm_1' });
     assert.deepEqual(classifyOpenCodeV2Event({ type: 'form.cancelled', location, data: { id: 'frm_1', sessionID: sessionId } }), { kind: 'formCancelled', sessionId, formId: 'frm_1' });
     assert.deepEqual(
@@ -94,6 +95,16 @@ describe('a turn', () => {
       { kind: 'permissionAsked', sessionId, requestId: 'per_29fb8a6dd001yAh6kdyj8yDdMX', action: 'shell', resources: ['echo hi'] },
     );
     assert.deepEqual(classifyOpenCodeV2Event({ type: 'permission.replied', location, data: { sessionID: sessionId, requestID: 'per_1', reply: 'once' } }), { kind: 'permissionReplied', sessionId, requestId: 'per_1' });
+  });
+
+  test('a tool server\'s form belongs to the session `global`: the frame\'s folder says which topic it is for', () => {
+    const data = { form: { id: 'frm_1', sessionID: 'global', fields: [{ key: 'name', type: 'string' }] } };
+    const created = classifyOpenCodeV2Event({ type: 'form.created', location, data });
+    assert.ok(created?.kind === 'formCreated');
+    assert.deepEqual([created.sessionId, created.directory], ['global', location.directory]);
+    const withoutFolder = classifyOpenCodeV2Event({ type: 'form.created', data });
+    assert.ok(withoutFolder?.kind === 'formCreated');
+    assert.equal(withoutFolder.directory, null);
   });
 
   test('a failed step, a retry, the execution\'s failure and interrupt, compaction', () => {
