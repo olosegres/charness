@@ -17,7 +17,8 @@ Built, on an instance with the activation file:
   in one piece when the model finishes it; what follows streams as usual. One that also ended meanwhile is not shown yet.
 - Two topics of one folder have a conversation each.
 - The agent has the bot's send tools and scheduler by name, also after a server restart and an hour of silence. A tool server that
-  does not connect holds a message back for 10 s at most.
+  does not connect holds a message back for 10 s at most: one wait for all topics of the folder. An Esc sent behind such a message
+  waits with it.
 - A message sent into a running turn that the agent answers only in plain text gets the same one reminder as on OpenCode 1.
 - The agent's shell (and a sub-agent's) sees the person's own `XDG_*` and `TMPDIR`, not the server's, and no server password.
 - With «Bot skills» on, the agent has the bot's skills.

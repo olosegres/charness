@@ -25,6 +25,7 @@ import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCode
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-turn-'));
 const key = { platform: 'telegram', space: '-1001111111111', thread: '7' } as const;
 const otherKey = { platform: 'telegram', space: '-1001111111111', thread: '8' } as const;
+const thirdKey = { platform: 'telegram', space: '-1001111111111', thread: '9' } as const;
 const password = 'pw';
 const waitStepMs = 10;
 const waitLimitMs = 5_000;
@@ -89,8 +90,7 @@ describe('a turn on OpenCode 2', () => {
 
   afterEach(async () => {
     for (const release of heldReleases.splice(0)) release();
-    await adapter.stopSessionAndWait(key);
-    await adapter.stopSessionAndWait(otherKey);
+    for (const topic of [key, otherKey, thirdKey]) await adapter.stopSessionAndWait(topic);
     fake.activeSessionIds.clear();
     fake.permissions.clear();
     fake.inbox.length = 0;
@@ -725,6 +725,18 @@ describe('a turn on OpenCode 2', () => {
     await runTurn(sessionId, 'go on');
     assert.ok(Date.now() - sentAt >= toolServerWaitMs, 'waited');
     assert.equal(warnings.mock.calls.filter((call) => String(call.arguments[0]).includes('tool server')).length, 1);
+  });
+
+  test('topics of one folder wait for its tool server together, not one after another', async () => {
+    serveBotTools();
+    adapter = createAdapter();
+    const topics = [key, otherKey, thirdKey];
+    for (const topic of topics) await start(topic);
+    fake.setToolServerStatus('pending');
+    const putsBefore = toolServerPuts().length;
+    for (const topic of topics) adapter.sendInput(topic, `from ${topic.thread}`);
+    await waitUntil(() => fake.inbox.length === topics.length, 'the three prompts');
+    assert.equal(toolServerPuts().length, putsBefore + 1, 'one attempt for the three');
   });
 
   test('a session\'s shell gets the person\'s environment without the bot\'s secrets, before its first prompt; a sub-agent\'s too', async () => {
