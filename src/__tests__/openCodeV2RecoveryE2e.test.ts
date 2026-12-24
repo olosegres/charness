@@ -10,6 +10,8 @@
  *     ends in the give-up line, with no third prompt
  *   → a session that takes a message and answers nothing: the message is sent again, then into a fork, then into a new
  *     conversation, then the topic is told
+ *   → the same with a fork that fails, and a message sent while it is tried, in a topic of each view: the new conversation gets the
+ *     stuck message, the person is told once that the other one is lost, and its request is closed
  *
  * Nothing leaves the machine.
  */
@@ -19,15 +21,21 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { enDict } from '../i18n/en';
-import { openLimitsBoard, restartCharnessWithState } from './e2e/fallbackFlowKit';
-import { OpenCodeV2Flow, type FakeTurnError } from './openCodeE2e/openCodeV2FlowKit';
+import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
+import { assertOnceSaved, openLimitsBoard, readPersistedState, restartCharnessWithState } from './e2e/fallbackFlowKit';
+import { flowGroup, OpenCodeV2Flow, type FakeTurnError } from './openCodeE2e/openCodeV2FlowKit';
 import type { TopicDriver } from './telegramE2e/topicDriver';
 
 const busyThreadId = 191;
 const idleThreadId = 192;
 const busyFolder = 'ocv2-recovery';
 const idleFolder = 'ocv2-idle';
-const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2rec-', folders: [busyFolder, idleFolder] });
+const stuckTopics = [
+  { threadId: 193, folder: 'ocv2-stuck-stream', view: 'stream', label: 'STREAM' },
+  { threadId: 194, folder: 'ocv2-stuck-answers', view: 'answers', label: 'ANSWERS' },
+] as const;
+const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2rec-', folders: [busyFolder, idleFolder, ...stuckTopics.map((topic) => topic.folder)] });
+const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
 const lostReplyNotice = enDict['openCodeServer.restartedSessionRestoredNotice'];
 const tailNotice = enDict['apiRetry.conversationTailNotice'];
 const giveUpLine = enDict['apiRetry.giveUp'].replace('{attempts}', '1');
@@ -151,4 +159,48 @@ describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot AP
     const shown = idle.listMessages().map((message) => message.text).join('\n');
     for (const line of [enDict['agent.session_recovering'], enDict['agent.session_restarting']]) assert.ok(shown.includes(line), line);
   });
+
+  for (const { threadId, folder, view, label } of stuckTopics) {
+    it(`a stuck conversation whose fork fails, the topic showing ${view}: a message sent meanwhile is told as lost, once`, async () => {
+      const topicKey = `${flowGroup.id}:${threadId}`;
+      flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), (state) => {
+        state.displayPrefs = { [topicKey]: { view } };
+      }));
+      const topic = flow.createDriver(threadId);
+      await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
+      await topic.sendAndAwaitReply('/opencode', 'ready in');
+      const stuckId = await flow.beginTurn(threadId, `${label}-1 are you there`);
+      await flow.endTurn(stuckId);
+      await flow.waitFor('the message to be sent again', () => countPrompts(`${label}-1`) === 2);
+      flow.deliver(stuckId, `${label}-1`);
+
+      const goOnWithFork = flow.fake.holdForks();
+      const repairFork = flow.fake.failCalls(/\/fork$/, 500);
+      try {
+        await flow.endTurn(stuckId);
+        await flow.waitFor('the fork to be tried', () => flow.fake.requests.some((request) => request.path === `/api/session/${stuckId}/fork`));
+        flow.fakeTelegram.pushOperatorMessage(threadId, `${label}-2 and this`);
+        const promptStore = new OpenCodeV2PromptStore(flow.getLayout().dataDir);
+        const key = { platform: 'telegram', space: flowGroup.id.toString(), thread: threadId.toString() } as const;
+        await flow.waitFor('the message to be taken in by the bot', () => promptStore.load(key).records.some((record) => record.text.includes(`${label}-2`)));
+        const countToldLost = () => topic.listMessages().filter((message) => message.text === notReadLine).length;
+        assert.equal(countToldLost(), 0);
+        goOnWithFork();
+        await flow.waitFor('the stuck message to reach a new conversation', () => flow.listPrompts().some((prompt) => prompt.sessionId !== stuckId && prompt.text.includes(`${label}-1`)));
+        await flow.waitFor('the line about the lost message', () => countToldLost() === 1);
+        await topic.sendAndAwaitReply('/version', 'Charness');
+        assert.equal(countToldLost(), 1);
+      } finally {
+        goOnWithFork();
+        repairFork();
+      }
+      const [freshId] = flow.listSessionIds(folder).filter((sessionId) => sessionId !== stuckId);
+      assert.deepEqual(flow.listPrompts().filter((prompt) => prompt.sessionId === freshId).map((prompt) => prompt.text.includes(`${label}-1`)), [true], 'the lost message is not in it');
+      await assertOnceSaved(() => assert.deepEqual(
+        Object.values(readPersistedState(flow.getLayout()).openRequests ?? {}).filter((request) => request.prompt?.includes(`${label}-2`)),
+        [],
+        'no request waits for an answer to it',
+      ));
+    });
+  }
 });

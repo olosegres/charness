@@ -57,7 +57,8 @@ Built, on an instance with the activation file:
 - `/quit`, `/new` or another conversation from `/sessions` with a message still waiting, also one held by Esc, a limit or `/sleep`:
   one line says it did not reach the agent, and it runs in no later resume.
 - A move to Claude, the bot's own at a limit or the person's, hands over every message the agent has not read: it is not to be sent
-  again, and nothing says so.
+  again, and nothing says so. When Claude then does not start, the hand-over is lost with them: one line more says that a message did
+  not reach the agent.
 - The stream drops, the bot restarts or the server dies with a message on its way: the message runs once. A turn the server
   died in is not run again; one line says its reply was lost. A turn that failed meanwhile posts its error line.
 - The server refuses a message: the topic is told in one error line and the message is gone. Any other failure (no answer, an error
@@ -69,7 +70,9 @@ Built, on an instance with the activation file:
 - A message is waiting when the limit stops the turn: it is not started on the used-up model. It runs once, with the bot's
   "continue": on the next model, or after the reset when there is no other account. On a move to Claude the hand-over carries it.
 - A turn that ends without any answer from the model is recovered as on OpenCode 1 (send again, fork, restart), unless another
-  message is on its way, whose turn reads both. A message sent while the conversation is forked goes along into the copy.
+  message is on its way, whose turn reads both. A message sent while the conversation is forked goes along into the copy;
+  one sent before a blank conversation takes the place of the stuck one (the last try, or a fork that failed) is told not to have
+  reached the agent.
 - The server crashes: it is started again and the conversation goes on in the same session; one that cannot be started posts
   the «server unavailable» line and closes the conversations, their unsent messages kept for the next resume, those sent while it
   was being started too.

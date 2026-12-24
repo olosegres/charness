@@ -7,7 +7,7 @@
 
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { getEndedConversationReading, getHandedOverConversationReading, takeBackSleepingRequestMessages } from '../requests/conversationEnd';
+import { getEndedConversationReading, getHandedOverConversationReading, takeBackSleepingRequestMessages, takeBackStuckConversationMessages } from '../requests/conversationEnd';
 
 const key = { platform: 'telegram', space: '-1001111111111', thread: '7' } as const;
 const reached = new Set(['reached1']);
@@ -29,7 +29,7 @@ function createKeeper(messages: Array<{ text: string; isFromPerson: boolean }>) 
 
 describe('the messages no turn has read when a conversation ends', () => {
   test('ended for good, a person\'s own is lost, also one no request stands for; a prompt of the bot\'s is not', () => {
-    assert.deepEqual(getEndedConversationReading(key, createKeeper([{ text: 'and this', isFromPerson: true }]), reached), { promptsReachedOrHeld: reached, isMessageLost: true });
+    assert.deepEqual(getEndedConversationReading(key, createKeeper([{ text: 'and this', isFromPerson: true }]), reached), { promptsReachedOrHeld: reached, isMessageLost: true, isMessageCarried: false });
     assert.equal(getEndedConversationReading(key, createKeeper([{ text: 'a scheduled run', isFromPerson: false }]), reached).isMessageLost, false);
   });
 
@@ -37,11 +37,13 @@ describe('the messages no turn has read when a conversation ends', () => {
     const reading = getHandedOverConversationReading(key, createKeeper([{ text: '[request held1] and this', isFromPerson: true }]), reached, ['held1', 'never1']);
     assert.deepEqual([...reading.promptsReachedOrHeld], ['reached1', 'held1']);
     assert.equal(reading.isMessageLost, false);
+    assert.equal(reading.isMessageCarried, true, 'lost after all when the next agent does not start');
+    assert.equal(getHandedOverConversationReading(key, createKeeper([{ text: 'a scheduled run', isFromPerson: false }]), reached, []).isMessageCarried, false, 'nobody waits for that one');
   });
 
   test('put to sleep, the messages of the closing requests are taken back and told, the others stay for the next prompt', () => {
     const keeper = createKeeper([{ text: '[request closing1] and this', isFromPerson: true }, { text: 'a message with no request', isFromPerson: true }]);
-    assert.deepEqual(takeBackSleepingRequestMessages(key, keeper, reached, ['closing1', 'other1']), { promptsReachedOrHeld: reached, isMessageLost: true });
+    assert.deepEqual(takeBackSleepingRequestMessages(key, keeper, reached, ['closing1', 'other1']), { promptsReachedOrHeld: reached, isMessageLost: true, isMessageCarried: false });
     assert.deepEqual(keeper.kept.map((message) => message.text), ['a message with no request']);
     assert.equal(takeBackSleepingRequestMessages(key, keeper, reached, []).isMessageLost, false, 'no request closes, nothing is lost');
     const ofTheBot = createKeeper([{ text: '[request run1] a scheduled run', isFromPerson: false }]);
@@ -49,10 +51,18 @@ describe('the messages no turn has read when a conversation ends', () => {
     assert.deepEqual(ofTheBot.kept, [], 'its request is closed: it must not run later');
   });
 
+  test('stuck and replaced by a blank one, only the requests whose message goes with it are to be closed', () => {
+    const keeper = createKeeper([{ text: '[request lost1] and this', isFromPerson: true }, { text: '[request run1] a scheduled run', isFromPerson: false }]);
+    assert.deepEqual(takeBackStuckConversationMessages(key, keeper, ['stuck1', 'lost1', 'run1']), { lostRequestIds: ['lost1'], isMessageLost: true });
+    assert.deepEqual(takeBackStuckConversationMessages(key, createKeeper([{ text: 'no request stands for it', isFromPerson: true }]), ['stuck1']), { lostRequestIds: [], isMessageLost: true });
+    assert.deepEqual(takeBackStuckConversationMessages(key, createKeeper([]), ['stuck1']), { lostRequestIds: [], isMessageLost: false });
+  });
+
   test('a backend that keeps no such message leaves the engine\'s reading as it is', () => {
-    const expected = { promptsReachedOrHeld: reached, isMessageLost: false };
+    const expected = { promptsReachedOrHeld: reached, isMessageLost: false, isMessageCarried: false };
     assert.deepEqual(getEndedConversationReading(key, {}, reached), expected);
     assert.deepEqual(getHandedOverConversationReading(key, {}, reached, ['one']), expected);
     assert.deepEqual(takeBackSleepingRequestMessages(key, {}, reached, ['one']), expected);
+    assert.deepEqual(takeBackStuckConversationMessages(key, {}, ['one']), { lostRequestIds: [], isMessageLost: false });
   });
 });

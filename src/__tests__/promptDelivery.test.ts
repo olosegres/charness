@@ -522,8 +522,10 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(fresh, /conversationEndings\.hold\(key\)\.run\(async \(\) => \{\n\s*await releaseThreadSession\(key\);\n\s*await applyPersonStartAccountChoice\(key\);\n\s*return startAgentSession\(key\);\n\s*\}\)/, '/new (queued by its hold, below); a person\'s start chooses its account with places after the release (S3)');
     assert.match(getBody('async function handleAgentStart(', 'function handleStartCommand('), /started = await runCommandSessionTransition\(key, async \(\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(getThreadAdapter\(key\)\.checkIsActive\(key\)\) return getRunningAgentStartOutcome\(key, text\);\n\s*await applyPersonStartAccountChoice\(key\);\n\s*const message = await startAgentSession\(key, freshStartText\);\n[^]*?\n\s*\}\);/, 'a first /claude or /opencode, finding a session another trigger started meanwhile; a person\'s start chooses its account with places (S3)');
     const wedge = getBody('async function handleNoResponseWithLocale(', '/**\n * @description Surface a logged-out');
-    assert.equal(wedge.match(/await runCommandSessionTransition\(key, async \(\) => \{/g)?.length, 2, 'the wedge recovery\'s fork and restart');
-    assert.equal(wedge.match(/startAgentSession\(/g)?.length, 2);
+    assert.equal(wedge.match(/await runCommandSessionTransition\(key, (?:async \(\) => \{|\(\) => restartStuckConversation\(key\)\);)/g)?.length, 2, 'the wedge recovery\'s fork and restart');
+    assert.equal(wedge.match(/(?:return|=>) restartStuckConversation\(key\)/g)?.length, 2, 'a fork that failed and the last tier start the blank conversation inside it');
+    assert.equal(wedge.match(/startAgentSession\(/g)?.length, 1);
+    assert.ok(wedge.indexOf('takeBackStuckConversationMessages(') < wedge.indexOf('await releaseThreadSession(key);'), 'what goes with the old conversation is read before the release drops it');
     assert.match(getBody('async function applyClaudeBackendSwitch(', 'async function switchClaudeBackendNow('), /return runCommandSessionTransition\(key, \(\) => switchClaudeBackendNow\(key, target, label\)\);/, '/claude_mode');
     const switchNow = getBody('async function switchClaudeBackendNow(', "command('claude_mode'");
     assert.ok(switchNow.includes('if ((await resumeSleepingSession(key, sessionId, { isWithRecentContext: true })) === null) {'), 'its resume opens a window, as a wake\'s does');
@@ -532,7 +534,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(getBody('async function resumeSessionByIndex(', 'async function resumePickedSession('), /\(ending \?\? conversationEndings\.hold\(key\)\)\.run\(\(\) => resumePickedSession\(key, sessionId\)\)/, '/resume\'s pick');
     assert.match(botSource, /const conversationEndings = new ConversationEndings<SessionKey>\(\{ toConversationKey: keyToString, runTransition: runCommandSessionTransition \}\);/, 'which queues them as the one transition');
     // Every start outside the ensure is one of those.
-    assert.equal(botSource.match(/startAgentSession\(key(?:, (?:options\.args|freshStartText))?\)/g)?.length, 7, 'the ensure\'s two, /new, the first /claude, the wedge recovery\'s two, /claude_mode\'s fallback');
+    assert.equal(botSource.match(/startAgentSession\(key(?:, (?:options\.args|freshStartText))?\)/g)?.length, 6, 'the ensure\'s two, /new, the first /claude, the wedge recovery\'s blank restart, /claude_mode\'s fallback');
   });
 
   it('every ensure and every command transition waits for a json-stream re-spawn first: none resumes a second process beside the one a model, effort or account change has down (review 21 nit 6)', () => {
@@ -684,6 +686,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   it('a move\'s first prompt that reached no session tracks no continuation: nothing is reset, lifted or watched for a turn that never starts (review 19 nit 4)', () => {
     const resume = getBody('async function resumeTopicOnNewSession(', 'function getTopicBackendFamily(');
     assert.match(resume, /const delivery = await deliverPromptOrBuffer\(key, prompt\.text, \(outcome\) => \{\n\s*if \(outcome === 'replayed'\) \{\n\s*trackContinuation\(\)\.catch\(/, 'a buffered first prompt is tracked at its replay, and only then (review 20 #1)');
+    assert.equal(resume.match(/tellCarriedMessageLost\(\);/g)?.length, 4, 'a message only the first prompt carried is told lost on each way it reaches no session: no start, a dropped window, a failed write, no session');
     assert.match(resume, /if \(delivery === 'noSession'\) \{\n[^]*?return;\n\s*\}\n\s*if \(delivery === 'forwarded'\) await trackContinuation\(\);\n\}/, 'one forwarded at once is tracked at once; one that reached no session, never');
     assert.ok(resume.includes('requestWakeUpEngine?.trackContinuationTurn(key, { isCountersReset: true, carriedRequestIds: prompt.carriedRequestIds })'), 'the requests it carries, named as it was built (review 21 nit 3)');
   });
@@ -757,7 +760,8 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(onEnding, /reading: ConversationEndReading \| undefined = readEndedConversation\(key\)\): void \{\n\s*const engine = requestWakeUpEngine;\n\s*if \(!engine \|\| !reading\) return;\n(?:\s*\/\/[^\n]*\n)*\s*const promptsReachedOrHeld = new Set\(\[\.\.\.reading\.promptsReachedOrHeld, \.\.\.personPromptsInDelivery\.keys\(\)\]\);\n(?:\s*for \([^\n]*\n[^\n]*\n\s*\}\n)\s*void \(async \(\) => \{/, 'the live reading is taken synchronously, at the call');
     assert.match(onEnding, /const unreadRequestIds = \(await engine\.cancelConversation\(key, promptsReachedOrHeld\)\)\.filter\(\(requestId\) => !personDropsBeingTold\.has\(requestId\)\);\n(?:\s*\/\/[^\n]*\n)*\s*if \(\(unreadRequestIds\.length === 0 && !reading\.isMessageLost\) \|\| !checkIsTelegramKey\(key\)\) return;/, 'the engine names them (`wakeUpEngine.test.ts`), the backend says so of a message no request stands for (`conversationEnd.test.ts`)');
     assert.match(getBody('function readRequestsOfEndingConversation(', 'function readEndedConversation('), /const promptsReachedOrHeld = requestWakeUpEngine\?\.readPromptsReachedOrHeld\(key\);/, 'every reading starts from the live process');
-    assert.match(onEnding, /replyToThread\(key, t\('agent\.queued_prompt_dropped_by_command'\)\)/);
+    assert.match(onEnding, /tellMessageNotRead\(key\);/);
+    assert.match(getBody('function tellMessageNotRead(', '/**\n * @description A command that ends'), /replyToThread\(key, t\('agent\.queued_prompt_dropped_by_command'\)\)/);
     const report = getBody('async function reportDroppedPersonPrompt(', '/**\n * @description Deliver a LATE ANSWER');
     assert.match(report, /\): Promise<void> \{\n\s*if \(requestId !== null\) personDropsBeingTold\.add\(requestId\);\n\s*try \{/, 'marked in the drop\'s own tick, before its first await');
     assert.match(report, /\} finally \{\n\s*if \(requestId !== null\) personDropsBeingTold\.delete\(requestId\);\n\s*\}/, 'until the request is closed and the line out');

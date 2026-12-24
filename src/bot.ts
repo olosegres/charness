@@ -508,7 +508,7 @@ import { formatLocalClockWithDateIfNotToday } from './utils/localClock';
 import { RequestWakeUpEngine } from './requests/wakeUpEngine';
 import { getRequestScheduleWait, pickRequestToArmUnder } from './requests/scheduleWait';
 import { checkIsWakingStopped, getRequestBackstopMs } from './requests/wakeUpRules';
-import { getEndedConversationReading, getHandedOverConversationReading, takeBackSleepingRequestMessages, type ConversationEndReading } from './requests/conversationEnd';
+import { getEndedConversationReading, getHandedOverConversationReading, takeBackSleepingRequestMessages, takeBackStuckConversationMessages, type ConversationEndReading } from './requests/conversationEnd';
 import { getPromptsNotTakenIn, type PromptsNotTakenIn, type WakeUpMessage } from './requests/requestHeader';
 import type { OpenRequestState, RequestAlertReason, RequestPromptOutcome } from './requests/types';
 import { getThreadKeysForDirectory } from './scheduler/directoryThreads';
@@ -3335,17 +3335,13 @@ async function handleNoResponseWithLocale(key: SessionKey): Promise<void> {
           return '';
         }
         // Fork failed → fall back immediately to a blank restart this tier.
-        await releaseThreadSession(key);
-        return startAgentSession(key);
+        return restartStuckConversation(key);
       });
       if (startMsg) await replyToThread(key, startMsg);
     } else {
       // action === 'restart': blank fresh session (dialog dropped).
       await replyToThread(key, t('agent.session_restarting'));
-      const startMsg = await runCommandSessionTransition(key, async () => {
-        await releaseThreadSession(key);
-        return startAgentSession(key);
-      });
+      const startMsg = await runCommandSessionTransition(key, () => restartStuckConversation(key));
       if (startMsg) await replyToThread(key, startMsg);
     }
     // Re-trigger the original prompt into the (same / forked / fresh) session.
@@ -3357,6 +3353,22 @@ async function handleNoResponseWithLocale(key: SessionKey): Promise<void> {
     wedgeRecoveryTier.delete(k);
     await replyToThread(key, t('agent.no_response'));
   }
+}
+
+/**
+ * A blank conversation in the place of the stuck one. The caller sends only the message it got stuck on again: a person's message that
+ * came after it goes with the old conversation, so its request closes and the topic is told.
+ */
+async function restartStuckConversation(key: SessionKey): Promise<string> {
+  const openRequestIds = (topicRequestLedger?.listOpenRequestsOf(key) ?? []).map((request) => request.id);
+  const { lostRequestIds, isMessageLost } = takeBackStuckConversationMessages(key, getThreadAdapter(key), openRequestIds);
+  await releaseThreadSession(key);
+  for (const requestId of lostRequestIds) await settleTopicRequestAfterDelivery(key, { requestId }, 'noSession');
+  if (isMessageLost) {
+    console.warn(`[wedgeRecovery] ${keyToString(key)}: a message sent since goes with the stuck conversation (${lostRequestIds.join(', ') || 'no request'}); the topic is told`);
+    tellMessageNotRead(key);
+  }
+  return startAgentSession(key);
 }
 
 /**
@@ -11486,6 +11498,7 @@ async function switchTopicToFallbackEntryNow(
     return { isSwitched: false, notice, isFailed: true };
   };
   let firstPrompt: LimitResumeMessage | null = null;
+  let isMessageCarried = false;
   let isStoppingBackground = false;
   if (from?.backend === 'claude' && to.backend === 'claude') {
     // The same account on another model (a pick beyond the limit's scope) is no account pick: the topic keeps following General.
@@ -11524,6 +11537,7 @@ async function switchTopicToFallbackEntryNow(
     // What the agent took in, read at the moment the bridge reads its transcript: a message it takes in later is in neither (review 27
     // nit 5).
     const endReading = readHandedOverConversation(key);
+    isMessageCarried = endReading?.isMessageCarried === true;
     let bridge: string;
     try {
       bridge = await buildFallbackBridge(key, {
@@ -11559,6 +11573,7 @@ async function switchTopicToFallbackEntryNow(
     await say(notice);
     await resumeTopicOnNewSession(key, {
       modelToPin: getFallbackModelToPin(to, runningModel),
+      isMessageCarried,
       // Read after the session is up: the open requests may have changed while it started.
       getFirstPrompt: () => firstPrompt ?? getLimitResumeMessage({
         continueNudge: t('apiRetry.continueNudge'),
@@ -11608,15 +11623,23 @@ async function moveTopicToOtherBackend(key: SessionKey, ending: ConversationEndi
  * session, pin the model the move asks for, and send it the first prompt (`getFirstPrompt`, read once the session is up;
  * `null` sends nothing — a topic with nothing to hand over just starts).
  * A session that cannot start posts why and sends nothing.
+ * `isMessageCarried`: the first prompt is all that is left of a message the agent before had not read (`requests/conversationEnd.ts`),
+ * so when it reaches no session the topic is told that too.
  */
 async function resumeTopicOnNewSession(
   key: SessionKey,
-  options: { modelToPin: string | null; getFirstPrompt: () => LimitResumeMessage | null },
+  options: { modelToPin: string | null; isMessageCarried?: boolean; getFirstPrompt: () => LimitResumeMessage | null },
 ): Promise<void> {
   const k = keyToString(key);
+  const tellCarriedMessageLost = (): void => {
+    if (options.isMessageCarried === true) tellMessageNotRead(key);
+  };
   const ensured = await ensureAgentSession(key);
   if (ensured.message) await replyToThread(key, ensured.message);
-  if (!ensured.ok) return;
+  if (!ensured.ok) {
+    tellCarriedMessageLost();
+    return;
+  }
   if (options.modelToPin !== null) {
     const error = await getThreadAdapter(key).setModel?.(key, options.modelToPin);
     if (error) console.warn(`[fallback] ${k}: pinning the model ${options.modelToPin} failed: ${error}`);
@@ -11634,9 +11657,14 @@ async function resumeTopicOnNewSession(
       return;
     }
     console.warn(`[fallback] ${k}: the first prompt after the move waited for a session start that dropped it; no turn is tracked for it`);
+    tellCarriedMessageLost();
+  }).catch((e: unknown) => {
+    tellCarriedMessageLost();
+    throw e;
   });
   if (delivery === 'noSession') {
     console.warn(`[fallback] ${k}: the first prompt after the move reached no session; no turn is tracked for it`);
+    tellCarriedMessageLost();
     return;
   }
   if (delivery === 'forwarded') await trackContinuation();
@@ -11738,6 +11766,7 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
     cancelApiRetry(key); // a wait armed for the backend just left is over
     await resumeTopicOnNewSession(key, {
       modelToPin: getBackendSwitchModelToPin(target),
+      isMessageCarried: endReading?.isMessageCarried === true,
       getFirstPrompt: () => (bridge === null ? null : { text: bridge, carriedRequestIds: [] }),
     });
   } finally {
@@ -18692,6 +18721,15 @@ function takeBackRequestMessagesForSleep(key: SessionKey): ConversationEndReadin
   return requests && takeBackSleepingRequestMessages(key, getThreadAdapter(key), requests.promptsReachedOrHeld, requests.openRequestIds);
 }
 
+/** Tell the topic that a message a person sent reached no agent. Not awaited: the line waits its turn in the send pacer. */
+function tellMessageNotRead(key: SessionKey): void {
+  // A tracker conversation has no topic to say it in.
+  if (!checkIsTelegramKey(key)) return;
+  withThreadLocale(key, () => replyToThread(key, t('agent.queued_prompt_dropped_by_command'))).catch((e) =>
+    console.warn(`[requests] telling ${keyToString(key)} about a lost message failed:`, e instanceof Error ? e.message : e),
+  );
+}
+
 /**
  * @description A command that ends or replaces the conversation — `/new`, the `/resume` pick, `/quit`, leaving the folder, each `/quitall`
  * topic, a move across backends, a start onto another agent or a shell (`switchThreadAdapter`) — closes its open requests, and a person
@@ -18722,7 +18760,7 @@ function cancelEndingConversationRequests(key: SessionKey, reading: Conversation
     // A topic line: a tracker conversation never moves to another agent (its fallback stays within Claude).
     if ((unreadRequestIds.length === 0 && !reading.isMessageLost) || !checkIsTelegramKey(key)) return;
     console.warn(`[requests] ${keyToString(key)}: the conversation ended before its agent read ${unreadRequestIds.join(', ') || 'a message'}; the requests are closed and the topic told`);
-    await withThreadLocale(key, () => replyToThread(key, t('agent.queued_prompt_dropped_by_command')));
+    tellMessageNotRead(key);
   })().catch((e) =>
     console.warn(`[requests] cancelling the requests of ${keyToString(key)} as its conversation ends failed:`, e instanceof Error ? e.message : e),
   );

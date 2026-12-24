@@ -98,6 +98,8 @@ export interface FakeOpenCodeV2Server {
   readonly environments: Map<string, Record<string, unknown>>;
   /** Hold the prompts from now on, before anything is done with them; the returned function lets them go on. */
   holdPrompts(): () => void;
+  /** The same for the forks. */
+  holdForks(): () => void;
   /** Keep the answers of the inbox reads from now on, taken when asked; the returned function sends them. */
   holdInboxReads(): () => void;
   /** End every open event stream, as a dropped connection does. */
@@ -153,7 +155,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   const inbox: FakeOpenCodeV2InboxItem[] = [];
   const activeSessionIds = new Set<string>();
   const permissions = new Map<string, Array<{ id: string; action: string }>>();
-  let heldPrompts: Array<() => void> | null = null;
+  /** The calls held from now on, by the route they are held for. */
+  const holds = new Map<RegExp, Array<() => void>>();
   let heldInboxReads: Array<() => void> | null = null;
   const toolServers = new Map<string, Map<string, FakeOpenCodeV2ToolServer>>();
   let toolServerStatus = 'connected';
@@ -347,8 +350,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       return;
     }
     const route = `${method} ${target.pathname}`;
-    const held = heldPrompts;
-    if (held && method === 'POST' && target.pathname.endsWith('/prompt')) await new Promise<void>((resolve) => held.push(resolve));
+    const held = [...holds].find(([heldRoute]) => heldRoute.test(route))?.[1];
+    if (held) await new Promise<void>((resolve) => held.push(resolve));
     const failure = [...failures].find((entry) => entry.route.test(route) && (entry.body?.test(text) ?? true))?.failure;
     if (typeof failure === 'number') return answerError(response, failure, failure < 500 ? 'InvalidRequestError' : 'UnknownError', 'a test fails this call');
     if (failure === 'noAnswer') unanswered.add(response);
@@ -411,6 +414,15 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     response.end();
   }
 
+  function holdCalls(route: RegExp): () => void {
+    const held: Array<() => void> = [];
+    holds.set(route, held);
+    return () => {
+      holds.delete(route);
+      for (const goOn of held.splice(0)) goOn();
+    };
+  }
+
   const server = http.createServer((request, response) => {
     handle(request, response).catch((error: unknown) => answerError(response, 500, 'UnknownError', String(error)));
   });
@@ -435,14 +447,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       toolServerStatus = status;
     },
     environments,
-    holdPrompts: () => {
-      const held: Array<() => void> = [];
-      heldPrompts = held;
-      return () => {
-        heldPrompts = null;
-        for (const answer of held.splice(0)) answer();
-      };
-    },
+    holdPrompts: () => holdCalls(/^POST \/api\/session\/[^/]+\/prompt$/),
+    holdForks: () => holdCalls(/^POST \/api\/session\/[^/]+\/fork$/),
     holdInboxReads: () => {
       const held: Array<() => void> = [];
       heldInboxReads = held;

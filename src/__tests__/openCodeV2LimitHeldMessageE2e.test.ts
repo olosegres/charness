@@ -10,6 +10,7 @@
  *   → the next rung is a Claude account: the hand-over carries the message, and OpenCode no longer holds it
  *   → the person moves the topic to Claude themselves, over a running turn, with the message a request: the hand-over carries it,
  *     and the topic is not asked to send it again
+ *   → the same two moves, to a Claude that does not start: the hand-over that carried the message is gone, and the person is told once
  *   → `/quit` during the limit wait, with the message a request: nothing reads it any more, and the person is told
  *   → no other account: nothing is sent while the topic waits for the reset, nor by a restart; the resume takes the message along
  *
@@ -20,8 +21,11 @@
 
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { enDict } from '../i18n/en';
 import { assertOnceSaved, listBridgePrompts, openLimitsBoard, readPersistedState, restartCharnessWithState, type PersistedState } from './e2e/fallbackFlowKit';
+import { writeFakeClaudeLauncher } from './e2e/isolatedCharness';
 import { flowGroup, OpenCodeV2Flow, type FakeTurnError } from './openCodeE2e/openCodeV2FlowKit';
 import type { FallbackChainEntry } from '../utils/fallbackChain';
 
@@ -29,6 +33,8 @@ const nextModelTopic = { threadId: 211, folder: 'ocv2-held-model' };
 const requestTopic = { threadId: 213, folder: 'ocv2-held-request' };
 const claudeTopic = { threadId: 217, folder: 'ocv2-held-claude' };
 const ownMoveTopic = { threadId: 221, folder: 'ocv2-held-own-move' };
+const ownBrokenTopic = { threadId: 225, folder: 'ocv2-held-own-broken' };
+const limitBrokenTopic = { threadId: 227, folder: 'ocv2-held-limit-broken' };
 const quitTopic = { threadId: 223, folder: 'ocv2-held-quit' };
 const waitTopic = { threadId: 219, folder: 'ocv2-held-wait' };
 const usedUpModel = { providerID: 'openai', id: 'gpt-5.4', name: 'GPT-5.4' };
@@ -39,10 +45,11 @@ const usedUpQuota: FakeTurnError = { type: 'provider.quota', message: 'You excee
 const quotaResetMs = 2 * 60 * 60 * 1000;
 const claudeStartTimeoutMs = 60 * 1000;
 const continueNudge = enDict['apiRetry.continueNudge'];
+const claudeNotStartedText = enDict['agent.start_failed'].replace('{label}', 'Claude Code (stream)').replace('{error}', '').trim();
 const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
 const flow = new OpenCodeV2Flow({
   prefix: 'charness-ocv2held-',
-  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, quitTopic, waitTopic].map((topic) => topic.folder),
+  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, limitBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
   models: [usedUpModel, nextModel],
 });
 
@@ -128,6 +135,22 @@ function countNotReadLines(topic: FlowTopic): number {
   return flow.createDriver(topic.threadId).listMessages().filter((message) => message.text === notReadLine).length;
 }
 
+/** The instance's `claude` exits at once, until the returned function brings the working one back. */
+function breakClaude(): () => void {
+  fs.writeFileSync(path.join(flow.getLayout().binDir, 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  return () => writeFakeClaudeLauncher(flow.getLayout(), null);
+}
+
+/** Claude did not start: the topic hears that, and once that the message the hand-over carried is lost. */
+async function assertMessageToldLost(topic: FlowTopic, sessionId: string): Promise<void> {
+  const driver = flow.createDriver(topic.threadId);
+  await flow.getCharness().waitFor('the failed start to be told', claudeStartTimeoutMs, () => driver.listMessages().some((message) => message.text.includes(claudeNotStartedText)));
+  await flow.waitFor('the line about the message', () => countNotReadLines(topic) === 1);
+  await flow.waitFor('the message to leave OpenCode\'s inbox', () => listInboxTexts(sessionId).length === 0);
+  await driver.sendAndAwaitReply('/version', 'Charness');
+  assert.equal(countNotReadLines(topic), 1);
+}
+
 describe('A message waiting when OpenCode 2 hits its limit, end to end: built charness, fake Bot API, fake OpenCode 2', () => {
   before(() => flow.setUp());
 
@@ -165,7 +188,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
 
   it('the person\'s own move to Claude over a running turn: the hand-over carries the message, and nobody is asked to send it again', async () => {
     await restartWithChain([usedUpRung], (state) => {
-      state.displayPrefs = { [getTopicKey(ownMoveTopic)]: { view: 'answers' }, [getTopicKey(quitTopic)]: { view: 'answers' } };
+      state.displayPrefs = { [getTopicKey(ownMoveTopic)]: { view: 'answers' }, [getTopicKey(ownBrokenTopic)]: { view: 'answers' }, [getTopicKey(quitTopic)]: { view: 'answers' } };
     });
     const handOversBefore = listBridgePrompts(flow.getLayout()).length;
     const sessionId = await startWithWaitingMessage(ownMoveTopic, 'OWN');
@@ -183,7 +206,33 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     assert.equal(countNotReadLines(ownMoveTopic), 0, 'the message was not lost');
   });
 
+  it('the person\'s own move to a Claude that does not start: they are told once that the message is lost', async () => {
+    const handOversBefore = listBridgePrompts(flow.getLayout()).length;
+    const sessionId = await startWithWaitingMessage(ownBrokenTopic, 'OWNBROKEN');
+    const driver = flow.createDriver(ownBrokenTopic.threadId);
+    const question = await driver.sendAndAwaitReply('/claude', 'Switch this topic from OpenCode to');
+    const repairClaude = breakClaude();
+    try {
+      await driver.tapAndAwaitAnswer(question, driver.getButtonData(question, enDict['handover.continueButton']));
+      await assertMessageToldLost(ownBrokenTopic, sessionId);
+    } finally {
+      repairClaude();
+    }
+    assert.equal(listBridgePrompts(flow.getLayout()).length, handOversBefore, 'no hand-over reached an agent');
+  });
+
+  it('the limit\'s move to a Claude that does not start: told once too', async () => {
+    await restartWithChain([usedUpRung, { backend: 'claude', profile: 'default', model: null }]);
+    const repairClaude = breakClaude();
+    try {
+      await assertMessageToldLost(limitBrokenTopic, await hitLimitWithWaitingMessage(limitBrokenTopic, 'LIMITBROKEN'));
+    } finally {
+      repairClaude();
+    }
+  });
+
   it('/quit during the limit wait: the waiting message goes with the conversation, and the person is told once', async () => {
+    await restartWithChain([usedUpRung]);
     const sessionId = await hitLimitWithWaitingMessage(quitTopic, 'QUIT');
     const driver = flow.createDriver(quitTopic.threadId);
     await driver.waitForMessage('the limit notice', (message) => message.text.startsWith('🚧'));
