@@ -388,7 +388,7 @@ describe('answer_request: the message ids and reply_to', () => {
 
   it('names the first message the answer became; an answer without message ids (a tracker) gets no line', async () => {
     const posted = await answerWith({ ok: true, messageIds: [101, 102] });
-    assert.equal(posted.message, `Delivered. Request ${posted.requestId} is now closed (final). Message id: 101.`);
+    assert.equal(posted.message, `Delivered. Request ${posted.requestId} is now closed (final). Message id: 101. Reminding the user of it later → reply_to: 101.`);
     const commented = await answerWith({ ok: true });
     assert.equal(commented.message, `Delivered. Request ${commented.requestId} is now closed (final).`);
   });
@@ -399,7 +399,7 @@ describe('answer_request: the message ids and reply_to', () => {
     assert.equal(linked.message, `Delivered. Request ${linked.requestId} is now closed (final). Message id: 101.`);
 
     const lost = await answerWith({ ok: true, messageIds: [101], replyOutcome: 'notInTopic' }, { replyToMessageId: 50 });
-    assert.equal(lost.message, `Delivered. Request ${lost.requestId} is now closed (final). Message id: 101.\nreply_to 50: not one of your recent messages in this topic; sent without a reply.`);
+    assert.equal(lost.message, `Delivered. Request ${lost.requestId} is now closed (final). Message id: 101. Reminding the user of it later → reply_to: 101.\nreply_to 50: not one of your recent messages in this topic; sent without a reply.`);
 
     const plain = await answerWith({ ok: true, messageIds: [101] });
     assert.equal('replyToMessageId' in plain.deliveries[0], false);

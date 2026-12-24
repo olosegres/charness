@@ -20,17 +20,28 @@ export type ReplyOutcome = 'linked' | 'lost' | 'notInTopic' | 'noText';
 /** The most ids a result lists one by one; past it, the first and the last stand for them, so a long digest stays one short line. */
 const maxListedSentIds = 10;
 
-/**
- * @description The line naming the ids of the items that landed, out of `itemCount` items of the call: a range past
- * {@link maxListedSentIds}; with item numbers when some item has no id (a bare list would pair ids and items wrong); else the ids alone.
- * `null` when nothing landed.
- */
-export function formatSentIdsLine(sentItems: readonly SentItem[], itemCount: number): string | null {
-  if (sentItems.length === 0) return null;
+/** @description The ids of the items that landed ({@link formatSentIdsLine}), without the reminder hint. */
+function formatSentIds(sentItems: readonly SentItem[], itemCount: number): string {
   const messageIds = sentItems.map((item) => item.messageId);
   if (messageIds.length > maxListedSentIds) return `Message ids: ${messageIds[0]} … ${messageIds[messageIds.length - 1]} (${messageIds.length} items).`;
   if (sentItems.length < itemCount) return `Message ids: ${sentItems.map((item) => `item ${item.itemNumber}: ${item.messageId}`).join(', ')}.`;
   return `Message ${messageIds.length === 1 ? 'id' : 'ids'}: ${messageIds.join(', ')}.`;
+}
+
+/**
+ * @description The line naming the ids of the items that landed, out of `itemCount` items of the call: a range past
+ * {@link maxListedSentIds}; with item numbers when some item has no id (a bare list would pair ids and items wrong); else the ids alone.
+ * Behind them, what to do with an id when the agent reminds of the message later: in a later turn (a scheduled run) it reads this line,
+ * while the argument's own description is not enough for every model. Not behind a call that was itself linked as a reply
+ * (`replyOutcome`): the next reminder should open the question, not the last reminder of it. `null` when nothing landed.
+ */
+export function formatSentIdsLine(sentItems: readonly SentItem[], itemCount: number, replyOutcome?: ReplyOutcome): string | null {
+  if (sentItems.length === 0) return null;
+  const idsText = formatSentIds(sentItems, itemCount);
+  if (replyOutcome === 'linked') return idsText;
+  return sentItems.length === 1
+    ? `${idsText} Reminding the user of it later → reply_to: ${sentItems[0].messageId}.`
+    : `${idsText} Reminding the user of one later → reply_to: its id.`;
 }
 
 /**

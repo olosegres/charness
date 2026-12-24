@@ -1512,7 +1512,7 @@ function registerMessageSendTool(
         origin: 'send_messages_to_user',
       }));
       /** The ids of what landed, and what became of `reply_to`, under the result's own text — of every kind of result. */
-      const idsLine = formatSentIdsLine(result.sentItems ?? [], items.length);
+      const idsLine = formatSentIdsLine(result.sentItems ?? [], items.length, result.replyOutcome);
       const replyLine = getReplyResultLine(result.replyOutcome, replyToMessageId);
       const addMessageLines = (text: string): string => addSentMessageLines(text, idsLine, replyLine);
       if (result.ok) {

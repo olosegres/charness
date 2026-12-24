@@ -395,7 +395,7 @@ describe('send_messages_to_user', () => {
       arguments: { messages: [{ path: 'a.png' }, { path: 'b.jpg', text: 'caption' }, { path: 'c.webp' }] },
     });
     assert.notEqual(result.isError, true, getText(result));
-    assert.equal(getText(result), 'Delivered 3 messages: 3 photos. Message ids: 501, 501, 501.');
+    assert.equal(getText(result), 'Delivered 3 messages: 3 photos. Message ids: 501, 501, 501. Reminding the user of one later → reply_to: its id.');
   });
 
   it('the summary counts each kind: a text, a document by extension, a photo forced to a document', async () => {
@@ -407,13 +407,13 @@ describe('send_messages_to_user', () => {
       arguments: { messages: ['hello', { path: 'notes.txt' }, { path: 'a.png', as_file: true }] },
     });
     assert.notEqual(result.isError, true, getText(result));
-    assert.equal(getText(result), 'Delivered 3 messages: 1 text, 2 documents. Message ids: 701, 504, 504.');
+    assert.equal(getText(result), 'Delivered 3 messages: 1 text, 2 documents. Message ids: 701, 504, 504. Reminding the user of one later → reply_to: its id.');
   });
 
   it('the summary keeps a plain text-only batch honest too', async () => {
     const client = await connectTelegram();
     const result = await client.callTool({ name: 'send_messages_to_user', arguments: { messages: ['one', 'two'] } });
-    assert.equal(getText(result), 'Delivered 2 messages: 2 texts. Message ids: 701, 702.');
+    assert.equal(getText(result), 'Delivered 2 messages: 2 texts. Message ids: 701, 702. Reminding the user of one later → reply_to: its id.');
   });
 });
 
@@ -433,17 +433,17 @@ describe('send_messages_to_user, the ids and reply_to', () => {
   it('an id that is not one of the agent\'s messages here, a deleted one and a call without text each say so under the ids', async () => {
     assert.equal(
       getText(await send({ messages: ['a'], reply_to: foreignMessageId })),
-      'Delivered 1 message: 1 text. Message id: 701.\nreply_to 999: not one of your recent messages in this topic; sent without a reply.',
+      'Delivered 1 message: 1 text. Message id: 701. Reminding the user of it later → reply_to: 701.\nreply_to 999: not one of your recent messages in this topic; sent without a reply.',
     );
     assert.equal(
       getText(await send({ messages: ['b'], reply_to: deletedMessageId })),
-      'Delivered 1 message: 1 text. Message id: 702.\nreply_to 404: could not be linked, that message is most likely deleted; sent without a reply. '
+      'Delivered 1 message: 1 text. Message id: 702. Reminding the user of it later → reply_to: 702.\nreply_to 404: could not be linked, that message is most likely deleted; sent without a reply. '
         + 'If the question still needs an answer, send it again in full.',
     );
     writeBoundPhoto('a.png');
     assert.equal(
       getText(await send({ messages: [{ path: 'a.png' }], reply_to: 650 })),
-      'Delivered 1 message: 1 photo. Message id: 501.\nreply_to needs a text item; sent without a reply.',
+      'Delivered 1 message: 1 photo. Message id: 501. Reminding the user of it later → reply_to: 501.\nreply_to needs a text item; sent without a reply.',
     );
   });
 
@@ -460,7 +460,7 @@ describe('send_messages_to_user, the ids and reply_to', () => {
       const result = CallToolResultSchema.parse(await send({ messages: ['intro', unansweredChunk], reply_to: foreignMessageId }));
       assert.equal(result.structuredContent?.kind, 'deliveryUnknown');
       for (const half of [getText(result), String(result.structuredContent?.message)]) {
-        assert.match(half, /\nMessage ids: item 1: 701\.\nreply_to 999: not one of your recent messages in this topic; sent without a reply\.$/);
+        assert.match(half, /\nMessage ids: item 1: 701\. Reminding the user of it later → reply_to: 701\.\nreply_to 999: not one of your recent messages in this topic; sent without a reply\.$/);
       }
     } finally {
       warned.mock.restore();

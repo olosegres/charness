@@ -2101,7 +2101,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
     try {
       assert.equal(
         await remind(threadBKey),
-        `Delivered 1 message: 1 text. Message id: 701.\nreply_to ${questionId}: not one of your recent messages in this topic; sent without a reply.`,
+        `Delivered 1 message: 1 text. Message id: 701. Reminding the user of it later → reply_to: 701.\nreply_to ${questionId}: not one of your recent messages in this topic; sent without a reply.`,
       );
       assert.equal(await remind(threadAKey), 'Delivered 1 message: 1 text. Message id: 702.', 'linked in its own topic');
       assert.deepEqual(sentReplyTargets, [[threadBKey, undefined], [threadAKey, questionId]]);

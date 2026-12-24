@@ -88,7 +88,8 @@ Numeric bounds are named constants in the files below; this README says only wha
   answer to an already closed request is still delivered and changes nothing — deliberately, never blocked;
   for a superseded request the tool result names the request that replaced it, so the agent knows which
   one its answer belonged to.
-- A sink that has message ids (a Telegram topic) gets one line in the result naming the first message the answer became, and
+- A sink that has message ids (a Telegram topic) gets one line in the result naming the first message the answer became
+  (with the hint how to remind of it, `utils/sentIdsSummary.ts`), and
   takes `reply_to` (`RequestAnswerDelivery.replyToMessageId`, passed through untouched like `replyToCommentIds`; only a Telegram
   session is offered the argument): its `replyOutcome` becomes a line under the id (`../scheduler/sentReplyRule.ts`). A tracker
   returns neither.

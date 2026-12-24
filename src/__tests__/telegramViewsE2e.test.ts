@@ -982,6 +982,7 @@ describe('Telegram views end to end: built charness, fake Bot API, fake claude (
     fakeTelegram.pushOperatorMessage(topicThreadId, 'TOPIC-50 [fake:send-messages]');
     const asked = await waitForSendOutcome('TOPIC-50');
     questionMessageId = Number(/Message id: (\d+)\./.exec(asked)?.[1]);
+    assert.ok(asked.includes(`reply_to: ${questionMessageId}.`), `the result says how to remind of it: ${asked}`);
     assert.deepEqual(listDigestMessages('TOPIC-50').map((message) => message.message_id), [questionMessageId], asked);
     await sendAndAwaitReply('/status', 'View: Stream + answers');
     // The turn still answers its request after the send: a restart in the middle would cut that call off and leave the request open.
@@ -1019,7 +1020,7 @@ describe('Telegram views end to end: built charness, fake Bot API, fake claude (
     const outcome = await waitForSendOutcome('TOPIC-53');
     const sent = [1, 2].map((messageNumber) => listDigestMessages('TOPIC-53', messageNumber));
     assert.deepEqual(sent.map((messages) => messages.map((message) => message.replyToMessageId)), [[undefined], [undefined]], 'each is there once, neither as a reply');
-    assert.match(outcome, /^Delivered 2 messages: 2 texts\. Message ids: \d+, \d+\.\n/);
+    assert.match(outcome, /^Delivered 2 messages: 2 texts\. Message ids: \d+, \d+\. .*reply_to: its id\.\n/);
     assert.ok(outcome.includes(`reply_to ${questionMessageId}: could not be linked`), outcome);
   });
 

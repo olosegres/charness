@@ -147,7 +147,7 @@ export async function answerRequest(deps: AnswerRequestDeps, args: AnswerRequest
   const warning = delivery.warning ? ` Note: ${delivery.warning}` : '';
   // The first message the answer became; a surface without message ids (a tracker) has none.
   const [messageId] = delivery.messageIds ?? [];
-  const idsLine = formatSentIdsLine(messageId === undefined ? [] : [{ itemNumber: 1, messageId }], 1);
+  const idsLine = formatSentIdsLine(messageId === undefined ? [] : [{ itemNumber: 1, messageId }], 1, delivery.replyOutcome);
   const replyLine = getReplyResultLine(delivery.replyOutcome, args.replyToMessageId);
   const addMessageLines = (text: string): string => addSentMessageLines(text, idsLine, replyLine);
 
