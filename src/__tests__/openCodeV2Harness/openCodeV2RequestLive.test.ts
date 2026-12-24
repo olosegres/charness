@@ -250,7 +250,7 @@ describe('requests of tool servers on the OpenCode 2 real binary', { skip: binar
     await tap('1 bug');
     await tap(t('toolRequest.doneButton'));
     await tap(t('toolRequest.defaultMark', { label: '2' }));
-    await tap(t('toolRequest.skipButton'));
+    assert.equal(await type('1.5'), 'consumed');
     await tap(t('toolRequest.yesButton'));
     assert.equal(await type('ab'), 'consumed');
     assert.equal(harness.replies.at(-1)?.text, t('toolRequest.invalid.tooShort', { count: 3 }));
@@ -258,7 +258,7 @@ describe('requests of tool servers on the OpenCode 2 real binary', { skip: binar
     assert.equal(await type('Broken build'), 'consumed');
     await bot.waitForTurnEnd(key);
 
-    assert.deepEqual(readAsked(from), { action: 'accept', content: { project: 'beta', labels: ['bug'], count: 2, urgent: true, summary: 'Broken build' } });
+    assert.deepEqual(readAsked(from), { action: 'accept', content: { project: 'beta', labels: ['bug'], count: 2, ratio: 1.5, urgent: true, summary: 'Broken build' } });
     assert.ok(bot.texts(key).includes('Filed.'), JSON.stringify(bot.texts(key)));
     assert.deepEqual(records(), []);
   });

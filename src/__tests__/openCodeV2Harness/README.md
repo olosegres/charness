@@ -57,6 +57,8 @@ No second harness: a piece of work that needs more extends this one.
 - The environment of the server is built from scratch: nothing of the caller's `OPENCODE_*`, provider keys or real XDG folders
   reaches it; models.dev is not fetched, `~/.claude` is not read.
 - Assert on captured requests and real events, never on what the script answered.
+- Queue no reply for a turn the test stops: the next turn takes what is left in the queue.
+- One scripted model over several servers keeps every server's requests: read them from the test's own first one.
 - A test that expects no model call leaves out the server's title request, which lands on its own time.
 - Live tests are named `*Live.test.ts` (left out of `test:unit` and `test:flows`); run one file with the global setup:
   `CHARNESS_OPENCODE2_BIN=<pin> node --import tsx --import ./src/__tests__/globalTestSetup.ts --test <file>`.
