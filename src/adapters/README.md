@@ -746,6 +746,10 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   attempt each per prompt episode (`utils/wedgeRecovery.ts`, `handleNoResponse` in `bot.ts`): `resend` →
   `fork` (a fresh session carrying the full conversation) → `restart` (blank session, dialog dropped) → give up.
   The replay rides `isRecoveryReplay` so the tier only advances.
+- **The wait for a compaction** (`compactContext`, limits in `utils/openCodeCompactionWait.ts`). `POST /session/:id/summarize`
+  answers only when the compaction is over, minutes later on a slow model, so the call has no time limit; the adapter looks at
+  `GET /session/status` meanwhile and gives up only when the server stops answering or works on the session no longer. The answer
+  is `true` for a failed or interrupted compaction too: the verdict is `session.compacted`, or the error on the summary message.
 - **Background sub-agents.** OpenCode's `task` tool is synchronous: the parent session is LOCKED for the whole
   sub-agent run, so a new message queues behind it and the topic looks hung (abort does not free it). The server
   is spawned with `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=true` and `forwardPromptToAgent` calls

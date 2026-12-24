@@ -45,6 +45,7 @@ import {
   getWatchAfterDeliveredAnswer,
   type MidTurnAnswerWatch,
 } from '../utils/midTurnAnswerWatch';
+import { checkIsOpenCodeSessionWorking, checkIsResponseHeadersTimeout, openCodeCompactionWaitPolicy, type OpenCodeCompactionOutcome, type OpenCodeCompactionWaitPolicy } from '../utils/openCodeCompactionWait';
 import { checkIsOpenCodeMessageId, createOpenCodeMessageId } from '../utils/openCodeMessageId';
 import { checkIsRecord } from '../utils/checkIsRecord';
 import {
@@ -132,6 +133,8 @@ export interface OpenCodeSession {
   compactionSummaryMessageId: string | null;
   /** The bot's own `compactContext` call is open: a summary message announced now is the one that call writes. */
   isBotCompactionInFlight: boolean;
+  /** How that compaction ended, as the event stream told it; `null` until it did ({@link OpenCodeAdapter.compactContext}). */
+  botCompactionOutcome: OpenCodeCompactionOutcome | null;
   /** The id of the summary message the bot's own compaction wrote (learned while its call was open), kept after the call returned: the last of its text may stream later. */
   botCompactionSummaryMessageId: string | null;
   /** The message the text in {@link currentResponseText} belongs to (the `messageID` of its deltas); `null` before the first delta. Reset alongside it. */
@@ -1901,7 +1904,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     method: string,
     urlPath: string,
     body?: unknown,
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; isWithoutTimeout?: boolean },
   ): Promise<T> {
     const url = `${this.getServerUrl()}${urlPath}`;
     // Audit S7 / #12: every fetch carries a timeout so a saturated server can
@@ -1909,11 +1912,13 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // to session lifetime) is COMPOSED with the timeout via `AbortSignal.any`
     // (Node 22+) — the previous `options?.signal ?? timeoutSignal` SILENTLY
     // dropped the timeout whenever a caller passed its own signal, so such a
-    // request could hang indefinitely.
-    const timeoutSignal = AbortSignal.timeout(apiRequestTimeoutMs);
-    const signal = options?.signal
-      ? AbortSignal.any([options.signal, timeoutSignal])
-      : timeoutSignal;
+    // request could hang indefinitely. `isWithoutTimeout` is for the one call that
+    // answers only when a model has finished; its caller watches the server instead.
+    const signals = [
+      ...(options?.signal ? [options.signal] : []),
+      ...(options?.isWithoutTimeout ? [] : [AbortSignal.timeout(apiRequestTimeoutMs)]),
+    ];
+    const signal = AbortSignal.any(signals);
     const requestInit: RequestInit = {
       method,
       headers: this.getHeaders(),
@@ -1944,7 +1949,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       if (cause?.code === 'ECONNREFUSED') {
         throw new Error(`OpenCode server not available at ${this.baseUrl}. Is "opencode serve" running?`);
       }
-      throw new Error(`OpenCode server connection failed (${this.baseUrl}): ${getOpenCodeErrorMessage(e)}`);
+      throw new Error(`OpenCode server connection failed (${this.baseUrl}): ${getOpenCodeErrorMessage(e)}`, { cause: e });
     }
 
     // prompt_async returns 204 with no body
@@ -2028,6 +2033,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
           outputTimer: null,
           compactionSummaryMessageId: null,
           isBotCompactionInFlight: false,
+          botCompactionOutcome: null,
           botCompactionSummaryMessageId: null,
           responseMessageId: null,
           isResponseCompactionSummary: false,
@@ -3239,10 +3245,15 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * `auto` is deliberately omitted: this is a MANUAL compaction and the server
    * defaults the flag to false (the automatic, overflow-triggered compaction is
    * server-side and untouched by this).
+   *
+   * Waits as long as OpenCode works on it ({@link waitForBotCompaction}): a slow model is no failure.
    */
   async compactContext(key: SessionKey, instruction?: string): Promise<CompactionResult> {
     const session = this.sessions.get(keyToString(key));
     if (!session?.isActive) return { ok: false, error: t('compact.start_agent_first') };
+    if (session.isBotCompactionInFlight) {
+      return { ok: false, error: t('compact.failed', { reason: 'a compaction is already running' }) };
+    }
 
     const modelRef = session.modelOverride ?? (await this.getProspectiveModelRef(key));
     if (!modelRef) return { ok: false, error: t('compact.model_unresolved') };
@@ -3254,16 +3265,13 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // While the call is open the summary message the server announces is this call's (see `handleMessageUpdate`): the bot
     // reads its section itself after the call, so its streamed tails are marked as the bot's.
     session.isBotCompactionInFlight = true;
+    session.botCompactionOutcome = null;
     try {
-      await this.apiRequest(
-        'POST',
-        buildDirectoryScopedPath(`/session/${session.sessionId}/summarize`, session.workDir),
-        {
-          providerID: modelRef.providerID,
-          modelID: modelRef.modelID,
-          ...(trimmedInstruction ? { instruction: trimmedInstruction } : {}),
-        },
-      );
+      await this.waitForBotCompaction(session, {
+        providerID: modelRef.providerID,
+        modelID: modelRef.modelID,
+        ...(trimmedInstruction ? { instruction: trimmedInstruction } : {}),
+      });
       console.log(
         `[OpenCode] Compacting session ${session.sessionId} with ${modelRef.providerID}/${modelRef.modelID}`,
       );
@@ -3276,6 +3284,64 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       return { ok: false, error: t('compact.failed', { reason }) };
     } finally {
       session.isBotCompactionInFlight = false;
+    }
+  }
+
+  /** The limits of a compaction's wait; a field, so a test waits milliseconds. */
+  private compactionWaitPolicy: OpenCodeCompactionWaitPolicy = openCodeCompactionWaitPolicy;
+
+  /**
+   * @description Run the `/summarize` call to its end. It has no time limit of its own: {@link watchBotCompaction} asks the server
+   * meanwhile whether it still works on the session, and ends the wait when it does not. Rejects with the reason when the compaction
+   * failed — an answered call is no proof of success, OpenCode answers `true` for a failed or interrupted compaction as well.
+   */
+  private async waitForBotCompaction(session: OpenCodeSession, body: Record<string, unknown>): Promise<void> {
+    const waitEnd = new AbortController();
+    const watch = this.watchBotCompaction(session, waitEnd.signal);
+    const call = this.apiRequest(
+      'POST',
+      buildDirectoryScopedPath(`/session/${session.sessionId}/summarize`, session.workDir),
+      body,
+      { signal: waitEnd.signal, isWithoutTimeout: true },
+    ).catch((e: unknown) => {
+      // Node gave up on the response, not OpenCode on the compaction: the watch alone sees it through.
+      if (checkIsResponseHeadersTimeout(e)) return watch;
+      throw e;
+    });
+    try {
+      await Promise.race([call, watch]);
+      if (session.botCompactionOutcome === null) await sleep(this.compactionWaitPolicy.outcomeEventGraceMs, waitEnd.signal);
+    } finally {
+      // A dropped call does not stop the server, and one the watch gave up on must not hold its socket.
+      waitEnd.abort();
+    }
+    const outcome = session.botCompactionOutcome;
+    if (outcome?.isCompleted === false) throw new Error(outcome.reason);
+  }
+
+  /**
+   * @description Look at the server every `pollMs` until the bot's compaction is over: resolves when the event stream said how it ended
+   * (the call itself stays open longer when the server goes straight on with a waiting prompt), rejects when nobody works on it any
+   * more — the conversation was closed, the server stopped answering, or it works on this session no longer — and when `signal` aborts.
+   */
+  private async watchBotCompaction(session: OpenCodeSession, signal: AbortSignal): Promise<void> {
+    const { pollMs, unansweredReadLimit, idleReadLimit } = this.compactionWaitPolicy;
+    let unansweredReads = 0;
+    let idleReads = 0;
+    await sleep(pollMs, signal);
+    while (session.botCompactionOutcome === null) {
+      if (this.sessions.get(keyToString(session.key)) !== session) throw new Error('the conversation was closed');
+      try {
+        const sessionStatus = await this.apiRequest<unknown>('GET', buildDirectoryScopedPath('/session/status', session.workDir), undefined, { signal });
+        unansweredReads = 0;
+        idleReads = checkIsOpenCodeSessionWorking(sessionStatus, session.sessionId) ? 0 : idleReads + 1;
+      } catch (e) {
+        unansweredReads += 1;
+        if (!signal.aborted) console.warn(`[OpenCode] compaction of ${session.sessionId}: the server did not say whether it still works (${unansweredReads}/${unansweredReadLimit}):`, e instanceof Error ? e.message : e);
+      }
+      if (unansweredReads >= unansweredReadLimit) throw new Error('the OpenCode server stopped answering');
+      if (idleReads >= idleReadLimit) throw new Error('OpenCode stopped working on it without confirming the compaction');
+      await sleep(pollMs, signal);
     }
   }
 
@@ -3511,6 +3577,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         outputTimer: null,
         compactionSummaryMessageId: null,
         isBotCompactionInFlight: false,
+        botCompactionOutcome: null,
         botCompactionSummaryMessageId: null,
         responseMessageId: null,
         isResponseCompactionSummary: false,
@@ -4633,6 +4700,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
       case 'session.next.compaction.ended':
       case 'session.compacted':
+        // A sub-agent's compaction is not the one the bot waits for.
+        if (eventType === 'session.compacted' && !isSubagentEvent && session?.isBotCompactionInFlight) session.botCompactionOutcome = { isCompleted: true };
         this.noteOwnCompactionCompleted(key, eventType);
         this.setCompacting(key, false);
         break;
@@ -5440,6 +5509,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // question-cancel / `/esc` / provider-retry interrupt is ours, not a fault).
     if (info.error) {
       const errorMsg = getOpenCodeErrorMessage(info.error);
+      if (session.isBotCompactionInFlight && isParentAssistantMessage && info.summary === true) {
+        session.botCompactionOutcome = { isCompleted: false, reason: errorMsg };
+      }
       if (checkIsOpenCodeAbortError(errorMsg)) {
         console.log(`[OpenCode] Swallowed bot-issued abort (message.error "Aborted") for ${keyToString(key)}`);
       } else if (info.sessionID && info.sessionID !== session.sessionId) {

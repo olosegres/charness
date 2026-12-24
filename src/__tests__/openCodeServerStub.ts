@@ -82,7 +82,7 @@ export function useStubbedOpenCodeServer(): StubbedOpenCodeServer {
     return new Response(JSON.stringify(await healthHandler()), { status: okStatus, headers: { 'content-type': jsonContentType } });
   };
 
-  /** A real `fetch` gives up when its signal aborts (a probe's own timeout); so does the stub, which lets a test make the server silent. */
+  /** A real `fetch` gives up when its signal aborts (a request's own timeout); so does the stub, which lets a test make the server silent. */
   const rejectWhenAborted = <Reply>(reply: Promise<Reply>, signal: AbortSignal | null | undefined): Promise<Reply> => {
     if (!signal) return reply;
     return new Promise<Reply>((resolve, reject) => {
@@ -120,7 +120,7 @@ export function useStubbedOpenCodeServer(): StubbedOpenCodeServer {
       const url = typeof input === 'string' ? input : input.toString();
       requestAuthorizations.push({ urlPath: url.replace(urlOriginPattern, ''), authorization: new Headers(init?.headers).get('authorization') });
       if (url.endsWith(healthPath)) return rejectWhenAborted(answerHealthRequest(), init?.signal);
-      return answerApiRequest(url, init);
+      return rejectWhenAborted(answerApiRequest(url, init), init?.signal);
     };
   });
 

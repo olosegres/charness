@@ -25,6 +25,7 @@ export function createOpenCodeSessionFixture(overrides: Partial<OpenCodeSession>
     outputTimer: null,
     compactionSummaryMessageId: null,
     isBotCompactionInFlight: false,
+    botCompactionOutcome: null,
     botCompactionSummaryMessageId: null,
     responseMessageId: null,
     isResponseCompactionSummary: false,

@@ -8,6 +8,7 @@ import type { SessionKey } from '../../../sessionKey';
 import { keyToString } from '../../../sessionKey';
 import { checkIsTelegramKey } from '../sessionKeyCodec';
 import { t } from '../../../i18n';
+import { sleep } from '../../../utils';
 import { type CompactCommandRoute, getCompactCommandRoute } from '../../../utils/compactCommandRoute';
 import {
   buildCompactionInstruction,
@@ -106,6 +107,12 @@ async function getCompactionInstruction(
 
 /** F1 poll cadence while waiting for the current turn to finish before draining. */
 const deferredCompactionPollMs = 3_000;
+/**
+ * How long a `/compact` on OpenCode keeps the topic's next messages waiting for it. The compaction itself lasts as long as the model needs, and
+ * nothing but the person ends one the provider keeps retrying: past this the next messages, `/esc` among them, go through (OpenCode reads a
+ * prompt after its compaction).
+ */
+const defaultOpenCodeCompactHoldMs = 30_000;
 
 interface ThreadCompactionResult {
   ok: boolean;
@@ -370,6 +377,8 @@ export interface CompactionPorts
   userIdleWindowOverrideMs: number | null;
   /** How long after a turn's end the user-idle mark waits (`userIdleSettleMs`, or a test's shorter one). */
   userIdleSettleMs: number;
+  /** A test's shorter {@link defaultOpenCodeCompactHoldMs}. */
+  openCodeCompactHoldMs?: number;
 }
 
 /**
@@ -378,7 +387,7 @@ export interface CompactionPorts
  * state the typing loop and the request probe read, and the `register…()` calls.
  */
 export function createCompaction(ports: CompactionPorts) {
-  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, checkIsTopicServed = () => true, suspendThreadSession, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
+  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, checkIsTopicServed = () => true, suspendThreadSession, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, openCodeCompactHoldMs = defaultOpenCodeCompactHoldMs, bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
 
   /**
    * @description Resolve the `/compact` route for a thread's current backend — the
@@ -2261,6 +2270,19 @@ export function createCompaction(ports: CompactionPorts) {
     if (pickerMessageId !== null) await editThreadKeyboard(key, pickerMessageId, buildCompactSelfReviewKeyboard(enabled).reply_markup, 'csr_cb');
   }
 
+  /** Wait for `work`, but no longer than `maxMs`: past that it goes on by itself, and its failure is logged. */
+  async function waitAtMost(work: Promise<void>, maxMs: number): Promise<void> {
+    const waitEnd = new AbortController();
+    const limit = sleep(maxMs, waitEnd.signal).then(() => {
+      work.catch((error: unknown) => console.error('[compact] a compaction that went on by itself failed:', error));
+    });
+    try {
+      await Promise.race([work, limit]);
+    } finally {
+      waitEnd.abort();
+    }
+  }
+
   function registerCompactionCommands(): void {
     // `/compact` — shrink the agent's context. BOT-OWNED, because "forward the text
     // and hope" only works for a backend that parses slash commands itself: OpenCode's
@@ -2290,7 +2312,9 @@ export function createCompaction(ports: CompactionPorts) {
       // manual compaction produced counted as a TURN, pushing `lastTurnEndAt` back ahead
       // of the compaction stamp — and one idle window later the watchdog compacted an
       // already-compacted context.
-      await runNarratedCompaction(key, route, 'compact');
+      const compaction = runNarratedCompaction(key, route, 'compact');
+      if (getThreadAdapter(key).name === openCodeAdapterName) await waitAtMost(compaction, openCodeCompactHoldMs);
+      else await compaction;
     });
 
     // `/compact_on_idle` — toggle auto-compaction after ~55 min idle. Regular topic

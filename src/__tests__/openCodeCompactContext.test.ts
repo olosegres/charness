@@ -18,20 +18,23 @@
  *   - a model resolvable ONLY through the server default (`GET /config`) still
  *     produces complete ids — never a partial/empty ref;
  *   - no resolvable model at all → a notice and NO POST;
- *   - a POST rejection resolves to the failure notice (not a throw).
+ *   - a POST rejection resolves to the failure notice (not a throw);
+ *   - the wait lasts as long as OpenCode works on the compaction, not the general request limit, and still ends when the
+ *     server died, went silent or stopped working on it; a compaction that failed or was interrupted is a failure although
+ *     `/summarize` answers `true` for it.
  *
  * Harness mirrors openCodeRenameSession.test.ts: real adapter, the server's API
  * answered at the stubbed HTTP boundary, sessions injected via bracket access.
  */
 
-import { describe, it, mock } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
 import type { CompactionResult } from '../types';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { OutboundHints } from '../platform/outbound';
-import { OpenCodeApiFailure, useStubbedOpenCodeServer, type OpenCodeApiRequest } from './openCodeServerStub';
+import { OpenCodeApiFailure, useStubbedOpenCodeServer, type JsonValue, type OpenCodeApiRequest } from './openCodeServerStub';
 import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
 
 const openCodeServer = useStubbedOpenCodeServer();
@@ -192,6 +195,212 @@ describe('OpenCode context compaction', () => {
     assert.equal(getSummarizePosts(calls).length, 1, 'the POST was attempted');
   });
 
+  describe('the wait for a compaction lasts as long as OpenCode works on it', () => {
+    const summaryMessageId = 'msg_slow_summary';
+    /** The adapter's request limits run this many times faster here: its 30 s are 30 ms, so a "minute" of a slow model is 60 ms. */
+    const clockSpeedup = 1000;
+    const slowModelMs = 120;
+    const pollMs = 10;
+    const readLimit = 3;
+    /** Comfortably more than any wait below takes, for a wait that must end by itself. */
+    const endlessWaitMs = 5_000;
+    const statusPath = '/session/status';
+
+    /** How the server treats the `/summarize` call and what it says of the session meanwhile. */
+    interface SlowServer {
+      summarize: (adapter: OpenCodeAdapter) => Promise<JsonValue>;
+      status: () => JsonValue | Promise<JsonValue>;
+    }
+
+    const busyStatus: JsonValue = { [sessionId]: { type: 'busy' } };
+    const neverAnswered = new Promise<never>(() => {});
+
+    beforeEach(() => {
+      const createRealTimeoutSignal = AbortSignal.timeout.bind(AbortSignal);
+      mock.method(AbortSignal, 'timeout', (ms: number) => createRealTimeoutSignal(Math.ceil(ms / clockSpeedup)));
+    });
+
+    afterEach(() => {
+      mock.restoreAll();
+    });
+
+    function wait(ms: number): Promise<void> {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    function feedEvent(adapter: OpenCodeAdapter, type: string, properties: Record<string, unknown>): void {
+      adapter['routeSseData'](JSON.stringify({ directory: workDir, project: 'proj', payload: { type, properties } }));
+    }
+
+    function feedCompacted(adapter: OpenCodeAdapter): void {
+      feedEvent(adapter, 'session.compacted', { sessionID: sessionId });
+    }
+
+    /** The summary message, announced and then ended with `error`, the way OpenCode reports a compaction that failed. */
+    function feedFailedSummary(adapter: OpenCodeAdapter, error: Record<string, unknown>): void {
+      const info = { id: summaryMessageId, sessionID: sessionId, role: 'assistant', summary: true };
+      feedEvent(adapter, 'message.updated', { info });
+      feedEvent(adapter, 'message.updated', { info: { ...info, finish: 'error', error } });
+    }
+
+    function createSlowServerAdapter(server: SlowServer): { adapter: OpenCodeAdapter; key: SessionKey; calls: OpenCodeApiRequest[] } {
+      const adapter = new OpenCodeAdapter();
+      const calls: OpenCodeApiRequest[] = [];
+      openCodeServer.answerApiWith(async (request) => {
+        calls.push(request);
+        if (request.urlPath.startsWith(statusPath)) return server.status();
+        if (request.urlPath.startsWith(`/session/${sessionId}/summarize`)) return server.summarize(adapter);
+        return undefined;
+      });
+      adapter['connectSse'] = () => {};
+      adapter['compactionWaitPolicy'] = { pollMs, unansweredReadLimit: readLimit, idleReadLimit: readLimit, outcomeEventGraceMs: pollMs };
+      const key: SessionKey = makeTelegramKey(-100, 21);
+      injectSession(adapter, key, sessionOverrideModel);
+      return { adapter, key, calls };
+    }
+
+    /** The compaction's result; a wait that does not end by itself fails the case instead of hanging the file. */
+    async function getResultInTime(compaction: Promise<CompactionResult>): Promise<CompactionResult> {
+      const timer = new AbortController();
+      const overdue = new Promise<never>((_resolve, reject) => {
+        const handle = setTimeout(() => reject(new Error('the wait for the compaction did not end by itself')), endlessWaitMs);
+        timer.signal.addEventListener('abort', () => clearTimeout(handle), { once: true });
+      });
+      try {
+        return await Promise.race([compaction, overdue]);
+      } finally {
+        timer.abort();
+      }
+    }
+
+    it('a model that needs longer than the general request limit is waited for, and nothing is called failed', async () => {
+      const { adapter, key, calls } = createSlowServerAdapter({
+        status: () => busyStatus,
+        summarize: async (compactingAdapter) => {
+          await wait(slowModelMs);
+          feedCompacted(compactingAdapter);
+          return true;
+        },
+      });
+      const result = await getResultInTime(adapter.compactContext(key));
+      assert.deepEqual(result, { ok: true, preTokens: null, postTokens: null });
+      assert.equal(getSummarizePosts(calls).length, 1, 'one call, never repeated');
+      assert.ok(
+        calls.some((call) => call.urlPath === `${statusPath}?directory=${encodeURIComponent(workDir)}`),
+        'the server was asked meanwhile whether it still works, in the session\'s own folder',
+      );
+    });
+
+    it('a call that Node\'s own five-minute limit broke is waited for all the same, until the server says it compacted', async () => {
+      const { adapter, key } = createSlowServerAdapter({
+        status: () => busyStatus,
+        summarize: async (compactingAdapter) => {
+          setTimeout(() => feedCompacted(compactingAdapter), slowModelMs);
+          throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('Headers Timeout Error'), { code: 'UND_ERR_HEADERS_TIMEOUT' }) });
+        },
+      });
+      assert.equal((await getResultInTime(adapter.compactContext(key))).ok, true);
+    });
+
+    it('a server that compacted and went straight on with a waiting prompt ends the wait, although the call stays open', async () => {
+      const { adapter, key } = createSlowServerAdapter({
+        status: () => busyStatus,
+        summarize: (compactingAdapter) => {
+          feedCompacted(compactingAdapter);
+          return neverAnswered;
+        },
+      });
+      assert.equal((await getResultInTime(adapter.compactContext(key))).ok, true);
+    });
+
+    it('a server that died ends the wait at once', async () => {
+      const { adapter, key, calls } = createSlowServerAdapter({
+        status: () => busyStatus,
+        summarize: async () => {
+          throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) });
+        },
+      });
+      assert.match(getError(await getResultInTime(adapter.compactContext(key))), /connection failed/);
+      assert.equal(calls.filter((call) => call.urlPath.startsWith(statusPath)).length, 0, 'nothing left to ask');
+    });
+
+    it('a server that hangs — it answers nothing any more — ends the wait', async () => {
+      const { adapter, key } = createSlowServerAdapter({ status: () => neverAnswered, summarize: () => neverAnswered });
+      assert.match(getError(await getResultInTime(adapter.compactContext(key))), /stopped answering/);
+    });
+
+    it('one unanswered look is not a hang: the wait goes on', async () => {
+      let looks = 0;
+      const { adapter, key } = createSlowServerAdapter({
+        status: () => {
+          looks += 1;
+          return looks % readLimit === 0 ? busyStatus : neverAnswered;
+        },
+        summarize: async (compactingAdapter) => {
+          await wait(slowModelMs * 3);
+          feedCompacted(compactingAdapter);
+          return true;
+        },
+      });
+      assert.equal((await getResultInTime(adapter.compactContext(key))).ok, true);
+      assert.ok(looks > readLimit, `the server was asked again and again (${looks})`);
+    });
+
+    it('a server that no longer works on the session, with the call still open, ends the wait', async () => {
+      const { adapter, key } = createSlowServerAdapter({
+        status: () => ({ ses_of_another_topic: { type: 'busy' } }),
+        summarize: () => neverAnswered,
+      });
+      assert.match(getError(await getResultInTime(adapter.compactContext(key))), /stopped working on it/);
+    });
+
+    it('a conversation closed meanwhile ends the wait', async () => {
+      const { adapter, key } = createSlowServerAdapter({ status: () => busyStatus, summarize: () => neverAnswered });
+      const compaction = adapter.compactContext(key);
+      await wait(pollMs);
+      adapter['sessions'].delete(keyToString(key));
+      assert.match(getError(await getResultInTime(compaction)), /conversation was closed/);
+    });
+
+    it('a compaction the provider refused is a failure with its reason, although the call answers `true`', async () => {
+      const { adapter, key } = createSlowServerAdapter({
+        status: () => busyStatus,
+        summarize: async (compactingAdapter) => {
+          feedFailedSummary(compactingAdapter, { name: 'APIError', data: { message: 'the model is not available' } });
+          return true;
+        },
+      });
+      assert.match(getError(await getResultInTime(adapter.compactContext(key))), /the model is not available/);
+    });
+
+    it('a failure the event stream reports a moment after the call answered is still a failure', async () => {
+      const { adapter, key } = createSlowServerAdapter({
+        status: () => busyStatus,
+        summarize: async (compactingAdapter) => {
+          setTimeout(() => feedFailedSummary(compactingAdapter, { name: 'MessageAbortedError', data: { message: 'Aborted' } }), 1);
+          return true;
+        },
+      });
+      assert.match(getError(await getResultInTime(adapter.compactContext(key))), /Aborted/);
+    });
+
+    it('a second compaction of the same conversation is refused while one runs', async () => {
+      const { adapter, key, calls } = createSlowServerAdapter({
+        status: () => busyStatus,
+        summarize: async (compactingAdapter) => {
+          await wait(slowModelMs);
+          feedCompacted(compactingAdapter);
+          return true;
+        },
+      });
+      const first = adapter.compactContext(key);
+      assert.match(getError(await adapter.compactContext(key)), /already running/);
+      assert.equal((await getResultInTime(first)).ok, true, 'the running one is left alone');
+      assert.equal(getSummarizePosts(calls).length, 1);
+      assert.equal((await getResultInTime(adapter.compactContext(key))).ok, true, 'and the next one runs again');
+    });
+  });
+
   describe('the summary the bot\'s compaction writes is marked as the bot\'s', () => {
     const summaryMessageId = 'msg_bot_summary';
     const serverSummaryMessageId = 'msg_server_summary';
@@ -223,6 +432,7 @@ describe('OpenCode context compaction', () => {
             feedSummaryAnnounced(adapter, summaryMessageId);
             feedSummaryText(adapter, summaryMessageId, 'Summary, part one. ');
             mock.timers.tick(sseOutputBatchMs + 1);
+            feedEvent(adapter, 'session.compacted', { sessionID: sessionId });
           }
           return undefined;
         });

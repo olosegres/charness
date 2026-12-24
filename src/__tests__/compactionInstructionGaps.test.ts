@@ -17,6 +17,9 @@
  *   • `/compact_self_review` OFF: the instruction every kind of bot-issued compaction sends no longer asks for the section, and
  *     nothing of it is posted, whatever the summary holds — back ON, both work again.
  *
+ * And how long the `/compact` command itself keeps the topic's next messages waiting: to the end of the compaction on Claude, a
+ * bounded time on OpenCode, whose compaction then goes on and reports by itself.
+ *
  * What the end-to-end flow covers instead: the same through a real bot and a fake `claude` (`compactionInstructionGapsE2e.test.ts`).
  */
 
@@ -31,6 +34,7 @@ import type { AgentAdapter, AgentSession, CompactionResult, OpenCodeQuestion, Pe
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
+import { openCodeAdapterName } from '../adapters/adapterNames';
 import { enDict } from '../i18n/en';
 import {
   compactionClosingEndMarker,
@@ -51,6 +55,10 @@ const waitStepMs = 10;
 const waitTimeoutMs = 10_000;
 /** The idle window of the module under test: the fire comes this long after the last activity. */
 const idleWindowMs = 20;
+/** How long an OpenCode `/compact` holds the topic here. */
+const openCodeCompactHoldMs = 30;
+const holdWaitTimeoutMs = 1_000;
+const stubAdapterName = 'stub-json-stream';
 
 const instructionGapsText = '1. Mistake (repeated): pushed without asking. Change: add a never-push-without-permission rule to CLAUDE.md.\n2. Mistake: skipped the lint step. Change: a lint line in the commit skill.';
 const question: OpenCodeQuestion = { question: 'Which way?', header: 'Way', options: [{ label: 'Short' }, { label: 'Long' }] };
@@ -69,8 +77,8 @@ function buildSummary(sectionBody: string): string {
   ].join('\n');
 }
 
-async function waitUntil(description: string, check: () => boolean): Promise<void> {
-  const deadline = Date.now() + waitTimeoutMs;
+async function waitUntil(description: string, check: () => boolean, timeoutMs = waitTimeoutMs): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}`);
     await new Promise((resolve) => setTimeout(resolve, waitStepMs));
@@ -79,7 +87,7 @@ async function waitUntil(description: string, check: () => boolean): Promise<voi
 
 /** A conversation that compacts and hands back the summary the test set; counts the reads of that summary. */
 class StubAdapter extends EventEmitter implements AgentAdapter {
-  readonly name = 'stub-json-stream';
+  name = stubAdapterName;
   readonly label = 'Stub';
   isActive = true;
   streamsCompactionSummary = false;
@@ -99,8 +107,11 @@ class StubAdapter extends EventEmitter implements AgentAdapter {
   sendSignal(): void {}
   async getSessions(): Promise<AgentSession[]> { return []; }
   rejectQuestion(): void {}
+  /** Set by a test: the compaction runs until this settles. */
+  compactionEnd: Promise<void> = Promise.resolve();
   async compactContext(_key: SessionKey, instruction?: string): Promise<CompactionResult> {
     this.lastInstruction = instruction;
+    await this.compactionEnd;
     return { ok: true, preTokens: 25_600, postTokens: 2_800 };
   }
   async getLatestCompactionSummary(): Promise<string | null> {
@@ -159,6 +170,7 @@ describe('the self-review section of a compaction summary, through the compactio
       closeQuestionMessage: async () => true,
       setQuestionAsideAtIdle: async () => false,
       idleWindowMs,
+      openCodeCompactHoldMs,
       checkIsLimitWaitArmed: () => false,
       // The last step of the idle fire (after the compaction and the posts): the stop of the conversation.
       suspendThreadSession: async () => { idleFireFinished.resolve(); },
@@ -182,6 +194,8 @@ describe('the self-review section of a compaction summary, through the compactio
 
   beforeEach(async () => {
     isSelfReviewRefused = false;
+    adapter.name = stubAdapterName;
+    adapter.compactionEnd = Promise.resolve();
     adapter.isActive = true;
     adapter.streamsCompactionSummary = false;
     adapter.summary = null;
@@ -201,6 +215,40 @@ describe('the self-review section of a compaction summary, through the compactio
   afterEach(async () => {
     compaction.clearThreadCompaction(key);
     await harness.state.clearReAskedQuestion(key);
+  });
+
+  describe('how long `/compact` keeps the topic\'s next messages waiting', () => {
+    const slowCompactionMs = openCodeCompactHoldMs * 5;
+
+    function getNoticeMarks(): string[] {
+      return getReplyTexts().map((text) => Array.from(text)[0]);
+    }
+
+    it('OpenCode: a slow compaction lets the topic go after the hold, and still reports its end', async () => {
+      adapter.name = openCodeAdapterName;
+      const compactionEnd = createDeferredFlag();
+      adapter.compactionEnd = compactionEnd.promise;
+      let isCommandOver = false;
+      void harness.runCommand('compact').then(() => { isCommandOver = true; });
+      await waitUntil('the command to let the topic go', () => isCommandOver, holdWaitTimeoutMs);
+      assert.deepEqual(getNoticeMarks(), ['🧹'], 'the command is over, the compaction is not: `/esc` and the next messages get through');
+      assert.equal(compaction.checkIsThreadCompacting(key), true, 'it is still shown as working');
+      compactionEnd.resolve();
+      await waitUntil('the completion notice', () => getNoticeMarks().length === 2);
+      assert.deepEqual(getNoticeMarks(), ['🧹', '✅']);
+    });
+
+    it('OpenCode: a quick compaction is over before the next message is read', async () => {
+      adapter.name = openCodeAdapterName;
+      await harness.runCommand('compact');
+      assert.deepEqual(getNoticeMarks(), ['🧹', '✅']);
+    });
+
+    it('Claude: the next message waits for the end of the compaction, however slow', async () => {
+      adapter.compactionEnd = new Promise((resolve) => setTimeout(resolve, slowCompactionMs));
+      await harness.runCommand('compact');
+      assert.deepEqual(getNoticeMarks(), ['🧹', '✅']);
+    });
   });
 
   describe('the agent carries its proposals over from one summary to the next: a topic gets each of them once', () => {
