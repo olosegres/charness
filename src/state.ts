@@ -618,6 +618,11 @@ export interface StateV1 {
   compactSelfReviewEnabled?: boolean;
   compactSelfReviewOverrides?: Record<string, boolean>;
   /**
+   * The self-review items each topic was already shown, keyed by {@link SessionKey} string, the ones not seen for longest first:
+   * fingerprints, never the text (`utils/selfReviewPost.ts`, which also caps the list). Absent ⇒ nothing posted yet.
+   */
+  postedSelfReviewItems?: Record<string, string[]>;
+  /**
    * «Bot skills» switch (`/bot_skills`, `utils/botSkills.ts`): whether the skills and the manager hint the bot ships reach an
    * agent. Same pair as the `compactOnIdle*` one, except that `botSkillsEnabled` — the General value — has NO default here:
    * absent means General never chose, and then `settings.json`'s `botSkills` and finally ON apply (an instance without
@@ -2390,6 +2395,16 @@ export class StateStore {
       (this.state.compactSelfReviewOverrides ??= {})[k] = enabled;
       this.scheduleSave();
     });
+  }
+
+  /** @description The fingerprints of the self-review items `key`'s topic was already shown (`utils/selfReviewPost.ts`). */
+  getPostedSelfReviewItems(key: SessionKey): readonly string[] {
+    return this.state.postedSelfReviewItems?.[keyToString(key)] ?? [];
+  }
+
+  /** @description Replace the fingerprints of the self-review items `key`'s topic was shown; an empty list drops the record. Debounced. */
+  async setPostedSelfReviewItems(key: SessionKey, postedItems: readonly string[]): Promise<void> {
+    await this.setTopicChoiceOverride<'postedSelfReviewItems', string[]>('postedSelfReviewItems', key, postedItems.length > 0 ? [...postedItems] : null, this.state);
   }
 
   // ── idle-compaction growth threshold (`/compact_on_idle`) ──

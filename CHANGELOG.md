@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**The agent's self-review after a compaction no longer repeats the same list: a topic gets each proposal once.** The agent carries its unanswered proposals from one compaction summary to the next, so with the idle compaction on, the bot posted the whole list again every half hour. Now it posts only the items the topic has not been shown yet, and no self-review message when there are none; it remembers them over a restart.
+
 **A Highest-priority Jira issue no longer waits when every task-agent slot is busy: Charness pauses one working issue and starts it in the same poll.** The paused issue is one handed over, not touched by a person in the last 30 minutes, of a project that runs several issues if there is one, else the lowest priority, then the most recently started. It gets one comment saying so. Its agent finishes at a safe point (a turn still running after 5 minutes is interrupted), a context over 200 000 tokens is compacted, and the process stops. Comments written meanwhile are kept, and the issue resumes by itself in its own conversation, first in its priority, when a slot frees up. `/task_agents` shows how many issues are paused.
 
 **A dropped connection to Telegram while the bot starts no longer stops it.** A network failure, a 429 or a Telegram server error at start is now tried again after a growing pause (up to 30 s) until Telegram answers, so an update no longer leaves the bot offline for a minute. A refused bot token still stops the start at once, with a message that names `TELEGRAM_BOT_TOKEN`.

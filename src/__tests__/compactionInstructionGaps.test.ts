@@ -12,6 +12,8 @@
  *     running itself is left to its caller;
  *   • a backend that streams its own summary (OpenCode) with the summary hidden: the section is taken out of the tails the
  *     topic does not get, once per summary, and posted when the end marker has arrived;
+ *   • an item the topic was already shown is not posted again, whichever of these ways it comes back (what counts as the same
+ *     item: `selfReviewPost.test.ts`; across a restart: `state.test.ts` › "postedSelfReviewItems");
  *   • `/compact_self_review` OFF: the instruction every kind of bot-issued compaction sends no longer asks for the section, and
  *     nothing of it is posted, whatever the summary holds — back ON, both work again.
  *
@@ -109,6 +111,8 @@ let harness: CommandHarness;
 let compaction: ReturnType<typeof createCompaction>;
 const adapter = new StubAdapter();
 const pendingQuestions = new Map<string, PendingQuestionState>();
+/** Set by a test: Telegram refuses every self-review message. */
+let isSelfReviewRefused = false;
 let idleFireFinished = createDeferredFlag();
 
 function createDeferredFlag(): { promise: Promise<void>; resolve: () => void } {
@@ -140,6 +144,10 @@ describe('the self-review section of a compaction summary, through the compactio
     harness = await createCommandHarness();
     compaction = createCompaction({
       ...harness.core,
+      replyToThread: async (replyKey, text, extra, options) => {
+        if (isSelfReviewRefused && text.includes(enDict['compact.selfReviewHeader'])) return null;
+        return harness.core.replyToThread(replyKey, text, extra, options);
+      },
       compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
       ...harness.compactionSettingsPorts,
       startTypingLoader: () => {},
@@ -171,6 +179,7 @@ describe('the self-review section of a compaction summary, through the compactio
   });
 
   beforeEach(async () => {
+    isSelfReviewRefused = false;
     adapter.isActive = true;
     adapter.streamsCompactionSummary = false;
     adapter.summary = null;
@@ -182,6 +191,7 @@ describe('the self-review section of a compaction summary, through the compactio
     await harness.state.setCompactSummaryOverride(key, false);
     await harness.state.setCompactSelfReviewOverride(key, true);
     await harness.state.setCompactSelfReviewGlobalDefault(true);
+    await harness.state.setPostedSelfReviewItems(key, []);
     await harness.state.clearCompactIdleTracking(key);
     await harness.state.setAgent(key, { name: adapter.name, claudeSessionId: 'session-gaps' });
   });
@@ -189,6 +199,73 @@ describe('the self-review section of a compaction summary, through the compactio
   afterEach(async () => {
     compaction.clearThreadCompaction(key);
     await harness.state.clearReAskedQuestion(key);
+  });
+
+  describe('the agent carries its proposals over from one summary to the next: a topic gets each of them once', () => {
+    /** The same two items as {@link instructionGapsText}, renumbered and with other markdown, and a new one between them. */
+    const newItem = '2. Mistake: restarted the dev server without asking. Change: a reuse-first line in tools.md.';
+    const grownSection = [
+      '1. **Mistake (repeated):** pushed without asking. **Change:** add a `never-push-without-permission` rule to CLAUDE.md.',
+      newItem,
+      '3. Mistake: skipped the lint step. Change: a lint line in the commit skill.',
+    ].join('\n');
+
+    function getSectionMessages(): string[] {
+      return getReplyTexts().filter((text) => text.includes(enDict['compact.selfReviewHeader']));
+    }
+
+    it('two compactions with the same list: one self-review message, and the second compaction ends in its short line', async () => {
+      adapter.summary = buildSummary(instructionGapsText);
+      await harness.runCommand('compact');
+      assert.equal(getSectionMessages().length, 1, 'the first compaction posts the list');
+
+      harness.replies.length = 0;
+      await harness.runCommand('compact');
+      assert.deepEqual(getReplyTexts().map((text) => Array.from(text)[0]), ['🧹', '✅'], 'nothing new: only the notices');
+    });
+
+    it('one new item in the carried-over list: only that item is posted, under the number the agent gave it', async () => {
+      adapter.summary = buildSummary(instructionGapsText);
+      await harness.runCommand('compact');
+      harness.replies.length = 0;
+
+      adapter.summary = buildSummary(grownSection);
+      await harness.runCommand('compact');
+      assert.deepEqual(getSectionMessages(), [`${enDict['compact.selfReviewHeader']}\n\n${newItem}`]);
+    });
+
+    it('a self-review Telegram refused was not shown: the next compaction posts it', async () => {
+      adapter.summary = buildSummary(instructionGapsText);
+      isSelfReviewRefused = true;
+      await harness.runCommand('compact');
+      assert.deepEqual(getSectionMessages(), []);
+
+      isSelfReviewRefused = false;
+      await harness.runCommand('compact');
+      assert.deepEqual(getSectionMessages(), [`${enDict['compact.selfReviewHeader']}\n\n${instructionGapsText}`]);
+    });
+
+    it('every other way a self-review reaches the topic knows what was posted: the idle compaction, the CLI\'s own one, a stream (OpenCode)', async () => {
+      adapter.summary = buildSummary(instructionGapsText);
+      await harness.runCommand('compact');
+      harness.replies.length = 0;
+
+      // The idle mark is measured from nothing again: it skips a conversation that has not grown since the last compaction.
+      await harness.state.clearCompactIdleTracking(key);
+      compaction.markThreadTurnProducedOutput(key);
+      compaction.noteThreadActivity(key);
+      await idleFireFinished.promise;
+      assert.deepEqual(getReplyTexts(), [enDict['compactOnIdle.notice']], 'the idle compaction: the short notice alone');
+
+      await compaction.postOwnCompactionInstructionGaps(key);
+      assert.deepEqual(getSectionMessages(), [], 'the CLI\'s own compaction');
+
+      // The repeated list and then a grown one: the second message is the barrier that shows nothing came of the first.
+      compaction.routeStreamedCompactionSummaryTail(key, buildSummary(instructionGapsText), { isCompactionSummary: true, compactionSummaryMessageId: 'msg_repeat_1', isContinuation: false });
+      compaction.routeStreamedCompactionSummaryTail(key, buildSummary(grownSection), { isCompactionSummary: true, compactionSummaryMessageId: 'msg_repeat_2', isContinuation: false });
+      await waitUntil('the new item of the stream', () => getSectionMessages().length > 0);
+      assert.deepEqual(getSectionMessages(), [`${enDict['compact.selfReviewHeader']}\n\n${newItem}`], 'the server\'s own compaction on a streaming backend');
+    });
   });
 
   describe('a compaction the bot runs: /compact and the agent\'s own compact_conversation (one seam)', () => {
@@ -359,6 +436,7 @@ describe('the self-review section of a compaction summary, through the compactio
       adapter.summary = buildSummary(instructionGapsText);
       for (const isVisible of [false, true]) {
         await setSummaryVisible(isVisible);
+        await harness.state.setPostedSelfReviewItems(key, []);
         await compaction.postOwnCompactionInstructionGaps(key);
         assert.deepEqual(getReplyTexts(), [`${enDict['compact.selfReviewHeader']}\n\n${instructionGapsText}`], `visible: ${isVisible}`);
         harness.replies.length = 0;

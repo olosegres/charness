@@ -47,6 +47,7 @@ import {
 import { loadInstanceSettingsForUpdate, saveInstanceSettingsChange, type CompactionSettings, type CompactionSettingsFile } from '../../../instanceSettings';
 import { describeWorkingSignals, type IdleHeldNoticeReason, type WorkingSignal } from '../../../utils/workingSignals';
 import { createStreamedSummaryTracker } from '../../../utils/streamedCompactionSummary';
+import { getSelfReviewPostPlan } from '../../../utils/selfReviewPost';
 import { pruneStaleClaudeCompactSelfReviewFlags, syncCompactSelfReviewFlags, type CompactSelfReviewFlagDirs } from '../../../utils/compactSelfReviewFlags';
 import type { OutboundHints } from '../../../platform/outbound';
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from '../questionKeyboards';
@@ -572,13 +573,27 @@ export function createCompaction(ports: CompactionPorts) {
    * summary the person sees even in `/compact_summary` hide mode ({@link checkShouldPostInstructionGaps}). The agent only
    * proposes these instruction changes; the header says so, so the message reads as a proposal and never as something
    * already changed. Same plain-text, split-never-truncated send as {@link postCompactionSummary}.
+   *
+   * The one poster of every trigger and backend, so the one place that keeps the topic from getting the same proposals at
+   * every compaction: only the items it was not shown yet are posted, and nothing at all when there are none
+   * ({@link getSelfReviewPostPlan}). They are remembered once the message is out: a send that failed is tried again by the
+   * next compaction.
    */
   async function postCompactionInstructionGaps(key: SessionKey, instructionGaps: string): Promise<void> {
-    await postHeadedPlainText(key, t('compact.selfReviewHeader'), instructionGaps);
+    const plan = getSelfReviewPostPlan(instructionGaps, getState().getPostedSelfReviewItems(key));
+    if (plan.text === null) return;
+    const isPosted = await postHeadedPlainText(key, t('compact.selfReviewHeader'), plan.text);
+    if (isPosted) await getState().setPostedSelfReviewItems(key, plan.postedItems);
   }
 
-  async function postHeadedPlainText(key: SessionKey, header: string, body: string): Promise<void> {
-    for (const chunk of splitMessage(`${header}\n\n${body}`, MAX_MESSAGE_LEN)) await replyToThread(key, chunk);
+  /** Whether every part of the message reached the topic. */
+  async function postHeadedPlainText(key: SessionKey, header: string, body: string): Promise<boolean> {
+    let isPosted = true;
+    for (const chunk of splitMessage(`${header}\n\n${body}`, MAX_MESSAGE_LEN)) {
+      const messageId = await replyToThread(key, chunk);
+      if (messageId === null) isPosted = false;
+    }
+    return isPosted;
   }
 
   /**

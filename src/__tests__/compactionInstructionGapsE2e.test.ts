@@ -10,13 +10,14 @@
  *     no summary header, no summary text, no marker
  *   → the summary SHOWN: the full summary is posted and carries the section; it is in exactly one message
  *   → the CLI's own overflow compaction (no `/compact` ran): the section is posted in BOTH modes, since nobody posts that
- *     compaction's summary
+ *     compaction's summary — each time only the item the topic was not shown yet, though the summary carries the older ones over
  *   → a section that says there were no mistakes: nothing is posted for it, and the none line reaches the topic nowhere
  *   → `/compact_self_review off`: the agent is NOT asked for the section — not by `/compact`, and not by the CLI's own overflow
  *     compaction, whose `PreCompact` hook finds the flag the bot keeps for the session — and nothing of it is posted, even
  *     though the fake's summary still holds one (the bot's own gate); the same after the agent is stopped and started anew
  *     (a NEW session id, flagged at its start) and after the bot restarts with a flag missing (flagged again at boot, and a
- *     flag no OFF topic owns removed); back `on`: the flag is gone, both ask again and the section is posted again
+ *     flag no OFF topic owns removed); back `on`: the flag is gone, both ask again; the list the topic was shown before the
+ *     restart is not posted a second time, a new item is
  *
  * The idle compaction and the OpenCode stream are pinned through the compaction module in `compactionInstructionGaps.test.ts`.
  *
@@ -83,6 +84,8 @@ const compactionTimeoutMs = 30 * 1000;
 
 const summaryBody = 'FAKE-SUMMARY-BODY: the refactor is half done.';
 const instructionGapsText = '1. Mistake (repeated): pushed without asking. Change: add a never-push-without-permission rule to CLAUDE.md.\n2. Mistake: skipped the lint step. Change: a lint line in the commit skill.';
+/** One more item under each list the topic was already shown, for the compactions whose self-review must bring something new. */
+const newItems = ['3. Mistake: broke the parser build. Change: a parser check in the commit skill.', '4. Mistake: broke the router build. Change: a router check in the commit skill.', '5. Mistake: broke the cache build. Change: a cache check in the commit skill.'];
 const closingText = 'FAKE-CLOSING: next, run the suite.';
 
 let layout: IsolatedInstanceLayout | null = null;
@@ -257,9 +260,10 @@ describe('The self-review section of a compaction summary: built charness, fake 
     assert.ok(!summaryMessage.text.includes('<<<'), 'the markers of both sections are stripped');
   });
 
-  it('the CLI\'s own overflow compaction: the section is posted in BOTH modes, since nobody posts that compaction\'s summary', async () => {
+  it('the CLI\'s own overflow compaction: the section is posted in BOTH modes, since nobody posts that compaction\'s summary — only the item the topic was not shown yet', async () => {
     for (const [index, isVisible] of [false, true].entries()) {
       await setSummaryVisible(isVisible);
+      writeFakeSummary([instructionGapsText, ...newItems.slice(0, index + 1)].join('\n'));
       const messageBefore = getNewestMessageId();
       const overflowLabel = `GAP-${index + 2}`;
       fakeTelegram.pushOperatorMessage(topicThreadId, `${overflowLabel} [fake:overflow] hello`);
@@ -268,7 +272,7 @@ describe('The self-review section of a compaction summary: built charness, fake 
       const sectionMessage = await topic.waitForMessage(`the section of the overflow compaction (summary visible: ${isVisible})`, (message) => message.message_id > messageBefore && message.text.includes(enDict['compact.selfReviewHeader']));
       // The CLI's own compaction asked for the section through the `PreCompact` hook of the launch, which the fake runs as the CLI does.
       assert.equal(listPreCompactHookRuns().at(-1)?.instruction, getHookCompactionInstruction(true), `the hook asks for the section (summary visible: ${isVisible})`);
-      assert.equal(sectionMessage.text, `${enDict['compact.selfReviewHeader']}\n\n${instructionGapsText}`);
+      assert.equal(sectionMessage.text, `${enDict['compact.selfReviewHeader']}\n\n${newItems[index]}`);
       assert.ok(!listTextsAfter(messageBefore).some((text) => text.includes(summaryBody)), `the full summary of a compaction the bot did not run is never posted (visible: ${isVisible})`);
       // The turn ends before the next step: the bot refuses `/compact` while one runs.
       await getCharness().waitFor(`the ${overflowLabel} turn to end`, agentStartTimeoutMs, () => getCharness().output.split(`${claudeJsonStreamUsageLogPrefix}${topicKey}`).length - 1 >= 2 + index + 1);
@@ -374,7 +378,7 @@ describe('The self-review section of a compaction summary: built charness, fake 
     assert.deepEqual(staleFlagPaths.map((staleFlagPath) => fs.existsSync(staleFlagPath)), [false, false], 'the boot removed the flags of sessions no OFF topic owns any more');
   });
 
-  it('`/compact_self_review on` again: the flag is gone, /compact and the CLI\'s own compaction ask for the section again, and it is posted', async () => {
+  it('`/compact_self_review on` again: the flag is gone, /compact and the CLI\'s own compaction ask for the section again; the list shown before the restart is not repeated, a new item is posted', async () => {
     await topic.sendAndAwaitReply('/compact_self_review on', getSelfReviewSwitchConfirmation(true));
     const compactionsBefore = listCompactions().length;
     const messageBefore = getNewestMessageId();
@@ -383,15 +387,19 @@ describe('The self-review section of a compaction summary: built charness, fake 
     const compaction = listCompactions()[compactionsBefore];
     assert.ok(compaction.instruction.includes(compactionGapsGuidance), 'the agent is asked for the section again');
     assert.equal(fs.existsSync(getOffFlagPath(compaction.sessionId)), false, 'the flag is gone');
-    const sectionMessage = await topic.waitForMessage('the section', (message) => message.message_id > messageBefore && message.text.includes(enDict['compact.selfReviewHeader']));
-    assert.equal(sectionMessage.text, `${enDict['compact.selfReviewHeader']}\n\n${instructionGapsText}`);
+    await topic.waitForMessage('the completion notice', (message) => message.message_id > messageBefore && message.text.startsWith('✅ Context compacted'));
+    await waitForSendQueueToDrain(messageBefore);
+    const texts = listTextsAfter(messageBefore);
+    assert.ok(!texts.some((text) => text.includes(enDict['compact.selfReviewHeader'])), `the restarted bot knows the topic was shown this list: ${JSON.stringify(texts)}`);
 
+    writeFakeSummary([instructionGapsText, ...newItems].join('\n'));
     const hookRunsBefore = listPreCompactHookRuns().length;
     const overflowMessageBefore = getNewestMessageId();
     const turnsBefore = countEndedTurns();
     fakeTelegram.pushOperatorMessage(topicThreadId, 'GAP-7 [fake:overflow] hello');
     await getCharness().waitFor('the GAP-7 prompt to reach the agent', agentStartTimeoutMs, () => listAgentTurns('GAP-7').length === 1);
-    await topic.waitForMessage('the section of the overflow compaction', (message) => message.message_id > overflowMessageBefore && message.text.includes(enDict['compact.selfReviewHeader']));
+    const sectionMessage = await topic.waitForMessage('the section of the overflow compaction', (message) => message.message_id > overflowMessageBefore && message.text.includes(enDict['compact.selfReviewHeader']));
+    assert.equal(sectionMessage.text, `${enDict['compact.selfReviewHeader']}\n\n${newItems[2]}`);
     await getCharness().waitFor('the GAP-7 turn to end', agentStartTimeoutMs, () => countEndedTurns() > turnsBefore);
     assert.equal(listPreCompactHookRuns().slice(hookRunsBefore).at(-1)?.instruction, getHookCompactionInstruction(true), 'the hook asks for the section again');
   });

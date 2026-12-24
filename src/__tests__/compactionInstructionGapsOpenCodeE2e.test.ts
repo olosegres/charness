@@ -10,7 +10,7 @@
  *   → summary HIDDEN, `/compact`: the topic gets the start notice, the completion line and THEN the section alone under its
  *     own header — read by the bot after the compaction, so it lands in order — and nothing else of the summary
  *   → summary HIDDEN, the server compacts by itself mid-turn, twice (after the agent already streamed text): the section of
- *     each summary is posted, once
+ *     each summary is posted, once — only the item the topic was not shown yet, though the summary carries the older ones over
  *   → summary HIDDEN, the server's compaction starts inside the debounce of the agent's own words (they leave as two tails,
  *     the words are not taken for the summary), and the agent goes on after the compaction with the summary's `finish` lost
  *     (its answer is not taken for the summary either): the words and the answer reach the topic, the section is posted once
@@ -22,7 +22,7 @@
  *     runs before every compaction, as the real one does, from the file in the instance's own plugin folder — asks for no
  *     section in the `/compact` and the server's own compaction; and the section is posted for neither, although the fake's
  *     summary holds one (the bot's own gate); a sub-agent session of the topic follows it (the plugin finds the topic's flag through
- *     the session's `parentID`); back `on`: the flag is gone, the plugin asks again and both post the section again.
+ *     the session's `parentID`); back `on`: the flag is gone, the plugin asks again and both post what is new again.
  *
  * What the unit tests cover instead: the pure filter and tracker (`streamedCompactionSummary.test.ts`, `compactOnIdle.test.ts`),
  * the module over a stub adapter incl. the idle compaction's order (`compactionInstructionGaps.test.ts`), the adapter's hints
@@ -85,6 +85,8 @@ const replyTimeoutMs = 20 * 1000;
 const summaryBody = 'FAKE-SUMMARY-BODY: the refactor is half done.';
 const closingText = 'FAKE-CLOSING: next, run the suite.';
 const instructionGapsText = '1. Mistake (repeated): pushed without asking. Change: add a never-push-without-permission rule to CLAUDE.md.\n2. Mistake: skipped the lint step. Change: a lint line in the commit skill.';
+/** One more item for each compaction whose self-review must bring something the topic was not shown yet. */
+const newItems = ['parser', 'router', 'cache', 'layout', 'logger', 'worker'].map((area, index) => `${index + 3}. Mistake: broke the ${area} build. Change: a ${area} check in the commit skill.`);
 const agentWorkText = 'AGENT-WORK: still reading the parser.';
 const agentMixedText = 'AGENT-MIXED: the parser is half read. ';
 const agentAfterText = 'AGENT-AFTER: back to the parser.';
@@ -115,6 +117,11 @@ function getTopicSessionId(): string {
   const session = [...fakeOpenCode.sessions.values()].find((candidate) => candidate.directory === folderPath);
   assert.ok(session, `a fake OpenCode session for ${folderPath}`);
   return session.id;
+}
+
+/** The list as the agent carries it from summary to summary: everything the topic was shown, and `newItems[index]` at its end. */
+function getSectionWithNewItem(index: number): string {
+  return [instructionGapsText, ...newItems.slice(0, index + 1)].join('\n');
 }
 
 /** A summary as the model writes it with the instruction followed: a body, the section in its markers, the checklist, the closing section. */
@@ -306,7 +313,7 @@ describe('The self-review section on OpenCode: built charness, fake Bot API, fak
     assert.ok(!texts.some(hasMarker), 'no marker reaches the topic');
   });
 
-  it('summary HIDDEN, the server compacts by itself mid-turn, twice: the section of each of those summaries is posted, once', async () => {
+  it('summary HIDDEN, the server compacts by itself mid-turn, twice: the section of each of those summaries is posted, once — only the item the topic was not shown yet', async () => {
     const sessionId = getTopicSessionId();
     const messageBefore = getNewestMessageId();
     for (const [index, summaryMessageId] of ['msg_summary_2', 'msg_summary_2b'].entries()) {
@@ -314,15 +321,17 @@ describe('The self-review section on OpenCode: built charness, fake Bot API, fak
       // message id, and a section posted for the one before must not close this one.
       fakeOpenCode.emitAssistantText(sessionId, `msg_work_${index}`, `${agentWorkText} (${index})`);
       await topic.waitForMessage('the agent\'s text', (message) => message.message_id > messageBefore && message.text.includes(`${agentWorkText} (${index})`));
-      const sectionsBefore = listTextsAfter(messageBefore).filter((text) => text.includes(instructionGapsText)).length;
-      await fakeOpenCode.emitCompactionSummary(sessionId, { messageId: summaryMessageId, chunks: cutSummary(buildSummary(instructionGapsText)) });
-      await getCharness().waitFor(`the section of the server's own compaction ${index + 1}`, replyTimeoutMs, () => listTextsAfter(messageBefore).filter((text) => text.includes(instructionGapsText)).length > sectionsBefore);
+      await fakeOpenCode.emitCompactionSummary(sessionId, { messageId: summaryMessageId, chunks: cutSummary(buildSummary(getSectionWithNewItem(index))) });
+      await getCharness().waitFor(`the section of the server's own compaction ${index + 1}`, replyTimeoutMs, () => listTextsAfter(messageBefore).some((text) => text.includes(newItems[index])));
     }
     await waitForSendQueueToDrain();
 
     const texts = listTextsAfter(messageBefore);
-    assert.equal(texts.filter((text) => text.includes(instructionGapsText)).length, 2, `one section per summary: ${JSON.stringify(texts)}`);
-    assert.ok(texts.filter((text) => text.includes(instructionGapsText)).every((text) => text === `${enDict['compact.selfReviewHeader']}\n\n${instructionGapsText}`), 'each alone under its header');
+    assert.deepEqual(
+      texts.filter((text) => text.includes(enDict['compact.selfReviewHeader'])),
+      newItems.slice(0, 2).map((item) => `${enDict['compact.selfReviewHeader']}\n\n${item}`),
+      'one section message per summary, its new item alone under the header',
+    );
     assert.ok(!texts.some((text) => text.includes(summaryBody) || text.includes(closingText)), 'the full summary stays hidden');
     assert.ok(!texts.some(hasMarker), 'no marker reaches the topic');
   });
@@ -332,13 +341,13 @@ describe('The self-review section on OpenCode: built charness, fake Bot API, fak
     const messageBefore = getNewestMessageId();
     // No wait between the words and the summary's first piece: the bot's buffer holds both when its debounce fires.
     fakeOpenCode.emitAssistantText(sessionId, 'msg_work_mixed', agentMixedText);
-    await fakeOpenCode.emitCompactionSummary(sessionId, { messageId: 'msg_summary_3', chunks: cutSummary(buildSummary(instructionGapsText)) });
+    await fakeOpenCode.emitCompactionSummary(sessionId, { messageId: 'msg_summary_3', chunks: cutSummary(buildSummary(getSectionWithNewItem(2))) });
     await topic.waitForMessage('the agent\'s words', (message) => message.message_id > messageBefore && message.text.includes(agentMixedText));
-    await getCharness().waitFor('the section of the server\'s own compaction', replyTimeoutMs, () => listTextsAfter(messageBefore).some((text) => text.includes(instructionGapsText)));
+    await getCharness().waitFor('the section of the server\'s own compaction', replyTimeoutMs, () => listTextsAfter(messageBefore).some((text) => text.includes(newItems[2])));
     await waitForSendQueueToDrain();
 
     const texts = listTextsAfter(messageBefore);
-    assert.equal(texts.filter((text) => text.includes(instructionGapsText)).length, 1, `the section once: ${JSON.stringify(texts)}`);
+    assert.equal(texts.filter((text) => text.includes(newItems[2])).length, 1, `the section once: ${JSON.stringify(texts)}`);
     assert.ok(texts.some((text) => text.includes(agentMixedText)), 'the agent\'s words are shown');
     assert.ok(!texts.some((text) => text.includes(summaryBody) || text.includes(closingText)), 'the full summary stays hidden');
     assert.ok(!texts.some(hasMarker), 'no marker reaches the topic');
@@ -347,7 +356,7 @@ describe('The self-review section on OpenCode: built charness, fake Bot API, fak
   it('summary HIDDEN, the agent goes on in the same turn after the compaction (the summary\'s finish is lost): its answer is not taken for the summary — it reaches the topic', async () => {
     const sessionId = getTopicSessionId();
     const messageBefore = getNewestMessageId();
-    await fakeOpenCode.emitCompactionSummary(sessionId, { messageId: 'msg_summary_4', chunks: cutSummary(buildSummary(instructionGapsText)) }, {
+    await fakeOpenCode.emitCompactionSummary(sessionId, { messageId: 'msg_summary_4', chunks: cutSummary(buildSummary(getSectionWithNewItem(3))) }, {
       isFinishDropped: true,
       beforeIdle: async () => {
         fakeOpenCode.emitAssistantText(sessionId, 'msg_work_after', agentAfterText);
@@ -358,7 +367,7 @@ describe('The self-review section on OpenCode: built charness, fake Bot API, fak
     await waitForSendQueueToDrain();
 
     const texts = listTextsAfter(messageBefore);
-    assert.equal(texts.filter((text) => text.includes(instructionGapsText)).length, 1, `the section once: ${JSON.stringify(texts)}`);
+    assert.equal(texts.filter((text) => text.includes(newItems[3])).length, 1, `the section once: ${JSON.stringify(texts)}`);
     assert.ok(!texts.some((text) => text.includes(summaryBody) || text.includes(closingText)), 'the full summary stays hidden');
     assert.ok(!texts.some(hasMarker), 'no marker reaches the topic');
   });
@@ -456,19 +465,21 @@ describe('The self-review section on OpenCode: built charness, fake Bot API, fak
     assert.ok(!texts.some((text) => text.includes(summaryBody) || text.includes(closingText)), 'the full summary stays hidden');
   });
 
-  it('`/compact_self_review on` again: the flag is gone, /compact asks for the section again, and /compact and the server\'s own compaction post it', async () => {
+  it('`/compact_self_review on` again: the flag is gone, /compact asks for the section again, and /compact and the server\'s own compaction post what is new', async () => {
     await topic.sendAndAwaitReply('/compact_self_review on', getSelfReviewSwitchConfirmation(true));
     assert.equal(fs.existsSync(getOffFlagPath(getTopicSessionId())), false, 'the flag is gone');
     const compactionsBefore = fakeOpenCode.listRequests('POST', `/session/${getTopicSessionId()}/summarize`).length;
     const messageBefore = getNewestMessageId();
-    await runCompact(buildSummary(instructionGapsText), 'msg_summary_6');
+    await runCompact(buildSummary(getSectionWithNewItem(4)), 'msg_summary_6');
     assert.deepEqual(getLatestPluginContext(), [getOpenCodeCompactPluginContext(true)], 'the plugin asks for the section again');
     assert.ok(!getSummarizeInstruction(compactionsBefore).includes(compactionGapsGuidance), 'the plugin, not the bot, asks: the plugin is loaded');
-    await topic.waitForMessage('the section', (message) => message.message_id > messageBefore && message.text.includes(enDict['compact.selfReviewHeader']));
+    const sectionMessage = await topic.waitForMessage('the section', (message) => message.message_id > messageBefore && message.text.includes(enDict['compact.selfReviewHeader']));
+    assert.equal(sectionMessage.text, `${enDict['compact.selfReviewHeader']}\n\n${newItems[4]}`);
 
     const ownMessageBefore = getNewestMessageId();
-    await fakeOpenCode.emitCompactionSummary(getTopicSessionId(), { messageId: 'msg_summary_on_again', chunks: cutSummary(buildSummary(instructionGapsText)) });
-    await topic.waitForMessage('the section of the server\'s own compaction', (message) => message.message_id > ownMessageBefore && message.text.includes(enDict['compact.selfReviewHeader']));
+    await fakeOpenCode.emitCompactionSummary(getTopicSessionId(), { messageId: 'msg_summary_on_again', chunks: cutSummary(buildSummary(getSectionWithNewItem(5))) });
+    const ownSectionMessage = await topic.waitForMessage('the section of the server\'s own compaction', (message) => message.message_id > ownMessageBefore && message.text.includes(enDict['compact.selfReviewHeader']));
+    assert.equal(ownSectionMessage.text, `${enDict['compact.selfReviewHeader']}\n\n${newItems[5]}`);
     assert.deepEqual(getLatestPluginContext(), [getOpenCodeCompactPluginContext(true)], 'the plugin asks for the section in the server\'s own compaction again');
     assert.deepEqual(await fakeOpenCode.runCompactionPluginFor(fakeOpenCode.addChildSession(getTopicSessionId())), [getOpenCodeCompactPluginContext(true)], 'and the topic\'s sub-agents are asked again');
   });

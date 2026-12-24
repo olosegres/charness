@@ -213,6 +213,11 @@ summary, so also with the setting ON), and, for the SERVER's own compaction on a
 message id, `OutboundHints.compactionSummaryMessageId`; a summary the bot issued is marked `isBotIssuedCompaction` by the adapter and left to the seam;
 the adapter also keeps a tail to ONE message at the edge of a summary — the agent's words before it and its answer after it in the same turn are never
 tagged as the summary, so a hidden summary cannot swallow them — and the tracker keeps the newline a shown tail leaves behind for the next text).
+Each of these ends in the one poster `postCompactionInstructionGaps`, which posts only the items the topic was not shown yet and nothing when there are none:
+the agent carries unanswered proposals over from summary to summary, so the same list comes back at every compaction. `utils/selfReviewPost.ts` splits the section
+into items and compares them by their words (a carried-over item gets shortened, extended and renumbered: 55 % shared words make a repeat, and a
+posted item hides only the ONE item of the section most like it, so two alike items listed side by side stay two); the topic's posted items are kept as fingerprints, at most
+200, in `state.json` (`postedSelfReviewItems`), written once the message is out. A section inside a SHOWN summary is not compared and not remembered.
 A summary that is SHOWN has its scaffolding taken out and the section put under `compact.selfReviewHeader` — `formatCompactionSummaryForTopic`
 for the one the bot reads, the stream display (a fragment that could still be a marker is held back) for the one OpenCode streams — both over
 the one line parser in `compactOnIdle.ts`. Not covered: the deprecated tmux Claude backend (frozen; its TUI runs the compaction and the bot has

@@ -26,6 +26,7 @@ import { StateStore } from '../state';
 import { removeStoreFolder } from './stateStoreTestKit';
 import type { ScheduleRecord } from '../scheduler/types';
 import { topicInviteTtlMs } from '../topicTalkers';
+import { getSelfReviewPostPlan } from '../utils/selfReviewPost';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { getTelegramChatId, makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
@@ -1286,6 +1287,25 @@ test('compactSelfReview: a per-thread override beats the instance default, both 
   await second.setCompactSelfReviewOverride(key2, true);
   assert.equal(second.checkIsCompactSelfReviewEnabled(key2), true, 'an explicit true override is honoured');
   assert.equal(second.checkIsCompactSelfReviewEnabled(key1), false);
+});
+
+test('postedSelfReviewItems: what a topic was shown survives a restart, is per-thread, and an empty list leaves no record', async () => {
+  const section = '1. Mistake: skipped the lint step. Change: a lint line in the commit skill.';
+  const first = createStore({ saveDebounceMs: 5 });
+  await first.init();
+  assert.deepEqual(first.getPostedSelfReviewItems(key1), []);
+  await first.setPostedSelfReviewItems(key1, getSelfReviewPostPlan(section, first.getPostedSelfReviewItems(key1)).postedItems);
+  await first.flush();
+  assert.ok(!fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8').includes('lint'), 'the text itself is not stored');
+
+  const second = createStore({ saveDebounceMs: 5 });
+  await second.init();
+  assert.equal(getSelfReviewPostPlan(section, second.getPostedSelfReviewItems(key1)).text, null, 'nothing new after the restart');
+  assert.equal(getSelfReviewPostPlan(section, second.getPostedSelfReviewItems(key2)).text, section, 'another topic was not shown it');
+
+  await second.setPostedSelfReviewItems(key1, []);
+  await second.flush();
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8')).postedSelfReviewItems, undefined);
 });
 
 test('getAgentSessionIds / listAgentSessionIds: the ids of both backends a thread holds, the PARKED ones too, once each', async () => {
