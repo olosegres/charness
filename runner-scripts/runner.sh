@@ -3043,7 +3043,8 @@ watch_lease() {
     while IFS= read -r -n 1 byte; do
       write_lease_beat
     done
-    : > "$lease_state_dir/eof"
+    # SILENT, as the beat below: the watcher may have removed the directory already, and this line would follow the exit marker.
+    { : > "$lease_state_dir/eof"; } 2> /dev/null
   ) <&3 &
   lease_reader_pid=$!
   local verdict=0

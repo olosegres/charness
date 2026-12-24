@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**A command run on a runner with `charness runners exec` no longer ends now and then with a stray «No such file or directory» line.** The line came from the runner's own helper and followed the command's exit marker.
+
 **An agent's reminder of its earlier question now replies to it, so one tap opens the question.** The send tools now report the ids of the messages they posted and take `reply_to`, so an agent can also point back at an earlier message of its own. Each report also says how to remind you of that message later, so a reminder that comes from a scheduled run now normally replies to the question without being told to. Only messages the agent posted in that topic can be replied to. A reply that cannot be linked (a deleted message) never loses the text: it goes out plain and the agent is told. A `/compact` summary also keeps the ids of the questions still waiting for your answer.
 
 **Updating straight from a version older than 3.14 no longer cleans up the bot's old tool server name, `telegramBot`, in agents that are running at that moment.** An OpenCode folder whose agent was working can list the bot's tools twice until the bot next starts while that folder is idle. A Claude agent that was already running can be without the bot's tools until the bot stops it on idle (about an hour) and your next message starts it again. Updates from 3.14 or newer are not affected.

@@ -162,6 +162,19 @@ describe('the watcher of `exec` is stopped quietly (SIGTERM: load-bearing on bas
       assert.equal(result.stderr, `err\n\u001eremote-run-exit:${code}\n`, 'the marker is the last thing on stderr: no «Terminated» before or after it');
     }
   });
+
+  it('a heartbeat reader that outlives the watcher\'s folder says nothing: its caller\'s stream ends after the folder is gone', async () => {
+    // The command removes the folder itself, so the order is not left to chance.
+    const command = `sleep 0.5; rm -rf '${workDir}'/tmp/lease.*; echo gone; sleep 0.5`;
+    const child = spawn('bash', [scriptPath, 'exec', workDir, slug, '', `${leaseMs}`, command], { stdio: ['pipe', 'pipe', 'pipe'], env: getRunEnvironment() });
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (text: string) => { stderr += text; });
+    child.stdout.once('data', () => child.stdin.end());
+    const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
+    assert.equal(code, 0);
+    assert.equal(stderr, '\u001eremote-run-exit:0\n');
+  });
 });
 
 describe('a job that needs iOS', { skip: iosJobSkip }, () => {
