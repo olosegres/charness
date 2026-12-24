@@ -249,6 +249,12 @@ describe('the server check', () => {
     assert.equal(getOpenCodeServerCheckLine({ kind: 'notOpenCode' }), wrong('not an OpenCode API'));
     assert.equal(getOpenCodeServerCheckLine({ kind: 'unauthorized' }), "The OpenCode server refused the bot's password. /doctor");
     assert.equal(getOpenCodeServerCheckLine({ kind: 'ok', version: pinnedOpenCodeV2Version }), null);
+  test('a server error, or an answer cut off half-way, says nothing of what the server is: no answer', async () => {
+    assert.equal((await check(() => json({ message: 'overloaded' }, 503))).kind, 'unreachable');
+    const cutOff = () => new Response(new ReadableStream({ start: (controller) => controller.error(new TypeError('terminated')) }), { headers: { 'content-type': 'application/json' } });
+    assert.equal((await check(cutOff)).kind, 'unreachable');
+  });
+
     assert.equal(getOpenCodeServerCheckLine({ kind: 'unreachable', reason: 'x' }), null);
     const russian = runWithLocale('ru', () => getOpenCodeServerCheckLine({ kind: 'notOpenCode' }));
     assert.match(russian ?? '', /2\.5\.1.*\/doctor$/);

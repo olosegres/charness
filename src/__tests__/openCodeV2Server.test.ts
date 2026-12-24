@@ -1,28 +1,36 @@
 /**
  * @description What the bot's OpenCode 2 server side decides before and without the binary (`openCodeV2/openCodeV2Server.ts`):
  * the environment the server is started with, the refusals (a store inside an OpenCode 1 folder, another instance's data dir, no
- * binary), and an operator's own server (`externalUrl`): only checked, never started, each wrong one told apart. With the real
- * binary: `openCodeV2Harness/openCodeV2ServerLive.test.ts`.
+ * binary), an operator's own server (`externalUrl`): only checked, never started, each wrong one told apart; and the server an
+ * earlier bot left, played by a decoy process of the test: kept while it is alive and silent, stopped only for a definite answer,
+ * looked at again when a look failed. With the real binary: `openCodeV2Harness/openCodeV2ServerLive.test.ts`.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
 
 import { after, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { AgentBackendUnavailableError } from '../adapters/backendUnavailableError';
 import { clearHeldDataDirCache } from '../dataDirFs';
+import { checkIsProcessIdentityCurrent, getProcessIdentity } from '../installManager';
 import {
   assertStoreOutsideOpenCodeV1Homes,
+  buildOpenCodeV2ConfigContent,
   buildOpenCodeV2ServerEnvironment,
   createOpenCodeV2Server,
   getOpenCodeV2Store,
   OpenCodeV2ServerRefusedError,
+  type OpenCodeV2Server,
+  type OpenCodeV2ServerRecord,
 } from '../openCodeV2/openCodeV2Server';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
+import { reserveLoopbackPort } from '../utils/reserveLoopbackPort';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-server-'));
@@ -174,5 +182,179 @@ describe('an operator\'s own server', () => {
       await assert.rejects(server.ensure(), unavailable(reason));
       server.close();
     }
+  });
+});
+
+/** What the decoy answers from now on. */
+interface DecoyState {
+  isListening: boolean;
+  /** `/api/info`: the version it names, or an HTTP status. */
+  info: string | number;
+  /** `/api/session/active`: the running sessions' count, or an HTTP status when the call fails. */
+  activeSessions: number | 'failing';
+}
+
+/** The server of an earlier bot: a process of its own that answers `/api/info` and `/api/session/active` as told over IPC. */
+const decoyScript = `
+import http from 'node:http';
+const port = Number(process.argv[2]);
+let state = JSON.parse(process.argv[3]);
+const server = http.createServer((request, response) => {
+  process.send({ path: request.url });
+  const answer = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)); };
+  if (request.url === '/api/info') return typeof state.info === 'number' ? answer(state.info, {}) : answer(200, { version: state.info });
+  if (request.url === '/api/session/active') {
+    if (state.activeSessions === 'failing') return answer(500, { message: 'busy' });
+    return answer(200, { data: Object.fromEntries(Array.from({ length: state.activeSessions }, (_, index) => ['ses_' + index, { type: 'running' }])) });
+  }
+  answer(404, {});
+});
+const apply = () => { if (state.isListening && !server.listening) server.listen(port, '127.0.0.1'); };
+process.on('message', (next) => { state = next; apply(); process.send({ path: 'told' }); });
+process.on('disconnect', () => process.exit(0));
+apply();
+process.send({ path: 'started' });
+`;
+
+describe('the server an earlier bot left', () => {
+  const pollMs = 20;
+  const waitTimeoutMs = 20_000;
+  const currentConfigHash = createHash('sha256').update(buildOpenCodeV2ConfigContent(null)).digest('hex');
+  const cleanups: Array<() => void> = [];
+  after(() => {
+    for (const cleanup of cleanups) cleanup();
+  });
+
+  async function waitFor(check: () => boolean, label: string): Promise<void> {
+    const deadline = Date.now() + waitTimeoutMs;
+    while (!check()) {
+      assert.ok(Date.now() < deadline, `timed out waiting: ${label}`);
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+  }
+
+  /** Start the decoy and record it as the store's server; `isOwnGroup: false` makes it one the bot's kill cannot reach. */
+  async function startDecoy(
+    initial: DecoyState,
+    { record: recordChange = {}, isPasswordSaved = true, isOwnGroup = true }: { record?: Partial<OpenCodeV2ServerRecord>; isPasswordSaved?: boolean; isOwnGroup?: boolean } = {},
+  ) {
+    const dataDirectory = makeFolder();
+    const script = path.join(dataDirectory, 'decoy.mjs');
+    fs.writeFileSync(script, decoyScript);
+    const port = await reserveLoopbackPort();
+    const child = fork(script, [port.toString(), JSON.stringify(initial)], { detached: isOwnGroup, execArgv: [], stdio: 'ignore' });
+    cleanups.push(() => child.kill('SIGKILL'));
+    const paths: string[] = [];
+    const countRequests = (requestPath: string) => paths.filter((entry) => entry === requestPath).length;
+    child.on('message', (message: { path: string }) => paths.push(message.path));
+    await waitFor(() => paths.includes('started'), 'the decoy runs');
+    const identity = getProcessIdentity(child.pid ?? 0);
+    assert.ok(identity);
+    const store = getOpenCodeV2Store(dataDirectory);
+    fs.mkdirSync(store.root, { recursive: true });
+    const record: OpenCodeV2ServerRecord = { ...identity, port, pin: pinnedOpenCodeV2Version, configHash: currentConfigHash, ...recordChange };
+    fs.writeFileSync(store.recordFile, JSON.stringify(record));
+    if (isPasswordSaved) fs.writeFileSync(store.passwordFile, 'pw');
+    return {
+      dataDirectory,
+      port,
+      child,
+      setState: async (next: DecoyState) => {
+        const toldBefore = countRequests('told');
+        child.send(next);
+        await waitFor(() => countRequests('told') > toldBefore, 'the decoy is told');
+      },
+      countRequests,
+      checkIsAlive: () => checkIsProcessIdentityCurrent(record),
+    };
+  }
+
+  /** The bot after its restart: no binary to start another server with, so a replacement ends as «not installed». */
+  function createBot(dataDirectory: string, timings: NonNullable<Parameters<typeof createOpenCodeV2Server>[0]['timings']> = {}): OpenCodeV2Server {
+    const bot = createOpenCodeV2Server({ dataDirectory, env: { HOME: makeFolder() }, checkAreBotSkillsEnabled: () => false, timings });
+    cleanups.push(() => bot.close());
+    return bot;
+  }
+
+  const answering: DecoyState = { isListening: true, info: pinnedOpenCodeV2Version, activeSessions: 0 };
+
+  test('one that gives no answer at first (its port closed, then too busy) is waited for and adopted, the same process', async () => {
+    const decoy = await startDecoy({ ...answering, isListening: false });
+    const adopted = createBot(decoy.dataDirectory).ensure();
+    adopted.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    assert.equal(decoy.checkIsAlive(), true, 'a closed port is no reason to stop it');
+    await decoy.setState({ ...answering, info: 503 });
+    await waitFor(() => decoy.countRequests('/api/info') > 0, 'a check met the busy server');
+    await decoy.setState(answering);
+    assert.equal((await adopted).baseUrl, `http://127.0.0.1:${decoy.port}`);
+    assert.equal(decoy.checkIsAlive(), true, 'its running turns are not lost');
+  });
+
+  test('one that stays silent to the end of the budget is an unavailable server, and is left running', async () => {
+    const decoy = await startDecoy({ ...answering, isListening: false });
+    const bot = createBot(decoy.dataDirectory, { readyTimeoutMs: 500 });
+    bot.setRestartRetryBudgetMs(1_000, [100, 100]);
+    await assert.rejects(bot.ensure(), unavailable(/is running but gives no answer/));
+    assert.equal(decoy.checkIsAlive(), true);
+    // The next message finds it again.
+    await decoy.setState(answering);
+    assert.equal((await bot.ensure()).baseUrl, `http://127.0.0.1:${decoy.port}`);
+  });
+
+  test('one that will never do is stopped: another release, a refused password, another pin, no password', async () => {
+    const cases: Array<[string, Parameters<typeof startDecoy>]> = [
+      ['another release', [{ ...answering, info: '9.9.9' }]],
+      ['a refused password', [{ ...answering, info: 401 }]],
+      ['another pin', [answering, { record: { pin: '2.4.0' } }]],
+      ['no password', [answering, { isPasswordSaved: false }]],
+    ];
+    for (const [label, decoyArguments] of cases) {
+      const decoy = await startDecoy(...decoyArguments);
+      await assert.rejects(createBot(decoy.dataDirectory).ensure(), unavailable(/is not installed/), label);
+      assert.equal(decoy.checkIsAlive(), false, label);
+    }
+  });
+
+  test('one that dies while it is waited for is replaced at once', async () => {
+    const decoy = await startDecoy({ ...answering, isListening: false });
+    const started = createBot(decoy.dataDirectory).ensure();
+    started.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    decoy.child.kill('SIGKILL');
+    await assert.rejects(started, unavailable(/is not installed/));
+  });
+
+  test('other settings: kept while it cannot tell whether a session runs in it, and looked at again until it can', async () => {
+    const busy: DecoyState = { ...answering, activeSessions: 'failing' };
+    const decoy = await startDecoy(busy, { record: { configHash: 'other-settings' } });
+    const bot = createBot(decoy.dataDirectory, { recheckDelayMs: 100 });
+    bot.setRestartRetryBudgetMs(0);
+    await bot.ensure();
+    const looksBefore = decoy.countRequests('/api/session/active');
+    await bot.replaceMislaunched();
+    await waitFor(() => decoy.countRequests('/api/session/active') >= looksBefore + 3, 'looked again after a failed look');
+    assert.equal(decoy.checkIsAlive(), true);
+
+    await decoy.setState(answering);
+    await waitFor(() => !decoy.checkIsAlive(), 'replaced once it is idle');
+  });
+
+  test('one that cannot be stopped: the boot step still ends, and a call made meanwhile is told the server is unavailable', async () => {
+    const stale = { record: { configHash: 'other-settings' }, isOwnGroup: false };
+    const decoy = await startDecoy({ ...answering, activeSessions: 1 }, stale);
+    const bot = createBot(decoy.dataDirectory, { stopGraceMs: 300 });
+    bot.setRestartRetryBudgetMs(0);
+    await bot.ensure();
+    await decoy.setState(answering);
+    const replaced = bot.replaceMislaunched();
+    let failure: unknown;
+    await waitFor(() => {
+      bot.ensure().catch((error: unknown) => { failure ??= error; });
+      return failure !== undefined;
+    }, 'a call that met the replacement');
+    assert.ok(failure instanceof AgentBackendUnavailableError, String(failure));
+    assert.match(failure.message, /did not stop/);
+    await replaced;
   });
 });

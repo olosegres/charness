@@ -8,7 +8,7 @@
  *                  → 401                                → `unauthorized` (the bot's password is not this server's)
  *                  → anything else (an HTML page, 404)  → `GET /global/health`: OpenCode 1's `{ healthy, version }` → `openCodeV1`,
  *                                                         else `notOpenCode`
- *   no answer                                           → `unreachable`
+ *   no answer, a server error (5xx), one cut off half-way → `unreachable`: a busy server is not a wrong one
  */
 
 import { t } from '../i18n';
@@ -24,6 +24,7 @@ export type OpenCodeServerCheck =
   | { kind: 'unreachable'; reason: string };
 
 const checkTimeoutMs = 10_000;
+const firstServerErrorStatus = 500;
 /** A product name, the same in every language. */
 const openCodeV1Name = 'OpenCode 1';
 
@@ -32,18 +33,21 @@ export async function checkOpenCodeServer(baseUrl: string, authorization: string
   const root = baseUrl.replace(/\/$/, '');
   const get = (path: string) => fetchWithConnectionRetry(fetchImpl, `${root}${path}`, () => ({ headers: { authorization }, signal: AbortSignal.timeout(checkTimeoutMs) }));
   let info: Response;
+  let infoBody: Record<string, unknown> | null;
   try {
     info = await get('/api/info');
+    infoBody = await readJsonObject(info);
   } catch (error) {
     return { kind: 'unreachable', reason: error instanceof Error ? error.message : String(error) };
   }
   if (info.status === 401) return { kind: 'unauthorized' };
-  const infoBody = await readJsonObject(info);
+  if (info.status >= firstServerErrorStatus) return { kind: 'unreachable', reason: `HTTP ${info.status}` };
   if (info.ok && infoBody && typeof infoBody.version === 'string') {
     return infoBody.version === pinnedOpenCodeV2Version ? { kind: 'ok', version: infoBody.version } : { kind: 'otherVersion', version: infoBody.version };
   }
   try {
-    const health = await readJsonObject(await get('/global/health'));
+    const healthResponse = await get('/global/health');
+    const health = await readJsonObject(healthResponse);
     if (health && typeof health.healthy === 'boolean') return { kind: 'openCodeV1', version: typeof health.version === 'string' ? health.version : null };
   } catch {
     // No second answer: not an OpenCode API either way.

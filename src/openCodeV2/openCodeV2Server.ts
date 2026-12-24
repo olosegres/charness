@@ -9,9 +9,11 @@
  *   record  `<store>/server.json` {pid, startToken, port, pin, configHash}; the password alone in `<store>/server-password`
  *
  * The server is started outside the bot's process tree (hot mode kills that tree on every reload) and outlives the bot: the
- * next bot adopts it when the process, the pin and the password match. One with other settings is replaced once no session
- * runs in it. Only the instance that holds `DATA_DIR` may start, adopt or stop it. With `externalUrl` (an operator's own
- * server) nothing is started: the server is only checked.
+ * next bot adopts it when the process, the pin and the password match. One that is alive but gives no answer (busy, still
+ * starting) is waited for and never killed: its running turns would be lost. Only a definite answer (another version, a refused
+ * password), another pin or a missing password replaces it, and other settings once no session runs in it. Only the instance
+ * that holds `DATA_DIR` may start, adopt or stop it. With `externalUrl` (an operator's own server) nothing is started: the
+ * server is only checked.
  */
 
 import { randomBytes, createHash } from 'node:crypto';
@@ -48,10 +50,24 @@ import { checkOpenCodeServer, type OpenCodeServerCheck } from './serverCheck';
 const storeDirectoryMode = 0o700;
 const secretFileMode = 0o600;
 const passwordByteCount = 32;
-const startupTimeoutMs = 30_000;
 const probeIntervalMs = 250;
-const stopGraceMs = 10_000;
 const crashCheckIntervalMs = 2_000;
+
+/** The waits of the server's life. */
+export interface OpenCodeV2ServerTimings {
+  /** How long one attempt waits for a started or found server to answer. */
+  readyTimeoutMs: number;
+  /** How long a stopped process may take to go after each of SIGTERM and SIGKILL. */
+  stopGraceMs: number;
+  /** The pause before the next look at a server that must be replaced and cannot be yet. */
+  recheckDelayMs: number;
+}
+
+const defaultTimings: OpenCodeV2ServerTimings = {
+  readyTimeoutMs: 30_000,
+  stopGraceMs: 10_000,
+  recheckDelayMs: mislaunchedServerRecheckDelayMs,
+};
 
 /** The folders and files of one OpenCode 2 store. */
 export interface OpenCodeV2Store {
@@ -203,6 +219,8 @@ export interface OpenCodeV2ServerOptions {
   checkAreBotSkillsEnabled?: () => boolean;
   /** The server the bot started died; a restart is under way. */
   onCrash?: () => void;
+  /** Test seam: a test shortens the waits. */
+  timings?: Partial<OpenCodeV2ServerTimings>;
 }
 
 function readServerRecord(recordFile: string): OpenCodeV2ServerRecord | null {
@@ -237,22 +255,25 @@ function getServerUrl(port: number): string {
 }
 
 /** Stop a server process and its group; throws when it outlives the kill. One already gone is a no-op. */
-async function stopServerProcess(identity: ExternalProcessIdentity): Promise<void> {
+async function stopServerProcess(identity: ExternalProcessIdentity, stopGraceMs: number): Promise<void> {
   const checkIsGoneWithin = async (timeoutMs: number) => {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline && checkIsProcessIdentityCurrent(identity)) await sleep(probeIntervalMs);
     return !checkIsProcessIdentityCurrent(identity);
   };
   signalExternallyHostedProcess(identity, 'SIGTERM');
-  if (await checkIsGoneWithin(stopGraceMs)) return;
+  const isTerminated = await checkIsGoneWithin(stopGraceMs);
+  if (isTerminated) return;
   signalExternallyHostedProcess(identity, 'SIGKILL');
-  if (!(await checkIsGoneWithin(stopGraceMs))) throw new Error(`the OpenCode 2 server (pid ${identity.pid}) did not stop`);
+  const isKilled = await checkIsGoneWithin(stopGraceMs);
+  if (!isKilled) throw new Error(`the OpenCode 2 server (pid ${identity.pid}) did not stop`);
 }
 
 /** @description One OpenCode 2 server, owned by this instance (see the file's header). */
 export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   const env = options.env ?? process.env;
   const { dataDirectory, externalUrl } = options;
+  const { readyTimeoutMs, stopGraceMs, recheckDelayMs } = { ...defaultTimings, ...options.timings };
   const store = getOpenCodeV2Store(dataDirectory);
   const checkAreBotSkillsEnabled = options.checkAreBotSkillsEnabled ?? (() => checkIsBotSkillsEnabled(null));
   let retryDelaysMs = openCodeServerRestartRetryDelaysMs;
@@ -306,8 +327,34 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     return connection;
   }
 
-  async function checkIsServerInUse(connection: OpenCodeV2Connection): Promise<boolean> {
-    return Object.keys(await connection.client.getActiveSessions()).length > 0;
+  /** No session runs in the server. One that does not say counts as in use: its turns are not risked. */
+  async function checkIsServerIdle(connection: OpenCodeV2Connection): Promise<boolean> {
+    try {
+      const activeSessions = await connection.client.getActiveSessions();
+      return Object.keys(activeSessions).length === 0;
+    } catch (error) {
+      console.warn('[OpenCode 2] the server does not say whether a session runs in it, so it is kept for now:', error instanceof Error ? error.message : error);
+      return false;
+    }
+  }
+
+  /**
+   * The recorded server once it answers; `null` for one that will never do: another pin, no password to call it with, a definite
+   * wrong answer, or it died meanwhile. Throws while it is alive and silent.
+   */
+  async function connectRecorded(record: OpenCodeV2ServerRecord): Promise<OpenCodeV2Connection | null> {
+    const password = readPassword(store.passwordFile);
+    if (record.pin !== pinnedOpenCodeV2Version || !password) return null;
+    try {
+      return await waitUntilReady(record, password);
+    } catch (error) {
+      if (error instanceof OpenCodeV2ServerRefusedError) {
+        console.warn('[OpenCode 2]', error.message);
+        return null;
+      }
+      if (!checkIsProcessIdentityCurrent(record)) return null;
+      throw error;
+    }
   }
 
   /**
@@ -317,21 +364,21 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   async function adopt(configHash: string): Promise<OpenCodeV2Connection | null> {
     const record = readServerRecord(store.recordFile);
     if (!record || !checkIsProcessIdentityCurrent(record)) return null;
-    const password = readPassword(store.passwordFile);
-    if (record.pin === pinnedOpenCodeV2Version && password) {
-      const connection = createConnection(getServerUrl(record.port), password);
-      const check = await checkOpenCodeServer(connection.baseUrl, getOpenCodeV2Authorization(password));
-      if (check.kind === 'ok') {
-        const isStale = record.configHash !== configHash;
-        if (!isStale || await checkIsServerInUse(connection)) {
-          running = { connection, record };
-          if (isStale) scheduleRecheck();
-          return connection;
-        }
+    const connection = await connectRecorded(record);
+    if (connection && record.configHash === configHash) {
+      running = { connection, record };
+      return connection;
+    }
+    if (connection) {
+      const isIdle = await checkIsServerIdle(connection);
+      if (!isIdle) {
+        running = { connection, record };
+        scheduleRecheck();
+        return connection;
       }
     }
     console.log(`[OpenCode 2] replacing the server of an earlier run (pid ${record.pid})`);
-    await stopServerProcess(record);
+    await stopServerProcess(record, stopGraceMs);
     return null;
   }
 
@@ -368,19 +415,23 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
       running = { connection, record };
       return connection;
     } catch (error) {
-      await stopServerProcess(record);
+      // Started a moment ago by this call: no session can run in it.
+      await stopServerProcess(record, stopGraceMs);
       throw error;
     }
   }
 
+  /** The server of `record` once it answers. Throws when it dies, will never do, or stays silent for `readyTimeoutMs`. */
   async function waitUntilReady(record: OpenCodeV2ServerRecord, password: string): Promise<OpenCodeV2Connection> {
     const connection = createConnection(getServerUrl(record.port), password);
-    const deadline = Date.now() + startupTimeoutMs;
+    const deadline = Date.now() + readyTimeoutMs;
     while (Date.now() < deadline && checkIsProcessIdentityCurrent(record)) {
-      if (await checkConnection(connection)) return connection;
+      const answered = await checkConnection(connection);
+      if (answered) return answered;
       await sleep(probeIntervalMs);
     }
-    throw new Error(`the OpenCode 2 server did not become ready (pid ${record.pid})`);
+    const found = checkIsProcessIdentityCurrent(record) ? 'is running but gives no answer' : 'died before it answered';
+    throw new Error(`the OpenCode 2 server (pid ${record.pid}) ${found}`);
   }
 
   async function connect(): Promise<OpenCodeV2Connection> {
@@ -388,7 +439,8 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     assertMayManage();
     assertStoreOutsideOpenCodeV1Homes(store, env, dataDirectory);
     const configContent = buildConfigContent();
-    return (await adopt(getConfigHash(configContent))) ?? launch(configContent);
+    const adopted = await adopt(getConfigHash(configContent));
+    return adopted ?? launch(configContent);
   }
 
   async function connectWithRetries(): Promise<OpenCodeV2Connection> {
@@ -432,25 +484,44 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     return startup;
   }
 
-  /** @description Replace a server whose settings are no longer the bot's, once no session runs in it. */
+  /**
+   * @description Replace a server whose settings are no longer the bot's, once no session runs in it. Best-effort, never rejects:
+   * what fails is logged and looked at again later.
+   */
   async function replaceMislaunched(): Promise<void> {
-    if (startup) await startup;
-    const current = running;
-    if (!current?.record || current.record.configHash === getConfigHash(buildConfigContent())) return;
-    if (await checkIsServerInUse(current.connection)) {
+    try {
+      if (startup) await startup;
+      const current = running;
+      if (!current?.record || current.record.configHash === getConfigHash(buildConfigContent())) return;
+      const isIdle = await checkIsServerIdle(current.connection);
+      if (!isIdle) {
+        scheduleRecheck();
+        return;
+      }
+      running = null;
+      await trackStartup(restart(current.record));
+    } catch (error) {
+      console.warn('[OpenCode 2] the server could not be replaced, looking again later:', error instanceof Error ? error.message : error);
       scheduleRecheck();
-      return;
     }
-    running = null;
-    await trackStartup(stopServerProcess(current.record).then(connectWithRetries));
+  }
+
+  /** Stop the process and bring a server up again; fails as {@link ensure} does, whose callers wait for this too. */
+  async function restart(record: OpenCodeV2ServerRecord): Promise<OpenCodeV2Connection> {
+    try {
+      await stopServerProcess(record, stopGraceMs);
+    } catch (error) {
+      throw new AgentBackendUnavailableError('OpenCode', error);
+    }
+    return connectWithRetries();
   }
 
   function scheduleRecheck(): void {
     if (recheckTimer || isClosed) return;
     recheckTimer = setTimeout(() => {
       recheckTimer = null;
-      replaceMislaunched().catch((error: unknown) => console.warn('[OpenCode 2] the server could not be replaced:', error));
-    }, mislaunchedServerRecheckDelayMs);
+      void replaceMislaunched();
+    }, recheckDelayMs);
     recheckTimer.unref();
   }
 
@@ -484,7 +555,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
       close();
       if (externalUrl !== undefined || !record) return;
       assertMayManage();
-      await stopServerProcess(record);
+      await stopServerProcess(record, stopGraceMs);
       dataDirFs.rmSync(store.recordFile, { force: true });
     },
     setRestartRetryBudgetMs(budgetMs: number, delaysMs: readonly number[] = retryDelaysMs): void {
