@@ -448,6 +448,41 @@ describe('the built-in question on OpenCode 2', () => {
     assert.equal(heard.questions.length, 2);
   });
 
+  /** The person writes instead of answering: the question shown is rejected and the turn interrupted. */
+  async function writeInsteadOfAnswering(): Promise<void> {
+    const countFormReads = () => fake.requests.filter((request) => request.method === 'GET' && request.path === '/api/form').length;
+    const before = countFormReads();
+    adapter.rejectQuestion?.(key);
+    adapter.sendSignal(key, 'SIGINT');
+    await waitUntil(() => countFormReads() > before, 'the forms are read again');
+    await sleep(waitStepMs * 10);
+  }
+
+  test('nor one the server still lists after it took the interrupt: the turn closes it later', async () => {
+    const heard = createAsking();
+    const sessionId = await startWork();
+    const older = askQuestion(sessionId, [lexerField]);
+    askQuestion(sessionId, [targetsField]);
+    await waitForQuestion(heard, 2);
+    await writeInsteadOfAnswering();
+    fake.settleForm(older, { cancelMessage: null });
+    endTurn(sessionId, 'interrupted');
+    await sleep(waitStepMs * 10);
+    assert.equal(heard.questions.length, 2);
+    assert.deepEqual(heard.lost, []);
+  });
+
+  test('a sub-agent\'s question comes back all the same: the interrupt stops the conversation\'s own turn only', async () => {
+    const heard = createAsking();
+    const sessionId = await startWork();
+    runSubagent(sessionId, 'ses_child1');
+    const older = askQuestion('ses_child1', [lexerField]);
+    askQuestion(sessionId, [targetsField]);
+    await waitForQuestion(heard, 2);
+    await writeInsteadOfAnswering();
+    assert.equal((await waitForQuestion(heard, 3)).requestId, older);
+  });
+
   test('a question with a field the bot cannot read is cancelled with the line, never shown without it', async () => {
     const heard = createAsking();
     const sessionId = await startWork();

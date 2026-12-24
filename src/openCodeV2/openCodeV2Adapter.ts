@@ -970,14 +970,15 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   /**
    * Two questions may wait at once, the agent's and a sub-agent's, and the topic shows the newest: once that one is closed, another
-   * is shown. Read behind the calls asked by now: an interrupt among them closes what its turn asked.
+   * is shown. While the session's own turn is being stopped, only a sub-agent's: the server takes an interrupt first and closes what
+   * the turn asked afterwards, so it may list those still.
    */
   private showOtherQuestion(session: OpenCodeV2Session): void {
     this.queueCall(session, async (client) => {
       if (!session.isActive || session.question) return;
       const revision = session.questionRevision;
       const forms = await client.listForms(session.workDir);
-      const [other] = this.listOwnQuestions(session, forms);
+      const other = this.listOwnQuestions(session, forms).find((question) => session.interrupt === null || question.formSessionId !== session.sessionId);
       if (other && session.isActive && session.questionRevision === revision) this.showQuestion(session, other);
     }).catch((error: unknown) => this.retryResync(session, error));
   }
