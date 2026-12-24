@@ -747,6 +747,8 @@ describe('/bind end to end: built charness, fake Bot API', () => {
     await tapFirstTopic.waitForMessage('the answer to the typed name', (message) => message.message_id > nameId
       && (message.text === t('thread.no_agent_with_binding', { subdir: folders.auto }) || message.text === t('cb.bind_picker_used')));
     assert.ok(!fs.existsSync(path.join(getLayout().workRoot, tapThenNameFolderName)), 'the name made no (empty) folder');
+    // The picker names the folder the bot holds NOW, whatever is saved by then.
+    await openPicker(tapFirstTopic, folders.auto);
     await assertOnceSaved(() => assert.equal(readBinding(threadId)?.subdir, folders.auto, 'the topic stays on the tapped folder'));
     assert.deepEqual(listBoundMessages(tapFirstTopic, picker.message_id, tapThenNameFolderName), [], 'nothing announces a bind to the name');
   });
@@ -776,6 +778,8 @@ describe('/bind end to end: built charness, fake Bot API', () => {
       assert.ok(manyTopic.getKeyboardData(picker).flat().length > 0, 'a picker past the bound keeps its buttons');
       assert.equal(await manyTopic.tapAndAwaitAnswer(picker, pastTheBoundButtons[index]), t('cb.bind_picker_used'));
     }
+    // The picker names the folder the bot holds NOW, whatever is saved by then.
+    await openPicker(manyTopic, welcomeStepFolders.first);
     await assertOnceSaved(() => assert.equal(readBinding(threadId)?.subdir, welcomeStepFolders.first, 'the stale taps rebound nothing'));
   });
 

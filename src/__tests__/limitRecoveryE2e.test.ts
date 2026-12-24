@@ -343,15 +343,18 @@ describe('The boot recovery of a parked usage limit end to end: built charness, 
     // Every turn hits a limit whose reset is already past: each resume fires at once and hits it again, until the give-up.
     const alwaysLimitPath = path.join(getLayout().fakeStateDir, fakeClaudeAlwaysUsageLimitFileName);
     fs.writeFileSync(alwaysLimitPath, new Date(Date.now() - resetAgoMs).toISOString());
+    let turnsBefore = 0;
     try {
       const giveUpRequestId = fakeTelegram.pushOperatorMessage(topicThreadId, `${requestLabel}-giveup every resume hits it`);
       // Six resumes, each with its paced notice, before the give-up.
       await getCharness().waitFor('the give-up', giveUpTimeoutMs, () => topic.listMessages().some((message) => message.message_id > giveUpRequestId && message.text.startsWith("⚠️ Couldn't resume")));
+      // Counted while every turn still hits the limit: a retry armed after the give-up would fire at once, and its turn would show here.
+      turnsBefore = getAllAgentTurns(getLayout()).length;
     } finally {
       fs.rmSync(alwaysLimitPath, { force: true });
     }
     await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).apiRetries?.[key], undefined, 'nothing armed after the give-up'));
-    const turnsBefore = getAllAgentTurns(getLayout()).length;
+    assert.equal(getAllAgentTurns(getLayout()).length, turnsBefore, 'and no retry ran since the give-up');
 
     charness = await restartWithHandledLog(() => {});
 

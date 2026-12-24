@@ -276,9 +276,10 @@ describe('/question_wait, end to end: built charness, fake Bot API', () => {
 
     const responsesBefore = getControlResponses().length;
     const question = await askQuestion('GENERAL-1');
+    await waitForSavedAskedAt(getLayout(), topicKey, question.message_id);
     await new Promise((resolve) => setTimeout(resolve, questionWaitMs + setAsideLatenessMs));
     assert.equal(getControlResponses().length, responsesBefore, 'General\'s choice applies: the question was not set aside');
-    await assertOnceSaved(() => assert.equal(checkIsQuestionWaiting(), true));
+    assert.equal(checkIsQuestionWaiting(), true, 'and it still waits');
 
     const tappedAt = Date.now();
     assert.equal(await general.tapAndAwaitAnswer(generalPicker, 'qw_dontWait'), "✅ Don't wait");

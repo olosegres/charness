@@ -541,8 +541,8 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
       // The bot saves its state a moment after it changes (the debounce): the record is gone from the SAVED state a few ms after the agent heard of the answer.
       await getCharness().waitFor('the set-aside question to be closed in the saved state', replyTimeoutMs, () => !getSetAsideRecords().some((record) => record.messageId === stale.message_id));
       assert.equal(getControlResponses().length, responsesBefore, 'the question the agent waits on was not answered');
-      assert.ok(readPersistedState(getLayout()).pendingQuestions?.[topicKey], 'the new question still waits');
-      assert.equal(await waitForSavedAskedAt(getLayout(), topicKey, next.message_id), nextAskedAt, 'untouched');
+      const stillWaiting = readPersistedState(getLayout()).pendingQuestions?.[topicKey];
+      assert.deepEqual([stillWaiting?.messageId, stillWaiting?.askedAt], [next.message_id, nextAskedAt], 'the new question still waits, untouched');
 
       // The new question's own button answers it as usual.
       await topic.tapAndAwaitAnswer(next, 'qa_0_0');
@@ -721,6 +721,7 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
 
       const waiting = await askQuestion('LATE-13');
       await waitForPinned(waiting);
+      const askedAt = await waitForSavedAskedAt(getLayout(), topicKey, waiting.message_id);
       const responsesBefore = getControlResponses().length;
       const interruptsBefore = getControlRequests().filter((request) => request.subtype === 'interrupt').length;
       const promptsBefore = getAgentPrompts('\n\n2').length;
@@ -736,6 +737,8 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
       assert.equal(verdicts[0].answerCount, 0, 'option 2 was not picked');
       assert.equal(getControlRequests().filter((request) => request.subtype === 'interrupt').length, interruptsBefore + 1, 'the turn was interrupted, as for any text');
       await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).pendingQuestions?.[topicKey], undefined, 'nothing waits any more'));
+      // The end of the question's own wait would clear it too: it has to be gone before that.
+      assert.ok(Date.now() < askedAt + questionWaitMs, 'the reply ended it, not the end of its wait');
       assert.ok(!readKeptMessage(waiting).text.includes(buildAnsweredNote(fakeAskQuestion.longOptionLabel)), 'and the question shows no answer');
     });
 
@@ -745,6 +748,7 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
 
       const waiting = await askQuestion('LATE-16');
       await waitForPinned(waiting);
+      const askedAt = await waitForSavedAskedAt(getLayout(), topicKey, waiting.message_id);
       const interruptsBefore = getControlRequests().filter((request) => request.subtype === 'interrupt').length;
       const promptsBefore = getAgentPrompts('use the staging branch instead').length;
       fakeTelegram.pushOperatorMessage(topicThreadId, 'use the staging branch instead', { replyToMessageId: agentMessage.message_id });
@@ -752,6 +756,8 @@ describe('A question nobody answers is set aside, end to end: built charness, fa
       await topic.waitForMessageText('the «not answered» note under the question the reply cancelled', waiting, (text) => text.endsWith(`\n\n${unansweredNote}`));
       assert.equal(getControlRequests().filter((request) => request.subtype === 'interrupt').length, interruptsBefore + 1, 'the turn was interrupted');
       await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).pendingQuestions?.[topicKey], undefined, 'nothing waits any more'));
+      // The end of the question's own wait would clear it too: it has to be gone before that.
+      assert.ok(Date.now() < askedAt + questionWaitMs, 'the reply ended it, not the end of its wait');
 
       // A number typed with no reply at all carries the topic root as its reply target on the wire: it is no reply, and it picks.
       const next = await askQuestion('LATE-17');
