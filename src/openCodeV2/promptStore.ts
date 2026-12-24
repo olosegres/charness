@@ -3,7 +3,7 @@
  * bot restart keeps it: the records of what was sent and whose turn has not ended (`promptTracking.ts`), and the sub-agents that
  * run. Written at once (never debounced): a record is saved BEFORE its POST.
  *
- * Beside them `DATA_DIR/opencode2/left-behind.json`: by session, the ids of given-up messages the server could not take back. By
+ * Beside them `DATA_DIR/opencode2/left-behind.json`: by session, the ids of given-up messages until the server took them back. By
  * session, as any topic may come back to it.
  */
 
@@ -126,7 +126,8 @@ export class OpenCodeV2PromptStore {
   }
 
   addLeftBehind(sessionId: string, messageId: string): void {
-    this.saveLeftBehind(sessionId, [...this.loadLeftBehind(sessionId).filter((id) => id !== messageId), messageId]);
+    const known = this.loadLeftBehind(sessionId);
+    if (!known.includes(messageId)) this.saveLeftBehind(sessionId, [...known, messageId]);
   }
 
   deleteLeftBehind(sessionId: string, messageId: string): void {

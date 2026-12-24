@@ -529,8 +529,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   async stopSessionAndWait(key: SessionKey): Promise<void> {
     await this.lifecycle.run(keyToString(key), async () => {
+      // Given up before the server is asked for anything: it may take long to answer, and the bot may restart meanwhile.
+      const dropped = this.giveUpSavedInputs(key, null);
       await this.stopSessionInner(key);
-      await this.dropSavedInputs(key, null);
+      await Promise.all(dropped.map((record) => this.deleteFromInbox(record)));
     });
   }
 
@@ -565,29 +567,41 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
    * session's inbox, one would run with the first prompt of a later resume.
    */
   private async dropSavedInputs(key: SessionKey, keptSessionId: string | null): Promise<void> {
+    await Promise.all(this.giveUpSavedInputs(key, keptSessionId).map((record) => this.deleteFromInbox(record)));
+  }
+
+  /** The part of {@link dropSavedInputs} on the bot's side: what is returned is still to be taken off the server. */
+  private giveUpSavedInputs(key: SessionKey, keptSessionId: string | null): OpenCodePromptRecord[] {
     const { records, runningChildren } = this.promptStore.load(key);
+    const dropped = records.filter((record) => record.sessionId !== keptSessionId);
+    for (const { sessionId, messageId } of dropped) this.promptStore.addLeftBehind(sessionId, messageId);
     this.promptStore.save(key, {
       records: records.filter((record) => record.sessionId === keptSessionId),
       runningChildren: runningChildren.filter((child) => child.parentSessionId === keptSessionId),
     });
-    await Promise.all(records.filter((record) => record.sessionId !== keptSessionId).map((record) => this.deleteFromInbox(record)));
+    return dropped;
   }
 
-  /** Never rejects: one that stays costs the others nothing, and goes ahead of the next prompt ({@link deleteLeftBehind}). */
+  /**
+   * Never rejects: one that stays costs the others nothing, and goes ahead of the next prompt ({@link deleteLeftBehind}). Its id is
+   * saved before the call: a silent server may take longer than the bot runs.
+   */
   private async deleteFromInbox({ sessionId, messageId }: OpenCodePromptRecord): Promise<void> {
+    this.promptStore.addLeftBehind(sessionId, messageId);
     await this.sessionCalls.run(sessionId, async () => {
       try {
         const { client } = await this.connect();
         await client.deleteInboxItem(sessionId, messageId);
       } catch (error) {
         console.warn(`[OpenCode 2] ${messageId} could not be taken off the server:`, error instanceof Error ? error.message : error);
-        if (!checkIsOpenCodeV2Refusal(error)) this.promptStore.addLeftBehind(sessionId, messageId);
+        if (!checkIsOpenCodeV2Refusal(error)) return;
       }
+      this.promptStore.deleteLeftBehind(sessionId, messageId);
     });
   }
 
   /**
-   * What was given up while the server could not take it back: a turn would read it. Thrown when the server does not answer: the prompt
+   * What was given up and the server has not taken back yet: a turn would read it. Thrown when the server does not answer: the prompt
    * waits with it. An answer that is an error holds no prompt up.
    */
   private async deleteLeftBehind(client: OpenCodeV2Client, sessionId: string): Promise<void> {

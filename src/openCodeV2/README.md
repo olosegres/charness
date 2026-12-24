@@ -105,7 +105,7 @@ Modules ready for a later part, not wired yet:
 | `turnRenderer.ts` | One topic's events → `output`, `status`, `thinking`, `toolResult`; batched and worded as OpenCode 1 (`../utils/openCodeRenderRules.ts`, `../utils/openCodeErrorText.ts`). It remembers what it showed of each message, so the history fills a gap without a repeat. |
 | `botToolServer.ts` | The bot's tool server in a folder, looked at before every prompt. |
 | `sessionInputs.ts` | What the bot sent into one session and whose turn has not ended. |
-| `promptStore.ts` | Those records on disk (`DATA_DIR/opencode2/prompts/`, one file per topic, mode 0600), and the given-up messages the server could not take back (`left-behind.json`, ids by session). |
+| `promptStore.ts` | Those records on disk (`DATA_DIR/opencode2/prompts/`, one file per topic, mode 0600), and the given-up messages the server has not taken back yet (`left-behind.json`, ids by session). |
 | `promptDelays.ts` | When a topic is told that a prompt does not get through: 30 s after it was sent, or, a call still unanswered then, when that one gives up. |
 | `promptTracking.ts` | What the server's answers say to do with one saved record. |
 | `midTurnWatch.ts` | Whether a message that joined a running turn was answered with a send tool. |
@@ -144,11 +144,12 @@ Modules ready for a later part, not wired yet:
   next message would read as busy for good. It is still unread: `checkHasUnreadMessage` counts it, for the line a person gets when
   the conversation ends. A resume after a limit does not post a request's prompt again while it is held here (`checkIsInputKept`).
 - **Two stops.** `stopSessionForResume` (`/sleep`, the move to another login) parks what waits and keeps it, saved and in the
-  server's inbox. `stopSessionAndWait` (`/quit`, `/new`, a move to Claude) ends the conversation: every saved message is dropped and
-  taken out of the inbox, whatever became of the interrupt or of the others. Another conversation from `/sessions` drops them once it
-  was found. What the person is told is one of four readings (`../requests/conversationEnd.ts`): ended, handed over, asleep, stuck.
+  server's inbox. `stopSessionAndWait` (`/quit`, `/new`, a move to Claude) ends the conversation: every saved message is dropped ahead
+  of the interrupt and taken out of the inbox after it, whatever became of the interrupt or of the others. Another conversation from
+  `/sessions` drops them once it was found. What the person is told is one of four readings (`../requests/conversationEnd.ts`): ended, handed over, asleep, stuck.
   Where no command ends it (the server lost it, another topic picked it), the adapter names the messages itself: `messagesLost`.
-- **Given up is given up.** A message told as lost must not run later: a deletion the server did not take is noted by session and made
+- **Given up is given up.** A message told as lost must not run later: its id is saved by session before the deletion is asked for, so
+  a bot restart meanwhile keeps it, and removed once the server took the deletion or refused it for good. One still saved is deleted
   again ahead of the next prompt posted there, whichever topic posts it. No answer to it holds that prompt back as well; an error the
   server answers with does not.
 - **A limit belongs to the model of the failed call** (`session.step.started` names it, in the history the turn's last assistant

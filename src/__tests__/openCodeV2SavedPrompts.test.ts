@@ -316,7 +316,7 @@ describe('what was sent into OpenCode 2 is not lost', () => {
   const permissionRoute = /^GET .*\/permission$/;
   const messageRoute = /^GET .*\/message\/[^/]+$/;
   const inboxRoute = /^GET .*\/inbox$/;
-  const failCalls = (route: RegExp, failure: FakeCallFailure, body?: RegExp) => hold(fake.failCalls(route, failure, body));
+  const failCalls = (route: RegExp, failure: FakeCallFailure, options?: { body?: RegExp }) => hold(fake.failCalls(route, failure, options));
 
   /** Long enough for the first few tries again. */
   const fewRetriesMs = resyncRetryDelayMs * 8;
@@ -389,7 +389,7 @@ describe('what was sent into OpenCode 2 is not lost', () => {
 
   test('a saved prompt the server refuses is dropped and told, and those after it go out', async () => {
     const sessionId = await resumeWith((id) => [record(id, { messageId: 'msg_bad', text: 'bad' }), record(id, { messageId: 'msg_good', text: 'good' })], () => {
-      failCalls(promptRoute, 400, /"bad"/);
+      failCalls(promptRoute, 400, { body: /"bad"/ });
     });
     await waitUntil(() => fake.inbox.length === 1, 'the one after it');
     assert.equal(fake.inbox[0].text, 'good');
@@ -603,6 +603,33 @@ describe('what was sent into OpenCode 2 is not lost', () => {
     endSilence();
     await waitUntil(() => listInboxTexts().includes('wake up'), 'the prompt goes out');
     assert.deepEqual(listInboxTexts(), ['wake up']);
+    assert.deepEqual(promptStore().loadLeftBehind(sessionId), []);
+  });
+
+  for (const [silentCall, silentRoute] of [['the stop of its turn', interruptRoute], ['its deletion', inboxDeleteRoute]] as const) {
+    test(`a waiting message is noted as given up before a silent server leaves ${silentCall} unanswered: a bot restart there runs it no more`, async () => {
+      createAdapter();
+      const sessionId = await startWorkWithWaiting();
+      const waitingId = fake.inbox[0].id;
+      const release = hold(fake.holdCalls(silentRoute));
+      const calls = () => fake.requests.filter((request) => silentRoute.test(`${request.method} ${request.path}`)).length;
+      const callsBefore = calls();
+      const stopped = adapter.stopSessionAndWait(key);
+      await waitUntil(() => calls() > callsBefore, 'the call the server leaves unanswered');
+      assert.deepEqual(getSaved(), []);
+      assert.ok(promptStore().loadLeftBehind(sessionId).includes(waitingId));
+      release();
+      await stopped;
+      assert.deepEqual(fake.inbox, []);
+      assert.deepEqual(promptStore().loadLeftBehind(sessionId), [], 'settled: nothing is left to be deleted');
+    });
+  }
+
+  test('a message the server refuses to take off for good is not tried again', async () => {
+    createAdapter();
+    const sessionId = await startWorkWithWaiting();
+    failCalls(inboxDeleteRoute, 404);
+    await adapter.stopSessionAndWait(key);
     assert.deepEqual(promptStore().loadLeftBehind(sessionId), []);
   });
 

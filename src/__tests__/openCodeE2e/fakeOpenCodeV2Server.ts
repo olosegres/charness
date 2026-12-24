@@ -120,6 +120,8 @@ export interface FakeOpenCodeV2Server {
   holdPrompts(): () => void;
   /** The same for the forks. */
   holdForks(): () => void;
+  /** The same for the calls whose `METHOD /path` matches. */
+  holdCalls(route: RegExp): () => void;
   /** Keep the answers of the inbox reads from now on, taken when asked; the returned function sends them. */
   holdInboxReads(): () => void;
   /** End every open event stream, as a dropped connection does. */
@@ -134,9 +136,9 @@ export interface FakeOpenCodeV2Server {
   setDefaultModel(model: FakeOpenCodeV2ModelRef | null): void;
   /**
    * Fail every call whose `METHOD /path` matches from now on: answered with the HTTP status and not done, or the connection
-   * closed without an answer, the call done (`noAnswer`) or not (`unreachable`); with `body`, only a call whose body matches it. The returned function ends it.
+   * closed without an answer, the call done (`noAnswer`) or not (`unreachable`); with `body`, only a call whose body matches it, and with `count` only the first so many. The returned function ends it.
    */
-  failCalls(route: RegExp, failure: FakeCallFailure, body?: RegExp): () => void;
+  failCalls(route: RegExp, failure: FakeCallFailure, options?: { body?: RegExp; count?: number }): () => void;
   /** A session's stored messages, oldest first, by session id. */
   readonly messages: Map<string, Array<Record<string, unknown>>>;
   /** A form starts to wait in the folder, and the server says so; resolves its id. */
@@ -198,7 +200,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   /** Every prompt taken in, by its id: what a repeated post and a delivery are answered from. */
   const admitted = new Map<string, FakeOpenCodeV2InboxItem>();
   const messages = new Map<string, Array<Record<string, unknown>>>();
-  const failures = new Set<{ route: RegExp; failure: FakeCallFailure; body?: RegExp }>();
+  const failures = new Set<{ route: RegExp; failure: FakeCallFailure; body?: RegExp; count: number }>();
   /** The calls that are done and get no answer. */
   const unanswered = new WeakSet<http.ServerResponse>();
 
@@ -419,7 +421,12 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     const route = `${method} ${target.pathname}`;
     const held = [...holds].find(([heldRoute]) => heldRoute.test(route))?.[1];
     if (held) await new Promise<void>((resolve) => held.push(resolve));
-    const failure = [...failures].find((entry) => entry.route.test(route) && (entry.body?.test(text) ?? true))?.failure;
+    const failing = [...failures].find((entry) => entry.route.test(route) && (entry.body?.test(text) ?? true));
+    if (failing) {
+      failing.count -= 1;
+      if (failing.count <= 0) failures.delete(failing);
+    }
+    const failure = failing?.failure;
     if (typeof failure === 'number') return answerError(response, failure, failure < 500 ? 'InvalidRequestError' : 'UnknownError', 'a test fails this call');
     if (failure === 'unreachable') {
       response.destroy();
@@ -527,6 +534,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     environments,
     holdPrompts: () => holdCalls(/^POST \/api\/session\/[^/]+\/prompt$/),
     holdForks: () => holdCalls(/^POST \/api\/session\/[^/]+\/fork$/),
+    holdCalls,
     holdInboxReads: () => {
       const held: Array<() => void> = [];
       heldInboxReads = held;
@@ -547,8 +555,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       if (directory === undefined) models = next;
       else folderModels.set(directory, next);
     },
-    failCalls: (route, failure, body) => {
-      const entry = { route, failure, body };
+    failCalls: (route, failure, { body, count = Infinity } = {}) => {
+      const entry = { route, failure, body, count };
       failures.add(entry);
       return () => failures.delete(entry);
     },
