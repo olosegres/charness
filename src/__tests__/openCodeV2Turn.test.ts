@@ -146,7 +146,7 @@ describe('a turn on OpenCode 2', () => {
     assert.equal(startedCount, 1);
     assert.equal(adapter.isStartTextTakenOnFreshStart, true);
     assert.equal(adapter.checkIsActive(key), true);
-    assert.deepEqual(fake.sessions.at(-1), { id: sessionId, directory: folder, created: fake.sessions.at(-1)?.created });
+    assert.deepEqual(fake.sessions.at(-1), { id: sessionId, directory: folder, created: fake.sessions.at(-1)?.created, model: { providerID: 'openai', id: 'gpt-5.4', variant: 'low' } });
     await waitUntil(() => prompts().some((request) => request.path === `/api/session/${sessionId}/prompt`), 'the first prompt');
     assert.equal(fake.inbox[0].text, 'fix the build');
   });

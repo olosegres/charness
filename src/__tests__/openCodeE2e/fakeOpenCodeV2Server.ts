@@ -37,6 +37,8 @@ export interface FakeOpenCodeV2Session {
   parentID?: string;
   title?: string;
   created: number;
+  /** The model it was created on or switched to. */
+  model?: FakeOpenCodeV2ModelRef;
 }
 
 export interface FakeOpenCodeV2InboxItem {
@@ -56,6 +58,12 @@ export interface FakeOpenCodeV2Request {
   path: string;
   query: Record<string, string>;
   body: unknown;
+}
+
+export interface FakeOpenCodeV2ModelRef {
+  providerID: string;
+  id: string;
+  variant?: string;
 }
 
 export interface FakeOpenCodeV2Options {
@@ -92,10 +100,17 @@ export interface FakeOpenCodeV2Server {
   setVersion(version: string): void;
   /** What `/api/model` lists from now on. */
   setModels(models: FakeOpenCodeV2Model[]): void;
+  /** What `/api/model/default` answers (`null`: none); until then the first enabled model. */
+  setDefaultModel(model: FakeOpenCodeV2ModelRef | null): void;
+  /** A session's stored messages, oldest first, by session id. */
+  readonly messages: Map<string, Array<Record<string, unknown>>>;
   /** Send one event to every open stream. */
   emit(type: string, data: Record<string, unknown>, directory?: string): void;
   close(): Promise<void>;
 }
+
+/** The context window `/context/usage` reports. */
+const contextWindowLimit = 200_000;
 
 const defaultModels: FakeOpenCodeV2Model[] = [{ providerID: 'openai', id: 'gpt-5.4', name: 'GPT-5.4', variants: ['low', 'high'] }];
 
@@ -129,6 +144,9 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   let toolServerStatus = 'connected';
   const environments = new Map<string, Record<string, unknown>>();
   let url = '';
+  /** `undefined`: the first enabled model. */
+  let defaultModel: FakeOpenCodeV2ModelRef | null | undefined;
+  const messages = new Map<string, Array<Record<string, unknown>>>();
 
   const answerJson = (response: http.ServerResponse, status: number, body: unknown) => {
     response.writeHead(status, { 'content-type': 'application/json' });
@@ -144,29 +162,45 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     time: { created: session.created, updated: session.created },
     ...(session.title === undefined ? {} : { title: session.title }),
     ...(session.parentID === undefined ? {} : { parentID: session.parentID }),
+    ...(session.model === undefined ? {} : { model: session.model }),
     location: { directory: session.directory },
   });
   const checkIsFolder = (directory: string) => fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory() === true;
   const answerUnknownLocation = (response: http.ServerResponse, directory: string) => answerError(response, 404, 'LocationNotFoundError', `Location not found: ${directory}`);
 
-  function handleModels(response: http.ServerResponse, query: Record<string, string>): void {
+  const getModelInfo = (model: FakeOpenCodeV2Model) => ({
+    id: model.id,
+    modelID: model.id,
+    providerID: model.providerID,
+    ...(model.type === undefined ? {} : { type: model.type }),
+    name: model.name ?? model.id,
+    variants: (model.variants ?? []).map((id) => ({ id })),
+    status: 'active',
+    enabled: model.enabled ?? true,
+    limit: { context: contextWindowLimit, output: 32_000 },
+  });
+
+  /** `GET /api/model` and `GET /api/model/default`. */
+  function handleModels(response: http.ServerResponse, query: Record<string, string>, isDefault: boolean): void {
     if (query.directory !== undefined) return answerError(response, 400, 'InvalidRequestError', 'a folder view takes location[directory]');
     const directory = query['location[directory]'] ?? process.cwd();
     if (!checkIsFolder(directory)) return answerUnknownLocation(response, directory);
-    answerJson(response, 200, {
-      location: { directory },
-      data: models.map((model) => ({
-        id: model.id,
-        modelID: model.id,
-        providerID: model.providerID,
-        ...(model.type === undefined ? {} : { type: model.type }),
-        name: model.name ?? model.id,
-        variants: (model.variants ?? []).map((id) => ({ id })),
-        status: 'active',
-        enabled: model.enabled ?? true,
-        limit: { context: 200_000, output: 32_000 },
-      })),
-    });
+    const listed = models.map(getModelInfo);
+    const chosen = defaultModel === undefined
+      ? listed.find((model) => model.enabled)
+      : listed.find((model) => model.providerID === defaultModel?.providerID && model.id === defaultModel.id);
+    answerJson(response, 200, { location: { directory }, data: isDefault ? chosen ?? null : listed });
+  }
+
+  /** The model of a body, as a session stores it. */
+  function readModelRef(body: unknown): FakeOpenCodeV2ModelRef | undefined {
+    const model: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, 'model') : undefined;
+    if (typeof model !== 'object' || model === null) return undefined;
+    const providerID: unknown = Reflect.get(model, 'providerID');
+    const id: unknown = Reflect.get(model, 'id');
+    const variant: unknown = Reflect.get(model, 'variant');
+    if (typeof providerID !== 'string' || typeof id !== 'string') return undefined;
+    return { providerID, id, ...(typeof variant === 'string' ? { variant } : {}) };
   }
 
   function handleCreateSession(response: http.ServerResponse, body: unknown): void {
@@ -179,7 +213,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     const title: unknown = Reflect.get(record, 'title');
     let session = sessions.find((entry) => entry.id === id);
     if (!session) {
-      session = { id: typeof id === 'string' ? id : createId('ses'), directory, created: Date.now(), ...(typeof title === 'string' ? { title } : {}) };
+      const model = readModelRef(body);
+      session = { id: typeof id === 'string' ? id : createId('ses'), directory, created: Date.now(), ...(typeof title === 'string' ? { title } : {}), ...(model ? { model } : {}) };
       sessions.push(session);
     }
     answerJson(response, 200, { data: getSessionInfo(session) });
@@ -201,7 +236,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
 
   /** The routes of one session (`/api/session/<id>/…`); `false` for one the fake does not model. */
   function handleSessionCall(response: http.ServerResponse, method: string, sessionId: string, rest: string, body: unknown): boolean {
-    if (!sessions.some((entry) => entry.id === sessionId)) {
+    const session = sessions.find((entry) => entry.id === sessionId);
+    if (!session) {
       answerError(response, 404, 'SessionNotFoundError', `Session not found: ${sessionId}`);
     } else if (method === 'POST' && rest === 'prompt') handlePrompt(response, sessionId, body);
     else if (method === 'PUT' && rest === 'environment') {
@@ -213,6 +249,17 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
         response.end();
       }
     }
+    else if (method === 'POST' && rest === 'model') {
+      const model = readModelRef(body);
+      if (!model) answerError(response, 400, 'InvalidRequestError', 'model is required');
+      else {
+        // Any name is taken, as the server does.
+        session.model = model;
+        response.writeHead(204);
+        response.end();
+      }
+    }
+    else if (method === 'GET' && rest === 'message') answerJson(response, 200, { data: [...(messages.get(sessionId) ?? [])].reverse(), cursor: {} });
     else if (method === 'GET' && rest === 'inbox') answerJson(response, 200, { data: inbox.filter((item) => item.sessionID === sessionId) });
     else if (method === 'POST' && rest === 'interrupt') answerJson(response, 200, { interrupted: activeSessionIds.has(sessionId) });
     else if (method === 'GET' && rest === 'permission') {
@@ -247,7 +294,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       sendFrame(response, { id: createId('evt'), type: 'server.connected', data: {} });
       return;
     }
-    if (route === 'GET /api/model') return handleModels(response, query);
+    if (route === 'GET /api/model') return handleModels(response, query, false);
+    if (route === 'GET /api/model/default') return handleModels(response, query, true);
     if (route === 'GET /api/mcp') {
       const listed = [...(toolServers.get(query['location[directory]'] ?? '') ?? [])].map(([name, server]) => ({ name, status: { status: server.status } }));
       return answerJson(response, 200, { location: { directory: query['location[directory]'] }, data: listed });
@@ -278,6 +326,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       const session = sessions.find((entry) => entry.id === sessionRoute[1]);
       return session ? answerJson(response, 200, { data: getSessionInfo(session) }) : answerError(response, 404, 'SessionNotFoundError', `Session not found: ${sessionRoute[1]}`);
     }
+    const usageRoute = /^GET \/api\/experimental\/session\/(ses_[^/]+)\/context\/usage$/.exec(route);
+    if (usageRoute) return answerJson(response, 200, { data: { sessionID: usageRoute[1], window: { measured: 0, limit: contextWindowLimit } } });
     const sessionCall = /^\/api\/session\/(ses_[^/]+)\/(.+)$/.exec(target.pathname);
     if (sessionCall && handleSessionCall(response, method, sessionCall[1], sessionCall[2], body)) return;
     unhandled.push(route);
@@ -328,6 +378,10 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     setModels: (next) => {
       models = next;
     },
+    setDefaultModel: (next) => {
+      defaultModel = next;
+    },
+    messages,
     emit: (type, data, directory) => {
       const event = { id: createId('evt'), created: Date.now(), type, ...(directory === undefined ? {} : { location: { directory } }), data };
       for (const stream of streams) sendFrame(stream, event);

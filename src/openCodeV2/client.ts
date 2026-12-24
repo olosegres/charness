@@ -108,6 +108,11 @@ export interface OpenCodeV2RemoteToolServerConfig {
   timeout: { startup: number; execution: number };
 }
 
+/** How full a session's context is; `limit` is the model's window. */
+export interface OpenCodeV2ContextUsage {
+  window: { measured: number; limit: number };
+}
+
 /** One page of a paged list and the cursors around it. */
 export interface OpenCodeV2Page<T> {
   data: T[];
@@ -378,6 +383,15 @@ export class OpenCodeV2Client {
     }
     if (isWhole) this.loadedCatalogFolders.add(folder);
     return models;
+  }
+
+  /** @description The model a session of the folder runs when none was chosen; `null` when the server has none. */
+  getDefaultModel(directory: string | undefined): Promise<OpenCodeV2ModelInfo | null> {
+    return this.request<OpenCodeV2ModelInfo | null>('GET', '/api/model/default', { locationDirectory: directory });
+  }
+
+  getContextUsage(sessionId: string): Promise<OpenCodeV2ContextUsage> {
+    return this.request<OpenCodeV2ContextUsage>('GET', `/api/experimental/session/${encodeURIComponent(sessionId)}/context/usage`);
   }
 
   private requestModels(directory: string | undefined): Promise<OpenCodeV2ModelInfo[]> {

@@ -81,7 +81,7 @@ describe('the OpenCode 2 backend of a topic', () => {
     const adapter = createAdapterFor(fake.url);
     assertIsNotBuilt(await readFailure(adapter.getSessions(key, folder)));
     const asContract: AgentAdapter = adapter;
-    for (const member of ['setModel', 'getEffort', 'answerQuestion', 'compactContext', 'connectProvider', 'getRecentTurns'] as const) {
+    for (const member of ['answerQuestion', 'compactContext', 'connectProvider', 'getRecentTurns'] as const) {
       assert.equal(asContract[member], undefined, member);
     }
   });

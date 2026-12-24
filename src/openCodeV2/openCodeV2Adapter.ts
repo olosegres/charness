@@ -14,20 +14,24 @@ import { EventEmitter } from 'node:events';
 import { openCodeAdapterName } from '../adapters/adapterNames';
 import { AgentBackendNoticeError, AgentBackendUnavailableError } from '../adapters/backendUnavailableError';
 import { appendDiagLog } from '../diagLog';
+import { clampEffortToAvailable, getInstanceDefaultEffort } from '../effortLevels';
 import { defaultLocale, runWithLocale, t } from '../i18n';
 import { getOpenCodeChildEnv } from '../installManager';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { resolveDataDir } from '../state';
-import type { AgentAdapter, AgentSession, DisplayPrefsReader, SendInputOptions, ThreadLocaleReader } from '../types';
+import type { AgentAdapter, AgentRuntimeInfo, AgentSession, DisplayPrefsReader, EffortSetOutcome, EffortState, SendInputOptions, ThreadLocaleReader } from '../types';
 import { getDefaultDisplayPrefs } from '../utils/displayVerbosity';
 import { KeyedTransitionQueue } from '../utils/keyedTransitionQueue';
 import { getOpenCodeErrorLogText, getOpenCodeErrorMessage } from '../utils/openCodeErrorText';
 import { createOpenCodeMessageId } from '../utils/openCodeMessageId';
+import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveModelPref } from '../utils/openCodePrefs';
 import { defaultToolServerWaitMs, OpenCodeV2BotToolServer } from './botToolServer';
-import { checkIsOpenCodeV2Error, type OpenCodeV2Client, type OpenCodeV2ModelInfo } from './client';
+import { checkIsOpenCodeV2Error, type OpenCodeV2Client, type OpenCodeV2ModelInfo, type OpenCodeV2ModelRef } from './client';
+import { getFirstOpenCodeV2CallTokens, getOpenCodeV2ContextUsedTokens } from './contextTokens';
 import { classifyOpenCodeV2Event, type OpenCodeV2BotEvent } from './events';
 import { OpenCodeV2EventStream } from './eventStream';
 import { OpenCodeV2MidTurnWatch } from './midTurnWatch';
+import { buildOpenCodeV2ModelRef, findOpenCodeV2Model, getOpenCodeV2ModelLabel, getOpenCodeV2ModelStamp } from './modelChoice';
 import { createOpenCodeV2Server, OpenCodeV2ServerRefusedError, type OpenCodeV2Connection, type OpenCodeV2Server } from './openCodeV2Server';
 import { getOpenCodeServerCheckLine } from './serverCheck';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
@@ -37,6 +41,9 @@ const openCodeV2Label = 'OpenCode';
 const maxTrackedLineageEntries = 1000;
 /** How deep a sub-agent of a sub-agent is followed back to the topic's session. */
 const maxLineageDepth = 10;
+/** How much of a history is read to find the first call after a compaction, a page at a time. */
+const historyPageSize = 200;
+const maxHistoryMessages = 10_000;
 
 /** A password of an OpenCode server is the bot's business, never the shell's (the other bot secrets are dropped for every child). */
 const serverPasswordVariable = 'OPENCODE_SERVER_PASSWORD';
@@ -79,11 +86,18 @@ interface OpenCodeV2Session {
   environmentServer: string | null;
   /** An interrupt was sent and the turn has not ended yet: a prompt now joins no running turn. */
   isInterrupting: boolean;
+  /** What the next prompt runs on; `null` leaves it to the server. */
+  model: OpenCodeV2ModelRef | null;
+  /** The {@link getOpenCodeV2ModelStamp} of what the server holds for the session. */
+  serverModelStamp: string | null;
+  /** The model of the newest step, and the context size after it. */
+  observedModel: string | null;
+  contextUsedTokens: number | null;
 }
 
-/** `provider/model`, how the bot names a model everywhere. */
-function getModelLabel(model: OpenCodeV2ModelInfo): string {
-  return `${model.providerID}/${model.id}`;
+/** The line `/model` answers for a name the catalog lacks. */
+function getModelNotFoundNotice(model: string): string {
+  return `Model "${model}" not found. Use /model to see available models.`;
 }
 
 export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
@@ -96,6 +110,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private readonly botToolServer: OpenCodeV2BotToolServer;
   /** By `keyToString`. */
   private readonly sessions = new Map<string, OpenCodeV2Session>();
+  /** `provider/model` → the variants it offered when a catalog was last read, for the reads that cannot wait. */
+  private readonly knownVariants = new Map<string, string[]>();
   /** Child session → the session that started it. */
   private readonly parentIds = new Map<string, string>();
   /** Starts and stops of a topic, one at a time. */
@@ -148,10 +164,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       this.startingCount += 1;
       try {
         await this.openEventStream();
+        const model = await this.chooseStartModel(key, workDir);
         // No title: the server names the conversation after its first prompt.
-        const { id } = await client.createSession({ directory: workDir });
+        const { id } = await client.createSession({ directory: workDir, ...(model ? { model } : {}) });
         console.log(`[OpenCode 2] started session ${id} for ${conversation} in ${workDir}`);
-        this.sessions.set(conversation, this.createSession(key, id, workDir));
+        this.sessions.set(conversation, this.createSession(key, id, workDir, model));
       } finally {
         this.startingCount -= 1;
         this.closeEventStreamWhenUnused();
@@ -232,7 +249,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const isIntoRunningTurn = this.checkIsOwnTurnUnderWay(session) && !session.isInterrupting;
     const disarm = options?.isMidTurnAnswerWatched && isIntoRunningTurn ? session.midTurnWatch.arm(messageId) : null;
     session.waitingInputs.set(messageId, 'prompt');
+    const { model } = session;
     this.queueCall(session, async (client) => {
+      if (model && getOpenCodeV2ModelStamp(model) !== session.serverModelStamp) {
+        await client.setModel(session.sessionId, model);
+        session.serverModelStamp = getOpenCodeV2ModelStamp(model);
+      }
       if (this.getServerStamp(client) !== session.environmentServer) await this.setShellEnvironment(client, session);
       await this.botToolServer.ensure(client, session.workDir);
       if (session.isActive) await client.prompt(session.sessionId, { id: messageId, text: input });
@@ -328,7 +350,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   // — Events —
 
-  private createSession(key: SessionKey, sessionId: string, workDir: string): OpenCodeV2Session {
+  private createSession(key: SessionKey, sessionId: string, workDir: string, model: OpenCodeV2ModelRef | null): OpenCodeV2Session {
     const renderer = new OpenCodeV2TurnRenderer({
       workDir,
       emitOutput: (text, meta) => this.emit('output', key, text, meta),
@@ -350,6 +372,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       midTurnWatch: new OpenCodeV2MidTurnWatch(),
       environmentServer: null,
       isInterrupting: false,
+      model,
+      serverModelStamp: model ? getOpenCodeV2ModelStamp(model) : null,
+      observedModel: null,
+      contextUsedTokens: null,
     };
   }
 
@@ -429,7 +455,18 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         session.midTurnWatch.noteDelivered(event.inboxId);
         return;
       case 'stepStarted':
-        if (!isChild) session.midTurnWatch.noteStepStarted(event.assistantMessageId);
+        if (isChild) return;
+        session.midTurnWatch.noteStepStarted(event.assistantMessageId);
+        if (event.model) session.observedModel = getOpenCodeV2ModelLabel(event.model);
+        return;
+      case 'stepEnded':
+        if (!isChild) session.contextUsedTokens = getOpenCodeV2ContextUsedTokens(event.tokens, event.finish) ?? session.contextUsedTokens;
+        session.renderer.handle(event, isChild);
+        return;
+      case 'compactionEnded':
+        // The newest step's figure is the context the compaction replaced.
+        if (!isChild) session.contextUsedTokens = null;
+        session.renderer.handle(event, isChild);
         return;
       case 'permissionAsked':
         this.allowPermission(session, event.sessionId, event.requestId);
@@ -549,18 +586,175 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const { client } = await this.connect();
     const models = await client.listModels(directory);
     // A model from a config file has no type.
-    return models.filter((model) => model.enabled && (model.type ?? 'chat') === 'chat');
+    const chat = models.filter((model) => model.enabled && (model.type ?? 'chat') === 'chat');
+    for (const model of chat) this.knownVariants.set(getOpenCodeV2ModelLabel(model), model.variants.map((variant) => variant.id));
+    return chat;
   }
 
   async getAvailableModels(workDir?: string): Promise<string[]> {
     const models = await this.listEnabledChatModels(workDir);
-    return models.map(getModelLabel);
+    return models.map(getOpenCodeV2ModelLabel);
   }
 
   async getCatalogModelVariants(model: string): Promise<string[]> {
     const models = await this.listEnabledChatModels();
-    const found = models.find((entry) => getModelLabel(entry) === model);
+    const found = models.find((entry) => getOpenCodeV2ModelLabel(entry) === model);
     return found?.variants.map((variant) => variant.id) ?? [];
+  }
+
+  // — The topic's model and effort —
+
+  /**
+   * What a session of the folder would run for the topic: its `/model` pick, else the server's default. `unlistedPick` names a
+   * pick the folder's catalog does not have (any more).
+   */
+  private async findNextModel(key: SessionKey, directory: string | undefined): Promise<{ model: OpenCodeV2ModelInfo | null; unlistedPick: string | null }> {
+    const models = await this.listEnabledChatModels(directory);
+    const saved = loadSavedModel(key);
+    const label = saved ? `${saved.providerID}/${saved.modelID}` : null;
+    const picked = label === null ? null : findOpenCodeV2Model(label, models);
+    if (picked) return { model: picked, unlistedPick: null };
+    const { client } = await this.connect();
+    return { model: await client.getDefaultModel(directory), unlistedPick: label };
+  }
+
+  /** The model a new session is created on. A failed read leaves it to the server: the start goes on. */
+  private async chooseStartModel(key: SessionKey, directory: string): Promise<OpenCodeV2ModelRef | null> {
+    try {
+      const { model, unlistedPick } = await this.findNextModel(key, directory);
+      if (unlistedPick !== null) this.emit('output', key, getModelNotFoundNotice(unlistedPick));
+      return model ? buildOpenCodeV2ModelRef(model, loadSavedEffort(key)) : null;
+    } catch (error) {
+      console.warn(`[OpenCode 2] the model of ${keyToString(key)} could not be chosen:`, error instanceof Error ? error.message : error);
+      return null;
+    }
+  }
+
+  /** `provider/model` of the live session, else of the next one; `null` when the server cannot tell. */
+  async getProspectiveModelLabel(key: SessionKey): Promise<string | null> {
+    const session = this.sessions.get(keyToString(key));
+    if (session?.model) return getOpenCodeV2ModelLabel(session.model);
+    try {
+      const { model } = await this.findNextModel(key, session?.workDir);
+      return model ? getOpenCodeV2ModelLabel(model) : null;
+    } catch (error) {
+      console.warn(`[OpenCode 2] the next model of ${keyToString(key)} could not be read:`, error instanceof Error ? error.message : error);
+      return null;
+    }
+  }
+
+  getCurrentModel(key: SessionKey): string | null {
+    const session = this.sessions.get(keyToString(key));
+    if (session) return session.model ? getOpenCodeV2ModelLabel(session.model) : session.observedModel;
+    const saved = loadSavedModel(key);
+    return saved ? `${saved.providerID}/${saved.modelID}` : null;
+  }
+
+  async setModel(key: SessionKey, modelId: string): Promise<string | null> {
+    const session = this.sessions.get(keyToString(key));
+    const found = findOpenCodeV2Model(modelId, await this.listEnabledChatModels(session?.workDir));
+    if (!found) return getModelNotFoundNotice(modelId);
+    const label = getOpenCodeV2ModelLabel(found);
+    saveModelPref(key, label);
+    const pick = loadSavedEffort(key);
+    const isPickLost = pick !== null && !found.variants.some((variant) => variant.id === pick);
+    if (isPickLost) {
+      clearEffortPref(key);
+      this.emit('output', key, t('effort.cleared_on_model_switch', { level: pick, model: label }));
+    }
+    if (session) session.model = buildOpenCodeV2ModelRef(found, isPickLost ? null : pick);
+    console.log(`[OpenCode 2] the model of ${keyToString(key)} is ${label}`);
+    return null;
+  }
+
+  getEffort(key: SessionKey): string | null {
+    const model = this.sessions.get(keyToString(key))?.model;
+    return model ? model.variant ?? null : loadSavedEffort(key);
+  }
+
+  getOwnEffort(key: SessionKey): string | null {
+    return loadSavedEffort(key);
+  }
+
+  getEffortState(key: SessionKey): EffortState | null {
+    const session = this.sessions.get(keyToString(key));
+    const saved = loadSavedModel(key);
+    const label = session?.model ? getOpenCodeV2ModelLabel(session.model) : saved ? `${saved.providerID}/${saved.modelID}` : null;
+    const variants = label === null ? null : this.knownVariants.get(label) ?? null;
+    if (variants !== null && variants.length === 0) return null;
+    const defaultLevel = getInstanceDefaultEffort();
+    return {
+      running: session?.model?.variant ?? null,
+      nextStart: loadSavedEffort(key) ?? clampEffortToAvailable(defaultLevel, variants ?? []) ?? defaultLevel,
+    };
+  }
+
+  async getAvailableEffortLevels(key: SessionKey): Promise<string[]> {
+    const label = await this.getProspectiveModelLabel(key);
+    if (label === null) return [];
+    const models = await this.listEnabledChatModels(this.sessions.get(keyToString(key))?.workDir);
+    return models.find((model) => getOpenCodeV2ModelLabel(model) === label)?.variants.map((variant) => variant.id) ?? [];
+  }
+
+  async setEffort(key: SessionKey, level: string): Promise<EffortSetOutcome> {
+    const available = await this.getAvailableEffortLevels(key);
+    if (available.length === 0) {
+      return { status: 'refused', reason: t('effort.not_supported', { model: await this.getProspectiveModelLabel(key) ?? '?' }) };
+    }
+    if (!available.includes(level)) return { status: 'refused', reason: t('effort.invalid_level', { level, valid: available.join(', ') }) };
+    saveEffortPref(key, level);
+    const session = this.sessions.get(keyToString(key));
+    if (session?.model) session.model = { ...session.model, variant: level };
+    return { status: 'applied' };
+  }
+
+  async clearEffort(key: SessionKey): Promise<void> {
+    clearEffortPref(key);
+    const session = this.sessions.get(keyToString(key));
+    if (!session?.model) return;
+    const levels = await this.getAvailableEffortLevels(key);
+    const variant = clampEffortToAvailable(getInstanceDefaultEffort(), levels);
+    const { providerID, id } = session.model;
+    session.model = { providerID, id, ...(variant === null ? {} : { variant }) };
+  }
+
+  // — The context's size —
+
+  async getRuntimeInfo(key: SessionKey): Promise<AgentRuntimeInfo> {
+    const session = this.sessions.get(keyToString(key));
+    if (!session) return { version: null, model: null, contextWindowTokens: null, contextUsedTokens: null };
+    const { sessionId, observedModel, contextUsedTokens } = session;
+    // `/status` never throws: what cannot be read is unknown.
+    const read = async <TResult>(call: (client: OpenCodeV2Client) => Promise<TResult>): Promise<TResult | null> => {
+      try {
+        const { client } = await this.connect();
+        return await call(client);
+      } catch (error) {
+        console.warn(`[OpenCode 2] the figures of ${keyToString(key)} could not be read:`, error instanceof Error ? error.message : error);
+        return null;
+      }
+    };
+    const [info, usage] = await Promise.all([
+      read((client) => client.getInfo()),
+      observedModel === null ? null : read((client) => client.getContextUsage(sessionId)),
+    ]);
+    return { version: info?.version ?? null, model: observedModel, contextWindowTokens: usage?.window.limit || null, contextUsedTokens };
+  }
+
+  async getContextUsedTokens(key: SessionKey): Promise<number | null> {
+    return this.sessions.get(keyToString(key))?.contextUsedTokens ?? null;
+  }
+
+  async getFirstCallContextTokens(key: SessionKey): Promise<number | null> {
+    const session = this.sessions.get(keyToString(key));
+    if (!session) return null;
+    try {
+      const { client } = await this.connect();
+      return getFirstOpenCodeV2CallTokens(await client.listMessages(session.sessionId, { limit: historyPageSize }, maxHistoryMessages));
+    } catch (error) {
+      console.warn(`[OpenCode 2] reading the first call's context of ${keyToString(key)} failed:`, error instanceof Error ? error.message : error);
+      return null;
+    }
   }
 
   async replaceMislaunchedServer(): Promise<void> {

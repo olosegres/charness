@@ -18,6 +18,9 @@ Built, on an instance with the activation file:
 - A message sent into a running turn that the agent answers only in plain text gets the same one reminder as on OpenCode 1.
 - The agent's shell (and a sub-agent's) sees the person's own `XDG_*` and `TMPDIR`, not the server's, and no server password.
 - With «Bot skills» on, the agent has the bot's skills.
+- `/model` and `/effort` work as on OpenCode 1, before a start too, and apply from the next message; a pick holds across the move.
+  A name the folder's list lacks is refused, and a saved pick that left the list gives way to the default with one line.
+- `/status` shows the model of the last answer, its window and how full it is; the idle compaction gets the same figures.
 - The server restarts and no longer has the conversation: one line says so, and the next prompt starts a new one.
 - A resume of a saved conversation and `/sessions` say «OpenCode: not built yet, part 2». The saved conversation is kept, never
   replaced by a fresh one.
@@ -49,6 +52,8 @@ Modules ready for the next parts, not wired yet:
 | `turnRenderer.ts` | One topic's events → `output`, `status`, `thinking`, `toolResult`; batched and worded as OpenCode 1 (`../utils/openCodeRenderRules.ts`, `../utils/openCodeErrorText.ts`). |
 | `botToolServer.ts` | The bot's tool server in a folder, looked at before every prompt. |
 | `midTurnWatch.ts` | Whether a message that joined a running turn was answered with a send tool. |
+| `modelChoice.ts` | Which model and effort (variant) a session runs; picks are `../utils/openCodePrefs.ts`, shared with OpenCode 1. |
+| `contextTokens.ts` | The context figures, from a step and from the history; the sums are `../utils/openCodeTokens.ts`. |
 | `openCodeV2Server.ts` | The server's binary, store, environment and life: start, adopt, replace, crash restart, `externalUrl` (checked, never started). Its file header has the paths. |
 | `client.ts` | The `/api/*` client. |
 
@@ -92,3 +97,8 @@ Modules ready for the next parts, not wired yet:
 - `PUT /api/session/:id/environment {variables}` replaces the environment of the session's shell commands; the server keeps it in
   memory only.
 - A folder's skills load on its first request, like its catalog.
+- A session keeps one model and variant: given at create, changed by `POST …/model`, used from its next model call, kept over a
+  restart. The server takes any name. A choice without a variant is stored as `default`.
+- A model with no efforts configured gets the server's own list (`none` … `xhigh` for an OpenAI-shaped provider).
+- `GET /api/model/default` (of a folder) is what a session without a model runs.
+- `GET /api/experimental/session/:id/context/usage` → the model's window (`window.limit`).

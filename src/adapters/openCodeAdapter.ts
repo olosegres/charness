@@ -1,8 +1,6 @@
 import { EventEmitter } from 'events';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import * as fs from 'fs';
-import * as path from 'path';
 import type { AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionResult, DisplayPrefsReader, DisplayVerbosityMode, EffortSetOutcome, EffortState, OpenCodePendingQuestion, OpenCodeQuestion, ReattachRecap, RecentTurn, ResolvedThreadDisplayPrefs, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, ToolResultEvent } from '../types';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
@@ -85,142 +83,16 @@ import {
   parseProviderAuthMethods,
   type OpenCodeAuthMethod,
 } from '../utils/openCodeAuthLogin';
-import { checkMayWriteAt, dataDirFs } from '../dataDirFs';
 import { getOpenCodeErrorLogText, getOpenCodeErrorMessage } from '../utils/openCodeErrorText';
+import { findModelByQuery } from '../utils/openCodeModelQuery';
+import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveModelPref } from '../utils/openCodePrefs';
+import { checkIsOpenCodePendingContextPlaceholder, checkIsOpenCodeTokenCount, getOpenCodeCallInputTokens, getOpenCodeContextUsedTokens } from '../utils/openCodeTokens';
 import { buildOpenCodeToolStatusText, reasoningLiveEmitMs, sseOutputBatchMs, statusDebounceMs } from '../utils/openCodeRenderRules';
 
 export { getOpenCodeErrorLogText, getOpenCodeErrorMessage, openCodeErrorMessageMaxLength } from '../utils/openCodeErrorText';
+export { listSavedOpenCodeModelPicks } from '../utils/openCodePrefs';
 
 const execFileAsync = promisify(execFile);
-
-/**
- * Persist per-thread model selection so it survives bot restarts.
- * Stored in `DATA_DIR` (resolved via `resolveDataDir()` for parity with
- * `state.json` and the Claude adapter) as a JSON map keyed by serialised
- * `SessionKey`: `{ "<chatId>:<threadId>": "provider/model" }` (plan §10.3, D22).
- *
- * Audit S3 / #9: previous fallback chain `DATA_DIR || HOME || /tmp` drifted
- * from `state.ts:resolveDataDir`, which uses `~/.charness` when
- * `DATA_DIR` is unset. Two bots on one host sharing a Linux user would have
- * stored prefs in `$HOME/.opencode-model-prefs.json` and silently collided.
- *
- * Older versions of the bot used `{ "<userId>": "provider/model" }`. Those
- * entries are silently ignored after the 2.0 upgrade — users can re-select
- * their model via `/model`; we deliberately don't try to migrate (one of two
- * adapters, easy to recover, not worth the migration complexity).
- */
-const modelStateFile = path.join(resolveDataDir(), '.opencode-model-prefs.json');
-
-function loadSavedModel(key: SessionKey): { providerID: string; modelID: string } | null {
-  try {
-    if (!fs.existsSync(modelStateFile)) return null;
-    const data = JSON.parse(fs.readFileSync(modelStateFile, 'utf-8'));
-    const saved = data[keyToString(key)] as string | undefined;
-    if (!saved) return null;
-    const idx = saved.indexOf('/');
-    if (idx <= 0) return null;
-    return { providerID: saved.slice(0, idx), modelID: saved.slice(idx + 1) };
-  } catch (e) {
-    // Audit S15: surface and archive a corrupt prefs file so the next
-    // save can start clean; previous silent return left users wondering
-    // why /model selections didn't stick across restarts.
-    console.error(`[OpenCode] loadSavedModel failed:`, e instanceof Error ? e.message : e);
-    if (fs.existsSync(modelStateFile) && checkMayWriteAt(modelStateFile)) {
-      const ts = new Date().toISOString().replace(/[:.]/g, '-');
-      try { dataDirFs.renameSync(modelStateFile, `${modelStateFile}.corrupted-${ts}`); }
-      catch (re) { console.warn(`[OpenCode] archive of corrupt prefs failed:`, re); }
-    }
-    return null;
-  }
-}
-
-/**
- * @description Every topic's saved `provider/model` pick (`/model`) with the topic's key string (`keyToString`), most recently
- * written last — the «recently used» hint the fallback-chain draft (`utils/fallbackChain.ts`) reads; the caller pairs each with
- * the login the topic runs on. Legacy numeric-user entries and malformed values are skipped; an unreadable file is an empty list.
- */
-export function listSavedOpenCodeModelPicks(): Array<{ keyString: string; label: string }> {
-  try {
-    if (!fs.existsSync(modelStateFile)) return [];
-    const data = JSON.parse(fs.readFileSync(modelStateFile, 'utf-8')) as Record<string, unknown>;
-    return Object.entries(data).flatMap(([keyString, label]) => (keyString.includes(':') && typeof label === 'string' && label.indexOf('/') > 0 ? [{ keyString, label }] : []));
-  } catch {
-    return [];
-  }
-}
-
-function saveModelPref(key: SessionKey, label: string): void {
-  try {
-    let data: Record<string, string> = {};
-    if (fs.existsSync(modelStateFile)) {
-      data = JSON.parse(fs.readFileSync(modelStateFile, 'utf-8'));
-    }
-    data[keyToString(key)] = label;
-    if (!checkMayWriteAt(modelStateFile)) return;
-    dataDirFs.writeFileSync(modelStateFile, JSON.stringify(data, null, 2));
-  } catch (e) {
-    console.error(`[OpenCode] Failed to save model pref:`, e instanceof Error ? e.message : e);
-  }
-}
-
-/**
- * @description Per-thread OpenCode effort (variant) selection. Plan
- * 2026-05-30-effort-command, D6 — mirrors the model-prefs pattern above
- * exactly: same DATA_DIR placement, same `{ "<chatId>:<threadId>": "<level>" }`
- * shape, same corrupt-file archive behaviour.
- *
- * Effort is applied **per-prompt** by `sendPromptAsync` as the model
- * `variant` on the prompt body. Persisting it here means the choice
- * survives bot restarts and re-attached SSE sessions.
- */
-const effortStateFile = path.join(resolveDataDir(), '.opencode-effort-prefs.json');
-
-function loadEffortPrefs(): Record<string, string> {
-  try {
-    if (!fs.existsSync(effortStateFile)) return {};
-    const raw = fs.readFileSync(effortStateFile, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, string>)
-      : {};
-  } catch (e) {
-    console.error(`[OpenCode] loadEffortPrefs failed:`, e instanceof Error ? e.message : e);
-    if (fs.existsSync(effortStateFile) && checkMayWriteAt(effortStateFile)) {
-      const ts = new Date().toISOString().replace(/[:.]/g, '-');
-      try { dataDirFs.renameSync(effortStateFile, `${effortStateFile}.corrupted-${ts}`); }
-      catch (re) { console.warn(`[OpenCode] archive of corrupt effort prefs failed:`, re); }
-    }
-    return {};
-  }
-}
-
-function loadSavedEffort(key: SessionKey): string | null {
-  const prefs = loadEffortPrefs();
-  return prefs[keyToString(key)] ?? null;
-}
-
-function saveEffortPref(key: SessionKey, level: string): void {
-  try {
-    const data = loadEffortPrefs();
-    data[keyToString(key)] = level;
-    if (!checkMayWriteAt(effortStateFile)) return;
-    dataDirFs.writeFileSync(effortStateFile, JSON.stringify(data, null, 2));
-  } catch (e) {
-    console.error(`[OpenCode] Failed to save effort pref:`, e instanceof Error ? e.message : e);
-  }
-}
-
-function clearEffortPref(key: SessionKey): void {
-  try {
-    const data = loadEffortPrefs();
-    if (!(keyToString(key) in data)) return;
-    delete data[keyToString(key)];
-    if (!checkMayWriteAt(effortStateFile)) return;
-    dataDirFs.writeFileSync(effortStateFile, JSON.stringify(data, null, 2));
-  } catch (e) {
-    console.error(`[OpenCode] Failed to clear effort pref:`, e instanceof Error ? e.message : e);
-  }
-}
 
 interface OpenCodeModelOverride {
   providerID: string;
@@ -1231,38 +1103,6 @@ export function buildPromptBody(
   return body;
 }
 
-function checkIsOpenCodeTokenCount(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && Number.isInteger(value) && value >= 0;
-}
-
-/** What a message's model call SAW as its context — input and both cache counters, not the output it wrote; `null` for a malformed usage. */
-function getOpenCodeCallInputTokens(usage: unknown): number | null {
-  if (!checkIsRecord(usage) || !checkIsOpenCodeTokenCount(usage.input)) return null;
-  const cache = usage.cache;
-  if (cache !== undefined && !checkIsRecord(cache)) return null;
-  const cacheReadTokens = cache?.read;
-  const cacheWriteTokens = cache?.write;
-  if (
-    (cacheReadTokens !== undefined && !checkIsOpenCodeTokenCount(cacheReadTokens)) ||
-    (cacheWriteTokens !== undefined && !checkIsOpenCodeTokenCount(cacheWriteTokens))
-  ) {
-    return null;
-  }
-  return usage.input + (cacheReadTokens ?? 0) + (cacheWriteTokens ?? 0);
-}
-
-function getOpenCodeContextUsedTokens(usage: unknown): number | null {
-  const callInputTokens = getOpenCodeCallInputTokens(usage);
-  if (callInputTokens === null || !checkIsRecord(usage)) return null;
-  const outputTokens = usage.output;
-  if (outputTokens !== undefined && !checkIsOpenCodeTokenCount(outputTokens)) return null;
-  return callInputTokens + (outputTokens ?? 0);
-}
-
-function checkIsOpenCodePendingContextPlaceholder(finish: unknown, contextUsedTokens: number): boolean {
-  return contextUsedTokens === 0 && (typeof finish !== 'string' || !finish.trim());
-}
-
 function getOpenCodeRuntimeModel(providerID: unknown, modelID: unknown): OpenCodeModelOverride | null {
   if (
     typeof providerID !== 'string' ||
@@ -1571,31 +1411,6 @@ async function fetchAvailableModels(profile?: OpenCodeProfile): Promise<string[]
     console.log(`[OpenCode] Failed to fetch models:`, e instanceof Error ? e.message : e);
     return profile ? [] : cachedModels || [];
   }
-}
-
-/**
- * @description Find model by partial match in available models.
- * Searches for models containing the query string (case-insensitive).
- */
-function findModelByQuery(query: string, models: string[]): string | null {
-  const normalized = query.toLowerCase().trim().replace(/\s+/g, '-');
-  
-  // Exact match first
-  const exact = models.find(m => m.toLowerCase() === normalized);
-  if (exact) return exact;
-  
-  // Match by model name part (after /)
-  const byModelName = models.find(m => {
-    const modelPart = m.split('/').slice(1).join('/').toLowerCase();
-    return modelPart === normalized || modelPart.includes(normalized);
-  });
-  if (byModelName) return byModelName;
-  
-  // Fuzzy match - contains query anywhere
-  const fuzzy = models.find(m => m.toLowerCase().includes(normalized));
-  if (fuzzy) return fuzzy;
-  
-  return null;
 }
 
 /**
