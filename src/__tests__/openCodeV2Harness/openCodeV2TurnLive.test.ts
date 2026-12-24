@@ -1,11 +1,17 @@
 /**
  * @description Turns of the bot's OpenCode 2 backend (`openCodeV2/openCodeV2Adapter.ts`) on the REAL pinned binary, reached as an
  * operator's own server: the topic gets the thinking, the text, the tool lines and results (a failed tool and a non-zero exit too)
- * and nothing twice; a permission the server asks is allowed and the tool runs; a provider error the server retries posts nothing
- * and a refused request posts one error line; an interrupt ends the turn without a line; two topics of one folder each get only
- * their own; a sub-agent keeps the topic busy and its text shows under `/subagent full`; an answer under way goes on after a
+ * and nothing twice; a permission the server asks is allowed and the tool runs; a provider error the server retries posts one notice
+ * and a refused request one error line; an interrupt ends the turn without a line; two topics of one folder each get only
+ * their own; a sub-agent's text shows under `/subagent full`; an answer under way goes on after a
  * dropped stream with no word lost or twice, also when the provider then breaks it off, and is posted whole again by a restarted
  * bot; a turn that ends while a reconnect is being read stays ended.
+ *
+ * Nothing sent or answered is lost: an answer written while the stream was down is posted once; messages sent during a turn and a
+ * POST sent twice run once; after a crash and after a restart of the server the cut reply is told lost once and the waiting
+ * message runs once; a taken message id is replaced; Esc and `/c` leave a waiting message unrun until the next one. Sub-agents:
+ * one that runs on keeps the topic working and its report's turn is shown; Esc stops two with the conversation; one outlives a
+ * message sent during a provider retry; one that dies with its server is lost work, once.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -17,11 +23,16 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { OpenCodeV2Client } from '../../openCodeV2/client';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
+import { OpenCodeV2PromptStore } from '../../openCodeV2/promptStore';
+import { t } from '../../i18n';
 import type { OutboundHints } from '../../platform/outbound';
 import type { SessionKey } from '../../sessionKey';
-import type { DisplayVerbosityMode, ThinkingEvent, ToolResultEvent } from '../../types';
+import type { AgentApiErrorClass, DisplayVerbosityMode, ThinkingEvent, ToolResultEvent } from '../../types';
 import { getDefaultDisplayPrefs } from '../../utils/displayVerbosity';
+import { createOpenCodeMessageId } from '../../utils/openCodeMessageId';
+import { getTestDataDir } from '../testOwnedDirectory';
 import { resolveOpenCodeV2Binary } from './binary';
+import { getInputTexts, startScriptedModel, type CapturedModelRequest, type ScriptedModelServer, type ScriptedTurn } from './scriptedModel';
 import { startOpenCodeV2Server, type OpenCodeV2Server } from './server';
 
 const binary = resolveOpenCodeV2Binary();
@@ -38,12 +49,17 @@ interface TopicRecord {
   thinking: ThinkingEvent[];
   toolResults: ToolResultEvent[];
   errors: string[];
+  /** Turns the adapter reported as failed or unanswered. */
+  failures: Array<AgentApiErrorClass | 'noResponse'>;
 }
 
 describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.skipReason, timeout: 15 * 60_000 }, () => {
   const key = { platform: 'telegram', space: '-1001111111111', thread: '7' } as const;
   const otherKey = { platform: 'telegram', space: '-1001111111111', thread: '8' } as const;
   let server: OpenCodeV2Server;
+  let model: ScriptedModelServer;
+  /** A test's own answers, by what each request carries; `undefined` leaves a request to the queue. */
+  let respond: ((request: CapturedModelRequest) => ScriptedTurn | undefined) | null = null;
   let adapter: OpenCodeV2Adapter;
   let folder: string;
   let subagentMode: DisplayVerbosityMode;
@@ -53,7 +69,7 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
   const topic = (of: SessionKey = key): TopicRecord => {
     let record = topics.get(of.thread);
     if (!record) {
-      record = { outputs: [], statuses: [], thinking: [], toolResults: [], errors: [] };
+      record = { outputs: [], statuses: [], thinking: [], toolResults: [], errors: [], failures: [] };
       topics.set(of.thread, record);
     }
     return record;
@@ -87,14 +103,18 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     created.on('thinking', (of: SessionKey, event: ThinkingEvent) => record(of, (seen) => seen.thinking.push(event)));
     created.on('toolResult', (of: SessionKey, event: ToolResultEvent) => record(of, (seen) => seen.toolResults.push(event)));
     created.on('error', (of: SessionKey, error: Error) => record(of, (seen) => seen.errors.push(error.message)));
+    created.on('apiError', (of: SessionKey, error: AgentApiErrorClass) => record(of, (seen) => seen.failures.push(error)));
+    created.on('noResponse', (of: SessionKey) => record(of, (seen) => seen.failures.push('noResponse')));
     return created;
   }
 
   before(async () => {
+    model = await startScriptedModel({ respond: (request) => respond?.(request) });
     // The binary asks for nothing by default; one rule that asks proves the answer.
     server = await startOpenCodeV2Server({
       binaryPath: binary.binaryPath ?? '',
       config: { permissions: [{ action: 'external_directory', resource: '*', effect: 'ask' }] },
+      model,
     });
     folder = server.projects[0];
     fs.writeFileSync(path.join(folder, 'a.txt'), 'the content of a\n');
@@ -109,10 +129,13 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     }
     adapters.splice(0, adapters.length, adapter);
     topics.clear();
+    respond = null;
+    server.model.releaseHanging();
   });
 
   after(async () => {
     await server?.stop();
+    await model?.close();
   });
 
   async function start(of: SessionKey = key): Promise<void> {
@@ -170,7 +193,7 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     assert.deepEqual(texts(), ['Read outside.']);
   });
 
-  test('a retried provider error posts nothing; a refused request posts one error line', async () => {
+  test('a retried provider error posts one notice; a refused request posts one error line', async () => {
     await start();
     server.model.enqueue(
       { kind: 'error', status: 500, body: { error: { message: 'boom', type: 'server_error' } } },
@@ -178,12 +201,12 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     );
     adapter.sendInput(key, 'retry please');
     await waitForTurnEnd();
-    assert.deepEqual(texts(), ['after the retry']);
+    assert.deepEqual(texts(), [t('apiRetry.openCodeRetryNotice', { minutes: 1, attempt: 1, detail: ': boom' }), 'after the retry']);
     server.model.enqueue({ kind: 'error', status: 400, body: { error: { message: 'bad request here', type: 'invalid_request_error' } } });
     adapter.sendInput(key, 'refused please');
     await waitForTurnEnd();
-    assert.equal(texts().length, 2);
-    assert.match(texts()[1], /^OpenCode error: .*bad request here/);
+    assert.equal(texts().length, 3);
+    assert.match(texts()[2], /^OpenCode error: .*bad request here/);
   });
 
   test('an interrupt ends the turn with no error line, and the next prompt runs', async () => {
@@ -285,7 +308,7 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     assert.deepEqual(texts(otherKey), ['answer of the second']);
   });
 
-  test('a sub-agent keeps the topic busy, and its text shows under /subagent full', async () => {
+  test('a sub-agent\'s text shows under /subagent full', async () => {
     await start();
     subagentMode = 'full';
     // The sub-agent runs beside the turn that started it: the model answers by what each request carries.
@@ -301,4 +324,270 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     assert.deepEqual(texts(), texts().map(() => 'the same words for whoever asks'));
     assert.ok(topic().outputs.some((output) => !output.meta.isSubagent), 'the parent\'s own answer');
   });
+
+  // — Nothing is lost —
+
+  const restartedNotice = () => t('openCodeServer.restartedSessionRestoredNotice');
+  const countOf = (all: string[], text: string) => all.filter((entry) => entry === text).length;
+  const primaryCalls = () => server.model.requests.filter((request) => request.kind === 'primary');
+  /** How many times a text of the person stands in one model call. */
+  const countInCall = (request: CapturedModelRequest | undefined, text: string) =>
+    (request?.body.input ?? []).flatMap(getInputTexts).filter((entry) => entry.includes(text)).length;
+  const getSavedRecords = () => new OpenCodeV2PromptStore(getTestDataDir()).load(key).records;
+
+  async function checkIsServerRunningSomething(): Promise<boolean> {
+    const active = await server.request<{ data: Record<string, unknown> }>('GET', '/api/session/active');
+    return Object.keys(active.json?.data ?? {}).length > 0;
+  }
+
+  async function waitForIdleServer(): Promise<void> {
+    const deadline = Date.now() + turnTimeoutMs;
+    while (await checkIsServerRunningSomething()) {
+      if (Date.now() > deadline) assert.fail('the server never went idle');
+      await sleep(waitStepMs);
+    }
+  }
+
+  /** Start a turn that stays on the model until released. */
+  async function startHanging(text: string): Promise<string> {
+    server.model.enqueue({ kind: 'hang', text: 'working on it ' });
+    adapter.sendInput(key, text);
+    await waitUntil(() => server.model.hangingCount() === 1 && texts().length > 0, 'the turn is on the model');
+    return adapter.getOpenCodeSessionId(key) ?? '';
+  }
+
+  /** Send a message into the running turn: it waits in the server's inbox for the turn's next step. */
+  async function sendWaiting(sessionId: string, text: string): Promise<void> {
+    adapter.sendInput(key, text);
+    const deadline = Date.now() + turnTimeoutMs;
+    let isWaiting = false;
+    while (!isWaiting) {
+      if (Date.now() > deadline) assert.fail(`«${text}» never reached the inbox`);
+      await sleep(waitStepMs);
+      const inbox = await server.request<{ data: Array<{ payload?: { text?: string } }> }>('GET', `/api/session/${sessionId}/inbox`);
+      isWaiting = inbox.json?.data.some((item) => item.payload?.text === text) ?? false;
+    }
+  }
+
+  test('an answer written while the stream was down is posted when it is back, once', async (context) => {
+    await start();
+    server.model.enqueue({ kind: 'toolCall', name: 'read', input: { path: 'a.txt' }, thinkingMs: 2_000 }, { kind: 'text', text: 'written in the gap' });
+    const callsBefore = primaryCalls().length;
+    adapter.sendInput(key, 'while you are away');
+    await waitUntil(() => primaryCalls().length > callsBefore, 'the model is asked');
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The bot cannot reach the server again until the turn is over.
+    const botServer = adapter['server'];
+    const ensure = botServer.ensure.bind(botServer);
+    context.mock.method(botServer, 'ensure', async () => {
+      await held;
+      return ensure();
+    });
+    adapter['eventStream']?.['controller']?.abort();
+    await waitForIdleServer();
+    assert.deepEqual(texts(), []);
+    release();
+    await waitUntil(() => texts().includes('written in the gap'), 'the missed answer');
+    await sleep(quietMs);
+    assert.deepEqual(texts(), ['written in the gap']);
+    assert.deepEqual(getSavedRecords(), []);
+    assert.equal(adapter.checkIsBusy(key), false);
+  });
+
+  test('two messages sent during one turn are each taken in once', async () => {
+    await start();
+    const sessionId = await startHanging('the first');
+    await sendWaiting(sessionId, 'the second');
+    await sendWaiting(sessionId, 'the third');
+    server.model.enqueue({ kind: 'text', text: 'all three' });
+    server.model.releaseHanging();
+    await waitForTurnEnd();
+    const last = primaryCalls().at(-1);
+    for (const text of ['the first', 'the second', 'the third']) assert.equal(countInCall(last, text), 1, text);
+    assert.deepEqual(getSavedRecords(), []);
+    assert.deepEqual(topic().failures, []);
+  });
+
+  test('a prompt posted twice, as after a lost answer, runs once', async (context) => {
+    await start();
+    const { prompt } = OpenCodeV2Client.prototype;
+    context.mock.method(OpenCodeV2Client.prototype, 'prompt', async function postTwice(this: OpenCodeV2Client, ...args: Parameters<typeof prompt>) {
+      await prompt.apply(this, args);
+      return prompt.apply(this, args);
+    });
+    server.model.enqueue({ kind: 'text', text: 'once' });
+    const callsBefore = primaryCalls().length;
+    adapter.sendInput(key, 'say it once');
+    await waitForTurnEnd();
+    await sleep(quietMs);
+    assert.equal(primaryCalls().length - callsBefore, 1);
+    assert.equal(countInCall(primaryCalls().at(-1), 'say it once'), 1);
+    assert.deepEqual(texts(), ['once']);
+  });
+
+  for (const death of ['kill', 'restart'] as const) {
+    test(`the server ${death === 'kill' ? 'is killed' : 'is stopped'} in a turn with a message waiting: the reply is told lost once, the message runs once`, async () => {
+      await start();
+      const sessionId = await startHanging('cut off');
+      await sendWaiting(sessionId, 'still to do');
+      const callsBefore = primaryCalls().length;
+      server.model.enqueue({ kind: 'text', text: 'done after the restart' });
+      if (death === 'kill') await server.kill();
+      await server.restart();
+      await waitUntil(() => texts().includes('done after the restart'), 'the waiting message runs');
+      await waitForTurnEnd();
+      assert.equal(countOf(texts(), restartedNotice()), 1, JSON.stringify(texts()));
+      assert.equal(primaryCalls().length - callsBefore, 1, 'the cut turn is not run again');
+      assert.equal(countInCall(primaryCalls().at(-1), 'still to do'), 1);
+      assert.deepEqual(getSavedRecords(), []);
+    });
+  }
+
+  test('a bot that restarts after the turn ended does not run it again', async () => {
+    await start();
+    const callsBefore = primaryCalls().length;
+    const sessionId = await startHanging('finish this');
+    // The old bot hears nothing more; the turn ends while there is none.
+    adapter['eventStream']?.close();
+    server.model.releaseHanging();
+    await waitForIdleServer();
+    assert.equal(getSavedRecords().length, 1, 'the prompt is still on the books');
+    adapter = createAdapter();
+    await adapter.resumeSession(key, folder, sessionId);
+    await sleep(quietMs);
+    assert.equal(primaryCalls().length - callsBefore, 1);
+    assert.deepEqual(getSavedRecords(), []);
+  });
+
+  test('a saved prompt whose id another conversation holds goes out once under a new one', async () => {
+    await start();
+    await start(otherKey);
+    const sessionId = adapter.getOpenCodeSessionId(key) ?? '';
+    const otherSessionId = adapter.getOpenCodeSessionId(otherKey) ?? '';
+    await adapter.stopSessionAndWait(key);
+    const messageId = createOpenCodeMessageId(null);
+    await server.request('POST', `/api/session/${otherSessionId}/prompt`, { id: messageId, text: 'someone else\'s', resume: false });
+    new OpenCodeV2PromptStore(getTestDataDir()).save(key, { records: [{ sessionId, messageId, text: 'my own words', isParked: false, isNote: false }], runningChildren: [] });
+    server.model.enqueue({ kind: 'text', text: 'heard you' });
+    const callsBefore = primaryCalls().length;
+    await adapter.resumeSession(key, folder, sessionId);
+    await waitUntil(() => texts().includes('heard you'), 'the answer');
+    await waitForTurnEnd();
+    assert.equal(primaryCalls().length - callsBefore, 1);
+    assert.equal(countInCall(primaryCalls().at(-1), 'my own words'), 1);
+    assert.equal(countInCall(primaryCalls().at(-1), 'someone else'), 0);
+  });
+
+  for (const stop of ['Esc', '/c'] as const) {
+    test(`${stop} with a message waiting: it does not run, also after a bot restart, and the next message takes it along`, async () => {
+      await start();
+      const sessionId = await startHanging('long work');
+      await sendWaiting(sessionId, 'left waiting');
+      const callsBefore = primaryCalls().length;
+      if (stop === 'Esc') adapter.sendEscape(key);
+      else adapter.sendSignal(key, 'SIGINT');
+      await waitForTurnEnd();
+      await waitForIdleServer();
+      assert.equal(primaryCalls().length, callsBefore);
+      assert.equal(adapter.checkIsWorking(key), false);
+      adapter = createAdapter();
+      await adapter.resumeSession(key, folder, sessionId);
+      await sleep(quietMs);
+      assert.equal(primaryCalls().length, callsBefore);
+      assert.equal(adapter.checkIsBusy(key), false);
+      server.model.enqueue({ kind: 'text', text: 'both now' });
+      adapter.sendInput(key, 'and now');
+      await waitForTurnEnd();
+      assert.equal(countInCall(primaryCalls().at(-1), 'left waiting'), 1);
+      assert.equal(countInCall(primaryCalls().at(-1), 'and now'), 1);
+    });
+  }
+
+  // — Sub-agents —
+
+  const delegate = (job: string): ScriptedTurn => ({ kind: 'toolCall', name: 'subagent', input: { agent: 'general', description: job, prompt: `do the ${job}` } });
+
+  /**
+   * The conversation delegates `jobs` and ends its turn; each sub-agent stays on the model until released. `parent` answers
+   * the conversation's own calls after the delegating ones.
+   */
+  async function startDelegating(jobs: string[], parent: () => ScriptedTurn = () => ({ kind: 'text', text: 'waiting for them' })): Promise<string> {
+    await start();
+    const sessionId = adapter.getOpenCodeSessionId(key) ?? '';
+    const pending = jobs.map(delegate);
+    respond = (request) => {
+      if (request.kind !== 'primary') return undefined;
+      if (request.headers['x-opencode-session-id'] !== sessionId) return { kind: 'hang', text: 'child words ' };
+      return pending.shift() ?? parent();
+    };
+    adapter.sendInput(key, 'delegate it');
+    await waitUntil(() => server.model.hangingCount() === jobs.length && !adapter.checkIsBusy(key), 'the sub-agents run on alone');
+    await sleep(quietMs);
+    return sessionId;
+  }
+
+  test('a sub-agent that runs on keeps the topic working, and the turn its report starts is shown', async () => {
+    let parentText = 'waiting for them';
+    await startDelegating(['count'], () => ({ kind: 'text', text: parentText }));
+    assert.equal(adapter.checkIsWorking(key), true);
+    assert.deepEqual(adapter.getBackgroundWorkSignals(key), [{ kind: 'backgroundTasks', count: 1 }]);
+    parentText = 'the report is in';
+    server.model.releaseHanging();
+    await waitUntil(() => texts().includes('the report is in'), 'the report\'s turn');
+    await waitForTurnEnd();
+    assert.equal(countOf(texts(), 'the report is in'), 1);
+    assert.deepEqual(topic().failures, []);
+    assert.deepEqual(getSavedRecords(), []);
+    assert.equal(adapter.takeLostWork(key), null);
+  });
+
+  test('Esc with two sub-agents running: nothing runs afterwards, at most one call reaches the model', async () => {
+    let parentTurn: ScriptedTurn = { kind: 'text', text: 'waiting for them' };
+    await startDelegating(['first job', 'second job'], () => parentTurn);
+    // A model takes a while: a report that comes meanwhile joins the turn the first one started.
+    parentTurn = { kind: 'hang' };
+    const callsBefore = primaryCalls().length;
+    adapter.sendEscape(key);
+    await waitUntil(() => server.model.hangingCount() === 0, 'the sub-agents and the conversation are stopped');
+    await waitForIdleServer();
+    await sleep(5_000);
+    assert.equal(await checkIsServerRunningSomething(), false);
+    assert.ok(primaryCalls().length - callsBefore <= 1, `${primaryCalls().length - callsBefore} calls`);
+    assert.equal(adapter.checkIsBusy(key), false);
+    assert.equal(adapter.getBackgroundWorkSignals(key).some((signal) => signal.kind === 'backgroundTasks'), false);
+  });
+
+  test('a message during a provider retry leaves the sub-agent running, and it finishes', async () => {
+    let parentTurn: ScriptedTurn = { kind: 'text', text: 'waiting for it' };
+    await startDelegating(['slow job'], () => parentTurn);
+    parentTurn = { kind: 'error', status: 500, headers: { 'retry-after': '60' }, body: { error: { message: 'boom', type: 'server_error' } } };
+    adapter.sendInput(key, 'meanwhile');
+    await waitUntil(() => adapter['sessions'].values().next().value?.retry.isWaiting === true, 'the provider is being retried');
+    parentTurn = { kind: 'text', text: 'here instead' };
+    adapter.sendInput(key, 'never mind');
+    await waitUntil(() => texts().includes('here instead'), 'the next message is answered');
+    assert.equal(server.model.hangingCount(), 1, 'the sub-agent is still on the model');
+    parentTurn = { kind: 'text', text: 'the report is in' };
+    server.model.releaseHanging();
+    await waitUntil(() => texts().includes('the report is in'), 'the report\'s turn');
+  });
+
+  for (const death of ['kill', 'restart'] as const) {
+    test(`a sub-agent that dies with its server (${death}) is lost work, once`, async () => {
+      await startDelegating(['doomed job']);
+      let startedCount = 0;
+      adapter.on('started', () => {
+        startedCount += 1;
+      });
+      if (death === 'kill') await server.kill();
+      await server.restart();
+      await waitUntil(() => startedCount === 1, 'the loss is announced');
+      assert.deepEqual(adapter.takeLostWork(key)?.backgroundTasks.map((task) => task.description.length > 0), [true]);
+      assert.equal(adapter.takeLostWork(key), null);
+      assert.equal(adapter.checkIsWorking(key), false);
+    });
+  }
 });

@@ -81,6 +81,8 @@ export interface OpenCodeV2Server {
   request<T = unknown>(method: string, pathAndQuery: string, body?: unknown): Promise<OpenCodeV2Response<T>>;
   /** Stop the server process and start it again on the same store and port; a new event stream is opened. */
   restart(): Promise<void>;
+  /** The server process dies at once, as in a crash; `restart` brings it back on the same store and port. */
+  kill(): Promise<void>;
   /** Stop everything and delete the store. */
   stop(): Promise<void>;
 }
@@ -248,6 +250,16 @@ async function startOnStore(store: LiveStore, options: OpenCodeV2ServerOptions, 
     events = await openEventStream(baseUrl, authorization);
   };
 
+  const killProcess = async () => {
+    events?.close();
+    const running = store.child;
+    store.child = undefined;
+    if (running?.pid === undefined || running.exitCode !== null || running.signalCode !== null) return;
+    const exited = new Promise<void>((resolve) => running.once('exit', () => resolve()));
+    signalGroup(running.pid, 'SIGKILL');
+    await exited;
+  };
+
   const stopProcess = async () => {
     events?.close();
     const running = store.child;
@@ -296,6 +308,7 @@ async function startOnStore(store: LiveStore, options: OpenCodeV2ServerOptions, 
       await stopProcess();
       await launch();
     },
+    kill: killProcess,
     stop,
   };
 }

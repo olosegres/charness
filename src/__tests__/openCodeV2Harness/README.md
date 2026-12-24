@@ -36,7 +36,7 @@ No second harness: a piece of work that needs more extends this one.
 - `server.ts` — `startOpenCodeV2Server`: `opencode serve` on `127.0.0.1` with a free port and a random password (Basic
   `opencode:<password>`), `HOME` + XDG folders in a fresh temp folder, git project folders for session locations, a global config
   with the scripted provider (`scripted/scripted-model`, package `@ai-sdk/openai`) as the default model and updates off, plus the
-  test's `config` / `plugins` / `environment`. `request`, `events`, `model`, `restart` (same store and port), `stop` (process
+  test's `config` / `plugins` / `environment`. `request`, `events`, `model`, `restart` (same store and port), `kill` (a crash), `stop` (process
   group, then every process carrying the store's `XDG_DATA_HOME`, e.g. the PTY daemon; the store is deleted).
 - `charnessPlugin.ts`, `pluginSessions.ts` — the Charness plugin in a live test: a folder installed as the bot installs its
   copy (broken and changed builds too), its RPC, and the usual session steps.
