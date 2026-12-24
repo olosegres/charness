@@ -2,7 +2,7 @@
  * @description Fixtures shared by the OpenCode server tests that run real fixture processes (`openCodeProcessOwnership.test.ts`,
  * `openCodeServerReadiness.test.ts`, `openCodeServerPassword.test.ts`): the fake server script — which, like `opencode serve`,
  * requires HTTP Basic auth when started with `OPENCODE_SERVER_PASSWORD` — and the process, port, pid and health helpers around it.
- * Imported by those, run by none.
+ * Imported by those, run by none; `cli.test.ts` takes the owner guard alone.
  */
 
 import * as fs from 'fs';
@@ -20,11 +20,11 @@ export const processExitPollMs = 25;
 export const eventWaitHangGuardMs = 30_000;
 const fixtureOwnerPollMs = 100;
 /**
- * Fixture servers are hosted outside the test process tree on purpose (that is what the code under test
- * does), so a test process that dies before its `finally` runs (killed run, timeout) strands them, and the
- * variants that ignore SIGTERM then live forever. This guard makes a fixture process exit once its owner is gone.
+ * @description Appended to a fixture process's script: the process exits once its owner is gone. Fixture servers are hosted outside
+ * the test process tree on purpose (that is what the code under test does), so a test process that dies before its `finally` runs
+ * (killed run, timeout) strands them, and the variants that ignore SIGTERM then live forever.
  */
-const createOwnerGuardScript = (ownerPid: number): string => `setInterval(() => {
+export const createOwnerGuardScript = (ownerPid: number): string => `setInterval(() => {
   try {
     process.kill(${ownerPid}, 0);
   } catch (error) {

@@ -25,6 +25,7 @@ import { readUpdatePending, writeUpdatePending } from '../selfUpdate/updatePendi
 import { testTimingsEnvName } from '../testTimings';
 import { consoleFileBase, consoleFileExt } from '../utils/consoleFileTap';
 import { getHourBucketPath } from '../utils/rotatingLogFile';
+import { createOwnerGuardScript } from './openCodeOwnershipFixtures';
 
 let tmpRoot: string;
 let claudeShim: string;
@@ -36,7 +37,7 @@ const botEntryPath = path.resolve(__dirname, '..', '..', 'dist', 'cli', 'botEntr
 
 /**
  * A Bot API that refuses every token, on loopback: a start that gets past the preflight ends the way a fake token ends it,
- * without the machine reaching Telegram. Its own process, as `spawnSync` blocks this one.
+ * without the machine reaching Telegram. Its own process, as `spawnSync` blocks this one; it ends with this one, even killed.
  */
 const refusingBotApiScript = `
   const server = require('node:http').createServer((request, response) => {
@@ -44,6 +45,7 @@ const refusingBotApiScript = `
     response.end(JSON.stringify({ ok: false, error_code: 401, description: 'Unauthorized' }));
   });
   server.listen(0, '127.0.0.1', () => console.log(server.address().port));
+  ${createOwnerGuardScript(process.pid)}
 `;
 let refusingBotApi: ChildProcess | null = null;
 
