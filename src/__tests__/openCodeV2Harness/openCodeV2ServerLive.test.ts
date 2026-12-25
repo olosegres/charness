@@ -52,6 +52,16 @@ async function waitFor(check: () => boolean, label: string): Promise<void> {
   }
 }
 
+async function waitForIdle(connection: OpenCodeV2Connection): Promise<void> {
+  const deadline = Date.now() + waitTimeoutMs;
+  let running = Object.keys(await connection.client.getActiveSessions());
+  while (running.length > 0) {
+    assert.ok(Date.now() < deadline, `still running: ${running.join(', ')}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    running = Object.keys(await connection.client.getActiveSessions());
+  }
+}
+
 describe('the bot\'s OpenCode 2 server on the real binary', { skip: binary.skipReason, timeout: 15 * 60_000 }, () => {
   let root: string;
   let dataDirectory: string;
@@ -210,6 +220,8 @@ describe('the bot\'s OpenCode 2 server on the real binary', { skip: binary.skipR
     assert.equal(readRecord().pid, running.record.pid);
 
     await next.connection.client.interrupt(session.id);
+    // The interrupt is answered a moment before the session is no longer listed as running (some 20 ms in a git repository).
+    await waitForIdle(next.connection);
     await next.bot.replaceMislaunched();
     assert.notEqual(readRecord().pid, running.record.pid);
     assert.notEqual(readRecord().configHash, running.record.configHash);
