@@ -16,8 +16,6 @@ export const ukDict: Record<string, string> = {
   'thread.bind_required':
     '📁 Спершу прив\'яжи папку: /bind <subdir>. Агент запускається лише в прив\'язаній папці.',
   'thread.unbound': '📁 Прив\'язку знято.',
-  'thread.general_no_agent':
-    'General не прив\'язаний до папки — перейди в тематичний тред, щоб поговорити з агентом.',
   'thread.welcome_pick':
     '👋 Тред створено. Прив\'яжи папку: /bind <subdir>, або обери одну нижче.',
   'thread.no_agent_with_binding':
@@ -27,8 +25,6 @@ export const ukDict: Record<string, string> = {
   'bind.current': '📂 Зараз прив\'язано: {subdir}',
   'bind.current_none': '📂 Ще не прив\'язано',
   'folder.rootLabel': '{folder} (коренева)',
-  'bind.in_general':
-    '/bind працює лише в тематичних тредах, не в General.',
   'bind.invalid_chars': '❌ Назва папки не повинна містити керуючих символів.',
   'bind.not_found': '❌ Папку «{subdir}» не знайдено в WORK_ROOT ({workRoot}).',
   'bind.outside_root': '❌ Шлях виходить за межі WORK_ROOT.',
@@ -71,8 +67,6 @@ export const ukDict: Record<string, string> = {
   'list.empty': '🧵 Прив\'язок ще немає. Створи тред і виконай /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 закритий',
-  'new.general_hint':
-    '/new працює всередині прив\'язаного треда — відкрий тред і виконай /new, щоб перезапустити сесію агента.',
 
   'help.general':
     '*Команди в General:*\n' +
@@ -909,8 +903,6 @@ export const ukDict: Record<string, string> = {
     '🔐 Бракує права `can_manage_topics`. Зроби мене адміністратором групи.',
   'error.state.corrupted':
     '⚠️ state.json був пошкоджений; прив\'язки скинуто. Повтори /bind де потрібно.',
-  'error.start_in_general':
-    'Не можна запускати агента в General — це службовий топік. Відкрий тематичний тред.',
 
   'cb.access_denied': 'Доступ заборонено',
   'cb.bind_only_topical': '/bind працює лише в тематичних тредах',
@@ -927,7 +919,6 @@ export const ukDict: Record<string, string> = {
   'cb.not_supported': 'Не підтримується для {label}',
   'cb.unknown_agent': 'Невідомий агент',
   'cb.agent_switched': 'Переключено на {label}',
-  'cb.resume_only_topical': 'Resume працює лише в тематичних тредах',
   'cb.bind_folder_first': 'Спершу прив\'яжи папку через /bind',
   'cb.agent_not_running': 'Агент не запущений',
   'cb.no_pending_question': 'Немає питання, що очікує',
@@ -1007,7 +998,6 @@ export const ukDict: Record<string, string> = {
   'schedule.workerUnreportedQuiet': '⚠️ Воркер «{name}» працює {elapsed} без звіту. Агент спить, будити його через це не буду.',
   'schedule.checkFiredQuiet': '🔔 Перевірка «{name}» спрацювала. Агент спить, будити його через це не буду.',
 
-  'sleep.generalOnlyText': '💤 Надішли /sleep у топіку: він приспить агента цього топіка.',
   'sleep.nothingHereText': '💤 Тут нічого приспати.',
   'sleep.tmuxRefusedText': '💤 /sleep не працює в режимі Claude через tmux (застарілий). Спершу перемкни топік на інший режим Claude: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Уже спить — розбудить лише повідомлення.',

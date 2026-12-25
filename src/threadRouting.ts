@@ -93,11 +93,9 @@ export interface RouteInput {
  * Gating rules (plan §8):
  *   1. Chat is a forum supergroup (`type === 'supergroup'` AND `is_forum`).
  *   2. `chat.id === allowedGroupId`.
- *   3. If a `message_thread_id` is present, `is_topic_message` must be
- *      `true` — guards against plain reply-threads in non-forum
- *      supergroups, which also carry `message_thread_id` but are NOT
- *      topics (plan §4.3 point 2, T7).
- *   4. Missing `message_thread_id` → General topic (id 1).
+ *   3. A topic is named only by a topic message (`is_topic_message` with its
+ *      `message_thread_id`). Anything else is in General (id 1): a reply in
+ *      General carries the thread id of its reply chain, which is no topic.
  */
 export function resolveThreadKey(input: RouteInput, allowedGroupId: number): SessionKey | null {
   const chat = input.chat;
@@ -113,13 +111,7 @@ export function resolveThreadKey(input: RouteInput, allowedGroupId: number): Ses
   const rawThreadId = msg?.message_thread_id;
   const isTopicMessage = msg?.is_topic_message;
 
-  // Reply-threads in non-forum supergroups also carry message_thread_id.
-  // We've already gated on `is_forum`, but a forum supergroup can still
-  // host a reply on the General-topic root — `is_topic_message` is `false`
-  // in that case and we should NOT mis-route it to a custom topic id.
-  if (rawThreadId && !isTopicMessage) return null;
-
-  const threadId = rawThreadId ?? GENERAL_THREAD_ID;
+  const threadId = isTopicMessage && rawThreadId ? rawThreadId : GENERAL_THREAD_ID;
   return makeTelegramKey(chat.id, threadId);
 }
 

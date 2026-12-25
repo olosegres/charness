@@ -17,3 +17,6 @@ export function getTopicNameOrFolder(binding: TopicLabelSource | null | undefine
   if (binding?.topicName) return binding.topicName;
   return binding?.subdir ? formatFolder(binding.subdir) : null;
 }
+
+/** @description Telegram's own name of the General topic, the same in every language. */
+export const generalTopicName = 'General';

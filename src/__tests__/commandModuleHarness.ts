@@ -47,9 +47,9 @@ export interface RecordedSend {
 
 type CommandHandler = Parameters<RegisterCommand>[1];
 
-/** @description A command's context as far as the handlers read it: the typed message's id and text. */
+/** @description A command's context as far as the handlers read it: the typed message's id, text and chat. */
 function createCommandContext(messageId: number, text: string, extras: object = {}): CommandContext {
-  return { message: { message_id: messageId, text, ...extras } } as CommandContext;
+  return { message: { message_id: messageId, text, chat: { type: 'supergroup' }, is_topic_message: true, ...extras } } as CommandContext;
 }
 
 /** The longest message Telegram takes. */

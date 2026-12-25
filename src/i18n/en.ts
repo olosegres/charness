@@ -15,8 +15,6 @@ export const enDict: Record<string, string> = {
   'thread.bind_required':
     '📁 Bind a folder first: /bind <subdir>. The agent only ever runs inside the bound folder.',
   'thread.unbound': '📁 Binding cleared.',
-  'thread.general_no_agent':
-    'General is not bound to a folder — switch to a topical thread to talk to an agent.',
   'thread.welcome_pick':
     '👋 Thread created. Bind a folder: /bind <subdir>, or pick one below.',
   'thread.no_agent_with_binding':
@@ -26,7 +24,6 @@ export const enDict: Record<string, string> = {
   'bind.current': '📂 Currently bound: {subdir}',
   'bind.current_none': '📂 Not bound yet',
   'folder.rootLabel': '{folder} (root)',
-  'bind.in_general': '/bind only works in topical threads, not in General.',
   'bind.invalid_chars': '❌ Folder name must not contain control characters.',
   'bind.not_found': '❌ Folder «{subdir}» not found under WORK_ROOT ({workRoot}).',
   'bind.outside_root': '❌ Path escapes WORK_ROOT.',
@@ -69,8 +66,6 @@ export const enDict: Record<string, string> = {
   'list.empty': '🧵 No bindings yet. Create a thread and run /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 closed',
-  'new.general_hint':
-    '/new works inside a bound topic — open a thread and run /new to restart its agent session.',
 
   'help.general':
     '*Commands in General:*\n' +
@@ -914,8 +909,6 @@ export const enDict: Record<string, string> = {
     '🔐 Missing `can_manage_topics`. Make me a group admin.',
   'error.state.corrupted':
     '⚠️ state.json was corrupted; bindings reset. Re-run /bind where needed.',
-  'error.start_in_general':
-    'Can\'t start an agent in General — that\'s a service topic. Open a topical thread.',
 
   'cb.access_denied': 'Access denied',
   'cb.bind_only_topical': '/bind only works in topical threads',
@@ -932,7 +925,6 @@ export const enDict: Record<string, string> = {
   'cb.not_supported': 'Not supported for {label}',
   'cb.unknown_agent': 'Unknown agent',
   'cb.agent_switched': 'Switched to {label}',
-  'cb.resume_only_topical': 'Resume only works in topical threads',
   'cb.bind_folder_first': 'Bind a folder first via /bind',
   'cb.agent_not_running': 'Agent not running',
   'cb.no_pending_question': 'No pending question',
@@ -1012,7 +1004,6 @@ export const enDict: Record<string, string> = {
   'schedule.workerUnreportedQuiet': '⚠️ Worker "{name}" has been running {elapsed} without a report. The agent sleeps and is not woken for it.',
   'schedule.checkFiredQuiet': '🔔 Check "{name}" fired. The agent sleeps and is not woken for it.',
 
-  'sleep.generalOnlyText': '💤 Send /sleep in a topic: it puts that topic\'s agent to sleep.',
   'sleep.nothingHereText': '💤 Nothing to put to sleep here.',
   'sleep.tmuxRefusedText': '💤 /sleep does not work in the tmux Claude mode (deprecated). Switch this topic to another Claude mode first: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Already asleep — only a message wakes it.',

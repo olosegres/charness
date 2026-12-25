@@ -143,19 +143,19 @@ test('R2: General topic with explicit message_thread_id=1 also resolves to threa
   assert.deepEqual(key, makeTelegramKey(ALLOWED, 1));
 });
 
-test('R2: reply-thread with is_topic_message=false is rejected', () => {
-  // Non-forum supergroups can still have reply chains that carry
-  // `message_thread_id` — those are NOT topics. Even in a forum
-  // supergroup, the General topic root can host a reply with
-  // is_topic_message=false; we must not mis-route to a fake custom topic.
-  const key = resolveThreadKey(
-    {
-      chat: { id: ALLOWED, type: 'supergroup', is_forum: true },
-      message: { message_thread_id: 99, is_topic_message: false },
-    },
-    ALLOWED,
-  );
-  assert.equal(key, null);
+test('R2: a reply in General is in General, though its update carries a thread id', () => {
+  // The thread id of such a reply is the root of its reply chain: it is no topic (`is_topic_message` is not set), so the
+  // message must not be routed to a topic of that id — and not dropped either: General talks to an agent.
+  for (const isTopicMessage of [false, undefined]) {
+    const key = resolveThreadKey(
+      {
+        chat: { id: ALLOWED, type: 'supergroup', is_forum: true },
+        message: { message_thread_id: 99, is_topic_message: isTopicMessage },
+      },
+      ALLOWED,
+    );
+    assert.deepEqual(key, makeTelegramKey(ALLOWED, 1));
+  }
 });
 
 test('R2: callback-query routes via callbackQueryMessage when ctx.message is absent', () => {

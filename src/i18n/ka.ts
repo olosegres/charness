@@ -11,8 +11,6 @@ export const kaDict: Record<string, string> = {
   'thread.bind_required':
     '📁 ჯერ დააკავშირეთ საქაღალდე: /bind <subdir>. აგენტი მუშაობს მხოლოდ დაკავშირებულ საქაღალდეში.',
   'thread.unbound': '📁 კავშირი მოხსნილია.',
-  'thread.general_no_agent':
-    'General არ არის დაკავშირებული საქაღალდესთან — გადადით თემატურ თემაში აგენტთან სასაუბროდ.',
   'thread.welcome_pick':
     '👋 თემა შეიქმნა. დააკავშირეთ საქაღალდე: /bind <subdir>, ან აირჩიეთ ქვემოდან.',
   'thread.no_agent_with_binding':
@@ -22,7 +20,6 @@ export const kaDict: Record<string, string> = {
   'bind.current': '📂 მიმდინარე კავშირი: {subdir}',
   'bind.current_none': '📂 ჯერ არ არის დაკავშირებული',
   'folder.rootLabel': '{folder} (ძირეული)',
-  'bind.in_general': '/bind მუშაობს მხოლოდ თემატურ თემებში, General-ში არა.',
   'bind.invalid_chars': '❌ საქაღალდის სახელი არ უნდა შეიცავდეს კონტროლის სიმბოლოებს.',
   'bind.not_found': '❌ საქაღალდე «{subdir}» ვერ მოიძებნა WORK_ROOT-ის ქვეშ ({workRoot}).',
   'bind.outside_root': '❌ ბილიკი გადადის WORK_ROOT-ის ფარგლებს გარეთ.',
@@ -65,8 +62,6 @@ export const kaDict: Record<string, string> = {
   'list.empty': '🧵 ჯერ კავშირები არ არის. შექმენით თემა და გაუშვით /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 დახურულია',
-  'new.general_hint':
-    '/new მუშაობს დაკავშირებულ თემაში — გახსენით თემა და გაუშვით /new მისი აგენტის სესიის გადასატვირთად.',
 
   'help.general':
     '*ბრძანებები General-ში:*\n' +
@@ -903,8 +898,6 @@ export const kaDict: Record<string, string> = {
     '🔐 `can_manage_topics` აკლია. გამახლეთ ჯგუფის ადმინად.',
   'error.state.corrupted':
     '⚠️ state.json დაზიანებული იყო; კავშირები გადატვირთულია. სადცა საჭიროა ხელახლა გაუშვით /bind.',
-  'error.start_in_general':
-    'General-ში აგენტს ვერ გაუშვებთ — ეს სერვისის თემაა. გახსენით თემატური თემა.',
 
   'cb.access_denied': 'წვდომა უარყოფილია',
   'cb.bind_only_topical': '/bind მუშაობს მხოლოდ თემატურ თემებში',
@@ -921,7 +914,6 @@ export const kaDict: Record<string, string> = {
   'cb.not_supported': '{label}-ისთვის არ არის მხარდაჭერილი',
   'cb.unknown_agent': 'უცნობი აგენტი',
   'cb.agent_switched': 'გადართულია {label}-ზე',
-  'cb.resume_only_topical': 'Resume მუშაობს მხოლოდ თემატურ თემებში',
   'cb.bind_folder_first': 'ჯერ დააკავშირეთ საქაღალდე /bind-ით',
   'cb.agent_not_running': 'აგენტი არ არის გაშვებული',
   'cb.no_pending_question': 'მოლოდინის შეკითხვა არ არის',
@@ -1001,7 +993,6 @@ export const kaDict: Record<string, string> = {
   'schedule.workerUnreportedQuiet': '⚠️ ვორკერი «{name}» {elapsed} მუშაობს ანგარიშის გარეშე. აგენტს სძინავს და ამისთვის არ გაიღვიძებს.',
   'schedule.checkFiredQuiet': '🔔 შემოწმება «{name}» ამოქმედდა. აგენტს სძინავს და ამისთვის არ გაიღვიძებს.',
 
-  'sleep.generalOnlyText': '💤 გაგზავნე /sleep თემაში: ის ამ თემის აგენტს დააძინებს.',
   'sleep.nothingHereText': '💤 აქ დასაძინებელი არაფერია.',
   'sleep.tmuxRefusedText': '💤 /sleep არ მუშაობს Claude-ის tmux რეჟიმში (მოძველებული). ჯერ გადართე ეს თემა Claude-ის სხვა რეჟიმზე: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 უკვე სძინავს — მხოლოდ შეტყობინება გააღვიძებს.',

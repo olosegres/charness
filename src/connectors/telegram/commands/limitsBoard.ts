@@ -227,7 +227,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     const keyboardRows = rows.map((row, index) => [
       Markup.button.callback(row.label, buildRowCallback(row, revision, index)),
     ]);
-    const armedFireAt = isGeneral ? null : getArmedLimitRetryFireAt(key);
+    const armedFireAt = getArmedLimitRetryFireAt(key);
     if (armedFireAt !== null) keyboardRows.push([Markup.button.callback(t('autoContinueLimits.skipButton'), buildSkipArmedRetryCallbackData(armedFireAt))]);
     return { text: parts.join('\n\n'), keyboard: Markup.inlineKeyboard(keyboardRows), rows: rows.map(({ kind, id, account }) => ({ kind, id, ...(account === undefined ? {} : { account }) })) };
   }

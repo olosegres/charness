@@ -547,6 +547,20 @@ describe('claudeAccounts: /accounts over its ports', () => {
     isGeneralTopic = false;
   });
 
+  it('in General, a pick takes General\'s own agent off the account a limit moved it to', async () => {
+    // General talks to an agent: a limit move leaves General a pick of its own, which would outrank the account for all topics.
+    await harness.state.setClaudeProfileOverride(harness.key, 'work');
+    isGeneralTopic = true;
+    try {
+      await harness.runCommand('account', 'use default');
+      assert.equal(harness.state.getClaudeProfileOverride(harness.key), undefined);
+      assert.equal(harness.state.getClaudeProfileGlobalDefault(), 'default');
+    } finally {
+      isGeneralTopic = false;
+      await harness.state.setClaudeProfileGlobalDefault('work');
+    }
+  });
+
   it('`remove`: the instance default is refused', async () => {
     await harness.runCommand('account', 'remove work');
     assert.match(harness.replies.at(-1)?.text ?? '', /work is the account for all topics/);

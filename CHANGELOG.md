@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**General is now a chat with an agent too.** `/claude` or `/opencode` in General starts an agent in the folder that holds all your projects, and from then on you talk to it as in any topic: messages, voice, files, questions with buttons, `/new`, `/sessions`, `/claude_mode`, `/sleep`. Nothing starts by itself after the update, and the other topics work as before. The people on General's `/access` list may talk to this agent as well. The main thread of your private chat with the bot works the same way.
+
 **A topic can now work in the folder that holds all your projects.** The folder list of `/bind` and `/topic` has a button for it, named after the folder with «(root)», and `/bind .` does the same. An agent there can read and change every project, also the ones other topics work on, so the message that confirms the folder says so.
 
 **On OpenCode an answer no longer loses its beginning or middle when the bot restarts while the agent writes.** The words that had not been sent yet were gone, a code block could fall apart into two broken messages, and an answer that ended while the bot was away came as a shortened recap at best. Now the answer goes on where the topic had it, in the same message, and what the agent wrote meanwhile is posted, each word once. This holds for an update, a stop and a crash; only a message Telegram had not confirmed yet when the bot went down can come twice. The rest of a text the agent was in the middle of comes in one piece when that text ends.

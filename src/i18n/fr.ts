@@ -11,8 +11,6 @@ export const frDict: Record<string, string> = {
   'thread.bind_required':
     '📁 Liez d\'abord un dossier : /bind <subdir>. L\'agent ne fonctionne que dans le dossier lié.',
   'thread.unbound': '📁 Lien effacé.',
-  'thread.general_no_agent':
-    'General n\'est pas lié à un dossier — passez à un fil thématique pour parler à un agent.',
   'thread.welcome_pick':
     '👋 Fil créé. Liez un dossier : /bind <subdir>, ou choisissez-en un ci-dessous.',
   'thread.no_agent_with_binding':
@@ -22,7 +20,6 @@ export const frDict: Record<string, string> = {
   'bind.current': '📂 Actuellement lié : {subdir}',
   'bind.current_none': '📂 Pas encore lié',
   'folder.rootLabel': '{folder} (racine)',
-  'bind.in_general': '/bind ne fonctionne que dans les fils thématiques, pas dans General.',
   'bind.invalid_chars': '❌ Le nom du dossier ne doit pas contenir de caractères de contrôle.',
   'bind.not_found': '❌ Dossier «{subdir}» introuvable sous WORK_ROOT ({workRoot}).',
   'bind.outside_root': '❌ Le chemin sort de WORK_ROOT.',
@@ -65,8 +62,6 @@ export const frDict: Record<string, string> = {
   'list.empty': '🧵 Aucun lien pour l\'instant. Créez un fil et lancez /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 fermé',
-  'new.general_hint':
-    '/new fonctionne dans un fil lié — ouvrez un fil et lancez /new pour redémarrer sa session d\'agent.',
 
   'help.general':
     '*Commandes dans General :*\n' +
@@ -903,8 +898,6 @@ export const frDict: Record<string, string> = {
     '🔐 `can_manage_topics` manquant. Faites-moi admin du groupe.',
   'error.state.corrupted':
     '⚠️ state.json était corrompu ; liens réinitialisés. Relancez /bind si nécessaire.',
-  'error.start_in_general':
-    'Impossible de démarrer un agent dans General — c\'est un topic de service. Ouvrez un fil thématique.',
 
   'cb.access_denied': 'Accès refusé',
   'cb.bind_only_topical': '/bind ne fonctionne que dans les fils thématiques',
@@ -921,7 +914,6 @@ export const frDict: Record<string, string> = {
   'cb.not_supported': 'Non pris en charge pour {label}',
   'cb.unknown_agent': 'Agent inconnu',
   'cb.agent_switched': 'Basculé vers {label}',
-  'cb.resume_only_topical': 'Resume ne fonctionne que dans les fils thématiques',
   'cb.bind_folder_first': 'Liezez d\'abord un dossier via /bind',
   'cb.agent_not_running': 'Agent non en cours',
   'cb.no_pending_question': 'Aucune question en attente',
@@ -1001,7 +993,6 @@ export const frDict: Record<string, string> = {
   'schedule.workerUnreportedQuiet': '⚠️ Le worker « {name} » tourne depuis {elapsed} sans rapport. L’agent dort et n’est pas réveillé pour cela.',
   'schedule.checkFiredQuiet': '🔔 La vérification « {name} » s’est déclenchée. L’agent dort et n’est pas réveillé pour cela.',
 
-  'sleep.generalOnlyText': '💤 Envoie /sleep dans un sujet : il endort l’agent de ce sujet.',
   'sleep.nothingHereText': '💤 Rien à endormir ici.',
   'sleep.tmuxRefusedText': '💤 /sleep ne fonctionne pas avec le mode tmux de Claude (obsolète). Passe d’abord ce sujet à un autre mode Claude : /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Déjà endormi — seul un message le réveille.',

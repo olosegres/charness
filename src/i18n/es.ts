@@ -11,8 +11,6 @@ export const esDict: Record<string, string> = {
   'thread.bind_required':
     '📁 Vincula primero una carpeta: /bind <subdir>. El agente solo funciona en la carpeta vinculada.',
   'thread.unbound': '📁 Vínculo eliminado.',
-  'thread.general_no_agent':
-    'General no está vinculado a una carpeta — cambia a un hilo temático para hablar con un agente.',
   'thread.welcome_pick':
     '👋 Hilo creado. Vincula una carpeta: /bind <subdir>, o elige una de la lista.',
   'thread.no_agent_with_binding':
@@ -22,7 +20,6 @@ export const esDict: Record<string, string> = {
   'bind.current': '📂 Vinculado actualmente: {subdir}',
   'bind.current_none': '📂 Sin vincular todavía',
   'folder.rootLabel': '{folder} (raíz)',
-  'bind.in_general': '/bind solo funciona en hilos temáticos, no en General.',
   'bind.invalid_chars': '❌ El nombre de la carpeta no debe contener caracteres de control.',
   'bind.not_found': '❌ Carpeta «{subdir}» no encontrada bajo WORK_ROOT ({workRoot}).',
   'bind.outside_root': '❌ La ruta sale de WORK_ROOT.',
@@ -65,8 +62,6 @@ export const esDict: Record<string, string> = {
   'list.empty': '🧵 Aún no hay vínculos. Crea un hilo y ejecuta /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 cerrado',
-  'new.general_hint':
-    '/new funciona dentro de un hilo vinculado — abre un hilo y ejecuta /new para reiniciar su sesión de agente.',
 
   'help.general':
     '*Comandos en General:*\n' +
@@ -903,8 +898,6 @@ export const esDict: Record<string, string> = {
     '🔐 Falta `can_manage_topics`. Hazme admin del grupo.',
   'error.state.corrupted':
     '⚠️ state.json estaba corrupto; vínculos reiniciados. Vuelve a ejecutar /bind donde haga falta.',
-  'error.start_in_general':
-    'No se puede iniciar un agente en General — es un topic de servicio. Abre un hilo temático.',
 
   'cb.access_denied': 'Acceso denegado',
   'cb.bind_only_topical': '/bind solo funciona en hilos temáticos',
@@ -921,7 +914,6 @@ export const esDict: Record<string, string> = {
   'cb.not_supported': 'No compatible con {label}',
   'cb.unknown_agent': 'Agente desconocido',
   'cb.agent_switched': 'Cambiado a {label}',
-  'cb.resume_only_topical': 'Resume solo funciona en hilos temáticos',
   'cb.bind_folder_first': 'Vincula primero una carpeta vía /bind',
   'cb.agent_not_running': 'Agente no en ejecución',
   'cb.no_pending_question': 'Sin pregunta pendiente',
@@ -1001,7 +993,6 @@ export const esDict: Record<string, string> = {
   'schedule.workerUnreportedQuiet': '⚠️ El worker «{name}» lleva {elapsed} sin informe. El agente duerme y no se le despierta por ello.',
   'schedule.checkFiredQuiet': '🔔 La comprobación «{name}» se activó. El agente duerme y no se le despierta por ello.',
 
-  'sleep.generalOnlyText': '💤 Envía /sleep en un tema: duerme al agente de ese tema.',
   'sleep.nothingHereText': '💤 Aquí no hay nada que dormir.',
   'sleep.tmuxRefusedText': '💤 /sleep no funciona en el modo tmux de Claude (obsoleto). Cambia primero este tema a otro modo de Claude: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Ya duerme — solo un mensaje lo despierta.',

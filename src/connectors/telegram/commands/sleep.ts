@@ -31,7 +31,6 @@ const pendingConfirmationLimit = 20;
 
 /** The replies of the entries that do nothing but answer. */
 const entryReplyKeys: Partial<Record<SleepEntry, string>> = {
-  generalOnly: 'sleep.generalOnlyText',
   nothingHere: 'sleep.nothingHereText',
   tmuxRefused: 'sleep.tmuxRefusedText',
   alreadyAsleep: 'sleep.alreadyAsleepText',

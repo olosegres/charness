@@ -214,6 +214,7 @@ test('getInboundEvent: replying to the topic root is not a quote', () => {
   // folding the topic title into every prompt would be noise.
   const message = makePlainMessage('start here');
   message.message_thread_id = 42;
+  message.is_topic_message = true;
   message.reply_to_message = {
     message_id: 42,
     date: 0,
@@ -249,6 +250,25 @@ test('getInboundEvent: a reply to a message with neither text nor caption is dro
     reply_to_message: undefined,
   };
   assert.equal(getInboundEvent(message, key, identity).replyTo, undefined);
+});
+
+test('getInboundEvent: a reply in General keeps its quote, with and without a thread id on the update', () => {
+  // The thread id of a reply in General is the root of its reply chain — often the very message replied to, which in a topic
+  // would read as «post in this topic».
+  for (const threadId of [undefined, 9]) {
+    const message = makePlainMessage('and this one?');
+    message.message_thread_id = threadId;
+    message.reply_to_message = {
+      message_id: 9,
+      date: 0,
+      chat: message.chat,
+      from: makeUser(identity.userId, { is_bot: true }),
+      text: 'Done.',
+      reply_to_message: undefined,
+    };
+    assert.equal(getTelegramReplyTargetId(message), 9, `thread id ${threadId}`);
+    assert.equal(getInboundEvent(message, key, identity).replyTo?.text, 'Done.', `thread id ${threadId}`);
+  }
 });
 
 // ─── reply-quote block (typed text, voice note, file) ───────────────────

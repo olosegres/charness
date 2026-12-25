@@ -11,8 +11,6 @@ export const jaDict: Record<string, string> = {
   'thread.bind_required':
     '📁 まずフォルダをバインドしてください: /bind <subdir>。エージェントはバインドされたフォルダ内でのみ動作します。',
   'thread.unbound': '📁 バインドを解除しました。',
-  'thread.general_no_agent':
-    'General はフォルダにバインドされていません — エージェントと話すにはトピックスレッドに切り替えてください。',
   'thread.welcome_pick':
     '👋 スレッドを作成しました。フォルダをバインド: /bind <subdir>、または下から選んでください。',
   'thread.no_agent_with_binding':
@@ -22,7 +20,6 @@ export const jaDict: Record<string, string> = {
   'bind.current': '📂 現在のバインド: {subdir}',
   'bind.current_none': '📂 まだバインドされていません',
   'folder.rootLabel': '{folder}（ルート）',
-  'bind.in_general': '/bind はトピックスレッドでのみ動作します。General では使えません。',
   'bind.invalid_chars': '❌ フォルダ名に制御文字を含めることはできません。',
   'bind.not_found': '❌ フォルダ «{subdir}» が WORK_ROOT ({workRoot}) に見つかりません。',
   'bind.outside_root': '❌ パスが WORK_ROOT の外に出ています。',
@@ -65,8 +62,6 @@ export const jaDict: Record<string, string> = {
   'list.empty': '🧵 バインドがまだありません。スレッドを作成して /bind を実行してください。',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 クローズ済み',
-  'new.general_hint':
-    '/new はバインドされたトピック内で動作します — スレッドを開いて /new を実行し、エージェントセッションを再起動してください。',
 
   'help.general':
     '*General のコマンド:*\n' +
@@ -903,8 +898,6 @@ export const jaDict: Record<string, string> = {
     '🔐 `can_manage_topics` が不足しています。私をグループ管理者にしてください。',
   'error.state.corrupted':
     '⚠️ state.json が破損していました; バインドをリセットしました。必要なところで /bind を再実行してください。',
-  'error.start_in_general':
-    'General でエージェントを起動できません — それはサービストピックです。トピックスレッドを開いてください。',
 
   'cb.access_denied': 'アクセス拒否',
   'cb.bind_only_topical': '/bind はトピックスレッドでのみ動作します',
@@ -921,7 +914,6 @@ export const jaDict: Record<string, string> = {
   'cb.not_supported': '{label} ではサポートされていません',
   'cb.unknown_agent': '不明なエージェント',
   'cb.agent_switched': '{label} に切り替え',
-  'cb.resume_only_topical': 'Resume はトピックスレッドでのみ動作します',
   'cb.bind_folder_first': 'まず /bind でフォルダをバインドしてください',
   'cb.agent_not_running': 'エージェント未実行',
   'cb.no_pending_question': '保留中の質問はありません',
@@ -1001,7 +993,6 @@ export const jaDict: Record<string, string> = {
   'schedule.workerUnreportedQuiet': '⚠️ ワーカー「{name}」が報告なしで {elapsed} 動いています。エージェントは眠っているので起こしません。',
   'schedule.checkFiredQuiet': '🔔 チェック「{name}」が発火しました。エージェントは眠っているので起こしません。',
 
-  'sleep.generalOnlyText': '💤 トピック内で /sleep を送ってください：そのトピックのエージェントを眠らせます。',
   'sleep.nothingHereText': '💤 ここには眠らせるものがありません。',
   'sleep.tmuxRefusedText': '💤 /sleep は tmux 版 Claude モード（非推奨）では使えません。先にこのトピックを別の Claude モードに切り替えてください：/claude_mode。',
   'sleep.alreadyAsleepText': '💤 すでに眠っています — メッセージでのみ起きます。',

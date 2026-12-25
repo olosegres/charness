@@ -32,7 +32,7 @@ const laterWatch: ScheduleRecord = { ...watch, id: 'watch-2', name: 'watch revie
 const withLaterWorker: SleepSchedulePlan = { ...noSchedules, workerStops: [{ watch: laterWatch, worker: { name: 'reviewer', pids: [4343], runDir: null, workDir: null, armedAtMs: Date.parse(armedAt) }, processes: [] }] };
 
 function createReading(overrides: Partial<SleepTopicReading>): SleepTopicReading {
-  return { isGeneral: false, agent: 'sleepable', isProcessActive: true, hasConversation: true, isTurnRunning: false, isRetryArmed: false, isIdleWorkArmed: false, schedules: noSchedules, ...overrides };
+  return { agent: 'sleepable', isProcessActive: true, hasConversation: true, isTurnRunning: false, isRetryArmed: false, isIdleWorkArmed: false, schedules: noSchedules, ...overrides };
 }
 
 let harness: CommandHarness;

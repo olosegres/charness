@@ -199,11 +199,10 @@ describe('what /sleep does with the topic\'s schedules (the owner\'s decisions: 
 
 describe('what /sleep answers', () => {
   const emptySchedules: SleepSchedulePlan = { kept: [createRecord('asked', { isUserRequested: true })], removed: [], workerStops: [], quietWatches: [], reminderCount: 2 };
-  const awake: SleepTopicReading = { isGeneral: false, agent: 'sleepable', isProcessActive: true, hasConversation: true, isTurnRunning: false, isRetryArmed: false, isIdleWorkArmed: false, schedules: emptySchedules };
+  const awake: SleepTopicReading = { agent: 'sleepable', isProcessActive: true, hasConversation: true, isTurnRunning: false, isRetryArmed: false, isIdleWorkArmed: false, schedules: emptySchedules };
   const workerStop = { watch: createWatch('w', 1), worker: { name: 'w', pids: [1], runDir: null, workDir: null, armedAtMs }, processes: [createProcess(1)] };
 
-  it('General, no agent, a shell and the frozen tmux backend: a line, nothing done', () => {
-    assert.equal(getSleepEntry({ ...awake, isGeneral: true }), 'generalOnly');
+  it('no agent, a shell and the frozen tmux backend: a line, nothing done', () => {
     assert.equal(getSleepEntry({ ...awake, agent: 'none' }), 'nothingHere');
     assert.equal(getSleepEntry({ ...awake, agent: 'terminal' }), 'nothingHere');
     assert.equal(getSleepEntry({ ...awake, agent: 'tmuxClaude' }), 'tmuxRefused');

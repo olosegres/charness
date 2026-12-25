@@ -11,8 +11,6 @@ export const ptDict: Record<string, string> = {
   'thread.bind_required':
     '📁 Vincula primeiro uma pasta: /bind <subdir>. O agente só funciona na pasta vinculada.',
   'thread.unbound': '📁 Vínculo removido.',
-  'thread.general_no_agent':
-    'General não está vinculado a uma pasta — muda para um tópico temático para falar com um agente.',
   'thread.welcome_pick':
     '👋 Tópico criado. Vincula uma pasta: /bind <subdir>, ou escolhe uma da lista.',
   'thread.no_agent_with_binding':
@@ -22,7 +20,6 @@ export const ptDict: Record<string, string> = {
   'bind.current': '📂 Vinculado atualmente: {subdir}',
   'bind.current_none': '📂 Ainda não vinculado',
   'folder.rootLabel': '{folder} (raiz)',
-  'bind.in_general': '/bind só funciona em tópicos temáticos, não no General.',
   'bind.invalid_chars': '❌ O nome da pasta não deve conter caracteres de controlo.',
   'bind.not_found': '❌ Pasta «{subdir}» não encontrada sob WORK_ROOT ({workRoot}).',
   'bind.outside_root': '❌ O caminho sai de WORK_ROOT.',
@@ -65,8 +62,6 @@ export const ptDict: Record<string, string> = {
   'list.empty': '🧵 Ainda sem vínculos. Cria um tópico e executa /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 fechado',
-  'new.general_hint':
-    '/new funciona dentro de um tópico vinculado — abre um tópico e executa /new para reiniciar a sessão do agente.',
 
   'help.general':
     '*Comandos no General:*\n' +
@@ -903,8 +898,6 @@ export const ptDict: Record<string, string> = {
     '🔐 Falta `can_manage_topics`. Torna-me admin do grupo.',
   'error.state.corrupted':
     '⚠️ O state.json estava corrompido; vínculos reiniciados. Executa /bind onde for necessário.',
-  'error.start_in_general':
-    'Não é possível iniciar um agente no General — é um tópico de serviço. Abre um tópico temático.',
 
   'cb.access_denied': 'Acesso negado',
   'cb.bind_only_topical': '/bind só funciona em tópicos temáticos',
@@ -921,7 +914,6 @@ export const ptDict: Record<string, string> = {
   'cb.not_supported': 'Não suportado para {label}',
   'cb.unknown_agent': 'Agente desconhecido',
   'cb.agent_switched': 'Trocado para {label}',
-  'cb.resume_only_topical': 'Resume só funciona em tópicos temáticos',
   'cb.bind_folder_first': 'Vincula primeiro uma pasta via /bind',
   'cb.agent_not_running': 'Agente não em execução',
   'cb.no_pending_question': 'Sem pergunta pendente',
@@ -1001,7 +993,6 @@ export const ptDict: Record<string, string> = {
   'schedule.workerUnreportedQuiet': '⚠️ O worker «{name}» corre há {elapsed} sem relatório. O agente dorme e não é acordado por isso.',
   'schedule.checkFiredQuiet': '🔔 A verificação «{name}» disparou. O agente dorme e não é acordado por isso.',
 
-  'sleep.generalOnlyText': '💤 Envia /sleep num tópico: põe o agente desse tópico a dormir.',
   'sleep.nothingHereText': '💤 Nada para pôr a dormir aqui.',
   'sleep.tmuxRefusedText': '💤 /sleep não funciona no modo tmux do Claude (obsoleto). Muda primeiro este tópico para outro modo do Claude: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Já está a dormir — só uma mensagem o acorda.',

@@ -11,8 +11,6 @@ export const deDict: Record<string, string> = {
   'thread.bind_required':
     '📁 Verknüpfe zuerst einen Ordner: /bind <subdir>. Der Agent läuft nur im verknüpften Ordner.',
   'thread.unbound': '📁 Verknüpfung aufgehoben.',
-  'thread.general_no_agent':
-    'General ist nicht mit einem Ordner verknüpft — wechsle in einen thematischen Thread, um mit einem Agent zu sprechen.',
   'thread.welcome_pick':
     '👋 Thread erstellt. Verknüpfe einen Ordner: /bind <subdir>, oder wähle einen aus der Liste.',
   'thread.no_agent_with_binding':
@@ -22,7 +20,6 @@ export const deDict: Record<string, string> = {
   'bind.current': '📂 Aktuell verknüpft: {subdir}',
   'bind.current_none': '📂 Noch nicht verknüpft',
   'folder.rootLabel': '{folder} (Stammordner)',
-  'bind.in_general': '/bind funktioniert nur in thematischen Threads, nicht in General.',
   'bind.invalid_chars': '❌ Der Ordnername darf keine Steuerzeichen enthalten.',
   'bind.not_found': '❌ Ordner «{subdir}» nicht unter WORK_ROOT ({workRoot}) gefunden.',
   'bind.outside_root': '❌ Pfad verlässt WORK_ROOT.',
@@ -65,8 +62,6 @@ export const deDict: Record<string, string> = {
   'list.empty': '🧵 Noch keine Verknüpfungen. Erstelle einen Thread und führe /bind aus.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 geschlossen',
-  'new.general_hint':
-    '/new funktioniert innerhalb eines verknüpften Threads — öffne einen Thread und führe /new aus, um die Agent-Session neu zu starten.',
 
   'help.general':
     '*Befehle in General:*\n' +
@@ -903,8 +898,6 @@ export const deDict: Record<string, string> = {
     '🔐 `can_manage_topics` fehlt. Mach mich zum Gruppen-Admin.',
   'error.state.corrupted':
     '⚠️ state.json war beschädigt; Verknüpfungen zurückgesetzt. Führe /bind erneut aus, wo nötig.',
-  'error.start_in_general':
-    'Agent kann in General nicht gestartet werden — das ist ein Service-Topic. Öffne einen thematischen Thread.',
 
   'cb.access_denied': 'Zugriff verweigert',
   'cb.bind_only_topical': '/bind funktioniert nur in thematischen Threads',
@@ -921,7 +914,6 @@ export const deDict: Record<string, string> = {
   'cb.not_supported': 'Nicht unterstützt für {label}',
   'cb.unknown_agent': 'Unbekannter Agent',
   'cb.agent_switched': 'Gewechselt zu {label}',
-  'cb.resume_only_topical': 'Resume funktioniert nur in thematischen Threads',
   'cb.bind_folder_first': 'Verknüpfe zuerst einen Ordner via /bind',
   'cb.agent_not_running': 'Agent läuft nicht',
   'cb.no_pending_question': 'Keine ausstehende Frage',
@@ -1001,7 +993,6 @@ export const deDict: Record<string, string> = {
   'schedule.workerUnreportedQuiet': '⚠️ Worker „{name}“ läuft seit {elapsed} ohne Bericht. Der Agent schläft und wird dafür nicht geweckt.',
   'schedule.checkFiredQuiet': '🔔 Prüfung „{name}“ hat ausgelöst. Der Agent schläft und wird dafür nicht geweckt.',
 
-  'sleep.generalOnlyText': '💤 Sende /sleep in einem Thema: es schickt den Agenten dieses Themas schlafen.',
   'sleep.nothingHereText': '💤 Hier gibt es nichts schlafen zu legen.',
   'sleep.tmuxRefusedText': '💤 /sleep funktioniert nicht im tmux-Modus von Claude (veraltet). Stelle das Thema zuerst auf einen anderen Claude-Modus um: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Schläft schon — nur eine Nachricht weckt ihn.',

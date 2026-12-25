@@ -692,6 +692,8 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     if (isGeneral) {
       // The operator's pick is the act that ends a used-up-credits mark (in a topic the switch path clears it).
       getState().liftClaudeProfileCreditExhaustion(name);
+      // General's agent follows the pick too: an account a limit move gave General itself would keep it off it.
+      await getState().setClaudeProfileOverride(key, null);
       await getState().setClaudeProfileGlobalDefault(name);
       await applyClaudeProfileEverywhere();
       return `${t('account.setGlobal', { name: formatLabel(name) })}${meteredNote}`;

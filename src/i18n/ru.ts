@@ -14,8 +14,6 @@ export const ruDict: Record<string, string> = {
   'thread.bind_required':
     '📁 Сначала привяжи папку: /bind <subdir>. Агент запускается только в привязанной папке.',
   'thread.unbound': '📁 Привязка снята.',
-  'thread.general_no_agent':
-    'General не привязан к папке — перейди в тематический тред для разговора с агентом.',
   'thread.welcome_pick':
     '👋 Тред создан. Привяжи папку: /bind <subdir>, или выбери из списка ниже.',
   'thread.no_agent_with_binding':
@@ -25,8 +23,6 @@ export const ruDict: Record<string, string> = {
   'bind.current': '📂 Сейчас привязано: {subdir}',
   'bind.current_none': '📂 Пока не привязано',
   'folder.rootLabel': '{folder} (корневая)',
-  'bind.in_general':
-    '/bind работает только в тематических тредах, не в General.',
   'bind.invalid_chars': '❌ В имени папки запрещены управляющие символы.',
   'bind.not_found': '❌ Папка «{subdir}» не найдена в WORK_ROOT ({workRoot}).',
   'bind.outside_root': '❌ Путь выходит за пределы WORK_ROOT.',
@@ -69,8 +65,6 @@ export const ruDict: Record<string, string> = {
   'list.empty': '🧵 Привязок ещё нет. Создай тред и напиши /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 закрыт',
-  'new.general_hint':
-    '/new работает внутри привязанного треда — открой тред и выполни /new, чтобы перезапустить сессию агента.',
 
   'help.general':
     '*Команды в General:*\n' +
@@ -907,8 +901,6 @@ export const ruDict: Record<string, string> = {
     '🔐 Не хватает прав `can_manage_topics`. Сделай меня админом группы.',
   'error.state.corrupted':
     '⚠️ state.json был повреждён, привязки пересозданы. Повтори /bind где нужно.',
-  'error.start_in_general':
-    'Запускать агента в General нельзя — это служебный топик. Открой тематический тред.',
 
   'cb.access_denied': 'Доступ запрещён',
   'cb.bind_only_topical': '/bind работает только в тематических тредах',
@@ -925,7 +917,6 @@ export const ruDict: Record<string, string> = {
   'cb.not_supported': 'Не поддерживается для {label}',
   'cb.unknown_agent': 'Неизвестный агент',
   'cb.agent_switched': 'Переключено на {label}',
-  'cb.resume_only_topical': 'Resume работает только в тематических тредах',
   'cb.bind_folder_first': 'Сначала привяжи папку через /bind',
   'cb.agent_not_running': 'Агент не запущен',
   'cb.no_pending_question': 'Нет ожидающего вопроса',
@@ -1005,7 +996,6 @@ export const ruDict: Record<string, string> = {
   'schedule.workerUnreportedQuiet': '⚠️ Воркер «{name}» работает {elapsed} без отчёта. Агент спит, будить его ради этого не буду.',
   'schedule.checkFiredQuiet': '🔔 Проверка «{name}» сработала. Агент спит, будить его ради этого не буду.',
 
-  'sleep.generalOnlyText': '💤 Отправь /sleep в топике: он усыпит агента этого топика.',
   'sleep.nothingHereText': '💤 Здесь нечего усыплять.',
   'sleep.tmuxRefusedText': '💤 /sleep не работает в режиме Claude через tmux (устаревший). Сначала переключи топик на другой режим Claude: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Уже спит — разбудит только сообщение.',

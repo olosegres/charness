@@ -11,8 +11,6 @@ export const uzDict: Record<string, string> = {
   'thread.bind_required':
     '📁 Avval papkani bog‘lang: /bind <subdir>. Agent faqat bog‘langan papkada ishlaydi.',
   'thread.unbound': '📁 Bog‘lanish olib tashlandi.',
-  'thread.general_no_agent':
-    'General papkaga bog‘lanmagan — agent bilan gaplashish uchun mavzu mavzusiga o‘ting.',
   'thread.welcome_pick':
     '👋 Mavzu yaratildi. Papkani bog‘lang: /bind <subdir>, yoki quyidan tanlang.',
   'thread.no_agent_with_binding':
@@ -22,7 +20,6 @@ export const uzDict: Record<string, string> = {
   'bind.current': '📂 Joriy bog‘lanish: {subdir}',
   'bind.current_none': '📂 Hali bog‘lanmagan',
   'folder.rootLabel': '{folder} (ildiz)',
-  'bind.in_general': '/bind faqat mavzu mavzularida ishlaydi, General da emas.',
   'bind.invalid_chars': '❌ Papka nomida boshqaruv belgilari bo‘lmasligi kerak.',
   'bind.not_found': '❌ «{subdir}» papkasi WORK_ROOT ({workRoot}) ostida topilmadi.',
   'bind.outside_root': '❌ Yo‘l WORK_ROOT dan tashqariga chiqadi.',
@@ -65,8 +62,6 @@ export const uzDict: Record<string, string> = {
   'list.empty': '🧵 Hali bog‘lanishlar yo‘q. Mavzu yarating va /bind ni ishga tushiring.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 yopiq',
-  'new.general_hint':
-    '/new bog‘langan mavzu ichida ishlaydi — mavzuni oching va uning agent seansini qayta boshlash uchun /new ni ishga tushiring.',
 
   'help.general':
     '*General dagi buyruqlar:*\n' +
@@ -903,8 +898,6 @@ export const uzDict: Record<string, string> = {
     '🔐 `can_manage_topics` yetishmayapti. Meni guruh admini qiling.',
   'error.state.corrupted':
     '⚠️ state.json buzilgan edi; bog‘lanishlar qayta o‘rnatildi. Kerak bo‘lsa /buy ni qayta ishga tushiring.',
-  'error.start_in_general':
-    'General da agentni boshlab bo‘lmaydi — bu xizmat mavzusi. Mavzu mavzusini oching.',
 
   'cb.access_denied': 'Kirish rad etildi',
   'cb.bind_only_topical': '/bind faqat mavzu mavzularida ishlaydi',
@@ -921,7 +914,6 @@ export const uzDict: Record<string, string> = {
   'cb.not_supported': '{label} uchun qo‘llab-quvvatlanmaydi',
   'cb.unknown_agent': 'Noma‘lum agent',
   'cb.agent_switched': '{label} ga almashtirildi',
-  'cb.resume_only_topical': 'Resume faqat mavzu mavzularida ishlaydi',
   'cb.bind_folder_first': 'Avval /buy bilan papkani bog‘lang',
   'cb.agent_not_running': 'Agent ishlamayapti',
   'cb.no_pending_question': 'Kutilayotgan savol yo‘q',
@@ -1001,7 +993,6 @@ export const uzDict: Record<string, string> = {
   'schedule.workerUnreportedQuiet': '⚠️ «{name}» workeri {elapsed} davomida hisobotsiz ishlayapti. Agent uxlayapti va buning uchun uyg‘otilmaydi.',
   'schedule.checkFiredQuiet': '🔔 «{name}» tekshiruvi ishga tushdi. Agent uxlayapti va buning uchun uyg‘otilmaydi.',
 
-  'sleep.generalOnlyText': '💤 /sleep ni mavzu ichida yuboring: u o‘sha mavzu agentini uxlatadi.',
   'sleep.nothingHereText': '💤 Bu yerda uxlatadigan narsa yo‘q.',
   'sleep.tmuxRefusedText': '💤 /sleep Claude’ning tmux rejimida (eskirgan) ishlamaydi. Avval bu mavzuni boshqa Claude rejimiga o‘tkazing: /claude_mode.',
   'sleep.alreadyAsleepText': '💤 Allaqachon uxlayapti — faqat xabar uyg‘otadi.',

@@ -148,7 +148,7 @@ import {
   getNativeWindowsDoctorLine,
   getNativeWindowsGeneralNotice,
 } from './utils/nativeWindows';
-import { getStateStore, KeyLock, resolveDataDir, type ParkedSession, type StateStore } from './state';
+import { getStateStore, KeyLock, resolveDataDir, type BindingData, type ParkedSession, type StateStore } from './state';
 import { appendDiagLog } from './diagLog';
 import { releaseLock } from './instanceLock';
 import { gracefulShutdown } from './shutdown';
@@ -253,8 +253,8 @@ import {
 } from './platform/connectorSet';
 import { installTelegramCallGuard } from './connectors/telegram/telegramCallGuard';
 import { createTopicIsolationGate } from './connectors/telegram/topicIsolationGate';
-import { checkIsTopicActive, describeTopicIsolation } from './utils/topicIsolation';
-import { getTopicNameOrFolder } from './utils/topicLabel';
+import { checkIsTopicActive, describeTopicIsolation, getMessageTopicId } from './utils/topicIsolation';
+import { generalTopicName, getTopicNameOrFolder } from './utils/topicLabel';
 import { createBotApiHttpAgent, createBotApiHttpsAgent, wireBotApiClient } from './connectors/telegram/botApiConnection';
 import { getPersistedConversations, getUnservedStateError } from './platform/unservedStateGuard';
 import { buildJiraContextPreamble } from './connectors/jira/contextPreamble';
@@ -1738,7 +1738,8 @@ function getTodoConversationLabel(conversationKey: string): string {
     return title === null ? key.thread : `${key.thread} «${title}»`;
   }
   const binding = state.getBinding(key);
-  return `#${binding?.topicName ?? `topic ${key.thread}`}${binding ? ` (${getFolderLabel(binding.subdir)})` : ''}`;
+  const name = checkIsGeneral(key) ? generalTopicName : binding?.topicName ?? `topic ${key.thread}`;
+  return `#${name}${binding ? ` (${getFolderLabel(binding.subdir)})` : ''}`;
 }
 
 /**
@@ -3600,7 +3601,7 @@ const {
   onOpenCodeSignInEnded: () => { void newOpenCodeLogins.releaseAbandoned(); },
   checkIsNewOpenCodeLogin: (profileId) => newOpenCodeLogins.checkIsNew(profileId),
   getTopicLabel: (key) => {
-    const name = state.getBinding(key)?.topicName;
+    const name = checkIsGeneral(key) ? generalTopicName : state.getBinding(key)?.topicName;
     return name === undefined ? null : `«${name}»`;
   },
   checkIsOpenCodeAccountMissingFromLimitsList: (providerId, accountId) => checkIsOpenCodeAccountMissingFromChain(state.getFallbackChain(), providerId, accountId),
@@ -4502,18 +4503,17 @@ async function unpinMessageQuiet(key: SessionKey, messageId: number): Promise<vo
 
 /**
  * @description Whether this thread's binding is eligible for a pinned
- * banner. General has no per-thread state to mirror; closed topics get
+ * banner (General has one once it has a stored folder); closed topics get
  * the banner left as-is (Telegram refuses edits in closed topics).
  */
 function shouldHavePinnedStatus(key: SessionKey): boolean {
-  if (checkIsGeneral(key)) return false;
   return state.getBinding(key) !== null;
 }
 
 /**
  * @description Compute the current pinned status text for `key` from live
  * adapter + state. Returns `null` if the thread shouldn't have a banner
- * (no binding, or in the General topic).
+ * (no binding).
  */
 function computePinnedStatusText(key: SessionKey): string | null {
   const binding = state.getBinding(key);
@@ -4728,10 +4728,7 @@ async function updatePinnedStatus(key: SessionKey): Promise<void> {
     let messageId: number;
     try {
       const sent = await enqueueSend(key, () =>
-        bot.telegram.sendMessage(getTelegramChatId(key), text, {
-          message_thread_id: getTelegramThreadId(key),
-          disable_notification: true,
-        }),
+        bot.telegram.sendMessage(getTelegramChatId(key), text, buildSendExtra(key, { disable_notification: true })),
       );
       messageId = (sent as { message_id: number }).message_id;
     } catch (e) {
@@ -6059,8 +6056,24 @@ function formatBindErrorMessage(error: BindError, rawSubdir: string): string {
   }
 }
 
+/**
+ * @description The folder the conversation works in, as a path about that one conversation reads it: the stored binding, else — for
+ * General — the root folder. Nothing is stored for General until its agent first starts, a session is picked, or a `/bind` there.
+ */
+function getTopicFolder(key: SessionKey): Pick<BindingData, 'subdir'> | null {
+  return state.getBinding(key) ?? (checkIsGeneral(key) ? { subdir: rootSubdir } : null);
+}
+
+/**
+ * @description Store General's root folder before its agent starts: the pinned line, a restart's re-attach and the loops over the
+ * bindings read the stored one.
+ */
+async function storeGeneralFolder(key: SessionKey): Promise<void> {
+  if (checkIsGeneral(key) && !state.getBinding(key)) await state.setBinding(key, rootSubdir);
+}
+
 function getWorkDirStartDecision(key: SessionKey): { ok: true; workDir: string } | { ok: false; message: string } {
-  const binding = state.getBinding(key);
+  const binding = getTopicFolder(key);
   const decision = resolveBoundWorkDir(ENV.workRoot, binding);
   if (decision.kind === 'proceed') return { ok: true, workDir: decision.workDir };
   return withThreadLocale(key, () => {
@@ -6526,6 +6539,7 @@ async function startAgentSession(key: SessionKey, args?: string): Promise<string
   getOutboundFor(key).setActivity(key, adapter.selfGreetsOnStart ? 'working' : 'starting');
 
   try {
+    await storeGeneralFolder(key);
     await adapter.startSession(key, workDir, args);
 
     // Persist backend session ids so a bot restart can re-attach without
@@ -6758,7 +6772,7 @@ async function bringAgentSessionUp(
     // 25 nit 4). Every other stop runs in this queue and is over before the plan reads.
     isActive: checkIsAcceptingInput(key),
     isStarting: startupPromptBuffer.checkIsStarting(keyToString(key)),
-    hasBinding: state.getBinding(key) !== undefined,
+    hasBinding: getTopicFolder(key) !== null,
     adapterName,
     isClaudeBackend: adapterName !== null && checkIsClaudeBackend(adapterName),
     persistedIds: state.getAgent(key) ?? null,
@@ -7127,7 +7141,7 @@ async function wakeSleepingSessionForPrompt(
   origin: PromptWakeOrigin = 'person',
   isMessage = origin === 'person',
 ): Promise<LateWakeResult> {
-  if (checkIsGeneral(key) || !state.getBinding(key) || getResumableSessionId(key) === null) return { isAwake: false, isNoticePosted: false };
+  if (!state.getBinding(key) || getResumableSessionId(key) === null) return { isAwake: false, isNoticePosted: false };
   const ensured = await sessionTransitions.run(keyToString(key), async () => {
     if (!state.getBinding(key) || getResumableSessionId(key) === null) return null;
     // A person's message is never queued for an account's slot: the ensure chooses its account and logs its cold wake.
@@ -7923,7 +7937,7 @@ const toolRequests = createToolRequests({
 
 const webSearchConsent = createWebSearchConsent({
   ...agentRequestPorts,
-  getTopicName: (key) => getTopicNameOrFolder(state.getBinding(key), getFolderLabel),
+  getTopicName: (key) => (checkIsGeneral(key) ? generalTopicName : getTopicNameOrFolder(state.getBinding(key), getFolderLabel)),
 });
 
 /**
@@ -8440,6 +8454,8 @@ type ApplyBindingResult =
  * neither named nor linked (a thread of a private chat, say) — it is only counted, never shown as an id.
  */
 function describeSharedTopic(peerKey: SessionKey): SharedTopic | null {
+  // General has its own name, and no link: a `t.me/c/…/1` one opens no topic.
+  if (checkIsGeneral(peerKey)) return { name: generalTopicName, link: '' };
   const name = state.getBinding(peerKey)?.topicName;
   const link = buildTopicLink({ chatId: getTelegramChatId(peerKey), username: null }, getTelegramThreadId(peerKey));
   if (name === undefined && link === null) return null;
@@ -8753,10 +8769,6 @@ async function autoBindTopicByName(key: SessionKey, subdirName: string, topicNam
 }
 
 command('bind', async (_ctx, key, parsed) => {
-  if (checkIsGeneral(key)) {
-    await replyToThread(key, t('bind.in_general'));
-    return;
-  }
   // Collapse internal whitespace runs so `/bind   foo` works the same as
   // `/bind foo` and we don't end up looking for a literal "foo  bar"
   // directory because the user double-tapped space.
@@ -8765,7 +8777,7 @@ command('bind', async (_ctx, key, parsed) => {
   if (!arg) {
     // Show where the topic points now, so the picker message itself answers
     // "what am I bound to?" without a separate /where.
-    const binding = state.getBinding(key);
+    const binding = getTopicFolder(key);
     const currentLine = binding
       ? t('bind.current', { subdir: getFolderLabel(binding.subdir) })
       : t('bind.current_none');
@@ -8963,15 +8975,10 @@ command('list', async (_ctx, key) => {
  * auto-reattach it. Unlike `/quit` + `/claude`, this is one tap and keeps the
  * thread's chosen backend.
  *
- * Guards mirror `handleStartCommand`: General has no binding/agent, so it just
- * hints; an unbound topic gets the standard bind-required reply.
+ * Guards mirror `handleStartCommand`: an unbound topic gets the standard bind-required reply.
  */
 command('new', async (_ctx, key) => {
-  if (checkIsGeneral(key)) {
-    await replyToThread(key, t('new.general_hint'));
-    return;
-  }
-  if (!state.getBinding(key)) {
+  if (!getTopicFolder(key)) {
     await replyToThread(key, t('thread.bind_required'));
     return;
   }
@@ -9072,7 +9079,7 @@ command('whoami', async (ctx, key) => {
   // told what they are here: allowed to talk in THIS topic, nothing more.
   const speaker = await authoriseTopicSpeaker(ctx);
   const allowed = speaker?.role === 'talker' ? t('access.whoamiTalkerRole') : speaker ? 'yes' : 'no';
-  const binding = state.getBinding(key);
+  const binding = getTopicFolder(key);
   await replyToThread(
     key,
     t('whoami.report', {
@@ -9113,11 +9120,14 @@ bot.command('pair', async (ctx, next) => {
   }
 
   const routeChat = getRouteChat(ctx);
-  const fallbackThreadId =
-    ctx.message && 'message_thread_id' in ctx.message ? ctx.message.message_thread_id : undefined;
-  const replyKey: SessionKey =
-    getThreadKey(ctx) ??
-    makeTelegramKey(ctx.chat?.id ?? routeChat?.id ?? 0, fallbackThreadId ?? GENERAL_THREAD_ID);
+  const chatId = ctx.chat?.id ?? routeChat?.id ?? 0;
+  const { message } = ctx;
+  const fallbackTopicId = getMessageTopicId(
+    chatId,
+    message && 'message_thread_id' in message ? message.message_thread_id : undefined,
+    message && 'is_topic_message' in message ? message.is_topic_message : undefined,
+  );
+  const replyKey: SessionKey = getThreadKey(ctx) ?? makeTelegramKey(chatId, fallbackTopicId);
 
   if (isGroupLockedByEnv) {
     await replyToThread(replyKey, t('pair.locked')).catch(() => {});
@@ -9520,9 +9530,9 @@ function collectMcpEntries(workDir: string | null, key: SessionKey | null): McpE
 }
 
 command('mcp', async (_ctx, key) => {
-  const binding = state.getBinding(key);
+  const binding = getTopicFolder(key);
   const workDir = binding ? path.join(ENV.workRoot, binding.subdir) : null;
-  // General can still benefit from user+group entries even without a workDir.
+  // General has no per-topic entries: its folder's, the user's and the group's.
   const entries = collectMcpEntries(workDir, checkIsGeneral(key) ? null : key);
   if (entries.length === 0) {
     await replyToThread(key, t('mcp.empty'));
@@ -9566,13 +9576,9 @@ async function handleAgentStart(
   ending?: ConversationEnding,
 ): Promise<void> {
   const text = startText?.text;
-  if (checkIsGeneral(key)) {
-    await replyToThread(key, t('error.start_in_general'));
-    return;
-  }
   // Refuse to start an agent without a binding: starting without one would silently launch against WORK_ROOT,
   // which is almost never wanted (plan §11 Этап 4).
-  if (!state.getBinding(key)) {
+  if (!getTopicFolder(key)) {
     await replyToThread(key, t('thread.no_binding'), buildFolderPicker(key));
     return;
   }
@@ -9879,8 +9885,6 @@ async function switchClaudeBackendNow(key: SessionKey, target: string, label: st
 }
 
 command('claude_mode', async (_ctx, key, parsed) => {
-  if (checkIsGeneral(key)) { await replyToThread(key, t('error.start_in_general')); return; }
-
   // Gate on the thread adapter name — the raw pick, else the Claude default via
   // `resolveClaudeBackendName` so a fresh no-pick topic still reads as a Claude
   // topic — but compare/✓ against the EFFECTIVE Claude backend, the same
@@ -12831,11 +12835,7 @@ const sessionButtonTitleMaxLength = 40;
  * source stays single-sourced.
  */
 async function handleSessionsList(key: SessionKey): Promise<void> {
-  if (checkIsGeneral(key)) {
-    await replyToThread(key, t('cb.resume_only_topical'));
-    return;
-  }
-  if (!state.getBinding(key)) {
+  if (!getTopicFolder(key)) {
     await replyToThread(key, t('thread.no_binding'), buildFolderPicker(key));
     return;
   }
@@ -12938,6 +12938,7 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
   // the picked one's own.
   if (!adapter.checkIsActive(key)) toolRequests.endRequests(key);
   try {
+    await storeGeneralFolder(key);
     // The ONLY resume path that posts the "last N messages" context block —
     // silent re-attach (bot restart) and crash recovery must stay quiet.
     await adapter.resumeSession(key, workDir, sessionId, { isWithRecentContext: true });
@@ -13154,18 +13155,13 @@ function checkIsSleepTurnRunning(key: SessionKey): boolean {
   return (adapter.checkIsActive(key) && adapter.checkIsBusy?.(key) === true) || startupPromptBuffer.checkIsReplaying(keyToString(key));
 }
 
-/** @description What `/sleep` reads of a topic before it decides (`getSleepEntry`); General reads nothing more. */
+/** @description What `/sleep` reads of a topic before it decides (`getSleepEntry`). */
 async function readSleepTopic(key: SessionKey): Promise<SleepTopicReading> {
-  const emptySchedules = { kept: [], removed: [], workerStops: [], quietWatches: [], reminderCount: 0 };
-  if (checkIsGeneral(key)) {
-    return { isGeneral: true, agent: 'none', isProcessActive: false, hasConversation: false, isTurnRunning: false, isRetryArmed: false, isIdleWorkArmed: false, schedules: emptySchedules };
-  }
   // A start or resume under way (a kept job's fire, a voice message) is over first: what it replays has reached the conversation, and a
   // turn it started reads as running — `/sleep` then asks before it interrupts it.
   await waitForQueuedSessionTransitions(key);
   const schedules = await readSleepSchedulePlan(key);
   return {
-    isGeneral: false,
     agent: getSleepTopicAgent(key),
     isProcessActive: getThreadAdapter(key).checkIsActive(key),
     hasConversation: getResumableSessionId(key) !== null,
@@ -14247,15 +14243,10 @@ bot.on(message('text'), async (ctx) => {
     return;
   }
 
-  // Idle thread — guide the user. Three sub-states:
-  //   • General → it's never bindable, just point at topical threads.
+  // Idle thread — guide the user. Two sub-states:
   //   • Topical without binding → offer the subdir picker (plan §20.6).
-  //   • Topical with binding → existing /claude /opencode hint.
-  if (checkIsGeneral(key)) {
-    await replyToThread(key, t('thread.general_no_agent'));
-    return;
-  }
-  const binding = state.getBinding(key);
+  //   • With a folder (General works in the root one) → existing /claude /opencode hint.
+  const binding = getTopicFolder(key);
   if (!binding) {
     await replyToThread(key, t('thread.no_binding'), buildFolderPicker(key));
     return;
@@ -14504,8 +14495,8 @@ function checkIsFileTooBigApiError(err: unknown): boolean {
  * and nothing hits disk, per the locked decision.
  */
 /**
- * @description What a message gets when no agent works or sleeps in its topic: General is no place for an agent; an unbound topic is
- * offered the folder picker, a bound one the hint to start an agent. A TALKER gets one line — an admin starts the agent —
+ * @description What a message gets when no agent works or sleeps in its topic: an unbound topic is offered the folder picker, a bound
+ * one (General, in the root folder, among them) the hint to start an agent. A TALKER gets one line — an admin starts the agent —
  * and never the picker: they bind and start nothing. `sendHint` is how the line is sent (an album sends it once).
  */
 async function sendNoAgentGuidance(
@@ -14517,11 +14508,7 @@ async function sendNoAgentGuidance(
     await sendHint(t('access.noAgentForTalkerNotice'));
     return;
   }
-  if (checkIsGeneral(key)) {
-    await sendHint(t('thread.general_no_agent'));
-    return;
-  }
-  const binding = state.getBinding(key);
+  const binding = getTopicFolder(key);
   if (!binding) {
     await sendHint(t('thread.no_binding'), buildFolderPicker(key));
     return;
@@ -15081,6 +15068,8 @@ bot.on(message('forum_topic_edited'), async (ctx) => {
  * the renames read before a cold start drops the waiting updates (`applyRenamesThatWaitedForColdStart`).
  */
 async function applyOwnerTopicRename(key: SessionKey, newName: string): Promise<void> {
+  // General keeps Telegram's own name: a rename of it is no folder name, and it carries no status marks.
+  if (checkIsGeneral(key)) return;
   const binding = state.getBinding(key);
   // The owner's own words are what is kept: a trailing mark of the bot's is not part of them (`getOwnerRenameOutcome`).
   const renamed = getOwnerRenameOutcome(newName, binding?.indicatorAppliedName, binding?.topicName, topicIndicator.getRecentAppliedNames(key));
@@ -15210,10 +15199,6 @@ bot.on(message('forum_topic_reopened'), async (ctx) => {
 bot.action(/^bind_page_(\d+)$/, async (ctx) => {
   const key = await authoriseContext(ctx);
   if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-  if (checkIsGeneral(key)) {
-    await ctx.answerCbQuery(t('cb.bind_only_topical'));
-    return;
-  }
   const page = parseInt(ctx.match[1], 10);
   const keyboard = buildFolderPicker(key, page);
   // Answered BEFORE the edit: the edit waits in the paced send queue, which can outlive the callback.
@@ -15234,10 +15219,6 @@ bot.action(bindPageNoopCallback, async (ctx) => {
 bot.action(bindCreateFolderCallback, async (ctx) => {
   const key = await authoriseContext(ctx);
   if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-  if (checkIsGeneral(key)) {
-    await ctx.answerCbQuery(t('cb.bind_only_topical'));
-    return;
-  }
   const pickerMessageId = getCallbackMessageId(ctx);
   // A picker a bind (or a leave) holds is spent: a name asked for now would bind a second time.
   if (pickerMessageId !== null && bindPickerClaims.has(key, pickerMessageId)) {
@@ -15288,10 +15269,6 @@ registerTopicCallbacks();
 bot.action(/^bind_(.+)$/, async (ctx) => {
   const key = await authoriseContext(ctx);
   if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-  if (checkIsGeneral(key)) {
-    await ctx.answerCbQuery(t('cb.bind_only_topical'));
-    return;
-  }
   // The picker is claimed before any await: a bind takes seconds (the folder's facts are probed, the sends are paced), and a
   // second tap landing meanwhile must not bind — or welcome — a second time. A bind that does not happen (a refused folder,
   // a failure on the way) gives the picker back.

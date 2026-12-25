@@ -11,8 +11,6 @@ export const hiDict: Record<string, string> = {
   'thread.bind_required':
     '📁 पहले फ़ोल्डर बाइंड करें: /bind <subdir>। एजेंट केवल बाउंड फ़ोल्डर में चलता है।',
   'thread.unbound': '📁 बाइंडिंग हटाई गई।',
-  'thread.general_no_agent':
-    'General किसी फ़ोल्डर से बाउंड नहीं है — एजेंट से बात करने के लिए एक विषय-वस्तु थ्रेड पर स्विच करें।',
   'thread.welcome_pick':
     '👋 थ्रेड बनाया गया। फ़ोल्डर बाइंड करें: /bind <subdir>, या नीचे से चुनें।',
   'thread.no_agent_with_binding':
@@ -22,7 +20,6 @@ export const hiDict: Record<string, string> = {
   'bind.current': '📂 वर्तमान बाइंडिंग: {subdir}',
   'bind.current_none': '📂 अभी तक बाउंड नहीं',
   'folder.rootLabel': '{folder} (रूट)',
-  'bind.in_general': '/bind केवल विषय-वस्तु थ्रेड्स में काम करता है, General में नहीं।',
   'bind.invalid_chars': '❌ फ़ोल्डर नाम में नियंत्रण वर्ण नहीं होने चाहिए।',
   'bind.not_found': '❌ फ़ोल्डर «{subdir}» WORK_ROOT ({workRoot}) के अंतर्गत नहीं मिला।',
   'bind.outside_root': '❌ पथ WORK_ROOT के बाहर जाता है।',
@@ -65,8 +62,6 @@ export const hiDict: Record<string, string> = {
   'list.empty': '🧵 अभी तक कोई बाइंडिंग नहीं। एक थ्रेड बनाएँ और /bind चलाएँ।',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 बंद',
-  'new.general_hint':
-    '/new एक बाउंड टॉपिक के अंदर काम करता है — एक थ्रेड खोलें और उसके एजेंट सत्र को पुनः प्रारंभ करने के लिए /new चलाएँ।',
 
   'help.general':
     '*General में कमांड:*\n' +
@@ -903,8 +898,6 @@ export const hiDict: Record<string, string> = {
     '🔐 `can_manage_topics` अनुपलब्ध। मुझे ग्रुप एडमिन बनाएँ।',
   'error.state.corrupted':
     '⚠️ state.json दूषित था; बाइंडिंग रीसेट की गई। आवश्यकतानुसार /bind पुनः चलाएँ।',
-  'error.start_in_general':
-    'General में एजेंट शुरू नहीं कर सकते — वह एक सेवा टॉपिक है। एक विषय-वस्तु थ्रेड खोलें।',
 
   'cb.access_denied': 'पहुँच अस्वीकृत',
   'cb.bind_only_topical': '/bind केवल विषय-वस्तु थ्रेड्स में काम करता है',
@@ -921,7 +914,6 @@ export const hiDict: Record<string, string> = {
   'cb.not_supported': '{label} के लिए समर्थित नहीं',
   'cb.unknown_agent': 'अज्ञात एजेंट',
   'cb.agent_switched': '{label} पर स्विच किया',
-  'cb.resume_only_topical': 'Resume केवल विषय-वस्तु थ्रेड्स में काम करता है',
   'cb.bind_folder_first': 'पहले /bind से फ़ोल्डर बाइंड करें',
   'cb.agent_not_running': 'एजेंट नहीं चल रहा',
   'cb.no_pending_question': 'कोई लंबित प्रश्न नहीं',
@@ -1001,7 +993,6 @@ export const hiDict: Record<string, string> = {
   'schedule.workerUnreportedQuiet': '⚠️ वर्कर «{name}» बिना रिपोर्ट के {elapsed} से चल रहा है। एजेंट सो रहा है और इसके लिए नहीं जगाया जाएगा।',
   'schedule.checkFiredQuiet': '🔔 जाँच «{name}» चली। एजेंट सो रहा है और इसके लिए नहीं जगाया जाएगा।',
 
-  'sleep.generalOnlyText': '💤 किसी टॉपिक में /sleep भेजें: यह उस टॉपिक के एजेंट को सुला देता है।',
   'sleep.nothingHereText': '💤 यहाँ सुलाने के लिए कुछ नहीं है।',
   'sleep.tmuxRefusedText': '💤 /sleep tmux वाले Claude मोड (अप्रचलित) में काम नहीं करता। पहले इस टॉपिक को दूसरे Claude मोड पर बदलें: /claude_mode।',
   'sleep.alreadyAsleepText': '💤 पहले से सो रहा है — केवल एक संदेश इसे जगाता है।',

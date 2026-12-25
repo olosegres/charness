@@ -11,8 +11,6 @@ export const zhDict: Record<string, string> = {
   'thread.bind_required':
     '📁 请先绑定文件夹：/bind <subdir>。代理仅在已绑定的文件夹中运行。',
   'thread.unbound': '📁 绑定已解除。',
-  'thread.general_no_agent':
-    'General 未绑定文件夹 — 切换到主题话题与代理对话。',
   'thread.welcome_pick':
     '👋 话题已创建。绑定文件夹：/bind <subdir>，或从下方列表选择。',
   'thread.no_agent_with_binding':
@@ -22,7 +20,6 @@ export const zhDict: Record<string, string> = {
   'bind.current': '📂 当前绑定：{subdir}',
   'bind.current_none': '📂 尚未绑定',
   'folder.rootLabel': '{folder}（根目录）',
-  'bind.in_general': '/bind 仅在主题话题中有效，不在 General 中。',
   'bind.invalid_chars': '❌ 文件夹名不得包含控制字符。',
   'bind.not_found': '❌ 在 WORK_ROOT ({workRoot}) 下未找到文件夹 «{subdir}»。',
   'bind.outside_root': '❌ 路径超出 WORK_ROOT。',
@@ -65,8 +62,6 @@ export const zhDict: Record<string, string> = {
   'list.empty': '🧵 暂无绑定。创建话题并运行 /bind。',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 已关闭',
-  'new.general_hint':
-    '/new 在已绑定的话题内使用 — 打开话题并运行 /new 以重启其代理会话。',
 
   'help.general':
     '*General 中的命令：*\n' +
@@ -903,8 +898,6 @@ export const zhDict: Record<string, string> = {
     '🔐 缺少 `can_manage_topics`。请将我设为群组管理员。',
   'error.state.corrupted':
     '⚠️ state.json 已损坏；绑定已重置。在需要的地方重新运行 /bind。',
-  'error.start_in_general':
-    '不能在 General 中启动代理 — 那是服务话题。请打开主题话题。',
 
   'cb.access_denied': '访问被拒绝',
   'cb.bind_only_topical': '/bind 仅在主题话题中有效',
@@ -921,7 +914,6 @@ export const zhDict: Record<string, string> = {
   'cb.not_supported': '{label} 不支持',
   'cb.unknown_agent': '未知代理',
   'cb.agent_switched': '已切换到 {label}',
-  'cb.resume_only_topical': 'Resume 仅在主题话题中有效',
   'cb.bind_folder_first': '请先通过 /bind 绑定文件夹',
   'cb.agent_not_running': '代理未运行',
   'cb.no_pending_question': '没有待处理问题',
@@ -1001,7 +993,6 @@ export const zhDict: Record<string, string> = {
   'schedule.workerUnreportedQuiet': '⚠️ 工作进程「{name}」已运行 {elapsed} 未报告。代理在休眠，不会为此唤醒它。',
   'schedule.checkFiredQuiet': '🔔 检查「{name}」已触发。代理在休眠，不会为此唤醒它。',
 
-  'sleep.generalOnlyText': '💤 请在话题中发送 /sleep：它会让该话题的代理休眠。',
   'sleep.nothingHereText': '💤 这里没有可休眠的内容。',
   'sleep.tmuxRefusedText': '💤 /sleep 不支持 tmux 版 Claude 模式（已弃用）。请先把本话题切换到其他 Claude 模式：/claude_mode。',
   'sleep.alreadyAsleepText': '💤 已在休眠 — 只有消息能唤醒它。',

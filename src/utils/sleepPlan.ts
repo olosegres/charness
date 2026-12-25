@@ -194,7 +194,6 @@ export type SleepTopicAgent = 'none' | 'terminal' | 'tmuxClaude' | 'sleepable';
 
 /** @name SleepTopicReading @description What `/sleep` reads of a topic before it decides. */
 export interface SleepTopicReading {
-  isGeneral: boolean;
   agent: SleepTopicAgent;
   /** The agent's process runs now. */
   isProcessActive: boolean;
@@ -214,10 +213,10 @@ export interface SleepTopicReading {
 
 /**
  * @name SleepEntry
- * @description What `/sleep` answers at once: a refusal or a note (General, no agent, the tmux backend, already asleep), the
+ * @description What `/sleep` answers at once: a refusal or a note (no agent, the tmux backend, already asleep), the
  * confirmation (a turn runs or workers will be stopped), or the sleep itself.
  */
-export type SleepEntry = 'generalOnly' | 'nothingHere' | 'tmuxRefused' | 'alreadyAsleep' | 'confirm' | 'sleepNow';
+export type SleepEntry = 'nothingHere' | 'tmuxRefused' | 'alreadyAsleep' | 'confirm' | 'sleepNow';
 
 /** @description Whether the schedules hold anything `/sleep` would change. */
 function checkHasScheduleWork(plan: SleepSchedulePlan): boolean {
@@ -230,7 +229,6 @@ function checkHasScheduleWork(plan: SleepSchedulePlan): boolean {
  * idle countdown that would resume it to compact — is already asleep; with no conversation either there is nothing to put to sleep.
  */
 export function getSleepEntry(reading: SleepTopicReading): SleepEntry {
-  if (reading.isGeneral) return 'generalOnly';
   if (reading.agent === 'none' || reading.agent === 'terminal') return 'nothingHere';
   if (reading.agent === 'tmuxClaude') return 'tmuxRefused';
   const hasWork = reading.isProcessActive || reading.isRetryArmed || reading.isIdleWorkArmed || checkHasScheduleWork(reading.schedules);

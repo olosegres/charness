@@ -77,6 +77,13 @@ them. How the agents run (the Claude Code backends, OpenCode, restarts, the bot'
 Most commands work in any topic; a binding (`/bind`) is required only to
 actually start an agent or terminal in the folder.
 
+**General is a chat with an agent too.** It needs no `/bind`: it works in the folder that holds all projects, so
+`/claude` or `/opencode` there starts an agent that can read and change every one of them. From then on General is used
+as a topic is (messages, voice, files, questions, `/new`, `/sessions`, `/claude_mode`, `/sleep`), and admins and the
+people on General's [`/access`](#access) list talk to its agent. `/bind <folder>` in General moves it to one project,
+`/bind .` back. The bot's own notices still come to General and are not sent to the agent; a reply to one reaches the
+agent with the notice quoted. The main thread of the owner's private chat with the bot works the same way.
+
 ### `/claude`, `/opencode`, `/oc`
 
 Start agent in this topic's bound folder. Text typed after the command (`/claude fix the failing test`) goes to the

@@ -345,9 +345,11 @@ function getReplyQuoteAuthor(
 
 /** The structural facts of a message's reply that tell a genuine reply from «post in this topic» ({@link checkIsReplyToNobody}). */
 function getReplyTargetSource(message: Message, replied: Message): ReplyTargetSource {
+  // In a group only a topic message names a topic's root: a reply in General may carry a thread id too, its reply chain's.
+  const isTopicThread = message.chat.type === 'private' || ('is_topic_message' in message && message.is_topic_message === true);
   return {
     replyMessageId: replied.message_id,
-    topicRootId: 'message_thread_id' in message ? message.message_thread_id : undefined,
+    topicRootId: isTopicThread && 'message_thread_id' in message ? message.message_thread_id : undefined,
     isServiceMessage: 'forum_topic_created' in replied,
   };
 }

@@ -381,7 +381,7 @@ export function createFallbackChain(ports: FallbackChainPorts) {
     rows.push(buildSettingRow('wait', waitSetting, isGeneral));
     // The third setting: its sub-menu in General too (four choices, no flip).
     rows.push([Markup.button.callback(buildLimitRemindersRowLabel(remindersScope), limitRemindersMenuOpenCallback)]);
-    const armedFireAt = isGeneral ? null : getArmedLimitRetryFireAt(key);
+    const armedFireAt = getArmedLimitRetryFireAt(key);
     if (armedFireAt !== null) rows.push([Markup.button.callback(t('autoContinueLimits.skipButton'), buildSkipArmedRetryCallbackData(armedFireAt))]);
     return { text: parts.join('\n\n'), keyboard: Markup.inlineKeyboard(rows) };
   }

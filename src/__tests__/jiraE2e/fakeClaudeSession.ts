@@ -310,7 +310,8 @@ import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
  * last `--settings`) run as the real CLI runs them — what one gives the agent as `additionalContext` is logged to
  * `hooks.jsonl`. A `[closing-hold]` token makes a turn of the plain `answer` kind hold after its answer until the test writes
  * `fakeClaudeHoldReleaseFileName`, then stream the answer's text as the turn's closing message (text deltas) and end: the window in
- * which a message the person sends is forwarded while the turn has not ended.
+ * which a message the person sends is forwarded while the turn has not ended. A turn without a request holds the same way after its
+ * first words.
  *
  * Every compaction (a `/compact` turn and the overflow mode's own) runs the launch's `PreCompact` hooks first, as the real
  * CLI does: each gets the hook input on stdin (`custom_instructions` is what followed `/compact`, null for the CLI's own),
@@ -878,6 +879,16 @@ async function armWaitingJob(server: McpServerConfig, issueKey: string): Promise
     prompt: `${issueKey} [fake:answer] The run should be over: read it and answer.`,
   };
   appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: 'schedule_create', args, outcome: await callBotTool(server, 'schedule_create', args) });
+}
+
+/** The `send-messages` mode: `[messages:<n>]` messages (one by default) through `send_messages_to_user`, `[reply-to-message:<id>]` as its `reply_to`; logged. */
+async function runSendMessagesMode(server: McpServerConfig, sessionId: string, issueKey: string, content: string): Promise<void> {
+  const messageCount = Number(digestMessageCountRe.exec(content)?.[1] ?? '1');
+  const replyToMessage = replyToMessageRe.exec(content)?.[1];
+  const messages = Array.from({ length: messageCount }, (_, index) => getFakeDigestMessageText(issueKey, index + 1));
+  const args = { messages, ...(replyToMessage === undefined ? {} : { reply_to: Number(replyToMessage) }) };
+  const outcome = await callBotToolAsAgent(server, sessionId, sendMessagesToolName, args);
+  appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: sendMessagesToolName, args: { messages: messages.join(' | ') }, outcome });
 }
 
 /** The `send-file` mode: `send_file_to_user` with the paths of the text's `[send-file:<path>,<path>]` token and the fake's caption, logged. */
@@ -1797,9 +1808,10 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     await runTodoTokens(getBotMcpServer(argv), content, noRequestIssueKey);
     await waitTurnWork(content);
     await runLateToolCall(argv, sessionId, content, noRequestIssueKey);
-    // A turn without a request honours three modes, by the token in ITS OWN text: `ask` (a question needs no request
+    // A turn without a request honours some modes only, by the token in ITS OWN text: `ask` (a question needs no request
     // to be put to the user), `usage-limit-once` (a limit needs none to stop the turn; the bot's later "continue"
-    // nudge carries no token, so it is answered — the "once") and `overflow` (the CLI's own compaction needs none).
+    // nudge carries no token, so it is answered — the "once"), `overflow` (the CLI's own compaction needs none) and the
+    // send tools' `send-file` / `send-messages`.
     const noRequestMode = modeRe.exec(content)?.[1];
     const noRequestAskVariant = noRequestMode === undefined ? undefined : fakeAskVariantByMode[noRequestMode as FakeClaudeMode];
     // A turn that asks arms its schedule right before its question (below).
@@ -1807,6 +1819,7 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     if (noRequestMode === 'overflow') await emitOverflowCompaction(argv, sessionId);
     const noRequestServer = getBotMcpServer(argv);
     if (noRequestMode === 'send-file' && noRequestServer) await runSendFileMode(noRequestServer, noRequestIssueKey, content);
+    if (noRequestMode === 'send-messages' && noRequestServer) await runSendMessagesMode(noRequestServer, sessionId, noRequestIssueKey, content);
     if (noRequestMode === 'usage-limit-once') {
       endTurnOnUsageLimit(sessionId, limitResetsRe.exec(content)?.[1] ?? 'in 1h');
       return;
@@ -1821,7 +1834,9 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
         return;
       }
     }
-    endTurn(sessionId, 'Nothing to do.');
+    const noRequestClosingText = content.includes(closingHoldToken) ? `Fake closing words for ${noRequestIssueKey}.` : undefined;
+    if (noRequestClosingText !== undefined) await streamClosingText(noRequestClosingText);
+    endTurn(sessionId, noRequestClosingText ?? 'Nothing to do.');
     if (noRequestMode === 'background-notify') {
       for (let index = 0; index < getNotifyingTaskCount(content); index += 1) startNotifyingBackgroundTask(argv, sessionId, noRequestIssueKey);
     }
@@ -1985,11 +2000,7 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     const args: Record<string, string | boolean> = JSON.parse(profilesArgsRe.exec(content)?.[1] ?? '{}');
     logToolCall(claudeProfilesToolName, args, await callBotToolAsAgent(server, sessionId, claudeProfilesToolName, args));
   }
-  if (state.mode === 'send-messages' && server) {
-    const messageCount = Number(digestMessageCountRe.exec(content)?.[1] ?? '1');
-    const args = { messages: Array.from({ length: messageCount }, (_, index) => getFakeDigestMessageText(state.issueKey, index + 1)), ...replyToArgs };
-    logToolCall(sendMessagesToolName, { messages: args.messages.join(' | ') }, await callBotToolAsAgent(server, sessionId, sendMessagesToolName, args));
-  }
+  if (state.mode === 'send-messages' && server) await runSendMessagesMode(server, sessionId, state.issueKey, content);
   const askVariant = fakeAskVariantByMode[state.mode];
   if (askVariant) {
     await armScheduledPrompt(argv, content, state.issueKey);
