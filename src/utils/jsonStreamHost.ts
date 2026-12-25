@@ -342,7 +342,7 @@ export interface FifoWriteOptions {
  * lands in chunks) and waiting out `EAGAIN` (buffer full — claude drains it) for as long as the reader keeps taking
  * bytes: the stall clock starts again with every byte taken, and the write gives up after `stallTimeoutMs` without one.
  * Every failure is a {@link FifoWriteError} that says how much of the payload was written — `EAGAIN` past the stall,
- * the caller's abandon, and at once anything else (`EPIPE` after claude died, `EBADF` after close).
+ * the caller's abandon, and at once anything else (`EPIPE` after claude died, `ERR_OUT_OF_RANGE` for the number a closed session is left with).
  */
 export async function writeFifoText(fd: number, text: string, options: FifoWriteOptions = {}): Promise<void> {
   const payload = Buffer.from(text, 'utf8');
