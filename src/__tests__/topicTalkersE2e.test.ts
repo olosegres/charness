@@ -355,6 +355,20 @@ describe('topic talkers end to end: built charness, fake Bot API, fake speech en
     assert.deepEqual(listAgentPromptsWith('tess tries the api topic'), [], 'Tess is nobody in the api topic');
   });
 
+  it('General: before its agent starts General\'s talker is told so; once an admin starts it, their words reach it under the author mark', async () => {
+    const before = Math.max(0, ...generalTopic().listMessages().map((message) => message.message_id));
+    fakeTelegram.pushUserMessage(generalThreadId, 'gus says hello in General', generalTalker);
+    await waitForBotText(generalTopic(), before, noAgentForTalkerNotice);
+    assert.ok(!generalTopic().listMessages().some((message) => message.message_id > before && message.text.includes('ready in')), 'a talker\'s words start no agent');
+
+    await generalTopic().sendAndAwaitReply('/claude', 'ready in');
+    fakeTelegram.pushUserMessage(generalThreadId, 'gus asks the agent in General', generalTalker);
+    const prompt = await waitForAgentPrompt('gus asks the agent in General');
+    assert.ok(prompt.pid !== docsAgentPid && prompt.pid !== apiAgentPid, 'General\'s own agent read it');
+    assert.ok(prompt.text.includes(`${gusMark}\n\ngus asks the agent in General`), `the mark leads the words in:\n${prompt.text}`);
+    assert.deepEqual(listAgentPromptsWith('gus says hello in General'), [], 'nothing of before the start reached it');
+  });
+
   it('in a view that opens requests, the request header names the talker who sent the message', async () => {
     const afterView = Math.max(0, ...apiTopic().listMessages().map((message) => message.message_id));
     fakeTelegram.pushOperatorMessage(apiThreadId, '/verbosity stream_answers');

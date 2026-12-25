@@ -253,7 +253,7 @@ describe('/sleep keeps what the person asked for, end to end: built charness, fa
   it('where there is nothing to put to sleep it only answers, in plain words: in General, in a topic with no agent, in a topic on the deprecated tmux mode', async () => {
     const general = new TopicDriver(fakeTelegram, getCharness, generalTopicThreadId, replyTimeoutMs);
     const generalReply = await general.sendAndAwaitReply('/sleep', '💤');
-    assert.equal(generalReply.text, '💤 Send /sleep in a topic: it puts that topic\'s agent to sleep.');
+    assert.equal(generalReply.text, '💤 Nothing to put to sleep here.', 'General is a conversation like a topic: no agent, nothing to stop');
 
     const legacyThreadId = fakeTelegram.pushTopicCreated('Legacy');
     const legacy = new TopicDriver(fakeTelegram, getCharness, legacyThreadId, replyTimeoutMs);
