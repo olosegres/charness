@@ -330,6 +330,26 @@ describe('the words a conversation missed, when the server does not give its his
     await settle();
     assert.deepEqual(getTold(), []);
   });
+
+  it('a server that takes the read and never answers holds the boot up no longer than one read does', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const readTimeoutMs = 30_000;
+    const answer = adapter['apiRequest'].bind(adapter);
+    adapter['apiRequest'] = (async (method: string, url: string) => {
+      if (!url.includes('/message')) return answer(method, url);
+      requests.push(`${method} ${url}`);
+      await new Promise((resolve) => setTimeout(resolve, readTimeoutMs));
+      throw new Error('the request timed out');
+    }) as OpenCodeAdapter['apiRequest'];
+    let isBack = false;
+    void adapter.resumeSession(laterKey, folder, laterId, { isBotRestart: true }).then(() => { isBack = true; });
+    let waitedSec = 0;
+    for (; waitedSec < 200 && !isBack; waitedSec += 1) {
+      await settle();
+      context.mock.timers.tick(1_000);
+    }
+    assert.ok(isBack && waitedSec < 40, `${waitedSec} s`);
+  });
 });
 
 describe('what a conversation waited for while the bot was away', () => {

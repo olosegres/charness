@@ -902,6 +902,8 @@ export const criticalSseEventTypes = new Set<string>([
 /** The history that tells what a conversation missed is read this often before the bot goes on without it. */
 const missedTextsReadAttempts = 3;
 const missedTextsReadRetryMs = 1_000;
+/** No read is repeated after this long: a server that takes the read and does not answer keeps the boot, and every topic behind, for one read. */
+const missedTextsReadRetryWithinMs = 5_000;
 
 /** Somebody waits for these: they are never given up while it is not known whose they are. */
 const waitedForSseEventTypes = new Set<string>(['question.asked', 'permission.asked']);
@@ -4145,8 +4147,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    */
   private async tellMissedTexts(session: OpenCodeSession, shownPosition: AgentTextPosition): Promise<void> {
     await this.waitForGlobalStreamData();
+    const readStartedAt = Date.now();
     let records = await this.readSessionMessages(session);
-    for (let attempt = 2; attempt <= missedTextsReadAttempts && !Array.isArray(records); attempt += 1) {
+    for (let attempt = 2; attempt <= missedTextsReadAttempts && !Array.isArray(records) && Date.now() - readStartedAt < missedTextsReadRetryWithinMs; attempt += 1) {
       await sleep(missedTextsReadRetryMs);
       records = await this.readSessionMessages(session);
     }
