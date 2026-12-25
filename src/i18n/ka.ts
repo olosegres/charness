@@ -64,6 +64,7 @@ export const kaDict: Record<string, string> = {
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 დახურულია',
 
   'help.general':
+    '*აქაც აგენტთან საუბარია:* /claude ან /opencode, საქაღალდე `{folder}`. აგენტის ბრძანებები ისე მუშაობს, როგორც თემაში.\n\n' +
     '*ბრძანებები General-ში:*\n' +
     '/ls — `WORK_ROOT` ქვესაქაღალდეების სია\n' +
     '/list — თემების სია\n' +
@@ -81,8 +82,7 @@ export const kaDict: Record<string, string> = {
     '/todo — ყველა პროექტის აგენტების ამოცანების სიები; მათი პარამეტრები\n' +
     '/topic — კიდევ ერთი თემის გახსნა საქაღალდეზე\n' +
     '/access — ადმინების გარდა ვის შეუძლია აგენტთან საუბარი ყველა თემაში\n' +
-    '/whoami /version — გამართვა\n\n' +
-    'აგენტთან სასაუბროდ — გახსენით თემატური თემა.',
+    '/whoami /version — გამართვა',
   'help.thread_unbound':
     '*თემა არ არის დაკავშირებული საქაღალდესთან.*\n' +
     '/bind <subdir> — დაკავშირება (ან სიიდან არჩევა)\n' +

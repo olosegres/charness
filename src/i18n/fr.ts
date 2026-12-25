@@ -64,6 +64,7 @@ export const frDict: Record<string, string> = {
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 fermé',
 
   'help.general':
+    '*Ici aussi, vous parlez à un agent :* /claude ou /opencode, dossier `{folder}`. Les commandes de l’agent fonctionnent comme dans un sujet.\n\n' +
     '*Commandes dans General :*\n' +
     '/ls — lister les sous-dossiers `WORK_ROOT`\n' +
     '/list — lister les fils\n' +
@@ -81,8 +82,7 @@ export const frDict: Record<string, string> = {
     '/todo — les listes de tâches des agents de chaque projet ; leurs réglages\n' +
     '/topic — ouvrir un autre fil sur un dossier\n' +
     '/access — qui, en plus des admins, peut parler à l’agent dans tous les sujets\n' +
-    '/whoami /version — débogage\n\n' +
-    'Pour parler à un agent — ouvrez un fil thématique.',
+    '/whoami /version — débogage',
   'help.thread_unbound':
     '*Le fil n\'est pas lié à un dossier.*\n' +
     '/bind <subdir> — lier (ou choisir dans la liste)\n' +

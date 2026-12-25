@@ -67,6 +67,7 @@ export const ruDict: Record<string, string> = {
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 закрыт',
 
   'help.general':
+    '*Здесь тоже чат с агентом:* /claude или /opencode, папка `{folder}`. Команды агента — как в топике.\n\n' +
     '*Команды в General:*\n' +
     '/ls — подпапки `WORK_ROOT`\n' +
     '/list — список тредов\n' +
@@ -84,8 +85,7 @@ export const ruDict: Record<string, string> = {
     '/todo — списки задач агентов всех проектов; их настройки\n' +
     '/topic — открыть ещё один тред на папке\n' +
     '/access — кто, кроме админов, может писать агенту во всех топиках\n' +
-    '/whoami /version — debug\n\n' +
-    'Чтобы начать диалог с агентом — открой тематический тред.',
+    '/whoami /version — debug',
   'help.thread_unbound':
     '*Тред не привязан к папке.*\n' +
     '/bind <subdir> — привязать (или выбери в списке)\n' +

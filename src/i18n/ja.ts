@@ -64,6 +64,7 @@ export const jaDict: Record<string, string> = {
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 クローズ済み',
 
   'help.general':
+    '*ここもエージェントとのチャットです:* /claude または /opencode、フォルダ `{folder}`。エージェントのコマンドはトピックと同じように使えます。\n\n' +
     '*General のコマンド:*\n' +
     '/ls — `WORK_ROOT` サブフォルダ一覧\n' +
     '/list — スレッド一覧\n' +
@@ -81,8 +82,7 @@ export const jaDict: Record<string, string> = {
     '/todo — 全プロジェクトのエージェントのタスクリストと設定\n' +
     '/topic — フォルダ上に別のトピックを開く\n' +
     '/access — 管理者以外で、すべてのトピックでエージェントと話せる人\n' +
-    '/whoami /version — デバッグ\n\n' +
-    'エージェントと話すには — トピックスレッドを開いてください。',
+    '/whoami /version — デバッグ',
   'help.thread_unbound':
     '*スレッドがフォルダにバインドされていません。*\n' +
     '/bind <subdir> — バインド（またはリストから選択）\n' +

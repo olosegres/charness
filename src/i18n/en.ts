@@ -68,6 +68,7 @@ export const enDict: Record<string, string> = {
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 closed',
 
   'help.general':
+    '*This is a chat with an agent too:* /claude or /opencode, folder `{folder}`. Agent commands work as in a topic.\n\n' +
     '*Commands in General:*\n' +
     '/ls — list `WORK_ROOT` subfolders\n' +
     '/list — list threads\n' +
@@ -85,8 +86,7 @@ export const enDict: Record<string, string> = {
     '/todo — the agents\' todo lists of every project; their settings\n' +
     '/topic — open another topic on a folder\n' +
     '/access — who besides the admins may talk to the agent in every topic\n' +
-    '/whoami /version — debug\n\n' +
-    'To talk to an agent — open a topical thread.',
+    '/whoami /version — debug',
   'help.thread_unbound':
     '*Thread is not bound to a folder.*\n' +
     '/bind <subdir> — bind (or pick from the list)\n' +

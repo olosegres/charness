@@ -64,6 +64,7 @@ export const zhDict: Record<string, string> = {
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 已关闭',
 
   'help.general':
+    '*这里也是与代理的聊天：* /claude 或 /opencode，文件夹 `{folder}`。代理命令与话题中一样使用。\n\n' +
     '*General 中的命令：*\n' +
     '/ls — 列出 `WORK_ROOT` 子文件夹\n' +
     '/list — 列出话题\n' +
@@ -81,8 +82,7 @@ export const zhDict: Record<string, string> = {
     '/todo — 所有项目中智能体的任务列表及其设置\n' +
     '/topic — 在某个文件夹上再开一个话题\n' +
     '/access — 除管理员外，谁可以在所有话题与代理对话\n' +
-    '/whoami /version — 调试\n\n' +
-    '要与代理对话 — 打开一个主题话题。',
+    '/whoami /version — 调试',
   'help.thread_unbound':
     '*话题未绑定文件夹。*\n' +
     '/bind <subdir> — 绑定（或从列表选择）\n' +

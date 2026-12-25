@@ -64,6 +64,7 @@ export const ptDict: Record<string, string> = {
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 fechado',
 
   'help.general':
+    '*Aqui também é uma conversa com um agente:* /claude ou /opencode, pasta `{folder}`. Os comandos do agente funcionam como num tópico.\n\n' +
     '*Comandos no General:*\n' +
     '/ls — listar subpastas `WORK_ROOT`\n' +
     '/list — listar tópicos\n' +
@@ -81,8 +82,7 @@ export const ptDict: Record<string, string> = {
     '/todo — as listas de tarefas dos agentes de cada projeto; suas configurações\n' +
     '/topic — abrir outro tópico numa pasta\n' +
     '/access — quem, além dos admins, pode falar com o agente em todos os tópicos\n' +
-    '/whoami /version — depuração\n\n' +
-    'Para falar com um agente — abre um tópico temático.',
+    '/whoami /version — depuração',
   'help.thread_unbound':
     '*O tópico não está vinculado a uma pasta.*\n' +
     '/bind <subdir> — vincular (ou escolher da lista)\n' +

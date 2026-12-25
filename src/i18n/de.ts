@@ -64,6 +64,7 @@ export const deDict: Record<string, string> = {
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 geschlossen',
 
   'help.general':
+    '*Auch hier ist ein Chat mit einem Agenten:* /claude oder /opencode, Ordner `{folder}`. Die Befehle des Agenten funktionieren wie in einem Thema.\n\n' +
     '*Befehle in General:*\n' +
     '/ls — `WORK_ROOT`-Unterordner auflisten\n' +
     '/list — Threads auflisten\n' +
@@ -81,8 +82,7 @@ export const deDict: Record<string, string> = {
     '/todo — die Aufgabenlisten der Agenten aller Projekte; ihre Einstellungen\n' +
     '/topic — weiteren Thread auf einem Ordner öffnen\n' +
     '/access — wer außer den Admins in jedem Thema mit dem Agenten sprechen darf\n' +
-    '/whoami /version — Debug\n\n' +
-    'Um mit einem Agent zu sprechen — öffne einen thematischen Thread.',
+    '/whoami /version — Debug',
   'help.thread_unbound':
     '*Thread ist nicht mit einem Ordner verknüpft.*\n' +
     '/bind <subdir> — verknüpfen (oder aus Liste wählen)\n' +

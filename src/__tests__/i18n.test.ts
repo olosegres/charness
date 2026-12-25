@@ -672,8 +672,8 @@ test('General and bound help render as legacy Markdown with literal command name
   for (const locale of localeCodes) {
     for (const code of ['help.general', 'help.thread_bound']) {
       const help = runWithLocale(locale, () => t(code, { subdir: 'my_project' }));
-      // These templates use a bold heading, literal code spans and escaped command underscores only.
-      const outsideCode = help.replace(/`[^`\n]+`/g, '').replace(/^\*[^*\n]+\*/, (heading) => heading.slice(1, -1));
+      // These templates use bold headings, literal code spans and escaped command underscores only.
+      const outsideCode = help.replace(/`[^`\n]+`/g, '').replace(/^\*[^*\n]+\*/gm, (heading) => heading.slice(1, -1));
       assert.doesNotMatch(outsideCode.replace(/\\_/g, ''), /[_*`\[]/, `${code} in ${locale} has stray Markdown`);
       const displayed = outsideCode.replace(/\\_/g, '_');
       const specific = code === 'help.general' ? ['task_agents', 'runners'] : ['compact_self_review', 'topic_status', 'limits_autoswitch', 'clear_messages'];
@@ -682,6 +682,15 @@ test('General and bound help render as legacy Markdown with literal command name
         assert.ok(displayed.includes(`\n/${command} — `), `${code} in ${locale} does not display /${command}`);
       }
     }
+  }
+});
+
+test('General\'s help opens by saying it is a chat with an agent in its folder, and sends nobody to a topic — in every locale', () => {
+  for (const locale of localeCodes) {
+    const help = runWithLocale(locale, () => t('help.general', { folder: 'src (root)' }));
+    const [opening] = help.split('\n\n');
+    assert.ok(opening.includes('/claude') && opening.includes('/opencode') && opening.includes('`src (root)`'), `${locale}: ${opening}`);
+    assert.ok(help.endsWith(help.split('\n').find((line) => line.startsWith('/whoami')) ?? ''), `${locale}: the command list closes the help`);
   }
 });
 

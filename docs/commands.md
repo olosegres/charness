@@ -832,6 +832,8 @@ Version: 2.1.290
   timezone.
 
 In General: a global view of all topics and the active agents, a topic with running workers marked `⚪ stopped · ⏳ workers: 2`.
+Once General has a folder of its own (its first agent start, or a `/bind` there), the report above comes first, about
+General's conversation, and the other topics follow as a second message (none with no other topic).
 
 Sent bare, `/status` answers at once even while the topic runs a long command such as [`/compact`](#compact) or [`/sleep`](#sleep) (see [`/limits`](#limits)).
 
@@ -1334,7 +1336,7 @@ Intro: work root + available agents.
 
 ### `/help`
 
-Context-aware help. Sent bare, it answers at once even while the topic runs a long command such as [`/compact`](#compact) or [`/sleep`](#sleep) (see [`/limits`](#limits)).
+Context-aware help. In General it opens with the folder General's agent works in. Sent bare, it answers at once even while the topic runs a long command such as [`/compact`](#compact) or [`/sleep`](#sleep) (see [`/limits`](#limits)).
 
 ### `/ls`
 
@@ -1343,6 +1345,7 @@ List the project subfolders of the folder the bot was launched from.
 ### `/list`
 
 List existing topics and their bindings; a topic whose agent's workers run is marked `⏳ workers: N` after its state.
+General, once it has a folder, is the row named `General`.
 
 ### `/doctor`
 

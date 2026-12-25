@@ -64,6 +64,7 @@ export const esDict: Record<string, string> = {
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 cerrado',
 
   'help.general':
+    '*Este también es un chat con un agente:* /claude o /opencode, carpeta `{folder}`. Los comandos del agente funcionan como en un tema.\n\n' +
     '*Comandos en General:*\n' +
     '/ls — listar subcarpetas `WORK_ROOT`\n' +
     '/list — listar hilos\n' +
@@ -81,8 +82,7 @@ export const esDict: Record<string, string> = {
     '/todo — las listas de tareas de los agentes de cada proyecto; sus ajustes\n' +
     '/topic — abrir otro hilo en una carpeta\n' +
     '/access — quién, además de los administradores, puede hablar con el agente en todos los temas\n' +
-    '/whoami /version — depuración\n\n' +
-    'Para hablar con un agente — abre un hilo temático.',
+    '/whoami /version — depuración',
   'help.thread_unbound':
     '*El hilo no está vinculado a una carpeta.*\n' +
     '/bind <subdir> — vincular (o elegir de la lista)\n' +

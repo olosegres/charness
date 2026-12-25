@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-**General is now a chat with an agent too.** `/claude` or `/opencode` in General starts an agent in the folder that holds all your projects, and from then on you talk to it as in any topic: messages, voice, files, questions with buttons, `/new`, `/sessions`, `/claude_mode`, `/sleep`. Nothing starts by itself after the update, and the other topics work as before. The people on General's `/access` list may talk to this agent as well. The main thread of your private chat with the bot works the same way.
+**General is now a chat with an agent too.** `/claude` or `/opencode` in General starts an agent in the folder that holds all your projects, and from then on you talk to it as in any topic: messages, voice, files, questions with buttons, `/new`, `/sessions`, `/claude_mode`, `/sleep`. Nothing starts by itself after the update, and the other topics work as before. `/status` there shows General's own report first and the other topics after it, and the agent is told that every project is inside its folder and that other agents work there. The people on General's `/access` list may talk to this agent as well. The main thread of your private chat with the bot works the same way.
 
 **A topic can now work in the folder that holds all your projects.** The folder list of `/bind` and `/topic` has a button for it, named after the folder with «(root)», and `/bind .` does the same. An agent there can read and change every project, also the ones other topics work on, so the message that confirms the folder says so.
 

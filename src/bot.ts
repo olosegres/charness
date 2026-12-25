@@ -7591,16 +7591,19 @@ function getPreambleGroupTitle(key: SessionKey): string | undefined {
 function getPromptWithThreadContext(key: SessionKey, text: string): string {
   if (checkShouldSkipPreambleForText(text)) return text;
 
-  const binding = state.getBinding(key);
-  const subdir = binding?.subdir ?? path.basename(ENV.workRoot);
+  const binding = getTopicFolder(key);
+  const workRootName = path.basename(ENV.workRoot);
+  const subdir = binding?.subdir ?? workRootName;
   // A Jira issue gets its own context (Jira plan J5, R5): where, and for whom — not a topic's.
   const preamble = key.platform === 'jira'
     ? buildJiraContextPreamble({ key, subdir, timezone: getCurrentTimezone() })
     : buildThreadContextPreamble({
-      topicName: binding?.topicName,
+      // General's name is not one the bot learns; the private chat's main thread has none.
+      topicName: checkIsGeneral(key) && !checkIsDmKey(key) ? generalTopicName : state.getBinding(key)?.topicName,
       groupTitle: getPreambleGroupTitle(key),
       key,
       subdir,
+      rootName: subdir === rootSubdir ? workRootName : undefined,
       timezone: getCurrentTimezone(),
       hasTalkers: checkIsTelegramKey(key) && getMessageAccess(key).talkerIds.size > 0,
     });
@@ -8187,28 +8190,33 @@ function readStatusAccount(key: SessionKey, runtimeModel: string | null, openCod
 }
 
 command('status', async (_ctx, key) => {
-  // In General the per-thread status is meaningless (no binding ever) — so
-  // we promote /status to a workspace-wide overview there. Topical threads
-  // keep the per-thread report.
-  if (checkIsGeneral(key)) {
-    const rows = collectBindingRows();
-    if (rows.length === 0) {
-      await replyToThread(key, t('status.global_empty'));
-      return;
-    }
-    const body = rows.map(r => t('status.global_row', {
-      key: keyToString(r.key),
-      subdir: getFolderLabel(r.subdir),
-      agent: r.agentLabel,
-      status: formatBindingStatus(r),
-    })).join('\n');
-    await replyToThread(
-      key,
-      `${t('status.global_header', { total: rows.length })}\n${body}`,
-      { parse_mode: 'Markdown' },
-    );
+  if (!checkIsGeneral(key)) {
+    await replyWithConversationStatus(key);
     return;
   }
+  // General shows every other conversation; once it has a folder of its own, its own report comes first.
+  const hasOwnFolder = Boolean(state.getBinding(key));
+  if (hasOwnFolder) await replyWithConversationStatus(key);
+  const rows = collectBindingRows().filter((row) => keyToString(row.key) !== keyToString(key));
+  if (rows.length === 0) {
+    if (!hasOwnFolder) await replyToThread(key, t('status.global_empty'));
+    return;
+  }
+  const body = rows.map(r => t('status.global_row', {
+    key: keyToString(r.key),
+    subdir: getFolderLabel(r.subdir),
+    agent: r.agentLabel,
+    status: formatBindingStatus(r),
+  })).join('\n');
+  await replyToThread(
+    key,
+    `${t('status.global_header', { total: rows.length })}\n${body}`,
+    { parse_mode: 'Markdown' },
+  );
+}, { isTalkerAllowed: true });
+
+/** `/status`'s report of one conversation: its agent, folder, model, account, workers and view. */
+async function replyWithConversationStatus(key: SessionKey): Promise<void> {
   const adapter = getThreadAdapter(key);
   const isActive = adapter.checkIsActive(key);
   const adapterName = getThreadAdapterNameRaw(key);
@@ -8279,7 +8287,7 @@ command('status', async (_ctx, key) => {
     timezone,
     timezoneNow: formatZoneNow(timezone, nowMs),
   }));
-}, { isTalkerAllowed: true });
+}
 
 /** The `/language` argument: the first token, lower-cased (locale codes are case-insensitive). */
 function getLanguageCommandArg(parsed: InboundCommand): string {
@@ -8948,13 +8956,15 @@ command('list', async (_ctx, key) => {
     return;
   }
   const body = rows.map(r => {
+    // General by its name: its thread number says nothing. The private chat's main thread keeps its number.
+    const threadId = checkIsGeneral(r.key) && !checkIsDmKey(r.key) ? generalTopicName : getTelegramThreadId(r.key);
     if (r.closed) {
       return t('list.row_closed', {
-        threadId: getTelegramThreadId(r.key), subdir: getFolderLabel(r.subdir), agent: r.agentLabel,
+        threadId, subdir: getFolderLabel(r.subdir), agent: r.agentLabel,
       });
     }
     return t('list.row', {
-      threadId: getTelegramThreadId(r.key),
+      threadId,
       subdir: getFolderLabel(r.subdir),
       agent: r.agentLabel,
       status: formatBindingStatus(r),
@@ -9160,7 +9170,8 @@ command('help', async (ctx, key) => {
     return;
   }
   if (checkIsGeneral(key)) {
-    await replyToThread(key, t('help.general'), { parse_mode: 'Markdown' });
+    const folder = getFolderLabel(getTopicFolder(key)?.subdir ?? rootSubdir);
+    await replyToThread(key, t('help.general', { folder }), { parse_mode: 'Markdown' });
     return;
   }
   const binding = state.getBinding(key);

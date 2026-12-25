@@ -20,6 +20,7 @@ import {
   checkShouldInjectPreamble,
   checkShouldSkipPreambleForText,
   threadContextMembersLine,
+  threadContextNeighboursLine,
   threadContextPreambleHeader,
 } from '../threadContextPreamble';
 import type { SessionKey } from '../sessionKey';
@@ -65,6 +66,22 @@ test('buildThreadContextPreamble: drops the whole identity line when neither top
     [threadContextPreambleHeader, 'thread: -1001111111111:4242 | folder: someProject'].join('\n'),
     'only header + thread/folder line for a legacy topic in a not-yet-cached group',
   );
+});
+
+test('buildThreadContextPreamble: in the root folder the agent is told that every project is inside and that others work there', () => {
+  const preamble = buildThreadContextPreamble({ topicName: 'General', key, subdir: '.', rootName: 'src', timezone: 'UTC' });
+
+  assert.equal(
+    preamble,
+    [
+      threadContextPreambleHeader,
+      'topic: "General"',
+      'thread: -1001111111111:4242 | folder: src (the root folder: every topic\'s project folder is inside it) | timezone: UTC',
+      threadContextNeighboursLine,
+    ].join('\n'),
+  );
+  assert.ok(!buildThreadContextPreamble({ key, subdir: 'someProject' }).includes(threadContextNeighboursLine), 'a project folder says nothing of neighbours');
+  assert.equal(stripThreadContextPreamble(prependThreadContextPreamble(preamble, 'the words')), 'the words');
 });
 
 test('checkShouldInjectPreamble: injects on a missing marker (fresh session / post-/clear reset)', () => {

@@ -64,6 +64,7 @@ export const hiDict: Record<string, string> = {
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 बंद',
 
   'help.general':
+    '*यह भी एजेंट के साथ चैट है:* /claude या /opencode, फ़ोल्डर `{folder}`। एजेंट के कमांड टॉपिक की तरह काम करते हैं।\n\n' +
     '*General में कमांड:*\n' +
     '/ls — `WORK_ROOT` सबफ़ोल्डर सूचीबद्ध करें\n' +
     '/list — थ्रेड सूचीबद्ध करें\n' +
@@ -81,8 +82,7 @@ export const hiDict: Record<string, string> = {
     '/todo — हर प्रोजेक्ट के एजेंटों की कार्य सूचियाँ; उनकी सेटिंग्स\n' +
     '/topic — किसी फ़ोल्डर पर एक और थ्रेड खोलें\n' +
     '/access — एडमिन के अलावा कौन सभी टॉपिक में एजेंट से बात कर सकता है\n' +
-    '/whoami /version — डिबग\n\n' +
-    'एजेंट से बात करने के लिए — एक विषय-वस्तु थ्रेड खोलें।',
+    '/whoami /version — डिबग',
   'help.thread_unbound':
     '*थ्रेड किसी फ़ोल्डर से बाउंड नहीं है।*\n' +
     '/bind <subdir> — बाइंड करें (या सूची से चुनें)\n' +

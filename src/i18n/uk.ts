@@ -69,6 +69,7 @@ export const ukDict: Record<string, string> = {
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 закритий',
 
   'help.general':
+    '*Тут теж чат з агентом:* /claude або /opencode, тека `{folder}`. Команди агента — як у топіку.\n\n' +
     '*Команди в General:*\n' +
     '/ls — підпапки `WORK_ROOT`\n' +
     '/list — список тредів\n' +
@@ -86,8 +87,7 @@ export const ukDict: Record<string, string> = {
     '/todo — списки завдань агентів усіх проєктів; їхні налаштування\n' +
     '/topic — відкрити ще один тред на папці\n' +
     '/access — хто, крім адмінів, може писати агенту в усіх топіках\n' +
-    '/whoami /version — debug\n\n' +
-    'Щоб поговорити з агентом — відкрий тематичний тред.',
+    '/whoami /version — debug',
   'help.thread_unbound':
     '*Тред не прив\'язаний до папки.*\n' +
     '/bind <subdir> — прив\'язати (або обери зі списку)\n' +

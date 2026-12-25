@@ -64,6 +64,7 @@ export const uzDict: Record<string, string> = {
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 yopiq',
 
   'help.general':
+    '*Bu yerda ham agent bilan suhbat:* /claude yoki /opencode, jild `{folder}`. Agent buyruqlari mavzudagidek ishlaydi.\n\n' +
     '*General dagi buyruqlar:*\n' +
     '/ls — `WORK_ROOT` quyi papkalarini sanab o‘ting\n' +
     '/list — mavzularni sanab o‘ting\n' +
@@ -81,8 +82,7 @@ export const uzDict: Record<string, string> = {
     '/todo — barcha loyihalar agentlarining vazifa ro\'yxatlari; ularning sozlamalari\n' +
     '/topic — papkada yana bitta mavzu ochish\n' +
     '/access — adminlardan tashqari kim barcha mavzularda agent bilan gaplasha oladi\n' +
-    '/whoami /version — debugging\n\n' +
-    'Agent bilan gaplashish uchun — mavzu mavzusini oching.',
+    '/whoami /version — debugging',
   'help.thread_unbound':
     '*Mavzu papkaga bog‘lanmagan.*\n' +
     '/bind <subdir> — bog‘lash (yoki ro‘yxatdan tanlash)\n' +

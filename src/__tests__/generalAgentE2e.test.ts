@@ -15,6 +15,7 @@
  *   → a restart mid-answer, `/sleep` then a message, `/quitall` (V10)
  *   → General forgotten, `/sessions` and a pick as the very first start there (V8)
  *   → `/opencode` in General: a conversation in the root folder, answered in General (V3)
+ *   → `/status` and `/list` in General before its first start, after it, and with General as the only conversation (V11)
  *   → the owner's private chat, main thread, with the private chats served: the same no-agent answer, start and pinned line (V14)
  *
  * The talker's case: `topicTalkersE2e.test.ts`. A reply in General with and without a thread id: `inbound` / `threadRouting` tests.
@@ -67,6 +68,7 @@ import {
 } from './jiraE2e/fakeClaudeContract';
 import { enDict } from '../i18n/en';
 import { rootSubdir } from '../validation';
+import { threadContextNeighboursLine } from '../threadContextPreamble';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
@@ -297,6 +299,13 @@ describe('General talks to an agent in the root folder, end to end: built charne
     assert.deepEqual(readGeneralState(), { subdir: undefined, agent: undefined, claudeSessionId: undefined, openCodeSessionId: undefined });
   });
 
+  it('/status in General before it has a folder is the list of the other conversations alone', async () => {
+    const sentMessageId = fakeTelegram.pushOperatorMessage(generalTopicThreadId, '/status');
+    const list = await general.waitForMessage('the list of conversations', (message) => message.message_id > sentMessageId && message.text.includes(`→ \`${projectFolder}\``) , replyTimeoutMs);
+    assert.ok(!list.text.includes(enDict['status.title']), 'no report of General\'s own');
+    assert.ok(!list.text.includes(`\`${generalKey}\``), 'General has no row');
+  });
+
   it('/claude in General starts the agent in the root folder: the pinned status line stays in General, folder, agent and conversation are stored', async () => {
     await general.sendAndAwaitReply('/claude', `ready in ${rootLabel}`);
     const banner = await general.waitForMessage('the status line in General', (message) => message.text.includes(rootLabel) && !message.text.includes('ready in'), agentTimeoutMs);
@@ -311,6 +320,10 @@ describe('General talks to an agent in the root folder, end to end: built charne
 
   it('a message in General reaches the agent in the root folder, and its answer comes back to General', async () => {
     await sendAndAwaitTurn('GEN-1', '[fake:answer] list the projects');
+    const prompt = await waitForPrompt('GEN-1');
+    assert.ok(prompt.text.includes('topic: "General"'), prompt.text);
+    assert.ok(prompt.text.includes('folder: work (the root folder:'), prompt.text);
+    assert.ok(prompt.text.includes(threadContextNeighboursLine), prompt.text);
     const stored = readGeneralState();
     assert.ok(stored.claudeSessionId, 'the conversation is stored');
     firstClaudeSessionId = stored.claudeSessionId;
@@ -344,6 +357,16 @@ describe('General talks to an agent in the root folder, end to end: built charne
     await waitForPrompt(fakeAskQuestion.shortOptionLabel);
     await waitForTurnEnd('the late answer', lateTurnEndsBefore);
     assertNothingElsewhere();
+  });
+
+  it('/status in General is its own report and then the other conversations; /list names General by its name', async () => {
+    const sentMessageId = fakeTelegram.pushOperatorMessage(generalTopicThreadId, '/status');
+    const list = await general.waitForMessage('the list after the report', (message) => message.message_id > sentMessageId && message.text.includes(`→ \`${projectFolder}\``), replyTimeoutMs);
+    const report = general.listMessages().find((message) => message.message_id > sentMessageId && message.text.startsWith(enDict['status.title']));
+    assert.ok(report && report.message_id < list.message_id, 'the report comes first');
+    assert.ok(report.text.includes(`${getLayout().workRoot} (root)`), report.text);
+    assert.ok(!list.text.includes(`\`${generalKey}\``), 'General has no row in the list: the report is about it');
+    await general.sendAndAwaitReply('/list', `General: \`${rootLabel}\``);
   });
 
   it('/claude_mode, /new and /sessions work in General', async () => {
@@ -403,6 +426,20 @@ describe('General talks to an agent in the root folder, end to end: built charne
     await general.waitForMessage('the OpenCode answer in General', (message) => message.text.includes('GEN-8 is done.'), agentTimeoutMs);
     assert.equal(readGeneralState().openCodeSessionId, prompt.sessionId);
     assertNothingElsewhere();
+  });
+
+  it('General as the only conversation: /status is its report alone', async () => {
+    charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
+      delete persisted.bindings?.[`${group.id}:${deployThreadId}`];
+    });
+    const sentMessageId = fakeTelegram.pushOperatorMessage(generalTopicThreadId, '/status');
+    await general.waitForMessage('the report', (message) => message.message_id > sentMessageId && message.text.startsWith(enDict['status.title']), replyTimeoutMs);
+    // The next command's answer closes the window: everything `/status` posted is before it.
+    const help = await general.sendAndAwaitReply('/help', 'This is a chat with an agent too:');
+    assert.ok(help.text.includes(rootLabel), help.text);
+    const answers = general.listMessages().filter((message) => message.message_id > sentMessageId && message.message_id < help.message_id);
+    assert.deepEqual(answers.filter((message) => message.text.includes('All threads')), [], 'no second message');
+    assert.equal(answers.filter((message) => message.text.startsWith(enDict['status.title'])).length, 1);
   });
 
   it('the main thread of the owner\'s private chat behaves as General does: it names the root folder, starts there and pins its status line', async () => {
