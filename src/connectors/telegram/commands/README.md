@@ -255,6 +255,9 @@ after the process exits), a re-post to the bottom, a persisted question the boot
 `editQuestionMessageToClosed` edit. A re-post to the bottom edits the old message only after the new one is posted, and keeps
 the question's ORIGINAL message as its record («asked again below», never deleted); a copy an earlier re-post made is deleted when
 the next one lands, so a long stream of output under a waiting question leaves the original and the live copy, not a pile.
+**A question whose message `/clear_messages` deleted is posted again** (`bot.ts` `showDeletedRequestsAgain`: the waiting one and the re-asked
+copy, `showReAskedQuestionAgainWhenGone`), else the next number typed would answer a question nobody sees. A question the bot set aside is
+not: only a tap on its message or a reply to it answers it.
 Who reaches the record — the `reask_<i>` handler (`handleReAskedQuestionTap`) and the typed number (`answerReAskedQuestionByNumber`)
 live in this module, over the `deliverLabel`, `resumeSleepingSessionForPrompt`, `checkIsStarting`, `closeOrphanQuestionMessage`
 and `notePersonActivity` ports, so a test drives the orderings with a held send and a label whose delivery it settles

@@ -300,7 +300,7 @@ function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral:
 export interface CompactionPorts
   extends Pick<
     BotCore,
-    'bot' | 'command' | 'getState' | 'replyToThread' | 'replyToThreadDetailed' | 'deleteThreadMessage' | 'editThreadMessage' | 'editThreadKeyboard' | 'authoriseContext' | 'authoriseSpeaker' | 'withThreadLocale' | 'checkIsGeneral' | 'wakeSleepingSession'
+    'bot' | 'command' | 'getState' | 'replyToThread' | 'replyToThreadDetailed' | 'deleteThreadMessage' | 'editThreadMessage' | 'editThreadMessageDetailed' | 'editThreadKeyboard' | 'authoriseContext' | 'authoriseSpeaker' | 'withThreadLocale' | 'checkIsGeneral' | 'wakeSleepingSession'
   > {
   startTypingLoader: (key: SessionKey) => void;
   /**
@@ -389,7 +389,7 @@ export interface CompactionPorts
  * state the typing loop and the request probe read, and the `register…()` calls.
  */
 export function createCompaction(ports: CompactionPorts) {
-  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, checkIsTopicServed = () => true, suspendThreadSession, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, openCodeCompactHoldMs = defaultOpenCodeCompactHoldMs, bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
+  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, checkIsTopicServed = () => true, suspendThreadSession, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, openCodeCompactHoldMs = defaultOpenCodeCompactHoldMs, bot, command, getState, replyToThread, editThreadMessage, editThreadMessageDetailed, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
 
   /**
    * @description Resolve the `/compact` route for a thread's current backend — the
@@ -1773,9 +1773,8 @@ export function createCompaction(ports: CompactionPorts) {
    * a tap could be on.
    */
   async function postReAskedQuestion(key: SessionKey, text: string, reAsked: ReAskedQuestion): Promise<number | null> {
-    const keyboard = buildQuestionOptionsKeyboard(reAsked.question, (optionIndex) => `reask_${optionIndex}`);
     reAsked.sendPhase = 'inFlight';
-    const sentMessageId = await replyToThread(key, text, buildKeyboardExtra(keyboard));
+    const sentMessageId = await replyToThread(key, text, buildKeyboardExtra(buildReAskedQuestionKeyboard(reAsked.question)));
     reAsked.sendPhase = 'finished';
     const isStillKept = reAskedQuestions.get(keyToString(key)) === reAsked;
     if (sentMessageId === null) {
@@ -1789,6 +1788,26 @@ export function createCompaction(ports: CompactionPorts) {
     // Taken to be answered (a tap or a number): the copy that landed is going to carry the answer.
     else rememberEndedMessage(key, sentMessageId);
     return sentMessageId;
+  }
+
+  /**
+   * @description The topic's messages were deleted: the re-asked copy that went with them is posted again, or the next number typed would
+   * answer a question nobody sees (TGC-108). A copy not posted yet needs nothing: the idle fire posts it.
+   */
+  async function showReAskedQuestionAgainWhenGone(key: SessionKey): Promise<void> {
+    const reAsked = peekReAskedQuestion(key);
+    if (!reAsked || reAsked.messageId === null) return;
+    const text = buildReAskedQuestionText(reAsked.question);
+    // Telegram has no call that asks for a message: an edit that changes nothing tells whether it is there.
+    const probe = await editThreadMessageDetailed(key, reAsked.messageId, text, buildKeyboardExtra(buildReAskedQuestionKeyboard(reAsked.question)));
+    // Answered or closed during the check (a voice note is worked on beside the topic's queue): nothing is left to ask.
+    if (probe !== 'gone' || peekReAskedQuestion(key) !== reAsked) return;
+    reAsked.messageId = null;
+    await postReAskedQuestion(key, text, reAsked);
+  }
+
+  function buildReAskedQuestionKeyboard(question: OpenCodeQuestion): ReturnType<typeof buildQuestionOptionsKeyboard> {
+    return buildQuestionOptionsKeyboard(question, (optionIndex) => `reask_${optionIndex}`);
   }
 
   /** The text of the re-asked question's message: the sentence that says it is asked again, then the question (its options are the buttons). */
@@ -2579,6 +2598,7 @@ export function createCompaction(ports: CompactionPorts) {
     restoreReAskedQuestion,
     closeSavedReAskedQuestion,
     closeReAskedQuestion,
+    showReAskedQuestionAgainWhenGone,
     registerCompactionCommands,
     registerCompactionCallbacks,
   };

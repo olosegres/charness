@@ -2395,6 +2395,27 @@ async function repostPendingQuestionToBottom(key: SessionKey): Promise<void> {
 }
 
 /**
+ * @description The topic's messages were deleted: the question that waits is posted again when its message went with them. Nobody would
+ * see it any more, and the next «1» would answer it (TGC-108). The deleted message is no record: the new one takes its place.
+ */
+async function showPendingQuestionAgainWhenGone(key: SessionKey): Promise<void> {
+  await runQuestionLifecycleOp(key, async () => {
+    const pending = pendingQuestions.get(keyToString(key));
+    const question = pending?.data.questions[pending.currentIndex];
+    if (!pending || pending.messageId === null || !question) return;
+    // Telegram has no call that asks for a message: an edit that changes nothing tells whether it is there.
+    const { html, plain } = buildQuestionTexts(question);
+    const probe = await editThreadMessageDetailed(key, pending.messageId, html, buildKeyboardExtra(buildPendingQuestionKeyboard(key, pending), { parse_mode: 'HTML' }), plain);
+    if (probe !== 'gone') return;
+    // A stop or the end of the question wait may have ended it during the check.
+    if (pendingQuestions.get(keyToString(key)) !== pending) return;
+    pending.messageId = null;
+    pending.originalMessageId = null;
+    await postPendingQuestionAt(key);
+  });
+}
+
+/**
  * @description The note a question's message ends with, by how it ended (see {@link QuestionClosing}). An answer's
  * note is built where the chosen label is known (`agent.question_answered_note`).
  */
@@ -7609,6 +7630,7 @@ const {
   restoreReAskedQuestion,
   closeSavedReAskedQuestion,
   closeReAskedQuestion,
+  showReAskedQuestionAgainWhenGone,
   syncThreadCompactSelfReviewFlags,
   syncAllCompactSelfReviewFlags,
   getCompactionSettings,
@@ -13439,8 +13461,13 @@ const {
 
 registerReminderCommands();
 
-/** What OpenCode 2 still waits for a person with in the topic is posted again when its message was deleted: nobody would see it. */
+/**
+ * What still waits for a person in the topic is posted again when its message was deleted, as nobody would see it: the agent's question,
+ * the one the idle compaction asked again, and what OpenCode 2 waits with.
+ */
 async function showDeletedRequestsAgain(key: SessionKey): Promise<void> {
+  await showPendingQuestionAgainWhenGone(key);
+  await showReAskedQuestionAgainWhenGone(key);
   await toolRequests.showAgainWhenGone(key);
   await webSearchConsent.showAgainWhenGone(key);
 }
@@ -17045,6 +17072,11 @@ function postAgentQuestion(key: SessionKey, questionData: OpenCodePendingQuestio
   });
 }
 
+/** The text of an open question's message: as HTML, and as plain text for a Telegram that refuses it. */
+function buildQuestionTexts(question: OpenCodeQuestion): { html: string; plain: string } {
+  return { html: buildQuestionBodyLines(question, renderAgentEmphasisHtml).join('\n'), plain: buildQuestionBodyLinesPlain(question).join('\n') };
+}
+
 /**
  * @description Post a question as a NEW message of the topic — its text (header, question, numbered options with their descriptions)
  * with `keyboard` as its buttons. Resolves the id of the message, `null` when no send landed.
@@ -17053,17 +17085,26 @@ function postAgentQuestion(key: SessionKey, questionData: OpenCodePendingQuestio
  * be in the topic, and a second copy of the question would be posted under it (its id stays unknown; its buttons still answer it).
  */
 async function sendQuestionMessage(key: SessionKey, question: OpenCodeQuestion, keyboard: InlineKeyboardMarkup | undefined): Promise<number | null> {
-  const plainText = buildQuestionBodyLinesPlain(question).join('\n');
-  let outcome = await replyToThreadDetailed(
-    key,
-    buildQuestionBodyLines(question, renderAgentEmphasisHtml).join('\n'),
-    buildKeyboardExtra(keyboard, { parse_mode: 'HTML' }),
-    { plainFallbackText: plainText },
-  );
+  const { html, plain } = buildQuestionTexts(question);
+  let outcome = await replyToThreadDetailed(key, html, buildKeyboardExtra(keyboard, { parse_mode: 'HTML' }), { plainFallbackText: plain });
   if (outcome.kind === 'failed') {
-    outcome = await replyToThreadDetailed(key, plainText, buildKeyboardExtra(keyboard));
+    outcome = await replyToThreadDetailed(key, plain, buildKeyboardExtra(keyboard));
   }
   return outcome.kind === 'sent' ? outcome.messageId : null;
+}
+
+/** The option buttons of the question on screen (the one at `currentIndex`); `undefined` on a surface without buttons. */
+function buildPendingQuestionKeyboard(key: SessionKey, { data, currentIndex }: PendingQuestionState): InlineKeyboardMarkup | undefined {
+  // Ask the connector rather than assuming. The body ALWAYS enumerates the
+  // options as numbered text (`buildQuestionBodyLines`), so a surface with no
+  // tappable controls loses only the tap — the user answers with the index,
+  // which `getOpenCodeReplyRoute` already accepts. Telegram says yes; a tracker
+  // comment stream will not. The keyboard itself is the connector's to build:
+  // the button width cap and its elision rule are Telegram's, not the core's.
+  const question = data.questions[currentIndex];
+  return question && getOutboundFor(key).capabilities.tappableOptions
+    ? buildQuestionOptionsKeyboard(question, (optionIndex) => `qa_${currentIndex}_${optionIndex}`)
+    : undefined;
 }
 
 /**
@@ -17116,18 +17157,8 @@ async function postPendingQuestionAt(key: SessionKey): Promise<void> {
   }
   repostState.isPostInFlight = true;
 
-  // Ask the connector rather than assuming. The body ALWAYS enumerates the
-  // options as numbered text (`buildQuestionBodyLines`), so a surface with no
-  // tappable controls loses only the tap — the user answers with the index,
-  // which `getOpenCodeReplyRoute` already accepts. Telegram says yes; a tracker
-  // comment stream will not. The keyboard itself is the connector's to build:
-  // the button width cap and its elision rule are Telegram's, not the core's.
-  const keyboard = getOutboundFor(key).capabilities.tappableOptions
-    ? buildQuestionOptionsKeyboard(question, (optionIndex) => `qa_${qIdx}_${optionIndex}`)
-    : undefined;
-
   try {
-    const messageId = await sendQuestionMessage(key, question, keyboard);
+    const messageId = await sendQuestionMessage(key, question, buildPendingQuestionKeyboard(key, pending));
 
     if (messageId !== null) {
       // Patch the messageId on the existing entry (it may already have been

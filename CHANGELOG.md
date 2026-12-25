@@ -20,6 +20,8 @@
 
 **An album to a sleeping agent now arrives whole or not at all.** When the agent did not wake for the first photo but did for the next one, it got the album without that photo and often without the caption. The album is now refused as a whole, and the topic says once that it did not reach the agent.
 
+**After `/clear_messages` the agent's open question is posted again, so your next message can no longer answer a question you cannot see.** The clean-up deleted the question's message too, but the bot still waited for its answer: a «1» you meant for something else picked its first option. The question now comes back at once with its buttons, also one that was asked again after an idle compaction.
+
 **`/schedule` sent while a topic waits for its usage limit to reset now ends that wait, like any message you send.** Before, the agent took the schedule request, and at the reset the bot still told it to continue the interrupted work on top of it.
 
 **The status line of the agent's own send no longer stays above or below its answer.** The «🔧» line is removed before the answer is posted, and a change of that line that still waits to be sent no longer holds the answer up. On OpenCode a «✅ charness_answer_request» or «✅ charness_send_messages_to_user» line used to appear under the answer and stay there until something else happened in the topic; a send that worked now shows no such line. A failed send still shows its «❌» line, which goes once a later send is delivered, also when that one sends a file or goes to another topic; the lines of other tools are unchanged.

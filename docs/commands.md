@@ -1007,7 +1007,7 @@ do not see them, so it can neither list nor delete them.
 
 ### `/clear_messages`
 
-Delete bot messages in this topic (up to 48h, Telegram limit).
+Delete bot messages in this topic (up to 48h, Telegram limit). A question of the agent that waits for your answer is posted again at once, so you never answer one you cannot see.
 
 ### `/clear`
 

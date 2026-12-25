@@ -11,6 +11,7 @@
  *   → the number of an option typed instead of a tap: the same, with the long label whole
  *   → another message sent instead of an answer: the question stays, a «not answered» note stands in place of the
  *     buttons, the pin is gone, and the message reaches the agent as a prompt
+ *   → `/clear_messages` deletes the question's message: it is posted again and pinned, and a number answers the one on screen
  *   → `/esc`: the same note
  *   → a close whose edit Telegram refuses to apply to the text (too long): the buttons are taken off all the same
  *   → a close whose HTML Telegram cannot parse: the question is kept as plain text, without tags
@@ -49,7 +50,7 @@
  * never answers a newer one (and the message it sits on is closed with its own text and the same note); two quick taps send
  * one answer; a tap on a re-ask still being sent counts; a number typed while the re-ask is being sent shows the answer
  * once the agent got it; a number typed under a copy whose conversation cannot be started shows no answer and leaves the
- * buttons; a long label is shown once, under the question.
+ * buttons; `/clear_messages` posts the copy it deleted again; a long label is shown once, under the question.
  *
  * Nothing leaves the machine: the Bot API is on loopback and the agent is a fake. Everything the test starts is stopped
  * in `after`. The idle compaction's re-ask itself is in `reaskedQuestionE2e.test.ts`; the OpenCode backend's cancel is in
@@ -424,6 +425,23 @@ describe('A question the agent asks stays in the topic however it ends, end to e
     assert.deepEqual(getGivenAnswers().slice(answersBefore), [fakeAskNoAnswerOutcome], 'the question was declined, not answered');
     // The note under the question IS the cancellation notice: no second line about it.
     assert.ok(!topic.listMessages().some((message) => message.text === enDict['agent.question_cancelled_for_prompt']), 'no standalone «previous question cancelled» line');
+  });
+
+  it('/clear_messages deletes the question\'s message: the question is posted again, pinned, and a number answers the one on screen', async () => {
+    const question = await askQuestion(topic, 'KEPT-CLEAR');
+    await waitForPinned(question);
+    const answersBefore = getGivenAnswers().length;
+
+    fakeTelegram.pushOperatorMessage(topicThreadId, '/clear_messages');
+    const again = await waitForQuestionAfter(topic, 'the question posted again after the clean-up', question.message_id, fakeAskQuestion);
+    assert.equal(fakeTelegram.getMessage(question.message_id)?.isDeleted, true, 'precondition: the clean-up deleted the question');
+    await waitForPinned(again);
+
+    fakeTelegram.pushOperatorMessage(topicThreadId, '1');
+    await topic.waitForMessageText('the answer under the question on screen', again, (text) => text.endsWith(buildAnsweredNote(fakeAskQuestion.shortOptionLabel)));
+    assertQuestionKeptWithNote(again, buildAnsweredNote(fakeAskQuestion.shortOptionLabel));
+    await waitForUnpinned(again);
+    await waitForNewAnswer(fakeAskQuestion.shortOptionLabel, answersBefore);
   });
 
   it('/esc: the same note under the question that stays', async () => {
@@ -1350,6 +1368,23 @@ describe('A question the idle compaction re-asked stays too, when the conversati
     await getCharness().waitFor('the label to reach the resumed agent', agentStartTimeoutMs, () => countLabelPrompts(shortLabel) > labelPromptsBefore);
     await waitingTopic.waitForMessageText('the answer under the re-asked question', reasked, (text) => text.endsWith(buildAnsweredNote(shortLabel)));
     assertQuestionKeptWithNote(reasked, buildAnsweredNote(shortLabel));
+  });
+
+  it('/clear_messages deletes the re-asked copy: it is posted again with its buttons, and a number answers the one on screen', async () => {
+    const shortLabel = fakeAskQuestion.shortOptionLabel;
+    const reasked = await putReAskedQuestionAndSleep('REASK-CLEAR');
+    const labelPromptsBefore = countLabelPrompts(shortLabel);
+
+    fakeTelegram.pushOperatorMessage(topicThreadId, '/clear_messages');
+    const again = await topic.waitForMessage('the re-asked question posted again after the clean-up', (message) =>
+      message.message_id > reasked.message_id && topic.getKeyboardData(message).flat().some((data) => data.startsWith('reask_')));
+    assert.equal(fakeTelegram.getMessage(reasked.message_id)?.isDeleted, true, 'precondition: the clean-up deleted the copy');
+    assert.equal(again.text, reasked.text, 'the same question');
+
+    fakeTelegram.pushOperatorMessage(topicThreadId, '1');
+    await getCharness().waitFor('the label to reach the resumed agent', agentStartTimeoutMs, () => countLabelPrompts(shortLabel) > labelPromptsBefore);
+    await waitingTopic.waitForMessageText('the answer under the question on screen', again, (text) => text.endsWith(buildAnsweredNote(shortLabel)));
+    assertQuestionKeptWithNote(again, buildAnsweredNote(shortLabel));
   });
 
   it('an option number typed while the re-ask is being sent: the label reaches the agent, then the old message and the copy that lands both show the answer', async () => {

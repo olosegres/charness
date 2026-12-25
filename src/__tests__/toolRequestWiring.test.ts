@@ -65,7 +65,7 @@ test('a cleared topic gets what still waits for the person back, also when only 
   const again = /await showDeletedRequestsAgain\(key\);/g;
   assert.equal(body.match(again)?.length, 2);
   assert.match(body, /await showDeletedRequestsAgain\(key\);\n\s+return;/, 'the way out for missing rights');
-  assert.match(getFunctionBody('showDeletedRequestsAgain'), /toolRequests\.showAgainWhenGone\(key\)[\s\S]*webSearchConsent\.showAgainWhenGone\(key\)/);
+  assert.match(getFunctionBody('showDeletedRequestsAgain'), /showPendingQuestionAgainWhenGone\(key\)[\s\S]*showReAskedQuestionAgainWhenGone\(key\)[\s\S]*toolRequests\.showAgainWhenGone\(key\)[\s\S]*webSearchConsent\.showAgainWhenGone\(key\)/);
 });
 
 test('a conversation that ends takes its requests along, whether it still ran or not', () => {

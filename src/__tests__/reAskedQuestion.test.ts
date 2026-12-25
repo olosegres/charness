@@ -9,7 +9,8 @@
  *     (the label reaches no session): what is written on the old message and on the copy, and when;
  *   • the idle fire's own record in the saved state, the person writing or the conversation ending meanwhile;
  *   • a restored (boot) record answered by a tap; a tap on a message that is not the record's; a tap that reaches no session;
- *     a tap whose record a newer re-ask took the place of.
+ *     a tap whose record a newer re-ask took the place of;
+ *   • a copy whose message was deleted: posted again, not when it is still there or answered meanwhile.
  *
  * What the end-to-end flows cover instead: the same questions asked by a real agent process and a real bot (`questionKeptE2e.test.ts`).
  */
@@ -772,6 +773,46 @@ describe('the question the idle compaction asked again, through the compaction m
       compaction.closeReAskedQuestion(key);
       compaction.clearThreadCompaction(key);
       assert.equal(closedQuestionMessages.length, 1, 'closing again closes nothing more');
+    });
+  });
+
+  describe('the copy whose message was deleted (`/clear_messages`)', () => {
+    const goneMessageId = 4100;
+
+    beforeEach(() => { reAskSendGate.resolve(); });
+    afterEach(() => { harness.goneMessageIds.clear(); });
+
+    it('is posted again: its buttons answer, and the saved record names the new message', async () => {
+      await seedRestoredReAskedQuestion(goneMessageId);
+      harness.goneMessageIds.add(goneMessageId);
+      await compaction.showReAskedQuestionAgainWhenGone(key);
+      const posted = harness.replies.at(-1);
+      assert.ok(posted && posted.messageId !== null && posted.text.includes(question.question));
+      assert.equal(harness.state.getReAskedQuestions()[keyString]?.messageId, posted.messageId);
+
+      const tap = tapReAskedButton(posted.messageId, 1);
+      await waitForDelivery(1);
+      assert.equal(deliveries[0].label, 'Long');
+      deliveries[0].settle('forwarded');
+      await tap;
+      assert.deepEqual(closedQuestionMessages, [{ messageId: posted.messageId, closing: { answer: 'Long' } }]);
+    });
+
+    it('one that is still there is not posted twice', async () => {
+      await seedRestoredReAskedQuestion(goneMessageId);
+      await compaction.showReAskedQuestionAgainWhenGone(key);
+      assert.equal(harness.replies.length, 0);
+    });
+
+    it('a number that answers it during the check wins: nothing is asked again', async () => {
+      await seedRestoredReAskedQuestion(goneMessageId);
+      harness.goneMessageIds.add(goneMessageId);
+      const showing = compaction.showReAskedQuestionAgainWhenGone(key);
+      const answering = compaction.answerReAskedQuestionByNumber(key, '1');
+      await waitForDelivery(1);
+      deliveries[0].settle('forwarded');
+      await Promise.all([showing, answering]);
+      assert.equal(harness.replies.length, 0);
     });
   });
 

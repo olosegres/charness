@@ -21,6 +21,7 @@
  *   → a voice note instead of an answer to the web search question, and a tap on the agent's question while that is being closed: the
  *     answer counts, the turn goes on, the words follow
  *   → a request whose message is deleted, by `/clear_messages` or by hand, is posted again and takes no words meanwhile
+ *   → the agent's question deleted by `/clear_messages` is posted again, and a digit answers the one on screen
  *   → the bot restarts and the conversation does not come back: its request is ended
  *   → the server restarts with a question open: the question is closed as not answered
  *
@@ -520,6 +521,23 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     assert.deepEqual(await waitForFormEnd(formId), { answer: { summary: 'Login broken' } });
     flow.deliver(askSessionId, 'ASK-15');
     await finishTurn(askSessionId, 'The login is fixed.');
+  });
+
+  it('the agent\'s question deleted by /clear_messages is posted again, and a digit answers the one on screen', async () => {
+    await flow.beginTurn(askThreadId, 'ASK-18 paint the stairs');
+    const formId = askQuestion(askSessionId, askFolder, [colorField]);
+    const first = await waitForQuestion(ask, 'Which color?', ask.listMessages().at(-1)?.message_id);
+    await flow.waitFor('the question to be saved with its message', () => readPersistedState(flow.getLayout()).pendingQuestions?.[askKey]?.messageId === first.message_id);
+
+    flow.fakeTelegram.pushOperatorMessage(askThreadId, '/clear_messages');
+    const second = await waitForQuestion(ask, 'Which color?', first.message_id);
+    assert.equal(flow.fakeTelegram.getMessage(first.message_id)?.isDeleted, true, 'precondition: the clean-up deleted the question');
+    await flow.waitFor('the question on screen to be pinned', () => flow.fakeTelegram.listPinnedMessageIds().includes(second.message_id));
+
+    flow.fakeTelegram.pushOperatorMessage(askThreadId, '2');
+    assert.deepEqual(await waitForFormEnd(formId), { answer: { q0: 'blue' } });
+    await waitForNote(ask, second, getAnswerNote('blue'));
+    await finishTurn(askSessionId, 'The stairs are blue.');
   });
 
   it('the bot restarts and the conversation does not come back: its request is cancelled, and its message says so', async () => {
