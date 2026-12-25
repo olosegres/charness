@@ -32,6 +32,8 @@
  *     "continue" message
  *   → an instance whose operator turned auto switch OFF keeps it OFF across a restart: the screens say so, and a limit with a
  *     rung that has room posts the «🔁 Switch to …» offer instead of moving the topic
+ *   → with Claude not starting any more, a tap on the next such offer, and one on the other account's row of the `/limits` board with
+ *     no process running, are answered with «Switching to … failed», not with silence or «switched»; the next message works again
  *   → with an EMPTY list and a THIRD signed-in account, the topic that hits its limit continues on the account whose weekly window
  *     resets SOONEST — not on the one with the most headroom (an account's figures reach the bot the way they do from a real
  *     process: the `rate_limit_event` frame its agent streams; the isolated instance has no sign-in to poll with)
@@ -91,6 +93,7 @@ import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { getJsonStreamSessionPaths, resolveJsonStreamSessionDir } from '../utils/jsonStreamHost';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { enDict } from '../i18n/en';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -124,6 +127,11 @@ const exhaustedAccountName = 'Main';
 const takeoverAccount = 'work';
 /** The third account of the last step: the soonest weekly reset, the least headroom. */
 const soonestResetAccount = 'spare';
+
+/** The button of a limit notice that offers another rung, ahead of the rung's name. */
+const offerButtonStart = '🔁 Switch to ';
+/** Why a start failed, as the topic reads it. */
+const claudeNotStartedText = enDict['agent.start_failed'].replace('{label}', 'Claude Code (stream)').replace('{error}', '').trim();
 
 const replyTimeoutMs = 20 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
@@ -193,9 +201,14 @@ function checkIsAgentIdle(threadId: number): boolean {
   return lastResultIndex > lastPromptIndex;
 }
 
-/** Send a labelled prompt whose first turn the fake agent ends on a usage limit that resets at {@link resetsAtIso}. */
-function askAgentToHitTheLimit(threadId: number, label: string): void {
-  fakeTelegram.pushOperatorMessage(threadId, `${label} [fake:usage-limit-once] [limit-resets:${resetsAtIso}] please carry on`);
+/** Send a labelled prompt whose first turn the fake agent ends on a usage limit that resets at {@link resetsAtIso}; its message id. */
+function askAgentToHitTheLimit(threadId: number, label: string): number {
+  return fakeTelegram.pushOperatorMessage(threadId, `${label} [fake:usage-limit-once] [limit-resets:${resetsAtIso}] please carry on`);
+}
+
+/** Every start of the fake agent fails from here, until the launcher is written again (`writeFakeClaudeLauncher`). */
+function breakClaude(): void {
+  fs.writeFileSync(path.join(getLayout().binDir, 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
 }
 
 /** A promise a test settles by hand: the fake Bot API holds a response until it opens. */
@@ -604,6 +617,45 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     const skipData = thirdTopic.getKeyboardData(board.message).flat().at(-1) ?? '';
     await thirdTopic.tapAndAwaitAnswer(board.message, skipData);
     await getCharness().waitFor('the wait to be skipped', replyTimeoutMs, () => readPersistedState(getLayout()).apiRetries === undefined);
+  });
+
+  it('a move onto another account of the same agent whose Claude does not start is told as failed: on the notice\'s «🔁 Switch to …» button and on the /limits board', async () => {
+    // Auto switch is still OFF and the list still names «work» alone (the step before).
+    const countTexts = (part: string): number => thirdTopic.listMessages().filter((message) => message.text.includes(part)).length;
+    const sentMessageId = askAgentToHitTheLimit(thirdTopicThreadId, 'LIM-11');
+    const listOfferLabels = (message: FakeTelegramMessage): string[] => thirdTopic.getKeyboardLabels(message).flat().filter((label) => label.startsWith(offerButtonStart));
+    const offer = await thirdTopic.waitForMessage('the limit notice with the switch offer', (message) => message.message_id > sentMessageId && listOfferLabels(message).length > 0);
+    const offeredRung = listOfferLabels(offer)[0].slice(offerButtonStart.length);
+    breakClaude();
+    try {
+      // The process that hit the limit is alive: the move restarts it, and it does not come back.
+      await thirdTopic.tapAndAwaitAnswer(offer, thirdTopic.getKeyboardData(offer).flat()[0]);
+      await getCharness().waitFor('the notice to be edited', replyTimeoutMs, () => listOfferLabels(offer).length === 0);
+      // How the start failed is the CLI's timing: it was gone before it read its input, or right after.
+      const [failedStart, failedEnd] = enDict['fallback.switchFailed'].replace('{to}', offeredRung).split('{error}');
+      assert.ok(offer.text.startsWith(`${failedStart}Failed to start Claude stream session: `) && offer.text.endsWith(failedEnd), `the notice says that the move failed, and why: ${offer.text}`);
+      assert.equal(Object.keys(readPersistedState(getLayout()).apiRetries ?? {}).length, 1, 'the wait stays armed, as the notice says');
+
+      // No process runs now, as after a wait longer than the idle mark: the move starts one.
+      const board = await openBoard(thirdTopic, thirdTopicThreadId);
+      const failedStarts = countTexts(claudeNotStartedText);
+      const toast = await thirdTopic.tapAndAwaitAnswer(board.message, board.rowData(exhaustedAccountName));
+      assert.equal(
+        toast,
+        enDict['backendSwitch.failed'].replace('{to}', `Claude «${exhaustedAccountName}»`).replace('{error}', enDict['backendSwitch.agentNotStarted']),
+        'the tap is not answered as a switch',
+      );
+      assert.equal(countTexts(claudeNotStartedText), failedStarts + 1, 'why the start failed is told once');
+    } finally {
+      writeFakeClaudeLauncher(getLayout(), null);
+    }
+    assert.equal(getAgentTurns(getLayout(), 'LIM-11').length, 1, 'no continue ran');
+
+    // The next step restarts the bot: the topic works again first, and its agent is at rest.
+    fakeTelegram.pushOperatorMessage(thirdTopicThreadId, 'LIM-13 please carry on');
+    await getCharness().waitFor('the next message to reach the agent on the first account', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'LIM-13').length === 1);
+    assert.equal(getLaunchOfTurn(getLayout(), 'LIM-13', 0).claudeConfigDir, null);
+    await getCharness().waitFor('topic C\'s agent to end its last turn', replyTimeoutMs, () => checkIsAgentIdle(thirdTopicThreadId));
   });
 
   it('a prompt sent while the previous turn\'s last text is still on its Bot API round trip: the reply is a message of its own, not an edit of the previous turn\'s', async () => {

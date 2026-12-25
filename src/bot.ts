@@ -11347,7 +11347,9 @@ async function applyClaudePickToThread(key: SessionKey): Promise<ClaudeProfileAp
     const to: FallbackChainEntry = { backend: 'claude', profile: state.resolveClaudeProfileName(key), model: null };
     const route = decideOperatorSwitch({ isUsageLimitWaitArmed: getArmedApiRetry(key)?.kind === 'usageLimit', from, to, currentFamily: 'claude', hasConversation: false });
     if (route === 'limitMove') {
-      const { isSwitched } = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true });
+      const { isSwitched, isFailed, isAgentDown } = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true });
+      // No agent runs, and why is said: the account applies at the next start.
+      if (isFailed || isAgentDown) return 'inactive';
       return isSwitched ? 'respawned' : 'deferred';
     }
   }
@@ -11595,14 +11597,14 @@ function formatThreadBackend(key: SessionKey): string {
 
 /**
  * What became of a move onto another rung: whether the work continues now, and the notice that says so. `isFailed`: nothing moved, the
- * notice says why. `isOtherBackendDown`: the topic is on the other backend, whose agent did not start — the notice, posted ahead of the
- * start, must not be shown as the outcome.
+ * notice says why. `isAgentDown`: the topic is on the rung — another account of the same agent, or the other agent —, but the agent did not
+ * start there: the notice, posted ahead of the start, must not be shown as the outcome.
  */
 interface FallbackMoveOutcome {
   isSwitched: boolean;
   notice: string;
   isFailed?: boolean;
-  isOtherBackendDown?: boolean;
+  isAgentDown?: boolean;
 }
 
 /**
@@ -11677,6 +11679,12 @@ async function switchTopicToFallbackEntryNow(
     let outcome: ClaudeProfileApplyOutcome;
     try {
       outcome = await applyClaudeProfileToThread(key, { isAfterLimit: true });
+    } catch (e) {
+      // The running process was stopped for the move and did not come back. A person's pick is answered with that, the wait still armed; an
+      // automatic move's caller has its own way on.
+      if (options.isAutomatic === true) throw e;
+      console.warn(`[fallback] ${k}: the session did not come back on ${formatFallbackEntryById(to)}:`, e instanceof Error ? e.message : e);
+      return fail(e instanceof Error ? e.message : t('backendSwitch.agentNotStarted'));
     } finally {
       lostWorkFoldingKeys.delete(k);
     }
@@ -11749,7 +11757,7 @@ async function switchTopicToFallbackEntryNow(
         untakenRequestPrompts: getRequestPromptsToPostAgain(key),
       }),
     });
-    return { isSwitched: true, notice, isOtherBackendDown: firstPrompt !== null && !isAgentUp };
+    return { isSwitched: true, notice, isAgentDown: !isAgentUp };
   } finally {
     if (isHoldingTurnEnd) apiRetryKicksInFlight.delete(k);
   }
@@ -12088,7 +12096,10 @@ async function removeNamedOpenCodeLogin(profile: OpenCodeProfile): Promise<{ mov
 async function moveTopicOffRemovedOpenCodeLogin(key: SessionKey): Promise<boolean> {
   if (getArmedApiRetry(key)?.kind !== 'usageLimit') return (await moveOpenCodeAccount(key, undefined, null, { isBusyIgnored: true })).status === 'moved';
   const to = await resolveOpenCodeMoveTarget(key, undefined, null);
-  return to !== null && (await switchTopicByOperator(key, to)).kind === 'switched';
+  if (to === null) return false;
+  await switchTopicByOperator(key, to);
+  // Read off the topic, not the outcome: one whose agent did not start on the store login has left the removed one all the same.
+  return state.getAgent(key)?.openCodeProfileId === undefined;
 }
 
 /**
@@ -12231,7 +12242,7 @@ async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry): P
     case 'limitMove': {
       const moved = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true });
       if (moved.isFailed) return { kind: 'refused', text: moved.notice };
-      if (moved.isOtherBackendDown) return { kind: 'refused', text: buildBackendSwitchNotStartedNotice(target) };
+      if (moved.isAgentDown) return { kind: 'refused', text: buildBackendSwitchNotStartedNotice(target) };
       if (to.backend === 'opencode') return { kind: 'switched', text: t('backendSwitch.switched', { to: label }), label };
       return { kind: 'switched', text: t('account.setThisTopic', { name: getClaudeProfileLabel(to.profile), apply: t(`account.applied.${moved.isSwitched ? 'respawned' : 'deferred'}`) }), label };
     }
@@ -12289,8 +12300,8 @@ async function takeFallbackSwitchOffer(key: SessionKey, episodeId: number, index
   const offer = fallbackSwitchOffers.get(keyToString(key)) ?? null;
   const decision = getFallbackSwitchTapDecision({ openOffer: offer, requestedEpisodeId: episodeId, index });
   if (decision.kind === 'expired' || offer === null) return null;
-  const { notice, isOtherBackendDown } = await switchTopicToFallbackEntry(key, offer.from, decision.to, { isAnnounced: false });
-  return isOtherBackendDown ? buildBackendSwitchNotStartedNotice(buildBackendSwitchTargetOfRung(decision.to)) : notice;
+  const { notice, isAgentDown } = await switchTopicToFallbackEntry(key, offer.from, decision.to, { isAnnounced: false });
+  return isAgentDown ? buildBackendSwitchNotStartedNotice(buildBackendSwitchTargetOfRung(decision.to)) : notice;
 }
 
 /**
