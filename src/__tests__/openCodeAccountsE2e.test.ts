@@ -29,12 +29,14 @@
  *      seconds and its name is taken again;
  *  11. ➕ More providers… (10 a page), ✍️ a typed provider id, «Name it «…»»; an environment-key account's 🗑 screen (⬅️ Back only);
  *      `/disconnect` of it answers in its name that it stays active through its environment variable;
- *  12. ⚙️ → a store login → 🗑 Remove (the same button as every account): the removal question, «Yes», the sign-in gone from OpenCode's own store and the account from /accounts;
- *  13. /esc at the method menu of a provider's first account (the store login a ➕ is adding) gives its name back;
- *  14. /esc at the method menu of an environment-key account's sign-in again is not «was not kept»: the account and its name stay;
- *  15. `/login` in a topic on OpenCode, while an API key is awaited there, opens the sign-in of the account the topic runs on:
+ *  12. `/login` in a topic on «Team» (OpenCode's own login, told by the topic's model) and on «Research» (a named login), awake and asleep:
+ *      that account's sign-in opens, never the default provider's; nothing is sent to the agent and a sleeping one is not woken;
+ *  13. ⚙️ → a store login → 🗑 Remove (the same button as every account): the removal question, «Yes», the sign-in gone from OpenCode's own store and the account from /accounts;
+ *  14. /esc at the method menu of a provider's first account (the store login a ➕ is adding) gives its name back;
+ *  15. /esc at the method menu of an environment-key account's sign-in again is not «was not kept»: the account and its name stay;
+ *  16. `/login` in a topic on OpenCode, while an API key is awaited there, opens the sign-in of the account the topic runs on:
  *      nothing is sent to the agent, the key step is cancelled and the next message is an ordinary prompt;
- *  16. Claude's `/login` in a Claude topic cancels an awaited API key too: after the sign-in the next message reaches Claude.
+ *  17. Claude's `/login` in a Claude topic cancels an awaited API key too: after the sign-in the next message reaches Claude.
  *
  * Nothing leaves the machine: every server is on loopback, every agent a fake, and the fake ChatGPT tokens are expired (the usage
  * poller never sends one). Everything the test starts is stopped in `after`.
@@ -96,6 +98,8 @@ const topicC = { threadId: 213, folder: 'accounts-c' };
 const topicD = { threadId: 214, folder: 'accounts-d' };
 /** E: a Claude topic, for Claude's own `/login`. */
 const topicE = { threadId: 215, folder: 'accounts-e' };
+/** F: `/login` on accounts of a provider that is not the default one. */
+const topicF = { threadId: 216, folder: 'accounts-f' };
 
 const fakeOpenCodeVersion = '1.17.11';
 const gpt = 'gpt-5.5';
@@ -123,6 +127,7 @@ let driverC: TopicDriver;
 let thirdId = 'third';
 let driverD: TopicDriver;
 let driverE: TopicDriver;
+let driverF: TopicDriver;
 let defaultTmuxSessionsBefore: string[] = [];
 /** Topic A's one OpenCode conversation: every move keeps it. */
 let sessionA = '';
@@ -300,7 +305,7 @@ function endTurn(sessionId: string, label: string): void {
 describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenCode server and CLI', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
-    layout = createIsolatedInstanceLayout('charness-ocaccounts-', [topicA.folder, topicB.folder, topicC.folder, topicD.folder, topicE.folder], getFlowDeadlineMs());
+    layout = createIsolatedInstanceLayout('charness-ocaccounts-', [topicA.folder, topicB.folder, topicC.folder, topicD.folder, topicE.folder, topicF.folder], getFlowDeadlineMs());
     defaultTmuxSessionsBefore = listTmuxSessions([]);
 
     process.on('exit', removeInstanceSync);
@@ -314,6 +319,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     driverC = new TopicDriver(fakeTelegram, getCharness, topicC.threadId, replyTimeoutMs);
     driverD = new TopicDriver(fakeTelegram, getCharness, topicD.threadId, replyTimeoutMs);
     driverE = new TopicDriver(fakeTelegram, getCharness, topicE.threadId, replyTimeoutMs);
+    driverF = new TopicDriver(fakeTelegram, getCharness, topicF.threadId, replyTimeoutMs);
     const apiRoot = await fakeTelegram.start();
 
     // OpenCode's own store holds one ChatGPT sign-in, as `/connect` or `opencode auth login` by hand would have left it.
@@ -846,6 +852,48 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const reply = await driverC.sendAndAwaitReply('/disconnect google', 'still active');
     assert.equal(reply.text, '⚠️ The stored sign-in of «google» (Google) was removed, but it is still active: OpenCode enables it from an environment variable. Unset that variable and restart OpenCode to drop it, or hide it from the picker via /model.');
     assert.equal(fakeOpenCode.listRequests('DELETE', '/auth/google').length, deletesBefore + 1, 'through the server (DELETE /auth/google)');
+  });
+  it('`/login` opens the sign-in of the account the topic runs on when that is not the default provider\'s: OpenCode\'s own login of the model\'s provider, and a named login — awake, and asleep without waking the agent (TGC-96)', async () => {
+    const model = `openrouter/${routerModel}`;
+    await driverF.sendAndAwaitReply(`/bind ${topicF.folder}`, `Bound to \`${topicF.folder}\``);
+    await driverF.sendAndAwaitReply('/opencode', 'ready in');
+    const sessionId = getSessionOf(topicF.folder);
+    /** `/login`, then `/esc`: the key prompt names the account, and the conversation is left alone. */
+    const assertLoginOpens = async (account: string): Promise<void> => {
+      const promptsBefore = fakeOpenCode.prompts.length;
+      const sessionsBefore = [...fakeOpenCode.sessions.keys()];
+      const commandId = fakeTelegram.pushOperatorMessage(topicF.threadId, '/login');
+      // OpenRouter has one way to sign in, so the key is asked for at once.
+      const signIn = await driverF.waitForMessage(`the sign-in /login opens for ${account}`, (message) => message.message_id > commandId && /^(🔐|🔑) /u.test(message.text));
+      assert.ok(signIn.text.startsWith(`🔑 Send the API key for «${account}» (OpenRouter) as the next message`), `the sign-in of ${account}: ${signIn.text}`);
+      await driverF.sendAndAwaitReply('/esc', enDict['connect.cancelled']);
+      assert.equal(fakeOpenCode.prompts.length, promptsBefore, '/login is not a prompt');
+      assert.deepEqual([...fakeOpenCode.sessions.keys()], sessionsBefore, 'no new conversation');
+    };
+    /** The topic answers one message on the account, so that nothing runs any more. */
+    const answerOn = async (label: string, login: string): Promise<void> => {
+      await assertPromptRoute(topicF.threadId, label, { sessionId, login, model });
+      endTurn(sessionId, label);
+      await driverF.waitForMessage(`the answer to ${label}`, (message) => message.text.includes(`Answer to ${label}.`));
+    };
+
+    const toTeam = await openAccounts(driverF);
+    await tapButton(driverF, toTeam, 'OpenCode · Team · openrouter');
+    await driverF.waitForMessageText('Team\'s model page', toTeam, (text) => text === 'OpenCode · openrouter — pick the model for this topic:');
+    await tapButton(driverF, toTeam, routerModel);
+    for (const { account, login } of [{ account: 'Team', login: 'store' }, { account: 'Research', login: 'research' }]) {
+      if (login !== 'store') {
+        await tapButton(driverF, await openAccounts(driverF), `OpenCode · ${account} · openrouter`);
+        await waitForLogin(topicF.threadId, login, `topic F on ${account}`);
+      }
+      await answerOn(`LOGIN-${account}`, login);
+      await assertLoginOpens(account);
+
+      await driverF.sendAndAwaitReply('/sleep', enDict['sleep.resultTitleText']);
+      await assertLoginOpens(account);
+      await driverF.sendAndAwaitReply('/status', 'sleeping, resumes on the next message');
+      await answerOn(`WOKEN-${account}`, login);
+    }
   });
   it('⚙️ → a store login → 🗑 Remove, as on every account\'s screen: the removal question names it and its provider in the words of every account\'s removal, «🗑 Yes, remove …» removes its sign-in from OpenCode\'s own store, the answer says it was removed, and it leaves /accounts with its name (final review 3, Critical 1)', async () => {
     assert.equal(readJson(getStoreAuthFile()).openrouter?.type, 'api', 'step 2 left «Team» signed in in the store');
