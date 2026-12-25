@@ -12212,10 +12212,11 @@ interface OpenCodeAccountMoveOptions {
 /**
  * @description The move onto `to` now, as the conversation's one transition: `busy` when the agent works (unless `isAfterLimit` or
  * `isBusyIgnored`), `refused` when the topic runs no OpenCode or the login is gone; on a failed resume onto the new login the topic goes
- * back to where it ran. An operator's move ends an armed retry (it is the new start); the two other moves keep it.
+ * back to where it ran. An operator's move ends an armed retry (it is the new start); the two other moves keep it. An error that breaks the
+ * move off ends the startup window it opened and tells what waited in it (`StartupPromptBuffer.runStart`).
  */
 async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget, options: OpenCodeAccountMoveOptions): Promise<{ status: 'moved' | 'busy' | 'refused'; text: string }> {
-  return runCommandSessionTransition(key, async () => {
+  return runCommandSessionTransition(key, () => startupPromptBuffer.runStart(keyToString(key), async () => {
     const refused = (text: string) => ({ status: 'refused' as const, text });
     if (getTopicBackendFamily(key) !== 'opencode') return refused(t('accounts.openCodeProfileRequiresTopic'));
     const current = getThreadAdapter(key);
@@ -12253,7 +12254,7 @@ async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget,
       startupPromptBuffer.discardPrompts(keyToString(key));
     }
     return refused(t('accounts.openCodeProfileUnavailable'));
-  });
+  }));
 }
 
 /**

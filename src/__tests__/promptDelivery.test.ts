@@ -605,6 +605,8 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   it('an account move — and /sleep — stops the old login\'s process without ending the conversation: its `stopped` keeps the armed retry and the compaction state (flows review: removal kept no retry)', () => {
     const move = getBody('async function applyOpenCodeAccountMove(', 'async function switchTopicByOperator(');
     assert.match(move, /openCodeAccountMoveStops\.add\(keyToString\(key\)\);\n\s*try \{\n\s*if \(current\.stopSessionForResume\) await current\.stopSessionForResume\(key\);\n\s*else await current\.stopSessionAndWait\?\.\(key\);\n\s*\} finally \{\n\s*openCodeAccountMoveStops\.delete\(keyToString\(key\)\);/, 'marked for exactly the stop');
+    // What it does to the window and the prompts in it: `startupPromptBuffer.test.ts`.
+    assert.match(move, /return runCommandSessionTransition\(key, \(\) => startupPromptBuffer\.runStart\(keyToString\(key\), async \(\) => \{/, 'a move that breaks off leaves no window open: every later message would stay queued');
     const stopped = getBody('function handleAgentStopped(', 'function handleConversationLost(');
     const early = stopped.indexOf('if (openCodeAccountMoveStops.has(keyToString(key)) || topicsBeingPutToSleep.has(keyToString(key))) {');
     assert.ok(early > 0 && early < stopped.indexOf('cancelApiRetry(key);') && early < stopped.indexOf('clearThreadCompaction(key);'), 'checked before anything a real end drops');
