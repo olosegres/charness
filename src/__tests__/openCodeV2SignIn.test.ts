@@ -16,7 +16,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { OpenCodeV2Adapter, type OpenCodeV2AdapterOptions } from '../openCodeV2/openCodeV2Adapter';
 import { OpenCodeV2Client } from '../openCodeV2/client';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
-import { getOpenCodeV2SignInAnswer } from '../openCodeV2/signIn';
+import { getOpenCodeV2SignInAnswer, listOpenCodeV2SignInWays, saveOpenCodeV2ApiKey } from '../openCodeV2/signIn';
 import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from '../openCodeV2/storePaths';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 import { getTestDataDir } from './testOwnedDirectory';
@@ -191,6 +191,39 @@ describe('the sign-in of an OpenCode 2 account', () => {
       { key: 'region', default: 'eu', options: [{ value: 'us' }] },
     ]), { deploymentType: 'github.com', region: 'eu' });
     assert.equal(getOpenCodeV2SignInAnswer([{ key: 'instanceUrl', required: true }]), null);
+  });
+
+  /** A client of a server that lists the provider's ways as each of `reads` in turn, the last one from then on. */
+  function createWaysClient(reads: Array<Array<Record<string, unknown>>>, posts: string[] = []): OpenCodeV2Client {
+    let read = 0;
+    const answer: typeof fetch = async (input, init) => {
+      const { pathname } = new URL(String(input));
+      if (init?.method === 'POST') posts.push(pathname);
+      // A plugin listed: the folder is loaded, and the client waits for no more.
+      const data = pathname.startsWith('/api/integration/') ? { id: 'fakeai', methods: reads[Math.min(read++, reads.length - 1)] } : pathname === '/api/plugin' ? [{}] : [];
+      return new Response(JSON.stringify({ data }), { headers: { 'content-type': 'application/json' } });
+    };
+    return new OpenCodeV2Client({ baseUrl: 'http://127.0.0.1:1', password, fetch: answer });
+  }
+
+  test('a folder just loaded is asked again until it lists ways; only those the bot can carry through are offered', async () => {
+    const listed = [
+      { type: 'key' },
+      { type: 'env', names: ['FAKE_KEY'] },
+      { type: 'oauth', id: 'browser', label: 'Browser' },
+      { type: 'oauth', id: 'instance', form: [{ key: 'url', required: true }] },
+    ];
+    assert.deepEqual(await listOpenCodeV2SignInWays(createWaysClient([[], [], listed]), folder, 'fakeai'), [
+      { type: 'api', label: 'Manually enter API Key', hasPrompts: false },
+      { type: 'oauth', id: 'browser', label: 'Browser', hasPrompts: false },
+    ]);
+    assert.deepEqual(await listOpenCodeV2SignInWays(createWaysClient([[]]), folder, 'fakeai', 300), [], 'none after its time: no way');
+  });
+
+  test('a provider that takes no key is sent none', async () => {
+    const posts: string[] = [];
+    assert.equal(await saveOpenCodeV2ApiKey(createWaysClient([[{ type: 'oauth', id: 'browser' }]], posts), folder, 'fakeai', 'sk-made-up', 'Work'), false);
+    assert.deepEqual(posts, []);
   });
 
   test('a key the server refuses is not repeated in the reason', async () => {

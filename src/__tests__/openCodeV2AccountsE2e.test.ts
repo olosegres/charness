@@ -10,10 +10,12 @@
  *   → `/login`: the menu comes from the account's own server; a device code, left with `/esc`; the browser way, its callback
  *     address pasted → signed in
  *   → the next message runs, after the kept ones, each once
+ *   → signed out again with the bot running: a device code signs it in, the pinned notice comes down
  *   → «Paste»: a wrong code, the right one, then an API key, whose message is deleted; the earlier login stays stored
  *   → an attempt that expires, and one whose server stops
  *   → `/disconnect openai` deletes every login of the default store: A's next message is kept until a sign-in by key, which
  *     takes the pinned notice down (a notice pinned before a bot restart stays pinned: the bot keeps it in memory only)
+ *   → «Paste», signed in twice, is removed: no login is left in its store, its server stops
  *
  * The same sign-in calls on the real binary: `openCodeV2Harness/openCodeV2SignInLive.test.ts`. Nothing leaves the machine.
  */
@@ -176,6 +178,20 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     await answerTurn(onWork, workSessionId, ['HELD-1', 'HELD-2', 'NEW-3'], 'msg_w1', 'Twelve files.');
   });
 
+  it('signed out again while the bot runs: a device code signs the account in and takes the notice down', async () => {
+    flow.fake.signIns.removeLogins(getStore('work'), 'openai');
+    typeOnWork('HELD-6 one more thing');
+    const notice = await onWork.waitForMessage('the notice of this outage', (message) => message.message_id > noticeMessageId && message.text.includes('needs signing in again'));
+    await flow.waitFor('the notice to be pinned', () => listPinnedIds('pinChatMessage').includes(notice.message_id));
+    const menu = await openSignInMenu(onWork, '/login');
+    await waitForNewMessage(onWork, fakeDeviceCode, () => void pickMethod(onWork, menu, enDict['connect.method_chatGptDevice']));
+    await waitForNewMessage(onWork, 'OpenCode account «Work» signed in', () => flow.fake.signIns.approve(getAttempt('chatgpt-headless').id));
+    await flow.waitFor('the notice to be unpinned', () => listPinnedIds('unpinChatMessage').includes(notice.message_id));
+    const sessionId = await flow.sendPrompt(workThreadId, 'NEW-7 again');
+    assert.deepEqual(['HELD-6', 'NEW-7'].map(countPrompts), [1, 1]);
+    await answerTurn(onWork, sessionId, ['HELD-6', 'NEW-7'], 'msg_w2', 'Done.');
+  });
+
   it('a pasted code: a wrong one ends the sign-in, the right one signs in; an API key leaves the older login stored', async () => {
     const menu = await openSignInMenu(onWork, '/accounts login Paste');
     assert.deepEqual(onWork.getKeyboardLabels(menu).flat(), [enDict['connect.method_apiKey'], '🔓 Fake account']);
@@ -230,5 +246,24 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     const sessionId = await flow.sendPrompt(defaultThreadId, 'NEW-5 now');
     assert.deepEqual(['HELD-4', 'NEW-5'].map(countPrompts), [1, 1]);
     await answerTurn(onDefault, sessionId, ['HELD-4', 'NEW-5'], 'msg_d1', 'All green.');
+  });
+
+  it('removing an account signs every login of its provider out of its store and stops its server', async () => {
+    assert.equal(flow.fake.signIns.listLogins(getStore('paste')).length, 2, 'precondition: signed in twice');
+    assert.ok(flow.findServerPid('paste'), 'precondition: its server runs');
+    const screen = await onWork.openAccounts((message) => onWork.getKeyboardData(message).flat().includes('acct_mgl'));
+    const getScreen = () => flow.fakeTelegram.getMessage(screen.message_id) ?? screen;
+    const tap = async (label: string) => {
+      await flow.waitFor(`the button «${label}»`, () => onWork.getKeyboardLabels(getScreen()).flat().includes(label));
+      await onWork.tapAndAwaitAnswer(screen, onWork.getButtonData(getScreen(), label));
+    };
+    await onWork.tapAndAwaitAnswer(screen, 'acct_mgl');
+    // The main screen has a button of the same name, which switches: the ⚙️ one has to be drawn first.
+    await onWork.waitForMessageText('⚙️', screen, (text) => text.startsWith(enDict['accounts.manageTitle']));
+    await tap('OpenCode · Paste · fakeai');
+    await tap('🗑 Remove');
+    await tap('🗑 Yes, remove «Paste»');
+    await flow.waitFor('every login to be deleted', () => flow.fake.signIns.listLogins(getStore('paste')).length === 0);
+    await flow.waitFor('its server to be stopped', () => flow.findServerPid('paste') === null);
   });
 });
