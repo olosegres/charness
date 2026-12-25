@@ -129,27 +129,50 @@ test('⚙️: «Which account?», one button per account in the screen\'s order 
 
 test('the removal question: a named login names its topics and where they go (the store login, or nowhere: they keep the conversation); a store login\'s asks to remove it from OpenCode\'s own store', () => {
   const second = buildOpenCode(buildAccount({ id: 'second', label: 'Second', source: 'named', email: 'second@example.com' }), { topicCount: 2 });
-  const moving = buildOpenCodeRemoveView({ account: second, ref: { revision: 7, index: 3 }, storeLabel: 'openai' });
+  const moving = buildOpenCodeRemoveView({ account: second, ref: { revision: 7, index: 3 }, storeLabel: 'openai', isForAllTopics: false });
   assert.equal(moving.text, '🗑 Remove the OpenCode account «Second» (OpenAI · second@example.com)? Its sign-in is deleted. Topics on it: 2 — they move to «openai» with their conversation.');
   assert.deepEqual(getData(moving), [['acct_ocrmok_7_3'], ['acct_ocmg_7_3']]);
   assert.deepEqual(getLabels(moving)[0], ['🗑 Yes, remove «Second»']);
-  assert.match(buildOpenCodeRemoveView({ account: second, ref: { revision: 7, index: 3 }, storeLabel: null }).text, /Topics on it: 2 — they keep their conversation, and their next prompt gets the OpenAI sign-in error until you move them\.$/);
-  assert.match(buildOpenCodeRemoveView({ account: { ...second, topicCount: 0 }, ref: { revision: 7, index: 3 }, storeLabel: 'openai' }).text, /deleted\. No topic runs on it\.$/);
-  const store = buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount()), ref: { revision: 7, index: 0 }, storeLabel: 'openai' });
+  assert.match(buildOpenCodeRemoveView({ account: second, ref: { revision: 7, index: 3 }, storeLabel: null, isForAllTopics: false }).text, /Topics on it: 2 — they keep their conversation, and their next prompt gets the OpenAI sign-in error until you move them\.$/);
+  assert.match(buildOpenCodeRemoveView({ account: { ...second, topicCount: 0 }, ref: { revision: 7, index: 3 }, storeLabel: 'openai', isForAllTopics: false }).text, /deleted\. No topic runs on it\.$/);
+  const store = buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount()), ref: { revision: 7, index: 0 }, storeLabel: 'openai', isForAllTopics: false });
   // The 🗑 Remove tapped on its screen asks in the words of every account's removal, never «🔌 Disconnect».
   assert.equal(store.text, '🗑 Remove «openai» (OpenAI)? Its sign-in is removed from OpenCode\'s own store (also used by opencode run by hand).');
   assert.deepEqual(getLabels(store), [['🗑 Yes, remove openai'], ['⬅️ Back']]);
   assert.deepEqual(getData(store), [['acct_ocrmok_7_0'], ['acct_ocmg_7_0']]);
   for (const locale of localeCodes) {
-    const localised = runWithLocale(locale, () => buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount()), ref: { revision: 7, index: 0 }, storeLabel: 'openai' }));
+    const localised = runWithLocale(locale, () => buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount()), ref: { revision: 7, index: 0 }, storeLabel: 'openai', isForAllTopics: false }));
     assert.ok(localised.text.startsWith('🗑 ') && getLabels(localised)[0][0].startsWith('🗑 '), `${locale}: the store login's question and its «Yes» carry 🗑, as its button did`);
   }
   // One OpenCode enables from an environment variable: the question says it stays active while the variable is set.
-  const fromEnv = buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount({ provider: 'openrouter', providerName: 'OpenRouter', label: 'openrouter', source: 'env', authKind: null, envVar: 'OPENROUTER_API_KEY' })), ref: { revision: 7, index: 2 }, storeLabel: 'openrouter' });
+  const fromEnv = buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount({ provider: 'openrouter', providerName: 'OpenRouter', label: 'openrouter', source: 'env', authKind: null, envVar: 'OPENROUTER_API_KEY' })), ref: { revision: 7, index: 2 }, storeLabel: 'openrouter', isForAllTopics: false });
   assert.equal(fromEnv.text, '🔌 «openrouter» (OpenRouter) runs on the key in OPENROUTER_API_KEY, and OpenCode stores nothing for it: it stays active while that variable is set. To drop it, unset the variable and restart OpenCode.');
   assert.deepEqual(getData(fromEnv), [['acct_ocmg_7_2']], 'nothing to remove: ⬅️ Back only, no «Yes»');
-  const unknownVariable = buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount({ source: 'env', authKind: null })), ref: { revision: 7, index: 0 }, storeLabel: 'openai' });
+  const unknownVariable = buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount({ source: 'env', authKind: null })), ref: { revision: 7, index: 0 }, storeLabel: 'openai', isForAllTopics: false });
   assert.match(unknownVariable.text, /runs on the key in an environment variable, and OpenCode stores nothing for it/);
+});
+
+test('the removal question of the account chosen for all topics says so, and what removing it does to them', () => {
+  const chosen = '⚠️ It is chosen for all topics. Removing it clears that choice: new conversations run OpenCode\'s own default.';
+  const second = buildOpenCode(buildAccount({ id: 'second', label: 'Second', source: 'named', email: 'second@example.com' }), { topicCount: 2 });
+  assert.equal(
+    buildOpenCodeRemoveView({ account: second, ref: { revision: 7, index: 3 }, storeLabel: 'openai', isForAllTopics: true }).text,
+    `🗑 Remove the OpenCode account «Second» (OpenAI · second@example.com)? Its sign-in is deleted. Topics on it: 2 — they move to «openai» with their conversation.\n\n${chosen}`,
+  );
+  assert.equal(
+    buildOpenCodeRemoveView({ account: buildOpenCode(buildAccount(), { topicCount: 1 }), ref: { revision: 7, index: 0 }, storeLabel: 'openai', isForAllTopics: true }).text,
+    `🗑 Remove «openai» (OpenAI)? Its sign-in is removed from OpenCode's own store (also used by opencode run by hand). Topics on it: 1 — they keep their conversation, and their next prompt gets the OpenAI sign-in error until you move them.\n\n${chosen}`,
+  );
+});
+
+test('the ways back to General\'s accounts: one per program, each named; a long name stands in the message, whole', () => {
+  const view = buildAccountsMainView({
+    isGeneral: false, current: 'OpenCode «Second» · openai/gpt-5.5', claude: [], openCode: [], openCodeRevision: 7, removedDefaultNote: null,
+    followDefaultName: 'The marketing team of the north', followOpenCodeName: 'Team', generalOpenCodeName: null,
+  });
+  assert.deepEqual(getLabels(view).slice(-2), [['↩ As in General · Claude'], ['As in General (OpenCode · Team)']]);
+  assert.deepEqual(getData(view).slice(-2), [['acct_follow'], ['acct_followoc']]);
+  assert.ok(view.text.startsWith('👤 This topic runs on: OpenCode «Second» · openai/gpt-5.5\nIn General: Claude · The marketing team of the north\n\n'), view.text);
 });
 
 test('➕: the providers in OpenCode\'s order (its featured ones first, the rest by name); the menu shows the featured ones, More providers… only when others exist; pages of 10 by name, clamped, with arrows that stay put at the ends', () => {

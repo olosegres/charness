@@ -685,8 +685,16 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.deepEqual(harness.getKeyboardLabels(harness.edits.at(-1)).map((row) => row[0]), ['🔑 Sign in again', '✏️ Rename', '🗑 Remove', '⬅️ Back']);
     await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrm', 1));
     assert.match(harness.edits.at(-1)?.text ?? '', /^🗑 Remove «openrouter» \(OpenRouter\)\? Its sign-in is removed from OpenCode's own store/);
+    assert.doesNotMatch(harness.edits.at(-1)?.text ?? '', /chosen for all topics/);
     assert.deepEqual(disconnected, [], 'asking disconnects nothing');
     assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [[oc(screen.messageId!, 'ocrmok', 1)], [oc(screen.messageId!, 'ocmg', 1)]]);
+    // Once it is the one chosen in General, the question says so — a login of the same provider with a folder of its own is another account.
+    for (const [choice, isNamed] of [[{ model: 'openrouter/some-model' }, true], [{ account: 'second', model: 'openrouter/some-model' }, false], [{ model: 'openai/gpt-5' }, false]] as const) {
+      await harness.state.setOpenCodeForAllTopics(harness.generalKey, choice, []);
+      await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrm', 1));
+      assert.equal(/chosen for all topics/.test(harness.edits.at(-1)?.text ?? ''), isNamed, JSON.stringify(choice));
+    }
+    await harness.state.setOpenCodeForAllTopics(harness.generalKey, null, []);
     await harness.state.setOpenCodeDefaultLabel('openrouter', 'Router');
     openCodeCatalog = { providers: [], connected: [] };
     await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrmok', 1));
@@ -1504,6 +1512,8 @@ describe('claudeAccounts: /accounts over its ports', () => {
     await harness.tapButton(picker.messageId!, 'acct_rm_default');
     const ask = harness.edits.at(-1);
     assert.match(ask?.text ?? '', /Sign out «Main» \(me@example\.com\)\?.*sessions running on it stop working/);
+    assert.equal(harness.state.getClaudeProfileGlobalDefault(), 'default', 'precondition: it is the account for all topics');
+    assert.match(ask?.text ?? '', /\n\n⚠️ It is chosen for all topics\. Topics without a choice of their own go on with another working account; with none, they cannot work until you sign in again\.$/);
     assert.deepEqual(harness.getKeyboardData(ask), [['acct_rmok_default'], ['acct_back']]);
     assert.equal(fs.existsSync(credentials), true, 'asking removes nothing');
 

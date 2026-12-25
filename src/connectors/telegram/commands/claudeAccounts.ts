@@ -627,6 +627,12 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     return !isGeneral || choice === undefined ? null : formatOpenCodeChoiceName(getDataDir(), getState().getOpenCodeDefaultLabels(), choice);
   }
 
+  function checkIsOpenCodeAccountForAllTopics(account: OpenCodeAccount): boolean {
+    const choice = getState().getTopicDefaults().openCode;
+    if (account.id !== openCodeStoreAccountId) return choice?.account === account.id;
+    return choice?.account === undefined && getOpenCodeChoiceRung(choice)?.providerId === account.provider;
+  }
+
   /** The account for all topics an OpenCode topic with a choice of its own may go back to. */
   function getFollowOpenCodeName(key: SessionKey, isGeneral: boolean): string | null {
     const choice = getState().getTopicDefaults().openCode;
@@ -862,7 +868,9 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     ]);
     if (name === defaultClaudeProfileName) {
       const email = getState().getClaudeProfileInfo(name)?.email ?? t('account.row.loggedOut');
-      return { text: t('account.confirmRemoveDefault', { name: label, email }), keyboard };
+      const question = t('account.confirmRemoveDefault', { name: label, email });
+      const isForAllTopics = getState().getClaudeProfileGlobalDefault() === name;
+      return { text: isForAllTopics ? `${question}\n\n${t('account.removeDefaultChosenForAll')}` : question, keyboard };
     }
     const topics = count === 0 ? t('account.removeNoTopicsPicked') : t('account.removeTopicsPicked', { count });
     return { text: t('account.confirmRemove', { name: label, email: record?.email ?? t('account.row.loggedOut'), topics }), keyboard };
@@ -1381,7 +1389,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
 
     bot.action(accountOpenCodeRemoveCallbackRe, handleOpenCodeAccountTap(async (ctx, key, _isGeneral, messageId, { entry, storeLabel, ref }) => {
       await answerCallbackQuerySafely(ctx);
-      await editView(key, messageId, buildOpenCodeRemoveView({ account: entry, ref, storeLabel }));
+      await editView(key, messageId, buildOpenCodeRemoveView({ account: entry, ref, storeLabel, isForAllTopics: checkIsOpenCodeAccountForAllTopics(entry.account) }));
     }));
 
     bot.action(accountOpenCodeRemoveConfirmCallbackRe, handleOpenCodeAccountTap(async (ctx, key, isGeneral, messageId, { entry, storeLabel }) => {

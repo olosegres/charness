@@ -323,12 +323,14 @@ export function buildOpenCodeAccountView(account: OpenCodeScreenAccount, ref: Op
  * provider's login in OpenCode's own store (`storeLabel`) with their conversation — or, with no such login, keep it and meet the
  * provider's sign-in error. A store login: its sign-in leaves OpenCode's own store (`opencode` run by hand uses it too); one OpenCode
  * enables from an environment variable holds nothing to remove — the screen says it stays active while that variable is set, and how to
- * drop it, with ⬅️ Back only.
+ * drop it, with ⬅️ Back only. The account chosen for all topics (`isForAllTopics`) is named as such, with what its removal changes.
  */
-export function buildOpenCodeRemoveView(input: { account: OpenCodeScreenAccount; ref: OpenCodeButtonRef; storeLabel: string | null }): ScreenView {
+export function buildOpenCodeRemoveView(input: { account: OpenCodeScreenAccount; ref: OpenCodeButtonRef; storeLabel: string | null; isForAllTopics: boolean }): ScreenView {
   const { account, topicCount } = input.account;
   const back = { text: t('account.backButton'), data: buildAccountOpenCodeCallback('ocmg', input.ref) };
   const confirm = (text: string) => ({ text, data: buildAccountOpenCodeCallback('ocrmok', input.ref) });
+  const buildQuestion = (question: string): string => [question, ...(input.isForAllTopics ? [t('accounts.removeChosenForAll')] : [])].join('\n\n');
+  const topicsStay = t('accounts.removeTopicsStay', { count: topicCount, provider: account.providerName });
   if (account.id === openCodeStoreAccountId) {
     // One OpenCode enables from an environment variable holds nothing a removal could take away: the screen says how it is dropped,
     // with no «Yes» that would change nothing (final review 2, nit 4).
@@ -336,18 +338,18 @@ export function buildOpenCodeRemoveView(input: { account: OpenCodeScreenAccount;
       return { text: t('accounts.envAccountStaysActive', { name: account.label, provider: account.providerName, variable: account.envVar ?? t('accounts.envVariableUnknown') }), rows: [[back]] };
     }
     return {
-      text: t('accounts.confirmRemoveStore', { name: account.label, provider: account.providerName }),
+      text: buildQuestion([t('accounts.confirmRemoveStore', { name: account.label, provider: account.providerName }), ...(topicCount === 0 ? [] : [topicsStay])].join(' ')),
       rows: [[confirm(t('account.confirmRemoveButton', { name: shortenClaudeProfileLabel(account.label) }))], [back]],
     };
   }
   const topics = topicCount === 0
     ? t('accounts.removeNoTopics')
     : input.storeLabel === null
-      ? t('accounts.removeTopicsStay', { count: topicCount, provider: account.providerName })
+      ? topicsStay
       : t('accounts.removeTopicsMove', { count: topicCount, store: input.storeLabel });
   const detail = [account.providerName, account.email].filter((part): part is string => part !== undefined).join(' · ');
   return {
-    text: t('accounts.confirmRemoveOpenCode', { name: account.label, detail, topics }),
+    text: buildQuestion(t('accounts.confirmRemoveOpenCode', { name: account.label, detail, topics })),
     rows: [[confirm(t('accounts.confirmRemoveOpenCodeButton', { name: shortenClaudeProfileLabel(account.label) }))], [back]],
   };
 }
