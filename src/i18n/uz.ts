@@ -483,7 +483,7 @@ export const uzDict: Record<string, string> = {
   'topicSetting.valueWithSource': '{value} — {source}',
   'topicSetting.valueNextStart': '{value} (keyingi ishga tushishdan; hozircha {current})',
   'topicSetting.generalNote': 'O‘z tanloviga ega mavzular uni saqlab qoladi.',
-  'topicSetting.openCodeNotApplied': '⚠️ Barcha mavzular uchun tanlangan {name} bu yerda qo‘llanmadi: {reason}',
+  'topicSetting.openCodeNotApplied': '⚠️ Barcha mavzular uchun tanlangan {name} bu yerda qo‘llanmadi: {reason}\nUnga botdan tashqarida qayta kirsang, uni General’da yana tanla.',
   'topicSetting.generalSetNote': 'Barcha mavzular uchun; o‘z tanloviga ega mavzular uni saqlab qoladi.',
   'topicSetting.allSameAsGeneralButton': 'Hammasi General kabi',
   'topicSetting.sameAsGeneralButton': 'General kabi ({value})',

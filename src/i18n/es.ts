@@ -483,7 +483,7 @@ export const esDict: Record<string, string> = {
   'topicSetting.valueWithSource': '{value} — {source}',
   'topicSetting.valueNextStart': '{value} (desde el próximo inicio; ahora todavía {current})',
   'topicSetting.generalNote': 'Los temas con su propia elección la conservan.',
-  'topicSetting.openCodeNotApplied': '⚠️ {name}, elegido para todos los temas, no se aplicó aquí: {reason}',
+  'topicSetting.openCodeNotApplied': '⚠️ {name}, elegido para todos los temas, no se aplicó aquí: {reason}\nSi vuelves a iniciar sesión en ella fuera del bot, elígela otra vez en General.',
   'topicSetting.generalSetNote': 'Para todos los temas; los temas con su propia elección la conservan.',
   'topicSetting.allSameAsGeneralButton': 'Todo como en General',
   'topicSetting.sameAsGeneralButton': 'Como en General ({value})',

@@ -486,7 +486,7 @@ export const ruDict: Record<string, string> = {
   'topicSetting.valueWithSource': '{value} — {source}',
   'topicSetting.valueNextStart': '{value} (со следующего старта, сейчас ещё {current})',
   'topicSetting.generalNote': 'Топики со своим выбором его сохраняют.',
-  'topicSetting.openCodeNotApplied': '⚠️ {name}, выбранный для всех топиков, здесь не применён: {reason}',
+  'topicSetting.openCodeNotApplied': '⚠️ {name}, выбранный для всех топиков, здесь не применён: {reason}\nЕсли войдёшь в него не через бота, выбери его в General ещё раз.',
   'topicSetting.generalSetNote': 'Для всех топиков; топики со своим выбором его сохраняют.',
   'topicSetting.allSameAsGeneralButton': 'Всё как в General',
   'topicSetting.sameAsGeneralButton': 'Как в General ({value})',

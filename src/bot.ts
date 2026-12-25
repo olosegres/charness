@@ -561,7 +561,7 @@ import {
 import { createAgentLogin, formatOpenCodeAccountTitle, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
 import { createPendingOpenCodeMoves, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
 import { clearModelPref, loadRecordedModel, registerInheritedOpenCodeModelReader, saveModelPref } from './utils/openCodePrefs';
-import { createOpenCodeForAllTopics } from './openCodeForAllTopics';
+import { createOpenCodeForAllTopics, type OpenCodeWaitingMove } from './openCodeForAllTopics';
 import { formatOpenCodeChoiceName } from './utils/openCodeChoiceName';
 import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsOpenCodeStoreLoginBeingAdded, createOpenCodeWorkerAccounts, getOpenCodeAccountKey, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeAccount, type OpenCodeProfile } from './utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
@@ -3627,6 +3627,7 @@ const {
     return awaited ?? null;
   },
   checkIsNewOpenCodeLogin: (profileId) => newOpenCodeLogins.checkIsNew(profileId),
+  onOpenCodeSignedIn: (providerId, accountId) => openCodeForAllTopics.retryAfterSignIn(providerId, accountId),
   getTopicLabel: (key) => {
     const name = getGeneralTopicName(key) ?? state.getBinding(key)?.topicName;
     return name === undefined ? null : `«${name}»`;
@@ -9885,6 +9886,9 @@ const {
   keepOpenCodeChoice: (key) => keepOpenCodeChoice(key),
   adoptInheritedOpenCode: (key) => openCodeForAllTopics.adoptInherited(key),
   getTopicOpenCodeLoginId: (key) => getTopicOpenCodeLoginId(key),
+  moveOpenCodeAccount: (key, loginId, modelId) => moveOpenCodeAccount(key, loginId, modelId),
+  runPersonPick: (key, pick) => openCodeForAllTopics.runPersonPick(key, pick),
+  noteOpenCodeSignedIn: (providerId, accountId) => openCodeForAllTopics.retryAfterSignIn(providerId, accountId),
   checkHasOpenCodeAccount: async () => {
     const catalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
     const { accounts } = await readOpenCodeAccountsOfCatalog(catalog);
@@ -11938,8 +11942,10 @@ async function switchTopicToFallbackEntryNow(
   // A person's tap that changed the model alone chose it; a model that comes with an account or a program, or with the bot's own move, did not.
   const isModelPick = options.isAutomatic !== true && !checkIsGeneral(key) && from?.backend === 'claude' && to.backend === 'claude' && from.profile === to.profile;
   if (from?.backend === 'claude' && to.backend === 'claude') {
-    // The same account on another model (a pick beyond the limit's scope) is no account pick: the topic keeps following General.
-    if (accountSource !== null && from.profile !== to.profile) await state.setClaudeProfileOverride(key, to.profile, accountSource);
+    // The same account on another model (a pick beyond the limit's scope) is no account pick: the topic keeps following General, unless
+    // General's account is another by now and only waited for this turn's end.
+    const isAccountMoved = from.profile !== to.profile || state.resolveClaudeProfileName(key) !== to.profile;
+    if (accountSource !== null && isAccountMoved) await state.setClaudeProfileOverride(key, to.profile, accountSource);
     // The turn is dead after a limit: re-spawn now, even over background work (it is stopped; the notice says so).
     lostWorkFoldingKeys.add(k);
     let outcome: ClaudeProfileApplyOutcome;
@@ -12311,9 +12317,16 @@ async function announceOpenCodeMoveCancelled(key: SessionKey, to: OpenCodeMoveTa
   });
 }
 
-/** Keep what a person just put the topic on as its own OpenCode account and model; General has no choice of its own. */
+/**
+ * Keep what a person just put the topic on as its own OpenCode account and model. General has no choice of its own: there the pick only
+ * ends the move its agent was still to make.
+ */
 async function keepOpenCodeChoice(key: SessionKey): Promise<void> {
-  if (checkIsGeneral(key) || getTopicBackendFamily(key) !== 'opencode') return;
+  if (getTopicBackendFamily(key) !== 'opencode') return;
+  if (checkIsGeneral(key)) {
+    state.deleteOpenCodeOwed(key);
+    return;
+  }
   const model = getThreadAdapter(key).getCurrentModel?.(key) ?? loadRecordedModel(key);
   const account = state.getAgent(key)?.openCodeProfileId;
   if (model === null && account === undefined) return;
@@ -12347,6 +12360,9 @@ const openCodeForAllTopics = createOpenCodeForAllTopics({
     addOpenCodeOwed: (key) => state.addOpenCodeOwed(key),
     checkIsOpenCodeOwed: (key) => state.checkIsOpenCodeOwed(key),
     deleteOpenCodeOwed: (key) => state.deleteOpenCodeOwed(key),
+    addOpenCodeRefused: (key) => state.addOpenCodeRefused(key),
+    checkIsOpenCodeRefused: (key) => state.checkIsOpenCodeRefused(key),
+    takeOpenCodeRefused: () => state.takeOpenCodeRefused(),
     deleteOpenCodeAccountRecord: (key) => state.deleteOpenCodeAccountRecord(key),
   },
   loadRecordedModel,
@@ -12372,12 +12388,13 @@ const openCodeForAllTopics = createOpenCodeForAllTopics({
     const limitedUntil = state.getOpenCodeModelLimitedUntil(buildOpenCodeLimitKey(to));
     return limitedUntil === undefined || Date.parse(limitedUntil) <= Date.now();
   },
-  moveWaiting: (key, choice) => withThreadLocale(key, async () => {
+  moveWaiting: (key, choice) => withThreadLocale(key, async (): Promise<OpenCodeWaitingMove> => {
     const to = await resolveOpenCodeMoveTarget(key, choice.account, choice.model ?? null);
-    if (to === null) return t('accounts.openCodeProfileUnavailable');
-    await switchTopicToFallbackEntry(key, getTopicFallbackPosition(key), to, { isAnnounced: true });
-    return null;
+    if (to === null) return { status: 'refused', reason: t('accounts.openCodeProfileUnavailable') };
+    const { isFailed } = await switchTopicToFallbackEntry(key, getTopicFallbackPosition(key), to, { isAnnounced: true });
+    return isFailed === true ? { status: 'refused', reason: null } : { status: 'moved' };
   }),
+  checkIsPickWaiting: (key) => pendingOpenCodeMoves.peek(key) !== undefined,
   moveSession: async (key, choice) => {
     // Also made on the way to a message's delivery: a move that breaks off ends its own window and only says why.
     try {
@@ -12407,7 +12424,7 @@ const pendingOpenCodeMoves = createPendingOpenCodeMoves({
     if (apiErrorsInHandling.has(keyToString(key))) return 'working';
     return checkIsTurnOrWorkRunning(getThreadAdapter(key), key) ? 'working' : 'over';
   },
-  apply: (key, to) => withThreadLocale(key, async () => {
+  apply: (key, to) => openCodeForAllTopics.runPersonPick(key, () => withThreadLocale(key, async () => {
     // The turn ended in a usage limit: the pick is the limit move, which continues the work (`decideOperatorSwitch`).
     if (getArmedApiRetry(key)?.kind === 'usageLimit') {
       const outcome = await switchTopicByOperator(key, to);
@@ -12421,7 +12438,7 @@ const pendingOpenCodeMoves = createPendingOpenCodeMoves({
     console.log(`[accounts] ${keyToString(key)}: the OpenCode move onto ${to.account ?? 'the store login'} waited for the turn's end: ${result.status}`);
     await replyToThread(key, result.text);
     return 'done';
-  }),
+  })),
   announceCancelled: announceOpenCodeMoveCancelled,
   announceFailed: (key, to, error) => withThreadLocale(key, async () => {
     await replyToThread(key, getBrokenOffPickNotice(key, buildBackendSwitchTargetOfRung(to), error));
@@ -12680,9 +12697,13 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeMove
  */
 async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry, options: { isByHand?: boolean } = {}): Promise<OperatorSwitchOutcome> {
   try {
-    const outcome = await makeOperatorSwitch(key, to);
-    if (options.isByHand !== false && to.backend === 'opencode' && outcome.kind === 'switched') await keepOpenCodeChoice(key);
-    return outcome;
+    // No person's pick for this topic: nothing is held for it and nothing kept as its choice.
+    if (options.isByHand === false) return await makeOperatorSwitch(key, to);
+    return await openCodeForAllTopics.runPersonPick(key, async () => {
+      const outcome = await makeOperatorSwitch(key, to);
+      if (to.backend === 'opencode' && outcome.kind === 'switched') await keepOpenCodeChoice(key);
+      return outcome;
+    });
   } catch (e) {
     return { kind: 'refused', text: getBrokenOffPickNotice(key, buildBackendSwitchTargetOfRung(to), e) };
   }
@@ -12727,8 +12748,8 @@ async function makeOperatorSwitch(key: SessionKey, to: FallbackChainEntry): Prom
           const moved = await moveOpenCodeAccount(key, to.account, buildOpenCodeModelLabel(to));
           return moved.status === 'refused' ? { kind: 'refused', text: moved.text } : { kind: moved.status === 'moved' ? 'switched' : 'deferred', text: moved.text, label };
         }
-        const { isOk, message, setModelError } = await applyModelSelection(key, buildOpenCodeModelLabel(to));
-        return isOk ? { kind: 'switched', text: message, label } : { kind: 'refused', text: t('cb.model_error', { error: setModelError ?? message }) };
+        const { isOk, isDeferred, message, setModelError } = await applyModelSelection(key, buildOpenCodeModelLabel(to), { loginId: to.account });
+        return isOk ? { kind: isDeferred ? 'deferred' : 'switched', text: message, label } : { kind: 'refused', text: t('cb.model_error', { error: setModelError ?? message }) };
       }
       const runningModel = readRunningModelBeforeMove(key, from, to);
       // A model named for the account the topic already runs is a model change: it must not turn the topic's
@@ -12739,6 +12760,11 @@ async function makeOperatorSwitch(key: SessionKey, to: FallbackChainEntry): Prom
         await state.setClaudeProfileOverride(key, to.profile, 'operator');
         const outcome = await applyClaudeProfileToThread(key);
         switchedText = t('account.setThisTopic', { name: getClaudeProfileLabel(to.profile), apply: t(`account.applied.${outcome}`) });
+      }
+      // The account the row names is the one its agent runs; one that waits for the turn's end (General's, or an earlier pick) is off.
+      if (isModelChangeOnly && state.resolveClaudeProfileName(key) !== to.profile) {
+        await state.setClaudeProfileOverride(key, to.profile, 'operator');
+        await applyClaudeProfileToThread(key);
       }
       const isModelPick = isModelChangeOnly && !checkIsGeneral(key);
       const modelToPin = getFallbackModelToPin(to, runningModel);
@@ -12782,10 +12808,12 @@ async function takeFallbackSwitchOffer(key: SessionKey, episodeId: number, index
   if (decision.kind === 'expired' || offer === null) return null;
   const target = buildBackendSwitchTargetOfRung(decision.to);
   try {
-    // General has no choice of its own: a button of its limit notice moves only its agent, like the bot's own move.
-    const { notice, isAgentDown, isFailed } = await switchTopicToFallbackEntry(key, offer.from, decision.to, { isAnnounced: false, ...(checkIsGeneral(key) ? { accountSource: 'limit' } : {}) });
-    if (decision.to.backend === 'opencode' && !isFailed && !isAgentDown) await keepOpenCodeChoice(key);
-    return isAgentDown ? buildBackendSwitchNotStartedNotice(target) : notice;
+    return await openCodeForAllTopics.runPersonPick(key, async () => {
+      // General has no choice of its own: a button of its limit notice moves only its agent, like the bot's own move.
+      const { notice, isAgentDown, isFailed } = await switchTopicToFallbackEntry(key, offer.from, decision.to, { isAnnounced: false, ...(checkIsGeneral(key) ? { accountSource: 'limit' } : {}) });
+      if (decision.to.backend === 'opencode' && !isFailed && !isAgentDown) await keepOpenCodeChoice(key);
+      return isAgentDown ? buildBackendSwitchNotStartedNotice(target) : notice;
+    });
   } catch (e) {
     return getBrokenOffPickNotice(key, target, e);
   }
@@ -13010,9 +13038,11 @@ const {
   followGeneralOpenCode: (key) => followGeneralOpenCode(key),
   pickOpenCodeProfile: async (key, profile) => {
     try {
-      const moved = await moveOpenCodeAccount(key, profile?.id, null);
-      if (moved.status === 'moved') await keepOpenCodeChoice(key);
-      return moved.text;
+      return await openCodeForAllTopics.runPersonPick(key, async () => {
+        const moved = await moveOpenCodeAccount(key, profile?.id, null);
+        if (moved.status === 'moved') await keepOpenCodeChoice(key);
+        return moved.text;
+      });
     } catch (e) {
       return getBrokenOffPickNotice(key, { backend: 'opencode', modelLabel: null, model: null, account: profile?.id ?? null }, e);
     }

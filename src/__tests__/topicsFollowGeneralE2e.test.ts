@@ -14,6 +14,7 @@
  *   → a Claude model the bot does not know: the answer says so, and the topic runs it
  *   → the Claude Code mode chosen in General: a sleeping topic wakes in it, same conversation; a running one keeps its own
  *   → a new topic runs General's model, view and account
+ *   → General changes the account while that topic's agent works: a model picked on the row of the account it runs keeps that account
  *   → `/login` in a stopped topic that last ran tmux while General's mode is JSON-stream: the bot runs the sign-in itself
  *
  * Nothing leaves the machine: the Bot API is on loopback and the agent is a fake. Everything the test starts is stopped in `after`.
@@ -27,7 +28,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeClaudeLoginUrl, getFlagValues, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeHoldReleaseFileName, fakeClaudeLogFileNames, fakeClaudeLoginUrl, getFlagValues, getLaunchSessionId, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   countJsonStreamTurnEnds,
@@ -38,6 +39,7 @@ import {
   getUnservedPort,
   IsolatedCharness,
   listTmuxSessions,
+  readJsonLines,
   removeIsolatedInstanceSync,
   writeFakeClaudeLauncher,
   writeInstanceEnvFile,
@@ -47,6 +49,7 @@ import {
   getAccountConfigDir,
   getAgentTurns,
   getLaunchOfTurn,
+  openLimitsBoard,
   restartCharnessWithState,
   startCharnessOnInstance,
 } from './e2e/fallbackFlowKit';
@@ -305,6 +308,38 @@ describe('Topics follow General until a person chooses their own value: built ch
     assert.deepEqual(getFlagValues(turn.argv, '--model'), ['sonnet']);
     assert.equal(turn.claudeConfigDir, getAccountConfigDir(getLayout(), secondAccount));
     await fresh.waitForMessage('the tool result, General\'s detail level', (message) => message.message_id > turn.messageId && message.text.includes(toolResultText));
+  });
+
+  it('General changes the account while a topic\'s agent works: a model picked in /limits on the account the topic still runs keeps that account', async () => {
+    const isolated = getLayout();
+    const holdRelease = path.join(isolated.fakeStateDir, fakeClaudeHoldReleaseFileName);
+    const freshKey = keyToString(makeTelegramKey(group.id, threadIds.fresh));
+    const turnEndsBefore = countJsonStreamTurnEnds(getCharness().output, freshKey);
+    fakeTelegram.pushOperatorMessage(threadIds.fresh, 'WORKING [tool-hold] [fake:answer] carry on');
+    await getCharness().waitFor('the agent to work', agentStartTimeoutMs, () => readJsonLines<FakeClaudePrompt>(path.join(isolated.fakeLogDir, fakeClaudeLogFileNames.prompts)).some((prompt) => prompt.text.includes('WORKING')));
+    await general.sendAndAwaitReply('/accounts use default', 'Claude account for all topics');
+
+    const board = await openLimitsBoard(fakeTelegram, fresh, threadIds.fresh);
+    assert.equal(board.rowLabel(`Claude · ${secondAccount}`), `✓ Claude · ${secondAccount}`, 'the board marks the account the agent runs');
+    await fresh.tapAndAwaitAnswer(board.message, board.rowData(`Claude · ${secondAccount}`));
+    await fresh.waitForMessageText('that account\'s models', board.message, (text) => text.endsWith('pick the model for this topic:'));
+    const page = fakeTelegram.getMessage(board.message.message_id);
+    assert.ok(page);
+    const haikuIndex = fresh.getKeyboardLabels(page).flat().indexOf('haiku');
+    assert.ok(haikuIndex >= 0, fresh.getKeyboardLabels(page).flat().join(' | '));
+    await fresh.tapAndAwaitAnswer(board.message, fresh.getKeyboardData(page).flat()[haikuIndex]);
+
+    fs.writeFileSync(holdRelease, '');
+    await getCharness().waitFor('the turn to end', agentStartTimeoutMs, () => countJsonStreamTurnEnds(getCharness().output, freshKey) > turnEndsBefore);
+    fs.rmSync(holdRelease);
+    const turn = await ask(threadIds.fresh);
+    assert.equal(turn.claudeConfigDir, getAccountConfigDir(isolated, secondAccount), 'the account whose models the page showed');
+    assert.deepEqual(getFlagValues(turn.argv, '--model'), ['haiku']);
+    // The pick is the topic's own: a new conversation starts on it, not on the account General has now.
+    await fresh.sendAndAwaitReply('/new', 'ready in');
+    const next = await ask(threadIds.fresh);
+    assert.equal(next.claudeConfigDir, getAccountConfigDir(isolated, secondAccount), 'the account stays the topic\'s own');
+    assert.deepEqual(getFlagValues(next.argv, '--model'), ['haiku']);
   });
 
   it('`/login` in a stopped topic goes by the mode it will wake in, not the one it last ran: the bot runs the sign-in itself', async () => {

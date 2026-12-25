@@ -483,7 +483,7 @@ export const zhDict: Record<string, string> = {
   'topicSetting.valueWithSource': '{value}（{source}）',
   'topicSetting.valueNextStart': '{value}（下次启动起生效，目前仍为 {current}）',
   'topicSetting.generalNote': '有自己设置的话题保持不变。',
-  'topicSetting.openCodeNotApplied': '⚠️ 为所有话题选择的 {name} 未能在此应用：{reason}',
+  'topicSetting.openCodeNotApplied': '⚠️ 为所有话题选择的 {name} 未能在此应用：{reason}\n如果在机器人之外重新登录，请在 General 中再次选择它。',
   'topicSetting.generalSetNote': '适用于所有话题；有自己设置的话题保持不变。',
   'topicSetting.allSameAsGeneralButton': '全部与 General 相同',
   'topicSetting.sameAsGeneralButton': '同 General（{value}）',

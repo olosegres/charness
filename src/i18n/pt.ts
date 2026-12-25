@@ -483,7 +483,7 @@ export const ptDict: Record<string, string> = {
   'topicSetting.valueWithSource': '{value} — {source}',
   'topicSetting.valueNextStart': '{value} (a partir do próximo início; agora ainda {current})',
   'topicSetting.generalNote': 'Os tópicos com escolha própria mantêm-na.',
-  'topicSetting.openCodeNotApplied': '⚠️ {name}, escolhido para todos os tópicos, não foi aplicado aqui: {reason}',
+  'topicSetting.openCodeNotApplied': '⚠️ {name}, escolhido para todos os tópicos, não foi aplicado aqui: {reason}\nSe voltar a iniciar sessão nela fora do bot, escolha-a de novo no General.',
   'topicSetting.generalSetNote': 'Para todos os tópicos; os tópicos com escolha própria mantêm-na.',
   'topicSetting.allSameAsGeneralButton': 'Tudo como em General',
   'topicSetting.sameAsGeneralButton': 'Como em General ({value})',

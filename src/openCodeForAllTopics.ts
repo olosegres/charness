@@ -4,16 +4,24 @@
  * the conversation goes on where it was; every other topic without a choice just loses what was recorded for it and takes General's
  * when it next runs OpenCode. A topic waiting for a usage limit the new account is not under goes on there at once. After a restart
  * only the owed topics are worked off: comparing every topic with General again would undo the bot's own limit moves.
+ *
+ * A person's pick in an owed topic is made on the account the topic runs on, the one its screens show, and ends the pending move. A
+ * topic General's account could not take (`openCodeRefused`) is told once, stays where it is and tries again after that account's next
+ * sign-in through the bot.
  */
 
 import { openCodeAdapterName } from './adapters/adapterNames';
 import { keyToString, type SessionKey } from './sessionKey';
 import type { StateStore } from './state';
 import type { OpenCodeChoice } from './topicChoices';
+import { parseOpenCodeModelLabel } from './utils/fallbackChain';
 import { checkIsTelegramKey } from './connectors/telegram/sessionKeyCodec';
 
 /** How a topic's move onto General's choice ended; `busy`: its agent works again, so nothing was moved. */
 export type OpenCodeSessionMove = { status: 'moved' | 'busy' } | { status: 'refused'; reason: string };
+
+/** How the limit move of a waiting topic onto General's choice ended; no `reason`: the topic was already told. */
+export type OpenCodeWaitingMove = { status: 'moved' } | { status: 'refused'; reason: string | null };
 
 export interface OpenCodeForAllTopicsPorts {
   state: Pick<
@@ -28,6 +36,9 @@ export interface OpenCodeForAllTopicsPorts {
     | 'addOpenCodeOwed'
     | 'checkIsOpenCodeOwed'
     | 'deleteOpenCodeOwed'
+    | 'addOpenCodeRefused'
+    | 'checkIsOpenCodeRefused'
+    | 'takeOpenCodeRefused'
     | 'deleteOpenCodeAccountRecord'
   >;
   /** The model recorded for the topic itself (`utils/openCodePrefs.ts`). */
@@ -48,8 +59,10 @@ export interface OpenCodeForAllTopicsPorts {
   checkIsWaitingForLimit: (key: SessionKey) => boolean;
   /** Whether the topic waits for a usage limit that `choice` is not under. */
   checkIsWaitingClearOf: (key: SessionKey, choice: OpenCodeChoice) => Promise<boolean>;
-  /** The limit move of a waiting topic onto `choice`: its work goes on there at once. Resolves why `choice` cannot take it, else `null`. */
-  moveWaiting: (key: SessionKey, choice: OpenCodeChoice) => Promise<string | null>;
+  /** The limit move of a waiting topic onto `choice`: its work goes on there at once. */
+  moveWaiting: (key: SessionKey, choice: OpenCodeChoice) => Promise<OpenCodeWaitingMove>;
+  /** Whether a person's pick of another account waits for the end of the topic's turn. */
+  checkIsPickWaiting: (key: SessionKey) => boolean;
   /** Move a conversation that is not working onto `choice`, live or asleep. */
   moveSession: (key: SessionKey, choice: OpenCodeChoice) => Promise<OpenCodeSessionMove>;
   /** Run `move` as the conversation's own step, holding the messages sent meanwhile until it is over. */
@@ -64,6 +77,8 @@ function checkIsSameChoice(left: OpenCodeChoice | undefined, right: OpenCodeChoi
 
 export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
   const { state } = ports;
+  /** The topics a person is picking an account, a model or an effort in right now, with how many such picks. */
+  const personPicks = new Map<string, number>();
 
   function checkHasRecord(key: SessionKey): boolean {
     return state.getAgent(key)?.openCodeProfileId !== undefined || ports.loadRecordedModel(key) !== null;
@@ -75,11 +90,11 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
   }
 
   /**
-   * Whether the topic's records alone say what it runs on: an owed topic is not on General's account yet, also when nothing could be
-   * recorded for it.
+   * Whether the topic's records alone say what it runs on: an owed topic is not on General's account yet, and a refused one never got
+   * there, also when nothing could be recorded for it.
    */
   function checkIsRunByRecord(key: SessionKey): boolean {
-    return checkHasRecord(key) || state.checkIsOpenCodeOwed(key);
+    return checkHasRecord(key) || state.checkIsOpenCodeOwed(key) || state.checkIsOpenCodeRefused(key);
   }
 
   /** The named login a topic uses: the recorded one; with nothing recorded, its choice's or General's. */
@@ -89,7 +104,8 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
 
   /** The model a topic with nothing recorded takes; `null` leaves the server's default. */
   function getInheritedModel(key: SessionKey): string | null {
-    return state.getAgent(key)?.openCodeProfileId !== undefined || state.checkIsOpenCodeOwed(key) ? null : state.getTopicSetting(key, 'openCode')?.model ?? null;
+    const isOnOwnAccount = state.getAgent(key)?.openCodeProfileId !== undefined || state.checkIsOpenCodeOwed(key) || state.checkIsOpenCodeRefused(key);
+    return isOnOwnAccount ? null : state.getTopicSetting(key, 'openCode')?.model ?? null;
   }
 
   /** Record, for a topic about to run OpenCode with nothing of its own, what it takes from its choice or General. */
@@ -144,20 +160,42 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
 
   /** The limit move of a waiting topic; one that `choice` cannot take keeps waiting where it is and is told why. */
   async function moveWaitingTopic(key: SessionKey, choice: OpenCodeChoice): Promise<void> {
-    const reason = await ports.moveWaiting(key, choice);
-    if (reason !== null) await ports.tellNotMoved(key, choice, reason);
+    const move = await ports.moveWaiting(key, choice);
+    if (move.status === 'moved') return;
+    state.addOpenCodeRefused(key);
+    if (move.reason !== null) await ports.tellNotMoved(key, choice, move.reason);
   }
 
-  /** Whether General's change has to move the topic before anything more is written into its session. */
+  /**
+   * Whether General's change has to move the topic before anything more is written into its session. Not while a person picks there or
+   * their pick waits for the turn's end: what they pick is on the account the topic runs on now, and it ends the owed move.
+   */
   function checkIsMoveDue(key: SessionKey): boolean {
     return state.checkIsOpenCodeOwed(key) && state.getTopicDefaults().openCode !== undefined
+      && !personPicks.has(keyToString(key)) && !ports.checkIsPickWaiting(key)
       && ports.checkRunsOpenCode(key) && !ports.checkIsWorking(key);
   }
 
   /**
+   * @description Make a person's pick in the topic, its waking of the conversation included, with General's move held back. A pick that
+   * became the topic's own choice ended that move (`setOpenCodeChoice`); after any other the topic is owed as before.
+   */
+  async function runPersonPick<TResult>(key: SessionKey, pick: () => Promise<TResult>): Promise<TResult> {
+    const keyString = keyToString(key);
+    personPicks.set(keyString, (personPicks.get(keyString) ?? 0) + 1);
+    try {
+      return await pick();
+    } finally {
+      const left = (personPicks.get(keyString) ?? 1) - 1;
+      if (left === 0) personPicks.delete(keyString);
+      else personPicks.set(keyString, left);
+    }
+  }
+
+  /**
    * @description The owed move of a topic, made quietly. The topic stays owed until the move is made or refused: a message that comes
-   * meanwhile waits behind it, and one whose agent works again is moved after that turn. A topic that cannot move is told once and not
-   * tried again. When General changes during the move, the topic goes on to the last pick.
+   * meanwhile waits behind it, and one whose agent works again is moved after that turn. A topic that cannot move is told once and tried
+   * again only after a sign-in ({@link retryAfterSignIn}). When General changes during the move, the topic goes on to the last pick.
    */
   async function moveOwedTopic(key: SessionKey): Promise<void> {
     for (let choice = state.getTopicDefaults().openCode; choice !== undefined && checkIsMoveDue(key); choice = state.getTopicDefaults().openCode) {
@@ -165,7 +203,25 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
       if (move.status === 'busy') return;
       if (!checkIsSameChoice(state.getTopicDefaults().openCode, choice)) continue;
       state.deleteOpenCodeOwed(key);
-      if (move.status === 'refused') await ports.tellNotMoved(key, choice, move.reason);
+      if (move.status === 'refused') {
+        state.addOpenCodeRefused(key);
+        await ports.tellNotMoved(key, choice, move.reason);
+      }
+    }
+  }
+
+  /**
+   * @description An OpenCode account was signed in through the bot (`accountId` absent: OpenCode's own login of `providerId`). When it
+   * is General's, the topics it could not take are owed again and go there with their next message.
+   */
+  async function retryAfterSignIn(providerId: string, accountId: string | undefined): Promise<void> {
+    const choice = state.getTopicDefaults().openCode;
+    if (choice === undefined || choice.account !== accountId) return;
+    const choiceProviderId = choice.model === undefined ? undefined : parseOpenCodeModelLabel(choice.model)?.providerId;
+    if (accountId === undefined && choiceProviderId !== undefined && choiceProviderId !== providerId) return;
+    for (const key of state.takeOpenCodeRefused()) {
+      state.addOpenCodeOwed(key);
+      if (!ports.checkHasOpenCodeConversation(key)) await releaseOwedTopic(key);
     }
   }
 
@@ -177,7 +233,7 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
   }
 
   /**
-   * @description «As in General» / «↩ Account for all topics»: the topic drops its choice and takes General's as it takes any pick
+   * @description «As in General» (`/model`, `/accounts`): the topic drops its choice and takes General's as it takes any pick
    * made in it — now, on a limit wait by going on there, and a working one with its next message. With nothing chosen in General
    * it keeps what it runs until its next conversation.
    */
@@ -196,5 +252,5 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
     await ports.runInTransition(key, () => moveOwedTopic(key));
   }
 
-  return { adoptInherited, checkIsMoveDue, followGeneral, getAccountId, getInheritedModel, moveOwedTopic, pickForAllTopics, releaseOwedTopic };
+  return { adoptInherited, checkIsMoveDue, followGeneral, getAccountId, getInheritedModel, moveOwedTopic, pickForAllTopics, releaseOwedTopic, retryAfterSignIn, runPersonPick };
 }

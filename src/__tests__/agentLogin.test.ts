@@ -568,6 +568,7 @@ describe('agentLogin: the sign-in drivers', () => {
   it('OpenCode OAuth of a named login by the browser method: runs in its folder, names the account, finishes on the pasted callback and confirms with the subscription\'s email and plan', async () => {
     const recorded = createRecordedPorts('{"loggedIn":true}');
     const askedTitles: Array<string | undefined> = [];
+    const signedIn: string[] = [];
     const login = createAgentLogin({
       ...recorded.ports,
       getOpenCodeAccountTitle: async (providerId, profile) => {
@@ -575,6 +576,7 @@ describe('agentLogin: the sign-in drivers', () => {
         return { name: profile?.label ?? providerId, providerName: 'OpenAI' };
       },
       checkIsOpenCodeAccountMissingFromLimitsList: (providerId, accountId) => providerId === 'openai' && accountId === 'second',
+      onOpenCodeSignedIn: async (providerId, accountId) => { signedIn.push(`${providerId} ${accountId ?? 'store'}`); },
     });
     const profile = createNamedLogin();
     const { dataHome } = profile;
@@ -597,6 +599,7 @@ describe('agentLogin: the sign-in drivers', () => {
       assert.equal(confirmation.split('\n')[0], '✅ OpenCode account «Second» signed in: OpenAI · ChatGPT plus, second@example.com.');
       assert.match(confirmation, /\n💡 Account Second is not in the \/limits_autoswitch list yet/);
       assert.ok(!confirmation.includes(process.env.FAKE_OPENCODE_TOKEN), 'the token is never echoed');
+      assert.deepEqual(signedIn, ['openai second'], 'the topics the account could not take hear of it');
     } finally {
       login.cancelPendingLogin(key);
       delete process.env.FAKE_OPENCODE_MODE;

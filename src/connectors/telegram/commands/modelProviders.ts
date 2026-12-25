@@ -160,6 +160,8 @@ const claudeModelDecidesChoice = '-';
 const claudeModelSameCallback = 'mdsame';
 /** «As in General» of an OpenCode topic: the account and the model together. */
 const openCodeModelSameCallback = 'mdsameoc';
+/** How many `/model` messages the bot remembers what they were drawn from. */
+const drawnPickersLimit = 200;
 /** Models per row of General's picker. */
 const claudeModelButtonsPerRow = 2;
 
@@ -471,6 +473,12 @@ export interface ModelProvidersPorts
   adoptInheritedOpenCode: (key: SessionKey) => Promise<void>;
   /** The named login the topic runs OpenCode on, General's while nothing is recorded for it; `undefined` on OpenCode's own store login. */
   getTopicOpenCodeLoginId: (key: SessionKey) => string | undefined;
+  /** Move the topic's OpenCode conversation onto `modelId` of a named login (`undefined`: OpenCode's own store login), as a pick in `/accounts` does. */
+  moveOpenCodeAccount: (key: SessionKey, loginId: string | undefined, modelId: string) => Promise<{ status: 'moved' | 'deferred' | 'refused'; text: string }>;
+  /** Make a person's pick with General's pending OpenCode move held back (`openCodeForAllTopics.ts` `runPersonPick`). */
+  runPersonPick: <TResult>(key: SessionKey, pick: () => Promise<TResult>) => Promise<TResult>;
+  /** An OpenCode account was signed in (`accountId` absent: OpenCode's own login of the provider): topics it could not take try again. */
+  noteOpenCodeSignedIn: (providerId: string, accountId: string | undefined) => Promise<void>;
   /** Keep the OpenCode account and model a person just put the topic on as its own. */
   keepOpenCodeChoice: (key: SessionKey) => Promise<void>;
   /** Whether any OpenCode account is connected: General's `/model` names what OpenCode runs only then. */
@@ -481,27 +489,49 @@ export interface ModelProvidersPorts
   forgetOpenCodeStoreLogin: (providerId: string) => Promise<void>;
 }
 
+/** What a `/model` message was drawn from: a pick on it is a model of that account, whatever the topic runs on by then. */
+interface ModelPickerSource {
+  adapterName: string;
+  /** The named OpenCode login whose models it lists; `undefined`: OpenCode's own, or a Claude topic. */
+  loginId: string | undefined;
+  catalog: ModelCatalog;
+}
+
+/** How a model pick ended. `isDeferred`: it is made once the agent's turn is over. */
+export interface ModelPickResult {
+  isOk: boolean;
+  isDeferred: boolean;
+  message: string;
+  setModelError: string | null;
+  displayLabel: string;
+}
+
 /**
  * @description Build the model, effort and provider-credential flows over their ports. It returns what the bot's
  * text handler reaches into (a pasted provider key, a numbered model pick) and the `register…()` calls, which the
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, moveOpenCodeAccount, runPersonPick, noteOpenCodeSignedIn, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
+  /** What each `/model` message was drawn from, and the login of each topic's numbered list. In memory: older ones read the topic as it is now. */
+  const drawnPickers = new Map<string, ModelPickerSource>();
+  const numberedListLogins = new Map<string, string | undefined>();
 
   /**
    * @description Wake a sleeping conversation first (L-D4), then set `level` on the agent the topic runs once it is up — read after the
    * wake, which waited in the conversation's queue: a move across backends queued ahead has the topic on the other adapter now (review 24
    * nit 2). An adapter with no effort contract there refuses it.
    */
-  async function setEffortOnWokenAgent(key: SessionKey, level: string): Promise<EffortSetOutcome> {
-    const wakeNotice = await wakeSleepingSession(key);
-    if (wakeNotice) await replyToThread(key, wakeNotice);
-    const adapter = getThreadAdapter(key);
-    if (!adapter.setEffort) return { status: 'refused', reason: t('effort.unsupported_backend', { label: adapter.label }) };
-    return adapter.setEffort(key, level);
+  function setEffortOnWokenAgent(key: SessionKey, level: string): Promise<EffortSetOutcome> {
+    return runPersonPick(key, async () => {
+      const wakeNotice = await wakeSleepingSession(key);
+      if (wakeNotice) await replyToThread(key, wakeNotice);
+      const adapter = getThreadAdapter(key);
+      if (!adapter.setEffort) return { status: 'refused', reason: t('effort.unsupported_backend', { label: adapter.label }) };
+      return adapter.setEffort(key, level);
+    });
   }
 
   /**
@@ -513,11 +543,16 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    * No session gate here: each adapter decides what "no session" means
    * (OpenCode persists the pick for the next start and succeeds; Claude refuses
    * with a notice). On success the pinned banner is refreshed best-effort.
+   *
+   * `shown`: the OpenCode login whose models the person was looking at; the one the topic runs on when absent. A topic that General's
+   * change took to another login meanwhile goes back to the shown one: the pick is a model of that account.
    */
   async function applyModelSelection(
     key: SessionKey,
     modelId: string,
-  ): Promise<{ isOk: boolean; message: string; setModelError: string | null; displayLabel: string }> {
+    shown?: { loginId: string | undefined },
+  ): Promise<ModelPickResult> {
+    const shownLogin = shown ?? (getThreadAdapter(key).name === openCodeAdapterName ? { loginId: getTopicOpenCodeLoginId(key) } : null);
     // A sleeping conversation is woken first (L-D4), so the pick applies to its live session
     // instead of the "start the agent first" refusal of an idle backend.
     const wakeNotice = await wakeSleepingSession(key);
@@ -527,6 +562,12 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     const adapter = getThreadAdapter(key);
     // A topic that has been taking General's account keeps it under a model of its own.
     if (adapter.name === openCodeAdapterName) await adoptInheritedOpenCode(key);
+    if (adapter.name === openCodeAdapterName && shownLogin !== null && getTopicOpenCodeLoginId(key) !== shownLogin.loginId) {
+      const move = await moveOpenCodeAccount(key, shownLogin.loginId, modelId);
+      const isOk = move.status !== 'refused';
+      if (move.status === 'moved') await getState().addRecentModel(modelId);
+      return { isOk, isDeferred: move.status === 'deferred', message: move.text, setModelError: isOk ? null : move.text, displayLabel: modelId };
+    }
     const setModelError = adapter.setModel ? await adapter.setModel(key, modelId) : null;
     // With no live process a Claude adapter names the model of the one before: the pick is what the next start runs.
     const isNotRunning = checkIsClaudeBackend(adapter.name) && !adapter.checkIsActive(key);
@@ -556,13 +597,13 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         await getState().addRecentModel(displayLabel);
       }
     }
-    return { ...decision, setModelError, displayLabel };
+    return { ...decision, isDeferred: false, setModelError, displayLabel };
   }
 
   // ── the Claude model: a topic's own choice, or General's for all topics ──
 
-  function buildRefusedPick(message: string, modelId: string) {
-    return { isOk: false, message, setModelError: message, displayLabel: modelId };
+  function buildRefusedPick(message: string, modelId: string): ModelPickResult {
+    return { isOk: false, isDeferred: false, message, setModelError: message, displayLabel: modelId };
   }
 
   /** The answer to a Claude pick, with a line more for a name the bot does not know: a gateway's own, a newer alias, or a typo. */
@@ -573,12 +614,13 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   /**
    * @description A model a person picked through `/model`: in a topic on Claude it is the topic's own from then on, so it is kept over
    * `/new` and, with no agent running, for the next start; in General it is the model of every topic without one. Any name is taken but
-   * one with a space in it, which is a sentence, not a name.
+   * one with a space in it, which is a sentence, not a name. On OpenCode the topic's own choice is the account with the model.
    */
-  async function applyPersonModelPick(
-    key: SessionKey,
-    modelId: string,
-  ): Promise<{ isOk: boolean; message: string; setModelError: string | null; displayLabel: string }> {
+  function applyPersonModelPick(key: SessionKey, modelId: string, shown?: { loginId: string | undefined }): Promise<ModelPickResult> {
+    return runPersonPick(key, () => makePersonModelPick(key, modelId, shown));
+  }
+
+  async function makePersonModelPick(key: SessionKey, modelId: string, shown: { loginId: string | undefined } | undefined): Promise<ModelPickResult> {
     const isGeneral = checkIsGeneral(key);
     if (/\s/.test(modelId) && (isGeneral || checkIsClaudeBackend(getThreadAdapter(key).name))) return buildRefusedPick(t('model.nameWithSpaces'), modelId);
     if (isGeneral) {
@@ -587,15 +629,16 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         return buildRefusedPick(t('model.general.openCodeInLimits'), modelId);
       }
       const message = appendUnknownClaudeModelLine(await setClaudeModelForAll(key, modelId), modelId);
-      return { isOk: true, message, setModelError: null, displayLabel: modelId };
+      return { isOk: true, isDeferred: false, message, setModelError: null, displayLabel: modelId };
     }
-    const result = await applyModelSelection(key, modelId);
+    const result = await applyModelSelection(key, modelId, shown);
     if (result.isOk && checkIsClaudeBackend(getThreadAdapter(key).name)) {
       await getState().setClaudeModelChoice(key, modelId);
       await updatePinnedStatus(key).catch(() => {});
       return { ...result, message: appendUnknownClaudeModelLine(result.message, modelId) };
     }
-    if (result.isOk && getThreadAdapter(key).name === openCodeAdapterName) await keepOpenCodeChoice(key);
+    // One that waits for the turn's end is kept once it is made.
+    if (result.isOk && !result.isDeferred && getThreadAdapter(key).name === openCodeAdapterName) await keepOpenCodeChoice(key);
     return result;
   }
 
@@ -753,6 +796,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     const adapter = getOpenCodeProfileAdapter(profile);
     if (adapter.reloadProviderAuth && !(await adapter.reloadProviderAuth())) console.warn(`[connect] the OpenCode login ${profile.id} did not reload its sign-in; its next start reads the key`);
     console.log(`[connect] an API key was stored for the OpenCode login ${profile.id}`);
+    await noteOpenCodeSignedIn(profile.provider, profile.id);
     const confirmation = t('connect.apiKey_success_account', { name: account.name, provider: account.providerName });
     await replyToThread(key, appendLimitsListNote(confirmation, account.name, checkIsOpenCodeAccountMissingFromLimitsList(profile.provider, profile.id)));
   }
@@ -801,6 +845,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await replyToThread(key, getProviderConnectFailureReply(result, { account: formatOpenCodeAccountTitle(account), providerId }));
       return;
     }
+    await noteOpenCodeSignedIn(providerId, undefined);
     const confirmation = t('connect.apiKey_success_account', { name: account.name, provider: account.providerName });
     // As for a named login: the hint to add it to the `/limits_autoswitch` list when the list holds OpenCode rungs but none for it.
     await replyToThread(key, appendLimitsListNote(confirmation, account.name, checkIsOpenCodeAccountMissingFromLimitsList(providerId, undefined)));
@@ -905,6 +950,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await replyToThread(key, t('disconnect.unsupported_backend'));
       return;
     }
+    // Of OpenCode, whatever agent the topic runs.
     const catalog = await getModelCatalog(key, adapter, (notice) => replyToThread(key, notice));
     if (catalog === null) return;
     if (catalog.providers.length === 0) {
@@ -965,14 +1011,63 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     return buildModelCatalog(models, adapter.label, getState().getHiddenModelProviders());
   }
 
+  /** {@link getModelCatalog} with the login it lists; read first, so a move that lands meanwhile never passes for the one shown. */
+  async function readPickerSource(key: SessionKey, sayNotice: (notice: string) => Promise<unknown>): Promise<ModelPickerSource | null> {
+    const adapter = getThreadAdapter(key);
+    const loginId = adapter.name === openCodeAdapterName ? getTopicOpenCodeLoginId(key) : undefined;
+    const catalog = await getModelCatalog(key, adapter, sayNotice);
+    return catalog === null ? null : { adapterName: adapter.name, loginId, catalog };
+  }
+
+  function rememberDrawnPicker(key: SessionKey, messageId: number | null, source: ModelPickerSource): void {
+    if (messageId !== null) rememberBoundedSnapshot(drawnPickers, buildMessageSnapshotKey(key, messageId), source, drawnPickersLimit);
+  }
+
+  /** What the tapped `/model` message lists; `null`: nothing can be picked from it, and the person was told. */
+  async function readTappedPicker(ctx: Context, key: SessionKey): Promise<ModelPickerSource | null> {
+    const messageId = getCallbackMessageId(ctx);
+    const drawn = messageId === null ? undefined : drawnPickers.get(buildMessageSnapshotKey(key, messageId));
+    if (drawn === undefined) return readPickerSource(key, (notice) => answerWithWholeText(ctx, key, notice));
+    if (checkIsClaudeBackend(drawn.adapterName) === checkIsClaudeBackend(getThreadAdapter(key).name)) return drawn;
+    await ctx.answerCbQuery(t('cb.model_provider_gone'));
+    return null;
+  }
+
+  /**
+   * Whether a model of the tapped page can still be picked. The page may be older than what the login offers now, and OpenCode takes any
+   * name; a topic that has left the login since is moved back, and that move checks the model itself.
+   */
+  async function checkIsStillListed(ctx: Context, key: SessionKey, source: ModelPickerSource, modelId: string): Promise<boolean> {
+    if (source.adapterName !== openCodeAdapterName || getTopicOpenCodeLoginId(key) !== source.loginId) return true;
+    const current = await readPickerSource(key, (notice) => answerWithWholeText(ctx, key, notice));
+    if (current === null) return false;
+    if ([...current.catalog.byProvider.values()].some((models) => models.includes(modelId))) return true;
+    await ctx.answerCbQuery(t('cb.model_provider_gone'));
+    return false;
+  }
+
+  /** Draw another level or page into the tapped `/model` message. */
+  async function redrawPicker(ctx: Context, key: SessionKey, render: ModelPickerRender, source: ModelPickerSource): Promise<void> {
+    applyModelPagePickArming(key, render, source.loginId);
+    rememberDrawnPicker(key, getCallbackMessageId(ctx), source);
+    await editModelPickerMessage(ctx, render);
+  }
+
+  /** The toast of a model pick that was taken; one that waits for the turn's end is told by its message alone. */
+  async function answerTakenPick(ctx: Context, pick: ModelPickResult): Promise<void> {
+    if (pick.isDeferred) await answerCallbackQuerySafely(ctx);
+    else await answerCallbackQuerySafely(ctx, t('cb.model_set', { model: pick.displayLabel.split('/').pop() || pick.displayLabel }));
+  }
+
   /**
    * @description Arm the numbered-reply affordance for the page just rendered.
    * Scoped to the CURRENT PAGE: `threadModelLists` holds that page's ids in
    * button order, so a bare digit picks what the user is looking at.
    */
-  function armModelPagePick(key: SessionKey, pageModels: string[]): void {
+  function armModelPagePick(key: SessionKey, pageModels: string[], loginId: string | undefined): void {
     const kStr = keyToString(key);
     threadModelLists.set(kStr, pageModels);
+    numberedListLogins.set(kStr, loginId);
     awaitingModelSelection.add(kStr);
   }
 
@@ -990,6 +1085,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   function clearModelPagePick(key: SessionKey): void {
     const kStr = keyToString(key);
     threadModelLists.delete(kStr);
+    numberedListLogins.delete(kStr);
     awaitingModelSelection.delete(kStr);
   }
 
@@ -1026,7 +1122,9 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await replyToThread(key, t('model.invalid_number'));
       return;
     }
-    const { message } = await applyPersonModelPick(key, selected);
+    const kStr = keyToString(key);
+    const shown = numberedListLogins.has(kStr) ? { loginId: numberedListLogins.get(kStr) } : undefined;
+    const { message } = await applyPersonModelPick(key, selected, shown);
     await replyToThread(key, message);
   }
 
@@ -1035,11 +1133,11 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    * actually shows. THE single choke point: a button pick re-renders its page
    * WITHOUT numbers, and leaving `awaitingModelSelection` armed there made a
    * later ordinary "3" prompt get swallowed as a model pick instead of reaching
-   * the agent.
+   * the agent. `loginId`: the named OpenCode login whose models the page lists.
    */
-  function applyModelPagePickArming(key: SessionKey, render: ModelPickerRender): void {
+  function applyModelPagePickArming(key: SessionKey, render: ModelPickerRender, loginId?: string): void {
     if (render.isNumberedPickArmed && render.pageModels.length > 0) {
-      armModelPagePick(key, render.pageModels);
+      armModelPagePick(key, render.pageModels, loginId);
       return;
     }
     clearModelPagePick(key);
@@ -1052,11 +1150,12 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    */
   async function showModelPicker(key: SessionKey, adapter: AgentAdapter): Promise<void> {
     const current = getCurrentModelLabel(adapter, key);
-    const catalog = await getModelCatalog(key, adapter, (notice) => replyToThread(key, notice));
-    if (catalog === null) {
+    const source = await readPickerSource(key, (notice) => replyToThread(key, notice));
+    if (source === null) {
       clearModelPagePick(key);
       return;
     }
+    const { catalog } = source;
     if (catalog.providers.length === 0) {
       clearModelPagePick(key);
       await replyToThread(key, t('model.none_available', { current }));
@@ -1074,23 +1173,23 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       return;
     }
 
-    applyModelPagePickArming(key, render);
-    await replyToThread(key, render.text, render.keyboard);
+    applyModelPagePickArming(key, render, source.loginId);
+    rememberDrawnPicker(key, await replyToThread(key, render.text, render.keyboard), source);
   }
 
   /** Re-render the provider level in place (after a hide/show toggle or «back»): the tap is answered already, so a notice is a message. */
   async function refreshModelProviderLevel(ctx: Context, key: SessionKey): Promise<void> {
     const adapter = getThreadAdapter(key);
-    const catalog = await getModelCatalog(key, adapter, (notice) => replyToThread(key, notice));
-    if (catalog === null) return;
+    const source = await readPickerSource(key, (notice) => replyToThread(key, notice));
+    if (source === null) return;
+    const { catalog } = source;
     const render = buildModelProviderRender(
       catalog,
       getCurrentModelLabel(adapter, key),
       getRecentModelsForPicker(adapter, catalog),
       buildOpenCodeChoiceView(key, adapter),
     );
-    applyModelPagePickArming(key, render);
-    await editModelPickerMessage(ctx, render);
+    await redrawPicker(ctx, key, render, source);
   }
 
   /**
@@ -1100,15 +1199,15 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    */
   async function refreshRecentModelsLevel(ctx: Context, key: SessionKey): Promise<void> {
     const adapter = getThreadAdapter(key);
-    const catalog = await getModelCatalog(key, adapter, (notice) => replyToThread(key, notice));
-    if (catalog === null) return;
+    const source = await readPickerSource(key, (notice) => replyToThread(key, notice));
+    if (source === null) return;
+    const { catalog } = source;
     const render = buildRecentModelsRender(
       getRecentModelsForPicker(adapter, catalog),
       getCurrentModelLabel(adapter, key),
     );
     if (!render) { await refreshModelProviderLevel(ctx, key); return; }
-    applyModelPagePickArming(key, render);
-    await editModelPickerMessage(ctx, render);
+    await redrawPicker(ctx, key, render, source);
   }
 
   function registerProviderCommands(): void {
@@ -1348,12 +1447,11 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       const key = await authoriseContext(ctx);
       if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
       const adapter = getThreadAdapter(key);
-      const catalog = await getModelCatalog(key, adapter, (notice) => answerWithWholeText(ctx, key, notice));
-      if (catalog === null) return;
-      const render = buildThreadModelPage(key, adapter, catalog, Number(ctx.match[1]), Number(ctx.match[2]), { isWithNumberedList: true });
+      const source = await readPickerSource(key, (notice) => answerWithWholeText(ctx, key, notice));
+      if (source === null) return;
+      const render = buildThreadModelPage(key, adapter, source.catalog, Number(ctx.match[1]), Number(ctx.match[2]), { isWithNumberedList: true });
       if (!render) { await ctx.answerCbQuery(t('cb.model_provider_gone')); return; }
-      applyModelPagePickArming(key, render);
-      await editModelPickerMessage(ctx, render);
+      await redrawPicker(ctx, key, render, source);
       await ctx.answerCbQuery();
     });
 
@@ -1366,8 +1464,9 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         await ctx.answerCbQuery(t('cb.not_supported', { label: adapter.label }));
         return;
       }
-      const catalog = await getModelCatalog(key, adapter, (notice) => answerWithWholeText(ctx, key, notice));
-      if (catalog === null) return;
+      const source = await readTappedPicker(ctx, key);
+      if (source === null) return;
+      const { catalog } = source;
       const providerIndex = Number(ctx.match[1]);
       const modelIndex = Number(ctx.match[2]);
       const provider = catalog.providers[providerIndex];
@@ -1375,13 +1474,14 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         ? undefined
         : catalog.byProvider.get(provider)?.[modelIndex];
       if (modelId === undefined) { await ctx.answerCbQuery(t('cb.model_provider_gone')); return; }
+      if (!await checkIsStillListed(ctx, key, source, modelId)) return;
 
-      const { isOk, message, setModelError, displayLabel } = await applyPersonModelPick(key, modelId);
-      if (!isOk) {
-        await answerWithWholeText(ctx, key, t('cb.model_error', { error: setModelError ?? message }));
+      const pick = await applyPersonModelPick(key, modelId, source);
+      if (!pick.isOk) {
+        await answerWithWholeText(ctx, key, t('cb.model_error', { error: pick.setModelError ?? pick.message }));
         return;
       }
-      await answerCallbackQuerySafely(ctx, t('cb.model_set', { model: displayLabel.split('/').pop() || displayLabel }));
+      await answerTakenPick(ctx, pick);
 
       // The pick is made, so the page's bare-digit affordance must go (an armed
       // thread swallows a later ordinary "3" prompt) — and with it the numbers in
@@ -1391,12 +1491,11 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         ? null
         : buildThreadModelPage(key, adapter, catalog, providerIndex, Math.floor(modelIndex / modelPageSize), { isWithNumberedList: false });
       if (refreshed) {
-        applyModelPagePickArming(key, refreshed);
-        await editModelPickerMessage(ctx, refreshed);
+        await redrawPicker(ctx, key, refreshed, source);
       } else {
         clearModelPagePick(key);
       }
-      await replyToThread(key, message);
+      await replyToThread(key, pick.message);
     });
 
     bot.action(claudeModelForAllRe, async (ctx) => {
@@ -1426,12 +1525,12 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         const isRunning = adapter.checkIsActive(key);
         await replyToThread(key, isRunning ? (await applyModelSelection(key, model)).message : t('model.saved_for_next_start', { model }));
       }
-      const catalog = await getModelCatalog(key, adapter, (notice) => replyToThread(key, notice));
-      if (catalog === null) return;
+      const source = await readPickerSource(key, (notice) => replyToThread(key, notice));
+      if (source === null) return;
+      const { catalog } = source;
       const render = buildClaudeModelPage(key, adapter, catalog, 0, { isWithNumberedList: false });
       if (!render) return;
-      applyModelPagePickArming(key, render);
-      await editModelPickerMessage(ctx, render);
+      await redrawPicker(ctx, key, render, source);
     });
 
     bot.action(openCodeModelSameCallback, async (ctx) => {
@@ -1441,14 +1540,14 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await followGeneralOpenCode(key);
       const adapter = getThreadAdapter(key);
       if (adapter.name !== openCodeAdapterName) return;
-      const catalog = await getModelCatalog(key, adapter, (notice) => replyToThread(key, notice));
-      if (catalog === null) return;
+      const source = await readPickerSource(key, (notice) => replyToThread(key, notice));
+      if (source === null) return;
+      const { catalog } = source;
       const render = checkHasProviderLevel(catalog.visibleProviders.length, catalog.hiddenProviders.length)
         ? buildModelProviderRender(catalog, getCurrentModelLabel(adapter, key), getRecentModelsForPicker(adapter, catalog), buildOpenCodeChoiceView(key, adapter))
         : buildThreadModelPage(key, adapter, catalog, 0, 0, { isWithNumberedList: false });
       if (!render) return;
-      applyModelPagePickArming(key, render);
-      await editModelPickerMessage(ctx, render);
+      await redrawPicker(ctx, key, render, source);
     });
 
     // 🕘 Recently used → the flat cross-provider list of earlier picks.
@@ -1472,23 +1571,24 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         await ctx.answerCbQuery(t('cb.not_supported', { label: adapter.label }));
         return;
       }
-      const catalog = await getModelCatalog(key, adapter, (notice) => answerWithWholeText(ctx, key, notice));
-      if (catalog === null) return;
+      const source = await readTappedPicker(ctx, key);
+      if (source === null) return;
       const modelId = getRecentModelPick(
-        getRecentModelsForPicker(adapter, catalog),
+        getRecentModelsForPicker(adapter, source.catalog),
         { index: Number(ctx.match[1]), identity: ctx.match[2] },
       );
       if (modelId === null) { await ctx.answerCbQuery(t('cb.model_recent_gone')); return; }
+      if (!await checkIsStillListed(ctx, key, source, modelId)) return;
 
-      const { isOk, message, setModelError, displayLabel } = await applyPersonModelPick(key, modelId);
-      if (!isOk) {
-        await answerWithWholeText(ctx, key, t('cb.model_error', { error: setModelError ?? message }));
+      const pick = await applyPersonModelPick(key, modelId, source);
+      if (!pick.isOk) {
+        await answerWithWholeText(ctx, key, t('cb.model_error', { error: pick.setModelError ?? pick.message }));
         return;
       }
-      await answerCallbackQuerySafely(ctx, t('cb.model_set', { model: displayLabel.split('/').pop() || displayLabel }));
+      await answerTakenPick(ctx, pick);
       // Re-render the SAME level: the pick just moved to the head and takes the ✓.
       await refreshRecentModelsLevel(ctx, key);
-      await replyToThread(key, message);
+      await replyToThread(key, pick.message);
     });
 
     // 🙈 / 👁 — the bot-side provider filter. GLOBAL for the instance and the only
@@ -1561,13 +1661,13 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         await ctx.answerCbQuery(t('cb.not_supported', { label: adapter.label }));
         return;
       }
-      const { isOk, message, setModelError, displayLabel } = await applyPersonModelPick(key, modelId);
-      if (!isOk) {
-        await answerWithWholeText(ctx, key, t('cb.model_error', { error: setModelError ?? message }));
+      const pick = await applyPersonModelPick(key, modelId);
+      if (!pick.isOk) {
+        await answerWithWholeText(ctx, key, t('cb.model_error', { error: pick.setModelError ?? pick.message }));
         return;
       }
-      await answerCallbackQuerySafely(ctx, t('cb.model_set', { model: displayLabel.split('/').pop() || displayLabel }));
-      await replyToThread(key, message);
+      await answerTakenPick(ctx, pick);
+      await replyToThread(key, pick.message);
     });
 
     bot.action(/^connm_(\d+)$/, async (ctx) => {

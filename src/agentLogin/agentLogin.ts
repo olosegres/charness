@@ -242,6 +242,8 @@ export interface AgentLoginPorts {
   dropApiKeyStep?: (key: SessionKey) => EndedApiKeyStep | null;
   /** Whether the named login is one a ➕ Add just created that has never signed in: its failure line says it is not kept. */
   checkIsNewOpenCodeLogin?: (profileId: string) => boolean;
+  /** An OpenCode account was signed in and its server reads the sign-in (`accountId` absent = the store login). */
+  onOpenCodeSignedIn?: (providerId: string, accountId: string | undefined) => Promise<void>;
   /** The OpenCode twin of {@link AgentLoginPorts.checkIsProfileMissingFromLimitsList}: `accountId` absent = the store login. */
   checkIsOpenCodeAccountMissingFromLimitsList?: (providerId: string, accountId: string | undefined) => boolean;
 }
@@ -828,6 +830,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
       else await reportOpenCodeSignInFailure(key, account, profile, reason);
       return;
     }
+    await ports.onOpenCodeSignedIn?.(providerId, profile?.id);
     const identity = readOpenCodeAccountIdentity(getOpenCodeLoginDataHome(profile), providerId);
     const details = formatChatGptIdentity(identity);
     const confirmation = t('connect.oauth_success', { name: account.name, provider: details === '' ? account.providerName : `${account.providerName} · ${details}` });

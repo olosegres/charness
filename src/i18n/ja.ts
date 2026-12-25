@@ -483,7 +483,7 @@ export const jaDict: Record<string, string> = {
   'topicSetting.valueWithSource': '{value}（{source}）',
   'topicSetting.valueNextStart': '{value}（次回の起動から。今はまだ {current}）',
   'topicSetting.generalNote': '独自の設定があるトピックはそのままです。',
-  'topicSetting.openCodeNotApplied': '⚠️ 全トピック用に選んだ {name} は、ここでは適用できませんでした: {reason}',
+  'topicSetting.openCodeNotApplied': '⚠️ 全トピック用に選んだ {name} は、ここでは適用できませんでした: {reason}\nボットの外で再ログインした場合は、General でもう一度選んでください。',
   'topicSetting.generalSetNote': 'すべてのトピックに適用。独自の設定があるトピックはそのままです。',
   'topicSetting.allSameAsGeneralButton': 'すべて General と同じ',
   'topicSetting.sameAsGeneralButton': 'General に合わせる（{value}）',

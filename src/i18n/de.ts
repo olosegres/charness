@@ -483,7 +483,7 @@ export const deDict: Record<string, string> = {
   'topicSetting.valueWithSource': '{value} — {source}',
   'topicSetting.valueNextStart': '{value} (ab dem nächsten Start, jetzt noch {current})',
   'topicSetting.generalNote': 'Themen mit eigener Wahl behalten sie.',
-  'topicSetting.openCodeNotApplied': '⚠️ {name}, für alle Themen gewählt, wurde hier nicht übernommen: {reason}',
+  'topicSetting.openCodeNotApplied': '⚠️ {name}, für alle Themen gewählt, wurde hier nicht übernommen: {reason}\nMeldest du es außerhalb des Bots wieder an, wähle es in General noch einmal.',
   'topicSetting.generalSetNote': 'Für alle Themen; Themen mit eigener Wahl behalten sie.',
   'topicSetting.allSameAsGeneralButton': 'Alles wie in General',
   'topicSetting.sameAsGeneralButton': 'Wie in General ({value})',

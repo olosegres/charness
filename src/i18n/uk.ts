@@ -488,7 +488,7 @@ export const ukDict: Record<string, string> = {
   'topicSetting.valueWithSource': '{value} — {source}',
   'topicSetting.valueNextStart': '{value} (з наступного старту, зараз ще {current})',
   'topicSetting.generalNote': 'Топіки зі своїм вибором його зберігають.',
-  'topicSetting.openCodeNotApplied': '⚠️ {name}, обраний для всіх топіків, тут не застосовано: {reason}',
+  'topicSetting.openCodeNotApplied': '⚠️ {name}, обраний для всіх топіків, тут не застосовано: {reason}\nЯкщо увійдеш у нього не через бота, обери його в General ще раз.',
   'topicSetting.generalSetNote': 'Для всіх топіків; топіки зі своїм вибором його зберігають.',
   'topicSetting.allSameAsGeneralButton': 'Усе як у General',
   'topicSetting.sameAsGeneralButton': 'Як у General ({value})',

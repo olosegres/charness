@@ -55,6 +55,8 @@ interface World {
   unreadableModels: Set<string>;
   moves: Array<{ topic: string; choice: OpenCodeChoice }>;
   limitMoves: Array<{ topic: string; choice: OpenCodeChoice }>;
+  /** Topics where a person's pick of an account waits for the end of the agent's turn. */
+  waitingPicks: Set<string>;
   /** Runs as a waiting topic's limit move begins. */
   atLimitMove: ((key: SessionKey) => void) | null;
   notMoved: Array<{ topic: string; reason: string }>;
@@ -96,8 +98,9 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
         world.atLimitMove?.(key);
         const refusal = world.refusals.get(keyToString(key)) ?? null;
         if (refusal === null) world.limitMoves.push({ topic: keyToString(key), choice });
-        return refusal;
+        return refusal === null ? { status: 'moved' } : { status: 'refused', reason: refusal };
       },
+      checkIsPickWaiting: (key) => world.waitingPicks.has(keyToString(key)),
       moveSession: async (key, choice) => {
         const refusal = world.refusals.get(keyToString(key)) ?? null;
         await world.duringLookup?.(key);
@@ -128,7 +131,7 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
     store = await openStore();
     world = {
       models: new Map(), conversations: new Set(), onOpenCode: new Set(), working: new Set(), waitingForLimit: new Set(),
-      limitCovers: new Set(), refusals: new Map(), busyAtMove: new Set(), duringLookup: null, duringModelRead: null, unreadableModels: new Set(), moves: [], limitMoves: [], atLimitMove: null, notMoved: [],
+      limitCovers: new Set(), refusals: new Map(), busyAtMove: new Set(), duringLookup: null, duringModelRead: null, unreadableModels: new Set(), moves: [], limitMoves: [], waitingPicks: new Set(), atLimitMove: null, notMoved: [],
     };
   });
 
@@ -300,7 +303,8 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
     const module = createModule();
     await addOpenCodeTopic(waiting, 'openai/gpt-5');
     world.waitingForLimit.add(keyToString(waiting));
-    world.refusals.set(keyToString(waiting), 'the account offers no model');
+    // The account answers the look ahead of the move and is gone when the move itself asks.
+    world.atLimitMove = (key) => { world.refusals.set(keyToString(key), 'the account offers no model'); };
     await module.pickForAllTopics(generalTopic, firstPick);
     assert.deepEqual(world.notMoved, [{ topic: keyToString(waiting), reason: 'the account offers no model' }]);
     await store.setOpenCodeChoice(waiting, { model: 'openai/gpt-5' });
@@ -348,6 +352,123 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
     // The next General pick takes all three along.
     await module.pickForAllTopics(generalTopic, secondPick);
     assert.equal(store.checkIsOpenCodeOwed(idle), true);
+  });
+
+  it('a waiting topic General\'s account gives no answer for is not tried at the pick: it stays owed, and is told when its wait is over', async () => {
+    await addOpenCodeTopic(waiting, 'openai/gpt-5');
+    world.waitingForLimit.add(keyToString(waiting));
+    // With no answer nothing says the limit does not cover the account.
+    world.limitCovers.add(keyToString(waiting));
+    world.refusals.set(keyToString(waiting), 'the account does not answer');
+    const module = createModule();
+    await module.pickForAllTopics(generalTopic, firstPick);
+    assert.deepEqual(world.notMoved, []);
+    assert.equal(store.checkIsOpenCodeOwed(waiting), true);
+    await module.moveOwedTopic(waiting);
+    assert.deepEqual(world.notMoved, [{ topic: keyToString(waiting), reason: 'the account does not answer' }]);
+  });
+
+  it('while a person picks in an owed topic General\'s move is not made; the pick ends it, a refused pick leaves the topic owed', async () => {
+    await addOpenCodeTopic(idle, 'openai/gpt-5');
+    const module = createModule();
+    await module.pickForAllTopics(generalTopic, firstPick);
+    await module.runPersonPick(idle, async () => {
+      assert.equal(module.checkIsMoveDue(idle), false);
+      // The pick wakes the conversation, which is where the owed move is made otherwise.
+      await module.moveOwedTopic(idle);
+      assert.equal(module.getAccountId(idle), undefined, 'the login whose models the screen showed');
+    });
+    assert.deepEqual(world.moves, []);
+    assert.equal(module.checkIsMoveDue(idle), true, 'nothing was picked: General\'s move is due again');
+
+    await assert.rejects(module.runPersonPick(idle, async () => { throw new Error('the pick broke off'); }), /broke off/);
+    assert.equal(module.checkIsMoveDue(idle), true, 'also after a pick that broke off');
+
+    await module.runPersonPick(idle, async () => {
+      await module.moveOwedTopic(idle);
+      await store.setOpenCodeChoice(idle, { model: 'openai/gpt-5-mini' });
+    });
+    await module.moveOwedTopic(idle);
+    assert.deepEqual(world.moves, []);
+    assert.equal(module.checkIsMoveDue(idle), false);
+  });
+
+  it('a person\'s pick that waits for the end of the turn wins over General\'s move; once it is dropped, that move is due again', async () => {
+    await addOpenCodeTopic(idle, 'openai/gpt-5');
+    const module = createModule();
+    await module.pickForAllTopics(generalTopic, firstPick);
+    world.waitingPicks.add(keyToString(idle));
+    await module.moveOwedTopic(idle);
+    assert.deepEqual(world.moves, []);
+    world.waitingPicks.clear();
+    await module.moveOwedTopic(idle);
+    assert.equal(world.moves.length, 1);
+  });
+
+  it('topics General\'s account refused go there with their next message once it is signed in again, also after a restart; another account\'s sign-in brings none', async () => {
+    await addOpenCodeTopic(idle, 'openai/gpt-5');
+    await addOpenCodeTopic(waiting, 'openai/gpt-5');
+    await addOpenCodeTopic(own, 'openai/gpt-5');
+    await addOpenCodeTopic(onClaude, 'openai/gpt-5');
+    for (const key of [idle, waiting, own, onClaude]) world.refusals.set(keyToString(key), 'signed out');
+    world.waitingForLimit.add(keyToString(waiting));
+    let module = createModule();
+    await module.pickForAllTopics(generalTopic, firstPick);
+    for (const key of [idle, own, onClaude]) await module.moveOwedTopic(key);
+    assert.equal(world.notMoved.length, 4);
+    // One then gets a choice of its own, another goes over to Claude.
+    await store.setOpenCodeChoice(own, { model: 'openai/gpt-5' });
+    world.onOpenCode.delete(keyToString(onClaude));
+
+    await store.flush();
+    store = await openStore();
+    module = createModule();
+    world.refusals.clear();
+    world.waitingForLimit.clear();
+    await module.retryAfterSignIn('openai', 'third');
+    await module.retryAfterSignIn('openai', undefined);
+    assert.deepEqual([idle, waiting, own, onClaude].map((key) => module.checkIsMoveDue(key)), [false, false, false, false]);
+
+    await module.retryAfterSignIn('openai', 'second');
+    assert.deepEqual(world.moves, [], 'nothing moves at the sign-in itself');
+    assert.deepEqual([idle, waiting, own, onClaude].map((key) => module.checkIsMoveDue(key)), [true, true, false, false]);
+    assert.equal(world.models.has(keyToString(onClaude)), false, 'one that left OpenCode takes General\'s when it is back');
+    for (const key of [idle, waiting]) await module.moveOwedTopic(key);
+    assert.deepEqual(world.moves, [idle, waiting].map((key) => ({ topic: keyToString(key), choice: firstPick })));
+
+    // Tried once more: a second sign-in finds nobody.
+    await module.retryAfterSignIn('openai', 'second');
+    assert.equal(module.checkIsMoveDue(idle), false);
+  });
+
+  it('a refused move back onto OpenCode\'s own login waits for a sign-in of the model\'s provider; General\'s next pick drops what was refused', async () => {
+    await addOpenCodeTopic(idle, 'openai/gpt-5');
+    world.refusals.set(keyToString(idle), 'signed out');
+    const module = createModule();
+    await module.pickForAllTopics(generalTopic, secondPick);
+    await module.moveOwedTopic(idle);
+    await module.retryAfterSignIn('openrouter', undefined);
+    assert.equal(module.checkIsMoveDue(idle), false);
+    await module.retryAfterSignIn('openai', undefined);
+    assert.equal(module.checkIsMoveDue(idle), true);
+
+    await module.moveOwedTopic(idle);
+    await module.pickForAllTopics(generalTopic, null);
+    await module.pickForAllTopics(generalTopic, secondPick);
+    await store.setOpenCodeChoice(idle, { model: 'openai/gpt-5' });
+    await module.retryAfterSignIn('openai', undefined);
+    assert.equal(module.checkIsMoveDue(idle), false);
+  });
+
+  it('a refused topic whose model could not be read stays on the login it runs on, not on the one that refused it', async () => {
+    await addOpenCodeTopic(serverDefault, null);
+    world.unreadableModels.add(keyToString(serverDefault));
+    world.refusals.set(keyToString(serverDefault), 'signed out');
+    const module = createModule();
+    await module.pickForAllTopics(generalTopic, firstPick);
+    await module.moveOwedTopic(serverDefault);
+    assert.equal(module.getAccountId(serverDefault), undefined);
+    assert.equal(module.getInheritedModel(serverDefault), null);
   });
 
   it('removing an account clears General\'s value and every choice of it, and nothing else', async () => {

@@ -483,7 +483,7 @@ export const hiDict: Record<string, string> = {
   'topicSetting.valueWithSource': '{value} — {source}',
   'topicSetting.valueNextStart': '{value} (अगले स्टार्ट से; अभी {current})',
   'topicSetting.generalNote': 'अपनी पसंद वाले टॉपिक उसे बनाए रखते हैं।',
-  'topicSetting.openCodeNotApplied': '⚠️ सभी टॉपिक के लिए चुना गया {name} यहाँ लागू नहीं हुआ: {reason}',
+  'topicSetting.openCodeNotApplied': '⚠️ सभी टॉपिक के लिए चुना गया {name} यहाँ लागू नहीं हुआ: {reason}\nअगर आप इसमें बॉट के बाहर दोबारा साइन इन करें, तो इसे General में फिर से चुनें।',
   'topicSetting.generalSetNote': 'सभी टॉपिक के लिए; अपनी पसंद वाले टॉपिक उसे बनाए रखते हैं।',
   'topicSetting.allSameAsGeneralButton': 'सब General जैसा',
   'topicSetting.sameAsGeneralButton': 'General जैसा ({value})',

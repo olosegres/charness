@@ -20,7 +20,7 @@
 
 **An OpenCode topic no longer loses its conversation when its model or account is refused.** When OpenCode answered your messages with an error, for example because the account was signed out, the bot took it for a stuck session and in the end started a new, empty conversation. Now you see the error, and the conversation stays.
 
-**A topic is no longer moved to an OpenCode account that has stopped working.** The bot went by the list of models it had read up to five minutes before, so a topic could land on an account that had lost its sign-in meanwhile and answer every message with errors. Now it asks the account first, for a pick by hand, for the move at a usage limit and for the choice made in General. When the account does not answer or does not offer the model, the topic stays where it is and says why.
+**A topic is no longer moved to an OpenCode account that has stopped working.** The bot went by the list of models it had read up to five minutes before, so a topic could land on an account that had lost its sign-in meanwhile and answer every message with errors. Now it asks the account first, for a pick by hand, for the move at a usage limit and for the choice made in General. When the account does not answer or does not offer the model, the topic stays where it is and says why. Sign the account in again through the bot, and the topics that could not take General's choice go there with their next message.
 
 **`/effort` in a topic now names the level you will get first, and then the one still running.** «xhigh (medium from the next start) — as in General» read as if xhigh were General's. Now it says «medium — as in General (from the next start; still xhigh now)».
 

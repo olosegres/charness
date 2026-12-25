@@ -34,6 +34,7 @@ import { buildMessageSnapshotKey } from '../connectors/telegram/commands/callbac
 import { claudeJsonStreamAdapterName, openCodeAdapterName, terminalAdapterName } from '../adapters/adapterNames';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { effortSameCallback } from '../utils/effortPickerPlan';
+import { enDict } from '../i18n/en';
 import type { OpenCodeAuthMethod } from '../utils/openCodeAuthLogin';
 import {
   modelPickCallbackRe,
@@ -109,6 +110,9 @@ let hasOpenCodeAccount = false;
 const openCodeCalls: string[] = [];
 /** The named OpenCode login the topic runs on, as `bot.ts` tells it. */
 let topicOpenCodeLogin: string | undefined;
+/** How a move onto another login ends, and how many of a person's picks hold General's pending move back right now. */
+let openCodeMoveStatus: 'moved' | 'deferred' | 'refused' = 'moved';
+let openCodePicksUnderWay = 0;
 const disconnectProviderLists = new Map<string, string[]>();
 const signInRequests: SignInRequest[] = [];
 /** The two steps of ending the topic's other sign-ins, and whether the new key was awaited at each. */
@@ -141,6 +145,16 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       adoptInheritedOpenCode: async () => { openCodeCalls.push('adopt'); },
       getTopicOpenCodeLoginId: () => topicOpenCodeLogin,
       keepOpenCodeChoice: async () => { openCodeCalls.push('keep'); },
+      moveOpenCodeAccount: async (_key, loginId, modelId) => {
+        openCodeCalls.push(`move ${loginId ?? 'store'} ${modelId}`);
+        topicOpenCodeLogin = openCodeMoveStatus === 'moved' ? loginId : topicOpenCodeLogin;
+        return { status: openCodeMoveStatus, text: `the move is ${openCodeMoveStatus}` };
+      },
+      runPersonPick: async (_key, pick) => {
+        openCodePicksUnderWay += 1;
+        try { return await pick(); } finally { openCodePicksUnderWay -= 1; }
+      },
+      noteOpenCodeSignedIn: async (providerId, accountId) => { openCodeCalls.push(`signed in ${providerId} ${accountId ?? 'store'}`); },
       followGeneralOpenCode: async () => { openCodeCalls.push('follow'); },
       forgetOpenCodeStoreLogin: async (providerId) => { openCodeCalls.push(`forget ${providerId}`); },
       checkHasOpenCodeAccount: async () => hasOpenCodeAccount,
@@ -407,6 +421,116 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       setThreadAdapter(harness.key, claudeJsonStreamAdapterName);
       await harness.state.setOpenCodeForAllTopics(harness.generalKey, null, []);
     }
+  });
+
+  /** Runs `act` in an OpenCode topic whose login «research» offers two models, whatever each model is told to run. */
+  async function runInOpenCodeTopic(act: () => Promise<void>): Promise<void> {
+    const adapter = getAdapter('opencode');
+    const { setModel, getAvailableModels, getCurrentModel, setEffort } = adapter;
+    let running = 'openai/gpt-5';
+    adapter.setModel = async (_key, modelId) => { openCodeCalls.push(`set ${modelId}`); running = modelId; return null; };
+    // The other account lists its models in another order: a position on the page means another model there.
+    adapter.getAvailableModels = async () => (topicOpenCodeLogin === 'research' ? ['openai/gpt-5', 'openai/o3'] : ['openai/gpt-5', 'openai/gpt-9', 'openai/o3']);
+    adapter.getCurrentModel = () => running;
+    adapter.setEffort = async (_key, level) => { openCodeCalls.push(`effort ${level}`); return { status: 'applied' }; };
+    setThreadAdapter(harness.key, openCodeAdapterName);
+    topicOpenCodeLogin = 'research';
+    openCodeCalls.length = 0;
+    try {
+      await act();
+    } finally {
+      topicOpenCodeLogin = undefined;
+      openCodeMoveStatus = 'moved';
+      wakeBeforePick = async () => null;
+      Object.assign(adapter, { setModel, getAvailableModels, getCurrentModel, setEffort });
+      setThreadAdapter(harness.key, claudeJsonStreamAdapterName);
+    }
+  }
+
+  it('a model is picked on the account whose models the person was shown, also when General\'s change moved the topic meanwhile', async () => {
+    await runInOpenCodeTopic(async () => {
+      const openPage = async (): Promise<number> => {
+        topicOpenCodeLogin = 'research';
+        await harness.runCommand('model');
+        openCodeCalls.length = 0;
+        return harness.replies.at(-1)!.messageId!;
+      };
+      const drawn = await openPage();
+      topicOpenCodeLogin = 'general';
+      await harness.tapButton(drawn, 'mdl_0_1');
+      assert.deepEqual(openCodeCalls, ['adopt', 'move research openai/o3', 'keep'], 'a tap on an older page');
+      assert.equal(harness.replies.at(-1)?.text, 'the move is moved');
+
+      await openPage();
+      topicOpenCodeLogin = 'general';
+      await harness.runCommand('model', '2');
+      assert.deepEqual(openCodeCalls, ['adopt', 'move research openai/o3', 'keep'], 'a typed number');
+
+      // The move lands while the pick wakes the conversation.
+      topicOpenCodeLogin = 'research';
+      openCodeCalls.length = 0;
+      wakeBeforePick = async () => { topicOpenCodeLogin = 'general'; return null; };
+      await harness.runCommand('model', 'openai/o3');
+      assert.deepEqual(openCodeCalls, ['adopt', 'move research openai/o3', 'keep'], 'a typed name');
+
+      topicOpenCodeLogin = 'research';
+      wakeBeforePick = async () => null;
+      openCodeCalls.length = 0;
+      await harness.runCommand('model', 'openai/o3');
+      assert.deepEqual(openCodeCalls, ['adopt', 'set openai/o3', 'keep'], 'a topic that stayed is not moved');
+    });
+  });
+
+  it('a pick that goes back to the shown account only after the turn is not kept yet; one it cannot make is refused', async () => {
+    await runInOpenCodeTopic(async () => {
+      for (const [status, calls] of [['deferred', ['adopt', 'move research openai/o3']], ['refused', ['adopt', 'move research openai/o3']]] as const) {
+        topicOpenCodeLogin = 'research';
+        await harness.runCommand('model');
+        const drawn = harness.replies.at(-1)!.messageId!;
+        openCodeCalls.length = 0;
+        openCodeMoveStatus = status;
+        topicOpenCodeLogin = 'general';
+        await harness.tapButton(drawn, 'mdl_0_1');
+        assert.deepEqual(openCodeCalls, calls, status);
+        const said = status === 'refused' ? harness.fakeTelegram.callbackAnswers.at(-1) : harness.replies.at(-1)?.text;
+        assert.equal(said, status === 'refused' ? 'Error: the move is refused' : 'the move is deferred');
+      }
+    });
+  });
+
+  it('a model or effort pick holds General\'s pending move back from its wake on', async () => {
+    await runInOpenCodeTopic(async () => {
+      const heldAtWake: boolean[] = [];
+      wakeBeforePick = async () => { heldAtWake.push(openCodePicksUnderWay > 0); return null; };
+      await harness.runCommand('model', 'openai/o3');
+      await harness.runCommand('effort', 'high');
+      assert.deepEqual(heldAtWake, [true, true]);
+      assert.equal(openCodePicksUnderWay, 0);
+    });
+  });
+
+  it('a model that left the account\'s list since the page was drawn is not picked', async () => {
+    await runInOpenCodeTopic(async () => {
+      await harness.runCommand('model');
+      const drawn = harness.replies.at(-1)!.messageId!;
+      openCodeCalls.length = 0;
+      getAdapter('opencode').getAvailableModels = async () => ['openai/gpt-5'];
+      await harness.tapButton(drawn, 'mdl_0_1');
+      assert.deepEqual(openCodeCalls, []);
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), enDict['cb.model_provider_gone']);
+    });
+  });
+
+  it('a page drawn for OpenCode picks nothing once the topic runs Claude', async () => {
+    await runInOpenCodeTopic(async () => {
+      await harness.runCommand('model');
+      const drawn = harness.replies.at(-1)!.messageId!;
+      setThreadAdapter(harness.key, claudeJsonStreamAdapterName);
+      openCodeCalls.length = 0;
+      await harness.tapButton(drawn, 'mdl_0_1');
+      assert.deepEqual(openCodeCalls, []);
+      assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, undefined);
+    });
   });
 
   const unknownModelLine = 'I don\'t know this Claude model. If it is a typo, pick another: /model.';
@@ -896,8 +1020,10 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     adapter.connectProvider = async (_key, providerId) => { connected.push(providerId); return { kind: 'connected' }; };
     try {
       isAccountMissingFromLimitsList = true;
+      openCodeCalls.length = 0;
       await modelProviders.handleProviderConnectKey(harness.key, 'openrouter', 'sk-or-test-0123456789', null);
       assert.deepEqual(connected, ['openrouter']);
+      assert.deepEqual(openCodeCalls, ['signed in openrouter store'], 'the topics the account could not take hear of it');
       const confirmation = harness.replies.at(-1)?.text ?? '';
       assert.equal(confirmation.split('\n')[0], '✅ OpenCode account «openrouter» signed in: openrouter · API key.');
       assert.match(confirmation, /Account openrouter is not in the \/limits_autoswitch list yet/);

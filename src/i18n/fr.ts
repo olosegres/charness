@@ -483,7 +483,7 @@ export const frDict: Record<string, string> = {
   'topicSetting.valueWithSource': '{value} — {source}',
   'topicSetting.valueNextStart': '{value} (au prochain démarrage ; pour l\'instant encore {current})',
   'topicSetting.generalNote': 'Les sujets avec leur propre choix le gardent.',
-  'topicSetting.openCodeNotApplied': '⚠️ {name}, choisi pour tous les sujets, n’a pas été appliqué ici : {reason}',
+  'topicSetting.openCodeNotApplied': '⚠️ {name}, choisi pour tous les sujets, n’a pas été appliqué ici : {reason}\nSi vous le reconnectez en dehors du bot, choisissez-le à nouveau dans General.',
   'topicSetting.generalSetNote': 'Pour tous les sujets ; les sujets avec leur propre choix le gardent.',
   'topicSetting.allSameAsGeneralButton': 'Tout comme dans General',
   'topicSetting.sameAsGeneralButton': 'Comme dans General ({value})',

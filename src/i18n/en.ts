@@ -487,7 +487,7 @@ export const enDict: Record<string, string> = {
   'topicSetting.valueWithSource': '{value} — {source}',
   'topicSetting.valueNextStart': '{value} (from the next start; still {current} now)',
   'topicSetting.generalNote': 'Topics with a choice of their own keep it.',
-  'topicSetting.openCodeNotApplied': '⚠️ {name}, chosen for all topics, was not applied here: {reason}',
+  'topicSetting.openCodeNotApplied': '⚠️ {name}, chosen for all topics, was not applied here: {reason}\nIf you sign it in again outside the bot, choose it in General again.',
   'topicSetting.generalSetNote': 'For all topics; topics with a choice of their own keep it.',
   'topicSetting.allSameAsGeneralButton': 'All as in General',
   'topicSetting.sameAsGeneralButton': 'As in General ({value})',

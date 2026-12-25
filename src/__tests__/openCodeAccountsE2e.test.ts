@@ -46,9 +46,12 @@
  *  21. an album and a message typed right after it, following General's change, the message while the new account's models are looked up:
  *      both reach the new account, in order;
  *  22. an account that offers no models any more, though the bot listed them a moment ago: a topic that follows General, a pick by hand
- *      and a move off a usage limit all stay where they are, in the same conversation;
- *  23. /quit in a topic General's change had still to move: nothing of the old account is left;
- *  24. `/login` in a topic whose conversation has ended and that chose nothing itself: the sign-in of General's account opens.
+ *      and a move off a usage limit all stay where they are, in the same conversation; so does a topic on Claude, by hand and in a limit wait;
+ *  23. that account is signed in again through the bot: the topics it could not take go there with their next message;
+ *  24. a model picked by hand in a topic General's change had still to move — by a button and by name of `/model`, on `/limits`, and on
+ *      a page drawn before the topic moved — is picked on the account the screen showed, and the topic stays there;
+ *  25. /quit in a topic General's change had still to move: nothing of the old account is left;
+ *  26. `/login` in a topic whose conversation has ended and that chose nothing itself: the sign-in of General's account opens.
  *
  * Nothing leaves the machine: every server is on loopback, every agent a fake, and the fake ChatGPT tokens are expired (the usage
  * poller never sends one). Everything the test starts is stopped in `after`.
@@ -96,6 +99,7 @@ import { createFailingStateSave, stateSaveError } from './e2e/failingStateSaveKi
 import { getOpenCodeLoginKey, parseOpenCodeCredentials } from '../utils/openCodeUsage';
 import { enDict } from '../i18n/en';
 import { openCodeAdapterName } from '../adapters/adapterNames';
+import { schedulerMcpServerName } from '../scheduler/injection';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { fakeClaudeLogFileNames, fakeClaudeLoginUrl, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
 
@@ -361,11 +365,45 @@ async function assertLoginOpens(driver: TopicDriver, threadId: number, account: 
   assert.deepEqual([...fakeOpenCode.sessions.keys()], sessionsBefore, 'no new conversation');
 }
 
+/** `/model` in an OpenCode topic: its page, a new message. */
+async function openModelPage(driver: TopicDriver, threadId: number): Promise<FakeTelegramMessage> {
+  const commandId = fakeTelegram.pushOperatorMessage(threadId, '/model');
+  return driver.waitForMessage('the /model page', (message) => message.message_id > commandId && driver.getKeyboardData(message).flat().includes('mdsameoc'));
+}
+
+/** `/model`, opened at the models of OpenRouter. */
+async function openRouterModelPage(driver: TopicDriver, threadId: number): Promise<FakeTelegramMessage> {
+  const page = await openModelPage(driver, threadId);
+  const listLabels = (): string[] => driver.getKeyboardLabels(getCurrent(page)).flat();
+  // An account with one provider opens at its models.
+  if (!listLabels().includes(routerModel)) await tapButton(driver, page, '📦 openrouter (2)');
+  await getCharness().waitFor('the models of OpenRouter', replyTimeoutMs, () => listLabels().includes(routerModel));
+  return page;
+}
+
+/** «As in General» of `/model`: the topic follows General again. */
+async function takeGeneralsOpenCode(driver: TopicDriver, threadId: number): Promise<void> {
+  await driver.tapAndAwaitAnswer(await openModelPage(driver, threadId), 'mdsameoc');
+  await assertOnceSaved(() => assert.equal(readChoices(threadId)?.openCode, undefined));
+}
+
 /** The topic's agent answers and its turn ends. */
 function endTurn(sessionId: string, label: string): void {
   fakeOpenCode.emitSessionBusy(sessionId);
   fakeOpenCode.emitAssistantText(sessionId, `msg_${label}`, `Answer to ${label}.`);
   fakeOpenCode.emitSessionIdle(sessionId);
+}
+
+/**
+ * {@link endTurn} of an agent that answered the request first, as a real one does: nothing is left to remind it of. A reminder is a
+ * message too: it would make the move a topic still owes, ahead of what the step does in it.
+ */
+async function answerAndEndTurn(sessionId: string, label: string): Promise<void> {
+  const requestId = /\[Request (req_[A-Za-z0-9_-]+)/.exec(fakeOpenCode.prompts.find((prompt) => prompt.text.includes(label))?.text ?? '')?.[1];
+  assert.ok(requestId, `${label}: the prompt carries a request`);
+  const result = await fakeOpenCode.callMcpTool(sessionId, schedulerMcpServerName, 'answer_request', { requestId, kind: 'final', body: `Done: ${label}.` });
+  assert.ok(!result.startsWith('error: '), `${label}: ${result}`);
+  endTurn(sessionId, label);
 }
 
 describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenCode server and CLI', () => {
@@ -1145,7 +1183,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverA.waitForMessageText('the store login\'s model page', boardA.message, (text) => text.endsWith('pick the model for this topic:'));
     await tapButton(driverA, boardA.message, gptMini);
     await assertPromptRoute(topicA.threadId, 'OWN-A', { sessionId: sessionA, login: 'store', model: `openai/${gptMini}` });
-    endTurn(sessionA, 'OWN-A');
+    await answerAndEndTurn(sessionA, 'OWN-A');
     // General's own agent runs Claude.
     await general.sendAndAwaitReply('/claude', 'ready in');
     fakeTelegram.pushOperatorMessage(generalTopicThreadId, 'GENERAL-1 please carry on');
@@ -1163,16 +1201,16 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     // The idle topic moves only now, with its next message.
     await assertPromptRoute(topicC.threadId, 'NEXT-C', { sessionId: sessionC, login: 'research', model: `openrouter/${routerModelB}` });
     assert.equal(readAgent(topicC.threadId)?.openCodeProfileId, 'research');
-    endTurn(sessionC, 'NEXT-C');
+    await answerAndEndTurn(sessionC, 'NEXT-C');
     // The working topic: its turn goes on untouched, and it moves once that turn is over.
     assert.equal(fakeOpenCode.listRequests('POST', `/session/${sessionOfD}/abort`).length, abortsBefore, 'the turn under way was not cut');
     assert.equal(readAgent(topicD.threadId)?.openCodeProfileId, undefined, 'still on the store login while its turn runs');
-    endTurn(sessionOfD, 'BUSY-D');
+    await answerAndEndTurn(sessionOfD, 'BUSY-D');
     await assertPromptRoute(topicD.threadId, 'NEXT-D', { sessionId: sessionOfD, login: 'research', model: `openrouter/${routerModelB}` });
-    endTurn(sessionOfD, 'NEXT-D');
+    await answerAndEndTurn(sessionOfD, 'NEXT-D');
     // The topic with a model of its own stays; General stays on Claude, in the same process.
     await assertPromptRoute(topicA.threadId, 'STAYS-A', { sessionId: sessionA, login: 'store', model: `openai/${gptMini}` });
-    endTurn(sessionA, 'STAYS-A');
+    await answerAndEndTurn(sessionA, 'STAYS-A');
     fakeTelegram.pushOperatorMessage(generalTopicThreadId, 'GENERAL-2 please carry on');
     await getCharness().waitFor('GENERAL-2 to reach Claude', agentStartTimeoutMs, () => getClaudePrompt('GENERAL-2') !== undefined);
     assert.equal(getClaudePrompt('GENERAL-2')?.pid, getClaudePrompt('GENERAL-1')?.pid, 'the same Claude process and conversation');
@@ -1182,7 +1220,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await pickForAllTopics('OpenCode · openai', 'openai', gpt);
     const sessionC = getSessionOf(topicC.folder);
     await assertPromptRoute(topicC.threadId, 'ON-STORE-C', { sessionId: sessionC, login: 'store', model: `openai/${gpt}` });
-    endTurn(sessionC, 'ON-STORE-C');
+    await answerAndEndTurn(sessionC, 'ON-STORE-C');
     await pickForAllTopics('OpenCode · Research', 'Research', routerModelB);
     // After a restart the account's models are not known yet: the move has to ask for them.
     await restartWithState(() => undefined);
@@ -1209,7 +1247,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     ]);
     assert.deepEqual(listRoutes().slice(routesBefore).map((route) => route.account), ['research', 'research']);
     assert.equal(readAgent(topicC.threadId)?.openCodeProfileId, 'research');
-    endTurn(sessionC, 'SECOND-C');
+    await answerAndEndTurn(sessionC, 'SECOND-C');
   });
 
   it('an account that no longer offers its models takes no topic, though the bot listed them a moment ago: one that follows General, a pick by hand and a move off a usage limit all stay on the account they run, in the same conversation (TGC-71)', async () => {
@@ -1220,13 +1258,21 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await pickForAllTopics('OpenCode · openai', 'openai', gpt);
     const sessionC = getSessionOf(topicC.folder);
     await assertPromptRoute(topicC.threadId, 'ALIVE-C', { sessionId: sessionC, ...onStore });
-    endTurn(sessionC, 'ALIVE-C');
+    await answerAndEndTurn(sessionC, 'ALIVE-C');
     await assertPromptRoute(topicD.threadId, 'ALIVE-D', { sessionId: sessionOfD, ...onStore });
-    endTurn(sessionOfD, 'ALIVE-D');
+    await answerAndEndTurn(sessionOfD, 'ALIVE-D');
     await pickForAllTopics('OpenCode · Research', 'Research', routerModelB);
     const board = await openLimitsBoard(fakeTelegram, driverD, topicD.threadId);
     await driverD.tapAndAwaitAnswer(board.message, board.rowData('OpenCode · Research'));
     await driverD.waitForMessageText('Research\'s model page', board.message, (text) => text.endsWith('pick the model for this topic:'));
+    /** Research's models in `/limits` of topic E, which runs Claude. */
+    const openResearchInE = async (): Promise<FakeTelegramMessage> => {
+      const { message, rowData } = await openLimitsBoard(fakeTelegram, driverE, topicE.threadId);
+      await driverE.tapAndAwaitAnswer(message, rowData('OpenCode · Research'));
+      await driverE.waitForMessageText('Research\'s model page in E', message, (text) => text.endsWith('pick the model for this topic:'));
+      return message;
+    };
+    const pagesOfE = [await openResearchInE(), await openResearchInE()];
     // The bot has just listed Research's models; from here on the account offers none.
     const noModelsFile = path.join(path.dirname(getLoginAuthFile('research')), fakeNoModelsFileName);
     fs.writeFileSync(noModelsFile, '');
@@ -1235,14 +1281,33 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const notApplied = enDict['topicSetting.openCodeNotApplied'].replace('{name}', `Research · ${routerModelB}`).replace('{reason}', refusal);
     await assertPromptRoute(topicC.threadId, 'GONE-C-1', { sessionId: sessionC, ...onStore });
     await driverC.waitForMessage('why C stays where it is', (message) => message.text === notApplied);
-    endTurn(sessionC, 'GONE-C-1');
+    await answerAndEndTurn(sessionC, 'GONE-C-1');
     await assertPromptRoute(topicC.threadId, 'GONE-C-2', { sessionId: sessionC, ...onStore });
     assert.equal(driverC.listMessages().filter((message) => message.text === notApplied).length, 1, 'told once');
 
     assert.ok((await tapButton(driverD, board.message, routerModel)).includes(refusal), 'the pick by hand is refused');
     await assertPromptRoute(topicD.threadId, 'GONE-D', { sessionId: sessionOfD, ...onStore });
-    endTurn(sessionOfD, 'GONE-D');
+    await answerAndEndTurn(sessionOfD, 'GONE-D');
     assert.equal(readChoices(topicD.threadId)?.openCode, undefined, 'and chooses nothing');
+
+    // E runs Claude: the switch to OpenCode is refused after the question, and as the move out of a limit wait.
+    const research = `OpenCode «Research» openrouter/${routerModel}`;
+    await tapButton(driverE, pagesOfE[0], routerModel);
+    const question = await driverE.waitForMessage('the question before the switch', (message) => message.message_id > pagesOfE[1].message_id && driverE.getKeyboardLabels(message).flat().includes('✅ Continue'));
+    await tapButton(driverE, question, '✅ Continue');
+    await driverE.waitForMessageText('why E stays on Claude', question, (text) => text === enDict['backendSwitch.failed'].replace('{to}', research).replace('{error}', refusal));
+    fakeTelegram.pushOperatorMessage(topicE.threadId, 'STAYS-E [fake:answer] carry on');
+    await getCharness().waitFor('STAYS-E to reach Claude', agentStartTimeoutMs, () => getClaudePrompt('STAYS-E') !== undefined);
+    assert.equal(getClaudePrompt('STAYS-E')?.pid, getClaudePrompt('CLAUDE-AFTER-LOGIN')?.pid, 'the same Claude process and conversation');
+    fakeTelegram.pushOperatorMessage(topicE.threadId, `LIMIT-E [fake:usage-limit-once] [limit-resets:${computeResetsAtIso(2)}] carry on`);
+    const checkIsEWaiting = (): boolean => readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicE.threadId)]?.kind === 'usageLimit';
+    await getCharness().waitFor('E\'s usage-limit wait', agentStartTimeoutMs, checkIsEWaiting);
+    const answerE = await tapButton(driverE, pagesOfE[1], routerModel);
+    const refusedMove = enDict['fallback.switchFailed'].replace('{to}', `OpenCode · Research · openrouter/${routerModel}`).replace('{error}', refusal);
+    await driverE.waitForMessage('the refused move of E', (message) => message.message_id > question.message_id && message.text === refusedMove);
+    assert.ok(answerE.includes(refusal), answerE);
+    assert.ok(checkIsEWaiting(), 'the wait stays armed');
+    assert.notEqual(readAgent(topicE.threadId)?.name, openCodeAdapterName, 'E stays on Claude');
 
     // C's turn ends in a usage limit, and the list's one other rung is on the account that offers nothing.
     const noticesBefore = listSwitchNotices(driverC).length;
@@ -1258,13 +1323,74 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await restartWithState((persisted) => {
       delete persisted.openCodeModelLimits;
       delete persisted.apiRetries;
+      delete persisted.claudeProfiles?.default?.limitedUntil;
     });
+  });
+
+  it('the account is signed in again through the bot: the topics it could not take go there with their next message, in the same conversation (TGC-71)', async () => {
+    const sessionC = getSessionOf(topicC.folder);
+    await assertPromptRoute(topicC.threadId, 'STILL-C', { sessionId: sessionC, login: 'store', model: `openai/${gpt}` });
+    await answerAndEndTurn(sessionC, 'STILL-C');
+
+    const screen = await openAccounts(driverB);
+    await driverB.tapAndAwaitAnswer(screen, 'acct_mgl');
+    await driverB.waitForMessageText('⚙️ Which account?', screen, (text) => text.startsWith(enDict['accounts.manageTitle']));
+    await tapButton(driverB, screen, 'OpenCode · Research · openrouter');
+    await driverB.waitForMessageText('Research\'s own screen', screen, (text) => text.startsWith('🔌 OpenCode account «Research»'));
+    await tapButton(driverB, screen, '🔑 Sign in again');
+    await driverB.waitForMessage('the key prompt', (message) => message.message_id > screen.message_id && message.text.startsWith('🔑 Send the API key for «Research»'));
+    const keyMessageId = await pasteSecret(topicB.threadId, researchKey, 'the key');
+    await driverB.waitForMessage('the confirmation', (message) => message.message_id > keyMessageId && message.text.startsWith('✅ OpenCode account «Research» signed in'));
+
+    await assertPromptRoute(topicC.threadId, 'BACK-C', { sessionId: sessionC, login: 'research', model: `openrouter/${routerModelB}` });
+    await answerAndEndTurn(sessionC, 'BACK-C');
+    await assertPromptRoute(topicD.threadId, 'BACK-D', { sessionId: sessionOfD, login: 'research', model: `openrouter/${routerModelB}` });
+    await answerAndEndTurn(sessionOfD, 'BACK-D');
+  });
+
+  it('a model picked by hand in a topic General\'s change had still to move is picked on the account the screen showed, and the topic stays there: a button and a name of /model, /limits, a page drawn before the topic moved (TGC-71)', async () => {
+    const sessionC = getSessionOf(topicC.folder);
+    const onResearch = { login: 'research', model: `openrouter/${routerModel}` };
+    const chosenOnResearch = { account: 'research', model: `openrouter/${routerModel}` };
+    await pickForAllTopics('OpenCode · openai', 'openai', gpt);
+    const page = await openRouterModelPage(driverC, topicC.threadId);
+    await tapButton(driverC, page, routerModel);
+    await assertOnceSaved(() => assert.deepEqual(readChoices(topicC.threadId)?.openCode, chosenOnResearch));
+    await assertPromptRoute(topicC.threadId, 'BUTTON-C', { sessionId: sessionC, ...onResearch });
+    await answerAndEndTurn(sessionC, 'BUTTON-C');
+
+    fakeTelegram.pushOperatorMessage(topicD.threadId, `/model openrouter/${routerModel}`);
+    await assertOnceSaved(() => assert.deepEqual(readChoices(topicD.threadId)?.openCode, chosenOnResearch));
+    await assertPromptRoute(topicD.threadId, 'NAME-D', { sessionId: sessionOfD, ...onResearch });
+    await answerAndEndTurn(sessionOfD, 'NAME-D');
+
+    // C goes to General's account, and the page drawn while it ran on Research is tapped then.
+    await takeGeneralsOpenCode(driverC, topicC.threadId);
+    await assertPromptRoute(topicC.threadId, 'GENERAL-C', { sessionId: sessionC, login: 'store', model: `openai/${gpt}` });
+    await answerAndEndTurn(sessionC, 'GENERAL-C');
+    await tapButton(driverC, page, routerModelB);
+    await assertPromptRoute(topicC.threadId, 'OLD-PAGE-C', { sessionId: sessionC, login: 'research', model: `openrouter/${routerModelB}` });
+    await answerAndEndTurn(sessionC, 'OLD-PAGE-C');
+
+    await takeGeneralsOpenCode(driverC, topicC.threadId);
+    await pickForAllTopics('OpenCode · Research', 'Research', routerModelB);
+    const board = await openLimitsBoard(fakeTelegram, driverC, topicC.threadId);
+    await driverC.tapAndAwaitAnswer(board.message, board.rowData('OpenCode · openai'));
+    await driverC.waitForMessageText('the page of the account the topic runs', board.message, (text) => text.endsWith('pick the model for this topic:'));
+    await tapButton(driverC, board.message, gptMini);
+    await assertPromptRoute(topicC.threadId, 'LIMITS-C', { sessionId: sessionC, login: 'store', model: `openai/${gptMini}` });
+    await answerAndEndTurn(sessionC, 'LIMITS-C');
+    assert.deepEqual(readChoices(topicC.threadId)?.openCode, { model: `openai/${gptMini}` });
+
+    // The steps below start from topics that follow General.
+    await takeGeneralsOpenCode(driverC, topicC.threadId);
+    await takeGeneralsOpenCode(driverD, topicD.threadId);
   });
 
   it('/quit in a topic General\'s change had still to move: nothing of the old account is left, /login opens General\'s (TGC-71)', async () => {
     await pickForAllTopics('OpenCode · openai', 'openai', gpt);
     await assertPromptRoute(topicD.threadId, 'ON-STORE-D', { sessionId: sessionOfD, login: 'store', model: `openai/${gpt}` });
-    endTurn(sessionOfD, 'ON-STORE-D');
+    await answerAndEndTurn(sessionOfD, 'ON-STORE-D');
     await pickForAllTopics('OpenCode · Research', 'Research', routerModelB);
     await driverD.sendAndAwaitReply('/quit', 'stopped');
     await assertLoginOpens(driverD, topicD.threadId, 'Research');

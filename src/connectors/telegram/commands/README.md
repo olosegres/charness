@@ -148,10 +148,15 @@ account and model together); a topic that only inherited General's named login r
 The source line and «As in General (…)» (`mdsameoc` → `followGeneralOpenCode`) open the provider level and the model pages of a topic; General's `/model`
 names OpenCode's model for all topics when an OpenCode account is connected (`hasOpenCodeAccount`). `/disconnect` of a store login drops the choices of it
 (`forgetOpenCodeStoreLogin`).
+A pick by hand (`runPersonPick`: `/model`, `/limits`, `/accounts`, a limit notice's button, a move that waited for the turn's end) holds the owed move back until it is
+made, and one that was taken ends it; `/effort` holds it back and leaves it owed. A `/model` message remembers the login and the list it was drawn from (`drawnPickers`,
+`numberedListLogins`): a tap or a number typed after the topic moved picks that model on that login (`moveOpenCodeAccount`), and one no longer offered there is refused.
 General's pick is stored together with the topics it has still to reach (`openCodeOwed`), and each moves ahead of its next message. A topic stays owed until
 the move is made or refused (one whose running model cannot be read yet waits too, even in a limit wait): a message, an album or a scheduled prompt that comes meanwhile waits behind it, one whose agent works again moves after
 that turn, and a second pick made during the move is the one it ends on. Every move onto a login — this one, a pick by hand, the one at a usage limit — first
-checks a model list no older than two seconds (`moveModelList`, `checkIsOpenCodeTargetOffered` in `bot.ts`): the remembered one outlives a lost sign-in. The end of its conversation (`/quit`, `/new`, leaving the folder) takes it off that list.
+checks a model list no older than two seconds (`moveModelList`, `checkIsOpenCodeTargetOffered` in `bot.ts`): the remembered one outlives a lost sign-in.
+A topic refused by that check is kept in `openCodeRefused`; a sign-in through
+the bot (the `noteOpenCodeSignedIn` port here, `onOpenCodeSignedIn` of `agentLogin/`) makes every refused topic owed again. The end of its conversation (`/quit`, `/new`, leaving the folder) takes it off that list.
 
 `/effort` has two faces (`utils/effortPickerPlan.ts` builds the text and rows, the module renders them). **In General** it
 is the INSTANCE default effort: the picker says it is the default of every topic without an effort of its own, offers the

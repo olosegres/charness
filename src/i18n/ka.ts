@@ -483,7 +483,7 @@ export const kaDict: Record<string, string> = {
   'topicSetting.valueWithSource': '{value} — {source}',
   'topicSetting.valueNextStart': '{value} (შემდეგი გაშვებიდან; ახლა ჯერ კიდევ {current})',
   'topicSetting.generalNote': 'საკუთარი არჩევანის მქონე თემები მას ინარჩუნებენ.',
-  'topicSetting.openCodeNotApplied': '⚠️ ყველა თემისთვის არჩეული {name} აქ არ გამოყენებულა: {reason}',
+  'topicSetting.openCodeNotApplied': '⚠️ ყველა თემისთვის არჩეული {name} აქ არ გამოყენებულა: {reason}\nთუ მასში ხელახლა ბოტის გარეთ შეხვალ, კვლავ აირჩიე ის General-ში.',
   'topicSetting.generalSetNote': 'ყველა თემისთვის; საკუთარი არჩევანის მქონე თემები მას ინარჩუნებენ.',
   'topicSetting.allSameAsGeneralButton': 'ყველაფერი როგორც General-ში',
   'topicSetting.sameAsGeneralButton': 'როგორც General-ში ({value})',

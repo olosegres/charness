@@ -738,6 +738,8 @@ export interface StateV1 {
   topicChoices?: Record<string, TopicChoices>;
   /** The topics General's last OpenCode change has still to reach. */
   openCodeOwed?: string[];
+  /** The topics that could not go to General's OpenCode account: they try again after its next sign-in through the bot. */
+  openCodeRefused?: string[];
   /** The Claude model a limit move brought to a topic: dropped by a new conversation, by a choice there, and by General's pick. */
   claudeModelRuns?: Record<string, string>;
   /**
@@ -3639,7 +3641,7 @@ export class StateStore {
     await this.setClaudeProfileGlobalDefault(name);
   }
 
-  /** «↩ Account for all topics»: the topic drops what a person chose there and its record, and follows General from now on. */
+  /** «As in General» in `/accounts`: the topic drops what a person chose there and its record, and follows General from now on. */
   async followGeneralClaudeAccount(key: SessionKey): Promise<void> {
     await this.withLock(key, async () => {
       const k = keyToString(key);
@@ -3687,11 +3689,12 @@ export class StateStore {
 
   // ── OpenCode account and model (`openCodeForAllTopics.ts`) ──
 
-  /** A person's OpenCode account and model for the topic (`null`: it follows General again); it waits for no move of General's. */
+  /** A person's OpenCode account and model for the topic (`null`: it follows General again); no move of General's waits or is retried. */
   async setOpenCodeChoice(key: SessionKey, choice: OpenCodeChoice | null): Promise<void> {
     await this.withLock(key, async () => {
       this.writeTopicChoice(keyToString(key), 'openCode', choice);
       this.deleteOpenCodeOwedOfKey(keyToString(key));
+      this.deleteOpenCodeRefusedOfKey(keyToString(key));
       this.scheduleSave();
     });
   }
@@ -3701,6 +3704,7 @@ export class StateStore {
     // Ahead of the await: nothing may read the new value without the topics it has still to reach.
     if (owed.length === 0) delete this.state.openCodeOwed;
     else this.state.openCodeOwed = owed.map(keyToString);
+    delete this.state.openCodeRefused;
     await this.setTopicDefault(generalKey, 'openCode', choice);
   }
 
@@ -3711,6 +3715,7 @@ export class StateStore {
   addOpenCodeOwed(key: SessionKey): void {
     if (this.checkIsOpenCodeOwed(key)) return;
     this.state.openCodeOwed = [...(this.state.openCodeOwed ?? []), keyToString(key)];
+    this.deleteOpenCodeRefusedOfKey(keyToString(key));
     this.scheduleSave();
   }
 
@@ -3725,6 +3730,33 @@ export class StateStore {
     if (rest.length === 0) delete this.state.openCodeOwed;
     else this.state.openCodeOwed = rest;
     this.scheduleSave();
+  }
+
+  addOpenCodeRefused(key: SessionKey): void {
+    if (this.checkIsOpenCodeRefused(key)) return;
+    this.state.openCodeRefused = [...(this.state.openCodeRefused ?? []), keyToString(key)];
+    this.scheduleSave();
+  }
+
+  checkIsOpenCodeRefused(key: SessionKey): boolean {
+    return this.state.openCodeRefused?.includes(keyToString(key)) === true;
+  }
+
+  /** The topics General's OpenCode account could not take, which are none from here on. */
+  takeOpenCodeRefused(): SessionKey[] {
+    const refused = (this.state.openCodeRefused ?? []).flatMap((keyStr) => tryKeyFromString(keyStr) ?? []);
+    if (this.state.openCodeRefused !== undefined) {
+      delete this.state.openCodeRefused;
+      this.scheduleSave();
+    }
+    return refused;
+  }
+
+  private deleteOpenCodeRefusedOfKey(keyStr: string): void {
+    const rest = this.state.openCodeRefused?.filter((candidate) => candidate !== keyStr);
+    if (rest === undefined) return;
+    if (rest.length === 0) delete this.state.openCodeRefused;
+    else this.state.openCodeRefused = rest;
   }
 
   /** Forget the OpenCode account a conversation runs on, the parked one too (its model is the preference file's, `utils/openCodePrefs.ts`). */
@@ -3742,6 +3774,7 @@ export class StateStore {
     const defaults = this.state.topicDefaults;
     if (defaults?.openCode !== undefined && checkIsRemoved(defaults.openCode)) {
       delete defaults.openCode;
+      delete this.state.openCodeRefused;
       if (Object.keys(defaults).length === 0) delete this.state.topicDefaults;
     }
     for (const [keyStr, choices] of Object.entries(this.state.topicChoices ?? {})) {
