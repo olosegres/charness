@@ -116,7 +116,7 @@ describe('classifyClaudeStreamMessage — real captured events', () => {
     });
     assert.deepEqual(classify(getFrame('The task has no assignee, so it is not seen.\n\n')), [{ kind: 'textDelta', text: 'The task has no assignee, so it is not seen.\n\n', isSubagent: false }]);
     assert.deepEqual(classify(getFrame('')), []);
-    assert.deepEqual(classify(getFrame('child narration', 'toolu_parent')), [{ kind: 'textDelta', text: 'child narration', isSubagent: true }]);
+    assert.deepEqual(classify(getFrame('child narration', 'toolu_parent')), [{ kind: 'subagentActive', toolUseId: 'toolu_parent', title: null }, { kind: 'textDelta', text: 'child narration', isSubagent: true }]);
   });
 
   it('flags sub-agent content via non-null parent_tool_use_id', () => {
@@ -125,7 +125,7 @@ describe('classifyClaudeStreamMessage — real captured events', () => {
       event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'child text' } },
       parent_tool_use_id: 'toolu_parent',
     };
-    assert.deepEqual(classify(msg), [{ kind: 'textDelta', text: 'child text', isSubagent: true }]);
+    assert.deepEqual(classify(msg), [{ kind: 'subagentActive', toolUseId: 'toolu_parent', title: null }, { kind: 'textDelta', text: 'child text', isSubagent: true }]);
   });
 
   it('input_json_delta (tool args) and empty deltas → no action', () => {
@@ -172,7 +172,10 @@ describe('classifyClaudeStreamMessage — real captured events', () => {
       // A sub-agent's own tool result (`parent_tool_use_id` set) is flagged like its tool_use is.
       parent_tool_use_id: 'toolu_task1',
     };
-    assert.deepEqual(classify(msg), [{ kind: 'toolResult', toolUseId: 't1', output: 'line1\nline2', isSubagent: true, isError: false }]);
+    assert.deepEqual(classify(msg), [
+      { kind: 'subagentActive', toolUseId: 'toolu_task1', title: null },
+      { kind: 'toolResult', toolUseId: 't1', output: 'line1\nline2', isSubagent: true, isError: false },
+    ]);
   });
 
   it('user message with no tool_result → userEcho (replay-user-messages ack)', () => {
@@ -226,8 +229,16 @@ describe('classifyClaudeStreamMessage — real captured events', () => {
       message: { role: 'user', content: '<task-notification> <task-id>b1</task-id> </task-notification>' },
     };
     for (const msg of [skillLoad, compactedSessionSummary, subagentPrompt, taskNotification]) {
-      assert.deepEqual(classify(msg), [], JSON.stringify(msg).slice(0, 60));
+      assert.deepEqual(classify(msg).filter((action) => action.kind === 'userEcho'), [], JSON.stringify(msg).slice(0, 60));
     }
+  });
+
+  it('a sub-agent\'s start and its own frames → subagentActive, named by the call\'s description; a background command\'s start → nothing', () => {
+    const start = { type: 'system', subtype: 'task_started', task_id: 'a1', tool_use_id: 'toolu_task1', description: 'Count the files', subagent_type: 'general-purpose', task_type: 'local_agent' };
+    assert.deepEqual(classify(start), [{ kind: 'subagentActive', toolUseId: 'toolu_task1', title: 'Count the files' }]);
+    const prompt = { type: 'user', parent_tool_use_id: 'toolu_task1', task_description: 'Count the files', message: { role: 'user', content: [{ type: 'text', text: 'Run ls.' }] } };
+    assert.deepEqual(classify(prompt), [{ kind: 'subagentActive', toolUseId: 'toolu_task1', title: 'Count the files' }]);
+    assert.deepEqual(classify({ ...start, task_type: 'local_bash' }), []);
   });
 
   it('result success → turnEnd with final text, no error', () => {
@@ -378,7 +389,7 @@ describe('classifyClaudeStreamMessage — a task\'s end and a turn\'s start (mea
   it('system/task_notification → taskNotification with the task id; without an id → nothing', () => {
     assert.deepEqual(
       classify({ type: 'system', subtype: 'task_notification', task_id: 'b4qu6cqpx', status: 'completed', output_file: '/tmp/x.output', summary: 'Background command "sleep" completed' }),
-      [{ kind: 'taskNotification', taskId: 'b4qu6cqpx' }],
+      [{ kind: 'taskNotification', taskId: 'b4qu6cqpx', toolUseId: null }],
     );
     assert.deepEqual(classify({ type: 'system', subtype: 'task_notification', status: 'completed' }), []);
   });

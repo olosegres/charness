@@ -90,6 +90,11 @@ Newline-delimited JSON, one object per line, parsed in
   `checkIsWorking` reports a non-empty list as working: a stop would kill those
   tasks. Reported from Claude Code 2.1.287 on (`init.claude_code_version`;
   `utils/claudeCodeVersion.ts` is the gate).
+- `system` `subtype:"task_started"` (`task_type:"local_agent"`) — a sub-agent
+  starts: `tool_use_id` of its `Agent` call and its `description`; each of its own
+  frames repeats them (`parent_tool_use_id`, `task_description`; measured on
+  2.1.358). The sub-agent line takes its name from them and loses the sub-agent on
+  the `task_notification` with that `tool_use_id`, at the latest at the turn's end.
 - `system` `subtype:"task_notification"` — a task ended. For a task in the
   background list the CLI then empties the list and starts the task's OWN turn
   (the agent reads the result); measured on 2.1.310: `task_notification` →

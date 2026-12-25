@@ -21,6 +21,7 @@ import type {
   SeenWatermark,
   SeenWatermarkWriter,
   SendInputOptions,
+  SubagentStatusEvent,
   ThinkingEvent,
   TurnEndedEvent,
 } from '../types';
@@ -418,7 +419,8 @@ export interface StreamSession {
    *  "questions have been answered" echo, never rendered as a tool result. */
   questionToolUseIds: Set<string>;
   // — sub-agent (v1: status-only in non-full; streamed text in full) —
-  subagentActive: boolean;
+  /** Those that run now: the description of each by the id of the call that started it, the longest running first. */
+  runningSubagents: Map<string, string | null>;
   childResponseText: string;
   childEmittedLength: number;
   childOutputTimer: NodeJS.Timeout | null;
@@ -891,7 +893,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       isNewMessageDue: false, hasAgentOutputInTurn: false, midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
       reasoningText: '', reasoningStartedAt: null, reasoningTimer: null, reasoningActive: false,
       toolNamesById: new Map(), questionToolUseIds: new Set(),
-      subagentActive: false, childResponseText: '', childEmittedLength: 0, childOutputTimer: null,
+      runningSubagents: new Map(), childResponseText: '', childEmittedLength: 0, childOutputTimer: null,
       pendingInitResolve: null, startExitDetail: null, initRequestId: null, pendingControlRequests: new Map(),
       compactionInProgress: false, pendingCompaction: null,
       pendingQuestion: null, apiErrorFired: false, rejectedResetAtMs: null, turnApiErrorCode: null, isTurnErrorHistoryKnown: true, swallowNextAbortError: false,
@@ -993,7 +995,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       msSinceStdoutActivity: Date.now() - session.lastStdoutActivityAt,
       idleTimeoutMs: busyIdleWatchdogMs,
       outstandingToolCount: session.outstandingToolUseIds.size,
-      subagentActive: session.subagentActive,
+      subagentActive: session.runningSubagents.size > 0,
       hasPendingQuestion: session.pendingQuestion !== null,
       hasUnflushedAnswer: session.currentResponseText.length !== session.emittedLength,
     });
@@ -1242,7 +1244,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       isNewMessageDue: false, hasAgentOutputInTurn: false, midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
       reasoningText: '', reasoningStartedAt: null, reasoningTimer: null, reasoningActive: false,
       toolNamesById: new Map(), questionToolUseIds: new Set(),
-      subagentActive: false, childResponseText: '', childEmittedLength: 0, childOutputTimer: null,
+      runningSubagents: new Map(), childResponseText: '', childEmittedLength: 0, childOutputTimer: null,
       pendingInitResolve: null, startExitDetail: null, initRequestId: null, pendingControlRequests: new Map(),
       compactionInProgress: false, pendingCompaction: null,
       pendingQuestion: this.readQuestionSidecar(paths),
@@ -2148,6 +2150,9 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       case 'taskNotification':
         this.handleTaskNotification(session, action);
         return;
+      case 'subagentActive':
+        this.markSubagentActive(session, action);
+        return;
       case 'textDelta':
         // Mid-turn activity marks the session busy: `sendInput` normally set it,
         // but an ADOPTED session (bot restart mid-turn) reconstructs the busy
@@ -2238,6 +2243,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   /** A background task ended: its own turn is coming — the list empties right after this frame, the turn shows later. */
   private handleTaskNotification(session: StreamSession, action: Extract<ClaudeStreamAction, { kind: 'taskNotification' }>): void {
     if (session.backgroundTasks.has(action.taskId)) session.notificationTurnPendingSince = Date.now();
+    if (action.toolUseId !== null && session.runningSubagents.delete(action.toolUseId)) this.emitSubagentStatus(session);
   }
 
   /**
@@ -2393,7 +2399,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // AskUserQuestion never renders as a tool (it is intercepted on the control
     // channel); guard defensively.
     if (action.tool === 'AskUserQuestion') return;
-    if (action.isSubagent) { this.markSubagentActive(session); return; }
+    if (action.isSubagent) return; // the sub-agent line shows it (`subagentActive`)
     session.toolNamesById.set(action.toolUseId, action.tool);
     // Track it as in flight until its tool_result returns — a busy session with
     // an outstanding tool (e.g. a long silent Bash) must NOT trip the idle
@@ -2439,38 +2445,41 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
 
   // — sub-agent (v1) —
 
-  private markSubagentActive(session: StreamSession): void {
-    session.subagentActive = true;
-    this.emit('subagentStatus', session.key, { active: true, title: null });
+  private markSubagentActive(session: StreamSession, action: Extract<ClaudeStreamAction, { kind: 'subagentActive' }>): void {
+    session.runningSubagents.set(action.toolUseId, action.title ?? session.runningSubagents.get(action.toolUseId) ?? null);
+    this.emitSubagentStatus(session);
+  }
+
+  /** One line for all that run: it names the longest running one, and goes with the last. */
+  private emitSubagentStatus(session: StreamSession): void {
+    const [title = null] = session.runningSubagents.values();
+    this.emit('subagentStatus', session.key, { active: session.runningSubagents.size > 0, title } satisfies SubagentStatusEvent);
   }
 
   private handleSubagentText(session: StreamSession, text: string): void {
-    if (this.getDisplayPrefs(session.key).subagent === 'full') {
-      session.childResponseText += text;
-      if (session.childOutputTimer) return;
-      session.childOutputTimer = setTimeout(() => {
-        session.childOutputTimer = null;
-        const tail = session.childResponseText.slice(session.childEmittedLength);
-        if (!tail.trim()) return;
-        session.childEmittedLength = session.childResponseText.length;
-        this.emit('output', session.key, tail, { isSubagent: true } satisfies OutboundHints);
-        // Child batcher drained — release the held-back tail offset (see
-        // `drainStdoutTail`).
-        if (checkIsEmitCaughtUp(session)) this.persistTailOffset(session);
-      }, streamOutputBatchMs);
-    } else {
-      this.markSubagentActive(session);
-    }
+    // Under the other modes the sub-agent line alone shows it (`subagentActive`).
+    if (this.getDisplayPrefs(session.key).subagent !== 'full') return;
+    session.childResponseText += text;
+    if (session.childOutputTimer) return;
+    session.childOutputTimer = setTimeout(() => {
+      session.childOutputTimer = null;
+      const tail = session.childResponseText.slice(session.childEmittedLength);
+      if (!tail.trim()) return;
+      session.childEmittedLength = session.childResponseText.length;
+      this.emit('output', session.key, tail, { isSubagent: true } satisfies OutboundHints);
+      // Child batcher drained — release the held-back tail offset (see
+      // `drainStdoutTail`).
+      if (checkIsEmitCaughtUp(session)) this.persistTailOffset(session);
+    }, streamOutputBatchMs);
   }
 
   private clearSubagent(session: StreamSession): void {
     if (session.childOutputTimer) { clearTimeout(session.childOutputTimer); session.childOutputTimer = null; }
     session.childResponseText = '';
     session.childEmittedLength = 0;
-    if (session.subagentActive) {
-      session.subagentActive = false;
-      this.emit('subagentStatus', session.key, { active: false, title: null });
-    }
+    if (session.runningSubagents.size === 0) return;
+    session.runningSubagents.clear();
+    this.emitSubagentStatus(session);
   }
 
   // — turn end —

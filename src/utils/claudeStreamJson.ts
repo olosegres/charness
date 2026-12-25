@@ -105,8 +105,14 @@ export type ClaudeStreamAction =
    * starts the task's own turn (the agent reads the result), the turn's first
    * output only after the API round-trip — measured live on 2.1.310. A
    * foreground task's notification (mid-turn, never in the list) starts nothing.
+   * `toolUseId`: the call that started the task (a sub-agent's `Agent` call).
    */
-  | { kind: 'taskNotification'; taskId: string }
+  | { kind: 'taskNotification'; taskId: string; toolUseId: string | null }
+  /**
+   * A sub-agent runs: its `system/task_started`, then every frame of its own. `toolUseId` is the call that started it, `title` the
+   * description the agent gave it (measured on 2.1.358: `description` of the start, `task_description` of its own frames).
+   */
+  | { kind: 'subagentActive'; toolUseId: string; title: string | null }
   /**
    * A turn STARTS before its first output: `system/session_state_changed`
    * `running` / `requires_action` (emitted only under
@@ -348,6 +354,9 @@ function extractToolResultOutput(content: unknown): string {
  */
 export const claudeNarrationThinkingDisplay = 'updates';
 
+/** The `task_type` of a task that is a sub-agent (a background command's is `local_bash`). */
+const subagentTaskType = 'local_agent';
+
 /**
  * @description Map ONE parsed stream-json message to zero or more
  * {@link ClaudeStreamAction}s. Pure: no accumulation, no timers, no IO. An
@@ -355,6 +364,24 @@ export const claudeNarrationThinkingDisplay = 'updates';
  * content_block_start/stop, …) yields `[]`.
  */
 export function classifyClaudeStreamMessage(msg: Record<string, unknown>): ClaudeStreamAction[] {
+  const subagentActivity = getSubagentActivity(msg);
+  const actions = getMessageActions(msg);
+  return subagentActivity === null ? actions : [subagentActivity, ...actions];
+}
+
+/** @description The sub-agent a message shows at work: the one it starts, or the one that wrote it. `null`: no sub-agent's message. */
+function getSubagentActivity(msg: Record<string, unknown>): Extract<ClaudeStreamAction, { kind: 'subagentActive' }> | null {
+  if (msg.type === 'system' && msg.subtype === 'task_started') {
+    const startedToolUseId = readString(msg, 'tool_use_id');
+    if (msg.task_type !== subagentTaskType || startedToolUseId === null) return null;
+    return { kind: 'subagentActive', toolUseId: startedToolUseId, title: readString(msg, 'description') };
+  }
+  const parentToolUseId = readString(msg, 'parent_tool_use_id');
+  return parentToolUseId === null ? null : { kind: 'subagentActive', toolUseId: parentToolUseId, title: readString(msg, 'task_description') };
+}
+
+/** What a message says besides which sub-agent works. */
+function getMessageActions(msg: Record<string, unknown>): ClaudeStreamAction[] {
   const type = msg.type;
   const isSubagent = msg.parent_tool_use_id != null;
 
@@ -374,7 +401,7 @@ export function classifyClaudeStreamMessage(msg: Record<string, unknown>): Claud
 
   if (type === 'system' && msg.subtype === 'task_notification') {
     const taskId = readString(msg, 'task_id');
-    return taskId === null ? [] : [{ kind: 'taskNotification', taskId }];
+    return taskId === null ? [] : [{ kind: 'taskNotification', taskId, toolUseId: readString(msg, 'tool_use_id') }];
   }
 
   if (type === 'system' && msg.subtype === 'session_state_changed') {

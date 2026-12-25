@@ -697,14 +697,13 @@ export interface ToolResultEvent {
 }
 
 /**
- * @description Payload of the adapter `subagentStatus` event — the lifecycle of
- * a single OpenCode delegation (sub-agent) for the `minimal`/`short`
- * `/subagent` modes. Emitted on a DEDICATED channel (not the generic `status`
+ * @description Payload of the adapter `subagentStatus` event — whether sub-agents
+ * run, for the one line that shows them (OpenCode, and Claude over stream-json). Emitted on a DEDICATED channel (not the generic `status`
  * coalescer) so the "working" indicator gets its OWN message + ticking elapsed
  * timer in the bot, edited in place, instead of riding the shared transient
  * status (which re-`sendMessage`d a new message on every child-text burst — the
- * flood bug). `/subagent full` does NOT use this event (the streamed child
- * transcript IS the indicator there).
+ * flood bug). On OpenCode `/subagent full` does NOT use this event (the streamed
+ * child transcript IS the indicator there).
  *
  * The adapter stays MODE-AGNOSTIC about presentation: it only signals whether a
  * delegation is in flight (`active`) and the current sticky title; the BOT owns
@@ -718,9 +717,9 @@ export interface SubagentStatusEvent {
    */
   active: boolean;
   /**
-   * The delegation's sticky title (last non-null one seen for this run), or
-   * `null` when the `task` part never carried a title/description — the bot
-   * falls back to the localized generic label.
+   * The delegation's sticky title (last non-null one seen for this run; of
+   * several on Claude and OpenCode 2, the longest running one's), or `null` when
+   * the backend never named it — the bot falls back to the localized generic label.
    */
   title: string | null;
 }
@@ -930,7 +929,7 @@ export interface WebSearchConsentRecord {
  * - 'requestClosed' (key: SessionKey, formId: string) — OpenCode 2: one of the two above can no longer be answered
  * - 'thinking' (key: SessionKey, payload: ThinkingEvent) — chain-of-thought lifecycle (OpenCode); the bot applies the per-thread thinking {@link DisplayVerbosityMode}
  * - 'toolResult' (key: SessionKey, payload: ToolResultEvent) — a completed tool call's output (OpenCode); the bot applies the per-thread tool-results {@link DisplayVerbosityMode}
- * - 'subagentStatus' (key: SessionKey, payload: SubagentStatusEvent) — OpenCode delegation lifecycle for `minimal`/`short` `/subagent` modes; the bot owns a dedicated self-updating status message with a ticking elapsed timer
+ * - 'subagentStatus' (key: SessionKey, payload: SubagentStatusEvent) — sub-agents at work (OpenCode under `/subagent` `minimal`/`short`, Claude over stream-json); the bot owns a dedicated self-updating status message with a ticking elapsed timer
  * - 'apiError' (key: SessionKey, error: AgentApiErrorClass) — provider-side API error at the proxy boundary (auto-retry trigger; only when {@link AgentApiErrorClass} classification matched)
  * - 'started'  (key: SessionKey)                  — session is up and ready
  * - 'stopped'  (key: SessionKey)                  — `stopSession` completed (explicit teardown)

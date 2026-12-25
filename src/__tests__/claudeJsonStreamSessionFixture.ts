@@ -76,7 +76,7 @@ export function createStreamSessionFixture(overrides: Partial<StreamSession> = {
     reasoningActive: false,
     toolNamesById: new Map(),
     questionToolUseIds: new Set(),
-    subagentActive: false,
+    runningSubagents: new Map(),
     childResponseText: '',
     childEmittedLength: 0,
     childOutputTimer: null,
