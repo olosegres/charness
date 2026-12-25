@@ -35,6 +35,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
+import { installFakeProgram } from './installFakeProgram';
 import { fakeClaudeLogFileNames, fakeClaudePlatformEnvName, fakeClaudeQueuedWaitMaxMsEnvName, fakeClaudeSlowTurnMsEnvName, fakeClaudeTuiLaunchesEnvName, type FakeClaudePlatform } from '../jiraE2e/fakeClaudeContract';
 import { probeOpenCodePort } from '../../installManager';
 import { claudeJsonStreamUsageLogPrefix } from '../../adapters/claudeJsonStreamAdapter';
@@ -640,7 +641,7 @@ export function getIsolatedPath(layout: IsolatedInstanceLayout): string {
  */
 export function writeFakeClaudeLauncher(layout: IsolatedInstanceLayout, platform: FakeClaudePlatform | null, options: { slowTurnMs?: number; queuedWaitMaxMs?: number } = {}): string {
   const claudeBin = path.join(layout.binDir, 'claude');
-  fs.writeFileSync(claudeBin, [
+  installFakeProgram(claudeBin, [
     '#!/bin/sh',
     `export FAKE_CLAUDE_LOG_DIR='${layout.fakeLogDir}'`,
     `export FAKE_CLAUDE_STATE_DIR='${layout.fakeStateDir}'`,
@@ -648,9 +649,13 @@ export function writeFakeClaudeLauncher(layout: IsolatedInstanceLayout, platform
     ...(options.slowTurnMs === undefined ? [] : [`export ${fakeClaudeSlowTurnMsEnvName}='${options.slowTurnMs}'`]),
     ...(options.queuedWaitMaxMs === undefined ? [] : [`export ${fakeClaudeQueuedWaitMaxMsEnvName}='${options.queuedWaitMaxMs}'`]),
     `exec '${process.execPath}' --import '${pathToFileURL(tsxLoaderPath).href}' '${fakeClaudePath}' "$@"`,
-    '',
-  ].join('\n'), { mode: 0o755 });
+  ]);
   return claudeBin;
+}
+
+/** @description Every start of the instance's `claude` fails from here, until a working launcher is written again ({@link writeFakeClaudeLauncher}). */
+export function breakFakeClaude(layout: IsolatedInstanceLayout): void {
+  installFakeProgram(path.join(layout.binDir, 'claude'), ['#!/bin/sh', 'exit 1']);
 }
 
 /** @description The file the fake TUI logs its session launches to (`{ argv, pid }` per line). */
@@ -671,12 +676,11 @@ export function readFakeClaudeTuiLaunches(layout: IsolatedInstanceLayout): { arg
  */
 export function writeFakeClaudeTuiLauncher(layout: IsolatedInstanceLayout): string {
   const claudeBin = path.join(layout.binDir, 'claude');
-  fs.writeFileSync(claudeBin, [
+  installFakeProgram(claudeBin, [
     '#!/bin/sh',
     `export ${fakeClaudeTuiLaunchesEnvName}='${getFakeClaudeTuiLaunchesPath(layout)}'`,
     `exec '${process.execPath}' --import '${pathToFileURL(tsxLoaderPath).href}' '${fakeClaudeTuiPath}' "$@"`,
-    '',
-  ].join('\n'), { mode: 0o755 });
+  ]);
   return claudeBin;
 }
 

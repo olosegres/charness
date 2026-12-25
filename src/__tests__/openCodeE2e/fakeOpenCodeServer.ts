@@ -65,6 +65,7 @@ import * as path from 'path';
 import { pathToFileURL } from 'url';
 import type * as openCodeCompactPluginModule from '../../utils/openCodeCompactPlugin';
 import { connectBotMcp, type BotMcpConnection, type BotMcpEndpoint } from '../e2e/botMcpCall';
+import { installFakeProgram } from '../e2e/installFakeProgram';
 import { skillsRestoreHeader } from '../../opencodePlugin/skillsRestoreText';
 import { createOpenCodeMessageId } from '../../utils/openCodeMessageId';
 
@@ -1106,7 +1107,7 @@ export interface FakeOpenCodeBinaryOptions extends Pick<FakeOpenCodeOptions, 've
  */
 export function writeFakeOpenCodeBinary(binDir: string, options: FakeOpenCodeBinaryOptions): string {
   const binaryPath = path.join(binDir, 'opencode');
-  fs.writeFileSync(binaryPath, [
+  installFakeProgram(binaryPath, [
     '#!/bin/sh',
     'case "$1" in',
     `  --version) echo '${options.version}' ;;`,
@@ -1116,8 +1117,7 @@ export function writeFakeOpenCodeBinary(binDir: string, options: FakeOpenCodeBin
       : []),
     '  *) echo "fake opencode: unsupported command: $*" >&2; exit 2 ;;',
     'esac',
-    '',
-  ].join('\n'), { mode: 0o755 });
+  ]);
   return binaryPath;
 }
 

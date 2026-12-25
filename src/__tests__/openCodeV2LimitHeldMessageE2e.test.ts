@@ -49,7 +49,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { enDict } from '../i18n/en';
 import { assertOnceSaved, listBridgePrompts, openLimitsBoard, readPersistedState, restartCharnessWithState, type InstanceLaunch, type PersistedState } from './e2e/fallbackFlowKit';
 import { createFailingStateSave, stateSaveError, type FailingStateSave } from './e2e/failingStateSaveKit';
-import { readJsonLines, writeFakeClaudeLauncher } from './e2e/isolatedCharness';
+import { installFakeProgram } from './e2e/installFakeProgram';
+import { breakFakeClaude, readJsonLines, writeFakeClaudeLauncher } from './e2e/isolatedCharness';
 import { fakeClaudeExitFlushDelayFileName, fakeClaudeLogFileNames, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
 import { flowGroup, OpenCodeV2Flow, type FakeTurnError } from './openCodeE2e/openCodeV2FlowKit';
 import type { FallbackChainEntry } from '../utils/fallbackChain';
@@ -239,7 +240,7 @@ async function assertMoveToldFailed(topic: FlowTopic, run: () => void): Promise<
 
 /** The instance's `claude` exits at once, until the returned function brings the working one back. */
 function breakClaude(): () => void {
-  fs.writeFileSync(path.join(flow.getLayout().binDir, 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  breakFakeClaude(flow.getLayout());
   return () => writeFakeClaudeLauncher(flow.getLayout(), null);
 }
 
@@ -250,14 +251,13 @@ function breakNextClaudeWake(): () => void {
   const workingBin = path.join(binDir, 'claude-working');
   const failedLaunchMarks = [1, 2].map((launch) => path.join(binDir, `claude-failed-launch-${launch}`));
   fs.renameSync(claudeBin, workingBin);
-  fs.writeFileSync(claudeBin, [
+  installFakeProgram(claudeBin, [
     '#!/bin/sh',
     'case " $* " in *" --input-format "*)',
     ...failedLaunchMarks.map((mark) => `  if [ ! -e '${mark}' ]; then : > '${mark}'; exit 1; fi`),
     '  ;; esac',
     `exec '${workingBin}' "$@"`,
-    '',
-  ].join('\n'), { mode: 0o755 });
+  ]);
   return () => {
     writeFakeClaudeLauncher(flow.getLayout(), null);
   };
@@ -271,14 +271,13 @@ function holdNextClaudeWake(): { checkIsWaking: () => boolean; endWake: () => vo
   const wakingMark = path.join(binDir, 'claude-waking');
   const endMark = path.join(binDir, 'claude-wake-ended');
   fs.renameSync(claudeBin, workingBin);
-  fs.writeFileSync(claudeBin, [
+  installFakeProgram(claudeBin, [
     '#!/bin/sh',
     'case " $* " in *" --input-format "*)',
     `  : > '${wakingMark}'; while [ -d '${binDir}' ] && [ ! -e '${endMark}' ]; do sleep 0.1; done; exit 1 ;;`,
     'esac',
     `exec '${workingBin}' "$@"`,
-    '',
-  ].join('\n'), { mode: 0o755 });
+  ]);
   return {
     checkIsWaking: () => fs.existsSync(wakingMark),
     endWake: () => {

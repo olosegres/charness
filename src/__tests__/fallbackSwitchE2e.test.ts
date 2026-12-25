@@ -59,6 +59,7 @@ import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { fakeClaudeUsageWindowsFileName, getFlagValues, getLaunchSessionId, type FakeClaudeUsageWindows } from './jiraE2e/fakeClaudeContract';
 import {
+  breakFakeClaude,
   builtCliPath,
   countJsonStreamTurnEnds,
   createIsolatedInstanceLayout,
@@ -221,11 +222,6 @@ async function askTopicCAndAwaitTurnEnd(label: string, configDir: string | null)
   await getCharness().waitFor(`the message ${label} to reach the agent`, agentStartTimeoutMs, () => getAgentTurns(getLayout(), label).length === 1);
   assert.equal(getLaunchOfTurn(getLayout(), label, 0).claudeConfigDir, configDir, `${label}: the account`);
   await getCharness().waitFor(`the bot to read the end of the turn of ${label}`, replyTimeoutMs, () => countTurnEnds() > turnEndsBefore);
-}
-
-/** Every start of the fake agent fails from here, until the launcher is written again (`writeFakeClaudeLauncher`). */
-function breakClaude(): void {
-  fs.writeFileSync(path.join(getLayout().binDir, 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
 }
 
 /** A promise a test settles by hand: the fake Bot API holds a response until it opens. */
@@ -645,7 +641,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     const listOfferLabels = (message: FakeTelegramMessage): string[] => thirdTopic.getKeyboardLabels(message).flat().filter((label) => label.startsWith(offerButtonStart));
     const offer = await thirdTopic.waitForMessage('the limit notice with the switch offer', (message) => message.message_id > sentMessageId && listOfferLabels(message).length > 0);
     const offeredRung = listOfferLabels(offer)[0].slice(offerButtonStart.length);
-    breakClaude();
+    breakFakeClaude(getLayout());
     try {
       // The process that hit the limit is alive: the move restarts it, and it does not come back.
       await thirdTopic.tapAndAwaitAnswer(offer, thirdTopic.getKeyboardData(offer).flat()[0]);
@@ -677,7 +673,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
   it('with no limit wait, a pick of another account whose Claude does not start is told as failed, and so is «↩ Use the account for all topics»', async () => {
     const failedLineStart = (account: string): string => `${enDict['backendSwitch.failed'].split('{error}')[0].replace('{to}', `Claude «${account}»`)}Failed to start Claude stream session: `;
     const board = await openBoard(thirdTopic, thirdTopicThreadId);
-    breakClaude();
+    breakFakeClaude(getLayout());
     try {
       const answer = await thirdTopic.tapAndAwaitAnswer(board.message, board.rowData(takeoverAccount));
       assert.ok(answer.startsWith(failedLineStart(takeoverAccount)), `the tap is answered with the reason: ${answer}`);
@@ -688,7 +684,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     await askTopicCAndAwaitTurnEnd('LIM-14', getAccountConfigDir(getLayout(), takeoverAccount));
 
     const screen = await thirdTopic.openAccounts((message) => thirdTopic.getKeyboardData(message).flat().includes(accountFollowDefaultCallback));
-    breakClaude();
+    breakFakeClaude(getLayout());
     try {
       const answer = await thirdTopic.tapAndAwaitAnswer(screen, accountFollowDefaultCallback);
       assert.equal(answer, enDict['account.followSet'].replace('{name}', exhaustedAccountName).replace('{apply}', enDict['account.applied.inactive']), 'not «restarted under it»');

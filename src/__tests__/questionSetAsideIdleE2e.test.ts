@@ -42,6 +42,7 @@ import { enDict } from '../i18n/en';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { keyToString } from '../sessionKey';
 import {
+  breakFakeClaude,
   builtCliPath,
   createIsolatedInstanceLayout,
   exitOnSignal,
@@ -237,8 +238,7 @@ describe('The idle mark sets a waiting question aside instead of compacting, end
   });
 
   it('a tap on the question\'s button while Claude does not start says why, not that a message was lost: the question stays open with its buttons', async () => {
-    const claudeBin = path.join(getLayout().binDir, 'claude');
-    fs.writeFileSync(claudeBin, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    breakFakeClaude(getLayout());
     try {
       assert.equal(await topic.tapAndAwaitAnswer(question, `qs_${record.id}_0`), fakeAskQuestion.shortOptionLabel);
       await getCharness().waitFor('the failed start to be told', agentStartTimeoutMs, () => topic.listMessages().some((message) => message.text.includes(claudeNotStartedText)));

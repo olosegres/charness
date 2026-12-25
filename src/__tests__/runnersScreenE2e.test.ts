@@ -63,6 +63,7 @@ import { getPairCodeFields } from '../runners/pairCode';
 import { generateEd25519KeyPair } from '../runners/sshKeys';
 import { maxScreenTextChars } from '../utils/runnersScreenPlan';
 import { getRunnerHomePaths } from '../runnerUtility/runnerHome';
+import { installFakeProgram } from './e2e/installFakeProgram';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -581,10 +582,9 @@ describe('/runners end to end: built charness, fake Bot API, loopback sshd, a ru
   function makeRunnerPueueSlowToAnswerVersion(): () => void {
     const pueuePath = path.join(getRunnerHomePaths(link.runnerHome).binDir, 'pueue');
     const realPueue = fs.readlinkSync(pueuePath);
-    const swapPath = `${pueuePath}.swap`;
-    fs.writeFileSync(swapPath, `#!/bin/sh\nfor word in "$@"; do\n  if [ "$word" = --version ]; then exec sleep 30; fi\ndone\nexec ${realPueue} "$@"\n`, { mode: 0o755 });
-    fs.renameSync(swapPath, pueuePath);
+    installFakeProgram(pueuePath, ['#!/bin/sh', 'for word in "$@"; do', '  if [ "$word" = --version ]; then exec sleep 30; fi', 'done', `exec ${realPueue} "$@"`]);
     return () => {
+      const swapPath = `${pueuePath}.swap`;
       fs.symlinkSync(realPueue, swapPath);
       fs.renameSync(swapPath, pueuePath);
     };

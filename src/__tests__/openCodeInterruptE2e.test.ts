@@ -41,6 +41,7 @@ import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegr
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { FakeOpenCodeServer, writeFakeOpenCodeBinary } from './openCodeE2e/fakeOpenCodeServer';
 import {
+  breakFakeClaude,
   builtCliPath,
   createIsolatedInstanceLayout,
   exitOnSignal,
@@ -470,7 +471,7 @@ describe('/interrupt on an OpenCode topic end to end: built charness, fake Bot A
 
   it('a move to a Claude that does not start, over a message not posted yet: the topic says once that it did not reach the agent', async () => {
     const held = await holdMessageBeforePost(brokenMoveTopic);
-    fs.writeFileSync(path.join(getLayout().binDir, 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    breakFakeClaude(getLayout());
     try {
       const question = await moveToClaude(held.driver);
       await getCharness().waitFor('the move to be told as failed', claudeStartTimeoutMs, () => (held.driver.listMessages().find((message) => message.message_id === question.message_id)?.text ?? '').includes(enDict['backendSwitch.agentNotStarted']));
