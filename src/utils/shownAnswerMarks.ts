@@ -17,7 +17,7 @@ import type { AgentTextPosition, SavedShownAnswer, ShownAnswerMark, ShownAnswerM
 /** It holds the agent's words. */
 const markFileMode = 0o600;
 
-/** @description Which version of the bot runs, and which one ran before it; missing when that is not known. */
+/** @description Which version of the bot runs, and which one was noted last as run (a start notes its own only at its end); missing when not known. */
 export interface BotVersions {
   running: string | null;
   lastRun: string | undefined;
@@ -25,7 +25,7 @@ export interface BotVersions {
 
 /**
  * A bot of a version older than the file ran after it was written (the person had gone back to one): it knew nothing of the file, and the
- * topic went on without it. A file newer than the bot that reads it is no such case: the update that wrote it was taken back at once.
+ * topic went on without it. A file newer than the bot that reads it is no such case: this one knows it.
  */
 function checkIsOutlived(writtenBy: unknown, { running, lastRun }: BotVersions): boolean {
   if (typeof writtenBy !== 'string' || running === null || lastRun === undefined) return false;
@@ -60,7 +60,7 @@ export function loadShownAnswer(key: SessionKey, versions: BotVersions): SavedSh
     const saved: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     if (!checkIsRecord(saved)) return nothing;
     if (checkIsOutlived(saved.version, versions)) {
-      saveShownAnswer(key, nothing, versions.running);
+      saveShownAnswer(key, nothing, versions);
       return nothing;
     }
     const unsentTexts = Array.isArray(saved.unsentTexts) ? saved.unsentTexts.filter((text): text is string => typeof text === 'string') : [];
@@ -71,13 +71,17 @@ export function loadShownAnswer(key: SessionKey, versions: BotVersions): SavedSh
   }
 }
 
-/** A topic with nothing to keep has no file. Never throws: an answer is shown also when that cannot be saved. */
-export function saveShownAnswer(key: SessionKey, saved: SavedShownAnswer, version: string | null): void {
+/**
+ * A topic with nothing to keep has no file. Never throws: an answer is shown also when that cannot be saved.
+ * The file names the version noted by now, not the running one: a start cut short before its note is followed by one that finds the older
+ * version noted still, and would take its own file for one an older bot ran after.
+ */
+export function saveShownAnswer(key: SessionKey, saved: SavedShownAnswer, { running, lastRun }: BotVersions): void {
   const filePath = getMarkPath(key);
   try {
     if (!checkMayWriteAt(filePath)) return;
     if (saved.mark === null && saved.unsentTexts.length === 0) dataDirFs.rmSync(filePath, { force: true });
-    else writeJsonFileAtomically(filePath, { version, ...saved }, markFileMode);
+    else writeJsonFileAtomically(filePath, { version: lastRun ?? running, ...saved }, markFileMode);
   } catch (error) {
     console.error(`[shown] how far ${keyToString(key)} was shown its answer could not be saved:`, error instanceof Error ? error.message : error);
   }

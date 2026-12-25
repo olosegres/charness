@@ -18,7 +18,7 @@ import { createGroupOutputBacklog, landGroupOutput, startFinalGroupOutputAttempt
 import { addPendingOutput } from '../connectors/telegram/outputFlushPlan';
 import { splitMessage } from '../connectors/telegram/messageSplit';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
-import { getFunctionBody } from './botSource';
+import { botSource, getFunctionBody } from './botSource';
 import { getTestDataDir } from './testOwnedDirectory';
 
 const topic = 'topic';
@@ -249,7 +249,7 @@ describe('the file of a topic', () => {
 
   const versions: BotVersions = { running: '4.17.0', lastRun: '4.17.0' };
   const read = (seen = versions): SavedShownAnswer => loadShownAnswer(key, seen);
-  const write = (saved: SavedShownAnswer): void => saveShownAnswer(key, saved, versions.running);
+  const write = (saved: SavedShownAnswer, by = versions): void => saveShownAnswer(key, saved, by);
 
   it('is not gone by, now or later, when a bot of an older version ran after it was written: that one knew nothing of it', () => {
     const nothing: SavedShownAnswer = { mark: null, unsentTexts: [] };
@@ -259,11 +259,22 @@ describe('the file of a topic', () => {
       'the same version ran last': versions,
       'an update': { running: '4.18.0', lastRun: '4.17.0' },
       'written two versions ago': { running: '4.19.0', lastRun: '4.18.0' },
-      'the update that wrote it was taken back before it was noted as run': { running: '4.16.0', lastRun: '4.16.0' },
+      'back at an older version that knows the file, for the second start': { running: '4.16.0', lastRun: '4.16.0' },
       'not known what ran last': { running: '4.17.0', lastRun: undefined },
     })) assert.deepEqual(read(seen), saved, why);
     assert.deepEqual(read({ running: '4.17.0', lastRun: '4.16.0' }), nothing);
     assert.deepEqual(read(), nothing);
+  });
+
+  it('is gone by at the second start of an update that was not noted yet: the first one, cut short, wrote it', () => {
+    const update: BotVersions = { running: '4.18.0', lastRun: '4.17.0' };
+    const left: SavedShownAnswer = { mark: { position: getPosition(5), message: null }, unsentTexts: ['second', 'third'] };
+    write({ mark: null, unsentTexts: ['first', 'second', 'third'] });
+    assert.equal(read(update).unsentTexts.length, 3);
+    write(left, update);
+    assert.deepEqual(read(update), left);
+    write(left, { running: '4.18.0', lastRun: '4.18.0' });
+    assert.deepEqual(read(update).unsentTexts, [], 'once noted, an older version that ran since is seen');
   });
 
   it('is read back as written, for the owner only, and is gone once the topic has nothing to go on by', () => {
@@ -306,6 +317,7 @@ describe('the bot\'s half', () => {
 
   it('what ran before this bot is read before this one is noted', () => {
     assert.match(getFunctionBody('startBot'), /shownAnswerVersions\.lastRun = state\.getLastRunVersion\(\)\?\.version;[^]*reattachExistingSessions\(/);
+    assert.match(botSource, /save: \(key, saved\) => saveShownAnswer\(key, saved, \{ \.\.\.shownAnswerVersions, lastRun: state\.getLastRunVersion\(\)\?\.version \}\)/, 'a save names what is noted by then');
   });
 
   it('a deleted topic leaves no file', () => {

@@ -2191,7 +2191,7 @@ const shownAnswerVersions: BotVersions = { running: readVersionOrNull(path.resol
 const shownAnswers = createShownAnswers<SessionKey>({
   getKeyId: keyToString,
   load: (key) => loadShownAnswer(key, shownAnswerVersions),
-  save: (key, saved) => saveShownAnswer(key, saved, shownAnswerVersions.running),
+  save: (key, saved) => saveShownAnswer(key, saved, { ...shownAnswerVersions, lastRun: state.getLastRunVersion()?.version }),
 });
 
 /** @description What the bot before this one still had to send to the topic when it went away: shown first, before the agent is heard again. */
