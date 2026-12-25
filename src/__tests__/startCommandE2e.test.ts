@@ -110,6 +110,24 @@ async function waitForStatusLine(expected: RegExp): Promise<void> {
   await getCharness().waitFor(`the pinned status line to read ${expected}`, replyTimeoutMs, () => topic.listMessages().some((message) => expected.test(message.text)));
 }
 
+/** What the bot has sent to Telegram for the status line since the topic was bound: the pins (silent?) and the texts it was edited to. */
+function getStatusLineCalls(): { pins: boolean[]; edits: string[] } {
+  const [lineId] = fakeTelegram.listPinnedMessageIds();
+  const edits = fakeTelegram.listCalls('editMessageText').filter((call) => Number(call.payload.message_id) === lineId);
+  return {
+    pins: fakeTelegram.pinEvents.filter((event) => event.kind === 'pin').map((event) => event.isSilent),
+    edits: edits.map((call) => String(call.payload.text)),
+  };
+}
+
+/** The status line was pinned once, silently, and then edited exactly to these texts, one edit each: no extra pin, no repeated edit. */
+function assertStatusLineCalls(expectedEdits: readonly RegExp[]): void {
+  const { pins, edits } = getStatusLineCalls();
+  assert.deepEqual(pins, [true], 'one silent pin');
+  assert.equal(edits.length, expectedEdits.length, `the edits of the status line: ${edits.join(' | ')}`);
+  expectedEdits.forEach((expected, index) => assert.match(edits[index], expected));
+}
+
 /**
  * A command in, an agent out: `trigger` is what makes the bot start it; the topic hears the agent's ready notice, the fake CLI
  * logs exactly one new json-stream process, the topic's agent is `expectedAgentName` and the pinned status line says it runs.
@@ -206,14 +224,18 @@ describe('the start command end to end, and the former start phrases: built char
     assert.equal(speechEngine.requests.length, 1, 'the voice note went through the speech engine');
   });
 
-  it('`/claude` starts the topic\'s backend — json-stream by default — not the deprecated tmux one', async () => {
+  it('`/claude` starts the topic\'s backend — json-stream by default — not the deprecated tmux one; the status line takes one edit', async () => {
+    assertStatusLineCalls([]);
     await assertStartsAgent(() => topic.sendAndAwaitReply('/claude', 'ready in'), claudeJsonStreamAdapterName);
+    assertStatusLineCalls([claudeRunningLine]);
   });
 
   it('after `/quit` the word `claude` still starts nothing, and `/claude` starts the agent again', async () => {
     await topic.sendAndAwaitReply('/quit', 'stopped');
     await waitForStatusLine(claudeIdleLine);
     await assertStartsNoAgent(() => topic.sendAndAwaitReply('claude', getNoAgentHint()));
+    // By now a late second edit of the first start would have come too.
+    assertStatusLineCalls([claudeRunningLine, claudeIdleLine]);
     await assertStartsAgent(() => topic.sendAndAwaitReply('/claude', 'ready in'), claudeJsonStreamAdapterName);
   });
 
