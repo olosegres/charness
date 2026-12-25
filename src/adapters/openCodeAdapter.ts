@@ -899,7 +899,11 @@ export const criticalSseEventTypes = new Set<string>([
   'permission.asked',
 ]);
 
-/** Somebody waits for these: they are never given up for lack of room while it is not known whose they are. */
+/** The history that tells what a conversation missed is read this often before the bot goes on without it. */
+const missedTextsReadAttempts = 3;
+const missedTextsReadRetryMs = 1_000;
+
+/** Somebody waits for these: they are never given up while it is not known whose they are. */
 const waitedForSseEventTypes = new Set<string>(['question.asked', 'permission.asked']);
 
 /** What `session.created` / `session.updated` tell of a session shows whether another one started it. */
@@ -2182,8 +2186,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
           promptsHeldByCompaction: [],
           botCompactionSummaryMessageId: null,
           resumedAtMs: null,
-        textProgress: new OpenCodeTextProgress(),
-        isMissedTextTold: false,
+          textProgress: new OpenCodeTextProgress(),
+          isMissedTextTold: false,
           missedSummaryMessageId: null,
           wholeSummaryMessageId: null,
           unprovenSummaryParts: null,
@@ -4137,14 +4141,20 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   /**
    * @description Tell the topic what the agent wrote behind `shownPosition` while the bot was away (`openCodeShownText.ts`). The history is
    * read once the event stream is open, so nothing falls between the two; the conversation's events wait meanwhile and are told after it.
+   * One that cannot be read leaves what comes with the end of a text still being written.
    */
   private async tellMissedTexts(session: OpenCodeSession, shownPosition: AgentTextPosition): Promise<void> {
     await this.waitForGlobalStreamData();
-    const records = await this.readSessionMessages(session);
+    let records = await this.readSessionMessages(session);
+    for (let attempt = 2; attempt <= missedTextsReadAttempts && !Array.isArray(records); attempt += 1) {
+      await sleep(missedTextsReadRetryMs);
+      records = await this.readSessionMessages(session);
+    }
     const heldEvents = session.heldEvents ?? [];
     session.heldEvents = null;
     if (this.sessions.get(keyToString(session.key)) !== session) return;
     if (Array.isArray(records)) this.tellUnshownTexts(session, getUnshownOpenCodeTexts(records, shownPosition));
+    else session.textProgress.noteHistoryUnknown(shownPosition);
     for (const dispatchHeld of heldEvents) dispatchHeld();
   }
 

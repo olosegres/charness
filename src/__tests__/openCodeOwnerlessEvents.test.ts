@@ -36,6 +36,8 @@ let openQuestions: Array<Record<string, unknown>>;
 let openPermissions: Array<Record<string, unknown>>;
 /** How many reads of a session fail before the server answers. */
 let failingReads: number;
+/** How many reads of a conversation's messages fail before the server answers. */
+let failingHistoryReads: number;
 /** The stored messages of every conversation, oldest first. */
 let history: Array<Record<string, unknown>>;
 
@@ -65,6 +67,7 @@ beforeEach(() => {
   openQuestions = [];
   openPermissions = [];
   failingReads = 0;
+  failingHistoryReads = 0;
   history = [];
   adapter['pollSseStream'] = async (stream) => stream.noteFirstData();
   adapter['ensureServerForSession'] = (async () => {}) as OpenCodeAdapter['ensureServerForSession'];
@@ -82,7 +85,13 @@ beforeEach(() => {
     }
     if (url.startsWith('/question?')) return openQuestions;
     if (url.startsWith('/permission?')) return openPermissions;
-    if (url.includes('/message')) return history;
+    if (url.includes('/message')) {
+      if (failingHistoryReads > 0) {
+        failingHistoryReads -= 1;
+        throw new Error('the server does not answer');
+      }
+      return history;
+    }
     return {};
   }) as OpenCodeAdapter['apiRequest'];
   adapter.on('output', (key: SessionKey, text: string) => told.push(`${key.thread} text ${text}`));
@@ -263,6 +272,51 @@ describe('a sub-agent\'s question that came before its conversation was back', (
     await settle();
     await adapter.resumeSession(laterKey, folder, laterId, { isBotRestart: true });
     assert.deepEqual(getTold().slice(0, 2), ['2 text Missed words', '2 question que_1']);
+  });
+});
+
+describe('the words a conversation missed, when the server does not give its history', () => {
+  const position: AgentTextPosition = { sessionId: laterId, messageId: 'msg_1', partId: 'prt_1', length: 4 };
+  const sendPart = (partID: string, text: string, time: { start: number; end?: number }) =>
+    send('message.part.updated', laterId, { part: { id: partID, messageID: 'msg_1', sessionID: laterId, type: 'text', text, time } });
+  const sendDelta = (partID: string, delta: string) => send('message.part.delta', laterId, { messageID: 'msg_1', partID, field: 'text', delta });
+
+  /** Let the pauses between the reads go by until the conversation is back. */
+  async function comeBack(timers: { tick: (ms: number) => void }): Promise<void> {
+    let isBack = false;
+    void adapter.resumeSession(laterKey, folder, laterId, { isBotRestart: true }).then(() => { isBack = true; });
+    for (let turn = 0; turn < 20 && !isBack; turn += 1) {
+      await settle();
+      timers.tick(1_000);
+    }
+    assert.ok(isBack, 'the conversation is back');
+  }
+
+  beforeEach(() => {
+    adapter.setShownAnswers({ getPosition: () => position, passOver: () => {}, forget: () => {} });
+  });
+
+  it('are read again', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    failingHistoryReads = 1;
+    history = [{ info: { id: 'msg_1', role: 'assistant' }, parts: [{ id: 'prt_1', type: 'text', text: 'The whole answer', time: { start: 1, end: 2 } }] }];
+    await comeBack(context.mock.timers);
+    assert.deepEqual(getTold(), ['2 text whole answer']);
+  });
+
+  it('come with the end of the text, once: its deltas would leave a gap; a text begun meanwhile too, one that begins now streams', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    failingHistoryReads = Infinity;
+    await comeBack(context.mock.timers);
+    sendDelta('prt_1', 'swer');
+    sendPart('prt_1', 'The whole answer', { start: 1, end: 2 });
+    sendDelta('prt_2', 'half');
+    sendPart('prt_2', 'The other half', { start: 1, end: 2 });
+    sendPart('prt_3', '', { start: 3 });
+    sendDelta('prt_3', 'And this.');
+    send('session.idle', laterId);
+    await settle();
+    assert.deepEqual(getTold(), ['2 text whole answer', '2 text The other half', '2 text And this.']);
   });
 });
 
