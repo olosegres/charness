@@ -14551,21 +14551,26 @@ async function handleAlbumFile(
 ): Promise<void> {
   const groupKey = buildAlbumGroupKey(key, mediaGroupId);
 
-  // One gate for the whole album: a wake that fails for one item and works for the next would tell the person to send the album again
-  // and hand the agent the rest of it (TGC-99). It says one thing: the notice of a failed wake, without the guidance after it.
-  const isLetIn = await albumIntakeGate.check(groupKey, () => {
-    let isHintSent = false;
-    return checkFileIntakeGatePassed(key, async (text, extra) => {
-      if (isHintSent) return;
-      isHintSent = true;
-      await replyToThread(key, text, extra);
-    }, isFromTalker);
-  });
-  if (!isLetIn) return;
-
-  // The album waits for this file: one that downloads slower than the debounce would otherwise be left out of it (TGC-113).
-  const stopExpectingFile = albumCollector.expectItem(groupKey);
+  // The album is on its way from here, before a sleeping agent is woken for it: a stop of the bot meanwhile tells its topic (TGC-113).
+  let stopExpectingFile = albumCollector.expectItem(groupKey);
   try {
+    // One gate for the whole album: a wake that fails for one item and works for the next would tell the person to send the album again
+    // and hand the agent the rest of it (TGC-99). It says one thing: the notice of a failed wake, without the guidance after it.
+    const isLetIn = await albumIntakeGate.check(groupKey, () => {
+      let isHintSent = false;
+      return checkFileIntakeGatePassed(key, async (text, extra) => {
+        if (isHintSent) return;
+        isHintSent = true;
+        await replyToThread(key, text, extra);
+      }, isFromTalker);
+    });
+    if (!isLetIn) return;
+
+    // The album waits for this file: one that downloads slower than the debounce would otherwise be left out of it (TGC-113). Expected
+    // anew, so that the time a wake took is not taken off the time the file may take.
+    const stopExpectingWake = stopExpectingFile;
+    stopExpectingFile = albumCollector.expectItem(groupKey);
+    stopExpectingWake();
     const savedPath = await downloadIncomingFile(ctx, key, meta, async (text) => {
       if (albumCollector.checkShouldAnnounceOnce(groupKey)) {
         await replyToThread(key, text);

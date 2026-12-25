@@ -27,6 +27,7 @@
  *     message with the other files and the caption (TGC-113)
  *   → the bot stops while an album is still downloading: the person is told once to send it again, and no part of it reaches the agent,
  *     then or after the restart (TGC-113)
+ *   → the bot stops while an album is still waking a sleeping Claude, none of its files asked for yet: told once too (TGC-113)
  *   → `/quit` during the limit wait, with the message a request: nothing reads it any more, and the person is told
  *   → no other account: nothing is sent while the topic waits for the reset, nor by a restart; the resume takes the message along
  *
@@ -59,6 +60,7 @@ const claudeWakeErrorTopic = { threadId: 237, folder: 'ocv2-held-wake-error' };
 const openCodeWakeErrorTopic = { threadId: 239, folder: 'ocv2-held-wake-error-oc' };
 const claudeStopErrorTopic = { threadId: 241, folder: 'ocv2-held-stop-error' };
 const slowAlbumTopic = { threadId: 235, folder: 'ocv2-held-slow-album' };
+const wakingAlbumTopic = { threadId: 243, folder: 'ocv2-held-waking-album' };
 const limitBrokenTopic = { threadId: 227, folder: 'ocv2-held-limit-broken' };
 const quitTopic = { threadId: 223, folder: 'ocv2-held-quit' };
 const waitTopic = { threadId: 219, folder: 'ocv2-held-wait' };
@@ -81,7 +83,7 @@ const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
 const notTakenByStartLine = enDict['agent.queued_prompt_dropped'].replace('{label}', 'Claude Code (stream)');
 const flow = new OpenCodeV2Flow({
   prefix: 'charness-ocv2held-',
-  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, albumTopic, claudeWakeErrorTopic, openCodeWakeErrorTopic, claudeStopErrorTopic, slowAlbumTopic, limitBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
+  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, albumTopic, claudeWakeErrorTopic, openCodeWakeErrorTopic, claudeStopErrorTopic, slowAlbumTopic, wakingAlbumTopic, limitBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
   models: [usedUpModel, nextModel],
 });
 
@@ -190,6 +192,31 @@ function breakNextClaudeWake(): () => void {
   ].join('\n'), { mode: 0o755 });
   return () => {
     writeFakeClaudeLauncher(flow.getLayout(), null);
+  };
+}
+
+/** The next start of a conversation hangs: `checkIsWaking` says that it began, `endWake` ends it unstarted and brings the working `claude` back. */
+function holdNextClaudeWake(): { checkIsWaking: () => boolean; endWake: () => void } {
+  const { binDir } = flow.getLayout();
+  const claudeBin = writeFakeClaudeLauncher(flow.getLayout(), null);
+  const workingBin = path.join(binDir, 'claude-working');
+  const wakingMark = path.join(binDir, 'claude-waking');
+  const endMark = path.join(binDir, 'claude-wake-ended');
+  fs.renameSync(claudeBin, workingBin);
+  fs.writeFileSync(claudeBin, [
+    '#!/bin/sh',
+    'case " $* " in *" --input-format "*)',
+    `  : > '${wakingMark}'; while [ -d '${binDir}' ] && [ ! -e '${endMark}' ]; do sleep 0.1; done; exit 1 ;;`,
+    'esac',
+    `exec '${workingBin}' "$@"`,
+    '',
+  ].join('\n'), { mode: 0o755 });
+  return {
+    checkIsWaking: () => fs.existsSync(wakingMark),
+    endWake: () => {
+      fs.writeFileSync(endMark, '');
+      writeFakeClaudeLauncher(flow.getLayout(), null);
+    },
   };
 }
 
@@ -554,6 +581,34 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     flow.fakeTelegram.pushOperatorMessage(threadId, 'ALBUM-5 go on');
     await flow.waitFor('the next text to reach the agent', () => flow.listPrompts().some((prompt) => prompt.text.includes('ALBUM-5')));
     assert.deepEqual(flow.listPrompts().map((prompt) => prompt.text).filter((text) => text.includes('album-cut') || text.includes('ALBUM-4')), []);
+    assert.equal(countTold(), 1);
+  });
+
+  it('the bot stops while an album is still waking a sleeping Claude: told once, and no part of it reaches the agent after the restart', async () => {
+    const { threadId, folder } = wakingAlbumTopic;
+    const driver = flow.createDriver(threadId);
+    await driver.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
+    await driver.sendAndAwaitReply('/claude', 'ready in');
+    await driver.sendAndAwaitReply('/sleep', enDict['sleep.resultTitleText']);
+    const { checkIsWaking, endWake } = holdNextClaudeWake();
+    try {
+      for (const index of [1, 2, 3]) {
+        const fileId = `album-waking-${index}`;
+        flow.fakeTelegram.registerFile(fileId, Buffer.alloc(64, index));
+        flow.fakeTelegram.pushOperatorFile(threadId, 'photo', fileId, { mediaGroupId: 'album-waking', ...(index === 1 ? { caption: 'ALBUM-7 the three screens' } : {}) });
+      }
+      await flow.getCharness().waitFor('the wake to begin', claudeStartTimeoutMs, checkIsWaking);
+      await flow.getCharness().stop();
+    } finally {
+      endWake();
+    }
+    const countTold = () => driver.listMessages().filter((message) => message.text === enDict['file.albumLostByStop']).length;
+    assert.equal(countTold(), 1, driver.listMessages().map((message) => message.text).join('\n---\n'));
+
+    await flow.boot();
+    flow.fakeTelegram.pushOperatorMessage(threadId, 'ALBUM-8 [fake:answer] go on');
+    await flow.getCharness().waitFor('the next text to reach the agent', claudeStartTimeoutMs, () => readClaudePrompts().some((text) => text.includes('ALBUM-8')));
+    assert.deepEqual(readClaudePrompts().filter((text) => text.includes('album-waking') || text.includes('ALBUM-7')), []);
     assert.equal(countTold(), 1);
   });
 

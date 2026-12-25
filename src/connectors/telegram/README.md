@@ -217,7 +217,8 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   updates run one by one, so its files download one after another, and a slow one used to split the album. One file holds it for 5 minutes at
   most; what arrives after that is handed over as a prompt of its own. An item whose file cannot be saved still gives the album its caption,
   reply quote and forwarded mark (`fileIntake.ts` `getAlbumPrompt`); with no file saved nothing is handed over. The album is in memory until then: it holds an automatic update back
-  (`getIdleVerdict`, `isAlbumArriving`), and a stop of the bot tells its topic to send it again (`gracefulShutdown`'s `tellLostInput`).
+  (`getIdleVerdict`, `isAlbumArriving`), and a stop of the bot tells its topic to send it again (`gracefulShutdown`'s `tellLostInput`)
+  — from its first file on, the wake of a sleeping agent included.
 - **Message context** (`inbound.ts` `getTelegramMessageContext`, folded by `utils/messageContext.ts`): ONE reader
   turns how a message arrived into the block that leads its prompt — the reply quote (`[Replying to an earlier
   message · from: …]`, `utils/replyQuote.ts`), then, for a FORWARDED message (`forward_origin`: user, hidden user, chat or
