@@ -51,7 +51,7 @@ import {
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
 import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
-import { waitForShownAnswerNoted } from './e2e/shownAnswerFile';
+import { getShownAnswerPath, waitForShownAnswerNoted } from './e2e/shownAnswerFile';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { defaultLocale, runWithLocale, t } from '../i18n';
 import { renderAgentHtml } from '../connectors/telegram/renderAgentHtml';
@@ -303,6 +303,9 @@ describe('An OpenCode server that goes down, end to end: built charness, fake Bo
     await answerDriver.waitForMessage('the first words', (message) => message.text.includes(shown));
     await waitForShownAnswerNoted(getCharness(), getLayout(), answerTopicKey, 'msg_answer_3', shown);
     await getCharness().kill();
+    // What a kill in the middle of a save leaves (`leftTempFiles.test.ts`).
+    const leftCopies = [`${getShownAnswerPath(getLayout(), answerTopicKey)}.4242.tmp`, path.join(getLayout().dataDir, '.state.json.tmp-4242-1700000000000-a1b2c3')];
+    for (const leftCopy of leftCopies) fs.writeFileSync(leftCopy, shown);
     fakeOpenCode.streamText(sessionId, 'msg_answer_3', 'prt_answer_3', 'and the lexer.');
     fakeOpenCode.endText(sessionId, 'msg_answer_3', 'prt_answer_3', 'tool-calls');
     fakeOpenCode.beginText(sessionId, 'msg_answer_3b', 'prt_answer_3b');
@@ -312,6 +315,7 @@ describe('An OpenCode server that goes down, end to end: built charness, fake Bo
 
     await comeBack();
     await answerDriver.waitForMessage('the answer that came whole', (message) => message.text.includes('Both are fine.'));
+    assert.deepEqual(leftCopies.filter((leftCopy) => fs.existsSync(leftCopy)), [], 'the start removed them');
     await getCharness().stop();
     await comeBack();
     await settleTopic(answerDriver);

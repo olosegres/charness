@@ -258,6 +258,7 @@ import { createBotApiHttpAgent, createBotApiHttpsAgent, wireBotApiClient } from 
 import { getPersistedConversations, getUnservedStateError } from './platform/unservedStateGuard';
 import { buildJiraContextPreamble } from './connectors/jira/contextPreamble';
 import { postToIdleSession, postToSession, registerPostWaitWindows, type PostToSessionDeps } from './postToSession';
+import { clearLeftTempFiles } from './utils/leftTempFiles';
 import { getLimitResumeMessage, getTextWithHeldPrompts, type LimitResumeMessage } from './utils/limitHeldPrompts';
 import { waitForAdoptedReplay } from './utils/adoptReplayGate';
 import { createTopicRequestSettler } from './requests/topicRequestSettle';
@@ -20410,6 +20411,7 @@ export async function startBot(): Promise<void> {
     pollIntervalMs: ENV.testTimings.limitNoteEnginePollMs,
   });
   getMidTurnInbox().clearAll();
+  clearLeftTempFiles(getDataDir());
   warmTodoProjects();
 
   // Snapshot the persisted transient status-frame ids (S2) NOW, before reattach
