@@ -738,12 +738,16 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
 - **One `/global/event` stream for the whole server**, opened with the first active session anywhere and closed
   with the last. The per-folder `/event?directory=` it replaced goes silent for an aged sole subscriber (only
   `server.heartbeat` keeps flowing), so the stall watchdog never trips and the topic hangs.
-- **Owner resolution.** An event routes by `sessionID` (direct, else child→parent lineage — sub-agents run in
-  CHILD sessions); when both miss it falls back to the envelope's directory (the sole active session there, or,
-  when two topics share a folder, only a genuine lineage ancestor, else a LOUD drop — never a guess). Events
-  for directories the bot does not own drop cheaply. Lineage is recorded from ANY event exposing `parentID`
-  and refreshed on use. `question.asked` / `permission.asked` are CRITICAL: an unroutable one is logged, never
-  swallowed (the old silent drop looked like a hung topic).
+- **Owner resolution** (`dispatchToOwner`). An event routes by `sessionID`: a topic's own session, else the nearest one above it (sub-agents run
+  in CHILD sessions). Never by its folder: two topics, and a person's own OpenCode on the bot's server, may share one (TGC-127). Lineage is
+  recorded from ANY event exposing `parentID` and refreshed on use.
+- **An event no topic is known to hold** (`openCodeOwnerlessEvents.ts`) waits, in its order, instead of being guessed or lost. The server is
+  asked once who started the session (`GET /session/:id` → `parentID`, up the chain): a topic's sub-agent, and the events go there; nobody's, and
+  they are dropped (`question.asked` / `permission.asked` and the text events with a log line). At a boot the bot names the conversations it is
+  about to take up (`setAwaitedSessions`), one after the other on the ONE stream: what comes for one that is not back waits for it, behind
+  the read of its missed words. At most 5 000 events are held; the oldest give way, a question or a permission never.
+- **What was asked while nobody listened** is read at every resume: the open question of the conversation or of a sub-agent of it
+  (`GET /question`), and the open permissions (`GET /permission`), which are given.
 - **Busy queue and provider retry.** A healthy busy turn keeps new `prompt_async` messages queued. A
   provider-managed `session.status=retry` is the exception: the next prompt ABORTS the old provider wait and
   posts with the current `/model` (a model switch + `continue` would otherwise sit unread behind the old

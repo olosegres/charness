@@ -140,8 +140,7 @@ export function checkShouldLogDrop(
  * an equal id — a *direct* match is handled separately in `getEventOwnerKey` so
  * it always wins over descent. Exported (besides the routing internals) for the
  * adapter's busy tracking, which must verify a STRICT descendant before
- * recording a busy child — a dir-fallback-routed foreign sibling must never
- * count.
+ * recording a busy child — a foreign session must never count.
  */
 export function getLineageDepthToAncestor(
   eventSessionId: string,
@@ -166,6 +165,13 @@ export function getLineageDepthToAncestor(
   }
 
   return null;
+}
+
+/** @description The session and those above it, the nearest first; a corrupt cyclic chain ends where it would repeat. */
+export function getSessionChain(sessionId: string, childToParent: ReadonlyMap<string, string>): string[] {
+  const chain = new Set<string>();
+  for (let current: string | undefined = sessionId; current !== undefined && !chain.has(current); current = childToParent.get(current)) chain.add(current);
+  return [...chain];
 }
 
 /**
@@ -247,45 +253,4 @@ export function touchLineageOnUse(
     if (parentSessionId === ancestorSessionId) return;
     currentSessionId = parentSessionId;
   }
-}
-
-/**
- * @description Resolve an event's owner by DIRECTORY when id/lineage resolution
- * has already failed — the SSE-routing fallback. On the single `/global/event`
- * stream every session event is tagged with its owning folder, so an event
- * provably belongs to one of the threads bound to THAT folder, even when the
- * per-session lineage map briefly disagrees (the child's `parentID` link was
- * evicted or not yet recorded). Pure: the caller passes the directory's ACTIVE
- * bound sessions, so it is unit-testable without a live server.
- *
- * Decision rule (never guess a topic — a wrong topic is worse than a logged
- * drop):
- *   - exactly ONE active session in the directory → it owns the event;
- *   - more than one → disambiguate ONLY via in-memory lineage: route to the one
- *     active session that is a lineage ancestor of `eventSessionId`. If zero or
- *     several active sessions are ancestors → ambiguous → `null`;
- *   - zero active sessions → `null`.
- *
- * @returns the owning thread's `keyStr`, or `null` when it cannot be resolved
- *   unambiguously (the caller then loud-drops).
- */
-export function resolveOwnerByDirectoryFallback(
-  eventSessionId: string,
-  directoryActiveSessions: readonly BoundSessionRef[],
-  childToParent: ReadonlyMap<string, string>,
-): string | null {
-  if (directoryActiveSessions.length === 0) return null;
-  if (directoryActiveSessions.length === 1) return directoryActiveSessions[0].keyStr;
-
-  // >1 active in the same folder (two topics on one project): only route when
-  // exactly one of them is a genuine lineage ancestor of the event's session.
-  let ancestorOwnerKey: string | null = null;
-  for (const bound of directoryActiveSessions) {
-    if (bound.sessionId === eventSessionId) return bound.keyStr;
-    if (getLineageDepthToAncestor(eventSessionId, bound.sessionId, childToParent) !== null) {
-      if (ancestorOwnerKey !== null) return null; // two ancestors → ambiguous
-      ancestorOwnerKey = bound.keyStr;
-    }
-  }
-  return ancestorOwnerKey;
 }

@@ -26,17 +26,17 @@ import {
   checkShouldLogDrop,
   getEventOwnerKey,
   getLineageDepthToAncestor,
-  resolveOwnerByDirectoryFallback as resolveOwnerByDirectoryFallbackPure,
   touchLineageOnUse,
   updateSessionLineage,
   type BoundSessionRef,
 } from '../openCodeSessionRouting';
+import { OpenCodeOwnerlessEvents } from '../openCodeOwnerlessEvents';
 import { getUnshownOpenCodeTexts, OpenCodeTextProgress, type UnshownText } from '../openCodeShownText';
 import { getShownPositionAtRestart, missedTextsMax, noteConversationFollowed, type AgentTextPosition, type ShownAnswersOfTopic } from '../utils/shownAnswers';
 import { t, runWithLocale, defaultLocale } from '../i18n';
 import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
-import { getOpenQuestionForSession } from '../openCodeOpenQuestion';
+import { getOpenQuestionForSession, listAskingSessionIds } from '../openCodeOpenQuestion';
 import { buildOpenCodeSchedulerMcpRegistration, schedulerMcpServerName } from '../scheduler/injection';
 import {
   checkIsMidTurnAnswerReminderDue,
@@ -394,6 +394,8 @@ export interface OpenCodeSession {
 
 interface OpenCodeApiSession {
   id: string;
+  /** Set for a sub-agent's session: the one that started it. */
+  parentID?: string;
   slug?: string;
   title?: string;
   time?: {
@@ -884,8 +886,8 @@ const foreignBusyIgnoredLogType = 'busy-ignored';
  * `question.asked` / `permission.asked` are here so an unrouted one is LOGGED
  * (the user's question vanishing silently was the worst failure mode): they DO
  * carry a real top-level `sessionID` in the current OpenCode build (verified
- * live 2026-06-08), so they resolve like any other event — by sessionID, with a
- * directory fallback — and a genuine miss is loud, never a no-op.
+ * live 2026-06-08), so they resolve like any other event, and a genuine miss is
+ * loud, never a no-op.
  */
 export const criticalSseEventTypes = new Set<string>([
   'message.part.updated',
@@ -896,6 +898,12 @@ export const criticalSseEventTypes = new Set<string>([
   'question.asked',
   'permission.asked',
 ]);
+
+/** Somebody waits for these: they are never given up for lack of room while it is not known whose they are. */
+const waitedForSseEventTypes = new Set<string>(['question.asked', 'permission.asked']);
+
+/** What `session.created` / `session.updated` tell of a session shows whether another one started it. */
+const sessionInfoSseEventTypes = new Set<string>(['session.created', 'session.updated']);
 
 /**
  * Event types the dispatcher intentionally ignores WITHOUT a stdout log. On the
@@ -1089,7 +1097,7 @@ export interface OpenCodeBusyTracking {
  * drives `isBusy`; a lineage-VERIFIED descendant's (sub-agent child session's)
  * status maintains `busyChildSessionIds` — a child going idle must NOT clear
  * the parent's `isBusy`. A foreign non-descendant id (e.g. a wedged sibling
- * top-level session routed in via the directory fallback) is never recorded:
+ * top-level session) is never recorded:
  * its busy=true is ignored — recording it would pin the thread busy forever,
  * since a wedged session never goes idle (live incident 2026-06-10) — while
  * its busy=false still deletes, self-healing ids that slipped in before
@@ -1124,6 +1132,15 @@ export function applyOpenCodeStatusEvent(
  * stream uses its own long-lived connection without this timeout.
  */
 const apiRequestTimeoutMs = 30_000;
+
+const notFoundStatus = 404;
+
+/** The server answered a call with an error status. */
+class OpenCodeApiStatusError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
 
 /** Cache for available models from OpenCode CLI */
 let cachedModels: string[] | null = null;
@@ -1619,6 +1636,19 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    */
   private sessionLineage: Map<string, string> = new Map();
 
+  /** Events of sessions no topic is known to hold: kept until the server or the boot tells whose they are. */
+  private readonly ownerlessEvents = new OpenCodeOwnerlessEvents<OpenCodeSseEvent>({
+    childToParent: this.sessionLineage,
+    noteParent: (childId, parentId) => this.recordSessionLineageLink(childId, parentId),
+    readParentId: (sessionId) => this.readParentSessionId(sessionId),
+    checkHasOwner: (sessionId) => this.resolveEventOwnerKey(sessionId) !== null,
+    dispatch: (event) => this.dispatchToOwner(event),
+    noteDropped: (sessionId, event) => {
+      // Throttled per (event type, session): an orphaned session's delta firehose would flood the log (B19).
+      if (criticalSseEventTypes.has(event.type)) this.logSseDropOncePerWindow(event.type, sessionId);
+    },
+  });
+
   /**
    * Last diag-log timestamp per `"<eventType>|<eventSessionId>"`, so a flood of
    * dropped events for an orphaned session logs at most once per
@@ -2074,7 +2104,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => '');
-      throw new Error(`OpenCode API ${method} ${urlPath} failed: ${response.status} ${getOpenCodeErrorMessage(errorText)}`);
+      throw new OpenCodeApiStatusError(response.status, `OpenCode API ${method} ${urlPath} failed: ${response.status} ${getOpenCodeErrorMessage(errorText)}`);
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -4050,6 +4080,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       // notice. Session + SSE are live here.
       this.emit('started', key);
       this.takeUpBotCompaction(session);
+      // What came for the conversation before it was back, ahead of what comes from here on.
+      this.ownerlessEvents.settle();
+      void this.approveOpenPermissions(session);
       if (shownPosition !== null) await this.tellMissedTexts(session, shownPosition);
 
       // History is only a fallback for context that predates this attachment.
@@ -4063,7 +4096,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       // path that auto-unsticks a wedged topic after a hot rebuild — passes it
       // false. Awaited so the buttons re-post before model resolution; it
       // never throws (best-effort inside).
-      await this.restoreOpenQuestion(key, apiSession.id, workDir);
+      await this.restoreOpenQuestion(session);
 
       // Post the short last-N-turn context block so a resume shows where the
       // conversation left off (parity with Claude — OpenCode has no flood, but
@@ -4994,17 +5027,13 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   }
 
   /**
-   * @description Route a single raw SSE `data:` line from the global stream
-   * (plan 2026-06-17). The JSON is parsed ONCE here, the owning session is
-   * resolved from its sessionID/lineage (with an envelope-directory fallback),
-   * and the event is dispatched to that session. The owning project instance
-   * comes from the event ENVELOPE'S `directory` field — `/global/event` tags
-   * every session event with it — so instance-local replies
-   * (questions/permissions) target the right instance.
+   * @description Route a single raw SSE `data:` line from the global stream: parsed ONCE, handed to the topic that holds its session, by the
+   * session's id or by who started it. One no topic is known to hold waits until that is found out (`openCodeOwnerlessEvents.ts`): the folder
+   * is no proof, two topics and a person's own OpenCode may share it. The envelope's `directory` tells the project instance the replies to
+   * questions and permissions go to.
    *
-   * Also the entry the SSE unit tests drive (a session injected into the map +
-   * synthesized payload-wrapped envelope), so the real parse→route→dispatch
-   * path is exercised end to end.
+   * Also the entry the SSE unit tests drive (a session injected into the map + synthesized payload-wrapped envelope), so the real
+   * parse→route→dispatch path is exercised end to end.
    */
   private routeSseData(dataStr: string): void {
     let parsed: unknown;
@@ -5017,98 +5046,50 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const event = normaliseOpenCodeSseEvent(parsed);
     if (!event) return;
 
-    const ownerKeyStr = this.resolveSseEventOwner(event);
-    if (ownerKeyStr === undefined) return;
+    this.trackSessionLineage(event);
 
-    if (ownerKeyStr === null) {
-      // Session-less event (server.connected / heartbeat) — no owner to look up.
+    // Server-wide by design: there is no owner to look up.
+    if (event.type === 'server.connected' || event.type === 'server.heartbeat') {
       this.dispatchSessionLessEvent(event);
       return;
     }
-
-    const ownerSession = this.sessions.get(ownerKeyStr);
-    if (!ownerSession?.isActive) return;
-    // The owning project instance is the envelope's `directory` (session-less
-    // events have none and need none) — used for instance-scoped replies.
-    this.dispatchSseEvent(ownerSession.key, event, event.directory);
+    const sessionId = this.getSessionIdFromEvent(event);
+    if (!sessionId) {
+      console.warn(`[OpenCode] dropping ${event.type} without sessionID`);
+      if (criticalSseEventTypes.has(event.type)) this.logSseDropOncePerWindow(event.type, '<no-session-id>');
+      return;
+    }
+    if (this.dispatchToOwner(event) || ignoredSseEventTypes.has(event.type)) return;
+    this.ownerlessEvents.take({ sessionId, event, isKept: waitedForSseEventTypes.has(event.type) });
   }
 
   /**
-   * @description Resolve which thread (if any) should process `event`, applying
-   * the single-owner invariant (B20) and recording subagent lineage. Owner
-   * resolution is by sessionID (direct id, else lineage ancestor) with a
-   * DIRECTORY fallback off the event ENVELOPE'S `directory` when both miss
-   * (plan 2026-06-17). Returns:
-   *   - the owning thread's serialised key for a per-session event;
-   *   - `null` for a session-less event (`server.connected`/`heartbeat`) that
-   *     every reader handles directly;
-   *   - `undefined` to signal "do not dispatch" (missing sessionID, or no bound
-   *     thread owns the session — a genuine drop, loud-logged for every critical
-   *     type incl. question/permission, so a routable event is never a no-op).
-   *     Events for directories the bot does not own (the user's by-hand opencode
-   *     in other folders, now visible on the global stream) drop here cheaply.
+   * @description Hand an event to the ONE topic whose conversation it belongs to (B20): the session's own, else the nearest one above it.
+   * `false` when no topic is known to hold it. The links walked are refreshed, so an actively-routing child is never the one forgotten.
    */
-  private resolveSseEventOwner(event: OpenCodeSseEvent): string | null | undefined {
-    const eventType = event.type;
+  private dispatchToOwner(event: OpenCodeSseEvent): boolean {
+    const sessionId = this.getSessionIdFromEvent(event);
+    const ownerKeyStr = sessionId === null ? null : this.resolveEventOwnerKey(sessionId, { refreshLineageOnUse: true });
+    const ownerSession = ownerKeyStr === null ? undefined : this.sessions.get(ownerKeyStr);
+    if (!ownerSession) return false;
+    // The owning project instance is the envelope's `directory`, used for instance-scoped replies.
+    this.dispatchSseEvent(ownerSession.key, event, event.directory);
+    return true;
+  }
 
-    // OpenCode runs subagents in CHILD sessions; their events carry the child
-    // sessionID, not the bound parent's. The child→parent link must be known
-    // BEFORE the child's first routed event or that event drops "no owner".
-    // `session.updated` is no longer the ONLY source — record from ANY event
-    // whose properties expose `parentID` (S2 lineage durability), capturing it
-    // BEFORE the session-id gate below so descendant events route to the owner.
-    this.trackSessionLineage(event.properties);
-
-    // Session-less events are server-wide by design; they have no owner to
-    // resolve and are processed directly by the dispatch switch.
-    if (eventType === 'server.connected' || eventType === 'server.heartbeat') {
-      return null;
+  /** The session that started this one, as the server tells; `null` for none, and when the server has no such session. */
+  private async readParentSessionId(sessionId: string): Promise<string | null> {
+    try {
+      const session = await this.apiRequest<OpenCodeApiSession>('GET', `/session/${sessionId}`);
+      return session.parentID ?? null;
+    } catch (e) {
+      if (e instanceof OpenCodeApiStatusError && e.status === notFoundStatus) return null;
+      throw e;
     }
+  }
 
-    const eventSessionId = this.getSessionIdFromEvent(event);
-    if (!eventSessionId) {
-      console.warn(`[OpenCode] dropping ${eventType} without sessionID`);
-      if (criticalSseEventTypes.has(eventType)) {
-        this.logSseDropOncePerWindow(eventType, '<no-session-id>');
-      }
-      return undefined;
-    }
-
-    // Single-owner delivery (B20): resolve the ONE thread that owns
-    // `eventSessionId` (direct id match, else nearest lineage ancestor). A
-    // false lineage link or a duplicated session id must never emit the same
-    // answer to two topics. On success, refresh the lineage links walked so an
-    // actively-routing child is never the eviction victim (S2 durability).
-    const ownerKeyStr = this.resolveEventOwnerKey(eventSessionId, { refreshLineageOnUse: true });
-    if (ownerKeyStr !== null) return ownerKeyStr;
-
-    // Id/lineage resolution failed. Before dropping, fall back to the event
-    // ENVELOPE'S DIRECTORY (plan 2026-06-17): `/global/event` tags every session
-    // event with its owning folder, so the event provably belongs to a thread
-    // bound to THAT folder even when the per-session lineage map briefly
-    // disagrees (link evicted / not yet recorded). The fallback also drops an
-    // event for a directory the bot does not own (the user's by-hand opencode in
-    // another folder): no active bound session there → `null` → cheap drop. SYNC
-    // only — no HTTP on the per-event hot path; the decision uses in-memory state.
-    const eventDirectory = event.directory;
-    const fallbackOwnerKeyStr = eventDirectory !== undefined
-      ? this.resolveOwnerByDirectoryFallback(eventSessionId, eventDirectory)
-      : null;
-    if (fallbackOwnerKeyStr !== null) {
-      appendDiagLog(
-        `sse dir-fallback ${eventType} es=${eventSessionId} dir=${eventDirectory} -> ${fallbackOwnerKeyStr}`,
-      );
-      return fallbackOwnerKeyStr;
-    }
-
-    // A genuine loss is "no thread owns this event at all". Throttle the log
-    // per (eventType, eventSessionId) — an orphaned session's delta firehose
-    // would otherwise flood the diag file (B19). question/permission are now
-    // critical, so a vanished question is LOUD, never silent (S1).
-    if (criticalSseEventTypes.has(eventType)) {
-      this.logSseDropOncePerWindow(eventType, eventSessionId);
-    }
-    return undefined;
+  setAwaitedSessions(sessionIds: readonly string[]): void {
+    this.ownerlessEvents.setAwaited(sessionIds);
   }
 
   /**
@@ -5145,7 +5126,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     if (session && isSubagentEvent) {
       appendDiagLog(`sse route-descendant ${eventType} es=${eventSessionId} -> ${session.sessionId}`);
     }
-    if (session?.isActive && !isSubagentEvent && this.holdEvent(session, event, directory)) return;
+    // A sub-agent's question comes behind the missed words of the conversation, as its own does.
+    const isHeldWithConversation = !isSubagentEvent || (eventType === 'question.asked' && session?.heldEvents);
+    if (session?.isActive && isHeldWithConversation && this.holdEvent(session, event, directory)) return;
 
     switch (eventType) {
       case 'message.part.updated':
@@ -5310,8 +5293,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * {@link updateSessionLineage}; the map is bounded by
    * `maxTrackedSessionLineageEntries`.
    */
-  private trackSessionLineage(properties: Record<string, unknown>): void {
+  private trackSessionLineage({ type, properties }: OpenCodeSseEvent): void {
     const info = properties.info as OpenCodeSessionUpdatedInfo | undefined;
+    if (info?.id && !info.parentID && sessionInfoSseEventTypes.has(type)) this.ownerlessEvents.noteRoot(info.id);
     // `session.updated` shape: info.id is the CHILD, info.parentID its parent.
     this.recordSessionLineageLink(info?.id, info?.parentID);
 
@@ -5428,27 +5412,6 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       if (session.isActive) boundSessions.push({ keyStr, sessionId: session.sessionId });
     }
     return boundSessions;
-  }
-
-  /**
-   * @description Directory fallback (plan 2026-06-17): resolve an owner from the
-   * event envelope's `directory` when id/lineage resolution already failed.
-   * `/global/event` tags every session event with its owning folder, so an event
-   * provably belongs to a thread bound to that folder — and an event for a
-   * directory with no active bound session (the user's by-hand opencode
-   * elsewhere) resolves to `null` and is dropped. SYNC — uses only in-memory
-   * session state, NEVER an HTTP call on the per-event hot path. Delegates the
-   * decision to the pure {@link resolveOwnerByDirectoryFallbackPure}; the wiring
-   * here is just selecting the directory's active sessions.
-   */
-  private resolveOwnerByDirectoryFallback(eventSessionId: string, directory: string): string | null {
-    const directoryActiveSessions: BoundSessionRef[] = [];
-    for (const [keyStr, session] of this.sessions) {
-      if (session.isActive && session.workDir === directory) {
-        directoryActiveSessions.push({ keyStr, sessionId: session.sessionId });
-      }
-    }
-    return resolveOwnerByDirectoryFallbackPure(eventSessionId, directoryActiveSessions, this.sessionLineage);
   }
 
   /**
@@ -6293,7 +6256,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * lineage-verified child
    * (sub-agent) status maintains {@link OpenCodeSession.busyChildSessionIds}
    * so a new prompt never aborts a running sub-agent. A foreign non-descendant
-   * session's busy=true (dir-fallback-routed wedged sibling) is ignored —
+   * session's busy=true (a wedged sibling) is ignored —
    * see {@link applyOpenCodeStatusEvent}.
    */
   private handleSessionStatus(
@@ -6524,6 +6487,43 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   }
 
   /**
+   * @description Give the permissions the conversation and its sub-agents ask for since before the bot was back: nobody announces them again, and
+   * the turn would wait for ever. Never throws.
+   */
+  private async approveOpenPermissions(session: OpenCodeSession): Promise<void> {
+    try {
+      const permissions = await this.apiRequest<unknown>('GET', buildDirectoryScopedPath('/permission', session.workDir));
+      if (!Array.isArray(permissions)) return;
+      for (const permission of permissions) {
+        if (!checkIsRecord(permission) || typeof permission.sessionID !== 'string') continue;
+        await this.ownerlessEvents.learnAncestors(permission.sessionID);
+        if (this.checkIsOfConversation(permission.sessionID, session)) this.handlePermissionAsked(session.key, permission, session.workDir);
+      }
+    } catch (e) {
+      console.warn(`[OpenCode] the open permissions of ${keyToString(session.key)} could not be read:`, e instanceof Error ? e.message : e);
+    }
+  }
+
+  /** Is the session this topic's own or a sub-agent's of it, and does the topic still hold it? */
+  private checkIsOfConversation(sessionId: string, session: OpenCodeSession): boolean {
+    return session.isActive && this.resolveEventOwnerKey(sessionId) === keyToString(session.key);
+  }
+
+  /**
+   * @description The open question of the conversation or of a sub-agent of it, as {@link getOpenQuestionForSession} picks it; `undefined` when
+   * the server's answer is no list.
+   */
+  private async readOpenQuestion(session: OpenCodeSession, options: { requestId?: string; exceptRequestId?: string }): Promise<OpenCodePendingQuestion | null | undefined> {
+    const response = await this.apiRequest<unknown>('GET', buildDirectoryScopedPath('/question', session.workDir));
+    if (!Array.isArray(response)) return undefined;
+    for (const askingId of listAskingSessionIds(response)) await this.ownerlessEvents.learnAncestors(askingId);
+    return getOpenQuestionForSession(response, session.sessionId, session.workDir, {
+      ...options,
+      checkIsSubagent: (askingId) => this.checkIsOfConversation(askingId, session),
+    });
+  }
+
+  /**
    * @description Handle question.asked events from OpenCode.
    * Stores the pending question and emits a 'question' event so the bot
    * can display it to the user with interactive buttons.
@@ -6568,7 +6568,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * fresh prompt just queues behind the still-blocked turn).
    *
    * `GET /question?directory=<workDir>` returns the instance's live open
-   * questions; we pick the entry owned by this session, rebuild
+   * questions; we pick the entry of this session or of a sub-agent of it, rebuild
    * `session.pendingQuestion`, and emit `question` so the existing bot handler
    * re-posts the option buttons and repopulates (and persists) its pending map.
    * Reply id is the entry's top-level `id` (`que_…`), resolved by the pure
@@ -6580,20 +6580,14 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * brand-new session (startSession) has no history and thus no open question,
    * so it is deliberately NOT called there.
    */
-  private async restoreOpenQuestion(key: SessionKey, sessionId: string, workDir: string, exceptRequestId?: string): Promise<SurfaceOpenQuestionOutcome> {
+  private async restoreOpenQuestion(session: OpenCodeSession, exceptRequestId?: string): Promise<SurfaceOpenQuestionOutcome> {
+    const { key } = session;
     try {
-      const response = await this.apiRequest<unknown>(
-        'GET',
-        buildDirectoryScopedPath('/question', workDir),
-      );
+      const restored = await this.readOpenQuestion(session, { exceptRequestId });
       // An answer that is not a list is as good as none read (`resyncOpenQuestion` says «unknown» for it too).
-      if (!Array.isArray(response)) return 'readFailed';
-      const restored = getOpenQuestionForSession(response, sessionId, workDir, { exceptRequestId });
-      if (!restored) return 'none';
-
+      if (restored === undefined) return 'readFailed';
       // The session may have been stopped/replaced between the GET and now.
-      const session = this.sessions.get(keyToString(key));
-      if (!session?.isActive || session.sessionId !== sessionId) return 'none';
+      if (restored === null || !session.isActive || this.sessions.get(keyToString(key)) !== session) return 'none';
 
       session.pendingQuestion = restored;
       console.log(`[OpenCode] Restored open question ${restored.requestId} for ${keyToString(key)} on reattach`);
@@ -6695,11 +6689,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const session = this.sessions.get(keyToString(key));
     if (!session?.isActive) return 'unknown';
     try {
-      const response = await this.apiRequest<unknown>('GET', buildDirectoryScopedPath('/question', session.workDir));
-      if (!Array.isArray(response)) return 'unknown';
-      // Among ALL the session's open entries: the server may hold more than one (parallel tool calls), and the bot's is not
-      // necessarily the first.
-      const held = getOpenQuestionForSession(response, session.sessionId, session.workDir, { requestId });
+      // Among ALL the open entries: the server may hold more than one (parallel tool calls), and the bot's is not necessarily the first.
+      const held = await this.readOpenQuestion(session, { requestId });
+      if (held === undefined) return 'unknown';
       if (!held) return 'none';
       const current = this.sessions.get(keyToString(key));
       if (!current?.isActive || current.sessionId !== session.sessionId) return 'unknown';
@@ -6719,7 +6711,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   async surfaceOpenQuestion(key: SessionKey, exceptRequestId?: string): Promise<SurfaceOpenQuestionOutcome> {
     const session = this.sessions.get(keyToString(key));
     if (!session?.isActive) return 'none';
-    return this.restoreOpenQuestion(key, session.sessionId, session.workDir, exceptRequestId);
+    return this.restoreOpenQuestion(session, exceptRequestId);
   }
 
   /**

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   checkIsEventForSession,
   getEventOwnerKey,
-  resolveOwnerByDirectoryFallback,
+  getSessionChain,
   touchLineageOnUse,
   updateSessionLineage,
   type BoundSessionRef,
@@ -196,60 +196,11 @@ test('cyclic lineage with no bound owner terminates and returns null', () => {
   assert.equal(getEventOwnerKey('ses_x', boundSessions, cyclic), null);
 });
 
-// `resolveOwnerByDirectoryFallback(eventSessionId, directoryActiveSessions,
-// childToParent)` is the S2 directory fallback: when id/lineage resolution
-// fails, the stream's own folder still pins the owner. The decision must NEVER
-// guess a topic — a wrong topic is worse than a logged drop.
-
-test('directory fallback: a single active session in the folder owns the event', () => {
-  const directoryActiveSessions: BoundSessionRef[] = [{ keyStr: 'chat:A', sessionId: sessionA }];
-  // The event's session is unknown to id/lineage (that is why we are in the
-  // fallback) — the lone active session in the folder still owns it.
-  assert.equal(resolveOwnerByDirectoryFallback('ses_unknownChild', directoryActiveSessions, new Map()), 'chat:A');
-});
-
-test('directory fallback: zero active sessions in the folder → null', () => {
-  assert.equal(resolveOwnerByDirectoryFallback('ses_orphan', [], new Map()), null);
-});
-
-test('directory fallback: two active sessions, no lineage to either → ambiguous → null', () => {
-  const directoryActiveSessions: BoundSessionRef[] = [
-    { keyStr: 'chat:A', sessionId: sessionA },
-    { keyStr: 'chat:B', sessionId: sessionB },
-  ];
-  assert.equal(resolveOwnerByDirectoryFallback('ses_unknownChild', directoryActiveSessions, new Map()), null);
-});
-
-test('directory fallback: two active sessions, lineage ancestor disambiguates → routes to that one', () => {
-  const directoryActiveSessions: BoundSessionRef[] = [
-    { keyStr: 'chat:A', sessionId: sessionA },
-    { keyStr: 'chat:B', sessionId: sessionB },
-  ];
-  // ses_child's chain reaches sessionB only → route to chat:B, not a guess.
-  const lineage = new Map([['ses_child', sessionB]]);
-  assert.equal(resolveOwnerByDirectoryFallback('ses_child', directoryActiveSessions, lineage), 'chat:B');
-});
-
-test('directory fallback: two active sessions, the event IS one of them (direct id) → routes to it', () => {
-  const directoryActiveSessions: BoundSessionRef[] = [
-    { keyStr: 'chat:A', sessionId: sessionA },
-    { keyStr: 'chat:B', sessionId: sessionB },
-  ];
-  assert.equal(resolveOwnerByDirectoryFallback(sessionB, directoryActiveSessions, new Map()), 'chat:B');
-});
-
-test('directory fallback: two active sessions, lineage reaches BOTH → ambiguous → null (never guess)', () => {
-  const directoryActiveSessions: BoundSessionRef[] = [
-    { keyStr: 'chat:A', sessionId: sessionA },
-    { keyStr: 'chat:B', sessionId: sessionB },
-  ];
-  // A corrupt chain making the child a descendant of both active sessions must
-  // NOT route — two ancestors is ambiguous.
-  const lineage = new Map([
-    ['ses_child', sessionA],
-    [sessionA, sessionB],
-  ]);
-  assert.equal(resolveOwnerByDirectoryFallback('ses_child', directoryActiveSessions, lineage), null);
+test('the chain above a session: the nearest first, a cycle ends it', () => {
+  const lineage = new Map([['ses_grandchild', 'ses_child'], ['ses_child', sessionA]]);
+  assert.deepEqual(getSessionChain('ses_grandchild', lineage), ['ses_grandchild', 'ses_child', sessionA]);
+  assert.deepEqual(getSessionChain(sessionA, lineage), [sessionA]);
+  assert.deepEqual(getSessionChain('ses_x', new Map([['ses_x', 'ses_y'], ['ses_y', 'ses_x']])), ['ses_x', 'ses_y']);
 });
 
 // `touchLineageOnUse` is the refresh-on-use durability fix: an actively-routing

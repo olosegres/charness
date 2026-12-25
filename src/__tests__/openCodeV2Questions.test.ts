@@ -332,6 +332,22 @@ describe('the built-in question on OpenCode 2', () => {
     assert.deepEqual(heard.lost, []);
   });
 
+  test('after a restart of the bot, a question and a permission of a sub-agent\'s own sub-agent still reach the topic (TGC-127)', async (context) => {
+    createAsking();
+    const sessionId = await startWork();
+    runSubagent(sessionId, 'ses_child1');
+    runSubagent('ses_child1', 'ses_grandchild1');
+    const formId = askQuestion('ses_grandchild1', [lexerField]);
+    fake.permissions.set('ses_grandchild1', [{ id: 'per_1', action: 'bash' }]);
+    const previous = adapter;
+    context.after(() => previous.stopSessionAndWait(key));
+
+    const again = createAsking();
+    await adapter.resumeSession(key, folder, sessionId);
+    assert.equal((await waitForQuestion(again)).requestId, formId);
+    assert.deepEqual(fake.permissions.get('ses_grandchild1'), []);
+  });
+
   test('a sub-agent\'s question is asked in its parent\'s topic and answered to the sub-agent', async () => {
     const heard = createAsking();
     const sessionId = await startWork();

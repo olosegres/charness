@@ -249,7 +249,9 @@ Built, on an instance with the activation file:
   the conversation's own turn is being stopped, only a sub-agent's (the server closes what the turn asked after it took the interrupt).
 - **A tool server's form names no conversation** (`sessionID: "global"`): it goes to the one topic of the folder whose
   running call is that server's (direct or inside `execute`), else to the one that works; with no single answer it is
-  cancelled without a line. A form of a folder no topic is in is left alone.
+  cancelled without a line. A form of a folder no topic is in is left alone. While a boot still takes conversations up, or a topic of the
+  folder reads what runs after a dropped stream, nothing is decided: the form waits, or it would be cancelled, or asked in another topic,
+  only because its own was not back (TGC-127).
 - **A tool server is foreign code.** Its words go out under `code` and `pre` entities (`../utils/entityText.ts`), in which Telegram
   looks for no address, command or mention, on one line but for a description, control and direction characters removed, lengths cut between words
   (`../utils/toolRequestScreen.ts`). A form of more than 20 fields, 30 options or 32 KB, or with a member of another type than the

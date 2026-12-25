@@ -1732,6 +1732,12 @@ export interface AgentAdapter extends EventEmitter {
   flushAllPendingOutput?(): void;
 
   /**
+   * @description The conversations a boot is about to take up, one after the other; an empty list once all of them were. An event of one
+   * that is not back yet waits for it instead of being taken for another topic's or nobody's (OpenCode: one event stream serves them all).
+   */
+  setAwaitedSessions?(sessionIds: readonly string[]): void;
+
+  /**
    * @description When true, adapter emits incremental text deltas (not accumulated content).
    * After a status/thinking break, the bot will force a new message to avoid
    * overwriting previous substantial content with new delta text; an adapter that sees the agent's tool calls themselves

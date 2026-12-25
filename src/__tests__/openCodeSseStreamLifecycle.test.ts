@@ -211,8 +211,7 @@ describe('global-stream routing parses once and delivers to the owner', () => {
     let emitted = false;
     adapter.on('output', () => { emitted = true; });
 
-    // An unknown session id, tagged with a folder that has no active bound
-    // session — neither id/lineage nor the directory fallback resolves an owner.
+    // An unknown session id; what comes of one in a topic's own folder: `openCodeOwnerlessEvents.test.ts`.
     adapter['routeSseData'](
       globalEnvelope(otherDir, 'session.idle', { sessionID: 'ses_orphan' }),
     );

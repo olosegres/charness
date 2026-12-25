@@ -19,10 +19,14 @@ import {
   createCrashingAdapter,
   fake,
   folder,
+  hold,
   key,
+  otherKey,
+  quietMs,
   reconnect,
   seen,
   sleep,
+  start,
   startWork,
   useOpenCodeV2TurnKit,
   waitStepMs,
@@ -227,6 +231,59 @@ describe('a request of a tool server on OpenCode 2', () => {
     assert.equal(await adapter.answerFormRequest(held, { token: 'abc' }), 'sent');
     assert.deepEqual(fake.formEnds.get(held), { answer: { token: 'abc' } });
     await previous.stopSessionAndWait(key);
+  });
+
+  test('after a restart, one of a folder with two topics waits until both are back, and is asked in the one at work (TGC-127)', async (context) => {
+    const { heard, sessionId } = await startListening();
+    const idleSessionId = await start(otherKey);
+    const waiting = askServerForm();
+    await waitForToolRequest(heard);
+
+    const previous = adapter;
+    context.after(() => previous.stopSessionAndWait(key).then(() => previous.stopSessionAndWait(otherKey)));
+    createAdapter();
+    const after = listen();
+    adapter.setAwaitedSessions([idleSessionId, sessionId]);
+    await adapter.resumeSession(otherKey, folder, idleSessionId);
+    const askedMeanwhile = askServerForm();
+    const answeredElsewhere = askServerForm();
+    fake.settleForm(answeredElsewhere, { cancelMessage: null });
+    await sleep(waitStepMs * 5);
+    assert.deepEqual([after.toolRequests, fake.formEnds.has(waiting), fake.formEnds.has(askedMeanwhile)], [[], false, false], 'neither asked in the idle topic nor cancelled');
+
+    await adapter.resumeSession(key, folder, sessionId);
+    adapter.setAwaitedSessions([]);
+    await waitForToolRequest(after, 2);
+    assert.deepEqual(after.toolRequests.map((entry) => [entry.thread, entry.request.formId]), [[key.thread, waiting], [key.thread, askedMeanwhile]]);
+    assert.deepEqual(getLines(), []);
+  });
+
+  test('after a dropped stream, one waits until what runs in every topic of the folder is read; a topic that is stopped is not waited for', async () => {
+    createAdapter();
+    const heard = listen();
+    const idleSessionId = await start(otherKey);
+    const sessionId = await start();
+    // The turn begins while the stream is down, and its topic is the last to hear of it.
+    const letRead = hold(fake.holdCalls(new RegExp(`^GET /api/session/${sessionId}/message`)));
+    fake.dropStreams();
+    fake.activeSessionIds.add(sessionId);
+    const formId = askServerForm();
+    await waitUntil(() => fake.requests.some((request) => request.path === `/api/session/${idleSessionId}/permission`), 'the idle topic is read');
+    await sleep(waitStepMs * 5);
+    assert.deepEqual([heard.toolRequests, fake.formEnds.has(formId)], [[], false]);
+    letRead();
+    await waitForToolRequest(heard);
+    assert.deepEqual(heard.toolRequests.map((entry) => entry.thread), [key.thread]);
+
+    hold(fake.failCalls(new RegExp(`^GET /api/session/${idleSessionId}/message`), 500));
+    fake.dropStreams();
+    await sleep(quietMs);
+    const second = askServerForm();
+    await sleep(waitStepMs * 5);
+    assert.equal(heard.toolRequests.length, 1, 'the other topic is not read');
+    await adapter.stopSessionAndWait(otherKey);
+    await waitForToolRequest(heard, 2);
+    assert.deepEqual([heard.toolRequests[1].thread, heard.toolRequests[1].request.formId], [key.thread, second]);
   });
 
   test('one ended at boot whose cancel did not reach the server is asked again when the conversation comes back', async (context) => {

@@ -6,6 +6,8 @@
  *   boot → the topics bound, each with an OpenCode session
  *   → the bot goes away while an answer is written (TGC-126) — an ordinary stop with words not sent yet, a crash in the middle of a
  *     code block, an answer that ends (and a next one that comes whole) while it is away: the topic shows every word once
+ *   → the bot comes back to two topics of ONE folder, one after the other (TGC-127): what the later one's sub-agent writes, asks and
+ *     needs a permission for meanwhile is not shown in the first; the question and the permission reach the later one once it is back
  *   → topic B sends a prompt the "model" never answers, so its turn is in flight; topic A is idle. The `opencode` binary
  *     disappears and the server stops: the bot finds it down and brings it back. The first
  *     attempt finds no binary and its install fails (the fake `npm` refuses once); a retry installs it into
@@ -304,6 +306,41 @@ describe('An OpenCode server that goes down, end to end: built charness, fake Bo
     await settleTopic(answerDriver);
 
     assert.deepEqual(listShownAfter(answerDriver, askedMessageId).slice(0, -1), ['Reading the parser and the lexer.', 'Both are fine.']);
+  });
+
+  it('two topics of one folder come back one after the other: the later one\'s sub-agent, question and permission never show in the first (TGC-127)', async () => {
+    const folderPath = path.join(getLayout().workRoot, sharedFolder);
+    const { sessionId: laterSessionId } = await beginTurn(laterSharedTopic, 'SHARED-1');
+    const childSessionId = fakeOpenCode.addChildSession(laterSessionId);
+    await getCharness().stop();
+
+    const callsBefore = fakeTelegram.calls.length;
+    let letLaterComeBack = (_status: number | null): void => {};
+    fakeOpenCode.holdNextRequest('GET', new RegExp(`^/session/${laterSessionId}$`), new Promise((resolve) => { letLaterComeBack = resolve; }));
+    const lookupsBefore = fakeOpenCode.listRequests('GET', `/session/${laterSessionId}`).length;
+    const starting = startCharnessOnInstance(getLayout(), fakeTelegram).then((started) => { charness = started; });
+    try {
+      const deadline = Date.now() + restartTimeoutMs;
+      while (fakeOpenCode.listRequests('GET', `/session/${laterSessionId}`).length === lookupsBefore || fakeOpenCode.countEventStreams() === 0) {
+        assert.ok(Date.now() < deadline, 'the bot is at the later topic, the first is back');
+        await sleep(50);
+      }
+      fakeOpenCode.emitChildText(childSessionId, folderPath, 'CHILD-WORDS');
+      fakeOpenCode.emitPermissionAsked(childSessionId, 'per_child', folderPath);
+      fakeOpenCode.emitQuestionAsked(laterSessionId, 'que_later', [{ question: 'Which way?', options: [{ label: 'Left' }, { label: 'Right' }] }]);
+      await sleep(pastDebounceMs);
+    } finally {
+      letLaterComeBack(null);
+    }
+    await starting;
+    await laterSharedDriver.waitForMessage('the question in its own topic', (message) => message.text.includes('Which way?'));
+    await getCharness().waitFor('the permission to be given', replyTimeoutMs, () => fakeOpenCode.listRequests('POST', '/permission/per_child/reply').length === 1);
+    fakeOpenCode.emitChildText(childSessionId, folderPath, 'CHILD-WORDS again');
+    await settleTopic(firstSharedDriver);
+
+    const shownInFirst = fakeTelegram.calls.slice(callsBefore).filter((call) => call.payload.message_thread_id === firstSharedTopic.threadId && call.method === 'sendMessage');
+    assert.deepEqual(shownInFirst.map((call) => call.payload.text).filter((text) => !text?.toString().includes('Charness')), [], 'nothing but the reply to its own command');
+    fakeOpenCode.emitSessionIdle(laterSessionId);
   });
 
   it('the server goes down with its binary gone: retried until the binary is installed and the server is back; the idle topic sees nothing, the busy one one line, a message typed meanwhile is delivered', async () => {

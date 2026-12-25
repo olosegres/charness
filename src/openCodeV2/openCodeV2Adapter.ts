@@ -303,6 +303,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private readonly parentIds = new Map<string, string>();
   /** The forms the bot has answered or cancelled: a reading of the server's forms may still list one whose close is on its way. */
   private readonly closedFormIds = new Set<string>();
+  /** The conversations a boot is still to take up. */
+  private awaitedSessionIds: ReadonlySet<string> = new Set();
+  /** Tool servers' forms that wait until it is known what runs in every topic of their folder, by id. */
+  private readonly undecidedServerForms = new Map<string, { form: OpenCodeV2Form; directory: string }>();
   /** The open requests of tool servers and the web search consent, which the bot asks in the topic. */
   private readonly formRequests = new OpenCodeV2FormRequests({
     connect: () => this.connect(),
@@ -654,6 +658,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const interrupted = this.queueCall(session, (client) => this.interruptWithSubagents(client, session))
       .catch((error: unknown) => console.warn('[OpenCode 2] a stopped session could not be interrupted on the server:', error instanceof Error ? error.message : error));
     this.emit('stopped', key);
+    // Nobody waits any more for what this topic runs.
+    this.takeUndecidedServerForms();
     await interrupted;
     this.closeEventStreamWhenUnused();
   }
@@ -1337,10 +1343,26 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.emit(event, key, request);
   }
 
+  setAwaitedSessions(sessionIds: readonly string[]): void {
+    this.awaitedSessionIds = new Set(sessionIds);
+    this.takeUndecidedServerForms();
+  }
+
+  private takeUndecidedServerForms(): void {
+    const undecided = [...this.undecidedServerForms.values()];
+    this.undecidedServerForms.clear();
+    for (const { form, directory } of undecided) this.takeServerForm(form, directory);
+  }
+
   /** A tool server's request names no conversation: it is told apart by the folder and by what runs in it. */
   private takeServerForm(form: OpenCodeV2Form, directory: string): void {
     if (this.checkIsFormTaken(form.id)) return;
     const inFolder = [...this.sessions.values()].filter((session) => session.workDir === directory);
+    // A topic that is not back, or whose turn is not read yet, may be the one that asks: any other would get what is not its own.
+    if (this.awaitedSessionIds.size > 0 || inFolder.some((session) => session.isResyncDue || session.changedDuringResync !== null)) {
+      this.undecidedServerForms.set(form.id, { form, directory });
+      return;
+    }
     // A folder no topic is in: the form belongs to another client of the server.
     if (inFolder.length === 0) return;
     const server = form.metadata?.server;
@@ -1731,7 +1753,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       if (event.parentId !== null) this.handleSubagentCreated(event.sessionId, event.parentId, event.title);
       return;
     }
-    if (event.kind === 'formReplied' || event.kind === 'formCancelled') this.formRequests.noteClosed(event.formId);
+    if (event.kind === 'formReplied' || event.kind === 'formCancelled') {
+      this.undecidedServerForms.delete(event.formId);
+      this.formRequests.noteClosed(event.formId);
+    }
     // A tool server's form names no session.
     if (event.kind === 'formCreated') {
       this.handleFormCreated(event.form, event.directory);
@@ -2071,6 +2096,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.isResyncDue = false;
     try {
       const view = await this.readSessionState(client, session);
+      this.takeUndecidedServerForms();
       if (view) await this.settleSession(client, session, view);
     } catch (error) {
       session.isResyncDue = true;

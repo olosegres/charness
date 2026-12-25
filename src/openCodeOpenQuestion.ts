@@ -58,6 +58,8 @@ function getOpenQuestionEntry(value: unknown): OpenCodeOpenQuestionEntry | null 
  * question is never told it is gone because another entry of the session stands ahead of it; `exceptRequestId` leaves one entry
  * out — the first of the OTHERS, for the question the caller has just set aside.
  *
+ * `checkIsSubagent` tells the sessions below this one: a sub-agent's question is asked in its conversation's topic.
+ *
  * Returns `null` when the response is not an array, holds no entry for this
  * session (or none the options allow), or the matching entry is malformed — i.e.
  * "there is no open question to recover for this session". Pure: the adapter
@@ -67,17 +69,23 @@ export function getOpenQuestionForSession(
   response: unknown,
   sessionId: string,
   workDir: string,
-  options: { requestId?: string; exceptRequestId?: string } = {},
+  options: { requestId?: string; exceptRequestId?: string; checkIsSubagent?: (sessionId: string) => boolean } = {},
 ): OpenCodePendingQuestion | null {
   if (!Array.isArray(response)) return null;
 
   for (const element of response) {
     const entry = getOpenQuestionEntry(element);
-    if (!entry || entry.sessionID !== sessionId) continue;
+    if (!entry || (entry.sessionID !== sessionId && !options.checkIsSubagent?.(entry.sessionID))) continue;
     if (options.requestId !== undefined && entry.id !== options.requestId) continue;
     if (entry.id === options.exceptRequestId) continue;
     return { requestId: entry.id, questions: entry.questions, directory: workDir };
   }
 
   return null;
+}
+
+/** @description The sessions that ask the open questions of a `GET /question` response, each once. */
+export function listAskingSessionIds(response: unknown): string[] {
+  if (!Array.isArray(response)) return [];
+  return [...new Set(response.flatMap((element) => getOpenQuestionEntry(element)?.sessionID ?? []))];
 }

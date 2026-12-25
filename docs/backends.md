@@ -168,6 +168,8 @@ On boot the bot:
      also a crash, goes on where the topic was shown it last, and what the
      agent wrote meanwhile is posted, each word once. The rest of a text
      that was being written comes in one piece, when the agent ends it.
+     A question or a permission asked meanwhile, by a sub-agent too, waits
+     for its own topic to be back and is taken up there.
 3. Re-arms pending API-error retries and scheduler timers; a run missed
    during the downtime fires one catch-up annotated with the missed time.
    A usage-limit wait that the previous process never recognised is also

@@ -18175,10 +18175,17 @@ async function reattachExistingSessions(
   //    is the source of truth here, not the (possibly stale) default-fallback
   //    from `getThreadAdapter(key)` (review CRITICAL #2).
   let reopened = 0;
-  for (const { key } of getServedBindings()) {
+  const openCodeConversations = getServedBindings().flatMap(({ key }) => {
     const agent = state.getAgent(key);
-    if (!agent || agent.name !== 'opencode' || !agent.opencodeSessionId) continue;
-    const opencodeAdapter = getAdapter(openCodeAdapterName, key);
+    if (!agent || agent.name !== 'opencode' || !agent.opencodeSessionId) return [];
+    return [{ key, sessionId: agent.opencodeSessionId, opencodeAdapter: getAdapter(openCodeAdapterName, key) }];
+  });
+  // The first one opens the event stream of all: what it brings for those behind it waits for them.
+  const openCodeAdapters = new Set(openCodeConversations.map(({ opencodeAdapter }) => opencodeAdapter));
+  for (const adapter of openCodeAdapters) {
+    adapter.setAwaitedSessions?.(openCodeConversations.filter(({ opencodeAdapter }) => opencodeAdapter === adapter).map(({ sessionId }) => sessionId));
+  }
+  for (const { key, sessionId, opencodeAdapter } of openCodeConversations) {
     if (opencodeAdapter.checkIsActive(key)) continue;
     try {
       const workDirDecision = getWorkDirStartDecision(key);
@@ -18194,7 +18201,7 @@ async function reattachExistingSessions(
       // `session.idle`) starts moving it once the reconnected session settles, so a
       // post-resume read could miss a genuine recap (S1-wiring).
       const preAdoptWatermark = state.getAgent(key)?.seenWatermark ?? null;
-      await opencodeAdapter.resumeSession(key, workDir, agent.opencodeSessionId, { isBotRestart: true });
+      await opencodeAdapter.resumeSession(key, workDir, sessionId, { isBotRestart: true });
       reopened += 1;
       // Fire-and-forget: the body (an OpenCode HTTP GET) must not serialize the
       // reattach scan. postReattachRecap swallows its own errors; the `.catch`
@@ -18203,7 +18210,7 @@ async function reattachExistingSessions(
         key,
         opencodeAdapter,
         workDir,
-        agent.opencodeSessionId,
+        sessionId,
         preAdoptWatermark,
         !opts.quietReattach,
       ).catch(() => {});
@@ -18211,6 +18218,7 @@ async function reattachExistingSessions(
       console.warn(`[reattach] opencode ${keyToString(key)} failed:`, e instanceof Error ? e.message : e);
     }
   }
+  for (const adapter of openCodeAdapters) adapter.setAwaitedSessions?.([]);
   console.log(`[reattach] opencode: reopened ${reopened} sessions (quiet=${opts.quietReattach})`);
 
   // 2b. Claude JSON-stream — EXTERNAL tmux-hosted processes (plan
