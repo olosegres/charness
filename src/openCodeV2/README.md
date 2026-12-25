@@ -39,7 +39,8 @@ Built, on an instance with the activation file:
   the answer's `Model: <provider/model>` names what runs instead. Where the conversation keeps its own model, that is said once for a
   pick, also over bot restarts; a new conversation, and one whose own model is gone too, says it each time.
 - The first answer after a `/model` pick posts `Model: <provider/model>`, and so does an answer on a model the topic was not shown (the
-  default could not be read at the start, or another one ran); any other start and resume says nothing.
+  default could not be read at the start, or another one ran) or was told is gone: a pick that is back in the list applies from the next
+  start or resume. Any other start and resume says nothing.
 - A conversation is started or come back to while the server loads the folder anew (its plugins changed, or the bot has just updated its
   own): it runs on its own model and effort all the same, never on a built-in one, and its first message goes out when that is over
   (some 100 ms). An effort dropped meanwhile gives way to the default one with the next message. A message that waited on the server
@@ -294,7 +295,7 @@ Built, on an instance with the activation file:
   answered at once, so it is started as it is, on the model the conversation has, and the choice waits for the next new prompt. A
   stored model that is gone is replaced by the default as read right then: the server cannot unset one. A pick is never dropped
   from the saved ones, so the one the topic was told is gone is noted in `DATA_DIR/opencode2/told-missing-models.json` until the
-  next `/model` pick.
+  next `/model` pick, or until an answer on it has been named.
 - **The list of models** (`listEnabledChatModels`, the one way the bot reads it) has a second look for the same reason. What a list should
   hold: what the folder listed last; for a folder not read yet (the server's own, which `/limits_autoswitch` reads) what all the others
   have in common. A model gone for good is waited for once. A topic's picks go one at a time, so that one that looks twice never

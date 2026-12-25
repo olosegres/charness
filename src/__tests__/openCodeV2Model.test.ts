@@ -139,6 +139,15 @@ describe('model and effort on OpenCode 2', () => {
     return sessionId;
   }
 
+  /** The bot starts, comes back to the conversation, and the next message is answered on `model`. */
+  async function answerAfterRestart(sessionId: string, text: string, model: { providerID: string; id: string }): Promise<void> {
+    startBot();
+    await adapter.resumeSession(key, folder, sessionId);
+    await send(sessionId, text);
+    beginStep(sessionId, `msg_${text}`, model);
+    await sleep(100);
+  }
+
   test('a start without a pick leaves the model to the server and the default effort to the plugin; what the first answer runs is stored', async () => {
     createTopic();
     const sessionId = await start();
@@ -493,18 +502,10 @@ describe('model and effort on OpenCode 2', () => {
     assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
     await adapter.stopSessionAndWait(key);
     fake.setModels([models[0]]);
-    /** The bot starts, comes back to the conversation, and the next message is answered on the folder's default. */
-    const answerAfterRestart = async (text: string) => {
-      startBot();
-      await adapter.resumeSession(key, folder, sessionId);
-      await send(sessionId, text);
-      beginStep(sessionId, `msg_${text}`, defaultModel);
-      await sleep(100);
-    };
-    await answerAfterRestart('one');
+    await answerAfterRestart(sessionId, 'one', defaultModel);
     assert.deepEqual(outputs, [miniNotFound, 'Model: openai/gpt-5.4']);
     assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
-    await answerAfterRestart('two');
+    await answerAfterRestart(sessionId, 'two', defaultModel);
     assert.deepEqual(outputs, [], 'the topic knows');
 
     // Back in the list it is picked again, and gone again: that is another pick.
@@ -512,8 +513,60 @@ describe('model and effort on OpenCode 2', () => {
     assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
     await adapter.stopSessionAndWait(key);
     fake.setModels([models[0]]);
-    await answerAfterRestart('three');
+    await answerAfterRestart(sessionId, 'three', defaultModel);
     assert.deepEqual(outputs, [miniNotFound, 'Model: openai/gpt-5.4']);
+  });
+
+  /** A conversation on the folder's default whose topic was told that its pick, the mini one, is gone. The pick is back in the list. */
+  async function startWithPickBack(): Promise<string> {
+    const sessionId = await startAnswered();
+    assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
+    await adapter.stopSessionAndWait(key);
+    fake.setModels([models[0]]);
+    await answerAfterRestart(sessionId, 'one', defaultModel);
+    assert.deepEqual(outputs, [miniNotFound, 'Model: openai/gpt-5.4'], 'precondition: what the topic read last');
+    fake.setModels(models);
+    return sessionId;
+  }
+
+  test('a picked model that is back after the topic was told it is gone is named by its first answer, once', async () => {
+    createTopic();
+    const sessionId = await startWithPickBack();
+    // A bot start without a message in between does not use the line up.
+    startBot();
+    await adapter.resumeSession(key, folder, sessionId);
+    await answerAfterRestart(sessionId, 'two', mini);
+    assert.deepEqual(getServerModel(sessionId), { ...mini, variant: 'medium' });
+    assert.deepEqual(outputs, ['Model: openai/gpt-5.4-mini']);
+    await answerAfterRestart(sessionId, 'three', mini);
+    assert.deepEqual(outputs, [], 'the topic knows');
+  });
+
+  test('a picked model that is back is named in a new conversation too', async () => {
+    createTopic();
+    await startWithPickBack();
+    outputs.length = 0;
+    const sessionId = await start();
+    await send(sessionId, 'two');
+    beginStep(sessionId, 'msg_new', mini);
+    await waitUntil(() => outputs.length > 0, 'the line');
+    assert.deepEqual(outputs, ['Model: openai/gpt-5.4-mini']);
+  });
+
+  test('a picked model that is back, found only after a reload of the folder, is named too', async () => {
+    createTopic();
+    const sessionId = await startWithPickBack();
+    startBot();
+    fake.setReloading(builtInModels);
+    await adapter.resumeSession(key, folder, sessionId);
+    const sent = send(sessionId, 'two');
+    await waitUntil(() => fake.requests.some((request) => request.path.endsWith('/prompt') && JSON.stringify(request.body).includes('two')), 'the prompt is on its way');
+    fake.setReloading(null);
+    await sent;
+    assert.deepEqual(getServerModel(sessionId), { ...mini, variant: 'medium' });
+    beginStep(sessionId, 'msg_two', mini);
+    await waitUntil(() => outputs.length > 0, 'the line');
+    assert.deepEqual(outputs, ['Model: openai/gpt-5.4-mini']);
   });
 
   test('a conversation whose own model is gone as well moves to the default, and the topic is told though it knew of the pick', async () => {

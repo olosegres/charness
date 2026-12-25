@@ -254,7 +254,7 @@ interface OpenCodeV2ModelChoice {
   /** `null`: the server chooses. */
   model: OpenCodeV2ModelRef | null;
   isModelOpen: boolean;
-  /** `provider/model` of what runs by all that is known, for the screens; one the server would choose is never set. */
+  /** `provider/model` the topic takes to run, one the server would choose included; `null`: the next answer names what runs. */
   expectedModel: string | null;
   /** The picked or former model that is gone from the list. */
   unlistedModel: string | null;
@@ -1814,6 +1814,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (session.toldModel === label) return;
     session.toldModel = label;
     this.emit('output', session.key, `Model: ${label}`);
+    if (this.promptStore.loadToldMissingModel(session.key) === label) this.promptStore.saveToldMissingModel(session.key, null);
   }
 
   /**
@@ -2480,10 +2481,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       const chosen = listed.find((model) => model !== null);
       const isFirstWanted = chosen === listed[0];
       if (chosen && (isFolderLoaded || isFirstWanted)) {
+        const label = getOpenCodeV2ModelLabel(chosen);
         return {
           model: buildOpenCodeV2ModelRef(chosen, loadSavedEffort(key)),
           isModelOpen: false,
-          expectedModel: getOpenCodeV2ModelLabel(chosen),
+          // One that is back: the topic was told last that it is gone, so the answer names it.
+          expectedModel: this.promptStore.loadToldMissingModel(key) === label ? null : label,
           unlistedModel: isFirstWanted ? null : wanted[0],
         };
       }
