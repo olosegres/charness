@@ -10,22 +10,26 @@
  * - a switch answering a limit (`isAfterLimit`) re-spawns now even over a busy / input-holding session, while a
  *   plain apply still defers;
  * - a deferred switch reads as a re-spawn about to start from the turn's end on, and the re-spawn as one under way
- *   (`checkIsRespawnPending`): the turn probe holds the turn end meanwhile, so no reminder starts a launch beside it.
+ *   (`checkIsRespawnPending`): the turn probe holds the turn end meanwhile, so no reminder starts a launch beside it;
+ * - a re-spawn whose new process does not start closes the old one's stdin pipe once: the system gives its number to the next file the
+ *   bot opens (seen: the state file, then a socket — the bot exited), so neither the stop that follows nor a late write may use it.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
 
-import { describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { ClaudeJsonStreamAdapter } from '../adapters/claudeJsonStreamAdapter';
+import { ClaudeJsonStreamAdapter, type StreamSession } from '../adapters/claudeJsonStreamAdapter';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { type UnconsumedInput } from '../utils/jsonStreamUnconsumedInput';
 import { unconsumedInputGraceMs } from '../utils/jsonStreamPendingWork';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
+import { assertDescriptorOpen, captureDescriptor, getDescriptorState, type CapturedDescriptor } from './fileDescriptorProbe';
 import { unnumberedProcessGeneration } from '../types';
 import { minAutoStopClaudeCodeVersion } from '../utils/claudeCodeVersion';
 import { t } from '../i18n';
@@ -127,6 +131,67 @@ describe('a re-spawn never races a stop (review 22 #1 a)', () => {
     assert.equal(await adapter.setModel(key, 'opus'), t('model.start_agent_first'));
     await adapter.clearEffort(key);
     assert.deepEqual(respawns, []);
+  });
+});
+
+describe('a re-spawn whose new process does not start leaves the old pipe\'s number alone', () => {
+  const maxDecoyFiles = 64;
+  let dir = '';
+  let openedFiles: CapturedDescriptor[] = [];
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jsonstream-pipe-number-'));
+    openedFiles = [];
+  });
+
+  afterEach(() => {
+    // Only what is still the test's own: the fault these tests are about closes one of them, and its number may be somebody else's by now.
+    for (const file of openedFiles) if (getDescriptorState(file) === 'same') fs.closeSync(file.fd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  /**
+   * Open files until one gets the number `freedFd`: the system hands out the lowest free number first, and somebody else in the process
+   * may hold this one for a moment.
+   */
+  async function openFileWithNumber(freedFd: number): Promise<{ file: CapturedDescriptor; filePath: string }> {
+    for (let index = 0; index < maxDecoyFiles; index += 1) {
+      const filePath = path.join(dir, `decoy-${index}`);
+      const file = captureDescriptor(fs.openSync(filePath, 'w'));
+      openedFiles.push(file);
+      if (file.fd === freedFd) return { file, filePath };
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    throw new Error(`precondition not met: no file of the test got the number ${freedFd} (the pipe was not closed, or somebody holds its number)`);
+  }
+
+  /** An account switch whose new process did not start, and a file of the test's own opened under the number the old pipe had. */
+  async function setupFailedRespawn(): Promise<{ adapter: ClaudeJsonStreamAdapter; session: StreamSession; file: CapturedDescriptor; filePath: string }> {
+    const adapter = new ClaudeJsonStreamAdapter();
+    adapter.setClaudeConfigDirReader(() => '/profiles/perf');
+    const pipeFd = fs.openSync(path.join(dir, 'stdin'), 'w');
+    const session = createStreamSessionFixture({ key, workDir: '/tmp/jsonstream-account-work', sessionId: 'sess-acct', fifoFd: pipeFd });
+    adapter['sessions'].set(keyToString(key), session);
+    adapter['spawnSession'] = async () => { throw new Error('the CLI did not come up'); };
+    await assert.rejects(adapter.applyClaudeConfigDir(key), /did not come up/);
+    const { file, filePath } = await openFileWithNumber(pipeFd);
+    return { adapter, session, file, filePath };
+  }
+
+  it('the stop that follows does not close the file that has the number now', async () => {
+    const { adapter, session, file } = await setupFailedRespawn();
+    await adapter.stopSessionAndWait(key);
+    await session.stdinWriteChain;
+    assert.equal(adapter['sessions'].size, 0, 'the stop ran to its end');
+    assertDescriptorOpen(file);
+  });
+
+  it('a frame written after the close fails and lands in no other file', async () => {
+    const { adapter, session, filePath } = await setupFailedRespawn();
+    const lateWrite = adapter['writeStdin'](session, { type: 'late frame' });
+    adapter['clearTimers'](session);
+    await assert.rejects(lateWrite);
+    assert.equal(fs.readFileSync(filePath, 'utf8'), '');
   });
 });
 

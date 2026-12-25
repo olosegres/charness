@@ -6,6 +6,8 @@
 
 **On Claude, words Telegram did not take while the bot was stopping are no longer lost.** When Telegram asked the bot to slow down just as it went away for an update or a stop, the rest of the agent's answer was gone, and a later part could stand there without the one before it. What could not be sent is now kept and shown first after the restart, once and in order.
 
+**When Claude does not start after you changed the account, the model or the effort, your next message can no longer bring the bot down.** The topic said that the start had failed, but the message you sent after it could stop the whole bot, now and then, and never reached the agent. Now it starts the agent again.
+
 **With `charness hot`, a reload no longer cuts the bot off in the middle of its shutdown.** The bot was ended about 20 ms after it was asked to stop, so words it was just sending could be lost or come twice, on Claude and on OpenCode, and a setting changed in the last moment before could be forgotten. It now finishes sending and saving first, as on an ordinary stop. A second Ctrl-C no longer ends the bot at once either: it stops as soon as it has saved everything, within 10 seconds at most.
 
 **On OpenCode a topic no longer shows another topic's sub-agent, question or permission after the bot restarts.** While the bot was taking its topics up again one by one, what came for a topic that was not back yet could show up in another topic of the same folder, and the question then never reached its own. Now it waits for its own topic, and a question or a permission a sub-agent was waiting for is taken up again too. The same goes for an OpenCode you run yourself in the folder: its words stay out of the topic.

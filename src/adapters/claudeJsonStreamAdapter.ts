@@ -241,6 +241,9 @@ function getTornPromptKey(session: Pick<StreamSession, 'key'>, text: string): st
 /** How often a user turn held for a CLI that does not read yet looks again (`waitForReadingInput`). */
 const readingInputPollMs = 100;
 
+/** What {@link StreamSession.fifoFd} holds after the close: a number no open file ever has. */
+const closedFifoFd = -1;
+
 /** Awaiter bookkeeping for a bot-issued compaction (see {@link StreamSession.pendingCompaction}). */
 interface PendingStreamCompaction {
   resolve: (result: CompactionResult) => void;
@@ -299,7 +302,7 @@ export interface StreamSession {
   pid: number;
   /** Host-file layout (stdin fifo / stdout log / pid / exitcode / …). */
   paths: JsonStreamSessionPaths;
-  /** Non-blocking write fd on the stdin FIFO. */
+  /** Non-blocking write fd on the stdin FIFO; {@link closedFifoFd} once it is closed. */
   fifoFd: number;
   /** Serialises FIFO writes so control frames and user turns keep wire order. */
   stdinWriteChain: Promise<void>;
@@ -1127,13 +1130,24 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     }
   }
 
-  /** Close the FIFO fd AFTER any queued writes settle, so an in-flight write
-   *  never hits a closed fd (EBADF noise on every stop). */
+  /**
+   * Close the FIFO fd AFTER any queued writes settle, so an in-flight write never hits a closed fd (EBADF noise on every stop) —
+   * and only once: a session whose re-spawn failed stays, and is stopped again later. The system gives a freed number to the next
+   * file or socket the bot opens, so the session forgets it here: closed or written to again, it would be the state file's.
+   */
   private closeFifo(session: StreamSession): void {
-    const fd = session.fifoFd;
     session.stdinWriteChain = session.stdinWriteChain
       .catch(() => { /* write failures were already logged */ })
-      .then(() => { try { fs.closeSync(fd); } catch { /* already closed */ } });
+      .then(() => {
+        const fd = session.fifoFd;
+        if (fd === closedFifoFd) return;
+        session.fifoFd = closedFifoFd;
+        try {
+          fs.closeSync(fd);
+        } catch (e) {
+          console.warn(`[ClaudeJson] ${keyToString(session.key)}: closing the stdin FIFO failed: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      });
   }
 
   // ─────────────────────────────────────────────────────────────────────────
