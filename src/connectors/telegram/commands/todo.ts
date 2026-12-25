@@ -14,7 +14,7 @@ import type { TodoPeerActivity } from '../../../todos/board';
 import type { TodoRegistry } from '../../../todos/registry';
 import type { TodoItem } from '../../../todos/types';
 import { formatLocalClock } from '../../../utils/localClock';
-import { generalTopicName, getTopicNameOrFolder } from '../../../utils/topicLabel';
+import { getGeneralTopicName, getTopicNameOrFolder } from '../../../utils/topicLabel';
 import type { BotCore } from './botCore';
 import { buildButtonKeyboard, buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import { answerCallbackQuerySafely } from './callbackToast';
@@ -243,8 +243,7 @@ export function createTodo(ports: TodoPorts) {
 
   /** The name a topic's view is titled with: its topic name when the bot knows it, else its folder. */
   function getTopicLabel(key: SessionKey): string {
-    if (checkIsGeneral(key)) return generalTopicName;
-    return getTopicNameOrFolder(getState().getBinding(key), getFolderLabel) ?? key.thread;
+    return getGeneralTopicName(key) ?? getTopicNameOrFolder(getState().getBinding(key), getFolderLabel) ?? key.thread;
   }
 
   /** `key`'s project as the topic view and the picker show it. */

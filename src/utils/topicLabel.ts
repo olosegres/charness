@@ -3,6 +3,9 @@
  * is bound to. Callers add their own last resort (a thread id reads differently in a list than in a title).
  */
 
+import type { SessionKey } from '../sessionKey';
+import { checkIsGeneralTopic } from '../threadRouting';
+
 /** What a binding tells of a topic's name. */
 export interface TopicLabelSource {
   topicName?: string;
@@ -18,5 +21,13 @@ export function getTopicNameOrFolder(binding: TopicLabelSource | null | undefine
   return binding?.subdir ? formatFolder(binding.subdir) : null;
 }
 
-/** @description Telegram's own name of the General topic, the same in every language. */
-export const generalTopicName = 'General';
+/** Telegram's own name of the General topic, the same in every language. */
+const generalTopicName = 'General';
+
+/**
+ * @description The name of the group's General topic, `null` for every other conversation. The main thread of a private chat behaves like
+ * General and is not called so: an owner with both would see two conversations of one name.
+ */
+export function getGeneralTopicName(key: SessionKey): string | null {
+  return checkIsGeneralTopic(key) ? generalTopicName : null;
+}

@@ -255,7 +255,7 @@ import { installTelegramCallGuard } from './connectors/telegram/telegramCallGuar
 import { createTopicIsolationGate } from './connectors/telegram/topicIsolationGate';
 import { getUpdateLocation } from './connectors/telegram/updateLocation';
 import { checkIsTopicActive, describeTopicIsolation, getMessageTopicId } from './utils/topicIsolation';
-import { generalTopicName, getTopicNameOrFolder } from './utils/topicLabel';
+import { getGeneralTopicName, getTopicNameOrFolder } from './utils/topicLabel';
 import { createBotApiHttpAgent, createBotApiHttpsAgent, wireBotApiClient } from './connectors/telegram/botApiConnection';
 import { getPersistedConversations, getUnservedStateError } from './platform/unservedStateGuard';
 import { buildJiraContextPreamble } from './connectors/jira/contextPreamble';
@@ -1749,7 +1749,7 @@ function getTodoConversationLabel(conversationKey: string): string {
     return title === null ? key.thread : `${key.thread} «${title}»`;
   }
   const binding = state.getBinding(key);
-  const name = checkIsGeneral(key) ? generalTopicName : binding?.topicName ?? `topic ${key.thread}`;
+  const name = getGeneralTopicName(key) ?? binding?.topicName ?? `topic ${key.thread}`;
   return `#${name}${binding ? ` (${getFolderLabel(binding.subdir)})` : ''}`;
 }
 
@@ -3612,7 +3612,7 @@ const {
   onOpenCodeSignInEnded: () => { void newOpenCodeLogins.releaseAbandoned(); },
   checkIsNewOpenCodeLogin: (profileId) => newOpenCodeLogins.checkIsNew(profileId),
   getTopicLabel: (key) => {
-    const name = checkIsGeneral(key) ? generalTopicName : state.getBinding(key)?.topicName;
+    const name = getGeneralTopicName(key) ?? state.getBinding(key)?.topicName;
     return name === undefined ? null : `«${name}»`;
   },
   checkIsOpenCodeAccountMissingFromLimitsList: (providerId, accountId) => checkIsOpenCodeAccountMissingFromChain(state.getFallbackChain(), providerId, accountId),
@@ -7621,7 +7621,7 @@ function getPromptWithThreadContext(key: SessionKey, text: string): string {
     ? buildJiraContextPreamble({ key, subdir, timezone: getCurrentTimezone() })
     : buildThreadContextPreamble({
       // General's name is not one the bot learns; the private chat's main thread has none.
-      topicName: checkIsGeneral(key) && !checkIsDmKey(key) ? generalTopicName : state.getBinding(key)?.topicName,
+      topicName: getGeneralTopicName(key) ?? state.getBinding(key)?.topicName,
       groupTitle: getPreambleGroupTitle(key),
       key,
       subdir,
@@ -7962,7 +7962,7 @@ const toolRequests = createToolRequests({
 
 const webSearchConsent = createWebSearchConsent({
   ...agentRequestPorts,
-  getTopicName: (key) => (checkIsGeneral(key) ? generalTopicName : getTopicNameOrFolder(state.getBinding(key), getFolderLabel)),
+  getTopicName: (key) => getGeneralTopicName(key) ?? getTopicNameOrFolder(state.getBinding(key), getFolderLabel),
 });
 
 /**
@@ -8485,7 +8485,8 @@ type ApplyBindingResult =
  */
 function describeSharedTopic(peerKey: SessionKey): SharedTopic | null {
   // General has its own name, and no link: a `t.me/c/…/1` one opens no topic.
-  if (checkIsGeneral(peerKey)) return { name: generalTopicName, link: '' };
+  const generalName = getGeneralTopicName(peerKey);
+  if (generalName !== null) return { name: generalName, link: '' };
   const name = state.getBinding(peerKey)?.topicName;
   const link = buildTopicLink({ chatId: getTelegramChatId(peerKey), username: null }, getTelegramThreadId(peerKey));
   if (name === undefined && link === null) return null;
@@ -8979,7 +8980,7 @@ command('list', async (_ctx, key) => {
   }
   const body = rows.map(r => {
     // General by its name: its thread number says nothing. The private chat's main thread keeps its number.
-    const threadId = checkIsGeneral(r.key) && !checkIsDmKey(r.key) ? generalTopicName : getTelegramThreadId(r.key);
+    const threadId = getGeneralTopicName(r.key) ?? getTelegramThreadId(r.key);
     if (r.closed) {
       return t('list.row_closed', {
         threadId, subdir: getFolderLabel(r.subdir), agent: r.agentLabel,
