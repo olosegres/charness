@@ -443,7 +443,7 @@ describe('General talks to an agent in the root folder, end to end: built charne
   });
 
   it('/claude_mode, /new and /sessions work in General', async () => {
-    await general.sendAndAwaitReply('/claude_mode', 'Claude Code backend — current:');
+    await general.sendAndAwaitReply('/claude_mode', 'Claude Code mode for all topics: ⚡ JSON-stream');
     await general.sendAndAwaitReply('/new', `ready in ${rootLabel}`);
     await sendAndAwaitTurn('GEN-4', '[fake:answer] a fresh conversation');
     await assertOnceSaved(() => {
