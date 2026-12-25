@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { countLandedText, countLetters, createShownAnswers, type ShownAnswers, type AgentTextPosition, type SavedShownAnswer, type ShownAnswerMark } from '../utils/shownAnswers';
-import { loadShownAnswer, saveShownAnswer } from '../utils/shownAnswerMarks';
+import { loadShownAnswer, saveShownAnswer, type BotVersions } from '../utils/shownAnswerMarks';
 import { createGroupOutputBacklog, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputBacklog, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
 import { addPendingOutput } from '../connectors/telegram/outputFlushPlan';
 import { splitMessage } from '../connectors/telegram/messageSplit';
@@ -247,22 +247,41 @@ describe('what is shown of an answer', () => {
 describe('the file of a topic', () => {
   const key = makeTelegramKey(-1001111111111, 77);
 
+  const versions: BotVersions = { running: '4.17.0', lastRun: '4.17.0' };
+  const read = (seen = versions): SavedShownAnswer => loadShownAnswer(key, seen);
+  const write = (saved: SavedShownAnswer): void => saveShownAnswer(key, saved, versions.running);
+
+  it('is not gone by, now or later, when a bot of an older version ran after it was written: that one knew nothing of it', () => {
+    const nothing: SavedShownAnswer = { mark: null, unsentTexts: [] };
+    const saved: SavedShownAnswer = { mark: { position: getPosition(5), message: null }, unsentTexts: ['left'] };
+    write(saved);
+    for (const [why, seen] of Object.entries({
+      'the same version ran last': versions,
+      'an update': { running: '4.18.0', lastRun: '4.17.0' },
+      'written two versions ago': { running: '4.19.0', lastRun: '4.18.0' },
+      'the update that wrote it was taken back before it was noted as run': { running: '4.16.0', lastRun: '4.16.0' },
+      'not known what ran last': { running: '4.17.0', lastRun: undefined },
+    })) assert.deepEqual(read(seen), saved, why);
+    assert.deepEqual(read({ running: '4.17.0', lastRun: '4.16.0' }), nothing);
+    assert.deepEqual(read(), nothing);
+  });
+
   it('is read back as written, for the owner only, and is gone once the topic has nothing to go on by', () => {
     const nothing: SavedShownAnswer = { mark: null, unsentTexts: [] };
     const saved: SavedShownAnswer = { mark: { position: { ...getPosition(5), partId: null }, message: { id: 7, text: 'Words' } }, unsentTexts: ['left'] };
-    assert.deepEqual(loadShownAnswer(key), nothing);
-    saveShownAnswer(key, saved);
-    assert.deepEqual(loadShownAnswer(key), saved);
+    assert.deepEqual(read(), nothing);
+    write(saved);
+    assert.deepEqual(read(), saved);
     const folder = path.join(getTestDataDir(), 'shown-answers');
     const [fileName] = fs.readdirSync(folder);
     assert.equal(fs.statSync(path.join(folder, fileName)).mode & 0o777, 0o600);
     fs.writeFileSync(path.join(folder, fileName), '{"mark":{"position":{"sessionId":1}},"unsentTexts":[1,"left"]}');
-    assert.deepEqual(loadShownAnswer(key), { mark: null, unsentTexts: ['left'] }, 'what says something else is not gone by');
+    assert.deepEqual(read(), { mark: null, unsentTexts: ['left'] }, 'what says something else is not gone by');
     fs.writeFileSync(path.join(folder, fileName), '{');
-    assert.deepEqual(loadShownAnswer(key), nothing);
-    saveShownAnswer(key, { mark: null, unsentTexts: ['left'] });
-    assert.deepEqual(loadShownAnswer(key).unsentTexts, ['left'], 'a topic without a place in a history has one too');
-    saveShownAnswer(key, nothing);
+    assert.deepEqual(read(), nothing);
+    write({ mark: null, unsentTexts: ['left'] });
+    assert.deepEqual(read().unsentTexts, ['left'], 'a topic without a place in a history has one too');
+    write(nothing);
     assert.deepEqual(fs.readdirSync(folder), []);
   });
 });
@@ -277,6 +296,10 @@ describe('the bot\'s half', () => {
 
   it('what the bot before could not send is shown before its agents are taken up', () => {
     assert.match(getFunctionBody('reattachExistingSessions'), /setThreadAdapter\(key, agent\.name\);[^]*tellUnsentTexts\(key\);[^]*listExistingTmuxSessions/);
+  });
+
+  it('what ran before this bot is read before this one is noted', () => {
+    assert.match(getFunctionBody('startBot'), /shownAnswerVersions\.lastRun = state\.getLastRunVersion\(\)\?\.version;[^]*reattachExistingSessions\(/);
   });
 
   it('a deleted topic leaves no file', () => {

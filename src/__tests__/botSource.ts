@@ -21,7 +21,7 @@ export function getSourceSlice(startMarker: string, endMarker: string): string {
 
 /** A top-level function's body — up to the next top-level declaration. */
 export function getFunctionBody(name: string): string {
-  const startIdx = botSource.search(new RegExp(`\\n(?:async )?function ${name}\\(`));
+  const startIdx = botSource.search(new RegExp(`\\n(?:export )?(?:async )?function ${name}\\(`));
   assert.notEqual(startIdx, -1, `${name} must exist in bot.ts`);
   const after = botSource.slice(startIdx + 1);
   const nextDeclMatch = after.search(/\n(?:async function|function) /);

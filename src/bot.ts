@@ -305,7 +305,7 @@ import { buildFoldedMessage } from './connectors/telegram/foldedMessage';
 import { unpinMessagesReportingRetryable } from './connectors/telegram/unpinMessages';
 import { addPendingOutput, checkHasPendingOutput, getGroupDeltaContinuation, getNewestPendingSeq, getOutputFlushPlan, getOutputJoint } from './connectors/telegram/outputFlushPlan';
 import { countLandedText, createShownAnswers, type LandedText } from './utils/shownAnswers';
-import { loadShownAnswer, saveShownAnswer } from './utils/shownAnswerMarks';
+import { loadShownAnswer, saveShownAnswer, type BotVersions } from './utils/shownAnswerMarks';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
 import { checkIsTelegramFailureRetryable, getFailedSendOutcome, getSendFailureReason } from './connectors/telegram/telegramFailureRetry';
 import { callTelegramAtBoot } from './connectors/telegram/bootTelegramCall';
@@ -426,7 +426,7 @@ import { createDefaultReexecDeps, reexecProcess } from './selfUpdate/restart';
 import { createUpdateEngine, type UpdateEngine } from './selfUpdate/updateEngine';
 import { renderUpdateMessage, type UpdateMessage } from './selfUpdate/updateMessages';
 import { getIdleVerdict, type IdleVerdict } from './selfUpdate/updatePolicy';
-import { createUpdateRuntime } from './selfUpdate/updateRuntime';
+import { createUpdateRuntime, readVersionOrNull } from './selfUpdate/updateRuntime';
 import {
   buildThreadContextPreamble,
   prependThreadContextPreamble,
@@ -2184,8 +2184,15 @@ const answeredPhraseFilter = createAnsweredPhraseFilter<SessionKey>({
   },
 });
 
+/** What ran before this bot is read at the boot, before this one is noted as run. */
+const shownAnswerVersions: BotVersions = { running: readVersionOrNull(path.resolve(__dirname, '..')), lastRun: undefined };
+
 /** How far each topic has been shown its agent's answer: a restarted bot goes on there (`utils/shownAnswers.ts`). */
-const shownAnswers = createShownAnswers<SessionKey>({ getKeyId: keyToString, load: loadShownAnswer, save: saveShownAnswer });
+const shownAnswers = createShownAnswers<SessionKey>({
+  getKeyId: keyToString,
+  load: (key) => loadShownAnswer(key, shownAnswerVersions),
+  save: (key, saved) => saveShownAnswer(key, saved, shownAnswerVersions.running),
+});
 
 /** @description What the bot before this one still had to send to the topic when it went away: shown first, before the agent is heard again. */
 function tellUnsentTexts(key: SessionKey): void {
@@ -20422,6 +20429,7 @@ export async function startBot(): Promise<void> {
   //      heartbeat ever recorded" → conservative cold-start default.
   const downtimeMs = state.getDowntimeMs();
   const bootMode = classifyBoot(downtimeMs);
+  shownAnswerVersions.lastRun = state.getLastRunVersion()?.version;
   console.log(
     `Boot mode:        ${bootMode.isHotReload ? 'HOT RELOAD' : 'COLD START'} ` +
       `(downtime=${downtimeMs === null ? 'unknown' : `${downtimeMs}ms`})`,

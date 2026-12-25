@@ -79,7 +79,8 @@ function readTextOrNull(filePath: string): string | null {
   }
 }
 
-function readVersionOrNull(packageRoot: string): string | null {
+/** @description The version in the `package.json` of `packageRoot`; `null` when it cannot be read. */
+export function readVersionOrNull(packageRoot: string): string | null {
   const text = readTextOrNull(path.join(packageRoot, 'package.json'));
   if (text === null) return null;
   try {
