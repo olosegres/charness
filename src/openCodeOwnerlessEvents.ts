@@ -15,13 +15,11 @@ export const maxOwnerlessEvents = 5_000;
 const maxKnownRoots = 1_000;
 const parentReadAttempts = 3;
 const parentReadRetryMs = 1_000;
-/** A server that did not answer {@link parentReadAttempts} times is asked again after this long, as long as somebody waits for an answer. */
-const waitedForReadPauseMs = 30_000;
 
 export interface OwnerlessEvent<TEvent> {
   sessionId: string;
   event: TEvent;
-  /** Given up neither for lack of room nor for a server that does not answer: a question or a permission somebody waits for. */
+  /** Not given up for lack of room: a question or a permission somebody waits for. */
   isKept: boolean;
 }
 
@@ -35,6 +33,8 @@ export interface OwnerlessEventsPorts<TEvent> {
   /** Hand an event to the topic that turned out to hold its session. */
   dispatch: (event: TEvent) => void;
   noteDropped: (sessionId: string, event: TEvent) => void;
+  /** An event marked `isKept` was let go, the server not saying whose it is: its list of what is still open tells, once it answers. */
+  noteKeptEventLetGo: () => void;
 }
 
 export class OpenCodeOwnerlessEvents<TEvent> {
@@ -43,8 +43,6 @@ export class OpenCodeOwnerlessEvents<TEvent> {
   private readonly rootIds = new Set<string>();
   /** The sessions the server is being asked about, by id. */
   private readonly parentReads = new Map<string, Promise<boolean>>();
-  /** The sessions the server did not tell of, asked about again after a pause. */
-  private readonly pausedReadIds = new Set<string>();
 
   constructor(private readonly ports: OwnerlessEventsPorts<TEvent>) {}
 
@@ -102,7 +100,7 @@ export class OpenCodeOwnerlessEvents<TEvent> {
         this.ports.noteDropped(entry.sessionId, entry.event);
         return;
       }
-      if (!this.parentReads.has(topId) && !this.pausedReadIds.has(topId)) void this.learnAncestors(entry.sessionId);
+      if (!this.parentReads.has(topId)) void this.learnAncestors(entry.sessionId);
     }
     this.held.push(entry);
   }
@@ -119,10 +117,7 @@ export class OpenCodeOwnerlessEvents<TEvent> {
     return reading;
   }
 
-  /**
-   * `false` when the server does not answer. What is held of the session is let go, and a later event asks anew; a question and a permission
-   * stay, and the server is asked again after a pause.
-   */
+  /** `false` when the server does not answer: what is held of the session is let go, and a later event asks anew. */
   private async readParent(sessionId: string): Promise<boolean> {
     for (let attempt = 1; attempt <= parentReadAttempts; attempt += 1) {
       try {
@@ -136,26 +131,12 @@ export class OpenCodeOwnerlessEvents<TEvent> {
         if (attempt < parentReadAttempts) await sleep(parentReadRetryMs);
       }
     }
-    this.held = this.held.filter((entry) => {
-      if (this.getTopId(entry.sessionId) !== sessionId || this.checkIsAwaited(entry.sessionId)) return true;
-      if (entry.isKept) {
-        this.pauseRead(sessionId);
-        return true;
-      }
-      this.ports.noteDropped(entry.sessionId, entry.event);
-      return false;
-    });
+    const checkIsLetGo = (entry: OwnerlessEvent<TEvent>): boolean => this.getTopId(entry.sessionId) === sessionId && !this.checkIsAwaited(entry.sessionId);
+    const letGo = this.held.filter(checkIsLetGo);
+    this.held = this.held.filter((entry) => !checkIsLetGo(entry));
+    for (const entry of letGo) this.ports.noteDropped(entry.sessionId, entry.event);
+    if (letGo.some((entry) => entry.isKept)) this.ports.noteKeptEventLetGo();
     return false;
-  }
-
-  private pauseRead(sessionId: string): void {
-    if (this.pausedReadIds.has(sessionId)) return;
-    this.pausedReadIds.add(sessionId);
-    const timer = setTimeout(() => {
-      this.pausedReadIds.delete(sessionId);
-      this.settle();
-    }, waitedForReadPauseMs);
-    timer.unref?.();
   }
 
   private checkIsAwaited(sessionId: string): boolean {

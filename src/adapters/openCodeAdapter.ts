@@ -907,6 +907,9 @@ const missedTextsReadRetryWithinMs = 5_000;
 
 /** Somebody waits for these: they are never given up while it is not known whose they are. */
 const waitedForSseEventTypes = new Set<string>(['question.asked', 'permission.asked']);
+/** The pause before the open questions and permissions are read after one was let go, and how often that is tried: some five minutes. */
+const openRequestsReadPauseMs = 30_000;
+const openRequestsReadAttempts = 10;
 
 /** What `session.created` / `session.updated` tell of a session shows whether another one started it. */
 const sessionInfoSseEventTypes = new Set<string>(['session.created', 'session.updated']);
@@ -1653,7 +1656,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       // Throttled per (event type, session): an orphaned session's delta firehose would flood the log (B19).
       if (criticalSseEventTypes.has(event.type)) this.logSseDropOncePerWindow(event.type, sessionId);
     },
+    noteKeptEventLetGo: () => this.scheduleOpenRequestsRead(),
   });
+  private openRequestsReadTimer: NodeJS.Timeout | null = null;
 
   /**
    * Last diag-log timestamp per `"<eventType>|<eventSessionId>"`, so a flood of
@@ -6501,20 +6506,48 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
   /**
    * @description Give the permissions the conversation and its sub-agents ask for since before the bot was back: nobody announces them again, and
-   * the turn would wait for ever. Never throws.
+   * the turn would wait for ever. Never throws; `false` when they could not be read.
    */
-  private async approveOpenPermissions(session: OpenCodeSession): Promise<void> {
+  private async approveOpenPermissions(session: OpenCodeSession): Promise<boolean> {
     try {
       const permissions = await this.apiRequest<unknown>('GET', buildDirectoryScopedPath('/permission', session.workDir));
-      if (!Array.isArray(permissions)) return;
+      if (!Array.isArray(permissions)) return false;
       for (const permission of permissions) {
         if (!checkIsRecord(permission) || typeof permission.sessionID !== 'string') continue;
         await this.ownerlessEvents.learnAncestors(permission.sessionID);
         if (this.checkIsOfConversation(permission.sessionID, session)) this.handlePermissionAsked(session.key, permission, session.workDir);
       }
+      return true;
     } catch (e) {
       console.warn(`[OpenCode] the open permissions of ${keyToString(session.key)} could not be read:`, e instanceof Error ? e.message : e);
+      return false;
     }
+  }
+
+  /**
+   * @description A question or a permission came whose topic the server did not tell: after a pause the server's own lists are read for every
+   * topic. They hold what is still open, so nothing that is over is shown; a server that does not answer them either is given up in the end.
+   */
+  private scheduleOpenRequestsRead(attempt = 1): void {
+    if (this.openRequestsReadTimer !== null || attempt > openRequestsReadAttempts) return;
+    this.openRequestsReadTimer = setTimeout(() => {
+      this.openRequestsReadTimer = null;
+      void this.readOpenRequests().then((isRead) => { if (!isRead) this.scheduleOpenRequestsRead(attempt + 1); });
+    }, openRequestsReadPauseMs);
+    this.openRequestsReadTimer.unref?.();
+  }
+
+  /** `false` at the first list the server does not give. Never throws. */
+  private async readOpenRequests(): Promise<boolean> {
+    for (const session of [...this.sessions.values()]) {
+      if (!session.isActive) continue;
+      const isPermissionsRead = await this.approveOpenPermissions(session);
+      if (!isPermissionsRead) return false;
+      if (session.pendingQuestion) continue;
+      const outcome = await this.restoreOpenQuestion(session);
+      if (outcome === 'readFailed') return false;
+    }
+    return true;
   }
 
   /** Is the session this topic's own or a sub-agent's of it, and does the topic still hold it? */

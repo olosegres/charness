@@ -36,6 +36,8 @@ let openQuestions: Array<Record<string, unknown>>;
 let openPermissions: Array<Record<string, unknown>>;
 /** How many reads of a session fail before the server answers. */
 let failingReads: number;
+/** The server does not give its lists of open questions and permissions. */
+let isListUnread: boolean;
 /** How many reads of a conversation's messages fail before the server answers. */
 let failingHistoryReads: number;
 /** The stored messages of every conversation, oldest first. */
@@ -68,6 +70,7 @@ beforeEach(() => {
   openPermissions = [];
   failingReads = 0;
   failingHistoryReads = 0;
+  isListUnread = false;
   history = [];
   adapter['pollSseStream'] = async (stream) => stream.noteFirstData();
   adapter['ensureServerForSession'] = (async () => {}) as OpenCodeAdapter['ensureServerForSession'];
@@ -83,6 +86,7 @@ beforeEach(() => {
       if (parentID === undefined) throw new Error(`no session ${sessionId}`);
       return { id: sessionId, ...(parentID === null ? {} : { parentID }) };
     }
+    if (isListUnread && /^\/(question|permission)\?/.test(url)) throw new Error('the server does not answer');
     if (url.startsWith('/question?')) return openQuestions;
     if (url.startsWith('/permission?')) return openPermissions;
     if (url.includes('/message')) {
@@ -153,26 +157,60 @@ describe('an event of a session no topic is known to hold', () => {
     assert.deepEqual(getTold(), ['2 question que_1']);
   });
 
-  it('is a question or a permission, and the server does not answer: it stays, and the server is asked again after a pause', async (context) => {
+  /** Let the reads that fail, and the pauses between them, go by. */
+  async function letTimePass(timers: { tick: (ms: number) => void }, seconds: number): Promise<void> {
+    for (let second = 0; second < seconds; second += 1) {
+      await settle();
+      timers.tick(1_000);
+    }
+    await settle();
+  }
+
+  it('is a question or a permission, and the server does not answer: once it does, what is still open there is shown and given', async (context) => {
     context.mock.timers.enable({ apis: ['setTimeout'] });
     holdTopic(laterKey, laterId);
     failingReads = Infinity;
     say(childId, 'WORDS');
     send('question.asked', childId, { id: 'que_1', questions: [question] });
     send('permission.asked', childId, { id: 'per_1' });
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      await settle();
-      context.mock.timers.tick(1_000);
-    }
-    await settle();
-    assert.equal(adapter['ownerlessEvents'].heldCount, 2, 'the words are let go');
+    await letTimePass(context.mock.timers, 5);
     assert.equal(getReads(childId).length, 3, 'not asked again at once');
+    assert.deepEqual(getTold(), []);
     failingReads = 0;
-    context.mock.timers.tick(60_000);
-    await settle();
-    assert.deepEqual(getTold(), ['2 question que_1']);
+    openQuestions = [{ id: 'que_1', sessionID: childId, questions: [question] }];
+    openPermissions = [{ id: 'per_1', sessionID: childId }];
+    await letTimePass(context.mock.timers, 120);
+    assert.deepEqual(getTold(), ['2 question que_1'], 'shown once');
     assert.equal(getReplies().length, 1);
-    assert.equal(getReads(childId).length, 4);
+    assert.equal(requests.filter((request) => request.startsWith('GET /question?')).length, 1, 'answered: not asked again');
+  });
+
+  it('is a question that is over by the time the server answers: it is not shown', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    holdTopic(laterKey, laterId);
+    failingReads = Infinity;
+    send('question.asked', childId, { id: 'que_1', questions: [question] });
+    await letTimePass(context.mock.timers, 5);
+    failingReads = 0;
+    await letTimePass(context.mock.timers, 120);
+    assert.deepEqual(getTold(), []);
+  });
+
+  it('is a question, and the server never answers: the asking ends', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    const warn = context.mock.method(console, 'warn', () => {});
+    holdTopic(laterKey, laterId);
+    failingReads = Infinity;
+    isListUnread = true;
+    send('question.asked', childId, { id: 'que_1', questions: [question] });
+    await letTimePass(context.mock.timers, 1_200);
+    const requestCount = requests.length;
+    const warningCount = warn.mock.callCount();
+    assert.ok(warningCount < 50, `${warningCount} lines in the log`);
+    await letTimePass(context.mock.timers, 1_200);
+    assert.equal(requests.length, requestCount);
+    assert.equal(warn.mock.callCount(), warningCount);
+    assert.deepEqual(getTold(), []);
   });
 
   it('is of a conversation that is not back yet: its words stay too when the server cannot say who started that one', async (context) => {

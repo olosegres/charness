@@ -746,8 +746,9 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   they are dropped (`question.asked` / `permission.asked` and the text events with a log line). At a boot the bot names the conversations it is
   about to take up (`setAwaitedSessions`), one after the other on the ONE stream: what comes for one that is not back waits for it, behind
   the read of its missed words. At most 5 000 events are held; the oldest give way, a question or a permission never. When the server does
-  not answer three times, the session's words are dropped and its next event asks again; a question or a permission stays, and the server is
-  asked again every 30 s until it answers.
+  not answer three times, what waits of the session is dropped and its next event asks again; if a question or a permission was among it, the
+  server's lists of the open ones are read for every topic 30 s later, ten times at most until it gives them. One that is over by then is on
+  no list and is not shown.
 - **What was asked while nobody listened** is read at every resume: the open question of the conversation or of a sub-agent of it
   (`GET /question`), and the open permissions (`GET /permission`), which are given.
 - **Busy queue and provider retry.** A healthy busy turn keeps new `prompt_async` messages queued. A
