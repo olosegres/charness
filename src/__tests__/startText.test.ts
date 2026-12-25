@@ -125,8 +125,8 @@ describe('the start command in bot.ts', () => {
     const move = getFunctionBody('executeBackendSwitch');
     assert.match(move, /const isTextTyped = options\.isBridged && options\.userMessage !== undefined;/);
     assert.match(move, /isMessageCarried: isTextTyped \|\| endReading\?\.isMessageCarried === true,/, 'its failed start is told by the second half of the move');
-    assert.match(move, /\} catch \(e\) \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(isTextTyped\) tellMessageNotRead\(key\);\n\s*throw e;/);
-    assert.ok(move.indexOf('if (isTextTyped) tellMessageNotRead(key);') < move.indexOf('await resumeTopicOnNewSession('), 'only for the first half: the second one tells its own');
+    assert.match(move, /\} catch \(e\) \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(isTextTyped \|\| checkIsCarriedMessageLost\(key, target\.backend, endReading\)\) tellMessageNotRead\(key\);\n\s*throw e;/, 'one line for the text and for a message the bridge carried');
+    assert.ok(move.search(/if \(isTextTyped \|\| [^\n]* tellMessageNotRead\(key\);/) < move.indexOf('await resumeTopicOnNewSession('), 'only for the first half: the second one tells its own');
     assert.match(getFunctionBody('finishAgentStart'), /if \(startText !== undefined && outcome\.isTextLost\) await replyToThread\(key, t\('agent\.queued_prompt_dropped', \{ label: getThreadAdapter\(key\)\.label \}\)\);/);
   });
 

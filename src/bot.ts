@@ -11743,25 +11743,33 @@ async function switchTopicToFallbackEntryNow(
     const endReading = readHandedOverConversation(key);
     isMessageCarried = endReading?.isMessageCarried === true;
     let bridge: string;
+    let modelError: string | null | undefined;
     try {
-      bridge = await buildFallbackBridge(key, {
-        fromLabel: from ? formatFallbackEntryById(from) : formatThreadBackend(key),
-        toLabel: formatFallbackEntryById(to),
-        reason: 'limit',
-        resetsAtText: getFallbackResetTime(from),
-      });
-      // An automatic fallback keeps the conversation (parked, bridged): the questions it had set aside stay open for a late answer.
-      isStoppingBackground = await moveTopicToOtherBackend(key, ending, to.backend, to.backend === 'claude' ? { name: to.profile, source: overrideSource } : null, {
-        isConversationKept: options.isAutomatic === true,
-        endReading,
-        openCodeAccount: to.backend === 'opencode' ? to.account ?? null : undefined,
-      });
-    } finally {
-      ending.release();
+      try {
+        bridge = await buildFallbackBridge(key, {
+          fromLabel: from ? formatFallbackEntryById(from) : formatThreadBackend(key),
+          toLabel: formatFallbackEntryById(to),
+          reason: 'limit',
+          resetsAtText: getFallbackResetTime(from),
+        });
+        // An automatic fallback keeps the conversation (parked, bridged): the questions it had set aside stay open for a late answer.
+        isStoppingBackground = await moveTopicToOtherBackend(key, ending, to.backend, to.backend === 'claude' ? { name: to.profile, source: overrideSource } : null, {
+          isConversationKept: options.isAutomatic === true,
+          endReading,
+          openCodeAccount: to.backend === 'opencode' ? to.account ?? null : undefined,
+        });
+      } finally {
+        ending.release();
+      }
+      if (to.backend === 'opencode') modelError = await getThreadAdapter(key).setModel?.(key, buildOpenCodeModelLabel(to));
+    } catch (e) {
+      if (checkIsCarriedMessageLost(key, to.backend, endReading)) tellMessageNotRead(key);
+      throw e;
     }
-    if (to.backend === 'opencode') {
-      const error = await getThreadAdapter(key).setModel?.(key, buildOpenCodeModelLabel(to));
-      if (error) return fail(error);
+    if (modelError) {
+      const failed = await fail(modelError);
+      if (isMessageCarried) tellMessageNotRead(key);
+      return failed;
     }
     firstPrompt = { text: bridge, carriedRequestIds: [] };
   }
@@ -11820,6 +11828,14 @@ async function moveTopicToOtherBackend(key: SessionKey, ending: ConversationEndi
   // before the move and never carries it (review 23 #1, review 24 #1).
   const lostWork = await ending.run(() => switchThreadAdapter(key, backend === 'claude' ? resolveClaudeBackendName(key) : openCodeAdapterName, options));
   return checkHasLostBackgroundWork(lostWork);
+}
+
+/**
+ * @description Whether a move onto `backend` that broke off before its bridge was on its way lost a message the agent before had not read:
+ * the topic stands on `backend` only once the old conversation, which held the message, is stopped (`switchThreadAdapter`).
+ */
+function checkIsCarriedMessageLost(key: SessionKey, backend: BackendFamily, endReading: ConversationEndReading | undefined): boolean {
+  return endReading?.isMessageCarried === true && getTopicBackendFamily(key) === backend;
 }
 
 /**
@@ -11974,7 +11990,7 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
       });
     } catch (e) {
       // The switch broke off before its bridge was on its way; the question's message says why.
-      if (isTextTyped) tellMessageNotRead(key);
+      if (isTextTyped || checkIsCarriedMessageLost(key, target.backend, endReading)) tellMessageNotRead(key);
       throw e;
     } finally {
       ending.release();
@@ -12010,6 +12026,14 @@ function buildBackendSwitchTargetOfRung(to: FallbackChainEntry): BackendSwitchTa
   if (to.backend === 'claude') return { backend: 'claude', profile: to.profile, isProfilePicked: true, model: to.model };
   const target: BackendSwitchTarget = { backend: 'opencode', modelLabel: buildOpenCodeModelLabel(to), model: { providerId: to.providerId, modelId: to.modelId } };
   return { ...target, account: to.account ?? null };
+}
+
+/** What a person's pick is answered with when its move broke off with an internal error, which goes to the log too. */
+function getBrokenOffPickNotice(key: SessionKey, target: BackendSwitchTarget, error: unknown): string {
+  const reason = error instanceof Error ? error.message : 'unknown error';
+  const to = formatBackendSwitchTarget(target);
+  console.error(`[backendSwitch] ${keyToString(key)}: the picked move to ${to} broke off: ${reason}`);
+  return t('backendSwitch.failed', { to, error: reason });
 }
 
 /** Tell the operator the OpenCode login move they picked will not happen. */
@@ -12267,7 +12291,12 @@ async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry): P
   const label = formatBackendSwitchTarget(target);
   switch (route) {
     case 'limitMove': {
-      const moved = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true });
+      let moved: FallbackMoveOutcome;
+      try {
+        moved = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true });
+      } catch (e) {
+        return { kind: 'refused', text: getBrokenOffPickNotice(key, target, e) };
+      }
       if (moved.isFailed) return { kind: 'refused', text: moved.notice };
       if (moved.isAgentDown) return { kind: 'refused', text: buildBackendSwitchNotStartedNotice(target) };
       if (to.backend === 'opencode') return { kind: 'switched', text: t('backendSwitch.switched', { to: label }), label };
@@ -12305,7 +12334,12 @@ async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry): P
       return { kind: 'asked' };
     }
     case 'switchNow': {
-      const isAgentUp = await executeBackendSwitch(key, target, { isBridged: false });
+      let isAgentUp: boolean;
+      try {
+        isAgentUp = await executeBackendSwitch(key, target, { isBridged: false });
+      } catch (e) {
+        return { kind: 'refused', text: getBrokenOffPickNotice(key, target, e) };
+      }
       if (!isAgentUp) return { kind: 'refused', text: buildBackendSwitchNotStartedNotice(target) };
       return { kind: 'switched', text: t('backendSwitch.switched', { to: label }), label };
     }
@@ -12327,8 +12361,13 @@ async function takeFallbackSwitchOffer(key: SessionKey, episodeId: number, index
   const offer = fallbackSwitchOffers.get(keyToString(key)) ?? null;
   const decision = getFallbackSwitchTapDecision({ openOffer: offer, requestedEpisodeId: episodeId, index });
   if (decision.kind === 'expired' || offer === null) return null;
-  const { notice, isAgentDown } = await switchTopicToFallbackEntry(key, offer.from, decision.to, { isAnnounced: false });
-  return isAgentDown ? buildBackendSwitchNotStartedNotice(buildBackendSwitchTargetOfRung(decision.to)) : notice;
+  const target = buildBackendSwitchTargetOfRung(decision.to);
+  try {
+    const { notice, isAgentDown } = await switchTopicToFallbackEntry(key, offer.from, decision.to, { isAnnounced: false });
+    return isAgentDown ? buildBackendSwitchNotStartedNotice(target) : notice;
+  } catch (e) {
+    return getBrokenOffPickNotice(key, target, e);
+  }
 }
 
 /**

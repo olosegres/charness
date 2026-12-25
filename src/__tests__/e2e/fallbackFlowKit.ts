@@ -272,18 +272,19 @@ export async function startCharnessOnInstance(
   return charness;
 }
 
-/** Stop the bot, edit `state.json` the way a persisted instance would hold it, start the bot again. */
+/** Stop the bot, edit `state.json` the way a persisted instance would hold it, start the bot again (`launch`: how, when not the plain way). */
 export async function restartCharnessWithState(
   layout: IsolatedInstanceLayout,
   fakeTelegram: FakeTelegram,
   running: IsolatedCharness,
   edit: (state: PersistedState) => void,
+  launch?: InstanceLaunch,
 ): Promise<IsolatedCharness> {
   await running.stop();
   const persisted = readPersistedState(layout);
   edit(persisted);
   fs.writeFileSync(getStatePath(layout), JSON.stringify(persisted));
-  return startCharnessOnInstance(layout, fakeTelegram);
+  return startCharnessOnInstance(layout, fakeTelegram, launch);
 }
 
 /** Wait until the fake agent runs in a NEW process started with `configDir` (`null`: the first account) on `sessionId`. */

@@ -25,6 +25,8 @@
  *     none of it reaches the agent; the next text does (TGC-114)
  *   → a text sent while a per-turn Claude is being stopped after its turn, held for the wake that follows, which breaks off with the same
  *     error: told once too, and it does not come with the next text (TGC-114)
+ *   → a move to Claude that breaks off with that error after OpenCode was stopped — the person's own, and the limit's: the message it was
+ *     carrying is told once; a pick with nothing to hand over is answered with the reason (TGC-114, TGC-118)
  *   → an album whose photos download slower than the pause that ends an album: OpenCode gets it as one message, with its caption (TGC-113)
  *   → an album whose first file, the one with the caption, is too big for the bot to download: the topic says so, and OpenCode gets one
  *     message with the other files and the caption (TGC-113)
@@ -45,7 +47,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { enDict } from '../i18n/en';
-import { assertOnceSaved, listBridgePrompts, openLimitsBoard, readPersistedState, restartCharnessWithState, type PersistedState } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, listBridgePrompts, openLimitsBoard, readPersistedState, restartCharnessWithState, type InstanceLaunch, type PersistedState } from './e2e/fallbackFlowKit';
 import { builtCliPath, readJsonLines, writeFakeClaudeLauncher } from './e2e/isolatedCharness';
 import { fakeClaudeExitFlushDelayFileName, fakeClaudeLogFileNames, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
 import { flowGroup, OpenCodeV2Flow, type FakeTurnError } from './openCodeE2e/openCodeV2FlowKit';
@@ -68,6 +70,9 @@ const limitBrokenTopic = { threadId: 227, folder: 'ocv2-held-limit-broken' };
 const pickBrokenTopic = { threadId: 245, folder: 'ocv2-held-pick-broken' };
 const waitPickBrokenTopic = { threadId: 247, folder: 'ocv2-held-wait-pick-broken' };
 const offerBrokenTopic = { threadId: 249, folder: 'ocv2-held-offer-broken' };
+const ownErrorTopic = { threadId: 251, folder: 'ocv2-held-own-error' };
+const pickErrorTopic = { threadId: 253, folder: 'ocv2-held-pick-error' };
+const limitErrorTopic = { threadId: 255, folder: 'ocv2-held-limit-error' };
 const quitTopic = { threadId: 223, folder: 'ocv2-held-quit' };
 const waitTopic = { threadId: 219, folder: 'ocv2-held-wait' };
 const usedUpModel = { providerID: 'openai', id: 'gpt-5.4', name: 'GPT-5.4' };
@@ -88,9 +93,11 @@ const claudeNotStartedText = enDict['agent.start_failed'].replace('{label}', 'Cl
 const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
 const notTakenByStartLine = enDict['agent.queued_prompt_dropped'].replace('{label}', 'Claude Code (stream)');
 const moveFailedLine = enDict['backendSwitch.failed'].replace('{to}', 'Claude «Main»').replace('{error}', enDict['backendSwitch.agentNotStarted']);
+const recordSaveError = 'the disk is full';
+const moveBrokenOffLine = enDict['backendSwitch.failed'].replace('{to}', 'Claude «Main»').replace('{error}', recordSaveError);
 const flow = new OpenCodeV2Flow({
   prefix: 'charness-ocv2held-',
-  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, albumTopic, claudeWakeErrorTopic, openCodeWakeErrorTopic, claudeStopErrorTopic, slowAlbumTopic, wakingAlbumTopic, limitBrokenTopic, pickBrokenTopic, waitPickBrokenTopic, offerBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
+  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, albumTopic, claudeWakeErrorTopic, openCodeWakeErrorTopic, claudeStopErrorTopic, slowAlbumTopic, wakingAlbumTopic, limitBrokenTopic, pickBrokenTopic, waitPickBrokenTopic, offerBrokenTopic, ownErrorTopic, pickErrorTopic, limitErrorTopic, quitTopic, waitTopic].map((topic) => topic.folder),
   models: [usedUpModel, nextModel],
 });
 
@@ -104,12 +111,12 @@ function getTopicKey(topic: FlowTopic): string {
 }
 
 /** Start the instance again with `chain` as its `/limits_autoswitch` list and no model marked yet. */
-async function restartWithChain(chain: FallbackChainEntry[], edit: (state: PersistedState) => void = () => undefined): Promise<void> {
+async function restartWithChain(chain: FallbackChainEntry[], edit: (state: PersistedState) => void = () => undefined, launch?: InstanceLaunch): Promise<void> {
   flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), (state) => {
     state.fallbackChain = chain;
     delete state.openCodeModelLimits;
     edit(state);
-  }));
+  }, launch));
 }
 
 /** A turn on `<label>-1` runs, and `<label>-2` waits for its next step; `ending`: more words of the waiting one. */
@@ -122,16 +129,27 @@ async function startWithWaitingMessage(topic: FlowTopic, label: string, ending =
   return sessionId;
 }
 
+/** The running turn's quota turns out to be used up, and the bot stops the server's own retry. */
+async function useUpQuota(sessionId: string): Promise<void> {
+  flow.scheduleRetry(sessionId, usedUpQuota, quotaResetMs);
+  await flow.waitFor('the server\'s retry to be stopped', () => flow.countInterrupts(sessionId) >= 1);
+}
+
+/** {@link useUpQuota} where the bot moves the topic to another backend. */
+async function useUpQuotaAndLeave(sessionId: string): Promise<void> {
+  await useUpQuota(sessionId);
+  // The bot stops a conversation it leaves too, with an interrupt of its own, and may not hear the end of the turn.
+  flow.announceTurnEnd(sessionId, 'interrupted');
+}
+
 /** {@link startWithWaitingMessage}, and the turn's quota turns out to be used up. `isLeaving`: the bot moves the topic to another backend. */
 async function hitLimitWithWaitingMessage(topic: FlowTopic, label: string, isLeaving = false): Promise<string> {
   const sessionId = await startWithWaitingMessage(topic, label);
-  flow.scheduleRetry(sessionId, usedUpQuota, quotaResetMs);
-  await flow.waitFor('the server\'s retry to be stopped', () => flow.countInterrupts(sessionId) >= 1);
   if (isLeaving) {
-    // The bot stops a conversation it leaves too, with an interrupt of its own, and may not hear the end of the turn.
-    flow.announceTurnEnd(sessionId, 'interrupted');
+    await useUpQuotaAndLeave(sessionId);
     return sessionId;
   }
+  await useUpQuota(sessionId);
   await flow.endTurn(sessionId, 'interrupted');
   assert.equal(flow.countInterrupts(sessionId), 1, 'the turn is stopped once');
   return sessionId;
@@ -270,14 +288,12 @@ function holdNextClaudeWake(): { checkIsWaking: () => boolean; endWake: () => vo
   };
 }
 
-const recordSaveError = 'the disk is full';
-
-/** The file that says so to the preload of {@link bootWithFailingRecordSave}. */
+/** The file that says so to the preload of {@link createFailingRecordSaveLaunch}. */
 function getFailRecordSaveMark(): string {
   return path.join(flow.getLayout().testRoot, 'fail-next-record-save');
 }
 
-/** The next save of a topic's record (a wake writes it first) throws, once; every save after it works. */
+/** The next save of a topic's record (a wake writes it first, a move once the old agent is stopped) throws, once; every save after it works. */
 function failNextRecordSave(): void {
   fs.writeFileSync(getFailRecordSaveMark(), '');
 }
@@ -287,10 +303,10 @@ function readClaudePrompts(): string[] {
 }
 
 /**
- * Start the instance with a preload that lets a test fail the bot's own work inside a wake, where nothing outside the process reaches
- * ({@link failNextRecordSave}).
+ * A start of the instance with a preload that lets a test fail the bot's own work inside a wake or a move, where nothing outside the
+ * process reaches ({@link failNextRecordSave}).
  */
-async function bootWithFailingRecordSave(): Promise<void> {
+function createFailingRecordSaveLaunch(): InstanceLaunch {
   const { testRoot } = flow.getLayout();
   const mark = getFailRecordSaveMark();
   const preload = path.join(testRoot, 'failRecordSave.cjs');
@@ -316,7 +332,7 @@ async function bootWithFailingRecordSave(): Promise<void> {
       return loaded;
     };
   `);
-  await flow.boot({ options: { launch: { file: process.execPath, args: ['--require', preload, builtCliPath] } } });
+  return { options: { launch: { file: process.execPath, args: ['--require', preload, builtCliPath] } } };
 }
 
 /** The topic's agent sleeps; a text, a `/schedule` text and an album each meet a wake that breaks off, and the wake after it works. */
@@ -362,6 +378,12 @@ async function assertBrokenWakeTold(
 async function assertMessageToldLost(topic: FlowTopic, sessionId: string): Promise<void> {
   const driver = flow.createDriver(topic.threadId);
   await flow.getCharness().waitFor('the failed start to be told', claudeStartTimeoutMs, () => driver.listMessages().some((message) => message.text.includes(claudeNotStartedText)));
+  await assertCarriedMessageToldLost(topic, sessionId);
+}
+
+/** The move is over and reached no agent: the topic hears once that the message the hand-over carried is lost. */
+async function assertCarriedMessageToldLost(topic: FlowTopic, sessionId: string): Promise<void> {
+  const driver = flow.createDriver(topic.threadId);
   await flow.waitFor('the line about the message', () => countNotReadLines(topic) === 1);
   await flow.waitFor('the message to leave OpenCode\'s inbox', () => listInboxTexts(sessionId).length === 0);
   await driver.sendAndAwaitReply('/version', 'Charness');
@@ -536,7 +558,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
 
   it('a wake that breaks off with an internal error: a text, a `/schedule` text and an album are each told once, with the reason, and reach no agent', async () => {
     await flow.getCharness().stop();
-    await bootWithFailingRecordSave();
+    await flow.boot(createFailingRecordSaveLaunch());
     await assertBrokenWakeTold(claudeWakeErrorTopic, { command: '/claude', label: 'Claude Code (stream)', readPrompts: readClaudePrompts });
     await assertBrokenWakeTold(openCodeWakeErrorTopic, { command: '/opencode', label: 'OpenCode', readPrompts: () => flow.listPrompts().map((prompt) => prompt.text) });
   });
@@ -569,6 +591,36 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     await driver.sendAndAwaitReply('/version', 'Charness');
     assert.equal(countDropped(), 1, 'told once');
     assert.deepEqual(readClaudePrompts().filter((text) => text.includes('STOP-2')), [], 'what is told as lost never reaches the agent');
+  });
+
+  it('the person\'s own move breaks off with an internal error once OpenCode is stopped: the question says why, and the message is told as lost, once', async () => {
+    const handOversBefore = listBridgePrompts(flow.getLayout()).length;
+    const sessionId = await startWithWaitingMessage(ownErrorTopic, 'OWNERROR');
+    const driver = flow.createDriver(ownErrorTopic.threadId);
+    const question = await driver.sendAndAwaitReply('/claude', 'Switch this topic from OpenCode to');
+    failNextRecordSave();
+    await driver.tapAndAwaitAnswer(question, driver.getButtonData(question, enDict['handover.continueButton']));
+    await driver.waitForMessageText('the move to be told as failed', question, (text) => text === moveBrokenOffLine);
+    await assertCarriedMessageToldLost(ownErrorTopic, sessionId);
+    assert.equal(listBridgePrompts(flow.getLayout()).length, handOversBefore, 'no hand-over reached an agent');
+  });
+
+  it('a pick of a Claude account whose move breaks off with an internal error: answered with the reason', async () => {
+    const driver = flow.createDriver(pickErrorTopic.threadId);
+    await driver.sendAndAwaitReply(`/bind ${pickErrorTopic.folder}`, `Bound to \`${pickErrorTopic.folder}\``);
+    await driver.sendAndAwaitReply('/opencode', 'ready in');
+    failNextRecordSave();
+    await driver.sendAndAwaitReply('/accounts use default', moveBrokenOffLine);
+    assert.equal(countNotReadLines(pickErrorTopic), 0, 'nothing waited, so nothing is told as lost');
+  });
+
+  it('the limit\'s move breaks off the same way: the message is told as lost, once', async () => {
+    await restartWithChain([usedUpRung, { backend: 'claude', profile: 'default', model: null }], undefined, createFailingRecordSaveLaunch());
+    const sessionId = await startWithWaitingMessage(limitErrorTopic, 'LIMITERROR');
+    failNextRecordSave();
+    await useUpQuotaAndLeave(sessionId);
+    await flow.waitFor('the move to break off', () => !fs.existsSync(getFailRecordSaveMark()));
+    await assertCarriedMessageToldLost(limitErrorTopic, sessionId);
   });
 
   it('an album whose photos download slower than the pause that ends an album: OpenCode gets it as one message, with its caption', async () => {

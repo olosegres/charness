@@ -692,6 +692,17 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.ok(resume.includes('requestWakeUpEngine?.trackContinuationTurn(key, { isCountersReset: true, carriedRequestIds })'), 'the requests it carries, named as it was built (review 21 nit 3)');
   });
 
+  // The question, a pick with nothing to hand over and the automatic limit move run at process level: `openCodeV2LimitHeldMessageE2e.test.ts`
+  // › "breaks off".
+  it('a pick during a limit wait and the limit notice\'s button are answered when the move breaks off, and a move whose model is refused tells the message it carried as lost', () => {
+    const limitMove = getBody("    case 'limitMove': {", "    case 'sameFamily': {");
+    assert.match(limitMove, /try \{\n\s*moved = await switchTopicToFallbackEntry\([^\n]*\n\s*\} catch \(e\) \{\n\s*return \{ kind: 'refused', text: getBrokenOffPickNotice\(key, target, e\) \};/);
+    const button = getBody('async function takeFallbackSwitchOffer(', 'async function listClaudeProfilesForAgent(');
+    assert.match(button, /await switchTopicToFallbackEntry\([^]*?\} catch \(e\) \{\n\s*return getBrokenOffPickNotice\(key, target, e\);/);
+    const move = getBody('async function switchTopicToFallbackEntryNow(', 'async function moveTopicToOtherBackend(');
+    assert.match(move, /if \(modelError\) \{\n\s*const failed = await fail\(modelError\);\n\s*if \(isMessageCarried\) tellMessageNotRead\(key\);\n\s*return failed;/);
+  });
+
   it('a person\'s prompt that waited in a buffer and was dropped closes its request and the person is told — at the person\'s own buffer and at the adopt-replay re-route', () => {
     const settle = getBody('function createPersonBufferedSettle(', 'async function deliverLateAnswerPrompt(');
     assert.match(settle, /if \(outcome !== 'dropped'\) return;/);

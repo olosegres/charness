@@ -1263,7 +1263,8 @@ The setup of automatic switching on a usage limit, with a short text: a title, w
   buttons) on a topic that runs the other backend, and a Claude
   account tapped in `/accounts` or on the `/limits` board (or `/accounts use <name>`) — and an OpenCode provider's model picked on a topic that runs Claude — move the topic the same
   way as a limit does — parked conversation of the target resumed, the context bridge as its first prompt (text typed
-  with the command, `/opencode do X`, rides in it; if that agent does not start, the topic says that the text did not reach it). When the topic holds a conversation to hand over (an agent with at
+  with the command, `/opencode do X`, and a message the agent before had not read yet ride in it; if that agent does not start or the switch
+  breaks off, the topic says that they did not reach it). When the topic holds a conversation to hand over (an agent with at
   least one turn, running or asleep) the bot first asks «🔁 Switch this topic from OpenCode to Claude «work»? The
   conversation context will be handed over in compacted form.» with ✅ Continue / ✖️ Cancel: Continue switches and
   turns the question into one line saying so, Cancel changes nothing; either consumes the keyboard. A question that is out of

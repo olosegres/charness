@@ -514,13 +514,15 @@ first prompt)). A Claude target carries `isProfilePicked`: an account tap / `/ac
 OpenCode `provider/model`): the question names it and `executeBackendSwitch` pins it after the move (`getBackendSwitchModelToPin`). A conversation
 to hand over means an agent with at least one readable turn (`readConversationTurns`; an unreadable transcript counts),
 so a just-started agent switches at once. A text typed with the command rides in the
-bridge; when the target does not start, or the switch breaks off, the topic is told that the text did not reach the agent. The module keeps one snapshot per question MESSAGE (newest 20, one open
+bridge; when the target does not start, or the switch breaks off, the topic is told that the text did not reach the agent — and so, in one line for
+both, of a message the bridge carried because the old agent had not read it, once that agent is stopped (`checkIsCarriedMessageLost`). The module keeps one snapshot per question MESSAGE (newest 20, one open
 question per topic): a tap with no snapshot, on another topic, or after the topic changed backend only answers «out of
 date». The typed text is in that snapshot only, so the data of ✅ Continue names the agent a text was typed for (`bsw_ok_claude`, `bsw_ok_opencode`;
 plain `bsw_ok` without a text): once out of date, after a restart too, the tap adds that the text did not reach that agent. A second tap on an
 answered question gets the toast alone, so it never writes over the outcome. Continue edits the question into «Switching…» then the outcome (or the failure), Cancel into a line naming where
 the topic stays; both drop the keyboard. An agent that did not come up is a failure too (`performBackendSwitch` resolves `false`;
-`buildBackendSwitchNotStartedNotice`, also the answer to an operator's pick and to the limit notice's button), never «switched». Continue holds the conversation as ending (`holdConversationEnding`) ahead of its toast and
+`buildBackendSwitchNotStartedNotice`, also the answer to an operator's pick and to the limit notice's button), never «switched»; a pick or that
+button whose move breaks off with an internal error is answered with its reason (`getBrokenOffPickNotice`), as the question is. Continue holds the conversation as ending (`holdConversationEnding`) ahead of its toast and
 the «Switching…» edit and hands the hold to the switch, so a stop under way drops what it held instead of resuming the backend being left
 (`requests/README.md` § Turn starts). Ports: `getCurrentFamily`, `holdConversationEnding`, `performBackendSwitch`.
 
