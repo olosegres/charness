@@ -364,6 +364,12 @@ export class OpenCodeV2Flow {
     this.fake.inbox.push({ id: `msg_report_${childId}`, sessionID: parentId, text, resume: true, type: 'synthetic', payload: { metadata: { source: 'subagent', childID: childId } } });
   }
 
+  /** The turn ends on the server. For a conversation the bot is leaving: it may have stopped listening by then. */
+  announceTurnEnd(sessionId: string, how: TurnEnd, error?: FakeTurnError): void {
+    this.fake.activeSessionIds.delete(sessionId);
+    this.emit(`session.execution.${how}`, sessionId, how === 'interrupted' ? { reason: 'user' } : { ...(error ? { error } : {}) });
+  }
+
   /**
    * The turn ends, and the bot has handled it (its log line). A turn that took a prompt in and succeeds with no step of the
    * model's (no words, no tool) is one the bot takes for a stuck session and sends the prompt again: give it a step first.
@@ -371,8 +377,7 @@ export class OpenCodeV2Flow {
   async endTurn(sessionId: string, how: TurnEnd = 'succeeded', error?: FakeTurnError): Promise<void> {
     const line = `${turnEndedLogLine}${sessionId}`;
     const endedBefore = this.countLogLines(line);
-    this.fake.activeSessionIds.delete(sessionId);
-    this.emit(`session.execution.${how}`, sessionId, how === 'interrupted' ? { reason: 'user' } : { ...(error ? { error } : {}) });
+    this.announceTurnEnd(sessionId, how, error);
     await this.waitFor('the bot to handle the end of the turn', () => this.countLogLines(line) > endedBefore);
   }
 }

@@ -291,9 +291,11 @@ Built, on an instance with the activation file:
   `DELETE …/inbox/:id` answers 204, also for an item the inbox no longer holds; its id can then be posted anew.
 - A create with the same session id returns the existing session.
 - `POST …/fork` copies the messages under new ids, titles the copy «<title> (fork #1)» and leaves a fork notice in its inbox.
-- A folder's catalog loads on its first request, in steps: `/api/model` answers an empty list for ~300 ms, then only the server's
-  built-in models, ~60 ms later also those of the config (then `model.updated` with the location). The client asks again until two
-  answers are the same.
+- A folder's catalog loads on its first request, in steps: `/api/model` answers an empty list, then only the server's built-in
+  models, then also those of the config (then `model.updated` with the location). Until then `/api/model/default` names a built-in,
+  REMOTE model (`opencode/…`), whatever the config says. The middle step takes ~50 ms on a free machine and up to 1.1 s on two busy
+  cores, so two equal answers prove nothing. `GET /api/plugin` answers an empty list until every plugin of the folder has started: a
+  model list read after it named any was whole in all 107 folder loads measured. The client waits for that.
 - `GET /api/session/active` → `{ data: { <sessionID>: { type: 'running' } } }`.
 - `/global/health` (OpenCode 1's health route) answers no health JSON on OpenCode 2, so a V2 server is never taken for V1.
 - After a server restart on the same port, the first call may meet a pooled socket of the stopped process (ECONNRESET): the

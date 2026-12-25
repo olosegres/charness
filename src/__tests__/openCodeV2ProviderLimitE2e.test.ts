@@ -107,9 +107,10 @@ describe('Provider limits on OpenCode 2 end to end: built charness, fake Bot API
     // What the server keeps of an answer: the hand-over reads it back.
     const history = flow.fake.messages.get(sessionId) ?? [];
     flow.fake.messages.set(sessionId, [...history, { id: 'msg_a4', type: 'assistant', content: [{ type: 'text', text: 'Half of the printer is written.' }], finish: 'stop' }]);
+    const interruptsBefore = flow.countInterrupts(sessionId);
     flow.scheduleRetry(sessionId, usedUpQuota, 2 * 60 * 60 * 1000);
-    await flow.waitFor('the server\'s retry to be stopped', () => flow.countInterrupts(sessionId) === 2);
-    await flow.endTurn(sessionId, 'interrupted');
+    await flow.waitFor('the server\'s retry to be stopped', () => flow.countInterrupts(sessionId) > interruptsBefore);
+    flow.announceTurnEnd(sessionId, 'interrupted');
     await flow.getCharness().waitFor('the history to reach the Claude conversation', claudeStartTimeoutMs, () => listBridgePrompts(flow.getLayout()).length === 1);
 
     const [handOver] = listBridgePrompts(flow.getLayout());

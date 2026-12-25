@@ -122,20 +122,31 @@ async function startWithWaitingMessage(topic: FlowTopic, label: string, ending =
   return sessionId;
 }
 
-/** {@link startWithWaitingMessage}, and the turn's quota turns out to be used up. */
-async function hitLimitWithWaitingMessage(topic: FlowTopic, label: string): Promise<string> {
+/** {@link startWithWaitingMessage}, and the turn's quota turns out to be used up. `isLeaving`: the bot moves the topic to another backend. */
+async function hitLimitWithWaitingMessage(topic: FlowTopic, label: string, isLeaving = false): Promise<string> {
   const sessionId = await startWithWaitingMessage(topic, label);
   flow.scheduleRetry(sessionId, usedUpQuota, quotaResetMs);
-  await flow.waitFor('the server\'s retry to be stopped', () => flow.countInterrupts(sessionId) === 1);
-  await flow.endTurn(sessionId, 'interrupted');
+  // At least: a bot that leaves the conversation stops it right after, with an interrupt of its own.
+  await flow.waitFor('the server\'s retry to be stopped', () => flow.countInterrupts(sessionId) >= 1);
+  if (isLeaving) flow.announceTurnEnd(sessionId, 'interrupted');
+  else await flow.endTurn(sessionId, 'interrupted');
   return sessionId;
 }
 
-/** What the conversation was asked to run and on which model it was set, in order: `prompt <text>` and `model <id>`. */
+/**
+ * What the conversation was asked to run and on which model it was set, in order: `prompt <text>` and `model <id>`. A message posted
+ * again under its own id is the same message (so the bot starts one that a stopped turn left waiting), and is listed once.
+ */
 function listSessionCalls(sessionId: string): string[] {
+  const promptIds = new Set<unknown>();
   return flow.fake.requests.flatMap(({ method, path, body }) => {
     const field = path === `/api/session/${sessionId}/prompt` ? 'text' : path === `/api/session/${sessionId}/model` ? 'model' : null;
     if (method !== 'POST' || field === null || typeof body !== 'object' || body === null) return [];
+    if (field === 'text') {
+      const promptId: unknown = Reflect.get(body, 'id');
+      if (promptIds.has(promptId)) return [];
+      promptIds.add(promptId);
+    }
     const value: unknown = Reflect.get(body, field);
     return [field === 'text' ? `prompt ${value}` : `model ${typeof value === 'object' && value !== null ? Reflect.get(value, 'id') : ''}`];
   });
@@ -367,7 +378,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
 
   it('a Claude account: the hand-over carries the message once, and OpenCode no longer holds it', async () => {
     await restartWithChain([usedUpRung, { backend: 'claude', profile: 'default', model: null }]);
-    const sessionId = await hitLimitWithWaitingMessage(claudeTopic, 'CLAUDE');
+    const sessionId = await hitLimitWithWaitingMessage(claudeTopic, 'CLAUDE', true);
     await flow.getCharness().waitFor('the history to reach the Claude conversation', claudeStartTimeoutMs, () => listBridgePrompts(flow.getLayout()).length === 1);
 
     const [handOver] = listBridgePrompts(flow.getLayout());
@@ -645,7 +656,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     await restartWithChain([usedUpRung, { backend: 'claude', profile: 'default', model: null }]);
     const repairClaude = breakClaude();
     try {
-      await assertMessageToldLost(limitBrokenTopic, await hitLimitWithWaitingMessage(limitBrokenTopic, 'LIMITBROKEN'));
+      await assertMessageToldLost(limitBrokenTopic, await hitLimitWithWaitingMessage(limitBrokenTopic, 'LIMITBROKEN', true));
     } finally {
       repairClaude();
     }

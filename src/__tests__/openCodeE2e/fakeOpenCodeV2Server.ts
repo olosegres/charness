@@ -15,6 +15,7 @@
  *     `global` for a tool server's own), each answered once, with the event the server sends for it; `GET …/form/:f` — how it ended;
  *   • `GET /api/websearch/provider` — the web search providers;
  *   • `GET /api/model` and `…/default` — the catalog, for the folder of `location[directory]` or the server's own;
+ *   • `GET /api/plugin` — the plugins of a folder, none while a test says the folder is still being loaded;
  *   • `GET /api/event` — the stream, its `server.connected` frame and whatever a test emits;
  *   • `POST /api/rpc/charness/:method` — the Charness plugin ({@link FakeCharnessPlugin}): `ping`, `compact` (the item waits
  *     in the inbox until a test starts it), `setSessionFlags`, `takeSkillsGivenTwiceNote`, `setWebSearchDefault`.
@@ -146,6 +147,8 @@ export interface FakeOpenCodeV2Server {
   setVersion(version: string): void;
   /** What `/api/model` lists from now on; with a folder, in that folder only (its own config names more). */
   setModels(models: FakeOpenCodeV2Model[], directory?: string): void;
+  /** Folders are being loaded from now on (no plugin is listed yet), or are loaded, as at the start. */
+  setLoading(isLoading: boolean): void;
   /** What `/api/model/default` answers (`null`: none); until then the first enabled model. */
   setDefaultModel(model: FakeOpenCodeV2ModelRef | null): void;
   /**
@@ -193,6 +196,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   const authorization = `Basic ${Buffer.from(`opencode:${options.password}`).toString('base64')}`;
   let models = options.models ?? defaultModels;
   const folderModels = new Map<string, FakeOpenCodeV2Model[]>();
+  let isLoading = false;
   const requests: FakeOpenCodeV2Request[] = [];
   const unhandled: string[] = [];
   const sessions: FakeOpenCodeV2Session[] = [];
@@ -266,6 +270,15 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       ? listed.find((model) => model.enabled)
       : listed.find((model) => model.providerID === defaultModel?.providerID && model.id === defaultModel.id);
     answerJson(response, 200, { location: { directory }, data: isDefault ? chosen ?? null : listed });
+  }
+
+  /** `GET /api/plugin`. */
+  function handlePlugins(response: http.ServerResponse, query: Record<string, string>): void {
+    if (query.directory !== undefined) return answerError(response, 400, 'InvalidRequestError', 'a folder view takes location[directory]');
+    const directory = query['location[directory]'] ?? process.cwd();
+    if (!checkIsFolder(directory)) return answerUnknownLocation(response, directory);
+    const listed = isLoading ? [] : [{ id: 'opencode.config.policy', source: { type: 'builtin' }, features: { server: true }, state: { status: 'active' } }];
+    answerJson(response, 200, { location: { directory }, data: listed });
   }
 
   /** The model of a body, as a session stores it. */
@@ -500,6 +513,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     if (pluginCall) return handlePluginCall(response, pluginCall[1], query['location[directory]'] ?? '', body);
     if (route === 'GET /api/model') return handleModels(response, query, false);
     if (route === 'GET /api/model/default') return handleModels(response, query, true);
+    if (route === 'GET /api/plugin') return handlePlugins(response, query);
     if (route === 'GET /api/mcp') {
       const listed = [...(toolServers.get(query['location[directory]'] ?? '') ?? [])].map(([name, server]) => ({ name, status: { status: server.status } }));
       return answerJson(response, 200, { location: { directory: query['location[directory]'] }, data: listed });
@@ -620,6 +634,9 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       const entry = { route, failure, body, count, after };
       failures.add(entry);
       return () => failures.delete(entry);
+    },
+    setLoading: (next) => {
+      isLoading = next;
     },
     setDefaultModel: (next) => {
       defaultModel = next;

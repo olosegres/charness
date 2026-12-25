@@ -64,6 +64,7 @@ describe('model and effort on OpenCode 2', () => {
     await adapter.stopSessionAndWait(key);
     fake.setModels(models);
     fake.setDefaultModel(defaultModel);
+    fake.setLoading(false);
     fake.inbox.length = 0;
     fake.activeSessionIds.clear();
   });
@@ -108,6 +109,25 @@ describe('model and effort on OpenCode 2', () => {
     assert.deepEqual(adapter.getEffortState(key), { running: defaultEffort, nextStart: defaultEffort });
     await send(sessionId, 'hi');
     assert.deepEqual(getCalls(sessionId), ['prompt'], 'the server already has the model');
+  });
+
+  test('a start in a folder the server is still loading waits for the config\'s models: it never runs a built-in one', async () => {
+    createTopic();
+    // What the real server answers for up to a second on a busy machine: its own models, the first of them as the default.
+    fake.setModels([{ providerID: 'opencode', id: 'free' }]);
+    fake.setDefaultModel({ providerID: 'opencode', id: 'free' });
+    fake.setLoading(true);
+    const requestCount = fake.requests.length;
+    const started = start();
+    let isStarted = false;
+    void started.then(() => (isStarted = true));
+    const countAsked = () => fake.requests.slice(requestCount).filter((request) => request.path === '/api/plugin').length;
+    await waitUntil(() => isStarted || countAsked() >= 3, 'the folder is asked about again');
+    fake.setModels([{ providerID: 'opencode', id: 'free' }, ...models]);
+    fake.setDefaultModel(defaultModel);
+    fake.setLoading(false);
+    assert.deepEqual(getServerModel(await started), { ...defaultModel, variant: defaultEffort });
+    assert.deepEqual(outputs, []);
   });
 
   test('a model picked mid-conversation is switched to before the next prompt, once; an unknown one is refused', async () => {

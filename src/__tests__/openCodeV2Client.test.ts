@@ -54,37 +54,59 @@ describe('the client', () => {
   });
 
   test('create puts the folder in the body; the model catalog asks with location[directory] in the query', async () => {
-    const { fetch, requests } = createFetch((request) => (request.url.includes('/api/model') ? json({ location: { directory: '/w/a' }, data: [] }) : json({ data: { id: 'ses_1', location: { directory: '/w/a b' } } })));
-    const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch, catalogWaitMs: 0 });
+    const { fetch, requests } = createFetch((request) => {
+      if (request.url.includes('/api/plugin')) return json({ location: { directory: '/w/a' }, data: [{ id: 'one' }] });
+      return request.url.includes('/api/model') ? json({ location: { directory: '/w/a' }, data: [] }) : json({ data: { id: 'ses_1', location: { directory: '/w/a b' } } });
+    });
+    const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch });
     const session = await client.createSession({ directory: '/w/a b', title: 'T' });
     assert.equal(session.id, 'ses_1');
     assert.deepEqual(requests[0].body, { title: 'T', location: { directory: '/w/a b' } });
     assert.equal(requests[0].method, 'POST');
-    assert.deepEqual(await client.listModels('/w/a b'), []);
-    assert.equal(requests[1].url, 'http://h/api/model?location%5Bdirectory%5D=%2Fw%2Fa%20b');
+    assert.deepEqual(await client.listModels('/w/a b'), [], 'a loaded folder may have no model');
+    assert.deepEqual(requests.slice(1).map((request) => request.url), [
+      'http://h/api/plugin?location%5Bdirectory%5D=%2Fw%2Fa%20b',
+      'http://h/api/model?location%5Bdirectory%5D=%2Fw%2Fa%20b',
+    ]);
   });
 
-  test('the model list of a folder the server has not loaded yet is asked again until it is whole, within a bound', async () => {
-    // As the real server loads it: nothing, its built-in models alone, then those of the config too.
+  /**
+   * A server that loads a folder as the real one does: no models, its built-in ones alone, then those of the config too; its plugins
+   * are listed only then. `getStep` says how far it is.
+   */
+  function createLoadingServer(getStep: (requestCount: number) => 'empty' | 'builtIn' | 'loaded') {
     const builtIn = { id: 'free', providerID: 'opencode' };
     const own = { id: 'mine', providerID: 'local' };
-    const stages = [[], [builtIn], [builtIn, own]];
-    const loading = createFetch(() => json({ data: stages.length > 1 ? stages.shift() : stages[0] }));
+    const server = createFetch((request) => {
+      const step = getStep(server.requests.length);
+      if (request.url.includes('/api/plugin')) return json({ data: step === 'loaded' ? [{ id: 'one' }] : [] });
+      return json({ data: { empty: [], builtIn: [builtIn], loaded: [builtIn, own] }[step] });
+    });
+    return server;
+  }
+
+  test('however long a folder shows the built-in models alone, its model list is the whole one', async () => {
+    const loading = createLoadingServer((count) => (count <= 1 ? 'empty' : count <= 5 ? 'builtIn' : 'loaded'));
     const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch: loading.fetch });
     const getIds = async () => (await client.listModels('/w')).map((model) => model.id);
     assert.deepEqual(await getIds(), ['free', 'mine']);
-    const callsToLoad = loading.requests.length;
-    assert.deepEqual(await getIds(), ['free', 'mine']);
-    assert.equal(loading.requests.length, callsToLoad + 1, 'a folder seen whole is asked once');
+  });
 
-    const partial = createFetch(() => json({ data: partial.requests.length === 1 ? [builtIn] : [builtIn, own] }));
-    const other = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch: partial.fetch });
-    assert.equal((await other.listModels('/w')).length, 2, 'another request began the loading: the first answer is a part already');
+  test('a folder the server loads anew is waited for again', async () => {
+    let loadedAgainAt = 0;
+    const loading = createLoadingServer((count) => (count >= loadedAgainAt ? 'loaded' : 'builtIn'));
+    const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch: loading.fetch });
+    assert.equal((await client.listModels('/w')).length, 2);
+    loadedAgainAt = loading.requests.length + 4;
+    assert.equal((await client.listModels('/w')).length, 2, 'the built-in models alone are never the answer');
+  });
 
-    const none = createFetch(() => json({ data: [] }));
+  test('a folder that does not finish loading in time is an error, never a part of its models', async () => {
+    const stuck = createLoadingServer(() => 'builtIn');
+    const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch: stuck.fetch, catalogWaitMs: 500 });
     const startedAt = Date.now();
-    assert.deepEqual(await new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch: none.fetch, catalogWaitMs: 500 }).listModels('/w'), []);
-    assert.ok(none.requests.length > 1, 'asked again');
+    await assert.rejects(client.listModels('/w'), /has not finished loading \/w/);
+    assert.ok(stuck.requests.length > 1, 'asked again');
     assert.ok(Date.now() - startedAt < 3_000, 'gave up at the bound');
   });
 

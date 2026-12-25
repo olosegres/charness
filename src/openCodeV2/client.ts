@@ -173,7 +173,7 @@ export interface OpenCodeV2ClientOptions {
   password: string;
   /** Deadline of one call (default 30 s); a stream is not subject to it. */
   timeoutMs?: number;
-  /** How long {@link OpenCodeV2Client.listModels} waits for a folder's catalog to load (default 5 s). */
+  /** How long {@link OpenCodeV2Client.listModels} waits for the server to load a folder (default 30 s). */
   catalogWaitMs?: number;
   fetch?: typeof fetch;
 }
@@ -195,11 +195,8 @@ const serverUsername = 'opencode';
 const defaultTimeoutMs = 30_000;
 /** Tries of a call a connection error may repeat: after a server restart the first one can meet the old process's socket. */
 const connectionTries = 3;
-/**
- * The server loads a folder's catalog on its first request: it answers an empty list, then its built-in models alone, then those of
- * the config too (measured on 2.5.1: ~300 ms to the first models, ~60 ms more to the whole list).
- */
-const defaultCatalogWaitMs = 5_000;
+/** Measured on 2.5.1: a folder is loaded in 0.1-0.4 s, the first one of a server on two busy cores in 3.3 s. */
+const defaultCatalogWaitMs = 30_000;
 const catalogPollMs = 200;
 
 /**
@@ -238,8 +235,6 @@ export class OpenCodeV2Client {
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
   private readonly catalogWaitMs: number;
-  /** The folders whose catalog was seen whole ({@link listModels}). */
-  private readonly loadedCatalogFolders = new Set<string>();
 
   constructor(options: OpenCodeV2ClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/$/, '');
@@ -465,25 +460,26 @@ export class OpenCodeV2Client {
 
   /**
    * @description The chat models a folder may use (the catalog of the topic model picker and `/workers`); no folder = the
-   * server's own. The server loads a folder's catalog in steps, so until it was seen whole it is asked again: whole = two answers
-   * in a row are the same and not empty, or `catalogWaitMs` passed. An empty answer later means it is loaded anew.
+   * server's own. The server loads a folder on its first request, and until that is done it answers no models, then its built-in ones
+   * alone: how long it does depends on the machine, so the list is read only once the folder's plugins are listed, which the config's
+   * models come with. Not loaded within `catalogWaitMs` → an error: with a part of the list a caller would take a built-in model for
+   * the one the person configured.
    */
   async listModels(directory?: string): Promise<OpenCodeV2ModelInfo[]> {
     const deadline = Date.now() + this.catalogWaitMs;
-    const folder = directory ?? '';
-    let models = await this.requestModels(directory);
-    let isWhole = models.length > 0 && this.loadedCatalogFolders.has(folder);
-    while (!isWhole && Date.now() < deadline) {
+    let isLoaded = await this.checkIsFolderLoaded(directory);
+    while (!isLoaded && Date.now() < deadline) {
       await sleep(catalogPollMs);
-      const next = await this.requestModels(directory);
-      isWhole = next.length > 0 && getModelsFingerprint(next) === getModelsFingerprint(models);
-      models = next;
+      isLoaded = await this.checkIsFolderLoaded(directory);
     }
-    if (isWhole) this.loadedCatalogFolders.add(folder);
-    return models;
+    if (!isLoaded) throw new Error(`OpenCode has not finished loading ${directory ?? 'its own folder'} after ${this.catalogWaitMs / 1000} s`);
+    return this.request<OpenCodeV2ModelInfo[]>('GET', '/api/model', { locationDirectory: directory });
   }
 
-  /** @description The model a session of the folder runs when none was chosen; `null` when the server has none. */
+  /**
+   * @description The model a session of the folder runs when none was chosen; `null` when the server has none. Of a folder still being
+   * loaded it is a built-in one, so ask after {@link listModels}.
+   */
   getDefaultModel(directory: string | undefined): Promise<OpenCodeV2ModelInfo | null> {
     return this.request<OpenCodeV2ModelInfo | null>('GET', '/api/model/default', { locationDirectory: directory });
   }
@@ -492,13 +488,11 @@ export class OpenCodeV2Client {
     return this.request<OpenCodeV2ContextUsage>('GET', `/api/experimental/session/${encodeURIComponent(sessionId)}/context/usage`);
   }
 
-  private requestModels(directory: string | undefined): Promise<OpenCodeV2ModelInfo[]> {
-    return this.request<OpenCodeV2ModelInfo[]>('GET', '/api/model', { locationDirectory: directory });
+  /** The server lists a folder's plugins, its built-in ones among them, only after it has started them all. */
+  private async checkIsFolderLoaded(directory: string | undefined): Promise<boolean> {
+    const plugins = await this.request<readonly unknown[]>('GET', '/api/plugin', { locationDirectory: directory });
+    return plugins.length > 0;
   }
-}
-
-function getModelsFingerprint(models: readonly OpenCodeV2ModelInfo[]): string {
-  return JSON.stringify(models.map((model) => [model.providerID, model.id]));
 }
 
 function parseJson(text: string, contentType: string | null): unknown {

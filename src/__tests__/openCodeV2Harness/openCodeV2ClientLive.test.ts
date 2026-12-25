@@ -4,7 +4,8 @@
  * of a folder and messages of a session come back whole across pages, each session with its own `location.directory`; a prompt with
  * the bot's own id is admitted once — the same id again does not add a second item — the retry answers the first item (200; 409 only
  * for the id reused in another session); a prompt that does not resume waits in the inbox, outside the history, until it is deleted;
- * the model catalog of a folder lists what the server can run there (a folder's own models: `openCodeV2ServerLive.test.ts`); the old
+ * the model catalog of a folder lists what the server can run there (a folder's own models: `openCodeV2ServerLive.test.ts`), and the
+ * folder's plugins are listed no sooner than the config's models are; the old
  * V1 path answers no OpenCode 1 health JSON (so a V2 server is never taken for V1).
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
@@ -23,13 +24,15 @@ import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
 
 const binary = resolveOpenCodeV2Binary();
 const turnTimeoutMs = 180_000;
+/** Folders no other test asks about: a folder is loaded once. */
+const untouchedProjects = ['load-1', 'load-2', 'load-3', 'load-4', 'load-5'];
 
 describe('the OpenCode 2 client on the real binary', { skip: binary.skipReason, timeout: 15 * 60_000 }, () => {
   let server: OpenCodeV2Server;
   let client: OpenCodeV2Client;
 
   before(async () => {
-    server = await startOpenCodeV2Server({ binaryPath: binary.binaryPath ?? '', projects: ['alpha', 'beta'] });
+    server = await startOpenCodeV2Server({ binaryPath: binary.binaryPath ?? '', projects: ['alpha', 'beta', ...untouchedProjects] });
     client = new OpenCodeV2Client({ baseUrl: server.baseUrl, password: server.password });
   });
 
@@ -129,6 +132,25 @@ describe('the OpenCode 2 client on the real binary', { skip: binary.skipReason, 
     assert.ok(Array.isArray(scripted.variants));
     const missingFolder = await client.listModels('/nonexistent-ocv2-folder').catch((error: unknown) => error);
     assert.ok(checkIsOpenCodeV2Error(missingFolder, 404, 'LocationNotFoundError'), `a folder that does not exist: ${String(missingFolder)}`);
+  });
+
+  test('a folder\'s plugins are listed only once the config\'s models are: what tells the client that a folder is loaded', async () => {
+    for (const directory of server.projects.slice(-untouchedProjects.length)) {
+      const deadline = Date.now() + turnTimeoutMs;
+      let isBuiltInAloneSeen = false;
+      let isLoaded = false;
+      while (!isLoaded) {
+        assert.ok(Date.now() < deadline, `${directory} is still being loaded`);
+        const plugins = await client.request<unknown[]>('GET', '/api/plugin', { locationDirectory: directory });
+        const models = await client.request<Array<{ providerID: string }>>('GET', '/api/model', { locationDirectory: directory });
+        isLoaded = plugins.length > 0;
+        const isWhole = models.some((model) => model.providerID === scriptedProviderId);
+        if (models.length > 0 && !isWhole) isBuiltInAloneSeen = true;
+        if (isLoaded) assert.ok(isWhole, `${directory}: the plugins are listed, the config's models are not`);
+      }
+      if (isBuiltInAloneSeen) return;
+    }
+    assert.fail('precondition: no folder was seen with the built-in models alone');
   });
 
   test('set model with a variant and interrupt answer as the client reads them', async () => {
