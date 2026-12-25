@@ -98,6 +98,7 @@ import {
 } from './e2e/isolatedCharness';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
+import type { TopicChoices } from '../topicChoices';
 import { checkIsProcessAlive } from './recordedProcess';
 
 /** The repo's placeholder group and a topic in it; the operator is its creator. */
@@ -343,7 +344,7 @@ function assertDoctorFacts(doctorText: string): void {
 /** The slice of the bot's `state.json` the steps read. */
 interface PersistedStateSlice {
   schedules?: Record<string, ScheduleRecord>;
-  displayPrefs?: Record<string, Record<string, string>>;
+  topicChoices?: Record<string, TopicChoices>;
   agents?: Record<string, { name?: string; claudeSessionId?: string; jsonStreamTail?: { claudeCodeVersion?: string } }>;
   /** The armed retries: a usage-limit wait is one. */
   apiRetries?: Record<string, { kind?: string }>;
@@ -356,8 +357,8 @@ function readPersistedState(): PersistedStateSlice {
   return JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, 'state.json'), 'utf8'));
 }
 
-function readPersistedTopicPrefs(): Record<string, string> | undefined {
-  return readPersistedState().displayPrefs?.[threadKeyString];
+function readPersistedTopicPrefs(): TopicChoices | undefined {
+  return readPersistedState().topicChoices?.[threadKeyString];
 }
 
 /** The fake agent's turns whose text carried `label`. */

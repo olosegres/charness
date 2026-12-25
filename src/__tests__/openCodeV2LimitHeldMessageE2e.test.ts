@@ -371,7 +371,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
 
   it('another OpenCode model, the message being a request: its prompt is not sent again beside the waiting one', async () => {
     await restartWithChain([usedUpRung, nextRung], (state) => {
-      state.displayPrefs = { [getTopicKey(requestTopic)]: { view: 'answers' } };
+      state.topicChoices = { ...state.topicChoices, [getTopicKey(requestTopic)]: { view: 'answers' } };
     });
     const sessionId = await hitLimitWithWaitingMessage(requestTopic, 'REQUEST');
     await assertGoesOnOnNextModel(sessionId, 'REQUEST');
@@ -392,7 +392,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
 
   it('the person\'s own move to Claude over a running turn: the hand-over carries the message, a long one in whole, and nobody is asked to send it again', async () => {
     await restartWithChain([usedUpRung], (state) => {
-      state.displayPrefs = { [getTopicKey(ownMoveTopic)]: { view: 'answers' }, [getTopicKey(ownBrokenTopic)]: { view: 'answers' }, [getTopicKey(quitTopic)]: { view: 'answers' } };
+      state.topicChoices = { ...state.topicChoices, [getTopicKey(ownMoveTopic)]: { view: 'answers' }, [getTopicKey(ownBrokenTopic)]: { view: 'answers' }, [getTopicKey(quitTopic)]: { view: 'answers' } };
     });
     const handOversBefore = listBridgePrompts(flow.getLayout()).length;
     // Longer than what a hand-over shows of a turn.

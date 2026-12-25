@@ -554,6 +554,9 @@ export interface StateV1 {
    * (deduped/sorted {@link SessionKey} strings, dropped when empty) and equally
    * lifecycle-independent: only `/timestamps` mutates it, never session
    * teardown. Optional so older state files stay valid.
+   *
+   * Written by releases before topics followed General: the first boot that keeps
+   * {@link StateV1.topicChoices} reads it once, and nothing writes it since.
    */
   timestampThreads?: string[];
   /**
@@ -1017,6 +1020,9 @@ export interface StateV1 {
    * on defaults". Lifecycle-independent: only `/thinking` / `/tool-results` /
    * `/subagent` mutate it, never session teardown. These are bot-side rendering
    * concerns, NOT agent behavior — they never change what is sent to OpenCode.
+   *
+   * Written by releases before topics followed General: the first boot that keeps
+   * {@link StateV1.topicChoices} reads it once, and nothing writes it since.
    */
   displayPrefs?: Record<string, ThreadDisplayPrefs>;
   /**
@@ -2213,30 +2219,12 @@ export class StateStore {
   // ── per-thread prompt-timestamp toggle (`/timestamps`) ──
 
   /**
-   * @description Whether `/timestamps` is ON for `key` (default OFF). When ON,
-   * `forwardPromptToAgent` prepends the send-time as a local-offset ISO top
-   * line to every forwarded prompt.
+   * @description Whether `/timestamps` is ON for `key` (default OFF): the topic's
+   * choice, else General's value. When ON, `forwardPromptToAgent` prepends the
+   * send-time as a local-offset ISO top line to every forwarded prompt.
    */
   checkIsTimestampsEnabled(key: SessionKey): boolean {
-    return this.state.timestampThreads?.includes(keyToString(key)) ?? false;
-  }
-
-  /**
-   * @description Persist the per-thread `/timestamps` toggle. Mirrors
-   * {@link setTraceConfig}'s shape discipline: the list is deduped + sorted so
-   * the on-disk form is stable, and an empty list is dropped (an all-defaults
-   * install leaves no trace in `state.json`). Not crash-critical, so it rides
-   * the debounced save loop.
-   */
-  async setTimestampsEnabled(key: SessionKey, isEnabled: boolean): Promise<void> {
-    const keyStr = keyToString(key);
-    const current = new Set(this.state.timestampThreads ?? []);
-    if (isEnabled) current.add(keyStr);
-    else current.delete(keyStr);
-    const uniqueKeys = [...current].sort();
-    if (uniqueKeys.length > 0) this.state.timestampThreads = uniqueKeys;
-    else delete this.state.timestampThreads;
-    this.scheduleSave();
+    return this.getTopicSetting(key, 'timestamps') ?? false;
   }
 
   // ── hidden `/model` providers (global, not per-thread) ──
@@ -3686,6 +3674,12 @@ export class StateStore {
     return this.getTopicChoices(key)[setting] ?? (checkIsTelegramKey(key) ? this.getTopicDefaults()[setting] : undefined);
   }
 
+  /** A person's pick: in a topic it is that topic's choice, in General the value for all topics. */
+  async pickTopicSetting<TSetting extends keyof TopicDefaults>(key: SessionKey, isGeneral: boolean, setting: TSetting, value: NonNullable<TopicDefaults[TSetting]>): Promise<void> {
+    if (isGeneral) await this.setTopicDefault(key, setting, value);
+    else await this.setTopicChoice(key, setting, value);
+  }
+
   /** Keep (`value`) or forget (`null`) what a person chose in the topic. A choice is stored even when it equals General's value. */
   async setTopicChoice<TSetting extends TopicSetting>(key: SessionKey, setting: TSetting, value: NonNullable<TopicChoices[TSetting]> | null): Promise<void> {
     await this.withLock(key, async () => {
@@ -3798,69 +3792,21 @@ export class StateStore {
   // ── per-thread display preferences (`/thinking`, `/tool-results`, `/subagent`) ──
 
   /**
-   * @description Fully-resolved display preferences for `key`: every field is
-   * present because the locked default (`minimal` for all three) is applied
-   * wherever the persisted record omits it. The SSE hot path reads this, so it
-   * must never hand back an `undefined` field.
+   * @description The display preferences `key` renders with: each one the topic's
+   * choice, else General's value, else the built-in default.
    *
-   * Read-time normalization: a `state.json` written before the vocabulary was
-   * unified may still hold legacy names (`detailed`/`brief`/`hide`/`compact`)
-   * — those map onto the new vocabulary here, and an unrecognized value falls
-   * back to the default, so old files keep working without a migration pass.
+   * Read-time normalization: a value written before the vocabulary was unified
+   * may still be a legacy name (`detailed`/`brief`/`hide`/`compact`) — those map
+   * onto the new vocabulary here, and an unrecognized value falls back to the
+   * default, so old files keep working.
    */
   getDisplayPrefs(key: SessionKey): ResolvedThreadDisplayPrefs {
-    const stored = this.state.displayPrefs?.[keyToString(key)];
     return {
-      thinking: normalizeDisplayVerbosityMode(stored?.thinking) ?? defaultDisplayVerbosityMode,
-      toolResults: normalizeDisplayVerbosityMode(stored?.toolResults) ?? defaultDisplayVerbosityMode,
-      subagent: normalizeDisplayVerbosityMode(stored?.subagent) ?? defaultDisplayVerbosityMode,
-      view: parseTopicView(stored?.view) ?? defaultTopicView,
+      thinking: normalizeDisplayVerbosityMode(this.getTopicSetting(key, 'thinking')) ?? defaultDisplayVerbosityMode,
+      toolResults: normalizeDisplayVerbosityMode(this.getTopicSetting(key, 'toolResults')) ?? defaultDisplayVerbosityMode,
+      subagent: normalizeDisplayVerbosityMode(this.getTopicSetting(key, 'subagent')) ?? defaultDisplayVerbosityMode,
+      view: parseTopicView(this.getTopicSetting(key, 'view')) ?? defaultTopicView,
     };
-  }
-
-  /**
-   * @description Persist one display-preference field for `key`. Setting a
-   * field to its locked default DELETES the override (and drops the whole
-   * record / map once empty) so an all-defaults thread leaves a clean
-   * `state.json` — same delete-when-default idiom as {@link setTraceConfig}.
-   * Not crash-critical (a rendering preference), so it rides the debounced
-   * save loop rather than an immediate `flush()`. Callers pass an
-   * already-normalized value — legacy names never reach the store on the write
-   * path. The `view` field (S6) rides the same record and the same idiom, with
-   * its own locked default.
-   */
-  async setDisplayPref<TField extends keyof ThreadDisplayPrefs>(
-    key: SessionKey,
-    field: TField,
-    value: NonNullable<ThreadDisplayPrefs[TField]>,
-  ): Promise<void> {
-    const k = keyToString(key);
-    await this.withLock(key, async () => {
-      const isDefault = value === (field === 'view' ? defaultTopicView : defaultDisplayVerbosityMode);
-
-      const existing = this.state.displayPrefs?.[k];
-
-      if (isDefault) {
-        // Clear the override; drop the record (and the map) once empty so an
-        // all-defaults thread leaves no trace in state.json.
-        if (!existing || existing[field] === undefined) return;
-        const { [field]: _drop, ...rest } = existing;
-        if (Object.keys(rest).length === 0) {
-          delete this.state.displayPrefs![k];
-          if (Object.keys(this.state.displayPrefs!).length === 0) {
-            delete this.state.displayPrefs;
-          }
-        } else {
-          this.state.displayPrefs![k] = rest;
-        }
-        this.scheduleSave();
-        return;
-      }
-
-      if (existing?.[field] === value) return;
-      (this.state.displayPrefs ??= {})[k] = { ...existing, [field]: value };
-      this.scheduleSave();
-    });
   }
 
   // ── scheduled jobs (`/schedule`) ──

@@ -721,6 +721,8 @@ Reasoning effort. **In a topic:** shows the level its session runs and where the
 
 Output-verbosity macro (`minimal|short|full`): sets the thinking, tool-results and sub-agent display prefs at once; `/thinking`, `/tool_results`, `/subagent` point-override afterwards. Mixed prefs show as "custom" in the picker. The picker's second row (or `/verbosity stream|stream_answers|answers`) sets what the topic SHOWS — "Stream only" (default), "Stream + answers" (the stream plus the agent's pinned answers) or "Answers only" (the pinned answers, no stream; an agent that keeps writing after its final answer is reminded once to send what matters); the answers are written like for a manager or QA — brief and to the point; a switch applies from the next message, and `/status` names the view. In a view that shows the answers, an agent that answered `progress` and is waiting on a worker watch of its own (`schedule_create` with a check) is not reminded every 15 minutes while the watch passes — the watch wakes it when there is something to do.
 
+**General sets it for all topics.** What you pick in General — here, in `/thinking`, `/tool_results`, `/subagent` or in [`/timestamps`](#timestamps) — holds for every Telegram topic that has not chosen that setting itself, old and new ones alike; General has no setting of its own. A pick in a topic is that topic's choice, also when it equals General's value, and General no longer changes it (the other settings still follow). The `/verbosity` picker says where each value comes from («as in General» / «set for this topic») and has «All as in General» once the topic has a choice; it drops the topic's choices of detail and view.
+
 ### `/thinking`
 
 Chain-of-thought display: `full` keeps the reasoning under a "💭 thought for Ns" line, `short` collapses to that line, `minimal` keeps only the live working cue («•••»), which goes when the answer's text or a question comes, at the latest when the turn ends. What `full` and `short` keep stays above a question.
@@ -1406,7 +1408,9 @@ Prepend the send time to prompts forwarded to the agent (`on`/`off`; bare = stat
 
 - **`/timestamps on`** (Telegram) — prepends each forwarded prompt's send time
   (local-offset ISO) so a days-long session knows what "yesterday" means.
-  Agent-facing only, default off, persisted per topic.
+  Agent-facing only, default off.
+- **In General** `on` / `off` is for every topic that has not chosen itself. In a
+  topic it is that topic's choice; `/timestamps same` (or «As in General») drops it.
 
 ### `/language`, `/lang`
 

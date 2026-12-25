@@ -445,8 +445,7 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
       persisted.fallbackChain = [{ backend: 'claude', profile: keyAccount, model: null }];
       delete persisted.apiRetries?.[topicKey];
       // Requests on: the operator's message and the scheduled run each open one.
-      const displayPrefs = (persisted.displayPrefs ?? {}) as Record<string, Record<string, string>>;
-      persisted.displayPrefs = { ...displayPrefs, [topicKey]: { ...displayPrefs[topicKey], view: 'answers' } };
+      persisted.topicChoices = { ...persisted.topicChoices, [topicKey]: { ...persisted.topicChoices?.[topicKey], view: 'answers' } };
       dueAt = Date.now() + seededRunDelayMs;
       const seeded: ScheduleRecord = {
         id: 'run-bal-5-seeded',

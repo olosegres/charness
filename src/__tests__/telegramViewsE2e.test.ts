@@ -87,6 +87,7 @@ import {
 } from './e2e/isolatedCharness';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { telegramSendOperationDeadlineMs } from '../rateLimiter';
+import type { TopicChoices } from '../topicChoices';
 
 /** The repo's placeholder group and a topic in it; the operator is its creator. */
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -193,10 +194,10 @@ async function startCharness(): Promise<void> {
   assertMcpListeningOn(charness.output.slice(outputStart), schedulerMcpPort);
 }
 
-/** The `displayPrefs` record of the test topic as persisted — what a restart reads. */
-function readPersistedTopicPrefs(): Record<string, string> | undefined {
-  const state = JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, 'state.json'), 'utf8')) as { displayPrefs?: Record<string, Record<string, string>> };
-  return state.displayPrefs?.[`${group.id}:${topicThreadId}`];
+/** What was chosen in the test topic, as persisted — what a restart reads. */
+function readPersistedTopicPrefs(): TopicChoices | undefined {
+  const state = JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, 'state.json'), 'utf8')) as { topicChoices?: Record<string, TopicChoices> };
+  return state.topicChoices?.[`${group.id}:${topicThreadId}`];
 }
 
 function readFakeLog<TRecord>(fileName: string): TRecord[] {
@@ -319,39 +320,47 @@ describe('Telegram views end to end: built charness, fake Bot API, fake claude (
   // ── S6 — the view setting in /verbosity ──────────────────────────────
 
   it('/verbosity shows the detail row and the view row, ✓ on minimal and on the full stream', async () => {
-    const picker = await sendAndAwaitReply('/verbosity', 'view: Stream only');
-    assert.match(picker.text, /detail: minimal/);
+    const picker = await sendAndAwaitReply('/verbosity', 'View: Stream only — as in General');
+    assert.match(picker.text, /Detail: minimal — as in General/);
     assert.deepEqual(getKeyboardLabels(picker), [
       ['minimal ✓', 'short', 'full'],
-      ['Stream only ✓', 'Stream + answers', 'Answers only'],
+      ['Stream only ✓', 'Stream + answers'],
+      ['Answers only'],
+      ['All as in General'],
     ]);
     assert.deepEqual(getKeyboardData(picker), [
       ['verb_minimal', 'verb_short', 'verb_full'],
-      ['view_stream', 'view_streamAnswers', 'view_answers'],
+      ['view_stream', 'view_streamAnswers'],
+      ['view_answers'],
+      ['verbsame'],
     ]);
   });
 
   it('a tap on «Answers only» persists the view, answers the tap and moves the ✓', async () => {
-    const picker = listTopicMessages().find((message) => message.text.includes('view: Stream only'));
+    const picker = listTopicMessages().find((message) => message.text.startsWith('🔊 Output'));
     assert.ok(picker, 'the picker is in the topic');
     fakeTelegram.pushCallback(picker.message_id, 'view_answers');
     await getCharness().waitFor('the view tap answered', replyTimeoutMs, () => fakeTelegram.callbackAnswers.includes('This topic shows: Answers only'));
-    await getCharness().waitFor('the picker re-rendered', replyTimeoutMs, () => getKeyboardLabels(picker)[1]?.[2] === 'Answers only ✓');
+    await getCharness().waitFor('the picker re-rendered', replyTimeoutMs, () => getKeyboardLabels(picker)[2]?.[0] === 'Answers only ✓');
     assert.deepEqual(getKeyboardLabels(picker), [
       ['minimal ✓', 'short', 'full'],
-      ['Stream only', 'Stream + answers', 'Answers only ✓'],
+      ['Stream only', 'Stream + answers'],
+      ['Answers only ✓'],
+      ['All as in General'],
     ]);
     await getCharness().waitFor('the view persisted', replyTimeoutMs, () => readPersistedTopicPrefs()?.view === 'answers');
   });
 
   it('a detail tap keeps the view row: the picker re-renders both rows', async () => {
-    const picker = listTopicMessages().find((message) => message.text.includes('view: Stream only'));
+    const picker = listTopicMessages().find((message) => message.text.startsWith('🔊 Output'));
     assert.ok(picker, 'the picker is in the topic');
     fakeTelegram.pushCallback(picker.message_id, 'verb_full');
     await getCharness().waitFor('the detail tap re-rendered', replyTimeoutMs, () => getKeyboardLabels(picker)[0]?.[2] === 'full ✓');
     assert.deepEqual(getKeyboardLabels(picker), [
       ['minimal', 'short', 'full ✓'],
-      ['Stream only', 'Stream + answers', 'Answers only ✓'],
+      ['Stream only', 'Stream + answers'],
+      ['Answers only ✓'],
+      ['All as in General'],
     ]);
   });
 
@@ -371,8 +380,8 @@ describe('Telegram views end to end: built charness, fake Bot API, fake claude (
     assert.match(rejected.text, /Detail levels: minimal, short, full/);
     assert.match(rejected.text, /Views: stream, stream_answers, answers/);
     // A fresh picker reflects both: the detail set by the earlier tap and the typed view.
-    const picker = await sendAndAwaitReply('/verbosity', 'view: Stream + answers');
-    assert.deepEqual(getKeyboardLabels(picker)[1], ['Stream only', 'Stream + answers ✓', 'Answers only']);
+    const picker = await sendAndAwaitReply('/verbosity', 'View: Stream + answers — set for this topic');
+    assert.deepEqual(getKeyboardLabels(picker)[1], ['Stream only', 'Stream + answers ✓']);
   });
 
   it('a restart keeps the view', async () => {

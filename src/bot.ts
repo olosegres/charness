@@ -13742,42 +13742,6 @@ command('trace', async (_ctx, key, parsed) => {
 });
 
 /**
- * @description `/timestamps` — toggle the per-thread prompt-timestamp injection.
- *
- *   /timestamps on   → prepend the send-time (local-offset ISO top line) to
- *                      every prompt forwarded to THIS topic's agent
- *   /timestamps off  → stop injecting
- *   /timestamps      → status: this thread on/off
- *
- * Agent-facing only: the line rides the forwarded prompt like the thread-context
- * preamble and is never posted to the topic. Persisted in `state.json`
- * (mirrors `/trace`'s shape), lifecycle-independent — nothing in the session
- * lifecycle touches it. Default OFF. Use case: long multi-day sessions where
- * the agent needs absolute time to interpret "yesterday" / "2-3 days ago".
- */
-command('timestamps', async (_ctx, key, parsed) => {
-  const args = parsed.args.map((arg) => arg.toLowerCase());
-
-  // Bare `/timestamps` — status only.
-  if (args.length === 0) {
-    await replyToThread(
-      key,
-      t(state.checkIsTimestampsEnabled(key) ? 'timestamps.statusOnReply' : 'timestamps.statusOffReply'),
-    );
-    return;
-  }
-
-  const [action] = args;
-  if ((action !== 'on' && action !== 'off') || args.length > 1) {
-    await replyToThread(key, t('timestamps.usageHint'));
-    return;
-  }
-
-  await state.setTimestampsEnabled(key, action === 'on');
-  await replyToThread(key, t(action === 'on' ? 'timestamps.onReply' : 'timestamps.offReply'));
-});
-
-/**
  * @description `/schedule` (S7) — a thin prompt wrapper. The bot owns NO
  * scheduling logic: it wraps the user's request in an agent-facing instruction
  * (forward template with args, interview template without) and delivers it

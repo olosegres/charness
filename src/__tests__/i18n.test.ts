@@ -185,13 +185,15 @@ test('the /verbosity view keys exist in every locale (request/answer plan S6)', 
     'verbosity.view.streamAnswers',
     'verbosity.view.answers',
     'verbosity.view_set_success',
+    'verbosity.view_set_successGeneral',
+    'verbosity.viewLine',
     'cb.view_set',
     'status.viewLine',
   ]) {
     assert.ok(checkKeyInAllLangs(code), `${code} missing in some locale`);
   }
   // The picker text names the view and the invalid-argument reply lists the view spellings.
-  assert.ok(enDict['verbosity.choose'].includes('{view}'));
+  assert.ok(enDict['verbosity.viewLine'].includes('{view}'));
   assert.ok(enDict['verbosity.invalid_mode'].includes('{views}'));
 });
 
@@ -787,8 +789,12 @@ test('timestamps toggle keys exist in every locale', () => {
   for (const code of [
     'timestamps.onReply',
     'timestamps.offReply',
-    'timestamps.statusOnReply',
-    'timestamps.statusOffReply',
+    'timestamps.onGeneralReply',
+    'timestamps.offGeneralReply',
+    'timestamps.status',
+    'timestamps.statusGeneral',
+    'timestamps.stateOn',
+    'timestamps.stateOff',
     'timestamps.usageHint',
   ]) {
     assert.ok(checkKeyInAllLangs(code), `${code} missing in some locale`);
@@ -1363,7 +1369,20 @@ test('unified display-mode label keys exist in every locale (S1)', () => {
 
 test('verbosity (/verbosity umbrella) keys exist in every locale (S2)', () => {
   for (const code of [
-    'verbosity.choose',
+    'verbosity.title',
+    'verbosity.titleGeneral',
+    'verbosity.detailLine',
+    'topicSetting.sourceGeneral',
+    'topicSetting.sourceTopic',
+    'topicSetting.valueWithSource',
+    'topicSetting.generalNote',
+    'topicSetting.generalSetNote',
+    'topicSetting.allSameAsGeneralButton',
+    'topicSetting.sameAsGeneralButton',
+    'cb.topic_setting_same',
+    'thinking.chooseGeneral',
+    'toolResults.chooseGeneral',
+    'subagent.chooseGeneral',
     'verbosity.set_success',
     'verbosity.invalid_mode',
     'verbosity.custom',

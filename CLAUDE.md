@@ -246,7 +246,9 @@ per-backend controls are optional methods the bot checks before calling.
   `utils/openCodeWorkerCredential.ts` prefers the same registered ID (`default` or named folder) in OpenCode 2 via read-only `node:sqlite`
   (default from Node 22.13); unavailable SQLite or an unusable login falls back to V1. A worker 401/403 tries V1 once under the same signal;
   success pins the plan, windows and login key to V1 until that worker token changes (`rejectedWorkerTokenHash`). Never refresh or log tokens.
-- **Display prefs.** `/thinking`, `/tool_results`, `/subagent` (+ `/verbosity`) are per-topic rendering prefs
+- **General's values** (`topicChoices.ts`). A Telegram topic takes General's value of a setting until a person
+  chooses one there; a move the bot makes by itself is never a choice. Read it through `state.getTopicSetting`.
+- **Display prefs.** `/thinking`, `/tool_results`, `/subagent` (+ `/verbosity`) are rendering prefs
   (`minimal|short|full`), never sent to the agent; only the sub-agent mode is read BY the adapters.
 - **Jira connector** (`src/connectors/jira/`). One issue = one conversation (`jira:<PROJECT>:<ISSUE-KEY>`);
   the agent talks back only through `answer_request`, which becomes comments. Isolation is FAIL-CLOSED and
@@ -263,6 +265,7 @@ per-backend controls are optional methods the bot checks before calling.
 | `agentLogin/` | `createAgentLogin(ports)`: the out-of-band sign-in drivers — json-stream `/login` and OpenCode `/connect` OAuth, each a pty relayed through the topic. README: contracts |
 | `connectors/telegram/commands/` | Slash commands + buttons decomposed out of `bot.ts`, one `create<Feature>(ports)` per file over the shared `BotCore` ports bag (`displayModes.ts`, `reminders.ts`, `modelProviders.ts`, `compaction.ts`, `autoContinueLimits.ts`, `botSkills.ts`, `taskAgents.ts`, `stt.ts`, `runners.ts`, `topicAccess.ts`, …). README: registration-order and ports contract |
 | `state.ts` | `state.json` persistence (bindings, sessions, prefs, schedules, open requests); `resolveDataDir()` |
+| `topicChoices.ts` | What a topic takes from General until a person chooses its own value there: the settings, and the one-time reading of an older state |
 | `sessionKey.ts`, `types.ts` | `SessionKey` + codec registry; shared types incl. the `AgentAdapter` contract |
 | `threadRouting.ts`, `accessControl.ts`, `validation.ts`, `folderName.ts` | Topic → folder binding; who may use the bot (`AdminCache` is the single authority; `getSenderRole`: admin / talker / none); `/bind` validation (path-traversal/symlink safe, canonical `resolveBoundWorkDir`); new-folder-name gate |
 | `topicTalkers.ts`, `topicTalkerMemory.ts` | Per-topic **talker** lists (people an admin let talk to the agent in ONE topic; General's list is group-wide): pure operations over `state.json`'s `topicTalkers` (flushed at once, revision never restarts, username invitations expire after 7 days) and the in-memory recent writers / seen @usernames behind adding one. `/access` edits them: `commands/topicAccess.ts` over `utils/topicAccessScreenPlan.ts` (the `tlk_*` codec, revision-baked, and the screens) |

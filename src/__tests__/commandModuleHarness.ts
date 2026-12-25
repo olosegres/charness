@@ -93,6 +93,8 @@ export class CommandHarness {
     userIdleSettleMs,
   };
   readonly key: SessionKey = makeTelegramKey(harnessGroup.id, harnessThreadId);
+  /** General's key: the sender of {@link asGeneral}. */
+  readonly generalKey: SessionKey = makeTelegramKey(harnessGroup.id, 0);
   readonly replies: RecordedSend[] = [];
   readonly edits: RecordedSend[] = [];
   readonly deletedMessageIds: number[] = [];
@@ -108,7 +110,7 @@ export class CommandHarness {
   readonly registeredActionPatterns: string[] = [];
   /** Does the module see the General topic? Flip it to drive a command as the operator in General. */
   isGeneral = false;
-  /** When set, a callback is authorised as coming from THIS key (another chat) instead of the harness's own. */
+  /** When set, a command or a callback comes from THIS key (another chat, General) instead of the harness's own. */
   foreignChatKey: SessionKey | null = null;
   /** Whether the admin gate lets the sender through; a test of «not an admin» turns it off. */
   isAuthorised = true;
@@ -210,6 +212,18 @@ export class CommandHarness {
     }
   }
 
+  /** @description Run `run` as the operator in General: its commands and taps come from {@link generalKey}. */
+  async asGeneral<T>(run: () => Promise<T>): Promise<T> {
+    this.isGeneral = true;
+    this.foreignChatKey = this.generalKey;
+    try {
+      return await run();
+    } finally {
+      this.isGeneral = false;
+      this.foreignChatKey = null;
+    }
+  }
+
   /**
    * @description Run the registered handler of `/name args` as the operator typing it in message `messageId`; `messageExtras` are
    * further fields of that message (a `reply_to_message`, `entities`) for a command that reads them.
@@ -217,7 +231,7 @@ export class CommandHarness {
   async runCommand(name: string, argsText = '', messageId = defaultCommandMessageId, messageExtras: object = {}): Promise<void> {
     const handler = this.commandHandlers.get(name);
     if (!handler) throw new Error(`/${name} is not registered`);
-    await handler(createCommandContext(messageId, `/${name}${argsText ? ` ${argsText}` : ''}`, messageExtras), this.key, { name, args: argsText ? argsText.split(' ') : [], argsText });
+    await handler(createCommandContext(messageId, `/${name}${argsText ? ` ${argsText}` : ''}`, messageExtras), this.foreignChatKey ?? this.key, { name, args: argsText ? argsText.split(' ') : [], argsText });
   }
 
   /** @description The operator (or `from`, another admin) taps `callbackData` on the bot's message `messageId`, through telegraf's middleware chain. */

@@ -210,7 +210,7 @@ describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot AP
     it(`a stuck conversation whose fork fails, the topic showing ${view}: a message sent meanwhile is told as lost, once`, async () => {
       const topicKey = `${flowGroup.id}:${threadId}`;
       flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), (state) => {
-        state.displayPrefs = { [topicKey]: { view } };
+        state.topicChoices = { ...state.topicChoices, [topicKey]: { view } };
       }));
       const topic = flow.createDriver(threadId);
       await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);

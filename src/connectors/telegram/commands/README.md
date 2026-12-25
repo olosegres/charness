@@ -44,10 +44,13 @@ functions where the handlers used to be registered. A module never imports `bot.
 
 ## `displayModes.ts`
 
-`/thinking`, `/tool_results`, `/subagent`, `/verbosity` and the buttons `think_` `toolres_` `subag_` `verb_`
-`view_`. Preferences are per topic (`setDisplayPref`) and never reach the agent. A button tap persists the mode,
-answers the callback and re-renders the picker's keyboard so the ✓ follows; a view with requests off (`stream`)
-closes the topic's open request. `/status` renders the view through `formatTopicView`.
+`/thinking`, `/tool_results`, `/subagent`, `/verbosity`, `/timestamps` and the buttons `think_` `toolres_` `subag_`
+`verb_` `view_` `verbsame` `tssame`. Nothing here reaches the agent but the time line `/timestamps` adds to prompts.
+A pick goes through `state.pickTopicSetting`: in a topic it is the topic's choice, in General the value of every
+topic without one (`../../../topicChoices.ts`); `verbsame`, `tssame` and `/timestamps same` drop the choice. A
+button tap persists the value, answers the callback and re-renders the picker's text and keyboard so the ✓ and the
+source follow. A view with requests off (`stream`) closes the open request of the topic — from General, of every
+topic without a view of its own. `/status` renders the view through `formatTopicView`.
 
 ## `topicAccess.ts`
 

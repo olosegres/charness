@@ -799,7 +799,7 @@ test('timestamps: default OFF on a fresh state file', async () => {
 test('timestamps: on → persists, survives a reload, and is per-thread', async () => {
   const first = createStore({ saveDebounceMs: 5 });
   await first.init();
-  await first.setTimestampsEnabled(key1, true);
+  await first.pickTopicSetting(key1, false, 'timestamps', true);
   assert.equal(first.checkIsTimestampsEnabled(key1), true);
   assert.equal(first.checkIsTimestampsEnabled(key2), false, 'toggle is per-thread');
   await first.flush();
@@ -810,15 +810,13 @@ test('timestamps: on → persists, survives a reload, and is per-thread', async 
   assert.equal(second.checkIsTimestampsEnabled(key2), false);
 });
 
-test('timestamps: off removes the thread and drops an empty list on disk', async () => {
+test('timestamps: an «off» chosen in a topic is kept and holds against General\'s «on»', async () => {
   const store = createStore({ saveDebounceMs: 5 });
   await store.init();
-  await store.setTimestampsEnabled(key1, true);
-  await store.setTimestampsEnabled(key1, false);
+  await store.pickTopicSetting(key1, false, 'timestamps', false);
+  await store.pickTopicSetting(makeTelegramKey(-1001234567890, 0), true, 'timestamps', true);
   assert.equal(store.checkIsTimestampsEnabled(key1), false);
-  await store.flush();
-  const raw = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'));
-  assert.equal('timestampThreads' in raw, false, 'empty list must be absent on disk');
+  assert.equal(store.checkIsTimestampsEnabled(key2), true);
 });
 
 // ── compact-on-idle growth threshold (/compact_on_idle) ──
