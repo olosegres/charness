@@ -350,8 +350,11 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
       charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
       for (const { spec, label, driver, texts } of cases) {
         await getCharness().waitFor('the end of the turn', agentStartTimeoutMs, () => getCharness().output.includes(`${claudeJsonStreamUsageLogPrefix}${group.id}:${spec.threadId}:`));
-        await driver.sendAndAwaitReply('/version', 'Charness');
-        assert.deepEqual(listShown(label, driver), texts);
+        // The next answer waits its turn behind the last text; a command's reply does not, and may overtake it on a slow host.
+        const nextAnswer = `${label} next answer.`;
+        fakeTelegram.pushOperatorMessage(spec.threadId, `go on ${getFakeTurnStepsToken([{ text: nextAnswer }])}`);
+        await driver.waitForMessage('the next answer', (message) => message.text.includes(nextAnswer));
+        assert.deepEqual(listShown(label, driver), [...texts, nextAnswer]);
       }
       assert.deepEqual(shownByTheStop, []);
     });
