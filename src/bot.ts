@@ -16272,7 +16272,7 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
   // (same guards as the clearing below — not an error surface, not a sub-agent
   // chunk, not a spinner burst).
   if (!checkIsAgentEventShownInTopic(key, meta?.isQuestion ? 'question' : 'output')) {
-    if (!meta?.isSubagent && !checkIsProgressChunk(output) && classifyAgentApiError(output, Date.now()) === null) clearAuthNotice(key);
+    if (!meta?.isSubagent && !meta?.isBackendNotice && !checkIsProgressChunk(output) && classifyAgentApiError(output, Date.now()) === null) clearAuthNotice(key);
     noteAgentTextPassedOver(key, meta);
     return;
   }
@@ -16331,12 +16331,13 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
   // Recovery: a real answer means the session is working again → retire any
   // pinned logged-out notice and clear its one-notice guard so a LATER logout
   // notifies afresh. Placed AFTER the sub-agent / question / progress-chunk
-  // early-returns. Also SKIP when this output is itself an error surface (Claude
-  // `⎿ … /login` under `/tool_results full`, or OpenCode's `OpenCode error: …`
-  // line): those flow as `output` too, and clearing on them would let a repeated
-  // `session.error` clear-then-repin-and-RE-NOTIFY — the very double-notification
-  // the one-per-episode guard exists to prevent.
-  if (classifyAgentApiError(output, Date.now()) === null) clearAuthNotice(key);
+  // early-returns. Also SKIP a line the backend wrote itself (`isBackendNotice`,
+  // OpenCode 2: its error, retry, model lines) and an error surface (Claude
+  // `⎿ … /login` under `/tool_results full`, or the old OpenCode's `OpenCode
+  // error: …` line): those flow as `output` too, and clearing on them would let a
+  // repeated `session.error` clear-then-repin-and-RE-NOTIFY — the very
+  // double-notification the one-per-episode guard exists to prevent.
+  if (!meta?.isBackendNotice && classifyAgentApiError(output, Date.now()) === null) clearAuthNotice(key);
 
   // The real answer is starting → resolve the thinking message per mode. Only
   // `minimal` removes its live indicator now (nothing should remain); `full` /

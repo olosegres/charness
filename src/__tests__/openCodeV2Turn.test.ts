@@ -670,7 +670,7 @@ describe('a turn on OpenCode 2', () => {
     fake.dropStreams();
     await waitUntil(() => closedCount === 1, 'the session is closed');
     assert.equal(adapter.checkIsActive(key), false);
-    assert.deepEqual(seen.outputs.map((output) => output.text), [t('openCodeServer.restartedSessionLostNotice')]);
+    assert.deepEqual(seen.outputs.map((output) => [output.text, output.meta.isBackendNotice]), [[t('openCodeServer.restartedSessionLostNotice'), true]]);
     await waitUntil(() => fake.countStreams() === 0, 'the stream is closed');
   });
 

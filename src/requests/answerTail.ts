@@ -54,12 +54,13 @@ export interface AnswerTail {
 /**
  * @description Whether an `output` event is the agent's own text, the kind a
  * tail counts: not a sub-agent's chunk, a compaction summary, a native question
- * (shown in every view) or a whole block the bot made (the resume context, a
- * retry notice). The bot also leaves out spinner bursts and API-error lines.
+ * (shown in every view), a whole block the bot made (the resume context, a
+ * retry notice) or a line a backend wrote itself. The bot also leaves out spinner
+ * bursts and API-error lines.
  */
 export function checkIsAgentProseOutput(output: string, hints: OutboundHints | undefined): boolean {
   if (!output.trim()) return false;
-  return !hints?.isSubagent && !hints?.isCompactionSummary && !hints?.isQuestion && !hints?.isComplete;
+  return !hints?.isSubagent && !hints?.isCompactionSummary && !hints?.isQuestion && !hints?.isComplete && !hints?.isBackendNotice;
 }
 
 /** @description The tail of a final answer just delivered. */

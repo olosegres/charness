@@ -203,7 +203,7 @@ describe('coming back to a conversation on OpenCode 2', () => {
     const turns = [{ role: 'assistant' as const, text: 'one' }, { role: 'user' as const, text: 'second' }, { role: 'assistant' as const, text: 'two' }];
     assert.deepEqual(await adapter.getRecentTurns(key, folder, saved.id, 3), turns);
     await adapter.resumeSession(key, folder, saved.id, { isWithRecentContext: true });
-    assert.deepEqual(outputs.map((output) => [output.text, output.meta.isComplete]), [[formatResumeContext(turns), true]]);
+    assert.deepEqual(outputs.map((output) => [output.text, output.meta.isComplete, output.meta.isBackendNotice]), [[formatResumeContext(turns), true, true]]);
   });
 
   test('a saved id the server no longer has is refused; a server that cannot answer leaves the conversation', async () => {

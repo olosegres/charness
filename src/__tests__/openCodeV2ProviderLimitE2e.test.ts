@@ -13,6 +13,8 @@
  *   → `/opencode` by hand asks, ✅ resumes the SAME OpenCode conversation
  *   → another topic runs Claude, which hits its subscription's limit: the list's rung is OpenCode, whose new conversation
  *     starts with the Claude history
+ *   → a third topic's sign-in is refused, again and again, with the server's retry line and a sub-agent's refusal in between:
+ *     one pinned notice and one sound, which only the agent's own words take back
  *
  * Nothing leaves the machine.
  */
@@ -30,14 +32,19 @@ const threadId = 193;
 const folder = 'ocv2-limit';
 const claudeThreadId = 197;
 const claudeFolder = 'ocv2-limit-claude';
+const signInThreadId = 199;
+const signInFolder = 'ocv2-limit-signin';
 const firstModel = { providerID: 'openai', id: 'gpt-5.4', name: 'GPT-5.4' };
 const nextModel = { providerID: 'google', id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' };
-const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2lim-', folders: [folder, claudeFolder], models: [firstModel, nextModel] });
+const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2lim-', folders: [folder, claudeFolder, signInFolder], models: [firstModel, nextModel] });
 const continueNudge = enDict['apiRetry.continueNudge'];
 const claudeStartTimeoutMs = 60 * 1000;
 const handOverHeader = '[Backend switch]';
 const throttle: FakeTurnError = { type: 'provider.rate-limit', message: 'Rate limit reached for requests per minute. Please retry in 40s.', status: 429 };
 const usedUpQuota: FakeTurnError = { type: 'provider.quota', message: 'You exceeded your current quota.', status: 429 };
+const refusedSignIn: FakeTurnError = { type: 'provider.auth', message: 'Request failed: 400' };
+const serverFault: FakeTurnError = { type: 'provider.internal', message: 'Internal server error', status: 500 };
+const signInNotice = enDict['apiRetry.loggedOutOpenCode'];
 let topic: TopicDriver;
 let sessionId = '';
 
@@ -153,5 +160,43 @@ describe('Provider limits on OpenCode 2 end to end: built charness, fake Bot API
     assert.deepEqual(flow.listSessionIds(claudeFolder), [handOver?.sessionId], 'one conversation, in the topic\'s folder');
     assert.deepEqual(flow.fake.sessions.find((session) => session.id === handOver?.sessionId)?.model, { providerID: nextModel.providerID, id: nextModel.id });
     await claudeTopic.waitForMessage('the switch notice', (message) => message.text.startsWith('🔁'));
+  });
+
+  it('a refused sign-in, repeated: one pinned notice and one sound, until the agent answers', async () => {
+    const signInTopic = flow.createDriver(signInThreadId);
+    await signInTopic.sendAndAwaitReply(`/bind ${signInFolder}`, `Bound to \`${signInFolder}\``);
+    await signInTopic.sendAndAwaitReply('/opencode', 'ready in');
+    const pinsBefore = flow.fakeTelegram.pinEvents.length;
+    const callsBefore = flow.fakeTelegram.calls.length;
+    const listPins = () => flow.fakeTelegram.pinEvents.slice(pinsBefore);
+    const countShown = (fragment: string) => signInTopic.listMessages().map((message) => message.text).join('\n').split(fragment).length - 1;
+
+    const signInSessionId = await flow.beginTurn(signInThreadId, 'SIGN-1 write the docs');
+    await flow.endTurn(signInSessionId, 'failed', refusedSignIn);
+    await flow.waitFor('the sign-in notice to be pinned', () => listPins().length === 1);
+    // Two refused messages in a row.
+    await flow.beginTurn(signInThreadId, 'SIGN-2 once more');
+    await flow.endTurn(signInSessionId, 'failed', refusedSignIn);
+    // A retry line of the server between two refusals.
+    await flow.beginTurn(signInThreadId, 'SIGN-3 and again');
+    flow.scheduleRetry(signInSessionId, serverFault, 40 * 1000);
+    await signInTopic.waitForMessage('the retry notice', (message) => message.text.includes('⏳ Provider error'));
+    await flow.endTurn(signInSessionId, 'failed', refusedSignIn);
+    // A sub-agent and its parent, both refused.
+    await flow.beginTurn(signInThreadId, 'SIGN-4 ask a helper');
+    flow.startSubagent(signInFolder, signInSessionId, 'ses_signin_child', 'helper');
+    flow.announceTurnEnd('ses_signin_child', 'failed', refusedSignIn);
+    await flow.endTurn(signInSessionId, 'failed', refusedSignIn);
+    await flow.waitFor('every refused turn to be told', () => countShown(refusedSignIn.message) >= 4);
+    await openLimitsBoard(flow.fakeTelegram, signInTopic, signInThreadId);
+
+    assert.equal(flow.listSentLines(signInThreadId, callsBefore).filter((line) => line.includes(signInNotice)).length, 1, 'one notice');
+    assert.deepEqual(listPins().map((event) => [event.kind, event.isSilent]), [['pin', false]], 'one pin, with its sound, never taken back and put again');
+
+    await flow.beginTurn(signInThreadId, 'SIGN-5 signed in now');
+    flow.say(signInSessionId, 'msg_signed_in', 'The docs are written.');
+    await flow.waitFor('the notice to be taken back', () => listPins().some((event) => event.kind === 'unpin'));
+    assert.equal(listPins().at(-1)?.messageId, listPins()[0].messageId, 'the same message');
+    await flow.endTurn(signInSessionId);
   });
 });

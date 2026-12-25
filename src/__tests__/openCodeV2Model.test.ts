@@ -16,6 +16,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { t } from '../i18n';
 import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
+import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Model, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 
@@ -64,6 +65,8 @@ describe('model and effort on OpenCode 2', () => {
   /** Every adapter of the running test: each keeps the test process alive until its session is stopped. */
   const startedAdapters: OpenCodeV2Adapter[] = [];
   let outputs: string[];
+  /** The hints of each of {@link outputs}. */
+  let outputHints: OutboundHints[];
   let topicCount = 0;
   let key: SessionKey;
 
@@ -95,7 +98,12 @@ describe('model and effort on OpenCode 2', () => {
     startedAdapters.push(adapter);
     const ownOutputs: string[] = [];
     outputs = ownOutputs;
-    adapter.on('output', (_key: SessionKey, text: string) => ownOutputs.push(text));
+    const ownHints: OutboundHints[] = [];
+    outputHints = ownHints;
+    adapter.on('output', (_key: SessionKey, text: string, meta: OutboundHints) => {
+      ownOutputs.push(text);
+      ownHints.push(meta);
+    });
   }
 
   /** A fresh adapter and a topic no earlier test has picked anything for. */
@@ -517,6 +525,7 @@ describe('model and effort on OpenCode 2', () => {
     assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
     await send(sessionId, 'two');
     assert.deepEqual(outputs, [miniNotFound, 'Model: openai/gpt-5.4'], 'what is gone, and what runs instead');
+    assert.deepEqual(outputHints.map((hints) => hints?.isBackendNotice), [true, true], 'both are the backend\'s own lines');
   });
 
   test('a picked model that is gone gives way to the one the conversation ran: told once for a pick, also after a bot restart', async () => {
@@ -685,6 +694,7 @@ describe('model and effort on OpenCode 2', () => {
     await adapter.setEffort(key, 'xhigh');
     assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
     assert.deepEqual(outputs, [t('effort.cleared_on_model_switch', { level: 'xhigh', model: 'openai/gpt-5.4-mini' })]);
+    assert.deepEqual(outputHints.map((hints) => hints?.isBackendNotice), [true]);
     assert.equal(adapter.getOwnEffort(key), null);
     await send(sessionId, 'one');
     assert.equal(getServerModel(sessionId)?.variant, 'medium');

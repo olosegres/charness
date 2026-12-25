@@ -42,6 +42,7 @@ describe('checkIsAgentProseOutput', () => {
     assert.equal(checkIsAgentProseOutput('the summary', { isCompactionSummary: true }), false);
     assert.equal(checkIsAgentProseOutput('Pick one', { isQuestion: true }), false);
     assert.equal(checkIsAgentProseOutput('↩️ Resumed — last 3 messages', { isComplete: true }), false);
+    assert.equal(checkIsAgentProseOutput('OpenCode error: Request failed: 400', { isBackendNotice: true }), false, 'a line the backend wrote itself');
   });
 });
 

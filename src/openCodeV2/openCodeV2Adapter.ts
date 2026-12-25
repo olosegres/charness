@@ -26,6 +26,7 @@ import { appendDiagLog } from '../diagLog';
 import { clampEffortToAvailable, getInstanceDefaultEffort } from '../effortLevels';
 import { defaultLocale, runWithLocale, t } from '../i18n';
 import { getOpenCodeChildEnv } from '../installManager';
+import type { OutboundHints } from '../platform/outbound';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { resolveDataDir } from '../state';
 import { sleep } from '../utils';
@@ -493,7 +494,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       if (!options?.isWithRecentContext) return;
       const turns = getOpenCodeV2Turns(await this.readNewestMessages(sessionId) ?? [], resumeContextTurnLimit);
       const rendered = this.translate(key, () => formatResumeContext(turns));
-      if (rendered) this.emit('output', key, rendered, { isComplete: true });
+      if (rendered) this.emitNotice(key, rendered, { isComplete: true });
     });
   }
 
@@ -1388,7 +1389,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.renderer.flushPendingOutput();
     // The line is rendered as the agent's text: a tool server's name goes out as code, which holds no address or command.
     const name = server === undefined ? openCodeV2Label : `\`${getToolServerName(server).replaceAll('`', "'")}\``;
-    this.emit('output', session.key, this.translate(session.key, () => t('openCodeServer.formNotShownNotice', { server: name })), { isComplete: true });
+    this.emitNotice(session.key, this.translate(session.key, () => t('openCodeServer.formNotShownNotice', { server: name })), { isComplete: true });
   }
 
   /** A tool server may send one form after another that cannot be shown: the topic is told once in a while. */
@@ -1861,7 +1862,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     else if (getOpenCodeV2ModelLabel(session.model) !== label) return;
     if (session.toldModel === label) return;
     session.toldModel = label;
-    this.emit('output', session.key, `Model: ${label}`);
+    this.emitNotice(session.key, `Model: ${label}`);
     if (this.promptStore.loadToldMissingModel(session.key) === label) this.promptStore.saveToldMissingModel(session.key, null);
   }
 
@@ -1962,7 +1963,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (retry.noticeMessage === message) return;
     retry.noticeMessage = message;
     const reason = summarizeProviderRetryReason(getOpenCodeErrorMessage(message));
-    this.emit('output', session.key, this.translate(session.key, () => t('apiRetry.openCodeRetryNotice', {
+    this.emitNotice(session.key, this.translate(session.key, () => t('apiRetry.openCodeRetryNotice', {
       minutes: Math.max(1, Math.ceil(((at ?? now) - now) / msPerMinute)),
       // The server counts the failed call as the first attempt.
       attempt: Math.max(1, (event.attempt ?? 2) - 1),
@@ -1980,7 +1981,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     console.error(`[OpenCode 2] ${keyToString(session.key)}: the turn failed:`, logged);
     const now = Date.now();
     const errorClass = error ? classifyOpenCodeV2Error(error, now) : null;
-    if (errorClass?.kind !== 'conversationTail') this.emit('output', session.key, `OpenCode error: ${getOpenCodeErrorMessage(error?.message ?? null)}`);
+    if (errorClass?.kind !== 'conversationTail') this.emitNotice(session.key, `OpenCode error: ${getOpenCodeErrorMessage(error?.message ?? null)}`);
     if (!error || !errorClass) return;
     const reported = errorClass.kind === 'usageLimit' ? { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) } : errorClass;
     this.reportApiError(session, reported, failedModel);
@@ -2025,6 +2026,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private allowPermission(session: OpenCodeV2Session, askingSessionId: string, requestId: string): void {
     this.queueCall(session, (client) => client.allowPermission(askingSessionId, requestId))
       .catch((error: unknown) => console.error('[OpenCode 2] a permission could not be answered:', error instanceof Error ? error.message : error));
+  }
+
+  /** A line the adapter writes into the topic itself, marked so that it is never taken for the agent's words. */
+  private emitNotice(key: SessionKey, text: string, hints: OutboundHints = {}): void {
+    this.emit('output', key, text, { ...hints, isBackendNotice: true });
   }
 
   private translate<TResult>(key: SessionKey, build: () => TResult): TResult {
@@ -2168,7 +2174,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (!session.isReplyLost || !session.isActive) return;
     session.isReplyLost = false;
     console.warn(`[OpenCode 2] ${keyToString(session.key)}: the server died in a turn, its reply is lost`);
-    this.emit('output', session.key, this.translate(session.key, () => t('openCodeServer.restartedSessionRestoredNotice')), { isComplete: true });
+    this.emitNotice(session.key, this.translate(session.key, () => t('openCodeServer.restartedSessionRestoredNotice')), { isComplete: true });
   }
 
   /**
@@ -2401,7 +2407,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.server.ensure().catch(() => {
       this.formRequests.closeAll();
       for (const [conversation, session] of this.sessions) {
-        this.emit('output', session.key, this.translate(session.key, () => t('agent.serverUnavailableNotice', { label: this.label })));
+        this.emitNotice(session.key, this.translate(session.key, () => t('agent.serverUnavailableNotice', { label: this.label })));
         session.compaction.release();
         session.isActive = false;
         session.renderer.dispose();
@@ -2421,7 +2427,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (!session.isActive) return;
     const conversation = keyToString(session.key);
     console.error(`[OpenCode 2] the server no longer has session ${session.sessionId} of ${conversation}`);
-    this.emit('output', session.key, this.translate(session.key, () => t('openCodeServer.restartedSessionLostNotice')));
+    this.emitNotice(session.key, this.translate(session.key, () => t('openCodeServer.restartedSessionLostNotice')));
     session.compaction.stop();
     this.ownCompactionCounts.delete(conversation);
     this.formRequests.cancelOfTopic(session.key);
@@ -2609,7 +2615,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
     this.promptStore.saveToldMissingModel(key, unlistedModel);
     session.toldModel = null;
-    this.emit('output', key, getModelNotFoundNotice(unlistedModel));
+    this.emitNotice(key, getModelNotFoundNotice(unlistedModel));
   }
 
   /** `provider/model` of the live session, else of the next one; `null` when the server cannot tell. */
@@ -2647,7 +2653,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       const isPickLost = pick !== null && !found.variants.some((variant) => variant.id === pick);
       if (isPickLost) {
         clearEffortPref(key);
-        this.emit('output', key, t('effort.cleared_on_model_switch', { level: pick, model: label }));
+        this.emitNotice(key, t('effort.cleared_on_model_switch', { level: pick, model: label }));
       }
       const session = this.sessions.get(keyToString(key));
       if (session) {

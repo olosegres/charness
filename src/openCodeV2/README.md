@@ -92,7 +92,9 @@ Built, on an instance with the activation file:
   told in one error line that says why, each message once.
 - A provider hiccup the server retries by itself posts one notice; a message sent meanwhile stops the waiting turn and starts
   its own. A used-up limit or a lost sign-in stops the turn and takes the bot's usual path (limit wait, next account or
-  model, sign-in notice). A failed turn does too, after its one error line.
+  model, sign-in notice). A failed turn does too, after its one error line. A renewal of the sign-in that failed for an
+  outage is a provider hiccup, not a lost sign-in; no access to the Go plan is neither. The pinned sign-in notice goes only
+  when the agent's own words arrive: the adapter's own lines carry `isBackendNotice`.
 - A message is waiting when the limit stops the turn: it is not started on the used-up model. It runs once, with the bot's
   "continue": on the next model, or after the reset when there is no other account. On a move to Claude the hand-over carries it.
 - A turn that ends without any answer from the model is recovered as on OpenCode 1 (send again, fork, restart), unless another

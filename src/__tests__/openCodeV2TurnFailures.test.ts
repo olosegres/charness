@@ -33,6 +33,7 @@ import {
   reconnectAndSettle,
   retry,
   retryAfterMs,
+  say,
   seen,
   sleep,
   start,
@@ -218,7 +219,7 @@ describe('a turn on OpenCode 2 that fails', () => {
     step(sessionId, 'msg_retry', 'session.step.started');
     retry(sessionId, 3, rateLimit);
     await sleep(quietMs);
-    assert.deepEqual(seen.outputs.map((output) => output.text), [notice]);
+    assert.deepEqual(seen.outputs.map((output) => [output.text, output.meta.isBackendNotice]), [[notice, true]]);
     assert.equal(countInterruptCalls(sessionId), 0);
     assert.deepEqual(failures.apiErrors, []);
     // A step that got through ends that hiccup: the next one is told again.
@@ -366,7 +367,16 @@ describe('a turn on OpenCode 2 that fails', () => {
     endTurn(sessionId, 'failed', { error: { ...quota, retryAfterMs } });
     await waitUntil(() => failures.apiErrors.length === 1, 'the report');
     assert.deepEqual(failures.apiErrors, [{ kind: 'usageLimit', resetAt: undefined }]);
-    assert.deepEqual(seen.outputs.map((output) => output.text), [`OpenCode error: ${quota.message}`]);
+    assert.deepEqual(seen.outputs.map((output) => [output.text, output.meta.isBackendNotice]), [[`OpenCode error: ${quota.message}`, true]]);
+  });
+
+  test('the agent\'s own words carry no mark of a line the backend wrote: only they retire a pinned notice (TGC-96)', async () => {
+    createAdapter();
+    const sessionId = await startWork();
+    step(sessionId, 'msg_a1', 'session.step.started');
+    say(sessionId, 'msg_a1', 'Reading the sources.');
+    await waitUntil(() => seen.outputs.length === 1, 'the words');
+    assert.equal(seen.outputs[0].meta.isBackendNotice, undefined);
   });
 
   test('a message during a provider retry stops the waiting turn first, and no note joins it', async () => {
@@ -397,6 +407,7 @@ describe('a turn on OpenCode 2 that fails', () => {
     await reconnectAndSettle(sessionId);
     await reconnectAndSettle(sessionId);
     assert.equal(countNotices(), 1);
+    assert.deepEqual(seen.outputs.map((output) => output.meta.isBackendNotice), [true], 'the line is the backend\'s own');
     assert.equal(adapter.checkIsBusy(key), false);
   });
 
@@ -416,6 +427,7 @@ describe('a turn on OpenCode 2 that fails', () => {
     await waitUntil(() => stoppedCount === 1, 'the conversation ends');
     await sleep(waitStepMs * 5);
     assert.deepEqual(getTexts(), [t('agent.serverUnavailableNotice', { label: 'OpenCode' })]);
+    assert.deepEqual(seen.outputs.map((output) => output.meta.isBackendNotice), [true]);
     assert.deepEqual(seen.errors, []);
     assert.equal(adapter.checkIsActive(key), false);
     assert.deepEqual(getSaved().map((entry) => entry.text), ['work', 'sent while it starts']);

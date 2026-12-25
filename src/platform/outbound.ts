@@ -128,6 +128,12 @@ export interface OutboundHints {
    */
   isComplete?: boolean;
   /**
+   * True for a line the backend's adapter wrote itself (OpenCode 2: an error or retry line, a model line, a lost session and the
+   * like), never the agent's own words. The core takes such a line for no sign of the agent: it retires no pinned sign-in notice
+   * and is no text after an answer.
+   */
+  isBackendNotice?: boolean;
+  /**
    * True when this text comes from a SUB-AGENT (OpenCode: child session SSE;
    * Claude: on-disk transcript tail), only emitted in `/subagent full` mode.
    * The connector renders the chunk visibly marked ("🤖 ⤷ …") and OUTSIDE the

@@ -184,6 +184,7 @@ describe('a request of a tool server on OpenCode 2', () => {
       const formId = askServerForm(hostileFields);
       await waitUntil(() => fake.formEnds.has(formId), 'the cancel');
       await waitUntil(() => getLines().length === 1, 'the line');
+      assert.equal(getLines()[0].meta.isBackendNotice, true);
       assert.deepEqual(heard.toolRequests, []);
     });
   }
