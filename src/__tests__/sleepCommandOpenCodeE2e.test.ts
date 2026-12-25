@@ -9,6 +9,8 @@
  *   → the next message resumes the SAME session (no new one is created) and its prompt carries the sleep's note
  *   → asleep again, `/opencode <text>` resumes the SAME session too, and the text reaches it once (TGC-55: it was dropped)
  *   → while that turn still runs, `/opencode <text>` sends its text into the session like any message
+ *   → a message to the sleeping topic, `/sleep` again before the bot posted it: the topic says once that it did not reach the agent, in
+ *     the default view and in a topic whose messages are requests (`/verbosity answers`)
  *
  * The json-stream backend, the confirmation and what is removed or stopped: `sleepCommandE2e.test.ts`.
  *
@@ -23,6 +25,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
+import { enDict } from '../i18n/en';
 import { FakeOpenCodeServer, writeFakeOpenCodeBinary } from './openCodeE2e/fakeOpenCodeServer';
 import {
   builtCliPath,
@@ -89,6 +92,13 @@ async function sendPrompt(text: string, command?: string): Promise<{ sessionId: 
   const prompt = fakeOpenCode.prompts.find((candidate) => candidate.text.includes(text));
   if (!prompt) throw new Error(`no prompt for ${text}`);
   return { sessionId: prompt.sessionId, text: prompt.text };
+}
+
+/** `/sleep` while a turn runs, or a message is on its way: the topic asks first, and sleeps on «yes». */
+async function sleepOverRunningTurn(): Promise<void> {
+  const question = await topic.sendAndAwaitReply('/sleep', enDict['sleep.confirmTurnText']);
+  await topic.tapAndAwaitAnswer(question, topic.getButtonData(question, enDict['sleep.sleepButtonLabel']));
+  await topic.waitForMessageText('the topic to sleep', question, (text) => text.startsWith(asleepTitle));
 }
 
 describe('/sleep on an OpenCode topic end to end: built charness, fake Bot API, fake OpenCode', () => {
@@ -190,5 +200,26 @@ describe('/sleep on an OpenCode topic end to end: built charness, fake Bot API, 
     await topic.sendAndAwaitReply('/version', 'Charness');
     assert.equal(fakeOpenCode.prompts.filter((prompt) => prompt.text.includes(awakeText)).length, 1, 'the second text reached the agent once');
     assert.ok(!topic.listMessages().slice(sentAfter).some((message) => message.text.includes('is already running here')), 'nothing says «already running»');
+  });
+
+  it('/sleep over a message not posted yet: the topic says once that it did not reach the agent, in either view', async () => {
+    await sleepOverRunningTurn();
+    for (const { view, taskLabel } of [{ view: 'stream', taskLabel: 'TASK-5' }, { view: 'answers', taskLabel: 'TASK-6' }]) {
+      await topic.sendAndAwaitReply(`/verbosity ${view}`, 'This topic shows:');
+      let answerHistory = (): void => {};
+      // The first prompt of a resumed conversation looks at its history before it is posted: `/sleep` comes during that look.
+      fakeOpenCode.holdNextRequest('GET', /^\/session\/status$/, new Promise<null>((resolve) => { answerHistory = () => resolve(null); }));
+      const looksBefore = fakeOpenCode.listRequests('GET', '/session/status').length;
+      const sentBefore = topic.listMessages().length;
+      fakeTelegram.pushOperatorMessage(sleepTopic.threadId, `${taskLabel} and the changelog`);
+      await getCharness().waitFor('the bot to look at the history', replyTimeoutMs, () => fakeOpenCode.listRequests('GET', '/session/status').length > looksBefore);
+      await sleepOverRunningTurn();
+      answerHistory();
+      // The line waits its turn in the send pacer: a reply sent after it proves that no second one is on its way.
+      await topic.sendAndAwaitReply('/version', 'Charness');
+      const notReadLines = topic.listMessages().slice(sentBefore).filter((message) => message.text === enDict['agent.queued_prompt_dropped_by_command']);
+      assert.equal(notReadLines.length, 1, `/verbosity ${view}`);
+      assert.ok(!fakeOpenCode.prompts.some((prompt) => prompt.text.includes(taskLabel)), 'the message never reached the server');
+    }
   });
 });

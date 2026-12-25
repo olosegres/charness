@@ -321,9 +321,10 @@ describe('OpenCode crash-resume in restartServer', () => {
     assert.deepEqual(outputs, [], 'no error, no notice');
   });
 
-  for (const { name, stop } of [
-    { name: '`/esc`', stop: (adapter: OpenCodeAdapter): void => adapter.sendEscape(key) },
-    { name: '`/quit`, and the conversation taken up again', stop: (adapter: OpenCodeAdapter): void => adapter.stopSession(key) },
+  for (const { name, stop, reportedLost } of [
+    { name: '`/esc`', stop: (adapter: OpenCodeAdapter): void => adapter.sendEscape(key), reportedLost: ['stopped'] },
+    // `/quit` tells of it itself.
+    { name: '`/quit`, and the conversation taken up again', stop: (adapter: OpenCodeAdapter): void => adapter.stopSession(key), reportedLost: [] },
   ]) {
     it(`${name} while the restart runs stops the prompt it holds, not one sent after it`, async () => {
       const { adapter, promptPosts } = createAdapter(true);
@@ -337,8 +338,10 @@ describe('OpenCode crash-resume in restartServer', () => {
       const startGate = new Promise<void>((resolve) => { releaseStart = resolve; });
       scriptServerRestart(adapter, { startGate });
 
+      const lostMessages: string[] = [];
+      adapter.on('messagesLost', (_key: SessionKey, texts: string[]) => lostMessages.push(...texts));
       const restart = adapter['restartServer']();
-      adapter.sendInput(key, 'stopped');
+      adapter.sendInput(key, 'stopped', { isPersonInput: true });
       stop(adapter);
       adapter['sessions'].set(keyToString(key), createActiveSession());
       adapter.sendInput(key, 'after it');
@@ -347,6 +350,7 @@ describe('OpenCode crash-resume in restartServer', () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
       assert.deepEqual(promptTexts, ['after it']);
       assert.equal(promptPosts.length, 1);
+      assert.deepEqual(lostMessages, reportedLost);
     });
   }
 

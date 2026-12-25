@@ -842,7 +842,7 @@ tmux key passthrough.
 
 ### `/interrupt`, `/esc`, `/escape`
 
-Interrupt the running turn — Claude gets a raw Escape (which also dismisses a selector), OpenCode aborts the generation; the conversation stays and your next message steers the agent. A question the agent is waiting on is closed first (rejected on OpenCode, declined on the Claude stream-json backends) and its message stays in the topic with a «not answered» note in place of the buttons (the same note a message you send instead of answering, `/quit`, `/new` or a stopped session leaves; a question is never deleted). A pending sign-in, account-name prompt or `/topic` wizard is cancelled first instead (the agent is not interrupted). Not supported in a `/terminal` topic.
+Interrupt the running turn — Claude gets a raw Escape (which also dismisses a selector), OpenCode aborts the generation; the conversation stays and your next message steers the agent. On OpenCode it also stops a message of yours that is still on its way to the agent, and the topic says that it did not reach it. A question the agent is waiting on is closed first (rejected on OpenCode, declined on the Claude stream-json backends) and its message stays in the topic with a «not answered» note in place of the buttons (the same note a message you send instead of answering, `/quit`, `/new` or a stopped session leaves; a question is never deleted). A pending sign-in, account-name prompt or `/topic` wizard is cancelled first instead (the agent is not interrupted). Not supported in a `/terminal` topic.
 
 ### `/schedule`
 

@@ -3418,8 +3418,17 @@ async function closeLostMessages(key: SessionKey, requestIds: readonly string[])
   tellMessageNotRead(key);
 }
 
-/** `messagesLost` from the adapter: the server no longer has the conversation, or another topic picked it, with these unread in it. */
-function handleMessagesLost(key: SessionKey, texts: readonly string[]): void {
+/** The open requests a running `/sleep` closes, by conversation key: a person whose message is one of them is told by that close. */
+const requestIdsClosedBySleep = new Map<string, readonly string[]>();
+
+/**
+ * `messagesLost` from the adapter: the server no longer has the conversation, or another topic picked it, with these unread in it; or an
+ * interrupt stopped them before they were posted.
+ */
+function handleMessagesLost(key: SessionKey, lostTexts: readonly string[]): void {
+  const toldRequestIds = requestIdsClosedBySleep.get(keyToString(key)) ?? [];
+  const texts = lostTexts.filter((text) => getRequestIdsOfMessages([text], toldRequestIds).length === 0);
+  if (texts.length === 0) return;
   closeLostMessages(key, getRequestIdsOfMessages(texts, listOpenRequestIds(key))).catch((e) =>
     console.error(`[requests] closing the requests of ${keyToString(key)}'s lost messages failed:`, e instanceof Error ? e.message : e),
   );
@@ -13070,6 +13079,7 @@ async function putTopicToSleep(key: SessionKey, options: { isTurnAccepted: boole
     outcome = await runTopicSleep(key, isWindowOwned);
   } finally {
     sleepsHoldingPrompts.delete(kStr);
+    requestIdsClosedBySleep.delete(kStr);
     if (isWindowOwned) {
       const isMessageWaiting = startupPromptBuffer.checkHasPrompts(kStr);
       if (outcome !== null) outcome = { ...outcome, isMessageWaiting };
@@ -13099,6 +13109,7 @@ async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Prom
   // What told of the wait no longer promises a resume: the plain notice (its switch buttons go with the edit) and a request's answer.
   for (const messageId of limitWaitNotice?.messageIds ?? []) await editThreadMessage(key, messageId, limitWaitNotice?.cancelledText ?? '');
   // Read now, while the process is still the one that took the requests' words in or not.
+  requestIdsClosedBySleep.set(kStr, listOpenRequestIds(key));
   cancelEndingConversationRequests(key, takeBackRequestMessagesForSleep(key));
   const firstSweep = await sweepSchedulesForSleep(key);
   // Noted at once, before anything else can fail: the removed jobs' prompts survive a later step that throws. Nothing takes the note

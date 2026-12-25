@@ -14,7 +14,9 @@
  *     nothing, so the prompt is not replayed on a recovered session
  *   → a turn blocked on a question: `/interrupt` cancels the question (its buttons are replaced by a «not answered» note
  *     under the question, which stays; the server's question is rejected) and aborts the turn — without waiting for
- *     Telegram's answer to that edit.
+ *     Telegram's answer to that edit
+ *   → a message to the sleeping topic, `/esc` while the bot still looks at the conversation's history before it posts it: the
+ *     message never reaches the server and the topic says so, once; the next message is answered as usual (TGC-115).
  *
  * What the unit tests cover instead: the abort request and the wedged-turn watch (`openCodeInterrupt.test.ts`), the
  * menu entries (`modelPickerSurface.test.ts`).
@@ -288,5 +290,32 @@ describe('/interrupt on an OpenCode topic end to end: built charness, fake Bot A
     assert.equal(fakeOpenCode.listRequests('POST', `/question/${questionRequestId}/reject`).length, rejectsBefore + 1, 'the question is rejected on the server');
     assert.deepEqual(topic.getKeyboardData(bubble).flat(), [], 'the stale buttons are gone');
     assert.ok(topic.listMessages().some((message) => message.message_id === bubble.message_id), 'the question message is still in the topic, not deleted');
+  });
+
+  it('a message to a sleeping topic stopped before it was posted: the topic says once that it did not reach the agent (TGC-115)', async () => {
+    const sessionId = getTopicSessionId();
+    await topic.sendAndAwaitReply('/sleep', enDict['sleep.resultTitleText']);
+    let answerHistory = (): void => {};
+    // The first prompt of a resumed conversation looks at its history before it is posted: `/esc` comes during that look.
+    fakeOpenCode.holdNextRequest('GET', /^\/session\/status$/, new Promise<null>((resolve) => { answerHistory = () => resolve(null); }));
+    const looksBefore = fakeOpenCode.listRequests('GET', '/session/status').length;
+    const callsBefore = fakeTelegram.calls.length;
+    const abortsBefore = countAborts(sessionId);
+    fakeTelegram.pushOperatorMessage(interruptTopic.threadId, 'STEER-6 what is left?');
+    await getCharness().waitFor('the bot to look at the history', replyTimeoutMs, () => fakeOpenCode.listRequests('GET', '/session/status').length > looksBefore);
+    fakeTelegram.pushOperatorMessage(interruptTopic.threadId, '/esc');
+    await getCharness().waitFor('/esc to abort the session', replyTimeoutMs, () => countAborts(sessionId) > abortsBefore);
+    answerHistory();
+    await openLimitsBoard(fakeTelegram, topic, interruptTopic.threadId);
+    assert.deepEqual(listSentLines(callsBefore), [enDict['agent.queued_prompt_dropped_by_command']]);
+
+    const callsBeforeNext = fakeTelegram.calls.length;
+    await sendPrompt('STEER-7 and now?');
+    assert.deepEqual(listPromptLabels(sessionId).slice(-2), ['STEER-5', 'STEER-7'], 'the stopped message never reached the server');
+    fakeOpenCode.emitSessionBusy(sessionId);
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_a7', 'Only the tests.');
+    await topic.waitForMessage('the answer', (message) => message.text.includes('Only the tests.'));
+    fakeOpenCode.emitSessionIdle(sessionId);
+    assert.deepEqual(listSentLines(callsBeforeNext), ['Only the tests.'], 'a message the agent got is not called lost');
   });
 });

@@ -720,6 +720,8 @@ describe('OpenCode context compaction', () => {
           adapter: OpenCodeAdapter;
           key: SessionKey;
           listPrompts: () => string[];
+          /** The person's messages reported as not received by the agent (`messagesLost`). */
+          lostMessages: readonly string[];
           /** The held history read answers, and what follows from it is done. */
           endLook: () => Promise<void>;
         }
@@ -737,7 +739,9 @@ describe('OpenCode context compaction', () => {
           adapter['ensureServerForSession'] = async () => {};
           await adapter.resumeSession(key, workDir, sessionId);
           const readsBefore = calls.filter((call) => call.urlPath.startsWith(messagesPath)).length;
-          adapter.sendInput(key, 'first');
+          const lostMessages: string[] = [];
+          adapter.on('messagesLost', (_key: SessionKey, texts: string[]) => lostMessages.push(...texts));
+          adapter.sendInput(key, 'first', { isPersonInput: true });
           await wait(1);
           assert.equal(calls.filter((call) => call.urlPath.startsWith(messagesPath)).length, readsBefore + 1, 'the prompt looks at the history');
           const listPrompts = (): string[] => calls.flatMap((call) => (
@@ -747,21 +751,24 @@ describe('OpenCode context compaction', () => {
             answerRead();
             await wait(pollMs);
           };
-          return { adapter, key, listPrompts, endLook };
+          return { adapter, key, listPrompts, lostMessages, endLook };
         }
 
-        it('control: without a stop it is posted once the look ends', async () => {
-          const { listPrompts, endLook } = await createLookingPrompt();
+        it('control: without a stop it is posted once the look ends, and an `/esc` after that calls nothing lost', async () => {
+          const { adapter, key, listPrompts, lostMessages, endLook } = await createLookingPrompt();
           assert.deepEqual(listPrompts(), []);
           await endLook();
           assert.deepEqual(listPrompts(), ['first']);
+          adapter.sendEscape(key);
+          assert.deepEqual(lostMessages, []);
         });
 
-        it('`/quit`: it is not posted into the conversation the topic has left', async () => {
-          const { adapter, key, listPrompts, endLook } = await createLookingPrompt();
+        it('`/quit`: it is not posted into the conversation the topic has left, and the command tells of it, not the adapter', async () => {
+          const { adapter, key, listPrompts, lostMessages, endLook } = await createLookingPrompt();
           adapter.stopSession(key);
           await endLook();
           assert.deepEqual(listPrompts(), []);
+          assert.deepEqual(lostMessages, []);
         });
 
         it('`/quit`, and the same conversation taken up again at once: it is not posted either', async () => {
@@ -790,6 +797,16 @@ describe('OpenCode context compaction', () => {
           assert.equal(adapter.checkIsBusy(key), false);
           assert.equal(adapter.checkHasUnconsumedInput(key), false);
           assert.equal(adapter['sessions'].get(keyToString(key))?.awaitingTurnResponse, false);
+        });
+
+        it('`/esc` reports a person\'s message it kept from the agent once, and never a prompt of the bot\'s own (TGC-115)', async () => {
+          const { adapter, key, lostMessages, endLook } = await createLookingPrompt();
+          adapter.sendInput(key, 'a reminder of the bot');
+          adapter.sendInput(key, 'second', { isPersonInput: true });
+          adapter.sendEscape(key);
+          adapter.sendEscape(key);
+          await endLook();
+          assert.deepEqual(lostMessages, ['first', 'second']);
         });
 
         it('`/esc` stops every prompt taken before it and none taken after it, whose turn stays marked as running', async () => {
