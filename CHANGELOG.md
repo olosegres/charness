@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-**On OpenCode an answer no longer loses its beginning or middle when the bot restarts while the agent writes.** The words that had not been sent yet were gone, a code block could fall apart into two broken messages, and an answer that ended while the bot was away came as a shortened recap at best. Now the answer goes on where the topic had it, in the same message, and what the agent wrote meanwhile is posted, each word once. This holds for an update, a stop and a crash. The rest of a text the agent was in the middle of comes in one piece when that text ends.
+**On OpenCode an answer no longer loses its beginning or middle when the bot restarts while the agent writes.** The words that had not been sent yet were gone, a code block could fall apart into two broken messages, and an answer that ended while the bot was away came as a shortened recap at best. Now the answer goes on where the topic had it, in the same message, and what the agent wrote meanwhile is posted, each word once. This holds for an update, a stop and a crash; only a message Telegram had not confirmed yet when the bot went down can come twice. The rest of a text the agent was in the middle of comes in one piece when that text ends.
 
 **On Claude, words Telegram did not take while the bot was stopping are no longer lost.** When Telegram asked the bot to slow down just as it went away for an update or a stop, the rest of the agent's answer was gone, and a later part could stand there without the one before it. What could not be sent is now kept and shown first after the restart, once and in order.
 

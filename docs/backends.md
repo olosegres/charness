@@ -166,7 +166,9 @@ On boot the bot:
      reply is lost); a live server running an outdated binary is killed
      and respawned on the current one. An answer the restart cut in two,
      also a crash, goes on where the topic was shown it last, and what the
-     agent wrote meanwhile is posted, each word once. The rest of a text
+     agent wrote meanwhile is posted, each word once (only a message
+     Telegram had not confirmed yet when the bot went down can come twice:
+     the bot cannot know that it arrived). The rest of a text
      that was being written comes in one piece, when the agent ends it.
      A question or a permission asked meanwhile, by a sub-agent too, waits
      for its own topic to be back and is taken up there.

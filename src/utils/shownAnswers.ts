@@ -2,6 +2,10 @@
  * @description How far a topic has been shown its agent's answer, so that a bot that comes back — after a stop, a hot reload or a crash —
  * goes on exactly there: the words that never reached the topic are told, and none twice.
  *
+ * One exception no bot can rule out: it is killed, or stops waiting, after Telegram took a NEW message and before Telegram's reply is here.
+ * Nothing can be asked about that message later, so the next bot tells its words again: shown twice rather than perhaps never. An edit in
+ * that moment repeats nothing, the next bot makes it again.
+ *
  * An adapter names where each piece of its text ends in the conversation's own history ({@link AgentTextPosition}). On its way to the
  * topic a piece is joined with others, split into messages, put back after a 429 or dropped, so what is QUEUED says nothing about what
  * is SHOWN. This module keeps the queued pieces of a topic in their order and counts them off as messages land: by letters, everything but
