@@ -341,3 +341,32 @@ test('the replay is still the start for the turn probe: «replaying» holds duri
   assert.equal(buffer.checkIsReplaying(KEY_A), false);
   assert.ok(!seen.some(([text]) => text === 'after-inactive'), 'the after-step runs only into a live session');
 });
+
+test('an error that breaks a start off ends the window it opened and drops what waited for it: the next prompt is not queued for a start that is over (TGC-114)', async () => {
+  const buffer = new StartupPromptBuffer();
+  const settled: Array<[string, BufferedPromptOutcome]> = [];
+  const add = (text: string) => buffer.addPrompt(KEY_A, text, (outcome) => settled.push([text, outcome]));
+  // Held by a stop: its window is closed, and the wake for it breaks off before it opens one.
+  buffer.markStarting(KEY_A);
+  add('held by the stop');
+  buffer.closeWindow(KEY_A);
+  await assert.rejects(buffer.runStart(KEY_A, async () => { throw new Error('the disk is full'); }), /the disk is full/, 'the caller hears the error');
+  assert.deepEqual(settled, [['held by the stop', 'dropped']]);
+  // A wake the bot made itself, broken off after it opened its window.
+  await assert.rejects(buffer.runStart(KEY_A, async () => {
+    buffer.markStarting(KEY_A);
+    add('typed meanwhile');
+    throw new Error('the disk is full');
+  }));
+  assert.deepEqual(settled.slice(1), [['typed meanwhile', 'dropped']]);
+  assert.equal(buffer.checkIsStarting(KEY_A), false);
+  assert.equal(buffer.checkIsAnyPending(), false, 'nothing keeps the automatic update waiting');
+});
+
+test('a start that ends without an error keeps its window and its prompts for whoever takes them; a window open before a broken start is not its own to end (TGC-114)', async () => {
+  const buffer = new StartupPromptBuffer();
+  assert.equal(await buffer.runStart(KEY_A, async () => { buffer.markStarting(KEY_A); buffer.addPrompt(KEY_A, 'waits'); return 'up'; }), 'up');
+  assert.equal(buffer.checkIsStarting(KEY_A), true);
+  await assert.rejects(buffer.runStart(KEY_A, async () => { throw new Error('no'); }));
+  assert.deepEqual(await replayTexts(buffer, KEY_A), ['waits']);
+});

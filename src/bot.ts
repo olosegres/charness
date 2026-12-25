@@ -6554,14 +6554,10 @@ async function ensureAgentSession(
  * person took their words for delivered (TGC-114). What the bot itself sends keeps the throw, which each of its callers handles its own way.
  */
 async function ensureAgentSessionForWordsNow(key: SessionKey): Promise<EnsureAgentSessionResult> {
-  const kStr = keyToString(key);
-  const isWindowOpenAlready = startupPromptBuffer.checkIsStarting(kStr);
   try {
     return await ensureAgentSessionNow(key, { accountChoice: 'person' });
   } catch (e) {
-    console.error(`[ensure] ${kStr}: bringing the session up for a person's words broke off:`, e);
-    // The startup window it opened would hold every later message for a start that is over.
-    if (!isWindowOpenAlready) startupPromptBuffer.discardPrompts(kStr);
+    console.error(`[ensure] ${keyToString(key)}: bringing the session up for a person's words broke off:`, e);
     const { label } = getThreadAdapter(key);
     return { ok: false, reason: 'start-failed', message: getAgentStartFailureText(label, e, (error) => t('agent.start_failed', { label, error })) };
   }
@@ -6607,7 +6603,15 @@ async function waitForPendingRespawn(key: SessionKey): Promise<void> {
   await getThreadAdapter(key).waitForRespawn?.(key);
 }
 
-async function ensureAgentSessionNow(
+/**
+ * @description The ensure itself, for a caller already inside the conversation's transition. An error that breaks it off reaches the caller,
+ * and leaves no startup window open and no prompt held, whoever made the wake: a person's message among them is told as not delivered.
+ */
+function ensureAgentSessionNow(key: SessionKey, options: EnsureAgentSessionOptions): Promise<EnsureAgentSessionResult> {
+  return startupPromptBuffer.runStart(keyToString(key), () => bringAgentSessionUp(key, options));
+}
+
+async function bringAgentSessionUp(
   key: SessionKey,
   options: EnsureAgentSessionOptions,
 ): Promise<EnsureAgentSessionResult> {
@@ -6852,7 +6856,8 @@ function getSuspendStop(adapter: AgentAdapter, isForced: boolean): ((key: Sessio
  * {@link conversationEndings} — must not be resumed only to be killed by that command: they are dropped, a person told to send
  * theirs again, and nothing starts (review 23 #1). A conversation with no id left (its topic deleted) is the same drop, as a guard. A
  * conversation that is already live when the ensure returns (it found it `ready`) gets them replayed into it; one the ensure could not
- * bring up without discarding them has them dropped — no way out of a stop leaves them in a closed buffer.
+ * bring up without discarding them has them dropped — no way out of a stop leaves them in a closed buffer. An error that breaks the
+ * ensure off has dropped them too ({@link ensureAgentSessionNow}), and stays here: the stop itself went well.
  */
 async function resumeForHeldPrompts(key: SessionKey): Promise<void> {
   const kStr = keyToString(key);
@@ -6862,7 +6867,11 @@ async function resumeForHeldPrompts(key: SessionKey): Promise<void> {
     startupPromptBuffer.discardPrompts(kStr);
     return;
   }
-  const ensured = await ensureAgentSessionNow(key, {});
+  const ensured = await ensureAgentSessionNow(key, {}).catch((e) => {
+    console.error(`[compact-on-idle] ${kStr}: the wake for the prompts the stop held broke off; they are dropped:`, e);
+    return null;
+  });
+  if (ensured === null) return;
   // A resume (or the fresh start after a failed one) took them over; nothing is left to do.
   if (!startupPromptBuffer.checkHasPrompts(kStr) || startupPromptBuffer.checkIsStarting(kStr)) return;
   // The ensure found the conversation already live (`ready`) and replayed nothing: they are written into it here (review 22 #1 c). Not

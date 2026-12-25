@@ -186,6 +186,21 @@ export class StartupPromptBuffer {
   }
 
   /**
+   * Run a start or resume. An error that breaks it off ends the window it opened and settles `dropped` everything the thread holds, a stop's
+   * held prompts included, then goes on to the caller: a window left open would queue every later message for a start that is over, and a
+   * held prompt would wait for a replay nobody starts (TGC-114). A window that was open before is another start's: it stays.
+   */
+  async runStart<TResult>(threadId: string, start: () => Promise<TResult>): Promise<TResult> {
+    const isWindowOpenAlready = this.checkIsStarting(threadId);
+    try {
+      return await start();
+    } catch (error) {
+      if (!isWindowOpenAlready) this.discardPrompts(threadId);
+      throw error;
+    }
+  }
+
+  /**
    * Settle `dropped` every buffered prompt the bot made, keeping a person's own (`PromptDeliveryOptions.isPersonInput`) and the window
    * as it is. Called when a fresh start replaces a resume that failed: a person's words stand on their own in the fresh session, while a
    * bot-made prompt was built for the conversation that is lost (a tracker post's issue text, a «continue»). Its caller settles the drop

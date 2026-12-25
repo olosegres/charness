@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-**A message to a sleeping agent is no longer lost without a word when waking the agent breaks off with an internal error.** If something failed on the way, for example while the account was being chosen or the topic's record was being saved, the error went only to the bot's log, and a file even said that its download had failed. Now the topic gives the reason and says that your message did not reach the agent, as for any start that fails. The same goes for a text typed after `/schedule`. An album is refused as a whole.
+**A message to a sleeping agent is no longer lost without a word when waking the agent breaks off with an internal error.** If something failed on the way, for example while the account was being chosen or the topic's record was being saved, the error went only to the bot's log, and a file even said that its download had failed. Now the topic gives the reason and says that your message did not reach the agent, as for any start that fails. The same goes for a text typed after `/schedule`. An album is refused as a whole. A message you sent while the agent was being put to sleep, which the topic had said is queued, is told as not delivered too, instead of staying behind until your next one.
 
 **An album whose photos take long to download reaches the agent as one message again.** When a photo took more than two seconds to download, the agent got the album in pieces, started on the first photo and saw the caption with only one of them. Now the album waits until every file has been downloaded or has failed. One file can hold it up for five minutes at most; a file that arrives later is sent on its own.
 

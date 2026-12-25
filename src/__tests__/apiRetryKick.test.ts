@@ -704,7 +704,7 @@ describe('the bot wires the kick and the restore, and keeps the saved record mea
     assert.ok(!kickSource.includes('checkIsTelegramKey(key)) await deps.resumeOwnSession'), 'no Telegram exemption from the resume');
     // One transition per key (L3): the ensure queues itself, and its body acts on the resume plan.
     assert.ok(getFunction('async function ensureAgentSession(').includes('sessionTransitions.run(keyToString(key), () => ensureAgentSessionNow(key, options))'));
-    const ensure = getFunction('async function ensureAgentSessionNow(');
+    const ensure = getFunction('async function bringAgentSessionUp(');
     assert.ok(ensure.includes("case 'resume': {") && ensure.includes('await resumeSleepingSession(key, plan.sessionId)'), 'the ensure acts on the resume plan');
   });
 

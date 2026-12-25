@@ -387,7 +387,7 @@ describe('the wiring in bot.ts', () => {
   });
 
   test('a topic the instance does not serve: no session is started or resumed, no prompt delivered or forwarded, no wake slot taken', () => {
-    const ensureBody = getFunctionBody('ensureAgentSessionNow');
+    const ensureBody = getFunctionBody('bringAgentSessionUp');
     assert.ok(ensureBody.indexOf('if (!checkIsTopicServed(key))') < ensureBody.indexOf('await waitForPendingRespawn(key);'), 'refused before anything else');
     assert.match(ensureBody, /if \(!checkIsTopicServed\(key\)\) \{\n[^\n]*\n\s*return \{ ok: false, reason: 'not-served', message: '' \};/);
     assert.match(getFunctionBody('deliverPromptOrBuffer'), /if \(!checkIsTopicServed\(key\)\) \{\n[^\n]*\n\s*return Promise\.resolve\('noSession'\);/);

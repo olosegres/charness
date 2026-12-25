@@ -50,7 +50,7 @@ const namedCallers: Record<string, string> = {
   // No slot needed by construction:
   'ensureAgentSession: return sessionTransitions.run(keyToString(key), () => ensureAgentSessionNow(key, options));': 'the queued form of the ensure itself',
   'resumeTopicOnNewSession: const ensured = await ensureAgentSession(key);': 'the second half of a move; its callers are named here',
-  'resumeForHeldPrompts: const ensured = await ensureAgentSessionNow(key, {});': 'the prompts a stop held, right after that stop: warm',
+  'resumeForHeldPrompts: const ensured = await ensureAgentSessionNow(key, {}).catch((e) => {': 'the prompts a stop held, right after that stop: warm',
   'createCompaction: resumeSleepingSessionForCompaction: async (key) => (await ensureAgentSession(key, { isResumeOnly: true })).ok && getThreadAdapter(key).checkIsActive(key),': 'the idle compaction of a per-turn session while its cache is warm (L-D7)',
   'createTaskPause: ensureSession: async (key, isPersonWake) => (await ensureAgentSession(key, { fallbackAdapterName: getAdapterName(key), ...(isPersonWake ? { accountChoice: \'person\' as const } : {}) })).ok,': 'a task pause\'s continue prompt (S4b) — its `awaitBotWakeSlot` (`awaitColdWakeSlot`) before it, unless a person\'s word rides it (S3\'s person account choice then)',
   'switchTopicToFallbackEntryNow: await resumeTopicOnNewSession(key, {': 'a limit or sign-in move of the conversation its turn just stopped (warm), an operator\'s pick during a wait, or the retry kick\'s move after its slot',
@@ -187,7 +187,7 @@ test('the waiting line is posted again only when the old one is gone; a failed e
 });
 
 test('S3: a person\'s start or cold wake chooses its account with places INSIDE the ensure, before the resume or the start, and logs a cold wake on the account chosen; a bot wake ranks with the pass\'s places; a turn\'s end counts again', () => {
-  const ensure = getFunctionBody('ensureAgentSessionNow');
+  const ensure = getFunctionBody('bringAgentSessionUp');
   for (const [step, isColdWake] of [['const resumeFailure = await resumeSleepingSession(key, plan.sessionId);', 'isColdWake'], ['const message = await startAgentSession(key, options.args);', 'false']]) {
     const choice = ensure.lastIndexOf(`if (options.accountChoice === 'person') await choosePersonStartAccount(key, ${isColdWake});`, ensure.indexOf(step));
     assert.ok(choice !== -1 && choice < ensure.indexOf(step), `the choice comes before: ${step}`);

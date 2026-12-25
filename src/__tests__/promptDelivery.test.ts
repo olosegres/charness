@@ -480,7 +480,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const resume = getBody('async function resumeSleepingSession(', 'function wakeSleepingSession(');
     assert.doesNotMatch(resume, /discardPrompts/, 'the resume drops nothing itself');
     assert.ok(resume.indexOf('if (!adapter.checkIsActive(key)) return refusedResume;') > 0 && resume.indexOf('if (!adapter.checkIsActive(key)) return refusedResume;') < resume.indexOf('void replayBufferedPrompts(key);'), 'a resume that did not come up replays nothing (a replay into a dead session drops every prompt)');
-    const ensure = getBody('async function ensureAgentSessionNow(', 'function getResumableSessionId(');
+    const ensure = getBody('async function bringAgentSessionUp(', 'function getResumableSessionId(');
     const resumeCase = ensure.slice(ensure.indexOf("case 'resume': {"), ensure.indexOf("case 'start': {"));
     assert.match(resumeCase, /if \(failureAction === 'reportUnavailable'\) \{\n\s*startupPromptBuffer\.discardPrompts\(keyToString\(key\)\);/);
     assert.match(resumeCase, /if \(failureAction === 'fail'\) \{\n\s*startupPromptBuffer\.discardPrompts\(keyToString\(key\)\);/);
@@ -513,7 +513,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(getBody('function waitForQueuedSessionTransitions(', '/** Topics a `/sleep` runs in'), /return sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\}\);/);
     assert.match(suspend, /\} finally \{\n(?:\s*\/\/[^\n]*\n)*\s*rearmThreadIdleTimer\(key\);\n\s*\}\n\}/);
     const resume = getBody('async function resumeForHeldPrompts(', 'const autoStopUnsupportedLoggedKeys');
-    assert.match(resume, /if \(!startupPromptBuffer\.checkHasPrompts\(kStr\)\) return;\n\s*if \(conversationEndings\.checkIsEnding\(kStr\) \|\| getResumableSessionId\(key\) === null\) \{\n[^]*?startupPromptBuffer\.discardPrompts\(kStr\);\n\s*return;\n\s*\}\n\s*const ensured = await ensureAgentSessionNow\(key, \{\}\);/, 'the transition\'s own ensure: the queued one would wait for itself');
+    assert.match(resume, /if \(!startupPromptBuffer\.checkHasPrompts\(kStr\)\) return;\n\s*if \(conversationEndings\.checkIsEnding\(kStr\) \|\| getResumableSessionId\(key\) === null\) \{\n[^]*?startupPromptBuffer\.discardPrompts\(kStr\);\n\s*return;\n\s*\}\n\s*const ensured = await ensureAgentSessionNow\(key, \{\}\)\.catch\(/, 'the transition\'s own ensure: the queued one would wait for itself');
   });
 
   it('every start or resume a command makes runs as the conversation\'s one transition, so none shares a startup window with an ensure or a stop (review 20 nit 3)', () => {
@@ -538,8 +538,8 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   });
 
   it('every ensure and every command transition waits for a json-stream re-spawn first: none resumes a second process beside the one a model, effort or account change has down (review 21 nit 6)', () => {
-    assert.match(getBody('async function waitForPendingRespawn(', 'async function ensureAgentSessionNow('), /await getThreadAdapter\(key\)\.waitForRespawn\?\.\(key\);/);
-    const ensure = getBody('async function ensureAgentSessionNow(', 'function getResumableSessionId(');
+    assert.match(getBody('async function waitForPendingRespawn(', 'async function bringAgentSessionUp('), /await getThreadAdapter\(key\)\.waitForRespawn\?\.\(key\);/);
+    const ensure = getBody('async function bringAgentSessionUp(', 'function getResumableSessionId(');
     assert.ok(ensure.indexOf('await waitForPendingRespawn(key);') >= 0 && ensure.indexOf('await waitForPendingRespawn(key);') < ensure.indexOf('getEnsureSessionPlan({'), 'before the plan reads whether the session is live');
     assert.match(getBody('function runCommandSessionTransition<TResult>(', 'async function waitForPendingRespawn('), /await waitForPendingRespawn\(key\);\n\s*return transition\(\);/, 'the command\'s start or resume too');
   });
@@ -557,7 +557,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.ok(transition.indexOf('await waitForPendingRespawn(key);') > 0, 'the stop waits for a re-spawn');
     assert.ok(transition.indexOf('await waitForPendingRespawn(key);') < transition.indexOf('adapter.checkIsActive(key)'), 'before it reads whether a process is there to stop');
     const held = getBody('async function resumeForHeldPrompts(', 'const autoStopUnsupportedLoggedKeys');
-    assert.match(held, /const ensured = await ensureAgentSessionNow\(key, \{\}\);\n(?:\s*\/\/[^\n]*\n)*\s*if \(!startupPromptBuffer\.checkHasPrompts\(kStr\) \|\| startupPromptBuffer\.checkIsStarting\(kStr\)\) return;\n(?:\s*\/\/[^\n]*\n)*\s*if \(ensured\.ok\) void replayBufferedPrompts\(key\);\n(?:\s*\/\/[^\n]*\n)*\s*else startupPromptBuffer\.discardPrompts\(kStr\);/, 'a live conversation the ensure only found ready still gets them — not awaited inside the transition, as a resume\'s replay — and an ensure that failed without a start drops them (review 23 nit 6)');
+    assert.match(held, /const ensured = await ensureAgentSessionNow\(key, \{\}\)\.catch\(\(e\) => \{\n[^\n]*\n\s*return null;\n\s*\}\);\n\s*if \(ensured === null\) return;\n(?:\s*\/\/[^\n]*\n)*\s*if \(!startupPromptBuffer\.checkHasPrompts\(kStr\) \|\| startupPromptBuffer\.checkIsStarting\(kStr\)\) return;\n(?:\s*\/\/[^\n]*\n)*\s*if \(ensured\.ok\) void replayBufferedPrompts\(key\);\n(?:\s*\/\/[^\n]*\n)*\s*else startupPromptBuffer\.discardPrompts\(kStr\);/, 'a live conversation the ensure only found ready still gets them — not awaited inside the transition, as a resume\'s replay — and an ensure that failed without a start drops them (review 23 nit 6)');
   });
 
   it('a release — /quit, leaving the folder, /quitall — a move across backends and a start onto another agent run as the conversation\'s one transition, after a re-spawn, MARKED as ending it: a stop queued ahead drops what it held and starts nothing (review 22 own pass, review 23 #1, nits 2 and 4)', () => {
@@ -868,7 +868,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   });
 
   it('every routing point reads whether the process takes input, and so does the ensure\'s plan: the adapter\'s own suspend after a torn frame is resumed for the prompt, not read `ready` while the prompt meets a dying process (review 25 nits 4 and 7)', () => {
-    assert.match(getBody('async function ensureAgentSessionNow(', 'function getResumableSessionId('), /const plan = getEnsureSessionPlan\(\{\n(?:\s*\/\/[^\n]*\n)*\s*isActive: checkIsAcceptingInput\(key\),/);
+    assert.match(getBody('async function bringAgentSessionUp(', 'function getResumableSessionId('), /const plan = getEnsureSessionPlan\(\{\n(?:\s*\/\/[^\n]*\n)*\s*isActive: checkIsAcceptingInput\(key\),/);
     assert.match(getBody('async function forwardPromptToAgent(', 'interface PromptForwardOptions'), /checkIsSessionActive: \(\) => checkIsAcceptingInput\(key\) && !\(isTechnicalPrompt && \(adapter\.checkIsBusy\?\.\(key\) \?\? false\)\),/, 'the adopt-replay re-route, the technical prompt\'s idle test kept');
   });
 });
