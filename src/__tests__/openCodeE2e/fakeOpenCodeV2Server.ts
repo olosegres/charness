@@ -17,6 +17,8 @@
  *   • `GET /api/model` and `…/default` — the catalog, for the folder of `location[directory]` or the server's own;
  *   • `GET /api/plugin` — the plugins of a folder, none while a test says the folder is still being loaded; while it is loaded or
  *     reloaded ({@link FakeOpenCodeV2Server.setReloading}), a new prompt gets its answer only once that is over;
+ *   • `/api/integration*`, `/api/credential*` — with `isSigningIn`, the accounts of `fakeOpenCodeV2SignIns.ts`: a provider
+ *     that needs a login lists no model in a store that has none;
  *   • `GET /api/event` — the stream, its `server.connected` frame and whatever a test emits;
  *   • `POST /api/rpc/charness/:method` — the Charness plugin ({@link FakeCharnessPlugin}): `ping`, `compact` (the item waits
  *     in the inbox until a test starts it), `setSessionFlags`, `takeSkillsGivenTwiceNote`, `setWebSearchDefault`.
@@ -31,6 +33,7 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
+import { createFakeOpenCodeV2SignIns, fakeStoreHeaderName, type FakeOpenCodeV2SignIns } from './fakeOpenCodeV2SignIns';
 
 export interface FakeOpenCodeV2Model {
   providerID: string;
@@ -109,6 +112,8 @@ export interface FakeOpenCodeV2Options {
   password: string;
   version?: string;
   models?: FakeOpenCodeV2Model[];
+  /** The stores have logins of their own and the providers of `fakeOpenCodeV2SignIns.ts` need one. */
+  isSigningIn?: boolean;
 }
 
 /** How a call fails ({@link FakeOpenCodeV2Server.failCalls}). */
@@ -166,6 +171,7 @@ export interface FakeOpenCodeV2Server {
    */
   failCalls(route: RegExp, failure: FakeCallFailure, options?: { body?: RegExp; count?: number; after?: number }): () => void;
   readonly plugin: FakeCharnessPlugin;
+  readonly signIns: FakeOpenCodeV2SignIns;
   /** A session's stored messages, oldest first, by session id. */
   readonly messages: Map<string, Array<Record<string, unknown>>>;
   /** A form starts to wait in the folder, and the server says so; resolves its id. */
@@ -232,6 +238,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   /** Every prompt taken in, by its id: what a repeated post and a delivery are answered from. */
   const admitted = new Map<string, FakeOpenCodeV2InboxItem>();
   const messages = new Map<string, Array<Record<string, unknown>>>();
+  const signIns = createFakeOpenCodeV2SignIns(() => url);
+  const getStore = (request: http.IncomingMessage) => [request.headers[fakeStoreHeaderName] ?? ''].flat()[0];
   const plugin: FakeCharnessPlugin = { isLoaded: true, calls: [], compactRefusals: [], skillsNotes: new Map() };
   const failures = new Set<{ route: RegExp; failure: FakeCallFailure; body?: RegExp; count: number; after: number }>();
   /** The calls that are done and get no answer. */
@@ -274,11 +282,12 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   });
 
   /** `GET /api/model` and `GET /api/model/default`. */
-  function handleModels(response: http.ServerResponse, query: Record<string, string>, isDefault: boolean): void {
+  function handleModels(response: http.ServerResponse, query: Record<string, string>, isDefault: boolean, store: string): void {
     if (query.directory !== undefined) return answerError(response, 400, 'InvalidRequestError', 'a folder view takes location[directory]');
     const directory = query['location[directory]'] ?? process.cwd();
     if (!checkIsFolder(directory)) return answerUnknownLocation(response, directory);
-    const listed = (builtInModels ?? folderModels.get(directory) ?? models).map(getModelInfo);
+    const known = builtInModels ?? folderModels.get(directory) ?? models;
+    const listed = known.filter((model) => !options.isSigningIn || signIns.checkIsUsable(store, model.providerID)).map(getModelInfo);
     const chosen = defaultModel === undefined || builtInModels !== null
       ? listed.find((model) => model.enabled)
       : listed.find((model) => model.providerID === defaultModel?.providerID && model.id === defaultModel.id);
@@ -497,6 +506,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     const text = await readBody(request);
     const body: unknown = text ? JSON.parse(text) : undefined;
     requests.push({ method, path: target.pathname, query, body });
+    if (options.isSigningIn && signIns.handleCallback(response, target)) return;
     if (request.headers.authorization !== authorization) return answerError(response, 401, 'UnauthorizedError', 'Authentication required');
     if (!target.pathname.startsWith('/api/')) {
       response.writeHead(200, { 'content-type': 'text/html' });
@@ -531,8 +541,9 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     }
     const pluginCall = /^POST \/api\/rpc\/charness\/([^/]+)$/.exec(route);
     if (pluginCall) return handlePluginCall(response, pluginCall[1], query['location[directory]'] ?? '', body);
-    if (route === 'GET /api/model') return handleModels(response, query, false);
-    if (route === 'GET /api/model/default') return handleModels(response, query, true);
+    if (route === 'GET /api/model') return handleModels(response, query, false, getStore(request));
+    if (route === 'GET /api/model/default') return handleModels(response, query, true, getStore(request));
+    if (options.isSigningIn && signIns.handle(response, method, target.pathname, getStore(request), body)) return;
     if (route === 'GET /api/plugin') return handlePlugins(response, query);
     if (route === 'GET /api/mcp') {
       const listed = [...(toolServers.get(query['location[directory]'] ?? '') ?? [])].map(([name, server]) => ({ name, status: { status: server.status } }));
@@ -668,6 +679,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       defaultModel = next;
     },
     plugin,
+    signIns,
     messages,
     emit,
     askForm: (asked, directory) => {

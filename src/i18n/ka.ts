@@ -1218,6 +1218,8 @@ export const kaDict: Record<string, string> = {
     '⚠️ Claude გამოსულია — გასაგრძელებლად გაუშვით /login.',
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: არასწორი ავტორიზაციის მონაცემები — გადატვირთეთ opencode სერვერი.',
+  'apiRetry.signInNeededOpenCode':
+    '⚠️ {account}-ში თავიდან შესვლაა საჭირო: /login',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode სერვერი გადაიტვირთა, სესია აღდგენილია. მიმდინარე პასუხი დაიკარგა — საჭიროების შემთხვევაში ხელახლა გაგზავნეთ.',
   'openCodeServer.restartedSessionLostNotice':

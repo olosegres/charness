@@ -17,7 +17,6 @@ import { t } from '../i18n';
 import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { keyToString } from '../sessionKey';
-import type { AgentAdapter } from '../types';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-adapter-'));
@@ -79,11 +78,6 @@ describe('the OpenCode 2 backend of a topic', () => {
     }
   });
 
-  test('the optional member that is not built is absent', () => {
-    const asContract: AgentAdapter = createAdapterFor(fake.url);
-    assert.equal(asContract.connectProvider, undefined);
-  });
-
   test('a named account runs a server on its own store, which its removal stops and no longer watches', async () => {
     const calls: string[] = [];
     const adapter = new OpenCodeV2Adapter({
@@ -95,6 +89,7 @@ describe('the OpenCode 2 backend of a topic', () => {
           replaceMislaunched: async () => {},
           stop: async () => { calls.push('stop'); },
           close: () => { calls.push('close'); },
+          checkIsRunning: () => false,
           setRestartRetryBudgetMs: () => {},
         };
       },

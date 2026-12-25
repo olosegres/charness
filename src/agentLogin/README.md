@@ -2,7 +2,8 @@
 
 `createAgentLogin(ports)` returns the drivers behind the json-stream `/login` (`claude auth login --claudeai`, or
 `--console` for an API account) and the OpenCode `/connect` OAuth (`opencode auth login`). Each runs its CLI in a pty
-owned by the bot and relays it through the topic. `bot.ts` wires the ports (`replyToThread`, `deleteThreadMessage`, `clearAuthNotice`,
+owned by the bot and relays it through the topic; an OpenCode 2 sign-in (a way with an id) has no CLI: an attempt on the
+account's own server, asked every second how it stands, in the same flow with the same messages and busy rules. `bot.ts` wires the ports (`replyToThread`, `deleteThreadMessage`, `clearAuthNotice`,
 `execFileAsync`); nothing here imports `bot.ts` or the Telegram library.
 
 - **The link goes out only once the CLI's "paste the code" prompt (or a device code / wait line) is on screen** —
@@ -23,8 +24,9 @@ owned by the bot and relays it through the topic. `bot.ts` wires the ports (`rep
   everything at once and returns the step that tells the topic (`login.replaced`): call that only when the new sign-in is registered, or
   a login a ➕ Add just created is removed while another method of it starts. A refused sign-in has not started and ends nothing.
   The `/login` of the deprecated tmux Claude runs in the agent's own window: the rule neither sees nor ends it.
-- **The outcome comes from the CLI itself:** `claude auth status --json` (exit code as the fallback) and OpenCode's
-  `auth.json` (plus a provider-auth reload). A success also retires the pinned logged-out notice.
+- **The outcome comes from whoever runs the sign-in:** `claude auth status --json` (exit code as the fallback), OpenCode's
+  `auth.json` (plus a provider-auth reload), an OpenCode 2 attempt's status. A success also retires the pinned logged-out
+  notice.
 - **A pty is a bot child and is not restart-safe:** a restart drops the flow. `cancel…` (`/quit`, session release,
   teardown) kills the pty and forgets the thread's entry; a cancelled flow never reports.
 - **A Claude sign-in may target an account profile** (`startClaudeAuthLogin(key, { name, configDir })`, from
@@ -53,8 +55,8 @@ owned by the bot and relays it through the topic. `bot.ts` wires the ports (`rep
   and email (read off the token's claims, `readOpenCodeAccountIdentity`) and the `/limits_autoswitch` note through the optional
   `checkIsOpenCodeAccountMissingFromLimitsList` port; a failure gives the CLI's own reason (`parseOpenCodeAuthLoginFailure`: its last
   `Failed to authorize: …` line).
-- **An OpenCode sign-in that succeeded** is reported through the optional `onOpenCodeSignedIn` port, after the reload and before the
-  confirmation: the topics that could not follow General onto a signed-out account try once more (`../openCodeForAllTopics.ts`).
+- **An OpenCode sign-in that succeeded** is reported through the optional `onOpenCodeAccountSignedIn` port, after the reload and before the
+  confirmation: the sign-in notices it answers go, and the topics that could not follow General onto a signed-out account try once more (`../openCodeForAllTopics.ts`).
 - **A named login's sign-in that ends without a sign-in** — `/esc`, the busy refusal below, a failure — is reported through the optional
   `onOpenCodeSignInEnded` port (the bot then removes a login a ➕ Add just created: `utils/openCodeNewLogins.ts`); such a login's failure
   line says it was not kept (`checkIsNewOpenCodeLogin`, `connect.oauth_failedNewAccount`).

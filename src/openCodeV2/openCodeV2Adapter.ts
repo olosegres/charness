@@ -19,6 +19,8 @@
  */
 
 import { EventEmitter } from 'node:events';
+import { existsSync } from 'node:fs';
+import * as path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { openCodeAdapterName } from '../adapters/adapterNames';
 import { AgentBackendNoticeError, AgentBackendUnavailableError } from '../adapters/backendUnavailableError';
@@ -30,7 +32,12 @@ import type { OutboundHints } from '../platform/outbound';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { resolveDataDir } from '../state';
 import { sleep } from '../utils';
+import type { OpenCodeAuthMethod, ProviderSignInAttempt } from '../utils/openCodeAuthLogin';
+import { readOpenCodeLogins } from '../utils/openCodeStoreCredentials';
 import type { OpenCodeProfile } from '../utils/openCodeProfiles';
+import { checkIsValidProviderId, normalizeProviderId, type OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
+import type { ProviderConnectResult } from '../utils/providerConnectPlan';
+import type { ProviderDisconnectResult } from '../utils/providerDisconnectPlan';
 import { checkIsShortStatedReset, usageLimitDefaultMs } from '../apiErrorRetry';
 import type { SetSessionFlagsInput } from '../opencodePlugin/rpc';
 import { getToolServerName } from '../utils/toolRequestScreen';
@@ -100,6 +107,8 @@ import { getOpenCodeServerCheckLine } from './serverCheck';
 import { OpenCodeV2SessionInputs, type OpenCodeV2SessionInput } from './sessionInputs';
 import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
+import { deleteOpenCodeV2Logins, listOpenCodeV2SignInWays, readOpenCodeV2ProviderCatalog, saveOpenCodeV2ApiKey, startOpenCodeV2SignIn } from './signIn';
+import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from './storePaths';
 import { listOpenCodeV2WithheldProviders } from './userConfig';
 
 const openCodeV2Label = 'OpenCode';
@@ -129,6 +138,9 @@ const defaultLostConfirmDelayMs = 1_000;
 const defaultResyncRetryDelayMs = 1_000;
 /** A folder is loaded anew in some 100 ms, 234 ms at most on two busy cores (measured). */
 const defaultModelListRetryMs = 1_000;
+/** How long a disconnect waits for the server to drop the provider's models, and how often it looks. */
+const signedOutListWaitMs = 2_000;
+const signedOutListPollMs = 200;
 const maxResyncRetryDelayMs = 60_000;
 /** The topic is told that its prompt does not get through after this long. */
 const defaultPromptDelayNoticeMs = 30_000;
@@ -297,6 +309,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private readonly server: OpenCodeV2Server;
   private readonly profile: OpenCodeProfile | undefined;
   private readonly externalUrl: string | undefined;
+  /** Whose login must come from the store (`userConfig.ts`): no key of theirs reaches the server from elsewhere. */
+  private readonly withheldProviders: readonly string[];
   private readonly env: NodeJS.ProcessEnv;
   private readonly botToolServer: OpenCodeV2BotToolServer;
   /** By `keyToString`. */
@@ -363,10 +377,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.pluginRetry = options.pluginRetry ?? defaultOpenCodeV2PluginRetry;
     this.compactionDeadlineMs = options.compactionDeadlineMs;
     this.botToolServer = new OpenCodeV2BotToolServer(options.toolServerWaitMs ?? defaultToolServerWaitMs);
+    this.withheldProviders = listOpenCodeV2WithheldProviders(options.profile, options.signInFirst ?? []);
     this.server = (options.createServer ?? createOpenCodeV2Server)({
       dataDirectory: resolveDataDir(),
       storeName: options.profile?.id,
-      withheldProviders: listOpenCodeV2WithheldProviders(options.profile, options.signInFirst ?? []),
+      withheldProviders: this.withheldProviders,
       externalUrl: options.externalUrl,
       env: options.env,
       onCrash: () => this.handleServerCrash(),
@@ -418,6 +433,110 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
   }
 
+  // — Accounts: signing in and out (`signIn.ts`) —
+
+  /** The folder every sign-in call names: the store's own config. The folders of an external server are not the bot's. */
+  private getSignInDirectory(): string | undefined {
+    if (this.externalUrl !== undefined) return undefined;
+    return path.join(getOpenCodeV2Store(resolveDataDir(), this.profile?.id).config, 'opencode');
+  }
+
+  async fetchProviderAuthMethods(providerId: string): Promise<OpenCodeAuthMethod[]> {
+    const { client } = await this.connect();
+    return listOpenCodeV2SignInWays(client, this.getSignInDirectory(), providerId);
+  }
+
+  async startProviderSignIn(providerId: string, methodId: string): Promise<ProviderSignInAttempt> {
+    const { client } = await this.connect();
+    return startOpenCodeV2SignIn(client, this.getSignInDirectory(), providerId, methodId);
+  }
+
+  async connectProvider(_key: SessionKey, providerId: string, apiKey: string): Promise<ProviderConnectResult> {
+    const normalizedProviderId = normalizeProviderId(providerId);
+    if (!checkIsValidProviderId(normalizedProviderId)) return { kind: 'invalidProvider' };
+    const trimmedApiKey = apiKey.trim();
+    if (!trimmedApiKey) return { kind: 'emptyKey' };
+    try {
+      const { client } = await this.connect();
+      const isSaved = await saveOpenCodeV2ApiKey(client, this.getSignInDirectory(), normalizedProviderId, trimmedApiKey, this.profile?.label ?? normalizedProviderId);
+      if (!isSaved) return { kind: 'unsupportedProvider' };
+      console.log(`[OpenCode 2] an API key was stored for ${normalizedProviderId}`);
+      return { kind: 'connected' };
+    } catch (error) {
+      // The server's words could quote what it was sent.
+      const reason = (error instanceof Error ? error.message : String(error)).replaceAll(trimmedApiKey, '…');
+      console.warn(`[OpenCode 2] the API key for ${normalizedProviderId} could not be stored:`, reason);
+      return { kind: 'failed', reason };
+    }
+  }
+
+  async disconnectProvider(_key: SessionKey, providerId: string): Promise<ProviderDisconnectResult> {
+    const normalizedProviderId = normalizeProviderId(providerId);
+    if (!checkIsValidProviderId(normalizedProviderId)) return { kind: 'invalidProvider' };
+    try {
+      const { client } = await this.connect();
+      const directory = this.getSignInDirectory();
+      await deleteOpenCodeV2Logins(client, directory, normalizedProviderId);
+      // The server drops its models a moment after the login.
+      const deadline = Date.now() + signedOutListWaitMs;
+      let isListed = true;
+      while (isListed && Date.now() < deadline) {
+        const models = await client.listModels(directory);
+        isListed = models.some((model) => model.providerID === normalizedProviderId);
+        if (isListed) await sleep(signedOutListPollMs);
+      }
+      const kind = isListed ? 'stillActiveViaEnv' : 'removed';
+      console.log(`[OpenCode 2] disconnected ${normalizedProviderId} (${kind})`);
+      return { kind };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      console.warn(`[OpenCode 2] ${normalizedProviderId} could not be disconnected:`, reason);
+      return { kind: 'failed', reason };
+    }
+  }
+
+  /** @description Sign the provider out of the store, for an account that is removed. A store nothing was ever put in needs no server. */
+  async deleteProviderLogins(providerId: string): Promise<void> {
+    if (this.externalUrl === undefined && !existsSync(getOpenCodeV2Store(resolveDataDir(), this.profile?.id).databasePath)) return;
+    const { client } = await this.connect();
+    await deleteOpenCodeV2Logins(client, this.getSignInDirectory(), providerId);
+  }
+
+  async getProviderCatalog(): Promise<OpenCodeProviderCatalog> {
+    const { client } = await this.connect();
+    return readOpenCodeV2ProviderCatalog(client, this.getSignInDirectory());
+  }
+
+  async peekProviderCatalog(): Promise<OpenCodeProviderCatalog | null> {
+    return this.server.checkIsRunning() ? this.getProviderCatalog() : null;
+  }
+
+  /**
+   * The provider a prompt needs and has no login for; `null`: send it. That is the topic's `/model` pick's, else a named account's
+   * own, else the conversation's. A withheld provider's login comes from its store alone; any other may also come from the
+   * environment or the config, or need none, and the server lists its models then — once the folder is loaded. What cannot be
+   * read is never taken for a «no».
+   */
+  private async findSignedOutProvider(key: SessionKey, formerProviderId: string | null, directory: string): Promise<string | null> {
+    const providerId = loadSavedModel(key)?.providerID ?? this.profile?.provider ?? formerProviderId;
+    if (!providerId) return null;
+    try {
+      const logins = readOpenCodeLogins(this.profile?.dataHome ?? getOpenCodeV2StoreDataHome(resolveDataDir()));
+      if (this.externalUrl === undefined && logins.credentials?.[providerId] !== undefined) return null;
+      if (this.externalUrl !== undefined || logins.isUnknown) {
+        const { client } = await this.connect();
+        const stored = await client.request<Array<{ integrationID: string }>>('GET', '/api/credential');
+        if (stored.some((login) => login.integrationID === providerId)) return null;
+      }
+      if (this.withheldProviders.includes(providerId)) return providerId;
+      const models = await this.listEnabledChatModels(directory);
+      return models.some((model) => model.providerID === providerId) ? null : providerId;
+    } catch (error) {
+      console.warn(`[OpenCode 2] whether ${providerId} is signed in could not be told, the prompt goes on:`, error instanceof Error ? error.message : error);
+      return null;
+    }
+  }
+
   // — Lifecycle —
 
   async startSession(key: SessionKey, workDir: string, args?: string, _sessionId?: string, claimArgs?: () => boolean): Promise<void> {
@@ -428,7 +547,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       this.startingCount += 1;
       try {
         await this.openEventStream();
-        const { model, isModelOpen, expectedModel } = await this.chooseModel(key, workDir, null);
+        const { model, isModelOpen, expectedModel } = await this.chooseSignedInModel(key, workDir, null);
         // No title: the server names the conversation after its first prompt.
         const { id } = await client.createSession({ directory: workDir, ...(model ? { model } : {}) });
         console.log(`[OpenCode 2] started session ${id} for ${conversation} in ${workDir}`);
@@ -472,7 +591,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         this.promptStore.save(key, { ...saved, records: [...saved.records, ...listCarried()] });
         // Only now is the topic's former conversation left: one that cannot be come back to costs it nothing.
         await this.dropSavedInputs(key, sessionId);
-        const { model, isModelOpen, expectedModel } = await this.chooseModel(key, workDir, info.model ?? null);
+        const { model, isModelOpen, expectedModel } = await this.chooseSignedInModel(key, workDir, info.model ?? null);
         session = this.createSession(key, sessionId, workDir, model, {
           isModelOpen,
           toldModel: expectedModel,
@@ -933,8 +1052,18 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private async postInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput, isStarting: boolean): Promise<void> {
     // A note joins the turn that runs, as it runs.
     if (session.isActive && !input.isNote) {
+      // Ahead of any choice of a model: a signed-out provider lists none, and the choice would fall on another one's.
+      const findSignedOut = () => this.findSignedOutProvider(session.key, session.model?.providerID ?? null, session.workDir);
+      const signedOut = await findSignedOut();
+      // The store alone answers for a withheld provider. Any other is missing from a folder that is being loaded too, and only the
+      // answer to a new prompt, posted starting nothing, proves the folder loaded.
+      const isUnproven = signedOut !== null && !this.withheldProviders.includes(signedOut);
+      if (signedOut !== null && !isUnproven) {
+        this.holdForSignIn(session, input, signedOut, isStarting);
+        return;
+      }
       if (!session.isModelOpen) await this.prepareModel(client, session);
-      if (this.checkIsFolderAwaited(client, session)) {
+      if (isUnproven || this.checkIsFolderAwaited(client, session)) {
         // Of all calls only a prompt waits until the server is done with the folder, and only one new to it: it goes in starting
         // nothing, then is started below. The answer to one it has already proves nothing, so the choice stays open for the next
         // new prompt: this one's turn waits for the folder by itself and runs on what the conversation has.
@@ -942,6 +1071,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         if (!isKnown) {
           const isHandedOver = await this.handOverInput(client, session, input, false);
           if (!isHandedOver) return;
+          const stillSignedOut = isUnproven ? await findSignedOut() : null;
+          if (stillSignedOut !== null) {
+            await client.deleteInboxItem(session.sessionId, input.messageId);
+            this.holdForSignIn(session, input, stillSignedOut, isStarting);
+            return;
+          }
         }
         await this.prepareModel(client, session, !isKnown);
       }
@@ -949,6 +1084,17 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
     const isHandedOver = await this.handOverInput(client, session, input, isStarting);
     if (isHandedOver) session.delays.settle(input);
+  }
+
+  /**
+   * Keep the prompt for the next one and say that the provider needs a sign-in; it starts no turn. Told once per prompt:
+   * what goes in ahead of it (`isStarting: false`) is part of it.
+   */
+  private holdForSignIn(session: OpenCodeV2Session, input: OpenCodeV2SessionInput, provider: string, isStarting: boolean): void {
+    session.midTurnWatch.disarm(input.messageId);
+    session.delays.noteTold(input);
+    session.inputs.keepForNextPrompt(input);
+    if (isStarting) this.emit('apiError', session.key, { kind: 'auth', signedOutProvider: provider });
   }
 
   /** Whether what the turn needs of the folder is not there yet, as while the server loads it: the topic's model, or its effort. */
@@ -2576,11 +2722,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
    * up only with `isFolderLoaded`. A list that cannot be read leaves all of it open.
    */
   private async chooseModel(key: SessionKey, directory: string, stored: OpenCodeV2ModelRef | null, isFolderLoaded = false): Promise<OpenCodeV2ModelChoice> {
-    const saved = loadSavedModel(key);
-    const former = stored ? getOpenCodeV2ModelLabel(stored) : null;
-    const wanted = [saved ? `${saved.providerID}/${saved.modelID}` : null, former].filter((label) => label !== null);
-    // Until the choice is made the conversation runs what it ran: no news where the topic wants just that.
-    const open: OpenCodeV2ModelChoice = { model: stored, isModelOpen: wanted.length > 0, expectedModel: wanted[0] === former ? former : null, unlistedModel: null };
+    const { open, wanted } = this.getOpenModelChoice(key, stored);
     try {
       const models = await this.listEnabledChatModels(directory);
       const listed = wanted.map((label) => findOpenCodeV2Model(label, models));
@@ -2599,17 +2741,36 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       if (wanted.length > 0 && !isFolderLoaded) return open;
       const { client } = await this.connect();
       const serverDefault = await client.getDefaultModel(directory);
+      // A named account does not start on another provider's default.
+      const ownModel = stored === null && serverDefault?.providerID !== this.profile?.provider ? models.find((model) => model.providerID === this.profile?.provider) : undefined;
+      const next = ownModel ?? serverDefault;
       return {
         // The server has no way to unset a session's model: one that is gone can only be replaced.
-        model: stored && serverDefault ? buildOpenCodeV2ModelRef(serverDefault, loadSavedEffort(key)) : stored,
+        model: (stored || ownModel) && next ? buildOpenCodeV2ModelRef(next, loadSavedEffort(key)) : stored,
         isModelOpen: false,
-        expectedModel: serverDefault ? getOpenCodeV2ModelLabel(serverDefault) : null,
+        expectedModel: next ? getOpenCodeV2ModelLabel(next) : null,
         unlistedModel: wanted[0] ?? null,
       };
     } catch (error) {
       console.warn(`[OpenCode 2] the model of ${keyToString(key)} could not be chosen:`, error instanceof Error ? error.message : error);
       return open;
     }
+  }
+
+  /** A choice not made yet, and the models the topic wants: the `/model` pick, then what the conversation ran. */
+  private getOpenModelChoice(key: SessionKey, stored: OpenCodeV2ModelRef | null): { open: OpenCodeV2ModelChoice; wanted: string[] } {
+    const saved = loadSavedModel(key);
+    const former = stored ? getOpenCodeV2ModelLabel(stored) : null;
+    const wanted = [saved ? `${saved.providerID}/${saved.modelID}` : null, former].filter((label) => label !== null);
+    // Until the choice is made the conversation runs what it ran: no news where the topic wants just that.
+    return { open: { model: stored, isModelOpen: wanted.length > 0, expectedModel: wanted[0] === former ? former : null, unlistedModel: null }, wanted };
+  }
+
+  /** {@link chooseModel}, unless the provider is signed out: it lists no model then, so the choice waits for the next prompt. */
+  private async chooseSignedInModel(key: SessionKey, directory: string, stored: OpenCodeV2ModelRef | null): Promise<OpenCodeV2ModelChoice> {
+    const signedOut = await this.findSignedOutProvider(key, stored?.providerID ?? null, directory);
+    if (signedOut !== null) return { ...this.getOpenModelChoice(key, stored).open, isModelOpen: true };
+    return this.chooseModel(key, directory, stored);
   }
 
   /**

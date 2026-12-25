@@ -91,6 +91,13 @@ export class OpenCodeV2SessionInputs {
     input.isPosted = false;
   }
 
+  /** @description Nothing may be sent for it now: it is held back and waits for the next prompt, which a restarted bot knows too. */
+  keepForNextPrompt(input: OpenCodeV2SessionInput): void {
+    input.isParked = true;
+    this.holdBack(input);
+    this.onChange();
+  }
+
   /** @description The held-back ones, in order, for the caller to post now: whatever becomes of its calls, they count as posted. */
   takeHeldBack(): OpenCodeV2SessionInput[] {
     const held = this.list().filter((input) => input.isHeldBack && !input.isDelivered);

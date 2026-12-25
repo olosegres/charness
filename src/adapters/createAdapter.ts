@@ -484,19 +484,21 @@ export function getOpenCodeProfileAdapter(profile?: OpenCodeProfile): AgentAdapt
 }
 
 /**
- * @description Removes a named OpenCode login (its topics have moved off it): its files first — from then on
- * `getOpenCodeProfile` knows no such login, so nothing can start a server for it — then its server is stopped through
- * its record, a process an earlier bot run left too (through a throw-away adapter when this run never made one), and
- * its adapter is forgotten.
+ * @description Removes a named OpenCode login (its topics have moved off it). Where its server keeps the logins (OpenCode 2),
+ * every one of its provider is signed out first. Then its files go — from then on `getOpenCodeProfile` knows no such login, so
+ * nothing can start a server for it — then its server is stopped through its record, a process an earlier bot run left too
+ * (through a throw-away adapter when this run never made one), and its adapter is forgotten.
  */
 export async function removeOpenCodeAccount(profile: OpenCodeProfile): Promise<void> {
-  removeOpenCodeProfile(profile);
   const instanceKey = getAdapterInstanceKey(openCodeAdapterName, profile);
-  const adapter = adapterInstances.get(instanceKey);
-  adapterInstances.delete(instanceKey);
   // Without an adapter in memory a throw-away one finds the server through its record.
-  const stopper = adapter ?? createOpenCodeBackend(profile);
-  if (checkAdapterStopsProfileServer(stopper)) await stopper.stopProfileServer();
+  const adapter = adapterInstances.get(instanceKey) ?? createOpenCodeBackend(profile);
+  await adapter.deleteProviderLogins?.(profile.provider).catch((error: unknown) => {
+    console.warn(`[accounts] the logins of the OpenCode account ${profile.id} could not be deleted:`, error instanceof Error ? error.message : error);
+  });
+  removeOpenCodeProfile(profile);
+  adapterInstances.delete(instanceKey);
+  if (checkAdapterStopsProfileServer(adapter)) await adapter.stopProfileServer();
 }
 
 function getAdapterInstanceKey(name: string, profile?: OpenCodeProfile): string {

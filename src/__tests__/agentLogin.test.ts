@@ -576,7 +576,7 @@ describe('agentLogin: the sign-in drivers', () => {
         return { name: profile?.label ?? providerId, providerName: 'OpenAI' };
       },
       checkIsOpenCodeAccountMissingFromLimitsList: (providerId, accountId) => providerId === 'openai' && accountId === 'second',
-      onOpenCodeSignedIn: async (providerId, accountId) => { signedIn.push(`${providerId} ${accountId ?? 'store'}`); },
+      onOpenCodeAccountSignedIn: async ({ provider, account }) => { signedIn.push(`${provider} ${account ?? 'store'}`); },
     });
     const profile = createNamedLogin();
     const { dataHome } = profile;

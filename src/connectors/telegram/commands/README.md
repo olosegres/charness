@@ -164,7 +164,7 @@ the move is made or refused (one whose running model cannot be read yet waits to
 that turn, and a second pick made during the move is the one it ends on. Every move onto a login — this one, a pick by hand, the one at a usage limit — first
 checks a model list no older than two seconds (`moveModelList`, `checkIsOpenCodeTargetOffered` in `bot.ts`): the remembered one outlives a lost sign-in.
 Only a topic whose login is being removed goes by the remembered list: it has nothing to stay on. A topic refused by that check is kept in `openCodeRefused`; a sign-in through
-the bot (the `noteOpenCodeSignedIn` port here, `onOpenCodeSignedIn` of `agentLogin/`) makes every refused topic owed again, and a refusal
+the bot (the `onOpenCodeAccountSignedIn` port here and in `agentLogin/`) makes every refused topic owed again, and a refusal
 asked for before that sign-in does not count. The refused mark outlives the conversation: that sign-in, General's next pick, a choice
 or «As in General» in the topic and the removal of General's account take it off.
 

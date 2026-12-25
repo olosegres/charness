@@ -32,10 +32,28 @@ export interface OpenCodeAuthMethod {
   label: string;
   /** Whether the method carries extra `prompts` (multi-step, e.g. an instance URL). */
   hasPrompts: boolean;
+  /** OpenCode 2's id of the way: with it the sign-in runs over the account's server, not as `opencode auth login`. */
+  id?: string;
+}
+
+/** How a sign-in attempt on a server stands. */
+export type ProviderSignInState = { status: 'pending' } | { status: 'complete' } | { status: 'failed'; reason: string | null };
+
+/** One sign-in attempt that a backend's own server runs (`AgentAdapter.startProviderSignIn`). */
+export interface ProviderSignInAttempt {
+  url: string;
+  /** What the person enters on the page, of a device sign-in; `null` otherwise. */
+  deviceCode: string | null;
+  /** The page shows a code the person sends back; else the sign-in finishes by itself (a browser one through a local address). */
+  isCodePasted: boolean;
+  expiresAt: number;
+  readState(): Promise<ProviderSignInState>;
+  submitCode(code: string): Promise<void>;
+  cancel(): Promise<void>;
 }
 
 /** OpenCode's own label of the one-field API-key method (what `/provider/auth` lists, and what it offers any provider without a plugin). */
-const apiKeyMethodLabel = 'Manually enter API Key';
+export const apiKeyMethodLabel = 'Manually enter API Key';
 
 /**
  * @description Strip ANSI/OSC escape sequences and carriage returns so the
@@ -227,6 +245,12 @@ const chatGptMethodLabels: Readonly<Record<string, KnownOpenCodeAuthMethod>> = {
   'ChatGPT Pro/Plus (headless)': 'chatGptDevice',
 };
 
+/** The same ways on OpenCode 2, by their id. */
+const chatGptMethodIds: Readonly<Record<string, KnownOpenCodeAuthMethod>> = {
+  'chatgpt-token-sharing': 'chatGptBrowser',
+  'chatgpt-headless': 'chatGptDevice',
+};
+
 const knownMethodButtonKeys: Readonly<Record<KnownOpenCodeAuthMethod, string>> = {
   chatGptBrowser: 'connect.method_chatGptBrowser',
   chatGptDevice: 'connect.method_chatGptDevice',
@@ -242,7 +266,7 @@ const knownMethodHintKeys: Readonly<Record<KnownOpenCodeAuthMethod, string>> = {
 export function getKnownOpenCodeAuthMethod(providerId: string, method: OpenCodeAuthMethod): KnownOpenCodeAuthMethod | null {
   if (method.type === 'api' && !method.hasPrompts && method.label === apiKeyMethodLabel) return 'apiKey';
   if (providerId !== chatGptProviderId || method.type !== 'oauth') return null;
-  return chatGptMethodLabels[method.label] ?? null;
+  return (method.id === undefined ? chatGptMethodLabels[method.label] : chatGptMethodIds[method.id]) ?? null;
 }
 
 /**

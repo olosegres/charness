@@ -112,6 +112,17 @@ Built, on an instance with the activation file:
   external server there are no sign-ins or figures to read. Agents get no command to launch a detached worker on these accounts yet.
 - A topic with a conversation refuses a change of account: moving a conversation from one store into another is not built yet.
 - With an external server a named account is refused with one line: that server has one store.
+- `/connect`, `/disconnect` and an account's «sign in» work on the account's own store: the ChatGPT ways (browser, the legacy
+  Codex browser, device code) and an API key, in the words used on OpenCode 1; other providers' ways by the server's own names.
+  A way that asks a question first takes its default, else its first choice (GitHub Copilot: github.com). A wrong code, `/esc`,
+  an attempt left for 10 minutes and a server that stops end the sign-in with its line. A sign-in works from the next message
+  with no restart and clears the pinned notice. Signing in as another person keeps the login before it in the store, inactive;
+  `/disconnect` and removing the account delete every login of the provider.
+- A message for an account that has nothing to pay with (signed out, never signed in; for the default login, a provider listed in
+  `signInFirst` or with no login, key or model) reaches no model and no other model is chosen: the topic gets one pinned
+  «📌 «Work» (OpenAI) needs signing in again: /login» per outage, and the message is kept, over bot restarts too, to be read once
+  with the first message after the sign-in. A store that cannot be read and cannot be asked holds nothing back.
+- A named account with no model picked takes its own provider's first model, never another provider's default.
 - The person's own OpenCode config works on every account: `AGENTS.md`, instruction files, agents, commands, skills, modes,
   providers, tool servers, a `{file:…}` key, the file `OPENCODE_CONFIG` names. OpenCode 1 plugins, custom tools and themes are
   not handed over. A change takes effect at the next server start.
@@ -203,6 +214,7 @@ Built, on an instance with the activation file:
 | `contextTokens.ts` | The context figures, from a step and from the history; the sums are `../utils/openCodeTokens.ts`. |
 | `openCodeV2Server.ts` | One server on one store: binary, environment and life: start, adopt, replace, crash restart, `externalUrl` (checked, never started). Its file header has the paths. |
 | `userConfig.ts` | The person's own config in a store: links, rewritten copies (paths made whole, tool servers given the person's folders, a withheld provider's `apiKey` dropped) and the provider key variables a server keeps. Its fingerprint is part of the server's settings, so a change replaces an idle server. |
+| `signIn.ts` | The ways to sign in, one attempt (`/api/integration/:id/connect/*`), the API key, deleting a provider's logins and the provider catalog. Every call names the store's `config/opencode` folder: an attempt is found only there. |
 | `storePaths.ts` | Where the stores lie (`DATA_DIR/opencode2/stores/<name>`: `default` and one per named account), and which data dir a sign-in folder belongs to. `../utils/openCodeProfiles.ts` lists the accounts there. Their sign-ins are read by `../utils/openCodeStoreCredentials.ts`: the `credential` table of the store's database, read only. |
 | `client.ts` | The `/api/*` client. |
 
@@ -322,6 +334,10 @@ Built, on an instance with the activation file:
   stored model that is gone is replaced by the default as read right then: the server cannot unset one. A pick is never dropped
   from the saved ones, so the one the topic was told is gone is noted in `DATA_DIR/opencode2/told-missing-models.json` until the
   next `/model` pick, or until an answer on it has been named.
+- **The check before a prompt** (`findSignedOutProvider`, `postInput`). The store alone answers for a withheld provider. Any
+  other one is also missing from the list of a folder that is being loaded, so the prompt is posted with `resume: false` first:
+  only a provider still missing after that answer is signed out, and the item is taken back out of the inbox. A prompt the server
+  has already goes on unchecked.
 - **The list of models** (`listEnabledChatModels`, the one way the bot reads it) has a second look for the same reason. What a list should
   hold: what the folder listed last; for a folder not read yet (the server's own, which `/limits_autoswitch` reads) what all the others
   have in common. A model gone for good is waited for once. A topic's picks go one at a time, so that one that looks twice never

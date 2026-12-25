@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events';
 import type { Locale } from './i18n';
-import type { OpenCodeAuthMethod } from './utils/openCodeAuthLogin';
+import type { OpenCodeAuthMethod, ProviderSignInAttempt } from './utils/openCodeAuthLogin';
 import type { OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { ProviderDisconnectResult } from './utils/providerDisconnectPlan';
 import type { ProviderConnectResult } from './utils/providerConnectPlan';
@@ -414,6 +414,8 @@ export interface AgentApiErrorClass {
   authReason?: AgentAuthErrorReason;
   /** An `auth` error only: the CLI's own words of it (the turn's error text), for the operator's alert; absent = none read. */
   authDetail?: string;
+  /** An `auth` error only: the provider that has no login, told before anything was sent to it (OpenCode 2). */
+  signedOutProvider?: string;
   /**
    * The error was read while an adopted session replayed the tail its process wrote while the bot was down: it ended a
    * turn BEFORE this bot started, not just now. The boot recovery owns such an episode (it reads the error's own time off
@@ -1528,6 +1530,15 @@ export interface AgentAdapter extends EventEmitter {
    * method for ordinary providers in its full provider catalog.
    */
   fetchProviderAuthMethods?(providerId: string): Promise<OpenCodeAuthMethod[]>;
+
+  /**
+   * Start one sign-in attempt by a way of {@link fetchProviderAuthMethods}. Only a backend whose own server keeps the logins has
+   * it (OpenCode 2): a sign-in, a key and a removal go to that account's server.
+   */
+  startProviderSignIn?(providerId: string, methodId: string): Promise<ProviderSignInAttempt>;
+
+  /** Delete every login of a provider with nothing told: an account that is removed. OpenCode 2 only. */
+  deleteProviderLogins?(providerId: string): Promise<void>;
 
   /**
    * The backend's provider catalog: every provider it knows (name, how it is enabled, its key variables) and the ids it

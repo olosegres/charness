@@ -6,6 +6,7 @@
  */
 
 import * as http from 'node:http';
+import { fakeStoreHeaderName } from './fakeOpenCodeV2SignIns';
 
 /** The fake server behind this process, and the password it takes: set by the launch script the flow writes. */
 export const fakeServeUpstreamEnvName = 'FAKE_OPENCODE2_URL';
@@ -22,7 +23,8 @@ function serve(port: number, upstream: URL, password: string, upstreamPassword: 
       response.end();
       return;
     }
-    const headers = { ...request.headers, host: upstream.host, authorization: getBasicAuthorization(upstreamPassword) };
+    // Which store this server runs on: the fake keeps the logins of each apart.
+    const headers = { ...request.headers, host: upstream.host, authorization: getBasicAuthorization(upstreamPassword), [fakeStoreHeaderName]: process.env.XDG_DATA_HOME ?? '' };
     const forwarded = http.request({ host: upstream.hostname, port: upstream.port, method: request.method, path: request.url, headers, agent: false }, (answer) => {
       response.writeHead(answer.statusCode ?? 502, answer.headers);
       response.flushHeaders();

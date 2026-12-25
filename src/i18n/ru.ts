@@ -1221,6 +1221,8 @@ export const ruDict: Record<string, string> = {
     '⚠️ Claude разлогинен — отправь /login, чтобы продолжить.',
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: неверные учётные данные — перезапусти opencode-сервер.',
+  'apiRetry.signInNeededOpenCode':
+    '⚠️ В {account} нужно войти заново: /login',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ Сервер OpenCode перезапущен, сессия восстановлена. Ответ, который был в процессе, потерян — при необходимости отправьте сообщение ещё раз.',
   'openCodeServer.restartedSessionLostNotice':

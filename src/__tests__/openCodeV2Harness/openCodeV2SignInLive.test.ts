@@ -4,22 +4,34 @@
  * loopback endpoint renews. A renewal that fails for an outage is a provider hiccup, not a lost sign-in: the topic gets the
  * error line, the bot retries, and the next "continue" goes through on the same sign-in.
  *
+ * And the sign-in calls of a named account on the bot's own server: the ways, a pasted code refused and accepted, a cancelled
+ * attempt, an API key, every login deleted, and a signed-out account whose message leaves for no model although a key for its
+ * provider lies in the bot's environment.
+ *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
  */
 
 import { after, before, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
 import type { OutboundHints } from '../../platform/outbound';
 import type { SessionKey } from '../../sessionKey';
 import type { AgentApiErrorClass } from '../../types';
-import { resolveOpenCodeV2Binary } from './binary';
+import { createOpenCodeV2Server, getOpenCodeV2BinaryPath } from '../../openCodeV2/openCodeV2Server';
+import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
+import { getOpenCodeV2Store } from '../../openCodeV2/storePaths';
+import { createOpenCodeProfile, type OpenCodeProfile } from '../../utils/openCodeProfiles';
+import { readOpenCodeLogins } from '../../utils/openCodeStoreCredentials';
+import { getTestDataDir } from '../testOwnedDirectory';
+import { offlineEnvironment, resolveOpenCodeV2Binary } from './binary';
 import { getInputTexts, startScriptedModel, type ScriptedModelServer } from './scriptedModel';
-import { startOpenCodeV2Server, type OpenCodeV2Server } from './server';
+import { killUntilGone, listProcessesWithEnvironmentEntry, startOpenCodeV2Server, writeConfig, type OpenCodeV2Server } from './server';
 
 const binary = resolveOpenCodeV2Binary();
 const turnTimeoutMs = 180_000;
@@ -110,5 +122,151 @@ describe('the sign-in of an OpenCode 2 provider on the real binary', { skip: bin
     const call = model.requests.filter((request) => request.kind === 'primary').at(-1);
     assert.equal(call?.headers.authorization, `Bearer ${accessToken}`, 'the renewed token, of the same sign-in');
     assert.ok((call?.body.input ?? []).flatMap((item) => getInputTexts(item)).some((text) => text.includes('the first task')), 'the first task is still in the conversation');
+  });
+});
+
+describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the real binary', { skip: binary.skipReason, timeout: 10 * 60_000 }, () => {
+  const accountKey: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '8' };
+  let root: string;
+  let project: string;
+  let model: ScriptedModelServer;
+  let tokenServer: http.Server;
+  let isExchangeRefused = false;
+  let profile: OpenCodeProfile;
+  let outside: OpenCodeProfile;
+  const adapters: OpenCodeV2Adapter[] = [];
+  const failures: AgentApiErrorClass[] = [];
+  let adapter: OpenCodeV2Adapter;
+  let environment: NodeJS.ProcessEnv;
+
+  function createAccountAdapter(account: OpenCodeProfile): OpenCodeV2Adapter {
+    const created = new OpenCodeV2Adapter({ profile: account, env: environment, createServer: (options) => createOpenCodeV2Server({ ...options, env: environment }) });
+    created.on('apiError', (_of: SessionKey, error: AgentApiErrorClass) => failures.push(error));
+    adapters.push(created);
+    return created;
+  }
+
+  async function waitFor(check: () => boolean | Promise<boolean>, label: string): Promise<void> {
+    const deadline = Date.now() + turnTimeoutMs;
+    while (!(await check())) {
+      if (Date.now() > deadline) assert.fail(`did not happen: ${label}`);
+      await sleep(waitStepMs);
+    }
+  }
+
+  const getActiveLogin = () => readOpenCodeLogins(profile.dataHome).credentials?.fakeai;
+
+  before(async () => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-signin-')));
+    project = path.join(root, 'project');
+    const home = path.join(root, 'home');
+    fs.mkdirSync(project);
+    const dataDirectory = getTestDataDir();
+    fs.mkdirSync(path.join(dataDirectory, 'opencode2'), { recursive: true });
+    fs.writeFileSync(path.join(dataDirectory, 'opencode2', 'ACTIVE.json'), JSON.stringify({ pin: pinnedOpenCodeV2Version }));
+    profile = createOpenCodeProfile(dataDirectory, 'work', 'Work', 'fakeai');
+    outside = createOpenCodeProfile(dataDirectory, 'outside', 'Outside', 'openai');
+    const managedBinary = getOpenCodeV2BinaryPath(dataDirectory);
+    fs.mkdirSync(path.dirname(managedBinary), { recursive: true });
+    const offlineExports = Object.entries(offlineEnvironment).map(([name, value]) => `export ${name}='${value}'`).join('\n');
+    // The real binary behind a wrapper that keeps the test off the network; `exec` keeps the pid.
+    fs.writeFileSync(managedBinary, `#!/bin/sh\n${offlineExports}\nexec '${binary.binaryPath}' "$@"\n`, { mode: 0o755 });
+    tokenServer = http.createServer((request, response) => {
+      request.resume();
+      request.on('end', () => {
+        const isRefused = request.url === '/exchange' && isExchangeRefused;
+        response.writeHead(isRefused ? 400 : 200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify(isRefused ? { error: 'invalid_grant' } : { access: 'fixture-access', refresh: 'fixture-refresh', expires: Date.now() + accessLifetimeMs }));
+      });
+    });
+    await new Promise<void>((resolve) => tokenServer.listen(0, '127.0.0.1', resolve));
+    model = await startScriptedModel();
+    writeConfig(path.join(home, '.config'), model.baseUrl, {
+      plugins: [path.join(__dirname, 'fakeAccountPlugin')],
+      config: { providers: { fakeai: { name: 'Fake AI', package: '@ai-sdk/openai', settings: { baseURL: model.baseUrl }, models: { 'fake-model': { name: 'Fake', limit: { context: 200_000, output: 32_000 } } } } } },
+    });
+    environment = { PATH: process.env.PATH, HOME: home, OPENAI_API_KEY: 'sk-made-up-key-of-the-environment', FAKE_TOKEN_URL: `http://127.0.0.1:${(tokenServer.address() as AddressInfo).port}` };
+    adapter = createAccountAdapter(profile);
+  });
+
+  after(async () => {
+    for (const created of adapters) {
+      await created.stopSessionAndWait(accountKey);
+      await created.stopProfileServer();
+    }
+    for (const storeName of ['work', 'outside']) {
+      await killUntilGone(() => listProcessesWithEnvironmentEntry(`XDG_DATA_HOME=${getOpenCodeV2Store(getTestDataDir(), storeName).data}`), 5_000);
+    }
+    await model?.close();
+    tokenServer?.close();
+    if (root) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  test('a store nobody used lists the ways; a refused code fails the attempt with a reason, a cancelled one is gone', async () => {
+    const ways = await adapter.fetchProviderAuthMethods('fakeai');
+    assert.deepEqual(ways.filter((way) => way.type === 'oauth').map((way) => [way.id, way.label]), [['fake-oauth', 'Fake sign-in']]);
+
+    const refused = await adapter.startProviderSignIn('fakeai', 'fake-oauth');
+    assert.deepEqual([refused.url, refused.isCodePasted, refused.deviceCode], ['http://127.0.0.1/authorize', true, null]);
+    assert.ok(refused.expiresAt > Date.now());
+    assert.deepEqual(await refused.readState(), { status: 'pending' });
+    isExchangeRefused = true;
+    await assert.rejects(refused.submitCode('wrong-code'));
+    const state = await refused.readState();
+    assert.equal(state.status, 'failed');
+    assert.ok(state.status === 'failed' && state.reason, 'the server says why');
+    isExchangeRefused = false;
+
+    const cancelled = await adapter.startProviderSignIn('fakeai', 'fake-oauth');
+    await cancelled.cancel();
+    const gone = await cancelled.readState().then((after) => after.status, () => 'gone');
+    assert.notEqual(gone, 'pending');
+    assert.equal(getActiveLogin(), undefined);
+  });
+
+  test('a signed-out account sends nothing although a key for its provider is in the environment', async () => {
+    const onOutside = createAccountAdapter(outside);
+    await onOutside.startSession(accountKey, project);
+    failures.length = 0;
+    onOutside.sendInput(accountKey, 'count the files');
+    await waitFor(() => failures.length > 0, 'the sign-in is asked for');
+    await sleep(quietMs);
+    assert.deepEqual(failures, [{ kind: 'auth', signedOutProvider: 'openai' }]);
+    assert.equal(model.requests.filter((request) => request.kind === 'primary').length, 0);
+  });
+
+  test('a pasted code signs the account in, and its next message runs with no restart', async () => {
+    const attempt = await adapter.startProviderSignIn('fakeai', 'fake-oauth');
+    await attempt.submitCode('good-code');
+    await waitFor(async () => (await attempt.readState()).status === 'complete', 'the attempt completes');
+    assert.equal(getActiveLogin()?.kind, 'subscription');
+
+    await adapter.startSession(accountKey, project);
+    model.enqueue({ kind: 'text', text: 'Counted.' });
+    let answered = '';
+    adapter.on('output', (_of: SessionKey, text: string) => {
+      answered += text;
+    });
+    adapter.sendInput(accountKey, 'count the files');
+    await waitFor(() => answered.includes('Counted.') && !adapter.checkIsBusy(accountKey), 'the answer');
+    const call = model.requests.filter((request) => request.kind === 'primary').at(-1);
+    assert.equal(call?.headers.authorization, 'Bearer fixture-access');
+  });
+
+  test('an API key becomes the login in use; /disconnect deletes every one', async () => {
+    // `fakeai` offers no key; `openai` does.
+    const onOutside = createAccountAdapter(outside);
+    const getLogin = () => readOpenCodeLogins(outside.dataHome).credentials?.openai;
+    assert.deepEqual(await adapter.connectProvider(accountKey, 'fakeai', 'sk-made-up-key-of-the-test'), { kind: 'unsupportedProvider' });
+    for (const apiKey of ['sk-made-up-first-key', 'sk-made-up-second-key']) {
+      assert.deepEqual(await onOutside.connectProvider(accountKey, 'openai', apiKey), { kind: 'connected' });
+      assert.equal(getLogin()?.kind, 'apiKey');
+    }
+    const connection = await onOutside['server'].ensure();
+    const countLogins = async () => (await connection.client.request<Array<{ integrationID: string }>>('GET', '/api/credential')).filter((login) => login.integrationID === 'openai').length;
+    assert.ok(await countLogins() >= 1);
+    assert.deepEqual(await onOutside.disconnectProvider(accountKey, 'openai'), { kind: 'removed' }, 'although a key of the environment is around');
+    assert.equal(getLogin(), undefined);
+    assert.equal(await countLogins(), 0);
   });
 });

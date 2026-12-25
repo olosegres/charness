@@ -1,0 +1,188 @@
+/**
+ * @description Signing an OpenCode 2 account in and out over its own server: the ways a provider offers, one sign-in attempt
+ * (start, read, code, cancel), an API key, every login of a provider deleted, and the providers the account screens list.
+ *
+ * Every call names the same folder, the store's own config folder (`directory`; `undefined` for an external server): an attempt
+ * is found only under the folder it was started in. A login made there works in every project. An attempt lives 10 minutes and
+ * dies with the server.
+ */
+
+import { sleep } from '../utils';
+import { apiKeyMethodLabel, type OpenCodeAuthMethod, type ProviderSignInAttempt, type ProviderSignInState } from '../utils/openCodeAuthLogin';
+import { checkIsValidProviderId, type OpenCodeProviderCatalog, type OpenCodeProviderSource } from '../utils/openCodeProviderCatalog';
+import { checkIsOpenCodeV2Error, type OpenCodeV2Client } from './client';
+
+/** A question a way asks before it can start. */
+interface OpenCodeV2SignInField {
+  key: string;
+  required?: boolean;
+  default?: string;
+  options?: ReadonlyArray<{ value: string }>;
+  when?: ReadonlyArray<{ key: string; op: string; value: unknown }>;
+}
+
+interface OpenCodeV2SignInMethod {
+  type: string;
+  id?: string;
+  label?: string;
+  names?: readonly string[];
+  form?: readonly OpenCodeV2SignInField[];
+}
+
+interface OpenCodeV2Integration {
+  id: string;
+  name?: string;
+  methods?: readonly OpenCodeV2SignInMethod[];
+  connections?: ReadonlyArray<{ type: string }>;
+}
+
+interface OpenCodeV2Attempt {
+  attemptID: string;
+  url?: string;
+  instructions?: string;
+  mode?: string;
+  time?: { expires?: number };
+}
+
+/** A folder just loaded lists no way yet: measured whole after 0.2 s. */
+const waysWaitMs = 3_000;
+const waysPollMs = 200;
+/** What the server says of a device sign-in: «Enter code: X», «Open … and enter code: X». */
+const deviceCodeRe = /enter code:\s*([A-Za-z0-9][A-Za-z0-9-]{3,})/i;
+
+/**
+ * @description The answers the bot gives to a way's questions: each one's default, else its first choice (GitHub Copilot:
+ * GitHub.com). `null`: a required one has neither, so the bot cannot use the way.
+ */
+export function getOpenCodeV2SignInAnswer(form: readonly OpenCodeV2SignInField[] = []): Record<string, string> | null {
+  const answer: Record<string, string> = {};
+  for (const field of form) {
+    const isAsked = (field.when ?? []).every((condition) => (condition.op === 'eq') === (answer[condition.key] === condition.value));
+    if (!isAsked) continue;
+    const value = field.default ?? field.options?.[0]?.value;
+    if (value !== undefined) answer[field.key] = value;
+    else if (field.required) return null;
+  }
+  return answer;
+}
+
+function getIntegrationPath(providerId: string): string {
+  return `/api/integration/${encodeURIComponent(providerId)}`;
+}
+
+/** `null`: the server knows no such provider. */
+async function readIntegration(client: OpenCodeV2Client, directory: string | undefined, providerId: string): Promise<OpenCodeV2Integration | null> {
+  try {
+    return await client.request<OpenCodeV2Integration | null>('GET', getIntegrationPath(providerId), { locationDirectory: directory });
+  } catch (error) {
+    if (checkIsOpenCodeV2Error(error, 404)) return null;
+    throw error;
+  }
+}
+
+/**
+ * The provider with its ways. A folder's ways come from its plugins, so its models are asked for first; an empty list is read
+ * again until the folder has had its time.
+ */
+async function readProviderWithWays(client: OpenCodeV2Client, directory: string | undefined, providerId: string, waitMs: number): Promise<OpenCodeV2Integration | null> {
+  await client.listModels(directory);
+  const deadline = Date.now() + waitMs;
+  let integration = await readIntegration(client, directory, providerId);
+  while (!integration?.methods?.length && Date.now() < deadline) {
+    await sleep(waysPollMs);
+    integration = await readIntegration(client, directory, providerId);
+  }
+  return integration;
+}
+
+/** @description The ways `providerId` can be signed in that the bot can carry through: its OAuth ways and its API key. */
+export async function listOpenCodeV2SignInWays(client: OpenCodeV2Client, directory: string | undefined, providerId: string, waitMs = waysWaitMs): Promise<OpenCodeAuthMethod[]> {
+  const integration = await readProviderWithWays(client, directory, providerId, waitMs);
+  return (integration?.methods ?? []).flatMap((method): OpenCodeAuthMethod[] => {
+    if (getOpenCodeV2SignInAnswer(method.form) === null) return [];
+    if (method.type === 'key') return [{ type: 'api', label: apiKeyMethodLabel, hasPrompts: false }];
+    if (method.type !== 'oauth' || method.id === undefined) return [];
+    return [{ type: 'oauth', id: method.id, label: method.label ?? method.id, hasPrompts: false }];
+  });
+}
+
+/** @description Start one sign-in attempt by the way `methodId`; nothing stored is touched until it completes. */
+export async function startOpenCodeV2SignIn(client: OpenCodeV2Client, directory: string | undefined, providerId: string, methodId: string): Promise<ProviderSignInAttempt> {
+  const integration = await readProviderWithWays(client, directory, providerId, waysWaitMs);
+  const way = integration?.methods?.find((method) => method.type === 'oauth' && method.id === methodId);
+  const answer = getOpenCodeV2SignInAnswer(way?.form) ?? {};
+  const attempt = await client.request<OpenCodeV2Attempt>('POST', `${getIntegrationPath(providerId)}/connect/oauth`, {
+    locationDirectory: directory,
+    body: { methodID: methodId, ...(Object.keys(answer).length > 0 ? { answer } : {}) },
+  });
+  const attemptPath = `${getIntegrationPath(providerId)}/connect/oauth/${encodeURIComponent(attempt.attemptID)}`;
+  return {
+    url: attempt.url ?? '',
+    deviceCode: deviceCodeRe.exec(attempt.instructions ?? '')?.[1] ?? null,
+    isCodePasted: attempt.mode === 'code',
+    expiresAt: attempt.time?.expires ?? Number.POSITIVE_INFINITY,
+    async readState(): Promise<ProviderSignInState> {
+      const state = await client.request<{ status?: string; message?: string }>('GET', attemptPath, { locationDirectory: directory });
+      if (state.status === 'pending' || state.status === 'complete') return { status: state.status };
+      return { status: 'failed', reason: state.message ?? null };
+    },
+    async submitCode(code: string): Promise<void> {
+      await client.request<undefined>('POST', `${attemptPath}/complete`, { locationDirectory: directory, body: { code }, isUnwrapped: true });
+    },
+    async cancel(): Promise<void> {
+      await client.request<undefined>('DELETE', attemptPath, { locationDirectory: directory, isUnwrapped: true, isRepeatSafe: true });
+    },
+  };
+}
+
+/**
+ * @description Store an API key as the provider's login, the one in use from now on; the logins before it stay. `false`: the
+ * provider takes no key (the server would answer 500).
+ */
+export async function saveOpenCodeV2ApiKey(client: OpenCodeV2Client, directory: string | undefined, providerId: string, apiKey: string, label: string): Promise<boolean> {
+  const integration = await readProviderWithWays(client, directory, providerId, waysWaitMs);
+  const way = integration?.methods?.find((method) => method.type === 'key');
+  const answer = way ? getOpenCodeV2SignInAnswer(way.form) : null;
+  if (answer === null) return false;
+  await client.request<undefined>('POST', `${getIntegrationPath(providerId)}/connect/key`, {
+    locationDirectory: directory,
+    body: { key: apiKey, label, ...(Object.keys(answer).length > 0 ? { answer } : {}) },
+    isUnwrapped: true,
+  });
+  return true;
+}
+
+/**
+ * @description Delete every login of the provider: deleting the one in use alone would bring the one before it back. The
+ * provider's own sign-out runs only once the store's folder is loaded.
+ */
+export async function deleteOpenCodeV2Logins(client: OpenCodeV2Client, directory: string | undefined, providerId: string): Promise<void> {
+  await client.listModels(directory);
+  const logins = await client.request<Array<{ id: string; integrationID: string }>>('GET', '/api/credential');
+  for (const login of logins.filter((entry) => entry.integrationID === providerId)) {
+    await client.request<undefined>('DELETE', `/api/credential/${encodeURIComponent(login.id)}`, { isUnwrapped: true, isRepeatSafe: true });
+  }
+}
+
+function getProviderSource(integration: OpenCodeV2Integration): OpenCodeProviderSource {
+  if (integration.connections?.some((connection) => connection.type === 'env')) return 'env';
+  return integration.connections?.length ? 'api' : 'custom';
+}
+
+/**
+ * @description The providers the account screens name and offer: every one the server knows; `connected` those it can use now,
+ * by a login, a key variable, the config or with none.
+ */
+export async function readOpenCodeV2ProviderCatalog(client: OpenCodeV2Client, directory: string | undefined): Promise<OpenCodeProviderCatalog> {
+  const models = await client.listModels(directory);
+  const integrations = await client.request<OpenCodeV2Integration[]>('GET', '/api/integration', { locationDirectory: directory });
+  const usable = new Set(models.map((model) => model.providerID));
+  const providers = integrations.filter((integration) => checkIsValidProviderId(integration.id)).map((integration) => ({
+    id: integration.id,
+    name: integration.name ?? integration.id,
+    source: getProviderSource(integration),
+    env: integration.methods?.flatMap((method) => (method.type === 'env' ? method.names ?? [] : [])) ?? [],
+  }));
+  const signedIn = integrations.filter((integration) => integration.connections?.length).map((integration) => integration.id);
+  return { providers, connected: [...new Set([...signedIn, ...usable])].filter(checkIsValidProviderId) };
+}

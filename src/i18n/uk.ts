@@ -1223,6 +1223,8 @@ export const ukDict: Record<string, string> = {
     '⚠️ Claude вийшов із системи — виконай /login, щоб продовжити.',
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: неправильні облікові дані — перезапусти opencode-сервер.',
+  'apiRetry.signInNeededOpenCode':
+    '⚠️ У {account} треба увійти знову: /login',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ Сервер OpenCode перезапущено, сесію відновлено. Відповідь, що була в процесі, втрачено — за потреби надішліть повідомлення ще раз.',
   'openCodeServer.restartedSessionLostNotice':

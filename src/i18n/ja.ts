@@ -1212,6 +1212,8 @@ export const jaDict: Record<string, string> = {
     '⚠️ Claude がログアウトしています — 続行するには /login を実行してください。',
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: 認証情報が無効です — opencode サーバーを再起動してください。',
+  'apiRetry.signInNeededOpenCode':
+    '⚠️ {account} にもう一度サインインしてください: /login',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode サーバーを再起動し、セッションを復元しました。進行中だった返信は失われました — 必要なら再送してください。',
   'openCodeServer.restartedSessionLostNotice':

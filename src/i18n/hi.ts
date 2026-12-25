@@ -1217,6 +1217,8 @@ export const hiDict: Record<string, string> = {
     '⚠️ Claude लॉगआउट है — जारी रखने के लिए /login चलाएँ।',
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: अमान्य क्रेडेंशियल — opencode सर्वर पुनः प्रारंभ करें।',
+  'apiRetry.signInNeededOpenCode':
+    '⚠️ {account} में फिर से साइन इन करना होगा: /login',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode सर्वर फिर से शुरू हुआ, सत्र बहाल हो गया। जो जवाब चल रहा था वह खो गया — ज़रूरत हो तो दोबारा भेजें।',
   'openCodeServer.restartedSessionLostNotice':

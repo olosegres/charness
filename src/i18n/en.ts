@@ -1260,6 +1260,8 @@ export const enDict: Record<string, string> = {
     '⚠️ Claude is logged out — run /login to continue.',
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: invalid credentials — restart the opencode server.',
+  'apiRetry.signInNeededOpenCode':
+    '⚠️ {account} needs signing in again: /login',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode server restarted, the session is restored. A reply that was in progress was lost — resend it if needed.',
   'openCodeServer.restartedSessionLostNotice':

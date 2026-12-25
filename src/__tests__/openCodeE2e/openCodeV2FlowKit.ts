@@ -31,7 +31,7 @@ import {
 } from '../e2e/isolatedCharness';
 import { startCharnessOnInstance, type InstanceLaunch } from '../e2e/fallbackFlowKit';
 import { getOpenCodeV2BinaryPath } from '../../openCodeV2/openCodeV2Server';
-import { getOpenCodeV2Store } from '../../openCodeV2/storePaths';
+import { getOpenCodeV2Store, getOpenCodeV2StoresRoot } from '../../openCodeV2/storePaths';
 import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
 import { fakeServeUpstreamEnvName, fakeServeUpstreamPasswordEnvName } from './fakeOpenCodeV2Serve';
 import { writeFakeOpenCodeBinary } from './fakeOpenCodeServer';
@@ -64,6 +64,8 @@ export interface OpenCodeV2FlowOptions {
   replyTimeoutMs?: number;
   /** The bot starts and owns its server (`fakeOpenCodeV2Serve.ts`), instead of using an operator's one. */
   isServerOwned?: boolean;
+  /** The stores have logins of their own (`fakeOpenCodeV2SignIns.ts`). */
+  isSigningIn?: boolean;
   /** Files the instance's folders need before it boots. */
   prepare?: (layout: IsolatedInstanceLayout) => void;
 }
@@ -115,9 +117,8 @@ export class OpenCodeV2Flow {
   }
 
   private readonly removeInstanceSync = (): void => {
-    // The bot's own server outlives the bot.
-    const pid = this.findServerPid();
-    if (pid !== null) this.killServer(pid);
+    // The bot's own servers outlive the bot.
+    for (const pid of this.listServerPids()) this.killServer(pid);
     removeIsolatedInstanceSync(this.layout, this.charness);
   };
 
@@ -126,13 +127,21 @@ export class OpenCodeV2Flow {
     return getOpenCodeV2BinaryPath(this.getLayout().dataDir);
   }
 
-  /** The process of the server the bot started, `null` when it runs none. */
-  findServerPid(): number | null {
+  /** The process of the server the bot started for a store (the default one unless named), `null` when it runs none. */
+  findServerPid(storeName?: string): number | null {
     if (!this.options.isServerOwned || !this.layout) return null;
-    const { recordFile } = getOpenCodeV2Store(this.layout.dataDir);
+    const { recordFile } = getOpenCodeV2Store(this.layout.dataDir, storeName);
     if (!fs.existsSync(recordFile)) return null;
     const record: { pid: number } = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
     return fs.existsSync(`/proc/${record.pid}/cmdline`) && fs.readFileSync(`/proc/${record.pid}/cmdline`, 'utf8').includes('fakeOpenCodeV2Serve') ? record.pid : null;
+  }
+
+  /** The processes of the servers of every store. */
+  listServerPids(): number[] {
+    if (!this.layout) return [];
+    const storesRoot = getOpenCodeV2StoresRoot(this.layout.dataDir);
+    if (!fs.existsSync(storesRoot)) return [];
+    return fs.readdirSync(storesRoot).flatMap((storeName) => this.findServerPid(storeName) ?? []);
   }
 
   /** A crash of the bot's own server: nothing of it runs on. */
@@ -168,7 +177,7 @@ export class OpenCodeV2Flow {
 
     this.telegram = new FakeTelegram({ botUser, operator: flowOperator, group: flowGroup });
     const apiRoot = await this.telegram.start();
-    this.server = await startFakeOpenCodeV2Server({ password: serverPassword, models: this.options.models });
+    this.server = await startFakeOpenCodeV2Server({ password: serverPassword, models: this.options.models, isSigningIn: this.options.isSigningIn });
     writeFakeOpenCodeBinary(layout.binDir, { version: fakeOpenCodeV1Version, models: ['openai/gpt-5.4'] });
     const activationDirectory = path.join(layout.dataDir, 'opencode2');
     fs.mkdirSync(activationDirectory, { recursive: true });
@@ -196,9 +205,9 @@ export class OpenCodeV2Flow {
 
   async tearDown(): Promise<void> {
     await this.charness?.stop();
-    const serverPid = this.findServerPid();
+    const serverPids = this.listServerPids();
     this.removeInstanceSync();
-    if (serverPid !== null) assert.ok(!fs.existsSync(`/proc/${serverPid}/cmdline`) || fs.readFileSync(`/proc/${serverPid}/cmdline`, 'utf8') === '', 'the server is stopped');
+    for (const pid of serverPids) assert.ok(!fs.existsSync(`/proc/${pid}/cmdline`) || fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8') === '', 'the server is stopped');
     await this.telegram?.stop();
     await this.server?.close();
     process.off('exit', this.removeInstanceSync);

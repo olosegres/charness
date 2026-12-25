@@ -1218,6 +1218,8 @@ export const frDict: Record<string, string> = {
     '⚠️ Claude est déconnecté — lancez /login pour continuer.',
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode : identifiants invalides — redémarrez le serveur opencode.',
+  'apiRetry.signInNeededOpenCode':
+    '⚠️ Il faut se reconnecter à {account} : /login',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ Serveur OpenCode redémarré, la session est restaurée. La réponse en cours a été perdue — renvoyez-la si besoin.',
   'openCodeServer.restartedSessionLostNotice':

@@ -2830,6 +2830,12 @@ function handleApiError(key: SessionKey, cls: AgentApiErrorClass, options: Handl
     prev,
   });
 
+  // An OpenCode 2 prompt kept back because its provider has no login: the notice names the account to sign in.
+  if (action.action === 'surface' && cls.signedOutProvider !== undefined) {
+    holdTurnEndWhileHandlingApiError(key, surfaceOpenCodeSignInNeeded(key, cls.signedOutProvider));
+    return;
+  }
+
   // auth / logged out → never a timer. A json-stream Claude conversation moves to another signed-in account and goes on
   // there (`handleClaudeAuthRefusal`; the frozen tmux backend keeps the notice alone); anything else, or nowhere to go,
   // surfaces a pinned notice — deduped to one per episode inside `surfaceLoggedOutNotice`.
@@ -3661,11 +3667,41 @@ function handleMessagesLost(key: SessionKey, lostTexts: readonly string[]): void
  * {@link handleAgentOutput}) — and at the session-end / teardown sites (NOT the
  * user-takeover {@link cancelApiRetry} sites; see its NOTE).
  */
-async function surfaceLoggedOutNotice(key: SessionKey): Promise<void> {
+async function surfaceLoggedOutNotice(key: SessionKey, firstLine?: string): Promise<void> {
   const messageKey =
     getThreadAdapterNameRaw(key) === openCodeAdapterName ? 'apiRetry.loggedOutOpenCode' : 'apiRetry.loggedOutClaude';
-  await surfacePinnedNotice(authNoticePinnedMessageId, keyToString(key), getPinnedNoticePorts(key, t(messageKey)));
+  await surfacePinnedNotice(authNoticePinnedMessageId, keyToString(key), getPinnedNoticePorts(key, firstLine ?? t(messageKey)));
   topicIndicator.requestRefresh(key);
+}
+
+/** The provider each topic's OpenCode 2 sign-in notice is about, so that signing in to it takes the notice down. */
+const openCodeSignInNoticeProviders = new Map<string, string>();
+
+/** @description The sign-in notice of an OpenCode 2 topic whose prompt was kept back: the account and its provider by name. */
+async function surfaceOpenCodeSignInNeeded(key: SessionKey, provider: string): Promise<void> {
+  const accountId = state.getAgent(key)?.openCodeProfileId;
+  const profile = accountId === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), accountId);
+  const account = await getOpenCodeAccountTitle(provider, profile);
+  openCodeSignInNoticeProviders.set(keyToString(key), provider);
+  await surfaceLoggedOutNotice(key, t('apiRetry.signInNeededOpenCode', { account: formatOpenCodeAccountTitle(account) }));
+}
+
+/**
+ * @description An OpenCode account was signed in (a way completed, or a key was stored): the sign-in notices it answers go (on
+ * OpenCode 1 the next answer takes a notice down, as before), and the topics it could not take when General chose it try again.
+ */
+async function onOpenCodeAccountSignedIn({ provider, account }: { provider: string; account?: string }): Promise<void> {
+  for (const { key } of state.listBindings()) {
+    const k = keyToString(key);
+    if (!authNoticePinnedMessageId.has(k) || getTopicBackendFamily(key) !== 'opencode') continue;
+    if (state.getAgent(key)?.openCodeProfileId !== account) continue;
+    const adapter = getThreadAdapter(key);
+    if (adapter.startProviderSignIn === undefined) continue;
+    const needed = openCodeSignInNoticeProviders.get(k) ?? adapter.getCurrentModel?.(key)?.split('/')[0];
+    if (needed !== undefined && needed !== provider) continue;
+    clearAuthNotice(key);
+  }
+  await openCodeForAllTopics.retryAfterSignIn(provider, account);
 }
 
 /** @description The post and the notifying pin of a pinned notice of `key`'s topic ({@link surfacePinnedNotice}). */
@@ -3687,6 +3723,7 @@ function getPinnedNoticePorts(key: SessionKey, text: string): PinnedNoticePorts 
  * {@link cancelApiRetry} — see its NOTE). No-op when none is active.
  */
 function clearAuthNotice(key: SessionKey): void {
+  openCodeSignInNoticeProviders.delete(keyToString(key));
   const pinnedId = releasePinnedNoticeSlot(authNoticePinnedMessageId, keyToString(key));
   if (pinnedId !== null) void unpinMessageQuiet(key, pinnedId);
   topicIndicator.requestRefresh(key);
@@ -3752,6 +3789,7 @@ const {
   getOpenCodeAccountTitle,
   // A named login's sign-in that ended without one frees the login a ➕ Add just created at once (its name can be given again).
   onOpenCodeSignInEnded: () => { void newOpenCodeLogins.releaseAbandoned(); },
+  onOpenCodeAccountSignedIn,
   dropApiKeyStep: (key) => {
     const keyString = keyToString(key);
     const awaited = pendingProviderConnects.get(keyString);
@@ -3759,7 +3797,6 @@ const {
     return awaited ?? null;
   },
   checkIsNewOpenCodeLogin: (profileId) => newOpenCodeLogins.checkIsNew(profileId),
-  onOpenCodeSignedIn: (providerId, accountId) => openCodeForAllTopics.retryAfterSignIn(providerId, accountId),
   getTopicLabel: (key) => {
     const name = getGeneralTopicName(key) ?? state.getBinding(key)?.topicName;
     return name === undefined ? null : `«${name}»`;
@@ -10187,6 +10224,7 @@ const {
   registerModelCommands,
   registerModelCallbacks,
 } = createModelProviders({
+  onOpenCodeAccountSignedIn,
   ...botCore,
   getTopicWorkDir: getBoundWorkDir,
   checkIsNewOpenCodeLogin: (profileId) => newOpenCodeLogins.checkIsNew(profileId),
@@ -10216,7 +10254,6 @@ const {
     // General's settings are the topics' alone: a tracker issue keeps the model it runs.
     topicMoves.noteModelPickedForAll((topicKey) => checkIsTelegramKey(keyFromString(topicKey)) && !state.checkHasClaudeModelChoice(topicKey));
   },
-  noteOpenCodeSignedIn: (providerId, accountId) => openCodeForAllTopics.retryAfterSignIn(providerId, accountId),
   checkHasOpenCodeAccount: async () => {
     const catalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
     const { accounts } = await readOpenCodeAccountsOfCatalog(catalog);

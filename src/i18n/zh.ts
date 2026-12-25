@@ -1212,6 +1212,8 @@ export const zhDict: Record<string, string> = {
     '⚠️ Claude 已登出 — 运行 /login 继续。',
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: 凭据无效 — 重启 opencode 服务器。',
+  'apiRetry.signInNeededOpenCode':
+    '⚠️ 需要重新登录 {account}: /login',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode 服务器已重启，会话已恢复。正在进行的回复已丢失 — 如有需要请重新发送。',
   'openCodeServer.restartedSessionLostNotice':

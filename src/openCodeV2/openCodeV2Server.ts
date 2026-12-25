@@ -562,6 +562,12 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     ensure,
     replaceMislaunched,
     close,
+    /** @description Is a server up to be asked, with none started for it? An external one is taken to be. */
+    checkIsRunning(): boolean {
+      if (externalUrl !== undefined) return true;
+      const record = running?.record ?? readServerRecord(store.recordFile);
+      return record !== null && checkIsProcessIdentityCurrent(record);
+    },
     /** @description Stop the server process the bot started. */
     async stop(): Promise<void> {
       if (startup) await startup.catch(() => undefined);
