@@ -88,9 +88,10 @@ export interface QuestionSetAsidePorts extends Pick<BotCore, 'withThreadLocale' 
   /**
    * Deliver a late answer to the agent as a message of the owner's, by the state of its session: written to a live one (behind
    * whatever it is doing — it is NOT an answer to a question the agent waits on now, and never cancels one), buffered behind a start,
-   * or waking a sleeping conversation. `noSession`: nothing could take it (the topic was told).
+   * or waking a sleeping conversation. `noSession`: nothing could take it (the topic was told). `isTapped`: a button gave it, which
+   * stays on the question then — nothing was lost, unlike words the person typed or spoke.
    */
-  deliverLateAnswer: (key: SessionKey, text: string) => Promise<LatePromptOutcome>;
+  deliverLateAnswer: (key: SessionKey, text: string, isTapped: boolean) => Promise<LatePromptOutcome>;
   /** The next agent output starts a message of its own, below the question (the answer path does the same). */
   markNeedsNewMessage: (key: SessionKey) => void;
   /** The question wait that applies to the topic (its own setting, else General's, else the default). */
@@ -549,7 +550,7 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
    * question. `answeredBy` (see {@link getAnsweringMember}) rides inside the answer. Resolves the outcome and whether the topic now
    * shows the whole answer (the question's message was edited to carry it).
    */
-  async function giveSetAsideAnswer(key: SessionKey, request: { target: LateAnswerTarget; answer: string[]; answeredBy?: string }): Promise<{ outcome: LateAnswerOutcome; isAnswerShown: boolean }> {
+  async function giveSetAsideAnswer(key: SessionKey, request: { target: LateAnswerTarget; answer: string[]; answeredBy?: string; isTapped: boolean }): Promise<{ outcome: LateAnswerOutcome; isAnswerShown: boolean }> {
     const { target: meant } = request;
     const answeringKey = `${keyToString(key)}:${meant.recordId}`;
     const attributed = request.answeredBy === undefined ? request.answer : getAnswerWithAttribution(request.answer, request.answeredBy);
@@ -575,7 +576,7 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
         setAsideAtMs: step.record.setAsideAt,
         nowMs: Date.now(),
       });
-      const delivery = await deliverLateAnswer(key, prompt);
+      const delivery = await deliverLateAnswer(key, prompt, request.isTapped);
       if (delivery === 'noSession') return { outcome: 'noSession', isAnswerShown: false };
       const isAnswerShown = await runQuestionLifecycleOp(key, () => finishSetAsideRecord(key, step.record, step.open.question, request.answer));
       return { outcome: 'answered', isAnswerShown };
@@ -669,6 +670,7 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
       target: { recordId, questionIndex: open.index, messageId: tappedMessageId },
       answer: [label],
       answeredBy: getAnsweringMember(ctx.from, speaker.role),
+      isTapped: true,
     });
     if (outcome === 'gone' || outcome === 'notPosted') await tellAnswerNotTaken(key, outcome);
     // The closed question carries the whole label; one that could not be edited does not, and a toast cut it.
@@ -714,6 +716,7 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
       target: { recordId: route.recordId, questionIndex: route.questionIndex, messageId: replyToMessageId },
       answer: route.answer,
       answeredBy: getAnsweringMember(from, role),
+      isTapped: false,
     });
     if (outcome === 'gone' || outcome === 'notPosted') await tellAnswerNotTaken(key, outcome);
     return true;

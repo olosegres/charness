@@ -34,6 +34,8 @@ let leftToLivePath: string[] = [];
 const livePathToast = 'the live path took it';
 /** The late-answer messages the agent was sent, and the one the test still holds back. */
 let delivered: string[] = [];
+/** Whether each of them was handed on as a tapped button's. */
+let deliveredAsTap: boolean[] = [];
 let releaseDelivery: () => void = () => {};
 let isDeliveryHeld = false;
 
@@ -59,8 +61,9 @@ describe('a tap on a set-aside question, through the module', () => {
       unpinMessage: async () => {},
       pinMessageSilently: async () => true,
       sendQuestionMessage: async () => null,
-      deliverLateAnswer: async (_key, text): Promise<LatePromptOutcome> => {
+      deliverLateAnswer: async (_key, text, isTapped): Promise<LatePromptOutcome> => {
         delivered.push(text);
+        deliveredAsTap.push(isTapped);
         if (isDeliveryHeld) await new Promise<void>((resolve) => { releaseDelivery = resolve; });
         return 'forwarded';
       },
@@ -87,6 +90,7 @@ describe('a tap on a set-aside question, through the module', () => {
   beforeEach(async () => {
     leftToLivePath = [];
     delivered = [];
+    deliveredAsTap = [];
     isDeliveryHeld = false;
     harness.replies.length = 0;
     harness.fakeTelegram.callbackAnswers.length = 0;
@@ -133,6 +137,7 @@ describe('a tap on a set-aside question, through the module', () => {
     assert.equal(getLastToast(), 'Wait for the review');
     assert.equal(delivered.length, 1);
     assert.ok(delivered[0].includes('Answer: Wait for the review'), delivered[0]);
+    assert.deepEqual(deliveredAsTap, [true], 'as a tap: an agent that does not start loses nothing, the buttons stay (TGC-99)');
   });
 
   describe('a live button on the message of a question that was set aside meanwhile', () => {

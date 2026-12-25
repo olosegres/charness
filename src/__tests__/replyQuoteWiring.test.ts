@@ -173,7 +173,7 @@ test('the request ledger keeps the prompt WITH its message context, at every ent
   assert.equal(active.match(/deliverPersonPromptInRequest\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*messageContext\s*,/g)?.length, 1, 'the question-cancel route');
   assert.match(getFunctionBody('deliverPromptByState'), /deliverPersonPromptInRequest\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*messageContext\s*,/, 'and the plain route, which a late answer shares');
   assert.match(getFunctionBody('deliverPersonPromptInRequest'), /openTopicRequest\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*messageContext\s*,/, 'which opens the request with the context');
-  assert.match(active, /return\s+deliverPromptByState\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*sentAtMs\s*,\s*messageContext\s*\)/, 'that deliverActivePrompt ends in');
+  assert.match(active, /return\s+deliverPromptByState\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*sentAtMs\s*,\s*messageContext\s*,\s*options\.isTapped\s*\)/, 'that deliverActivePrompt ends in');
   // A file, an album and `/schedule` open theirs in that one helper too, with the context they carry.
   assert.match(getFunctionBody('handleIncomingFile'), /deliverPromptByState\([^;]*,\s*messageContext\s*\)/);
   const flush = getSourceSlice('const albumCollector = ', 'function buildAlbumGroupKey(');

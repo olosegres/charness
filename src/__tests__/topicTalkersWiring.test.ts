@@ -150,14 +150,14 @@ test('an answer a topic member chose says so, on every route that gives one: the
   assert.match(getFunctionBody('applyQuestionAnswerInner'), /recordAnswerAndAdvance\(pending, answeredBy === undefined \? answerForCurrent : getAnswerWithAttribution\(answerForCurrent, answeredBy\)\)/);
   // The note the topic shows is still the chosen label, and only the label.
   assert.match(getFunctionBody('applyQuestionAnswerInner'), /t\('agent\.question_answered_note', \{ answer: answerForCurrent\.join\(', '\) \}\)/);
-  assert.match(botSource, /deliverLabel: \(key, label, messageContext\) => withThreadLocale\(key, \(\) => deliverActivePrompt\(key, getThreadAdapter\(key\), label, null, undefined, messageContext\)\)/);
+  assert.match(botSource, /deliverLabel: \(key, label, isTapped, messageContext\) => withThreadLocale\(key, \(\) => deliverActivePrompt\(key, getThreadAdapter\(key\), label, null, undefined, messageContext, \{ isTapped \}\)\)/);
 });
 
 test('the re-asked question\'s tap hands the label on with the context of the talker who tapped, and the number with the message\'s', () => {
   const compaction = fs.readFileSync(path.join(__dirname, '..', 'connectors', 'telegram', 'commands', 'compaction.ts'), 'utf8');
-  assert.match(compaction, /const outcome = await deliverLabel\(key, label, speaker\.role === 'talker' && ctx\.from \? getTelegramTalkerContext\(ctx\.from\) : undefined\);/);
+  assert.match(compaction, /const outcome = await deliverLabel\(key, label, true, speaker\.role === 'talker' && ctx\.from \? getTelegramTalkerContext\(ctx\.from\) : undefined\);/);
   assert.match(compaction, /async function answerReAskedQuestionByNumber\(key: SessionKey, text: string, messageContext\?: MessageContext\)/);
-  assert.match(compaction, /const outcome = await deliverLabel\(key, label, messageContext\);/);
+  assert.match(compaction, /const outcome = await deliverLabel\(key, label, false, messageContext\);/);
 });
 
 test('the sender tracking ignores a post made as a chat (a linked channel\'s carries Telegram\'s service user) and rereads the role after a grant', () => {

@@ -352,8 +352,11 @@ export interface CompactionPorts
    * a typed message is (a live session gets it, a stopping one buffers it, a sleeping one is woken). Resolves where it went:
    * `noSession` — nowhere, and the topic was told why.
    */
-  /** Deliver the chosen label of a re-asked question as a prompt; `messageContext` carries who chose it when that is not the operator. */
-  deliverLabel: (key: SessionKey, label: string, messageContext?: MessageContext) => Promise<LatePromptOutcome | null>;
+  /**
+   * Deliver the chosen label of a re-asked question as a prompt; `isTapped`: a button gave it (it comes back when no session takes the
+   * label, so nothing is lost), not a typed number; `messageContext` carries who chose it when that is not the operator.
+   */
+  deliverLabel: (key: SessionKey, label: string, isTapped: boolean, messageContext?: MessageContext) => Promise<LatePromptOutcome | null>;
   /** Wake the topic's SLEEPING conversation for a prompt of its own; `true` when it is live (a start that failed has told the topic why). */
   resumeSleepingSessionForPrompt: (key: SessionKey) => Promise<boolean>;
   /** Whether a session of the topic is starting (or stopping), so a prompt is buffered for the one to come. */
@@ -1928,7 +1931,7 @@ export function createCompaction(ports: CompactionPorts) {
     // An answer to the agent's own question is never a request (S7), even delivered as a prompt. Routed at delivery,
     // not on the `checkIsStarting` read above: the stop may have ended during the toast, and a label buffered into its closed
     // window was never replayed.
-    const outcome = await deliverLabel(key, label, speaker.role === 'talker' && ctx.from ? getTelegramTalkerContext(ctx.from) : undefined);
+    const outcome = await deliverLabel(key, label, true, speaker.role === 'talker' && ctx.from ? getTelegramTalkerContext(ctx.from) : undefined);
     // The label reached no session (the topic was told why): the question is still open, so are its buttons.
     if (outcome === 'noSession') {
       await returnReAskedQuestionAfterTap(key, reAsked, reAskedMessageId);
@@ -1956,7 +1959,7 @@ export function createCompaction(ports: CompactionPorts) {
     takeReAskedQuestionForAnswer(key);
     // A person wrote — the record is gone, so nothing is closed as «not answered».
     notePersonActivity(key);
-    const outcome = await deliverLabel(key, label, messageContext);
+    const outcome = await deliverLabel(key, label, false, messageContext);
     if (outcome === 'noSession') {
       const isPutBack = await returnReAskedQuestionAfterTap(key, reAsked, reAsked.messageId ?? reAsked.predecessorMessageId);
       if (isPutBack) await finishReAskAfterNumberFoundNoSession(key, reAsked);

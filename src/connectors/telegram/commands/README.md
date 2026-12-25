@@ -361,7 +361,8 @@ the topic. The pieces:
   set-aside look; the last one sends ONE late-answer message (`buildLateAnswerPrompt`, listing the answers from `lateFromIndex` on) through
   `deliverLateAnswerPrompt` (`bot.ts`: buffered behind a start, waking a sleeping conversation, or written to the live session — NOT through the free-text
   route of a waiting question, so it never cancels one the agent asks next), and only once it reached a session is the record over (its message closes with
-  the answer, its pin goes); a conversation with no session leaves it open. A topic member's answer says who gave it INSIDE the `Answer:` line
+  the answer, its pin goes); a conversation with no session leaves it open — then a tap lost nothing, its buttons are there,
+  while the words of a reply are lost and the wake's notice says so (`isTapped`, handed down to `wakeSleepingSessionForPrompt`). A topic member's answer says who gave it INSIDE the `Answer:` line
   (`getAnswerWithAttribution`, as the answer to a waiting question does) — never as an author mark ahead of the message, which would end at the
   bot's own `[Late answer …]` header. Each answer is meant for the question it was tapped or replied to on (`LateAnswerTarget`: record, question
   index, message): checked again inside the lifecycle queue, so a double tap on a call with several questions answers the first once and the

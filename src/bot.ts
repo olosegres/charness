@@ -7104,7 +7104,7 @@ async function forwardPromptToAgent(
       // so the caller closes what it opened for the prompt.
       reroute.delivery = await waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, bufferedText, onBufferedSettled, bufferedOptions));
     },
-    wake: () => wakeSleepingSessionForPrompt(key, undefined, isPersonInput ? 'person' : 'bot'),
+    wake: () => wakeSleepingSessionForPrompt(key, undefined, isPersonInput ? 'person' : 'bot', isPersonInput && options.isTapped !== true),
     forward: async () => {
       await forwardPromptToLiveAgent(key, getThreadAdapter(key), text, sentAtMs, options);
       return 'forwarded';
@@ -7126,6 +7126,8 @@ interface PromptForwardOptions {
    * agent, and a write that fails is told in the topic. Every other prompt waits for it.
    */
   isPersonInput?: boolean;
+  /** The label of a button a person tapped, which stays when no session takes it: a wake that fails lost no message (`wakeSleepingSessionForPrompt`). */
+  isTapped?: boolean;
   /** Its mid-turn answer is watched (`PromptDeliveryOptions.isMidTurnAnswerWatched`, decided at the person's write). */
   isMidTurnAnswerWatched?: boolean;
   isRecoveryReplay?: boolean;
@@ -7632,7 +7634,7 @@ const {
   getThreadAdapter,
   // An answer to the agent's own question is never a request (S7), even delivered as a prompt.
   // The label of a re-asked question reaches the agent as a prompt; a topic member's carries their mark, the operator's stays bare.
-  deliverLabel: (key, label, messageContext) => withThreadLocale(key, () => deliverActivePrompt(key, getThreadAdapter(key), label, null, undefined, messageContext)),
+  deliverLabel: (key, label, isTapped, messageContext) => withThreadLocale(key, () => deliverActivePrompt(key, getThreadAdapter(key), label, null, undefined, messageContext, { isTapped })),
   // The tap on a re-asked question: a wake that fails gives its buttons back, so no message is lost.
   resumeSleepingSessionForPrompt: async (key) => (await wakeSleepingSessionForPrompt(key, undefined, 'person', false)).isAwake,
   checkIsStarting: (key) => startupPromptBuffer.checkIsStarting(keyToString(key)),
@@ -7672,7 +7674,7 @@ const {
   unpinMessage: unpinMessageQuiet,
   pinMessageSilently: (key, messageId) => pinMessageQuiet(key, messageId, { disableNotification: true }),
   sendQuestionMessage,
-  deliverLateAnswer: (key, text) => withThreadLocale(key, () => deliverLateAnswerPrompt(key, text)),
+  deliverLateAnswer: (key, text, isTapped) => withThreadLocale(key, () => deliverLateAnswerPrompt(key, text, isTapped)),
   markNeedsNewMessage,
   // The topic's own choice (`/question_wait`), else the instance value `settings.json` holds (`questionWait`), else the default.
   getQuestionWaitChoice: (key) => resolveQuestionWait(state.getQuestionWaitOverride(key), readInstanceQuestionWait() ?? undefined),
@@ -15400,8 +15402,9 @@ async function deliverActivePrompt(
   /**
    * `replyToMessageId`: the message the text is genuinely a reply to (`getTelegramReplyTargetId`), `null` for none; a voice note's is
    * in `message` alone. `message`: the message of a person's own words. `isStartText`: typed with a command that starts an agent.
+   * `isTapped`: the label of a tapped button, which comes back when no session takes it.
    */
-  options: { replyToMessageId?: number | null; message?: PersonMessage; isStartText?: boolean } = {},
+  options: { replyToMessageId?: number | null; message?: PersonMessage; isStartText?: boolean; isTapped?: boolean } = {},
 ): Promise<LatePromptOutcome | null> {
   // A FORWARDED message is content, never control input: it answers no question and purges no context, whatever its words are.
   // A topic member's words are not the operator's either — but a bare option number of theirs DOES answer the agent's question
@@ -15496,7 +15499,7 @@ async function deliverActivePrompt(
     adapter.sendSignal(key, 'SIGINT');
     await replyToThread(key, t('agent.question_cancelled_for_prompt'));
   }
-  return deliverPromptByState(key, text, intake, sentAtMs, messageContext);
+  return deliverPromptByState(key, text, intake, sentAtMs, messageContext, options.isTapped);
 }
 
 /**
@@ -15504,7 +15507,8 @@ async function deliverActivePrompt(
  * late answer (the end of {@link deliverActivePrompt} and {@link deliverPromptDuringStartup}): open the request the prompt belongs to
  * (none for `intake` null — an answer to the agent's own question is never a request), deliver it by the state of the session at the
  * write ({@link deliverPersonPromptAtWrite}), and settle the request. It touches no pending question and no wedged turn: that is the
- * caller's.
+ * caller's. `isTapped`: a tapped button gave the text, so a conversation that does not come up lost nothing (the button stays). It is said
+ * by the caller, not read off `intake`: an answer that was typed or spoken opens no request either, and that one is lost.
  */
 async function deliverPromptByState(
   key: SessionKey,
@@ -15512,13 +15516,14 @@ async function deliverPromptByState(
   intake: TopicRequestIntake | null,
   sentAtMs?: number,
   messageContext?: MessageContext,
+  isTapped = false,
 ): Promise<LatePromptOutcome> {
   // The request (S7) is opened AFTER the user takeover cancelled an armed limit
   // wait (the handlers' `cancelApiRetry`) and before the forward, so its id is
   // durable by the time the agent reads it.
   // A person's prompt that opens a request starts a turn that may carry the accounts note; the answer to the agent's own question
   // (`intake` null) is bookkeeping and never does.
-  return deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null }));
+  return deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null, isTapped }));
 }
 
 /**
@@ -15587,9 +15592,9 @@ function checkIsPersonPromptRefused(key: SessionKey, requestId: string | null): 
 function deliverPersonPromptAtWrite(
   key: SessionKey,
   text: string,
-  options: { opening: TopicRequestOpening; sentAtMs?: number; messageContext?: MessageContext; isAccountsNoteCarrier: boolean },
+  options: { opening: TopicRequestOpening; sentAtMs?: number; messageContext?: MessageContext; isAccountsNoteCarrier: boolean; isTapped?: boolean },
 ): Promise<LatePromptOutcome> {
-  const { opening, sentAtMs, messageContext, isAccountsNoteCarrier } = options;
+  const { opening, sentAtMs, messageContext, isAccountsNoteCarrier, isTapped = false } = options;
   const { header: requestHeader, requestId } = opening;
   // Decided once, here, where the request is known; the buffered and the forwarded paths carry it.
   const isMidTurnAnswerWatched = checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId }, state.getDisplayPrefs(key).view);
@@ -15606,8 +15611,8 @@ function deliverPersonPromptAtWrite(
       const bufferedText = `${requestHeader}${getPromptWithThreadMessageContext(key, text, messageContext)}`;
       await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, requestId), { isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier });
     },
-    wake: () => wakeSleepingSessionForPrompt(key),
-    forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier }),
+    wake: () => wakeSleepingSessionForPrompt(key, undefined, 'person', !isTapped),
+    forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, isTapped }),
     reportNoSession: async (isAlreadyTold) => {
       if (!isAlreadyTold) await replyToThread(key, t('agent.no_session'));
     },
@@ -15661,15 +15666,15 @@ const personDropsBeingTold = new Set<string>();
  * waiting on NOW (that one is a different question, and the owner has not answered it): it never cancels it and never aborts a
  * wedged turn. It cancels an armed usage-limit wait first, as typed text does. It carries no message context: the text is the bot's
  * block, and a topic member's answer says who gave it inside the answer itself (an author mark ahead of it would end at the block's
- * own header).
+ * own header). `isTapped`: a button gave it ({@link deliverPromptByState}).
  */
-async function deliverLateAnswerPrompt(key: SessionKey, text: string): Promise<LatePromptOutcome> {
+async function deliverLateAnswerPrompt(key: SessionKey, text: string, isTapped: boolean): Promise<LatePromptOutcome> {
   // The owner took over, like with any message they type: an armed usage-limit wait is over (the answer is not written INTO it, and its
   // own «continue» nudge would come on top of the answer later).
   cancelApiRetry(key);
   noteThreadActivity(key);
   notePersonClock(key);
-  return deliverPromptByState(key, text, null);
+  return deliverPromptByState(key, text, null, undefined, undefined, isTapped);
 }
 
 /** Does a question of the agent wait: on screen, or in line behind a tool server's request? */

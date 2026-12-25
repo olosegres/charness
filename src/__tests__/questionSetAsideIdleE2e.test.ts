@@ -12,6 +12,8 @@
  *     a set-aside record
  *   → the next idle window, with nothing waiting any more: the conversation is compacted and stopped as any quiet one is, and the
  *     question stays open and pinned through it
+ *   → a tap on that question's button while Claude does not start: the topic says why, never that a message was lost — the question keeps
+ *     its buttons, so there is nothing to send again (TGC-99)
  *   → a tap on that question's button wakes the sleeping conversation and the late answer reaches the resumed process
  *
  * The other choice — «Wait for my answer», where the idle fire keeps rejecting, compacting and asking again — is
@@ -77,6 +79,10 @@ const idleTimeoutMs = 90 * 1000;
 const clearlyBeforeTheWaitMs = 5 * 60 * 1000;
 /** The line the bot logs once the idle fire has stopped the agent's process (the conversation then sleeps). */
 const idleStopLine = 'process stopped; the session sleeps';
+const claudeLabel = 'Claude Code (stream)';
+/** The reason of a failed start, up to the error itself. */
+const claudeNotStartedText = enDict['agent.start_failed'].replace('{label}', claudeLabel).replace('{error}', '').trim();
+const messageLostLine = enDict['agent.queued_prompt_dropped'].replace('{label}', claudeLabel);
 const answeredNote = (answer: string): string => enDict['agent.question_answered_note'].replace('{answer}', answer);
 const topicKey = keyToString(makeTelegramKey(group.id, topicThreadId));
 
@@ -228,6 +234,22 @@ describe('The idle mark sets a waiting question aside instead of compacting, end
     assert.deepEqual(getSetAsideRecords(), [record], 'the record is the one it was');
     assertShownAsSetAside(fakeTelegram, topic, question, record, firstAskedQuestion, 2);
     assert.ok(topic.listMessages().every((message) => !topic.getKeyboardData(message).flat().some((data) => data.startsWith('reask_'))), 'and the stop asked nothing again');
+  });
+
+  it('a tap on the question\'s button while Claude does not start says why, not that a message was lost: the question stays open with its buttons', async () => {
+    const claudeBin = path.join(getLayout().binDir, 'claude');
+    fs.writeFileSync(claudeBin, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    try {
+      assert.equal(await topic.tapAndAwaitAnswer(question, `qs_${record.id}_0`), fakeAskQuestion.shortOptionLabel);
+      await getCharness().waitFor('the failed start to be told', agentStartTimeoutMs, () => topic.listMessages().some((message) => message.text.includes(claudeNotStartedText)));
+      // A command's reply is behind whatever the failed wake had to say.
+      await topic.sendAndAwaitReply('/version', 'Charness');
+    } finally {
+      writeFakeClaudeLauncher(getLayout(), null);
+    }
+    assert.deepEqual(topic.listMessages().filter((message) => message.text.includes(messageLostLine)).map((message) => message.text), [], 'nothing was lost, so nothing asks to send it again');
+    assert.deepEqual(getSetAsideRecords(), [record], 'the question is still open');
+    assertShownAsSetAside(fakeTelegram, topic, question, record, firstAskedQuestion, 2);
   });
 
   it('a tap on the question\'s button wakes the sleeping conversation: the late answer reaches the RESUMED process', async () => {

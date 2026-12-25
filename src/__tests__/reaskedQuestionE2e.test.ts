@@ -420,6 +420,8 @@ describe('A pending question the idle compaction re-asks, end to end: built char
       assert.ok(!lines.includes(enDict['agent.no_session']), 'no generic "No agent running" beside the reason');
       assert.ok(!lines[0].includes(enDict['agent.resume_failed_fresh']), `no "a fresh session was started" for a start that failed: ${lines[0]}`);
       assert.match(lines[0], /refused to start/, 'the CLI\'s own words');
+      const messageLostLine = enDict['agent.queued_prompt_dropped'].replace('{label}', 'Claude Code (stream)');
+      assert.ok(!lines[0].includes(messageLostLine), `a tap lost nothing, its buttons stay: ${lines[0]}`);
       assert.deepEqual(getAgentPrompts(fakeAskQuestion.shortOptionLabel).slice(tap.labelPromptsBefore), [], 'the label reached no agent');
       // The start attempts show their own loader and switch it off when they fail; a forward after the failure would
       // set the topic to "working" (a typing action right after the line) for text the adapter then drops.

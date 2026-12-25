@@ -62,8 +62,8 @@ interface Harness {
   savedPending: PendingQuestionState[];
   markedNewMessage: number[];
   state: { sequence: number; takeSequence: () => Promise<number> };
-  /** The late-answer messages delivered to the agent, with the context they carried. */
-  delivered: Array<{ text: string }>;
+  /** The late-answer messages delivered to the agent, each with whether a tapped button gave it. */
+  delivered: Array<{ text: string; isTapped: boolean }>;
   /** What the topic was told (a notice, a reply). */
   replies: string[];
   /** How many times the server was asked what it holds, and which question it was asked about. */
@@ -188,8 +188,8 @@ function createHarness(options: {
       sentQuestions.push({ question, keyboard, messageId: nextPostedMessageId });
       return nextPostedMessageId;
     },
-    deliverLateAnswer: async (_key, text) => {
-      delivered.push({ text });
+    deliverLateAnswer: async (_key, text, isTapped) => {
+      delivered.push({ text, isTapped });
       return options.deliverLateAnswer ? options.deliverLateAnswer() : 'forwarded';
     },
     postQuestionAnew: (_key, questionData) => { postedAnew.push(questionData); },
@@ -1035,6 +1035,7 @@ describe('a late answer by reply', () => {
     assert.equal(harness.delivered.length, 1);
     assert.match(harness.delivered[0].text, /^\[Late answer to your question asked [\d: -]+, set aside [\d: -]+\]\nQuestion: Push the fix to main now, or wait for the review\?\nAnswer: Wait, the review comes first\n/);
     assert.ok(!harness.delivered[0].text.includes('answered by'), 'the operator\'s answer is not attributed to anybody else');
+    assert.equal(harness.delivered[0].isTapped, false, 'typed: an agent that does not start loses the text, and the topic says so (TGC-99)');
     assert.deepEqual(harness.closes, [{ messageId: 500, ending: { answer: 'Wait, the review comes first' } }]);
     assert.deepEqual(harness.unpins, [500]);
     assert.deepEqual(harness.savedRecords.get(keyString), [], 'the record is over');
@@ -1226,7 +1227,7 @@ describe('a late answer to a call with several questions', () => {
 
   it('two taps made at once on the first question answer it ONCE: the second finds the record moved on and is never given to the next question', async () => {
     const harness = createHarness({ existingRecords: [twoQuestionRecord()] });
-    const tap = { target: { recordId: '1', questionIndex: 0, messageId: 500 }, answer: ['Push now'] };
+    const tap = { target: { recordId: '1', questionIndex: 0, messageId: 500 }, answer: ['Push now'], isTapped: true };
 
     const outcomes = await Promise.all([harness.setAside.giveSetAsideAnswer(key, tap), harness.setAside.giveSetAsideAnswer(key, tap)]);
 
@@ -1254,10 +1255,10 @@ describe('a late answer to a call with several questions', () => {
   it('an answer meant for a question that is no longer the open one — a tap on the first question\'s message after the record moved to the second — is gone', async () => {
     const harness = createHarness({ existingRecords: [twoQuestionRecord({ answers: [['Push now'], null], messageId: 901 })] });
 
-    const staleTap = await harness.setAside.giveSetAsideAnswer(key, { target: { recordId: '1', questionIndex: 0, messageId: 500 }, answer: ['Wait for the review'] });
+    const staleTap = await harness.setAside.giveSetAsideAnswer(key, { target: { recordId: '1', questionIndex: 0, messageId: 500 }, answer: ['Wait for the review'], isTapped: true });
     assert.equal(staleTap.outcome, 'gone');
 
-    const wrongMessage = await harness.setAside.giveSetAsideAnswer(key, { target: { recordId: '1', questionIndex: 1, messageId: 500 }, answer: ['README'] });
+    const wrongMessage = await harness.setAside.giveSetAsideAnswer(key, { target: { recordId: '1', questionIndex: 1, messageId: 500 }, answer: ['README'], isTapped: true });
     assert.equal(wrongMessage.outcome, 'gone', 'the right question on a message that is not the record\'s');
     assert.deepEqual(harness.delivered, []);
   });

@@ -368,7 +368,7 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     // The helper opens the request first and routes the write after it, by what the session is then.
     assert.match(
       getBody('async function deliverPromptByState(', 'function deliverPersonPromptAtWrite('),
-      /return deliverPersonPromptInRequest\(key, text, intake, messageContext, \(opening\) => deliverPersonPromptAtWrite\(key, text, \{ opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null \}\)\);/,
+      /return deliverPersonPromptInRequest\(key, text, intake, messageContext, \(opening\) => deliverPersonPromptAtWrite\(key, text, \{ opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null, isTapped \}\)\);/,
     );
     assert.match(
       getBody('async function deliverPersonPromptInRequest(', 'function deliverPersonPromptAtWrite('),
@@ -391,11 +391,11 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     assert.ok(atWrite.includes('checkIsSessionActive: () => checkIsAcceptingInput(key),'), 'the adapter the topic runs NOW (`checkIsAcceptingInput` reads it at the call)');
     assert.ok(atWrite.includes('const bufferedText = `${requestHeader}${getPromptWithThreadMessageContext(key, text, messageContext)}`;'), 'buffered with its header and context folded in');
     assert.ok(atWrite.includes('await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, requestId), { isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier });'), 'a dropped one is told about and closes its request');
-    assert.ok(atWrite.includes('forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier }),'), 'the forward\'s own outcome is the answer');
+    assert.ok(atWrite.includes('forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, isTapped }),'), 'the forward\'s own outcome is the answer');
     // The mid-turn answer watch is decided here, where the request is known, and both paths carry the one decision.
     assert.ok(atWrite.includes('const isMidTurnAnswerWatched = checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId }, state.getDisplayPrefs(key).view);'));
     assert.match(atWrite, /reportNoSession: async \(isAlreadyTold\) => \{\n\s*if \(!isAlreadyTold\) await replyToThread\(key, t\('agent\.no_session'\)\);\n\s*\},/, 'the topic is told once; the request is settled by the caller, for the wake and the forward alike');
-    assert.ok(atWrite.includes('wake: () => wakeSleepingSessionForPrompt(key),'), 'the wake says whether its start already posted why it failed');
+    assert.ok(atWrite.includes("wake: () => wakeSleepingSessionForPrompt(key, undefined, 'person', !isTapped),"), 'the wake says whether its start already posted why it failed');
     assert.doesNotMatch(atWrite, /closeRequest|trackTopicRequestTurn|settleTopicRequestAfterDelivery/, 'the request is closed or tracked in one place');
     // The free text that cancels a pending question is written the same way: the SIGINT ended the turn, and a per-turn stop may follow.
     const cancel = getBody('async function cancelPendingQuestionAndForward(', 'async function applyQuestionAnswer(');
@@ -743,6 +743,11 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(wake, /const isMessageLost = isMessage && !ensured\.ok && ensured\.reason === 'start-failed';/);
     assert.match(wake, /const notice = \[ensured\.message, isMessageLost \? t\('agent\.queued_prompt_dropped', \{ label: getThreadAdapter\(key\)\.label \}\) : ''\]\.filter\(Boolean\)\.join\('\\n'\);\n\s*if \(notice\) await sendNotice\(notice\);/, 'one message: an album sends only its first');
     assert.match(botSource, /resumeSleepingSessionForPrompt: async \(key\) => \(await wakeSleepingSessionForPrompt\(key, undefined, 'person', false\)\)\.isAwake,/, 'the tap on a re-asked question');
+    // A tap that reaches the wake later — on a set-aside question, or on a re-asked one whose session was stopped meanwhile — is none either:
+    // the way down carries it, to the wake after an adopt replay too, since the buttons come back there as well.
+    assert.match(botSource, /deliverLateAnswer: \(key, text, isTapped\) => withThreadLocale\(key, \(\) => deliverLateAnswerPrompt\(key, text, isTapped\)\),/);
+    assert.match(getBody('function deliverPersonPromptAtWrite(', 'function createPersonBufferedSettle('), /forward: \(\) => forwardPromptToAgent\(.*\bisTapped \}\),/);
+    assert.match(getBody('async function forwardPromptToAgent(', 'interface PromptForwardOptions'), /wake: \(\) => wakeSleepingSessionForPrompt\(key, undefined, isPersonInput \? 'person' : 'bot', isPersonInput && options\.isTapped !== true\),/);
   });
 
   it('every command that ends or replaces the conversation closes its requests and tells a person whose words the agent never read — read off the live process before the command stops or replaces it; an interrupt closes silently; each person is told once (review 25 #3, review 26 #1, #2)', () => {

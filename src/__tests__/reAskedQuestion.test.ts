@@ -89,6 +89,8 @@ class StubAdapter extends EventEmitter implements AgentAdapter {
 
 interface PendingDelivery {
   label: string;
+  /** A tapped button gave it (its buttons come back when no session takes it), not a typed number. */
+  isTapped: boolean;
   /** Who chose it when that is not the operator (the author mark and the sender), as the bot handed it on. */
   messageContext?: MessageContext;
   settle: (outcome: LatePromptOutcome | null) => void;
@@ -220,7 +222,7 @@ describe('the question the idle compaction asked again, through the compaction m
       checkIsPutToSleep: () => false,
       resumeSleepingSessionForCompaction: async () => false,
       getThreadAdapter: () => adapter,
-      deliverLabel: (_key, label, messageContext) => new Promise((resolve) => { deliveries.push({ label, messageContext, settle: resolve }); }),
+      deliverLabel: (_key, label, isTapped, messageContext) => new Promise((resolve) => { deliveries.push({ label, isTapped, messageContext, settle: resolve }); }),
       resumeSleepingSessionForPrompt: async () => canWakeConversation,
       checkIsStarting: () => false,
       closeOrphanQuestionMessage: async (_key, messageId, text) => {
@@ -296,6 +298,7 @@ describe('the question the idle compaction asked again, through the compaction m
       const handled = compaction.answerReAskedQuestionByNumber(key, '2');
       await waitForDelivery(1);
       assert.equal(deliveries[0].messageContext, undefined);
+      assert.equal(deliveries[0].isTapped, false, 'typed: an agent that does not start loses it, and the topic says so (TGC-99)');
       reAskSendGate.resolve();
       await idleFireFinished.promise;
       deliveries[0].settle('forwarded');
@@ -355,6 +358,7 @@ describe('the question the idle compaction asked again, through the compaction m
       const tap = tapReAskedButton(copyMessageId, 0);
       await waitForDelivery(2);
       assert.equal(deliveries[1].label, 'Short', 'the question is open again: its button delivers its label');
+      assert.equal(deliveries[1].isTapped, true, 'as a tap: an agent that does not start loses nothing, the buttons come back (TGC-99)');
       deliveries[1].settle('forwarded');
       await tap;
       assert.deepEqual(closedQuestionMessages.at(-1), { messageId: copyMessageId, closing: { answer: 'Short' } });
