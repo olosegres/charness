@@ -2192,6 +2192,8 @@ function tellUnsentTexts(key: SessionKey): void {
   for (const text of shownAnswers.takeUnsentTexts(key)) {
     markNeedsNewMessage(key);
     void getOutboundFor(key).deliver(key, { text }, { isComplete: true });
+    // What parts it from the agent's next words (a tool it called) was told to the bot before, and only to it.
+    markNeedsNewMessage(key);
   }
 }
 

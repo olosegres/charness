@@ -322,16 +322,17 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
   ]) {
     it(`the bot is ${way} while Telegram takes no message of an answer (429): after the restart the topic shows all of it, once and in order`, async () => {
       const cases = topics.map(({ spec, label, isPerTurn }) => ({
-        spec, label, isPerTurn, driver: new TopicDriver(fakeTelegram, getCharness, spec.threadId, agentStartTimeoutMs), texts: [`${label} one.`, `${label} two.`, `${label} three.`],
+        spec, label, isPerTurn, driver: new TopicDriver(fakeTelegram, getCharness, spec.threadId, agentStartTimeoutMs), texts: [`${label} one.`, `${label} two.`, `${label} three.`, `${label} four.`],
       }));
       const listShown = (label: string, driver: TopicDriver): string[] => driver.listMessages().map((message) => message.text).filter((text) => text.startsWith(label));
       for (const { spec, driver, isPerTurn } of cases) await startAgentIn(spec, driver, isPerTurn);
+      // The last text comes after the pause, for the next bot: the tool before it, which parts it from the third, was heard by this one.
       // Only the first text is refused: those behind it must not stand before it.
       const checkIsFirstText = (payload: Record<string, unknown>, text: string): boolean => String(payload.text).includes(text);
       fakeTelegram.tooManyRequests = { retryAfterSec: 0.3, isMatch: (payload) => cases.some(({ texts }) => checkIsFirstText(payload, texts[0])) };
       for (const { spec, texts } of cases) {
         fakeTelegram.pushOperatorMessage(spec.threadId, `go on ${getFakeTurnStepsToken([
-          { text: texts[0] }, { tool: 'Read' }, { text: texts[1] }, { tool: 'Read' }, { text: texts[2] }, { pauseMs: 6_000 },
+          { text: texts[0] }, { tool: 'Read' }, { text: texts[1] }, { tool: 'Read' }, { text: texts[2] }, { tool: 'Read' }, { pauseMs: 6_000 }, { text: texts[3] },
         ])}`);
       }
       for (const { texts } of cases) {
