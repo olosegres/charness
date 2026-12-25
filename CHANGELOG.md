@@ -24,7 +24,7 @@
 
 **`/effort` in a topic now names the level you will get first, and then the one still running.** «xhigh (medium from the next start) — as in General» read as if xhigh were General's. Now it says «medium — as in General (from the next start; still xhigh now)».
 
-**The Russian texts of `/login` and `/limits` now say «ты», and the German ones «Themen», like the rest of the bot.**
+**The Russian texts of `/login`, `/limits`, `/accounts` and the first setup now say «ты», and the German ones «Themen», like the rest of the bot.**
 
 **A message sent right after the server of an extra OpenCode account crashed is no longer lost.** For up to two seconds the bot did not notice the crash: the message went to the dead server, and the error named the address of another one. Now the message waits until the server is back, and an error names the right address.
 
