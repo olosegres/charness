@@ -6,7 +6,7 @@
 
 **A topic can now work in the folder that holds all your projects.** The folder list of `/bind` and `/topic` has a button for it, named after the folder with «(root)», and `/bind .` does the same. An agent there can read and change every project, also the ones other topics work on, so the message that confirms the folder says so.
 
-**A button under a very old message no longer acts on General.** When Telegram no longer hands a message over, it does not say which topic the tapped button is in, and the bot took it for General: it could bind General to another folder, start an agent there or answer the question its agent had open. Now the bot answers that the message is too old and does nothing else, except under the update and sign-in notices, whose buttons still work.
+**A button under a very old message no longer acts on General.** When Telegram no longer hands a message over, it does not say which topic the tapped button is in, and the bot took it for General: it could bind General to another folder, start an agent there or answer the question its agent had open. Now the bot answers that the message is too old and does nothing else, except under the update notices and the private message about a signed-out account, whose buttons still work.
 
 **`/login` now works in a topic on OpenCode.** It was sent to the model as an ordinary message; the sign-in was only reachable through `/accounts`. Now it opens the sign-in menu of the account the topic runs on. Finishing a sign-in by link or code, or giving a named login a new key, restarts that OpenCode server and cuts the turns running on it.
 
