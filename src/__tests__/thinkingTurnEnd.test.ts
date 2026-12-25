@@ -4,7 +4,7 @@
  *
  * What the topic shows at a normal turn's end is the flows' part: `midTurnAnswerReminderE2e.test.ts` and
  * `midTurnAnswerReminderOpenCodeE2e.test.ts` › the steps about the thinking line. Here are the ends no flow plays: an interrupt the
- * CLI answers with no `result`, a turn the busy watchdog clears, a sub-agent's idle, and the order of a thought and the question after it. The mode × phase matrix is `thinkingRender.test.ts`.
+ * CLI answers with no `result`, a turn the busy watchdog clears, a sub-agent's idle, and the order of a thought and the question or the tool after it. The mode × phase matrix is `thinkingRender.test.ts`.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -102,6 +102,26 @@ describe('json-stream adapter — an ended turn ends its thinking line', () => {
     });
     t.mock.timers.tick(10_000);
     assert.deepEqual(phases, ['done', 'question']);
+  });
+
+  it('a tool call ends the thought before it, so the seconds of the thought are not those of the tool', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    const { adapter, session, phases } = createReasoningTurn();
+    const durations: Array<number | undefined> = [];
+    adapter.on('thinking', (_key: SessionKey, payload: ThinkingEvent) => { if (payload.phase === 'done') durations.push(payload.durationMs); });
+    adapter.on('status', () => phases.push('status'));
+    t.mock.timers.tick(2_000);
+    feedFrame(adapter, session, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_bash', name: 'Bash', input: {} }] }, parent_tool_use_id: null });
+    t.mock.timers.tick(600_000);
+    feedFrame(adapter, session, { type: 'result', subtype: 'success', is_error: false, result: '' });
+    assert.deepEqual(phases, ['live', 'done', 'status', 'turnEnd']);
+    assert.deepEqual(durations, [2_000]);
+  });
+
+  it('a sub-agent\'s tool call does not end the agent\'s own thought', () => {
+    const { adapter, session, phases } = createReasoningTurn();
+    feedFrame(adapter, session, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_bash', name: 'Bash', input: {} }] }, parent_tool_use_id: 'toolu_agent' });
+    assert.deepEqual(phases, []);
   });
 
   it('a turn the busy watchdog clears', () => {

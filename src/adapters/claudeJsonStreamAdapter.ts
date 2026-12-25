@@ -2410,6 +2410,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // channel); guard defensively.
     if (action.tool === 'AskUserQuestion') return;
     if (action.isSubagent) return; // the sub-agent line shows it (`subagentActive`)
+    // A thought ends where its tool starts: its seconds are not those of the tool.
+    this.finishReasoning(session);
     session.toolNamesById.set(action.toolUseId, action.tool);
     // Track it as in flight until its tool_result returns — a busy session with
     // an outstanding tool (e.g. a long silent Bash) must NOT trip the idle
