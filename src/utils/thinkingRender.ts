@@ -27,8 +27,9 @@ import type { DisplayVerbosityMode, ThinkingPhase } from '../types';
  *   reasoning.
  * - `collapseToDuration`— replace the body with the collapsed
  *   "💭 thought for {N}s" line and persist (clear the tracked id). `short` done.
- * - `keep`              — leave the message exactly as-is and persist (clear the
- *   tracked id so the next response starts a fresh message). `full` done.
+ * - `settleDetailed`    — put the same line in place of the live indicator, above
+ *   the full reasoning, and persist: the kept message must not look like a thought
+ *   that still runs. `full` done.
  * - `holdForAnswer`     — leave the message as-is but KEEP tracking its id, so
  *   the answer-start trigger can delete it. `minimal` done — the live indicator
  *   stays until the answer begins, or the turn ends without one.
@@ -41,7 +42,7 @@ export type ThinkingMessageAction =
   | 'editLiveLabel'
   | 'editLiveDetailed'
   | 'collapseToDuration'
-  | 'keep'
+  | 'settleDetailed'
   | 'holdForAnswer'
   | 'delete'
   | 'noop';
@@ -53,7 +54,7 @@ export type ThinkingMessageAction =
  * Matrix:
  * ```
  *            phase=live          phase=done            phase=turnEnd
- * full       editLiveDetailed    keep                  noop
+ * full       editLiveDetailed    settleDetailed        noop
  * short      editLiveLabel       collapseToDuration    noop
  * minimal    editLiveLabel       holdForAnswer         delete
  * ```
@@ -71,7 +72,22 @@ export function getThinkingEventAction(mode: DisplayVerbosityMode, phase: Thinki
   // phase === 'done'
   if (mode === 'short') return 'collapseToDuration';
   if (mode === 'minimal') return 'holdForAnswer';
-  return 'keep';
+  return 'settleDetailed';
+}
+
+/** @description A thinking frame that waits to be sent; `isFinal`: what the topic keeps of a thought that ended. */
+export interface ThinkingQueueFrame<Frame> {
+  frame: Frame;
+  isFinal: boolean;
+}
+
+/**
+ * @description The waiting frames once `next` joins them: it takes the place of a live frame still waiting (only the newest state of the
+ * running thought matters), never that of a thought that ended — its line stays in the topic, so a next thought must not overwrite it.
+ */
+export function getThinkingQueueWithFrame<Frame>(waiting: readonly ThinkingQueueFrame<Frame>[], next: ThinkingQueueFrame<Frame>): ThinkingQueueFrame<Frame>[] {
+  const isLiveFrameWaiting = waiting.length > 0 && !waiting[waiting.length - 1].isFinal;
+  return [...(isLiveFrameWaiting ? waiting.slice(0, -1) : waiting), next];
 }
 
 /**

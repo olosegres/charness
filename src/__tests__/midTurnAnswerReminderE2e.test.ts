@@ -26,6 +26,7 @@
  *     the topic's settings keep stay
  *   → a turn that thinks and asks at once: no «•••» line ever appears under the question; the «thought for» line the settings keep stands
  *     above it and outlives it
+ *   → a turn that thinks twice under `/thinking full`: both thoughts stay, neither headed by the «•••» of work in progress
  *
  * The reminder is read where the agent reads it: the fake's log of the prompts it was written. Nothing leaves the machine.
  * The branches the flow cannot reach — an interrupted or failed turn, a message that opened the turn instead of joining it, the OpenCode
@@ -369,5 +370,17 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
     assert.ok(topic.listMessages().some((message) => message.message_id === thoughtLine.message_id), 'the thought is still there');
     assert.ok(turnMessages.some((message) => message.text.includes('Bash') && message.text.includes('done')), `the tool's output is still there: ${JSON.stringify(turnMessages.map((message) => message.text))}`);
     await topic.sendAndAwaitReply('/tool_results minimal', '✅ Tool-results mode: minimal');
+  });
+
+  it('the thoughts `/thinking full` keeps stay whole, and none is headed as if the agent still thought', async () => {
+    const settingsReply = await topic.sendAndAwaitReply('/thinking full', '✅ Thinking mode: full');
+    const thoughts = ['First I look at the list.', 'Then I look at the end.'];
+    const endedTurnsBefore = startStepsTurn('STEP-13', [{ thinking: thoughts[0] }, { pauseMs: textPartsGapMs }, { text: 'Looked.' }, { thinking: thoughts[1] }, { pauseMs: textPartsGapMs }, { endingMessages: ['Done.'] }]);
+    await waitForTurnEnd('STEP-13', endedTurnsBefore);
+    await topic.waitForNoMessage('the thinking header to go', (message) => message.text.startsWith(thinkingLine));
+    const shownThoughts = topic.listMessages().filter((message) => message.message_id > settingsReply.message_id && thoughts.some((thought) => message.text.includes(thought)));
+    assert.deepEqual(shownThoughts.map((message) => message.text.split('\n').at(-1)), thoughts, 'each thought in a message of its own');
+    for (const message of shownThoughts) assert.match(message.text.split('\n')[0], thoughtForLineRe);
+    await topic.sendAndAwaitReply('/thinking minimal', '✅ Thinking mode: minimal');
   });
 });

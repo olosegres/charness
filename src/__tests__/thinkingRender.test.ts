@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import {
   getThinkingEventAction,
   getThinkingAnswerStartAction,
+  getThinkingQueueWithFrame,
   formatThinkingDurationSeconds,
   parseThinkingDurationSeconds,
 } from '../utils/thinkingRender';
@@ -24,8 +25,8 @@ describe('getThinkingEventAction — mode × phase matrix', () => {
   it('full/live → editLiveDetailed (full reasoning text appended)', () => {
     assert.equal(getThinkingEventAction('full', 'live'), 'editLiveDetailed');
   });
-  it('full/done → keep (message persists, id detaches)', () => {
-    assert.equal(getThinkingEventAction('full', 'done'), 'keep');
+  it('full/done → settleDetailed (the reasoning stays, under a line that says it is over)', () => {
+    assert.equal(getThinkingEventAction('full', 'done'), 'settleDetailed');
   });
 
   it('short/live → editLiveLabel (label only, no body)', () => {
@@ -40,7 +41,7 @@ describe('getThinkingEventAction — mode × phase matrix', () => {
   });
   it('minimal/done → holdForAnswer (indicator stays, id kept for answer-start delete)', () => {
     // CRITICAL: minimal+done must NOT collapse or detach — removal happens on
-    // the separate answer-start trigger. If this returned `keep`, the id would
+    // the separate answer-start trigger. If this were a final frame, the id would
     // detach and the answer-start delete could never find the message.
     assert.equal(getThinkingEventAction('minimal', 'done'), 'holdForAnswer');
   });
@@ -67,6 +68,21 @@ describe('getThinkingAnswerStartAction — only minimal removes the message', ()
       const action = getThinkingAnswerStartAction(mode);
       assert.equal(action === 'delete', mode === 'minimal', `mode=${mode}`);
     }
+  });
+});
+
+describe('getThinkingQueueWithFrame — what waits while a send is on its way', () => {
+  const live = (frame: string) => ({ frame, isFinal: false });
+  const final = (frame: string) => ({ frame, isFinal: true });
+
+  it('the newest frame of a running thought replaces the one that waits, its last frame too', () => {
+    assert.deepEqual(getThinkingQueueWithFrame([live('a')], live('ab')), [live('ab')]);
+    assert.deepEqual(getThinkingQueueWithFrame([live('a')], final('ab')), [final('ab')]);
+  });
+
+  it('a next thought never replaces what the topic keeps of the one before', () => {
+    assert.deepEqual(getThinkingQueueWithFrame([final('first')], live('second')), [final('first'), live('second')]);
+    assert.deepEqual(getThinkingQueueWithFrame([final('first'), live('second')], final('second')), [final('first'), final('second')]);
   });
 });
 

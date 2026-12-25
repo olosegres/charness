@@ -360,6 +360,8 @@ import { getTransientFrameIds, deleteTransientMessages, sweepTransientMessages, 
 import {
   getThinkingEventAction,
   getThinkingAnswerStartAction,
+  getThinkingQueueWithFrame,
+  type ThinkingQueueFrame,
   formatThinkingDurationSeconds,
 } from './utils/thinkingRender';
 import {
@@ -2078,20 +2080,12 @@ interface StatusCoalesceState {
  * {@link StatusCoalesceState} but for the dedicated thinking message id).
  */
 interface ThinkingCoalesceState {
-  /** Latest thinking frame not yet sent — its HTML and its plain twin as ONE value. `null` = nothing pending. */
-  pending: AgentFrame | null;
+  /** Frames not yet sent, oldest first: what the topic keeps of thoughts that ended, then at most one live frame of the running one. */
+  pending: ThinkingQueueFrame<AgentFrame>[];
   /** A `flushThinkingCoalescer` loop is currently running. */
   inFlight: boolean;
   /** Last frame that actually reached Telegram — skip an identical re-send. */
   lastSentHtml: string | null;
-  /**
-   * When `true`, the pending frame is the response's FINAL one (the short-mode
-   * "thought for {N}s" collapse). The flush loop edits it onto the SAME message,
-   * THEN detaches the tracked id (`finishThinkingMessage`) — doing the detach
-   * before the edit would make the collapse create a new message instead of
-   * replacing the live indicator in place.
-   */
-  detachAfterDrain: boolean;
 }
 
 const threadMessageStates = new Map<string, ThreadMessageState>();
@@ -3837,7 +3831,7 @@ function getThinkingCoalesceState(key: SessionKey): ThinkingCoalesceState {
   const k = keyToString(key);
   let s = thinkingCoalescers.get(k);
   if (!s) {
-    s = { pending: null, inFlight: false, lastSentHtml: null, detachAfterDrain: false };
+    s = { pending: [], inFlight: false, lastSentHtml: null };
     thinkingCoalescers.set(k, s);
   }
   return s;
@@ -3855,9 +3849,8 @@ function clearThinkingMessage(key: SessionKey): void {
   const s = getThreadMessageState(key);
   const coalescer = thinkingCoalescers.get(keyToString(key));
   if (coalescer) {
-    coalescer.pending = null;
+    coalescer.pending = [];
     coalescer.lastSentHtml = null;
-    coalescer.detachAfterDrain = false;
   }
   // Bump UNCONDITIONALLY (even with no id tracked): a `sendThinkingFrame` create
   // may be mid-`await` with its id not yet stored. The bump tells that in-flight
@@ -16478,17 +16471,13 @@ const thinkingDetailedHeaderHeadroom = 200;
 /**
  * @description Render the thinking-frame body for a mode×phase, ready to pass to
  * `renderAgentHtml`. Pure-ish (only reads i18n): the live label is identical in
- * all modes; `full` appends the accumulated reasoning text (tail-trimmed to
- * one message); `done` collapses to the "💭 thought for {N}s" line for `short`.
+ * all modes and gives way to the "💭 thought for {N}s" line once the thought is
+ * over; `full` appends the accumulated reasoning text (tail-trimmed to one message).
  */
 function buildThinkingFrameText(mode: DisplayVerbosityMode, payload: ThinkingEvent): string {
-  if (payload.phase === 'done') {
-    // Only `short` collapses to a duration line here; `full` keeps its last
-    // live body (the caller does not re-render on `keep`).
-    const seconds = formatThinkingDurationSeconds(payload.durationMs ?? 0);
-    return t('thinking.thoughtForSeconds', { seconds: seconds.toString() });
-  }
-  const header = t('thinking.live');
+  const header = payload.phase === 'done'
+    ? t('thinking.thoughtForSeconds', { seconds: formatThinkingDurationSeconds(payload.durationMs ?? 0).toString() })
+    : t('thinking.live');
   if (mode !== 'full' || !payload.text.trim()) return header;
   // Full mode: header + the accumulated reasoning. Keep the TAIL (the most
   // recent reasoning, what is "currently" streaming) when it overflows one
@@ -16506,7 +16495,7 @@ function buildThinkingFrameText(mode: DisplayVerbosityMode, payload: ThinkingEve
  *
  * - `editLiveLabel` / `editLiveDetailed` → coalesced live edit of one message.
  * - `collapseToDuration` → final edit to "💭 thought for {N}s", then persist.
- * - `keep` → leave the message as-is (full done), persist.
+ * - `settleDetailed` → the same line above the full reasoning (full done), then persist.
  * - `delete` → the turn ended with no answer text to take the held indicator's place: remove it.
  *
  * A turn's end takes the last tool's status line down too, in every mode and view: `/tool_results` keeps a tool's output as messages
@@ -16523,13 +16512,6 @@ function handleAgentThinking(key: SessionKey, payload: ThinkingEvent): void {
   const mode = state.getDisplayPrefs(key).thinking;
   const action = getThinkingEventAction(mode, payload.phase);
 
-  if (action === 'keep') {
-    // Full done: nothing to send — the last live frame already shows the
-    // full reasoning. Detach the id so the next response opens a fresh message.
-    finishThinkingMessage(key);
-    return;
-  }
-
   if (action === 'holdForAnswer') {
     // Minimal done: leave the live indicator AND keep its id tracked so the
     // answer-start trigger (`handleAgentOutput`) can delete it. Nothing to send.
@@ -16542,11 +16524,11 @@ function handleAgentThinking(key: SessionKey, payload: ThinkingEvent): void {
     return;
   }
 
-  // `editLiveLabel` / `editLiveDetailed` (live) and `collapseToDuration` (short
-  // done) all SEND a frame. The short-done frame is terminal: the flush detaches
-  // the id only AFTER editing the collapse onto the same message.
+  // `editLiveLabel` / `editLiveDetailed` (live) and `collapseToDuration` / `settleDetailed`
+  // (done) all SEND a frame. A done frame is the last one of its thought: the flush detaches
+  // the id only AFTER editing it onto the same message.
   const frameText = buildThinkingFrameText(mode, payload);
-  queueThinkingFrame(key, frameText, action === 'collapseToDuration');
+  queueThinkingFrame(key, frameText, action === 'collapseToDuration' || action === 'settleDetailed');
 }
 
 /**
@@ -16566,40 +16548,35 @@ function finishThinkingMessage(key: SessionKey): void {
 
 /**
  * @description Park the latest thinking frame in the coalescer and (re)start the
- * single-flight flush loop. Newest frame always wins; at most one edit is in
- * flight per thread. `isTerminal` marks the short-mode collapse frame — after it
- * drains, the flush detaches the tracked id so the next response is fresh.
+ * single-flight flush loop. The newest live frame always wins; at most one edit is in
+ * flight per thread. `isFinal` marks what the topic keeps of a thought that ended: no
+ * later frame replaces it, and once it is sent the flush detaches the tracked id, so the
+ * next thought gets a message of its own.
  */
-function queueThinkingFrame(key: SessionKey, frameText: string, isTerminal: boolean): void {
+function queueThinkingFrame(key: SessionKey, frameText: string, isFinal: boolean): void {
   const c = getThinkingCoalesceState(key);
-  c.pending = renderAgentFrame(frameText);
-  if (isTerminal) c.detachAfterDrain = true;
+  c.pending = getThinkingQueueWithFrame(c.pending, { frame: renderAgentFrame(frameText), isFinal });
   if (!c.inFlight) void flushThinkingCoalescer(key);
 }
 
 /**
  * @description Drain the per-thread thinking coalescer: edit (or create) the
- * single thinking message with the latest pending frame. Identical frames are
- * skipped (no `400 "message is not modified"`); intermediate frames that arrive
- * during a send are dropped (the loop only sees the latest on its next pass).
- * When `detachAfterDrain` is armed (short-mode collapse), the tracked id is
- * detached only AFTER the final frame is edited onto the same message.
+ * thought's message with each pending frame. Identical frames are skipped (no
+ * `400 "message is not modified"`); intermediate live frames that arrive during a
+ * send are dropped (the loop only sees the latest on its next pass). The tracked id
+ * is detached only AFTER a thought's final frame is edited onto the same message.
  */
 async function flushThinkingCoalescer(key: SessionKey): Promise<void> {
   const c = getThinkingCoalesceState(key);
   if (c.inFlight) return;
   c.inFlight = true;
   try {
-    while (c.pending !== null) {
-      const frame = c.pending;
-      c.pending = null;
-      if (frame.html === c.lastSentHtml) continue;
-      const sent = await sendThinkingFrame(key, frame);
-      if (sent) c.lastSentHtml = frame.html;
-    }
-    if (c.detachAfterDrain) {
-      c.detachAfterDrain = false;
-      finishThinkingMessage(key);
+    for (let next = c.pending.shift(); next !== undefined; next = c.pending.shift()) {
+      if (next.frame.html !== c.lastSentHtml) {
+        const sent = await sendThinkingFrame(key, next.frame);
+        if (sent) c.lastSentHtml = next.frame.html;
+      }
+      if (next.isFinal) finishThinkingMessage(key);
     }
   } finally {
     c.inFlight = false;
