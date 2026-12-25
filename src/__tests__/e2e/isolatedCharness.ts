@@ -311,6 +311,8 @@ export const isolatedLaunchEnvNames = ['HOME', 'PATH', 'USER', 'SHELL', 'LANG', 
  * thousands of waits the flows make; the checks are cheap reads of arrays, the output and small files.
  */
 const waitStepMs = 100;
+/** What the bot prints when it begins to shut down (`gracefulShutdown`). */
+const shutdownStartMarker = 'received, shutting down';
 /** How much of charness's output a failed wait quotes. */
 const outputTailChars = 4000;
 
@@ -773,12 +775,24 @@ export class IsolatedCharness {
     }
   }
 
-  /** @description A graceful stop (SIGTERM, then SIGKILL after the grace period). */
-  async stop(): Promise<void> {
+  /**
+   * @description A graceful stop (SIGTERM, then SIGKILL after the grace period). `isSignalledTwice`: as nodemon ends the worker on a
+   * hot reload — a second SIGTERM comes while the bot is shutting down.
+   */
+  async stop({ isSignalledTwice = false } = {}): Promise<void> {
     const child = this.child;
     this.child = null;
     if (!child || child.exitCode !== null || child.signalCode !== null) return;
     const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    if (isSignalledTwice) {
+      const outputStart = this.output.length;
+      const signalAgain = (): void => {
+        if (!this.output.slice(outputStart).includes(shutdownStartMarker)) return;
+        child.stdout?.off('data', signalAgain);
+        child.kill('SIGTERM');
+      };
+      child.stdout?.on('data', signalAgain);
+    }
     child.kill('SIGTERM');
     const isStopped = await Promise.race([exited.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), stopTimeoutMs))]);
     if (!isStopped) {

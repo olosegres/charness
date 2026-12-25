@@ -4,7 +4,7 @@
  * and the fake OpenCode server (`openCodeE2e/fakeOpenCodeServer.ts`). One flow, in order:
  *
  *   boot → the topics bound, each with an OpenCode session
- *   → the bot goes away while an answer is written (TGC-126) — an ordinary stop with words not sent yet, a crash in the middle of a
+ *   → the bot goes away while an answer is written (TGC-126) — an ordinary stop and a hot reload with words not sent yet, a crash in the middle of a
  *     code block, an answer that ends (and a next one that comes whole) while it is away: the topic shows every word once
  *   → the bot comes back to two topics of ONE folder, one after the other (TGC-127): what the later one's sub-agent writes, asks and
  *     needs a permission for meanwhile is not shown in the first; the question and the permission reach the later one once it is back
@@ -244,27 +244,32 @@ describe('An OpenCode server that goes down, end to end: built charness, fake Bo
     }
   });
 
-  it('the bot is stopped while an answer is written: the words it had not sent yet and the rest are all there, once (TGC-126)', async () => {
-    const { sessionId, askedMessageId } = await beginTurn(answerTopic, 'ANSWER-1');
-    fakeOpenCode.beginText(sessionId, 'msg_answer_1', 'prt_answer_1');
-    fakeOpenCode.streamText(sessionId, 'msg_answer_1', 'prt_answer_1', 'The first words, ');
-    // Not stopped before it heard them, nor after it had them sent.
-    await sleep(200);
-    await getCharness().stop();
-    const shownByTheStop = listShownAfter(answerDriver, askedMessageId);
-    await comeBack();
-    assert.deepEqual(shownByTheStop, ['The first words, '], 'the stop sends what was written so far');
+  for (const { way, label, id, isSignalledTwice } of [
+    { way: 'stopped', label: 'ANSWER-1', id: 'answer_1', isSignalledTwice: false },
+    { way: 'hot reloaded (nodemon signals it twice)', label: 'ANSWER-R', id: 'answer_r', isSignalledTwice: true },
+  ]) {
+    it(`the bot is ${way} while an answer is written: the words it had not sent yet and the rest are all there, once (TGC-126)`, async () => {
+      const { sessionId, askedMessageId } = await beginTurn(answerTopic, label);
+      fakeOpenCode.beginText(sessionId, `msg_${id}`, `prt_${id}`);
+      fakeOpenCode.streamText(sessionId, `msg_${id}`, `prt_${id}`, 'The first words, ');
+      // Not stopped before it heard them, nor after it had them sent.
+      await sleep(200);
+      await getCharness().stop({ isSignalledTwice });
+      const shownByTheStop = listShownAfter(answerDriver, askedMessageId);
+      await comeBack();
+      assert.deepEqual(shownByTheStop, ['The first words, '], 'the stop sends what was written so far');
 
-    fakeOpenCode.streamText(sessionId, 'msg_answer_1', 'prt_answer_1', 'then the middle, ');
-    await sleep(pastDebounceMs);
-    fakeOpenCode.streamText(sessionId, 'msg_answer_1', 'prt_answer_1', 'then the end.');
-    fakeOpenCode.endText(sessionId, 'msg_answer_1', 'prt_answer_1', 'stop');
-    fakeOpenCode.emitSessionIdle(sessionId);
-    await answerDriver.waitForMessage('the end of the answer', (message) => message.text.includes('then the end.'));
-    await settleTopic(answerDriver);
+      fakeOpenCode.streamText(sessionId, `msg_${id}`, `prt_${id}`, 'then the middle, ');
+      await sleep(pastDebounceMs);
+      fakeOpenCode.streamText(sessionId, `msg_${id}`, `prt_${id}`, 'then the end.');
+      fakeOpenCode.endText(sessionId, `msg_${id}`, `prt_${id}`, 'stop');
+      fakeOpenCode.emitSessionIdle(sessionId);
+      await answerDriver.waitForMessage('the end of the answer', (message) => message.text.includes('then the end.'));
+      await settleTopic(answerDriver);
 
-    assert.deepEqual(listShownAfter(answerDriver, askedMessageId).slice(0, -1), ['The first words, then the middle, then the end.'], 'one message, every word once');
-  });
+      assert.deepEqual(listShownAfter(answerDriver, askedMessageId).slice(0, -1), ['The first words, then the middle, then the end.'], 'one message, every word once');
+    });
+  }
 
   it('the bot is killed in the middle of a code block: the block goes on in the same message (TGC-126)', async () => {
     const { sessionId, askedMessageId } = await beginTurn(answerTopic, 'ANSWER-2');

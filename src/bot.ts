@@ -20962,11 +20962,17 @@ export async function startBot(): Promise<void> {
         updateEngine?.stop();
       },
     });
+  let isShuttingDown = false;
   const shutdown = (signal: string): void => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
     void runShutdown(signal, (code) => process.exit(code));
   };
-  process.once('SIGINT', () => shutdown('SIGINT'));
-  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  // `on`, never `once`: on a hot reload nodemon signals its worker a second time some 20 ms after the first, and with the listener
+  // gone that signal ends the process at once, in the middle of its shutdown (words sent but not noted as shown, the state not
+  // saved). A repeated signal is let pass instead; the shutdown's own watchdog bounds it.
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 
   // 7b. Automatic updates (`src/selfUpdate/`): the engine finds a new version, installs it when nobody is using the bot and
   //     restarts it in place — the same sequence as a signal, then `process.execve` with the launch environment.

@@ -59,7 +59,8 @@ const tscStopGraceMs = 5000;
  * `dist/cli/botEntry.js` worker on the new artifact. The bot's own
  * graceful-shutdown sequence (state flush → lock release → exit) makes the
  * old → new handoff clean enough that mid-work agent sessions are re-attached
- * on the next boot. OpenCode is pre-started by this long-lived supervisor;
+ * on the next boot. (nodemon signals the worker twice; the bot lets the second
+ * signal pass, see its signal handlers.) OpenCode is pre-started by this long-lived supervisor;
  * later generations use a one-shot external host, so none remain inside
  * nodemon's worker subtree and in-flight turns survive reloads.
  *
