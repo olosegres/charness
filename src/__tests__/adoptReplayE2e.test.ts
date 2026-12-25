@@ -67,6 +67,7 @@ import {
 } from './e2e/isolatedCharness';
 import { getAllAgentTurns, getStatePath, readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { backdateTranscriptApiError, formatUtcResetClock } from './e2e/limitFlowKit';
+import { getShownAnswerPath } from './e2e/shownAnswerFile';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { keyToString } from '../sessionKey';
 import { buildJsonStreamTmuxSessionName, getJsonStreamSessionPaths, resolveJsonStreamSessionDir } from '../utils/jsonStreamHost';
@@ -369,7 +370,7 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
     await getCharness().stop();
     const longLines = Array.from({ length: 400 }, (_line, index) => `PRIVATE line ${index}.`);
     const lastText = 'PRIVATE and the last text.';
-    const savedPath = path.join(getLayout().dataDir, 'shown-answers', `${encodeURIComponent(keyToString(makeTelegramKey(operator.id, privateThreadId)))}.json`);
+    const savedPath = getShownAnswerPath(getLayout(), makeTelegramKey(operator.id, privateThreadId));
     fs.mkdirSync(path.dirname(savedPath), { recursive: true });
     fs.writeFileSync(savedPath, JSON.stringify({ mark: null, unsentTexts: [longLines.join('\n'), lastText] }));
     const checkIsLeftText = (payload: Record<string, unknown>): boolean => String(payload.text).includes('PRIVATE');

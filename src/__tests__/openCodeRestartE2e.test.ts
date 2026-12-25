@@ -51,6 +51,8 @@ import {
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
 import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { waitForShownAnswerNoted } from './e2e/shownAnswerFile';
+import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { defaultLocale, runWithLocale, t } from '../i18n';
 import { renderAgentHtml } from '../connectors/telegram/renderAgentHtml';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
@@ -64,6 +66,7 @@ const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
 const idleTopic = { threadId: 131, folder: 'restart-idle' };
 const busyTopic = { threadId: 132, folder: 'restart-busy' };
 const answerTopic = { threadId: 133, folder: 'restart-answer' };
+const answerTopicKey = makeTelegramKey(group.id, answerTopic.threadId);
 /** Two topics of one folder, in the order the bot comes back to them. */
 const sharedFolder = 'restart-shared';
 const firstSharedTopic = { threadId: 134, folder: sharedFolder };
@@ -277,6 +280,7 @@ describe('An OpenCode server that goes down, end to end: built charness, fake Bo
     fakeOpenCode.beginText(sessionId, 'msg_answer_2', 'prt_answer_2');
     fakeOpenCode.streamText(sessionId, 'msg_answer_2', 'prt_answer_2', shown);
     await answerDriver.waitForMessage('the first lines', (message) => message.text.includes('const first'));
+    await waitForShownAnswerNoted(getCharness(), getLayout(), answerTopicKey, 'msg_answer_2', shown);
     fakeOpenCode.streamText(sessionId, 'msg_answer_2', 'prt_answer_2', unsent);
     await sleep(200);
     await getCharness().kill();
@@ -294,8 +298,10 @@ describe('An OpenCode server that goes down, end to end: built charness, fake Bo
   it('the answer ends while the bot is away, and one more comes whole: both are told once, and not again at the next start (TGC-126)', async () => {
     const { sessionId, askedMessageId } = await beginTurn(answerTopic, 'ANSWER-3');
     fakeOpenCode.beginText(sessionId, 'msg_answer_3', 'prt_answer_3');
-    fakeOpenCode.streamText(sessionId, 'msg_answer_3', 'prt_answer_3', 'Reading the parser ');
-    await answerDriver.waitForMessage('the first words', (message) => message.text.includes('Reading the parser'));
+    const shown = 'Reading the parser ';
+    fakeOpenCode.streamText(sessionId, 'msg_answer_3', 'prt_answer_3', shown);
+    await answerDriver.waitForMessage('the first words', (message) => message.text.includes(shown));
+    await waitForShownAnswerNoted(getCharness(), getLayout(), answerTopicKey, 'msg_answer_3', shown);
     await getCharness().kill();
     fakeOpenCode.streamText(sessionId, 'msg_answer_3', 'prt_answer_3', 'and the lexer.');
     fakeOpenCode.endText(sessionId, 'msg_answer_3', 'prt_answer_3', 'tool-calls');

@@ -27,6 +27,8 @@ import { enDict } from '../i18n/en';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { assertOnceSaved, openLimitsBoard, readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import type { IsolatedCharness } from './e2e/isolatedCharness';
+import { waitForShownAnswerNoted } from './e2e/shownAnswerFile';
+import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { flowGroup, OpenCodeV2Flow, type FakeTurnError } from './openCodeE2e/openCodeV2FlowKit';
 import type { TopicDriver } from './telegramE2e/topicDriver';
 
@@ -115,8 +117,10 @@ describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot AP
 
   it('the bot is killed, and the answer ends with one more behind it while it is away: both are there once, also after one more start (TGC-126)', async () => {
     await flow.beginTurn(busyThreadId, 'WORK-1b check the parser');
-    flow.say(busySessionId, 'msg_b1b', 'Checking the brackets ');
-    await busy.waitForMessage('the first words', (message) => message.text.includes('Checking the brackets'));
+    const shown = 'Checking the brackets ';
+    flow.say(busySessionId, 'msg_b1b', shown);
+    await busy.waitForMessage('the first words', (message) => message.text.includes(shown));
+    await waitForShownAnswerNoted(flow.getCharness(), flow.getLayout(), makeTelegramKey(flowGroup.id, busyThreadId), 'msg_b1b', shown);
     await flow.getCharness().kill();
     const prompt = flow.listPrompts().find((posted) => posted.text.includes('WORK-1b'));
     flow.store(busySessionId, { id: prompt?.id ?? '', type: 'user', text: prompt?.text });
