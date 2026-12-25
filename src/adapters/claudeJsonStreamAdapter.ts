@@ -464,6 +464,8 @@ export interface StreamSession {
    * question-cancel path's SIGINT — surfaces the CLI's contentless error result
    * as a bogus "Claude error: API error" line (`claudeStreamJson` falls back to
    * the literal `'API error'` for an `is_error` result carrying no text).
+   * Only for a CLI whose result does not say how the turn ended: one that does (`isInterrupted`) is believed, because an interrupt sent
+   * while the CLI starts is read before the `init` of the turn it aborts, and that `init` retires this mark.
    * Consumed by the aborted turn's result, or retired by the next definitive `init`; reasoning that arrives in between belongs to the
    * interrupted turn, whose thinking line has ended, and is dropped.
    */
@@ -2567,7 +2569,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     }
     // One-shot: consume the interrupt's swallow flag for THIS terminal result
     // (read-and-clear so it can never leak onto a later, unrelated turn).
-    const swallowAbortError = session.swallowNextAbortError;
+    const swallowAbortError = action.isInterrupted ?? session.swallowNextAbortError;
     session.swallowNextAbortError = false;
     if (action.isError && action.errorText) {
       // The turn is over, whatever it ended on: the text it streamed goes out FIRST and at once (a debounced flush would
@@ -2575,8 +2577,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       // offset back — a restart in that window replayed the turn together with its error, already handled.
       this.flushAnswer(session, true);
       // Our own interrupt produced this error result — relay nothing (no bogus
-      // "Claude error", no spurious retry). A REAL provider error arriving
-      // WITHOUT a preceding interrupt still classifies / surfaces normally.
+      // "Claude error", no spurious retry). A REAL provider error still
+      // classifies / surfaces normally, also right behind an interrupt.
       if (swallowAbortError) {
         console.log(`[ClaudeJson] swallowed interrupt-aborted turn error for ${keyToString(session.key)}: ${action.errorText}`);
         return;

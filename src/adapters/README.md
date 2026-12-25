@@ -934,6 +934,8 @@ Flows: `midTurnAnswerReminderE2e.test.ts` (json-stream, the fake `claude`'s `[mi
   the next prompt, stranding it in the input box; add the wording to that alternation.
 - **Sub-agent transcripts** for `/subagent full` are tailed from the on-disk `subagents/agent-*.jsonl` files; the
   first scan seeds offsets to EOF, so there is no backlog replay on resume or adopt.
-- **Interrupt.** An interrupt the bot issued yields a contentless `is_error` result on json-stream; it is
-  swallowed once (`swallowNextAbortError`, armed in `sendInterrupt`) instead of surfacing a bogus
-  `Claude error: API error`.
+- **Interrupt.** An interrupt the bot issued yields a contentless `is_error` result on json-stream, swallowed instead of
+  surfacing a bogus `Claude error: API error`. Its `terminal_reason` tells it (`aborted_streaming`, `aborted_tools`; a real
+  error has `api_error`, and is shown also right behind an interrupt). The order of the frames does not: measured on 2.1.358,
+  an interrupt written while the CLI starts is acknowledged before the `init` of the turn it aborts. A CLI that gives no
+  `terminal_reason` is judged by `swallowNextAbortError`: armed in `sendInterrupt`, one result, retired by an `init`.

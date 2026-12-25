@@ -87,8 +87,9 @@ export type ClaudeStreamAction =
   /** The turn ended (`result`); `resultText` is the final answer text; `usage`
    *  is the turn's token accounting (`null` when the frame carries none);
    *  `totalCostUsd` is the CLI's `total_cost_usd` — the CONVERSATION's running
-   *  cost (restored from the transcript on `--resume`), `null` when absent. */
-  | { kind: 'turnEnd'; isError: boolean; errorText: string | null; resultText: string | null; usage: ClaudeTurnUsage | null; totalCostUsd: number | null }
+   *  cost (restored from the transcript on `--resume`), `null` when absent;
+   *  `isInterrupted`: whether the CLI says an interrupt ended it, `null` when it does not say how the turn ended. */
+  | { kind: 'turnEnd'; isError: boolean; isInterrupted: boolean | null; errorText: string | null; resultText: string | null; usage: ClaudeTurnUsage | null; totalCostUsd: number | null }
   /**
    * `system/background_tasks_changed` — the CLI's CURRENT list of background
    * tasks (a background Bash / Monitor = `local_bash`, a background sub-agent =
@@ -199,6 +200,9 @@ function checkIsOwnInputEcho(msg: Record<string, unknown>): boolean {
     && msg.origin === undefined
     && !checkIsInterruptMarker(msg);
 }
+
+/** How a `result`'s `terminal_reason` begins when an interrupt ended the turn: `aborted_streaming`, or `aborted_tools` in the middle of a tool (2.1.358). */
+const interruptedTerminalReasonPrefix = 'aborted';
 
 /**
  * @description Whether a `user` line is the CLI's own `[Request interrupted by user]`. It carries none of the fields that tell the
@@ -488,6 +492,7 @@ export function classifyClaudeStreamMessage(msg: Record<string, unknown>): Claud
     return [{
       kind: 'turnEnd',
       isError: msg.is_error === true,
+      isInterrupted: readString(msg, 'terminal_reason')?.startsWith(interruptedTerminalReasonPrefix) ?? null,
       errorText: readString(msg, 'api_error_status') ?? (msg.is_error === true ? (readString(msg, 'result') ?? 'API error') : null),
       resultText: readString(msg, 'result'),
       usage: readTurnUsage(msg.usage, msg.modelUsage),

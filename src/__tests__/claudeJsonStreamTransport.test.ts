@@ -773,4 +773,46 @@ describe('json-stream interrupt-aborted turn — no bogus "Claude error" surface
 
     assert.deepEqual(outputs, ['Claude error: API error'], 'only the post-interrupt result is swallowed');
   });
+
+  /** What Claude Code 2.1.358 writes for a message and an interrupt that both waited while it started: the stop is acknowledged BEFORE the turn's `init`. */
+  const wakingInitLine = '{"type":"system","subtype":"init","model":"claude-haiku-5-5"}\n';
+  const abortedTurnResultLine = '{"type":"result","subtype":"error_during_execution","is_error":true,"stop_reason":null,"terminal_reason":"aborted_streaming",'
+    + '"errors":["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"]}\n';
+  const abortedToolResultLine = abortedTurnResultLine.replace('aborted_streaming', 'aborted_tools');
+  const realErrorResultLine = '{"type":"result","subtype":"success","is_error":true,"result":"API Error: 400 probe refusal","api_error_status":400,"terminal_reason":"api_error"}\n';
+
+  /** The outputs and API errors of a session that reads `lines` after an interrupt. */
+  function readAfterInterrupt(lines: string[]): { shown: string[]; completedTurnMarks: boolean[] } {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jsonstream-abort-waking-'));
+    const adapter = new ClaudeJsonStreamAdapter();
+    const session = createSessionInDir(adapter, dir);
+    const shown: string[] = [];
+    const completedTurnMarks: boolean[] = [];
+    adapter.on('output', (_key: SessionKey, text: string) => shown.push(text));
+    adapter.on('apiError', (_key: SessionKey, error: { text: string }) => shown.push(error.text));
+    adapter.on('turnEnded', (_key: SessionKey, event: { isCompletedAgentTurn: boolean }) => completedTurnMarks.push(event.isCompletedAgentTurn));
+    adapter.sendEscape(session.key);
+    for (const line of lines) adapter['onStdout'](session, line);
+    return { shown, completedTurnMarks };
+  }
+
+  it('a stop while Claude starts: the turn opens after the interrupt was read, and its abort is no error (TGC-117)', () => {
+    const { shown, completedTurnMarks } = readAfterInterrupt([wakingInitLine, abortedTurnResultLine]);
+    assert.deepEqual(shown, [], 'the person\'s own stop shows no error');
+    assert.deepEqual(completedTurnMarks, [false], 'the turn did end, and not as a completed one');
+  });
+
+  it('a stop in the middle of a tool is no error either', () => {
+    assert.deepEqual(readAfterInterrupt([wakingInitLine, abortedToolResultLine]).shown, []);
+  });
+
+  it('a real API error right after the stop is shown: in the next turn, and in the very turn the stop came too late for', () => {
+    const nextTurn = readAfterInterrupt([wakingInitLine, abortedTurnResultLine, wakingInitLine, realErrorResultLine]).shown;
+    fs.rmSync(dir, { recursive: true, force: true });
+    const sameTurn = readAfterInterrupt([realErrorResultLine]).shown;
+    for (const shown of [nextTurn, sameTurn]) {
+      assert.equal(shown.length, 1);
+      assert.match(shown[0]!, /API Error: 400 probe refusal/);
+    }
+  });
 });
