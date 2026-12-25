@@ -336,6 +336,7 @@ export const ukDict: Record<string, string> = {
   'login.esc_hint': '/esc — скасувати',
   'login.waiting_code': '⏳ Чекаю код входу — надішліть код із посилання для входу наступним повідомленням.',
   'login.cancelled': '✖ Вхід скасовано. Повідомлення знову йдуть агенту.',
+  'login.replaced': '✖ Вхід, який чекав тут, скасовано: розпочато новий.',
   'agent.workingIndicator': '{glyph} працюю…',
   'terminal.ready': '🖥 Термінал готовий у {subdir}{argsSuffix}\nКожне повідомлення виконується як команда. /c — Ctrl+C, /up /down — історія, /tab — автодоповнення, /quit — закрити.',
 

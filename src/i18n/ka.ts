@@ -331,6 +331,7 @@ export const kaDict: Record<string, string> = {
   'login.esc_hint': '/esc გასაუქმებლად',
   'login.waiting_code': '⏳ ველოდები შესვლის კოდს — ჩასვით კოდი შესვლის ბმულიდან შემდეგ შეტყობინებად.',
   'login.cancelled': '✖ შესვლა გაუქმდა. შეტყობინებები ისევ აგენტს მიუვა.',
+  'login.replaced': '✖ შესვლა, რომელიც აქ ელოდა, გაუქმდა: დაიწყო ახალი.',
   'agent.workingIndicator': '{glyph} ვმუშაობ…',
   'terminal.ready': '🖥 ტერმინალი მზადაა {subdir}{argsSuffix}-ში\nთითოეული შეტყობინება შესრულდება როგორც ბრძანება. /c — Ctrl+C, /up /down — ისტორია, /tab — შევსება, /quit — დახურვა.',
 

@@ -726,6 +726,125 @@ describe('agentLogin: the sign-in drivers', () => {
     }
   });
 
+  describe('one sign-in at a time in a topic (TGC-134)', () => {
+    const replacedLine = '✖ The sign-in that was waiting here was cancelled: a new one has started.';
+    const newAccountNotKeptLine = 'The new account was not kept — add it again with ➕ in /accounts.';
+
+    it('Claude\'s sign-in ends an awaited API key and an open OpenCode sign-in, and says so before its own link', async () => {
+      const recorded = createRecordedPorts('{"loggedIn":true}');
+      let isKeyAwaited = true;
+      const login = createAgentLogin({ ...recorded.ports, dropApiKeyStep: () => { const step = isKeyAwaited ? {} : null; isKeyAwaited = false; return step; } });
+      try {
+        await login.startClaudeAuthLogin(key);
+        assert.equal(isKeyAwaited, false, 'the next message is no longer taken for the key');
+        assert.deepEqual(recorded.replies, [replacedLine]);
+        await waitUntil('the Claude link', () => login.checkIsAuthLoginAwaitingCode(key));
+        login.cancelPendingLogin(key);
+
+        await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)');
+        await waitUntil('the paste prompt', () => login.checkIsOpenCodeOAuthAwaitingReply(key));
+        const openCodePid = Number(readFakeFile('opencode.pid'));
+        recorded.replies.length = 0;
+        await login.startClaudeAuthLogin(key);
+        assert.equal(login.checkIsOpenCodeOAuthAwaitingReply(key), false, 'the pasted code cannot reach OpenCode');
+        await waitUntil('the OpenCode CLI to end', () => !checkIsProcessAlive(openCodePid));
+        await waitUntil('the Claude link', () => login.checkIsAuthLoginAwaitingCode(key));
+        assert.equal(recorded.replies.length, 2);
+        assert.equal(recorded.replies[0], replacedLine);
+        assert.ok(recorded.replies[1].includes(claudeLoginUrl));
+      } finally {
+        login.cancelPendingLogin(key);
+      }
+    });
+
+    it('an OpenCode sign-in and an API-key step end Claude\'s open sign-in; another topic\'s sign-in is left alone; the first sign-in of a topic says nothing extra', async () => {
+      const recorded = createRecordedPorts('{"loggedIn":true}');
+      const login = createAgentLogin(recorded.ports);
+      const otherKey = makeTelegramKey(-1001111111111, 4545);
+      try {
+        await login.startClaudeAuthLogin(otherKey);
+        await waitUntil('the other topic\'s link', () => login.checkIsAuthLoginAwaitingCode(otherKey));
+        await login.startClaudeAuthLogin(key);
+        await waitUntil('the Claude link', () => login.checkIsAuthLoginAwaitingCode(key));
+        assert.ok(!recorded.replies.includes(replacedLine), 'nothing waited in this topic');
+
+        await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)');
+        assert.equal(login.checkIsAuthLoginAwaitingCode(key), false);
+        assert.equal(recorded.replies.filter((reply) => reply === replacedLine).length, 1);
+
+        await login.startClaudeAuthLogin(key);
+        await waitUntil('the Claude link', () => login.checkIsAuthLoginAwaitingCode(key));
+        const reportEnded = login.endPendingSignIns(key);
+        assert.equal(login.checkIsAuthLoginAwaitingCode(key), false, 'ended at once, before anything is posted');
+        await reportEnded();
+        assert.equal(recorded.replies.at(-1), replacedLine);
+        assert.equal(login.checkIsAuthLoginAwaitingCode(otherKey), true, 'the other topic still waits for its code');
+      } finally {
+        login.cancelPendingLogin(key);
+        login.cancelPendingLogin(otherKey);
+      }
+    });
+
+    it('a sign-in that is refused has not started: what waits in the topic goes on waiting', async () => {
+      const recorded = createRecordedPorts('{"loggedIn":true}');
+      const login = createAgentLogin(recorded.ports);
+      const otherKey = makeTelegramKey(-1001111111111, 4646);
+      const removedLogin = createNamedLogin();
+      removeOpenCodeProfile(removedLogin);
+      try {
+        await login.startOpenCodeOAuthLogin(otherKey, 'openai', 'ChatGPT Pro/Plus (browser)');
+        await login.startClaudeAuthLogin(key);
+        await waitUntil('the Claude link', () => login.checkIsAuthLoginAwaitingCode(key));
+
+        await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (headless)');
+        assert.match(recorded.replies.at(-1) ?? '', /^⏳ «openai» \(openai\) is already signing in/);
+        await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (headless)', removedLogin);
+        assert.match(recorded.replies.at(-1) ?? '', /^⚠️ The account «Second» was removed/);
+        assert.equal(login.checkIsAuthLoginAwaitingCode(key), true);
+        assert.ok(!recorded.replies.includes(replacedLine));
+      } finally {
+        login.cancelPendingLogin(key);
+        login.cancelPendingLogin(otherKey);
+      }
+    });
+
+    it('a login a ➕ Add just created goes when another account\'s sign-in takes over, and the topic says so; another method of the SAME login keeps it', async () => {
+      const recorded = createRecordedPorts('{"loggedIn":true}');
+      const profile = createNamedLogin();
+      /** What the bot's own check answers: is a sign-in of the login under way when its end is reported? */
+      const underWayAtEnd: boolean[] = [];
+      let awaitedKeyProfile: OpenCodeProfile | null = null;
+      const login = createAgentLogin({
+        ...recorded.ports,
+        checkIsNewOpenCodeLogin: (id) => id === profile.id,
+        dropApiKeyStep: () => { const step = awaitedKeyProfile === null ? null : { profile: awaitedKeyProfile }; awaitedKeyProfile = null; return step; },
+        onOpenCodeSignInEnded: (ended) => { underWayAtEnd.push(awaitedKeyProfile !== null || login.checkIsOpenCodeSignInRunning('openai', ended.id)); },
+      });
+      try {
+        // Its browser sign-in, then its API key, then its browser sign-in again: one login all along.
+        await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)', profile);
+        const reportEnded = login.endPendingSignIns(key, profile);
+        awaitedKeyProfile = profile;
+        await reportEnded();
+        await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)', profile);
+        assert.deepEqual(underWayAtEnd, [true, true], 'the end is reported only once the new sign-in holds the login');
+        assert.deepEqual(recorded.replies.filter((reply) => reply.startsWith('✖')), [replacedLine, replacedLine], 'the account is kept, so nothing says it is not');
+
+        await login.startClaudeAuthLogin(key);
+        assert.deepEqual(underWayAtEnd, [true, true, false], 'nothing holds the login any more: the bot removes it');
+        assert.equal(recorded.replies.at(-1), `${replacedLine}\n${newAccountNotKeptLine}`);
+
+        login.cancelPendingLogin(key);
+        awaitedKeyProfile = profile;
+        await login.startClaudeAuthLogin(key);
+        assert.equal(recorded.replies.at(-1), `${replacedLine}\n${newAccountNotKeptLine}`, 'its awaited key ends the same way');
+        assert.deepEqual(underWayAtEnd, [true, true, false, false]);
+      } finally {
+        login.cancelPendingLogin(key);
+      }
+    });
+  });
+
   it('OpenCode OAuth: a cancel ends the pty', async () => {
     const recorded = createRecordedPorts('{"loggedIn":true}');
     const login = createAgentLogin(recorded.ports);

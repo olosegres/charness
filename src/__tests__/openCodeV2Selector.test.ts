@@ -99,6 +99,7 @@ describe('an instance moved to OpenCode 2', () => {
       connectMethodLists: new Map(),
       disconnectProviderLists: new Map(),
       startOpenCodeOAuthLogin: async () => {},
+      endPendingSignIns: () => async () => {},
       getOpenCodeAccountTitle: async (providerId: string) => ({ name: providerId, providerName: providerId }),
       checkIsOpenCodeAccountMissingFromLimitsList: () => false,
       getInstanceSettingsPath: () => path.join(root, 'settings.json'),

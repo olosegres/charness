@@ -334,6 +334,7 @@ export const ruDict: Record<string, string> = {
   'login.esc_hint': '/esc — отмена',
   'login.waiting_code': '⏳ Жду код входа — пришлите код из ссылки для входа следующим сообщением.',
   'login.cancelled': '✖ Вход отменён. Сообщения снова идут агенту.',
+  'login.replaced': '✖ Вход, который ждал здесь, отменён: начат новый.',
   'agent.workingIndicator': '{glyph} работаю…',
   'terminal.ready': '🖥 Терминал готов в {subdir}{argsSuffix}\nЛюбое сообщение выполнится как команда. /c — Ctrl+C, /up /down — история, /tab — автодополнение, /quit — закрыть.',
 

@@ -331,6 +331,7 @@ export const deDict: Record<string, string> = {
   'login.esc_hint': '/esc zum Abbrechen',
   'login.waiting_code': '⏳ Warte auf den Login-Code — füge den Code aus dem Anmeldelink als nächste Nachricht ein.',
   'login.cancelled': '✖ Anmeldung abgebrochen. Nachrichten gehen wieder an den Agenten.',
+  'login.replaced': '✖ Die Anmeldung, die hier gewartet hat, wurde abgebrochen: Eine neue hat begonnen.',
   'agent.workingIndicator': '{glyph} arbeite…',
   'terminal.ready': '🖥 Terminal bereit in {subdir}{argsSuffix}\nJede Nachricht wird als Befehl ausgeführt. /c — Ctrl+C, /up /down — Verlauf, /tab — Vervollständigung, /quit — schließen.',
 

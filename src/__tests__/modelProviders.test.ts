@@ -101,6 +101,8 @@ let dataDir = '';
 let isAccountMissingFromLimitsList = false;
 const disconnectProviderLists = new Map<string, string[]>();
 const signInRequests: SignInRequest[] = [];
+/** The two steps of ending the topic's other sign-ins, and whether the new key was awaited at each. */
+const signInTakeovers: Array<{ step: string; isKeyAwaited: boolean; startingId: string | undefined }> = [];
 /** The wake port a pick awaits first (`wakeSleepingSession`): nothing to wake, unless a test puts a move behind it. */
 let wakeBeforePick: (key: SessionKey) => Promise<string | null> = async () => null;
 /** `settings.json` of the test instance: a throwaway dir, never the operator's config dir. */
@@ -136,6 +138,11 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       disconnectProviderLists,
       startOpenCodeOAuthLogin: async (key, providerId, methodLabel, profile) => {
         signInRequests.push({ key, providerId, methodLabel, ...(profile === undefined ? {} : { profileId: profile.id }) });
+      },
+      endPendingSignIns: (key, starting) => {
+        const note = (step: string): void => { signInTakeovers.push({ step, isKeyAwaited: pendingProviderConnects.has(keyToString(key)), startingId: starting?.id }); };
+        note('ended');
+        return async () => note('told');
       },
       checkIsNewOpenCodeLogin: (profileId) => newLoginIds.has(profileId),
       getOpenCodeAccountTitle: async (providerId, profile) => {
@@ -735,7 +742,12 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     const snapshotMessage = harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'team menu');
     connectMethodLists.set(buildMessageSnapshotKey(harness.key, snapshotMessage), { providerId: 'openrouter', methods: [chatGptMethods[2], chatGptMethods[2]], profile: team });
     try {
+      signInTakeovers.length = 0;
       await harness.tapButton(snapshotMessage, 'connm_1');
+      assert.deepEqual(signInTakeovers, [
+        { step: 'ended', isKeyAwaited: false, startingId: 'team' },
+        { step: 'told', isKeyAwaited: true, startingId: 'team' },
+      ], 'the topic\'s other sign-in ends before the key is awaited, and its end is told once it is (TGC-134)');
       assert.equal(harness.replies.at(-1)?.text, '🔑 Send the API key for «Team» (openrouter) as the next message — I delete it right away.\n/esc to cancel');
       assert.deepEqual(pendingProviderConnects.get(keyString), { providerId: 'openrouter', profile: team });
       pendingProviderConnects.delete(keyString);

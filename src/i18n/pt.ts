@@ -331,6 +331,7 @@ export const ptDict: Record<string, string> = {
   'login.esc_hint': '/esc para cancelar',
   'login.waiting_code': '⏳ Aguardando o código de login — cole o código do link de login como sua próxima mensagem.',
   'login.cancelled': '✖ Login cancelado. As mensagens voltam a ir para o agente.',
+  'login.replaced': '✖ O login que estava à espera aqui foi cancelado: começou um novo.',
   'agent.workingIndicator': '{glyph} a trabalhar…',
   'terminal.ready': '🖥 Terminal pronto em {subdir}{argsSuffix}\nCada mensagem executa como um comando. /c — Ctrl+C, /up /down — histórico, /tab — autocompletar, /quit — fechar.',
 

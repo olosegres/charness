@@ -331,6 +331,7 @@ export const frDict: Record<string, string> = {
   'login.esc_hint': '/esc pour annuler',
   'login.waiting_code': '⏳ En attente du code de connexion — colle le code du lien de connexion dans ton prochain message.',
   'login.cancelled': '✖ Connexion annulée. Les messages repartent vers l\'agent.',
+  'login.replaced': '✖ La connexion en attente ici a été annulée : une nouvelle a commencé.',
   'agent.workingIndicator': '{glyph} travail…',
   'terminal.ready': '🖥 Terminal prêt dans {subdir}{argsSuffix}\nChaque message est exécuté comme une commande. /c — Ctrl+C, /up /down — historique, /tab — complétion, /quit — fermer.',
 

@@ -331,6 +331,7 @@ export const uzDict: Record<string, string> = {
   'login.esc_hint': '/esc bekor qilish uchun',
   'login.waiting_code': '⏳ Kirish kodini kutyapman — kirish havolasidagi kodni keyingi xabar sifatida yuboring.',
   'login.cancelled': '✖ Kirish bekor qilindi. Xabarlar yana agentga boradi.',
+  'login.replaced': '✖ Shu yerda kutib turgan kirish bekor qilindi: yangisi boshlandi.',
   'agent.workingIndicator': '{glyph} ishlamoqda…',
   'terminal.ready': '🖥 {subdir}{argsSuffix} da terminal tayyor\nHar bir xabar buyruq sifatida bajariladi. /c — Ctrl+C, /up /down — tarix, /tab — to‘ldirish, /quit — yopish.',
 

@@ -335,6 +335,7 @@ export const enDict: Record<string, string> = {
   'login.esc_hint': '/esc to cancel',
   'login.waiting_code': '⏳ Waiting for the login code — paste the code from the sign-in link as your next message.',
   'login.cancelled': '✖ Login cancelled. Messages go to the agent again.',
+  'login.replaced': '✖ The sign-in that was waiting here was cancelled: a new one has started.',
   'agent.workingIndicator': '{glyph} working…',
   'terminal.ready': '🖥 Terminal ready in {subdir}{argsSuffix}\nEvery message runs as a command. /c — Ctrl+C, /up /down — history, /tab — completion, /quit — close.',
 

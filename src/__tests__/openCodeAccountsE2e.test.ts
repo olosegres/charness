@@ -36,7 +36,10 @@
  *  15. /esc at the method menu of an environment-key account's sign-in again is not «was not kept»: the account and its name stay;
  *  16. `/login` in a topic on OpenCode, while an API key is awaited there, opens the sign-in of the account the topic runs on:
  *      nothing is sent to the agent, the key step is cancelled and the next message is an ordinary prompt;
- *  17. Claude's `/login` in a Claude topic cancels an awaited API key too: after the sign-in the next message reaches Claude.
+ *  17. Claude's `/login` in a Claude topic cancels an awaited API key too: after the sign-in the next message reaches Claude;
+ *  18. one sign-in at a time in a topic: Claude's sign-in started by a button ends an awaited API key (the next message is a prompt), an
+ *      API key asked while Claude's link is open goes to OpenCode, never to Claude, and an API key asked while OpenCode's own browser
+ *      sign-in waits is saved as the key; each time the topic says the earlier one was cancelled.
  *
  * Nothing leaves the machine: every server is on loopback, every agent a fake, and the fake ChatGPT tokens are expired (the usage
  * poller never sends one). Everything the test starts is stopped in `after`.
@@ -288,6 +291,28 @@ async function assertPromptRoute(threadId: number, label: string, expected: { se
 /** `/connect openrouter` down to the key prompt: the next plain message of the topic is now taken for the key. */
 async function armKeyStep(driver: TopicDriver): Promise<void> {
   await driver.sendAndAwaitReply('/connect openrouter', '🔑 Send the API key for');
+}
+
+/** `/accounts` → ⚙️ Manage → Claude's main account: its screen, whose «🔑 Sign in again» stays tappable while other sign-ins wait. */
+async function openMainClaudeAccount(driver: TopicDriver): Promise<FakeTelegramMessage> {
+  const screen = await openAccounts(driver);
+  await driver.tapAndAwaitAnswer(screen, 'acct_mgl');
+  await driver.waitForMessageText('⚙️ Which account?', screen, (text) => text.startsWith(enDict['accounts.manageTitle']));
+  await driver.tapAndAwaitAnswer(screen, 'acct_mg_default');
+  await driver.waitForMessageText('the main Claude account\'s own screen', screen, (text) => text.startsWith('👤 Claude account «Main»'));
+  return screen;
+}
+
+/** Claude's sign-in link, started by the button of {@link openMainClaudeAccount}'s screen. */
+async function tapClaudeSignIn(driver: TopicDriver, screen: FakeTelegramMessage): Promise<FakeTelegramMessage> {
+  const newestId = Math.max(...driver.listMessages().map((message) => message.message_id));
+  await tapButton(driver, screen, '🔑 Sign in again');
+  return driver.waitForMessage('Claude\'s sign-in link', (message) => message.message_id > newestId && message.text.includes(fakeClaudeLoginUrl));
+}
+
+/** The lines after `messageId` saying that the sign-in waiting in the topic was cancelled by a new one. */
+function listReplacedLines(driver: TopicDriver, messageId: number): FakeTelegramMessage[] {
+  return driver.listMessages().filter((message) => message.message_id > messageId && message.text === '✖ The sign-in that was waiting here was cancelled: a new one has started.');
 }
 
 /** The user messages the fake Claude read, as texts. */
@@ -1001,5 +1026,49 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const messageId = fakeTelegram.pushOperatorMessage(topicE.threadId, 'CLAUDE-AFTER-LOGIN please carry on');
     await getCharness().waitFor('the message to reach Claude', agentStartTimeoutMs, () => listClaudePrompts().some((text) => text.includes('CLAUDE-AFTER-LOGIN')));
     assert.ok(!driverE.listMessages().some((message) => message.message_id > messageId && message.text === enDict['connect.invalid_key']), 'not answered as a bad key');
+  });
+
+  it('Claude\'s sign-in started by a button ends an awaited API key and says so: the code goes to Claude and the next message to the agent, not into a key (TGC-134)', async () => {
+    const screen = await openMainClaudeAccount(driverA);
+    await armKeyStep(driverA);
+    const link = await tapClaudeSignIn(driverA, screen);
+    const replaced = listReplacedLines(driverA, screen.message_id);
+    await pasteSecret(topicA.threadId, 'the-pasted-login-code', 'the login code');
+    await driverA.waitForMessage('the outcome of Claude\'s sign-in', (message) => message.message_id > link.message_id && /signed in|sign-in/iu.test(message.text) && /^(✅|❌)/u.test(message.text));
+
+    await ask(topicA.threadId, 'AFTER-CLAUDE-SIGN-IN');
+    endTurn(getPromptOf('AFTER-CLAUDE-SIGN-IN').sessionId, 'AFTER-CLAUDE-SIGN-IN');
+    await driverA.waitForMessage('the answer', (message) => message.text.includes('Answer to AFTER-CLAUDE-SIGN-IN.'));
+    assert.equal(replaced.length, 1, 'the topic says the awaited key was cancelled');
+    assert.ok(replaced[0].message_id < link.message_id, 'before the new link');
+  });
+
+  it('an API key asked while Claude\'s sign-in link is open ends that sign-in and says so: the pasted key is saved for its account, never typed into Claude\'s sign-in (TGC-134)', async () => {
+    const link = await tapClaudeSignIn(driverA, await openMainClaudeAccount(driverA));
+    await armKeyStep(driverA);
+    await pasteSecret(topicA.threadId, teamKey, 'the API key');
+    await driverA.waitForMessage('the confirmation of the key', (message) => message.message_id > link.message_id && message.text.startsWith('✅ OpenCode account «openrouter» signed in: OpenRouter · API key.'));
+    assert.deepEqual(readJson(getStoreAuthFile()).openrouter, { type: 'api', key: teamKey });
+    assert.equal(listReplacedLines(driverA, link.message_id).length, 1, 'the topic says Claude\'s sign-in was cancelled');
+  });
+
+  it('an API key asked while OpenCode\'s browser sign-in still waits ends it and says so: the pasted key is the key, not the answer of the browser sign-in (TGC-134)', async () => {
+    const openMenu = async (): Promise<FakeTelegramMessage> => {
+      const commandId = fakeTelegram.pushOperatorMessage(topicA.threadId, '/login');
+      return driverA.waitForMessage('the method menu', (message) => message.message_id > commandId && message.text.startsWith('🔐 «openai» (OpenAI) — how to sign in?'));
+    };
+    const firstMenu = await openMenu();
+    await tapButton(driverA, firstMenu, '🌐 ChatGPT in the browser');
+    const hint = await driverA.waitForMessage('the loopback hint', (message) => message.message_id > firstMenu.message_id && message.text.startsWith('🔑 Your browser then opens a localhost page'));
+    const secondMenu = await openMenu();
+    await tapButton(driverA, secondMenu, '🔑 API key');
+    await driverA.waitForMessage('the key prompt', (message) => message.message_id > secondMenu.message_id && message.text.startsWith('🔑 Send the API key for «openai» (OpenAI)'));
+    // Were it taken for the browser sign-in's code, that sign-in would finish and the bot would replace its OpenCode server: here the test
+    // process itself, which then ends with exit code 143.
+    const openAiKey = `sk-proj-${'5a6b7c8d'.repeat(6)}`;
+    await pasteSecret(topicA.threadId, openAiKey, 'the API key');
+    await driverA.waitForMessage('the confirmation of the key', (message) => message.message_id > secondMenu.message_id && message.text.startsWith('✅ OpenCode account «openai» signed in: OpenAI · API key.'));
+    assert.deepEqual(readJson(getStoreAuthFile()).openai, { type: 'api', key: openAiKey });
+    assert.equal(listReplacedLines(driverA, hint.message_id).length, 1, 'the topic says the browser sign-in was cancelled');
   });
 });

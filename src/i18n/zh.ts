@@ -331,6 +331,7 @@ export const zhDict: Record<string, string> = {
   'login.esc_hint': '/esc 取消',
   'login.waiting_code': '⏳ 正在等待登录代码——请把登录链接中的代码作为下一条消息粘贴过来。',
   'login.cancelled': '✖ 登录已取消。消息重新发送给代理。',
+  'login.replaced': '✖ 此处等待中的登录已取消：新的登录已开始。',
   'agent.workingIndicator': '{glyph} 工作中…',
   'terminal.ready': '🖥 终端已就绪，在 {subdir}{argsSuffix}\n每条消息作为命令执行。/c — Ctrl+C，/up /down — 历史，/tab — 补全，/quit — 关闭。',
 

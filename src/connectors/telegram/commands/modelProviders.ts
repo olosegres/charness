@@ -415,6 +415,11 @@ export interface ModelProvidersPorts
   connectMethodLists: Map<string, ConnectMethodSnapshot>;
   disconnectProviderLists: Map<string, string[]>;
   startOpenCodeOAuthLogin: (key: SessionKey, providerId: string, methodLabel: string, profile?: OpenCodeProfile) => Promise<void>;
+  /**
+   * End whatever sign-in waits in the topic, right before the API-key step takes its place; the returned step tells the topic, once the key
+   * is awaited (`agentLogin/agentLogin.ts` `endPendingSignIns`). `starting` is the named login the key is for.
+   */
+  endPendingSignIns: (key: SessionKey, starting?: OpenCodeProfile) => () => Promise<void>;
   /** What the sign-in messages call an OpenCode account (`profile` absent = OpenCode's own store); the same reader the sign-in driver uses. */
   getOpenCodeAccountTitle: (providerId: string, profile: OpenCodeProfile | undefined) => Promise<OpenCodeAccountTitle>;
   /** Whether the named login is one a ➕ Add just created that has never signed in: a line that ends its first sign-in says it is not kept. */
@@ -433,7 +438,7 @@ export interface ModelProvidersPorts
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -648,7 +653,9 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await startOpenCodeOAuthLogin(key, providerId, method.label, profile);
       return;
     }
+    const reportEndedSignIns = endPendingSignIns(key, profile);
     armProviderConnect(key, providerId, profile);
+    await reportEndedSignIns();
     // Every account is asked by its name — OpenCode's own store login too (`«Team» (OpenRouter)`, the provider id until named).
     const account = formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(providerId, profile));
     await replyToThread(key, `${t('connect.prompt_key_account', { account })}\n${t('login.esc_hint')}`);

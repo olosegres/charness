@@ -192,6 +192,11 @@ export function buildClaudeAuthLoginArgs(profile: ClaudeLoginProfile | null): st
   return ['auth', 'login', profile?.billing === 'api' ? '--console' : '--claudeai'];
 }
 
+/** An OpenCode account's API-key step that waited in a topic for its key: `profile` absent = OpenCode's own store. */
+export interface EndedApiKeyStep {
+  profile?: OpenCodeProfile;
+}
+
 /**
  * What the sign-in drivers need from the bot: the topic's send/delete, retiring the pinned logged-out
  * notice, a process runner for the `claude auth status` probe (run with the profile's `CLAUDE_CONFIG_DIR` when
@@ -230,6 +235,11 @@ export interface AgentLoginPorts {
    * for that sign-in is over (a login a ➕ Add just created is then removed: `utils/openCodeNewLogins.ts`).
    */
   onOpenCodeSignInEnded?: (profile: OpenCodeProfile) => void;
+  /**
+   * Forget the topic's awaited API key of an OpenCode account (its state is the `/connect` step's, not the drivers'); `null` when none was
+   * awaited. Called for every sign-in that starts ({@link createAgentLogin} `endPendingSignIns`).
+   */
+  dropApiKeyStep?: (key: SessionKey) => EndedApiKeyStep | null;
   /** Whether the named login is one a ➕ Add just created that has never signed in: its failure line says it is not kept. */
   checkIsNewOpenCodeLogin?: (profileId: string) => boolean;
   /** The OpenCode twin of {@link AgentLoginPorts.checkIsProfileMissingFromLimitsList}: `accountId` absent = the store login. */
@@ -297,6 +307,33 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     }
   }
 
+  /**
+   * @description The one rule of sign-ins in a topic: a sign-in that starts ends whatever sign-in still waits there — Claude's, OpenCode's,
+   * an awaited API key — so the next pasted text can only reach the new one. Every start goes through here (the two drivers below and
+   * the API-key step of `modelProviders.ts`), right before it takes its place, with no await in between; a refused sign-in has not
+   * started and ends nothing.
+   *
+   * Everything waiting is ended before this returns. The returned step tells the topic and reports the end of a named login's sign-in:
+   * call it once the new sign-in is registered, or a login a ➕ Add just created would be removed while its other method starts.
+   * `starting` is the named login the new sign-in is for.
+   */
+  function endPendingSignIns(key: SessionKey, starting?: OpenCodeProfile): () => Promise<void> {
+    const k = keyToString(key);
+    const openCodeSignIn = pendingOpenCodeOAuth.get(k);
+    const hasPtySignIn = pendingAuthLogins.has(k) || openCodeSignIn !== undefined;
+    cancelClaudeAuthLogin(key);
+    cancelOpenCodeOAuthLogin(key);
+    const apiKeyStep = ports.dropApiKeyStep?.(key) ?? null;
+    if (!hasPtySignIn && apiKeyStep === null) return async () => {};
+
+    const endedProfiles = [openCodeSignIn?.profile, apiKeyStep?.profile].filter((profile) => profile !== undefined);
+    const isNewLoginDropped = endedProfiles.some((profile) => profile.id !== starting?.id && ports.checkIsNewOpenCodeLogin?.(profile.id) === true);
+    return async () => {
+      for (const profile of endedProfiles) endOpenCodeSignInWithoutLogin(profile);
+      await replyToThread(key, isNewLoginDropped ? `${t('login.replaced')}\n${t('connect.newAccountNotKept')}` : t('login.replaced'));
+    };
+  }
+
   /** Read `claude auth status --json` under `configDir`, or `null` if the probe fails or prints something else. */
   async function readAuthLoginStatus(configDir: string | null): Promise<ClaudeAuthStatus | null> {
     try {
@@ -317,7 +354,8 @@ export function createAgentLogin(ports: AgentLoginPorts) {
    * @description Start the out-of-band `/login` flow for a json-stream thread: spawn
    * `claude auth login --claudeai` in a pty, relay the sign-in URL when it appears,
    * and arm the pending-code state (the thread's next plain text is written into the
-   * pty as the code). Re-running `/login` while a flow is pending restarts it. With a
+   * pty as the code). Whatever sign-in waits in the thread ends first
+   * ({@link endPendingSignIns}), an earlier `/login` too. With a
    * `profile` the CLI signs THAT account profile in (`CLAUDE_CONFIG_DIR` set on the
    * pty), the link message tells the operator to open it as the other account, and
    * the confirmation names the account; the default login is unchanged. An API
@@ -326,7 +364,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
    */
   async function startClaudeAuthLogin(key: SessionKey, profile: ClaudeLoginProfile | null = null): Promise<void> {
     const k = keyToString(key);
-    cancelClaudeAuthLogin(key); // clean restart on a repeated /login
+    const reportEndedSignIns = endPendingSignIns(key);
 
     let child: IPty;
     try {
@@ -343,6 +381,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
       });
     } catch (e) {
       console.warn(`[login] ${k} pty spawn failed:`, e);
+      await reportEndedSignIns();
       await replyToThread(key, t('agent.login_failed'));
       return;
     }
@@ -380,6 +419,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     child.onExit(({ exitCode }) => {
       void onAuthLoginExit(key, child, exitCode);
     });
+    await reportEndedSignIns();
   }
 
   /**
@@ -556,8 +596,8 @@ export function createAgentLogin(ports: AgentLoginPorts) {
    * @description Start the out-of-band OAuth flow of an OpenCode account (`profile` absent = OpenCode's own store): spawn
    * `opencode auth login -p <id> -m <label>` in a pty (under the named login's folder), relay the sign-in URL (+ the
    * device code, for a device flow) once it's fully rendered, and — for a paste or browser flow — arm the pending-reply
-   * state. Re-running restarts this topic's pending flow; another topic's flow that holds the account or the browser
-   * callback refuses it ({@link getBusySignInLine}).
+   * state. Whatever sign-in waits in this topic ends first ({@link endPendingSignIns}); another topic's flow that holds the account or
+   * the browser callback refuses it ({@link getBusySignInLine}), and then this topic's own goes on waiting.
    */
   async function startOpenCodeOAuthLogin(
     key: SessionKey,
@@ -566,7 +606,6 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     profile?: OpenCodeProfile,
   ): Promise<void> {
     const k = keyToString(key);
-    cancelOpenCodeOAuthLogin(key); // clean restart on a repeat
     if (profile !== undefined && rereadOpenCodeProfile(profile) === undefined) {
       // An older menu of a login removed since: no sign-in is written into its folder.
       await replyToThread(key, t('connect.accountGone', { name: profile.label }));
@@ -575,13 +614,13 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     const account = await readOpenCodeAccountTitle(providerId, profile);
     const accountTitle = formatOpenCodeAccountTitle(account);
     // From here to the flow's entry nothing awaits: the busy check and the claim are one step.
-    cancelOpenCodeOAuthLogin(key); // a restart typed while the name was read
     const busyLine = getBusySignInLine(k, providerId, methodLabel, profile, account);
     if (busyLine !== null) {
       await replyToThread(key, busyLine);
       endOpenCodeSignInWithoutLogin(profile);
       return;
     }
+    const reportEndedSignIns = endPendingSignIns(key, profile);
 
     let child: IPty;
     try {
@@ -600,6 +639,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
       });
     } catch (e) {
       console.warn(`[connect] ${k} opencode oauth pty spawn failed:`, e);
+      await reportEndedSignIns();
       await reportOpenCodeSignInFailure(key, account, profile, t('connect.oauth_failed_unknownReason'));
       return;
     }
@@ -668,6 +708,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     child.onExit(({ exitCode }) => {
       void onOpenCodeOAuthExit(key, child, exitCode);
     });
+    await reportEndedSignIns();
   }
 
   /**
@@ -830,6 +871,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
 
   return {
     cancelPendingLogin,
+    endPendingSignIns,
     checkIsAnyLoginInProgress,
     checkIsAuthLoginAwaitingCode,
     cancelClaudeAuthLogin,

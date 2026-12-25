@@ -331,6 +331,7 @@ export const esDict: Record<string, string> = {
   'login.esc_hint': '/esc para cancelar',
   'login.waiting_code': '⏳ Esperando el código de inicio de sesión: pega el código del enlace como tu próximo mensaje.',
   'login.cancelled': '✖ Inicio de sesión cancelado. Los mensajes vuelven a ir al agente.',
+  'login.replaced': '✖ El inicio de sesión que esperaba aquí se canceló: ha empezado uno nuevo.',
   'agent.workingIndicator': '{glyph} trabajando…',
   'terminal.ready': '🖥 Terminal listo en {subdir}{argsSuffix}\nCada mensaje se ejecuta como un comando. /c — Ctrl+C, /up /down — historial, /tab — autocompletar, /quit — cerrar.',
 

@@ -17,6 +17,11 @@ owned by the bot and relays it through the topic. `bot.ts` wires the ports (`rep
   is not a plausible code is answered with the waiting hint and kept (`submitClaudeAuthLoginCode` returns `false`).
   `cancelPendingLogin(key)` is the one `/esc` step for every flow: it kills whichever pty the thread has and returns
   whether one was pending — `/esc` with nothing pending keeps its ordinary meaning (interrupt the agent).
+- **One sign-in at a time in a topic** (`endPendingSignIns`): a sign-in that starts ends every other one still waiting there — Claude's,
+  OpenCode's, an awaited API key (the optional `dropApiKeyStep` port) — so a pasted text can only reach the newest. The drivers call it
+  themselves and the API-key step of `modelProviders.ts` calls it too, so a new way to start a sign-in needs nothing of its own. It ends
+  everything at once and returns the step that tells the topic (`login.replaced`): call that only when the new sign-in is registered, or
+  a login a ➕ Add just created is removed while another method of it starts. A refused sign-in has not started and ends nothing.
 - **The outcome comes from the CLI itself:** `claude auth status --json` (exit code as the fallback) and OpenCode's
   `auth.json` (plus a provider-auth reload). A success also retires the pinned logged-out notice.
 - **A pty is a bot child and is not restart-safe:** a restart drops the flow. `cancel…` (`/quit`, session release,

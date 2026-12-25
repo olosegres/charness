@@ -3590,6 +3590,7 @@ let claudeProfileApiKeySink: ((key: SessionKey, profile: ClaudeLoginProfile, api
 // Out-of-band sign-in drivers (`/login`, `/connect` OAuth): `agentLogin/README.md`.
 const {
   cancelPendingLogin,
+  endPendingSignIns,
   checkIsAuthLoginAwaitingCode,
   cancelClaudeAuthLogin,
   startClaudeAuthLogin,
@@ -3612,6 +3613,12 @@ const {
   getOpenCodeAccountTitle,
   // A named login's sign-in that ended without one frees the login a ➕ Add just created at once (its name can be given again).
   onOpenCodeSignInEnded: () => { void newOpenCodeLogins.releaseAbandoned(); },
+  dropApiKeyStep: (key) => {
+    const keyString = keyToString(key);
+    const awaited = pendingProviderConnects.get(keyString);
+    pendingProviderConnects.delete(keyString);
+    return awaited ?? null;
+  },
   checkIsNewOpenCodeLogin: (profileId) => newOpenCodeLogins.checkIsNew(profileId),
   getTopicLabel: (key) => {
     const name = getGeneralTopicName(key) ?? state.getBinding(key)?.topicName;
@@ -9843,6 +9850,7 @@ const {
   connectMethodLists,
   disconnectProviderLists,
   startOpenCodeOAuthLogin,
+  endPendingSignIns,
   getOpenCodeAccountTitle,
   checkIsOpenCodeAccountMissingFromLimitsList: (providerId, accountId) => checkIsOpenCodeAccountMissingFromChain(state.getFallbackChain(), providerId, accountId),
   getInstanceSettingsPath: () => getInstanceSettingsPath(),

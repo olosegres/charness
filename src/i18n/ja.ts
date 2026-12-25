@@ -331,6 +331,7 @@ export const jaDict: Record<string, string> = {
   'login.esc_hint': '/esc でキャンセル',
   'login.waiting_code': '⏳ ログインコードを待っています。サインインリンクで取得したコードを次のメッセージとして貼り付けてください。',
   'login.cancelled': '✖ ログインをキャンセルしました。メッセージは再びエージェントに届きます。',
+  'login.replaced': '✖ ここで待機していたログインをキャンセルしました。新しいログインを開始しました。',
   'agent.workingIndicator': '{glyph} 作業中…',
   'terminal.ready': '🖥 {subdir}{argsSuffix} でターミナル準備完了\n各メッセージはコマンドとして実行されます。/c — Ctrl+C、/up /down — 履歴、/tab — 補完、/quit — 閉じる。',
 
