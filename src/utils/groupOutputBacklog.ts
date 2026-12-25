@@ -63,6 +63,8 @@ export interface GroupOutputDrainDeps {
   onDropped: (segment: PendingOutputSegment, unsentRemainder: string, reason: GroupOutputDropReason) => void;
   /** A send threw instead of resolving: the segment counts as sent (never sent again) and the loop goes on. */
   onSendError: (error: Error) => void;
+  /** Everything that was queued has settled. */
+  onAllSettled?: () => void;
 }
 
 /** @description An empty backlog: nothing queued, nothing sending, nothing waiting. Segments are numbered from 1. */
@@ -142,6 +144,7 @@ async function runDrainLoop(backlog: GroupOutputBacklog, deps: GroupOutputDrainD
         }
       }
       settleGroupOutputThrough(backlog, taken.seq);
+      if (backlog.pendingSegments.length === 0) deps.onAllSettled?.();
     }
   } finally {
     backlog.isDraining = false;

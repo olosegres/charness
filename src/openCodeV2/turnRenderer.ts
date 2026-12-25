@@ -12,7 +12,8 @@
  *   • a compaction of the conversation: its summary streams into a message of its own, marked `isCompactionSummary` (the bot
  *     decides how much of it the topic shows); held where the stream dropped, as a text is. What was not heard of it comes
  *     with its end, or from the history when that was missed too (`showWholeSummary`);
- *   • a message whose events were missed: its whole texts that are not shown yet come from the history (`showStoredTexts`).
+ *   • a message whose events were missed: its whole texts that are not shown yet come from the history (`showStoredTexts`);
+ *   • a text an earlier bot had shown the beginning of: its rest, once it is whole (`noteShownBeginning`).
  */
 
 import * as path from 'node:path';
@@ -22,8 +23,10 @@ import { checkIsAnswerTool } from '../utils/midTurnAnswerWatch';
 import { getOpenCodeErrorMessage, redactOpenCodeCredentials } from '../utils/openCodeErrorText';
 import { buildOpenCodeToolStatusText, reasoningLiveEmitMs, sseOutputBatchMs, statusDebounceMs } from '../utils/openCodeRenderRules';
 import { getShortenedText } from '../utils/reminderWizard';
+import type { AgentTextPosition } from '../utils/shownAnswers';
 import { buildDelegatingStatusText, getSubagentPartAction } from '../utils/subagentRender';
 import type { OpenCodeV2BotEvent } from './events';
+import type { OpenCodeV2StoredText } from './history';
 
 /** OpenCode 2's own tool names the rendering treats apart. */
 const subagentToolName = 'subagent';
@@ -36,6 +39,8 @@ const cutTitleEnd = '…';
 const seenMessagesMax = 500;
 
 export interface OpenCodeV2TurnRendererOptions {
+  /** The conversation itself. */
+  sessionId: string;
   /** The session's folder: a tool's path inside it is shown relative to it. */
   workDir: string;
   emitOutput: (text: string, meta: OutboundHints) => void;
@@ -55,6 +60,8 @@ interface ResponseBuffer {
   text: string;
   sentLength: number;
   timer: NodeJS.Timeout | null;
+  /** Where `text` ends in the history: how much of which text of the message. Kept for the conversation's own answer. */
+  end: { ordinal: number; length: number } | null;
   /** What every tail says beside being a continuation and final: a compaction's summary is marked as one. */
   hints?: OutboundHints;
 }
@@ -76,6 +83,8 @@ interface OpenPart {
   received: string;
   /** Some of its words were missed: the next ones wait for its end. */
   isHeld: boolean;
+  /** How much of it the topic was shown before the bot restarted. */
+  shownBeforeLength?: number;
 }
 
 /** A message's texts that were shown whole. One message may say the same words twice, so each time is kept. */
@@ -94,7 +103,7 @@ interface ToolCall {
 }
 
 function createResponseBuffer(): ResponseBuffer {
-  return { messageId: '', text: '', sentLength: 0, timer: null };
+  return { messageId: '', text: '', sentLength: 0, timer: null, end: null };
 }
 
 type PartEvent = Extract<OpenCodeV2BotEvent, { kind: 'textStarted' | 'textDelta' | 'textEnded' | 'reasoningStarted' | 'reasoningDelta' | 'reasoningEnded' }>;
@@ -103,8 +112,12 @@ function getPartKind(event: PartEvent): OpenPart['kind'] {
   return event.kind.startsWith('text') ? 'text' : 'reasoning';
 }
 
+function buildPartKey(sessionId: string, messageId: string, kind: OpenPart['kind'], ordinal: number): string {
+  return `${sessionId}:${messageId}:${kind}:${ordinal}`;
+}
+
 function getPartKey(event: PartEvent): string {
-  return `${event.sessionId}:${event.assistantMessageId}:${getPartKind(event)}:${event.ordinal}`;
+  return buildPartKey(event.sessionId, event.assistantMessageId, getPartKind(event), event.ordinal);
 }
 
 function deleteEntries<TEntry>(entries: Map<string, TEntry>, checkIsDeleted: (entry: TEntry) => boolean): void {
@@ -182,9 +195,18 @@ export class OpenCodeV2TurnRenderer {
       case 'textDelta':
       case 'textEnded': {
         if (!isChild) this.endReasoning();
+        const part = this.openParts.get(getPartKey(event));
         const isShown = !isChild || getSubagentPartAction(this.options.getSubagentMode(), 'text') === 'stream';
         const added = this.takePartWords(event, childId, isShown);
-        if (added) this.addText(isChild ? this.childResponse : this.response, event.assistantMessageId, added, isChild);
+        if (!added) return;
+        if (isChild) {
+          this.addText(this.childResponse, event.assistantMessageId, added, true);
+        } else if (event.kind === 'textEnded' && part?.shownBeforeLength) {
+          this.emitRest(event.assistantMessageId, event, part.shownBeforeLength);
+        } else {
+          const length = event.kind === 'textEnded' ? event.text.length : part?.received.length ?? 0;
+          this.addText(this.response, event.assistantMessageId, added, false, { ordinal: event.ordinal, length });
+        }
         return;
       }
       case 'reasoningStarted':
@@ -302,26 +324,56 @@ export class OpenCodeV2TurnRenderer {
   }
 
   /** @description Count a stored message's whole texts as shown; returns those that were not yet. */
-  noteStoredTexts(messageId: string, texts: readonly string[]): string[] {
+  noteStoredTexts(messageId: string, texts: readonly OpenCodeV2StoredText[]): OpenCodeV2StoredText[] {
     const seen = this.getSeenMessage(messageId);
     const known = [...seen.shown];
-    const added = texts.filter((text) => !takeText(known, text));
-    seen.shown.push(...added);
-    seen.stored.push(...added);
+    const added = texts.filter(({ text }) => !takeText(known, text));
+    const addedTexts = added.map(({ text }) => text);
+    seen.shown.push(...addedTexts);
+    seen.stored.push(...addedTexts);
     return added;
   }
 
+  /**
+   * @description The topic was shown the first `length` characters of a text before the bot restarted. Its rest goes out once the text is
+   * whole, from its end or from the history: what the stream brings of it before that would leave a gap.
+   */
+  noteShownBeginning(messageId: string, ordinal: number, length: number): void {
+    if (length === 0) return;
+    const part: OpenPart = { childId: null, messageId, kind: 'text', received: '', isHeld: true, shownBeforeLength: length };
+    this.openParts.set(buildPartKey(this.options.sessionId, messageId, 'text', ordinal), part);
+  }
+
+  /** The rest of a whole text behind the `shownLength` characters an earlier bot showed. */
+  private emitRest(messageId: string, { ordinal, text }: OpenCodeV2StoredText, shownLength: number): void {
+    this.emitTail(this.response, false);
+    this.resetBuffer(this.response);
+    const rest = text.slice(shownLength);
+    if (!rest.trim()) return;
+    // What the message says next goes on behind it.
+    Object.assign(this.response, { messageId, text, sentLength: text.length });
+    const position = this.getPosition(messageId, { ordinal, length: text.length });
+    this.options.emitOutput(rest, { isContinuation: true, isFinal: false, textShownBefore: text.slice(0, shownLength), position });
+  }
+
+  private getPosition(messageId: string, { ordinal, length }: { ordinal: number; length: number }): AgentTextPosition {
+    return { sessionId: this.options.sessionId, messageId, partId: ordinal.toString(), length };
+  }
+
   /** @description What of a stored message's whole texts the topic has not got yet goes out. */
-  showStoredTexts(messageId: string, texts: readonly string[]): void {
-    for (const text of this.noteStoredTexts(messageId, texts)) {
+  showStoredTexts(messageId: string, texts: readonly OpenCodeV2StoredText[]): void {
+    for (const stored of this.noteStoredTexts(messageId, texts)) {
+      const { ordinal, text } = stored;
       // A part cut by the gap showed its first words.
-      const part = [...this.openParts.values()].find((open) => open.messageId === messageId && open.kind === 'text' && open.received && text.startsWith(open.received));
-      const rest = text.slice(part?.received.length ?? 0);
+      const part = this.openParts.get(buildPartKey(this.options.sessionId, messageId, 'text', ordinal));
+      const { received, shownBeforeLength } = part ?? { received: '' };
       if (part) {
         part.received = text;
         part.isHeld = true;
+        part.shownBeforeLength = undefined;
       }
-      if (rest) this.addText(this.response, messageId, rest, false);
+      if (shownBeforeLength) this.emitRest(messageId, stored, shownBeforeLength);
+      else if (text.length > received.length) this.addText(this.response, messageId, text.slice(received.length), false, { ordinal, length: text.length });
     }
   }
 
@@ -341,7 +393,8 @@ export class OpenCodeV2TurnRenderer {
     // A turn may end with a compaction's end unheard. After a gap the rest of the summary may still come.
     if (this.summary?.isHeld) this.emitTail(this.summaryResponse, false);
     else this.endCompactionSummary();
-    deleteEntries(this.openParts, (part) => part.childId === null);
+    // One whose end went past the bot is still to come from the history.
+    deleteEntries(this.openParts, (part) => part.childId === null && !part.shownBeforeLength);
     deleteEntries(this.toolCalls, (call) => call.childId === null);
   }
 
@@ -429,13 +482,14 @@ export class OpenCodeV2TurnRenderer {
     }
   }
 
-  private addText(buffer: ResponseBuffer, messageId: string, text: string, isChild: boolean): void {
+  private addText(buffer: ResponseBuffer, messageId: string, text: string, isChild: boolean, end: ResponseBuffer['end'] = null): void {
     if (buffer.messageId !== messageId) {
       this.emitTail(buffer, isChild);
       this.resetBuffer(buffer);
       buffer.messageId = messageId;
     }
     buffer.text += text;
+    buffer.end = end;
     if (buffer.timer) clearTimeout(buffer.timer);
     buffer.timer = setTimeout(() => this.emitTail(buffer, isChild), sseOutputBatchMs);
   }
@@ -447,6 +501,7 @@ export class OpenCodeV2TurnRenderer {
     const tail = buffer.text.slice(buffer.sentLength);
     if (!tail.trim()) return;
     const meta: OutboundHints = isChild ? { isSubagent: true } : { ...buffer.hints, isContinuation: buffer.sentLength > 0, isFinal };
+    if (buffer.end) meta.position = this.getPosition(buffer.messageId, buffer.end);
     buffer.sentLength = buffer.text.length;
     this.options.emitOutput(tail, meta);
   }
@@ -457,6 +512,7 @@ export class OpenCodeV2TurnRenderer {
     buffer.messageId = '';
     buffer.text = '';
     buffer.sentLength = 0;
+    buffer.end = null;
   }
 
   private addReasoning(text: string): void {

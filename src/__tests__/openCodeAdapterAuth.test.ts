@@ -41,7 +41,7 @@ function saveGenerationPassword(endpoint: string, password: string): void {
 
 /** @description Open the adapter's event stream once: the stubbed server refuses it and the stream is closed, so it never reconnects. */
 async function openEventStreamOnce(adapter: OpenCodeAdapter): Promise<void> {
-  const stream = { directory: '<global>', controller: null, stallTimer: null, reconnectTimer: null, isClosed: false };
+  const stream = { directory: '<global>', controller: null, stallTimer: null, reconnectTimer: null, isClosed: false, firstData: Promise.resolve(), noteFirstData: () => {} };
   server.answerApiWith(({ urlPath }) => {
     if (urlPath !== '/global/event') throw new Error(`unexpected request ${urlPath}`);
     stream.isClosed = true;

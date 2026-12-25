@@ -80,7 +80,7 @@ per-backend controls are optional methods the bot checks before calling.
   process that is gone is NOT re-spawned — the conversation sleeps and its next trigger resumes it; an adopted
   process with a stale bot-MCP tool list is NOT stopped early: it follows the idle lifecycle — compaction at the idle
   mark, then the stop — and resumes with the current tools); OpenCode
-  reconnects SSE and restores sessions by persisted id; a stale-version OpenCode server is replaced. Explicit
+  reconnects SSE, restores sessions by persisted id and goes on with an answer where the topic was shown it last (`utils/shownAnswers.ts`); a stale-version OpenCode server is replaced. Explicit
   `/quit`, `/quitall`, `/new` and leaving a folder RELEASE the persisted ids: no auto-reattach, still
   resumable via `/sessions`. tmux is REQUIRED for both Claude backends.
 - **Startup-safe input.** Prompts typed while a session boots are buffered in memory and replayed in order

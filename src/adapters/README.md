@@ -791,6 +791,15 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   resume left a compaction running, an unannounced message is only guessed to be its summary: its parts are held, and handed on as an
   ordinary answer when its own announcement says it is one (`unprovenSummaryParts`). The reattach recap counts and shows no
   summary; the server's own one that ended while the bot was away is told nowhere.
+- **An answer the bot restarted in** (TGC-126; also OpenCode 2, `openCodeV2/README.md`). Every message that reaches a Telegram topic saves
+  how far into which text part the topic was shown the answer (`utils/shownAnswers.ts`; `DATA_DIR/shown-answers/<topic>.json`), so it holds
+  after a crash too; the adapter names the place on its output (`OutboundHints.position`). A graceful stop first has the adapters hand over
+  what they were gathering (`flushAllPendingOutput`), within the drain's usual bound. The boot's resume (`isBotRestart`) opens the event
+  stream, reads the history once while the conversation's events wait, and tells what lies behind the place (`openCodeShownText.ts`): the
+  rest of a cut text goes on in its message (`textShownBefore`; where none can be gone on in, a new one with the code block opened again).
+  OpenCode stores a part still being written as an EMPTY text and repeats no delta (1.18.30), so such a part is told when it ends. Then
+  the recap says nothing; it still does after more than `missedTextsMax` texts, and where the place is not known (the first start of a
+  version that saves it, a conversation picked in `/sessions`). Not covered: a sub-agent's own text and a drop of the stream alone.
 - **A prompt taken but not posted yet.** `sendPromptAsync` can wait before it posts: for a server restart, for an ending compaction, for
   the abort of a provider retry, for the look at the history above. A stop meanwhile (`/esc`, `/c`, `/quit`, `/new`, and the bot's own: its
   interrupt of a question it lost track of, a move to another login) marks what was taken before it (`isStopped`), and that is not

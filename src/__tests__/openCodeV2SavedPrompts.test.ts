@@ -57,6 +57,7 @@ import {
   textPart,
   useOpenCodeV2TurnKit,
   waitStepMs,
+  userMessage,
   waitUntil,
 } from './openCodeE2e/openCodeV2TurnKit';
 
@@ -64,8 +65,6 @@ describe('what was sent into OpenCode 2 is not lost', () => {
   useOpenCodeV2TurnKit();
 
   // — The saved prompts (`promptTracking.ts`) —
-
-  const userMessage = (id: string, text: string) => ({ id, type: 'user', text, time: { created: Date.now() } });
 
   const record = (sessionId: string, fields: Partial<OpenCodePromptRecord> = {}): OpenCodePromptRecord => ({
     sessionId,

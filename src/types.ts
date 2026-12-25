@@ -214,6 +214,8 @@ export interface ResumeSessionOptions {
    * that never took a turn and its id is started silently.
    */
   isConversationRecorded?: boolean;
+  /** The bot restarted and takes the conversation up where it was: what the agent wrote meanwhile is told first (OpenCode). */
+  isBotRestart?: boolean;
 }
 
 /**
@@ -1722,6 +1724,12 @@ export interface AgentAdapter extends EventEmitter {
    * (the deprecated tmux scrape).
    */
   flushPendingOutput?(key: SessionKey): void;
+
+  /**
+   * @description {@link flushPendingOutput} for every session, at a graceful shutdown. Only for a backend whose sent text is followed by
+   * its position (`utils/shownAnswers.ts`): one that replays its last batch after a restart would tell it twice.
+   */
+  flushAllPendingOutput?(): void;
 
   /**
    * @description When true, adapter emits incremental text deltas (not accumulated content).

@@ -27,18 +27,23 @@ export function getOpenCodeV2MissedMessages(messages: readonly OpenCodeV2Message
   return messages.slice(0, seenIndex < 0 ? messages.length : seenIndex + 1).reverse();
 }
 
+/** @description A text of a stored message. `ordinal`: which of the message's texts it is, as its events name it. */
+export interface OpenCodeV2StoredText {
+  ordinal: number;
+  text: string;
+}
+
 /**
  * @description The texts of an assistant message that are whole: all of them once the message has ended, and of one still
  * written those something already follows.
  */
-export function getOpenCodeV2WholeTexts(message: OpenCodeV2Message): string[] {
+export function getOpenCodeV2WholeTexts(message: OpenCodeV2Message): OpenCodeV2StoredText[] {
   if (message.type !== 'assistant' || !Array.isArray(message.content)) return [];
-  const { content } = message;
   const isEnded = typeof message.finish === 'string';
-  return content.flatMap((part: unknown, index) => {
-    const isWhole = isEnded || index < content.length - 1;
-    return isWhole && checkIsRecord(part) && part.type === 'text' && typeof part.text === 'string' && part.text ? [part.text] : [];
-  });
+  const writtenPart: unknown = isEnded ? undefined : message.content.at(-1);
+  return message.content
+    .filter((part: unknown) => checkIsRecord(part) && part.type === 'text')
+    .flatMap((part: { text?: unknown }, ordinal) => (part !== writtenPart && typeof part.text === 'string' && part.text ? [{ ordinal, text: part.text }] : []));
 }
 
 /** @description The tool calls of an assistant message that succeeded. */

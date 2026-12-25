@@ -15,6 +15,7 @@
 
 import type { PlatformId, SessionKey } from '../sessionKey';
 import type { SendFilesToThreadOptions, SendFilesToThreadResult } from '../utils/fileSendService';
+import type { AgentTextPosition } from '../utils/shownAnswers';
 
 /**
  * @name MarkupDialect
@@ -180,6 +181,10 @@ export interface OutboundHints {
    * deltas (`AgentAdapter.outputsDeltas`), whose texts are continuations unless said otherwise.
    */
   startsNewMessage?: boolean;
+  /** Where this text ends in the conversation's history, from a backend whose history tells what a restarted bot missed (`utils/shownAnswers.ts`). */
+  position?: AgentTextPosition;
+  /** The beginning of this text, which the topic was shown before the bot restarted. */
+  textShownBefore?: string;
 }
 
 /**

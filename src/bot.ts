@@ -17,12 +17,14 @@ import {
   getThreadAdapter,
   getThreadAdapterNameRaw,
   setThreadAdapter,
+  flushPendingOutputOfAllSessions,
   getAvailableAdapters,
   getDefaultClaudeBackendName,
   registerAdapterEventHandlers,
   registerCompactSelfReviewReader,
   registerDisplayPrefsReader,
   registerSeenWatermarkWriter,
+  registerShownAnswers,
   registerJsonStreamTailWriter,
   registerSessionLaunchDefaultsReader,
   registerClaudeConfigDirReader,
@@ -298,10 +300,12 @@ import { checkIsProgressChunk, collapseProgressChunk } from './progressLine';
 import { StartupPromptBuffer, type BufferedPromptSettled } from './startupPromptBuffer';
 import { ConversationEndings, type ConversationEnding } from './utils/conversationEnding';
 import { renderAgentEmphasisHtml, renderAgentFrame, renderAgentHtml, type AgentFrame } from './connectors/telegram/renderAgentHtml';
-import { splitMessage, MAX_MESSAGE_LEN } from './connectors/telegram/messageSplit';
+import { getOpenFenceLine, splitMessage, MAX_MESSAGE_LEN } from './connectors/telegram/messageSplit';
 import { buildFoldedMessage } from './connectors/telegram/foldedMessage';
 import { unpinMessagesReportingRetryable } from './connectors/telegram/unpinMessages';
 import { addPendingOutput, checkHasPendingOutput, getNewestPendingSeq, getOutputFlushPlan } from './connectors/telegram/outputFlushPlan';
+import { countLandedText, createShownAnswers, type LandedText } from './utils/shownAnswers';
+import { loadShownAnswerMark, saveShownAnswerMark } from './utils/shownAnswerMarks';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
 import { checkIsTelegramFailureRetryable, getFailedSendOutcome, getSendFailureReason } from './connectors/telegram/telegramFailureRetry';
 import { callTelegramAtBoot } from './connectors/telegram/bootTelegramCall';
@@ -2174,8 +2178,45 @@ const answeredPhraseFilter = createAnsweredPhraseFilter<SessionKey>({
   getKeyId: keyToString,
   // The hold's timer posts outside the handler's locale scope.
   deliver: (key, text, meta) => withThreadLocale(key, () => deliverAgentOutput(key, text, meta)),
-  onHidden: (key, text) => console.log(`[Bot] hid the agent's «${answeredViaMcpFinalText}» final text ${keyToString(key)} (${text.length} chars): its answer went through send_messages_to_user`),
+  onHidden: (key, text, meta) => {
+    console.log(`[Bot] hid the agent's «${answeredViaMcpFinalText}» final text ${keyToString(key)} (${text.length} chars): its answer went through send_messages_to_user`);
+    noteAgentTextPassedOver(key, meta);
+  },
 });
+
+/** How far each topic has been shown its agent's answer: a restarted bot goes on there (`utils/shownAnswers.ts`). */
+const shownAnswers = createShownAnswers<SessionKey>({ getKeyId: keyToString, load: loadShownAnswerMark, save: saveShownAnswerMark });
+
+/** @description The agent's text is not going to the topic, and not after a restart either. */
+function noteAgentTextPassedOver(key: SessionKey, meta: OutboundHints | undefined): void {
+  if (meta?.position && checkIsTelegramKey(key)) shownAnswers.notePassedOver(key, meta.position);
+}
+
+/** @description Text of the thread's output reached the topic; the thread's cursor stands on its message. */
+function noteAgentTextLanded(key: SessionKey, landed: LandedText): void {
+  const { lastMessageId, lastMessageText, needsNewMessage } = getThreadMessageState(key);
+  // A DM topic's text goes on in a draft of its own, never in the message before.
+  const isOpen = lastMessageId !== null && lastMessageText !== null && !needsNewMessage && !checkIsDmKey(key);
+  shownAnswers.noteLanded(key, landed, isOpen ? { id: lastMessageId, text: lastMessageText } : null);
+}
+
+/**
+ * @description The rest of a text whose beginning the topic was shown before the bot restarted: it goes on in that message, or — with
+ * none to go on in — opens a new one, the code block it was cut in opened again. What to deliver.
+ */
+function resumeShownText(key: SessionKey, rest: string, textShownBefore: string): string {
+  const msgState = getThreadMessageState(key);
+  const message = shownAnswers.getMark(key)?.message;
+  if (message && msgState.lastMessageId === null) {
+    msgState.lastMessageId = message.id;
+    msgState.lastMessageText = message.text;
+    msgState.needsNewMessage = false;
+    return rest;
+  }
+  markNeedsNewMessage(key);
+  const openFenceLine = getOpenFenceLine(textShownBefore);
+  return openFenceLine === null ? rest : `${openFenceLine}\n${rest.replace(/^\n/, '')}`;
+}
 
 /**
  * @description Register/replace a thread's pending interactive question in BOTH
@@ -3906,6 +3947,7 @@ function clearThreadQueues(key: SessionKey): void {
 
 function markNeedsNewMessage(key: SessionKey): void {
   getThreadMessageState(key).needsNewMessage = true;
+  if (checkIsTelegramKey(key)) shownAnswers.closeMessage(key);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -5421,7 +5463,10 @@ function getGroupOutputDrainDeps(key: SessionKey, q: OutputQueueState): GroupOut
       else console.warn(`[send] ${keyToString(key)} output remainder (${remainderSize}) failed on its final attempt at a stop and was dropped`);
       // Text that took the new-message mark and is dropped leaves the mark with the thread again.
       if (segment.startsNewMessage) markNeedsNewMessage(key);
+      // What a stop could not send in time is told after the restart; what Telegram refuses it would refuse again.
+      shownAnswers.noteDropped(key, unsentRemainder, reason === 'refused');
     },
+    onAllSettled: () => shownAnswers.noteAllSettled(key),
     onSendError: (error) => console.error(`[send] ${keyToString(key)} output send failed; it is not sent again:`, error.message),
   };
 }
@@ -5517,6 +5562,8 @@ async function sendOutputImmediate(
   const result = await sendOutputChunks(chunks, shouldEditFirstChunk, msgState, {
     editLastMessage: (messageId, chunk) => editThreadMessageWithOutcome(key, messageId, renderAgentHtml(chunk), { parse_mode: 'HTML' }, chunk),
     sendChunk: (chunk) => replyChunkDetailed(key, renderAgentHtml(chunk), chunk),
+    onLanded: (landed) => noteAgentTextLanded(key, landed),
+    sourceText: output,
   });
 
   // S3: output just landed below any pending question — bring the question back
@@ -5616,6 +5663,9 @@ async function sendAgentChunks(key: SessionKey, chunks: string[]): Promise<void>
     if (id) {
       msgState.lastMessageId = id;
       msgState.lastMessageText = chunk;
+      noteAgentTextLanded(key, countLandedText(chunk));
+    } else {
+      shownAnswers.noteDropped(key, chunk, false);
     }
   }
 }
@@ -5752,6 +5802,8 @@ async function finalizePendingOutputOnShutdown(): Promise<void> {
   const drainDeadlineMs = Date.now() + shutdownDrainMaxMs;
   let flushedCount = 0;
   const flushWork = (async (): Promise<ShutdownDrainVerdict> => {
+    // What an agent wrote in the last moments is still with its adapter.
+    flushPendingOutputOfAllSessions();
     // A text the `Answered via MCP.` filter holds is the agent's too: released first, it joins the final attempt below (or is hidden).
     answeredPhraseFilter.settleAll();
     enterShutdownDrain();
@@ -6106,6 +6158,7 @@ async function releaseConversationIds(key: SessionKey): Promise<void> {
   wakeQueue.cancel(key);
   await state.setWaitingForClaudeAccount(key, false);
   await state.clearAgentSessionIds(key);
+  if (checkIsTelegramKey(key)) shownAnswers.forget(key);
   clearThreadCompaction(key);
   // Stopping a session cancels what it asked; one that is not up has nobody else to do it, and its requests would stand in the way
   // of the next agent's questions.
@@ -13718,7 +13771,7 @@ command('clear_messages', async (ctx, key) => {
   const ms = getThreadMessageState(key);
   ms.lastMessageId = null;
   ms.lastMessageText = null;
-  ms.needsNewMessage = true;
+  markNeedsNewMessage(key);
 
   console.log(`[clear_messages] ${keyToString(key)}: deleted ${deleted}/${all.length}`);
   await replyToThread(key, t('clearMessages.summary', { deleted, total: all.length }));
@@ -16128,6 +16181,7 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
   // chunk, not a spinner burst).
   if (!checkIsAgentEventShownInTopic(key, meta?.isQuestion ? 'question' : 'output')) {
     if (!meta?.isSubagent && !checkIsProgressChunk(output) && classifyAgentApiError(output, Date.now()) === null) clearAuthNotice(key);
+    noteAgentTextPassedOver(key, meta);
     return;
   }
 
@@ -16178,6 +16232,7 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
     // coalescer, so the rolling status message shows only the current
     // state instead of a growing wall of intermediate percentages.
     void handleAgentStatus(key, collapseProgressChunk(output));
+    noteAgentTextPassedOver(key, meta);
     return;
   }
 
@@ -16212,11 +16267,11 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
 
   if (hadStatusMessage) {
     const adapter = getThreadAdapter(key);
-    if (adapter.outputsDeltas) msgState.needsNewMessage = true;
+    if (adapter.outputsDeltas) markNeedsNewMessage(key);
   }
   // The backend says it itself where it can: the call's status line may never have reached the topic (a tool that ended before the line was
   // posted, a send that took it down), and the text after the call is a message of its own all the same.
-  if (meta?.startsNewMessage) msgState.needsNewMessage = true;
+  if (meta?.startsNewMessage) markNeedsNewMessage(key);
   // S3: do NOT stop the typing loader on the first output. It is a persistent
   // "working" state now — the loader self-sustains while output is streaming OR
   // the agent is busy and self-stops only when the topic is drained + idle
@@ -16239,6 +16294,7 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
   // answer is never eaten. On a suppressed duplicate: do NOT deliver, log once.
   if (!meta?.isContinuation && identicalOutputGuard.checkAndRecord(keyToString(key), output, Date.now())) {
     console.log(`[Bot] identical-output backstop suppressed a repeat ${keyToString(key)} (${output.length} chars)`);
+    noteAgentTextPassedOver(key, meta);
     return;
   }
 
@@ -16249,7 +16305,8 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
   // edit-in-place persist path; DM owns the draft-cursor manager (streaming tail
   // → draft, complete one-shot → finalize-then-post, Claude baseline →
   // queueOutput).
-  void getOutboundFor(key).deliver(key, { text: output }, meta);
+  const text = meta?.textShownBefore ? resumeShownText(key, output, meta.textShownBefore) : output;
+  void getOutboundFor(key).deliver(key, { text }, meta);
 
   // Bug #11: the agent may KEEP working after this chunk (which just deleted the
   // status frame). Arm the liveness loop so that once output streaming pauses
@@ -18137,7 +18194,7 @@ async function reattachExistingSessions(
       // `session.idle`) starts moving it once the reconnected session settles, so a
       // post-resume read could miss a genuine recap (S1-wiring).
       const preAdoptWatermark = state.getAgent(key)?.seenWatermark ?? null;
-      await opencodeAdapter.resumeSession(key, workDir, agent.opencodeSessionId);
+      await opencodeAdapter.resumeSession(key, workDir, agent.opencodeSessionId, { isBotRestart: true });
       reopened += 1;
       // Fire-and-forget: the body (an OpenCode HTTP GET) must not serialize the
       // reattach scan. postReattachRecap swallows its own errors; the `.catch`
@@ -20486,6 +20543,11 @@ export async function startBot(): Promise<void> {
   // writer (OpenCode on session.idle, Claude at the ready-prompt turn end) so a
   // later restart can recover output produced while the bot was down. Same
   // late-wiring idiom; inert (no-op) until this line runs.
+  registerShownAnswers({
+    getPosition: (key) => checkIsTelegramKey(key) ? shownAnswers.getMark(key)?.position ?? null : null,
+    passOver: (key, position) => { if (checkIsTelegramKey(key)) shownAnswers.notePassedOver(key, position); },
+    forget: (key) => { if (checkIsTelegramKey(key)) shownAnswers.forget(key); },
+  });
   registerSeenWatermarkWriter((key, watermark) => {
     void state.setSeenWatermark(key, watermark);
   });
@@ -20499,22 +20561,27 @@ export async function startBot(): Promise<void> {
   // display-prefs wiring above) instead of a per-call surface branch at each
   // output site. Group is thin (queueOutput); DM owns the draft-cursor manager;
   // `both` dispatches per key via `checkIsDmKey`.
-  registerOutputTransport(
-    createOutputTransport(getChatMode(), {
-      queueOutput,
-      sendAgentChunks,
-      getThreadMessageState,
-      checkSupportsDraft: checkAdapterSupportsDraftStreaming,
-      checkOutputsDeltas: checkAdapterOutputsDeltas,
-      checkIsGeneral,
-      checkIsDmKey,
-      callSendMessageDraft,
-      splitMessage,
-      renderAgentHtml,
-      maxMessageLength: MAX_MESSAGE_LEN,
-      finalizeGroupOutput,
-    }),
-  );
+  const transport = createOutputTransport(getChatMode(), {
+    queueOutput,
+    sendAgentChunks,
+    getThreadMessageState,
+    checkSupportsDraft: checkAdapterSupportsDraftStreaming,
+    checkOutputsDeltas: checkAdapterOutputsDeltas,
+    checkIsGeneral,
+    checkIsDmKey,
+    callSendMessageDraft,
+    splitMessage,
+    renderAgentHtml,
+    maxMessageLength: MAX_MESSAGE_LEN,
+    finalizeGroupOutput,
+  });
+  registerOutputTransport({
+    ...transport,
+    deliverOutput(key, output, meta) {
+      shownAnswers.noteQueued(key, output, meta?.position);
+      transport.deliverOutput(key, output, meta);
+    },
+  });
 
   // 3. Connect to Telegram and register commands menu before starting local
   // daemons. If getMe fails, we should not leave an orphan opencode server.

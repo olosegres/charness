@@ -10,6 +10,8 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
+  getChunkWithoutAddedFence,
+  getOpenFenceLine,
   splitMessage,
   rebalanceFences,
   RENDERED_CHUNK_CAP,
@@ -169,4 +171,22 @@ test('splitMessage: render-aware split of a long fenced block stays valid and un
       `rendered fenced chunk over hard limit: ${renderAgentHtml(chunk).length}`,
     );
   }
+});
+
+test('getOpenFenceLine: the line that opened the block a text ends inside of', () => {
+  assert.equal(getOpenFenceLine('The code:\n```js\nconst first = 1;\n'), '```js');
+  assert.equal(getOpenFenceLine('```\na\n```\nand\n  ```diff\n+b'), '```diff');
+  assert.equal(getOpenFenceLine('```js\na\n```\ndone'), null);
+  assert.equal(getOpenFenceLine('`word` and ```inline``` text'), null);
+});
+
+test('getChunkWithoutAddedFence: only the fence the split added is taken off, so text appended later stays in its block', () => {
+  const openText = `\`\`\`js\n${'line\n'.repeat(60)}last`;
+  const openChunk = splitMessage(openText, 200).at(-1) ?? '';
+  assert.ok(openChunk.endsWith('last\n```'));
+  assert.ok(getChunkWithoutAddedFence(openChunk, openText).endsWith('last'));
+  const closedText = `${openText}\n\`\`\``;
+  const closedChunk = splitMessage(closedText, 200).at(-1) ?? '';
+  assert.equal(getChunkWithoutAddedFence(closedChunk, closedText), closedChunk);
+  assert.equal(getChunkWithoutAddedFence('plain', 'plain'), 'plain');
 });

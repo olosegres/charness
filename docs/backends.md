@@ -164,7 +164,10 @@ On boot the bot:
      shared SSE stream. `opencode serve` itself is reconciled: a dead
      server is auto-restarted and the sessions restored (the in-flight
      reply is lost); a live server running an outdated binary is killed
-     and respawned on the current one.
+     and respawned on the current one. An answer the restart cut in two,
+     also a crash, goes on where the topic was shown it last, and what the
+     agent wrote meanwhile is posted, each word once. The rest of a text
+     that was being written comes in one piece, when the agent ends it.
 3. Re-arms pending API-error retries and scheduler timers; a run missed
    during the downtime fires one catch-up annotated with the missed time.
    A usage-limit wait that the previous process never recognised is also
@@ -173,7 +176,8 @@ On boot the bot:
    error younger than 12 hours, only when nothing is armed already, and
    never the same one twice — a resume you skipped stays skipped).
 4. Stays silent on a quiet hot reload; a bounded recap of missed output
-   is posted only when the agent kept working while the bot was down.
+   is posted only when the agent kept working while the bot was down and
+   the bot did not post what it wrote (see OpenCode above).
 5. Schedules `setMyCommands` so the Telegram client picks up the menu.
 
 Explicit `/quit`, `/quitall`, and leaving a folder (the `/bind` «leave

@@ -14,7 +14,14 @@
  *     `GET /session/status`, `GET /question?directory=` (the open questions: none, unless a flow serves some — {@link FakeOpenCodeServer.setServedQuestions}), `PATCH /session/:id`,
  *     `POST /session/:id/abort`, `POST /session/:id/prompt_async`, `POST /session/:id/summarize`,
  *     `POST /question/:id/reply` and `POST /question/:id/reject` (accepted and recorded);
+ *   • `GET /permission?directory=` (the permission requests a flow serves — {@link FakeOpenCodeServer.setServedPermissions}) and
+ *     `POST /permission/:id/reply` (accepted and recorded);
  *   • `POST /instance/dispose`.
+ *
+ * An answer can be written piece by piece ({@link FakeOpenCodeServer.beginText}, `streamText`, `endText`) the way the real server does
+ * it (measured on 1.18.30): the text part is announced empty, its words come only as events, `GET /session/:id/message` holds the part
+ * with an EMPTY text until it ends, and its end — one `message.part.updated` — carries it whole. The session's history is then served in
+ * the order it happened.
  *
  * A compaction can be played out ({@link FakeOpenCodeServer.setNextSummarize}, {@link FakeOpenCodeServer.emitCompactionSummary}):
  * the summary message the server stores (`message.updated` with `summary: true`, served by `GET /session/:id/message` after
@@ -169,8 +176,8 @@ interface ConvertedSnapshot {
 
 /** A message of the session's stored history, the shape `GET /session/:id/message` serves. */
 interface StoredMessage {
-  info: { id: string; sessionID: string; role: 'user' | 'assistant'; summary?: true; finish?: string; parentID?: string };
-  parts: Array<{ id?: string; type: string; text?: string; synthetic?: boolean; tool?: string; state?: { status: string; input: { name: string }; metadata: { name: string; dir: string } } }>;
+  info: { id: string; sessionID: string; role: 'user' | 'assistant'; summary?: true; finish?: string; parentID?: string; time?: { created: number } };
+  parts: Array<{ id?: string; type: string; text?: string; time?: { start: number; end?: number }; synthetic?: boolean; tool?: string; state?: { status: string; input: { name: string }; metadata: { name: string; dir: string } } }>;
 }
 
 /** The text of the server's own user message after its overflow compaction (the fork's `compaction.ts`). */
@@ -271,6 +278,12 @@ export interface FakeServedQuestion {
   questions: ReadonlyArray<{ question: string; header?: string; options: ReadonlyArray<{ label: string }> }>;
 }
 
+/** One entry of the registry `GET /permission` lists. */
+export interface FakeServedPermission {
+  id: string;
+  sessionID: string;
+}
+
 export class FakeOpenCodeServer {
   readonly requests: FakeOpenCodeRequest[] = [];
   readonly unhandled: FakeOpenCodeRequest[] = [];
@@ -289,8 +302,8 @@ export class FakeOpenCodeServer {
   ownSkillsRestoreText: string | null = null;
   /** The sessions' stored history in the order it happened, once a flow recorded a skill call in them. */
   private readonly timelines = new Map<string, StoredMessage[]>();
-  /** The sessions a flow recorded a skill call in: their history is served from {@link timelines}. */
-  private readonly sessionsWithSkillCalls = new Set<string>();
+  /** The sessions a flow recorded a skill call or an answer in: their history is served from {@link timelines}. */
+  private readonly sessionsServedInOrder = new Set<string>();
   /** Per session, what the current turn's conversion kept (see the header); none at a turn's start or after a compaction. */
   private readonly convertedSnapshots = new Map<string, ConvertedSnapshot>();
   /** Bumped by {@link restartPluginInstance}: the plugin module is imported anew under another URL. */
@@ -325,6 +338,10 @@ export class FakeOpenCodeServer {
   private nextSummarize: FakeCompactionSummary | null = null;
   /** The open questions `GET /question` lists: the server's own registry, which a flow fills to make a question still open there. */
   private servedQuestions: FakeServedQuestion[] = [];
+  /** The permission requests `GET /permission` lists. */
+  private servedPermissions: FakeServedPermission[] = [];
+  /** By part id, what was written so far of the texts that are not over ({@link beginText}). */
+  private readonly openTexts = new Map<string, string>();
   /** The requests a flow holds: each is let go (or refused) by the first request that matches it, once. */
   private readonly requestHolds: Array<{ method: string; pathPattern: RegExp; outcome: Promise<number | null> }> = [];
 
@@ -372,6 +389,11 @@ export class FakeOpenCodeServer {
    */
   setServedQuestions(entries: readonly FakeServedQuestion[]): void {
     this.servedQuestions = [...entries];
+  }
+
+  /** @description What `GET /permission` answers from now on. */
+  setServedPermissions(entries: readonly FakeServedPermission[]): void {
+    this.servedPermissions = [...entries];
   }
 
   /** @description Requests with this method and path, in arrival order. */
@@ -425,6 +447,45 @@ export class FakeOpenCodeServer {
     const session = this.getSessionOrThrow(sessionId);
     this.broadcastAssistantMessage(sessionId, messageId, session.directory);
     this.broadcast({ type: 'message.part.delta', properties: { sessionID: sessionId, messageID: messageId, partID: `${messageId}_text`, field: 'text', delta: text } }, session.directory);
+  }
+
+  private broadcastTextPart(sessionId: string, messageId: string, partId: string, part: StoredMessage['parts'][number]): void {
+    const { directory } = this.getSessionOrThrow(sessionId);
+    this.broadcast({ type: 'message.part.updated', properties: { part: { ...part, id: partId, messageID: messageId, sessionID: sessionId } } }, directory);
+  }
+
+  /** @description The assistant beginning a text of its message: stored, and announced, with no words yet (see the header). */
+  beginText(sessionId: string, messageId: string, partId: string): void {
+    const { directory } = this.getSessionOrThrow(sessionId);
+    this.sessionsServedInOrder.add(sessionId);
+    this.broadcastAssistantMessage(sessionId, messageId, directory);
+    const part = { id: partId, type: 'text', text: '', time: { start: Date.now() } };
+    const stored = this.timelines.get(sessionId)?.find((message) => message.info.id === messageId);
+    if (stored) stored.parts.push(part);
+    else this.pushStoredMessage(sessionId, { info: { id: messageId, sessionID: sessionId, role: 'assistant', time: { created: Date.now() } }, parts: [part] });
+    this.openTexts.set(partId, '');
+    this.broadcastTextPart(sessionId, messageId, partId, part);
+  }
+
+  /** @description More words of a text that {@link beginText} began: told on the event stream only. */
+  streamText(sessionId: string, messageId: string, partId: string, text: string): void {
+    const { directory } = this.getSessionOrThrow(sessionId);
+    this.openTexts.set(partId, (this.openTexts.get(partId) ?? '') + text);
+    this.broadcast({ type: 'message.part.delta', properties: { sessionID: sessionId, messageID: messageId, partID: partId, field: 'text', delta: text } }, directory);
+  }
+
+  /** @description A text is over: stored whole and told whole; with `finish` its message is over too. */
+  endText(sessionId: string, messageId: string, partId: string, finish?: 'stop' | 'tool-calls'): void {
+    const { directory } = this.getSessionOrThrow(sessionId);
+    const message = this.timelines.get(sessionId)?.find((candidate) => candidate.info.id === messageId);
+    const part = message?.parts.find((candidate) => candidate.id === partId);
+    if (!message || !part) throw new Error(`no text ${partId} was begun in ${messageId}`);
+    Object.assign(part, { text: this.openTexts.get(partId) ?? '', time: { start: part.time?.start ?? 0, end: Date.now() } });
+    this.openTexts.delete(partId);
+    this.broadcastTextPart(sessionId, messageId, partId, part);
+    if (finish === undefined) return;
+    message.info.finish = finish;
+    this.broadcast({ type: 'message.updated', properties: { info: message.info } }, directory);
   }
 
   /**
@@ -552,7 +613,7 @@ export class FakeOpenCodeServer {
    */
   recordSkillCall(sessionId: string, name: string, dir: string): void {
     const session = this.getSessionOrThrow(sessionId);
-    this.sessionsWithSkillCalls.add(sessionId);
+    this.sessionsServedInOrder.add(sessionId);
     const messageId = `msg_skill_${this.requests.length}_${name}`;
     const state = { status: 'completed', input: { name }, metadata: { name, dir } };
     this.pushStoredMessage(sessionId, { info: { id: messageId, sessionID: sessionId, role: 'assistant', finish: 'tool-calls' }, parts: [{ id: `${messageId}_skill`, type: 'tool', tool: 'skill', state }] });
@@ -711,6 +772,19 @@ export class FakeOpenCodeServer {
     this.broadcast({ type: 'question.asked', properties: { id: requestId, sessionID: sessionId, questions } }, session.directory);
   }
 
+  /** @description The agent asking for a permission (`permission.asked`): the turn waits until the bot replies to `requestId`. */
+  emitPermissionAsked(sessionId: string, requestId: string, directory: string | null = this.sessions.get(sessionId)?.directory ?? null): void {
+    this.broadcast({ type: 'permission.asked', properties: { id: requestId, sessionID: sessionId, permission: 'bash', patterns: ['ls'] } }, directory);
+  }
+
+  /**
+   * @description Words of a sub-agent's session `childSessionId` ({@link addChildSession}): its events name only its own session and the
+   * folder, as the real server's do.
+   */
+  emitChildText(childSessionId: string, directory: string, text: string): void {
+    this.broadcast({ type: 'message.part.delta', properties: { sessionID: childSessionId, messageID: `msg_${childSessionId}`, partID: `prt_${childSessionId}`, field: 'text', delta: text } }, directory);
+  }
+
   /**
    * @description A turn ended by `POST /session/:id/abort` the way the real server ends it: the `session.error` whose
    * message is the bare "Aborted", then the idle — with {@link FakeOpenCodeOptions.isAbortedStepAnnounced}, first the aborted step's
@@ -752,6 +826,7 @@ export class FakeOpenCodeServer {
   emitChildSession(parentSessionId: string, childSessionId: string): void {
     const parent = this.sessions.get(parentSessionId);
     if (!parent) throw new Error(`no such fake OpenCode session: ${parentSessionId}`);
+    this.childParents.set(childSessionId, parentSessionId);
     this.broadcast({ type: 'session.updated', properties: { info: { id: childSessionId, parentID: parentSessionId, title: 'sub-agent' } } }, parent.directory);
   }
 
@@ -775,8 +850,8 @@ export class FakeOpenCodeServer {
         return;
       }
     }
-    const reply = (body: unknown): void => {
-      response.writeHead(okStatus, { 'content-type': jsonContentType });
+    const reply = (body: unknown, status = okStatus): void => {
+      response.writeHead(status, { 'content-type': jsonContentType });
       response.end(JSON.stringify(body));
     };
     const sessionMatch = /^\/session\/([^/]+)(\/[a-z_]+)?$/.exec(record.path);
@@ -792,6 +867,8 @@ export class FakeOpenCodeServer {
     if (method === 'GET' && record.path === '/mcp') return reply(this.buildMcpStatus(record.directory));
     if (method === 'POST' && record.path === '/mcp') return reply(this.registerMcp(record));
     if (method === 'GET' && record.path === '/question') return reply(this.servedQuestions);
+    if (method === 'GET' && record.path === '/permission') return reply(this.servedPermissions);
+    if (method === 'POST' && /^\/permission\/[^/]+\/reply$/.test(record.path)) return reply(true);
     if (method === 'GET' && record.path === '/skill') return reply(this.options.skills ?? []);
     if (method === 'GET' && record.path === '/session/status') return reply(Object.fromEntries(this.listCompactingSessionIds().map((id) => [id, { type: 'busy' }])));
     if (method === 'GET' && record.path === '/session') return reply([...this.sessions.values()].filter((session) => session.directory === record.directory).map(toApiSession));
@@ -802,6 +879,10 @@ export class FakeOpenCodeServer {
       const session = this.sessions.get(sessionMatch[1]);
       const action = sessionMatch[2] ?? '';
       if (session && method === 'GET' && action === '') return reply(toApiSession(session));
+      const childParentId = this.childParents.get(sessionMatch[1]);
+      if (childParentId !== undefined && method === 'GET' && action === '') return reply({ id: sessionMatch[1], parentID: childParentId });
+      // A session the server does not know: the bot may ask about any it hears of.
+      if (!session && childParentId === undefined && method === 'GET' && action === '') return reply({ name: 'NotFoundError' }, notFoundStatus);
       if (session && method === 'GET' && action === '/message') return reply(this.buildStoredMessages(session));
       if (session && method === 'PATCH' && action === '') {
         const title = (record.body as { title?: string } | null)?.title;
@@ -949,10 +1030,10 @@ export class FakeOpenCodeServer {
 
   /**
    * What `GET /session/:id/message` returns: the prompts the bot sent into the session, as stored user messages, then the
-   * compaction summaries — or, once a flow recorded a skill call in the session, its whole history in the order it happened.
+   * compaction summaries — or, once a flow recorded a skill call or an answer in the session, its whole history in the order it happened.
    */
   private buildStoredMessages(session: FakeOpenCodeSession): Array<{ info: { id: string; role: 'user' | 'assistant'; summary?: true; time?: { created: number }; finish?: string }; parts: Array<{ type: string; text?: string }> }> {
-    if (this.sessionsWithSkillCalls.has(session.id)) return this.timelines.get(session.id) ?? [];
+    if (this.sessionsServedInOrder.has(session.id)) return this.timelines.get(session.id) ?? [];
     const prompts = this.prompts
       .filter((prompt) => prompt.sessionId === session.id)
       .map((prompt, index) => ({ info: { id: `msg_${session.id}_${index}`, role: 'user' as const }, parts: [{ type: 'text' as const, text: prompt.text }] }));

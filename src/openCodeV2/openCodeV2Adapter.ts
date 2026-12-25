@@ -48,6 +48,7 @@ import type { LostWork } from '../utils/lostWork';
 import { getOpenCodeErrorLogText, getOpenCodeErrorMessage } from '../utils/openCodeErrorText';
 import { createOpenCodeMessageId } from '../utils/openCodeMessageId';
 import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveModelPref } from '../utils/openCodePrefs';
+import { getShownPositionAtRestart, missedTextsMax, noteConversationFollowed, type AgentTextPosition, type ShownAnswersOfTopic } from '../utils/shownAnswers';
 import { getSubagentPartAction } from '../utils/subagentRender';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { defaultToolServerWaitMs, OpenCodeV2BotToolServer } from './botToolServer';
@@ -74,6 +75,7 @@ import {
   getOpenCodeV2SucceededTools,
   getOpenCodeV2Turns,
   getOpenCodeV2WholeTexts,
+  type OpenCodeV2StoredText,
 } from './history';
 import { OpenCodeV2MidTurnWatch } from './midTurnWatch';
 import { buildOpenCodeV2ModelRef, findOpenCodeV2Model, getOpenCodeV2EffortLevels, getOpenCodeV2ModelLabel, getOpenCodeV2ModelStamp } from './modelChoice';
@@ -208,6 +210,10 @@ interface OpenCodeV2Session {
   heardFailure: string | null;
   /** When the bot came back to the conversation, until its history was read: what is older is the recap's to tell. */
   cameBackAt: number | null;
+  /** Where the topic's answer stood when the bot restarted, until the history was read; `null`: not known, the recap tells what was missed. */
+  shownPosition: AgentTextPosition | null;
+  /** What was written while the bot was away is told: no recap of it too. */
+  isMissedTextTold: boolean;
   subagents: OpenCodeV2Subagents;
   /** While the server is asked what runs: the sessions (its own, its sub-agents') whose execution started or ended meanwhile. */
   changedDuringResync: Set<string> | null;
@@ -319,6 +325,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private threadLocaleReader: ThreadLocaleReader | null = null;
   private seenWatermarkWriter: SeenWatermarkWriter | null = null;
   private topicFolderReader: TopicFolderReader | null = null;
+  /** How far each topic has been shown its agent's answer (`createAdapter.registerShownAnswers`). */
+  private shownAnswers: ShownAnswersOfTopic<SessionKey> | null = null;
   private compactSelfReviewReader: CompactSelfReviewReader | null = null;
   private readonly fallbackRenameGraceMs: number;
   private readonly lostConfirmDelayMs: number;
@@ -358,6 +366,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   setThreadLocaleReader(reader: ThreadLocaleReader): void {
     this.threadLocaleReader = reader;
+  }
+
+  setShownAnswers(shownAnswers: ShownAnswersOfTopic<SessionKey>): void {
+    this.shownAnswers = shownAnswers;
   }
 
   setTopicFolderReader(reader: TopicFolderReader): void {
@@ -447,8 +459,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           serverModelStamp: info.model ? getOpenCodeV2ModelStamp(info.model) : null,
           isResyncDue: true,
           cameBackAt: Date.now(),
+          shownPosition: getShownPositionAtRestart(this.shownAnswers, key, sessionId, options),
           isQuestionUnchecked: true,
         });
+        const { shownPosition } = session;
+        if (shownPosition?.partId) session.renderer.noteShownBeginning(shownPosition.messageId, Number(shownPosition.partId), shownPosition.length);
         this.restoreSavedWork(session);
         this.detachOtherOwners(conversation, sessionId);
         // Only a person's pick: at a bot start two topics may still name one conversation, and which is come back to first says nothing.
@@ -809,6 +824,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.sessions.get(keyToString(key))?.renderer.flushPendingOutput();
   }
 
+  flushAllPendingOutput(): void {
+    for (const session of this.sessions.values()) session.renderer.flushTails();
+  }
+
   // — Input —
 
   sendInput(key: SessionKey, input: string, options?: SendInputOptions): void {
@@ -829,6 +848,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.inputs.unparkPrompts();
     const sent = session.inputs.add({ sessionId: session.sessionId, messageId, text: input, isParked: false, isNote: false, isFromPerson: options?.isPersonInput === true });
     session.delays.watch(sent);
+    noteConversationFollowed(this.shownAnswers, key, session.sessionId, messageId);
     this.scheduleFallbackRename(session, input);
     this.queueCall(session, async (client) => {
       await this.resyncAheadOfPrompt(client, session);
@@ -1570,6 +1590,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     overrides: Partial<OpenCodeV2Session>,
   ): OpenCodeV2Session {
     const renderer = new OpenCodeV2TurnRenderer({
+      sessionId,
       workDir,
       emitOutput: (text, meta) => this.emit('output', key, text, meta),
       emitStatus: (text) => this.emit('status', key, text),
@@ -1603,6 +1624,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       isReplyLost: false,
       heardFailure: null,
       cameBackAt: null,
+      shownPosition: null,
+      isMissedTextTold: false,
       subagents: new OpenCodeV2Subagents(save),
       changedDuringResync: null,
       midTurnWatch: new OpenCodeV2MidTurnWatch(),
@@ -2157,12 +2180,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   /**
    * What the topic missed of the history (newest first): the texts, and the sends the mid-turn watch counts. On coming back to
-   * a conversation what is older is not posted, only noted as seen: the recap tells what was missed.
+   * a conversation what is older is not posted, only noted as seen — but what a restarted bot knows the topic was not shown.
    */
   private showMissedMessages(session: OpenCodeV2Session, messages: readonly OpenCodeV2Message[]): void {
     const { renderer, midTurnWatch } = session;
     const { cameBackAt } = session;
-    if (cameBackAt !== null) {
+    if (cameBackAt !== null && this.tellMissedTexts(session, messages)) {
+      session.cameBackAt = null;
+    } else if (cameBackAt !== null) {
       // Read at once, all of it is older; the clocks of the bot and the server are compared only when that read had failed.
       const isReadLate = session.resyncFailureCount > 0;
       for (const message of [...messages].reverse()) {
@@ -2181,6 +2206,37 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       }
       renderer.showStoredTexts(message.id, getOpenCodeV2WholeTexts(message));
     }
+  }
+
+  /**
+   * After a restart of the bot: every text behind the one the topic was shown last goes out, that one's rest first; the messages before it
+   * are noted as seen. `false` when it is not known where the topic stood, or that is not in `messages` (newest first) any more.
+   */
+  private tellMissedTexts(session: OpenCodeV2Session, messages: readonly OpenCodeV2Message[]): boolean {
+    const { renderer, shownPosition } = session;
+    session.shownPosition = null;
+    const shownIndex = messages.findIndex((message) => message.id === shownPosition?.messageId);
+    if (!shownPosition || shownIndex < 0) return false;
+    const shownOrdinal = Number(shownPosition.partId ?? 0);
+    const missed: Array<{ messageId: string; stored: OpenCodeV2StoredText }> = [];
+    for (const [index, message] of [...messages.entries()].reverse()) {
+      renderer.noteMessage(message.id);
+      const texts = getOpenCodeV2WholeTexts(message);
+      const checkIsMissed = ({ ordinal }: OpenCodeV2StoredText) => index < shownIndex || (index === shownIndex && ordinal >= shownOrdinal);
+      renderer.noteStoredTexts(message.id, texts.filter((stored) => !checkIsMissed(stored)));
+      missed.push(...texts.filter(checkIsMissed).map((stored) => ({ messageId: message.id, stored })));
+    }
+    session.isMissedTextTold = missed.length <= missedTextsMax;
+    for (const { messageId, stored } of missed) {
+      // Of a long absence the recap tells; the text the topic has the beginning of is told to its end all the same.
+      if (session.isMissedTextTold || (messageId === shownPosition.messageId && stored.ordinal === shownOrdinal)) {
+        renderer.showStoredTexts(messageId, [stored]);
+        continue;
+      }
+      renderer.noteStoredTexts(messageId, [stored]);
+      this.shownAnswers?.passOver(session.key, { sessionId: session.sessionId, messageId, partId: stored.ordinal.toString(), length: stored.text.length });
+    }
+    return true;
   }
 
   /** The server's answers about the saved inputs, the inbox and whether the session runs read before. */
@@ -2390,8 +2446,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     return [...turns, ...unread.map((record): RecentTurn => ({ role: 'user', text: record.text }))].slice(-Math.max(limit, unread.length));
   }
 
-  async getReattachRecap(_key: SessionKey, _workDir: string, sessionId: string, watermark: SeenWatermark | null): Promise<ReattachRecap> {
-    return buildOpenCodeV2Recap(await this.readNewestMessages(sessionId) ?? [], sessionId, watermark, resumeContextTurnLimit);
+  async getReattachRecap(key: SessionKey, _workDir: string, sessionId: string, watermark: SeenWatermark | null): Promise<ReattachRecap> {
+    const recap = buildOpenCodeV2Recap(await this.readNewestMessages(sessionId) ?? [], sessionId, watermark, resumeContextTurnLimit);
+    const session = this.sessions.get(keyToString(key));
+    const isTold = session?.sessionId === sessionId && session.isMissedTextTold;
+    return isTold ? { ...recap, missedCount: 0, turns: [], isWatermarkKnown: true } : recap;
   }
 
   async getLatestCompactionSummary(key: SessionKey): Promise<string | null> {

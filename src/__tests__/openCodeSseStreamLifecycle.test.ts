@@ -1047,6 +1047,8 @@ describe('the stall watchdog aborts its own stream', () => {
       stallTimer: null,
       reconnectTimer: null,
       isClosed: false,
+      firstData: Promise.resolve(),
+      noteFirstData: () => {},
     };
 
     adapter['armSseStallWatchdog'](stream, controller);
@@ -1067,6 +1069,8 @@ describe('the stall watchdog aborts its own stream', () => {
       stallTimer: null,
       reconnectTimer: null,
       isClosed: false,
+      firstData: Promise.resolve(),
+      noteFirstData: () => {},
     };
 
     adapter['armSseStallWatchdog'](stream, controller);

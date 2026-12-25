@@ -136,3 +136,21 @@ describe('sendOutputChunks', () => {
     assert.deepEqual(await sendOutputChunks(['x'], false, { lastMessageId: null, lastMessageText: null }, refused.ports), { unsentRemainder: 'x', isRetryable: false });
   });
 });
+
+describe('sendOutputChunks: what it tells of the text that landed', () => {
+  it('after every message, with only the new words of an edit; the cursor keeps the last text without the fence the split added', async () => {
+    const landed: number[] = [];
+    const { ports } = createPorts([], []);
+    const cursor: OutputMessageCursor = { lastMessageId: 5, lastMessageText: 'ab' };
+    await sendOutputChunks(['abc', '```\nde\n```'], true, cursor, { ...ports, onLanded: ({ letterCount }) => landed.push(letterCount), sourceText: 'ab' + 'c\n```\nde' });
+    assert.deepEqual(landed, [1, 2]);
+    assert.equal(cursor.lastMessageText, '```\nde');
+  });
+
+  it('an edit the message could not take: its text is sent, and only the new words count', async () => {
+    const landed: number[] = [];
+    const { ports } = createPorts(['failed'], []);
+    await sendOutputChunks(['abc'], true, { lastMessageId: 5, lastMessageText: 'ab' }, { ...ports, onLanded: ({ letterCount }) => landed.push(letterCount) });
+    assert.deepEqual(landed, [1]);
+  });
+});

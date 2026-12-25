@@ -1,11 +1,13 @@
 /**
- * @description What a topic sees when the OpenCode server goes down, at PROCESS level: the BUILT charness started
+ * @description What a topic sees when the bot or the OpenCode server goes down, at PROCESS level: the BUILT charness started
  * the way an isolated instance is (`scripts/run-isolated.sh`) against the fake Bot API (`telegramE2e/fakeTelegram.ts`)
  * and the fake OpenCode server (`openCodeE2e/fakeOpenCodeServer.ts`). One flow, in order:
  *
- *   boot → two topics bound, each with an OpenCode session; topic B sends a prompt the "model" never answers, so
- *     its turn is in flight; topic A is idle
- *   → the `opencode` binary disappears and the server stops: the bot finds it down and brings it back. The first
+ *   boot → the topics bound, each with an OpenCode session
+ *   → the bot goes away while an answer is written (TGC-126) — an ordinary stop with words not sent yet, a crash in the middle of a
+ *     code block, an answer that ends (and a next one that comes whole) while it is away: the topic shows every word once
+ *   → topic B sends a prompt the "model" never answers, so its turn is in flight; topic A is idle. The `opencode` binary
+ *     disappears and the server stops: the bot finds it down and brings it back. The first
  *     attempt finds no binary and its install fails (the fake `npm` refuses once); a retry installs it into
  *     `~/.npm-global/bin`, spawns `opencode serve` (the fake), and the server is up again
  *   → while the bot retries, topic A sends a message: it is held, not posted to the dead server
@@ -28,6 +30,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { FakeTelegram } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { FakeOpenCodeServer, writeFakeNpm, writeFakeOpenCodeBinary } from './openCodeE2e/fakeOpenCodeServer';
@@ -47,6 +50,7 @@ import {
 } from './e2e/isolatedCharness';
 import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { defaultLocale, runWithLocale, t } from '../i18n';
+import { renderAgentHtml } from '../connectors/telegram/renderAgentHtml';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -57,6 +61,11 @@ const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
 
 const idleTopic = { threadId: 131, folder: 'restart-idle' };
 const busyTopic = { threadId: 132, folder: 'restart-busy' };
+const answerTopic = { threadId: 133, folder: 'restart-answer' };
+/** Two topics of one folder, in the order the bot comes back to them. */
+const sharedFolder = 'restart-shared';
+const firstSharedTopic = { threadId: 134, folder: sharedFolder };
+const laterSharedTopic = { threadId: 135, folder: sharedFolder };
 const fakeOpenCodeVersion = '1.17.11';
 const defaultOpenCodeModel = 'anthropic/claude-sonnet-4-6';
 const openCodeModels = [defaultOpenCodeModel] as const;
@@ -68,6 +77,8 @@ const restartTimeoutMs = 60 * 1000;
 /** The retries' budget (60 s; 10 s in this flow), plus the attempts that wait out a spawn and the install calls. */
 const allAttemptsFailTimeoutMs = 3 * 60 * 1000;
 const afterFailurePromptLabel = 'RST-C';
+/** Past the bot's wait for more words of an answer (3 s in a group) and the send. */
+const pastDebounceMs = 4_500;
 /** The log line of a failed attempt to bring the server up (`openCodeAdapter.ts`). */
 const failedAttemptLogLine = 'Attempt 1 to bring the server up failed';
 
@@ -78,6 +89,9 @@ let fakeOpenCode: FakeOpenCodeServer;
 let openCodePort = 0;
 let idleDriver: TopicDriver;
 let busyDriver: TopicDriver;
+let answerDriver: TopicDriver;
+let firstSharedDriver: TopicDriver;
+let laterSharedDriver: TopicDriver;
 let defaultTmuxSessionsBefore: string[] = [];
 let servePidFile = '';
 let serveEnvFile = '';
@@ -126,10 +140,36 @@ function listSentTexts(threadId: number, afterCallIndex: number): string[] {
     .map((call) => (typeof call.payload.text === 'string' ? call.payload.text : ''));
 }
 
+/** What the topic shows of the bot's posts after `afterMessageId`, oldest first. */
+function listShownAfter(driver: TopicDriver, afterMessageId: number): string[] {
+  return driver.listMessages().filter((message) => message.message_id > afterMessageId).map((message) => message.text);
+}
+
+/** The operator asks in the topic and the "model" begins its turn; resolves the session and the id of the operator's message. */
+async function beginTurn(topic: { threadId: number }, label: string): Promise<{ sessionId: string; askedMessageId: number }> {
+  const askedMessageId = fakeTelegram.pushOperatorMessage(topic.threadId, `${label} go on`);
+  await getCharness().waitFor(`${label} to reach the server`, replyTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes(label)));
+  const sessionId = fakeOpenCode.prompts.find((prompt) => prompt.text.includes(label))?.sessionId ?? '';
+  fakeOpenCode.emitSessionBusy(sessionId);
+  return { sessionId, askedMessageId };
+}
+
+/** Start the bot again and wait until it listens to the server. */
+async function comeBack(): Promise<void> {
+  charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+  await getCharness().waitFor('the bot to listen again', replyTimeoutMs, () => fakeOpenCode.countEventStreams() === 1);
+}
+
+/** Whatever the bot still has to post in the topic is out: its reply to a command comes after it. */
+async function settleTopic(driver: TopicDriver): Promise<void> {
+  await sleep(pastDebounceMs);
+  await driver.sendAndAwaitReply('/version', 'Charness');
+}
+
 describe('An OpenCode server that goes down, end to end: built charness, fake Bot API, fake OpenCode, fake npm', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
-    layout = createIsolatedInstanceLayout('charness-ocrestart-', [idleTopic.folder, busyTopic.folder], getFlowDeadlineMs());
+    layout = createIsolatedInstanceLayout('charness-ocrestart-', [idleTopic.folder, busyTopic.folder, answerTopic.folder, sharedFolder], getFlowDeadlineMs());
     defaultTmuxSessionsBefore = listTmuxSessions([]);
 
     process.on('exit', removeInstanceSync);
@@ -139,6 +179,9 @@ describe('An OpenCode server that goes down, end to end: built charness, fake Bo
     fakeTelegram = new FakeTelegram({ botUser, operator, group });
     idleDriver = new TopicDriver(fakeTelegram, getCharness, idleTopic.threadId, replyTimeoutMs);
     busyDriver = new TopicDriver(fakeTelegram, getCharness, busyTopic.threadId, replyTimeoutMs);
+    answerDriver = new TopicDriver(fakeTelegram, getCharness, answerTopic.threadId, replyTimeoutMs);
+    firstSharedDriver = new TopicDriver(fakeTelegram, getCharness, firstSharedTopic.threadId, replyTimeoutMs);
+    laterSharedDriver = new TopicDriver(fakeTelegram, getCharness, laterSharedTopic.threadId, replyTimeoutMs);
     const apiRoot = await fakeTelegram.start();
 
     servePidFile = path.join(layout.fakeLogDir, 'opencode-serve.pids');
@@ -191,19 +234,84 @@ describe('An OpenCode server that goes down, end to end: built charness, fake Bo
     assert.deepEqual(fakeOpenCode.unhandled, [], 'the bot asked the fake OpenCode for nothing it does not model');
   });
 
-  it('boots against the fake server, binds two topics with an OpenCode session each; topic B has a turn in flight', async () => {
+  it('boots against the fake server, binds two topics with an OpenCode session each', async () => {
     charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
-    for (const [driver, topic] of [[idleDriver, idleTopic], [busyDriver, busyTopic]] as const) {
+    for (const [driver, topic] of [[idleDriver, idleTopic], [busyDriver, busyTopic], [answerDriver, answerTopic], [firstSharedDriver, firstSharedTopic], [laterSharedDriver, laterSharedTopic]] as const) {
       await driver.sendAndAwaitReply(`/bind ${topic.folder}`, `Bound to \`${topic.folder}\``);
       await driver.sendAndAwaitReply('/opencode', 'ready in');
     }
-    fakeTelegram.pushOperatorMessage(busyTopic.threadId, `${inFlightPromptLabel} a long task`);
-    await getCharness().waitFor('the in-flight prompt to reach the server', replyTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes(inFlightPromptLabel)));
+  });
+
+  it('the bot is stopped while an answer is written: the words it had not sent yet and the rest are all there, once (TGC-126)', async () => {
+    const { sessionId, askedMessageId } = await beginTurn(answerTopic, 'ANSWER-1');
+    fakeOpenCode.beginText(sessionId, 'msg_answer_1', 'prt_answer_1');
+    fakeOpenCode.streamText(sessionId, 'msg_answer_1', 'prt_answer_1', 'The first words, ');
+    // Not stopped before it heard them, nor after it had them sent.
+    await sleep(200);
+    await getCharness().stop();
+    const shownByTheStop = listShownAfter(answerDriver, askedMessageId);
+    await comeBack();
+    assert.deepEqual(shownByTheStop, ['The first words, '], 'the stop sends what was written so far');
+
+    fakeOpenCode.streamText(sessionId, 'msg_answer_1', 'prt_answer_1', 'then the middle, ');
+    await sleep(pastDebounceMs);
+    fakeOpenCode.streamText(sessionId, 'msg_answer_1', 'prt_answer_1', 'then the end.');
+    fakeOpenCode.endText(sessionId, 'msg_answer_1', 'prt_answer_1', 'stop');
+    fakeOpenCode.emitSessionIdle(sessionId);
+    await answerDriver.waitForMessage('the end of the answer', (message) => message.text.includes('then the end.'));
+    await settleTopic(answerDriver);
+
+    assert.deepEqual(listShownAfter(answerDriver, askedMessageId).slice(0, -1), ['The first words, then the middle, then the end.'], 'one message, every word once');
+  });
+
+  it('the bot is killed in the middle of a code block: the block goes on in the same message (TGC-126)', async () => {
+    const { sessionId, askedMessageId } = await beginTurn(answerTopic, 'ANSWER-2');
+    const [shown, unsent, rest] = ['The code:\n```js\nconst first = 1;\n', 'const second = 2;\n', 'const third = 3;\n```\nDone.'];
+    fakeOpenCode.beginText(sessionId, 'msg_answer_2', 'prt_answer_2');
+    fakeOpenCode.streamText(sessionId, 'msg_answer_2', 'prt_answer_2', shown);
+    await answerDriver.waitForMessage('the first lines', (message) => message.text.includes('const first'));
+    fakeOpenCode.streamText(sessionId, 'msg_answer_2', 'prt_answer_2', unsent);
+    await sleep(200);
+    await getCharness().kill();
+
+    await comeBack();
+    fakeOpenCode.streamText(sessionId, 'msg_answer_2', 'prt_answer_2', rest);
+    fakeOpenCode.endText(sessionId, 'msg_answer_2', 'prt_answer_2', 'stop');
+    fakeOpenCode.emitSessionIdle(sessionId);
+    await answerDriver.waitForMessage('the end of the answer', (message) => message.text.includes('Done.'));
+    await settleTopic(answerDriver);
+
+    assert.deepEqual(listShownAfter(answerDriver, askedMessageId).slice(0, -1), [renderAgentHtml(shown + unsent + rest)]);
+  });
+
+  it('the answer ends while the bot is away, and one more comes whole: both are told once, and not again at the next start (TGC-126)', async () => {
+    const { sessionId, askedMessageId } = await beginTurn(answerTopic, 'ANSWER-3');
+    fakeOpenCode.beginText(sessionId, 'msg_answer_3', 'prt_answer_3');
+    fakeOpenCode.streamText(sessionId, 'msg_answer_3', 'prt_answer_3', 'Reading the parser ');
+    await answerDriver.waitForMessage('the first words', (message) => message.text.includes('Reading the parser'));
+    await getCharness().kill();
+    fakeOpenCode.streamText(sessionId, 'msg_answer_3', 'prt_answer_3', 'and the lexer.');
+    fakeOpenCode.endText(sessionId, 'msg_answer_3', 'prt_answer_3', 'tool-calls');
+    fakeOpenCode.beginText(sessionId, 'msg_answer_3b', 'prt_answer_3b');
+    fakeOpenCode.streamText(sessionId, 'msg_answer_3b', 'prt_answer_3b', 'Both are fine.');
+    fakeOpenCode.endText(sessionId, 'msg_answer_3b', 'prt_answer_3b', 'stop');
+    fakeOpenCode.emitSessionIdle(sessionId);
+
+    await comeBack();
+    await answerDriver.waitForMessage('the answer that came whole', (message) => message.text.includes('Both are fine.'));
+    await getCharness().stop();
+    await comeBack();
+    await settleTopic(answerDriver);
+
+    assert.deepEqual(listShownAfter(answerDriver, askedMessageId).slice(0, -1), ['Reading the parser and the lexer.', 'Both are fine.']);
   });
 
   it('the server goes down with its binary gone: retried until the binary is installed and the server is back; the idle topic sees nothing, the busy one one line, a message typed meanwhile is delivered', async () => {
     const idleSessionId = getSessionIdOf(idleTopic.folder);
     const busySessionId = getSessionIdOf(busyTopic.folder);
+    const sessionCountBefore = fakeOpenCode.sessions.size;
+    fakeTelegram.pushOperatorMessage(busyTopic.threadId, `${inFlightPromptLabel} a long task`);
+    await getCharness().waitFor('the in-flight prompt to reach the server', replyTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes(inFlightPromptLabel)));
     const callsBefore = fakeTelegram.listCalls('sendMessage').length;
     fs.rmSync(path.join(getLayout().binDir, 'opencode'));
     await fakeOpenCode.stop();
@@ -224,7 +332,7 @@ describe('An OpenCode server that goes down, end to end: built charness, fake Bo
     assert.deepEqual(listSentTexts(idleTopic.threadId, callsBefore), [], 'the idle topic hears nothing: no error, no restart notice');
     assert.deepEqual(listSentTexts(busyTopic.threadId, callsBefore), [restoredNotice], 'the busy topic hears exactly one line');
     assert.ok(fakeOpenCode.listRequests('GET', `/session/${busySessionId}`).length > 0, 'the busy session was restored by its id');
-    assert.equal(fakeOpenCode.sessions.size, 2, 'no session was created anew');
+    assert.equal(fakeOpenCode.sessions.size, sessionCountBefore, 'no session was created anew');
 
     // The server the bot spawns offers the bot's skills: OPENCODE_CONFIG_DIR names the bot's folder in DATA_DIR, whose
     // `skills` links to the package's.

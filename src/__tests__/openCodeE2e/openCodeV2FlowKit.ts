@@ -216,13 +216,14 @@ export class OpenCodeV2Flow {
   }
 
   /** Every prompt the server was asked to take, oldest first. */
-  listPrompts(): Array<{ sessionId: string; text: string; isResumed: boolean }> {
+  listPrompts(): Array<{ sessionId: string; id: string; text: string; isResumed: boolean }> {
     return this.fake.requests.flatMap((request) => {
       const match = request.method === 'POST' ? /^\/api\/session\/([^/]+)\/prompt$/.exec(request.path) : null;
       if (!match) return [];
       const body: object = typeof request.body === 'object' && request.body !== null ? request.body : {};
       const text: unknown = Reflect.get(body, 'text');
-      return [{ sessionId: match[1], text: typeof text === 'string' ? text : '', isResumed: Reflect.get(body, 'resume') !== false }];
+      const id: unknown = Reflect.get(body, 'id');
+      return [{ sessionId: match[1], id: typeof id === 'string' ? id : '', text: typeof text === 'string' ? text : '', isResumed: Reflect.get(body, 'resume') !== false }];
     });
   }
 
@@ -309,6 +310,18 @@ export class OpenCodeV2Flow {
 
   say(sessionId: string, messageId: string, delta: string): void {
     this.addWords(sessionId, messageId, 'text', delta);
+  }
+
+  /** The history of the conversation holds `message` from now on. */
+  store(sessionId: string, message: { id: string; type: string } & Record<string, unknown>): void {
+    const { messages } = this.fake;
+    messages.set(sessionId, [...(messages.get(sessionId) ?? []), { time: { created: Date.now() }, ...message }]);
+  }
+
+  /** The message's one text ends, and is whole in the history; the bot may be away. */
+  endText(sessionId: string, messageId: string, text: string, finish: 'stop' | 'tool-calls'): void {
+    this.store(sessionId, { id: messageId, type: 'assistant', content: [{ type: 'text', text }], finish });
+    this.step(sessionId, messageId, 'session.text.ended', { ordinal: 0, text });
   }
 
   reason(sessionId: string, messageId: string, delta: string): void {

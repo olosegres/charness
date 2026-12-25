@@ -60,6 +60,27 @@ export function rebalanceFences(chunks: string[]): string[] {
   });
 }
 
+const blockFenceLineRe = /^\s*```[^\n`]*/gm;
+
+/** @description The line that opened the code block `text` ends inside of (`` ```js ``), `null` when it ends outside of one. */
+export function getOpenFenceLine(text: string): string | null {
+  const fences = text.match(blockFenceLineRe) ?? [];
+  return fences.length % 2 === 1 ? fences[fences.length - 1].trim() : null;
+}
+
+const addedFenceClose = '\n```';
+/** Enough of a chunk's end to tell whether the text it was cut from ends the same. */
+const comparedEndLength = 50;
+
+/**
+ * @description The last chunk of `sourceText` without the fence {@link rebalanceFences} closed it with. The text goes on inside its code
+ * block: appended behind that fence, the rest of the block would stand outside of it.
+ */
+export function getChunkWithoutAddedFence(lastChunk: string, sourceText: string): string {
+  if (!lastChunk.endsWith(addedFenceClose) || sourceText.endsWith(lastChunk.slice(-comparedEndLength))) return lastChunk;
+  return lastChunk.slice(0, -addedFenceClose.length);
+}
+
 /**
  * @description Split agent text into Telegram-sized chunks.
  *

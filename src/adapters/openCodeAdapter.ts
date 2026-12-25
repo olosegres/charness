@@ -31,6 +31,8 @@ import {
   updateSessionLineage,
   type BoundSessionRef,
 } from '../openCodeSessionRouting';
+import { getUnshownOpenCodeTexts, OpenCodeTextProgress, type UnshownText } from '../openCodeShownText';
+import { getShownPositionAtRestart, missedTextsMax, noteConversationFollowed, type AgentTextPosition, type ShownAnswersOfTopic } from '../utils/shownAnswers';
 import { t, runWithLocale, defaultLocale } from '../i18n';
 import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
@@ -165,6 +167,10 @@ export interface OpenCodeSession {
   unprovenSummaryParts: Array<Record<string, unknown>> | null;
   /** The conversation's own events that wait for a look at its history, in their order; `null` when none is under way. */
   heldEvents: Array<() => void> | null;
+  /** How far the bot has heard, and told, the conversation's text parts. */
+  textProgress: OpenCodeTextProgress;
+  /** What was written while the bot was away is told: the history of the conversation is not recapped too. */
+  isMissedTextTold: boolean;
   /** The message the text in {@link currentResponseText} belongs to (the `messageID` of its deltas); `null` before the first delta. Reset alongside it. */
   responseMessageId: string | null;
   /** {@link currentResponseText} holds that summary: its tails carry `isCompactionSummary`. Reset alongside it. */
@@ -464,6 +470,9 @@ interface SseStreamState {
    * promise may already hold a stale reference.
    */
   isClosed: boolean;
+  /** Resolves once the server has sent anything: from then on no event of it is missed. */
+  firstData: Promise<void>;
+  noteFirstData: () => void;
 }
 
 /**
@@ -508,6 +517,8 @@ interface OpenCodePart {
   messageID?: string;
   type?: string;
   text?: string;
+  /** A text part: no `end` while it is written. */
+  time?: { start?: number; end?: number };
   /** Tool part fields */
   tool?: string;
   callID?: string;
@@ -844,6 +855,8 @@ const sseHeartbeatIntervalMs = 10_000;
  * stream.
  */
 const sseStallTimeoutMs = sseHeartbeatIntervalMs * 4;
+/** The stream greets at once; a server that does not is not waited for before the history is read. */
+const globalStreamDataWaitMs = 5_000;
 
 /** Cap on tracked child→parent session links (subagent lineage). */
 const maxTrackedSessionLineageEntries = 1000;
@@ -1708,9 +1721,16 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    */
   private seenWatermarkWriter: SeenWatermarkWriter | null = null;
 
+  /** How far each topic has been shown its agent's answer (`createAdapter.registerShownAnswers`). */
+  private shownAnswers: ShownAnswersOfTopic<SessionKey> | null = null;
+
   /** @description Inject the per-thread seen-watermark writer (see the field's JSDoc). */
   setSeenWatermarkWriter(writer: SeenWatermarkWriter): void {
     this.seenWatermarkWriter = writer;
+  }
+
+  setShownAnswers(shownAnswers: ShownAnswersOfTopic<SessionKey>): void {
+    this.shownAnswers = shownAnswers;
   }
 
   /** @description Advance the persisted seen-watermark for `key` (no-op until the
@@ -2132,6 +2152,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
           promptsHeldByCompaction: [],
           botCompactionSummaryMessageId: null,
           resumedAtMs: null,
+        textProgress: new OpenCodeTextProgress(),
+        isMissedTextTold: false,
           missedSummaryMessageId: null,
           wholeSummaryMessageId: null,
           unprovenSummaryParts: null,
@@ -2305,6 +2327,12 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     session.pendingStatus = null;
     // The batch window ending early: the same emit its timer makes (the emit clears the timer).
     this.emitResponseTail(key, session);
+  }
+
+  flushAllPendingOutput(): void {
+    for (const session of this.sessions.values()) {
+      if (session.isActive) this.emitPendingResponseTails(session.key, session);
+    }
   }
 
   /** @description Whether a step announced in this session read the watched mid-turn message (its `parentID` is that id or a later one). */
@@ -2495,6 +2523,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // id or a later one — can answer it, and no event is needed to learn which message that is. A post that fails puts the watch back.
     // Model + reasoning-effort overrides ride the prompt body (see buildPromptBody).
     const { body, messageId: postedMessageId } = this.createSessionPromptBody(session, input);
+    noteConversationFollowed(this.shownAnswers, key, session.sessionId, postedMessageId);
     // What the batch windows still hold is sent first, on EVERY post: the agent's text of a step in flight, and a sub-agent's, which
     // goes on streaming after the parent went idle (a backgrounded sub-agent). It is sent before the prompt goes out, before the
     // arm. On an idle session with nothing pending this sends nothing.
@@ -3743,12 +3772,12 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     return getLatestOpenCodeCompactionSummary(await this.readSessionMessages(session));
   }
 
-  /** The stored messages of `session`, for a look at its compaction summary; `null` when they cannot be read. */
+  /** The stored messages of `session`; `null` when they cannot be read. */
   private async readSessionMessages(session: OpenCodeSession): Promise<unknown> {
     try {
       return await this.apiRequest<unknown>('GET', buildDirectoryScopedPath(`/session/${session.sessionId}/message`, session.workDir));
     } catch (e) {
-      console.warn(`[OpenCode] reading compaction summary failed:`, e instanceof Error ? e.message : e);
+      console.warn(`[OpenCode] reading the conversation failed:`, e instanceof Error ? e.message : e);
       return null;
     }
   }
@@ -3823,7 +3852,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * turn), never a blocking server probe.
    */
   async getReattachRecap(
-    _key: SessionKey,
+    key: SessionKey,
     _workDir: string,
     sessionId: string,
     watermark: SeenWatermark | null,
@@ -3847,6 +3876,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const latestId = getLatestOpenCodeAssistantMessageId(records);
     const headWatermark: SeenWatermark | undefined =
       latestId === undefined ? undefined : { sessionId, opencodeMessageId: latestId };
+    const session = this.sessions.get(keyToString(key));
+    if (session?.sessionId === sessionId && session.isMissedTextTold) return { missedCount: 0, turns: [], isWatermarkKnown: true, isActive, headWatermark };
     return { missedCount, turns, isWatermarkKnown, isActive, headWatermark };
   }
 
@@ -3952,6 +3983,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         promptsHeldByCompaction: [],
         botCompactionSummaryMessageId: null,
         resumedAtMs: Date.now(),
+        textProgress: new OpenCodeTextProgress(),
+        isMissedTextTold: false,
         missedSummaryMessageId: null,
         wholeSummaryMessageId: null,
         unprovenSummaryParts: null,
@@ -4007,6 +4040,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
       this.detachDuplicateSessionOwners(k, session.sessionId);
       this.sessions.set(k, session);
+      const shownPosition = getShownPositionAtRestart(this.shownAnswers, key, sessionId, options);
+      if (shownPosition !== null) session.heldEvents = [];
       // Nobody watched the conversation until now: a compaction may have been cut off meanwhile, e.g. the bot restarted during it.
       this.sessionIdsWithPendingCompaction.add(session.sessionId);
       this.connectSse(key);
@@ -4015,6 +4050,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       // notice. Session + SSE are live here.
       this.emit('started', key);
       this.takeUpBotCompaction(session);
+      if (shownPosition !== null) await this.tellMissedTexts(session, shownPosition);
 
       // History is only a fallback for context that predates this attachment.
       // It must not hold up the resumed session's ready signal or post a recap.
@@ -4063,6 +4099,55 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       console.error(`[OpenCode] Failed to resume session:`, e);
       throw e;
     }
+  }
+
+  /**
+   * @description Tell the topic what the agent wrote behind `shownPosition` while the bot was away (`openCodeShownText.ts`). The history is
+   * read once the event stream is open, so nothing falls between the two; the conversation's events wait meanwhile and are told after it.
+   */
+  private async tellMissedTexts(session: OpenCodeSession, shownPosition: AgentTextPosition): Promise<void> {
+    await this.waitForGlobalStreamData();
+    const records = await this.readSessionMessages(session);
+    const heldEvents = session.heldEvents ?? [];
+    session.heldEvents = null;
+    if (this.sessions.get(keyToString(session.key)) !== session) return;
+    if (Array.isArray(records)) this.tellUnshownTexts(session, getUnshownOpenCodeTexts(records, shownPosition));
+    for (const dispatchHeld of heldEvents) dispatchHeld();
+  }
+
+  private tellUnshownTexts(session: OpenCodeSession, unshown: UnshownText[]): void {
+    const isTooMany = unshown.length > missedTextsMax;
+    session.isMissedTextTold = !isTooMany;
+    for (const text of unshown) {
+      const toTell = session.textProgress.takeUnshown(text);
+      if (toTell === null) continue;
+      // Of a long absence the recap tells; the text the topic has the beginning of is told to its end all the same.
+      if (isTooMany && text.shownLength === 0) this.shownAnswers?.passOver(session.key, this.getEndOfText(session, text));
+      else this.emitUnshownText(session, toTell);
+    }
+  }
+
+  private getEndOfText(session: OpenCodeSession, { messageId, partId, text }: UnshownText): AgentTextPosition {
+    return { sessionId: session.sessionId, messageId, partId, length: text.length };
+  }
+
+  /** A text whose beginning was not streamed to this bot, told whole: behind what the topic has of it, or as a message of its own. */
+  private emitUnshownText(session: OpenCodeSession, unshown: UnshownText): void {
+    const { text, shownLength } = unshown;
+    const rest = text.slice(shownLength);
+    if (!rest.trim()) return;
+    const place: OutboundHints = shownLength > 0
+      ? { isContinuation: true, textShownBefore: text.slice(0, shownLength) }
+      : { startsNewMessage: true };
+    this.emit('output', session.key, rest, { ...place, isComplete: true, position: this.getEndOfText(session, unshown) });
+  }
+
+  /** Resolves with the first bytes of the event stream, or after a while without any. */
+  private async waitForGlobalStreamData(): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => { timer = setTimeout(resolve, globalStreamDataWaitMs); });
+    await Promise.race([this.globalStream?.firstData, timeout]);
+    clearTimeout(timer);
   }
 
   /**
@@ -4504,7 +4589,11 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   private ensureGlobalStream(): void {
     if (this.globalStream) return;
 
+    let noteFirstData = (): void => {};
+    const firstData = new Promise<void>((resolve) => { noteFirstData = resolve; });
     const stream: SseStreamState = {
+      firstData,
+      noteFirstData,
       directory: globalStreamLabel,
       controller: null,
       stallTimer: null,
@@ -4766,6 +4855,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         // get capped.
         if (!sawData) {
           sawData = true;
+          stream.noteFirstData();
           reconnectAttempt = 0;
           reconnectStartTs = Date.now();
           appendDiagLog(`sse first-data dir=${streamLabel}`);
@@ -5432,7 +5522,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
           this.handleSubagentTextPart(key, session, delta, field);
           break;
         }
-        this.handleTextDelta(key, session, delta, field, messageId);
+        this.handleOwnTextPart(key, session, properties, delta, field, messageId, partId);
         break;
       case 'tool':
         this.handleToolPart(key, session, part, isSubagent);
@@ -5455,6 +5545,23 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         }
         break;
     }
+  }
+
+  /** A text part of the conversation itself: streamed on, unless its beginning went past the bot ({@link OpenCodeTextProgress}). */
+  private handleOwnTextPart(
+    key: SessionKey,
+    session: OpenCodeSession,
+    properties: Record<string, unknown>,
+    delta: string | undefined,
+    field: string | undefined,
+    messageId: string | undefined,
+    partId: string | undefined,
+  ): void {
+    const isText = field === undefined || field === 'text';
+    const action = session.textProgress.takePartEvent({ messageId, partId, delta: isText && delta ? delta : '', part: properties.part as OpenCodePart | undefined });
+    if (action.kind === 'ignore') return;
+    if (action.kind === 'tellWhole') this.emitUnshownText(session, action.text);
+    else this.handleTextDelta(key, session, delta, field, messageId);
   }
 
   /**
@@ -5538,6 +5645,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       meta.isCompactionSummary = true;
       meta.compactionSummaryMessageId = session.responseMessageId;
       meta.isBotIssuedCompaction = session.responseMessageId === session.botCompactionSummaryMessageId;
+    } else {
+      const position = session.textProgress.getStreamedPosition(session.sessionId);
+      if (position) meta.position = position;
     }
     this.emit('output', key, tail, meta);
     session.lastEmittedLength = session.currentResponseText.length;
@@ -6054,7 +6164,10 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     if (sessionId && !checkIsEventForSession(sessionId, session.sessionId, this.sessionLineage)) return;
 
     const isOwnIdle = !sessionId || sessionId === session.sessionId;
-    if (isOwnIdle) session.isAbortIdlePending = false;
+    if (isOwnIdle) {
+      session.isAbortIdlePending = false;
+      session.textProgress.noteTurnEnded();
+    }
     if (
       isOwnIdle &&
       // A turn we are actively waiting on owns its idle: the abort guard may

@@ -10,6 +10,9 @@
  * assistant record carrying non-empty text. A missing/absent watermark id means
  * `isWatermarkKnown:false` (the recap falls back to its no-count path).
  *
+ * And what the restarted bot tells of the missed texts itself, so that no recap follows (TGC-126; the whole way:
+ * `openCodeRestartE2e.test.ts`).
+ *
  * Test case: N/A — Charness has no Jira tracker. TODO: add a test-case key
  * if one is ever created.
  */
@@ -18,10 +21,15 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  OpenCodeAdapter,
   checkIsOpenCodeTurnInFlight,
   countOpenCodeAssistantMessagesSinceId,
   getLatestOpenCodeAssistantMessageId,
 } from '../adapters/openCodeAdapter';
+import type { OutboundHints } from '../platform/outbound';
+import type { SessionKey } from '../sessionKey';
+import { missedTextsMax, type AgentTextPosition } from '../utils/shownAnswers';
+import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
 
 const records = [
   { info: { id: 'm1', role: 'user' }, parts: [{ type: 'text', text: 'first ask' }] },
@@ -132,5 +140,37 @@ describe('getLatestOpenCodeAssistantMessageId (idempotent head watermark)', () =
     assert.equal(getLatestOpenCodeAssistantMessageId([{ info: { role: 'assistant' }, parts: [] }]), undefined);
     assert.equal(getLatestOpenCodeAssistantMessageId(null), undefined);
     assert.equal(getLatestOpenCodeAssistantMessageId({}), undefined);
+  });
+});
+
+describe('the texts written while the bot was away (TGC-126)', () => {
+  /** The adapter came back to a conversation with the topic's first half of `prt_0` shown and `laterCount` whole texts behind it. */
+  function comeBack(laterCount: number) {
+    const adapter = new OpenCodeAdapter();
+    const session = createOpenCodeSessionFixture();
+    const outputs: Array<{ text: string; meta: OutboundHints }> = [];
+    const passedOver: AgentTextPosition[] = [];
+    adapter.on('output', (_key: SessionKey, text: string, meta: OutboundHints) => outputs.push({ text, meta }));
+    adapter.setShownAnswers({ getPosition: () => null, passOver: (_key, position) => passedOver.push(position), forget: () => {} });
+    adapter['tellUnshownTexts'](session, [
+      { messageId: 'msg_0', partId: 'prt_0', text: 'the first half', shownLength: 10, isEnded: true },
+      ...Array.from({ length: laterCount }, (_unused, index) => ({ messageId: 'msg_1', partId: `prt_1${index}`, text: `text ${index}`, shownLength: 0, isEnded: true })),
+    ]);
+    return { session, outputs, passedOver };
+  }
+
+  it('a few: the rest of the cut text goes on in its message, each other one opens its own, and there is no recap', () => {
+    const { session, outputs } = comeBack(2);
+    assert.deepEqual(outputs.map(({ text }) => text), ['half', 'text 0', 'text 1']);
+    assert.deepEqual([outputs[0].meta.isContinuation, outputs[0].meta.textShownBefore, outputs[1].meta.startsNewMessage], [true, 'the first ', true]);
+    assert.deepEqual(outputs[2].meta.position, { sessionId: session.sessionId, messageId: 'msg_1', partId: 'prt_11', length: 6 });
+    assert.equal(session.isMissedTextTold, true);
+  });
+
+  it('after a long absence only the cut text is told to its end: the recap tells of the others, and the next start does not', () => {
+    const { session, outputs, passedOver } = comeBack(missedTextsMax);
+    assert.deepEqual(outputs.map(({ text }) => text), ['half']);
+    assert.equal(passedOver.length, missedTextsMax);
+    assert.equal(session.isMissedTextTold, false);
   });
 });

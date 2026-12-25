@@ -234,6 +234,8 @@ export const assistant = (id: string, content: unknown[], finish: string | null 
   time: { created: Date.now() },
 });
 
+export const userMessage = (id: string, text: string) => ({ id, type: 'user', text, time: { created: Date.now() } });
+
 export const textPart = (text: string) => ({ type: 'text', text });
 
 export const store = (sessionId: string, ...messages: Array<Record<string, unknown>>) => fake.messages.set(sessionId, [...(fake.messages.get(sessionId) ?? []), ...messages]);

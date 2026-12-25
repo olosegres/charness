@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 
 import { type OpenCodeAdapter, type OpenCodeSession } from '../adapters/openCodeAdapter';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { OpenCodeTextProgress } from '../openCodeShownText';
 import { createIdleMidTurnAnswerWatch } from '../utils/midTurnAnswerWatch';
 
 /** @description Build an `OpenCodeSession`; `overrides` win over the idle defaults. */
@@ -76,6 +77,8 @@ export function createOpenCodeSessionFixture(overrides: Partial<OpenCodeSession>
     busyChildSessionIds: new Set(),
     lastMessageId: undefined,
     isAutoNamePending: false,
+    textProgress: new OpenCodeTextProgress(),
+    isMissedTextTold: false,
     ...overrides,
   };
 }

@@ -1,0 +1,269 @@
+/**
+ * @description How far a topic has been shown its agent's answer, so that a bot that comes back — after a stop, a hot reload or a crash —
+ * goes on exactly there: the words that never reached the topic are told, and none twice.
+ *
+ * An adapter names where each piece of its text ends in the conversation's own history ({@link AgentTextPosition}). On its way to the
+ * topic a piece is joined with others, split into messages, put back after a 429 or dropped, so what is QUEUED says nothing about what
+ * is SHOWN. This module keeps the queued pieces of a topic in their order and counts them off as messages land: by letters, everything but
+ * white space and backticks — the only things joining and splitting add or drop. The position reached is saved at once.
+ *
+ * Pure apart from its ports; the file is `shownAnswerMarks.ts`.
+ */
+
+/** @description A place in a conversation's history: behind the first `length` characters of a text part. */
+export interface AgentTextPosition {
+  sessionId: string;
+  messageId: string;
+  /** `null`: the message as a whole is behind (a prompt, which has nothing to show). */
+  partId: string | null;
+  length: number;
+}
+
+export interface ShownAnswerMessage {
+  id: number;
+  /** Its text before rendering: what a continuation is appended to. */
+  text: string;
+}
+
+/** @description What is saved of a topic. */
+export interface ShownAnswerMark {
+  position: AgentTextPosition;
+  /** The message that ends at `position` and that more of the same text may still go into; `null`: more text opens a message of its own. */
+  message: ShownAnswerMessage | null;
+}
+
+/** @description A message (or an edit that grew one) that reached the topic, measured by {@link countLandedText}. */
+export interface LandedText {
+  letterCount: number;
+  /** The backticks the message ends with. */
+  endingTickCount: number;
+}
+
+interface QueuedText {
+  text: string;
+  /** How much of `text` has been counted off. */
+  offset: number;
+  /** Where `text` ends; `null` for a text that is not in the history (an error line). */
+  position: AgentTextPosition | null;
+}
+
+interface TopicState {
+  mark: ShownAnswerMark | null;
+  queued: QueuedText[];
+}
+
+export interface ShownAnswersPorts<K> {
+  getKeyId: (key: K) => string;
+  load: (key: K) => ShownAnswerMark | null;
+  /** `null` removes what is saved. Never throws. */
+  save: (key: K, mark: ShownAnswerMark | null) => void;
+}
+
+export interface ShownAnswers<K> {
+  /** What the topic was shown last; `null` when that is not known. */
+  getMark: (key: K) => ShownAnswerMark | null;
+  /** The agent's text goes to the topic's output, which sends it later. */
+  noteQueued: (key: K, text: string, position: AgentTextPosition | undefined) => void;
+  /** The text up to `position` is not to be shown (a view hides it), or there is none: counted once everything queued before it is out. */
+  notePassedOver: (key: K, position: AgentTextPosition) => void;
+  /** Queued text reached the topic; `message` — where it stands, `null` when more text cannot go into that message. */
+  noteLanded: (key: K, landed: LandedText, message: ShownAnswerMessage | null) => void;
+  /** Queued text was given up. `isOver`: for good, it is not to be told after a restart either. */
+  noteDropped: (key: K, text: string, isOver: boolean) => void;
+  /** Nothing queued is left to send: whatever was miscounted ends here. */
+  noteAllSettled: (key: K) => void;
+  /** The next text opens a message of its own. */
+  closeMessage: (key: K) => void;
+  forget: (key: K) => void;
+}
+
+/** @description What an adapter asks and tells of it: where to go on after a restart, and what will never be shown. */
+export interface ShownAnswersOfTopic<K> {
+  /** `null`: not known, or a surface where the agent's text is not shown. */
+  getPosition: (key: K) => AgentTextPosition | null;
+  passOver: (key: K, position: AgentTextPosition) => void;
+  forget: (key: K) => void;
+}
+
+/** Texts written while the bot was away that are told in full; of more, the recap tells. */
+export const missedTextsMax = 20;
+
+/**
+ * @description Where a topic's answer stood in `sessionId` when the bot went away; `null` when this is no restart of the bot, or that is
+ * not known of this conversation. One a person picked is not gone on in: they are shown its last turns, and what comes from now on.
+ */
+export function getShownPositionAtRestart<K>(
+  shownAnswers: ShownAnswersOfTopic<K> | null,
+  key: K,
+  sessionId: string,
+  options: { isWithRecentContext?: boolean; isBotRestart?: boolean } | undefined,
+): AgentTextPosition | null {
+  if (options?.isWithRecentContext) shownAnswers?.forget(key);
+  if (!options?.isBotRestart) return null;
+  const position = shownAnswers?.getPosition(key) ?? null;
+  return position?.sessionId === sessionId ? position : null;
+}
+
+/**
+ * @description A prompt goes into `sessionId`: from here on the topic follows the conversation, and what is written after `messageId` is
+ * new to it — also when the bot goes away before any of it is shown.
+ */
+export function noteConversationFollowed<K>(shownAnswers: ShownAnswersOfTopic<K> | null, key: K, sessionId: string, messageId: string): void {
+  if (shownAnswers === null || shownAnswers.getPosition(key)?.sessionId === sessionId) return;
+  shownAnswers.passOver(key, { sessionId, messageId, partId: null, length: 0 });
+}
+
+/** More than any topic has waiting; past it the oldest is no longer followed. */
+const queuedTextsMax = 1000;
+
+const lettersRe = /[^\s`]/g;
+
+/** @description How many letters the count goes by `text` holds. */
+export function countLetters(text: string): number {
+  return text.match(lettersRe)?.length ?? 0;
+}
+
+/** @description Measure a message for {@link ShownAnswers.noteLanded}. `alreadyShown`: how many of its letters the topic had before. */
+export function countLandedText(message: string, alreadyShownLetterCount = 0): LandedText {
+  const ending = /[\s`]*$/.exec(message)?.[0] ?? '';
+  return {
+    letterCount: Math.max(0, countLetters(message) - alreadyShownLetterCount),
+    endingTickCount: ending.replace(/[^`]/g, '').length,
+  };
+}
+
+function checkIsWhiteSpace(character: string): boolean {
+  return character.trim() === '';
+}
+
+function checkIsLetter(character: string): boolean {
+  return character !== '`' && !checkIsWhiteSpace(character);
+}
+
+/** Where `queued` stands in the history, `null` while the letters counted off belong to a text part before the one it names. */
+function getReachedPosition(queued: QueuedText): AgentTextPosition | null {
+  if (queued.position === null) return null;
+  const length = queued.position.length - (queued.text.length - queued.offset);
+  if (queued.offset === queued.text.length) return queued.position;
+  return length > 0 ? { ...queued.position, length } : null;
+}
+
+/** Move `queued` over up to `letterCount` letters; the letters left over. */
+function skipLetters(queued: QueuedText, letterCount: number): number {
+  let left = letterCount;
+  for (let index = queued.offset; index < queued.text.length && left > 0; index += 1) {
+    if (checkIsLetter(queued.text[index])) left -= 1;
+    queued.offset = index + 1;
+  }
+  return left;
+}
+
+/**
+ * Move `queued` over what may follow the last letter: white space at its end, and backticks as far as the message ends with some — a
+ * block closed there is not closed again. The backticks left over.
+ */
+function skipEnding(queued: QueuedText, tickCount: number): number {
+  let left = tickCount;
+  let index = queued.offset;
+  while (index < queued.text.length && (checkIsWhiteSpace(queued.text[index]) || (queued.text[index] === '`' && left > 0))) {
+    if (queued.text[index] === '`') {
+      left -= 1;
+      queued.offset = index + 1;
+    }
+    index += 1;
+  }
+  if (index === queued.text.length) queued.offset = index;
+  return left;
+}
+
+interface TakenText {
+  /** Where the counted text ends; `null` when none of it is in the history. */
+  position: AgentTextPosition | null;
+  /** More text may go on right behind it, in the same message: it ended where a queued text ends, and nothing hidden follows. */
+  isOpenEnded: boolean;
+}
+
+/** Count `landed` off the queue. */
+function takeLanded(queue: QueuedText[], landed: LandedText): TakenText {
+  let position: AgentTextPosition | null = null;
+  let isPassedOver = false;
+  let letters = landed.letterCount;
+  let ticks = landed.endingTickCount;
+  while (queue.length > 0) {
+    const [next] = queue;
+    const offsetBefore = next.offset;
+    letters = skipLetters(next, letters);
+    if (letters === 0) ticks = skipEnding(next, ticks);
+    const isWhole = next.offset === next.text.length;
+    if (isWhole || next.offset > offsetBefore) position = getReachedPosition(next) ?? position;
+    if (!isWhole) return { position, isOpenEnded: next.offset === 0 && !isPassedOver };
+    isPassedOver = next.text === '';
+    queue.shift();
+  }
+  return { position, isOpenEnded: !isPassedOver };
+}
+
+export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers<K> {
+  const topics = new Map<string, TopicState>();
+
+  function getTopic(key: K): TopicState {
+    const keyId = ports.getKeyId(key);
+    const known = topics.get(keyId);
+    if (known) return known;
+    const topic: TopicState = { mark: ports.load(key), queued: [] };
+    topics.set(keyId, topic);
+    return topic;
+  }
+
+  function setMark(key: K, topic: TopicState, mark: ShownAnswerMark | null): void {
+    if (mark === null && topic.mark === null) return;
+    topic.mark = mark;
+    ports.save(key, mark);
+  }
+
+  function queue(topic: TopicState, text: string, position: AgentTextPosition | null): void {
+    topic.queued.push({ text, offset: 0, position });
+    if (topic.queued.length > queuedTextsMax) topic.queued.shift();
+  }
+
+  function noteLanded(key: K, landed: LandedText, message: ShownAnswerMessage | null): void {
+    const topic = getTopic(key);
+    const { position, isOpenEnded } = takeLanded(topic.queued, landed);
+    if (position !== null) setMark(key, topic, { position, message: isOpenEnded ? message : null });
+    // A text outside the history stands below the answer now.
+    else closeMessage(key);
+  }
+
+  function closeMessage(key: K): void {
+    const topic = getTopic(key);
+    if (topic.mark?.message) setMark(key, topic, { ...topic.mark, message: null });
+  }
+
+  return {
+    getMark: (key) => getTopic(key).mark,
+    noteQueued: (key, text, position) => queue(getTopic(key), text, position ?? null),
+    notePassedOver: (key, position) => {
+      const topic = getTopic(key);
+      queue(topic, '', position);
+      if (topic.queued.length === 1) noteLanded(key, countLandedText(''), null);
+    },
+    noteLanded,
+    noteDropped: (key, text, isOver) => {
+      const topic = getTopic(key);
+      const { position } = takeLanded(topic.queued, countLandedText(text));
+      if (isOver && position !== null) setMark(key, topic, { position, message: null });
+    },
+    noteAllSettled: (key) => {
+      const topic = getTopic(key);
+      const last = topic.queued.filter(({ position }) => position !== null).at(-1);
+      topic.queued = [];
+      if (last?.position) setMark(key, topic, { position: last.position, message: null });
+    },
+    closeMessage,
+    forget: (key) => {
+      const topic = getTopic(key);
+      topic.queued = [];
+      setMark(key, topic, null);
+    },
+  };
+}

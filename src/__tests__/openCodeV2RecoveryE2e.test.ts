@@ -3,7 +3,8 @@
  * (`openCodeE2e/openCodeV2FlowKit.ts`). One flow, in order:
  *
  *   boot → two topics, each with a conversation; one has answered and is idle
- *   → the bot restarts in the middle of a turn: nothing is run again, the answer reaches the topic
+ *   → the bot restarts in the middle of an answer: nothing is run again, every word reaches the topic once; killed, with the answer
+ *     ending and one more written while it is away: both are there once (TGC-126)
  *   → the server restarts in the middle of a turn: the busy topic is told the reply is lost, the idle one nothing; a message
  *     typed meanwhile goes to the same conversation
  *   → the provider refuses a history that ends on the model's turn: one line and the bot's "continue"; the same refusal again
@@ -21,9 +22,11 @@
 
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { enDict } from '../i18n/en';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
-import { assertOnceSaved, openLimitsBoard, readPersistedState, restartCharnessWithState } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, openLimitsBoard, readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import type { IsolatedCharness } from './e2e/isolatedCharness';
 import { flowGroup, OpenCodeV2Flow, type FakeTurnError } from './openCodeE2e/openCodeV2FlowKit';
 import type { TopicDriver } from './telegramE2e/topicDriver';
 
@@ -42,6 +45,8 @@ const tailNotice = enDict['apiRetry.conversationTailNotice'];
 const giveUpLine = enDict['apiRetry.giveUp'].replace('{attempts}', '1');
 const continueNudge = enDict['apiRetry.continueNudge'];
 const modelTurnRefusal: FakeTurnError = { type: 'provider.invalid-request', message: 'Requests ending with a model turn are not supported.', status: 400 };
+/** Shorter than the time the bot gathers words before it sends them. */
+const unsentWordsMs = 200;
 let busy: TopicDriver;
 let idle: TopicDriver;
 let busySessionId = '';
@@ -53,6 +58,11 @@ function countPrompts(fragment: string): number {
 
 function countInboxReads(sessionId: string): number {
   return flow.fake.requests.filter((request) => request.method === 'GET' && request.path === `/api/session/${sessionId}/inbox`).length;
+}
+
+/** The bot's messages in the busy topic that say `fragment`. */
+function listAnswers(fragment: string): string[] {
+  return busy.listMessages().map((message) => message.text).filter((text) => text.includes(fragment));
 }
 
 describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot API, fake OpenCode 2', () => {
@@ -76,20 +86,51 @@ describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot AP
     await flow.endTurn(idleSessionId);
   });
 
-  it('the bot restarts in the middle of a turn: nothing is run again, the answer reaches the topic', async () => {
-    busySessionId = await flow.beginTurn(busyThreadId, 'WORK-1 write the parser');
+  /** The new bot is back at the busy conversation: it has read what ran there. */
+  async function comeBack(start: () => Promise<IsolatedCharness>): Promise<void> {
     const inboxReadsBefore = countInboxReads(busySessionId);
-    flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), () => {}));
+    flow.setCharness(await start());
     await flow.waitFor('the new bot to read the conversation', () => countInboxReads(busySessionId) > inboxReadsBefore && flow.fake.countStreams() > 0);
+  }
 
-    flow.say(busySessionId, 'msg_b1', 'The parser is written.');
-    await busy.waitForMessage('the answer after the restart', (message) => message.text.includes('The parser is written.'));
+  it('the bot restarts in the middle of an answer: nothing is run again, every word reaches the topic once, in one message (TGC-126)', async () => {
+    busySessionId = await flow.beginTurn(busyThreadId, 'WORK-1 write the parser');
+    flow.say(busySessionId, 'msg_b1', 'The parser ');
+    await busy.waitForMessage('the first words', (message) => message.text.includes('The parser'));
+    flow.say(busySessionId, 'msg_b1', 'is written ');
+    // Heard, and not sent yet.
+    await sleep(unsentWordsMs);
+    await comeBack(() => restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), () => {}));
+
+    flow.say(busySessionId, 'msg_b1', 'and tested.');
+    flow.endText(busySessionId, 'msg_b1', 'The parser is written and tested.', 'stop');
+    await busy.waitForMessage('the answer after the restart', (message) => message.text.includes('and tested.'));
     await flow.endTurn(busySessionId);
 
     assert.equal(countPrompts('WORK-1'), 1, 'the prompt was not run again');
     assert.deepEqual(flow.listSessionIds(busyFolder), [busySessionId]);
-    assert.equal(busy.listMessages().filter((message) => message.text.includes('The parser is written.')).length, 1);
+    assert.deepEqual(listAnswers('parser'), ['The parser is written and tested.']);
     assert.ok(!busy.listMessages().some((message) => message.text.includes(lostReplyNotice)), 'a turn that runs on is not told as lost');
+  });
+
+  it('the bot is killed, and the answer ends with one more behind it while it is away: both are there once, also after one more start (TGC-126)', async () => {
+    await flow.beginTurn(busyThreadId, 'WORK-1b check the parser');
+    flow.say(busySessionId, 'msg_b1b', 'Checking the brackets ');
+    await busy.waitForMessage('the first words', (message) => message.text.includes('Checking the brackets'));
+    await flow.getCharness().kill();
+    const prompt = flow.listPrompts().find((posted) => posted.text.includes('WORK-1b'));
+    flow.store(busySessionId, { id: prompt?.id ?? '', type: 'user', text: prompt?.text });
+    flow.endText(busySessionId, 'msg_b1b', 'Checking the brackets and the quotes.', 'tool-calls');
+    flow.endText(busySessionId, 'msg_b1c', 'The brackets are fine.', 'stop');
+    flow.store(busySessionId, { id: 'msg_b1_end', type: 'idle', outcome: 'succeeded' });
+    flow.announceTurnEnd(busySessionId, 'succeeded');
+
+    await comeBack(() => startCharnessOnInstance(flow.getLayout(), flow.fakeTelegram));
+    await busy.waitForMessage('the answer that came whole', (message) => message.text.includes('The brackets are fine.'));
+    await comeBack(() => restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), () => {}));
+    await openLimitsBoard(flow.fakeTelegram, busy, busyThreadId);
+    // Texts that come together share a message.
+    assert.equal(listAnswers('brackets').join('\n'), 'Checking the brackets and the quotes.\nThe brackets are fine.');
   });
 
   it('the server restarts in the middle of a turn: the busy topic is told the reply is lost, the idle one nothing', async () => {

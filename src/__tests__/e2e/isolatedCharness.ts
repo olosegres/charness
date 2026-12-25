@@ -787,6 +787,15 @@ export class IsolatedCharness {
     }
   }
 
+  /** @description A crash: SIGKILL, with no chance to finish anything; resolves once the process is gone. */
+  async kill(): Promise<void> {
+    const child = this.child;
+    if (!child) return;
+    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    this.killSync();
+    if (child.exitCode === null && child.signalCode === null) await exited;
+  }
+
   /** @description Kill outright — the synchronous sweep's step. */
   killSync(): void {
     if (this.child && this.child.exitCode === null && this.child.signalCode === null) this.child.kill('SIGKILL');

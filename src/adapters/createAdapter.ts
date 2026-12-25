@@ -1,4 +1,5 @@
 import type { AgentAdapter, AgentApiErrorClass, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, JsonStreamTailWriter, SeenWatermarkWriter, SubagentStatusEvent, ThinkingEvent, ThreadLocaleReader, ToolResultEvent, ToolServerRequest, TopicFolderReader, TurnEndedEvent, WebSearchConsentRequest } from '../types';
+import type { ShownAnswersOfTopic } from '../utils/shownAnswers';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
@@ -61,6 +62,10 @@ function checkAdapterTakesCompactSelfReviewReader(adapter: AgentAdapter): adapte
 
 function checkAdapterTakesWatermarkWriter(adapter: AgentAdapter): adapter is AgentAdapter & { setSeenWatermarkWriter(writer: SeenWatermarkWriter): void } {
   return typeof (adapter as { setSeenWatermarkWriter?: unknown }).setSeenWatermarkWriter === 'function';
+}
+
+function checkAdapterTakesShownAnswers(adapter: AgentAdapter): adapter is AgentAdapter & { setShownAnswers(shownAnswers: ShownAnswersOfTopic<SessionKey>): void } {
+  return typeof (adapter as { setShownAnswers?: unknown }).setShownAnswers === 'function';
 }
 
 function checkAdapterTakesLaunchDefaults(adapter: AgentAdapter): adapter is AgentAdapter & { setSessionLaunchDefaultsReader(reader: SessionLaunchDefaultsReader): void } {
@@ -226,6 +231,22 @@ export function registerSeenWatermarkWriter(writer: SeenWatermarkWriter): void {
   for (const adapter of adapterInstances.values()) {
     if (checkAdapterTakesWatermarkWriter(adapter)) adapter.setSeenWatermarkWriter(writer);
   }
+}
+
+/** How far each topic has been shown its agent's answer — same late-wiring idiom. */
+let shownAnswersOfTopic: ShownAnswersOfTopic<SessionKey> | null = null;
+
+/** @description Register what tells an adapter where a topic's answer stood when the bot stopped (OpenCode). */
+export function registerShownAnswers(shownAnswers: ShownAnswersOfTopic<SessionKey>): void {
+  shownAnswersOfTopic = shownAnswers;
+  for (const adapter of adapterInstances.values()) {
+    if (checkAdapterTakesShownAnswers(adapter)) adapter.setShownAnswers(shownAnswers);
+  }
+}
+
+/** @description A graceful shutdown: every adapter in use hands over what its sessions wrote last (`AgentAdapter.flushAllPendingOutput`). */
+export function flushPendingOutputOfAllSessions(): void {
+  for (const adapter of adapterInstances.values()) adapter.flushAllPendingOutput?.();
 }
 
 /** A test instance's bound on the retries that bring the OpenCode server up — same late-wiring idiom; `null`: the adapter's own. */
@@ -491,6 +512,9 @@ function getAdapterInstance(name: string, profile?: OpenCodeProfile): AgentAdapt
     }
     if (seenWatermarkWriter && checkAdapterTakesWatermarkWriter(adapter)) {
       adapter.setSeenWatermarkWriter(seenWatermarkWriter);
+    }
+    if (shownAnswersOfTopic && checkAdapterTakesShownAnswers(adapter)) {
+      adapter.setShownAnswers(shownAnswersOfTopic);
     }
     if (jsonStreamTailWriter && checkAdapterTakesJsonStreamTailWriter(adapter)) {
       adapter.setJsonStreamTailWriter(jsonStreamTailWriter);

@@ -20,8 +20,9 @@ Built, on an instance with the activation file:
   them running.
 - A sub-agent that died with its server: the agent is told once, with the bot's usual lost-work note.
 - The bot's stream drops in the middle of an answer or a thought: no word of it is lost or shown twice, its rest comes in one piece
-  when it ends. The bot restarts there: the new one posts it whole when it ends, below the first words the old one had shown, which
-  the topic so reads twice. What follows streams as usual. One that also ended meanwhile is not shown yet.
+  when it ends. The bot restarts or is killed there: the same, in the message that has the beginning. What follows streams as usual.
+- What the agent wrote while the bot was away is posted when it is back, each text once. After more than 20 texts only the one that was
+  cut is told to its end, and the usual recap tells of the others.
 - What the agent wrote while the stream was down (a whole turn, or a text of one that goes on) is posted when the stream is
   back, each text once; a send it made then counts, so no reminder follows it.
 - Two topics of one folder have a conversation each.
@@ -348,7 +349,7 @@ Built, on an instance with the activation file:
 - A turn: `session.inbox.delivered` (the bot's id) → steps with their text, reasoning and tool parts →
   `session.execution.succeeded | failed | interrupted`, the only end of a turn (`session.status` and `session.idle` are declared and
   never sent). A text and a thought are announced (`session.text.started`, `session.reasoning.started`, with an `ordinal` in their
-  message) before their first words; their `ended` carries the whole part, also when an interrupt cut it short. A text that the
+  message, counted per kind: a message's second text is 1, whatever stands between) before their first words; their `ended` carries the whole part, also when an interrupt cut it short. A text that the
   provider breaks off (an error in the stream, a lost connection) gets its `ended` with every word so far too, before `step.failed`.
 - A provider retry: `session.step.started` then `session.retry.scheduled {attempt, at, error}` for each try, `attempt` counting
   the failed call as 1 (the first retry says 2); the session stays in `/active` while it waits, and an interrupt ends it. An

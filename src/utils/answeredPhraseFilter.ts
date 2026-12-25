@@ -78,8 +78,8 @@ export interface AnsweredPhraseFilterPorts<K> {
   getKeyId: (key: K) => string;
   /** Post `text` as the agent's output, with `meta` (the rest of the output path). */
   deliver: (key: K, text: string, meta: OutboundHints | undefined) => void;
-  /** The phrase was hidden: `text` is what the agent wrote. */
-  onHidden: (key: K, text: string) => void;
+  /** The phrase was hidden: `text` is what the agent wrote, `meta` what came with it. */
+  onHidden: (key: K, text: string, meta: OutboundHints | undefined) => void;
 }
 
 /** The filter as the bot uses it. */
@@ -103,10 +103,10 @@ interface HeldText<K> {
   timer: ReturnType<typeof setTimeout>;
 }
 
-/** @description The hints of a held text joined with a later part: the first part's (where the text starts), plus a final frame's mark. */
+/** @description The hints of a held text joined with a later part: the first part's (where the text starts), plus what the later one says of the end — a final frame's mark, the place in the history. */
 function joinHints(first: OutboundHints | undefined, next: OutboundHints | undefined): OutboundHints | undefined {
-  if (!next?.isFinal) return first;
-  return { ...first, isFinal: true };
+  if (!next?.isFinal && !next?.position) return first;
+  return { ...first, ...(next.isFinal ? { isFinal: true } : {}), ...(next.position ? { position: next.position } : {}) };
 }
 
 /**
@@ -121,7 +121,7 @@ export function createAnsweredPhraseFilter<K>(ports: AnsweredPhraseFilterPorts<K
   function release(keyId: string, held: HeldText<K>): void {
     clearTimeout(held.timer);
     heldTexts.delete(keyId);
-    if (checkIsAnsweredPhraseText(held.text)) ports.onHidden(held.key, held.text);
+    if (checkIsAnsweredPhraseText(held.text)) ports.onHidden(held.key, held.text, held.meta);
     else ports.deliver(held.key, held.text, held.meta);
   }
 
@@ -151,7 +151,7 @@ export function createAnsweredPhraseFilter<K>(ports: AnsweredPhraseFilterPorts<K
     // A one-shot block is whole: what was held before it is settled, and the block itself is hidden or posted at once.
     if (meta?.isComplete) {
       if (held) release(keyId, held);
-      if (checkIsAnsweredPhraseText(text)) ports.onHidden(key, text);
+      if (checkIsAnsweredPhraseText(text)) ports.onHidden(key, text, meta);
       else ports.deliver(key, text, meta);
       return;
     }

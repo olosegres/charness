@@ -32,6 +32,8 @@ export type ScriptedTurn =
       text: string;
       /** The model's reasoning summary, streamed before the text. */
       reasoning?: string;
+      /** A text of its own the same answer says before it. */
+      earlierText?: string;
       /** The text arrives in this many deltas (default 1). */
       chunks?: number;
       /** Pause between deltas. */
@@ -346,13 +348,13 @@ async function playTurn(turn: ScriptedTurn, responseId: string, response: http.S
   const send = (chunk: unknown) => response.write(formatSse(chunk));
   send({ type: 'response.created', response: { id: responseId } });
   const messageId = `${responseId}_msg`;
-  const sayText = async (text: string, chunks = 1, delayMs = 0) => {
-    send({ type: 'response.output_item.added', item: { type: 'message', id: messageId } });
+  const sayText = async (text: string, chunks = 1, delayMs = 0, itemId = messageId) => {
+    send({ type: 'response.output_item.added', item: { type: 'message', id: itemId } });
     for (const [index, part] of splitText(text, chunks).entries()) {
       if (index > 0 && delayMs > 0) await sleep(delayMs);
-      send({ type: 'response.output_text.delta', item_id: messageId, delta: part });
+      send({ type: 'response.output_text.delta', item_id: itemId, delta: part });
     }
-    send({ type: 'response.output_item.done', item: { type: 'message', id: messageId, content: [{ type: 'output_text', text }] } });
+    send({ type: 'response.output_item.done', item: { type: 'message', id: itemId, content: [{ type: 'output_text', text }] } });
   };
   const sayReasoning = (text: string) => {
     const item = { type: 'reasoning', id: `${responseId}_rs` };
@@ -369,6 +371,7 @@ async function playTurn(turn: ScriptedTurn, responseId: string, response: http.S
 
   if (turn.kind === 'text') {
     if (turn.reasoning) sayReasoning(turn.reasoning);
+    if (turn.earlierText) await sayText(turn.earlierText, 1, 0, `${messageId}_earlier`);
     await sayText(turn.text, turn.chunks, turn.delayMs);
     complete(turn.usage);
     return;

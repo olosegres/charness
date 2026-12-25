@@ -3,6 +3,8 @@ import type { ThreadMessageEdit } from './commands/botCore';
 import type { MessageChunkSendOutcome } from '../../utils/messageSendService';
 import { getUnsentRemainder } from './outputFlushPlan';
 import { missingFailureReason } from './telegramFailureRetry';
+import { getChunkWithoutAddedFence } from './messageSplit';
+import { countLandedText, countLetters, type LandedText } from '../../utils/shownAnswers';
 
 /**
  * @description How a send to a topic ended: `sent` with the message id (`isReplyLost`, set only when true: asked to be a reply, it
@@ -66,6 +68,10 @@ export interface OutputChunkPorts {
   editLastMessage: (messageId: number, chunk: string) => Promise<ThreadEditOutcome>;
   /** Send `chunk` as a message of its own. */
   sendChunk: (chunk: string) => Promise<ThreadSendOutcome>;
+  /** New text of the flush is in the topic (or may be), and `cursor` stands on its message: told after every message, a crash may follow. */
+  onLanded?: (landed: LandedText) => void;
+  /** The text the chunks were cut from. */
+  sourceText?: string;
 }
 
 /**
@@ -83,11 +89,21 @@ export async function sendOutputChunks(
   ports: OutputChunkPorts,
 ): Promise<GroupOutputSendResult> {
   let startIndex = 0;
+  // An edit's text begins with what the message showed already.
+  let shownLetterCount = isFirstChunkAnEdit ? countLetters(cursor.lastMessageText ?? '') : 0;
+  const getCursorText = (index: number): string =>
+    index === chunks.length - 1 && ports.sourceText !== undefined ? getChunkWithoutAddedFence(chunks[index], ports.sourceText) : chunks[index];
+  const reportLanded = (chunk: string): void => {
+    const landed = countLandedText(chunk, shownLetterCount);
+    shownLetterCount = Math.max(0, shownLetterCount - countLetters(chunk));
+    ports.onLanded?.(landed);
+  };
   if (isFirstChunkAnEdit && cursor.lastMessageId !== null) {
     const editOutcome = chunks[0] === cursor.lastMessageText ? 'edited' : await ports.editLastMessage(cursor.lastMessageId, chunks[0]);
     if (editOutcome === 'edited' || editOutcome === 'unknown') {
-      cursor.lastMessageText = chunks[0];
+      cursor.lastMessageText = getCursorText(0);
       startIndex = 1;
+      reportLanded(chunks[0]);
     }
   }
   for (let index = startIndex; index < chunks.length; index++) {
@@ -98,11 +114,12 @@ export async function sendOutputChunks(
     }
     if (outcome.kind === 'sent') {
       cursor.lastMessageId = outcome.messageId;
-      cursor.lastMessageText = chunks[index];
+      cursor.lastMessageText = getCursorText(index);
     } else {
       cursor.lastMessageId = null;
       cursor.lastMessageText = null;
     }
+    reportLanded(chunks[index]);
   }
   return { unsentRemainder: null };
 }
