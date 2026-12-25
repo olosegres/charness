@@ -9,7 +9,8 @@
  *
  * Text of no history (all of Claude's, whose log is read on from where the bot stopped reading; an error line) can be told by nobody but
  * the bot that holds it. From the moment the bot goes away, what a topic still waits for of it is saved with the position, up to date
- * with every message that lands, and the next bot shows it before anything else.
+ * with every message that lands, and the next bot shows it before anything else. It leaves the file only as it lands: that bot may be
+ * killed before it could send it.
  *
  * Pure apart from its ports; the file is `shownAnswerMarks.ts`.
  */
@@ -58,13 +59,16 @@ interface QueuedText {
   position: AgentTextPosition | null;
   /** What stands between it and the text queued before it; `null`: it opens a message of its own. */
   joint: string | null;
+  /** Left by the bot before: saved until it lands, whether this one goes away or not. */
+  isLeftByBotBefore: boolean;
 }
 
 interface TopicState<K> {
   key: K;
   mark: ShownAnswerMark | null;
-  /** From the bot before, until {@link ShownAnswers.takeUnsentTexts}. */
+  /** From the bot before, until {@link ShownAnswers.tellUnsentTexts}. */
   unsentTexts: string[];
+  isTellingUnsentTexts: boolean;
   queued: QueuedText[];
   /** The next text queued opens a message of its own. */
   isMessageClosed: boolean;
@@ -84,8 +88,8 @@ export interface ShownAnswersPorts<K> {
 export interface ShownAnswers<K> {
   /** What the topic was shown last; `null` when that is not known. */
   getMark: (key: K) => ShownAnswerMark | null;
-  /** What the bot before this one could not send any more: to be shown now, ahead of anything else, and handed over only once. */
-  takeUnsentTexts: (key: K) => string[];
+  /** What the bot before this one could not send any more, if anything: `tell` queues it now, ahead of anything else. Handed over only once. */
+  tellUnsentTexts: (key: K, tell: (texts: readonly string[]) => void) => void;
   /** The agent's text goes to the topic's output, which sends it later; `joint` stands between it and what is queued before it. */
   noteQueued: (key: K, text: string, position: AgentTextPosition | undefined, joint?: string) => void;
   /** The text up to `position` is not to be shown (a view hides it), or there is none: counted once everything queued before it is out. */
@@ -255,13 +259,16 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
     const known = topics.get(keyId);
     if (known) return known;
     const loaded = ports.load(key);
-    const topic: TopicState<K> = { key, ...loaded, queued: [], isMessageClosed: false, isCutOff: false, saved: JSON.stringify(loaded) };
+    const topic: TopicState<K> = { key, ...loaded, queued: [], isTellingUnsentTexts: false, isMessageClosed: false, isCutOff: false, saved: JSON.stringify(loaded) };
     topics.set(keyId, topic);
     return topic;
   }
 
   function save(topic: TopicState<K>): void {
-    const next: SavedShownAnswer = { mark: topic.mark, unsentTexts: [...topic.unsentTexts, ...(isGoingAway ? getUnsentTexts(topic.queued) : [])] };
+    // Half of them queued, half not: what is saved holds them all.
+    if (topic.isTellingUnsentTexts) return;
+    const toKeep = isGoingAway ? topic.queued : topic.queued.filter(({ isLeftByBotBefore }) => isLeftByBotBefore);
+    const next: SavedShownAnswer = { mark: topic.mark, unsentTexts: [...topic.unsentTexts, ...getUnsentTexts(toKeep)] };
     const serialised = JSON.stringify(next);
     if (serialised === topic.saved) return;
     topic.saved = serialised;
@@ -273,7 +280,7 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
   }
 
   function queue(topic: TopicState<K>, text: string, position: AgentTextPosition | null, joint: string | null): void {
-    topic.queued.push({ text, offset: 0, position, joint });
+    topic.queued.push({ text, offset: 0, position, joint, isLeftByBotBefore: topic.isTellingUnsentTexts });
     if (topic.queued.length > queuedTextsMax) topic.queued.shift();
   }
 
@@ -292,12 +299,17 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
 
   return {
     getMark: (key) => getTopic(key).mark,
-    takeUnsentTexts: (key) => {
+    tellUnsentTexts: (key, tell) => {
       const topic = getTopic(key);
-      const { unsentTexts } = topic;
-      topic.unsentTexts = [];
+      if (topic.unsentTexts.length === 0) return;
+      topic.isTellingUnsentTexts = true;
+      try {
+        tell(topic.unsentTexts);
+        topic.unsentTexts = [];
+      } finally {
+        topic.isTellingUnsentTexts = false;
+      }
       save(topic);
-      return unsentTexts;
     },
     noteQueued: (key, text, position, joint = '') => {
       const topic = getTopic(key);

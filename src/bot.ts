@@ -2189,12 +2189,14 @@ const shownAnswers = createShownAnswers<SessionKey>({ getKeyId: keyToString, loa
 
 /** @description What the bot before this one still had to send to the topic when it went away: shown first, before the agent is heard again. */
 function tellUnsentTexts(key: SessionKey): void {
-  for (const text of shownAnswers.takeUnsentTexts(key)) {
-    markNeedsNewMessage(key);
-    void getOutboundFor(key).deliver(key, { text }, { isComplete: true });
-    // What parts it from the agent's next words (a tool it called) was told to the bot before, and only to it.
-    markNeedsNewMessage(key);
-  }
+  shownAnswers.tellUnsentTexts(key, (texts) => {
+    for (const text of texts) {
+      markNeedsNewMessage(key);
+      void getOutboundFor(key).deliver(key, { text }, { isComplete: true });
+      // What parts it from the agent's next words (a tool it called) was told to the bot before, and only to it.
+      markNeedsNewMessage(key);
+    }
+  });
 }
 
 /** @description The agent's text is not going to the topic, and not after a restart either. */

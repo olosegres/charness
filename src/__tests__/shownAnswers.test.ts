@@ -190,14 +190,28 @@ describe('what is shown of an answer', () => {
     assert.deepEqual(saves.at(-1)?.unsentTexts, []);
   });
 
-  it('what the bot before left unsent is handed over once, and kept until then', () => {
-    const { shown, saves } = createLedger(null, ['left']);
-    shown.noteQueued(topic, 'new', getPosition(3));
-    shown.noteLanded(topic, countLandedText('new'), null);
-    assert.deepEqual(saves.at(-1)?.unsentTexts, ['left']);
-    assert.deepEqual(shown.takeUnsentTexts(topic), ['left']);
-    assert.deepEqual(saves.at(-1)?.unsentTexts, []);
-    assert.deepEqual(shown.takeUnsentTexts(topic), []);
+  it('what the bot before left unsent is handed over once, and kept until it is shown: this bot may be killed first', () => {
+    const { shown, saves } = createLedger(null, ['left', 'the last']);
+    const told: string[] = [];
+    const tell = (texts: readonly string[]): void => {
+      for (const text of texts) {
+        shown.closeMessage(topic);
+        shown.noteQueued(topic, text, undefined);
+        told.push(text);
+      }
+    };
+    shown.tellUnsentTexts(topic, tell);
+    shown.tellUnsentTexts(topic, tell);
+    shown.closeMessage(topic);
+    shown.noteQueued(topic, 'new', undefined);
+    assert.deepEqual(told, ['left', 'the last']);
+    assert.equal(saves.length, 0, 'what is saved is still right');
+    shown.noteLanded(topic, countLandedText('left'), null);
+    assert.deepEqual(saves.at(-1)?.unsentTexts, ['the last'], 'words of its own are not kept while the bot stays');
+    shown.noteGoingAway();
+    assert.deepEqual(saves.at(-1)?.unsentTexts, ['the last', 'new']);
+    shown.noteLanded(topic, countLandedText('the last'), null);
+    assert.deepEqual(saves.at(-1)?.unsentTexts, ['new']);
   });
 
   it('a stop of the conversation alone, or a piece Telegram refused, cuts nothing off', () => {
