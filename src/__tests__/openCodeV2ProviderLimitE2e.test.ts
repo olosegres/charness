@@ -15,6 +15,7 @@
  *     starts with the Claude history
  *   → a third topic's sign-in is refused, again and again, with the server's retry line and a sub-agent's refusal in between:
  *     one pinned notice and one sound, which only the agent's own words take back
+ *   → the same refusal twice in a topic that shows answers only: one pinned notice there too
  *
  * Nothing leaves the machine.
  */
@@ -34,9 +35,11 @@ const claudeThreadId = 197;
 const claudeFolder = 'ocv2-limit-claude';
 const signInThreadId = 199;
 const signInFolder = 'ocv2-limit-signin';
+const answersThreadId = 201;
+const answersFolder = 'ocv2-limit-answers';
 const firstModel = { providerID: 'openai', id: 'gpt-5.4', name: 'GPT-5.4' };
 const nextModel = { providerID: 'google', id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' };
-const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2lim-', folders: [folder, claudeFolder, signInFolder], models: [firstModel, nextModel] });
+const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2lim-', folders: [folder, claudeFolder, signInFolder, answersFolder], models: [firstModel, nextModel] });
 const continueNudge = enDict['apiRetry.continueNudge'];
 const claudeStartTimeoutMs = 60 * 1000;
 const handOverHeader = '[Backend switch]';
@@ -198,5 +201,31 @@ describe('Provider limits on OpenCode 2 end to end: built charness, fake Bot API
     await flow.waitFor('the notice to be taken back', () => listPins().some((event) => event.kind === 'unpin'));
     assert.equal(listPins().at(-1)?.messageId, listPins()[0].messageId, 'the same message');
     await flow.endTurn(signInSessionId);
+  });
+
+  it('a refused sign-in, repeated, in a topic that shows answers only: one pinned notice and one sound, until the agent answers', async () => {
+    const answersTopic = flow.createDriver(answersThreadId);
+    await answersTopic.sendAndAwaitReply(`/bind ${answersFolder}`, `Bound to \`${answersFolder}\``);
+    await answersTopic.sendAndAwaitReply('/opencode', 'ready in');
+    await answersTopic.sendAndAwaitReply('/verbosity answers', 'This topic shows: Answers only');
+    const pinsBefore = flow.fakeTelegram.pinEvents.length;
+    const callsBefore = flow.fakeTelegram.calls.length;
+    const listPins = () => flow.fakeTelegram.pinEvents.slice(pinsBefore);
+
+    const answersSessionId = await flow.beginTurn(answersThreadId, 'ANSWERS-1 write the docs');
+    await flow.endTurn(answersSessionId, 'failed', refusedSignIn);
+    await flow.waitFor('the sign-in notice to be pinned', () => listPins().length === 1);
+    await flow.beginTurn(answersThreadId, 'ANSWERS-2 once more');
+    await flow.endTurn(answersSessionId, 'failed', refusedSignIn);
+    await openLimitsBoard(flow.fakeTelegram, answersTopic, answersThreadId);
+
+    assert.equal(flow.listSentLines(answersThreadId, callsBefore).filter((line) => line.includes(signInNotice)).length, 1, 'one notice');
+    assert.deepEqual(listPins().map((event) => [event.kind, event.isSilent]), [['pin', false]], 'one pin, with its sound, never taken back and put again');
+
+    await flow.beginTurn(answersThreadId, 'ANSWERS-3 signed in now');
+    flow.say(answersSessionId, 'msg_answers_signed_in', 'The docs are written.');
+    await flow.waitFor('the notice to be taken back', () => listPins().some((event) => event.kind === 'unpin'));
+    assert.equal(listPins().at(-1)?.messageId, listPins()[0].messageId, 'the same message');
+    await flow.endTurn(answersSessionId);
   });
 });
