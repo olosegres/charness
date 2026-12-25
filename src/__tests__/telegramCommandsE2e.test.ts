@@ -1322,7 +1322,7 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
       const oldProcessPid = getSessionLaunches().at(-1)?.pid;
       assert.ok(oldProcessPid, 'the old-version process was launched');
 
-      const picker = await topic.sendAndAwaitReply('/claude_mode', 'Claude Code backend — current:');
+      const picker = await topic.sendAndAwaitReply('/claude_mode', 'Claude Code backend:');
       await topic.tapAndAwaitAnswer(picker, `ccmode_${perTurnAdapterName}`);
       const tapRefusal = await topic.waitForMessage('the tap refused', (message) => message.text.includes('Per-turn needs Claude Code'));
       assert.match(tapRefusal.text, new RegExp(`${minAutoStopClaudeCodeVersion} or newer — this conversation last ran ${belowGateClaudeCodeVersion}`));
@@ -1344,7 +1344,7 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
   });
 
   it('/claude_mode and /status mark the tmux backend deprecated and point to the recommended one', async () => {
-    const picker = await topic.sendAndAwaitReply('/claude_mode', 'Claude Code backend — current:');
+    const picker = await topic.sendAndAwaitReply('/claude_mode', 'Claude Code backend:');
     const callbackData = topic.getKeyboardData(picker).flat();
     const buttonLabels = topic.getKeyboardLabels(picker).flat();
     const getOptionLabel = (optionData: string): string => {
@@ -1378,7 +1378,7 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
   });
 
   it('/claude_mode shows the third option; a tap persists the per-turn backend for the topic', async () => {
-    const picker = await topic.sendAndAwaitReply('/claude_mode', 'Claude Code backend — current:');
+    const picker = await topic.sendAndAwaitReply('/claude_mode', 'Claude Code backend:');
     assert.deepEqual(topic.getKeyboardData(picker), [['ccmode_claude-json-stream'], [`ccmode_${perTurnAdapterName}`], ['ccmode_claude'], ['ccmode_same']], 'three backends, per-turn in the middle, then General\'s');
     assert.equal(topic.getKeyboardLabels(picker).flat().at(-1), 'As in General (⚡ JSON-stream)');
     assert.ok(topic.getKeyboardLabels(picker).flat().some((label) => label.includes('Per-turn')), 'the option is labelled');

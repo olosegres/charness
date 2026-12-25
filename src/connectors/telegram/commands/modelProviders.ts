@@ -63,6 +63,7 @@ import {
 } from '../../../utils/openCodeAuthLogin';
 import { rereadOpenCodeProfile, writeOpenCodeProfileApiKey, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
 import { appendLimitsListNote, formatOpenCodeAccountTitle, type OpenCodeAccountTitle } from '../../../agentLogin/agentLogin';
+import { appendGeneralValueLine, buildSameAsGeneralButton } from '../../../utils/sameAsGeneralButton';
 import { buildButtonKeyboard, buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import { buildModelPageButtons, modelPageSize } from './modelPage';
 import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackToast';
@@ -649,8 +650,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   }
 
   /**
-   * @description The model page of a Claude topic: the model it runs (and the one its next start takes, when that differs), where it
-   * comes from, and «As in General».
+   * @description The model page of a Claude topic: its model, where that comes from, and «As in General». While the agent still runs
+   * another one, the page names and marks the model of the next start, and says which one runs until then.
    */
   function buildClaudeModelPage(
     key: SessionKey,
@@ -662,17 +663,17 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     const running = adapter.checkIsActive(key) ? adapter.getCurrentModel?.(key) ?? null : null;
     const kept = getState().getClaudeModel(key);
     const generalModel = getState().getTopicDefaults().claudeModel ?? null;
-    const model = running ?? kept;
-    const label = model ?? t('model.current_default');
     const isNextDifferent = running !== null && kept !== null && adapter.getLaunchedModel?.(key) !== kept && !checkIsRunningClaudeModel(running, kept);
-    const withNext = isNextDifferent ? t('model.current_nextStart', { current: label, next: kept }) : label;
+    const model = isNextDifferent ? kept : running ?? kept;
+    const label = model ?? t('model.current_default');
     // A model a limit move brought is neither: it is named alone.
     const source = getState().getTopicChoices(key).claudeModel !== undefined ? 'topicSetting.sourceTopic' : kept === generalModel ? 'topicSetting.sourceGeneral' : null;
-    const currentText = source === null ? withNext : t('topicSetting.valueWithSource', { value: withNext, source: t(source) });
+    const value = source === null ? label : t('topicSetting.valueWithSource', { value: label, source: t(source) });
+    const sameButton = buildSameAsGeneralButton({ value: generalModel ?? t('model.current_default') });
     return buildModelPageRender(catalog, 0, page, findClaudeModelAlias(model, fallbackClaudeModelAliases) ?? label, {
       ...options,
-      currentText,
-      extraRows: [[Markup.button.callback(t('topicSetting.sameAsGeneralButton', { value: generalModel ?? t('model.current_default') }), claudeModelSameCallback)]],
+      currentText: appendGeneralValueLine(isNextDifferent ? t('topicSetting.valueNextStart', { value, current: running }) : value, sameButton),
+      extraRows: [[Markup.button.callback(sameButton.label, claudeModelSameCallback)]],
     });
   }
 
@@ -701,9 +702,10 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     const isFromGeneral = general !== undefined && general.account === getTopicOpenCodeLoginId(key) && general.model === current;
     const source = getState().getTopicChoices(key).openCode !== undefined ? 'topicSetting.sourceTopic' : isFromGeneral ? 'topicSetting.sourceGeneral' : null;
     const generalName = general === undefined ? t('model.current_default') : formatOpenCodeChoiceName(resolveDataDir(), getState().getOpenCodeDefaultLabels(), general);
+    const sameButton = buildSameAsGeneralButton({ value: generalName });
     return {
-      currentText: source === null ? current : t('topicSetting.valueWithSource', { value: current, source: t(source) }),
-      extraRows: [[Markup.button.callback(t('topicSetting.sameAsGeneralButton', { value: generalName }), openCodeModelSameCallback)]],
+      currentText: appendGeneralValueLine(source === null ? current : t('topicSetting.valueWithSource', { value: current, source: t(source) }), sameButton),
+      extraRows: [[Markup.button.callback(sameButton.label, openCodeModelSameCallback)]],
     };
   }
 

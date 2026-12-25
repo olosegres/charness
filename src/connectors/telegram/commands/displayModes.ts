@@ -24,6 +24,7 @@ import {
   parseTopicView,
   topicViewArguments,
 } from '../../../utils/topicView';
+import { appendGeneralValueLine, buildSameAsGeneralButton } from '../../../utils/sameAsGeneralButton';
 import type { BotCore } from './botCore';
 import { getCallbackMessageId } from './callbackMessage';
 import { createWholeTextAnswerer } from './callbackToast';
@@ -203,8 +204,8 @@ export function createDisplayModes(ports: DisplayModesPorts) {
     const text = t('timestamps.status', { state: formatWithSource(key, state, ['timestamps']) });
     if (getState().getTopicChoices(key).timestamps === undefined) return { text };
     const generalState = formatState(getState().getTopicDefaults().timestamps ?? false);
-    const sameButton = Markup.button.callback(t('topicSetting.sameAsGeneralButton', { value: generalState }), timestampsSameCallback);
-    return { text, keyboard: Markup.inlineKeyboard([[sameButton]]) };
+    const sameButton = buildSameAsGeneralButton({ value: generalState });
+    return { text: appendGeneralValueLine(text, sameButton), keyboard: Markup.inlineKeyboard([[Markup.button.callback(sameButton.label, timestampsSameCallback)]]) };
   }
 
   /**
@@ -540,7 +541,7 @@ export function createDisplayModes(ports: DisplayModesPorts) {
         return;
       }
       await applyTopicView(key, picked);
-      await ctx.answerCbQuery(t('cb.view_set', { view: formatTopicView(picked) }));
+      await ctx.answerCbQuery(t(checkIsGeneral(key) ? 'cb.view_setGeneral' : 'cb.view_set', { view: formatTopicView(picked) }));
       await rerenderPicker(ctx, key, buildVerbosityPicker(key));
     });
 

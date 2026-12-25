@@ -100,7 +100,11 @@ through `cancelReminderWizard`. The scheduler engine arrives through a getter: i
 `/claude_mode` and its `ccmode_*` buttons: a topic's mode, General's mode for all topics, «As in General». The live switch
 stays in `bot.ts` (the `applyClaudeBackendSwitch` port). `getStartBackend` is the one rule for which mode a start or a wake
 takes — the topic's choice, else General's, a conversation too old for per-turn keeping its own — and `bot.ts` asks it only
-for a conversation that is not running.
+for a conversation that is not running. The picker names and ticks that mode; while a live session still runs another one it says so
+(`topicSetting.valueNextStart`, as `/model` does), and a tap on the running one keeps it as the topic's own.
+
+**The way back to General** is one button on every screen that names a value: `buildSameAsGeneralButton` (`utils/sameAsGeneralButton.ts`) leaves a value
+a phone would cut off the button and returns it as a line for the message (`appendGeneralValueLine`).
 
 ## `modelProviders.ts`
 
@@ -156,8 +160,8 @@ Claude levels with ✓ on the current one, and a tap (or `/effort <level>`) writ
 from each topic's next session start or wake-up (running sessions are not restarted); a write that fails is said
 with the file's path and the errno code, on the button and in the topic, with no confirmation. **In a topic** it shows the
 level its RUNNING session uses (`getEffortState().running`; with no live session, the level the next start takes), the next
-start's level beside it when that differs («xhigh (medium from the next start)» — a General change never reaches a running
-session) and the source of the next start's level (`getOwnEffort` ≠ null → «set for this topic», else «as in General»), a
+start's level before it when that differs («medium — as in General (from the next start; still xhigh now)», the ✓ on `medium` — a
+General change never reaches a running session) and the source of the next start's level (`getOwnEffort` ≠ null → «set for this topic», else «as in General»), a
 button per level the backend offers (OpenCode: the model's variants; every level shown, the ✓ and the button's value
 included, is the nearest variant when the model lacks it — `getEffortAmongLevels`) and, when the
 adapter has `clearEffort`, «As in General (<value>)» (`effortsame`, disjoint from the `effort_<level>` pattern). A pick the
@@ -723,7 +727,7 @@ switch path), except the ✓ row, which opens the shared model page of the topic
 that ACCOUNT's page (its models: the store catalog, or the named login's own from the detection; `handleProviderTap` with the account: one model is
 switched at once unless the topic runs on it; a pick carries the account in its rung); a page pick is `handleModelPick` (see `modelPage.ts`: the short toast, `refused` keeps the page, `asked` has no toast, anything else returns to the board with the ✓ moved). In General a Claude row sets the default account (the same pick
 with `isGeneral`); an OpenCode row picks for all topics (`handleGeneralOpenCodeTap`: the account's model page «… for all topics», one model at once unless it
-carries the ✓, «Not set» = `lim_unset`; the `setOpenCodeForAllTopics` port → `openCodeForAllTopics.ts`), the ✓ per program. Every button indexes a per-MESSAGE snapshot (`buildMessageSnapshotKey`, the newest 50); a row
+carries the ✓, «Not set» = `lim_unset`; the `setOpenCodeForAllTopics` port → `openCodeForAllTopics.ts`), the ✓ per program, the chosen account and model in a line above the caption. Every button indexes a per-MESSAGE snapshot (`buildMessageSnapshotKey`, the newest 50); a row
 button also carries the REVISION of the board drawing (every drawing stores a new one), so a tap queued from an older drawing never resolves against rows that changed
 since. A tap on a message the board knows nothing about — a restart, another chat, an older drawing — answers `accounts.stale`, re-renders and never acts, and a row
 button on a page (or a page button on the board) is stale too. Providers outside OpenCode's featured ones are ordered by their display name (the `peekOpenCodeProviderCatalog`

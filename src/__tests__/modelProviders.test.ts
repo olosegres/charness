@@ -390,6 +390,14 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       await harness.state.setOpenCodeForAllTopics(harness.generalKey, { account: 'research', model: 'openai/o3' }, []);
       await harness.runCommand('model');
       assert.doesNotMatch(harness.replies.at(-1)?.text ?? '', /as in General/);
+
+      // A name a phone would cut stands in the message, and the button keeps its words.
+      await harness.state.setOpenCodeForAllTopics(harness.generalKey, { model: 'openrouter/deepseek/deepseek-v4-flash-latest' }, []);
+      await harness.runCommand('model');
+      assert.equal(harness.getKeyboardLabels(harness.replies.at(-1)).flat().at(-1), '↩ As in General');
+      assert.match(harness.replies.at(-1)?.text ?? '', /\nIn General: openrouter · deepseek\/deepseek-v4-flash-latest\n/);
+
+      await harness.state.setOpenCodeForAllTopics(harness.generalKey, { account: 'research', model: 'openai/o3' }, []);
       topicOpenCodeLogin = 'research';
       await harness.runCommand('model');
       assert.match(harness.replies.at(-1)?.text ?? '', /openai\/o3 — as in General/, 'also with nothing recorded for the topic itself');
@@ -502,22 +510,14 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       assert.match(harness.replies.at(-1)?.text ?? '', /claude-opus-5-5 — set for this topic/);
       await harness.state.setClaudeModelChoice(harness.key, 'haiku');
       await harness.runCommand('model');
-      assert.match(harness.replies.at(-1)?.text ?? '', /claude-opus-5-5 \(haiku from the next start\) — set for this topic/);
+      assert.match(harness.replies.at(-1)?.text ?? '', /haiku — set for this topic \(from the next start; still claude-opus-5-5 now\)/);
+      assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).flat().filter((label) => label.includes('✓')), ['haiku ✓'], 'the mark is on the chosen model');
     } finally {
       adapter['sessions'].delete(keyString);
       await harness.state.setClaudeModelChoice(harness.key, null);
     }
   });
 
-  it('General\'s own idle agent takes the model for all topics at once; a working one is left alone', async () => {
-    const adapter = getThreadAdapter(harness.generalKey);
-    assert.ok(adapter instanceof ClaudeJsonStreamAdapter);
-    const generalKeyString = keyToString(harness.generalKey);
-    const session = createStreamSessionFixture({ key: harness.generalKey, model: 'opus' });
-    adapter['sessions'].set(generalKeyString, session);
-    const applied: string[] = [];
-    const originalSetModel = adapter.setModel;
-    adapter.setModel = async (_key, modelId) => {
   it('a Claude name with a typo, or one a gateway writes with a slash, is taken with that line, in a topic and in General', async () => {
     const unknownNames = ['claude-sonet', 'claude-opuss-5', 'claude-', 'anthropic/claude-opus-5-5'];
     const applied = await recordAppliedModels(async () => {
@@ -553,6 +553,15 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     });
   });
 
+  it('General\'s own idle agent takes the model for all topics at once; a working one is left alone', async () => {
+    const adapter = getThreadAdapter(harness.generalKey);
+    assert.ok(adapter instanceof ClaudeJsonStreamAdapter);
+    const generalKeyString = keyToString(harness.generalKey);
+    const session = createStreamSessionFixture({ key: harness.generalKey, model: 'opus' });
+    adapter['sessions'].set(generalKeyString, session);
+    const applied: string[] = [];
+    const originalSetModel = adapter.setModel;
+    adapter.setModel = async (_key, modelId) => {
       applied.push(modelId);
       return null;
     };
@@ -560,6 +569,10 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       await harness.asGeneral(() => harness.runCommand('model', 'sonnet'));
       assert.deepEqual(applied, ['sonnet']);
       assert.match(harness.replies.at(-1)?.text ?? '', /\nThe agent in General already runs on it\.$/);
+
+      await harness.asGeneral(() => harness.runCommand('model', 'claude-sonet'));
+      assert.deepEqual(applied.splice(1), ['claude-sonet']);
+      assert.doesNotMatch(harness.replies.at(-1)?.text ?? '', /already runs on it/, 'nobody knows yet whether it can run');
 
       session.isBusy = true;
       await harness.asGeneral(() => harness.runCommand('model', 'haiku'));
@@ -570,10 +583,6 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       adapter['sessions'].delete(generalKeyString);
       await harness.state.setClaudeModelForAllTopics(harness.generalKey, null);
     }
-      await harness.asGeneral(() => harness.runCommand('model', 'claude-sonet'));
-      assert.deepEqual(applied.splice(1), ['claude-sonet']);
-      assert.doesNotMatch(harness.replies.at(-1)?.text ?? '', /already runs on it/, 'nobody knows yet whether it can run');
-
   });
 
   it('/effort in a topic names the level in force and where it comes from; a pick is saved for the next session, answered, and the picker follows', async () => {
@@ -727,9 +736,8 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     try {
       await harness.runCommand('effort');
       const picker = harness.replies.at(-1);
-      assert.equal(picker?.text, '⚙️ Effort in this topic: xhigh (low from the next start) — as in General');
-      assert.ok(harness.getKeyboardLabels(picker).flat().includes('xhigh ✓'), 'the ✓ is on what the session runs');
-      assert.ok(!harness.getKeyboardLabels(picker).flat().includes('low ✓'));
+      assert.equal(picker?.text, '⚙️ Effort in this topic: low — as in General (from the next start; still xhigh now)');
+      assert.deepEqual(harness.getKeyboardLabels(picker).flat().filter((label) => label.includes('✓')), ['low ✓'], 'the ✓ is on the level the text names first');
       assert.equal(harness.getKeyboardLabels(picker).flat().at(-1), 'As in General (low)');
       assert.ok(picker?.messageId);
 

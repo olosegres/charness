@@ -280,7 +280,7 @@ describe('Topics follow General until a person chooses their own value: built ch
     const woken = await ask(threadIds.follower);
     assert.equal(getResumedId(woken), getResumedId(followerBefore) ?? getLaunchSessionId(followerBefore.argv), 'the same conversation');
     await getCharness().waitFor('the per-turn process stopped after its turn', agentStartTimeoutMs, () => !checkIsAlive(woken.pid));
-    await follower.sendAndAwaitReply('/claude_mode', 'current: 🔁 Per-turn — as in General');
+    await follower.sendAndAwaitReply('/claude_mode', 'Claude Code backend: 🔁 Per-turn — as in General');
 
     const ownRunning = await ask(threadIds.own);
     assert.equal(ownRunning.pid, ownBefore.pid, 'the running topic is not restarted');

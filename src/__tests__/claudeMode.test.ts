@@ -137,14 +137,14 @@ describe('claudeMode: the Claude Code mode of a topic and of all topics', () => 
 
     await inTopic(topic, () => harness.runCommand('claude_mode'));
     const picker = harness.replies.at(-1);
-    assert.match(picker?.text ?? '', /current: 🖥 tmux — set for this topic/);
+    assert.match(picker?.text ?? '', /Claude Code backend: 🖥 tmux — set for this topic/);
     assert.equal(harness.getKeyboardData(picker).at(-1)?.[0], 'ccmode_same');
     assert.equal(harness.getKeyboardLabels(picker).at(-1)?.[0], 'As in General (🔁 Per-turn)');
 
     await inTopic(topic, () => harness.tapButton(getPickerMessageId(), 'ccmode_same'));
     assert.equal(harness.state.getTopicChoices(topic).claudeMode, undefined);
     assert.deepEqual(switches, [[keyToString(topic), perTurn]], 'a live session moves to General\'s mode at once');
-    assert.match(harness.edits.at(-1)?.text ?? '', /current: 🔁 Per-turn — as in General/);
+    assert.match(harness.edits.at(-1)?.text ?? '', /Claude Code backend: 🔁 Per-turn — as in General/);
 
     await pickForAllTopics(json);
     activeTopics.clear();
@@ -156,8 +156,23 @@ describe('claudeMode: the Claude Code mode of a topic and of all topics', () => 
     await pickForAllTopics(perTurn);
     await inTopic(asleep, () => harness.runCommand('claude_mode'));
     const picker = harness.replies.at(-1);
-    assert.match(picker?.text ?? '', /current: 🔁 Per-turn — as in General/);
+    assert.match(picker?.text ?? '', /Claude Code backend: 🔁 Per-turn — as in General/);
     assert.ok(harness.getKeyboardLabels(picker).flat().includes('🔁 Per-turn ✓'));
+  });
+
+  it('a topic at work in its old mode shows General\'s new one and the mode it still runs; a tap on that one keeps it as the topic\'s own', async () => {
+    const topic = createTopic(json);
+    activeTopics.add(keyToString(topic));
+    await pickForAllTopics(perTurn);
+    await inTopic(topic, () => harness.runCommand('claude_mode'));
+    const picker = harness.replies.at(-1);
+    assert.match(picker?.text ?? '', /^⚙️ Claude Code backend: 🔁 Per-turn — as in General \(from the next start; still ⚡ JSON-stream now\)\n/);
+    assert.deepEqual(harness.getKeyboardLabels(picker).flat().filter((label) => label.endsWith('✓')), ['🔁 Per-turn ✓']);
+
+    await inTopic(topic, () => harness.tapButton(getPickerMessageId(), `ccmode_${json}`));
+    assert.deepEqual(switches, [], 'it runs that mode already');
+    assert.equal(harness.state.getTopicChoices(topic).claudeMode, json);
+    assert.match(harness.edits.at(-1)?.text ?? '', /^⚙️ Claude Code backend: ⚡ JSON-stream — set for this topic\n/);
   });
 
   it('«As in General» in a topic that runs OpenCode meanwhile only drops the choice', async () => {
@@ -169,7 +184,7 @@ describe('claudeMode: the Claude Code mode of a topic and of all topics', () => 
     assert.deepEqual(switches, []);
   });
 
-  it('General\'s picker has no «As in General» row; a tap there stores the mode and moves the ✓', async () => {
+  it('General\'s picker has no «As in General» row; a tap there stores the mode, says when it applies and moves the ✓', async () => {
     await harness.asGeneral(() => harness.runCommand('claude_mode'));
     const picker = harness.replies.at(-1);
     assert.match(picker?.text ?? '', /mode for all topics: ⚡ JSON-stream/);
@@ -177,6 +192,7 @@ describe('claudeMode: the Claude Code mode of a topic and of all topics', () => 
 
     await harness.asGeneral(() => harness.tapButton(getPickerMessageId(), `ccmode_${tmux}`));
     assert.equal(harness.state.getTopicDefaults().claudeMode, tmux);
+    assert.match(harness.replies.at(-1)?.text ?? '', /^✅ Claude Code mode for all topics: 🖥 tmux\n.*It applies from each topic's next session start or wake-up/);
     assert.ok(harness.getKeyboardLabels(harness.edits.at(-1)).flat().some((label) => label.includes('tmux') && label.endsWith('✓')));
   });
 });

@@ -21,6 +21,7 @@ import {
 import { keyToString, type SessionKey } from '../../../sessionKey';
 import { checkIsTelegramKey } from '../sessionKeyCodec';
 import { t } from '../../../i18n';
+import { appendGeneralValueLine, buildSameAsGeneralButton } from '../../../utils/sameAsGeneralButton';
 import type { BotCore } from './botCore';
 import { getCallbackMessageId } from './callbackMessage';
 
@@ -90,11 +91,11 @@ export function createClaudeMode(ports: ClaudeModePorts) {
     return checkIsSessionActive(key) ? current : getStartBackend(key, current);
   }
 
-  /** One button per Claude backend, `✓` on `current`. Callback data `ccmode_<adapterName>`. */
-  function buildModeRows(current: string) {
+  /** One button per Claude backend, `✓` on `chosen`. Callback data `ccmode_<adapterName>`. */
+  function buildModeRows(chosen: string) {
     return [claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName].map((name) => [
       Markup.button.callback(
-        name === current ? `${getClaudeBackendButtonLabel(name)} ✓` : getClaudeBackendButtonLabel(name),
+        name === chosen ? `${getClaudeBackendButtonLabel(name)} ✓` : getClaudeBackendButtonLabel(name),
         `${claudeModeCallbackPrefix}${name}`,
       ),
     ]);
@@ -107,17 +108,20 @@ export function createClaudeMode(ports: ClaudeModePorts) {
         keyboard: Markup.inlineKeyboard(buildModeRows(getGeneralBackend())),
       };
     }
-    const current = getTopicBackend(key);
-    const label = getClaudeBackendLabel(current);
+    const running = getTopicBackend(key);
+    // A live session goes on in its mode after General's changed: the screen names the topic's mode and says which one runs until then.
+    const chosen = getStartBackend(key, running);
     const isOwn = getState().getTopicChoices(key).claudeMode !== undefined;
-    const source = isOwn ? 'topicSetting.sourceTopic' : current === getGeneralBackend() ? 'topicSetting.sourceGeneral' : null;
-    const sameButton = Markup.button.callback(
-      t('topicSetting.sameAsGeneralButton', { value: getClaudeBackendLabel(getGeneralBackend()) }),
-      `${claudeModeCallbackPrefix}${claudeModeSameValue}`,
-    );
+    const source = isOwn ? 'topicSetting.sourceTopic' : chosen === getGeneralBackend() ? 'topicSetting.sourceGeneral' : null;
+    const label = getClaudeBackendLabel(chosen);
+    const value = source === null ? label : t('topicSetting.valueWithSource', { value: label, source: t(source) });
+    const sameButton = buildSameAsGeneralButton({ value: getClaudeBackendLabel(getGeneralBackend()) });
     return {
-      text: t('claudeMode.pick', { label: source === null ? label : t('topicSetting.valueWithSource', { value: label, source: t(source) }), hint: getTmuxDeprecatedHint() }),
-      keyboard: Markup.inlineKeyboard([...buildModeRows(current), [sameButton]]),
+      text: t('claudeMode.pick', {
+        label: appendGeneralValueLine(chosen === running ? value : t('topicSetting.valueNextStart', { value, current: getClaudeBackendLabel(running) }), sameButton),
+        hint: getTmuxDeprecatedHint(),
+      }),
+      keyboard: Markup.inlineKeyboard([...buildModeRows(chosen), [Markup.button.callback(sameButton.label, `${claudeModeCallbackPrefix}${claudeModeSameValue}`)]]),
     };
   }
 
@@ -165,8 +169,8 @@ export function createClaudeMode(ports: ClaudeModePorts) {
     }
     if (!checkIsClaudeBackend(value)) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
     if (checkIsGeneral(key)) {
-      await pickForAllTopics(key, value);
       await ctx.answerCbQuery(getClaudeBackendLabel(value));
+      await replyToThread(key, await pickForAllTopics(key, value));
       await renderPicker(ctx, key);
       return;
     }

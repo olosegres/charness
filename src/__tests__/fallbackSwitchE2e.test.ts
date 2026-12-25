@@ -34,7 +34,7 @@
  *     rung that has room posts the «🔁 Switch to …» offer instead of moving the topic
  *   → with Claude not starting any more, a tap on the next such offer, and one on the other account's row of the `/limits` board with
  *     no process running, are answered with «Switching to … failed», not with silence or «switched»; the next message works again
- *   → the same with no limit wait: a pick on the board, and «↩ Use the account for all topics» of `/accounts`
+ *   → the same with no limit wait: a pick on the board, and «As in General» of `/accounts`
  *   → with an EMPTY list and a THIRD signed-in account, the topic that hits its limit continues on the account whose weekly window
  *     resets SOONEST — not on the one with the most headroom (an account's figures reach the bot the way they do from a real
  *     process: the `rate_limit_event` frame its agent streams; the isolated instance has no sign-in to poll with)
@@ -670,7 +670,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     await askTopicCAndAwaitTurnEnd('LIM-13', null);
   });
 
-  it('with no limit wait, a pick of another account whose Claude does not start is told as failed, and so is «↩ Use the account for all topics»', async () => {
+  it('with no limit wait, a pick of another account whose Claude does not start is told as failed, and so is «As in General»', async () => {
     const failedLineStart = (account: string): string => `${enDict['backendSwitch.failed'].split('{error}')[0].replace('{to}', `Claude «${account}»`)}Failed to start Claude stream session: `;
     const board = await openBoard(thirdTopic, thirdTopicThreadId);
     breakFakeClaude(getLayout());

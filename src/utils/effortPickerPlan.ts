@@ -12,6 +12,7 @@
  */
 
 import type { Translate } from '../i18n';
+import { appendGeneralValueLine, buildSameAsGeneralButton } from './sameAsGeneralButton';
 
 /** Levels per keyboard row. */
 export const effortPickerColumns = 3;
@@ -82,12 +83,11 @@ export function buildEffortPicker(input: EffortPickerInput, translate: Translate
     };
   }
   const source = translate(input.isOwnPick ? 'effort.sourceTopic' : 'effort.sourceGeneral');
-  const rows = buildLevelRows(input.levels, input.inForce);
-  if (input.canClear) {
-    rows.push([{ text: translate('effort.sameAsGeneralButton', { level: input.instanceDefault }), data: effortSameCallback }]);
-  }
+  const rows = buildLevelRows(input.levels, input.nextStartLevel ?? input.inForce);
   const text = input.nextStartLevel === null
     ? translate('effort.choose', { current: input.inForce, source })
     : translate('effort.chooseNextStart', { current: input.inForce, next: input.nextStartLevel, source });
-  return { text, rows };
+  if (!input.canClear) return { text, rows };
+  const sameButton = buildSameAsGeneralButton({ value: input.instanceDefault, translate });
+  return { text: appendGeneralValueLine(text, sameButton), rows: [...rows, [{ text: sameButton.label, data: effortSameCallback }]] };
 }

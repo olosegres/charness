@@ -521,6 +521,7 @@ describe('limitsBoard: /limits over its ports', () => {
       );
       assert.equal(lastEdit().labels[2][0], '✓ OpenCode · openai', 'back on the board, with a ✓ of its own');
       assert.match(lastEdit().labels[1][0], /^✓ Claude · default/, 'the Claude ✓ stays beside it');
+      assert.ok(lastEdit().text.endsWith('\n\nOpenCode for all topics: openai · gpt-5\nAccounts for all topics, Claude and OpenCode separately:'), 'the chosen model is on the screen');
 
       await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 2));
       assert.deepEqual(lastEdit().labels.map(([label]) => label), ['gpt-5 ✓', 'gpt-5-mini ⛔ ' + lastEdit().labels[1][0].split('⛔ ')[1], 'Not set', '⬅️ Back']);
@@ -531,6 +532,7 @@ describe('limitsBoard: /limits over its ports', () => {
         '✅ OpenCode for all topics: not set. New conversations run its own default, started ones keep what they run.',
       );
       assert.equal(lastEdit().labels[2][0], 'OpenCode · openai', 'the ✓ is gone');
+      assert.ok(!lastEdit().text.includes('OpenCode for all topics'), 'and so is the line');
 
       await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 4)); // one model only: chosen at once
       assert.deepEqual(harness.state.getTopicDefaults().openCode, { model: 'solo/only-model' });

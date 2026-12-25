@@ -11,6 +11,7 @@ import { t } from '../../../i18n';
 import { saveInstanceSettingsChange } from '../../../instanceSettings';
 import { questionWaitChoices, type QuestionWaitChoice } from '../../../utils/questionWaitChoices';
 import { resolveQuestionWait } from '../../../utils/questionWaitPlan';
+import { appendGeneralValueLine, buildSameAsGeneralButton } from '../../../utils/sameAsGeneralButton';
 import type { BotCore } from './botCore';
 import { getCallbackMessageId } from './callbackMessage';
 import { answerCallbackWithFittedText } from './callbackToast';
@@ -59,11 +60,14 @@ export function createQuestionWait(ports: QuestionWaitPorts) {
       const own = isGeneral ? undefined : getState().getQuestionWaitOverride(key);
       const current = isGeneral ? instanceChoice : own;
       const title = t(isGeneral ? 'questionWait.titleGeneral' : 'questionWait.titleTopic', { value: getValueText(key, isGeneral) });
-      const text = [title, t('questionWait.explanationText'), ...(isGeneral ? [t('questionWait.generalScopeNote')] : [])].join('\n\n');
+      const sameButton = isGeneral ? null : buildSameAsGeneralButton({ value: getChoiceName(instanceChoice), isCurrent: own === undefined });
+      const text = [
+        sameButton === null ? title : appendGeneralValueLine(title, sameButton),
+        t('questionWait.explanationText'),
+        ...(isGeneral ? [t('questionWait.generalScopeNote')] : []),
+      ].join('\n\n');
       const rows = choiceRows.map((row) => row.map((choice) => Markup.button.callback(`${getChoiceName(choice)}${choice === current ? ' ✓' : ''}`, `${questionWaitCallbackPrefix}${choice}`)));
-      if (!isGeneral) {
-        rows.push([Markup.button.callback(`${t('questionWait.sameAsGeneralButton', { value: getChoiceName(instanceChoice) })}${own === undefined ? ' ✓' : ''}`, `${questionWaitCallbackPrefix}${sameAsGeneralChoice}`)]);
-      }
+      if (sameButton !== null) rows.push([Markup.button.callback(sameButton.label, `${questionWaitCallbackPrefix}${sameAsGeneralChoice}`)]);
       return { text, extra: Markup.inlineKeyboard(rows) };
     });
   }

@@ -10,8 +10,9 @@ import assert from 'node:assert/strict';
 import { claudeEffortLevels } from '../effortLevels';
 import { buildEffortLevelCallback, buildEffortPicker, effortLevelCallbackRe, effortSameCallback } from '../utils/effortPickerPlan';
 
-/** A translator that shows which key was asked for and with what: `key{a=1,b=2}`. */
+/** A translator that shows which key was asked for and with what: `key{a=1,b=2}` — but for the return button, whose length matters. */
 function translate(code: string, vars: Record<string, string | number> = {}): string {
+  if (code === 'topicSetting.sameAsGeneralButton') return `As in General (${vars.value})`;
   const rendered = Object.entries(vars).map(([name, value]) => `${name}=${value}`).join(',');
   return rendered ? `${code}{${rendered}}` : code;
 }
@@ -42,7 +43,7 @@ test('a topic that follows General: the level and «as in General», ✓ on the 
   assert.equal(picker.text, 'effort.choose{current=medium,source=effort.sourceGeneral}');
   assert.equal(picker.rows.flat().filter((button) => button.text.endsWith('✓')).length, 1);
   assert.ok(picker.rows.flat().some((button) => button.text === 'medium ✓'));
-  assert.deepEqual(picker.rows.at(-1), [{ text: 'effort.sameAsGeneralButton{level=medium}', data: effortSameCallback }]);
+  assert.deepEqual(picker.rows.at(-1), [{ text: 'As in General (medium)', data: effortSameCallback }]);
 });
 
 test('a topic with its own pick says so, and the ✓ is on the pick — not on General\'s value', () => {
@@ -50,7 +51,7 @@ test('a topic with its own pick says so, and the ✓ is on the pick — not on G
   assert.equal(picker.text, 'effort.choose{current=high,source=effort.sourceTopic}');
   assert.ok(picker.rows.flat().some((button) => button.text === 'high ✓'));
   assert.ok(!picker.rows.flat().some((button) => button.text === 'low ✓'));
-  assert.deepEqual(picker.rows.at(-1), [{ text: 'effort.sameAsGeneralButton{level=low}', data: effortSameCallback }]);
+  assert.deepEqual(picker.rows.at(-1), [{ text: 'As in General (low)', data: effortSameCallback }]);
 });
 
 test('a backend that cannot clear a pick gets no «as in General» button', () => {
@@ -69,15 +70,14 @@ test('the «as in General» data is not taken by the level-button pattern, and a
   assert.equal(effortLevelCallbackRe.exec(buildEffortLevelCallback('xhigh'))?.[1], 'xhigh');
 });
 
-test('a running session that keeps the old level says what the next start will use; the ✓ stays on the running level', () => {
+test('a running session that keeps the old level says what the next start will use, and the ✓ is on that level', () => {
   const picker = buildEffortPicker({ ...topicInput, inForce: 'xhigh', nextStartLevel: 'medium', instanceDefault: 'medium' }, translate);
   assert.equal(picker.text, 'effort.chooseNextStart{current=xhigh,next=medium,source=effort.sourceGeneral}');
-  assert.ok(picker.rows.flat().some((button) => button.text === 'xhigh ✓'));
-  assert.ok(!picker.rows.flat().some((button) => button.text === 'medium ✓'));
+  assert.deepEqual(picker.rows.flat().filter((button) => button.text.includes('✓')).map((button) => button.text), ['medium ✓']);
 });
 
 test('«As in General» names the level the topic will really get — General\'s value rounded to what the model offers', () => {
   // The model stops at high: General\'s xhigh is high for this topic, and the button says so.
   const picker = buildEffortPicker({ ...topicInput, levels: ['low', 'medium', 'high'], inForce: 'high', instanceDefault: 'high' }, translate);
-  assert.deepEqual(picker.rows.at(-1), [{ text: 'effort.sameAsGeneralButton{level=high}', data: effortSameCallback }]);
+  assert.deepEqual(picker.rows.at(-1), [{ text: 'As in General (high)', data: effortSameCallback }]);
 });

@@ -114,7 +114,7 @@ from the `SHELL` env (fallback `/bin/bash`).
 
 Switch this topic's Claude backend (json-stream ⇄ per-turn ⇄ tmux, deprecated); bare shows a picker. The backends themselves are described in [Claude Code backends](backends.md#claude-code-backends-claude_mode).
 
-A mode you pick in a topic is the topic's own; «As in General (⚡ JSON-stream)» under the picker gives the topic back to General.
+A mode you pick in a topic is the topic's own; «As in General (⚡ JSON-stream)» under the picker gives the topic back to General. While the agent still runs in its old mode, the screen names the new one first: «🔁 Per-turn — as in General (from the next start; still ⚡ JSON-stream now)».
 
 **In General** `/claude_mode` picks the mode for all topics. Every topic without a mode of its own takes it from its next start or wake-up, with the same conversation; a running agent is not restarted, General's own included. A conversation last run by a Claude Code too old for per-turn keeps its mode.
 
@@ -126,9 +126,11 @@ Signs in the agent the topic runs. On Claude it works on all three Claude Code b
 
 Switch model through a two-level picker: providers, then that provider's models (10 per page). On OpenCode the first row is 🕘 Recently used — a flat list of the models picked before, across providers (bot-wide, most recent first, up to 10), one tap to switch; it appears once something has been picked. Each provider row has a 🙈 to hide it from the picker (bot-wide, persisted; 👁 brings it back) — `/model <provider/model>` still reaches a hidden provider. If OpenCode is waiting on an old provider's retry, the next prompt interrupts that wait and starts with the selected model instead of sitting queued behind it.
 
-On Claude a model you pick in a topic is the topic's own: it stays over `/new`, and with no agent running it applies on the next start. «As in General» under the model list gives the topic back to General.
+On Claude a model you pick in a topic is the topic's own: it stays over `/new`, and with no agent running it applies on the next start. «As in General» under the model list gives the topic back to General. While the agent still runs its old model, the screen names the new one first: «sonnet — as in General (from the next start; still claude-haiku-5-5 now)».
 
-`/model <name>` on Claude takes any name: an alias (`opus`, `sonnet[1m]`, `best`, …), `default` (Claude Code's own default for the account), a full Claude id, also as Amazon Bedrock or Google Vertex writes it, and a name of your LLM gateway's own. When the bot does not know the name, the answer has one more line: «I don't know this Claude model. If it is a typo, pick another: /model.» The name is kept all the same. Only in General, while an OpenCode account is connected, `provider/model` is read as an OpenCode model, and that one is picked in [`/limits`](#limits).
+On this and every other screen the button names General's value, «As in General (sonnet)». When a phone would cut it, the button is only «↩ As in General» and the value stands in the message above: «In General: …».
+
+`/model <name>` on Claude takes any name: an alias (`opus`, `sonnet[1m]`, `best`, …), `default` (Claude Code's own default for the account), a full Claude id, also as Amazon Bedrock or Google Vertex writes it, and a name of your LLM gateway's own. When the bot does not know the name, the answer has one more line: «I don't know this Claude model. If it is a typo, pick another: /model.» The name is kept all the same. A name with a space in it is refused. Only in General, while an OpenCode account is connected, `provider/model` is read as an OpenCode model, and that one is picked in [`/limits`](#limits).
 
 **In General** `/model` picks the Claude model for all topics: a button per model and «Claude decides». Every topic without a model of its own takes it from its next start or wake-up — a running agent is not restarted, except General's own idle one, which takes it at once. «Claude decides» leaves new conversations on Claude Code's own default. With a connected OpenCode account the screen also names OpenCode's model for all topics, picked in [`/limits`](#limits).
 
@@ -224,11 +226,11 @@ so one account's usage limit does not stop every topic.
   turn when it is working; a sleeping topic simply resumes under it. The
   tmux-scrape backend is reopened the same way when idle and waits for the next
   start when busy. In the **General** topic the pick is the account for all
-  topics; a topic with its own pick keeps it («↩ Use the account for all topics» drops it).
+  topics; a topic with its own pick keeps it («As in General (Claude · Main)» drops it).
   Topics the bot had moved to another account by itself (a limit, a lost sign-in) are not
   picks: they come along, and a topic waiting for a limit to reset goes on with the account
   for all topics, unless that account or the topic's model is at its limit there too.
-  «↩» works during such a wait as well, and the topic follows General from then on.
+  That button works during such a wait as well, and the topic follows General from then on.
   A profile that is not signed in cannot be picked. On a topic that runs OpenCode the
   pick is a switch to Claude on that account (see [*A manual switch between Claude and
   OpenCode asks first*](#limits_autoswitch) under the fallback models). While a usage-limit wait is armed a
@@ -727,7 +729,7 @@ balance), so the bot never uses it without you choosing it.
 
 ### `/effort`
 
-Reasoning effort. **In a topic:** shows the level its session runs and where the next start's level comes from («medium — as in General» / «high — set for this topic»; a running session keeps the level it started with when General moves on: «xhigh (medium from the next start) — as in General») with a button per level — Claude: the native `/effort` levels (`low…ultracode`); OpenCode: the current model's variants, applied per-prompt; General's `ultracode` is the model's highest variant and `auto` sends no variant — and «As in General (medium)», named with the level the topic will really get (OpenCode: rounded to the model's variants), which drops the topic's own pick (a live session is brought to the default at once). **In General:** the default effort for every topic that has no effort of its own (✓ on the current one; `medium` until you pick), saved to `settings.json` and applied from each topic's next session start or wake-up — running sessions are not restarted. No env configuration — see [Instance settings](../SETUP.md#instance-settings-settingsjson).
+Reasoning effort. **In a topic:** shows the level its session runs and where the next start's level comes from («medium — as in General» / «high — set for this topic»; a running session keeps the level it started with when General moves on: «medium — as in General (from the next start; still xhigh now)») with a button per level — Claude: the native `/effort` levels (`low…ultracode`); OpenCode: the current model's variants, applied per-prompt; General's `ultracode` is the model's highest variant and `auto` sends no variant — and «As in General (medium)», named with the level the topic will really get (OpenCode: rounded to the model's variants), which drops the topic's own pick (a live session is brought to the default at once). **In General:** the default effort for every topic that has no effort of its own (✓ on the current one; `medium` until you pick), saved to `settings.json` and applied from each topic's next session start or wake-up — running sessions are not restarted. No env configuration — see [Instance settings](../SETUP.md#instance-settings-settingsjson).
 
 ### `/verbosity`
 

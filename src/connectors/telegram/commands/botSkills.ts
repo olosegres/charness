@@ -7,6 +7,7 @@ import { Markup, type Context } from 'telegraf';
 import type { SessionKey } from '../../../sessionKey';
 import { t } from '../../../i18n';
 import type { BotSkillsInstanceSource, BotSkillsInstanceValue, BotSkillsReader } from '../../../utils/botSkills';
+import { appendGeneralValueLine, buildSameAsGeneralButton } from '../../../utils/sameAsGeneralButton';
 import type { BotCore } from './botCore';
 import { getCallbackMessageId } from './callbackMessage';
 
@@ -83,7 +84,12 @@ export function createBotSkills(ports: BotSkillsPorts) {
       return [title, t('botSkills.explanationText'), t('botSkills.runningAgentNote'), t('botSkills.generalScopeNote')].join('\n\n');
     }
     const source = getState().getBotSkillsOverride(key) === undefined ? t('botSkills.sourceGeneral') : t('botSkills.sourceTopic');
-    return [t('botSkills.titleTopic', { state: formatState(readBotSkills(key)), source }), t('botSkills.explanationText'), getAgentNote(key)].join('\n\n');
+    const title = t('botSkills.titleTopic', { state: formatState(readBotSkills(key)), source });
+    return [appendGeneralValueLine(title, buildSameButton(key)), t('botSkills.explanationText'), getAgentNote(key)].join('\n\n');
+  }
+
+  function buildSameButton(key: SessionKey) {
+    return buildSameAsGeneralButton({ value: formatState(readBotSkills(null)), isCurrent: getState().getBotSkillsOverride(key) === undefined });
   }
 
   /**
@@ -107,7 +113,7 @@ export function createBotSkills(ports: BotSkillsPorts) {
         Markup.button.callback(`${t('botSkills.onButton')}${mark(own === true)}`, botSkillsOnCallback),
         Markup.button.callback(`${t('botSkills.offButton')}${mark(own === false)}`, botSkillsOffCallback),
       ],
-      [Markup.button.callback(`${t('botSkills.sameAsGeneralButton', { state: formatState(readBotSkills(null)) })}${mark(own === undefined)}`, botSkillsSameAsGeneralCallback)],
+      [Markup.button.callback(buildSameButton(key).label, botSkillsSameAsGeneralCallback)],
       workerModelsRow,
     ]);
   }

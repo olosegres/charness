@@ -537,7 +537,7 @@ describe('The boot recovery of a parked usage limit end to end: built charness, 
     assert.ok(getCharness().output.includes('it came again after the probe'), 'confirmed by the repeat');
   });
 
-  it('«↩ Use the account for all topics» tapped while the topic waits for a limit leaves it following General', async () => {
+  it('«As in General» tapped while the topic waits for a limit leaves it following General', async () => {
     const key = keyToString(makeTelegramKey(group.id, followThreadId));
     writeIntoRunningInstance(getLayout(), () => {
       for (const name of [secondAccount, thirdAccount]) {

@@ -204,6 +204,12 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     });
   }
 
+  /** General's line with OpenCode's account and model for all topics: the ✓ on a button names the account alone. */
+  function formatOpenCodeForAllTopics(): string[] {
+    const choice = getState().getTopicDefaults().openCode;
+    return choice === undefined ? [] : [t('accounts.headerGeneralOpenCode', { name: formatOpenCodeChoiceName(resolveDataDir(), getState().getOpenCodeDefaultLabels(), choice) })];
+  }
+
   /**
    * The board: the usage block (the heading and a line per account / provider with a figure or a limit — nothing when
    * there is none), the two settings' state with the link to their screen, the caption, then one full-width button per
@@ -233,7 +239,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     const parts = [
       ...(usageBlock === '' ? [] : [usageBlock]),
       isGeneral ? `${t('limits.boardGeneral')}${settingsLine}` : settingsLine,
-      t(isGeneral ? 'limits.boardCaptionGeneral' : 'limits.boardCaption'),
+      isGeneral ? [...formatOpenCodeForAllTopics(), t('limits.boardCaptionGeneral')].join('\n') : t('limits.boardCaption'),
     ];
     const keyboardRows = rows.map((row, index) => [
       Markup.button.callback(row.label, buildRowCallback(row, revision, index)),

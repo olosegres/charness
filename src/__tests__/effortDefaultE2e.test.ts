@@ -279,9 +279,9 @@ describe('The instance default effort end to end: built charness, fake Bot API',
     assert.deepEqual(readSettingsFile(), { ...isolatedBaselineSettings, defaultEffort: 'low' });
     await general.waitForMessageText('the picker follows', generalPicker, (text) => text.startsWith('⚙️ Default effort for all topics: low'));
     await picker.sendAndAwaitReply('/effort', 'Effort in this topic: max — set for this topic');
-    // The follower's process was started on high: that is what it runs, and the screens say so — with the level the
-    // next start will take. (Showing «low — as in General» here would name a level nothing runs at.)
-    await follower.sendAndAwaitReply('/effort', 'Effort in this topic: high (low from the next start) — as in General');
+    // The follower's process was started on high and still runs it: the screens name both that level and the one the
+    // next start will take. (Only «low — as in General» here would name a level nothing runs at.)
+    await follower.sendAndAwaitReply('/effort', 'Effort in this topic: low — as in General (from the next start; still high now)');
     await assertStatusEffort(follower, 'high (low from the next start)');
     assert.equal(getSessionLaunches().length, launchesBefore, 'a change of the default restarts no running session');
   });
@@ -350,7 +350,7 @@ describe('The instance default effort end to end: built charness, fake Bot API',
 
     // The adopted process knows nothing but its own command line: the level comes from there.
     await assertStatusEffort(follower, 'high (low from the next start)');
-    await follower.sendAndAwaitReply('/effort', 'Effort in this topic: high (low from the next start) — as in General');
+    await follower.sendAndAwaitReply('/effort', 'Effort in this topic: low — as in General (from the next start; still high now)');
   });
 
   it('an effort pick on a session adopted after a bot restart re-spawns it with the model it ran, not without one', async () => {

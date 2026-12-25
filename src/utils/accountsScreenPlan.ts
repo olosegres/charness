@@ -38,6 +38,7 @@ import { checkIsCallbackDataWithinLimit, modelPickerNoopCallback } from './model
 import { checkIsFeaturedOpenCodeProvider, compareOpenCodeProviders, featuredOpenCodeProviders, type OpenCodeProviderCatalog } from './openCodeProviderCatalog';
 import { paginateList } from './paginateList';
 import { formatChatGptIdentity, openCodeStoreAccountId, type OpenCodeAccount } from './openCodeProfiles';
+import { appendGeneralValueLine, buildSameAsGeneralButton } from './sameAsGeneralButton';
 
 /** A button as the plan draws it; the screen turns it into the platform's own. */
 export interface ScreenButton {
@@ -236,9 +237,13 @@ export function buildAccountsMainView(input: AccountsMainInput): ScreenView {
   const openCodeBlocks = input.openCode.map(({ account, isActive, topicCount, usageLines }) =>
     formatBlock(`${isActive ? '✓' : '•'} ${account.label} — ${formatOpenCodeAccountDetail(account)}${formatTopicCount(topicCount)}`, usageLines));
   const generalOpenCodeLine = input.generalOpenCodeName === null ? [] : [t('accounts.headerGeneralOpenCode', { name: input.generalOpenCodeName })];
+  const sameButtons = [
+    { program: t('fallback.backendClaude'), name: input.followDefaultName, data: accountFollowDefaultCallback },
+    { program: t('fallback.backendOpenCode'), name: input.followOpenCodeName, data: accountFollowOpenCodeCallback },
+  ].flatMap(({ program, name, data }) => (name === null ? [] : [{ data, button: buildSameAsGeneralButton({ value: name, program }) }]));
   const header = input.isGeneral
     ? [t('accounts.headerGeneral', { name: input.current }), ...generalOpenCodeLine].join('\n')
-    : t('accounts.header', { current: input.current });
+    : sameButtons.reduce((text, { button }) => appendGeneralValueLine(text, button), t('accounts.header', { current: input.current }));
   const claudeSection = [t('accounts.claudeSection'), ...claudeBlocks, ...(input.removedDefaultNote === null ? [] : [input.removedDefaultNote])].join('\n\n');
   const openCodeSection = openCodeBlocks.length === 0 ? t('accounts.openCodeNoneYet') : [t('fallback.backendOpenCode'), ...openCodeBlocks].join('\n\n');
   const hints = [t('account.usageHint'), t(input.isGeneral ? 'accounts.tapHintGeneral' : 'accounts.tapHint'), t('account.autoSwitchHint')].join('\n');
@@ -255,12 +260,7 @@ export function buildAccountsMainView(input: AccountsMainInput): ScreenView {
     { text: t('accounts.manageButton'), data: accountManageCallback },
     { text: t('accounts.addButton'), data: accountAddMenuCallback },
   ]);
-  if (input.followDefaultName !== null) {
-    rows.push([{ text: t('account.followButton', { name: shortenClaudeProfileLabel(input.followDefaultName) }), data: accountFollowDefaultCallback }]);
-  }
-  if (input.followOpenCodeName !== null) {
-    rows.push([{ text: t('account.followButton', { name: shortenClaudeProfileLabel(input.followOpenCodeName) }), data: accountFollowOpenCodeCallback }]);
-  }
+  rows.push(...sameButtons.map(({ button, data }) => [{ text: button.label, data }]));
   return { text, rows };
 }
 

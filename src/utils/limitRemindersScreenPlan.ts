@@ -18,6 +18,7 @@ import {
   type LimitReminderChoice,
   type LimitReminderMinutes,
 } from '../limitNotes/reminderChoices';
+import { appendGeneralValueLine, buildSameAsGeneralButton } from './sameAsGeneralButton';
 
 /** What a button picks: an interval, Off, or (a topic only) «as in General». */
 export type LimitRemindersPick = LimitReminderChoice | 'general';
@@ -166,14 +167,12 @@ export function buildLimitRemindersMenu(input: LimitRemindersScreenInput, backDa
     label: `${choiceLabel(choice)}${choice === current ? currentMark : ''}`,
     data: buildLimitRemindersCallbackData(choice, true),
   }]);
-  if (!input.isGeneral) {
-    rows.push([{
-      label: `${t('limits.settingSameButton', { state: formatLimitRemindersValue(generalMinutes) })}${input.ownChoice === undefined ? currentMark : ''}`,
-      data: buildLimitRemindersCallbackData('general', true),
-    }]);
-  }
-  rows.push([{ label: t('fallback.backButton'), data: backData }]);
-  return { text: [t(input.isGeneral ? 'limitReminders.titleGeneral' : 'limitReminders.titleTopic'), t('limits.remindersMenuText')].join('\n'), rows };
+  const backRow: LimitRemindersButton[] = [{ label: t('fallback.backButton'), data: backData }];
+  const text = [t(input.isGeneral ? 'limitReminders.titleGeneral' : 'limitReminders.titleTopic'), t('limits.remindersMenuText')].join('\n');
+  if (input.isGeneral) return { text, rows: [...rows, backRow] };
+  const sameButton = buildSameAsGeneralButton({ value: formatLimitRemindersValue(generalMinutes), isCurrent: input.ownChoice === undefined });
+  const sameRow: LimitRemindersButton[] = [{ label: sameButton.label, data: buildLimitRemindersCallbackData('general', true) }];
+  return { text: appendGeneralValueLine(text, sameButton), rows: [...rows, sameRow, backRow] };
 }
 
 /** @description The label of `/limits_autoswitch`'s 🔔 setting button: `🔔 Reminders: every 1 h` (the value in force). */

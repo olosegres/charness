@@ -316,7 +316,7 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
   async function startAgentIn(spec: TopicSpec, driver: TopicDriver, isPerTurn: boolean): Promise<void> {
     await driver.sendAndAwaitReply(`/bind ${spec.folder}`, `Bound to \`${spec.folder}\``);
     if (isPerTurn) {
-      const picker = await driver.sendAndAwaitReply('/claude_mode', 'Claude Code backend — current:');
+      const picker = await driver.sendAndAwaitReply('/claude_mode', 'Claude Code backend:');
       await driver.tapAndAwaitAnswer(picker, `ccmode_${perTurnAdapterName}`);
       await driver.waitForMessage('the per-turn pick', (message) => message.text.includes('applies on next start'));
     }
@@ -429,7 +429,7 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
     const key = keyToString(makeTelegramKey(group.id, perTurnThreadId));
     await perTurnTopic.sendAndAwaitReply(`/bind ${perTurnFolder}`, `Bound to \`${perTurnFolder}\``);
     await perTurnTopic.sendAndAwaitReply('/claude', 'ready in');
-    const picker = await perTurnTopic.sendAndAwaitReply('/claude_mode', 'Claude Code backend — current:');
+    const picker = await perTurnTopic.sendAndAwaitReply('/claude_mode', 'Claude Code backend:');
     await perTurnTopic.tapAndAwaitAnswer(picker, `ccmode_${perTurnAdapterName}`);
     await perTurnTopic.waitForMessage('the switch to the per-turn backend', (message) => message.text.includes('Switched to'));
     await getCharness().waitFor('the per-turn backend persisted', replyTimeoutMs, () => readPersistedState(getLayout()).agents?.[key]?.name === perTurnAdapterName);
@@ -499,7 +499,7 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
     // the bot goes down. Its CLI version is reported by a turn's `init`, so the adopt cannot tell it may be stopped.
     const key = keyToString(makeTelegramKey(group.id, adoptedStopThreadId));
     await adoptedStopTopic.sendAndAwaitReply(`/bind ${adoptedStopFolder}`, `Bound to \`${adoptedStopFolder}\``);
-    const picker = await adoptedStopTopic.sendAndAwaitReply('/claude_mode', 'Claude Code backend — current:');
+    const picker = await adoptedStopTopic.sendAndAwaitReply('/claude_mode', 'Claude Code backend:');
     await adoptedStopTopic.tapAndAwaitAnswer(picker, `ccmode_${perTurnAdapterName}`);
     await adoptedStopTopic.waitForMessage('the per-turn pick', (message) => message.text.includes('applies on next start'));
     await adoptedStopTopic.sendAndAwaitReply('/claude', 'ready in');

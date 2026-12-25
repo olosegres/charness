@@ -76,7 +76,7 @@ test('the main screen: the header, «Claude Code» and «OpenCode» with every a
     ['✓ OpenCode · Second · openai'],
     ['🔑 OpenCode · Off · openai'],
     ['⚙️ Manage', '➕ Add'],
-    ['↩ Use the account for all topics (Main)'],
+    ['As in General (Claude · Main)'],
   ]);
   assert.deepEqual(getData(view), [['acct_use_default'], ['acct_use_console'], ['acct_login_team'], ['acct_oc_7_0'], ['acct_oc_7_1'], ['acct_oc_7_2'], ['acct_mgl', 'acct_addmenu'], ['acct_follow']]);
 });

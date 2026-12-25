@@ -103,6 +103,7 @@ import {
   type LimitRemindersPick,
   type LimitRemindersScreenInput,
 } from '../../../utils/limitRemindersScreenPlan';
+import { appendGeneralValueLine, buildSameAsGeneralButton } from '../../../utils/sameAsGeneralButton';
 import { buildModelPageButtons } from './modelPage';
 
 /** One setting's callbacks: the topic button that opens its sub-menu, and the sub-menu's on / off / same-as-General options. */
@@ -308,16 +309,14 @@ export function createFallbackChain(ports: FallbackChainPorts) {
     const setting = readSetting(id, key, false);
     const callbacks = settingCallbacks[id];
     const mark = (isCurrent: boolean): string => (isCurrent ? ' ✓' : '');
+    const sameButton = buildSameAsGeneralButton({ value: formatLimitSettingState(setting.generalValue), isCurrent: setting.override === undefined });
     const rows = [
       [Markup.button.callback(`${formatLimitSettingState(true)}${mark(setting.override === true)}`, callbacks.on)],
       [Markup.button.callback(`${formatLimitSettingState(false)}${mark(setting.override === false)}`, callbacks.off)],
-      [Markup.button.callback(
-        `${t('limits.settingSameButton', { state: formatLimitSettingState(setting.generalValue) })}${mark(setting.override === undefined)}`,
-        callbacks.same,
-      )],
+      [Markup.button.callback(sameButton.label, callbacks.same)],
       buildBackRow(),
     ];
-    await editThreadMessage(key, messageId, t(settingTextKeys[id].menuTitle), Markup.inlineKeyboard(rows));
+    await editThreadMessage(key, messageId, appendGeneralValueLine(t(settingTextKeys[id].menuTitle), sameButton), Markup.inlineKeyboard(rows));
   }
 
   /** The 🔔 sub-menu (D25) in the screen's message: the reminders' intervals, Off, a topic's «As in General», ⬅️ back to the screen. */

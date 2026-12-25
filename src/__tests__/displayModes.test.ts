@@ -156,6 +156,8 @@ describe('displayModes: the display-mode commands over their ports', () => {
     const picker = harness.replies.at(-1);
     assert.match(picker?.text ?? '', /^🔊 Output for all topics\nDetail: full\nView: Answers only\nTopics with a choice of their own keep it\.$/);
     assert.equal(harness.getKeyboardData(picker).flat().includes('verbsame'), false);
+    await harness.asGeneral(() => harness.tapButton(harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'verbosity picker'), 'view_answers'));
+    assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'For all topics: Answers only');
 
     await harness.asGeneral(() => harness.runCommand('thinking'));
     assert.match(harness.replies.at(-1)?.text ?? '', /^☁️ Thinking mode for all topics: full\nTopics with a choice of their own keep it\./);
