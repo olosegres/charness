@@ -124,8 +124,8 @@ test('the question is posted again as plain text only after a post that failed',
 
 test('a question Telegram refuses as HTML goes out as its plain twin, never with its tags shown', () => {
   const body = getFunctionBody('sendQuestionMessage');
-  assert.match(body, /const plainText = buildQuestionBodyLinesPlain\(question\)\.join\('\\n'\);/);
-  assert.match(body, /parse_mode: 'HTML' \}\),\n\s*\{ plainFallbackText: plainText \},/);
+  assert.match(body, /const \{ html, plain \} = buildQuestionTexts\(question\);/);
+  assert.match(body, /html, buildKeyboardExtra\(keyboard, \{ parse_mode: 'HTML' \}\), \{ plainFallbackText: plain \}\);/);
 });
 
 test('the logged-out and limit-resumed notices go through the one-notice slot', () => {
