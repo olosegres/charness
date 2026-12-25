@@ -445,7 +445,11 @@ describe('General talks to an agent in the root folder, end to end: built charne
     await general.sendAndAwaitReply('/claude_mode', 'Claude Code backend — current:');
     await general.sendAndAwaitReply('/new', `ready in ${rootLabel}`);
     await sendAndAwaitTurn('GEN-4', '[fake:answer] a fresh conversation');
-    assert.notEqual(readGeneralState().claudeSessionId, firstClaudeSessionId, '/new started another conversation');
+    await assertOnceSaved(() => {
+      const { claudeSessionId } = readGeneralState();
+      assert.ok(claudeSessionId, 'a conversation is stored');
+      assert.notEqual(claudeSessionId, firstClaudeSessionId, '/new started another conversation');
+    });
     await waitForStatusLine(claudeRunningLine);
     await listGeneralSessions();
   });
@@ -468,7 +472,7 @@ describe('General talks to an agent in the root folder, end to end: built charne
     await waitForStatusLine(claudeRunningLine);
 
     await general.sendAndAwaitReply('/quitall', enDict['quit_all.summary'].replace('{stopped}', '1').replace('{total}', '1'));
-    assert.equal(readGeneralState().claudeSessionId, undefined, '/quitall released the conversation');
+    await assertOnceSaved(() => assert.equal(readGeneralState().claudeSessionId, undefined, '/quitall released the conversation'));
     await waitForStatusLine(claudeIdleLine);
     assertNothingElsewhere();
   });
@@ -502,7 +506,7 @@ describe('General talks to an agent in the root folder, end to end: built charne
     fakeOpenCode.emitAssistantText(prompt.sessionId, 'msg_general_1', 'GEN-8 is done.');
     fakeOpenCode.emitSessionIdle(prompt.sessionId);
     await general.waitForMessage('the OpenCode answer in General', (message) => message.text.includes('GEN-8 is done.'), agentTimeoutMs);
-    assert.equal(readGeneralState().openCodeSessionId, prompt.sessionId);
+    await assertOnceSaved(() => assert.equal(readGeneralState().openCodeSessionId, prompt.sessionId, 'the conversation is stored'));
     assertNothingElsewhere();
   });
 
