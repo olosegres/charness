@@ -779,8 +779,9 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   posted any more (`checkIsPromptWanted`); a new wait ahead of the post needs the same check after it. The conversation is compared by its
   id: a server restart replaces the session object and is no stop. An interrupt names a person's messages it stopped this way at once
   (`promptsNotPosted` → `messagesLost`), so the topic says that they did not reach the agent. A command that ends the conversation asks
-  for them first (`checkHasUnreadMessage`) and tells it itself, also in a view without requests; `/sleep` takes them back
-  (`dropUnreadInputs`); a move to the other agent hands them over at the end of the recent turns (`getRecentTurns`).
+  for them first (`checkHasUnreadMessage`) and tells it itself, also in a view without requests; `/sleep` and a pick in `/sessions`,
+  of the same conversation too, take them back (`dropUnreadInputs`); a move to the other agent hands them over at the end of the recent
+  turns (`getRecentTurns`).
 - **Background sub-agents.** OpenCode's `task` tool is synchronous: the parent session is LOCKED for the whole
   sub-agent run, so a new message queues behind it and the topic looks hung (abort does not free it). The server
   is spawned with `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=true` and `forwardPromptToAgent` calls

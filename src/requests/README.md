@@ -403,7 +403,8 @@ The json-stream Claude and OpenCode each read their own unread signal (OpenCode 
 tmux Claude has none, and holds what was written to it in its own conversation: written is taken in there (review 27 nit 3). A backend
 that keeps the messages no turn has read itself (OpenCode 2) is asked about them too (`conversationEnd.ts`): at an end one of a person's
 is told also when an interrupt or a limit left it waiting, or the conversation asleep; a bridge carries them, so nothing is told unless
-that bridge reaches no agent (`resumeTopicOnNewSession`); `/sleep` takes back those of the requests it closes, so that none is both told
+that bridge reaches no agent (`resumeTopicOnNewSession`); a `/resume` pick on a backend whose resume keeps none (OpenCode 1) takes them
+back and tells their person, also when it fails; `/sleep` takes back those of the requests it closes, so that none is both told
 and run later; a blank restart of a stuck conversation, and a fresh start after a resume the backend refused, close the requests of the
 messages that go with it and tell their person, as do those of a conversation the backend lost or another topic took (`messagesLost`). In
 a tracker conversation, with nobody to tell, those requests stay open for their wake-ups. Three

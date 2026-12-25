@@ -7,7 +7,7 @@
 
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { getEndedConversationReading, getHandedOverConversationReading, getRequestIdsOfMessages, takeBackSleepingRequestMessages, takeBackReplacedConversationMessages } from '../requests/conversationEnd';
+import { getEndedConversationReading, getHandedOverConversationReading, getRequestIdsOfMessages, takeBackPickedOverMessages, takeBackSleepingRequestMessages, takeBackReplacedConversationMessages } from '../requests/conversationEnd';
 
 const key = { platform: 'telegram', space: '-1001111111111', thread: '7' } as const;
 const reached = new Set(['reached1']);
@@ -65,6 +65,29 @@ describe('the messages no turn has read when a conversation ends', () => {
     assert.deepEqual(ofTheBot.kept, []);
   });
 
+  test('picked over in `/sessions` on a backend whose resume keeps no message, all of them are taken back, whichever conversation is picked', () => {
+    for (const isSamePicked of [true, false]) {
+      const keeper = { ...createKeeper([{ text: '[request lost1] and this', isFromPerson: true }, { text: '[request run1] a scheduled run', isFromPerson: false }]), stopSessionForResume: undefined };
+      assert.deepEqual(takeBackPickedOverMessages(key, keeper, reached, ['reached1', 'lost1', 'run1'], isSamePicked), {
+        reading: { promptsReachedOrHeld: reached, isMessageLost: true, isMessageCarried: false },
+        takenBack: { lostRequestIds: ['lost1'], isMessageLost: true },
+      });
+      assert.deepEqual(keeper.kept, []);
+      const ofTheBot = { ...createKeeper([{ text: 'a scheduled run', isFromPerson: false }]), stopSessionForResume: undefined };
+      assert.equal(takeBackPickedOverMessages(key, ofTheBot, reached, [], isSamePicked).reading.isMessageLost, false);
+    }
+  });
+
+  test('picked over on a backend that keeps them, nothing is taken back: they go on with the same conversation and are lost with another', () => {
+    const keeper = createKeeper([{ text: '[request held1] and this', isFromPerson: true }]);
+    const nothingTaken = { lostRequestIds: [], isMessageLost: false };
+    const same = takeBackPickedOverMessages(key, keeper, reached, ['held1'], true);
+    assert.deepEqual([[...same.reading.promptsReachedOrHeld], same.reading.isMessageLost, same.takenBack], [['reached1', 'held1'], false, nothingTaken]);
+    const other = takeBackPickedOverMessages(key, keeper, reached, ['held1'], false);
+    assert.deepEqual([other.reading.promptsReachedOrHeld, other.reading.isMessageLost, other.takenBack], [reached, true, nothingTaken], 'a pick that fails has lost nothing');
+    assert.equal(keeper.kept.length, 1);
+  });
+
   test('stuck and replaced by a blank one, only the requests whose message goes with it are to be closed', () => {
     const keeper = createKeeper([{ text: '[request lost1] and this', isFromPerson: true }, { text: '[request run1] a scheduled run', isFromPerson: false }]);
     assert.deepEqual(takeBackReplacedConversationMessages(key, keeper, ['stuck1', 'lost1', 'run1']), { lostRequestIds: ['lost1'], isMessageLost: true });
@@ -84,6 +107,7 @@ describe('the messages no turn has read when a conversation ends', () => {
     assert.deepEqual(getEndedConversationReading(key, {}, reached), expected);
     assert.deepEqual(getHandedOverConversationReading(key, {}, reached, ['one']), expected);
     assert.deepEqual(takeBackSleepingRequestMessages(key, {}, reached, ['one']), expected);
+    assert.deepEqual(takeBackPickedOverMessages(key, {}, reached, ['one'], true).reading, expected);
     assert.deepEqual(takeBackReplacedConversationMessages(key, {}, ['one']), { lostRequestIds: [], isMessageLost: false });
   });
 });

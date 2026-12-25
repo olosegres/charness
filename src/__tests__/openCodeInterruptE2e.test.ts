@@ -18,6 +18,8 @@
  *   → a message to the sleeping topic, `/esc` while the bot still looks at the conversation's history before it posts it: the
  *     message never reaches the server and the topic says so, once; the next message is answered as usual (TGC-115)
  *   → the same moment met by `/quit` and `/new`, each in a topic of its own: said once, in either view
+ *   → by a pick in `/sessions`, of the same conversation and of another one: said once, and not shown among the picked one's last
+ *     messages; when the pick fails, it is said once too
  *   → and by a move to Claude: the hand-over carries the message and nothing is said; when Claude does not start, it is said once.
  *     `/sleep` in that moment: `sleepCommandOpenCodeE2e.test.ts`.
  *
@@ -51,7 +53,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { listBridgePrompts, openLimitsBoard, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { listBridgePrompts, openLimitsBoard, readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { enDict } from '../i18n/en';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
@@ -68,6 +70,12 @@ const endTopics = [
   { command: '/quit', view: 'answers', threadId: 175, folder: 'end-quit-answers' },
   { command: '/new', view: 'stream', threadId: 177, folder: 'end-new-stream' },
 ] as const;
+const pickTopics = [
+  { picked: 'the same conversation', view: 'stream', threadId: 185, folder: 'pick-same-stream', isPickFailing: false, isWaitingAfterPick: false },
+  { picked: 'the same conversation', view: 'answers', threadId: 187, folder: 'pick-same-answers', isPickFailing: false, isWaitingAfterPick: false },
+  { picked: 'another conversation', view: 'stream', threadId: 189, folder: 'pick-other', isPickFailing: false, isWithOlderConversation: true, isWaitingAfterPick: true },
+  { picked: 'a conversation that cannot be opened', view: 'answers', threadId: 191, folder: 'pick-failing', isPickFailing: true, isWaitingAfterPick: false },
+] as const;
 const moveTopics = [
   { view: 'stream', threadId: 179, folder: 'move-stream' },
   { view: 'answers', threadId: 181, folder: 'move-answers' },
@@ -83,6 +91,7 @@ const notReadLine = '⚠️ A message you sent did not reach the agent: it was s
 /** What the bot logs for an «Aborted» error of the abort it issued itself, and for each idle it handles. */
 const abortSwallowedLogLine = '[OpenCode] Swallowed bot-issued abort';
 const sessionIdleLogLine = '[OpenCode] Session idle';
+const promptStoppedLogLine = 'was stopped before it was posted';
 const notSupportedLine = 'Not supported for';
 const abortedErrorFragment = 'Aborted';
 
@@ -122,11 +131,17 @@ function listSentLines(fromCall: number): string[] {
     .map((call) => (typeof call.payload.text === 'string' ? call.payload.text : ''));
 }
 
-function getTopicSessionId(folder: string = interruptTopic.folder): string {
+/** The folder's conversations, the oldest first, as the server lists them. */
+function listFolderSessionIds(folder: string): string[] {
   const folderPath = path.join(getLayout().workRoot, folder);
-  const session = [...fakeOpenCode.sessions.values()].find((candidate) => candidate.directory === folderPath);
-  assert.ok(session, `a fake OpenCode session for ${folderPath}`);
-  return session.id;
+  return [...fakeOpenCode.sessions.values()].filter((candidate) => candidate.directory === folderPath).map((session) => session.id);
+}
+
+/** The conversation the topic started last. */
+function getTopicSessionId(folder: string = interruptTopic.folder): string {
+  const session = listFolderSessionIds(folder).at(-1);
+  assert.ok(session, `a fake OpenCode session for ${folder}`);
+  return session;
 }
 
 function listSessionPrompts(sessionId: string): string[] {
@@ -171,6 +186,14 @@ async function interruptWith(command: string, sessionId: string): Promise<void> 
   assert.equal(countAborts(sessionId), abortsBefore + 1, `${command} aborts once`);
 }
 
+interface HeldMessageTopic {
+  threadId: number;
+  folder: string;
+  view: 'stream' | 'answers';
+  /** The folder has a conversation from before the one the message waits for. */
+  isWithOlderConversation?: boolean;
+}
+
 interface HeldMessage {
   driver: TopicDriver;
   text: string;
@@ -182,10 +205,11 @@ interface HeldMessage {
  * A topic of its own whose OpenCode conversation answered one turn and sleeps, and a message to it that the bot has taken and not posted
  * yet: the first prompt of a resumed conversation looks at its history first, and that look is held.
  */
-async function holdMessageBeforePost({ threadId, folder, view }: { threadId: number; folder: string; view: 'stream' | 'answers' }): Promise<HeldMessage> {
+async function holdMessageBeforePost({ threadId, folder, view, isWithOlderConversation }: HeldMessageTopic): Promise<HeldMessage> {
   const driver = new TopicDriver(fakeTelegram, getCharness, threadId, replyTimeoutMs);
   await driver.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
   await driver.sendAndAwaitReply('/opencode', 'ready in');
+  if (isWithOlderConversation) await driver.sendAndAwaitReply('/new', 'ready in');
   await sendPrompt(`${folder} first task`, threadId);
   const sessionId = getTopicSessionId(folder);
   fakeOpenCode.emitSessionBusy(sessionId);
@@ -211,6 +235,31 @@ async function assertToldNotRead({ driver, text }: HeldMessage, expected: number
   assert.ok(!fakeOpenCode.prompts.some((prompt) => prompt.text.includes(text)), 'the message never reached the server');
 }
 
+/**
+ * The person picks `sessionId` in `/sessions`. The message's wait ends once the pick is over (`isWaitingAfterPick`), or while the picked
+ * conversation is being opened, the moment in which the topic holds none; then the pick goes on, or fails.
+ */
+async function pickSession({ driver, letPost }: HeldMessage, { threadId, folder, isPickFailing, isWaitingAfterPick }: (typeof pickTopics)[number], sessionId: string): Promise<void> {
+  fakeTelegram.pushOperatorMessage(threadId, '/sessions');
+  const list = await driver.waitForMessage('the session list', (message) => driver.getKeyboardData(message).flat().includes('resume_0'));
+  const sessionPath = `/session/${sessionId}`;
+  const opensBefore = fakeOpenCode.listRequests('GET', sessionPath).length;
+  let letOpen = (): void => {};
+  fakeOpenCode.holdNextRequest('GET', new RegExp(`^${sessionPath}$`), new Promise((resolve) => { letOpen = () => resolve(isPickFailing ? 500 : null); }));
+  await driver.tapAndAwaitAnswer(list, `resume_${listFolderSessionIds(folder).indexOf(sessionId)}`);
+  await getCharness().waitFor('the picked conversation to be opened', replyTimeoutMs, () => fakeOpenCode.listRequests('GET', sessionPath).length > opensBefore);
+  const endWait = async (): Promise<void> => {
+    const stopsBefore = countLogLines(promptStoppedLogLine);
+    letPost();
+    await getCharness().waitFor('the message to be given up', replyTimeoutMs, () => countLogLines(promptStoppedLogLine) > stopsBefore);
+  };
+  if (!isWaitingAfterPick) await endWait();
+  letOpen();
+  const outcome = isPickFailing ? enDict['session.resume_failed'].split('{error}')[0] : enDict['session.resumed'];
+  await driver.waitForMessage('the pick to be over', (message) => message.text.startsWith(outcome));
+  if (isWaitingAfterPick) await endWait();
+}
+
 /** The person moves the topic to Claude and confirms it; resolves with the question, which turns into the outcome. */
 async function moveToClaude(driver: TopicDriver): Promise<FakeTelegramMessage> {
   const question = await driver.sendAndAwaitReply('/claude', 'Switch this topic from OpenCode to');
@@ -221,7 +270,7 @@ async function moveToClaude(driver: TopicDriver): Promise<FakeTelegramMessage> {
 describe('/interrupt on an OpenCode topic end to end: built charness, fake Bot API, fake OpenCode', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
-    layout = createIsolatedInstanceLayout('charness-ocinterrupt-', [interruptTopic, ...endTopics, ...moveTopics, brokenMoveTopic].map(({ folder }) => folder), getFlowDeadlineMs());
+    layout = createIsolatedInstanceLayout('charness-ocinterrupt-', [interruptTopic, ...endTopics, ...pickTopics, ...moveTopics, brokenMoveTopic].map(({ folder }) => folder), getFlowDeadlineMs());
     defaultTmuxSessionsBefore = listTmuxSessions([]);
 
     process.on('exit', removeInstanceSync);
@@ -388,6 +437,17 @@ describe('/interrupt on an OpenCode topic end to end: built charness, fake Bot A
       await held.driver.sendAndAwaitReply(endTopic.command, endTopic.command === '/quit' ? 'stopped' : 'ready in');
       held.letPost();
       await assertToldNotRead(held, 1);
+    });
+  }
+
+  for (const pickTopic of pickTopics) {
+    it(`/sessions over a message not posted yet, /verbosity ${pickTopic.view}, picking ${pickTopic.picked}: the topic says once that it did not reach the agent`, async () => {
+      const held = await holdMessageBeforePost(pickTopic);
+      await pickSession(held, pickTopic, listFolderSessionIds(pickTopic.folder)[0]);
+      await assertToldNotRead(held, 1);
+      assert.ok(!held.driver.listMessages().some((message) => message.text.includes(held.text)), 'nor is it shown as said in the picked conversation');
+      const { openRequests = {} } = readPersistedState(getLayout());
+      assert.ok(!Object.values(openRequests).some((request) => request.prompt?.includes(held.text)), 'no request waits for an answer to it');
     });
   }
 

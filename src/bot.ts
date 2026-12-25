@@ -513,7 +513,7 @@ import { formatLocalClockWithDateIfNotToday } from './utils/localClock';
 import { RequestWakeUpEngine } from './requests/wakeUpEngine';
 import { getRequestScheduleWait, pickRequestToArmUnder } from './requests/scheduleWait';
 import { checkIsWakingStopped, getRequestBackstopMs } from './requests/wakeUpRules';
-import { getEndedConversationReading, getHandedOverConversationReading, getRequestIdsOfMessages, takeBackReplacedConversationMessages, takeBackSleepingRequestMessages, type ConversationEndReading } from './requests/conversationEnd';
+import { getEndedConversationReading, getHandedOverConversationReading, getRequestIdsOfMessages, takeBackPickedOverMessages, takeBackReplacedConversationMessages, takeBackSleepingRequestMessages, type ConversationEndReading } from './requests/conversationEnd';
 import { getPromptsNotTakenIn, type PromptsNotTakenIn, type WakeUpMessage } from './requests/requestHeader';
 import type { OpenRequestState, RequestAlertReason, RequestPromptOutcome } from './requests/types';
 import { getThreadKeysForDirectory } from './scheduler/directoryThreads';
@@ -12758,8 +12758,9 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
   const adapter = getThreadAdapter(key);
   markNeedsNewMessage(key);
   // What the conversation being left took in, read off its process before the resume replaces it: the requests close only once the pick
-  // came up (a failed pick keeps the conversation it meant to leave), and by then the probe reads the picked one (review 26 #1).
-  const endReading = getResumableSessionId(key) === sessionId ? readHandedOverConversation(key) : readEndedConversation(key);
+  // came up (a failed pick keeps the conversation it meant to leave), and by then the probe reads the picked one (review 26 #1). A message
+  // the resume would lose is taken back here: a failed pick has lost it too.
+  const picked = takeBackMessagesForPick(key, getResumableSessionId(key) === sessionId);
   // A session that is up ends its tool servers' requests itself as the resume replaces it; those of one that is not end here, ahead of
   // the picked one's own.
   if (!adapter.checkIsActive(key)) toolRequests.endRequests(key);
@@ -12770,7 +12771,7 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
     // Another session took over this topic; it does not know the open requests — a person whose words the agent never read is told
     // (review 26 #2) —, and the question the idle compaction re-asked for the conversation it replaces would send its label into the
     // picked one.
-    cancelEndingConversationRequests(key, endReading);
+    cancelEndingConversationRequests(key, picked?.reading);
     closeReAskedQuestion(key);
     closeSetAsideQuestionsInBackground(key);
     // Persist the PICKED id — without this the next restart re-attaches to
@@ -12783,6 +12784,7 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
     await state.setAgentStartedAt(key, formatIsoLocalOffset(Date.now()));
     return t('session.resumed');
   } catch (e) {
+    if (picked?.takenBack.isMessageLost) await closeLostMessages(key, picked.takenBack.lostRequestIds);
     return getAgentStartFailureText(adapter.label, e, (error) => t('session.resume_failed', { error }));
   }
 }
@@ -19070,6 +19072,11 @@ function readEndedConversation(key: SessionKey): ConversationEndReading | undefi
 function readHandedOverConversation(key: SessionKey): ConversationEndReading | undefined {
   const requests = readRequestsOfEndingConversation(key);
   return requests && getHandedOverConversationReading(key, getThreadAdapter(key), requests.promptsReachedOrHeld, requests.openRequestIds);
+}
+
+function takeBackMessagesForPick(key: SessionKey, isSamePicked: boolean): ReturnType<typeof takeBackPickedOverMessages> | undefined {
+  const requests = readRequestsOfEndingConversation(key);
+  return requests && takeBackPickedOverMessages(key, getThreadAdapter(key), requests.promptsReachedOrHeld, requests.openRequestIds, isSamePicked);
 }
 
 function takeBackRequestMessagesForSleep(key: SessionKey): ConversationEndReading | undefined {

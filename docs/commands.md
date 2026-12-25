@@ -724,7 +724,7 @@ Sub-agent transcript: status-only with a ticking elapsed counter (`minimal`/`sho
 
 ### `/sessions`
 
-List & resume previous sessions in this folder. Picking one ends the conversation the topic runs: a message the agent had not read yet when you picked it — written behind a turn it was still working on — is said not to have reached the agent, so you can send it again; one it had read is not.
+List & resume previous sessions in this folder. Picking one ends the conversation the topic runs: a message the agent had not read yet when you picked it — written behind a turn it was still working on, or still waiting in the bot — is said not to have reached the agent, so you can send it again; one it had read is not.
 
 ### `/rename_session`
 
