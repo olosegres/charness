@@ -49,6 +49,24 @@ describe('the age of an OpenCode login\'s model list', { skip: isWindows ? 'the 
       assert.deepEqual(await adapter.getAvailableModels(), ['openai/gpt-b'], 'and the screens follow it');
     });
 
+    it(`${name}: everyone who asks at once waits for the same look-up; one begun before a sign-in changed answers nobody after it`, async () => {
+      const adapter = createAdapter();
+      const startsFile = path.join(folder, 'starts');
+      fs.writeFileSync(startsFile, '');
+      setCli(`echo started >> '${startsFile}'\nsleep 0.3\necho openai/gpt-a`);
+      const answers = await Promise.all([adapter, createAdapter(), adapter].map((asked) => asked.getAvailableModels(undefined, { maxAgeMs: 0 })));
+      assert.deepEqual(answers, [['openai/gpt-a'], ['openai/gpt-a'], ['openai/gpt-a']]);
+      assert.equal(fs.readFileSync(startsFile, 'utf8'), 'started\n');
+
+      const before = adapter.getAvailableModels(undefined, { maxAgeMs: 0 });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      resetOpenCodeProviderCaches();
+      setCli('echo openai/gpt-b');
+      assert.deepEqual(await adapter.getAvailableModels(undefined, { maxAgeMs: 0 }), ['openai/gpt-b']);
+      await before;
+      assert.deepEqual(await adapter.getAvailableModels(), ['openai/gpt-b'], 'nor is it remembered');
+    });
+
     it(`${name}: no answer, or an empty one, offers nothing to a move`, async () => {
       const adapter = createAdapter();
       for (const body of ['exit 1', 'true']) {

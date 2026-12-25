@@ -1152,12 +1152,19 @@ class OpenCodeApiStatusError extends Error {
   }
 }
 
-/** Cache for available models from OpenCode CLI */
-let cachedModels: string[] | null = null;
-let modelsCacheTime = 0;
+/** The model list each login gave last (`opencode models`), the named ones by their id. */
+const modelsCache = new Map<string, { models: string[]; time: number }>();
 const modelsCacheTtlMs = 5 * 60 * 1000; // 5 minutes
-/** Each named login's model list, by its id, for as long as the store's: the usage-limit switch reads it on every limit. */
-const profileModelsCache = new Map<string, { models: string[]; time: number }>();
+/** The look-up under way of each login: everyone who asks meanwhile waits for it. `null`: the login gave no answer. */
+const modelLookups = new Map<string, Promise<string[] | null>>();
+/** OpenCode's own store login in the two maps above; no named login has an empty id. */
+const storeModelsCacheKey = '';
+
+/** Forget a login's model list, a look-up under way included: it may have begun under the sign-in before. */
+function forgetModelList(cacheKey: string): void {
+  modelsCache.delete(cacheKey);
+  modelLookups.delete(cacheKey);
+}
 
 /**
  * @description Cache for `GET /config/providers` (OpenCode 1.15.x). Same
@@ -1438,9 +1445,8 @@ export function buildProviderApiAuthPayload(apiKey: string): Record<string, stri
  * to keep the module-level cache from leaking between cases.
  */
 export function resetOpenCodeProviderCaches(): void {
-  cachedModels = null;
-  modelsCacheTime = 0;
-  profileModelsCache.clear();
+  modelsCache.clear();
+  modelLookups.clear();
   cachedProviders = null;
   providersCacheTime = 0;
   cachedProviderCatalog = null;
@@ -1499,19 +1505,8 @@ export function parseProvidersResponse(raw: unknown): ParsedProvidersConfig {
   return out;
 }
 
-/**
- * @description The models a login offers (`opencode models` under its environment), remembered for 5 minutes. With `maxAgeMs` the
- * answer is no older than that, and a login that gives none offers nothing: a list remembered from before is no answer then.
- */
-async function fetchAvailableModels(profile?: OpenCodeProfile, maxAgeMs?: number): Promise<string[]> {
-  const now = Date.now();
-  const maxAge = maxAgeMs ?? modelsCacheTtlMs;
-  if (!profile && cachedModels && now - modelsCacheTime < maxAge) {
-    return cachedModels;
-  }
-  const cachedProfileModels = profile ? profileModelsCache.get(profile.id) : undefined;
-  if (cachedProfileModels && now - cachedProfileModels.time < maxAge) return cachedProfileModels.models;
-  
+/** Ask the CLI which models a login offers; `null` when it gives no answer. */
+async function lookUpModels(profile: OpenCodeProfile | undefined): Promise<string[] | null> {
   try {
     // No shell: a path with spaces (Windows' `C:\\Program Files\\…`) stays one argument; a `.cmd` shim is launched as such.
     const modelsLaunch = getToolLaunch(getToolCommand('opencode'), ['models']);
@@ -1520,18 +1515,41 @@ async function fetchAvailableModels(profile?: OpenCodeProfile, maxAgeMs?: number
       env: profile ? getOpenCodeProfileEnv(getOpenCodeChildEnv(), profile) : getOpenCodeChildEnv(),
       windowsVerbatimArguments: modelsLaunch.windowsVerbatimArguments,
     });
-    const models = stdout.trim().split('\n').filter(line => line.includes('/'));
-    if (!profile && models.length > 0) {
-      cachedModels = models;
-      modelsCacheTime = Date.now();
-      console.log(`[OpenCode] Fetched ${models.length} models from CLI`);
-    }
-    if (profile && models.length > 0) profileModelsCache.set(profile.id, { models, time: Date.now() });
-    return models;
+    return stdout.trim().split('\n').filter(line => line.includes('/'));
   } catch (e) {
     console.log(`[OpenCode] Failed to fetch models:`, e instanceof Error ? e.message : e);
-    return profile || maxAgeMs !== undefined ? [] : cachedModels || [];
+    return null;
   }
+}
+
+/** The look-up under way of a login, or a new one; what it finds is remembered, unless the login's list was forgotten meanwhile. */
+function shareModelLookup(cacheKey: string, profile: OpenCodeProfile | undefined): Promise<string[] | null> {
+  const underWay = modelLookups.get(cacheKey);
+  if (underWay !== undefined) return underWay;
+  const lookup = lookUpModels(profile).then((models) => {
+    if (modelLookups.get(cacheKey) !== lookup) return models;
+    modelLookups.delete(cacheKey);
+    if (models !== null && models.length > 0) {
+      modelsCache.set(cacheKey, { models, time: Date.now() });
+      if (!profile) console.log(`[OpenCode] Fetched ${models.length} models from CLI`);
+    }
+    return models;
+  });
+  modelLookups.set(cacheKey, lookup);
+  return lookup;
+}
+
+/**
+ * @description The models a login offers (`opencode models` under its environment), remembered for 5 minutes. With `maxAgeMs` the
+ * answer is no older than that, and a login that gives none offers nothing: a list remembered from before is no answer then.
+ */
+async function fetchAvailableModels(profile?: OpenCodeProfile, maxAgeMs?: number): Promise<string[]> {
+  const cacheKey = profile?.id ?? storeModelsCacheKey;
+  const remembered = modelsCache.get(cacheKey);
+  if (remembered && Date.now() - remembered.time < (maxAgeMs ?? modelsCacheTtlMs)) return remembered.models;
+  const models = await shareModelLookup(cacheKey, profile);
+  if (models !== null) return models;
+  return profile || maxAgeMs !== undefined ? [] : modelsCache.get(cacheKey)?.models ?? [];
 }
 
 /**
@@ -2000,7 +2018,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   private dropServerGenerationState(): void {
     this.profileProvidersCache = undefined;
     this.profileProviderCatalogCache = undefined;
-    if (this.profile) profileModelsCache.delete(this.profile.id);
+    if (this.profile) forgetModelList(this.profile.id);
     this.registeredSchedulerMcpDirs.clear();
     this.isBotMcpNameInConfigByDirectory.clear();
   }
@@ -2025,7 +2043,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    */
   async reloadProviderAuth(): Promise<boolean> {
     // A new sign-in may offer other models: the login's list is read again.
-    if (this.profile) profileModelsCache.delete(this.profile.id);
+    if (this.profile) forgetModelList(this.profile.id);
     if (this.profileServer && !this.profileServer.checkIsRunning()) return true;
     return this.restartServer(true);
   }

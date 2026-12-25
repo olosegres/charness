@@ -436,8 +436,8 @@ the command's first prompt — a replayable one — carries them after its own t
 the queue, so no transition waits for it.
 
 **The automatic move's plan is a known window** (decision 85): the move across backends is known only once `planFallbackSwitch` has read
-fresh usage (at most `limitsUsageRefreshBudgetMs`, 2 s) and the fallback options (`detectFallbackOptions`: OpenCode's model catalog, up
-to 10 s when its 5-minute cache is cold) — for the limit move and for a used-up credit balance's move alike. A stop that ends inside it
+fresh usage (at most `limitsUsageRefreshBudgetMs`, 2 s) and the fallback options (`detectFallbackOptions`: the models of the OpenCode logins the
+list names, asked anew at every limit, all at once: 10 s at most; a list without an OpenCode rung asks none) — for the limit move and for a used-up credit balance's move alike. A stop that ends inside it
 resumes the limited backend for what it held, and a message sent then is written into that backend. Either is settled at the move: taken
 in, its words ride the bridge's recent turns; never taken in, its request closes with the line (above). A hold for the whole plan would
 drop prompts also where the plan keeps the backend — another account of it, or the wait — where they stay in the conversation that goes

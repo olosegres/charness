@@ -21,7 +21,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkIsLimitSwitchPossible, decideAimedWaitEnd, decideLimitSwitch } from '../utils/limitSwitchPlan';
+import { checkIsLimitSwitchPossible, decideAimedWaitEnd, decideLimitSwitch, listOpenCodeLoginsOfLimitSwitch } from '../utils/limitSwitchPlan';
 import type { FallbackChainEntry, FallbackDetection } from '../utils/fallbackChain';
 import type { ClaudeProfileUsageView, ClaudeUsageSnapshot } from '../utils/claudeUsage';
 
@@ -243,6 +243,23 @@ describe('checkIsLimitSwitchPossible', () => {
     assert.equal(checkIsLimitSwitchPossible(true, openAiRung), true);
     assert.equal(checkIsLimitSwitchPossible(false, onDefault), true);
     assert.equal(checkIsLimitSwitchPossible(false, openAiRung), false);
+  });
+});
+
+describe('listOpenCodeLoginsOfLimitSwitch: whose models a limit waits for', () => {
+  const onStore: FallbackChainEntry = { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5.5' };
+  const onSecond: FallbackChainEntry = { ...onStore, account: 'second' };
+  const onThird: FallbackChainEntry = { ...onStore, account: 'third' };
+
+  it('only the logins the list has switched on, and the login of the pick that waits', () => {
+    const chain = [onDefault, onSecond, { ...onSecond, modelId: 'gpt-5.5-mini' }, { ...onThird, disabled: true }];
+    assert.deepEqual([...listOpenCodeLoginsOfLimitSwitch({ isTelegram: true, chain })], ['second']);
+    assert.deepEqual([...listOpenCodeLoginsOfLimitSwitch({ isTelegram: true, chain: [onStore], waitingPick: onThird })], [undefined, 'third']);
+    assert.deepEqual([...listOpenCodeLoginsOfLimitSwitch({ isTelegram: true, chain: [] })], []);
+  });
+
+  it('none for a conversation of another platform: it never moves to OpenCode', () => {
+    assert.deepEqual([...listOpenCodeLoginsOfLimitSwitch({ isTelegram: false, chain: [onStore, onSecond] })], []);
   });
 });
 

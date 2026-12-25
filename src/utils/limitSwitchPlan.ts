@@ -37,6 +37,17 @@ export function checkIsLimitSwitchPossible(isTelegram: boolean, rung: FallbackCh
   return isTelegram || rung.backend === 'claude';
 }
 
+/**
+ * @description The OpenCode logins whose models {@link decideLimitSwitch} reads (`undefined`: OpenCode's own store login): the ones the
+ * list's switched-on rungs name, and the login of the pick that waits. No other login is asked at a limit: one that answers slowly or
+ * not at all would hold the move for nothing.
+ */
+export function listOpenCodeLoginsOfLimitSwitch(input: { isTelegram: boolean; chain: readonly FallbackChainEntry[]; waitingPick?: FallbackChainEntry }): Set<string | undefined> {
+  const rungs = input.chain.filter((entry) => entry.disabled !== true && checkIsLimitSwitchPossible(input.isTelegram, entry));
+  if (input.waitingPick) rungs.push(input.waitingPick);
+  return new Set(rungs.flatMap((entry) => (entry.backend === 'opencode' ? [entry.account] : [])));
+}
+
 /** The rung a usage-limit wait is re-aimed at — the one whose limit resets first — and when that limit ends. */
 export interface LimitWaitTarget {
   entry: FallbackChainEntry;

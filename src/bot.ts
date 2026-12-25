@@ -645,7 +645,7 @@ import { createNewOpenCodeLogins } from './utils/openCodeNewLogins';
 import { createOpenCodeUsagePoller } from './utils/openCodeUsage';
 import { refreshUsageWithinBudget } from './utils/usageRefreshBudget';
 import { resolveClaudeLimitedUntil } from './utils/claudeLimitSwitch';
-import { checkIsLimitSwitchPossible, decideAimedWaitEnd, decideLimitSwitch, type LimitWaitTarget } from './utils/limitSwitchPlan';
+import { checkIsLimitSwitchPossible, decideAimedWaitEnd, decideLimitSwitch, listOpenCodeLoginsOfLimitSwitch, type LimitWaitTarget } from './utils/limitSwitchPlan';
 import { verifyAnthropicApiKey } from './utils/anthropicApiKeyCheck';
 import { buildClaudeAuthProbeSettingsArgs } from './utils/claudeApiKeyHelper';
 import { buildFallbackDeferredNotice, buildFallbackSwitchedNotice, type FallbackSwitchReason } from './utils/fallbackSwitchNotice';
@@ -11441,20 +11441,25 @@ interface OpenCodeModelListOptions {
 /** For a move onto a login: the list is asked for anew. The seconds let the checks of ONE move share one answer. */
 const moveModelList: OpenCodeModelListOptions = { maxAgeMs: 2000 };
 
+interface FallbackDetectionOptions extends OpenCodeModelListOptions {
+  /** The logins whose models are read (`undefined` in it: the store login); the others offer none then. Absent: every login. */
+  openCodeLogins?: ReadonlySet<string | undefined>;
+}
+
 /**
  * @description What is connected NOW — the input of the chain draft, the picker rows and the ranking: every
  * Claude profile with its usage view, the OpenCode models the server is authenticated for (its live catalog —
  * `opencode models` lists only providers with credentials; an absent or failing CLI yields none), every named OpenCode
  * login with its own catalog (read only for a signed-in one, cached like the store's), the models topics recently picked
- * (newest first; a pick on a named login with its login) and the OpenCode limit marks. `modelList`: how old a catalog may be.
+ * (newest first; a pick on a named login with its login) and the OpenCode limit marks. `options`: how old a catalog may be, and whose is
+ * read. The logins are asked side by side.
  */
-async function detectFallbackOptions(modelList: OpenCodeModelListOptions = {}): Promise<FallbackDetection> {
-  let openCodeModels: string[] = [];
-  try {
-    openCodeModels = (await getAdapter(openCodeAdapterName).getAvailableModels?.(undefined, modelList)) ?? [];
-  } catch (e) {
-    console.warn('[fallback] the OpenCode catalog is unavailable:', e instanceof Error ? e.message : e);
-  }
+async function detectFallbackOptions(options: FallbackDetectionOptions = {}): Promise<FallbackDetection> {
+  const [openCodeModels, namedLogins, { metered, plans }] = await Promise.all([
+    detectOpenCodeStoreModels(options),
+    detectOpenCodeAccounts(options),
+    detectOpenCodeBilling(),
+  ]);
   const recentOpenCodeModels: string[] = [];
   const recentOpenCodeAccountModels: Array<{ account: string; label: string }> = [];
   for (const { keyString, label } of listSavedOpenCodeModelPicks().reverse()) {
@@ -11463,8 +11468,7 @@ async function detectFallbackOptions(modelList: OpenCodeModelListOptions = {}): 
     if (account === undefined) recentOpenCodeModels.push(label);
     else recentOpenCodeAccountModels.push({ account, label });
   }
-  const { metered, plans } = await detectOpenCodeBilling();
-  const openCodeAccounts = (await detectOpenCodeAccounts(modelList)).map((account) => (metered.namedLogins.has(account.id) ? { ...account, isMetered: true } : account));
+  const openCodeAccounts = namedLogins.map((account) => (metered.namedLogins.has(account.id) ? { ...account, isMetered: true } : account));
   return {
     claudeProfiles: getClaudeProfileUsageViews(),
     openCodeModels,
@@ -11475,6 +11479,17 @@ async function detectFallbackOptions(modelList: OpenCodeModelListOptions = {}): 
     meteredOpenCodeProviders: metered.storeProviders,
     openCodePlans: plans,
   };
+}
+
+/** The models of OpenCode's own store login for {@link detectFallbackOptions}; none when they cannot be read. */
+async function detectOpenCodeStoreModels({ openCodeLogins, ...modelList }: FallbackDetectionOptions): Promise<string[]> {
+  if (openCodeLogins?.has(undefined) === false) return [];
+  try {
+    return (await getAdapter(openCodeAdapterName).getAvailableModels?.(undefined, modelList)) ?? [];
+  } catch (e) {
+    console.warn('[fallback] the OpenCode catalog is unavailable:', e instanceof Error ? e.message : e);
+    return [];
+  }
 }
 
 /** Every OpenCode account of this instance (`readOpenCodeAccounts`), with the provider catalog read (or peeked) by the caller. */
@@ -11506,7 +11521,7 @@ async function detectOpenCodeBilling() {
 }
 
 /** The named OpenCode logins for {@link detectFallbackOptions}: a login whose folder or catalog cannot be read is left out or offers no model. */
-async function detectOpenCodeAccounts(modelList: OpenCodeModelListOptions): Promise<NonNullable<FallbackDetection['openCodeAccounts']>> {
+async function detectOpenCodeAccounts({ openCodeLogins, ...modelList }: FallbackDetectionOptions): Promise<NonNullable<FallbackDetection['openCodeAccounts']>> {
   let profiles: OpenCodeProfile[];
   try {
     profiles = listOpenCodeProfiles(resolveDataDir());
@@ -11517,7 +11532,7 @@ async function detectOpenCodeAccounts(modelList: OpenCodeModelListOptions): Prom
   return Promise.all(profiles.map(async (profile) => {
     const isSignedIn = checkIsOpenCodeProfileSignedIn(profile);
     let models: string[] = [];
-    if (isSignedIn) {
+    if (isSignedIn && openCodeLogins?.has(profile.id) !== false) {
       try {
         models = (await getOpenCodeProfileAdapter(profile).getAvailableModels?.(undefined, modelList)) ?? [];
       } catch (e) {
@@ -11712,12 +11727,13 @@ async function planFallbackSwitchFrom(
   // The Claude rungs are judged on fresh figures whatever backend hit the limit (a minute's cache) — waited for only briefly:
   // a stuck usage endpoint must never hold the switch or the wait notice of a topic that just hit its limit.
   await refreshUsageWithinBudget((options) => claudeUsageRefresher.refreshAll(options));
+  const chain = state.getFallbackChain();
   // A login that no longer works must not take the topic over, so none is judged by the models it listed earlier.
-  const detection = await detectFallbackOptions(moveModelList);
+  const detection = await detectFallbackOptions({ ...moveModelList, openCodeLogins: listOpenCodeLoginsOfLimitSwitch({ isTelegram, chain, waitingPick }) });
   const { plan, waitTarget } = decideLimitSwitch({
     isTelegram,
     from,
-    chain: state.getFallbackChain(),
+    chain,
     detection,
     isAutoSwitchEnabled: state.checkIsClaudeAutoSwitchOnLimitEnabled(key),
     nowMs: Date.now(),
