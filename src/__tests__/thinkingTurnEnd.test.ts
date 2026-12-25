@@ -4,7 +4,7 @@
  *
  * What the topic shows at a normal turn's end is the flows' part: `midTurnAnswerReminderE2e.test.ts` and
  * `midTurnAnswerReminderOpenCodeE2e.test.ts` › the steps about the thinking line. Here are the ends no flow plays: an interrupt the
- * CLI answers with no `result`, a turn the busy watchdog clears, a sub-agent's idle. The mode × phase matrix is `thinkingRender.test.ts`.
+ * CLI answers with no `result`, a turn the busy watchdog clears, a sub-agent's idle, and the order of a thought and the question after it. The mode × phase matrix is `thinkingRender.test.ts`.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -89,6 +89,19 @@ describe('json-stream adapter — an ended turn ends its thinking line', () => {
     assert.equal(session.reasoningText, 'A new question.', 'the late words are no part of the new reasoning');
     feedFrame(adapter, session, { type: 'result', subtype: 'success', is_error: false, result: '' });
     assert.deepEqual(phases, ['done', 'turnEnd', 'done', 'turnEnd']);
+  });
+
+  it('a question ends the thought before it, so no late frame of it lands under the question', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { adapter, session, phases } = createReasoningTurn();
+    adapter['writeQuestionSidecar'] = () => {};
+    adapter.on('question', () => phases.push('question'));
+    feedFrame(adapter, session, {
+      type: 'control_request', request_id: 'req-ask',
+      request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', tool_use_id: 'toolu_ask', input: { questions: [{ question: 'Which one?', header: 'Pick', options: [{ label: 'A' }, { label: 'B' }] }] } },
+    });
+    t.mock.timers.tick(10_000);
+    assert.deepEqual(phases, ['done', 'question']);
   });
 
   it('a turn the busy watchdog clears', () => {

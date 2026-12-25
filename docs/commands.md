@@ -712,11 +712,11 @@ Output-verbosity macro (`minimal|short|full`): sets the thinking, tool-results a
 
 ### `/thinking`
 
-Chain-of-thought display: `full` keeps the reasoning, `short` collapses to "💭 thought for Ns", `minimal` keeps only the live working cue, which goes when the answer's text starts, at the latest when the turn ends.
+Chain-of-thought display: `full` keeps the reasoning, `short` collapses to "💭 thought for Ns", `minimal` keeps only the live working cue («•••»), which goes when the answer's text or a question comes, at the latest when the turn ends. What `full` and `short` keep stays above a question.
 
 ### `/tool_results`
 
-Completed tool-call output: `full` whole body, `short` capped (15 lines / 1200 chars), `minimal` transient 🔧 status only.
+Completed tool-call output: `full` whole body, `short` capped (15 lines / 1200 chars), `minimal` transient 🔧 status only. That status line goes in every mode when the next text comes, at the latest when the turn ends.
 
 ### `/subagent`
 

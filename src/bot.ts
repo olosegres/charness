@@ -3845,7 +3845,7 @@ function getThinkingCoalesceState(key: SessionKey): ThinkingCoalesceState {
 
 /**
  * @description Tear down a thread's thinking message + coalescer. Called on
- * every session-end / takeover path (close, stop, question) so a live
+ * every session-end / takeover path (close, stop, error) so a live
  * "☁️ thinking …" frame never lingers after the reasoning it described is gone
  * (mirrors `deleteStatusMessage` for the dedicated thinking id). Best-effort:
  * the delete is fire-and-forget; the in-memory id/coalescer are cleared
@@ -3869,6 +3869,11 @@ function clearThinkingMessage(key: SessionKey): void {
   const id = s.thinkingMessageId;
   setThinkingFrameId(key, null);
   deleteThreadMessage(key, id).catch(() => {});
+}
+
+/** @description Something for the person takes the thinking message's place (an answer text, a question): it goes in the mode that keeps none. */
+function resolveThinkingMessageAtAnswer(key: SessionKey): void {
+  if (getThinkingAnswerStartAction(state.getDisplayPrefs(key).thinking) === 'delete') clearThinkingMessage(key);
 }
 
 /**
@@ -16158,7 +16163,7 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
   // `short` leave their persisted message in place. Also with no message tracked:
   // Telegram may not have confirmed the indicator yet, and only the clearing tells
   // its send to take it back.
-  if (getThinkingAnswerStartAction(state.getDisplayPrefs(key).thinking) === 'delete') clearThinkingMessage(key);
+  resolveThinkingMessageAtAnswer(key);
 
   // Real output supersedes any not-yet-sent status frame. Without this,
   // a thinking-text edit queued ~50 ms before could still hit Telegram
@@ -16504,11 +16509,15 @@ function buildThinkingFrameText(mode: DisplayVerbosityMode, payload: ThinkingEve
  * - `keep` → leave the message as-is (full done), persist.
  * - `delete` → the turn ended with no answer text to take the held indicator's place: remove it.
  *
+ * A turn's end takes the last tool's status line down too, in every mode and view: `/tool_results` keeps a tool's output as messages
+ * of their own, never that line.
+ *
  * "Persist" means clear `thinkingMessageId` so the NEXT response starts a fresh
  * thinking message — the existing one stays in the chat untouched.
  */
 function handleAgentThinking(key: SessionKey, payload: ThinkingEvent): void {
   traceAgentEmit('thinking', key, payload.text);
+  if (payload.phase === 'turnEnd') void dropToolStatusOfThread(key);
   // Answers-only view (S9): no thinking frame, so there is never one to resolve.
   if (!checkIsAgentEventShownInTopic(key, 'thinking')) return;
   const mode = state.getDisplayPrefs(key).thinking;
@@ -17176,9 +17185,9 @@ function postAgentQuestion(key: SessionKey, questionData: OpenCodePendingQuestio
   stopClaudeLiveness(key);
   supersedeStatusFrames(key);
   deleteStatusMessage(key).catch(() => {});
-  // The question UI takes over — remove any live thinking frame so it doesn't
-  // sit above the prompt (it would otherwise persist past the answer).
-  clearThinkingMessage(key);
+  // The question UI takes over as an answer text does: the live thinking frame goes where the mode keeps nothing of a thought; what
+  // `short` / `full` keep stays above the question (the adapter ended the thought before it asked).
+  resolveThinkingMessageAtAnswer(key);
   // A question UI supersedes the sub-agent "working" line — remove it too.
   clearSubagentStatus(key);
   // The question UI takes over mid-stream — FINALIZE any in-flight content (DM:

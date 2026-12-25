@@ -1211,6 +1211,9 @@ async function runScriptedStepsTurn(argv: readonly string[], sessionId: string, 
       await sendAsAgent(fileSendToolName, 'paths', step.files);
     } else if ('backgroundTask' in step) {
       startNotifyingBackgroundTask(argv, sessionId, issueKey, scriptedStepsTaskTurnLatencyMs);
+    } else if ('ask' in step) {
+      const asked = await askUserQuestion('one', { isAskedAgainWhenSetAside: false, questionVariant: undefined });
+      appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: fakeAskToolName, args: { question: fakeAskQuestion.question }, outcome: asked.outcome });
     } else {
       await new Promise<void>((resolve) => setTimeout(resolve, step.pauseMs));
     }

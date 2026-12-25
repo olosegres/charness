@@ -256,7 +256,9 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   queue is never posted (nor is a waiting edit of one on screen made), one on its way is deleted before the messages go out, which then
   leave one send later (`utils/statusFrameSend.ts`; the «•••» thinking line and the sub-agent line are taken back the same way when they are
   cleared). None follows the answer either: OpenCode's adapter shows no status for a send
-  that worked, and takes back the «❌» a retry to another topic would leave (`src/adapters/README.md`). A file (`outbound.ts`
+  that worked, and takes back the «❌» a retry to another topic would leave (`src/adapters/README.md`). The turn's end takes down
+  whatever status line is still up, in every display mode and view (the `thinking` event's `turnEnd`, which the tmux Claude backend
+  never sends): a turn may end on a tool, or on a text the bot hides. A file (`outbound.ts`
   `deliverFile`, behind `send_file_to_user`) goes the same way: the text written before it, the status line, then the file.
 - **Calls made together keep their order** (`utils/toolSendLine.ts`): files, messages and answers stand in ONE line per topic — the topic
   they are sent TO —, and a call is posted whole (every message of a batch, every part of a long answer, a message sent again) before the

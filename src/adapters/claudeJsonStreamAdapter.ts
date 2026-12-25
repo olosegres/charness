@@ -2381,7 +2381,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     session.reasoningStartedAt = null;
   }
 
-  /** The turn is over: a thinking indicator still held for an answer text goes, for a turn may close with a text the bot hides, or with none. */
+  /** The turn is over: the bot takes down what still looks like work, for a turn may close with a text the bot hides, or with none. */
   private endTurnThinking(session: StreamSession): void {
     this.finishReasoning(session);
     this.emit('thinking', session.key, { phase: 'turnEnd', text: '' } satisfies ThinkingEvent);
@@ -2729,6 +2729,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     session.pendingQuestion = { requestId, toolUseId, rawInput, questions };
     session.isBusy = true;
     this.writeQuestionSidecar(session);
+    // The agent waits now: a frame of the thought before the question, still in its batch window, would land under the question.
+    this.finishReasoning(session);
     const payload: OpenCodePendingQuestion = { requestId, questions };
     this.emit('question', session.key, payload);
   }

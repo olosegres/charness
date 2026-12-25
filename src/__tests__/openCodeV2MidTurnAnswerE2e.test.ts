@@ -8,6 +8,7 @@
  *   → calls the send tool: no reminder
  *   → only reasons and calls another tool: one reminder, no second after its silent turn; the «•••» line of the reasoning goes at the
  *     turn's end
+ *   → runs a tool and says nothing after it: the tool's line goes at the turn's end
  *   → the step that already ran when the message was posted calls the send tool: that is no answer → one reminder
  *   → the person interrupts after the message was taken in: no reminder
  *   → the message is posted while the agent still streams: the words streamed before it reach the topic
@@ -121,6 +122,15 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode 2, end 
     await topic.waitForNoMessage('the thinking line to go', (message) => message.text === thinkingLine);
     await runPlainTurn('OC-9');
     assert.equal(countReminders(), remindersBefore + 1);
+  });
+
+  it('the line of a tool that a turn says nothing after goes at the turn\'s end', async () => {
+    await flow.beginTurn(threadId, 'OC-30 run the build');
+    flow.callTool(sessionId, 'msg_OC-30_a', 'read', { path: 'README.md' });
+    const checkIsToolLine = (message: { text: string }): boolean => message.text.startsWith('✅') && message.text.includes('README.md');
+    await topic.waitForMessage('the tool line', checkIsToolLine);
+    await flow.endTurn(sessionId);
+    await topic.waitForNoMessage('the tool line to go', checkIsToolLine);
   });
 
   it('a send by the step that already ran when the message was posted is no answer → one reminder', async () => {

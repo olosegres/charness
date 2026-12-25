@@ -22,6 +22,10 @@
  *     text —, then the turn Claude starts by itself when the task is over: its text is a message of its own, below all of the ended turn
  *   → a turn that thinks after or before its send and writes no text the topic shows (the hidden closing phrase; a send with `end_turn`):
  *     the «•••» line of its thinking goes with the turn's end, not with the next answer
+ *   → a turn whose last sign is a tool's «🔧» line: the line goes with the turn's end; the «thought for» line and the tool's output that
+ *     the topic's settings keep stay
+ *   → a turn that thinks and asks at once: no «•••» line ever appears under the question; the «thought for» line the settings keep stands
+ *     above it and outlives it
  *
  * The reminder is read where the agent reads it: the fake's log of the prompts it was written. Nothing leaves the machine.
  * The branches the flow cannot reach — an interrupted or failed turn, a message that opened the turn instead of joining it, the OpenCode
@@ -34,9 +38,9 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
-import { FakeTelegram } from './telegramE2e/fakeTelegram';
+import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeAnsweredPhraseParts, fakeClaudeBackgroundReleaseFileName, fakeClaudeLogFileNames, fakeTextBeforeSend, fakeMidTurnAnswerText, fakeMidTurnHoldToken, getFakeBackgroundTaskFinishedText, getFakeMidTurnAnswerToken, getFakeTurnStepsToken, type FakeMidTurnAnswer, type FakeTurnStep } from './jiraE2e/fakeClaudeContract';
+import { fakeAnsweredPhraseParts, fakeAskQuestion, fakeClaudeBackgroundReleaseFileName, fakeClaudeLogFileNames, fakeTextBeforeSend, fakeMidTurnAnswerText, fakeMidTurnHoldToken, getFakeBackgroundTaskFinishedText, getFakeMidTurnAnswerToken, getFakeTurnStepsToken, type FakeMidTurnAnswer, type FakeTurnStep } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -75,6 +79,10 @@ const albumImageNames = ['shot-1.png', 'shot-2.png'];
 const textPartsGapMs = 900;
 /** What the topic shows while the agent thinks, at the default detail level. */
 const thinkingLine = enDict['thinking.live'];
+/** What `/thinking short` leaves of a thought, at any duration. */
+const thoughtForLineRe = new RegExp(`^${enDict['thinking.thoughtForSeconds'].replace('{seconds}', '\\d+')}$`);
+/** The line of a running tool, as the json-stream adapter writes it. */
+const toolLine = '🔧 Bash';
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -302,4 +310,64 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
       await topic.waitForNoMessage('the thinking line to go', (message) => message.text === thinkingLine);
     });
   }
+
+  /** Start a turn that is exactly `steps`; resolves how many turns of the topic had ended before it. */
+  function startStepsTurn(label: string, steps: readonly FakeTurnStep[]): number {
+    const endedTurnsBefore = countEndedTurns();
+    fakeTelegram.pushOperatorMessage(threadId, `${label} ${getFakeTurnStepsToken(steps)}`);
+    return endedTurnsBefore;
+  }
+
+  function waitForTurnEnd(label: string, endedTurnsBefore: number): Promise<void> {
+    return getCharness().waitFor(`the ${label} turn to end`, replyTimeoutMs, () => countEndedTurns() > endedTurnsBefore);
+  }
+
+  /** The question a turn put, with its buttons. */
+  function waitForQuestion(afterMessageId: number): Promise<FakeTelegramMessage> {
+    return topic.waitForMessage('the question', (message) =>
+      message.message_id > afterMessageId && message.text.includes(fakeAskQuestion.question) && topic.getKeyboardData(message).flat().some((data) => data.startsWith('qa_')));
+  }
+
+  function answerQuestion(question: FakeTelegramMessage): void {
+    const optionData = topic.getKeyboardData(question).flat().find((data) => data.startsWith('qa_'));
+    assert.ok(optionData, 'the question has an option button');
+    fakeTelegram.pushCallback(question.message_id, optionData);
+  }
+
+  it(`the «${toolLine}» line of a turn that says nothing after its tool goes when the turn ends`, async () => {
+    const endedTurnsBefore = startStepsTurn('STEP-10', [{ messages: ['The build starts.'] }, { tool: 'Bash' }, { pauseMs: textPartsGapMs }, { text: answeredViaMcpFinalText }]);
+    await topic.waitForMessage('the tool line', (message) => message.text === toolLine);
+    await waitForTurnEnd('STEP-10', endedTurnsBefore);
+    await topic.waitForNoMessage('the tool line to go', (message) => message.text === toolLine);
+  });
+
+  it('a question put right after a thought: no thinking line is ever posted under it', async () => {
+    const newestBefore = Math.max(...topic.listMessages().map((message) => message.message_id));
+    const endedTurnsBefore = startStepsTurn('STEP-11', [{ thinking: 'I have to ask.' }, { ask: true }]);
+    const question = await waitForQuestion(newestBefore);
+    // Longer than the adapter holds a thought back: a frame that was still to come has been posted by the time this reply is.
+    await new Promise<void>((resolve) => setTimeout(resolve, textPartsGapMs));
+    await topic.sendAndAwaitReply('/whoami', operator.id.toString());
+    assert.deepEqual(topic.listMessages().filter((message) => message.message_id > question.message_id && message.text === thinkingLine).map((message) => message.message_id), []);
+    answerQuestion(question);
+    await waitForTurnEnd('STEP-11', endedTurnsBefore);
+  });
+
+  it('what the settings keep stays: the «thought for» line above a question, and it and the output of a tool after the turn', async () => {
+    await topic.sendAndAwaitReply('/thinking short', '✅ Thinking mode: short');
+    const settingsReply = await topic.sendAndAwaitReply('/tool_results full', '✅ Tool-results mode: full');
+    const endedTurnsBefore = startStepsTurn('STEP-12', [{ thinking: 'I have to ask.' }, { pauseMs: textPartsGapMs }, { ask: true }, { tool: 'Bash' }, { pauseMs: textPartsGapMs }]);
+    const question = await waitForQuestion(settingsReply.message_id);
+    const thoughtLine = await topic.waitForMessage('the «thought for» line', (message) => thoughtForLineRe.test(message.text));
+    assert.ok(thoughtLine.message_id > settingsReply.message_id && thoughtLine.message_id < question.message_id, 'the thought stands above the question');
+    answerQuestion(question);
+    await topic.waitForMessage('the tool line', (message) => message.text === toolLine);
+    await waitForTurnEnd('STEP-12', endedTurnsBefore);
+    await topic.waitForNoMessage('the tool line to go', (message) => message.text === toolLine);
+    const nextReply = await topic.sendAndAwaitReply('STEP-129 a plain message', 'Working on STEP-129.');
+    const turnMessages = topic.listMessages().filter((message) => message.message_id > question.message_id && message.message_id < nextReply.message_id);
+    assert.ok(topic.listMessages().some((message) => message.message_id === thoughtLine.message_id), 'the thought is still there');
+    assert.ok(turnMessages.some((message) => message.text.includes('Bash') && message.text.includes('done')), `the tool's output is still there: ${JSON.stringify(turnMessages.map((message) => message.text))}`);
+    await topic.sendAndAwaitReply('/tool_results minimal', '✅ Tool-results mode: minimal');
+  });
 });

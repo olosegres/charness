@@ -9,7 +9,7 @@ Built, on an instance with the activation file:
 
 - `/opencode` starts a new conversation in the topic's folder; the words typed with the command are its first prompt. The topic gets
   the thinking, the text, the tool lines and results as on OpenCode 1; a failed turn posts one `OpenCode error: …` line.
-  The «•••» line is gone when the turn ends at the latest, also after one that wrote no text here.
+  The «•••» line and the last tool's line are gone when the turn ends at the latest, also after one that wrote no text here.
 - A message sent while a turn runs joins it. Esc and `/esc` interrupt it; no error line is posted. A message sent
   right after Esc starts the next turn.
 - Every permission the server asks is allowed once, a sub-agent's too.

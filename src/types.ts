@@ -644,7 +644,7 @@ export interface OutputTransport {
  * - `done` → reasoning ended for this response; `durationMs` is how long it
  *   took, used to render the collapsed "thought for {N}s" line in `short` mode.
  * - `turnEnd` → the turn is over, whether it reasoned or not (its text is empty): no answer text will come any more to take the place
- *   of an indicator the bot still holds.
+ *   of an indicator the bot still holds, nor of the line of the turn's last tool: the bot takes both down.
  */
 export type ThinkingPhase = 'live' | 'done' | 'turnEnd';
 

@@ -2295,8 +2295,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   }
 
   /**
-   * The conversation's own turn is over: its last words go out, and a thinking line still held for an answer text goes, for a turn may
-   * close with a text the bot hides, or with none.
+   * The conversation's own turn is over: its last words go out, and the bot takes down what still looks like work, for a turn may close
+   * with a text the bot hides, or with none.
    */
   private endTurnOutput(session: OpenCodeV2Session): void {
     session.renderer.endTurn();

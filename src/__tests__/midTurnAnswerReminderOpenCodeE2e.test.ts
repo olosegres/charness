@@ -9,6 +9,7 @@
  *   → it calls `send_messages_to_user` (no text): no reminder
  *   → it only reasons and calls another tool (the live incident): when the turn idles, the bot posts ONE reminder line into the session;
  *     the reminder's own turn, silent too, brings no second; the «•••» line of the reasoning goes at the idle
+ *   → it runs a tool and says nothing after it: the tool's line goes at the idle
  *   → the step that was streaming when the message was posted goes on and calls `send_messages_to_user`, then the next step only
  *     reasons: that send is no answer (the step read an earlier message; OpenCode reads the new one only at its next step) → one more
  *     reminder
@@ -97,6 +98,8 @@ const abortSwallowedLogLine = '[OpenCode] Swallowed bot-issued abort';
 const tokenIntervalMs = 100;
 /** What the topic shows while the agent thinks, at the default detail level. */
 const thinkingLine = enDict['thinking.live'];
+/** The line of the finished tool «the build». */
+const finishedToolLine = '✅ the build';
 /** How long Telegram takes to confirm the thinking line in the step where the answer overtakes it: past the bot's 500 ms batch window and one paced send. */
 const thinkingLineConfirmMs = 2500;
 /** The start of the `Answered via MCP.` phrase and no more: the phrase filter holds such a text until it can tell what it is. */
@@ -287,6 +290,16 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     // The reminder is posted into an idle session (it opens its own turn), so this proves no second reminder after a silent reminder
     // turn; a reminder taken in MID-turn arming nothing is `midTurnAnswerWatch.test.ts` › «the reminder itself, taken in mid-turn».
     assert.equal(countReminderPrompts(), remindersBefore + 1, 'no second reminder after a silent reminder turn');
+  });
+
+  it('the line of a tool that a turn says nothing after goes at the idle', async () => {
+    const sessionId = getTopicSessionId();
+    await sendPrompt('OC-30 run the build');
+    fakeOpenCode.emitSessionBusy(sessionId);
+    fakeOpenCode.emitToolPart(sessionId, 'msg_OC-30_a', 'bash', { status: 'completed', title: 'the build' });
+    await topic.waitForMessage('the tool line', (message) => message.text === finishedToolLine);
+    await idleAndWait(sessionId);
+    await topic.waitForNoMessage('the tool line to go', (message) => message.text === finishedToolLine);
   });
 
   it('the step that was streaming when the message was posted calls send_messages_to_user, then the next step only reasons: that send is no answer → one reminder', async () => {
