@@ -221,10 +221,12 @@ describe('/sleep on an OpenCode topic end to end: built charness, fake Bot API, 
       await getCharness().waitFor('the bot to look at the history', replyTimeoutMs, () => fakeOpenCode.listRequests('GET', '/session/status').length > looksBefore);
       await sleepOverRunningTurn();
       answerHistory();
-      // The line waits its turn in the send pacer: a reply sent after it proves that no second one is on its way.
+      const countToldLost = (): number => topic.listMessages().slice(sentBefore).filter((message) => message.text === enDict['agent.queued_prompt_dropped_by_command']).length;
+      // The bot sends this line without waiting for it, so a command's reply may overtake it.
+      await getCharness().waitFor('the line that the message did not reach the agent', replyTimeoutMs, () => countToldLost() > 0);
+      // A second one would be in the send pacer by now: a reply sent after it proves that none is on its way.
       await topic.sendAndAwaitReply('/version', 'Charness');
-      const notReadLines = topic.listMessages().slice(sentBefore).filter((message) => message.text === enDict['agent.queued_prompt_dropped_by_command']);
-      assert.equal(notReadLines.length, 1, `/verbosity ${view}`);
+      assert.equal(countToldLost(), 1, `/verbosity ${view}`);
       assert.ok(!fakeOpenCode.prompts.some((prompt) => prompt.text.includes(taskLabel)), 'the message never reached the server');
     }
     const woken = await sendPrompt('TASK-7 and the changelog');

@@ -233,9 +233,12 @@ async function holdMessageBeforePost({ threadId, folder, view, isWithOlderConver
 
 /** The message never reached the server, and the topic was told so `expected` times. */
 async function assertToldNotRead({ driver, text }: HeldMessage, expected: number): Promise<void> {
-  // The line waits its turn in the send pacer: a reply sent after it proves that no further one is on its way.
+  const countTold = (): number => driver.listMessages().filter((message) => message.text === notReadLine).length;
+  // The bot sends this line without waiting for it, so a command's reply may overtake it.
+  await getCharness().waitFor('the line that the message did not reach the agent', replyTimeoutMs, () => countTold() >= expected);
+  // A further one would be in the send pacer by now: a reply sent after it proves that none is on its way.
   await driver.sendAndAwaitReply('/version', 'Charness');
-  assert.equal(driver.listMessages().filter((message) => message.text === notReadLine).length, expected);
+  assert.equal(countTold(), expected);
   assert.ok(!fakeOpenCode.prompts.some((prompt) => prompt.text.includes(text)), 'the message never reached the server');
 }
 
@@ -422,6 +425,7 @@ describe('/interrupt on an OpenCode topic end to end: built charness, fake Bot A
     fakeTelegram.pushOperatorMessage(interruptTopic.threadId, '/esc');
     await getCharness().waitFor('/esc to abort the session', replyTimeoutMs, () => countAborts(sessionId) > abortsBefore);
     answerHistory();
+    await getCharness().waitFor('the line that the message did not reach the agent', replyTimeoutMs, () => listSentLines(callsBefore).length > 0);
     await openLimitsBoard(fakeTelegram, topic, interruptTopic.threadId);
     assert.deepEqual(listSentLines(callsBefore), [notReadLine]);
 
