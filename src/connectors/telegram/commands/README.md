@@ -115,7 +115,8 @@ and the store rows (no `profile`), and a named login (`profile`). Its methods co
 plugins serve every login); OpenAI's three and OpenCode's one-field API key get the bot's own words and a line each
 (`utils/openCodeAuthLogin.ts` `buildConnectMethodButtonLabel` / `getConnectMethodHint`), any other method its catalog label; a provider
 with ONE method skips the menu. The menu is kept per MESSAGE (`connectMethodLists`, bounded), so an older menu signs in its own
-account, never a newer menu's. A named login's API key (`pendingProviderConnects` carries its `profile`) goes into that login's own
+account, never a newer menu's. `/esc` retires them (`takeConnectMenuMessages`): the buttons go and a late tap is told the menu is out of
+date. When `/esc` had a sign-in to cancel, only the menus already tapped go; one that still waits for a pick stays. A named login's API key (`pendingProviderConnects` carries its `profile`) goes into that login's own
 `auth.json` (`writeOpenCodeProfileApiKey`, `0600`, atomic) and its server reloads — never into OpenCode's store; a login removed since
 the key was asked gets nothing.
 
