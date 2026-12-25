@@ -639,8 +639,9 @@ export function createAgentLogin(ports: AgentLoginPorts) {
       });
     } catch (e) {
       console.warn(`[connect] ${k} opencode oauth pty spawn failed:`, e);
-      await reportEndedSignIns();
+      // The failure first: the other report may remove a just added login, whose failure line must still say it is not kept.
       await reportOpenCodeSignInFailure(key, account, profile, t('connect.oauth_failed_unknownReason'));
+      await reportEndedSignIns();
       return;
     }
 

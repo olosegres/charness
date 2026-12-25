@@ -843,6 +843,30 @@ describe('agentLogin: the sign-in drivers', () => {
         login.cancelPendingLogin(key);
       }
     });
+
+    it('a just added login whose other method cannot be started at all is told as not kept, never as one to sign in again', async (t) => {
+      const recorded = createRecordedPorts('{"loggedIn":true}');
+      const profile = createNamedLogin();
+      let isKept = true;
+      const login = createAgentLogin({
+        ...recorded.ports,
+        checkIsNewOpenCodeLogin: () => isKept,
+        // As the bot does: a login with no sign-in under way is removed.
+        onOpenCodeSignInEnded: (ended) => { isKept = login.checkIsOpenCodeSignInRunning('openai', ended.id); },
+      });
+      try {
+        await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (browser)', profile);
+        t.mock.method(process, 'cwd', () => { throw new Error('no such folder'); });
+        await login.startOpenCodeOAuthLogin(key, 'openai', 'ChatGPT Pro/Plus (headless)', profile);
+        assert.equal(isKept, false, 'nothing holds the login any more');
+        const failureLine = recorded.replies.find((reply) => reply.startsWith('❌')) ?? '';
+        assert.ok(failureLine.startsWith('❌ «Second» (openai) was not signed in: ') && failureLine.endsWith(newAccountNotKeptLine), failureLine);
+        assert.equal(recorded.replies.filter((reply) => reply === replacedLine).length, 1, 'the end of the earlier sign-in is still told, once');
+      } finally {
+        t.mock.restoreAll();
+        login.cancelPendingLogin(key);
+      }
+    });
   });
 
   it('OpenCode OAuth: a cancel ends the pty', async () => {
