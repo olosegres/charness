@@ -802,7 +802,7 @@ export class FakeOpenCodeServer {
   /**
    * @description A `session.error` carrying `error` as OpenCode relays it (`{ name: 'APIError', data: { message,
    * statusCode, responseHeaders, responseBody, … } }`), for the session `sessionId` — which may be one the fake never
-   * created (a sub-agent's child session, a foreign session in the same folder): `directory` routes it then.
+   * created (a sub-agent's child session, a foreign session in the same folder): `directory` names its folder then.
    */
   emitSessionError(sessionId: string, error: Record<string, unknown>, directory: string | null = this.sessions.get(sessionId)?.directory ?? null): void {
     this.broadcast({ type: 'session.error', properties: { sessionID: sessionId, error } }, directory);

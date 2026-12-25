@@ -6473,10 +6473,10 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     }
 
     // Only the topic's OWN session's error is the topic's: a sub-agent's child session (often on another model or
-    // provider) and a foreign session routed here by the folder report limits that are not this conversation's —
-    // armed, they held a parent that was still working and marked its model limited. A child's real limit reaches the
-    // parent as a failed tool call; if it is the parent's too, the parent's own retry or error says so. Such an error is
-    // still shown, but never closes the parent's sub-agent status (its delegation is still in flight).
+    // provider) reports limits that are not this conversation's — armed, they held a parent that was still working and
+    // marked its model limited. A child's real limit reaches the parent as a failed tool call; if it is the parent's too,
+    // the parent's own retry or error says so. Such an error is still shown, but never closes the parent's sub-agent
+    // status (its delegation is still in flight).
     if (!isOwnSession) {
       console.error(`[OpenCode] Session error:`, getOpenCodeErrorLogText(properties.error));
       this.emit('output', key, `${openCodeFailurePrefixes['session.error']}${errorMsg}`);

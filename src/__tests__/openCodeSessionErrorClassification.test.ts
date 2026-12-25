@@ -17,6 +17,7 @@ import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
 
 const own = 'ses_own';
+const foreign = 'ses_foreign';
 const key: SessionKey = makeTelegramKey(-1001111111111, 9);
 const msPerHour = 60 * 60 * 1000;
 /** How far the measured reset may sit from the expected one (the adapter reads its own clock). */
@@ -92,10 +93,10 @@ test('the response body still counts: a quota code only in the body is read', ()
   assert.equal(apiErrors[0]?.kind, 'usageLimit');
 });
 
-// Paths 6 and 7: a `session.error` routed to the topic is not always the topic's OWN session's. A sub-agent's child
-// session (often on another model or provider) reports its own quota, and a foreign session in the same folder (the
-// operator's own `opencode` TUI, an old session still retrying) is routed to the folder's one topic. Armed as the
-// topic's limit, the parent — still working — was held, its model marked limited, the operator told «Usage limit reached».
+// Paths 6 and 7: not every `session.error` of the topic's folder is the topic's OWN session's. A sub-agent's child session
+// (often on another model or provider) reports its own quota, and so does a foreign session (the operator's own `opencode`
+// TUI, an old session still retrying), which reaches no topic. Armed as the topic's limit, the parent — still working — was
+// held, its model marked limited, the operator told «Usage limit reached».
 const quotaError = buildApiError({ message: 'You exceeded your current quota (requests per day).', statusCode: 429, isRetryable: false });
 
 test('a CHILD (sub-agent) session\'s quota error does not arm the topic\'s limit wait', () => {
@@ -105,10 +106,28 @@ test('a CHILD (sub-agent) session\'s quota error does not arm the topic\'s limit
   assert.deepEqual(apiErrors, []);
 });
 
-test('a FOREIGN session\'s quota error, routed by the folder, does not arm the topic\'s limit wait', () => {
+test('a FOREIGN session\'s quota error, sent from the topic\'s folder, neither arms the topic\'s limit wait nor is shown there', async () => {
   const { adapter, apiErrors } = createAdapterWithSession();
-  adapter['handleSessionError'](key, 'ses_foreign_in_same_folder', { error: quotaError });
+  const shown: string[] = [];
+  adapter.on('output', (_k: SessionKey, text: string) => shown.push(text));
+  const asked: string[] = [];
+  adapter['apiRequest'] = (async (method: string, url: string) => {
+    asked.push(`${method} ${url}`);
+    return { id: foreign };
+  }) as OpenCodeAdapter['apiRequest'];
+  const sendError = (sessionID: string) =>
+    adapter['routeSseData'](JSON.stringify({ directory: createOpenCodeSessionFixture({ key, sessionId: own }).workDir, payload: { type: 'session.error', properties: { sessionID, error: quotaError } } }));
+
+  sendError(foreign);
+  // Whose session it is, the server tells: the error is settled right after its answer.
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(asked, [`GET /session/${foreign}`]);
+  assert.equal(adapter['ownerlessEvents'].heldCount, 0, 'the error is settled, not waiting');
   assert.deepEqual(apiErrors, []);
+  assert.deepEqual(shown, []);
+
+  sendError(own);
+  assert.equal(apiErrors.length, 1, 'sent the same way, the topic\'s own error arms');
 });
 
 test('the topic\'s OWN session\'s quota error still does', () => {

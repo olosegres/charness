@@ -13,7 +13,8 @@
  *   → the same quota as a `session.error` whose response HEADERS carry an ISO reset a day away: a short transient
  *     retry, NO usage-limit notice — the headers used to be read too, making it a usage limit "until" that stamp
  *   → a sub-agent's CHILD session (lineage from `session.updated`) and a FOREIGN session in the same folder report a
- *     daily quota: neither arms the topic — it used to be held, its model marked limited.
+ *     daily quota: neither arms the topic — it used to be held, its model marked limited. The child's error is shown there,
+ *     the foreign one is not.
  *     These run BEFORE the transient steps: a pending retry makes the bot ignore later errors, which would hide it
  *   → the same wording while the topic's short retry is pending: that retry stays, no probe is armed over it
  *   → in a second topic, Anthropic's "This request would exceed your account's rate limit" (OpenCode's next attempt
@@ -139,6 +140,17 @@ function listSentTexts(threadId: number = geminiTopic.threadId): string[] {
     .map((call) => (typeof call.payload.text === 'string' ? call.payload.text : ''));
 }
 
+/** How often the bot gave the topic a text that starts so: its own console, written at once, while the sends are paced. */
+function countGivenToTopic(textStart: string): number {
+  return getCharness().output.split('\n').filter((line) => line.startsWith(`[Bot] output ${getTopicKey()} `) && line.includes(`: ${textStart}`)).length;
+}
+
+/** The bot's file of diagnostic notes: the only place that tells of an event left out as nobody's. */
+function readDiagnosticLog(): string {
+  const logPath = path.join(getLayout().dataDir, 'agent-diag.log');
+  return fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
+}
+
 function getTopicSessionId(folder: string = geminiTopic.folder): string {
   const folderPath = path.join(getLayout().workRoot, folder);
   const session = [...fakeOpenCode.sessions.values()].find((candidate) => candidate.directory === folderPath);
@@ -216,6 +228,7 @@ describe('A Gemini per-minute quota on OpenCode end to end: built charness, fake
 
   it('a sub-agent CHILD session and a FOREIGN session in the same folder hit a daily quota: the topic is not armed', async () => {
     const parentSessionId = getTopicSessionId();
+    const shownErrorStart = 'OpenCode error: You exceeded your current quota (requests per day)';
     const childSessionId = 'ses_fakechild1';
     const dailyQuotaError = {
       name: 'APIError',
@@ -225,15 +238,22 @@ describe('A Gemini per-minute quota on OpenCode end to end: built charness, fake
     fakeOpenCode.emitChildSession(parentSessionId, childSessionId);
     fakeOpenCode.emitSessionError(childSessionId, dailyQuotaError);
     await getCharness().waitFor('the child\'s error to be handled', replyTimeoutMs, () => getCharness().output.includes(`session.error of session ${childSessionId}, not the topic's own`));
+    assert.equal(countGivenToTopic(shownErrorStart), 1, 'the child\'s error is shown in its parent\'s topic, once');
     const foreignSessionId = 'ses_fakeforeign1';
     fakeOpenCode.emitSessionError(foreignSessionId, dailyQuotaError, path.join(getLayout().workRoot, geminiTopic.folder));
-    await getCharness().waitFor('the foreign session\'s error to be handled', replyTimeoutMs, () => getCharness().output.includes(`session.error of session ${foreignSessionId}, not the topic's own`));
+    // The bot asks the server whose session it is, then leaves the error out. Taken for the topic's, it would be shown or armed instead.
+    const checkIsLeftOut = (): boolean => readDiagnosticLog().includes(`sse drop session.error es=${foreignSessionId} (no owner)`);
+    const checkIsTakenForTopics = (): boolean => countGivenToTopic(shownErrorStart) > 1 || readPersistedState(getLayout()).apiRetries?.[getTopicKey()] !== undefined;
+    await getCharness().waitFor('the foreign session\'s error to be left out or taken', replyTimeoutMs, () => checkIsLeftOut() || checkIsTakenForTopics());
 
     // A barrier that cannot race: `/limits` is handled after these events, and offers «⏭ Skip once» exactly when a
     // limit wait is armed for the topic (in memory, set synchronously by the error handling).
     const board = await openLimitsBoard(fakeTelegram, topic, geminiTopic.threadId);
     assert.equal(topic.getKeyboardData(board.message).flat().some((data) => data.startsWith(skipOnceCallbackPrefix)), false, 'no limit wait armed for the topic');
+    assert.equal(readPersistedState(getLayout()).apiRetries?.[getTopicKey()], undefined, 'no retry kept for the topic');
     assert.deepEqual(listSentTexts().filter((text) => text.startsWith(limitNoticeMark)), [], 'no usage-limit notice');
+    assert.equal(countGivenToTopic(shownErrorStart), 1, 'the foreign session\'s error is not shown in the topic');
+    assert.ok(checkIsLeftOut(), 'the foreign session\'s error was left out');
   });
 
   it('a plain 400 whose response headers name limits and resets: the error is shown, no retry and no limit is armed', async () => {
