@@ -1409,6 +1409,7 @@ export const uzDict: Record<string, string> = {
   'backendSwitch.cancelled': '✖️ Bekor qilindi — mavzu {from} da qoladi.',
   'backendSwitch.stale': 'Bu savol eskirgan — hech narsa o\'zgarmadi.',
   'backendSwitch.failed': '⚠️ {to} ga o\'tish muvaffaqiyatsiz: {error}',
+  'backendSwitch.agentNotStarted': 'agent ishga tushmadi',
   'limits.addConfirm': '➕ {label} ni zaxira ro\'yxatiga qo\'shamizmi?',
   'limits.enableConfirm': '➕ {label} ni avtomatik almashtirishga kiritamizmi?',
   'limits.topicRuns': 'Ishlayapti: {current}',

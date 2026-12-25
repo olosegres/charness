@@ -1451,6 +1451,7 @@ export const enDict: Record<string, string> = {
   'backendSwitch.cancelled': '✖️ Cancelled — this topic stays on {from}.',
   'backendSwitch.stale': 'This question is out of date — nothing was switched.',
   'backendSwitch.failed': '⚠️ Switching to {to} failed: {error}',
+  'backendSwitch.agentNotStarted': 'the agent did not start',
   'limits.addConfirm': '➕ Add {label} to the fallback list?',
   'limits.enableConfirm': '➕ Include {label} in automatic switching?',
   'limits.topicRuns': 'Runs on: {current}',

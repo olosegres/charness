@@ -658,7 +658,7 @@ import { createLimitReminders } from './connectors/telegram/commands/limitRemind
 import { createTodo } from './connectors/telegram/commands/todo';
 import { createBackendSwitch } from './connectors/telegram/commands/backendSwitch';
 import { decideOperatorSwitch, type OperatorSwitchOutcome } from './utils/operatorSwitchPlan';
-import { checkNeedsBackendSwitchConfirmation, getBackendFamily, getBackendSwitchModelToPin, formatBackendFamily, formatBackendSwitchBridgeLabel, formatBackendSwitchTarget, type BackendFamily, type BackendSwitchTarget } from './utils/backendSwitchPlan';
+import { buildBackendSwitchNotStartedNotice, checkNeedsBackendSwitchConfirmation, getBackendFamily, getBackendSwitchModelToPin, formatBackendFamily, formatBackendSwitchBridgeLabel, formatBackendSwitchTarget, type BackendFamily, type BackendSwitchTarget } from './utils/backendSwitchPlan';
 import { createSelfUpdate } from './connectors/telegram/commands/selfUpdate';
 import { createStt } from './connectors/telegram/commands/stt';
 import type { ClaudeRateLimitEvent, ClaudeTurnCostReport } from './adapters/claudeConfigDir';
@@ -11594,6 +11594,18 @@ function formatThreadBackend(key: SessionKey): string {
 }
 
 /**
+ * What became of a move onto another rung: whether the work continues now, and the notice that says so. `isFailed`: nothing moved, the
+ * notice says why. `isOtherBackendDown`: the topic is on the other backend, whose agent did not start — the notice, posted ahead of the
+ * start, must not be shown as the outcome.
+ */
+interface FallbackMoveOutcome {
+  isSwitched: boolean;
+  notice: string;
+  isFailed?: boolean;
+  isOtherBackendDown?: boolean;
+}
+
+/**
  * @description Move a limited topic onto rung `to` and continue the work there. WITHIN a backend the
  * conversation is kept: a Claude rung sets the topic's profile (the `/account` apply path re-spawns the live
  * session under the new directory, same transcript) and pins the rung's model when it names one the session is not
@@ -11617,7 +11629,7 @@ async function switchTopicToFallbackEntry(
   from: FallbackChainEntry | null,
   to: FallbackChainEntry,
   options: { isAnnounced: boolean; isAutomatic?: boolean; reason?: FallbackSwitchReason; ending?: ConversationEnding },
-): Promise<{ isSwitched: boolean; notice: string; isFailed?: boolean }> {
+): Promise<FallbackMoveOutcome> {
   // The limit decides where the work continues: an OpenCode login move still waiting for the turn's end would race it. It is the
   // target when it could take the work over (`decideLimitSwitch`); a move elsewhere tells the operator their pick is off.
   // Messages are refused first, ahead of anything the move waits on (review 25 #1).
@@ -11637,7 +11649,7 @@ async function switchTopicToFallbackEntryNow(
   from: FallbackChainEntry | null,
   to: FallbackChainEntry,
   options: { isAnnounced: boolean; isAutomatic?: boolean; reason?: FallbackSwitchReason; ending?: ConversationEnding },
-): Promise<{ isSwitched: boolean; notice: string; isFailed?: boolean }> {
+): Promise<FallbackMoveOutcome> {
   const reason = options.reason ?? 'limit';
   // Who the move's account pick is recorded as made by: the bot's automatic move (a limit, a refused account), else the operator's pick.
   const overrideSource: ClaudeProfileOverrideSource = options.isAutomatic === true ? (reason === 'signIn' ? 'signIn' : 'limit') : 'operator';
@@ -11728,7 +11740,7 @@ async function switchTopicToFallbackEntryNow(
     const notice = `${getFallbackSwitchedNotice(from, to, runningModel, reason)}${isStoppingBackground ? `\n${t('fallback.backgroundStopped')}` : ''}`;
     console.log(`[fallback] ${k}: switched from ${from ? formatFallbackEntryById(from) : '?'} to ${formatFallbackEntryById(to)} after ${reason === 'signIn' ? 'its account was refused' : 'a usage limit'}${firstPrompt ? ' (cross-backend, bridged)' : ''}; resuming`);
     await say(notice);
-    await resumeTopicOnNewSession(key, {
+    const isAgentUp = await resumeTopicOnNewSession(key, {
       modelToPin: getFallbackModelToPin(to, runningModel),
       isMessageCarried,
       // Read after the session is up: the open requests may have changed while it started.
@@ -11737,7 +11749,7 @@ async function switchTopicToFallbackEntryNow(
         untakenRequestPrompts: getRequestPromptsToPostAgain(key),
       }),
     });
-    return { isSwitched: true, notice };
+    return { isSwitched: true, notice, isOtherBackendDown: firstPrompt !== null && !isAgentUp };
   } finally {
     if (isHoldingTurnEnd) apiRetryKicksInFlight.delete(k);
   }
@@ -11782,11 +11794,12 @@ async function moveTopicToOtherBackend(key: SessionKey, ending: ConversationEndi
  * A session that cannot start posts why and sends nothing.
  * `isMessageCarried`: the first prompt is all that is left of a message the agent before had not read (`requests/conversationEnd.ts`), or
  * of the text typed with the command that made the move, so when it reaches no session the topic is told that too.
+ * Resolves whether the agent came up; on `false` (its reason is posted here) the caller must not say that the topic switched (TGC-118).
  */
 async function resumeTopicOnNewSession(
   key: SessionKey,
   options: { modelToPin: string | null; isMessageCarried?: boolean; getFirstPrompt: () => LimitResumeMessage | null },
-): Promise<void> {
+): Promise<boolean> {
   const k = keyToString(key);
   const tellCarriedMessageLost = (): void => {
     if (options.isMessageCarried === true) tellMessageNotRead(key);
@@ -11803,14 +11816,14 @@ async function resumeTopicOnNewSession(
     if (ensured.message) await replyToThread(key, ensured.message);
     if (!ensured.ok) {
       tellCarriedMessageLost();
-      return;
+      return false;
     }
     if (options.modelToPin !== null) {
       const error = await getThreadAdapter(key).setModel?.(key, options.modelToPin);
       if (error) console.warn(`[fallback] ${k}: pinning the model ${options.modelToPin} failed: ${error}`);
     }
     prompt = options.getFirstPrompt();
-    if (prompt === null) return;
+    if (prompt === null) return true;
     const firstPrompt = prompt;
     delivery = await deliverPromptOrBuffer(key, firstPrompt.text, (outcome) => {
       if (outcome === 'replayed') {
@@ -11828,9 +11841,10 @@ async function resumeTopicOnNewSession(
   if (delivery === 'noSession') {
     console.warn(`[fallback] ${k}: the first prompt after the move reached no session; no turn is tracked for it`);
     tellCarriedMessageLost();
-    return;
+    return false;
   }
   if (delivery === 'forwarded') await trackContinuation(prompt);
+  return true;
 }
 
 // ── a MANUAL switch between the two backends (`utils/backendSwitchPlan.ts`, `commands/backendSwitch.ts`) ──
@@ -11892,9 +11906,9 @@ async function askBeforeCrossBackendSwitch(key: SessionKey, backend: BackendFami
  * first prompt. A Claude account the operator PICKED (`isProfilePicked`) becomes the topic's own pick; `/claude` leaves
  * the topic following General. A topic with nothing to hand over (`isBridged: false`) just starts the target the way
  * `/claude` / `/opencode` do. `userMessage` rides inside the bridge, so only a bridged switch takes one: a start command with a text and
- * nothing to hand over never gets here, it sends the text itself ({@link handleAgentStart}).
+ * nothing to hand over never gets here, it sends the text itself ({@link handleAgentStart}). Resolves whether the target agent came up.
  */
-async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget, options: { ending?: ConversationEnding } & ({ isBridged: true; userMessage?: string } | { isBridged: false })): Promise<void> {
+async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget, options: { ending?: ConversationEnding } & ({ isBridged: true; userMessage?: string } | { isBridged: false })): Promise<boolean> {
   // A person's message is refused from here until the new backend took the move's first prompt (the bridge; with none, until its
   // start is over), as in the limit move (review 25 #1) — the tap's hold refuses it until this takes over.
   const stopRefusingMessages = conversationEndings.refuseMessages(key);
@@ -11933,7 +11947,7 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
     // The operator hears that the background work died with the old session; its agent hears it in the first prompt.
     if (isStoppingBackground) await replyToThread(key, t('fallback.backgroundStopped'));
     cancelApiRetry(key); // a wait armed for the backend just left is over
-    await resumeTopicOnNewSession(key, {
+    return await resumeTopicOnNewSession(key, {
       modelToPin: getBackendSwitchModelToPin(target),
       isMessageCarried: isTextTyped || endReading?.isMessageCarried === true,
       getFirstPrompt: () => (bridge === null ? null : { text: bridge, carriedRequestIds: [] }),
@@ -12217,6 +12231,7 @@ async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry): P
     case 'limitMove': {
       const moved = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true });
       if (moved.isFailed) return { kind: 'refused', text: moved.notice };
+      if (moved.isOtherBackendDown) return { kind: 'refused', text: buildBackendSwitchNotStartedNotice(target) };
       if (to.backend === 'opencode') return { kind: 'switched', text: t('backendSwitch.switched', { to: label }), label };
       return { kind: 'switched', text: t('account.setThisTopic', { name: getClaudeProfileLabel(to.profile), apply: t(`account.applied.${moved.isSwitched ? 'respawned' : 'deferred'}`) }), label };
     }
@@ -12252,7 +12267,8 @@ async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry): P
       return { kind: 'asked' };
     }
     case 'switchNow': {
-      await executeBackendSwitch(key, target, { isBridged: false });
+      const isAgentUp = await executeBackendSwitch(key, target, { isBridged: false });
+      if (!isAgentUp) return { kind: 'refused', text: buildBackendSwitchNotStartedNotice(target) };
       return { kind: 'switched', text: t('backendSwitch.switched', { to: label }), label };
     }
   }
@@ -12273,8 +12289,8 @@ async function takeFallbackSwitchOffer(key: SessionKey, episodeId: number, index
   const offer = fallbackSwitchOffers.get(keyToString(key)) ?? null;
   const decision = getFallbackSwitchTapDecision({ openOffer: offer, requestedEpisodeId: episodeId, index });
   if (decision.kind === 'expired' || offer === null) return null;
-  const { notice } = await switchTopicToFallbackEntry(key, offer.from, decision.to, { isAnnounced: false });
-  return notice;
+  const { notice, isOtherBackendDown } = await switchTopicToFallbackEntry(key, offer.from, decision.to, { isAnnounced: false });
+  return isOtherBackendDown ? buildBackendSwitchNotStartedNotice(buildBackendSwitchTargetOfRung(decision.to)) : notice;
 }
 
 /**

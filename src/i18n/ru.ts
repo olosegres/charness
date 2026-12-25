@@ -1413,6 +1413,7 @@ export const ruDict: Record<string, string> = {
   'backendSwitch.cancelled': '✖️ Отменено — топик остаётся на {from}.',
   'backendSwitch.stale': 'Вопрос устарел — ничего не переключено.',
   'backendSwitch.failed': '⚠️ Переключение на {to} не удалось: {error}',
+  'backendSwitch.agentNotStarted': 'агент не запустился',
   'limits.addConfirm': '➕ Добавить {label} в список запасных моделей?',
   'limits.enableConfirm': '➕ Включить {label} в автоматическое переключение?',
   'limits.topicRuns': 'Работает на: {current}',

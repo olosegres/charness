@@ -10,7 +10,10 @@
  *   → the next rung is a Claude account: the hand-over carries the message, and OpenCode no longer holds it
  *   → the person moves the topic to Claude themselves, over a running turn, with the message a request: the hand-over carries it,
  *     and the topic is not asked to send it again
- *   → the same two moves, to a Claude that does not start: the hand-over that carried the message is gone, and the person is told once
+ *   → the same two moves, to a Claude that does not start: the hand-over that carried the message is gone, and the person is told once;
+ *     the person's own move ends in the line that it failed, never in «Switched» (TGC-118)
+ *   → the person's pick of a Claude account that does not start — with nothing to hand over, during the limit wait, and by the button of
+ *     the limit notice: each says that the move failed (TGC-118)
  *   → `/claude <text>` over an idle conversation, to a Claude that does not start, and `/claude <text>` again with nothing left to hand
  *     over: each time the person is told once that the text did not reach an agent (TGC-99)
  *   → an ordinary text to a sleeping Claude conversation that does not come up: the same line, once, under the reason (TGC-99)
@@ -62,6 +65,9 @@ const claudeStopErrorTopic = { threadId: 241, folder: 'ocv2-held-stop-error' };
 const slowAlbumTopic = { threadId: 235, folder: 'ocv2-held-slow-album' };
 const wakingAlbumTopic = { threadId: 243, folder: 'ocv2-held-waking-album' };
 const limitBrokenTopic = { threadId: 227, folder: 'ocv2-held-limit-broken' };
+const pickBrokenTopic = { threadId: 245, folder: 'ocv2-held-pick-broken' };
+const waitPickBrokenTopic = { threadId: 247, folder: 'ocv2-held-wait-pick-broken' };
+const offerBrokenTopic = { threadId: 249, folder: 'ocv2-held-offer-broken' };
 const quitTopic = { threadId: 223, folder: 'ocv2-held-quit' };
 const waitTopic = { threadId: 219, folder: 'ocv2-held-wait' };
 const usedUpModel = { providerID: 'openai', id: 'gpt-5.4', name: 'GPT-5.4' };
@@ -81,9 +87,10 @@ const continueNudge = enDict['apiRetry.continueNudge'];
 const claudeNotStartedText = enDict['agent.start_failed'].replace('{label}', 'Claude Code (stream)').replace('{error}', '').trim();
 const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
 const notTakenByStartLine = enDict['agent.queued_prompt_dropped'].replace('{label}', 'Claude Code (stream)');
+const moveFailedLine = enDict['backendSwitch.failed'].replace('{to}', 'Claude «Main»').replace('{error}', enDict['backendSwitch.agentNotStarted']);
 const flow = new OpenCodeV2Flow({
   prefix: 'charness-ocv2held-',
-  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, albumTopic, claudeWakeErrorTopic, openCodeWakeErrorTopic, claudeStopErrorTopic, slowAlbumTopic, wakingAlbumTopic, limitBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
+  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, albumTopic, claudeWakeErrorTopic, openCodeWakeErrorTopic, claudeStopErrorTopic, slowAlbumTopic, wakingAlbumTopic, limitBrokenTopic, pickBrokenTopic, waitPickBrokenTopic, offerBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
   models: [usedUpModel, nextModel],
 });
 
@@ -167,6 +174,23 @@ async function answerBoth(sessionId: string, label: string, answer: string): Pro
 
 function countNotReadLines(topic: FlowTopic): number {
   return flow.createDriver(topic.threadId).listMessages().filter((message) => message.text === notReadLine).length;
+}
+
+/** `run` with a `claude` that does not start: the topic hears the reason, then that the move failed, and nothing in it says it switched. */
+async function assertMoveToldFailed(topic: FlowTopic, run: () => void): Promise<void> {
+  const driver = flow.createDriver(topic.threadId);
+  const listTexts = () => driver.listMessages().map((message) => message.text);
+  const repairClaude = breakClaude();
+  try {
+    run();
+    await flow.getCharness().waitFor('the failed start to be told', claudeStartTimeoutMs, () => listTexts().some((text) => text.includes(claudeNotStartedText)));
+    // A command's reply is behind whatever the move had to say.
+    await driver.sendAndAwaitReply('/version', 'Charness');
+    await flow.waitFor('the line that the move failed', () => listTexts().includes(moveFailedLine));
+  } finally {
+    repairClaude();
+  }
+  assert.deepEqual(listTexts().filter((text) => text.includes('Switched this topic') || text.includes('Claude account for this topic')), []);
 }
 
 /** The instance's `claude` exits at once, until the returned function brings the working one back. */
@@ -382,6 +406,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     try {
       await driver.tapAndAwaitAnswer(question, driver.getButtonData(question, enDict['handover.continueButton']));
       await assertMessageToldLost(ownBrokenTopic, sessionId);
+      await driver.waitForMessageText('the move to be told as failed', question, (text) => text === moveFailedLine);
     } finally {
       repairClaude();
     }
@@ -402,6 +427,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
       await driver.tapAndAwaitAnswer(question, driver.getButtonData(question, enDict['handover.continueButton']));
       await flow.getCharness().waitFor('the failed start to be told', claudeStartTimeoutMs, () => countLines(claudeNotStartedText) === 1);
       await flow.waitFor('the line about the text', () => countNotReadLines(typedBrokenTopic) === 1);
+      await driver.waitForMessageText('the move to be told as failed', question, (text) => text === moveFailedLine);
 
       flow.fakeTelegram.pushOperatorMessage(typedBrokenTopic.threadId, '/claude TYPED-3 and the docs');
       await flow.getCharness().waitFor('the second failed start to be told', claudeStartTimeoutMs, () => countLines(claudeNotStartedText) === 2);
@@ -620,6 +646,34 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     } finally {
       repairClaude();
     }
+  });
+
+  it('the person picks a Claude account that does not start, with no conversation to hand over: the answer says that the move failed', async () => {
+    const driver = flow.createDriver(pickBrokenTopic.threadId);
+    await driver.sendAndAwaitReply(`/bind ${pickBrokenTopic.folder}`, `Bound to \`${pickBrokenTopic.folder}\``);
+    await driver.sendAndAwaitReply('/opencode', 'ready in');
+    await assertMoveToldFailed(pickBrokenTopic, () => { flow.fakeTelegram.pushOperatorMessage(pickBrokenTopic.threadId, '/accounts use default'); });
+  });
+
+  it('the same pick during the limit wait: the answer says that the move failed', async () => {
+    await restartWithChain([usedUpRung]);
+    await hitLimitWithWaitingMessage(waitPickBrokenTopic, 'WAITPICK');
+    const driver = flow.createDriver(waitPickBrokenTopic.threadId);
+    await driver.waitForMessage('the limit notice', (message) => message.text.startsWith('🚧'));
+    await assertMoveToldFailed(waitPickBrokenTopic, () => { flow.fakeTelegram.pushOperatorMessage(waitPickBrokenTopic.threadId, '/accounts use default'); });
+  });
+
+  it('the limit notice\'s own button onto a Claude that does not start: the notice says that the move failed', async () => {
+    await restartWithChain([usedUpRung, { backend: 'claude', profile: 'default', model: null }], (state) => {
+      state.claudeAutoSwitchOnLimitEnabled = false;
+    });
+    await hitLimitWithWaitingMessage(offerBrokenTopic, 'OFFER');
+    const driver = flow.createDriver(offerBrokenTopic.threadId);
+    const notice = await driver.waitForMessage('the limit notice', (message) => message.text.startsWith('🚧'));
+    const button = driver.getKeyboardData(notice).flat().find((data) => data.startsWith('fbsw_'));
+    assert.ok(button, 'the notice offers the Claude account');
+    // The tap is answered once the move is over: its failed start is waited for with the start's own time.
+    await assertMoveToldFailed(offerBrokenTopic, () => { flow.fakeTelegram.pushCallback(notice.message_id, button); });
   });
 
   it('/quit during the limit wait: the waiting message goes with the conversation, and the person is told once', async () => {

@@ -11,7 +11,7 @@
  *     backend, or one the bot knows nothing about (a restart) only says it is out of date;
  *   • a question that carried a text typed with the command says, once out of date, that the text did not reach the agent — after a restart
  *     too; a cancelled one, one without a text and one already answered say nothing of the kind (TGC-112);
- *   • a switch that fails is reported in the same message;
+ *   • a switch that fails is reported in the same message, and so is one whose agent did not start (TGC-118);
  *   • ✅ Continue holds the conversation as ending ahead of its toast and its «switching» edit, and hands the hold to the switch;
  *     ✖️ Cancel holds nothing (review 24, own pass).
  */
@@ -30,6 +30,8 @@ import { createCommandHarness, type CommandHarness } from './commandModuleHarnes
 let harness: CommandHarness;
 let currentFamily: BackendFamily | null = 'opencode';
 let switchError: Error | null = null;
+/** Whether the agent the topic is switched to comes up. */
+let isAgentStarting = true;
 const switches: Array<{ target: BackendSwitchTarget; userMessage: string | undefined; isHeldAtSwitch: boolean }> = [];
 let feature: ReturnType<typeof createBackendSwitch>;
 const transitions = new KeyedTransitionQueue();
@@ -63,6 +65,7 @@ describe('backendSwitch: the question over its ports', () => {
         if (switchError) throw switchError;
         // The move's own transition ends the hold, as `moveTopicToOtherBackend` does.
         await options.ending.run(async () => undefined);
+        return isAgentStarting;
       },
     });
     feature.registerBackendSwitchCallbacks();
@@ -251,6 +254,21 @@ describe('backendSwitch: the question over its ports', () => {
       assert.equal(last?.text, '⚠️ Switching to Claude «Main» failed: the OpenCode server is down');
     } finally {
       switchError = null;
+    }
+  });
+
+  it('a switch whose agent did not start is not claimed: the question ends in the failed line, with no keyboard (TGC-118)', async () => {
+    currentFamily = 'opencode';
+    isAgentStarting = false;
+    try {
+      const messageId = await ask({ from: 'opencode', target: toClaude });
+      await harness.tapButton(messageId, 'bsw_ok');
+      const edits = harness.edits.filter((edit) => edit.messageId === messageId);
+      assert.equal(edits.at(-1)?.text, '⚠️ Switching to Claude «Main» failed: the agent did not start');
+      assert.ok(!edits.some((edit) => edit.text.includes('Switched')), 'it never says that the topic switched');
+      for (const edit of edits) assert.deepEqual(harness.getKeyboardData(edit), [], 'the keyboard is consumed');
+    } finally {
+      isAgentStarting = true;
     }
   });
 });

@@ -1415,6 +1415,7 @@ export const ukDict: Record<string, string> = {
   'backendSwitch.cancelled': '✖️ Скасовано — топік лишається на {from}.',
   'backendSwitch.stale': 'Питання застаріло — нічого не перемкнено.',
   'backendSwitch.failed': '⚠️ Перемикання на {to} не вдалося: {error}',
+  'backendSwitch.agentNotStarted': 'агент не запустився',
   'limits.addConfirm': '➕ Додати {label} до списку запасних моделей?',
   'limits.enableConfirm': '➕ Увімкнути {label} в автоматичне перемикання?',
   'limits.topicRuns': 'Працює на: {current}',

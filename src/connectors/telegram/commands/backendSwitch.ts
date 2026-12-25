@@ -16,6 +16,7 @@ import {
   backendSwitchCallbackRe,
   backendSwitchCancelCallback,
   buildBackendSwitchContinueData,
+  buildBackendSwitchNotStartedNotice,
   buildBackendSwitchQuestion,
   buildBackendSwitchStaleText,
   formatBackendFamily,
@@ -43,9 +44,10 @@ export interface BackendSwitchPorts
   /**
    * Make the switch the operator confirmed: move the topic to `target` and hand the conversation over (the context
    * bridge is the new agent's first prompt). `userMessage` is the text typed with the command (`/opencode do X`);
-   * `ending` is the tap's hold, which the move's own transition ends.
+   * `ending` is the tap's hold, which the move's own transition ends. Resolves whether the target agent came up; `false` was already
+   * explained in the topic, and the question must not end in «switched».
    */
-  performBackendSwitch: (key: SessionKey, target: BackendSwitchTarget, options: { userMessage?: string; ending: ConversationEnding }) => Promise<void>;
+  performBackendSwitch: (key: SessionKey, target: BackendSwitchTarget, options: { userMessage?: string; ending: ConversationEnding }) => Promise<boolean>;
 }
 
 /** What a question remembers, per MESSAGE: where the topic was asked to go from, and what the tap should do. */
@@ -134,8 +136,8 @@ export function createBackendSwitch(ports: BackendSwitchPorts) {
         await ctx.answerCbQuery();
         await editThreadMessage(key, messageId, t('backendSwitch.switching', { to }));
         try {
-          await performBackendSwitch(key, pending.target, { userMessage: pending.userMessage, ending });
-          await editThreadMessage(key, messageId, t('backendSwitch.switched', { to }));
+          const isAgentUp = await performBackendSwitch(key, pending.target, { userMessage: pending.userMessage, ending });
+          await editThreadMessage(key, messageId, isAgentUp ? t('backendSwitch.switched', { to }) : buildBackendSwitchNotStartedNotice(pending.target));
         } catch (e) {
           console.error(`[backendSwitch] ${keyToString(key)}: the switch to ${to} failed:`, e instanceof Error ? e.message : e);
           await editThreadMessage(key, messageId, t('backendSwitch.failed', { to, error: e instanceof Error ? e.message : 'unknown error' }));

@@ -46,14 +46,14 @@ const namedCallers: Record<string, string> = {
   'handleAgentStart: const ensured = await ensureAgentSession(key, { args: freshStartText, accountChoice: \'person\' });': '`/claude`, `/opencode` on a sleeping topic (its account chosen with places: S3)',
   'ensureAgentSessionForWordsNow: return await ensureAgentSessionNow(key, { accountChoice: \'person\' });': 'the ensure for a person\'s words; its two callers are named here (S3)',
   "command('schedule'): const result = await sessionTransitions.run(keyToString(key), () => ensureAgentSessionForWordsNow(key));": '`/schedule` (a person\'s words to the agent: its account chosen with places, S3)',
-  'executeBackendSwitch: await resumeTopicOnNewSession(key, {': 'the operator\'s move onto the other backend',
+  'executeBackendSwitch: return await resumeTopicOnNewSession(key, {': 'the operator\'s move onto the other backend',
   // No slot needed by construction:
   'ensureAgentSession: return sessionTransitions.run(keyToString(key), () => ensureAgentSessionNow(key, options));': 'the queued form of the ensure itself',
   'resumeTopicOnNewSession: const ensured = await ensureAgentSession(key);': 'the second half of a move; its callers are named here',
   'resumeForHeldPrompts: const ensured = await ensureAgentSessionNow(key, {}).catch((e) => {': 'the prompts a stop held, right after that stop: warm',
   'createCompaction: resumeSleepingSessionForCompaction: async (key) => (await ensureAgentSession(key, { isResumeOnly: true })).ok && getThreadAdapter(key).checkIsActive(key),': 'the idle compaction of a per-turn session while its cache is warm (L-D7)',
   'createTaskPause: ensureSession: async (key, isPersonWake) => (await ensureAgentSession(key, { fallbackAdapterName: getAdapterName(key), ...(isPersonWake ? { accountChoice: \'person\' as const } : {}) })).ok,': 'a task pause\'s continue prompt (S4b) — its `awaitBotWakeSlot` (`awaitColdWakeSlot`) before it, unless a person\'s word rides it (S3\'s person account choice then)',
-  'switchTopicToFallbackEntryNow: await resumeTopicOnNewSession(key, {': 'a limit or sign-in move of the conversation its turn just stopped (warm), an operator\'s pick during a wait, or the retry kick\'s move after its slot',
+  'switchTopicToFallbackEntryNow: const isAgentUp = await resumeTopicOnNewSession(key, {': 'a limit or sign-in move of the conversation its turn just stopped (warm), an operator\'s pick during a wait, or the retry kick\'s move after its slot',
 };
 
 test('every caller that brings a session up is named: a bot wake passes the wake queue\'s gate, a person\'s and a warm one need none', () => {

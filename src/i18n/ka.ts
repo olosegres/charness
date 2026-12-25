@@ -1409,6 +1409,7 @@ export const kaDict: Record<string, string> = {
   'backendSwitch.cancelled': '✖️ გაუქმდა — თემა რჩება {from}-ზე.',
   'backendSwitch.stale': 'ეს კითხვა მოძველდა — არაფერი გადართულა.',
   'backendSwitch.failed': '⚠️ {to}-ზე გადართვა ვერ მოხერხდა: {error}',
+  'backendSwitch.agentNotStarted': 'აგენტი არ ჩაირთო',
   'limits.addConfirm': '➕ დაემატოს {label} სარეზერვო სიას?',
   'limits.enableConfirm': '➕ ჩაირთოს {label} ავტომატურ გადართვაში?',
   'limits.topicRuns': 'მუშაობს: {current}',

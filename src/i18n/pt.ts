@@ -1410,6 +1410,7 @@ export const ptDict: Record<string, string> = {
   'backendSwitch.cancelled': '✖️ Cancelado — o tópico continua em {from}.',
   'backendSwitch.stale': 'Esta pergunta está desatualizada — nada foi trocado.',
   'backendSwitch.failed': '⚠️ A troca para {to} falhou: {error}',
+  'backendSwitch.agentNotStarted': 'o agente não arrancou',
   'limits.addConfirm': '➕ Adicionar {label} à lista de reserva?',
   'limits.enableConfirm': '➕ Incluir {label} na troca automática?',
   'limits.topicRuns': 'Corre em: {current}',

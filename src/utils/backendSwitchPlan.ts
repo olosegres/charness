@@ -100,6 +100,11 @@ export function formatBackendSwitchTarget(target: BackendSwitchTarget): string {
   return target.modelLabel === null ? program : `${program} ${target.modelLabel}`;
 }
 
+/** The outcome of a switch whose target agent did not come up; its reason is a message of its own, posted by the start. */
+export function buildBackendSwitchNotStartedNotice(target: BackendSwitchTarget): string {
+  return t('backendSwitch.failed', { to: formatBackendSwitchTarget(target), error: t('backendSwitch.agentNotStarted') });
+}
+
 /** The target as the context bridge names it, the way a chain rung is labelled: `Claude · work`, `OpenCode · openai/gpt-5`. */
 export function formatBackendSwitchBridgeLabel(target: BackendSwitchTarget): string {
   if (target.backend === 'claude') return `${t('fallback.backendClaude')} · ${target.profile}${target.model === null ? '' : ` · ${target.model}`}`;
