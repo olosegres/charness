@@ -48,6 +48,8 @@ that answer to the agent as a prompt. Prompts, captions and callback queries sta
 A tap on a message Telegram no longer hands over (`InaccessibleMessage`: `date` 0, chat and message id only) does not name its topic
 (`updateLocation.ts`, `messageOfUnknownTopic`). A missing thread id means General everywhere else, so such a tap never reaches a handler:
 a middleware in `bot.ts` answers it with a toast (`cb.messageTooOldToast`), and `getThreadKey` resolves it to no conversation.
+Two notices stay usable, because each can stand in one place only (`checkIsTapPlaceKnown`): the «Update to» button of an update
+announcement (General) and the sign-in button of a private sign-out message (the private main thread, known by its message id).
 
 ## Output transport (`output/`)
 

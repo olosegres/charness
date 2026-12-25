@@ -18,6 +18,7 @@
  *     private chat with the bot and press Start (it is the only alert that does)
  *   → THE BUG: `/limits` still lists the account — `work — 🔑 sign-in expired` in the usage block and a `🔑 Claude · work` row that
  *     carries the sign-in callback, never a switch target — while `/accounts` says «not signed in»
+ *   → a tap on that `/limits` row whose message Telegram no longer hands over is refused: a board can stand in any topic
  *   → a tap on that `/limits` row signs it in again like the 🔑 of `/accounts`: the link reaches General, the pasted code is taken, the
  *     refusal and the alert's pin go, `/limits` has the account as an ordinary row again; the board message the tap was on is not turned
  *     into the picker
@@ -26,7 +27,8 @@
  *     sign-in callback, in the operator's private chat, once: more probes add nothing (not in General, not in the private chat)
  *   → a tap on the private message's button starts the sign-in IN the private chat (the link is posted there, the code pasted there is
  *     taken) and leaves the message as it is — its text and its button — instead of turning it into the picker; once the account is back
- *     that message turns into «signed in again» and loses its button
+ *     that message turns into «signed in again» and loses its button. The same tap starts it when Telegram no longer hands the message
+ *     over: the bot knows this one by its id — a `/limits` row in the same chat stays refused
  *
  * What the unit tests cover instead: which accounts the private message is for, once per episode, the ids it keeps, its words and the
  * «open a private chat» line in all 12 locales (`claudeAccountAlert.test.ts`), the board's rows and lines by reason (`limitsBoardPlan.test.ts`,
@@ -61,6 +63,7 @@ import {
 import { assertOnceSaved, getAccountConfigDir, getSessionLaunches, openLimitsBoard, readPersistedState, startCharnessOnInstance, waitForBootAuthProbe, waitForSessionRespawn } from './e2e/fallbackFlowKit';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
+import { enDict } from '../i18n/en';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 /** The owner: the group's creator, and the one whose private chat the bot serves (`OWNER_USER_ID`). */
@@ -74,6 +77,7 @@ const account = 'work';
 const accountName = 'Alex.Example@team (Work)';
 const pastedCode = 'fake-claude-code-4711';
 const signInCallback = `acct_signin_${account}`;
+const tooOldToast = enDict['cb.messageTooOldToast'];
 /** The topic whose conversation runs on the account, and its folder (the instance layout makes it). */
 const topicThreadId = 121;
 const folder = 'signout';
@@ -135,6 +139,11 @@ function listPrivateSignOutMessages(): FakeTelegramMessage[] {
 /** The operator's `/accounts` in General: the forced probe of every account runs before the screen is drawn. */
 async function probeAccounts(): Promise<FakeTelegramMessage> {
   return general.openAccounts((message) => message.text.includes('Claude account for all topics'));
+}
+
+/** The sign-in links posted in `chat` so far. */
+function listSignInLinks(chat: TopicDriver): FakeTelegramMessage[] {
+  return chat.listMessages().filter((message) => message.text.includes(fakeClaudeLoginUrl));
 }
 
 /** The usage block and the rows of `/limits` in General, for the account. */
@@ -290,10 +299,12 @@ describe('A Claude account whose sign-in expires, end to end: built charness, fa
     const board = await readLimitsOfAccount();
     const boardTextBefore = board.message.text;
     assert.equal(board.row?.data, signInCallback, 'the row to tap is on the board');
+    assert.equal(await general.tapInaccessibleAndAwaitAnswer(board.message, signInCallback), tooOldToast, 'a board can stand in any topic: its place is unknown');
     await general.tapAndAwaitAnswer(board.message, board.row?.data ?? '');
     const link = await general.waitForMessage('the sign-in link', (message) => message.text.includes(fakeClaudeLoginUrl));
     assert.ok(link.text.includes(`profile ${accountName}`), link.text);
     assert.equal(board.message.text, boardTextBefore, 'the board message stays the board — it is not edited into /accounts');
+    assert.equal(listSignInLinks(general).length, 1, 'the refused tap started no sign-in');
 
     // The login the fake records is the account's new one: the status probe will say signed in.
     fakeTelegram.pushOperatorMessage(generalTopicThreadId, pastedCode);
@@ -338,11 +349,21 @@ describe('A Claude account whose sign-in expires, end to end: built charness, fa
   it('a tap on the private message\'s button starts the sign-in IN the private chat and leaves the message as it is; the code pasted there signs the account in', async () => {
     const [dm] = listPrivateSignOutMessages();
     const textBefore = dm.text;
+    // The same button on a `/limits` board in this chat: no message the bot knows the place of.
+    const limitsSentId = fakeTelegram.pushPrivateMessage(operator, '/limits');
+    const privateBoard = await privateChat.waitForMessage('the /limits board in the private chat', (message) => message.message_id > limitsSentId && privateChat.getKeyboardData(message).flat().includes(signInCallback));
+    assert.equal(await privateChat.tapInaccessibleAndAwaitAnswer(privateBoard, signInCallback), tooOldToast);
+
     await privateChat.tapAndAwaitAnswer(dm, signInCallback);
     const link = await privateChat.waitForMessage('the sign-in link in the private chat', (message) => message.text.includes(fakeClaudeLoginUrl));
     assert.ok(link.text.includes(`profile ${accountName}`), link.text);
     assert.equal(dm.text, textBefore, 'the private message keeps its text — it is not edited into /accounts');
     assert.deepEqual(privateChat.getKeyboardData(dm), [[signInCallback]], 'and its button');
+    assert.equal(listSignInLinks(privateChat).length, 1, 'the refused tap started no sign-in');
+
+    // The same tap once Telegram no longer hands the message over: the sign-in starts afresh, and the code below goes to it.
+    assert.notEqual(await privateChat.tapInaccessibleAndAwaitAnswer(dm, signInCallback), tooOldToast, 'the bot knows where this message is');
+    await privateChat.waitForMessage('the sign-in link of the second tap', (message) => message.message_id > link.message_id && message.text.includes(fakeClaudeLoginUrl));
 
     fakeTelegram.pushPrivateMessage(operator, pastedCode);
     await privateChat.waitForMessage('the sign-in confirmation in the private chat', (message) => message.text.includes(`Profile ${accountName} signed in`));

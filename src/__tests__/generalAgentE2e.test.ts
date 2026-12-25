@@ -10,7 +10,8 @@
  *     folder, agent and conversation are stored (V3, V4)
  *   → a message is answered in General (V3); `/bind` in General names its root folder
  *   → taps on a message of «Deploy» Telegram no longer hands over (its update names no topic) are refused with a toast of their own:
- *     General's folder, agent and conversation stay, also while its agent has a question open and in the private chat
+ *     General's folder, agent and conversation stay, also while its agent has a question open and in the private chat; the «Update to»
+ *     button of an announcement, which is posted in General only, is answered as ever
  *   → the agent asks: the question is pinned in General; left open it is set aside, the agent's reply to it lands in General, and a
  *     tap answers and unpins it (V6)
  *   → `/claude_mode`, `/new` and `/sessions` work in General (V8)
@@ -70,6 +71,7 @@ import {
 } from './jiraE2e/fakeClaudeContract';
 import { bindCreateFolderCallback } from '../connectors/telegram/bindPicker';
 import { enDict } from '../i18n/en';
+import { updateAnnouncementInstallCallbackPrefix } from '../selfUpdate/updateMessages';
 import { rootSubdir } from '../validation';
 import { threadContextNeighboursLine } from '../threadContextPreamble';
 
@@ -356,6 +358,16 @@ describe('General talks to an agent in the root folder, end to end: built charne
     await sendAndAwaitTurn('GEN-9', '[fake:answer] still here');
     await assertOnceSaved(() => assert.deepEqual(readGeneralState(), before));
     assertNothingElsewhere();
+  });
+
+  it('the button of an update announcement is answered as ever when Telegram no longer hands its message over: it stands in General only', async () => {
+    const announcement = general.listMessages().at(-1);
+    assert.ok(announcement);
+    // A version that is never on offer: nothing is installed.
+    const updateCallback = `${updateAnnouncementInstallCallbackPrefix}0.0.0`;
+    const answer = await general.tapAndAwaitAnswer(announcement, updateCallback);
+    assert.notEqual(answer, tooOldToast);
+    assert.equal(await general.tapInaccessibleAndAwaitAnswer(announcement, updateCallback), answer);
   });
 
   it('the agent asks in General: the question is pinned there; left open it is set aside, the agent\'s reminder replies to it, and a tap answers and unpins it', async () => {

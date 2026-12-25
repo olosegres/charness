@@ -256,6 +256,7 @@ import { createTopicIsolationGate } from './connectors/telegram/topicIsolationGa
 import { getUpdateLocation } from './connectors/telegram/updateLocation';
 import { checkIsTopicActive, describeTopicIsolation, getMessageTopicId } from './utils/topicIsolation';
 import { getGeneralTopicName, getTopicNameOrFolder } from './utils/topicLabel';
+import { updateAnnouncementInstallCallbackRe } from './utils/updateScreenPlan';
 import { createBotApiHttpAgent, createBotApiHttpsAgent, wireBotApiClient } from './connectors/telegram/botApiConnection';
 import { getPersistedConversations, getUnservedStateError } from './platform/unservedStateGuard';
 import { buildJiraContextPreamble } from './connectors/jira/contextPreamble';
@@ -4016,9 +4017,26 @@ function getThreadKey(ctx: Context): SessionKey | null {
   return getThreadKeyForRoute(routeInput);
 }
 
-/** @description Whether the update names a message but not its topic: a tap on a message Telegram no longer hands over. */
+/**
+ * @description Whether a tapped message can stand in one place only, so the tap needs no topic: an update announcement is posted in
+ * General alone, and a private sign-out message is known by its id (the main thread of the operator's private chat). Data that names all
+ * a button needs is not enough: the 🔑 row of a `/limits` board has the sign-out message's data, stands in any topic, and its sign-in
+ * takes the next message of the topic it runs in for the code.
+ */
+function checkIsTapPlaceKnown(ctx: Context): boolean {
+  const query = ctx.callbackQuery;
+  if (!query?.message || !('data' in query)) return false;
+  if (updateAnnouncementInstallCallbackRe.test(query.data)) return true;
+  const signOutMessageIds = Object.values(state.getClaudeAccountAlertState()?.signOutMessageIds ?? {});
+  return query.message.chat.type === 'private' && signOutMessageIds.includes(query.message.message_id);
+}
+
+/**
+ * @description Whether the update names a message but not its topic: a tap on a message Telegram no longer hands over, unless only one
+ * place can hold it ({@link checkIsTapPlaceKnown}) — the missing topic is then General's or the private main thread's, as it reads.
+ */
 function checkIsTopicUnknown(ctx: Context): boolean {
-  return getUpdateLocation(ctx.update)?.kind === 'messageOfUnknownTopic';
+  return getUpdateLocation(ctx.update)?.kind === 'messageOfUnknownTopic' && !checkIsTapPlaceKnown(ctx);
 }
 
 /** @description Whether the update comes from a chat the bot serves, whatever its topic. */
