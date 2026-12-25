@@ -59,8 +59,9 @@ per-backend controls are optional methods the bot checks before calling.
   `unpinThreadQuestion`, unpinned on resolve) — exactly one notification per question, re-pins are silent.
   Design any "the user must notice this" signal the same way.
 - **One topic ↔ one project folder ↔ one agent session; the bind is mandatory.** The folder is a subfolder
-  of `WORK_ROOT` (unset → the launch `$PWD`); an unbound topic refuses every agent-facing action. Two topics
-  may share a folder. For OpenCode the bind selects the server instance (`?directory=<workDir>`).
+  of `WORK_ROOT` (unset → the launch `$PWD`) or that root itself (stored `.`); an unbound topic refuses every
+  agent-facing action. General needs no `/bind`: without a stored folder it has the root (`getTopicFolder`), stored at
+  its first agent start. Two topics may share a folder. For OpenCode the bind selects the server instance (`?directory=<workDir>`).
 - **Topic talkers** (`topicTalkers.ts`, `bot.ts` `authoriseTopicSpeaker`). An admin can let a group member talk to the agent in ONE topic (or, from
   General's list, in every topic) without making them an admin. DEFAULT-DENY: `authoriseContext` stays the admin-only gate, so every command,
   button and module keeps refusing a talker; only the routes that talk to the agent or answer its questions ask the speaker gate, and the router's

@@ -775,7 +775,7 @@ still matters), each worker stopped with its run folder and worktree, and what i
   meanwhile is handled after `/sleep` anyway — except a bare `/limits`, `/status`, `/whoami` or `/help`, which answer at once.
 - **Backends.** Claude json-stream and per-turn and OpenCode (its session is stopped, the next message resumes the same one). A `/terminal`
   topic or one without an agent answers «Nothing to put to sleep here.»; a topic on the deprecated tmux Claude mode is refused (switch it
-  with `/claude_mode` first). In General it says to send it in a topic. A topic already asleep with nothing left to remove answers
+  with `/claude_mode` first). General puts its own agent to sleep the same way. A topic already asleep with nothing left to remove answers
   «Already asleep — only a message wakes it.» (a per-turn topic whose idle compaction is still due is not: that compaction would wake it,
   so `/sleep` removes it). Admins only.
 

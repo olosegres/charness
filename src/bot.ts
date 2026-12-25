@@ -7108,8 +7108,8 @@ const deliverNoSettledWakes = async (): Promise<void> => {};
  * @description A prompt (text, voice, file, a re-asked question's answer) arrives
  * in a topic whose conversation sleeps: resume it so the prompt continues it.
  * Resolves whether a live session now takes the prompt; `false` when there was
- * nothing to wake (the caller's idle-topic guidance follows) or the topic is
- * General / unbound. A failed resume starts fresh and the one-line notice goes
+ * nothing to wake (the caller's idle-topic guidance follows) or the topic has
+ * no stored folder. A failed resume starts fresh and the one-line notice goes
  * out through `sendNotice` (the topic by default).
  */
 async function resumeSleepingSessionForPrompt(
@@ -9564,8 +9564,8 @@ command('mcp', async (_ctx, key) => {
  * itself beyond the replies it sends, so callers can layer their own follow-up
  * (the button re-renders its keyboard ✓ + refreshes the pinned banner).
  *
- * Guards (in order): General topic → refuse; no binding → bind-required reply +
- * folder picker; already-active session → the typed text is sent to it, "already
+ * Guards (in order): no folder → bind-required reply + folder picker (never
+ * General: without a binding it has the root folder); already-active session → the typed text is sent to it, "already
  * running" with none. A self-greeting
  * agent's `startAgentSession` returns `''` (Claude prints its own banner), so the
  * ready notice is shown only when there is text.

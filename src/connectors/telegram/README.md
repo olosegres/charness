@@ -318,7 +318,7 @@ the bot's own «renamed» lines; everything else is dropped as before and a read
 - **The own rename's delete** marks the chat «no Delete messages right» only for a rights error (`checkIsMessageDeletionRefusedError`); a network blip leaves the picker alone.
 - **The owner's rename** is cut of the bot's own trailing marks (`getOwnerRenameOutcome`); the «your ending was dropped» hint is told only when the saved ending is not one of the names the bot applied
   last (`getRecentAppliedNames`) — a mark the bot changed while the owner was typing is not his.
-- Out of scope: General, Jira conversations, terminal topics (no agent states); the tmux-scrape backend shows only the states its adapter already reports (no question mark — its questions have no
+- Out of scope: General (never renamed), Jira conversations, terminal topics (no agent states); the tmux-scrape backend shows only the states its adapter already reports (no question mark — its questions have no
   `pendingQuestions` entry).
 
 ## Testing against a fake Bot API
