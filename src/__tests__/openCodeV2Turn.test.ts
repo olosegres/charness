@@ -701,6 +701,12 @@ describe('a turn on OpenCode 2', () => {
   const toolServerPuts = () => fake.requests.filter((request) => request.method === 'PUT' && request.path === `/api/experimental/mcp/${botToolServerName}`);
 
   /** One prompt that reaches the server and whose turn ends. */
+  /** What the bot changed on the server from request `before` on. Not the note it takes after each turn: that call waits for nothing and may land late. */
+  function listChanges(before: number): Array<string | undefined> {
+    return fake.requests.slice(before).filter((request) => request.method !== 'GET').map((request) => request.path.split('/').at(-1))
+      .filter((name) => name !== 'takeSkillsGivenTwiceNote');
+  }
+
   async function runTurn(sessionId: string, text: string): Promise<void> {
     adapter.sendInput(key, text);
     await deliver(sessionId, text);
@@ -715,7 +721,7 @@ describe('a turn on OpenCode 2', () => {
     const before = fake.requests.length;
     const putsBefore = toolServerPuts().length;
     await runTurn(sessionId, 'first');
-    const changes = fake.requests.slice(before).filter((request) => request.method !== 'GET').map((request) => request.path.split('/').at(-1));
+    const changes = listChanges(before);
     assert.deepEqual(changes.filter((name) => name === botToolServerName || name === 'prompt'), [botToolServerName, 'prompt']);
     const put = toolServerPuts()[putsBefore];
     assert.equal(put.query['location[directory]'], folder);
@@ -788,7 +794,7 @@ describe('a turn on OpenCode 2', () => {
     const before = fake.requests.length;
     const sessionId = await start(key, 'first words');
     await deliver(sessionId, 'first words');
-    const changes = fake.requests.slice(before).filter((request) => request.method !== 'GET').map((request) => request.path.split('/').at(-1));
+    const changes = listChanges(before);
     assert.deepEqual(changes, ['session', 'setSessionFlags', 'environment', 'prompt']);
     const expected = { XDG_CONFIG_HOME: botEnvironment.XDG_CONFIG_HOME, TMPDIR: botEnvironment.TMPDIR };
     assert.deepEqual(fake.environments.get(sessionId), expected);
@@ -819,7 +825,7 @@ describe('a turn on OpenCode 2', () => {
     assert.equal(fake.countStreams(), 0, 'not reconnected yet');
     adapter.sendInput(key, 'after');
     await waitUntil(() => fake.inbox.some((item) => item.text === 'after'), 'the prompt');
-    const changes = fake.requests.slice(before).filter((request) => request.method !== 'GET').map((request) => request.path.split('/').at(-1));
+    const changes = listChanges(before);
     assert.deepEqual(changes.slice(0, 2), ['environment', 'prompt']);
   });
 
@@ -840,7 +846,7 @@ describe('a turn on OpenCode 2', () => {
     const before = fake.requests.length;
     adapter.sendInput(key, 'after');
     await waitUntil(() => fake.inbox.some((item) => item.text === 'after'), 'the prompt after the reconnect');
-    const changes = fake.requests.slice(before).filter((request) => request.method !== 'GET').map((request) => request.path.split('/').at(-1));
+    const changes = listChanges(before);
     assert.deepEqual(changes, ['environment', 'prompt']);
   });
 
