@@ -40,7 +40,8 @@ Built, on an instance with the activation file:
   default could not be read at the start, or another one ran); any other start and resume says nothing.
 - A conversation is started or come back to while the server loads the folder anew (its plugins changed, or the bot has just updated its
   own): it runs on its own model and effort all the same, never on a built-in one, and its first message goes out when that is over
-  (some 100 ms).
+  (some 100 ms). A message that waited on the server through a bot restart runs on the model the conversation had; a `/model` pick made
+  since applies from the next message.
 - A folder that takes longer than 30 s to load: the start goes on without the list of models, and the pick and the effort are set with
   the first message. A list that cannot be read then either holds no message up: it runs on the model the server chooses, a line names
   it, and the next message sets the pick.
@@ -281,8 +282,10 @@ Built, on an instance with the activation file:
   step, and stores it itself on a server without the plugin (the first call then has no effort). A picked or stored model missing from
   the list is not given up: the session stays as it is (`isModelOpen`), and the next prompt goes in with `resume: false`, which the
   server answers only when it is done with the folder. Then the list is read once more, the model is set or given up, and the prompt
-  is started. The same is done when the plugin has not taken the effort yet. A stored model that is gone is replaced by the default as
-  read right then: the server cannot unset one.
+  is started. The same is done when the plugin has not taken the effort yet. Only a prompt new to the server proves that much: one it
+  has already (`checkIsKnownToServer`: it waited through a bot restart, or its answer was lost) is answered at once, so it is started
+  as it is, on the model the conversation has, and the choice waits for the next new prompt. A stored model that is gone is replaced
+  by the default as read right then: the server cannot unset one.
 - **What the plugin is told and asked besides `compact`**: the self-review setting, and the efforts for a session with no model of its
   own, when a session is created or taken up and when they change, again before a prompt if it did not take them (a new server process
   is told again); the note of a skill given twice at
@@ -315,8 +318,9 @@ Built, on an instance with the activation file:
   models are gone and the default is the built-in, remote one: 46–111 ms on a free machine, 121–234 ms on two busy cores, 3.1 s with a
   plugin that takes 3 s to start. The Charness plugin's calls fail for a part of that time and answer again before the models are back.
   No read tells: all 62 GET routes asked meanwhile answered at once, and so do a create and a change of the model.
-- What waits until the folder is loaded, the first time or anew: a turn, and the answer to a new prompt, one with `resume: false` too.
-  An id posted again is answered at once.
+- What waits until the folder is loaded, the first time or anew: a turn, and the answer to a new prompt, one with `resume: false` or
+  into a running turn too. An id the session has is answered at once, so that answer says nothing about the folder; one whose first
+  post was cut off is new to it and waits again.
 - A session with no model: the server chooses in the turn, after that wait: the agent's own model, else that of the conversation's last
   answer, else the config's `model`, else that of the conversation changed last in the whole store, else the first available. It asks
   for no effort. A session's model that the catalog lacks fails the turn («Model unavailable»); it can be changed, not unset. A

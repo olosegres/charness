@@ -250,7 +250,7 @@ interface OpenCodeV2ModelChoice {
   /** `null`: the server chooses. */
   model: OpenCodeV2ModelRef | null;
   isModelOpen: boolean;
-  /** `provider/model` of what the server would choose, for the screens only: it is never set. */
+  /** `provider/model` of what runs by all that is known, for the screens; one the server would choose is never set. */
   expectedModel: string | null;
   /** The picked or former model that is gone from the list. */
   unlistedModel: string | null;
@@ -883,10 +883,15 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (session.isActive && !input.isNote) {
       if (!session.isModelOpen) await this.prepareModel(client, session);
       if (this.checkIsFolderAwaited(client, session)) {
-        // Of all calls only a prompt waits until the server is done with the folder: it goes in starting nothing, then is started below.
-        const isHandedOver = await this.handOverInput(client, session, input, false);
-        if (!isHandedOver) return;
-        await this.prepareModel(client, session, true);
+        // Of all calls only a prompt waits until the server is done with the folder, and only one new to it: it goes in starting
+        // nothing, then is started below. The answer to one it has already proves nothing, so the choice stays open for the next
+        // new prompt: this one's turn waits for the folder by itself and runs on what the conversation has.
+        const isKnown = await this.checkIsKnownToServer(client, session, input);
+        if (!isKnown) {
+          const isHandedOver = await this.handOverInput(client, session, input, false);
+          if (!isHandedOver) return;
+        }
+        await this.prepareModel(client, session, !isKnown);
       }
       await this.prepareTurn(client, session);
     }
@@ -897,6 +902,16 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   /** Whether what the turn needs of the folder is not there yet, as while the server loads it: the topic's model, or its effort. */
   private checkIsFolderAwaited(client: OpenCodeV2Client, session: OpenCodeV2Session): boolean {
     return session.isModelOpen || (session.model === null && this.getSessionFlags(client, session).stamp !== session.sentFlagsStamp);
+  }
+
+  /** Whether an earlier post of the input got through, so that the server answers another one at once. */
+  private async checkIsKnownToServer(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput): Promise<boolean> {
+    if (!input.isPosted) return false;
+    // The inbox first: what leaves it between the two reads is in the history by the second.
+    const inbox = await client.listInbox(session.sessionId);
+    if (inbox.some((item) => item.id === input.messageId)) return true;
+    const message = await client.getMessage(session.sessionId, input.messageId);
+    return message !== null;
   }
 
   /** `false`: it was not sent. */
@@ -2421,8 +2436,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
    */
   private async chooseModel(key: SessionKey, directory: string, stored: OpenCodeV2ModelRef | null, isFolderLoaded = false): Promise<OpenCodeV2ModelChoice> {
     const saved = loadSavedModel(key);
-    const wanted = [...(saved ? [`${saved.providerID}/${saved.modelID}`] : []), ...(stored ? [getOpenCodeV2ModelLabel(stored)] : [])];
-    const open: OpenCodeV2ModelChoice = { model: stored, isModelOpen: wanted.length > 0, expectedModel: null, unlistedModel: null };
+    const former = stored ? getOpenCodeV2ModelLabel(stored) : null;
+    const wanted = [saved ? `${saved.providerID}/${saved.modelID}` : null, former].filter((label) => label !== null);
+    // Until the choice is made the conversation runs what it ran: no news where the topic wants just that.
+    const open: OpenCodeV2ModelChoice = { model: stored, isModelOpen: wanted.length > 0, expectedModel: wanted[0] === former ? former : null, unlistedModel: null };
     try {
       const models = await this.listEnabledChatModels(directory);
       const listed = wanted.map((label) => findOpenCodeV2Model(label, models));

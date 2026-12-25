@@ -78,13 +78,19 @@ describe('model and effort on OpenCode 2', () => {
     fake.activeSessionIds.clear();
   });
 
+  /** The bot starts anew: the old adapter is stopped by nothing, the new one knows what is saved. */
+  function startBot(): void {
+    adapter = new OpenCodeV2Adapter({ externalUrl: fake.url, env: { OPENCODE_PASSWORD: password }, pluginRetry: { budgetMs: 50, delayMs: 10 } });
+    const ownOutputs: string[] = [];
+    outputs = ownOutputs;
+    adapter.on('output', (_key: SessionKey, text: string) => ownOutputs.push(text));
+  }
+
   /** A fresh adapter and a topic no earlier test has picked anything for. */
   function createTopic(): void {
     topicCount += 1;
     key = { platform: 'telegram', space: '-1001111111111', thread: `model-${topicCount}` };
-    adapter = new OpenCodeV2Adapter({ externalUrl: fake.url, env: { OPENCODE_PASSWORD: password }, pluginRetry: { budgetMs: 50, delayMs: 10 } });
-    outputs = [];
-    adapter.on('output', (_key: SessionKey, text: string) => outputs.push(text));
+    startBot();
     fake.setDefaultModel(defaultModel);
   }
 
@@ -226,6 +232,42 @@ describe('model and effort on OpenCode 2', () => {
     fake.setReloading(null);
     await waitUntil(() => fake.inbox.some((item) => item.text === 'on with it' && item.resume), 'the prompt starts its turn');
     assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
+    beginStep(sessionId, 'msg_a1', defaultModel);
+    await sleep(100);
+    assert.deepEqual(outputs, []);
+  });
+
+  // The server answers an id it has at once, whatever the folder does: such an answer is no proof that the list is whole.
+  test('a message that waited on the server through a bot restart, started while the folder is loaded anew, leaves the model alone', async () => {
+    createTopic();
+    const sessionId = await startAnswered();
+    assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
+    startBot();
+    fake.setReloading(builtInModels);
+    const callCount = getCalls(sessionId).length;
+    await adapter.resumeSession(key, folder, sessionId);
+    await waitUntil(() => getCalls(sessionId).slice(callCount).includes('prompt'), 'the waiting message is posted again');
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort }, 'its turn runs what the conversation ran');
+    assert.deepEqual(getCalls(sessionId).slice(callCount), ['prompt'], 'once: nothing is learnt from the answer');
+    beginStep(sessionId, 'msg_a1', defaultModel);
+    await waitUntil(() => outputs.length > 0, 'the line');
+    assert.deepEqual(outputs, ['Model: openai/gpt-5.4'], 'the pick is not reported as gone, and what runs instead is named');
+
+    adapter.sendInput(key, 'next');
+    await waitUntil(() => fake.requests.some((request) => request.path.endsWith('/prompt') && JSON.stringify(request.body).includes('next')), 'the next message is on its way');
+    fake.setReloading(null);
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'next' && item.resume), 'the next message starts its turn');
+    assert.deepEqual(getServerModel(sessionId), { ...mini, variant: 'medium' }, 'the next new message sets the pick');
+  });
+
+  test('a waiting message started so on the very model the topic wants says nothing of it', async () => {
+    createTopic();
+    const sessionId = await startAnswered();
+    startBot();
+    fake.setReloading(builtInModels);
+    const callCount = getCalls(sessionId).length;
+    await adapter.resumeSession(key, folder, sessionId);
+    await waitUntil(() => getCalls(sessionId).slice(callCount).includes('prompt'), 'the waiting message is posted again');
     beginStep(sessionId, 'msg_a1', defaultModel);
     await sleep(100);
     assert.deepEqual(outputs, []);

@@ -2,7 +2,8 @@
  * @description Conversations started and come back to while the REAL pinned binary loads a folder anew (its `plugins` changed; the
  * bot's update of the Charness plugin does the same). For that time the server lists its built-in models alone and names a REMOTE
  * one of them as the default, with every plugin listed as before: no conversation may land there, and a picked model, an effort and
- * the model a conversation ran must all survive. The slow plugin makes that time long enough for all of it to happen inside.
+ * the model a conversation ran must all survive, also where a message waited on the server through a bot restart. The slow plugin
+ * makes that time long enough for all of it to happen inside.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -12,7 +13,10 @@ import { after, before, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
+import { OpenCodeV2PromptStore } from '../../openCodeV2/promptStore';
 import type { SessionKey } from '../../sessionKey';
+import { createOpenCodeMessageId } from '../../utils/openCodeMessageId';
+import { getTestDataDir } from '../testOwnedDirectory';
 import { resolveOpenCodeV2Binary } from './binary';
 import { createPluginFolder, type PluginFolder } from './charnessPlugin';
 import { startScriptedModel, type ScriptedModelServer } from './scriptedModel';
@@ -45,7 +49,7 @@ describe('OpenCode 2: a folder that is loaded anew', { skip: binary.skipReason, 
   let pluginFolder: PluginFolder;
   let folder: string;
   const outputs: string[] = [];
-  const topicsToStop = ['10', '11', '12', '14', '20'].map(getTopic);
+  const topicsToStop = ['10', '11', '12', '14', '15', '20'].map(getTopic);
 
   before(async () => {
     model = await startScriptedModel();
@@ -109,7 +113,7 @@ describe('OpenCode 2: a folder that is loaded anew', { skip: binary.skipReason, 
   };
 
   test('nothing started or come back to meanwhile runs on a built-in model, and no pick, effort or former model is lost', async () => {
-    const [fresh, withEffort, withPick, before, former] = ['10', '11', '12', '13', '14'].map(getTopic);
+    const [fresh, withEffort, withPick, before, former, waiting] = ['10', '11', '12', '13', '14', '15'].map(getTopic);
     const scripted = { providerID: scriptedProviderId, id: scriptedModelId };
     const picked = { providerID: scriptedProviderId, id: pickedModelId };
 
@@ -122,13 +126,28 @@ describe('OpenCode 2: a folder that is loaded anew', { skip: binary.skipReason, 
     assert.deepEqual(await adapter.setEffort(withEffort, 'high'), { status: 'applied' });
     assert.equal(await adapter.setModel(withPick, `${scriptedProviderId}/${pickedModelId}`), null);
 
+    // One whose message reached the server from a bot that is gone: it waits there, started by nothing.
+    assert.equal(await adapter.setModel(waiting, `${scriptedProviderId}/${pickedModelId}`), null);
+    await adapter.startSession(waiting, folder);
+    const waitingSession = adapter.getOpenCodeSessionId(waiting) ?? '';
+    await adapter.stopSessionAndWait(waiting);
+    const waitingMessage = { messageId: createOpenCodeMessageId(null), text: 'prompt of waiting' };
+    await server.request('POST', `/api/session/${waitingSession}/prompt`, { id: waitingMessage.messageId, text: waitingMessage.text, resume: false });
+    new OpenCodeV2PromptStore(getTestDataDir()).save(waiting, {
+      records: [{ sessionId: waitingSession, ...waitingMessage, isParked: false, isNote: false, isFromPerson: true }],
+      runningChildren: [],
+    });
+
     server.changePlugins(['-opencode.websearch.*', pluginFolder.directory, slowPlugin]);
     await waitUntil(async () => await getDefaultProvider() !== scriptedProviderId, 'the server loads the folder anew');
     const remoteProvider = await getDefaultProvider();
     for (const topic of [fresh, withEffort, withPick]) await adapter.startSession(topic, folder);
     await adapter.resumeSession(former, folder, formerSession);
-    const topics = { fresh, withEffort, withPick, former };
+    model.enqueue({ kind: 'text', text: 'ok' });
+    await adapter.resumeSession(waiting, folder, waitingSession);
+    const topics = { fresh, withEffort, withPick, former, waiting };
     for (const [name, topic] of Object.entries(topics)) {
+      if (topic === waiting) continue;
       model.enqueue({ kind: 'text', text: 'ok' });
       adapter.sendInput(topic, `prompt of ${name}`);
     }
@@ -140,15 +159,16 @@ describe('OpenCode 2: a folder that is loaded anew', { skip: binary.skipReason, 
       const providers = (await getStored()).map((entry) => entry?.providerID ?? 'none yet');
       assert.ok(!providers.includes('opencode'), `a conversation was put on a remote model: ${providers.join(', ')}`);
       return Object.keys(topics).every((name) => findRun(`prompt of ${name}`) !== undefined);
-    }, 'the four model requests');
-    await waitUntil(() => Object.values(topics).every((topic) => !adapter.checkIsBusy(topic)), 'the four turns end');
+    }, 'the five model requests');
+    await waitUntil(() => Object.values(topics).every((topic) => !adapter.checkIsBusy(topic)), 'the five turns end');
     assert.deepEqual(Object.fromEntries(Object.keys(topics).map((name) => [name, findRun(`prompt of ${name}`)])), {
       fresh: `${scriptedModelId}#low`,
       withEffort: `${scriptedModelId}#high`,
       withPick: `${pickedModelId}#low`,
       former: `${pickedModelId}#low`,
+      waiting: `${pickedModelId}#low`,
     });
-    assert.deepEqual(await getStored(), [{ ...scripted, variant: 'low' }, { ...scripted, variant: 'high' }, { ...picked, variant: 'low' }, { ...picked, variant: 'low' }]);
+    assert.deepEqual(await getStored(), [{ ...scripted, variant: 'low' }, { ...scripted, variant: 'high' }, { ...picked, variant: 'low' }, { ...picked, variant: 'low' }, { ...picked, variant: 'low' }]);
     assert.deepEqual(outputs.filter((text) => /not found|opencode\//.test(text)), []);
     assert.deepEqual(model.unscripted, []);
   });
