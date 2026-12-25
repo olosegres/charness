@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMediaGroupCollector } from '../utils/mediaGroupCollector';
 
@@ -9,12 +9,15 @@ function wait(ms: number): Promise<void> {
 
 /** Short debounce so the suite stays fast while exercising real timers. */
 const testDebounceMs = 50;
+/** The most a group waits for one expected item: far beyond what a test that does not test it lets pass. */
+const testMaxExpectMs = 10_000;
 
 describe('createMediaGroupCollector — debounced batching', () => {
   it('flushes ONE batch with all items in arrival order', async () => {
     const flushes: Array<{ groupKey: string; items: number[] }> = [];
     const collector = createMediaGroupCollector<number>({
       debounceMs: testDebounceMs,
+      maxExpectMs: testMaxExpectMs,
       onFlush: (groupKey, items) => flushes.push({ groupKey, items }),
     });
 
@@ -36,6 +39,7 @@ describe('createMediaGroupCollector — debounced batching', () => {
     const flushes: number[][] = [];
     const collector = createMediaGroupCollector<number>({
       debounceMs: testDebounceMs,
+      maxExpectMs: testMaxExpectMs,
       onFlush: (_groupKey, items) => flushes.push(items),
     });
 
@@ -55,6 +59,7 @@ describe('createMediaGroupCollector — debounced batching', () => {
     const flushes: Array<{ groupKey: string; items: number[] }> = [];
     const collector = createMediaGroupCollector<number>({
       debounceMs: testDebounceMs,
+      maxExpectMs: testMaxExpectMs,
       onFlush: (groupKey, items) => flushes.push({ groupKey, items }),
     });
 
@@ -75,6 +80,7 @@ describe('createMediaGroupCollector — debounced batching', () => {
     const flushes: number[][] = [];
     const collector = createMediaGroupCollector<number>({
       debounceMs: testDebounceMs,
+      maxExpectMs: testMaxExpectMs,
       onFlush: (_groupKey, items) => flushes.push(items),
     });
 
@@ -87,10 +93,85 @@ describe('createMediaGroupCollector — debounced batching', () => {
   });
 });
 
+describe('createMediaGroupCollector — an item on its way holds its group open (TGC-113)', () => {
+  function createCollector(testContext: TestContext) {
+    testContext.mock.timers.enable({ apis: ['setTimeout'] });
+    const flushes: number[][] = [];
+    const collector = createMediaGroupCollector<number>({
+      debounceMs: testDebounceMs,
+      maxExpectMs: testMaxExpectMs,
+      onFlush: (_groupKey, items) => flushes.push(items),
+    });
+    return { collector, flushes, tick: (ms: number) => testContext.mock.timers.tick(ms) };
+  }
+
+  it('items that each take longer than the quiet period, one after another, are one batch', (testContext) => {
+    const { collector, flushes, tick } = createCollector(testContext);
+    for (const item of [1, 2, 3]) {
+      const stopExpecting = collector.expectItem('g');
+      tick(testDebounceMs * 5);
+      collector.collect('g', item);
+      stopExpecting();
+      tick(testDebounceMs * 0.6);
+    }
+    assert.deepEqual(flushes, []);
+    tick(testDebounceMs);
+    assert.deepEqual(flushes, [[1, 2, 3]]);
+    assert.equal(collector.size, 0);
+  });
+
+  it('items on their way at the same time: the group settles after the last of them', (testContext) => {
+    const { collector, flushes, tick } = createCollector(testContext);
+    const stopExpectingFirst = collector.expectItem('g');
+    const stopExpectingSecond = collector.expectItem('g');
+    collector.collect('g', 2);
+    stopExpectingSecond();
+    stopExpectingSecond();
+    tick(testDebounceMs * 5);
+    assert.deepEqual(flushes, [], 'the first one is still on its way, however often the second one says it is there');
+    collector.collect('g', 1);
+    stopExpectingFirst();
+    tick(testDebounceMs);
+    assert.deepEqual(flushes, [[2, 1]]);
+  });
+
+  it('an item that failed no longer holds the group: the rest goes', (testContext) => {
+    const { collector, flushes, tick } = createCollector(testContext);
+    collector.collect('g', 1);
+    const stopExpecting = collector.expectItem('g');
+    tick(testDebounceMs * 5);
+    assert.equal(collector.checkShouldAnnounceOnce('g'), true);
+    stopExpecting();
+    tick(testDebounceMs);
+    assert.deepEqual(flushes, [[1]]);
+  });
+
+  it('an item that never comes holds the group up to the limit; one that comes after it is a batch of its own, not lost', (testContext) => {
+    const { collector, flushes, tick } = createCollector(testContext);
+    collector.collect('g', 1);
+    const stopExpecting = collector.expectItem('g');
+    tick(testMaxExpectMs - 1);
+    assert.deepEqual(flushes, []);
+    tick(1);
+    tick(testDebounceMs);
+    assert.deepEqual(flushes, [[1]], 'the album goes without it');
+    collector.collect('g', 2);
+    const stopExpectingThird = collector.expectItem('g');
+    stopExpecting();
+    tick(testDebounceMs * 5);
+    assert.deepEqual(flushes, [[1]], 'the late item\'s end is not taken for the third one\'s');
+    collector.collect('g', 3);
+    stopExpectingThird();
+    tick(testDebounceMs);
+    assert.deepEqual(flushes, [[1], [2, 3]]);
+  });
+});
+
 describe('createMediaGroupCollector — per-group one-shot announcement', () => {
   it('returns true once, then false until the group flushes', async () => {
     const collector = createMediaGroupCollector<number>({
       debounceMs: testDebounceMs,
+      maxExpectMs: testMaxExpectMs,
       onFlush: () => {},
     });
 
@@ -109,6 +190,7 @@ describe('createMediaGroupCollector — per-group one-shot announcement', () => 
   it('tracks the announcement guard independently per group', () => {
     const collector = createMediaGroupCollector<number>({
       debounceMs: testDebounceMs,
+      maxExpectMs: testMaxExpectMs,
       onFlush: () => {},
     });
 
@@ -121,6 +203,7 @@ describe('createMediaGroupCollector — per-group one-shot announcement', () => 
   it('clears the guard after a flush carrying real items', async () => {
     const collector = createMediaGroupCollector<number>({
       debounceMs: testDebounceMs,
+      maxExpectMs: testMaxExpectMs,
       onFlush: () => {},
     });
 

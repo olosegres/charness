@@ -17,6 +17,7 @@
  *   → `/schedule <text>` to it: the line too; a bare `/schedule`, which carries no words, gets the reason alone (TGC-99)
  *   → an album of three photos to one that fails to start once and would start for the second photo: the line once, and no photo reaches
  *     the agent, since the person is told to send the album again (TGC-99)
+ *   → an album whose photos download slower than the pause that ends an album: OpenCode gets it as one message, with its caption (TGC-113)
  *   → `/quit` during the limit wait, with the message a request: nothing reads it any more, and the person is told
  *   → no other account: nothing is sent while the topic waits for the reset, nor by a restart; the resume takes the message along
  *
@@ -29,6 +30,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { enDict } from '../i18n/en';
 import { assertOnceSaved, listBridgePrompts, openLimitsBoard, readPersistedState, restartCharnessWithState, type PersistedState } from './e2e/fallbackFlowKit';
 import { readJsonLines, writeFakeClaudeLauncher } from './e2e/isolatedCharness';
@@ -44,6 +46,7 @@ const ownBrokenTopic = { threadId: 225, folder: 'ocv2-held-own-broken' };
 const typedBrokenTopic = { threadId: 229, folder: 'ocv2-held-typed-broken' };
 const sleepBrokenTopic = { threadId: 231, folder: 'ocv2-held-sleep-broken' };
 const albumTopic = { threadId: 233, folder: 'ocv2-held-album' };
+const slowAlbumTopic = { threadId: 235, folder: 'ocv2-held-slow-album' };
 const limitBrokenTopic = { threadId: 227, folder: 'ocv2-held-limit-broken' };
 const quitTopic = { threadId: 223, folder: 'ocv2-held-quit' };
 const waitTopic = { threadId: 219, folder: 'ocv2-held-wait' };
@@ -54,13 +57,15 @@ const nextRung: FallbackChainEntry = { backend: 'opencode', providerId: nextMode
 const usedUpQuota: FakeTurnError = { type: 'provider.quota', message: 'You exceeded your current quota.', status: 429 };
 const quotaResetMs = 2 * 60 * 60 * 1000;
 const claudeStartTimeoutMs = 60 * 1000;
+/** Longer than the 2 s without a new photo that end an album. */
+const slowDownloadMs = 3 * 1000;
 const continueNudge = enDict['apiRetry.continueNudge'];
 const claudeNotStartedText = enDict['agent.start_failed'].replace('{label}', 'Claude Code (stream)').replace('{error}', '').trim();
 const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
 const notTakenByStartLine = enDict['agent.queued_prompt_dropped'].replace('{label}', 'Claude Code (stream)');
 const flow = new OpenCodeV2Flow({
   prefix: 'charness-ocv2held-',
-  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, albumTopic, limitBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
+  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, albumTopic, slowAlbumTopic, limitBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
   models: [usedUpModel, nextModel],
 });
 
@@ -339,6 +344,34 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     assert.equal(driver.listMessages().filter((message) => message.text.includes(notTakenByStartLine)).length, 1, 'the person is told once');
     assert.deepEqual(readAlbumPrompts('ALBUM-1').map((prompt) => prompt.text), [], 'nothing of the refused album is handed over');
     assert.ok(readAlbumPrompts('ALBUM-2')[0].text.includes('3 files'), 'a whole album is');
+  });
+
+  it('an album whose photos download slower than the pause that ends an album: OpenCode gets it as one message, with its caption', async () => {
+    const driver = flow.createDriver(slowAlbumTopic.threadId);
+    await driver.sendAndAwaitReply(`/bind ${slowAlbumTopic.folder}`, `Bound to \`${slowAlbumTopic.folder}\``);
+    await driver.sendAndAwaitReply('/opencode', 'ready in');
+    const promptsBefore = flow.listPrompts().length;
+    let release = flow.fakeTelegram.holdFileDownloads();
+    try {
+      for (const index of [1, 2, 3]) {
+        const fileId = `album-slow-${index}`;
+        flow.fakeTelegram.registerFile(fileId, Buffer.alloc(64, index));
+        flow.fakeTelegram.pushOperatorFile(slowAlbumTopic.threadId, 'photo', fileId, { mediaGroupId: 'album-slow', ...(index === 1 ? { caption: 'ALBUM-3 the three screens' } : {}) });
+      }
+      // A topic's messages are handled one by one, so its photos are downloaded one by one.
+      for (const index of [1, 2, 3]) {
+        await flow.waitFor(`the download of photo ${index}`, () => flow.fakeTelegram.getHeldFileDownloadCount() === 1);
+        await delay(slowDownloadMs);
+        release();
+        release = flow.fakeTelegram.holdFileDownloads();
+      }
+    } finally {
+      release();
+    }
+    await flow.waitFor('the last photo to reach the agent', () => flow.listPrompts().some((prompt) => prompt.text.includes('unique-album-slow-3')));
+    const prompts = flow.listPrompts().slice(promptsBefore).map((prompt) => prompt.text);
+    assert.equal(prompts.length, 1, `one message: ${prompts.join(' | ')}`);
+    assert.ok(prompts[0].includes('3 files') && prompts[0].split('ALBUM-3').length === 2, `all of it, with the caption once: ${prompts[0]}`);
   });
 
   it('the limit\'s move to a Claude that does not start: told once too', async () => {

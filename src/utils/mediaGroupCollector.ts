@@ -10,6 +10,10 @@
  * settles (no new item for `debounceMs`) the `onFlush` callback fires ONCE with
  * the group's items in arrival order.
  *
+ * An item is collected once its file is downloaded, and a download may take longer than the quiet period: a group whose item is still
+ * on its way ({@link MediaGroupCollector.expectItem}) does not settle, or a slow album would reach the agent in pieces (TGC-113).
+ * A file that never arrives holds its group for `maxExpectMs` at most.
+ *
  * It also owns the per-group HINT DEDUPE ({@link MediaGroupCollector.checkShouldAnnounceOnce}):
  * a small set keyed by the same group key so a gating reply (no agent / unbound)
  * or a download-error reply is emitted only once per album. Entries are dropped
@@ -30,7 +34,10 @@ const maxConcurrentGroups = 256;
 
 interface GroupState<TItem> {
   items: TItem[];
-  timer: ReturnType<typeof setTimeout>;
+  /** The running debounce; `null` while an expected item holds the group open. */
+  timer: ReturnType<typeof setTimeout> | null;
+  /** How many items are on their way. */
+  expectedCount: number;
   /** Whether the one-shot per-group announcement has already been claimed. */
   isAnnounced: boolean;
 }
@@ -38,9 +45,16 @@ interface GroupState<TItem> {
 export interface MediaGroupCollector<TItem> {
   /**
    * Append an item to its group and (re)arm the group's debounce timer. The
-   * group flushes `debounceMs` after the LAST collected item.
+   * group flushes `debounceMs` after the LAST collected item, and never while
+   * another one is expected.
    */
   collect(groupKey: string, item: TItem): void;
+  /**
+   * Keep the group open for an item that is on its way. The caller runs the returned function once the item is collected or has
+   * failed; the debounce starts then. After `maxExpectMs` the group stops waiting by itself, and an item collected later than that
+   * opens a group of its own.
+   */
+  expectItem(groupKey: string): () => void;
   /**
    * One-shot guard for per-group side effects (gating hints, dedup'd error
    * replies). Returns `true` the FIRST time it is called for a still-open group
@@ -56,6 +70,8 @@ export interface MediaGroupCollector<TItem> {
 export interface MediaGroupCollectorOptions<TItem> {
   /** Quiet period after the last item before a group flushes. */
   debounceMs: number;
+  /** The most a group waits for one expected item. */
+  maxExpectMs: number;
   /** Invoked once per settled group with its items in arrival order. */
   onFlush: (groupKey: string, items: TItem[]) => void;
 }
@@ -68,24 +84,35 @@ export interface MediaGroupCollectorOptions<TItem> {
 export function createMediaGroupCollector<TItem>(
   options: MediaGroupCollectorOptions<TItem>,
 ): MediaGroupCollector<TItem> {
-  const { debounceMs, onFlush } = options;
+  const { debounceMs, maxExpectMs, onFlush } = options;
   const groups = new Map<string, GroupState<TItem>>();
 
   function flush(groupKey: string): void {
     const group = groups.get(groupKey);
     if (!group) return;
-    clearTimeout(group.timer);
+    stopTimer(group);
     groups.delete(groupKey);
     // Flush even an item-less group (it may exist only to hold a claimed hint);
     // an empty array is a harmless no-op for the typical onFlush.
     onFlush(groupKey, group.items);
   }
 
-  function armTimer(groupKey: string): ReturnType<typeof setTimeout> {
-    const timer = setTimeout(() => flush(groupKey), debounceMs);
+  function startTimer(run: () => void, delayMs: number): ReturnType<typeof setTimeout> {
+    const timer = setTimeout(run, delayMs);
     // Don't let a pending album timer keep the process alive on shutdown.
     if (typeof timer.unref === 'function') timer.unref();
     return timer;
+  }
+
+  function stopTimer(group: GroupState<TItem>): void {
+    if (group.timer !== null) clearTimeout(group.timer);
+    group.timer = null;
+  }
+
+  /** (Re)start the group's quiet period, unless an item is still on its way. */
+  function armDebounce(groupKey: string, group: GroupState<TItem>): void {
+    stopTimer(group);
+    if (group.expectedCount === 0) group.timer = startTimer(() => flush(groupKey), debounceMs);
   }
 
   function ensureGroup(groupKey: string): GroupState<TItem> {
@@ -96,8 +123,9 @@ export function createMediaGroupCollector<TItem>(
       const oldestKey = groups.keys().next().value;
       if (oldestKey !== undefined) flush(oldestKey);
     }
-    const created: GroupState<TItem> = { items: [], timer: armTimer(groupKey), isAnnounced: false };
+    const created: GroupState<TItem> = { items: [], timer: null, expectedCount: 0, isAnnounced: false };
     groups.set(groupKey, created);
+    armDebounce(groupKey, created);
     return created;
   }
 
@@ -105,8 +133,23 @@ export function createMediaGroupCollector<TItem>(
     collect(groupKey, item) {
       const group = ensureGroup(groupKey);
       group.items.push(item);
-      clearTimeout(group.timer);
-      group.timer = armTimer(groupKey);
+      armDebounce(groupKey, group);
+    },
+    expectItem(groupKey) {
+      const group = ensureGroup(groupKey);
+      group.expectedCount += 1;
+      stopTimer(group);
+      let isExpected = true;
+      const stopExpecting = (): void => {
+        if (!isExpected) return;
+        isExpected = false;
+        clearTimeout(limit);
+        group.expectedCount -= 1;
+        // The group may be gone already (its slot was reclaimed), and its key may name a newer one.
+        if (groups.get(groupKey) === group) armDebounce(groupKey, group);
+      };
+      const limit = startTimer(stopExpecting, maxExpectMs);
+      return stopExpecting;
     },
     checkShouldAnnounceOnce(groupKey) {
       const group = ensureGroup(groupKey);

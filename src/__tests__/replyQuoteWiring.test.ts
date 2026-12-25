@@ -156,7 +156,7 @@ test('a single file sent as a reply carries the quote into its announcement', ()
 });
 
 test('an album sent as a reply carries the quote: each member records it, the flush folds the first', () => {
-  assert.match(getFunctionBody('handleAlbumFile'), /messageContext:\s*await\s+getMessageContext\(\s*key\s*,\s*ctx\.message\s*\)/);
+  assert.match(getFunctionBody('handleAlbumFile'), /const\s+messageContext\s*=\s*await\s+getMessageContext\(\s*key\s*,\s*ctx\.message\s*\);\s*albumCollector\.collect\([^;]*\bmessageContext,/);
   const flush = getSourceSlice('const albumCollector = ', 'function buildAlbumGroupKey(');
   assert.match(flush, /const\s+messageContext\s*=\s*orderedItems\.find\(\(item\)\s*=>\s*item\.messageContext\)\?\.messageContext/);
   assert.match(flush, /deliverPromptByState\(\s*key\s*,\s*promptText\s*,\s*\{[^}]*\}\s*,\s*undefined\s*,\s*messageContext\s*\)/);

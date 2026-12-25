@@ -5805,6 +5805,12 @@ const FILE_DOWNLOAD_CAP_MB = Math.floor(telegramFileDownloadCapBytes / (1024 * 1
  */
 const ALBUM_DEBOUNCE_MS = 2_000;
 
+/**
+ * The most an album waits for the download of one of its files. A download with nothing coming gives up by itself after about a minute,
+ * retries included; this is for one that crawls on: at 20 MB, the most a bot may download, it allows some 70 KB/s.
+ */
+const albumFileWaitLimitMs = 5 * 60 * 1000;
+
 /** How long an album's gate answer is kept after an item last used it: far longer than one item's download, retries included, takes. */
 const albumGateAnswerKeepMs = 10 * 60 * 1000;
 
@@ -14463,6 +14469,7 @@ interface AlbumCollectorItem {
  */
 const albumCollector = createMediaGroupCollector<AlbumCollectorItem>({
   debounceMs: ALBUM_DEBOUNCE_MS,
+  maxExpectMs: albumFileWaitLimitMs,
   onFlush: (groupKey, items) => {
     const { key } = parseAlbumGroupKey(groupKey);
     void withThreadLocale(key, async () => {
@@ -14510,9 +14517,9 @@ function parseAlbumGroupKey(groupKey: string): { key: SessionKey } {
  * `media_group_id`). The gate decides once for the whole album
  * ({@link albumIntakeGate}); the download happens per item, its error reply
  * deduped to once per album via the collector's one-shot guard, and only the
- * COMBINED prompt is debounced (the flush in {@link albumCollector}). A
- * successful download is buffered into the collector; a failed one still lets
- * the album flush announce the rest.
+ * COMBINED prompt is debounced (the flush in {@link albumCollector}), never
+ * while an item is still downloading. A successful download is buffered into
+ * the collector; a failed one still lets the album flush announce the rest.
  */
 async function handleAlbumFile(
   ctx: NarrowedContext<Context, Update.MessageUpdate>,
@@ -14535,20 +14542,27 @@ async function handleAlbumFile(
   });
   if (!isLetIn) return;
 
-  const savedPath = await downloadIncomingFile(ctx, key, meta, async (text) => {
-    if (albumCollector.checkShouldAnnounceOnce(groupKey)) {
-      await replyToThread(key, text);
-    }
-  });
-  if (savedPath === null) return; // Error already deduped; let the rest flush.
+  // The album waits for this file: one that downloads slower than the debounce would otherwise be left out of it (TGC-113).
+  const stopExpectingFile = albumCollector.expectItem(groupKey);
+  try {
+    const savedPath = await downloadIncomingFile(ctx, key, meta, async (text) => {
+      if (albumCollector.checkShouldAnnounceOnce(groupKey)) {
+        await replyToThread(key, text);
+      }
+    });
+    if (savedPath === null) return; // Error already deduped; let the rest flush.
 
-  albumCollector.collect(groupKey, {
-    messageId: ctx.message.message_id,
-    albumFile: { kind: meta.kind, savedPath, fileSize: meta.fileSize },
-    caption: meta.caption,
-    messageContext: await getMessageContext(key, ctx.message),
-    requesterId: getTopicRequesterId(ctx.from),
-  });
+    const messageContext = await getMessageContext(key, ctx.message);
+    albumCollector.collect(groupKey, {
+      messageId: ctx.message.message_id,
+      albumFile: { kind: meta.kind, savedPath, fileSize: meta.fileSize },
+      caption: meta.caption,
+      messageContext,
+      requesterId: getTopicRequesterId(ctx.from),
+    });
+  } finally {
+    stopExpectingFile();
+  }
 }
 
 async function handleIncomingFile(

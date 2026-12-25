@@ -202,7 +202,7 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   first (`repliedImageFetch.ts`, through the intake's own download `saveTelegramFileToThread` with a shorter deadline — 8 s, one
   retry): the agent gets the image the way a photo sent to it arrives, by its saved path. ONE fetch per replied file at a time —
   the items of an album sent as a reply, or a voice job and the next typed reply, share it — and a failure is remembered for a
-  minute, so an album's other items go on at once instead of each waiting (which split the album past its debounce). A failed
+  minute, so an album's other items go on at once instead of each waiting. A failed
   fetch never drops the message: the quote says `could not be downloaded` (`SavedFileLookup` `isFetchFailed`). The text and talker
   handlers read the context BEFORE choosing a route (the route is read on the state after the wait); the voice handler starts the
   read (its failure caught at creation) and the job awaits it after recognition, inside its own error reporting. Every file the
@@ -213,6 +213,9 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   sends (`recordSentMediaGroup`, from `sendMediaGroup`'s answer) and every album item sent to it (before the intake gate). An
   album it never recorded reads as a lone photo. The intake gate itself answers once per album (`utils/albumIntakeGate.ts`): its first
   item may wake a sleeping conversation, and when that fails the whole album is refused, never handed over without that item.
+  An album is handed over once no new item came for 2 s and none is still downloading (`utils/mediaGroupCollector.ts` `expectItem`): a topic's
+  updates run one by one, so its files download one after another, and a slow one used to split the album. One file holds it for 5 minutes at
+  most; what arrives after that is handed over as a prompt of its own.
 - **Message context** (`inbound.ts` `getTelegramMessageContext`, folded by `utils/messageContext.ts`): ONE reader
   turns how a message arrived into the block that leads its prompt — the reply quote (`[Replying to an earlier
   message · from: …]`, `utils/replyQuote.ts`), then, for a FORWARDED message (`forward_origin`: user, hidden user, chat or
