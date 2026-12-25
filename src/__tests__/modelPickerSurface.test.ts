@@ -484,6 +484,9 @@ describe('Telegram command menu', () => {
   });
 
   it('every menu entry carries a non-empty description', () => {
-    for (const entry of COMMANDS_MENU) assert.ok(entry.description.trim().length > 0, entry.command);
+    for (const entry of COMMANDS_MENU) {
+      assert.ok(entry.description.trim().length > 0, entry.command);
+      assert.ok(!entry.description.includes('WORK_ROOT'), `/${entry.command} names a variable`);
+    }
   });
 });

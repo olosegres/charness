@@ -12,6 +12,8 @@ import { buildSessionList } from '../utils/sessionListPlan';
 
 const now = Date.UTC(2026, 0, 15, 12);
 const minuteMs = 60 * 1000;
+/** The longest title the text shows; with ten conversations a longer one would make the message fill a phone. */
+const lineTitleMaxChars = 40;
 /** What a phone's screen (390 px wide) shows of a button before cutting it. */
 const phoneButtonMaxChars = 36;
 
@@ -38,7 +40,7 @@ test('a long title fits a phone\'s button and says that it goes on; the list sho
   const list = buildSessionList([createSession(title, 0)], 'Claude Code', now, t);
   assert.ok([...list.buttons[0].text].length <= phoneButtonMaxChars, list.buttons[0].text);
   assert.match(list.buttons[0].text, /^1\. Посмотри проекты.*…$/);
-  assert.match(list.text, /^1\. Посмотри проекты и скажи, какие .*… \(just now\)$/m);
+  assert.equal(list.text.split('\n')[1], `1. ${title.slice(0, lineTitleMaxChars - 1)}… (just now)`);
 });
 
 test('the times are in the topic\'s language', () => {

@@ -8166,7 +8166,7 @@ command('start', async (_ctx, key) => {
   await replyToThread(
     key,
     'AI Agent Bot (multi-thread)\n\n' +
-      `WORK_ROOT: ${ENV.workRoot}\n\n` +
+      `Root folder: ${ENV.workRoot}\n\n` +
       `Available agents:\n${list}\n\n` +
       '/claude /opencode — start an agent in this thread\n' +
       '/sessions — previous sessions\n' +
@@ -17948,7 +17948,7 @@ export const COMMANDS_MENU = [
   { command: 'doctor', description: '🔍 Self-diagnostics' },
   { command: 'bind', description: '📁 Bind thread to a subfolder' },
   { command: 'topic', description: '🧵 New topic on a folder (name, then folder)' },
-  { command: 'ls', description: '📂 List WORK_ROOT subfolders' },
+  { command: 'ls', description: '📂 List folders in the root folder' },
   { command: 'list', description: '🧵 List all bound threads' },
   { command: 'mcp', description: '🔌 List active MCP servers' },
   { command: 'claude', description: '▶️ Start Claude Code' },

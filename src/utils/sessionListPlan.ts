@@ -9,9 +9,9 @@ import { formatAgo } from './updateScreenPlan';
  * title, so that it fits a phone and two titles that start alike stay apart.
  */
 
-/** A longer title is cut, on the button and in the text alike; the text wraps, so it holds more. */
+/** A longer title is cut: on the button to fit a phone's width, in the text so that ten conversations still fit its screen. */
 const buttonTitleMaxChars = 32;
-const lineTitleMaxChars = 80;
+const lineTitleMaxChars = 40;
 
 /** The button of the conversation at a position in the list; `bot.ts` handles `resume_<index>`. */
 const resumeCallbackPrefix = 'resume_';

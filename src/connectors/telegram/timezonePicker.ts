@@ -10,13 +10,14 @@
  * index and a page number does not reliably fit Telegram's 64-BYTE
  * `callback_data` cap, and a truncated id resolves to the wrong zone silently.
  *
- * Kept pure (no `t()`, no bot state) so the `✓` placement, the pagination
- * clamping and the codec round-trip are unit-testable without a Telegram
- * surface. Header TEXT is the caller's job — it is localized, the keyboard is
- * not.
+ * Kept free of bot state so the `✓` placement, the pagination clamping and the
+ * codec round-trip are unit-testable without a Telegram surface. The buttons are
+ * in the topic's language, the names of regions and zones are IANA's; the header
+ * text is the caller's job.
  */
 import { Markup } from 'telegraf';
 
+import { t } from '../../i18n';
 import { paginateList } from '../../utils/paginateList';
 import { getTimezoneRegion, getTimezonesForRegion, listTimezoneRegions } from '../../utils/timezone';
 
@@ -93,16 +94,12 @@ function getSelectionLabel(label: string, isCurrent: boolean): string {
 
 /**
  * @description Build the level-1 region keyboard, two regions per row, plus a
- * full-width `🌐 Auto (host zone)` reset row.
+ * full-width «Auto (host zone)» reset row.
  *
  * The `✓` marks the region CONTAINING the current zone (so the operator can see
  * where they are without opening a page), or the Auto row when nothing is
  * stored. A fixed-offset zone (`+04:00`) belongs to no region, so no region is
  * marked — that is honest rather than arbitrarily highlighting one.
- *
- * `🌐 Auto (host zone)` is a fixed glyph+word rather than a translated string,
- * mirroring the `/language` picker's Auto row: recognisable across locales and
- * one less per-locale key to keep in parity.
  */
 export function buildTimezoneRegionPicker(currentZone: string | null) {
   const regions = listTimezoneRegions();
@@ -126,7 +123,7 @@ export function buildTimezoneRegionPicker(currentZone: string | null) {
 
   rows.push([
     Markup.button.callback(
-      getSelectionLabel('🌐 Auto (host zone)', currentZone === null),
+      getSelectionLabel(t('timezone.autoButtonLabel'), currentZone === null),
       timezoneAutoCallback,
     ),
   ]);
@@ -177,13 +174,13 @@ export function buildTimezoneZonePicker(
   const navigationRow = [];
   if (currentPage > 0) {
     navigationRow.push(
-      Markup.button.callback('‹ Prev', buildRegionPageCallback(regionIndex, currentPage - 1)),
+      Markup.button.callback(t('timezone.previousButtonLabel'), buildRegionPageCallback(regionIndex, currentPage - 1)),
     );
   }
-  navigationRow.push(Markup.button.callback('⬅ Regions', timezonePickerBackCallback));
+  navigationRow.push(Markup.button.callback(t('timezone.regionsButtonLabel'), timezonePickerBackCallback));
   if (currentPage < totalPages - 1) {
     navigationRow.push(
-      Markup.button.callback('Next ›', buildRegionPageCallback(regionIndex, currentPage + 1)),
+      Markup.button.callback(t('timezone.nextButtonLabel'), buildRegionPageCallback(regionIndex, currentPage + 1)),
     );
   }
   rows.push(navigationRow);

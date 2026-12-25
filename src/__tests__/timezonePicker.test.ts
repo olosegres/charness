@@ -24,6 +24,7 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import { runWithLocale } from '../i18n';
 import { checkIsCallbackDataWithinLimit } from '../utils/modelPickerPlan';
 import { getTimezonesForRegion, listTimezoneRegions } from '../utils/timezone';
 import {
@@ -161,6 +162,19 @@ test('the first and last pages drop the navigation arrow they cannot use', () =>
   assert.ok(last);
   const lastNavigation = (last.keyboard.reply_markup.inline_keyboard as RenderedButton[][]).at(-1);
   assert.deepEqual(lastNavigation?.map((button) => button.text), ['‹ Prev', '⬅ Regions']);
+});
+
+test('the buttons speak the topic\'s language; the names of regions and zones stay as the time zone database has them', () => {
+  const regionIndex = listTimezoneRegions().indexOf('Europe');
+  runWithLocale('ru', () => {
+    const regionButtons = getButtons(buildTimezoneRegionPicker('Europe/Moscow'));
+    assert.equal(regionButtons.at(-1)?.text, '🌐 Авто (зона хоста)');
+    assert.ok(regionButtons.some((button) => button.text === '✓ Europe'));
+    const middle = buildTimezoneZonePicker(regionIndex, 1, null);
+    assert.ok(middle);
+    const navigation = (middle.keyboard.reply_markup.inline_keyboard as RenderedButton[][]).at(-1);
+    assert.deepEqual(navigation?.map((button) => button.text), ['‹ Назад', '⬅ Регионы', 'Вперёд ›']);
+  });
 });
 
 test('a stale page is clamped to the last real page instead of rendering nothing', () => {

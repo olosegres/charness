@@ -684,11 +684,11 @@ test('General and bound help render as legacy Markdown with literal command name
   }
 });
 
-test('General\'s help says «the root folder», never the name of a variable, and that /status shows General\'s agent too — in every locale', () => {
+test('the bot says «the root folder», never the name of a variable, and General\'s help says that /status shows General\'s agent too — in every locale', () => {
   for (const locale of localeCodes) {
-    for (const code of ['help.general', 'help.thread_unbound', 'bind.outside_root']) {
-      assert.ok(!getKeyInLang(locale, code)?.includes('WORK_ROOT'), `${code} in ${locale} names WORK_ROOT`);
-    }
+    // `/doctor` lists the instance's settings: there it is the setting's name.
+    const naming = Object.keys(enDict).filter((code) => code !== 'doctor.workroot_subdirs' && getKeyInLang(locale, code)?.includes('WORK_ROOT'));
+    assert.deepEqual(naming, [], locale);
     const statusLine = getKeyInLang(locale, 'help.general')?.split('\n').find((line) => line.startsWith('/status '));
     assert.ok(statusLine?.includes('General'), `${locale}: ${statusLine}`);
   }
@@ -708,7 +708,7 @@ test('no English word stands in for a translated one: effort, API key, the folde
       assert.doesNotMatch(getKeyInLang(locale, code) ?? '', locale === 'de' ? /API key/ : /API[ -]key/, `${code} in ${locale}`);
     }
     for (const code of Object.keys(enDict)) assert.ok(!getKeyInLang(locale, code)?.includes('<subdir>'), `${code} in ${locale} says <subdir>`);
-    for (const code of ['help.general', 'bind.outside_root', 'binding.welcome.resumeButtonLabel']) {
+    for (const code of ['help.general', 'bind.outside_root', 'binding.welcome.resumeButtonLabel', 'timezone.autoButtonLabel', 'timezone.regionsButtonLabel', 'timezone.previousButtonLabel', 'timezone.nextButtonLabel']) {
       assert.notEqual(getKeyInLang(locale, code), getKeyInLang('en', code), `${code} in ${locale}`);
     }
   }
@@ -1230,6 +1230,11 @@ test('startup readiness status keys exist in every locale', () => {
   ]) {
     assert.ok(checkKeyInAllLangs(code), `${code} missing in some locale`);
   }
+});
+
+test('the line under /sessions puts the comma Russian and Ukrainian need before «чтобы» / «щоб»', () => {
+  assert.equal(runWithLocale('ru', () => t('session.list_footer', { numbers: '1' })), 'Отправьте 1, чтобы возобновить · 0 для выхода');
+  assert.equal(runWithLocale('uk', () => t('session.list_footer', { numbers: '1–3' })), 'Надішли 1–3, щоб відновити · 0 для виходу');
 });
 
 test('a bot with no folder bound yet points at both ways to start: an agent in General, or a topic of its own', () => {
