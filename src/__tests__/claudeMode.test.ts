@@ -110,6 +110,16 @@ describe('claudeMode: the Claude Code mode of a topic and of all topics', () => 
     assert.equal(claudeMode.getStartBackend(chosen, json), json);
   });
 
+  it('General\'s own agent keeps the mode an older state left it until the next pick in General', async () => {
+    const general = harness.generalKey;
+    await harness.state.setTopicChoice(general, 'claudeMode', tmux);
+    await harness.asGeneral(async () => assert.equal(claudeMode.getStartBackend(general, json), tmux));
+    assert.equal(claudeMode.getStartBackend(createTopic(json), json), json, 'no topic takes it');
+
+    await pickForAllTopics(perTurn);
+    await harness.asGeneral(async () => assert.equal(claudeMode.getStartBackend(general, tmux), perTurn));
+  });
+
   it('a per-turn pick the conversation is too old for chooses nothing', async () => {
     const tooOld = createTopic(json);
     oldCliTopics.add(keyToString(tooOld));

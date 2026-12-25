@@ -73,12 +73,12 @@ export function createClaudeMode(ports: ClaudeModePorts) {
 
   /**
    * @description The Claude backend a start or a wake of the topic takes, when `adapterName` is what it ran: its own
-   * choice, else General's. A conversation too old for General's per-turn mode keeps the one it has. Anything that is
+   * choice, else General's. General's own agent keeps what an older state left it until the next pick there. A conversation too old for General's per-turn mode keeps the one it has. Anything that is
    * not a Claude backend of a Telegram topic is left as it is.
    */
   function getStartBackend(key: SessionKey, adapterName: string): string {
     if (!checkIsTelegramKey(key) || !checkIsClaudeBackend(adapterName)) return adapterName;
-    const own = checkIsGeneral(key) ? undefined : getState().getTopicChoices(key).claudeMode;
+    const own = getState().getTopicChoices(key).claudeMode;
     if (own !== undefined) return own;
     const general = getGeneralBackend();
     return general === claudePerTurnAdapterName && getPerTurnRefusal(key) !== null ? adapterName : general;
