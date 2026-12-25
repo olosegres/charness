@@ -4093,7 +4093,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       this.takeUpBotCompaction(session);
       // What came for the conversation before it was back, ahead of what comes from here on.
       this.ownerlessEvents.settle();
-      void this.approveOpenPermissions(session);
+      void this.approveOpenPermissions(session).then((isRead) => { if (!isRead) this.scheduleOpenRequestsRead(); });
       if (shownPosition !== null) await this.tellMissedTexts(session, shownPosition);
 
       // History is only a fallback for context that predates this attachment.
@@ -4107,7 +4107,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       // path that auto-unsticks a wedged topic after a hot rebuild — passes it
       // false. Awaited so the buttons re-post before model resolution; it
       // never throws (best-effort inside).
-      await this.restoreOpenQuestion(session);
+      const questionOutcome = await this.restoreOpenQuestion(session);
+      if (questionOutcome === 'readFailed') this.scheduleOpenRequestsRead();
 
       // Post the short last-N-turn context block so a resume shows where the
       // conversation left off (parity with Claude — OpenCode has no flood, but
@@ -6527,8 +6528,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   }
 
   /**
-   * @description A question or a permission came whose topic the server did not tell: after a pause the server's own lists are read for every
-   * topic. They hold what is still open, so nothing that is over is shown; a server that does not answer them either is given up in the end.
+   * @description A question or a permission came whose topic the server did not tell, or a conversation was taken up and what is open in it
+   * could not be read: after a pause the server's own lists are read for every topic. They hold what is still open, so nothing
+   * that is over is shown; a server that does not answer them either is given up in the end.
    */
   private scheduleOpenRequestsRead(attempt = 1): void {
     if (this.openRequestsReadTimer !== null || attempt > openRequestsReadAttempts) return;

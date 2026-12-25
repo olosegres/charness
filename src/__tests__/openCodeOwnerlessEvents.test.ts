@@ -205,6 +205,22 @@ describe('an event of a session no topic is known to hold', () => {
     });
   }
 
+  for (const what of ['question', 'permission']) {
+    it(`is a ${what} asked before the bot was back, and the server did not say whose while the topic was taken up: it is asked again`, async (context) => {
+      context.mock.timers.enable({ apis: ['setTimeout'] });
+      parents.delete(childId);
+      if (what === 'question') openQuestions = [{ id: 'que_1', sessionID: childId, questions: [question] }];
+      else openPermissions = [{ id: 'per_1', sessionID: childId }];
+      void adapter.resumeSession(laterKey, folder, laterId, { isBotRestart: true });
+      await letTimePass(context.mock.timers, 20);
+      assert.deepEqual([getTold(), getReplies()], [[], []]);
+      parents.set(childId, laterId);
+      await letTimePass(context.mock.timers, 60);
+      assert.deepEqual(getTold(), what === 'question' ? ['2 question que_1'] : []);
+      assert.equal(getReplies().length, what === 'question' ? 0 : 1);
+    });
+  }
+
   it('is a question, and the server lists a permission of a session it does not have any more: the question is shown all the same', async (context) => {
     context.mock.timers.enable({ apis: ['setTimeout'] });
     holdTopic(firstKey, firstId);
