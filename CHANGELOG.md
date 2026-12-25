@@ -6,6 +6,8 @@
 
 **An album whose photos take long to download reaches the agent as one message again.** When a photo took more than two seconds to download, the agent got the album in pieces, started on the first photo and saw the caption with only one of them. Now the album waits until every file has been downloaded or has failed. One file can hold it up for five minutes at most; a file that arrives later is sent on its own. When a file of the album cannot be downloaded, for example because it is too big, the agent gets the other files with the caption even if the caption was on that file. An automatic update waits until the album is in, and if the bot is stopped or restarted before that, the topic says that the album did not reach the agent and asks you to send it again.
 
+**A file, photo or voice note whose download is cut off in the middle no longer blocks its topic until the bot restarts.** When the connection closed halfway, the bot waited for the rest forever, and every later message in that topic waited behind it. Now the download is tried again, and if it still fails, the topic says so and goes on.
+
 **A text you typed with `/claude` or `/opencode` is no longer lost without a word when its «Switch this topic…?» question has gone out of date.** If the bot restarted, or a newer question replaced the first one, before you tapped «Continue», the topic only said that the question was out of date. Now it also says that your message did not reach the agent, so you know to send it again.
 
 **A command run on a runner with `charness runners exec` no longer ends now and then with a stray «No such file or directory» line.** The line came from the runner's own helper and followed the command's exit marker.

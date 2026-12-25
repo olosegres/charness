@@ -129,6 +129,50 @@ test('gives up after exhausting retries and reports the last error', async () =>
   assert.equal(attempts, 3); // initial + 2 retries
 });
 
+/** Sends the head and half of the body it promised, then closes the connection. */
+const cutMidBody = (isLengthNamed: boolean, onAttempt: () => void) => (_req: http.IncomingMessage, res: http.ServerResponse) => {
+  onAttempt();
+  res.writeHead(200, isLengthNamed ? { 'content-length': '20' } : {});
+  res.write('half-a-bod', () => { setTimeout(() => res.socket?.end(), 50); });
+};
+
+// A download that never settles is the bug itself: each of these ends by its own limit instead of holding the file.
+for (const isLengthNamed of [true, false]) {
+  const bodyKind = isLengthNamed ? 'of a named length' : 'sent in chunks';
+  test(`a body ${bodyKind} cut in the middle is tried again, and the whole file is saved`, { timeout: 10_000 }, async () => {
+    let cutCount = 0;
+    handlers = [cutMidBody(isLengthNamed, () => { cutCount++; }), ok('the-whole-file')];
+    const dest = tmpPath();
+    await downloadFile(`${baseUrl}/f`, dest, { retries: 2, timeoutMs: 1_000 });
+    assert.equal(cutCount, 1);
+    assert.equal(await fsp.readFile(dest, 'utf-8'), 'the-whole-file');
+    await fsp.unlink(dest);
+  });
+}
+
+test('a body cut in the middle on every attempt fails the download, and the half that came is not left behind', { timeout: 10_000 }, async () => {
+  let cutCount = 0;
+  const cut = cutMidBody(true, () => { cutCount++; });
+  handlers = [cut, cut];
+  const dest = tmpPath();
+  await assert.rejects(
+    () => downloadFile(`${baseUrl}/f`, dest, { retries: 1, timeoutMs: 1_000 }),
+    (err: unknown) => err instanceof DownloadError && err.retryable && /cut/.test(err.message),
+  );
+  assert.equal(cutCount, 2);
+  await assert.rejects(() => fsp.stat(dest), { code: 'ENOENT' });
+});
+
+test('a body that stops coming in the middle, the connection still open, is a timeout and is tried again', { timeout: 10_000 }, async () => {
+  const errors: string[] = [];
+  handlers = [(_req, res) => { res.writeHead(200, { 'content-length': '20' }); res.write('half-a-bod'); }, ok('after-the-stall')];
+  const dest = tmpPath();
+  await downloadFile(`${baseUrl}/f`, dest, { retries: 1, timeoutMs: 300, onRetry: (_attempt, err) => { errors.push(err.message); } });
+  assert.deepEqual(errors, ['Download timed out after 300ms']);
+  assert.equal(await fsp.readFile(dest, 'utf-8'), 'after-the-stall');
+  await fsp.unlink(dest);
+});
+
 test('fires onRetry once per retry with increasing backoff', async () => {
   handlers = [
     (_req, res) => { res.statusCode = 500; res.end('x'); },

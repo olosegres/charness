@@ -298,6 +298,12 @@ export function downloadFileOnce(url: string, destPath: string, opts: DownloadOp
         return;
       }
 
+      // A connection that closes in the middle of the body is an error of the RESPONSE only: the request stays silent and `pipe`
+      // never ends the file, so without this the attempt never settled, and the topic it belongs to took no message until the
+      // bot restarted (TGC-119).
+      response.on('error', (err) => {
+        fail(new DownloadError('Download was cut in the middle', { retryable: true, cause: err }));
+      });
       response.pipe(file);
       file.on('finish', () => { file.close(() => resolve()); });
     });
