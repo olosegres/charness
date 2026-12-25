@@ -225,14 +225,21 @@ const usageLimitErrorTypes = new Set([
 /** V2 error types of a short hiccup the bot retries with a backoff. */
 const transientErrorTypes = new Set(['provider.rate-limit', 'provider.internal', 'provider.transport', 'provider.timeout']);
 
-/** V2 error types that a retry never fixes: the account must sign in again (or gain access). */
-const authErrorTypes = new Set(['provider.auth', 'provider.go-access']);
+/** V2's error type of a refused sign-in: of a model call the provider refused (with `status`), or of a failed renewal (without). */
+const signInErrorType = 'provider.auth';
+
+/**
+ * What a failed renewal of a sign-in says when the sign-in server could not be reached or could not answer (the words of the
+ * pinned binary's OpenAI sign-in; other providers may word it differently and then count as refused).
+ */
+const signInOutageRe = /Request failed: (?:408|429|5\d\d)\b|Operation timed out|\b(?:ECONN[A-Z]*|ENOTFOUND|EAI_AGAIN)\b|Unable to connect|fetch failed/;
 
 /**
  * @description The bot's class of a V2 structured error: by its `type` first; a generic type (`provider.error`, `provider.unknown`)
  * and one that is not the provider's (no `provider.` prefix) by its message through the shared classifier (`classifyAgentApiError`);
  * a refused request (`provider.invalid-request`) only for the two refusals the bot recovers: a history that ends on the model's
- * turn, a used-up prepaid balance.
+ * turn, a used-up prepaid balance. A renewal of the sign-in that failed for an outage is `transient`: nothing is wrong with the
+ * sign-in. No access to a plan (`provider.go-access`) is no lost sign-in: nothing fixes it.
  * A usage limit carries its reset from `retryAfterMs` (counted from `failedAt`) when the provider gave one. `null` = an error no
  * retry or wait fixes (a refused request, a content filter, any other `provider.*` type): the turn simply failed.
  */
@@ -241,7 +248,9 @@ export function classifyOpenCodeV2Error(error: OpenCodeV2StructuredError, failed
     return error.retryAfterMs === undefined ? { kind: 'usageLimit' } : { kind: 'usageLimit', resetAt: failedAt + error.retryAfterMs };
   }
   if (transientErrorTypes.has(error.type)) return { kind: 'transient' };
-  if (authErrorTypes.has(error.type)) return { kind: 'auth' };
+  if (error.type === signInErrorType) {
+    return error.status === undefined && signInOutageRe.test(error.message) ? { kind: 'transient' } : { kind: 'auth' };
+  }
   if (error.type === 'provider.error' || error.type === 'provider.unknown' || !error.type.startsWith('provider.')) {
     return classifyAgentApiError(error.message, failedAt);
   }

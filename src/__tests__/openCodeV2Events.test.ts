@@ -161,6 +161,34 @@ describe('the class of a structured error', () => {
     }
   });
 
+  test('a sign-in renewal that failed for an outage is transient: the sign-in itself is fine (TGC-96)', () => {
+    const outages = [
+      'Request failed: 408',
+      'Request failed: 429',
+      'Request failed: 500',
+      'Request failed: 503',
+      'Operation timed out',
+      'ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()',
+      'ECONNREFUSED: Unable to connect. Is the computer able to access the url?',
+      'getaddrinfo ENOTFOUND auth.example.test',
+      'getaddrinfo EAI_AGAIN auth.example.test',
+      'Unable to connect. Is the computer able to access the url?',
+      'TypeError: fetch failed',
+    ];
+    for (const message of outages) assert.deepEqual(classifyOpenCodeV2Error({ type: 'provider.auth', message }, at), { kind: 'transient' }, message);
+  });
+
+  test('a refused renewal, a refusal of the provider itself and words nobody knows ask for a sign-in; no access to the plan is not one (TGC-96)', () => {
+    for (const message of ['Request failed: 400', 'Request failed: 401', 'invalid_grant', 'Request failed: 4290', 'The sign-in is gone']) {
+      assert.deepEqual(classifyOpenCodeV2Error({ type: 'provider.auth', message }, at), { kind: 'auth' }, message);
+    }
+    for (const status of [401, 403]) {
+      // With a status it is the provider's own answer: never read as an outage, whatever it says.
+      assert.deepEqual(classifyOpenCodeV2Error({ type: 'provider.auth', message: 'Unable to connect', status }, at), { kind: 'auth' }, String(status));
+    }
+    assert.equal(classifyOpenCodeV2Error({ type: 'provider.go-access', message: 'Your plan has no access', status: 403 }, at), null);
+  });
+
   test('a hiccup is transient; a sign-in is auth; a refused request is nothing to retry', () => {
     for (const type of ['provider.rate-limit', 'provider.internal', 'provider.transport', 'provider.timeout']) {
       assert.deepEqual(classifyOpenCodeV2Error({ type, message: 'x', status: 503 }, at), { kind: 'transient' }, type);

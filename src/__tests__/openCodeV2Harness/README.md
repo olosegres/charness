@@ -48,6 +48,8 @@ No second harness: a piece of work that needs more extends this one.
 - `fakeSearchPlugin/` — a plugin with two web search providers that answer from the machine; used with
   `-opencode.websearch.*`, which switches the server's own off, so no search leaves it.
 - `slowPlugin/` — a plugin that takes 3 s to start: it makes a reload of the folder long enough to act in.
+- `fakeAccountPlugin/` — a plugin with the provider `fakeai`, signed in by OAuth at the loopback token endpoint named by
+  `FAKE_TOKEN_URL`: a test plants an expired sign-in (`POST /api/credential`) and has its renewal answered or refused.
 - `harnessLive.test.ts` — the harness's own proof: pin, text turn, tool turn, retried provider error, interrupt, restart, compaction,
   no call to a remote model, no process left, a `claude-agent` turn on the stand-in.
 - `serverLifecycle.test.ts`, `eventStream.test.ts` — failed starts, killed runs, broken connections, on stand-in binaries and
