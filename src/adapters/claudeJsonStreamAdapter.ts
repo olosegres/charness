@@ -2979,7 +2979,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    * `--resume <sessionId>` (the on-disk session persists, so only an in-flight
    * streaming reply is lost — same trade-off as OpenCode's server restart). The
    * intermediate exit is suppressed (`isRespawning`) so the bot sees no
-   * closed/stopped churn.
+   * closed/stopped churn: what the topic shows of the old process is taken back in
+   * {@link replaceSessionProcess}.
    */
   private respawnWithChange(session: StreamSession, change: SessionRespawnChange): Promise<void> {
     const respawn = this.runRespawnWithChange(session, change);
@@ -3014,6 +3015,9 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     await session.stdinWriteChain.catch(() => { /* already logged */ });
     this.clearTimers(session);
     session.isActive = false;
+    // The bot hears nothing of this exit, so the line of the sub-agents that die here is closed here; after the last poll, or a frame
+    // still read from the old process would open it again.
+    this.dropSubagents(session, () => true);
     this.closeFifo(session);
     await this.terminateSessionProcess(session);
     // spawnSession lays the host dir out fresh and replaces the map entry.

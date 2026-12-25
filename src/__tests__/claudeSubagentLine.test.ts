@@ -38,6 +38,15 @@ function createTurn(): { adapter: ClaudeJsonStreamAdapter; session: StreamSessio
   return { adapter, session, events, feed };
 }
 
+/** The re-spawn of the adapter with no process behind it: the old one is not signalled (its pid is this test's), the new one is a fixture. */
+function replaceProcessByFixture(adapter: ClaudeJsonStreamAdapter): StreamSession {
+  const nextSession = createStreamSessionFixture({ key, pid: process.pid, sessionId: 'sess-subagents', isBusy: true });
+  adapter['terminateSessionProcess'] = async () => {};
+  adapter['spawnSession'] = async () => { adapter['sessions'].set(keyToString(key), nextSession); };
+  cleanups.push(() => adapter['clearTimers'](nextSession));
+  return nextSession;
+}
+
 const getStart = ({ toolUseId, taskId, description }: FakeSubagent): Record<string, unknown>[] => [
   { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: 'Agent', input: { description } }] }, parent_tool_use_id: null },
   { type: 'system', subtype: 'task_started', task_id: taskId, tool_use_id: toolUseId, description, subagent_type: 'general-purpose', task_type: 'local_agent' },
@@ -101,6 +110,15 @@ describe('json-stream adapter — the sub-agent line names the task', () => {
     assert.deepEqual(events, [{ active: false, title: null }]);
   });
 
+  it('a sub-agent the turn waits for goes with the process a `/model` pick replaces mid-turn, one word for the line', async () => {
+    const { adapter, events, feed } = createTurn();
+    replaceProcessByFixture(adapter);
+    feed(...getStart(counting), ...getStart(reading));
+    events.length = 0;
+    await adapter.setModel(key, 'sonnet');
+    assert.deepEqual(events, [{ active: false, title: null }]);
+  });
+
   it('a background command opens no sub-agent line, and its end closes none', () => {
     const { events, feed } = createTurn();
     feed(...getStart(counting), { type: 'system', subtype: 'task_started', task_id: 'bash1', tool_use_id: 'toolu_bash', description: 'yarn build', task_type: 'local_bash' });
@@ -150,6 +168,29 @@ describe('json-stream adapter — the sub-agent line names the task', () => {
       feed(...getBackgroundStart(counting, counting), turnResult);
       events.length = 0;
       feed(getBackgroundList());
+      assert.deepEqual(events, [{ active: false, title: null }]);
+    });
+
+    it('go with the process a `/model` pick replaces, and the line of the next one starts anew', async () => {
+      const { adapter, session, events, feed } = createTurn();
+      const nextSession = replaceProcessByFixture(adapter);
+      feed(...getBackgroundStart(counting, counting), turnResult);
+      events.length = 0;
+      await adapter.setModel(key, 'sonnet');
+      assert.deepEqual(events, [{ active: false, title: null }]);
+      assert.deepEqual(adapter.takeLostWork(key)?.backgroundTasks, [{ taskId: counting.taskId, description: counting.description }], 'its agent is still told what was lost');
+      adapter['pollTailTick'](session);
+      adapter['onStdout'](nextSession, getStart(reading).map((frame) => `${JSON.stringify(frame)}\n`).join(''));
+      assert.deepEqual(events.slice(1), [{ active: true, title: reading.description }]);
+    });
+
+    it('go with it also when the new process does not start', async () => {
+      const { adapter, events, feed } = createTurn();
+      replaceProcessByFixture(adapter);
+      adapter['spawnSession'] = async () => { throw new Error('no claude'); };
+      feed(...getBackgroundStart(counting, counting), turnResult);
+      events.length = 0;
+      await assert.rejects(adapter.setModel(key, 'sonnet'), /no claude/);
       assert.deepEqual(events, [{ active: false, title: null }]);
     });
 

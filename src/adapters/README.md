@@ -97,7 +97,9 @@ Newline-delimited JSON, one object per line, parsed in
   the `task_notification` with that `tool_use_id`, at the latest at the turn's end.
   One in the background (`is_backgrounded:true`; its `task_id` came on the
   `background_tasks_changed` list right before) works on after the `result`, so it
-  keeps the line until its notification or until it is off that list.
+  keeps the line until its notification or until it is off that list. A re-spawn
+  (`/model`, `/effort`, an account move) ends them all with no event to the bot, so
+  `replaceSessionProcess` takes them off the line itself.
 - `tool_progress` — the heartbeat of a tool that runs long, every 30 s, at any
   depth: `tool_use_id:"<call id>-heartbeat-<n>"`, `tool_name`,
   `elapsed_time_seconds`, and in `parent_tool_use_id` the id of the running call
