@@ -123,14 +123,13 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
     const waiting: SessionKey[] = [];
     for (const key of following) {
       if (!state.checkIsOpenCodeOwed(key)) continue;
-      if (choice !== null && await ports.checkIsWaitingClearOf(key, choice)) {
-        waiting.push(key);
-        continue;
+      if (!checkHasRecord(key)) {
+        const model = await ports.readRunningModel(key);
+        // It may have moved or ended while its agent was asked.
+        if (model !== null && state.checkIsOpenCodeOwed(key) && !checkHasRecord(key)) ports.saveRecordedModel(key, model);
       }
-      if (checkHasRecord(key)) continue;
-      const model = await ports.readRunningModel(key);
-      // It may have moved or ended while its agent was asked.
-      if (model !== null && state.checkIsOpenCodeOwed(key) && !checkHasRecord(key)) ports.saveRecordedModel(key, model);
+      // The limit move goes without the mark: only a record tells it the login the topic runs on. Without one the topic stays owed.
+      if (choice !== null && checkHasRecord(key) && await ports.checkIsWaitingClearOf(key, choice)) waiting.push(key);
     }
     if (choice === null) return;
     for (const key of waiting) {
@@ -155,15 +154,12 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
    * tried again. When General changes during the move, the topic goes on to the last pick.
    */
   async function moveOwedTopic(key: SessionKey): Promise<void> {
-    for (;;) {
-      const choice = state.getTopicDefaults().openCode;
-      if (!checkIsMoveDue(key) || choice === undefined) return;
+    for (let choice = state.getTopicDefaults().openCode; choice !== undefined && checkIsMoveDue(key); choice = state.getTopicDefaults().openCode) {
       const move = await ports.moveSession(key, choice);
       if (move.status === 'busy') return;
       if (!checkIsSameChoice(state.getTopicDefaults().openCode, choice)) continue;
       state.deleteOpenCodeOwed(key);
       if (move.status === 'refused') await ports.tellNotMoved(key, choice, move.reason);
-      return;
     }
   }
 

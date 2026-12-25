@@ -139,7 +139,7 @@ The source line and «As in General (…)» (`mdsameoc` → `followGeneralOpenCo
 names OpenCode's model for all topics when an OpenCode account is connected (`hasOpenCodeAccount`). `/disconnect` of a store login drops the choices of it
 (`forgetOpenCodeStoreLogin`).
 General's pick is stored together with the topics it has still to reach (`openCodeOwed`), and each moves ahead of its next message. A topic stays owed until
-the move is made or refused: a message, an album or a scheduled prompt that comes meanwhile waits behind it, one whose agent works again moves after
+the move is made or refused (one whose running model cannot be read yet waits too, even in a limit wait): a message, an album or a scheduled prompt that comes meanwhile waits behind it, one whose agent works again moves after
 that turn, and a second pick made during the move is the one it ends on. The end of its conversation (`/quit`, `/new`, leaving the folder) takes it off that list.
 
 `/effort` has two faces (`utils/effortPickerPlan.ts` builds the text and rows, the module renders them). **In General** it

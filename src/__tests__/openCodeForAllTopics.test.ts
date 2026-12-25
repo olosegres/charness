@@ -55,6 +55,8 @@ interface World {
   unreadableModels: Set<string>;
   moves: Array<{ topic: string; choice: OpenCodeChoice }>;
   limitMoves: Array<{ topic: string; choice: OpenCodeChoice }>;
+  /** Runs as a waiting topic's limit move begins. */
+  atLimitMove: ((key: SessionKey) => void) | null;
   notMoved: Array<{ topic: string; reason: string }>;
 }
 
@@ -90,7 +92,10 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
       },
       checkIsWaitingForLimit: (key) => world.waitingForLimit.has(keyToString(key)),
       checkIsWaitingClearOf: async (key) => world.waitingForLimit.has(keyToString(key)) && !world.limitCovers.has(keyToString(key)),
-      moveWaiting: async (key, choice) => { world.limitMoves.push({ topic: keyToString(key), choice }); },
+      moveWaiting: async (key, choice) => {
+        world.atLimitMove?.(key);
+        world.limitMoves.push({ topic: keyToString(key), choice });
+      },
       moveSession: async (key, choice) => {
         const refusal = world.refusals.get(keyToString(key)) ?? null;
         await world.duringLookup?.(key);
@@ -121,7 +126,7 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
     store = await openStore();
     world = {
       models: new Map(), conversations: new Set(), onOpenCode: new Set(), working: new Set(), waitingForLimit: new Set(),
-      limitCovers: new Set(), refusals: new Map(), busyAtMove: new Set(), duringLookup: null, duringModelRead: null, unreadableModels: new Set(), moves: [], limitMoves: [], notMoved: [],
+      limitCovers: new Set(), refusals: new Map(), busyAtMove: new Set(), duringLookup: null, duringModelRead: null, unreadableModels: new Set(), moves: [], limitMoves: [], atLimitMove: null, notMoved: [],
     };
   });
 
@@ -287,6 +292,27 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
     await createModule().pickForAllTopics(generalTopic, firstPick);
     assert.deepEqual(world.limitMoves, [{ topic: keyToString(waiting), choice: firstPick }]);
     assert.deepEqual([waiting, idle].map((key) => store.checkIsOpenCodeOwed(key)), [false, true]);
+  });
+
+  it('a waiting topic with nothing recorded is moved from the login it runs on, not from General\'s new one', async () => {
+    await addOpenCodeTopic(waiting, null);
+    world.waitingForLimit.add(keyToString(waiting));
+    const module = createModule();
+    const seenAtMove: Array<{ account: string | undefined; model: string | undefined }> = [];
+    world.atLimitMove = (key) => { seenAtMove.push({ account: module.getAccountId(key), model: world.models.get(keyToString(key)) }); };
+    await module.pickForAllTopics(generalTopic, firstPick);
+    assert.deepEqual(seenAtMove, [{ account: undefined, model: 'openai/server-default' }]);
+  });
+
+  it('a waiting topic whose model cannot be read is not moved at once: it stays owed, on the login it runs on', async () => {
+    await addOpenCodeTopic(waiting, null);
+    world.waitingForLimit.add(keyToString(waiting));
+    world.unreadableModels.add(keyToString(waiting));
+    const module = createModule();
+    await module.pickForAllTopics(generalTopic, firstPick);
+    assert.deepEqual(world.limitMoves, []);
+    assert.equal(module.checkIsMoveDue(waiting), true);
+    assert.equal(module.getAccountId(waiting), undefined);
   });
 
   it('«As in General» drops the topic\'s choice and takes General\'s now, during a limit wait, or with the next message while working', async () => {
