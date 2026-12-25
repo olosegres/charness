@@ -720,7 +720,7 @@ Completed tool-call output: `full` whole body, `short` capped (15 lines / 1200 c
 
 ### `/subagent`
 
-Sub-agent transcript: status-only with a ticking elapsed counter (`minimal`/`short`), or streamed "🤖 ⤷" chunks (`full`). The status line names the sub-agent's task ("🤖 sub-agent: Count the files · 0:14"); of several at once, the one that has run longest.
+Sub-agent transcript: status-only with a ticking elapsed counter (`minimal`/`short`), or streamed "🤖 ⤷" chunks (`full`). The status line names the sub-agent's task ("🤖 sub-agent: Count the files · 0:14"); of several at once, the one that has run longest. A sub-agent that works in the background keeps the line after the agent's turn has ended, until it is done.
 
 ### `/sessions`
 

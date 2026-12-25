@@ -95,6 +95,15 @@ Newline-delimited JSON, one object per line, parsed in
   frames repeats them (`parent_tool_use_id`, `task_description`; measured on
   2.1.358). The sub-agent line takes its name from them and loses the sub-agent on
   the `task_notification` with that `tool_use_id`, at the latest at the turn's end.
+  One in the background (`is_backgrounded:true`; its `task_id` came on the
+  `background_tasks_changed` list right before) works on after the `result`, so it
+  keeps the line until its notification or until it is off that list.
+- `tool_progress` — the heartbeat of a tool that runs long, every 30 s, at any
+  depth: `tool_use_id:"<call id>-heartbeat-<n>"`, `tool_name`,
+  `elapsed_time_seconds`, and in `parent_tool_use_id` the id of the running call
+  ITSELF (measured on 2.1.358). It does not come from a sub-agent and maps to no
+  action; only an `assistant` / `user` / `stream_event` frame with a
+  `parent_tool_use_id` is a sub-agent's own.
 - `system` `subtype:"task_notification"` — a task ended. For a task in the
   background list the CLI then empties the list and starts the task's OWN turn
   (the agent reads the result); measured on 2.1.310: `task_notification` →

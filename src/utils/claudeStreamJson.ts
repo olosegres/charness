@@ -112,7 +112,7 @@ export type ClaudeStreamAction =
    * A sub-agent runs: its `system/task_started`, then every frame of its own. `toolUseId` is the call that started it, `title` the
    * description the agent gave it (measured on 2.1.358: `description` of the start, `task_description` of its own frames).
    */
-  | { kind: 'subagentActive'; toolUseId: string; title: string | null }
+  | { kind: 'subagentActive'; toolUseId: string; taskId: string | null; title: string | null }
   /**
    * A turn STARTS before its first output: `system/session_state_changed`
    * `running` / `requires_action` (emitted only under
@@ -358,6 +358,12 @@ export const claudeNarrationThinkingDisplay = 'updates';
 const subagentTaskType = 'local_agent';
 
 /**
+ * The messages a sub-agent writes itself. `parent_tool_use_id` alone does not make a message a sub-agent's: the `tool_progress` heartbeat of
+ * any tool that runs over 30 s carries the id of that tool's own call there.
+ */
+const subagentMessageTypes: readonly string[] = ['assistant', 'user', 'stream_event'];
+
+/**
  * @description Map ONE parsed stream-json message to zero or more
  * {@link ClaudeStreamAction}s. Pure: no accumulation, no timers, no IO. An
  * unrecognized / uninteresting message (status, thinking_tokens, message_start,
@@ -374,10 +380,11 @@ function getSubagentActivity(msg: Record<string, unknown>): Extract<ClaudeStream
   if (msg.type === 'system' && msg.subtype === 'task_started') {
     const startedToolUseId = readString(msg, 'tool_use_id');
     if (msg.task_type !== subagentTaskType || startedToolUseId === null) return null;
-    return { kind: 'subagentActive', toolUseId: startedToolUseId, title: readString(msg, 'description') };
+    return { kind: 'subagentActive', toolUseId: startedToolUseId, taskId: readString(msg, 'task_id'), title: readString(msg, 'description') };
   }
+  if (typeof msg.type !== 'string' || !subagentMessageTypes.includes(msg.type)) return null;
   const parentToolUseId = readString(msg, 'parent_tool_use_id');
-  return parentToolUseId === null ? null : { kind: 'subagentActive', toolUseId: parentToolUseId, title: readString(msg, 'task_description') };
+  return parentToolUseId === null ? null : { kind: 'subagentActive', toolUseId: parentToolUseId, taskId: null, title: readString(msg, 'task_description') };
 }
 
 /** What a message says besides which sub-agent works. */

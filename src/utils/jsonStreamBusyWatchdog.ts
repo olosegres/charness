@@ -46,7 +46,7 @@ export interface BusyIdleWatchdogInput {
   idleTimeoutMs: number;
   /** Tool calls started but whose `tool_result` hasn't returned (Bash/Read/Task/…). */
   outstandingToolCount: number;
-  /** A sub-agent delegation is mid-flight. */
+  /** A sub-agent the turn waits for is mid-flight (one in the background outlives the turn, so it says nothing about it). */
   subagentActive: boolean;
   /** A user question is awaiting an answer. */
   hasPendingQuestion: boolean;

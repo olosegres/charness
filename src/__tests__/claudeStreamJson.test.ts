@@ -116,7 +116,7 @@ describe('classifyClaudeStreamMessage — real captured events', () => {
     });
     assert.deepEqual(classify(getFrame('The task has no assignee, so it is not seen.\n\n')), [{ kind: 'textDelta', text: 'The task has no assignee, so it is not seen.\n\n', isSubagent: false }]);
     assert.deepEqual(classify(getFrame('')), []);
-    assert.deepEqual(classify(getFrame('child narration', 'toolu_parent')), [{ kind: 'subagentActive', toolUseId: 'toolu_parent', title: null }, { kind: 'textDelta', text: 'child narration', isSubagent: true }]);
+    assert.deepEqual(classify(getFrame('child narration', 'toolu_parent')), [{ kind: 'subagentActive', toolUseId: 'toolu_parent', taskId: null, title: null }, { kind: 'textDelta', text: 'child narration', isSubagent: true }]);
   });
 
   it('flags sub-agent content via non-null parent_tool_use_id', () => {
@@ -125,7 +125,7 @@ describe('classifyClaudeStreamMessage — real captured events', () => {
       event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'child text' } },
       parent_tool_use_id: 'toolu_parent',
     };
-    assert.deepEqual(classify(msg), [{ kind: 'subagentActive', toolUseId: 'toolu_parent', title: null }, { kind: 'textDelta', text: 'child text', isSubagent: true }]);
+    assert.deepEqual(classify(msg), [{ kind: 'subagentActive', toolUseId: 'toolu_parent', taskId: null, title: null }, { kind: 'textDelta', text: 'child text', isSubagent: true }]);
   });
 
   it('input_json_delta (tool args) and empty deltas → no action', () => {
@@ -173,7 +173,7 @@ describe('classifyClaudeStreamMessage — real captured events', () => {
       parent_tool_use_id: 'toolu_task1',
     };
     assert.deepEqual(classify(msg), [
-      { kind: 'subagentActive', toolUseId: 'toolu_task1', title: null },
+      { kind: 'subagentActive', toolUseId: 'toolu_task1', taskId: null, title: null },
       { kind: 'toolResult', toolUseId: 't1', output: 'line1\nline2', isSubagent: true, isError: false },
     ]);
   });
@@ -235,10 +235,17 @@ describe('classifyClaudeStreamMessage — real captured events', () => {
 
   it('a sub-agent\'s start and its own frames → subagentActive, named by the call\'s description; a background command\'s start → nothing', () => {
     const start = { type: 'system', subtype: 'task_started', task_id: 'a1', tool_use_id: 'toolu_task1', description: 'Count the files', subagent_type: 'general-purpose', task_type: 'local_agent' };
-    assert.deepEqual(classify(start), [{ kind: 'subagentActive', toolUseId: 'toolu_task1', title: 'Count the files' }]);
+    assert.deepEqual(classify(start), [{ kind: 'subagentActive', toolUseId: 'toolu_task1', taskId: 'a1', title: 'Count the files' }]);
     const prompt = { type: 'user', parent_tool_use_id: 'toolu_task1', task_description: 'Count the files', message: { role: 'user', content: [{ type: 'text', text: 'Run ls.' }] } };
-    assert.deepEqual(classify(prompt), [{ kind: 'subagentActive', toolUseId: 'toolu_task1', title: 'Count the files' }]);
+    assert.deepEqual(classify(prompt), [{ kind: 'subagentActive', toolUseId: 'toolu_task1', taskId: null, title: 'Count the files' }]);
     assert.deepEqual(classify({ ...start, task_type: 'local_bash' }), []);
+  });
+
+  it('the heartbeat of a tool that runs long (its `parent_tool_use_id` is the call itself) → nothing: no sub-agent wrote it', () => {
+    // Every 30 s of a running tool (measured on 2.1.358 with a Bash of 45 s; an `Agent` call that waits long has it too).
+    const heartbeat = { type: 'tool_progress', tool_use_id: 'toolu_bash1-heartbeat-0', parent_tool_use_id: 'toolu_bash1', tool_name: 'Bash', elapsed_time_seconds: 30, description: 'Sleep 45 seconds', heartbeat: true };
+    assert.deepEqual(classify(heartbeat), []);
+    assert.deepEqual(classify({ ...heartbeat, tool_name: 'Agent' }), []);
   });
 
   it('result success → turnEnd with final text, no error', () => {

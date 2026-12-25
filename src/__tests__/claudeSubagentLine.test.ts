@@ -1,7 +1,9 @@
 /**
  * @description The sub-agent line on Claude names the sub-agent's task (`subagentStatus` of the json-stream adapter, which Claude per turn
  * shares). The frames are those the real CLI writes for two sub-agents that run side by side (measured on 2.1.358): the call, `task_started`
- * with its description, its own frames with `task_description`, `task_notification` at its end, then the call's result.
+ * with its description, its own frames with `task_description`, `task_notification` at its end, then the call's result. One that runs in
+ * the background is on the list of background tasks before its `task_started`, its call returns at once, and it works on after the
+ * turn's `result`. A tool that runs over 30 s, a sub-agent's or not, sends a `tool_progress` with the id of its own call.
  *
  * What the bot makes of the event (one line, edited in place, deleted on the last end) is `subagentStatusRender.test.ts` and the
  * OpenCode flows. Test case: N/A — Charness has no Jira tracker.
@@ -14,6 +16,7 @@ import { ClaudeJsonStreamAdapter, type StreamSession } from '../adapters/claudeJ
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { keyToString, type SessionKey } from '../sessionKey';
 import type { SubagentStatusEvent } from '../types';
+import { busyIdleWatchdogMs } from '../utils/jsonStreamBusyWatchdog';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 
 const key: SessionKey = makeTelegramKey(-100999333, 82);
@@ -47,6 +50,20 @@ const getEnd = ({ toolUseId, taskId }: FakeSubagent): Record<string, unknown>[] 
   { type: 'system', subtype: 'task_notification', task_id: taskId, tool_use_id: toolUseId, status: 'completed' },
   { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'the report' }] }, parent_tool_use_id: null },
 ];
+const getCallResult = ({ toolUseId }: FakeSubagent): Record<string, unknown> => ({
+  type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'Async agent launched' }] }, parent_tool_use_id: null,
+});
+const getBackgroundList = (...running: FakeSubagent[]): Record<string, unknown> => ({
+  type: 'system', subtype: 'background_tasks_changed', tasks: running.map(({ taskId, description }) => ({ task_id: taskId, task_type: 'local_agent', description })),
+});
+/** `running`: all the background sub-agents once this one has started. */
+const getBackgroundStart = (subagent: FakeSubagent, ...running: FakeSubagent[]): Record<string, unknown>[] => {
+  const [call, taskStarted] = getStart(subagent);
+  return [call, getBackgroundList(...running), { ...taskStarted, is_backgrounded: true }, getCallResult(subagent)];
+};
+const getHeartbeat = (toolUseId: string, toolName: string): Record<string, unknown> => ({
+  type: 'tool_progress', tool_use_id: `${toolUseId}-heartbeat-0`, parent_tool_use_id: toolUseId, tool_name: toolName, elapsed_time_seconds: 30, description: 'Sleep 45 seconds', heartbeat: true,
+});
 const turnResult = { type: 'result', subtype: 'success', is_error: false, result: '' };
 
 describe('json-stream adapter — the sub-agent line names the task', () => {
@@ -90,5 +107,58 @@ describe('json-stream adapter — the sub-agent line names the task', () => {
     events.length = 0;
     feed({ type: 'system', subtype: 'task_notification', task_id: 'bash1', tool_use_id: 'toolu_bash', status: 'completed' });
     assert.deepEqual(events, []);
+  });
+
+  it('a command that runs over 30 s opens no sub-agent line, and leaves the name to the sub-agent beside it', () => {
+    const { events, feed } = createTurn();
+    feed({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_bash', name: 'Bash', input: {} }] }, parent_tool_use_id: null }, getHeartbeat('toolu_bash', 'Bash'));
+    assert.deepEqual(events, []);
+    feed(...getStart(counting), getHeartbeat('toolu_bash', 'Bash'), getHeartbeat(counting.toolUseId, 'Agent'), getHeartbeat(`${counting.toolUseId}_bash`, 'Bash'));
+    assert.deepEqual(events, [{ active: true, title: counting.description }]);
+    events.length = 0;
+    feed(...getEnd(counting));
+    assert.deepEqual(events, [{ active: false, title: null }]);
+  });
+
+  describe('sub-agents in the background', () => {
+    it('keep the line after the turn has ended, the longest running one first, until the last is done', () => {
+      const { events, feed } = createTurn();
+      feed(...getBackgroundStart(counting, counting), ...getBackgroundStart(reading, counting, reading));
+      events.length = 0;
+      feed(turnResult);
+      assert.equal(events.length, 0, 'the turn\'s end changes nothing on the line');
+      feed(getStep(reading), getStep(counting));
+      assert.deepEqual([...new Set(events.map((event) => event.title))], [counting.description]);
+      events.length = 0;
+      feed(getEnd(counting)[0], getBackgroundList(reading), turnResult);
+      assert.deepEqual(events, [{ active: true, title: reading.description }]);
+      events.length = 0;
+      feed(getEnd(reading)[0], getBackgroundList());
+      assert.deepEqual(events, [{ active: false, title: null }]);
+    });
+
+    it('one that the turn itself waited for goes with the turn, the one in the background stays', () => {
+      const { events, feed } = createTurn();
+      feed(...getStart(counting), ...getBackgroundStart(reading, reading));
+      events.length = 0;
+      feed(turnResult);
+      assert.deepEqual(events, [{ active: true, title: reading.description }]);
+    });
+
+    it('one that was stopped, with no word of its end but its place on the list: the line goes', () => {
+      const { events, feed } = createTurn();
+      feed(...getBackgroundStart(counting, counting), turnResult);
+      events.length = 0;
+      feed(getBackgroundList());
+      assert.deepEqual(events, [{ active: false, title: null }]);
+    });
+
+    it('do not keep a turn whose end was never heard of looking busy', () => {
+      const { adapter, session, feed } = createTurn();
+      feed(...getBackgroundStart(counting, counting));
+      session.lastStdoutActivityAt = Date.now() - busyIdleWatchdogMs;
+      adapter['maybeClearBusyOnIdle'](session);
+      assert.equal(session.isBusy, false);
+    });
   });
 });

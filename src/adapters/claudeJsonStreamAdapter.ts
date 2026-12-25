@@ -280,6 +280,13 @@ interface PendingStreamQuestion {
   questions: OpenCodeQuestion[];
 }
 
+/** A sub-agent that runs now. */
+interface RunningSubagent {
+  title: string | null;
+  /** Its id on the list of background tasks (one the turn waits for is not on it); `null` until its `task_started` was seen. */
+  taskId: string | null;
+}
+
 export interface StreamSession {
   key: SessionKey;
   workDir: string;
@@ -419,8 +426,8 @@ export interface StreamSession {
    *  "questions have been answered" echo, never rendered as a tool result. */
   questionToolUseIds: Set<string>;
   // — sub-agent (v1: status-only in non-full; streamed text in full) —
-  /** Those that run now: the description of each by the id of the call that started it, the longest running first. */
-  runningSubagents: Map<string, string | null>;
+  /** Those that run now, by the id of the call that started each, the longest running first. */
+  runningSubagents: Map<string, RunningSubagent>;
   childResponseText: string;
   childEmittedLength: number;
   childOutputTimer: NodeJS.Timeout | null;
@@ -995,7 +1002,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       msSinceStdoutActivity: Date.now() - session.lastStdoutActivityAt,
       idleTimeoutMs: busyIdleWatchdogMs,
       outstandingToolCount: session.outstandingToolUseIds.size,
-      subagentActive: session.runningSubagents.size > 0,
+      subagentActive: [...session.runningSubagents.values()].some((subagent) => !checkIsBackgroundSubagent(session, subagent)),
       hasPendingQuestion: session.pendingQuestion !== null,
       hasUnflushedAnswer: session.currentResponseText.length !== session.emittedLength,
     });
@@ -2234,10 +2241,13 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   }
 
   /** Replace the live background-task list with the frame's (it is re-sent
-   *  WHOLE on every change, so no diffing). The tail-offset persist that follows
+   *  WHOLE on every change). The tail-offset persist that follows
    *  this frame's drain carries the new list to `state.json`. */
   private handleBackgroundTasks(session: StreamSession, action: Extract<ClaudeStreamAction, { kind: 'backgroundTasks' }>): void {
-    session.backgroundTasks = new Map(action.tasks.map((task) => [task.taskId, task.description]));
+    const backgroundTasks = new Map(action.tasks.map((task) => [task.taskId, task.description]));
+    // A sub-agent off the list is over, also one that was stopped and sends no `task_notification`.
+    this.dropSubagents(session, (subagent) => checkIsBackgroundSubagent(session, subagent) && !backgroundTasks.has(subagent.taskId));
+    session.backgroundTasks = backgroundTasks;
   }
 
   /** A background task ended: its own turn is coming — the list empties right after this frame, the turn shows later. */
@@ -2446,14 +2456,23 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   // — sub-agent (v1) —
 
   private markSubagentActive(session: StreamSession, action: Extract<ClaudeStreamAction, { kind: 'subagentActive' }>): void {
-    session.runningSubagents.set(action.toolUseId, action.title ?? session.runningSubagents.get(action.toolUseId) ?? null);
+    const known = session.runningSubagents.get(action.toolUseId);
+    session.runningSubagents.set(action.toolUseId, { title: action.title ?? known?.title ?? null, taskId: action.taskId ?? known?.taskId ?? null });
+    this.emitSubagentStatus(session);
+  }
+
+  /** Take those that are over off the line; it changes only when one of them was on it. */
+  private dropSubagents(session: StreamSession, checkIsOver: (subagent: RunningSubagent) => boolean): void {
+    const runningSubagents = new Map([...session.runningSubagents].filter(([, subagent]) => !checkIsOver(subagent)));
+    if (runningSubagents.size === session.runningSubagents.size) return;
+    session.runningSubagents = runningSubagents;
     this.emitSubagentStatus(session);
   }
 
   /** One line for all that run: it names the longest running one, and goes with the last. */
   private emitSubagentStatus(session: StreamSession): void {
-    const [title = null] = session.runningSubagents.values();
-    this.emit('subagentStatus', session.key, { active: session.runningSubagents.size > 0, title } satisfies SubagentStatusEvent);
+    const [longestRunning] = session.runningSubagents.values();
+    this.emit('subagentStatus', session.key, { active: longestRunning !== undefined, title: longestRunning?.title ?? null } satisfies SubagentStatusEvent);
   }
 
   private handleSubagentText(session: StreamSession, text: string): void {
@@ -2473,13 +2492,13 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     }, streamOutputBatchMs);
   }
 
-  private clearSubagent(session: StreamSession): void {
+  /** The turn is over: the sub-agents it waited for are too; those in the background work on and keep the line, and a text of theirs still goes out. */
+  private endTurnSubagents(session: StreamSession): void {
+    this.dropSubagents(session, (subagent) => !checkIsBackgroundSubagent(session, subagent));
+    if (session.childOutputTimer && session.runningSubagents.size > 0) return;
     if (session.childOutputTimer) { clearTimeout(session.childOutputTimer); session.childOutputTimer = null; }
     session.childResponseText = '';
     session.childEmittedLength = 0;
-    if (session.runningSubagents.size === 0) return;
-    session.runningSubagents.clear();
-    this.emitSubagentStatus(session);
   }
 
   // — turn end —
@@ -2555,7 +2574,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     session.isCliOwnTurn = false;
     session.outstandingToolUseIds.clear();
     this.endTurnThinking(session);
-    this.clearSubagent(session);
+    this.endTurnSubagents(session);
 
     // A bot-issued `/compact` turn ends here. Emit NOTHING (the summary text /
     // "not enough" message are suppressed) and settle the awaiter: a still-pending
@@ -3213,6 +3232,11 @@ function buildTailRecord(session: StreamSession, offsetBytes: number): JsonStrea
 function checkIsEmitCaughtUp(session: StreamSession): boolean {
   return session.currentResponseText.length === session.emittedLength
     && session.childResponseText.length === session.childEmittedLength;
+}
+
+/** Whether the sub-agent works in the background, so the turn that started it may end before it. */
+function checkIsBackgroundSubagent(session: StreamSession, subagent: RunningSubagent): subagent is RunningSubagent & { taskId: string } {
+  return subagent.taskId !== null && session.backgroundTasks.has(subagent.taskId);
 }
 
 /** Spawn-fail diagnostics: the wrapper's exit code + a stderr excerpt (the
