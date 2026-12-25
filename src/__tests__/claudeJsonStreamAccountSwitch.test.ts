@@ -217,6 +217,25 @@ describe('a re-spawn whose new process does not start leaves the old process\'s 
     return { process: child, pid: child.pid };
   }
 
+  /**
+   * Replace `process.kill` until the mocks are restored: a signal to `pid` goes to `handleSignal`, one to any other target is only
+   * recorded — a wrong number of the adapter's must never reach a real process of the developer's. The adapter swallows what a signal
+   * throws, so the test asserts `otherTargets` itself.
+   */
+  function interceptSignals(pid: number, handleSignal: (signal?: string | number) => true): { otherTargets: number[]; restore: () => void } {
+    const otherTargets: number[] = [];
+    const kill = mock.method(process, 'kill', (target: number, signal?: string | number) => {
+      if (target === pid) return handleSignal(signal);
+      otherTargets.push(target);
+      throw createNoSuchProcessError();
+    });
+    return { otherTargets, restore: () => kill.mock.restore() };
+  }
+
+  function createNoSuchProcessError(): Error {
+    return Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+  }
+
   it('the stop that follows sends no signal to the process that has the number now', async () => {
     const { process: numberOwner, pid } = await startBystander();
     const adapter = new ClaudeJsonStreamAdapter();
@@ -226,21 +245,27 @@ describe('a re-spawn whose new process does not start leaves the old process\'s 
 
     // The system reuses a number when it likes, so the test plays the old process: it has the number first, and ends at the switch's SIGTERM.
     const signalsToOldProcess: Array<string | number | undefined> = [];
-    const oldProcessKill = mock.method(process, 'kill', (target: number, signal?: string | number) => {
-      assert.equal(target, pid, 'only the session\'s process is signalled');
-      if (signal === 0) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+    const duringSwitch = interceptSignals(pid, (signal) => {
+      if (signal === 0) throw createNoSuchProcessError();
       signalsToOldProcess.push(signal);
       return true;
     });
     await assert.rejects(adapter.applyClaudeConfigDir(key), /did not come up/);
     assert.deepEqual(signalsToOldProcess, ['SIGTERM'], 'the switch ended the old process');
-    oldProcessKill.mock.restore();
+    assert.deepEqual(duringSwitch.otherTargets, [], 'only the session\'s process is signalled');
+    duringSwitch.restore();
 
-    // From here on the number is the bystander's, and signals are real.
-    const kill = mock.method(process, 'kill');
+    // From here on the number is the bystander's, and a signal to it is real.
+    const sendSignal = process.kill.bind(process);
+    const signalsToBystander: Array<string | number | undefined> = [];
+    const duringStop = interceptSignals(pid, (signal) => {
+      signalsToBystander.push(signal);
+      return sendSignal(pid, signal);
+    });
     await adapter.stopSessionAndWait(key);
     assert.equal(adapter['sessions'].size, 0, 'the stop ran to its end');
-    assert.deepEqual(kill.mock.calls.map((call) => call.arguments).filter(([target]) => target === pid), []);
+    assert.deepEqual(signalsToBystander, []);
+    assert.deepEqual(duringStop.otherTargets, [], 'nor to any other process');
     assert.deepEqual([numberOwner.exitCode, numberOwner.signalCode], [null, null], 'the bystander still runs');
   });
 });

@@ -251,7 +251,8 @@ function breakNextClaudeWake(): () => void {
   const claudeBin = writeFakeClaudeLauncher(flow.getLayout(), null);
   const workingBin = path.join(binDir, 'claude-working');
   const failedLaunchMarks = [1, 2].map((launch) => path.join(binDir, `claude-failed-launch-${launch}`));
-  fs.renameSync(claudeBin, workingBin);
+  // A copy, not a move: the bot may start `claude` at any moment, and the path must never be empty.
+  fs.copyFileSync(claudeBin, workingBin);
   installFakeProgram(claudeBin, [
     '#!/bin/sh',
     'case " $* " in *" --input-format "*)',
@@ -271,7 +272,8 @@ function holdNextClaudeWake(): { checkIsWaking: () => boolean; endWake: () => vo
   const workingBin = path.join(binDir, 'claude-working');
   const wakingMark = path.join(binDir, 'claude-waking');
   const endMark = path.join(binDir, 'claude-wake-ended');
-  fs.renameSync(claudeBin, workingBin);
+  // A copy, not a move: the bot may start `claude` at any moment, and the path must never be empty.
+  fs.copyFileSync(claudeBin, workingBin);
   installFakeProgram(claudeBin, [
     '#!/bin/sh',
     'case " $* " in *" --input-format "*)',
