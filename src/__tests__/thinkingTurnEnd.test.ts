@@ -4,7 +4,7 @@
  *
  * What the topic shows at a normal turn's end is the flows' part: `midTurnAnswerReminderE2e.test.ts` and
  * `midTurnAnswerReminderOpenCodeE2e.test.ts` › the steps about the thinking line. Here are the ends no flow plays: an interrupt the
- * CLI answers with no `result`, a turn the busy watchdog clears, a sub-agent's idle, and the order of a thought and the question or the tool after it. The mode × phase matrix is `thinkingRender.test.ts`.
+ * CLI answers with no `result`, a turn the busy watchdog clears, a turn cut off by a new process (a model, effort or account change), a sub-agent's idle, and the order of a thought and the question or the tool after it. The mode × phase matrix is `thinkingRender.test.ts`.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -128,6 +128,35 @@ describe('json-stream adapter — an ended turn ends its thinking line', () => {
     const { adapter, session, phases } = createReasoningTurn();
     session.lastStdoutActivityAt = Date.now() - busyIdleWatchdogMs;
     adapter['maybeClearBusyOnIdle'](session);
+    assert.deepEqual(phases, ['done', 'turnEnd']);
+  });
+
+  /** A model, effort or account change starts a new process; the bot hears nothing of the old one's end. */
+  function replaceProcess(adapter: ClaudeJsonStreamAdapter, spawn: () => Promise<void>): void {
+    adapter['terminateSessionProcess'] = async () => {};
+    adapter['spawnSession'] = spawn;
+  }
+
+  it('a turn cut off in a thought by a model change', async () => {
+    const { adapter, phases } = createReasoningTurn();
+    replaceProcess(adapter, async () => {});
+    await adapter.setModel(key, 'sonnet');
+    assert.deepEqual(phases, ['done', 'turnEnd']);
+  });
+
+  it('a turn cut off in a tool by a model change: the tool\'s line goes too', async () => {
+    const { adapter, session, phases } = createReasoningTurn();
+    replaceProcess(adapter, async () => {});
+    feedFrame(adapter, session, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_bash', name: 'Bash', input: {} }] }, parent_tool_use_id: null });
+    phases.length = 0;
+    await adapter.setModel(key, 'sonnet');
+    assert.deepEqual(phases, ['turnEnd']);
+  });
+
+  it('the same when the new process does not start', async () => {
+    const { adapter, phases } = createReasoningTurn();
+    replaceProcess(adapter, async () => { throw new Error('no claude'); });
+    await assert.rejects(adapter.setModel(key, 'sonnet'), /no claude/);
     assert.deepEqual(phases, ['done', 'turnEnd']);
   });
 });

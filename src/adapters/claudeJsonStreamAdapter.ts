@@ -3015,8 +3015,9 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     await session.stdinWriteChain.catch(() => { /* already logged */ });
     this.clearTimers(session);
     session.isActive = false;
-    // The bot hears nothing of this exit, so the line of the sub-agents that die here is closed here; after the last poll, or a frame
-    // still read from the old process would open it again.
+    // The bot hears nothing of this exit, so the lines of the thought, the tool and the sub-agents that die here are closed here; after
+    // the last poll, or a frame still read from the old process would open them again.
+    this.endTurnThinking(session);
     this.dropSubagents(session, () => true);
     this.closeFifo(session);
     await this.terminateSessionProcess(session);
