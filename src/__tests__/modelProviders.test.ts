@@ -413,6 +413,29 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, undefined);
   });
 
+  it('an unknown Claude model is refused with the agent running too: it is neither applied nor kept', async () => {
+    const adapter = getThreadAdapter(harness.key);
+    assert.ok(adapter instanceof ClaudeJsonStreamAdapter);
+    const keyString = keyToString(harness.key);
+    adapter['sessions'].set(keyString, createStreamSessionFixture({ key: harness.key, model: 'opus' }));
+    const applied: string[] = [];
+    const originalSetModel = adapter.setModel;
+    adapter.setModel = async (_key, modelId) => {
+      applied.push(modelId);
+      return null;
+    };
+    try {
+      await harness.runCommand('model', 'opsu');
+      assert.match(harness.replies.at(-1)?.text ?? '', /Unknown Claude model: opsu/);
+      assert.deepEqual(applied, []);
+      assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, undefined);
+    } finally {
+      adapter.setModel = originalSetModel;
+      adapter['sessions'].delete(keyString);
+      await harness.state.setClaudeModelChoice(harness.key, null);
+    }
+  });
+
   it('General\'s own idle agent takes the model for all topics at once; a working one is left alone', async () => {
     const adapter = getThreadAdapter(harness.generalKey);
     assert.ok(adapter instanceof ClaudeJsonStreamAdapter);

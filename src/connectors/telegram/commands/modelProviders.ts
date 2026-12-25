@@ -570,8 +570,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
 
   /**
    * @description A model a person picked through `/model`: in a topic on Claude it is the topic's own from then on, so it is kept over
-   * `/new` and, with no agent running, for the next start; in General it is the model of every topic without one. A name that would be
-   * kept with nothing running to refuse it is checked first.
+   * `/new` and, with no agent running, for the next start; in General it is the model of every topic without one. The name is checked
+   * first: a running Claude takes any, and a typo kept here would break the topic's next start.
    */
   async function applyPersonModelPick(
     key: SessionKey,
@@ -582,8 +582,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       if (!checkIsClaudeModelName(modelId)) return buildUnknownClaudeModel(modelId);
       return { isOk: true, message: await setClaudeModelForAll(key, modelId), setModelError: null, displayLabel: modelId };
     }
-    const before = getThreadAdapter(key);
-    if (checkIsClaudeBackend(before.name) && !before.checkIsActive(key) && !checkIsClaudeModelName(modelId)) return buildUnknownClaudeModel(modelId);
+    if (checkIsClaudeBackend(getThreadAdapter(key).name) && !checkIsClaudeModelName(modelId)) return buildUnknownClaudeModel(modelId);
     const result = await applyModelSelection(key, modelId);
     if (result.isOk && checkIsClaudeBackend(getThreadAdapter(key).name)) {
       await getState().setClaudeModelChoice(key, modelId);
