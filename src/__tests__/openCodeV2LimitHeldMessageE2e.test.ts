@@ -126,29 +126,32 @@ async function startWithWaitingMessage(topic: FlowTopic, label: string, ending =
 async function hitLimitWithWaitingMessage(topic: FlowTopic, label: string, isLeaving = false): Promise<string> {
   const sessionId = await startWithWaitingMessage(topic, label);
   flow.scheduleRetry(sessionId, usedUpQuota, quotaResetMs);
-  // At least: a bot that leaves the conversation stops it right after, with an interrupt of its own.
   await flow.waitFor('the server\'s retry to be stopped', () => flow.countInterrupts(sessionId) >= 1);
-  if (isLeaving) flow.announceTurnEnd(sessionId, 'interrupted');
-  else await flow.endTurn(sessionId, 'interrupted');
+  if (isLeaving) {
+    // The bot stops a conversation it leaves too, with an interrupt of its own, and may not hear the end of the turn.
+    flow.announceTurnEnd(sessionId, 'interrupted');
+    return sessionId;
+  }
+  await flow.endTurn(sessionId, 'interrupted');
+  assert.equal(flow.countInterrupts(sessionId), 1, 'the turn is stopped once');
   return sessionId;
 }
 
 /**
- * What the conversation was asked to run and on which model it was set, in order: `prompt <text>` and `model <id>`. A message posted
- * again under its own id is the same message (so the bot starts one that a stopped turn left waiting), and is listed once.
+ * What the conversation was asked to run and on which model it was set, in order: `prompt <text>`, `model <id>`, and `again <text>`
+ * for a message posted again under its own id: that is how the bot STARTS one a stopped turn has left waiting.
  */
 function listSessionCalls(sessionId: string): string[] {
   const promptIds = new Set<unknown>();
   return flow.fake.requests.flatMap(({ method, path, body }) => {
     const field = path === `/api/session/${sessionId}/prompt` ? 'text' : path === `/api/session/${sessionId}/model` ? 'model' : null;
     if (method !== 'POST' || field === null || typeof body !== 'object' || body === null) return [];
-    if (field === 'text') {
-      const promptId: unknown = Reflect.get(body, 'id');
-      if (promptIds.has(promptId)) return [];
-      promptIds.add(promptId);
-    }
     const value: unknown = Reflect.get(body, field);
-    return [field === 'text' ? `prompt ${value}` : `model ${typeof value === 'object' && value !== null ? Reflect.get(value, 'id') : ''}`];
+    if (field === 'model') return [`model ${typeof value === 'object' && value !== null ? Reflect.get(value, 'id') : ''}`];
+    const promptId: unknown = Reflect.get(body, 'id');
+    const isRepeated = promptIds.has(promptId);
+    promptIds.add(promptId);
+    return [`${isRepeated ? 'again' : 'prompt'} ${value}`];
   });
 }
 
@@ -156,18 +159,30 @@ function countPrompts(sessionId: string, fragment: string): number {
   return listSessionCalls(sessionId).filter((call) => call.startsWith('prompt ') && call.includes(fragment)).length;
 }
 
+/** The two messages of {@link startWithWaitingMessage} went out once each, and nothing has started the waiting one since. */
+function assertNothingStarted(sessionId: string, description: string): void {
+  const sent = listSessionCalls(sessionId).filter((call) => !call.startsWith('model '));
+  assert.deepEqual(sent.map((call) => call.split(' ')[0]), ['prompt', 'prompt'], `${description}: ${sent.join(' | ')}`);
+}
+
 function listInboxTexts(sessionId: string): string[] {
   return flow.fake.inbox.filter((item) => item.sessionID === sessionId).map((item) => item.text);
 }
 
-/** The "continue" came after the model was changed, with nothing sent between; the waiting message is read in its turn, once. */
+/**
+ * The "continue" came after the model was changed, with nothing sent or started before; the waiting message is read in its turn, once.
+ * After the "continue" the bot may start the waiting message too: by then it runs on the next model.
+ */
 async function assertGoesOnOnNextModel(sessionId: string, label: string): Promise<void> {
   await flow.waitFor('the "continue" to reach the conversation', () => countPrompts(sessionId, continueNudge) === 1);
   const calls = listSessionCalls(sessionId);
   const changeIndex = calls.indexOf(`model ${nextModel.id}`);
   assert.ok(changeIndex > 0, `the model is changed: ${calls.join(' | ')}`);
-  assert.equal(calls.slice(0, changeIndex).filter((call) => call.startsWith('prompt ')).length, 2, 'the limit starts nothing on the used-up model');
-  assert.equal(calls.length, changeIndex + 2, `only the "continue" follows: ${calls.join(' | ')}`);
+  const sentBefore = calls.slice(0, changeIndex).filter((call) => !call.startsWith('model '));
+  assert.deepEqual(sentBefore.map((call) => call.split(' ')[0]), ['prompt', 'prompt'], `the limit starts nothing on the used-up model: ${calls.join(' | ')}`);
+  const [continueCall, ...later] = calls.slice(changeIndex + 1);
+  assert.ok(continueCall.startsWith('prompt ') && continueCall.includes(continueNudge), `the "continue" is the first thing on the next model: ${calls.join(' | ')}`);
+  assert.deepEqual(later.filter((call) => !call.startsWith('again ')), [], `nothing new follows it: ${calls.join(' | ')}`);
   assert.equal(countPrompts(sessionId, `${label}-2`), 1, 'the message is sent once');
   assert.equal(listInboxTexts(sessionId).filter((text) => text.includes(`${label}-2`)).length, 1, 'and is read in the "continue"\'s turn');
   await assertOnceSaved(() => assert.deepEqual(Object.keys(readPersistedState(flow.getLayout()).openCodeModelLimits ?? {}).map((key) => key.includes(usedUpModel.id)), [true], 'only the used-up model is marked'));
@@ -351,6 +366,7 @@ async function assertMessageToldLost(topic: FlowTopic, sessionId: string): Promi
   await flow.waitFor('the message to leave OpenCode\'s inbox', () => listInboxTexts(sessionId).length === 0);
   await driver.sendAndAwaitReply('/version', 'Charness');
   assert.equal(countNotReadLines(topic), 1);
+  assertNothingStarted(sessionId, 'the conversation the topic has left runs nothing');
 }
 
 describe('A message waiting when OpenCode 2 hits its limit, end to end: built charness, fake Bot API, fake OpenCode 2', () => {
@@ -384,7 +400,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     const [handOver] = listBridgePrompts(flow.getLayout());
     assert.equal(handOver.text.split('CLAUDE-2').length - 1, 1, handOver.text);
     assert.ok(handOver.text.indexOf('CLAUDE-1') < handOver.text.indexOf('CLAUDE-2'), 'as the last thing the person said');
-    assert.deepEqual(listSessionCalls(sessionId).filter((call) => call.startsWith('prompt ')).length, 2, 'the limit starts nothing on OpenCode');
+    assertNothingStarted(sessionId, 'the limit starts nothing on OpenCode');
     await flow.waitFor('the message to leave OpenCode\'s inbox', () => listInboxTexts(sessionId).length === 0);
   });
 
@@ -409,6 +425,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     // A command's reply is behind whatever the move had to say.
     await driver.sendAndAwaitReply('/version', 'Charness');
     assert.equal(countNotReadLines(ownMoveTopic), 0, 'the message was not lost');
+    assertNothingStarted(sessionId, 'the conversation the topic has left runs nothing');
   });
 
   it('the person\'s own move to a Claude that does not start: they are told once that the message is lost', async () => {
@@ -701,6 +718,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     await flow.waitFor('the message to leave OpenCode\'s inbox', () => listInboxTexts(sessionId).length === 0);
     await driver.sendAndAwaitReply('/version', 'Charness');
     assert.equal(countNotReadLines(quitTopic), 1);
+    assertNothingStarted(sessionId, 'neither the limit nor the end of the wait starts anything');
   });
 
   it('no other account: nothing is sent during the wait, nor by a restart in it; the resume takes the message along, once', async () => {
@@ -709,12 +727,12 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     const driver = flow.createDriver(waitTopic.threadId);
     await driver.waitForMessage('the limit notice', (message) => message.text.startsWith('🚧'));
     await openLimitsBoard(flow.fakeTelegram, driver, waitTopic.threadId);
-    assert.equal(countPrompts(sessionId, ''), 2, 'the limit starts nothing');
+    assertNothingStarted(sessionId, 'the limit starts nothing');
 
     await restartWithChain([usedUpRung]);
     await openLimitsBoard(flow.fakeTelegram, driver, waitTopic.threadId);
     assert.equal(readPersistedState(flow.getLayout()).apiRetries?.[getTopicKey(waitTopic)]?.kind, 'usageLimit', 'the wait stands');
-    assert.equal(countPrompts(sessionId, ''), 2, 'nor does the restart');
+    assertNothingStarted(sessionId, 'nor does the restart');
 
     await restartWithChain([usedUpRung], (state) => {
       const wait = state.apiRetries?.[getTopicKey(waitTopic)];
