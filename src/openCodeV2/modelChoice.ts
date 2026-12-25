@@ -19,12 +19,19 @@ export function getOpenCodeV2ModelStamp(model: OpenCodeV2ModelRef): string {
   return `${getOpenCodeV2ModelLabel(model)}#${model.variant ?? ''}`;
 }
 
-/** The catalog model a person named: `provider/model` in any case, or a part of a name; `null` when the catalog has none. */
+/** The provider the server offers without any config or login: remote models, most of them listed ahead of the person's own. */
+const builtInProviderId = 'opencode';
+
+/**
+ * The catalog model a person named: `provider/model` in any case, or a part of a name; `null` when the catalog has none. A part means
+ * a model of the person's own providers first, and a built-in one only where none of theirs has it.
+ */
 export function findOpenCodeV2Model(input: string, models: readonly OpenCodeV2ModelInfo[]): OpenCodeV2ModelInfo | null {
   const wanted = input.trim().toLowerCase();
   const exact = models.find((model) => getOpenCodeV2ModelLabel(model).toLowerCase() === wanted);
   if (exact || wanted.includes('/')) return exact ?? null;
-  const label = findModelByQuery(wanted, models.map(getOpenCodeV2ModelLabel));
+  const own = models.filter((model) => model.providerID !== builtInProviderId);
+  const label = findModelByQuery(wanted, own.map(getOpenCodeV2ModelLabel)) ?? findModelByQuery(wanted, models.map(getOpenCodeV2ModelLabel));
   return models.find((model) => getOpenCodeV2ModelLabel(model) === label) ?? null;
 }
 

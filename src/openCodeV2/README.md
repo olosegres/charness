@@ -34,10 +34,12 @@ Built, on an instance with the activation file:
 - The agent's shell (and a sub-agent's) sees the person's own `XDG_*` and `TMPDIR`, not the server's, and no server password.
 - With «Bot skills» on, the agent has the bot's skills.
 - `/model` and `/effort` work as on OpenCode 1 and apply from the next message; a pick holds across the move. Before a start they
-  offer what the topic's folder has, its own config's models too. A name the folder's list lacks is refused. A saved model that left
-  the list gives way, with the next message, to the one the conversation ran, else to the default: one line says it was not found, and
-  the answer's `Model: <provider/model>` names what runs instead. Where the conversation keeps its own model, that is said once for a
-  pick, also over bot restarts; a new conversation, and one whose own model is gone too, says it each time.
+  offer what the topic's folder has, its own config's models too. A name the folder's list lacks is refused. A name given in part
+  (`/model deepseek`) means a model of the person's own providers first, and one of the server's built-in provider (`opencode`, its models
+  are remote) only where none of theirs has it; the whole name takes that one too. A saved model that left the list gives way, with the
+  next message, to the one the conversation ran, else to the default: one line says it was not found, and the answer's
+  `Model: <provider/model>` names what runs instead. Where the conversation keeps its own model, that is said once for a pick, also over
+  bot restarts; a new conversation, and one whose own model is gone too, says it each time.
 - The first answer after a `/model` pick posts `Model: <provider/model>`, and so does an answer on a model the topic was not shown (the
   default could not be read at the start, or another one ran) or was told is gone: a pick that is back in the list applies from the next
   start or resume. Any other start and resume says nothing.

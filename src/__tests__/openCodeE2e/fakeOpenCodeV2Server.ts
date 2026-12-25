@@ -146,7 +146,10 @@ export interface FakeOpenCodeV2Server {
   countStreams(): number;
   /** What `/api/info` answers from now on: the server behind the URL was swapped. */
   setVersion(version: string): void;
-  /** What `/api/model` lists from now on; with a folder, in that folder only (its own config names more). */
+  /**
+   * What `/api/model` lists from now on, in this order: the real server puts its built-in models ahead of the config's. With a folder,
+   * in that folder only (its own config names more).
+   */
   setModels(models: FakeOpenCodeV2Model[], directory?: string): void;
   /** Folders are being loaded from now on (no plugin is listed yet), or are loaded, as at the start. */
   setLoading(isLoading: boolean): void;

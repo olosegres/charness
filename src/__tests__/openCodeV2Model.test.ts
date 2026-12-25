@@ -28,6 +28,7 @@ const waitLimitMs = 5_000;
 /** The wait before a list that lacks a model is read once more. */
 const modelListRetryMs = 100;
 
+/** Those of the person's config. */
 const models: FakeOpenCodeV2Model[] = [
   { providerID: 'openai', id: 'gpt-5.4', variants: ['low', 'high', 'xhigh'] },
   { providerID: 'openai', id: 'gpt-5.4-mini', variants: ['low', 'medium'] },
@@ -40,7 +41,12 @@ const defaultEffort = 'low';
 const defaultEffortLevels = ['medium', 'low', 'none', 'high', 'xhigh', 'max'];
 const miniNotFound = 'Model "openai/gpt-5.4-mini" not found. Use /model to see available models.';
 /** What the real server lists while it loads a folder anew: its own models alone, the first of them as the default. */
-const builtInModels: FakeOpenCodeV2Model[] = [{ providerID: 'opencode', id: 'free', variants: ['high'] }];
+const builtInModels: FakeOpenCodeV2Model[] = [
+  { providerID: 'opencode', id: 'free', variants: ['high'] },
+  { providerID: 'opencode', id: 'mini-free' },
+];
+/** What it lists otherwise: its own come first. */
+const listedModels = [...builtInModels, ...models];
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -62,8 +68,8 @@ describe('model and effort on OpenCode 2', () => {
   let key: SessionKey;
 
   before(async () => {
-    fake = await startFakeOpenCodeV2Server({ password, models });
-    fake.setModels([...models, { providerID: 'project', id: 'own', variants: ['high'] }], configuredFolder);
+    fake = await startFakeOpenCodeV2Server({ password, models: listedModels });
+    fake.setModels([...listedModels, { providerID: 'project', id: 'own', variants: ['high'] }], configuredFolder);
   });
 
   after(async () => {
@@ -73,7 +79,7 @@ describe('model and effort on OpenCode 2', () => {
 
   afterEach(async () => {
     for (const startedAdapter of startedAdapters.splice(0)) await startedAdapter.stopSessionAndWait(key);
-    fake.setModels(models);
+    fake.setModels(listedModels);
     fake.setDefaultModel(defaultModel);
     fake.setLoading(false);
     fake.setReloading(null);
@@ -188,7 +194,7 @@ describe('model and effort on OpenCode 2', () => {
   test('a start in a folder the server is still loading waits for the config\'s models: it never runs a built-in one', async () => {
     createTopic();
     // What the real server answers for up to a second on a busy machine: its own models, the first of them as the default.
-    fake.setModels([{ providerID: 'opencode', id: 'free' }]);
+    fake.setModels(builtInModels);
     fake.setDefaultModel({ providerID: 'opencode', id: 'free' });
     fake.setLoading(true);
     const requestCount = fake.requests.length;
@@ -197,7 +203,7 @@ describe('model and effort on OpenCode 2', () => {
     void started.then(() => (isStarted = true));
     const countAsked = () => fake.requests.slice(requestCount).filter((request) => request.path === '/api/plugin').length;
     await waitUntil(() => isStarted || countAsked() >= 3, 'the folder is asked about again');
-    fake.setModels([{ providerID: 'opencode', id: 'free' }, ...models]);
+    fake.setModels(listedModels);
     fake.setDefaultModel(defaultModel);
     fake.setLoading(false);
     assert.equal(getServerModel(await started), undefined);
@@ -329,7 +335,7 @@ describe('model and effort on OpenCode 2', () => {
   async function askInReload<TAnswer>(ask: () => Promise<TAnswer>): Promise<TAnswer> {
     const countReads = () => fake.requests.filter((request) => request.path === '/api/model').length;
     const readCount = countReads();
-    fake.setReloading([{ providerID: 'opencode', id: 'mini-free' }]);
+    fake.setReloading(builtInModels);
     const answer = ask();
     await waitUntil(() => countReads() > readCount, 'the list is read');
     fake.setReloading(null);
@@ -350,6 +356,23 @@ describe('model and effort on OpenCode 2', () => {
     assert.deepEqual(getServerModel(sessionId), { ...mini, variant: 'low' });
   });
 
+  test('a name given in part means a model of the person\'s own providers first, a built-in one only where none of theirs has it', async () => {
+    createTopic();
+    assert.equal(await adapter.setModel(key, 'mini'), null);
+    assert.equal(adapter.getCurrentModel(key), 'openai/gpt-5.4-mini');
+    assert.equal(await adapter.setModel(key, 'free'), null);
+    assert.equal(adapter.getCurrentModel(key), 'opencode/free');
+    assert.equal(await adapter.setModel(key, 'opencode/mini-free'), null);
+    assert.equal(adapter.getCurrentModel(key), 'opencode/mini-free', 'the whole name');
+  });
+
+  test('a provider\'s name given in part counts as well, ahead of a built-in model that has the word', async () => {
+    createTopic();
+    fake.setModels([{ providerID: 'opencode', id: 'acme-free' }, ...models, { providerID: 'acme', id: 'large' }]);
+    assert.equal(await adapter.setModel(key, 'acme'), null);
+    assert.equal(adapter.getCurrentModel(key), 'acme/large');
+  });
+
   test('a model picked in the reload of a folder the bot has not read yet is found at a second look', async () => {
     createTopic();
     assert.equal(await askInReload(() => adapter.setModel(key, 'openai/gpt-5.4-mini')), null);
@@ -367,7 +390,7 @@ describe('model and effort on OpenCode 2', () => {
 
   test('a list read while the folder is loaded anew is read once more; a model that is gone for good is waited for once', async () => {
     createTopic();
-    const all = models.map((model) => `${model.providerID}/${model.id}`);
+    const all = listedModels.map((model) => `${model.providerID}/${model.id}`);
     await start();
     assert.deepEqual(await askInReload(() => adapter.getAvailableModels(folder)), all);
     // The rungs of `/limits_autoswitch` are looked up in the server's own folder, which no topic has read.
@@ -509,7 +532,7 @@ describe('model and effort on OpenCode 2', () => {
     assert.deepEqual(outputs, [], 'the topic knows');
 
     // Back in the list it is picked again, and gone again: that is another pick.
-    fake.setModels(models);
+    fake.setModels(listedModels);
     assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
     await adapter.stopSessionAndWait(key);
     fake.setModels([models[0]]);
@@ -525,7 +548,7 @@ describe('model and effort on OpenCode 2', () => {
     fake.setModels([models[0]]);
     await answerAfterRestart(sessionId, 'one', defaultModel);
     assert.deepEqual(outputs, [miniNotFound, 'Model: openai/gpt-5.4'], 'precondition: what the topic read last');
-    fake.setModels(models);
+    fake.setModels(listedModels);
     return sessionId;
   }
 
