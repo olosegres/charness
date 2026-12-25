@@ -1567,6 +1567,7 @@ export const kaDict: Record<string, string> = {
   'accounts.openCodeMoveCancelled': '«{name}»-ზე გადართვა გაუქმდა.',
   'accounts.openCodeProfileUnavailable': 'OpenCode-ის ანგარიში არ პასუხობს ან ამ მოდელს არ იძლევა — შეამოწმეთ მასში შესვლა: /accounts',
   'accounts.openCodeProfilePicked': 'ამ თემის OpenCode ანგარიში: {name}.',
+  'accounts.openCodeConversationStays': 'ამ თემის OpenCode საუბარი თავის ანგარიშზე რჩება: OpenCode 2-ში მისი გადატანა ჯერ არ არის გაკეთებული.',
   'accounts.askProvider': '➕ რომელი OpenCode პროვაიდერი? შემდეგ შეტყობინებაში გამოაგზავნეთ მისი id (მაგალითად, openai ან openrouter).',
   'accounts.stale': 'ეს ეკრანი მოძველებულია — თავიდან აიგო.',
   'accounts.header': '👤 ეს თემა მუშაობს: {current}',

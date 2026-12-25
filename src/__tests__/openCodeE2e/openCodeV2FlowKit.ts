@@ -30,7 +30,8 @@ import {
   type IsolatedInstanceLayout,
 } from '../e2e/isolatedCharness';
 import { startCharnessOnInstance, type InstanceLaunch } from '../e2e/fallbackFlowKit';
-import { getOpenCodeV2BinaryPath, getOpenCodeV2Store } from '../../openCodeV2/openCodeV2Server';
+import { getOpenCodeV2BinaryPath } from '../../openCodeV2/openCodeV2Server';
+import { getOpenCodeV2Store } from '../../openCodeV2/storePaths';
 import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
 import { fakeServeUpstreamEnvName, fakeServeUpstreamPasswordEnvName } from './fakeOpenCodeV2Serve';
 import { writeFakeOpenCodeBinary } from './fakeOpenCodeServer';

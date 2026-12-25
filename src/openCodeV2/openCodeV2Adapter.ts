@@ -30,6 +30,7 @@ import type { OutboundHints } from '../platform/outbound';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { resolveDataDir } from '../state';
 import { sleep } from '../utils';
+import type { OpenCodeProfile } from '../utils/openCodeProfiles';
 import { checkIsShortStatedReset, usageLimitDefaultMs } from '../apiErrorRetry';
 import type { SetSessionFlagsInput } from '../opencodePlugin/rpc';
 import { getToolServerName } from '../utils/toolRequestScreen';
@@ -155,8 +156,8 @@ export interface OpenCodeV2AdapterOptions {
   externalUrl?: string;
   /** The bot's environment (default `process.env`). */
   env?: NodeJS.ProcessEnv;
-  /** Set for a named login, which OpenCode 2 does not run yet: every call that needs the server is refused. */
-  refusedAccountName?: string;
+  /** A named account: the adapter runs its conversations on a server of its own store. Absent: the default store. */
+  profile?: OpenCodeProfile;
   /** How long a prompt waits for the bot's tool server; a test seam. */
   toolServerWaitMs?: number;
   /** How long the server has to name a new conversation before the bot does; a test seam. */
@@ -291,7 +292,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   readonly streamsCompactionSummary = true;
   readonly tellsStoppedCompaction = true;
   private readonly server: OpenCodeV2Server;
-  private readonly refusedAccountName: string | undefined;
+  private readonly profile: OpenCodeProfile | undefined;
+  private readonly externalUrl: string | undefined;
   private readonly env: NodeJS.ProcessEnv;
   private readonly botToolServer: OpenCodeV2BotToolServer;
   /** By `keyToString`. */
@@ -346,7 +348,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   constructor(options: OpenCodeV2AdapterOptions = {}) {
     super();
-    this.refusedAccountName = options.refusedAccountName;
+    this.profile = options.profile;
+    this.externalUrl = options.externalUrl;
     this.env = options.env ?? process.env;
     this.fallbackRenameGraceMs = options.fallbackRenameGraceMs ?? defaultFallbackRenameGraceMs;
     this.lostConfirmDelayMs = options.lostConfirmDelayMs ?? defaultLostConfirmDelayMs;
@@ -359,10 +362,17 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.botToolServer = new OpenCodeV2BotToolServer(options.toolServerWaitMs ?? defaultToolServerWaitMs);
     this.server = (options.createServer ?? createOpenCodeV2Server)({
       dataDirectory: resolveDataDir(),
+      storeName: options.profile?.id,
       externalUrl: options.externalUrl,
       env: options.env,
       onCrash: () => this.handleServerCrash(),
     });
+  }
+
+  /** @description Stop the server of a removed account's store; `close` also when none runs, so nothing watches for one. */
+  async stopProfileServer(): Promise<void> {
+    await this.server.stop();
+    this.server.close();
   }
 
   setDisplayPrefsReader(reader: DisplayPrefsReader): void {
@@ -391,8 +401,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   /** The server, up and checked. A wrong one is thrown with the line the topic is told. */
   private async connect(): Promise<OpenCodeV2Connection> {
-    if (this.refusedAccountName !== undefined) {
-      const reason = `the account «${this.refusedAccountName}» is not built for OpenCode 2 yet, only the default one`;
+    // An operator's own server has one store: an account there would run on whatever login that store holds.
+    if (this.profile !== undefined && this.externalUrl !== undefined) {
+      const reason = `the account «${this.profile.label || this.profile.id}» needs the bot's own OpenCode 2 server, and this instance uses an external one`;
       throw new AgentBackendNoticeError(this.label, `${this.label}: ${reason}`, new Error(reason));
     }
     try {

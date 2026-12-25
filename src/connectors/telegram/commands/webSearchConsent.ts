@@ -37,8 +37,10 @@ type ConsentAdapter = Pick<AgentAdapter, 'answerFormRequest' | 'cancelFormReques
 
 export interface WebSearchConsentPorts extends Pick<BotCore, 'bot' | 'withThreadLocale' | 'authoriseSpeaker' | 'replyToThread' | 'editThreadMessageDetailed' | 'editThreadKeyboard'> {
   getState: () => Pick<StateStore, 'getWebSearchConsent' | 'setWebSearchConsent' | 'takeNextRequestSequence'>;
-  /** The OpenCode backend, which holds the forms of every topic. */
-  getRequestAdapter: () => ConsentAdapter;
+  /** The OpenCode backend of the topic's account: each account's server holds the forms of its own topics. */
+  getRequestAdapter: (key: SessionKey) => ConsentAdapter;
+  /** The forms that wait on any account's server: the one question is every topic's. */
+  listWebSearchForms: () => Array<{ formId: string; field: WebSearchFormField; key: SessionKey }>;
   /** Does the topic's platform have buttons? A consent it cannot ask is cancelled. */
   checkHasButtons: (key: SessionKey) => boolean;
   /** What the agent said before the question lands first. */
@@ -66,7 +68,7 @@ export function getWebSearchFormAnswer(field: WebSearchFormField, selection: Web
 export function createWebSearchConsent(ports: WebSearchConsentPorts) {
   const {
     bot, withThreadLocale, authoriseSpeaker, replyToThread, editThreadMessageDetailed, editThreadKeyboard, getState, getRequestAdapter,
-    checkHasButtons, landStreamedOutput, pinMessage, unpinMessage, getTopicName, moveDelayMs = defaultMoveDelayMs,
+    listWebSearchForms, checkHasButtons, landStreamedOutput, pinMessage, unpinMessage, getTopicName, moveDelayMs = defaultMoveDelayMs,
   } = ports;
 
   /** The one question is every topic's: one thing at a time. */
@@ -87,8 +89,8 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
     getTranslatedEntityText(code, { label: createForeignWords(label) });
 
   /** Not waited for: it is made again until the server has the form closed, which may take as long as the server is away. */
-  function cancelOnServer(formId: string): void {
-    getRequestAdapter().cancelFormRequest?.(formId).catch((error: unknown) => console.warn('[webSearchConsent] the cancel was not sent:', error instanceof Error ? error.message : error));
+  function cancelOnServer(key: SessionKey, formId: string): void {
+    getRequestAdapter(key).cancelFormRequest?.(formId).catch((error: unknown) => console.warn('[webSearchConsent] the cancel was not sent:', error instanceof Error ? error.message : error));
   }
 
   function buildKeyboard(record: WebSearchConsentRecord): InlineKeyboardMarkup {
@@ -151,11 +153,11 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
   }
 
   /** Answer one waiting form with the choice: `final` once the server has it, `sent` while the provider's form is still to come. */
-  async function answerForm(form: { formId: string; field: WebSearchFormField }, choice: WebSearchChoice): Promise<'final' | 'sent' | 'none'> {
-    const adapter = getRequestAdapter();
+  async function answerForm(form: { formId: string; field: WebSearchFormField; key: SessionKey }, choice: WebSearchChoice): Promise<'final' | 'sent' | 'none'> {
+    const adapter = getRequestAdapter(form.key);
     const answer = getWebSearchFormAnswer(form.field, choice.selection);
     if (!answer) {
-      cancelOnServer(form.formId);
+      cancelOnServer(form.key, form.formId);
       return 'none';
     }
     const outcome = await adapter.answerFormRequest?.(form.formId, answer);
@@ -165,18 +167,18 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
 
   /** Give the server the choice: by the forms that wait, else as its default. */
   async function takeChoice(key: SessionKey, record: WebSearchConsentRecord, choice: WebSearchChoice): Promise<void> {
-    const adapter = getRequestAdapter();
     const chosen = { ...record, decision: choice, isChoosing: false };
     // Saved first: the provider's form may arrive while the choice form is being answered.
     getState().setWebSearchConsent(chosen);
     const results: Array<'final' | 'sent' | 'none'> = [];
-    for (const form of adapter.getWebSearchForms?.() ?? []) results.push(await answerForm(form, choice));
+    for (const form of listWebSearchForms()) results.push(await answerForm(form, choice));
     if (results.includes('final')) return finish(chosen, getChoiceLine('webSearchConsent.saved', choice.label));
     if (results.includes('sent')) {
       await editQuestion(chosen, getChoiceLine('webSearchConsent.chosen', choice.label));
       return;
     }
-    const isSaved = await adapter.setWebSearchDefault?.(record.directory, choice.selection);
+    // The default is the asking topic's server's: another account's server asks once for itself.
+    const isSaved = await getRequestAdapter(key).setWebSearchDefault?.(record.directory, choice.selection);
     if (isSaved) return finish(chosen, getChoiceLine('webSearchConsent.saved', choice.label));
     await editQuestion(chosen, getChoiceLine('webSearchConsent.later', choice.label));
     if (chosen.messageId !== null) void unpinMessage(key, chosen.messageId);
@@ -193,19 +195,18 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
   }
 
   /** «Choose another provider»: the server's own list, by its form while the search waits for it, else read from the server. */
-  async function chooseProvider(record: WebSearchConsentRecord): Promise<void> {
-    const adapter = getRequestAdapter();
+  async function chooseProvider(key: SessionKey, record: WebSearchConsentRecord): Promise<void> {
     const choosing = { ...record, isChoosing: true };
     getState().setWebSearchConsent(choosing);
     let isAsked = false;
-    for (const form of adapter.getWebSearchForms?.() ?? []) {
+    for (const form of listWebSearchForms()) {
       if (form.field !== 'choice') continue;
-      const outcome = await adapter.answerFormRequest?.(form.formId, { choice: 'choose' });
+      const outcome = await getRequestAdapter(form.key).answerFormRequest?.(form.formId, { choice: 'choose' });
       isAsked ||= outcome === 'sent';
     }
     // The server asks its provider's form, which edits this message.
     if (isAsked) return;
-    const providers = await adapter.listWebSearchProviders?.(record.directory);
+    const providers = await getRequestAdapter(key).listWebSearchProviders?.(record.directory);
     if (!providers?.length) throw new Error('the server lists no web search provider');
     const next: WebSearchConsentRecord = {
       ...record,
@@ -218,7 +219,7 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
     await editQuestion(next, null);
   }
 
-  const checkIsFormWaiting = (check: (form: { formId: string; key: SessionKey }) => boolean): boolean => (getRequestAdapter().getWebSearchForms?.() ?? []).some(check);
+  const checkIsFormWaiting = (check: (form: { formId: string; key: SessionKey }) => boolean): boolean => listWebSearchForms().some(check);
 
   /** Where the question on screen is for a search of `key`: another topic keeps it while a search of its own waits there. */
   async function getQuestionPlace(key: SessionKey, record: WebSearchConsentRecord): Promise<QuestionPlace> {
@@ -243,13 +244,13 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
   /** Runs in the queue; `true` when the question is on screen in another topic, whose own search gave up, and is not `isMoved` here. */
   async function takeConsent(key: SessionKey, request: WebSearchConsentRequest, isMoved: boolean): Promise<boolean> {
     if (!checkHasButtons(key)) {
-      cancelOnServer(request.formId);
+      cancelOnServer(key, request.formId);
       return false;
     }
     const record = getState().getWebSearchConsent();
     let isSilent = false;
     if (record?.decision) {
-      const result = await answerForm({ formId: request.formId, field: request.field }, record.decision);
+      const result = await answerForm({ formId: request.formId, field: request.field, key }, record.decision);
       if (result === 'final') await finish(record, getChoiceLine('webSearchConsent.saved', record.decision.label));
       return false;
     }
@@ -291,11 +292,11 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
     if (!getState().getWebSearchConsent()) return Promise.resolve(false);
     return queue.run(async () => {
       const record = getState().getWebSearchConsent();
-      const forms = getRequestAdapter().getWebSearchForms?.() ?? [];
+      const forms = listWebSearchForms();
       const own = forms.filter((form) => keyToString(form.key) === keyToString(key));
       if (!record || record.threadKey !== keyToString(key) || record.decision || own.length === 0) return false;
       if (record.messageId === null || messageId < record.messageId || await postAgainWhenGone(key, record)) return false;
-      for (const form of own) cancelOnServer(form.formId);
+      for (const form of own) cancelOnServer(form.key, form.formId);
       // Another topic's search still waits for this question.
       if (own.length === forms.length) await finish(record, createPlainText(t('toolRequest.dropped')));
       return true;
@@ -326,7 +327,7 @@ export function createWebSearchConsent(ports: WebSearchConsentPorts) {
       try {
         const label = getToolServerWords(option.label, maxOptionLabelLength);
         if (record.step === 'provider') await takeChoice(key, record, { selection: option.value, label });
-        else if (option.value === 'choose') await chooseProvider(record);
+        else if (option.value === 'choose') await chooseProvider(key, record);
         else if (option.value === 'allow') await takeChoice(key, record, { selection: 'random', label });
         else if (option.value === 'disable') await takeChoice(key, record, { selection: false, label });
         else return t('toolRequest.closed');

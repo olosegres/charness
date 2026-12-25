@@ -1570,6 +1570,7 @@ export const ruDict: Record<string, string> = {
   'accounts.openCodeMoveCancelled': 'Переключение на «{name}» отменено.',
   'accounts.openCodeProfileUnavailable': 'Аккаунт OpenCode не отвечает или не даёт эту модель — проверь вход в него: /accounts',
   'accounts.openCodeProfilePicked': 'Аккаунт OpenCode для этой темы: {name}.',
+  'accounts.openCodeConversationStays': 'Разговор OpenCode в этой теме остаётся на своём аккаунте: перенос для OpenCode 2 ещё не сделан.',
   'accounts.askProvider': '➕ Какой провайдер OpenCode? Отправь его id следующим сообщением (например, openai или openrouter).',
   'accounts.stale': 'Этот экран устарел — он обновлён.',
   'accounts.header': '👤 Этот топик работает на: {current}',

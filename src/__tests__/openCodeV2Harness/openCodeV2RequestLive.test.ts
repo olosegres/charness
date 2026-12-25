@@ -61,6 +61,7 @@ class BotAround {
       ...harness.core,
       getState: () => harness.state,
       getRequestAdapter: () => this.adapter,
+      listWebSearchForms: () => this.adapter.getWebSearchForms(),
       checkHasButtons: () => true,
       runQuestionLifecycleOp: <TResult>(_key: SessionKey, op: () => Promise<TResult>) => this.queue.run(op),
       landStreamedOutput: async () => {},

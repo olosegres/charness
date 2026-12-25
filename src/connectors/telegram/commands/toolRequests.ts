@@ -54,8 +54,8 @@ type ToolServerNoticeCode = Parameters<typeof buildToolServerNotice>[0];
 
 export interface ToolRequestPorts extends Pick<BotCore, 'bot' | 'withThreadLocale' | 'authoriseSpeaker' | 'replyToThread' | 'replyToThreadDetailed' | 'editThreadMessageDetailed' | 'editThreadKeyboard'> {
   getState: () => Pick<StateStore, 'getToolRequests' | 'setToolRequests' | 'takeNextRequestSequence'>;
-  /** The OpenCode backend, which holds the requests: whatever the topic runs now, and before its session is taken up at boot. */
-  getRequestAdapter: () => Pick<AgentAdapter, 'answerFormRequest' | 'cancelFormRequest' | 'holdToolRequest'>;
+  /** The OpenCode backend of the topic's account, which holds its requests: whatever the topic runs now, and before its session is taken up at boot. */
+  getRequestAdapter: (key: SessionKey) => Pick<AgentAdapter, 'answerFormRequest' | 'cancelFormRequest' | 'holdToolRequest'>;
   /** Does the topic run the backend that holds the requests? A question of any other agent never stands in line behind one. */
   checkIsRequestBackend: (key: SessionKey) => boolean;
   /** Is the topic's conversation on that backend up? Asked at boot: nobody waits for the requests of one that did not come back. */
@@ -194,15 +194,15 @@ export function createToolRequests(ports: ToolRequestPorts) {
     return false;
   }
 
-  function cancelOnServer(formId: string): void {
-    getRequestAdapter().cancelFormRequest?.(formId).catch((error: unknown) => console.warn('[toolRequest] the cancel was not sent:', error instanceof Error ? error.message : error));
+  function cancelOnServer(key: SessionKey, formId: string): void {
+    getRequestAdapter(key).cancelFormRequest?.(formId).catch((error: unknown) => console.warn('[toolRequest] the cancel was not sent:', error instanceof Error ? error.message : error));
   }
 
   /** Out of the line at once, before the server has them closed. */
   function cancelRecords(key: SessionKey, records: readonly ToolRequestRecord[]): void {
     for (const record of records) {
       removeRecord(key, record);
-      cancelOnServer(record.formId);
+      cancelOnServer(key, record.formId);
     }
   }
 
@@ -241,7 +241,7 @@ export function createToolRequests(ports: ToolRequestPorts) {
   /** Cancel the request on screen, `line` saying why, and show what waits next. */
   async function cancelRequest(key: SessionKey, record: ToolRequestRecord, line: string): Promise<void> {
     removeRecord(key, record);
-    cancelOnServer(record.formId);
+    cancelOnServer(key, record.formId);
     await closeMessage(key, record, line);
     await showNext(key);
   }
@@ -249,7 +249,7 @@ export function createToolRequests(ports: ToolRequestPorts) {
   /** A request the topic cannot show. */
   async function refuseRequest(key: SessionKey, record: ToolRequestRecord): Promise<void> {
     removeRecord(key, record);
-    cancelOnServer(record.formId);
+    cancelOnServer(key, record.formId);
     await postNotice(key, 'openCodeServer.formNotShownNotice', record.server);
     await showNext(key);
   }
@@ -352,7 +352,7 @@ export function createToolRequests(ports: ToolRequestPorts) {
   async function sendAnswer(key: SessionKey, record: ToolRequestRecord, progress: FormProgress): Promise<void> {
     let outcome;
     try {
-      outcome = await getRequestAdapter().answerFormRequest?.(record.formId, buildFormAnswer(progress));
+      outcome = await getRequestAdapter(key).answerFormRequest?.(record.formId, buildFormAnswer(progress));
     } catch (error) {
       console.error('[toolRequest] the answer was not sent:', error instanceof Error ? error.message : error);
       if (findRecord(key, record.id)) await replyToThread(key, t('toolRequest.sendFailed'));
@@ -360,7 +360,7 @@ export function createToolRequests(ports: ToolRequestPorts) {
     }
     removeRecord(key, record);
     if (outcome === 'refused') {
-      cancelOnServer(record.formId);
+      cancelOnServer(key, record.formId);
       const { text, entities } = buildToolServerNotice('toolRequest.answerRefusedNotice', record.server);
       await replyToThread(key, text, { entities });
     }
@@ -413,11 +413,11 @@ export function createToolRequests(ports: ToolRequestPorts) {
   /** A tool server asks: its first field goes to the topic, or stands in line behind what is on screen. */
   async function handleToolRequest(key: SessionKey, request: ToolServerRequest): Promise<void> {
     if (!checkHasButtons(key)) {
-      cancelOnServer(request.formId);
+      cancelOnServer(key, request.formId);
       return;
     }
     if (!takeRequestPlace(key)) {
-      cancelOnServer(request.formId);
+      cancelOnServer(key, request.formId);
       await postNotice(key, 'toolRequest.tooManyNotice', request.server);
       return;
     }
@@ -560,7 +560,7 @@ export function createToolRequests(ports: ToolRequestPorts) {
         const key = tryKeyFromString(keyString);
         if (!key) continue;
         for (const record of records) {
-          getRequestAdapter().holdToolRequest?.(key, { formId: record.formId, directory: record.directory });
+          getRequestAdapter(key).holdToolRequest?.(key, { formId: record.formId, directory: record.directory });
           armTimer(key, record);
         }
       }

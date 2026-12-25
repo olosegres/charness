@@ -3,8 +3,8 @@
  * adopt after a bot restart, replace when its settings change, restart after a crash.
  *
  *   binary  `DATA_DIR/tools/opencode/<pin>/opencode`; absent = «not installed» (the bot never takes an `opencode` from PATH)
- *   store   `DATA_DIR/opencode2/stores/default/{data,state,config,cache,tmp}` (0700), its four `XDG_*_HOME` and `TMPDIR`, the
- *           database named by `OPENCODE_DB` — with only a password OpenCode 2 opens OpenCode 1's `opencode.db`, so a store path
+ *   store   `DATA_DIR/opencode2/stores/<name>/{data,state,config,cache,tmp}` (0700; `default` or a named account's id,
+ *           `storePaths.ts`), its four `XDG_*_HOME` and `TMPDIR`, the database named by `OPENCODE_DB` — with only a password OpenCode 2 opens OpenCode 1's `opencode.db`, so a store path
  *           equal to or inside an OpenCode 1 folder refuses the start
  *   record  `<store>/server.json` {pid, startToken, port, pin, configHash}; the password alone in `<store>/server-password`
  *   plugin  `DATA_DIR/opencode2/plugin`, the bot's copy of the Charness plugin (`opencodePlugin/`), written before every start
@@ -49,6 +49,7 @@ import { reserveLoopbackPort } from '../utils/reserveLoopbackPort';
 import { getOpenCodeV2Authorization, OpenCodeV2Client } from './client';
 import { pinnedOpenCodeV2Version } from './pin';
 import { checkOpenCodeServer, type OpenCodeServerCheck } from './serverCheck';
+import { getOpenCodeV2Store, type OpenCodeV2Store } from './storePaths';
 
 const storeDirectoryMode = 0o700;
 const secretFileMode = 0o600;
@@ -74,19 +75,6 @@ const defaultTimings: OpenCodeV2ServerTimings = {
   stopGraceMs: 10_000,
   recheckDelayMs: mislaunchedServerRecheckDelayMs,
 };
-
-/** The folders and files of one OpenCode 2 store. */
-export interface OpenCodeV2Store {
-  root: string;
-  data: string;
-  state: string;
-  config: string;
-  cache: string;
-  tmp: string;
-  databasePath: string;
-  passwordFile: string;
-  recordFile: string;
-}
 
 /** What `server.json` says of the server process that was started on the store. */
 export interface OpenCodeV2ServerRecord extends ExternalProcessIdentity {
@@ -121,23 +109,6 @@ export class OpenCodeV2SetupError extends Error {
 /** @description The managed path of the pinned binary. */
 export function getOpenCodeV2BinaryPath(dataDirectory: string): string {
   return path.join(dataDirectory, 'tools', 'opencode', pinnedOpenCodeV2Version, 'opencode');
-}
-
-/** @description The default store of `dataDirectory` (an account's own store is another name). */
-export function getOpenCodeV2Store(dataDirectory: string, storeName = 'default'): OpenCodeV2Store {
-  const root = path.join(path.resolve(dataDirectory), 'opencode2', 'stores', storeName);
-  const data = path.join(root, 'data');
-  return {
-    root,
-    data,
-    state: path.join(root, 'state'),
-    config: path.join(root, 'config'),
-    cache: path.join(root, 'cache'),
-    tmp: path.join(root, 'tmp'),
-    databasePath: path.join(data, 'opencode', 'opencode.db'),
-    passwordFile: path.join(root, 'server-password'),
-    recordFile: path.join(root, 'server.json'),
-  };
 }
 
 /** @description The folders OpenCode 1 keeps its files in, for the environment the bot runs in. */
@@ -222,6 +193,8 @@ export function buildOpenCodeV2ServerEnvironment(
 
 export interface OpenCodeV2ServerOptions {
   dataDirectory: string;
+  /** The store the server runs on: a named account's id; absent: the default one. */
+  storeName?: string;
   /** An operator's own server: nothing is started. */
   externalUrl?: string;
   /** The bot's environment (default `process.env`). */
@@ -282,12 +255,12 @@ async function stopServerProcess(identity: ExternalProcessIdentity, stopGraceMs:
   if (!isKilled) throw new Error(`the OpenCode 2 server (pid ${identity.pid}) did not stop`);
 }
 
-/** @description One OpenCode 2 server, owned by this instance (see the file's header). */
+/** @description One OpenCode 2 server on one store, owned by this instance (see the file's header). */
 export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   const env = options.env ?? process.env;
   const { dataDirectory, externalUrl } = options;
   const { readyTimeoutMs, stopGraceMs, recheckDelayMs, crashCheckIntervalMs } = { ...defaultTimings, ...options.timings };
-  const store = getOpenCodeV2Store(dataDirectory);
+  const store = getOpenCodeV2Store(dataDirectory, options.storeName);
   const pluginDirectory = getOpenCodePluginDirectory(path.resolve(dataDirectory));
   const pluginSourceDirectory = options.pluginSourceDirectory ?? shippedOpenCodePluginDirectory;
   const checkAreBotSkillsEnabled = options.checkAreBotSkillsEnabled ?? (() => checkIsBotSkillsEnabled(null));

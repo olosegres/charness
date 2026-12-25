@@ -1610,6 +1610,7 @@ export const enDict: Record<string, string> = {
   'accounts.openCodeMoveCancelled': 'The switch to «{name}» is cancelled.',
   'accounts.openCodeProfileUnavailable': 'The OpenCode account does not answer or does not offer this model — check its sign-in: /accounts',
   'accounts.openCodeProfilePicked': 'OpenCode account for this topic: {name}.',
+  'accounts.openCodeConversationStays': "This topic's OpenCode conversation stays on its account: moving it is not built for OpenCode 2 yet.",
   'accounts.askProvider': '➕ Which OpenCode provider? Send its id as the next message (for example openai or openrouter).',
   'accounts.stale': 'This screen is out of date — it is re-rendered.',
   'accounts.header': '👤 This topic runs on: {current}',

@@ -8239,7 +8239,8 @@ const {
 /** What a tool server's request and the web search question (OpenCode 2) take from this file. */
 const agentRequestPorts = {
   ...botCore,
-  getRequestAdapter: () => getAdapter(openCodeAdapterName),
+  // Each OpenCode 2 account has its own server: what a topic's agent asks is answered on the server of the topic's account.
+  getRequestAdapter: (key: SessionKey) => getAdapter(openCodeAdapterName, key),
   checkHasButtons: (key: SessionKey) => getOutboundFor(key).capabilities.tappableOptions === true,
   landStreamedOutput: async (key: SessionKey) => {
     await landStreamedOutputWithinLimit(() => landStreamedOutputOfThread(key), keyToString(key));
@@ -8253,10 +8254,10 @@ const agentRequestPorts = {
 /** Until the saved questions are back after a boot, one on disk is on screen though `pendingQuestions` does not hold it yet. */
 let arePendingQuestionsRestored = false;
 
-/** Does the topic run the OpenCode backend that holds the requests: OpenCode 2 of the store login? */
+/** Does the topic run an OpenCode backend that holds requests: OpenCode 2, on any account? */
 function checkIsRequestBackend(key: SessionKey): boolean {
   const adapter = getThreadAdapter(key);
-  return adapter === getAdapter(openCodeAdapterName) && adapter.answerFormRequest !== undefined;
+  return adapter.name === openCodeAdapterName && adapter.answerFormRequest !== undefined;
 }
 
 const toolRequests = createToolRequests({
@@ -8276,6 +8277,7 @@ const toolRequests = createToolRequests({
 
 const webSearchConsent = createWebSearchConsent({
   ...agentRequestPorts,
+  listWebSearchForms: () => listOpenCodeAdaptersWithTopics().flatMap((adapter) => adapter.getWebSearchForms?.() ?? []),
   getTopicName: (key) => getGeneralTopicName(key) ?? getTopicNameOrFolder(state.getBinding(key), getFolderLabel),
 });
 
@@ -13386,6 +13388,10 @@ async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget,
 async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeMoveTarget, options: OpenCodeAccountMoveOptions): Promise<{ status: 'moved' | 'busy' | 'refused'; text: string }> {
   const refused = (text: string) => ({ status: 'refused' as const, text });
   if (getTopicBackendFamily(key) !== 'opencode') return refused(t('accounts.openCodeProfileRequiresTopic'));
+  // Each OpenCode 2 account has a store of its own, and nothing brings a conversation from one into another yet.
+  if (getOpenCodeV2Activation() && to.account !== state.getAgent(key)?.openCodeProfileId && state.getOpenCodeSessionId(key) !== null) {
+    return refused(t('accounts.openCodeConversationStays'));
+  }
   // Ahead of anything the move stops: a refused topic goes on where it is.
   if (options.isBusyIgnored !== true && !await checkIsOpenCodeTargetOffered(to)) return refused(t('accounts.openCodeProfileUnavailable'));
   const current = getThreadAdapter(key);

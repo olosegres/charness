@@ -105,7 +105,12 @@ Built, on an instance with the activation file:
 - The server crashes: it is started again and the conversation goes on in the same session; one that cannot be started posts
   the «server unavailable» line and closes the conversations, their unsent messages kept for the next resume, those sent while it
   was being started too.
-- A named login is refused with one line (its accounts come later).
+- A named account runs on a store of its own: its own sign-ins, conversations and server, which starts at the first use. Removing
+  the account stops its server; the store stays on disk. The logins OpenCode 1 keeps in `opencode-profiles/` are not read.
+- A topic with a conversation refuses a change of account: moving a conversation from one store into another is not built yet.
+- With an external server a named account is refused with one line: that server has one store.
+- A tool server's request and the web search question belong to the server of the topic's account. Each account's server asks
+  its web search question once.
 - The pinned binary is not at its managed path: the «server unavailable» line, the path in the log.
 - The agent asks with its question tool: the topic asks it as on OpenCode 1 (buttons, a typed option number, the same people may
   answer), the pin and `/question_wait` included. A message written instead of an answer closes the question, ends its turn and
@@ -187,7 +192,8 @@ Built, on an instance with the activation file:
 | `modelChoice.ts` | Which model and effort (variant) a session runs; picks are `../utils/openCodePrefs.ts`, shared with OpenCode 1. |
 | `history.ts` | The stored messages → recent turns, the recap of what a topic missed, the last answer's figures, the compaction summary. |
 | `contextTokens.ts` | The context figures, from a step and from the history; the sums are `../utils/openCodeTokens.ts`. |
-| `openCodeV2Server.ts` | The server's binary, store, environment and life: start, adopt, replace, crash restart, `externalUrl` (checked, never started). Its file header has the paths. |
+| `openCodeV2Server.ts` | One server on one store: binary, environment and life: start, adopt, replace, crash restart, `externalUrl` (checked, never started). Its file header has the paths. |
+| `storePaths.ts` | Where the stores lie (`DATA_DIR/opencode2/stores/<name>`: `default` and one per named account), and which data dir a sign-in folder belongs to. `../utils/openCodeProfiles.ts` lists the accounts there. |
 | `client.ts` | The `/api/*` client. |
 
 - **V1 is left as it is** (`../adapters/openCodeAdapter.ts`, its profile server, plugin, fake and flows) until it is deleted. The V2

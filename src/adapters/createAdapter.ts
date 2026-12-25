@@ -25,7 +25,7 @@ type AdapterFactory = () => AgentAdapter;
 function createOpenCodeBackend(profile?: OpenCodeProfile): AgentAdapter {
   const activation = getOpenCodeV2Activation();
   if (!activation) return new OpenCodeAdapter(profile);
-  return new OpenCodeV2Adapter({ externalUrl: activation.externalUrl, refusedAccountName: profile && (profile.label || profile.id) });
+  return new OpenCodeV2Adapter({ externalUrl: activation.externalUrl, profile });
 }
 
 const adapterFactories: Record<string, AdapterFactory> = {
@@ -494,8 +494,9 @@ export async function removeOpenCodeAccount(profile: OpenCodeProfile): Promise<v
   const instanceKey = getAdapterInstanceKey(openCodeAdapterName, profile);
   const adapter = adapterInstances.get(instanceKey);
   adapterInstances.delete(instanceKey);
-  // The OpenCode 2 backend starts no server for a named login, so one OpenCode 1 left is stopped through its record.
-  await (adapter && checkAdapterStopsProfileServer(adapter) ? adapter : new OpenCodeAdapter(profile)).stopProfileServer();
+  // Without an adapter in memory a throw-away one finds the server through its record.
+  const stopper = adapter ?? createOpenCodeBackend(profile);
+  if (checkAdapterStopsProfileServer(stopper)) await stopper.stopProfileServer();
 }
 
 function getAdapterInstanceKey(name: string, profile?: OpenCodeProfile): string {

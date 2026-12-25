@@ -36,10 +36,20 @@ export function readOpenCodeV2Activation(dataDirectory: string): OpenCodeV2Activ
   return typeof content.externalUrl === 'string' && content.externalUrl ? { externalUrl: content.externalUrl } : {};
 }
 
-let startActivation: { activation: OpenCodeV2Activation | null } | null = null;
+const startActivations = new Map<string, OpenCodeV2Activation | null>();
 
-/** @description The activation as it was when this process first asked. */
+/** @description The activation of `dataDirectory` as it was when this process first asked about it. */
+export function getOpenCodeV2ActivationOf(dataDirectory: string): OpenCodeV2Activation | null {
+  const resolved = path.resolve(dataDirectory);
+  let activation = startActivations.get(resolved);
+  if (activation === undefined) {
+    activation = readOpenCodeV2Activation(resolved);
+    startActivations.set(resolved, activation);
+  }
+  return activation;
+}
+
+/** @description The activation of this instance. */
 export function getOpenCodeV2Activation(): OpenCodeV2Activation | null {
-  startActivation ??= { activation: readOpenCodeV2Activation(resolveOwnDataDirectory()) };
-  return startActivation.activation;
+  return getOpenCodeV2ActivationOf(resolveOwnDataDirectory());
 }

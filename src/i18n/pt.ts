@@ -1568,6 +1568,7 @@ export const ptDict: Record<string, string> = {
   'accounts.openCodeMoveCancelled': 'A mudança para «{name}» foi cancelada.',
   'accounts.openCodeProfileUnavailable': 'A conta do OpenCode não responde ou não oferece este modelo — verifica o início de sessão: /accounts',
   'accounts.openCodeProfilePicked': 'Conta do OpenCode para este tópico: {name}.',
+  'accounts.openCodeConversationStays': 'A conversa do OpenCode deste tópico fica na conta dela: movê-la ainda não está disponível no OpenCode 2.',
   'accounts.askProvider': '➕ Que provider OpenCode? Envia o seu id na mensagem seguinte (por exemplo openai ou openrouter).',
   'accounts.stale': 'Este ecrã está desatualizado — é redesenhado.',
   'accounts.header': '👤 Este tópico corre em: {current}',

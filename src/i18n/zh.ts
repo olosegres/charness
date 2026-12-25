@@ -1561,6 +1561,7 @@ export const zhDict: Record<string, string> = {
   'accounts.openCodeMoveCancelled': '切换到「{name}」已取消。',
   'accounts.openCodeProfileUnavailable': 'OpenCode 账号没有响应或不提供此模型 — 请检查其登录：/accounts',
   'accounts.openCodeProfilePicked': '此话题的 OpenCode 账号：{name}。',
+  'accounts.openCodeConversationStays': '此话题的 OpenCode 对话留在原账号上：OpenCode 2 暂时还不支持迁移对话。',
   'accounts.askProvider': '➕ 连接哪个 OpenCode provider？请在下一条消息中发送它的 id（例如 openai 或 openrouter）。',
   'accounts.stale': '此界面已过期——已重新生成。',
   'accounts.header': '👤 本话题运行于：{current}',

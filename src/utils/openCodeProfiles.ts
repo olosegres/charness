@@ -6,9 +6,11 @@
  *    enables without a stored sign-in (an environment variable, `opencode.json`, OpenCode Zen's free models). Its id is
  *    {@link openCodeStoreAccountId}; it is named by its provider id until renamed — the rename is the bot's
  *    (`state.json` `openCodeDefaultLabels`), OpenCode's files are never rewritten;
- *  - a NAMED login (a "profile") in its own folder `DATA_DIR/opencode-profiles/<id>/` — any provider (its `provider` file;
- *    a folder without one is an OpenAI login from before), its name in the `label` file, its sign-in in its own
- *    `opencode/auth.json`, served by its own OpenCode server on the shared transcript database.
+ *  - a NAMED login (a "profile") in a folder of its own — any provider (its `provider` file; a folder without one is an OpenAI
+ *    login from before), its name in the `label` file, served by its own OpenCode server. On OpenCode 1 the folder is
+ *    `DATA_DIR/opencode-profiles/<id>/`, its sign-in in `opencode/auth.json`, and its server shares the transcript database. On
+ *    OpenCode 2 it is the data folder of a store of its own (`DATA_DIR/opencode2/stores/<id>/data`, `openCodeV2/storePaths.ts`),
+ *    its sign-ins and conversations in that store's database; `opencode-profiles/` is not read there.
  * Names follow the Claude account name rules and are unique across Claude and OpenCode accounts
  * ({@link getOpenCodeAccountNameEntries}).
  */
@@ -19,6 +21,8 @@ import { writeJsonFileAtomically, writeTextFileAtomically } from '../configDirFi
 import { getCaughtErrnoCode } from './errnoCode';
 import { dataDirFs } from '../dataDirFs';
 import { t } from '../i18n';
+import { getOpenCodeV2ActivationOf } from '../openCodeV2/selectOpenCodeVersion';
+import { getOpenCodeV2StoreDataHome, getOpenCodeV2StoresRoot } from '../openCodeV2/storePaths';
 import { getXdgCacheHome } from './xdgCacheHome';
 import { deriveClaudeProfileId, type ClaudeProfileNameEntry } from './claudeProfileLabels';
 import { checkIsValidClaudeProfileName } from './claudeProfiles';
@@ -116,17 +120,25 @@ export interface OpenCodeWorkerAccount {
   usage: ClaudeUsageSnapshot | null;
 }
 
+/** The folder of all named logins: each has one folder in it, named by its id. */
 function getProfilesRoot(dataDir: string): string {
-  return path.join(dataDir, 'opencode-profiles');
+  return getOpenCodeV2ActivationOf(dataDir) ? getOpenCodeV2StoresRoot(dataDir) : path.join(dataDir, 'opencode-profiles');
+}
+
+/** The `XDG_DATA_HOME` of a named login: its folder on OpenCode 1, the data folder of its store on OpenCode 2. */
+function getProfileDataHome(dataDir: string, id: string): string {
+  return getOpenCodeV2ActivationOf(dataDir) ? getOpenCodeV2StoreDataHome(dataDir, id) : path.join(getProfilesRoot(dataDir), id);
 }
 
 /** @description Creates a named login's folder with its name and provider. Throws `EEXIST` on a folder that is already there. */
 export function createOpenCodeProfile(dataDir: string, id: string, label: string, provider: string): OpenCodeProfile {
   if (!checkIsValidClaudeProfileName(id)) throw new Error('Invalid OpenCode profile id');
   if (!checkIsValidProviderId(provider)) throw new Error('Invalid OpenCode provider id');
-  const dataHome = path.join(getProfilesRoot(dataDir), id);
+  const folder = path.join(getProfilesRoot(dataDir), id);
+  const dataHome = getProfileDataHome(dataDir, id);
   dataDirFs.mkdirSync(getProfilesRoot(dataDir), { recursive: true, mode: privateDirectoryMode });
-  dataDirFs.mkdirSync(dataHome, { mode: privateDirectoryMode });
+  dataDirFs.mkdirSync(folder, { mode: privateDirectoryMode });
+  if (dataHome !== folder) dataDirFs.mkdirSync(dataHome, { mode: privateDirectoryMode });
   dataDirFs.writeFileSync(path.join(dataHome, providerFileName), provider, { mode: privateFileMode });
   dataDirFs.writeFileSync(path.join(dataHome, labelFileName), label, { mode: privateFileMode });
   return { id, provider, label, dataHome };
@@ -171,7 +183,7 @@ export function listOpenCodeProfiles(dataDir: string): OpenCodeProfile[] {
 /** @description A named login by its folder id; `undefined` for an unsafe id, a missing folder, a removed login (no `label`) or an unreadable provider. */
 export function getOpenCodeProfile(dataDir: string, id: string | undefined): OpenCodeProfile | undefined {
   if (!id || !checkIsValidClaudeProfileName(id)) return undefined;
-  return readOpenCodeProfileAt(id, path.join(getProfilesRoot(dataDir), id));
+  return readOpenCodeProfileAt(id, getProfileDataHome(dataDir, id));
 }
 
 /**

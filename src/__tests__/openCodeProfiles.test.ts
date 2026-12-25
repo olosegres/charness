@@ -13,6 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
+import { getOpenCodeV2Store } from '../openCodeV2/storePaths';
 import { getOpenCodeAuthFilePath } from '../utils/openCodeAuthLogin';
 import { checkClaudeProfileLabel } from '../utils/claudeProfileLabels';
 import {
@@ -560,4 +562,31 @@ test('a provider\'s key variables without the live catalog: OpenCode\'s own mode
   assert.deepEqual(listOpenCodeProviderKeyVariables('somewhere', null, noCache), ['SOMEWHERE_API_KEY']);
   const catalog = { providers: [{ id: 'togetherai', name: 'Together', source: 'api' as const, env: ['TOGETHER_LIVE_KEY'] }], connected: [] };
   assert.deepEqual(listOpenCodeProviderKeyVariables('togetherai', catalog, withCache), ['TOGETHER_LIVE_KEY', 'TOGETHERAI_API_KEY'], 'the live catalog first');
+});
+
+test('on OpenCode 2 a named login is a store of its own: the OpenCode 1 logins are not read, and a removal keeps the store', (context) => {
+  const directory = createTempDirectory(context, 'open-code-v2-stores-');
+  fs.mkdirSync(path.join(directory, 'opencode-profiles', 'old'), { recursive: true });
+  fs.writeFileSync(path.join(directory, 'opencode-profiles', 'old', 'label'), 'Old');
+  fs.mkdirSync(path.join(directory, 'opencode2', 'stores', 'default', 'data'), { recursive: true });
+  fs.writeFileSync(path.join(directory, 'opencode2', 'ACTIVE.json'), JSON.stringify({ pin: pinnedOpenCodeV2Version }));
+  assert.deepEqual(listOpenCodeProfiles(directory), [], 'neither the default store nor an OpenCode 1 folder is an account');
+  assert.equal(getOpenCodeProfile(directory, 'old'), undefined);
+  assert.throws(() => createOpenCodeProfile(directory, 'default', 'Default', 'openai'), /Invalid OpenCode profile id/);
+  assert.notEqual(deriveOpenCodeProfileId(directory, 'default'), 'default');
+
+  const work = createOpenCodeProfile(directory, 'work', 'Work', 'openai');
+  assert.equal(work.dataHome, path.join(directory, 'opencode2', 'stores', 'work', 'data'));
+  assert.equal(work.dataHome, getOpenCodeV2Store(directory, 'work').data);
+  assert.deepEqual(listOpenCodeProfiles(directory), [work]);
+  assert.deepEqual(getOpenCodeProfile(directory, 'work'), work);
+  assert.throws(() => createOpenCodeProfile(directory, 'work', 'Again', 'openai'), { code: 'EEXIST' });
+
+  const databasePath = getOpenCodeV2Store(directory, 'work').databasePath;
+  fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+  fs.writeFileSync(databasePath, 'conversations');
+  removeOpenCodeProfile(work);
+  assert.deepEqual(listOpenCodeProfiles(directory), []);
+  assert.equal(fs.readFileSync(databasePath, 'utf8'), 'conversations');
+  assert.notEqual(deriveOpenCodeProfileId(directory, 'Work'), 'work');
 });

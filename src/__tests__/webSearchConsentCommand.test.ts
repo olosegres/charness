@@ -57,6 +57,7 @@ function createModule() {
   const ports: WebSearchConsentPorts = {
     ...harness.core,
     authoriseSpeaker: async () => ({ key: harness.key, role: speakerRole }),
+    listWebSearchForms: () => waiting,
     getRequestAdapter: () => ({
       answerFormRequest: async (formId, answer): Promise<FormRequestAnswerOutcome> => {
         if (answerError) throw answerError;

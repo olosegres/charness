@@ -84,6 +84,37 @@ describe('the OpenCode 2 backend of a topic', () => {
     assert.equal(asContract.connectProvider, undefined);
   });
 
+  test('a named account runs a server on its own store, which its removal stops and no longer watches', async () => {
+    const calls: string[] = [];
+    const adapter = new OpenCodeV2Adapter({
+      profile: { id: 'work', provider: 'openai', label: 'Work', dataHome: path.join(folder, 'work') },
+      createServer: (options) => {
+        calls.push(`store ${options.storeName}`);
+        return {
+          ensure: () => assert.fail('nothing asked for the server'),
+          replaceMislaunched: async () => {},
+          stop: async () => { calls.push('stop'); },
+          close: () => { calls.push('close'); },
+          setRestartRetryBudgetMs: () => {},
+        };
+      },
+    });
+    await adapter.stopProfileServer();
+    assert.deepEqual(calls, ['store work', 'stop', 'close']);
+  });
+
+  test('a named account on an external server is refused: that server has one store, and one login in it', async () => {
+    const adapter = new OpenCodeV2Adapter({
+      profile: { id: 'work', provider: 'openai', label: 'Work', dataHome: path.join(folder, 'work') },
+      externalUrl: fake.url,
+      env: { OPENCODE_PASSWORD: password },
+    });
+    const failure = await readFailure(adapter.startSession(key, folder));
+    assert.ok(failure instanceof AgentBackendNoticeError);
+    assert.match(failure.message, /«Work» needs the bot's own OpenCode 2 server/);
+    assert.equal(adapter.checkIsActive(key), false);
+  });
+
   test('a wrong server is told in its own line, on a start and on a resume', async () => {
     const wrongVersion = await readFailure(createAdapterFor(other.url).startSession(key, folder));
     assert.ok(wrongVersion instanceof AgentBackendNoticeError);

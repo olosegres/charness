@@ -24,12 +24,12 @@ import {
   buildOpenCodeV2ConfigContent,
   buildOpenCodeV2ServerEnvironment,
   createOpenCodeV2Server,
-  getOpenCodeV2Store,
   OpenCodeV2ServerRefusedError,
   type OpenCodeV2Server,
   type OpenCodeV2ServerRecord,
 } from '../openCodeV2/openCodeV2Server';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
+import { getOpenCodeV2Store } from '../openCodeV2/storePaths';
 import { getOpenCodePluginDirectory } from '../utils/installOpenCodePlugin';
 import { reserveLoopbackPort } from '../utils/reserveLoopbackPort';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
