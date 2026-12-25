@@ -523,7 +523,7 @@ export const ukDict: Record<string, string> = {
   'model.general.runsNow': 'Агент у General уже працює на ній.',
   'model.general.notSet': '✅ {program} для всіх топіків: не задано. Нові розмови йдуть на його власному налаштуванні, розпочаті лишаються на своєму.',
   'model.general.openCodeInLimits': 'OpenCode для всіх топіків обирається в /limits.',
-  'model.unknownClaude': '❌ Невідома модель Claude: {model}. Оберіть {valid} або напишіть повний id моделі (claude-…).',
+  'model.unknownClaude': '❌ Невідома модель Claude: {model}. Обери {valid} або напиши повний id моделі (claude-…).',
   'model.current_nextStart': '{current} (з наступного старту {next})',
   'model.none_available': '🧠 Поточна: {current}\n\nМоделей немає. Задай модель вручну: /model <provider/model>.',
   'model.invalid_number': '❌ Невірний номер. Запусти /model, щоб побачити список.',

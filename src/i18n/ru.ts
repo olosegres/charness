@@ -521,7 +521,7 @@ export const ruDict: Record<string, string> = {
   'model.general.runsNow': 'Агент в General уже работает на ней.',
   'model.general.notSet': '✅ {program} для всех топиков: не задано. Новые разговоры идут на его собственной настройке, начатые остаются на своей.',
   'model.general.openCodeInLimits': 'OpenCode для всех топиков выбирается в /limits.',
-  'model.unknownClaude': '❌ Неизвестная модель Claude: {model}. Выберите {valid} или напишите полный id модели (claude-…).',
+  'model.unknownClaude': '❌ Неизвестная модель Claude: {model}. Выбери {valid} или напиши полный id модели (claude-…).',
   'model.current_nextStart': '{current} (со следующего старта {next})',
   'model.none_available': '🧠 Текущая: {current}\n\nСписок моделей пуст. Задай модель вручную: /model <provider/model>.',
   'model.invalid_number': '❌ Неверный номер. Запусти /model, чтобы увидеть список.',
