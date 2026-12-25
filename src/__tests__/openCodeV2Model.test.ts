@@ -493,17 +493,42 @@ describe('model and effort on OpenCode 2', () => {
     assert.equal(getServerModel(sessionId)?.variant, defaultEffort);
   });
 
-  test('an effort is dropped from the conversation also when its model has left the folder\'s list', async () => {
+  test('an effort dropped while the folder is loaded anew gives way to the default one, not to none', async () => {
     createTopic();
     const sessionId = await startAnswered();
-    await adapter.setEffort(key, 'high');
+    assert.deepEqual(await adapter.setEffort(key, 'high'), { status: 'applied' });
     await send(sessionId, 'one');
-    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: 'high' });
+    fake.setReloading(builtInModels);
+    await adapter.clearEffort(key);
+    fake.setReloading(null);
+    await send(sessionId, 'two');
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
+    assert.deepEqual(outputs, []);
+  });
+
+  test('an effort dropped while the folder\'s list cannot be read is dropped all the same, for the default one', async () => {
+    createTopic();
+    const sessionId = await startAnswered();
+    assert.deepEqual(await adapter.setEffort(key, 'high'), { status: 'applied' });
+    await send(sessionId, 'one');
+    const readAgain = fake.failCalls(/^GET \/api\/plugin$/, 500);
+    await adapter.clearEffort(key).finally(readAgain);
+    await send(sessionId, 'two');
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
+  });
+
+  test('an effort dropped where the conversation\'s model has left the list: the next message moves to the default model and its default effort', async () => {
+    createTopic();
+    const sessionId = await startAnswered();
+    assert.deepEqual(await adapter.setEffort(key, 'high'), { status: 'applied' });
+    await send(sessionId, 'one');
     fake.setModels([models[1]]);
+    fake.setDefaultModel(mini);
     await adapter.clearEffort(key);
     assert.equal(adapter.getEffort(key), null);
     await send(sessionId, 'two');
-    assert.deepEqual(getServerModel(sessionId), defaultModel, 'the same model, with no effort asked');
+    assert.deepEqual(getServerModel(sessionId), { ...mini, variant: 'medium' });
+    assert.deepEqual(outputs, ['Model "openai/gpt-5.4" not found. Use /model to see available models.']);
   });
 
   test('a picked effort the new model lacks is dropped with a notice', async () => {

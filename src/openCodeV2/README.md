@@ -42,8 +42,8 @@ Built, on an instance with the activation file:
   default could not be read at the start, or another one ran); any other start and resume says nothing.
 - A conversation is started or come back to while the server loads the folder anew (its plugins changed, or the bot has just updated its
   own): it runs on its own model and effort all the same, never on a built-in one, and its first message goes out when that is over
-  (some 100 ms). A message that waited on the server through a bot restart runs on the model the conversation had; a `/model` pick made
-  since applies from the next message.
+  (some 100 ms). An effort dropped meanwhile gives way to the default one with the next message. A message that waited on the server
+  through a bot restart runs on the model the conversation had; a `/model` pick made since applies from the next message.
 - A folder that takes longer than 30 s to load: the start goes on without the list of models, and the pick and the effort are set with
   the first message. A list that cannot be read then either holds no message up: it runs on the model the server chooses, a line names
   it, and the next message sets the pick.
@@ -278,17 +278,19 @@ Built, on an instance with the activation file:
 - **A compaction's summary** comes with its deltas, whole again with its end, and from the history when the bot asks the server how its
   own compaction ended; the renderer shows what is missing, once. One the server makes by itself is not looked up: when its end is
   lost in a gap, the topic keeps the words it got.
-- **The model of a conversation** (`chooseModel`, `closeModelChoice`, `postInput`). The bot sets one a person picked, and leaves the
-  rest to the server: a default it reads may be a built-in, remote model (§ Contracts, a folder loaded anew) and is only shown. The
-  Charness plugin stores what the server chose, with the topic's effort, before the first call; the bot takes it over at the first
-  step, and stores it itself on a server without the plugin (the first call then has no effort). A picked or stored model missing from
-  the list is not given up: the session stays as it is (`isModelOpen`), and the next prompt goes in with `resume: false`, which the
-  server answers only when it is done with the folder. Then the list is read once more, the model is set or given up, and the prompt
-  is started. The same is done when the plugin has not taken the effort yet. Only a prompt new to the server proves that much: one it
-  has already (`checkIsKnownToServer`: it waited through a bot restart, or its answer was lost) is answered at once, so it is started
-  as it is, on the model the conversation has, and the choice waits for the next new prompt. A stored model that is gone is replaced
-  by the default as read right then: the server cannot unset one. A pick is never dropped from the saved ones, so the one the topic was
-  told is gone is noted in `DATA_DIR/opencode2/told-missing-models.json` until the next `/model` pick.
+- **The model of a conversation** (`chooseModel`, `closeModelChoice`, `postInput`). The bot sets one a person picked, and leaves
+  the rest to the server: a default it reads may be a built-in, remote model (§ Contracts, a folder loaded anew) and is only shown.
+  The Charness plugin stores what the server chose, with the topic's effort, before the first call; the bot takes it over at the
+  first step, and stores it itself on a server without the plugin (the first call then has no effort). A picked or stored model
+  missing from the list is not given up: the session stays as it is (`isModelOpen`), and the next prompt goes in with
+  `resume: false`, which the server answers only when it is done with the folder. Then the list is read once more, the model is set
+  or given up, and the prompt is started. The same is done when the plugin has not taken the effort yet, and after the topic went back to
+  the default effort while the model was missing (`clearEffort`): its levels are not known then. Only a prompt new to the server
+  proves that much: one it has already (`checkIsKnownToServer`: it waited through a bot restart, or its answer was lost) is
+  answered at once, so it is started as it is, on the model the conversation has, and the choice waits for the next new prompt. A
+  stored model that is gone is replaced by the default as read right then: the server cannot unset one. A pick is never dropped
+  from the saved ones, so the one the topic was told is gone is noted in `DATA_DIR/opencode2/told-missing-models.json` until the
+  next `/model` pick.
 - **What the plugin is told and asked besides `compact`**: the self-review setting, and the efforts for a session with no model of its
   own, when a session is created or taken up and when they change, again before a prompt if it did not take them (a new server process
   is told again); the note of a skill given twice at

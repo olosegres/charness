@@ -2582,16 +2582,22 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   async clearEffort(key: SessionKey): Promise<void> {
     clearEffortPref(key);
     if (!this.sessions.get(keyToString(key))?.model) return;
-    const { model } = await this.findTopicModel(key);
+    let model: OpenCodeV2ModelInfo | null = null;
+    try {
+      ({ model } = await this.findTopicModel(key));
+    } catch (error) {
+      console.warn(`[OpenCode 2] the default effort of ${keyToString(key)} could not be looked up:`, error instanceof Error ? error.message : error);
+    }
     if (model) {
       this.applyEffort(key, model, null);
       return;
     }
-    // The model left the folder's list, so no default level is known for it: it goes on with none asked.
+    // Missing from one list is no proof that the model is gone: the next prompt looks once more, and sets the default effort.
     const session = this.sessions.get(keyToString(key));
     if (!session?.model) return;
     const { providerID, id } = session.model;
     session.model = { providerID, id };
+    session.isModelOpen = true;
   }
 
   /** The live session's next prompt runs `model` with the effort of `pick`; with no model set, the plugin is told the effort. */
