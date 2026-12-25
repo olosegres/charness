@@ -14,6 +14,7 @@ import {
   defaultEffortLevel,
   clampEffortToAvailable,
   getEffortAmongLevels,
+  getEffortLevelsByPreference,
   getInstanceDefaultEffort,
   getThreadEffortView,
   setInstanceDefaultEffortReader,
@@ -145,4 +146,17 @@ test('clampEffortToAvailable — auto sends NO variant, whatever the model offer
   assert.equal(clampEffortToAvailable('auto', ['low', 'medium', 'high', 'xhigh', 'max']), null);
   assert.equal(clampEffortToAvailable('auto', ['high', 'max']), null);
   assert.equal(clampEffortToAvailable('auto', []), null);
+});
+
+test('getEffortLevelsByPreference — its first level that a set has is the clamp of that set, for every set', () => {
+  const levels = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+  const sets = Array.from({ length: 2 ** levels.length }, (_, bits) => levels.filter((_level, index) => bits & (1 << index)));
+  for (const desired of [...levels, 'ultracode', 'auto', 'weird']) {
+    const preferred = getEffortLevelsByPreference(desired);
+    for (const set of sets) {
+      assert.equal(preferred.find((level) => set.includes(level)) ?? null, clampEffortToAvailable(desired, set), `${desired} of [${set.join(', ')}]`);
+    }
+  }
+  assert.deepEqual(getEffortLevelsByPreference('medium'), ['medium', 'low', 'none', 'high', 'xhigh', 'max']);
+  assert.deepEqual(getEffortLevelsByPreference('auto'), []);
 });

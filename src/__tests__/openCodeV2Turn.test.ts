@@ -68,7 +68,8 @@ describe('a turn on OpenCode 2', () => {
     assert.equal(startedCount, 1);
     assert.equal(adapter.isStartTextTakenOnFreshStart, true);
     assert.equal(adapter.checkIsActive(key), true);
-    assert.deepEqual(fake.sessions.at(-1), { id: sessionId, directory: folder, created: fake.sessions.at(-1)?.created, model: { providerID: 'openai', id: 'gpt-5.4', variant: 'low' } });
+    // The model of a start: openCodeV2Model.test.ts.
+    assert.deepEqual(fake.sessions.at(-1), { id: sessionId, directory: folder, created: fake.sessions.at(-1)?.created });
     await waitUntil(() => prompts().some((request) => request.path === `/api/session/${sessionId}/prompt`), 'the first prompt');
     assert.equal(fake.inbox[0].text, 'fix the build');
   });
@@ -751,6 +752,22 @@ describe('a turn on OpenCode 2', () => {
     const sentAt = Date.now();
     await runTurn(sessionId, 'go on');
     assert.ok(Date.now() - sentAt >= toolServerWaitMs, 'waited');
+    assert.equal(warnings.mock.calls.filter((call) => String(call.arguments[0]).includes('tool server')).length, 1);
+  });
+
+  test('nor is it waited for twice by a first prompt that waits for the server to load the folder', async (context) => {
+    serveBotTools();
+    createAdapter();
+    // The effort of a conversation with no model of its own is the plugin's to keep: without it the prompt goes in waiting first.
+    fake.plugin.isLoaded = false;
+    await start();
+    fake.setToolServerStatus('pending');
+    const warnings = context.mock.method(console, 'warn', () => {});
+    const putsBefore = toolServerPuts().length;
+    const postsBefore = prompts().length;
+    adapter.sendInput(key, 'go on');
+    await waitUntil(() => prompts().length === postsBefore + 2, 'the prompt goes in waiting, then is started');
+    assert.equal(toolServerPuts().length, putsBefore + 1);
     assert.equal(warnings.mock.calls.filter((call) => String(call.arguments[0]).includes('tool server')).length, 1);
   });
 

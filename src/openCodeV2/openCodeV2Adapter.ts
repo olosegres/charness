@@ -30,6 +30,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { resolveDataDir } from '../state';
 import { sleep } from '../utils';
 import { checkIsShortStatedReset, usageLimitDefaultMs } from '../apiErrorRetry';
+import type { SetSessionFlagsInput } from '../opencodePlugin/rpc';
 import { getToolServerName } from '../utils/toolRequestScreen';
 import { summarizeProviderRetryReason } from '../utils/openCodeRenderRules';
 import { checkIsMeaningfulPrompt, buildSessionTitleSnippet, checkIsPlaceholderTitle } from '../openCodeSessionTitle';
@@ -75,7 +76,7 @@ import {
   getOpenCodeV2WholeTexts,
 } from './history';
 import { OpenCodeV2MidTurnWatch } from './midTurnWatch';
-import { buildOpenCodeV2ModelRef, findOpenCodeV2Model, getOpenCodeV2ModelLabel, getOpenCodeV2ModelStamp } from './modelChoice';
+import { buildOpenCodeV2ModelRef, findOpenCodeV2Model, getOpenCodeV2EffortLevels, getOpenCodeV2ModelLabel, getOpenCodeV2ModelStamp } from './modelChoice';
 import { createOpenCodeV2Server, OpenCodeV2ServerRefusedError, type OpenCodeV2Connection, type OpenCodeV2Server } from './openCodeV2Server';
 import {
   defaultOpenCodeV2PluginRetry,
@@ -208,7 +209,7 @@ interface OpenCodeV2Session {
   changedDuringResync: Set<string> | null;
   midTurnWatch: OpenCodeV2MidTurnWatch;
   compaction: OpenCodeV2Compaction;
-  /** The server and the `/compact_self_review` value its plugin was last told; `null` before the first. */
+  /** The server and the settings of the topic its plugin was last told; `null` before the first. */
   sentFlagsStamp: string | null;
   /** A turn's end asked for the skills note and got no answer. */
   isSkillsNoteDue: boolean;
@@ -217,14 +218,14 @@ interface OpenCodeV2Session {
   environmentServer: string | null;
   /** The newest interrupt whose turn has not ended yet: a prompt now joins no running turn. */
   interrupt: object | null;
-  /** What the next prompt runs on; `null` leaves it to the server. */
+  /** What the next prompt runs on; `null` leaves it to the server until its first step, whose model is then kept. */
   model: OpenCodeV2ModelRef | null;
   /** The {@link getOpenCodeV2ModelStamp} of what the server holds for the session. */
   serverModelStamp: string | null;
-  /** A model that left the folder's list, until the conversation goes on with another and the topic is told. */
-  unlistedModel: string | null;
-  /** The topic has been told what runs: silently right after a start that chose the model, else by a line at the first step. */
-  isModelAnnounced: boolean;
+  /** The model the topic picked, or the conversation ran, was not in the folder's list: the next prompt looks once more. */
+  isModelOpen: boolean;
+  /** What the topic takes for its model: named by a line, or by no line where nothing changed. A step on another one is told. */
+  toldModel: string | null;
   /** The model of the newest step, and the context size after it. */
   observedModel: string | null;
   /** How many ends of its turns were heard. */
@@ -242,6 +243,17 @@ interface OpenCodeV2Session {
   isQuestionUnchecked: boolean;
   /** When the topic was last told of a tool server whose request cannot be shown, by its name. */
   refusalNoticeTimes: Map<string, number>;
+}
+
+/** What a conversation runs, as far as the folder's list tells. */
+interface OpenCodeV2ModelChoice {
+  /** `null`: the server chooses. */
+  model: OpenCodeV2ModelRef | null;
+  isModelOpen: boolean;
+  /** `provider/model` of what the server would choose, for the screens only: it is never set. */
+  expectedModel: string | null;
+  /** The picked or former model that is gone from the list. */
+  unlistedModel: string | null;
 }
 
 /** The line `/model` answers for a name the catalog lacks. */
@@ -374,13 +386,13 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       this.startingCount += 1;
       try {
         await this.openEventStream();
-        const model = await this.chooseStartModel(key, workDir);
+        const { model, isModelOpen, expectedModel } = await this.chooseModel(key, workDir, null);
         // No title: the server names the conversation after its first prompt.
         const { id } = await client.createSession({ directory: workDir, ...(model ? { model } : {}) });
         console.log(`[OpenCode 2] started session ${id} for ${conversation} in ${workDir}`);
         await this.dropSavedInputs(key, null);
         this.ownCompactionCounts.delete(conversation);
-        const session = this.createSession(key, id, workDir, model, { isAutoNamePending: true });
+        const session = this.createSession(key, id, workDir, model, { isModelOpen, toldModel: expectedModel, isAutoNamePending: true });
         this.sessions.set(conversation, session);
         void this.syncSessionFlags(session);
       } finally {
@@ -418,9 +430,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         this.promptStore.save(key, { ...saved, records: [...saved.records, ...listCarried()] });
         // Only now is the topic's former conversation left: one that cannot be come back to costs it nothing.
         await this.dropSavedInputs(key, sessionId);
-        const { model, unlistedModel } = await this.chooseResumeModel(key, workDir, info.model ?? null);
+        const { model, isModelOpen, expectedModel } = await this.chooseModel(key, workDir, info.model ?? null);
         session = this.createSession(key, sessionId, workDir, model, {
-          unlistedModel,
+          isModelOpen,
+          toldModel: expectedModel,
           serverModelStamp: info.model ? getOpenCodeV2ModelStamp(info.model) : null,
           isResyncDue: true,
           cameBackAt: Date.now(),
@@ -462,27 +475,6 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     } catch (error) {
       if (checkIsOpenCodeV2Error(error, 404, 'SessionNotFoundError')) throw new Error(`the server has no session ${sessionId}`);
       throw new AgentBackendUnavailableError(this.label, error);
-    }
-  }
-
-  /**
-   * The topic's `/model` pick if the folder has it, else what the conversation ran, else the default. `unlistedModel` names the
-   * one of them that the default replaces.
-   */
-  private async chooseResumeModel(key: SessionKey, directory: string, stored: OpenCodeV2ModelRef | null): Promise<{ model: OpenCodeV2ModelRef | null; unlistedModel: string | null }> {
-    try {
-      const { model, unlistedPick } = await this.findNextModel(key, directory);
-      const isStoredWanted = stored !== null && (loadSavedModel(key) === null || unlistedPick !== null);
-      const storedLabel = isStoredWanted ? getOpenCodeV2ModelLabel(stored) : null;
-      const kept = storedLabel === null ? null : findOpenCodeV2Model(storedLabel, await this.listEnabledChatModels(directory));
-      const chosen = kept ?? model;
-      return {
-        model: chosen ? buildOpenCodeV2ModelRef(chosen, loadSavedEffort(key)) : null,
-        unlistedModel: kept ? null : unlistedPick ?? storedLabel,
-      };
-    } catch (error) {
-      console.warn(`[OpenCode 2] the model of ${keyToString(key)} could not be chosen:`, error instanceof Error ? error.message : error);
-      return { model: stored, unlistedModel: null };
     }
   }
 
@@ -864,33 +856,58 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
   }
 
-  /** What a turn started by the next prompt runs with: the topic's model, its shell's environment and the bot's tools. */
-  private async prepareTurn(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
+  /**
+   * The model a turn started by the next prompt runs on, with the settings the plugin keeps for the session, the effort among them.
+   * `isFolderLoaded`: the server was done with the folder just now, so a model missing from its list is gone.
+   */
+  private async prepareModel(client: OpenCodeV2Client, session: OpenCodeV2Session, isFolderLoaded = false): Promise<void> {
+    if (session.isModelOpen) await this.closeModelChoice(session, isFolderLoaded);
     const { model } = session;
     if (model && getOpenCodeV2ModelStamp(model) !== session.serverModelStamp) {
       await client.setModel(session.sessionId, model);
       session.serverModelStamp = getOpenCodeV2ModelStamp(model);
-      // Only now is the conversation on another model; a bot restart alone would say it again and again.
-      if (session.unlistedModel !== null && session.isActive) this.emit('output', session.key, getModelNotFoundNotice(session.unlistedModel));
-      session.unlistedModel = null;
     }
+    // A plugin that does not answer holds up no prompt: asked before each.
+    await this.sendSessionFlags(client, session).catch((error: unknown) => this.warnPluginCall(session, 'the topic\'s settings', error));
+  }
+
+  /** What else that turn needs: its shell's environment and the bot's tools, which may take a while to connect. */
+  private async prepareTurn(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
     if (this.getServerStamp(client) !== session.environmentServer) await this.setShellEnvironment(client, session);
     await this.botToolServer.ensure(client, session.workDir);
-    // A plugin that does not answer holds up no prompt: asked once here, and again before the next.
-    await this.sendSessionFlags(client, session).catch((error: unknown) => this.warnPluginCall(session, 'its self-review setting', error));
     if (session.isSkillsNoteDue) await this.takeSkillsNote(client, session).catch((error: unknown) => this.warnPluginCall(session, 'the skills note', error));
   }
 
   private async postInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput, isStarting: boolean): Promise<void> {
     // A note joins the turn that runs, as it runs.
-    if (session.isActive && !input.isNote) await this.prepareTurn(client, session);
+    if (session.isActive && !input.isNote) {
+      if (!session.isModelOpen) await this.prepareModel(client, session);
+      if (this.checkIsFolderAwaited(client, session)) {
+        // Of all calls only a prompt waits until the server is done with the folder: it goes in starting nothing, then is started below.
+        const isHandedOver = await this.handOverInput(client, session, input, false);
+        if (!isHandedOver) return;
+        await this.prepareModel(client, session, true);
+      }
+      await this.prepareTurn(client, session);
+    }
+    const isHandedOver = await this.handOverInput(client, session, input, isStarting);
+    if (isHandedOver) session.delays.settle(input);
+  }
+
+  /** Whether what the turn needs of the folder is not there yet, as while the server loads it: the topic's model, or its effort. */
+  private checkIsFolderAwaited(client: OpenCodeV2Client, session: OpenCodeV2Session): boolean {
+    return session.isModelOpen || (session.model === null && this.getSessionFlags(client, session).stamp !== session.sentFlagsStamp);
+  }
+
+  /** `false`: it was not sent. */
+  private async handOverInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput, isStarting: boolean): Promise<boolean> {
     await this.deleteLeftBehind(client, session.sessionId);
     // Given up meanwhile, or its conversation is.
-    if (!session.isActive || session.inputs.get(input.messageId) !== input) return;
+    if (!session.isActive || session.inputs.get(input.messageId) !== input) return false;
     // The compaction's turn would run it.
     if (input.isParked && session.compaction.checkIsPending()) {
       session.inputs.holdBack(input);
-      return;
+      return false;
     }
     input.isPosted = true;
     // One that waits for the next prompt starts no turn.
@@ -905,7 +922,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       session.inputs.rename(input, messageId);
       await post();
     }
-    session.delays.settle(input);
+    return true;
   }
 
   /**
@@ -1066,15 +1083,22 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     try {
       await retryOpenCodeV2PluginCall(() => this.queueCall(session, (client) => this.sendSessionFlags(client, session)), this.pluginRetry);
     } catch (error) {
-      this.warnPluginCall(session, 'its self-review setting', error);
+      this.warnPluginCall(session, 'the topic\'s settings', error);
     }
   }
 
-  private async sendSessionFlags(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
+  /** The topic's settings the plugin keeps for the session, and what tells them from those it has. */
+  private getSessionFlags(client: OpenCodeV2Client, session: OpenCodeV2Session): { flags: Omit<SetSessionFlagsInput, 'sessionID'>; stamp: string } {
     const selfReviewOff = !(this.compactSelfReviewReader?.(session.key) ?? true);
-    const stamp = `${this.getServerStamp(client)} ${selfReviewOff}`;
+    // A model that is set carries the effort itself.
+    const flags = { selfReviewOff, ...(session.model === null ? { effortLevels: getOpenCodeV2EffortLevels(loadSavedEffort(session.key)) } : {}) };
+    return { flags, stamp: `${this.getServerStamp(client)} ${JSON.stringify(flags)}` };
+  }
+
+  private async sendSessionFlags(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
+    const { flags, stamp } = this.getSessionFlags(client, session);
     if (!session.isActive || stamp === session.sentFlagsStamp) return;
-    await setOpenCodeV2SessionFlags(client, session.workDir, { sessionID: session.sessionId, selfReviewOff });
+    await setOpenCodeV2SessionFlags(client, session.workDir, { sessionID: session.sessionId, ...flags });
     session.sentFlagsStamp = stamp;
   }
 
@@ -1118,7 +1142,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         const session = getSession();
         return retryOpenCodeV2PluginCall(() => this.queueCall(session, async (client) => {
           // The summary is made by the topic's model, and a restarted server has forgotten the rest.
-          if (session.isActive) await this.prepareTurn(client, session);
+          if (session.isActive) {
+            await this.prepareModel(client, session);
+            await this.prepareTurn(client, session);
+          }
           await this.deleteLeftBehind(client, session.sessionId);
           // Given up meanwhile: nothing is asked for any more.
           if (!session.isActive || !session.compaction.checkIsPending()) return { kind: 'admitted' as const };
@@ -1562,8 +1589,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       interrupt: null,
       model,
       serverModelStamp: model ? getOpenCodeV2ModelStamp(model) : null,
-      unlistedModel: null,
-      isModelAnnounced: model !== null,
+      isModelOpen: false,
+      toldModel: null,
       observedModel: null,
       turnEndCount: 0,
       stepModel: null,
@@ -1754,12 +1781,34 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
   }
 
-  /** A step of the running turn may still be on the model before a `/model` pick: the line waits for the picked one. */
   private handleModelObserved(session: OpenCodeV2Session, label: string): void {
     session.observedModel = label;
-    if (session.isModelAnnounced || (session.model !== null && getOpenCodeV2ModelLabel(session.model) !== label)) return;
-    session.isModelAnnounced = true;
+    if (session.model === null) this.keepServerModel(session, label);
+    // A step of the running turn may still be on the model before a `/model` pick: the line waits for the picked one.
+    else if (getOpenCodeV2ModelLabel(session.model) !== label) return;
+    if (session.toldModel === label) return;
+    session.toldModel = label;
     this.emit('output', session.key, `Model: ${label}`);
+  }
+
+  /**
+   * The model the server chose is the session's own from its first step on, with the topic's effort: the plugin has stored it, on a
+   * server without the plugin the bot does. One that is not in the list now is looked up at the next step.
+   */
+  private keepServerModel(session: OpenCodeV2Session, label: string): void {
+    const checkIsUnset = () => session.isActive && session.model === null && !session.isModelOpen;
+    if (!checkIsUnset()) return;
+    this.queueCall(session, async (client) => {
+      if (!checkIsUnset()) return;
+      const models = await this.listEnabledChatModels(session.workDir);
+      const { model: stored } = await client.getSession(session.sessionId);
+      const listed = findOpenCodeV2Model(label, models);
+      if (!listed || !checkIsUnset()) return;
+      const model = buildOpenCodeV2ModelRef(listed, loadSavedEffort(session.key));
+      if (!stored) await client.setModel(session.sessionId, model);
+      session.serverModelStamp = getOpenCodeV2ModelStamp(stored ?? model);
+      if (checkIsUnset()) session.model = model;
+    }).catch((error: unknown) => console.warn(`[OpenCode 2] the model of ${keyToString(session.key)} was not stored:`, error instanceof Error ? error.message : error));
   }
 
   /**
@@ -2354,38 +2403,67 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     return this.sessions.get(keyToString(key))?.workDir ?? this.topicFolderReader?.(key);
   }
 
-  /**
-   * What a session of the folder would run for the topic: its `/model` pick, else the server's default. `unlistedPick` names a
-   * pick the folder's catalog does not have (any more).
-   */
-  private async findNextModel(key: SessionKey, directory: string | undefined): Promise<{ model: OpenCodeV2ModelInfo | null; unlistedPick: string | null }> {
+  /** What a new session of the folder would run for the topic, for the screens: its `/model` pick, else the server's default. */
+  private async findNextModel(key: SessionKey, directory: string | undefined): Promise<OpenCodeV2ModelInfo | null> {
     const models = await this.listEnabledChatModels(directory);
     const saved = loadSavedModel(key);
-    const label = saved ? `${saved.providerID}/${saved.modelID}` : null;
-    const picked = label === null ? null : findOpenCodeV2Model(label, models);
-    if (picked) return { model: picked, unlistedPick: null };
+    const picked = saved ? findOpenCodeV2Model(`${saved.providerID}/${saved.modelID}`, models) : null;
+    if (picked) return picked;
     const { client } = await this.connect();
-    return { model: await client.getDefaultModel(directory), unlistedPick: label };
+    return client.getDefaultModel(directory);
   }
 
-  /** The model a new session is created on. A failed read leaves it to the server: the start goes on. */
-  private async chooseStartModel(key: SessionKey, directory: string): Promise<OpenCodeV2ModelRef | null> {
+  /**
+   * What a conversation runs: the topic's `/model` pick if the folder has it, else the model it ran (`stored`), else what the server
+   * chooses for the turn. While the server loads a folder anew it lists its built-in models alone and names one of them as the
+   * default, and nothing in its answers says so: so a default the bot reads is not set, and a model missing from the list is given
+   * up only with `isFolderLoaded`. A list that cannot be read leaves all of it open.
+   */
+  private async chooseModel(key: SessionKey, directory: string, stored: OpenCodeV2ModelRef | null, isFolderLoaded = false): Promise<OpenCodeV2ModelChoice> {
+    const saved = loadSavedModel(key);
+    const wanted = [...(saved ? [`${saved.providerID}/${saved.modelID}`] : []), ...(stored ? [getOpenCodeV2ModelLabel(stored)] : [])];
+    const open: OpenCodeV2ModelChoice = { model: stored, isModelOpen: wanted.length > 0, expectedModel: null, unlistedModel: null };
     try {
-      const { model, unlistedPick } = await this.findNextModel(key, directory);
-      if (unlistedPick !== null) this.emit('output', key, getModelNotFoundNotice(unlistedPick));
-      return model ? buildOpenCodeV2ModelRef(model, loadSavedEffort(key)) : null;
+      const models = await this.listEnabledChatModels(directory);
+      const listed = wanted.map((label) => findOpenCodeV2Model(label, models));
+      const chosen = listed.find((model) => model !== null);
+      if (chosen && (isFolderLoaded || chosen === listed[0])) {
+        return { model: buildOpenCodeV2ModelRef(chosen, loadSavedEffort(key)), isModelOpen: false, expectedModel: getOpenCodeV2ModelLabel(chosen), unlistedModel: null };
+      }
+      if (wanted.length > 0 && !isFolderLoaded) return open;
+      const { client } = await this.connect();
+      const serverDefault = await client.getDefaultModel(directory);
+      return {
+        // The server has no way to unset a session's model: one that is gone can only be replaced.
+        model: stored && serverDefault ? buildOpenCodeV2ModelRef(serverDefault, loadSavedEffort(key)) : stored,
+        isModelOpen: false,
+        expectedModel: serverDefault ? getOpenCodeV2ModelLabel(serverDefault) : null,
+        unlistedModel: wanted[0] ?? null,
+      };
     } catch (error) {
       console.warn(`[OpenCode 2] the model of ${keyToString(key)} could not be chosen:`, error instanceof Error ? error.message : error);
-      return null;
+      return open;
     }
+  }
+
+  /** The second look at a model that was missing. The topic is told of one that is gone. */
+  private async closeModelChoice(session: OpenCodeV2Session, isFolderLoaded: boolean): Promise<void> {
+    const { model, isModelOpen, expectedModel, unlistedModel } = await this.chooseModel(session.key, session.workDir, session.model, isFolderLoaded);
+    // Picked anew, or stopped, meanwhile.
+    if (isModelOpen || !session.isModelOpen || !session.isActive) return;
+    session.model = model;
+    session.isModelOpen = false;
+    session.toldModel ??= expectedModel;
+    if (unlistedModel !== null) this.emit('output', session.key, getModelNotFoundNotice(unlistedModel));
   }
 
   /** `provider/model` of the live session, else of the next one; `null` when the server cannot tell. */
   async getProspectiveModelLabel(key: SessionKey): Promise<string | null> {
     const session = this.sessions.get(keyToString(key));
-    if (session?.model) return getOpenCodeV2ModelLabel(session.model);
+    const known = session?.model ? getOpenCodeV2ModelLabel(session.model) : session?.observedModel;
+    if (known) return known;
     try {
-      const { model } = await this.findNextModel(key, this.getTopicFolder(key));
+      const model = await this.findNextModel(key, this.getTopicFolder(key));
       return model ? getOpenCodeV2ModelLabel(model) : null;
     } catch (error) {
       console.warn(`[OpenCode 2] the next model of ${keyToString(key)} could not be read:`, error instanceof Error ? error.message : error);
@@ -2395,7 +2473,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   getCurrentModel(key: SessionKey): string | null {
     const session = this.sessions.get(keyToString(key));
-    if (session) return session.model ? getOpenCodeV2ModelLabel(session.model) : session.observedModel;
+    if (session?.model) return getOpenCodeV2ModelLabel(session.model);
+    const known = session?.observedModel ?? session?.toldModel;
+    if (known) return known;
     const saved = loadSavedModel(key);
     return saved ? `${saved.providerID}/${saved.modelID}` : null;
   }
@@ -2414,8 +2494,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
     if (session) {
       session.model = buildOpenCodeV2ModelRef(found, isPickLost ? null : pick);
-      session.isModelAnnounced = false;
-      session.unlistedModel = null;
+      session.isModelOpen = false;
+      session.toldModel = null;
     }
     console.log(`[OpenCode 2] the model of ${keyToString(key)} is ${label}`);
     return null;
@@ -2432,8 +2512,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   getEffortState(key: SessionKey): EffortState | null {
     const session = this.sessions.get(keyToString(key));
-    const saved = loadSavedModel(key);
-    const label = session?.model ? getOpenCodeV2ModelLabel(session.model) : saved ? `${saved.providerID}/${saved.modelID}` : null;
+    const label = this.getCurrentModel(key);
     const variants = label === null ? null : this.knownVariants.get(label) ?? null;
     if (variants !== null && variants.length === 0) return null;
     const defaultLevel = getInstanceDefaultEffort();
@@ -2470,7 +2549,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   async clearEffort(key: SessionKey): Promise<void> {
     clearEffortPref(key);
-    if (!this.checkIsActive(key)) return;
+    if (!this.sessions.get(keyToString(key))?.model) return;
     const model = await this.findTopicModel(key);
     if (model) {
       this.applyEffort(key, model, null);
@@ -2483,10 +2562,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     session.model = { providerID, id };
   }
 
-  /** The live session's next prompt runs `model` with the effort of `pick`, also when its start had left the model to the server. */
+  /** The live session's next prompt runs `model` with the effort of `pick`; with no model set, the plugin is told the effort. */
   private applyEffort(key: SessionKey, model: OpenCodeV2ModelInfo, pick: string | null): void {
     const session = this.sessions.get(keyToString(key));
-    if (session) session.model = buildOpenCodeV2ModelRef(model, pick);
+    if (session?.model) session.model = buildOpenCodeV2ModelRef(model, pick);
   }
 
   // — The context's size —

@@ -8,6 +8,7 @@ import { getPluginVersion } from './buildMarker';
 import { registerCompactionHooks } from './compactionHooks';
 import { getCompactionPrompts } from './compactionPrompts';
 import { createCompactHandler, createSetSessionFlagsHandler, createTakeSkillsGivenTwiceNoteHandler } from './compactionRpc';
+import { registerChosenModel } from './keepChosenModel';
 import { logPluginError } from './logPluginError';
 import type { Plugin, PluginContext } from './openCodeApi';
 import { charnessRpc, charnessRpcId, type PingResult } from './rpc';
@@ -47,6 +48,7 @@ const plugin: Plugin = {
   id: charnessRpcId,
   setup: async (context) => {
     await registerCompactionHooks(context);
+    await registerChosenModel(context);
     await context.tool.transform((editor) => {
       editor.update('read', (tool) => wrapReadTool(context, tool));
       editor.update('webfetch', (tool) => wrapWebfetchTool(context, tool));

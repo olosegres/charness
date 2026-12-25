@@ -1,7 +1,9 @@
 /**
  * @description Model and effort of the OpenCode 2 backend (`openCodeV2/openCodeV2Adapter.ts`, `modelChoice.ts`,
- * `contextTokens.ts`): a topic's `/model` and `/effort` picks reach the session before its next prompt, a name the folder's
- * catalog lacks is never sent (the server takes any), and `/status` and the idle compaction get the model and context figures.
+ * `contextTokens.ts`): with no pick the server chooses the model and the bot stores the one that ran; a topic's `/model` and
+ * `/effort` picks reach the session before its next prompt, also when the folder was being loaded anew as they were looked up; a
+ * name the folder's catalog lacks is never sent (the server takes any), and `/status` and the idle compaction get the model and
+ * context figures.
  * Against the fake server, reached as an operator's own; the same on the real binary: `openCodeV2Harness/openCodeV2ModelLive.test.ts`.
  *
  * Test case: N/A — Charness has no Jira tracker.
@@ -32,6 +34,10 @@ const models: FakeOpenCodeV2Model[] = [
 const defaultModel = { providerID: 'openai', id: 'gpt-5.4' };
 /** The instance default effort is `medium`, which `gpt-5.4` lacks: the nearest below it. */
 const defaultEffort = 'low';
+/** The order the plugin gets it in: the nearest below first, then the ones above. */
+const defaultEffortLevels = ['medium', 'low', 'none', 'high', 'xhigh', 'max'];
+/** What the real server lists while it loads a folder anew: its own models alone, the first of them as the default. */
+const builtInModels: FakeOpenCodeV2Model[] = [{ providerID: 'opencode', id: 'free', variants: ['high'] }];
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -65,6 +71,9 @@ describe('model and effort on OpenCode 2', () => {
     fake.setModels(models);
     fake.setDefaultModel(defaultModel);
     fake.setLoading(false);
+    fake.setReloading(null);
+    fake.plugin.isLoaded = true;
+    fake.plugin.calls.length = 0;
     fake.inbox.length = 0;
     fake.activeSessionIds.clear();
   });
@@ -73,7 +82,7 @@ describe('model and effort on OpenCode 2', () => {
   function createTopic(): void {
     topicCount += 1;
     key = { platform: 'telegram', space: '-1001111111111', thread: `model-${topicCount}` };
-    adapter = new OpenCodeV2Adapter({ externalUrl: fake.url, env: { OPENCODE_PASSWORD: password } });
+    adapter = new OpenCodeV2Adapter({ externalUrl: fake.url, env: { OPENCODE_PASSWORD: password }, pluginRetry: { budgetMs: 50, delayMs: 10 } });
     outputs = [];
     adapter.on('output', (_key: SessionKey, text: string) => outputs.push(text));
     fake.setDefaultModel(defaultModel);
@@ -99,16 +108,59 @@ describe('model and effort on OpenCode 2', () => {
     await waitUntil(() => fake.inbox.some((item) => item.text === text && item.sessionID === sessionId), `the prompt «${text}»`);
   }
 
-  test('a start runs the folder default model, with the default effort rounded to what it offers', async () => {
+  /** A turn's step of the session on `model`, as the server announces it. */
+  const beginStep = (sessionId: string, message: string, model: { providerID: string; id: string }) =>
+    fake.emit('session.step.started', { sessionID: sessionId, assistantMessageID: message, agent: 'build', model });
+  const mini = { providerID: 'openai', id: 'gpt-5.4-mini' };
+
+  /** The effort levels the plugin was last told for the session; `undefined`: none. */
+  const getToldEffort = (sessionId: string) =>
+    fake.plugin.calls.filter((call) => call.method === 'setSessionFlags' && call.input.sessionID === sessionId).at(-1)?.input.effortLevels;
+
+  /** A conversation whose first answer runs: the server chose the folder's default, and the bot has stored it. */
+  async function startAnswered(): Promise<string> {
+    const sessionId = await start();
+    await send(sessionId, 'first');
+    beginStep(sessionId, 'msg_a0', defaultModel);
+    await waitUntil(() => getServerModel(sessionId) !== undefined, 'the model of the first answer is stored');
+    return sessionId;
+  }
+
+  test('a start without a pick leaves the model to the server and the default effort to the plugin; what the first answer runs is stored', async () => {
     createTopic();
     const sessionId = await start();
+    assert.equal(adapter.getCurrentModel(key), 'openai/gpt-5.4', 'what the folder would run is shown');
+    assert.deepEqual(adapter.getEffortState(key), { running: null, nextStart: defaultEffort });
+    await send(sessionId, 'hi');
+    assert.equal(getServerModel(sessionId), undefined, 'the bot has set none');
+    assert.deepEqual(getToldEffort(sessionId), defaultEffortLevels);
+    assert.deepEqual(getCalls(sessionId), ['prompt']);
+    beginStep(sessionId, 'msg_a1', defaultModel);
+    await waitUntil(() => getServerModel(sessionId) !== undefined, 'the model is stored');
     assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
-    assert.equal(adapter.getCurrentModel(key), 'openai/gpt-5.4');
     assert.equal(adapter.getEffort(key), defaultEffort);
     assert.equal(adapter.getOwnEffort(key), null);
     assert.deepEqual(adapter.getEffortState(key), { running: defaultEffort, nextStart: defaultEffort });
-    await send(sessionId, 'hi');
-    assert.deepEqual(getCalls(sessionId), ['prompt'], 'the server already has the model');
+    await send(sessionId, 'again');
+    assert.deepEqual(getCalls(sessionId), ['prompt', 'model', 'prompt'], 'the server already has the model');
+    assert.equal(getToldEffort(sessionId), undefined, 'the stored model carries the effort');
+    assert.deepEqual(outputs, []);
+  });
+
+  test('a model the plugin has stored for the first answer is taken over, not set again; an effort picked meanwhile goes out next', async () => {
+    createTopic();
+    const sessionId = await start();
+    await send(sessionId, 'one');
+    const session = fake.sessions.find((entry) => entry.id === sessionId);
+    assert.ok(session);
+    session.model = { ...defaultModel, variant: defaultEffort };
+    assert.deepEqual(await adapter.setEffort(key, 'high'), { status: 'applied' });
+    beginStep(sessionId, 'msg_a1', defaultModel);
+    await waitUntil(() => adapter.getEffortState(key)?.running === 'high', 'taken over');
+    assert.deepEqual(getCalls(sessionId), ['prompt']);
+    await send(sessionId, 'two');
+    assert.deepEqual(getCalls(sessionId), ['prompt', 'model', 'prompt']);
+    assert.equal(getServerModel(sessionId)?.variant, 'high');
   });
 
   test('a start in a folder the server is still loading waits for the config\'s models: it never runs a built-in one', async () => {
@@ -126,8 +178,79 @@ describe('model and effort on OpenCode 2', () => {
     fake.setModels([{ providerID: 'opencode', id: 'free' }, ...models]);
     fake.setDefaultModel(defaultModel);
     fake.setLoading(false);
-    assert.deepEqual(getServerModel(await started), { ...defaultModel, variant: defaultEffort });
+    assert.equal(getServerModel(await started), undefined);
+    assert.equal(adapter.getCurrentModel(key), 'openai/gpt-5.4');
     assert.deepEqual(outputs, []);
+  });
+
+  // The server lists a loaded folder's plugins all through a reload, its config's models not: nothing it answers tells a part from the whole.
+  test('a start while the folder is loaded anew never sets the built-in model it is shown', async () => {
+    createTopic();
+    fake.setReloading(builtInModels);
+    const sessionId = await start();
+    adapter.sendInput(key, 'hi');
+    await waitUntil(() => getCalls(sessionId).includes('prompt'), 'the prompt is on its way');
+    assert.equal(getServerModel(sessionId), undefined);
+    fake.setReloading(null);
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'hi' && item.resume), 'the prompt starts its turn');
+    assert.equal(getServerModel(sessionId), undefined, 'left to the server');
+    assert.deepEqual(getToldEffort(sessionId), defaultEffortLevels, 'the effort is there before the turn starts');
+    beginStep(sessionId, 'msg_a1', defaultModel);
+    await waitUntil(() => getServerModel(sessionId) !== undefined, 'the model is stored');
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
+  });
+
+  test('a model picked before a start that meets a reload is kept, not reported as gone', async () => {
+    createTopic();
+    assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
+    fake.setReloading(builtInModels);
+    const sessionId = await start();
+    adapter.sendInput(key, 'hi');
+    await waitUntil(() => getCalls(sessionId).includes('prompt'), 'the prompt is on its way');
+    fake.setReloading(null);
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'hi' && item.resume), 'the prompt starts its turn');
+    assert.deepEqual(getServerModel(sessionId), { ...mini, variant: 'medium' });
+    beginStep(sessionId, 'msg_a1', mini);
+    await sleep(100);
+    assert.deepEqual(outputs, []);
+  });
+
+  test('a conversation come back to while the folder is loaded anew stays on the model it ran', async () => {
+    createTopic();
+    const sessionId = await startAnswered();
+    await adapter.stopSessionAndWait(key);
+    fake.setReloading(builtInModels);
+    await adapter.resumeSession(key, folder, sessionId);
+    adapter.sendInput(key, 'on with it');
+    await waitUntil(() => fake.requests.some((request) => request.path.endsWith('/prompt') && JSON.stringify(request.body).includes('on with it')), 'the prompt is on its way');
+    fake.setReloading(null);
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'on with it' && item.resume), 'the prompt starts its turn');
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
+    beginStep(sessionId, 'msg_a1', defaultModel);
+    await sleep(100);
+    assert.deepEqual(outputs, []);
+  });
+
+  test('a list that could not be read at the start costs neither the picked model nor its effort: the next prompt sets them', async () => {
+    createTopic();
+    assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
+    assert.deepEqual(await adapter.setEffort(key, 'low'), { status: 'applied' });
+    const readAgain = fake.failCalls(/^GET \/api\/plugin$/, 500);
+    const sessionId = await start();
+    assert.equal(getServerModel(sessionId), undefined);
+    // Still not to be read: the prompt is not held for it, and the topic learns what runs.
+    adapter.sendInput(key, 'one');
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'one' && item.resume), 'the first prompt');
+    beginStep(sessionId, 'msg_a1', defaultModel);
+    await waitUntil(() => outputs.length > 0, 'the line');
+    assert.equal(getServerModel(sessionId), undefined, 'the pick is not given up for what ran');
+    readAgain();
+    adapter.sendInput(key, 'two');
+    await waitUntil(() => fake.inbox.some((item) => item.text === 'two' && item.resume), 'the second prompt');
+    assert.deepEqual(getServerModel(sessionId), { ...mini, variant: 'low' });
+    beginStep(sessionId, 'msg_a2', mini);
+    await waitUntil(() => outputs.length > 1, 'the second line');
+    assert.deepEqual(outputs, ['Model: openai/gpt-5.4', 'Model: openai/gpt-5.4-mini']);
   });
 
   test('a model picked mid-conversation is switched to before the next prompt, once; an unknown one is refused', async () => {
@@ -166,11 +289,6 @@ describe('model and effort on OpenCode 2', () => {
     await adapter.stopSessionAndWait(key);
     assert.deepEqual(await adapter.getAvailableEffortLevels(key), ['high']);
   });
-
-  /** A turn's step of the session on `model`, as the server announces it. */
-  const beginStep = (sessionId: string, message: string, model: { providerID: string; id: string }) =>
-    fake.emit('session.step.started', { sessionID: sessionId, assistantMessageID: message, agent: 'build', model });
-  const mini = { providerID: 'openai', id: 'gpt-5.4-mini' };
 
   test('after a `/model` pick the first answer on it is announced, once; an ordinary start announces nothing', async () => {
     createTopic();
@@ -212,15 +330,17 @@ describe('model and effort on OpenCode 2', () => {
     assert.deepEqual(outputs, ['Model: openai/gpt-5.4']);
   });
 
-  test('an effort picked in a conversation whose model was left to the server reaches it, and can be dropped again', async () => {
+  test('an effort picked before the first answer reaches it through the plugin, and can be dropped again', async () => {
     createTopic();
-    const sessionId = await startWithoutModel();
+    const sessionId = await start();
     assert.deepEqual(await adapter.setEffort(key, 'high'), { status: 'applied' });
+    assert.equal(adapter.getEffort(key), 'high');
     await send(sessionId, 'one');
-    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: 'high' });
+    assert.deepEqual(getToldEffort(sessionId), ['high', 'medium', 'low', 'none', 'xhigh', 'max']);
     await adapter.clearEffort(key);
     await send(sessionId, 'two');
-    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
+    assert.deepEqual(getToldEffort(sessionId), defaultEffortLevels);
+    assert.equal(getServerModel(sessionId), undefined, 'a default the bot read is never set');
   });
 
   test('without a pick the next start would run the folder default', async () => {
@@ -229,18 +349,23 @@ describe('model and effort on OpenCode 2', () => {
     assert.equal(await adapter.getProspectiveModelLabel(key), 'openai/gpt-5.4');
   });
 
-  test('a saved model the folder no longer has is not sent: the default runs and the topic is told once', async () => {
+  test('a saved model the folder no longer has is not sent: the server\'s own choice runs and the topic is told once', async () => {
     createTopic();
     assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
     fake.setModels([models[0]]);
     const sessionId = await start();
-    assert.equal(getServerModel(sessionId)?.id, 'gpt-5.4');
+    assert.deepEqual(outputs, [], 'missing from one list is no proof');
+    await send(sessionId, 'one');
+    beginStep(sessionId, 'msg_a1', defaultModel);
+    await waitUntil(() => getServerModel(sessionId) !== undefined, 'the model is stored');
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
+    await send(sessionId, 'two');
     assert.deepEqual(outputs, ['Model "openai/gpt-5.4-mini" not found. Use /model to see available models.']);
   });
 
   test('an effort pick goes out with the next prompt and can be dropped again', async () => {
     createTopic();
-    const sessionId = await start();
+    const sessionId = await startAnswered();
     assert.deepEqual(await adapter.getAvailableEffortLevels(key), ['low', 'high', 'xhigh']);
     assert.deepEqual(await adapter.setEffort(key, 'max'), {
       status: 'refused',
@@ -251,7 +376,7 @@ describe('model and effort on OpenCode 2', () => {
     assert.equal(adapter.getOwnEffort(key), 'high');
     assert.deepEqual(adapter.getEffortState(key), { running: 'high', nextStart: 'high' });
     await send(sessionId, 'one');
-    assert.deepEqual(getCalls(sessionId), ['model', 'prompt']);
+    assert.deepEqual(getCalls(sessionId).slice(2), ['model', 'prompt']);
     assert.equal(getServerModel(sessionId)?.variant, 'high');
     await adapter.clearEffort(key);
     assert.equal(adapter.getOwnEffort(key), null);
@@ -261,7 +386,7 @@ describe('model and effort on OpenCode 2', () => {
 
   test('an effort is dropped from the conversation also when its model has left the folder\'s list', async () => {
     createTopic();
-    const sessionId = await start();
+    const sessionId = await startAnswered();
     await adapter.setEffort(key, 'high');
     await send(sessionId, 'one');
     assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: 'high' });
@@ -274,7 +399,7 @@ describe('model and effort on OpenCode 2', () => {
 
   test('a picked effort the new model lacks is dropped with a notice', async () => {
     createTopic();
-    const sessionId = await start();
+    const sessionId = await startAnswered();
     await adapter.setEffort(key, 'xhigh');
     assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
     assert.deepEqual(outputs, [t('effort.cleared_on_model_switch', { level: 'xhigh', model: 'openai/gpt-5.4-mini' })]);
@@ -300,7 +425,7 @@ describe('model and effort on OpenCode 2', () => {
     assert.deepEqual(await adapter.getAvailableEffortLevels(key), ['low', 'high', 'xhigh']);
     assert.deepEqual(await adapter.setEffort(key, 'xhigh'), { status: 'applied' });
     assert.equal(adapter.getEffort(key), 'xhigh');
-    const sessionId = await start();
+    const sessionId = await startAnswered();
     assert.equal(getServerModel(sessionId)?.variant, 'xhigh');
   });
 
@@ -309,6 +434,10 @@ describe('model and effort on OpenCode 2', () => {
     fake.setModels([{ providerID: 'openai', id: 'gpt-5.4', variants: ['minimal', 'high'] }]);
     assert.deepEqual(await adapter.setEffort(key, 'minimal'), { status: 'applied' });
     const sessionId = await start();
+    await send(sessionId, 'one');
+    assert.deepEqual(getToldEffort(sessionId), ['minimal', 'none', 'low', 'medium', 'high', 'xhigh', 'max']);
+    beginStep(sessionId, 'msg_a1', defaultModel);
+    await waitUntil(() => getServerModel(sessionId) !== undefined, 'the model is stored');
     assert.equal(getServerModel(sessionId)?.variant, 'minimal');
   });
 

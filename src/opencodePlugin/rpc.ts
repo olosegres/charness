@@ -33,10 +33,13 @@ export interface SessionInput {
   sessionID: string;
 }
 
-/** `setSessionFlags`: what every compaction of the session (and of its sub-agents) goes by. */
+/** `setSessionFlags`: the topic's settings for the session, all of them each time. */
 export interface SetSessionFlagsInput {
   sessionID: string;
+  /** What every compaction of the session (and of its sub-agents) goes by. */
   selfReviewOff: boolean;
+  /** For a session with no model of its own: keep the one the server chooses, with the first of these efforts it offers. */
+  effortLevels?: string[];
 }
 
 /** `setWebSearchDefault`: the provider's id, `random`, or `false` for no web search. */
@@ -73,7 +76,10 @@ export const charnessRpc: RpcDefinition = {
       },
     },
     setSessionFlags: {
-      input: createObjectSchema({ sessionID: nonEmptyStringSchema, selfReviewOff: { type: 'boolean' } }, ['sessionID', 'selfReviewOff']),
+      input: createObjectSchema(
+        { sessionID: nonEmptyStringSchema, selfReviewOff: { type: 'boolean' }, effortLevels: { type: 'array', items: nonEmptyStringSchema } },
+        ['sessionID', 'selfReviewOff'],
+      ),
       output: { type: 'object' },
       errors: sessionErrors,
     },

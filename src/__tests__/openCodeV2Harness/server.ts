@@ -79,6 +79,8 @@ export interface OpenCodeV2Server {
   /** stdout + stderr of the server processes so far. */
   log(): string;
   request<T = unknown>(method: string, pathAndQuery: string, body?: unknown): Promise<OpenCodeV2Response<T>>;
+  /** Give the running server another list of plugins: it loads every folder anew, as after an update of a plugin. */
+  changePlugins(plugins: OpenCodeV2PluginEntry[]): void;
   /** Stop the server process and start it again on the same store and port; a new event stream is opened. */
   restart(): Promise<void>;
   /** The server process dies at once, as in a crash; `restart` brings it back on the same store and port. */
@@ -187,7 +189,8 @@ async function startOnStore(store: LiveStore, options: OpenCodeV2ServerOptions, 
     model = await startScriptedModel();
     cleanups.push(model.close);
   }
-  writeConfig(homeEnvironment.XDG_CONFIG_HOME, model.baseUrl, options);
+  const { baseUrl: modelBaseUrl } = model;
+  writeConfig(homeEnvironment.XDG_CONFIG_HOME, modelBaseUrl, options);
 
   const password = randomBytes(24).toString('base64url');
   const authorization = `Basic ${Buffer.from(`${serverUsername}:${password}`).toString('base64')}`;
@@ -304,6 +307,7 @@ async function startOnStore(store: LiveStore, options: OpenCodeV2ServerOptions, 
       if (contentType.includes('json')) json = JSON.parse(text) as T;
       return { status: response.statusCode ?? 0, json, text, contentType };
     },
+    changePlugins: (plugins) => writeConfig(homeEnvironment.XDG_CONFIG_HOME, modelBaseUrl, { ...options, plugins }),
     restart: async () => {
       await stopProcess();
       await launch();
@@ -334,7 +338,10 @@ export function writeConfig(configHome: string, modelBaseUrl: string, options: P
   };
   const directory = path.join(configHome, 'opencode');
   fs.mkdirSync(directory, { recursive: true });
-  fs.writeFileSync(path.join(directory, 'opencode.json'), JSON.stringify(config, null, 2));
+  // In one step: a server that runs reads it the moment it changes.
+  const file = path.join(directory, 'opencode.json');
+  fs.writeFileSync(`${file}.new`, JSON.stringify(config, null, 2));
+  fs.renameSync(`${file}.new`, file);
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals): void {

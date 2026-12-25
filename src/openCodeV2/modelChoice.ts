@@ -1,10 +1,11 @@
 /**
  * @description Which model and effort (a model variant) a topic's session runs on OpenCode 2. The server takes any model name,
- * so only one its catalog lists, or the one the conversation already runs, is ever sent: the topic's `/model` pick, else the
- * folder's default; the effort is the topic's `/effort` pick, else the instance default, as the nearest level the model offers.
+ * so only one its catalog lists, or the one the conversation already runs, is ever sent: the topic's `/model` pick, else what the
+ * conversation ran, else none, which leaves it to the server. The effort is the topic's `/effort` pick, else the instance default,
+ * as the nearest level the model offers.
  */
 
-import { clampEffortToAvailable, getInstanceDefaultEffort } from '../effortLevels';
+import { getEffortLevelsByPreference, getInstanceDefaultEffort } from '../effortLevels';
 import { findModelByQuery } from '../utils/openCodeModelQuery';
 import type { OpenCodeV2ModelInfo, OpenCodeV2ModelRef } from './client';
 
@@ -27,14 +28,14 @@ export function findOpenCodeV2Model(input: string, models: readonly OpenCodeV2Mo
   return models.find((model) => getOpenCodeV2ModelLabel(model) === label) ?? null;
 }
 
-/** The effort a model with these `variants` runs for the topic's `pick`; `null`: no variant is sent. */
-export function getOpenCodeV2Variant(pick: string | null, variants: readonly string[]): string | null {
-  if (pick !== null && variants.includes(pick)) return pick;
-  return clampEffortToAvailable(pick ?? getInstanceDefaultEffort(), variants);
+/** The efforts for the topic's `pick`, best first: a model runs the first one it offers. Empty: none is asked for. */
+export function getOpenCodeV2EffortLevels(pick: string | null): string[] {
+  if (pick === null) return getEffortLevelsByPreference(getInstanceDefaultEffort());
+  return [pick, ...getEffortLevelsByPreference(pick).filter((level) => level !== pick)];
 }
 
 /** `model` with the effort it runs for the topic's `pick`. */
 export function buildOpenCodeV2ModelRef(model: OpenCodeV2ModelInfo, pick: string | null): OpenCodeV2ModelRef {
-  const variant = getOpenCodeV2Variant(pick, model.variants.map((entry) => entry.id));
-  return { providerID: model.providerID, id: model.id, ...(variant === null ? {} : { variant }) };
+  const variant = getOpenCodeV2EffortLevels(pick).find((level) => model.variants.some((entry) => entry.id === level));
+  return { providerID: model.providerID, id: model.id, ...(variant === undefined ? {} : { variant }) };
 }

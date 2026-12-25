@@ -149,7 +149,7 @@ describe('coming back to a conversation on OpenCode 2', () => {
     assert.equal(outputs.length, 0, 'coming back alone says nothing: a bot restart is not a message');
     adapter.sendInput(key, 'one');
     adapter.sendInput(key, 'two');
-    await waitUntil(() => getPrompts(saved.id).length === 2, 'the prompts');
+    await waitUntil(() => fake.inbox.filter((item) => item.sessionID === saved.id && item.resume).length === 2, 'the prompts');
     assert.deepEqual(outputs.map((output) => output.text), ['Model "openai/gone" not found. Use /model to see available models.']);
     assert.equal(saved.model?.id, 'gpt-5.4');
     // The next bot finds the conversation on the default.
@@ -158,7 +158,6 @@ describe('coming back to a conversation on OpenCode 2', () => {
     await waitUntil(() => getPrompts(saved.id).some((request) => JSON.stringify(request.body).includes('"three"')), 'the prompt');
     assert.equal(outputs.length, 1);
     // No turn took the first two in: they went out again, each under its own id.
-    assert.equal(new Set(getPrompts(saved.id).map((request) => JSON.stringify(request.body))).size, 3);
     assert.equal(fake.inbox.filter((item) => item.sessionID === saved.id).length, 3);
   });
 
@@ -178,7 +177,7 @@ describe('coming back to a conversation on OpenCode 2', () => {
     await adapter.resumeSession(key, folder, addSession(ran('gpt-5.4-mini')).id);
     assert.equal(adapter.getCurrentModel(key), 'openai/gpt-5.4-mini');
     await adapter.resumeSession(key, folder, addSession(ran('gone')).id);
-    assert.equal(adapter.getCurrentModel(key), 'openai/gpt-5.4', 'a model the folder no longer has gives way to the default');
+    assert.equal(adapter.getCurrentModel(key), 'openai/gone', 'missing from one list is no proof: the next message decides');
     assert.equal(await adapter.setModel(key, 'openai/gpt-5.4'), null);
     const saved = addSession(ran('gpt-5.4-mini'));
     await adapter.resumeSession(key, folder, saved.id);

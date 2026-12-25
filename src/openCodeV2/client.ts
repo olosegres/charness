@@ -464,6 +464,10 @@ export class OpenCodeV2Client {
    * alone: how long it does depends on the machine, so the list is read only once the folder's plugins are listed, which the config's
    * models come with. Not loaded within `catalogWaitMs` → an error: with a part of the list a caller would take a built-in model for
    * the one the person configured.
+   *
+   * That holds for a folder's FIRST load. While the server loads one anew (a plugin or the list of plugins changed), the plugins stay
+   * listed and the config's models are missing, some 100 ms or as long as a plugin takes to start, and no read tells: a model missing
+   * here may be there a moment later. Only a prompt waits for the end of it (`OpenCodeV2Adapter.postInput`).
    */
   async listModels(directory?: string): Promise<OpenCodeV2ModelInfo[]> {
     const deadline = Date.now() + this.catalogWaitMs;
@@ -478,7 +482,7 @@ export class OpenCodeV2Client {
 
   /**
    * @description The model a session of the folder runs when none was chosen; `null` when the server has none. Of a folder still being
-   * loaded it is a built-in one, so ask after {@link listModels}.
+   * loaded it is a built-in one, so ask after {@link listModels}; of one being loaded anew too, so it is for showing, not for setting.
    */
   getDefaultModel(directory: string | undefined): Promise<OpenCodeV2ModelInfo | null> {
     return this.request<OpenCodeV2ModelInfo | null>('GET', '/api/model/default', { locationDirectory: directory });
@@ -488,7 +492,7 @@ export class OpenCodeV2Client {
     return this.request<OpenCodeV2ContextUsage>('GET', `/api/experimental/session/${encodeURIComponent(sessionId)}/context/usage`);
   }
 
-  /** The server lists a folder's plugins, its built-in ones among them, only after it has started them all. */
+  /** On a folder's first load the server lists its plugins, the built-in ones among them, only after it has started them all. */
   private async checkIsFolderLoaded(directory: string | undefined): Promise<boolean> {
     const plugins = await this.request<readonly unknown[]>('GET', '/api/plugin', { locationDirectory: directory });
     return plugins.length > 0;

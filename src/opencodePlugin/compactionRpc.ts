@@ -1,6 +1,6 @@
 /**
- * @description What a caller asks of a session: a compaction with its own instruction, and the session's settings for every
- * compaction. An instruction is stored under the id of the compaction it was sent for and reaches that one alone; whatever
+ * @description What a caller asks of a session: a compaction with its own instruction, and the topic's settings for the
+ * session. An instruction is stored under the id of the compaction it was sent for and reaches that one alone; whatever
  * stops it is an error the caller gets.
  */
 
@@ -67,10 +67,10 @@ export function createCompactHandler(context: PluginContext): RpcHandler<Compact
 }
 
 export function createSetSessionFlagsHandler(context: PluginContext): RpcHandler<SetSessionFlagsInput> {
-  return async ({ sessionID, selfReviewOff }, call) => {
+  return async ({ sessionID, ...flags }, call) => {
     const sessionError = await getSessionError(context, call, sessionID);
     if (sessionError) return sessionError;
-    await context.storage.set(getFlagsKey(sessionID), { selfReviewOff });
+    await context.storage.set(getFlagsKey(sessionID), flags);
     return {};
   };
 }

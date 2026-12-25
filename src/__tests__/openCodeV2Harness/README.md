@@ -37,7 +37,7 @@ No second harness: a piece of work that needs more extends this one.
 - `server.ts` — `startOpenCodeV2Server`: `opencode serve` on `127.0.0.1` with a free port and a random password (Basic
   `opencode:<password>`), `HOME` + XDG folders in a fresh temp folder, git project folders for session locations, a global config
   with the scripted provider (`scripted/scripted-model`, package `@ai-sdk/openai`) as the default model and updates off, plus the
-  test's `config` / `plugins` / `environment`. `request`, `events`, `model`, `restart` (same store and port), `kill` (a crash), `stop` (process
+  test's `config` / `plugins` / `environment`. `request`, `events`, `model`, `changePlugins` (a reload of every folder), `restart` (same store and port), `kill` (a crash), `stop` (process
   group, then every process carrying the store's `XDG_DATA_HOME`, e.g. the PTY daemon; the store is deleted).
 - `charnessPlugin.ts`, `pluginSessions.ts` — the Charness plugin in a live test: a folder installed as the bot installs its
   copy (broken and changed builds too), its RPC, and the usual session steps.
@@ -47,6 +47,7 @@ No second harness: a piece of work that needs more extends this one.
   it was told.
 - `fakeSearchPlugin/` — a plugin with two web search providers that answer from the machine; used with
   `-opencode.websearch.*`, which switches the server's own off, so no search leaves it.
+- `slowPlugin/` — a plugin that takes 3 s to start: it makes a reload of the folder long enough to act in.
 - `harnessLive.test.ts` — the harness's own proof: pin, text turn, tool turn, retried provider error, interrupt, restart, compaction,
   no call to a remote model, no process left, a `claude-agent` turn on the stand-in.
 - `serverLifecycle.test.ts`, `eventStream.test.ts` — failed starts, killed runs, broken connections, on stand-in binaries and

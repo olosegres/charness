@@ -570,7 +570,8 @@ describe('OpenCode 2 compaction in the backend', () => {
 });
 
 describe('OpenCode 2: what the plugin is told and asked', () => {
-  const getFlagCalls = () => fake.plugin.calls.filter((call) => call.method === 'setSessionFlags').map((call) => call.input);
+  /** The effort that goes with it: openCodeV2Model.test.ts. */
+  const getFlagCalls = () => fake.plugin.calls.filter((call) => call.method === 'setSessionFlags').map(({ input: { sessionID, selfReviewOff } }) => ({ sessionID, selfReviewOff }));
   const getNoteCalls = () => fake.plugin.calls.filter((call) => call.method === 'takeSkillsGivenTwiceNote');
 
   /** An adapter whose topic has `/compact_self_review` at `setting.isOn`. */

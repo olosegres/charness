@@ -33,6 +33,8 @@ export type RpcHandler<Input> = (input: Input, context: RpcCallContext) => Promi
 export interface SessionInfo {
   id: string;
   parentID?: string;
+  /** Absent until one was set: the server then chooses one for each turn. */
+  model?: ModelRef;
   location: { directory: string };
 }
 
@@ -185,6 +187,13 @@ export interface ModelRequestEvent {
   messages: RequestMessage[];
 }
 
+/** The model a call is about to be made on (`experimental.model.resolve`); the hook may put another one in its place. */
+export interface ModelResolveEvent {
+  sessionID: string;
+  kind: HttpRequestEvent['kind'];
+  model: ModelRef;
+}
+
 /** The request as it goes over the wire (`http.request`). */
 export interface HttpRequestEvent {
   sessionID: string;
@@ -231,10 +240,12 @@ export interface PluginContext {
   session: {
     get(input: { sessionID: string }): Promise<SessionInfo>;
     context(input: { sessionID: string }): Promise<SessionMessage[]>;
+    switchModel(input: { sessionID: string; model: ModelRef }): Promise<void>;
     /** Admit a compaction under `id`; the answer's `id` is another one when a compaction is pending already. */
     compact(input: { sessionID: string; id: string }): Promise<{ id: string }>;
     hook(name: 'context' | 'compaction', callback: (event: ModelRequestEvent) => Promise<void>): Promise<object>;
     hook(name: 'http.request', callback: (event: HttpRequestEvent) => Promise<void>): Promise<object>;
+    hook(name: 'experimental.model.resolve', callback: (event: ModelResolveEvent) => Promise<void>): Promise<object>;
   };
   skill: {
     list(): Promise<{ data: SkillInfo[] }>;

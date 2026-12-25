@@ -15,7 +15,8 @@
  *     `global` for a tool server's own), each answered once, with the event the server sends for it; `GET …/form/:f` — how it ended;
  *   • `GET /api/websearch/provider` — the web search providers;
  *   • `GET /api/model` and `…/default` — the catalog, for the folder of `location[directory]` or the server's own;
- *   • `GET /api/plugin` — the plugins of a folder, none while a test says the folder is still being loaded;
+ *   • `GET /api/plugin` — the plugins of a folder, none while a test says the folder is still being loaded; while it is loaded or
+ *     reloaded ({@link FakeOpenCodeV2Server.setReloading}), a new prompt gets its answer only once that is over;
  *   • `GET /api/event` — the stream, its `server.connected` frame and whatever a test emits;
  *   • `POST /api/rpc/charness/:method` — the Charness plugin ({@link FakeCharnessPlugin}): `ping`, `compact` (the item waits
  *     in the inbox until a test starts it), `setSessionFlags`, `takeSkillsGivenTwiceNote`, `setWebSearchDefault`.
@@ -119,7 +120,7 @@ export interface FakeOpenCodeV2Server {
   /** `METHOD /path` of every `/api/*` call the fake does not model. */
   readonly unhandled: string[];
   readonly sessions: FakeOpenCodeV2Session[];
-  /** What was prompted and no test has delivered yet. */
+  /** What was prompted and no test has delivered yet; `resume`: whether any of its posts starts a turn. */
   readonly inbox: FakeOpenCodeV2InboxItem[];
   /** The sessions `GET /api/session/active` reports. */
   readonly activeSessionIds: Set<string>;
@@ -149,6 +150,11 @@ export interface FakeOpenCodeV2Server {
   setModels(models: FakeOpenCodeV2Model[], directory?: string): void;
   /** Folders are being loaded from now on (no plugin is listed yet), or are loaded, as at the start. */
   setLoading(isLoading: boolean): void;
+  /**
+   * Loaded folders are being reloaded from now on, as after a change of `plugins` or of the Charness plugin's files: the plugins stay
+   * listed, only `builtInModels` are, the first of them as the default, and no plugin answers a call. `null`: it is over.
+   */
+  setReloading(builtInModels: FakeOpenCodeV2Model[] | null): void;
   /** What `/api/model/default` answers (`null`: none); until then the first enabled model. */
   setDefaultModel(model: FakeOpenCodeV2ModelRef | null): void;
   /**
@@ -197,6 +203,10 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   let models = options.models ?? defaultModels;
   const folderModels = new Map<string, FakeOpenCodeV2Model[]>();
   let isLoading = false;
+  /** While folders are being reloaded: the only models listed. */
+  let builtInModels: FakeOpenCodeV2Model[] | null = null;
+  /** The prompts that wait until the folders are loaded. */
+  const waitingForLoad: Array<() => void> = [];
   const requests: FakeOpenCodeV2Request[] = [];
   const unhandled: string[] = [];
   const sessions: FakeOpenCodeV2Session[] = [];
@@ -265,8 +275,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     if (query.directory !== undefined) return answerError(response, 400, 'InvalidRequestError', 'a folder view takes location[directory]');
     const directory = query['location[directory]'] ?? process.cwd();
     if (!checkIsFolder(directory)) return answerUnknownLocation(response, directory);
-    const listed = (folderModels.get(directory) ?? models).map(getModelInfo);
-    const chosen = defaultModel === undefined
+    const listed = (builtInModels ?? folderModels.get(directory) ?? models).map(getModelInfo);
+    const chosen = defaultModel === undefined || builtInModels !== null
       ? listed.find((model) => model.enabled)
       : listed.find((model) => model.providerID === defaultModel?.providerID && model.id === defaultModel.id);
     answerJson(response, 200, { location: { directory }, data: isDefault ? chosen ?? null : listed });
@@ -368,18 +378,25 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     if (!history.some((message) => message.id === item.id)) messages.set(item.sessionID, [...history, { id: item.id, type: 'user', text: item.text, time: { created: Date.now() } }]);
   }
 
-  function handlePrompt(response: http.ServerResponse, sessionId: string, body: unknown): void {
+  /** Let the waiting prompts go on once no folder is being loaded any more. */
+  function releaseLoaded(): void {
+    if (isLoading || builtInModels !== null) return;
+    for (const goOn of waitingForLoad.splice(0)) goOn();
+  }
+
+  async function handlePrompt(response: http.ServerResponse, sessionId: string, body: unknown): Promise<void> {
     const record = typeof body === 'object' && body !== null ? body : {};
     const id: unknown = Reflect.get(record, 'id');
     const text: unknown = Reflect.get(record, 'text');
     if (typeof id !== 'string' || !id.startsWith('msg_') || typeof text !== 'string') return answerError(response, 400, 'InvalidRequestError', 'a prompt has a msg_ id and a text');
     const item: FakeOpenCodeV2InboxItem = { id, sessionID: sessionId, text, resume: Reflect.get(record, 'resume') !== false };
+    if (!admitted.has(id) && (isLoading || builtInModels !== null)) await new Promise<void>((resolve) => waitingForLoad.push(resolve));
     const first = admitted.get(id);
     if (first && first.sessionID !== sessionId) return answerError(response, 409, 'ConflictError', 'Prompt message ID conflicts with an existing durable record');
     if (!first) {
       admitted.set(id, item);
       inbox.push(item);
-    }
+    } else if (item.resume) first.resume = true;
     answerJson(response, 200, { data: { id, sessionID: sessionId, type: 'user', delivery: 'steer', payload: { text }, time: { created: Date.now() } } });
   }
 
@@ -387,7 +404,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   function handlePluginCall(response: http.ServerResponse, method: string, directory: string, body: unknown): void {
     const refuse = (type: string, message: string, data?: Record<string, unknown>) => answerJson(response, 400, { _tag: 'RpcError', type, message, ...(data ? { data } : {}) });
     if (!checkIsFolder(directory)) return answerUnknownLocation(response, directory);
-    if (!plugin.isLoaded) return refuse('rpc.unavailable', 'RPC charness is not available');
+    if (!plugin.isLoaded || builtInModels !== null) return refuse('rpc.unavailable', 'RPC charness is not available');
     const given: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, 'input') : undefined;
     const input: Record<string, unknown> = typeof given === 'object' && given !== null ? { ...given } : {};
     plugin.calls.push({ method, directory, input });
@@ -414,11 +431,11 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   }
 
   /** The routes of one session (`/api/session/<id>/…`); `false` for one the fake does not model. */
-  function handleSessionCall(response: http.ServerResponse, method: string, sessionId: string, rest: string, body: unknown): boolean {
+  async function handleSessionCall(response: http.ServerResponse, method: string, sessionId: string, rest: string, body: unknown): Promise<boolean> {
     const session = sessions.find((entry) => entry.id === sessionId);
     if (!session) {
       answerError(response, 404, 'SessionNotFoundError', `Session not found: ${sessionId}`);
-    } else if (method === 'POST' && rest === 'prompt') handlePrompt(response, sessionId, body);
+    } else if (method === 'POST' && rest === 'prompt') await handlePrompt(response, sessionId, body);
     else if (method === 'PUT' && rest === 'environment') {
       const variables: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, 'variables') : undefined;
       if (typeof variables !== 'object' || variables === null) answerError(response, 400, 'InvalidRequestError', 'variables are required');
@@ -568,7 +585,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     const usageRoute = /^GET \/api\/experimental\/session\/(ses_[^/]+)\/context\/usage$/.exec(route);
     if (usageRoute) return answerJson(response, 200, { data: { sessionID: usageRoute[1], window: { measured: 0, limit: contextWindowLimit } } });
     const sessionCall = /^\/api\/session\/(ses_[^/]+)\/(.+)$/.exec(target.pathname);
-    if (sessionCall && handleSessionCall(response, method, sessionCall[1], sessionCall[2], body)) return;
+    const isSessionCallHandled = sessionCall !== null && await handleSessionCall(response, method, sessionCall[1], sessionCall[2], body);
+    if (isSessionCallHandled) return;
     unhandled.push(route);
     response.writeHead(404);
     response.end();
@@ -637,6 +655,11 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     },
     setLoading: (next) => {
       isLoading = next;
+      releaseLoaded();
+    },
+    setReloading: (next) => {
+      builtInModels = next;
+      releaseLoaded();
     },
     setDefaultModel: (next) => {
       defaultModel = next;

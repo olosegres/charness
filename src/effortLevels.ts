@@ -189,6 +189,20 @@ export function clampEffortToAvailable(
 }
 
 /**
+ * @description Every level {@link clampEffortToAvailable} may give for `desired`, best first: of any set of levels it picks the
+ * first one here that the set has. For whoever learns only later which levels a model offers. Empty for `auto`.
+ */
+export function getEffortLevelsByPreference(desired: string): string[] {
+  const left: string[] = [...effortRankOrder];
+  const levels: string[] = [];
+  for (let next = clampEffortToAvailable(desired, left); next !== null; next = clampEffortToAvailable(desired, left)) {
+    levels.push(next);
+    left.splice(left.indexOf(next), 1);
+  }
+  return levels;
+}
+
+/**
  * @description Canonical Claude effort levels. Returns a fresh mutable copy
  * so callers can safely sort/filter without mutating the frozen
  * module-level constant.

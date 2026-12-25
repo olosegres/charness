@@ -71,8 +71,9 @@ describe('the client', () => {
   });
 
   /**
-   * A server that loads a folder as the real one does: no models, its built-in ones alone, then those of the config too; its plugins
-   * are listed only then. `getStep` says how far it is.
+   * A server that loads a folder for the FIRST time as the real one does: no models, its built-in ones alone, then those of the config
+   * too; its plugins are listed only then. `getStep` says how far it is. A folder loaded anew looks loaded all along, so there the
+   * client cannot tell: `openCodeV2Model.test.ts` has what the topic does then.
    */
   function createLoadingServer(getStep: (requestCount: number) => 'empty' | 'builtIn' | 'loaded') {
     const builtIn = { id: 'free', providerID: 'opencode' };
@@ -92,7 +93,7 @@ describe('the client', () => {
     assert.deepEqual(await getIds(), ['free', 'mine']);
   });
 
-  test('a folder the server loads anew is waited for again', async () => {
+  test('a server that has restarted loads the folder for the first time: it is waited for again', async () => {
     let loadedAgainAt = 0;
     const loading = createLoadingServer((count) => (count >= loadedAgainAt ? 'loaded' : 'builtIn'));
     const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch: loading.fetch });

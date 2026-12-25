@@ -200,8 +200,8 @@ describe('an instance moved to OpenCode 2 end to end: built charness, fake Bot A
     await topic.sendAndAwaitReply('/opencode', 'ready in');
     const sessions = fakeOpenCodeV2.sessions.filter((session) => session.directory === directory);
     assert.deepEqual(
-      sessions.map((session) => [session.model?.providerID, session.model?.id]),
-      [[defaultModel.providerID, defaultModel.id], [folderOnlyModel.providerID, folderOnlyModel.id]],
+      sessions.map(({ model }) => (model ? { providerID: model.providerID, id: model.id } : 'left to the server')),
+      ['left to the server', folderOnlyModel],
     );
     configuredSessionId = sessions[1].id;
   });

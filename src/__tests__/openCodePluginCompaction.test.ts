@@ -1,7 +1,8 @@
 /**
  * @description What the Charness plugin keeps and changes around a compaction, on a fake server: which text is replaced, a
- * request that must not be touched, what stays in storage after an instruction is refused or left over, and the self-review
- * setting a sub-agent takes from its parent. What the pinned binary does with it: `openCodePluginCompactionLive.test.ts`.
+ * request that must not be touched, what stays in storage after an instruction is refused or left over, the self-review setting a
+ * sub-agent takes from its parent, and the model the server chooses for a session with none of its own. What the pinned binary does
+ * with it: `openCodePluginCompactionLive.test.ts`, `openCodeV2Harness/openCodeV2ReloadLive.test.ts`.
  * Test case: N/A — Charness has no Jira tracker.
  */
 
@@ -9,7 +10,8 @@ import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { handleCompaction, handleCompactionHttpRequest, wrapClaudeAgentModel } from '../opencodePlugin/compactionHooks';
 import { createCompactHandler, createSetSessionFlagsHandler, createTakeSkillsGivenTwiceNoteHandler } from '../opencodePlugin/compactionRpc';
-import type { HttpRequestEvent, JsonValue, LanguageEvent, LanguageModelCall, ModelRequestEvent, PluginContext, RequestMessage, RpcCallContext, SessionMessage } from '../opencodePlugin/openCodeApi';
+import { handleModelResolve } from '../opencodePlugin/keepChosenModel';
+import type { HttpRequestEvent, JsonValue, LanguageEvent, LanguageModelCall, ModelRequestEvent, ModelResolveEvent, ModelRef, PluginContext, RequestMessage, RpcCallContext, SessionMessage } from '../opencodePlugin/openCodeApi';
 import plugin from '../opencodePlugin/plugin';
 import { createWithReplacedPrompt, openCodeSummaryOpenings } from '../opencodePlugin/replaceCompactionPrompt';
 import { recordLoadedSkills, restoreSkills } from '../opencodePlugin/restoreSkills';
@@ -26,6 +28,8 @@ interface FakeServer {
   /** The session's messages as `session.context` answers them; `null` makes it fail. */
   messages: SessionMessage[] | null;
   parents: Map<string, string>;
+  /** The models of the sessions that have one of their own. */
+  models: Map<string, ModelRef>;
   /** What `session.get` throws, when it does. */
   sessionError?: Error & { _tag?: string };
   /** What `session.compact` does: answers this id (default: the asked one) or throws this. */
@@ -38,6 +42,7 @@ function createFakeServer(): FakeServer {
     storage,
     messages: [],
     parents: new Map(),
+    models: new Map(),
     compaction: {},
     context: {
       location: { directory: folder },
@@ -55,8 +60,9 @@ function createFakeServer(): FakeServer {
       session: {
         get: async ({ sessionID }) => {
           if (server.sessionError) throw server.sessionError;
-          return { id: sessionID, parentID: server.parents.get(sessionID), location: { directory: folder } };
+          return { id: sessionID, parentID: server.parents.get(sessionID), model: server.models.get(sessionID), location: { directory: folder } };
         },
+        switchModel: async ({ sessionID, model }) => { server.models.set(sessionID, model); },
         context: async () => {
           if (server.messages === null) throw new Error('the session cannot be read');
           return server.messages;
@@ -285,6 +291,68 @@ describe('the compact method and what it leaves in storage', () => {
     assert.deepEqual(await createTakeSkillsGivenTwiceNoteHandler(server.context)({ sessionID: 'ses_a' }, rpcContext), expected);
     assert.equal(server.storage.size, 0);
     for (const method of ['compact', 'setSessionFlags', 'takeSkillsGivenTwiceNote']) assert.ok(charnessRpc.methods[method].errors?.sessionNotFound, method);
+  });
+});
+
+describe('the model the server chooses for a session with none of its own', () => {
+  const chosen = { providerID: 'openai', id: 'gpt' };
+  const createEvent = (sessionID: string, kind: ModelResolveEvent['kind'] = 'primary'): ModelResolveEvent => ({ sessionID, kind, model: { ...chosen } });
+
+  /** A server whose catalog has the model with `variants`; `ses_a` was told `effortLevels`. */
+  async function createServer(variants: string[], effortLevels = ['high', 'low']): Promise<FakeServer> {
+    const server = createFakeServer();
+    server.context.model.list = async () => ({
+      data: [
+        { id: 'gpt', providerID: 'other', status: 'active', enabled: true, time: { released: 0 }, variants: [{ id: 'high' }] },
+        { ...chosen, status: 'active', enabled: true, time: { released: 0 }, variants: variants.map((id) => ({ id })) },
+      ],
+    });
+    await createSetSessionFlagsHandler(server.context)({ sessionID: 'ses_a', selfReviewOff: true, effortLevels }, rpcContext);
+    return server;
+  }
+
+  test('it becomes the session\'s own before its first call, with the first effort it offers; the setting beside it stays', async () => {
+    const server = await createServer(['max', 'low']);
+    const event = createEvent('ses_a');
+    await handleModelResolve(server.context, event);
+    assert.deepEqual(event.model, { ...chosen, variant: 'low' });
+    assert.deepEqual(server.models.get('ses_a'), { ...chosen, variant: 'low' });
+    assert.equal(await checkIsSelfReviewOn(server.context, 'ses_a'), false);
+  });
+
+  test('a model that offers none of the efforts, or a topic that asks for none, keeps the model alone', async () => {
+    for (const server of [await createServer(['max']), await createServer(['low'], [])]) {
+      const event = createEvent('ses_a');
+      await handleModelResolve(server.context, event);
+      assert.deepEqual(event.model, chosen);
+      assert.deepEqual(server.models.get('ses_a'), chosen);
+    }
+  });
+
+  test('a title, a sub-agent and a session told nothing are left alone', async () => {
+    const server = await createServer(['high']);
+    server.parents.set('ses_child', 'ses_a');
+    const events = [createEvent('ses_a', 'title'), createEvent('ses_child'), createEvent('ses_b')];
+    for (const event of events) await handleModelResolve(server.context, event);
+    assert.deepEqual(events.map((event) => event.model), events.map(() => chosen));
+    assert.equal(server.models.size, 0);
+  });
+
+  test('a session that has a model keeps it with its effort, whatever it was told before', async () => {
+    const server = await createServer(['low', 'high']);
+    server.models.set('ses_a', { ...chosen, variant: 'low' });
+    const event: ModelResolveEvent = { ...createEvent('ses_a'), model: { ...chosen, variant: 'low' } };
+    await handleModelResolve(server.context, event);
+    assert.equal(event.model.variant, 'low');
+    assert.equal(server.models.get('ses_a')?.variant, 'low');
+  });
+
+  test('a model that cannot be kept does not stop the call', async () => {
+    const server = await createServer(['high']);
+    server.context.session.switchModel = async () => { throw new Error('no storage'); };
+    const event = createEvent('ses_a');
+    await handleModelResolve(server.context, event);
+    assert.deepEqual(event.model, chosen);
   });
 });
 

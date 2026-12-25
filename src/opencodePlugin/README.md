@@ -30,6 +30,8 @@ What Charness adds inside an OpenCode 2 server. It takes the place of patches of
 - A release ships a plugin that does not load: the servers go on with the one before it and `ping` says why. A later release
   puts it right with no restart.
 - A release ships a plugin whose start-up fails: its features are off until the next release; a restart would load the same.
+- A conversation nobody picked a model for runs on the one the server chooses, with the topic's effort from the first answer on; its
+  sub-agents take both from it.
 - The web search choice made after the server stopped waiting for it becomes the default provider of every folder, after
   restarts too; «no web search» takes the tool away from the agents. A `websearch` in the OpenCode config wins over it.
 
@@ -60,7 +62,7 @@ Only a holder of the server's password can call it; no answer carries conversati
 |---|---|
 | `ping()` | `{version, build, loadError?}`: the package version of the folder's files, the hash of the build that answers, why a newer one did not load. With `loadError` the version is already the newer build's: tell builds apart by `build` |
 | `compact({sessionID, id, instruction?})` | the admitted item. Errors: `anotherCompactionPending {id}` (that one runs without this instruction), `alreadyStarted`, `compactionRefused {message}`, `sessionNotFound`, `sessionNotHere {directory}` |
-| `setSessionFlags({sessionID, selfReviewOff})` | `{}`. Errors: `sessionNotFound`, `sessionNotHere {directory}` |
+| `setSessionFlags({sessionID, selfReviewOff, effortLevels?})` | `{}`. All settings each time: one left out is gone. `effortLevels`, best first, for a session with no model of its own (§ The model of a conversation). Errors: `sessionNotFound`, `sessionNotHere {directory}` |
 | `setWebSearchDefault({selection})` | `{}`. `selection`: a provider's id, `random`, or `false` for no web search. Saved in the plugin's storage (one for the server), set as the default in every loaded folder (`webSearchDefault.ts`) |
 | `takeSkillsGivenTwiceNote({sessionID})` | `{note}`, `null` or `{summaryId, skills: [{name, chars}]}`, given once. Errors: `sessionNotFound`, `sessionNotHere {directory}` |
 
@@ -91,6 +93,14 @@ before its compaction exists. `compaction.type: "native"` must never be set: the
   runs again), so does cancelling it while it waits (`session.inbox.cancelled`), and the next compaction with an instruction of
   its own drops older ones left over.
 - `compact` sent again with the id of a waiting compaction and refused then leaves that one's instruction as it was.
+
+## The model of a conversation
+
+`keepChosenModel.ts`, from the `experimental.model.resolve` hook. The bot does not set a default it has read (it may be a built-in,
+remote one: `openCodeV2/README.md` § Contracts), and the server, which chooses the right one, asks for no effort. So for a session
+that was given `effortLevels` and has no model, the hook makes the chosen model the session's own, with the first of the efforts it
+offers, before the first call. A session with a model is left alone, whatever it was given before. When that fails, the call goes out
+as the server has it, and the log says so.
 
 ## Restore of loaded skills
 

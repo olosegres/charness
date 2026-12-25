@@ -35,9 +35,15 @@ Built, on an instance with the activation file:
 - With «Bot skills» on, the agent has the bot's skills.
 - `/model` and `/effort` work as on OpenCode 1 and apply from the next message; a pick holds across the move. Before a start they
   offer what the topic's folder has, its own config's models too. A name the folder's list lacks is refused. A saved model that left
-  the list gives way to the default with one line: at a start, or with the first message after coming back to a conversation.
-- The first answer after a `/model` pick posts `Model: <provider/model>`, and so does the first one of a conversation whose model the
-  server chose; any other start and resume says nothing.
+  the list gives way, with the next message, to the one the conversation ran, else to the default; one line says so when it is the default.
+- The first answer after a `/model` pick posts `Model: <provider/model>`, and so does an answer on a model the topic was not shown (the
+  default could not be read at the start, or another one ran); any other start and resume says nothing.
+- A conversation is started or come back to while the server loads the folder anew (its plugins changed, or the bot has just updated its
+  own): it runs on its own model and effort all the same, never on a built-in one, and its first message goes out when that is over
+  (some 100 ms).
+- A folder that takes longer than 30 s to load: the start goes on without the list of models, and the pick and the effort are set with
+  the first message. A list that cannot be read then either holds no message up: it runs on the model the server chooses, a line names
+  it, and the next message sets the pick.
 - `/status` shows the model of the last answer, its window and how full it is; the idle compaction gets the same figures.
 - The server restarts and no longer has the conversation: one line says so and one that the session ended. The next prompt adds the
   usual «could not be resumed» line and starts a new conversation.
@@ -269,8 +275,17 @@ Built, on an instance with the activation file:
 - **A compaction's summary** comes with its deltas, whole again with its end, and from the history when the bot asks the server how its
   own compaction ended; the renderer shows what is missing, once. One the server makes by itself is not looked up: when its end is
   lost in a gap, the topic keeps the words it got.
-- **What the plugin is told and asked besides `compact`**: the self-review setting when a session is created or taken up and when
-  it changes, again before a prompt if it did not take it (a new server process is told again); the note of a skill given twice at
+- **The model of a conversation** (`chooseModel`, `closeModelChoice`, `postInput`). The bot sets one a person picked, and leaves the
+  rest to the server: a default it reads may be a built-in, remote model (§ Contracts, a folder loaded anew) and is only shown. The
+  Charness plugin stores what the server chose, with the topic's effort, before the first call; the bot takes it over at the first
+  step, and stores it itself on a server without the plugin (the first call then has no effort). A picked or stored model missing from
+  the list is not given up: the session stays as it is (`isModelOpen`), and the next prompt goes in with `resume: false`, which the
+  server answers only when it is done with the folder. Then the list is read once more, the model is set or given up, and the prompt
+  is started. The same is done when the plugin has not taken the effort yet. A stored model that is gone is replaced by the default as
+  read right then: the server cannot unset one.
+- **What the plugin is told and asked besides `compact`**: the self-review setting, and the efforts for a session with no model of its
+  own, when a session is created or taken up and when they change, again before a prompt if it did not take them (a new server process
+  is told again); the note of a skill given twice at
   the end of every turn, as a model request writes it after the compaction, and again before the next prompt if that failed.
 - **A restarted server that no longer has a session** drops it with a line; the bot keeps the saved id, so the next prompt
   tries it once more and says if it cannot be resumed.
@@ -295,7 +310,17 @@ Built, on an instance with the activation file:
   models, then also those of the config (then `model.updated` with the location). Until then `/api/model/default` names a built-in,
   REMOTE model (`opencode/…`), whatever the config says. The middle step takes ~50 ms on a free machine and up to 1.1 s on two busy
   cores, so two equal answers prove nothing. `GET /api/plugin` answers an empty list until every plugin of the folder has started: a
-  model list read after it named any was whole in all 107 folder loads measured. The client waits for that.
+  model list read after it named any was whole in all 107 FIRST loads measured. The client waits for that.
+- A folder loaded ANEW (`plugins` changed in the config, a plugin's `index.js` rewritten) keeps its old plugin list, while the config's
+  models are gone and the default is the built-in, remote one: 46–111 ms on a free machine, 121–234 ms on two busy cores, 3.1 s with a
+  plugin that takes 3 s to start. The Charness plugin's calls fail for a part of that time and answer again before the models are back.
+  No read tells: all 62 GET routes asked meanwhile answered at once, and so do a create and a change of the model.
+- What waits until the folder is loaded, the first time or anew: a turn, and the answer to a new prompt, one with `resume: false` too.
+  An id posted again is answered at once.
+- A session with no model: the server chooses in the turn, after that wait: the agent's own model, else that of the conversation's last
+  answer, else the config's `model`, else that of the conversation changed last in the whole store, else the first available. It asks
+  for no effort. A session's model that the catalog lacks fails the turn («Model unavailable»); it can be changed, not unset. A
+  sub-agent takes the model and the effort of its parent session, when that has one.
 - `GET /api/session/active` → `{ data: { <sessionID>: { type: 'running' } } }`.
 - `/global/health` (OpenCode 1's health route) answers no health JSON on OpenCode 2, so a V2 server is never taken for V1.
 - After a server restart on the same port, the first call may meet a pooled socket of the stopped process (ECONNRESET): the

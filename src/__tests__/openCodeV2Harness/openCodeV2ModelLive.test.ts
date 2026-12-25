@@ -1,7 +1,7 @@
 /**
  * @description Model and effort of the bot's OpenCode 2 backend on the REAL pinned binary, reached as an operator's own server:
- * a session runs the default model with the default effort as a variant the model offers, a `/model` and an `/effort` pick
- * reach the model request of the next prompt, an unknown name is not sent, a model only the topic's folder configures is picked
+ * a session runs the model the server chooses with the default effort as a variant the model offers (the Charness plugin's part), a
+ * sub-agent of its first turn too, a `/model` and an `/effort` pick reach the model request of the next prompt, an unknown name is not sent, a model only the topic's folder configures is picked
  * before a start, the first answer after a pick is announced, and the context figures of `/status` and the idle compaction are the
  * server's own.
  *
@@ -16,6 +16,7 @@ import * as path from 'node:path';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
 import type { SessionKey } from '../../sessionKey';
 import { resolveOpenCodeV2Binary } from './binary';
+import { createPluginFolder, type PluginFolder } from './charnessPlugin';
 import { startScriptedModel, type ScriptedModelServer, type ScriptedTurn } from './scriptedModel';
 import { scriptedModelId, scriptedProviderId, startOpenCodeV2Server, type OpenCodeV2Server } from './server';
 
@@ -39,14 +40,17 @@ describe('model and effort of the OpenCode 2 backend on the real binary', { skip
   let server: OpenCodeV2Server;
   let adapter: OpenCodeV2Adapter;
   let folder: string;
+  let pluginFolder: PluginFolder;
   const outputs: string[] = [];
 
   before(async () => {
     model = await startScriptedModel();
+    pluginFolder = createPluginFolder();
     server = await startOpenCodeV2Server({
       binaryPath: binary.binaryPath ?? '',
       model,
       projects: ['project', 'configured'],
+      plugins: [pluginFolder.directory],
       config: {
         providers: {
           [scriptedProviderId]: {
@@ -74,6 +78,7 @@ describe('model and effort of the OpenCode 2 backend on the real binary', { skip
     await adapter?.stopSessionAndWait(key);
     await server?.stop();
     await model?.close();
+    pluginFolder?.remove();
   });
 
   /** One prompt answered by the script; returns the model request the server made for it. */
@@ -95,12 +100,15 @@ describe('model and effort of the OpenCode 2 backend on the real binary', { skip
     return response.json?.data.model;
   }
 
-  test('a session runs the default model with a variant it offers, and the context figures are the server\'s', async () => {
-    assert.deepEqual(await getSessionModel(), { providerID: scriptedProviderId, id: scriptedModelId, variant: 'low' });
+  test('a session runs the model the server chooses with a variant it offers, and the context figures are the server\'s', async () => {
+    assert.equal(await getSessionModel(), undefined, 'a default the bot read is not set');
     assert.deepEqual(await adapter.getCatalogModelVariants(`${scriptedProviderId}/${scriptedModelId}`), ['low', 'high']);
     const request = await runTurn('one');
     assert.equal(request.body.model, scriptedModelId);
     assert.equal(request.headers[variantHeader], 'low');
+    const deadline = Date.now() + turnTimeoutMs;
+    while (await getSessionModel() === undefined && Date.now() < deadline) await sleep(waitStepMs);
+    assert.deepEqual(await getSessionModel(), { providerID: scriptedProviderId, id: scriptedModelId, variant: 'low' }, 'what ran is the conversation\'s own from now on');
     assert.equal(await adapter.getContextUsedTokens(key), 110);
     assert.equal(await adapter.getFirstCallContextTokens(key), 100);
     assert.deepEqual(await adapter.getRuntimeInfo(key), {
