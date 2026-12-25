@@ -31,7 +31,8 @@
  *      `/disconnect` of it answers in its name that it stays active through its environment variable;
  *  12. ⚙️ → a store login → 🗑 Remove (the same button as every account): the removal question, «Yes», the sign-in gone from OpenCode's own store and the account from /accounts;
  *  13. /esc at the method menu of a provider's first account (the store login a ➕ is adding) gives its name back;
- *  14. /esc at the method menu of an environment-key account's sign-in again is not «was not kept»: the account and its name stay.
+ *  14. /esc at the method menu of an environment-key account's sign-in again is not «was not kept»: the account and its name stay;
+ *  15. Claude's `/login` in a Claude topic cancels an awaited API key too: after the sign-in the next message reaches Claude.
  *
  * Nothing leaves the machine: every server is on loopback, every agent a fake, and the fake ChatGPT tokens are expired (the usage
  * poller never sends one). Everything the test starts is stopped in `after`.
@@ -78,6 +79,7 @@ import { getOpenCodeLoginKey, parseOpenCodeCredentials } from '../utils/openCode
 import { enDict } from '../i18n/en';
 import { openCodeAdapterName } from '../adapters/adapterNames';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
+import { fakeClaudeLogFileNames, fakeClaudeLoginUrl, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
@@ -90,6 +92,8 @@ const topicA = { threadId: 211, folder: 'accounts-a' };
 const topicB = { threadId: 212, folder: 'accounts-b' };
 const topicC = { threadId: 213, folder: 'accounts-c' };
 const topicD = { threadId: 214, folder: 'accounts-d' };
+/** E: a Claude topic, for Claude's own `/login`. */
+const topicE = { threadId: 215, folder: 'accounts-e' };
 
 const fakeOpenCodeVersion = '1.17.11';
 const gpt = 'gpt-5.5';
@@ -116,6 +120,7 @@ let driverC: TopicDriver;
 /** The folder id of the login named «Third»: a removed login's id is never given out again, so the one re-added after its refusal has another. */
 let thirdId = 'third';
 let driverD: TopicDriver;
+let driverE: TopicDriver;
 let defaultTmuxSessionsBefore: string[] = [];
 /** Topic A's one OpenCode conversation: every move keeps it. */
 let sessionA = '';
@@ -273,6 +278,16 @@ async function assertPromptRoute(threadId: number, label: string, expected: { se
   }
 }
 
+/** `/connect openrouter` down to the key prompt: the next plain message of the topic is now taken for the key. */
+async function armKeyStep(driver: TopicDriver): Promise<void> {
+  await driver.sendAndAwaitReply('/connect openrouter', '🔑 Send the API key for');
+}
+
+/** The user messages the fake Claude read, as texts. */
+function listClaudePrompts(): string[] {
+  return readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).map((prompt) => prompt.text);
+}
+
 /** The topic's agent answers and its turn ends. */
 function endTurn(sessionId: string, label: string): void {
   fakeOpenCode.emitSessionBusy(sessionId);
@@ -283,7 +298,7 @@ function endTurn(sessionId: string, label: string): void {
 describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenCode server and CLI', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
-    layout = createIsolatedInstanceLayout('charness-ocaccounts-', [topicA.folder, topicB.folder, topicC.folder, topicD.folder], getFlowDeadlineMs());
+    layout = createIsolatedInstanceLayout('charness-ocaccounts-', [topicA.folder, topicB.folder, topicC.folder, topicD.folder, topicE.folder], getFlowDeadlineMs());
     defaultTmuxSessionsBefore = listTmuxSessions([]);
 
     process.on('exit', removeInstanceSync);
@@ -296,6 +311,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     driverB = new TopicDriver(fakeTelegram, getCharness, topicB.threadId, replyTimeoutMs);
     driverC = new TopicDriver(fakeTelegram, getCharness, topicC.threadId, replyTimeoutMs);
     driverD = new TopicDriver(fakeTelegram, getCharness, topicD.threadId, replyTimeoutMs);
+    driverE = new TopicDriver(fakeTelegram, getCharness, topicE.threadId, replyTimeoutMs);
     const apiRoot = await fakeTelegram.start();
 
     // OpenCode's own store holds one ChatGPT sign-in, as `/connect` or `opencode auth login` by hand would have left it.
@@ -908,5 +924,17 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     assert.ok(!driverC.listMessages().some((message) => message.message_id > menu.message_id && message.text === wrongLine), 'no «was not kept» for an account that stays');
     assert.ok(after.text.includes('\n\n• Gemini Work — Google · key from GEMINI_API_KEY'), `the account keeps its name: ${after.text}`);
     assert.equal((readPersistedState(getLayout()).openCodeDefaultLabels as Record<string, string> | undefined)?.google, 'Gemini Work', 'its name is still kept');
+  });
+
+  it('Claude\'s `/login` cancels an awaited API key too: once signed in, the next message reaches Claude and is not taken for a key (TGC-96)', async () => {
+    await driverE.sendAndAwaitReply(`/bind ${topicE.folder}`, `Bound to \`${topicE.folder}\``);
+    await driverE.sendAndAwaitReply('/claude', 'ready in');
+    await armKeyStep(driverE);
+    await driverE.sendAndAwaitReply('/login', fakeClaudeLoginUrl);
+    await driverE.sendAndAwaitReply('the-pasted-login-code', 'Signed in to Claude');
+
+    const messageId = fakeTelegram.pushOperatorMessage(topicE.threadId, 'CLAUDE-AFTER-LOGIN please carry on');
+    await getCharness().waitFor('the message to reach Claude', agentStartTimeoutMs, () => listClaudePrompts().some((text) => text.includes('CLAUDE-AFTER-LOGIN')));
+    assert.ok(!driverE.listMessages().some((message) => message.message_id > messageId && message.text === enDict['connect.invalid_key']), 'not answered as a bad key');
   });
 });

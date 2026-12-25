@@ -14023,6 +14023,8 @@ bot.on(message('text'), async (ctx) => {
       checkIsJsonStreamBackend,
     });
     if (loginRoute === 'outOfBand') {
+      // As every command of the bot does: an API-key step still armed would take the next message for a key.
+      await exitPendingInputModes(key, text);
       await state.pushMessageId(key, ctx.message.message_id);
       await startClaudeAuthLogin(key);
       return;
