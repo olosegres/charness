@@ -32,7 +32,9 @@
  *  12. ⚙️ → a store login → 🗑 Remove (the same button as every account): the removal question, «Yes», the sign-in gone from OpenCode's own store and the account from /accounts;
  *  13. /esc at the method menu of a provider's first account (the store login a ➕ is adding) gives its name back;
  *  14. /esc at the method menu of an environment-key account's sign-in again is not «was not kept»: the account and its name stay;
- *  15. Claude's `/login` in a Claude topic cancels an awaited API key too: after the sign-in the next message reaches Claude.
+ *  15. `/login` in a topic on OpenCode, while an API key is awaited there, opens the sign-in of the account the topic runs on:
+ *      nothing is sent to the agent, the key step is cancelled and the next message is an ordinary prompt;
+ *  16. Claude's `/login` in a Claude topic cancels an awaited API key too: after the sign-in the next message reaches Claude.
  *
  * Nothing leaves the machine: every server is on loopback, every agent a fake, and the fake ChatGPT tokens are expired (the usage
  * poller never sends one). Everything the test starts is stopped in `after`.
@@ -924,6 +926,21 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     assert.ok(!driverC.listMessages().some((message) => message.message_id > menu.message_id && message.text === wrongLine), 'no «was not kept» for an account that stays');
     assert.ok(after.text.includes('\n\n• Gemini Work — Google · key from GEMINI_API_KEY'), `the account keeps its name: ${after.text}`);
     assert.equal((readPersistedState(getLayout()).openCodeDefaultLabels as Record<string, string> | undefined)?.google, 'Gemini Work', 'its name is still kept');
+  });
+
+  it('`/login` in a topic on OpenCode opens the sign-in of the topic\'s own account: nothing is sent to the agent, an awaited API key is cancelled and the next message is a prompt (TGC-96)', async () => {
+    await armKeyStep(driverA);
+    const promptsBefore = fakeOpenCode.prompts.length;
+    const commandId = fakeTelegram.pushOperatorMessage(topicA.threadId, '/login');
+    const menu = await driverA.waitForMessage('the sign-in menu of the topic\'s account', (message) => message.message_id > commandId && message.text.startsWith('🔐 «openai» (OpenAI) — how to sign in?'));
+    assert.deepEqual(driverA.getKeyboardLabels(menu), [['🌐 ChatGPT in the browser'], ['📟 ChatGPT with a device code'], ['🔑 API key']]);
+    assert.ok(driverA.listMessages().some((message) => message.message_id > commandId && message.text === enDict['connect.cancelled']), 'the awaited key is cancelled out loud');
+    assert.equal(fakeOpenCode.prompts.length, promptsBefore, '/login is not a prompt');
+
+    await ask(topicA.threadId, 'AFTER-LOGIN');
+    assert.equal(fakeOpenCode.prompts.length, promptsBefore + 1, 'only the message after /login reached the agent');
+    endTurn(getPromptOf('AFTER-LOGIN').sessionId, 'AFTER-LOGIN');
+    await driverA.waitForMessage('the answer', (message) => message.text.includes('Answer to AFTER-LOGIN.'));
   });
 
   it('Claude\'s `/login` cancels an awaited API key too: once signed in, the next message reaches Claude and is not taken for a key (TGC-96)', async () => {

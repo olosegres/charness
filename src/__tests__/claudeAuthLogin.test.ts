@@ -23,7 +23,7 @@ import {
   checkIsAuthLoginSucceeded,
   getLoginCommandRoute,
 } from '../utils/claudeAuthLogin';
-import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, checkIsJsonStreamBackend } from '../adapters/adapterNames';
+import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, checkIsJsonStreamBackend, openCodeAdapterName } from '../adapters/adapterNames';
 
 // Real terminal control bytes, built at runtime so no raw control char lands in
 // this source file (keeps it grep-clean and unambiguous).
@@ -118,8 +118,19 @@ test('getLoginCommandRoute: /login on a tmux-scrape Claude thread is unchanged (
   );
 });
 
-test('getLoginCommandRoute: /login on opencode / no-pick threads is not intercepted', () => {
-  for (const rawBackendName of ['opencode', 'terminal', undefined] as const) {
+test('getLoginCommandRoute: /login on an OpenCode thread → openCodeSignIn (the menu of its account, never a prompt)', () => {
+  assert.equal(
+    getLoginCommandRoute({
+      command: 'login',
+      rawBackendName: openCodeAdapterName,
+      checkIsJsonStreamBackend,
+    }),
+    'openCodeSignIn',
+  );
+});
+
+test('getLoginCommandRoute: /login on terminal / no-pick threads is not intercepted', () => {
+  for (const rawBackendName of ['terminal', undefined] as const) {
     assert.equal(
       getLoginCommandRoute({
         command: 'login',
@@ -141,4 +152,8 @@ test('getLoginCommandRoute: a non-login command on a json-stream thread is untou
     }),
     'forwardToAgent',
   );
+});
+
+test('getLoginCommandRoute: a non-login command on an OpenCode thread is untouched', () => {
+  assert.equal(getLoginCommandRoute({ command: 'compact', rawBackendName: openCodeAdapterName, checkIsJsonStreamBackend }), 'forwardToAgent');
 });

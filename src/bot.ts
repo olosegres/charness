@@ -540,6 +540,7 @@ import { checkIsReplayablePrompt, decideWedgeRecovery } from './utils/wedgeRecov
 import {
   getLoginCommandRoute,
 } from './utils/claudeAuthLogin';
+import { getOpenCodeSignInTarget } from './utils/openCodeSignInTarget';
 import {
   buildLimitEpisodeMarker,
   decideLimitEpisodeRecovery,
@@ -565,7 +566,7 @@ import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit,
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
 import { createDisplayModes, formatTopicView } from './connectors/telegram/commands/displayModes';
 import { createReminders, type ReminderWizardSession } from './connectors/telegram/commands/reminders';
-import { checkIsConnectMenuWaiting, createModelProviders, endWaitingConnectMenus, getWaitingStoreMenuProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
+import { checkIsConnectMenuWaiting, createModelProviders, defaultConnectProviderId, endWaitingConnectMenus, getWaitingStoreMenuProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
 import { answerCallbackWithFittedText, answerCallbackWithWholeText } from './connectors/telegram/commands/callbackToast';
 import { createCompaction, type ThreadContextReading } from './connectors/telegram/commands/compaction';
 import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens, readClaudeLastModelCallAtMsSync } from './utils/claudeRuntimeInfo';
@@ -11569,8 +11570,13 @@ function getTopicFallbackPosition(key: SessionKey): FallbackChainEntry | null {
 function getOpenCodePositionOfLabel(key: SessionKey, label: string | null | undefined): OpenCodeMoveTarget | null {
   const parsed = label ? parseOpenCodeModelLabel(label) : null;
   if (!parsed) return null;
-  const account = state.getAgent(key)?.openCodeProfileId;
+  const account = getTopicOpenCodeLoginId(key);
   return account === undefined ? { backend: 'opencode', ...parsed } : { backend: 'opencode', ...parsed, account };
+}
+
+/** The named login the topic's OpenCode conversation runs on, by its id; `undefined` on OpenCode's own store login. */
+function getTopicOpenCodeLoginId(key: SessionKey): string | undefined {
+  return state.getAgent(key)?.openCodeProfileId;
 }
 
 /**
@@ -12269,6 +12275,24 @@ async function moveOpenCodeAccount(key: SessionKey, account: string | undefined,
   if (result.status !== 'busy') return { status: result.status, text: result.text };
   pendingOpenCodeMoves.defer(key, to);
   return { status: 'deferred', text: t('accounts.openCodeMoveDeferred', { name: formatOpenCodeMoveTargetName(to) }) };
+}
+
+/**
+ * `/login` in an OpenCode topic: the sign-in menu of the account the topic runs on (`getOpenCodeSignInTarget`), the one «Sign
+ * in again» of `/accounts` opens. Nothing goes to the agent.
+ */
+async function showOpenCodeTopicSignIn(key: SessionKey): Promise<void> {
+  const login = getOpenCodeProfile(resolveDataDir(), getTopicOpenCodeLoginId(key));
+  let modelLabel: string | null = null;
+  // A named login tells the account by itself.
+  if (login === undefined) {
+    const adapter = getThreadAdapter(key);
+    modelLabel = adapter.getCurrentModel?.(key) ?? null;
+    // A sleeping topic runs no model yet: the one it will run tells the provider.
+    if (modelLabel === null) modelLabel = (await adapter.getProspectiveModelLabel?.(key).catch(() => null)) ?? null;
+  }
+  const target = getOpenCodeSignInTarget({ modelLabel, login });
+  await showConnectMethodPicker(key, target?.providerId ?? defaultConnectProviderId, target?.profile);
 }
 
 /** The sign-in method menu of a named OpenCode login (its provider's methods; one method starts at once). */
@@ -14013,20 +14037,21 @@ bot.on(message('text'), async (ctx) => {
     if (botCommands.has(cmd)) return;
     // `/login` on a json-stream Claude thread (idle or per-turn lifecycle) has no
     // TUI to host the OAuth flow → run it out-of-band (spawn `claude auth login`,
-    // relay the URL). Every other backend keeps the verbatim forward (tmux's TUI
-    // hosts /login itself). The route reads the RAW backend pick, so an
-    // OpenCode/terminal thread is never wrongly intercepted once json-stream is
-    // the default.
+    // relay the URL). On an OpenCode thread it opens the sign-in of the topic's
+    // account. Every other backend keeps the verbatim forward (tmux's TUI hosts
+    // /login itself). The route reads the RAW backend pick, so a terminal or
+    // no-agent thread is never wrongly intercepted once json-stream is the default.
     const loginRoute = getLoginCommandRoute({
       command: cmd,
       rawBackendName: getThreadAdapterNameRaw(key),
       checkIsJsonStreamBackend,
     });
-    if (loginRoute === 'outOfBand') {
+    if (loginRoute !== 'forwardToAgent') {
       // As every command of the bot does: an API-key step still armed would take the next message for a key.
       await exitPendingInputModes(key, text);
       await state.pushMessageId(key, ctx.message.message_id);
-      await startClaudeAuthLogin(key);
+      if (loginRoute === 'outOfBand') await startClaudeAuthLogin(key);
+      else await showOpenCodeTopicSignIn(key);
       return;
     }
   }

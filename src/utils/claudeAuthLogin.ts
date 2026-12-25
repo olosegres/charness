@@ -1,6 +1,6 @@
 /**
- * @description Pure helpers behind the json-stream `/login` out-of-band auth
- * flow. The json-stream Claude backend has no TUI to host Claude's interactive
+ * @description The route of a `/login` command, and the pure helpers behind the
+ * json-stream `/login` out-of-band auth flow. The json-stream Claude backend has no TUI to host Claude's interactive
  * `/login`, so the bot drives `claude auth login --claudeai` in a pty and relays
  * it through the topic (URL out -> pasted code in). These are the parse/decision
  * helpers; the impure pty driving + per-thread state live in `agentLogin/agentLogin.ts`
@@ -9,6 +9,8 @@
  * The success signal is authoritative from `claude auth status --json`
  * (`{"loggedIn": true, ...}`), with the process exit code as the fallback.
  */
+
+import { openCodeAdapterName } from '../adapters/adapterNames';
 
 /**
  * @description The load-bearing marker line of Claude's `/login` OAuth
@@ -71,18 +73,18 @@ export function checkIsAuthLoginSucceeded(input: {
 }
 
 /** How a `/login` slash command is handled for a thread. */
-export type LoginCommandRoute = 'outOfBand' | 'forwardToAgent';
+export type LoginCommandRoute = 'outOfBand' | 'openCodeSignIn' | 'forwardToAgent';
 
 /**
- * @description Route a `/login` command by the thread's Claude backend. Only the
- * json-stream backends (`claude-json-stream` and `claude-per-turn` — one host,
- * no TUI to host the OAuth flow) intercept it into the bot-driven out-of-band
- * flow; every other case — tmux-scrape Claude
- * (its TUI hosts `/login` itself), OpenCode/terminal, or a no-pick thread — keeps
- * the existing verbatim forward.
+ * @description Route a `/login` command by the thread's backend. The json-stream
+ * backends (`claude-json-stream` and `claude-per-turn` — one host, no TUI to host
+ * the OAuth flow) intercept it into the bot-driven out-of-band flow; OpenCode
+ * opens the sign-in of the topic's account. Every other case — tmux-scrape Claude
+ * (its TUI hosts `/login` itself), terminal, or a no-pick thread — keeps the
+ * existing verbatim forward.
  *
  * The backend is read from the thread's RAW adapter pick, NOT a "resolve to the
- * Claude default" call: an OpenCode/terminal thread has a non-Claude raw pick, so
+ * Claude default" call: a terminal or no-pick thread has no Claude raw pick, so
  * gating on the raw name avoids wrongly intercepting `/login` on those threads
  * (which a default-resolving check would do once json-stream is the default).
  * `checkIsJsonStreamBackend` is injected to keep this helper free of an adapter
@@ -93,7 +95,7 @@ export function getLoginCommandRoute(input: {
   rawBackendName: string | undefined;
   checkIsJsonStreamBackend: (adapterName: string) => boolean;
 }): LoginCommandRoute {
-  return input.command === 'login' && input.rawBackendName !== undefined && input.checkIsJsonStreamBackend(input.rawBackendName)
-    ? 'outOfBand'
-    : 'forwardToAgent';
+  if (input.command !== 'login' || input.rawBackendName === undefined) return 'forwardToAgent';
+  if (input.checkIsJsonStreamBackend(input.rawBackendName)) return 'outOfBand';
+  return input.rawBackendName === openCodeAdapterName ? 'openCodeSignIn' : 'forwardToAgent';
 }

@@ -116,7 +116,7 @@ Switch this topic's Claude backend (json-stream ⇄ per-turn ⇄ tmux, deprecate
 
 ### `/login`
 
-Signs a Claude account in. It works on all three Claude Code backends; the json-stream backends run the sign-in out-of-band, posting the link into the topic and taking the pasted code back — see [Claude Code backends](backends.md#claude-code-backends-claude_mode). More accounts are added from [`/accounts`](#accounts).
+Signs in the account of the agent the topic runs. On Claude it works on all three Claude Code backends; the json-stream backends run the sign-in out-of-band, posting the link into the topic and taking the pasted code back — see [Claude Code backends](backends.md#claude-code-backends-claude_mode). On OpenCode it opens the sign-in menu of the topic's account: the provider of its named login, else of its model (OpenAI when neither is known) — the same menu a 🔑 in [`/accounts`](#accounts) opens. A sign-in by link or code that finishes restarts the OpenCode server it belongs to, so turns running on that server are cut. On both, a step still waiting for your next message (an API key, a name) is cancelled first. More accounts are added from [`/accounts`](#accounts).
 
 ### `/model`
 

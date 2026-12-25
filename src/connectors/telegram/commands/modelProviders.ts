@@ -129,7 +129,7 @@ export function endWaitingConnectMenus(menus: Iterable<ConnectMethodSnapshot>, t
 /** How many method menus are kept; an older menu's buttons answer «expired». */
 const connectMethodSnapshotLimit = 20;
 
-const defaultConnectProviderId = 'openai';
+export const defaultConnectProviderId = 'openai';
 
 interface ConnectCommandArgs {
   providerId: string;
