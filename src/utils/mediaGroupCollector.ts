@@ -64,8 +64,8 @@ export interface MediaGroupCollector<TItem> {
    */
   checkShouldAnnounceOnce(groupKey: string): boolean;
   /**
-   * The bot stops: every open group ends unflushed. Returns the keys of those that lose something, a collected item or one on its way, for
-   * the caller to tell; what still comes afterwards is ignored, so nothing told as lost is handed over in the last moment.
+   * The bot stops: every open group ends unflushed. Returns the keys of those that lose something, a collected item
+   * ({@link MediaGroupCollectorOptions.checkIsLosable}) or one on its way, for the caller to tell; what still comes afterwards is ignored, so nothing told as lost is handed over in the last moment.
    */
   close(): string[];
   /** Number of groups currently open. */
@@ -77,6 +77,8 @@ export interface MediaGroupCollectorOptions<TItem> {
   debounceMs: number;
   /** The most a group waits for one expected item. */
   maxExpectMs: number;
+  /** Is a collected item a loss when the bot stops? One that brought no file is not: the person was told already. Every item is by default. */
+  checkIsLosable?: (item: TItem) => boolean;
   /** Invoked once per settled group with its items in arrival order. */
   onFlush: (groupKey: string, items: TItem[]) => void;
 }
@@ -89,7 +91,7 @@ export interface MediaGroupCollectorOptions<TItem> {
 export function createMediaGroupCollector<TItem>(
   options: MediaGroupCollectorOptions<TItem>,
 ): MediaGroupCollector<TItem> {
-  const { debounceMs, maxExpectMs, onFlush } = options;
+  const { debounceMs, maxExpectMs, checkIsLosable = () => true, onFlush } = options;
   const groups = new Map<string, GroupState<TItem>>();
   let isClosed = false;
 
@@ -168,7 +170,7 @@ export function createMediaGroupCollector<TItem>(
     },
     close() {
       isClosed = true;
-      const lostKeys = [...groups].filter(([, group]) => group.items.length > 0 || group.expectedCount > 0).map(([groupKey]) => groupKey);
+      const lostKeys = [...groups].filter(([, group]) => group.items.some(checkIsLosable) || group.expectedCount > 0).map(([groupKey]) => groupKey);
       for (const group of groups.values()) stopTimer(group);
       groups.clear();
       return lostKeys;

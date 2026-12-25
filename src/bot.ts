@@ -14473,6 +14473,7 @@ function checkIsTopicServed(key: SessionKey): boolean {
 const albumCollector = createMediaGroupCollector<AlbumItem>({
   debounceMs: ALBUM_DEBOUNCE_MS,
   maxExpectMs: albumFileWaitLimitMs,
+  checkIsLosable: (item) => item.albumFile !== null,
   onFlush: (groupKey, items) => {
     const { key } = parseAlbumGroupKey(groupKey);
     void withThreadLocale(key, async () => {

@@ -235,4 +235,14 @@ describe('createMediaGroupCollector — the bot stops while groups are open (TGC
     assert.deepEqual(flushes, []);
     assert.deepEqual(collector.close(), [], 'told once');
   });
+
+  it('does not name a group of which nothing can be lost: its items brought no file, and none is on its way', () => {
+    const collector = createMediaGroupCollector<string | null>({ debounceMs: testDebounceMs, maxExpectMs: testMaxExpectMs, checkIsLosable: (file) => file !== null, onFlush: () => {} });
+    collector.collect('all failed', null);
+    collector.collect('one failed', null);
+    collector.collect('one failed', 'photo');
+    collector.collect('one failed, one coming', null);
+    collector.expectItem('one failed, one coming');
+    assert.deepEqual(collector.close(), ['one failed', 'one failed, one coming']);
+  });
 });
