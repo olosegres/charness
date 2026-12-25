@@ -144,6 +144,52 @@ describe('an event of a session no topic is known to hold', () => {
     assert.deepEqual(getTold(), ['2 question que_1']);
   });
 
+  it('is a question or a permission, and the server does not answer: it stays, and the server is asked again after a pause', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    holdTopic(laterKey, laterId);
+    failingReads = Infinity;
+    say(childId, 'WORDS');
+    send('question.asked', childId, { id: 'que_1', questions: [question] });
+    send('permission.asked', childId, { id: 'per_1' });
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await settle();
+      context.mock.timers.tick(1_000);
+    }
+    await settle();
+    assert.equal(adapter['ownerlessEvents'].heldCount, 2, 'the words are let go');
+    assert.equal(getReads(childId).length, 3, 'not asked again at once');
+    failingReads = 0;
+    context.mock.timers.tick(60_000);
+    await settle();
+    assert.deepEqual(getTold(), ['2 question que_1']);
+    assert.equal(getReplies().length, 1);
+    assert.equal(getReads(childId).length, 4);
+  });
+
+  it('is of a conversation that is not back yet: its words stay too when the server cannot say who started that one', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    adapter.setAwaitedSessions([laterId]);
+    say(laterId, 'WORDS');
+    failingReads = Infinity;
+    const learning = adapter['ownerlessEvents'].learnAncestors(laterId);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await settle();
+      context.mock.timers.tick(1_000);
+    }
+    await learning;
+    assert.equal(adapter['ownerlessEvents'].heldCount, 2);
+  });
+
+  it('came while the server was being asked for another reason: it is handed on as soon as the answer is there', async () => {
+    holdTopic(laterKey, laterId);
+    const learning = adapter['ownerlessEvents'].learnAncestors(grandchildId);
+    send('question.asked', grandchildId, { id: 'que_1', questions: [question] });
+    await learning;
+    await settle();
+    assert.deepEqual(getTold(), ['2 question que_1']);
+    assert.equal(getReads(grandchildId).length + getReads(childId).length, 2);
+  });
+
   it('needs no question to the server when its own announcement names no parent; one the server does not have is nobody\'s at once', async (context) => {
     holdTopic(firstKey, firstId);
     send('session.updated', 'ses_new', { info: { id: 'ses_new' } });
