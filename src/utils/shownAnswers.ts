@@ -50,6 +50,8 @@ interface QueuedText {
 interface TopicState {
   mark: ShownAnswerMark | null;
   queued: QueuedText[];
+  /** The bot goes away and could not send a text of the topic: the mark stays before it, and the next bot tells it and all behind it. */
+  isCutOff: boolean;
 }
 
 export interface ShownAnswersPorts<K> {
@@ -70,6 +72,10 @@ export interface ShownAnswers<K> {
   noteLanded: (key: K, landed: LandedText, message: ShownAnswerMessage | null) => void;
   /** Queued text was given up. `isOver`: for good, it is not to be told after a restart either. */
   noteDropped: (key: K, text: string, isOver: boolean) => void;
+  /** The bot is about to go away: from here on a text given up, but not for good, cuts its topic off. */
+  noteGoingAway: () => void;
+  /** Nothing more is to be sent to the topic: it would stand before the text that was given up, and be told a second time. */
+  checkIsCutOff: (key: K) => boolean;
   /** Nothing queued is left to send: whatever was miscounted ends here. */
   noteAllSettled: (key: K) => void;
   /** The next text opens a message of its own. */
@@ -205,18 +211,19 @@ function takeLanded(queue: QueuedText[], landed: LandedText): TakenText {
 
 export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers<K> {
   const topics = new Map<string, TopicState>();
+  let isGoingAway = false;
 
   function getTopic(key: K): TopicState {
     const keyId = ports.getKeyId(key);
     const known = topics.get(keyId);
     if (known) return known;
-    const topic: TopicState = { mark: ports.load(key), queued: [] };
+    const topic: TopicState = { mark: ports.load(key), queued: [], isCutOff: false };
     topics.set(keyId, topic);
     return topic;
   }
 
   function setMark(key: K, topic: TopicState, mark: ShownAnswerMark | null): void {
-    if (mark === null && topic.mark === null) return;
+    if (topic.isCutOff || (mark === null && topic.mark === null)) return;
     topic.mark = mark;
     ports.save(key, mark);
   }
@@ -252,7 +259,10 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
       const topic = getTopic(key);
       const { position } = takeLanded(topic.queued, countLandedText(text));
       if (isOver && position !== null) setMark(key, topic, { position, message: null });
+      if (!isOver && isGoingAway) topic.isCutOff = true;
     },
+    noteGoingAway: () => { isGoingAway = true; },
+    checkIsCutOff: (key) => getTopic(key).isCutOff,
     noteAllSettled: (key) => {
       const topic = getTopic(key);
       const last = topic.queued.filter(({ position }) => position !== null).at(-1);
@@ -263,6 +273,7 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
     forget: (key) => {
       const topic = getTopic(key);
       topic.queued = [];
+      topic.isCutOff = false;
       setMark(key, topic, null);
     },
   };

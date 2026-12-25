@@ -14,8 +14,11 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { countLandedText, countLetters, createShownAnswers, type AgentTextPosition, type ShownAnswerMark } from '../utils/shownAnswers';
 import { loadShownAnswerMark, saveShownAnswerMark } from '../utils/shownAnswerMarks';
+import { createGroupOutputBacklog, startFinalGroupOutputAttempt } from '../utils/groupOutputBacklog';
+import { addPendingOutput } from '../connectors/telegram/outputFlushPlan';
 import { splitMessage } from '../connectors/telegram/messageSplit';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { getFunctionBody } from './botSource';
 import { getTestDataDir } from './testOwnedDirectory';
 
 const topic = 'topic';
@@ -118,6 +121,53 @@ describe('what is shown of an answer', () => {
     assert.deepEqual(shown.getMark(topic)?.position, getPosition(7));
   });
 
+  it('the bot goes away and cannot send a piece in time: nothing after it is sent either, and all of it is told by the next one', async () => {
+    const saved = { position: getPosition(5), message: { id: 7, text: 'Words' } };
+    const { shown, saves } = createLedger(saved);
+    const backlog = createGroupOutputBacklog();
+    const sent: string[] = [];
+    const send = (key: string, output: string) => {
+      shown.noteQueued(key, output, getPosition(output.length, `prt_${output}`));
+      addPendingOutput(backlog, { needsNewMessage: true }, { output, isContinuation: false, startsNewParagraph: false });
+    };
+    send(topic, 'first');
+    send(topic, 'second');
+    send(topic, 'third');
+    shown.noteGoingAway();
+    await startFinalGroupOutputAttempt(backlog, {
+      // As in the bot: `getGroupOutputDrainDeps`.
+      sendSegment: async ({ output }) => {
+        if (shown.checkIsCutOff(topic)) return { unsentRemainder: output, isRetryable: true };
+        sent.push(output);
+        if (output === 'second') return { unsentRemainder: output, isRetryable: true };
+        shown.noteLanded(topic, countLandedText(output), { id: 8, text: output });
+        return { unsentRemainder: null };
+      },
+      onStalled: () => {},
+      onDropped: (_segment, unsentRemainder, reason) => {
+        shown.closeMessage(topic);
+        shown.noteDropped(topic, unsentRemainder, reason === 'refused');
+      },
+      onAllSettled: () => shown.noteAllSettled(topic),
+      onSendError: () => {},
+    });
+    assert.deepEqual(sent, ['first', 'second']);
+    shown.notePassedOver(topic, getPosition(9, 'prt_later'));
+    assert.deepEqual(saves.at(-1)?.position, getPosition(5, 'prt_first'));
+    assert.equal(shown.checkIsCutOff('other'), false, 'another topic goes on');
+  });
+
+  it('a stop of the conversation alone, or a piece Telegram refused, cuts nothing off', () => {
+    const { shown } = createLedger();
+    shown.noteQueued(topic, 'late', getPosition(4));
+    shown.noteDropped(topic, 'late', false);
+    assert.equal(shown.checkIsCutOff(topic), false);
+    shown.noteGoingAway();
+    shown.noteQueued(topic, 'refused', getPosition(7));
+    shown.noteDropped(topic, 'refused', true);
+    assert.equal(shown.checkIsCutOff(topic), false);
+  });
+
   it('a miscount ends once everything queued has settled', () => {
     const { shown } = createLedger();
     shown.noteQueued(topic, 'Some words', getPosition(10));
@@ -154,5 +204,14 @@ describe('the file of a topic', () => {
     assert.equal(loadShownAnswerMark(key), null);
     saveShownAnswerMark(key, null);
     assert.deepEqual(fs.readdirSync(folder), []);
+  });
+});
+
+// `bot.ts` cannot be imported by a test: its source is read.
+describe('the bot\'s half', () => {
+  it('a bot that goes away says so before the last sends, and a topic cut off gets nothing more, on either way out', () => {
+    assert.match(getFunctionBody('finalizePendingOutputOnShutdown'), /shownAnswers\.noteGoingAway\(\);[^]*startFinalGroupOutputAttempt/);
+    assert.match(getFunctionBody('getGroupOutputDrainDeps'), /if \(shownAnswers\.checkIsCutOff\(key\)\) return \{ unsentRemainder: segment\.output, isRetryable: true \};/);
+    assert.match(getFunctionBody('sendAgentChunks'), /shownAnswers\.checkIsCutOff\(key\) \? null/);
   });
 });

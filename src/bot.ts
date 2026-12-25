@@ -5452,7 +5452,10 @@ function flushGroupOutput(key: SessionKey, q: OutputQueueState): void {
  */
 function getGroupOutputDrainDeps(key: SessionKey, q: OutputQueueState): GroupOutputDrainDeps {
   return {
-    sendSegment: (segment) => sendOutputImmediate(key, segment.output, segment.isContinuation, segment.startsNewMessage),
+    sendSegment: async (segment) => {
+      if (shownAnswers.checkIsCutOff(key)) return { unsentRemainder: segment.output, isRetryable: true };
+      return sendOutputImmediate(key, segment.output, segment.isContinuation, segment.startsNewMessage);
+    },
     onStalled: () => {
       console.warn(`[send] ${keyToString(key)} output remainder failed for now (a 429 or the network) and was put back at the head for a retry`);
       armOutputRetry(key, q);
@@ -5659,7 +5662,7 @@ async function sendAgentChunks(key: SessionKey, chunks: string[]): Promise<void>
   // burst (DM finalize / overflow-spill) lands in one send, not a trickle.
   const toSend = glueBacklogFrames(chunks, MAX_MESSAGE_LEN, (chunk) => renderAgentHtml(chunk).length);
   for (const chunk of toSend) {
-    const id = await replyChunkWithFallback(key, renderAgentHtml(chunk), chunk);
+    const id = shownAnswers.checkIsCutOff(key) ? null : await replyChunkWithFallback(key, renderAgentHtml(chunk), chunk);
     if (id) {
       msgState.lastMessageId = id;
       msgState.lastMessageText = chunk;
@@ -5807,6 +5810,8 @@ async function finalizePendingOutputOnShutdown(): Promise<void> {
     // A text the `Answered via MCP.` filter holds is the agent's too: released first, it joins the final attempt below (or is hidden).
     answeredPhraseFilter.settleAll();
     enterShutdownDrain();
+    // What cannot be sent now is told by the next bot, with everything behind it.
+    shownAnswers.noteGoingAway();
     // [A] every group backlog with text queued or being sent — the group topics', and the DM topics' on an adapter without
     // a draft (they coalesce there too) — gets its final attempt; the connectors land their own unfinalized content (the
     // DM drafts). Deduped by serialised key for the count.
