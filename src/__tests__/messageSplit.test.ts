@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
-  getChunkWithoutAddedFence,
+  getLastChunkWithoutAddedFence,
   getOpenFenceLine,
   splitMessage,
   rebalanceFences,
@@ -180,13 +180,14 @@ test('getOpenFenceLine: the line that opened the block a text ends inside of', (
   assert.equal(getOpenFenceLine('`word` and ```inline``` text'), null);
 });
 
-test('getChunkWithoutAddedFence: only the fence the split added is taken off, so text appended later stays in its block', () => {
+test('getLastChunkWithoutAddedFence: only the fence the split added is taken off, so text appended later stays in its block', () => {
   const openText = `\`\`\`js\n${'line\n'.repeat(60)}last`;
-  const openChunk = splitMessage(openText, 200).at(-1) ?? '';
-  assert.ok(openChunk.endsWith('last\n```'));
-  assert.ok(getChunkWithoutAddedFence(openChunk, openText).endsWith('last'));
+  const openChunks = splitMessage(openText, 200);
+  assert.ok(openChunks.at(-1)?.endsWith('last\n```'));
+  assert.ok(getLastChunkWithoutAddedFence(openChunks, openText).endsWith('last'));
   const closedText = `${openText}\n\`\`\``;
-  const closedChunk = splitMessage(closedText, 200).at(-1) ?? '';
-  assert.equal(getChunkWithoutAddedFence(closedChunk, closedText), closedChunk);
-  assert.equal(getChunkWithoutAddedFence('plain', 'plain'), 'plain');
+  const closedChunks = splitMessage(closedText, 200);
+  assert.equal(getLastChunkWithoutAddedFence(closedChunks, closedText), closedChunks.at(-1));
+  assert.equal(getLastChunkWithoutAddedFence(['plain'], 'plain'), 'plain');
+  assert.equal(getLastChunkWithoutAddedFence(['Next:\n```'], 'Next:\n```'), 'Next:\n```', 'nothing was cut: the fence opens a block');
 });

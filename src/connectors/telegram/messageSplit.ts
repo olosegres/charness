@@ -69,16 +69,16 @@ export function getOpenFenceLine(text: string): string | null {
 }
 
 const addedFenceClose = '\n```';
-/** Enough of a chunk's end to tell whether the text it was cut from ends the same. */
-const comparedEndLength = 50;
 
 /**
- * @description The last chunk of `sourceText` without the fence {@link rebalanceFences} closed it with. The text goes on inside its code
- * block: appended behind that fence, the rest of the block would stand outside of it.
+ * @description The last of the `chunks` the whole of `sourceText` was cut into, without the fence {@link rebalanceFences} closed it with. The
+ * text goes on inside its code block: appended behind that fence, the rest of the block would stand outside of it. A fence is added only
+ * where a text that was cut ends inside of a block; any other one at the end is the text's own.
  */
-export function getChunkWithoutAddedFence(lastChunk: string, sourceText: string): string {
-  if (!lastChunk.endsWith(addedFenceClose) || sourceText.endsWith(lastChunk.slice(-comparedEndLength))) return lastChunk;
-  return lastChunk.slice(0, -addedFenceClose.length);
+export function getLastChunkWithoutAddedFence(chunks: string[], sourceText: string): string {
+  const lastChunk = chunks[chunks.length - 1];
+  const isFenceAdded = chunks.length > 1 && getOpenFenceLine(sourceText) !== null && lastChunk.endsWith(addedFenceClose);
+  return isFenceAdded ? lastChunk.slice(0, -addedFenceClose.length) : lastChunk;
 }
 
 /**

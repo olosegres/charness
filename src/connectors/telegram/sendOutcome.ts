@@ -3,7 +3,7 @@ import type { ThreadMessageEdit } from './commands/botCore';
 import type { MessageChunkSendOutcome } from '../../utils/messageSendService';
 import { getUnsentRemainder } from './outputFlushPlan';
 import { missingFailureReason } from './telegramFailureRetry';
-import { getChunkWithoutAddedFence } from './messageSplit';
+import { getLastChunkWithoutAddedFence } from './messageSplit';
 import { countLandedText, countLetters, type LandedText } from '../../utils/shownAnswers';
 
 /**
@@ -70,8 +70,8 @@ export interface OutputChunkPorts {
   sendChunk: (chunk: string) => Promise<ThreadSendOutcome>;
   /** New text of the flush is in the topic (or may be), and `cursor` stands on its message: told after every message, a crash may follow. */
   onLanded?: (landed: LandedText) => void;
-  /** The text the chunks were cut from. */
-  sourceText?: string;
+  /** The new text of the flush: the chunks were cut from it, behind what the message showed already when the first one is an edit. */
+  newText: string;
 }
 
 /**
@@ -90,9 +90,10 @@ export async function sendOutputChunks(
 ): Promise<GroupOutputSendResult> {
   let startIndex = 0;
   // An edit's text begins with what the message showed already.
-  let shownLetterCount = isFirstChunkAnEdit ? countLetters(cursor.lastMessageText ?? '') : 0;
+  const shownText = isFirstChunkAnEdit ? (cursor.lastMessageText ?? '') : '';
+  let shownLetterCount = countLetters(shownText);
   const getCursorText = (index: number): string =>
-    index === chunks.length - 1 && ports.sourceText !== undefined ? getChunkWithoutAddedFence(chunks[index], ports.sourceText) : chunks[index];
+    index === chunks.length - 1 ? getLastChunkWithoutAddedFence(chunks, shownText + ports.newText) : chunks[index];
   const reportLanded = (chunk: string): void => {
     const landed = countLandedText(chunk, shownLetterCount);
     shownLetterCount = Math.max(0, shownLetterCount - countLetters(chunk));

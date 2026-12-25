@@ -8,6 +8,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { getOutputFlushPlan } from '../connectors/telegram/outputFlushPlan';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type OutputMessageCursor, type ThreadEditOutcome, type ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
 
 /** Ports that answer each call with the next scripted outcome and record it, in order. */
@@ -24,6 +25,7 @@ function createPorts(edits: ThreadEditOutcome[], sends: ThreadSendOutcome[]) {
         calls.push(`send: ${chunk}`);
         return sends.shift() ?? { kind: 'sent' as const, messageId: 900 };
       },
+      newText: '',
     },
   };
 }
@@ -142,7 +144,7 @@ describe('sendOutputChunks: what it tells of the text that landed', () => {
     const landed: number[] = [];
     const { ports } = createPorts([], []);
     const cursor: OutputMessageCursor = { lastMessageId: 5, lastMessageText: 'ab' };
-    await sendOutputChunks(['abc', '```\nde\n```'], true, cursor, { ...ports, onLanded: ({ letterCount }) => landed.push(letterCount), sourceText: 'ab' + 'c\n```\nde' });
+    await sendOutputChunks(['abc', '```\nde\n```'], true, cursor, { ...ports, onLanded: ({ letterCount }) => landed.push(letterCount), newText: 'c\n```\nde' });
     assert.deepEqual(landed, [1, 2]);
     assert.equal(cursor.lastMessageText, '```\nde');
   });
@@ -152,5 +154,53 @@ describe('sendOutputChunks: what it tells of the text that landed', () => {
     const { ports } = createPorts(['failed'], []);
     await sendOutputChunks(['abc'], true, { lastMessageId: 5, lastMessageText: 'ab' }, { ...ports, onLanded: ({ letterCount }) => landed.push(letterCount) });
     assert.deepEqual(landed, [1]);
+  });
+});
+
+describe('sendOutputChunks: a code block over several flushes', () => {
+  /** Flush `texts` one after the other into one growing message, as the bot does; what the topic was sent, and the cursor. */
+  async function flushAll(texts: string[]) {
+    const cursor: OutputMessageCursor = { lastMessageId: null, lastMessageText: null };
+    const { ports, calls } = createPorts([], []);
+    for (const output of texts) {
+      const plan = getOutputFlushPlan({ output, isContinuation: true, needsNewMessage: false, ...cursor });
+      await sendOutputChunks(plan.chunks, plan.shouldEditFirstChunk, cursor, { ...ports, newText: output });
+    }
+    return { calls, cursor };
+  }
+
+  it('its own closing fence, come in a short last piece, stays: the text after it stands outside of the block', async () => {
+    const block = 'Run this command to look at everything the service has written:\n```bash\njournalctl --user -u example';
+    const { calls, cursor } = await flushAll([block, '\n```', '\n\nThen restart.']);
+    assert.equal(calls.at(-1), `edit #900: ${block}\n\`\`\`\n\nThen restart.`);
+    assert.equal(cursor.lastMessageText, `${block}\n\`\`\`\n\nThen restart.`);
+  });
+
+  it('cut into messages, the end of it closed by its own fence stays closed, however short; one still open goes on inside', async () => {
+    const lines = '```js\n' + 'const value = 1;\n'.repeat(235);
+    const closed = await flushAll([`${lines}de\n\`\`\``]);
+    assert.equal(closed.calls.length, 2, 'the block takes two messages');
+    assert.match(closed.cursor.lastMessageText ?? '', /^```\n[^]*de\n```$/);
+
+    const open = await flushAll([`${lines}de`, 'f']);
+    assert.match(open.calls.at(-1) ?? '', /^edit #900: ```\n[^]*def(\n```)?$/);
+    const single = await flushAll(['A block opens:\n```', 'js\nlet a;']);
+    assert.equal(single.cursor.lastMessageText, 'A block opens:\n```js\nlet a;', 'a fence that opens a block is not taken for one the cut added');
+  });
+
+  it('grown over the limit by an edit: what the message showed already says whether the block is open', async () => {
+    const shown = '```js\n' + 'const value = 1;\n'.repeat(230);
+    const more = 'const value = 2;\n'.repeat(10);
+    const open = await flushAll([shown, `${more}de`, 'f']);
+    assert.match(open.cursor.lastMessageText ?? '', /^```\n[^]*\ndef$/);
+    const closed = await flushAll([shown, `${more}de\n\`\`\``, '\nAfter it.']);
+    assert.match(closed.cursor.lastMessageText ?? '', /^```\n[^]*\nde\n```\nAfter it\.$/);
+  });
+
+  it('a short last message that begins with a fence the cut added', async () => {
+    const cursor: OutputMessageCursor = { lastMessageId: null, lastMessageText: null };
+    const { ports } = createPorts([], []);
+    await sendOutputChunks(['```\nabc\n```', '```\nde\n```'], false, cursor, { ...ports, newText: '```\nabc\nde\n```' });
+    assert.equal(cursor.lastMessageText, '```\nde\n```');
   });
 });

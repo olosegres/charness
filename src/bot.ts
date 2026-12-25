@@ -5563,7 +5563,7 @@ async function sendOutputImmediate(
     editLastMessage: (messageId, chunk) => editThreadMessageWithOutcome(key, messageId, renderAgentHtml(chunk), { parse_mode: 'HTML' }, chunk),
     sendChunk: (chunk) => replyChunkDetailed(key, renderAgentHtml(chunk), chunk),
     onLanded: (landed) => noteAgentTextLanded(key, landed),
-    sourceText: output,
+    newText: output,
   });
 
   // S3: output just landed below any pending question — bring the question back
