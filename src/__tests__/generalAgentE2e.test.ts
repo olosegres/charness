@@ -347,6 +347,7 @@ describe('General talks to an agent in the root folder, end to end: built charne
       const stored = readGeneralState();
       assert.equal(stored.subdir, rootSubdir);
       assert.ok(stored.agent?.startsWith('claude'), `the agent is stored: ${stored.agent}`);
+      assert.ok(stored.claudeSessionId, 'the conversation is stored');
     });
     assert.deepEqual(getCharness().output.match(/thread not found/g), null, 'no send named General\'s thread id');
   });
