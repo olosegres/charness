@@ -35,10 +35,17 @@ import type { AddressInfo, Socket } from 'net';
 import type { InlineKeyboardButton } from 'telegraf/typings/core/types/typegram';
 
 /**
- * The forum's General topic. Telegram delivers an operator's message there with thread id 1, and a bot send WITHOUT
- * `message_thread_id` (which is how the bot addresses General — an explicit 1 is refused) lands in it.
+ * The forum's General topic, by the id the fake files its messages under. On the wire General has NO id: a message in it
+ * carries neither `message_thread_id` nor `is_topic_message` ({@link getWireMessage}), and a bot send that names the id 1
+ * is refused («message thread not found», `sendChatAction` excepted), so a send addresses General by leaving the id out.
  */
 export const generalTopicThreadId = 1;
+
+/** The Bot API's answer to a send that names a topic it knows nothing of — General's `1` among them. */
+const unknownThreadError: ApiError = { ok: false, error_code: 400, description: 'Bad Request: message thread not found' };
+
+/** The methods that post into a chat and so are refused an explicit General thread id; `sendChatAction` accepts it. */
+const threadCheckedMethodPattern = /^(?:send(?!ChatAction)[A-Za-z]+|copyMessage|forwardMessage)$/;
 
 /**
  * Where the fake's ONE message sequence (messages and the ids of topics it creates) starts: above every thread id a flow
@@ -254,11 +261,22 @@ function getPrivateChat(user: TelegramUser): FakePrivateChat {
   return { id: user.id, type: 'private', first_name: user.first_name };
 }
 
+/**
+ * @description `message` as the Bot API sends it to a bot: one of a group's General carries neither `message_thread_id` nor
+ * `is_topic_message`. The fake keeps both on the stored message, so a test still reads General as topic
+ * {@link generalTopicThreadId}.
+ */
+function getWireMessage<M extends Pick<FakeTelegramMessage, 'chat' | 'message_thread_id' | 'is_topic_message'>>(message: M): M | Omit<M, 'message_thread_id' | 'is_topic_message'> {
+  if (message.chat.type !== 'supergroup' || message.message_thread_id !== generalTopicThreadId) return message;
+  const { message_thread_id: _noThread, is_topic_message: _noTopic, ...wireMessage } = message;
+  return wireMessage;
+}
+
 /** A stored message as the Bot API embeds it in a reply: a voice note without `text`. */
 function embedAsReplied(message: FakeTelegramMessage): FakeRepliedMessage {
-  if (!message.voice && !message.photo) return message;
+  if (!message.voice && !message.photo) return getWireMessage(message);
   const { text: _noText, ...fileOnly } = message;
-  return fileOnly;
+  return getWireMessage(fileOnly);
 }
 
 /** `/command args` → the `bot_command` entity Telegram attaches to a typed command. */
@@ -441,7 +459,7 @@ export class FakeTelegram {
     const mentionEntities = options.textMention ? [{ type: 'text_mention' as const, offset: options.textMention.offset, length: options.textMention.length, user: options.textMention.user }] : [];
     const entities = [...commandEntities, ...mentionEntities];
     const message = this.storeMessage(threadId, text, from, { ...(entities.length > 0 ? { entities } : {}) });
-    this.pushUpdate({ message: { ...message, ...this.getContext(options, threadId) } });
+    this.pushUpdate({ message: { ...getWireMessage(message), ...this.getContext(options, threadId) } });
     return message.message_id;
   }
 
@@ -467,7 +485,7 @@ export class FakeTelegram {
     const group = this.groups.get(groupId);
     if (!group) throw new Error(`no group ${groupId} in this fake`);
     const message = this.storeMessage(threadId, text, from, { entities: getCommandEntities(text) }, group.chat);
-    this.pushUpdate({ message });
+    this.pushUpdate({ message: getWireMessage(message) });
     return message.message_id;
   }
 
@@ -540,7 +558,7 @@ export class FakeTelegram {
     const message = this.storeMessage(threadId, '', options.from ?? this.options.operator, { voice });
     // On the wire a voice note has no `text` at all; an empty one would still match the bot's text handler.
     const { text: _text, ...wireMessage } = message;
-    this.pushUpdate({ message: { ...wireMessage, ...this.getContext(options, threadId) } });
+    this.pushUpdate({ message: { ...getWireMessage(wireMessage), ...this.getContext(options, threadId) } });
     return message.message_id;
   }
 
@@ -558,7 +576,7 @@ export class FakeTelegram {
     const fileFields = kind === 'document'
       ? { document: { file_id: fileId, file_unique_id: `unique-${fileId}`, file_name: options.fileName ?? `${fileId}.bin`, mime_type: 'application/octet-stream', file_size: file.bytes.length } }
       : { photo: [{ file_id: fileId, file_unique_id: `unique-${fileId}`, width: 90, height: 60, file_size: file.bytes.length }] };
-    this.pushUpdate({ message: { ...wireMessage, ...fileFields, ...(options.caption ? { caption: options.caption } : {}), ...(options.mediaGroupId ? { media_group_id: options.mediaGroupId } : {}), ...this.getContext(options, threadId) } });
+    this.pushUpdate({ message: { ...getWireMessage(wireMessage), ...fileFields, ...(options.caption ? { caption: options.caption } : {}), ...(options.mediaGroupId ? { media_group_id: options.mediaGroupId } : {}), ...this.getContext(options, threadId) } });
     return message.message_id;
   }
 
@@ -602,7 +620,7 @@ export class FakeTelegram {
       callback_query: {
         id: (this.nextCallbackQueryId++).toString(),
         from,
-        message,
+        message: getWireMessage(message),
         chat_instance: 'fake-chat-instance',
         data: callbackData,
       },
@@ -813,7 +831,7 @@ export class FakeTelegram {
   private pushTopicEditedEvent(threadId: number, name: string, from: TelegramUser): number {
     const line = this.storeMessage(threadId, '', from);
     this.pushUpdate({
-      message: {
+      message: getWireMessage({
         message_id: line.message_id,
         date: line.date,
         chat: this.chat,
@@ -821,7 +839,7 @@ export class FakeTelegram {
         is_topic_message: true,
         from,
         forum_topic_edited: { name },
-      },
+      }),
     });
     return line.message_id;
   }
@@ -1010,6 +1028,8 @@ export class FakeTelegram {
 
   private async dispatch(method: string, payload: Record<string, unknown>, socket: Socket, uploads: Map<string, Buffer>): Promise<ApiOk | ApiError> {
     if (this.deletedGroupIds.has(Number(payload.chat_id))) return { ok: false, error_code: 400, description: 'Bad Request: chat not found' };
+    const isGroupChat = Number(payload.chat_id) < 0;
+    if (isGroupChat && threadCheckedMethodPattern.test(method) && Number(payload.message_thread_id) === generalTopicThreadId) return unknownThreadError;
     switch (method) {
       case 'getMe':
         return { ok: true, result: { ...this.options.botUser, can_join_groups: true, can_read_all_group_messages: !this.isBotPrivacyModeOn, supports_inline_queries: false } };
@@ -1074,13 +1094,13 @@ export class FakeTelegram {
         // The real Bot API drops the inline keyboard of a message edited without one: that is how a one-shot picker is consumed.
         if (payload.reply_markup === undefined) delete message.reply_markup;
         else message.reply_markup = payload.reply_markup as FakeTelegramMessage['reply_markup'];
-        return { ok: true, result: message };
+        return { ok: true, result: getWireMessage(message) };
       }
       case 'editMessageReplyMarkup': {
         const message = this.getMessageOrError(payload);
         if ('ok' in message) return message;
         message.reply_markup = payload.reply_markup as FakeTelegramMessage['reply_markup'];
-        return { ok: true, result: message };
+        return { ok: true, result: getWireMessage(message) };
       }
       case 'deleteMessage': {
         if (this.isMessageDeletionRefused) return { ok: false, error_code: 400, description: 'Bad Request: message can\'t be deleted' };
@@ -1163,7 +1183,7 @@ export class FakeTelegram {
     }, chat);
     const rootMessage = threadId !== null && threadId !== generalTopicThreadId ? this.getTopicRootMessage(threadId) : undefined;
     const replied = target ? embedAsReplied(target) : rootMessage;
-    return { ok: true, result: { ...message, ...(replied ? { reply_to_message: replied } : {}) } };
+    return { ok: true, result: { ...getWireMessage(message), ...(replied ? { reply_to_message: replied } : {}) } };
   }
 
   /** The name Telegram stores for a requested one: without an ending it drops (`strippedTopicNameEndings`), else as asked. */
