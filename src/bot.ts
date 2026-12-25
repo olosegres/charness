@@ -12560,53 +12560,53 @@ async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget,
 
 /** {@link applyOpenCodeAccountMove}'s work, for a caller already inside the conversation's transition. */
 async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeMoveTarget, options: OpenCodeAccountMoveOptions): Promise<{ status: 'moved' | 'busy' | 'refused'; text: string }> {
-    const refused = (text: string) => ({ status: 'refused' as const, text });
-    if (getTopicBackendFamily(key) !== 'opencode') return refused(t('accounts.openCodeProfileRequiresTopic'));
-    const current = getThreadAdapter(key);
-    if (options.isAfterLimit !== true && options.isBusyIgnored !== true && checkIsTurnOrWorkRunning(current, key)) return { status: 'busy', text: '' };
-    const profile = to.account === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), to.account);
-    if (to.account !== undefined && !profile) return refused(t('accounts.openCodeProfileUnavailable'));
-    const previous = state.getAgent(key)?.openCodeProfileId;
-    const target = getOpenCodeProfileAdapter(profile);
-    const oldModel = current.getCurrentModel?.(key) ?? null;
-    const model = buildOpenCodeModelLabel(to);
-    const sessionId = current.checkIsActive(key) ? state.getOpenCodeSessionId(key) : null;
-    if (current !== target && sessionId) {
-      startupPromptBuffer.markStarting(keyToString(key));
-      // The conversation goes on under the other login: its stop is no end (an armed retry, the compaction state stay — S5 W2).
-      openCodeAccountMoveStops.add(keyToString(key));
-      try {
-        if (current.stopSessionForResume) await current.stopSessionForResume(key);
-        else await current.stopSessionAndWait?.(key);
-      } finally {
-        openCodeAccountMoveStops.delete(keyToString(key));
-      }
-    }
-    const returnToPreviousLogin = async (): Promise<void> => {
-      await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: previous, model: oldModel ?? undefined });
-      if (oldModel) await current.setModel?.(key, oldModel);
-    };
+  const refused = (text: string) => ({ status: 'refused' as const, text });
+  if (getTopicBackendFamily(key) !== 'opencode') return refused(t('accounts.openCodeProfileRequiresTopic'));
+  const current = getThreadAdapter(key);
+  if (options.isAfterLimit !== true && options.isBusyIgnored !== true && checkIsTurnOrWorkRunning(current, key)) return { status: 'busy', text: '' };
+  const profile = to.account === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), to.account);
+  if (to.account !== undefined && !profile) return refused(t('accounts.openCodeProfileUnavailable'));
+  const previous = state.getAgent(key)?.openCodeProfileId;
+  const target = getOpenCodeProfileAdapter(profile);
+  const oldModel = current.getCurrentModel?.(key) ?? null;
+  const model = buildOpenCodeModelLabel(to);
+  const sessionId = current.checkIsActive(key) ? state.getOpenCodeSessionId(key) : null;
+  if (current !== target && sessionId) {
+    startupPromptBuffer.markStarting(keyToString(key));
+    // The conversation goes on under the other login: its stop is no end (an armed retry, the compaction state stay — S5 W2).
+    openCodeAccountMoveStops.add(keyToString(key));
     try {
-      const modelError = await target.setModel?.(key, model);
-      if (!modelError) {
-        await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: profile?.id, model });
-        if (current === target || !sessionId || await resumeSleepingSession(key, sessionId) === null) {
-          if (options.isAfterLimit !== true && options.isBusyIgnored !== true) cancelApiRetry(key);
-          await updatePinnedStatus(key).catch(() => {});
-          return { status: 'moved', text: t('accounts.openCodeProfilePicked', { name: formatOpenCodeMoveTargetName(to) }) };
-        }
-        await returnToPreviousLogin();
+      if (current.stopSessionForResume) await current.stopSessionForResume(key);
+      else await current.stopSessionAndWait?.(key);
+    } finally {
+      openCodeAccountMoveStops.delete(keyToString(key));
+    }
+  }
+  const returnToPreviousLogin = async (): Promise<void> => {
+    await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: previous, model: oldModel ?? undefined });
+    if (oldModel) await current.setModel?.(key, oldModel);
+  };
+  try {
+    const modelError = await target.setModel?.(key, model);
+    if (!modelError) {
+      await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: profile?.id, model });
+      if (current === target || !sessionId || await resumeSleepingSession(key, sessionId) === null) {
+        if (options.isAfterLimit !== true && options.isBusyIgnored !== true) cancelApiRetry(key);
+        await updatePinnedStatus(key).catch(() => {});
+        return { status: 'moved', text: t('accounts.openCodeProfilePicked', { name: formatOpenCodeMoveTargetName(to) }) };
       }
-    } catch (e) {
-      // The person is told that the move failed: their next message must not go to the login or the model it was to bring.
-      await returnToPreviousLogin().catch((undoError) =>
-        console.warn(`[accounts] ${keyToString(key)}: the login and the model from before the move were not put back:`, undoError instanceof Error ? undoError.message : undoError));
-      throw e;
+      await returnToPreviousLogin();
     }
-    if (sessionId && current !== target && await resumeSleepingSession(key, sessionId) !== null) {
-      startupPromptBuffer.discardPrompts(keyToString(key));
-    }
-    return refused(t('accounts.openCodeProfileUnavailable'));
+  } catch (e) {
+    // The person is told that the move failed: their next message must not go to the login or the model it was to bring.
+    await returnToPreviousLogin().catch((undoError) =>
+      console.warn(`[accounts] ${keyToString(key)}: the login and the model from before the move were not put back:`, undoError instanceof Error ? undoError.message : undoError));
+    throw e;
+  }
+  if (sessionId && current !== target && await resumeSleepingSession(key, sessionId) !== null) {
+    startupPromptBuffer.discardPrompts(keyToString(key));
+  }
+  return refused(t('accounts.openCodeProfileUnavailable'));
 }
 
 /**
