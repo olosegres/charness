@@ -59,7 +59,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import {
   fakeCheckSpecFileName,
@@ -423,10 +423,7 @@ describe('/sleep puts a topic to sleep now and removes what would wake it, end t
     assert.equal(await agentWorkerExit, 'SIGTERM', 'the `claude` worker\'s process group got SIGTERM');
     agentWorker = null;
     assert.equal(plainWorker?.exitCode, null, 'the plain worker was never signalled');
-    await getCharness().waitFor('the sleep to be persisted', replyTimeoutMs, () => readPersistedSchedules().length === 1);
-    const [quiet] = readPersistedSchedules();
-    assert.equal(quiet.name, quietWatchName);
-    assert.equal(quiet.isWakeQuiet, true);
+    await assertOnceSaved(() => assert.deepEqual(readPersistedSchedules().map(({ name, isWakeQuiet }) => ({ name, isWakeQuiet })), [{ name: quietWatchName, isWakeQuiet: true }], 'only the quiet watch is left'));
     const report = await topic.sendAndAwaitReply('/status', '📊 Status');
     assert.match(report.text, /^💤 .+ · sleeping, resumes on the next message$/m);
     await waitForTopicName(`${deployBase} ⏳`);

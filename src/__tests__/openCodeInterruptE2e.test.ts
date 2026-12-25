@@ -55,7 +55,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { listBridgePrompts, openLimitsBoard, readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, listBridgePrompts, openLimitsBoard, readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { enDict } from '../i18n/en';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
@@ -454,8 +454,10 @@ describe('/interrupt on an OpenCode topic end to end: built charness, fake Bot A
       await pickSession(held, pickTopic, listFolderSessionIds(pickTopic.folder)[0]);
       await assertToldNotRead(held, 1);
       assert.ok(!held.driver.listMessages().some((message) => message.text.includes(held.text)), 'nor is it shown as said in the picked conversation');
-      const { openRequests = {} } = readPersistedState(getLayout());
-      assert.ok(!Object.values(openRequests).some((request) => request.prompt?.includes(held.text)), 'no request waits for an answer to it');
+      await assertOnceSaved(() => {
+        const { openRequests = {} } = readPersistedState(getLayout());
+        assert.ok(!Object.values(openRequests).some((request) => request.prompt?.includes(held.text)), 'no request waits for an answer to it');
+      });
     });
   }
 

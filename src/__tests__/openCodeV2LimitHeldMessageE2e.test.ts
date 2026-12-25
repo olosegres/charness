@@ -205,7 +205,8 @@ async function assertGoesOnOnNextModel(sessionId: string, label: string): Promis
   assert.equal(countPrompts(sessionId, `${label}-2`), 1, 'the message is sent once');
   assert.equal(listInboxTexts(sessionId).filter((text) => text.includes(`${label}-2`)).length, 1, 'and is read in the "continue"\'s turn');
   await assertOnceSaved(() => assert.deepEqual(Object.keys(readPersistedState(flow.getLayout()).openCodeModelLimits ?? {}).map((key) => key.includes(usedUpModel.id)), [true], 'only the used-up model is marked'));
-  assert.ok(!readPersistedState(flow.getLayout()).apiRetries, 'no wait is left');
+  // The limit's own reset is hours away (`quotaResetMs`): only the move ends the wait meanwhile.
+  await assertOnceSaved(() => assert.ok(!readPersistedState(flow.getLayout()).apiRetries, 'no wait is left'));
 }
 
 /** The turn the "continue" starts reads the waiting message too, and answers. */

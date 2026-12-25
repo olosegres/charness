@@ -34,6 +34,7 @@ import { FakeTelegram } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import {
   builtCliPath,
+  countJsonStreamTurnEnds,
   createIsolatedInstanceLayout,
   exitOnSignal,
   getFlowDeadlineMs,
@@ -47,7 +48,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import {
   fakeCheckSpecFileName,
@@ -149,11 +150,32 @@ function countCompactions(): number {
   return readJsonLines(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.compactions)).length;
 }
 
-function readState(): { schedules?: Record<string, ScheduleRecord>; compactIdleTracking?: Record<string, { lastTurnEndAt?: number; lastContextTokens?: number }> } {
+function readState(): { schedules?: Record<string, ScheduleRecord>; compactIdleTracking?: Record<string, { lastContextTokens?: number }> } {
   return JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, 'state.json'), 'utf8'));
 }
 
-function readTracking(): { lastTurnEndAt?: number; lastContextTokens?: number } | undefined {
+/** The saved job named `name`: `schedule_create` answers the agent a moment before the job is on the disk. */
+async function getJobOnceSaved(name: string): Promise<ScheduleRecord> {
+  const findJob = (): ScheduleRecord | undefined => Object.values(readState().schedules ?? {}).find((record) => record.name === name);
+  await assertOnceSaved(() => assert.ok(findJob(), `the job «${name}» is saved`));
+  const job = findJob();
+  assert.ok(job);
+  return job;
+}
+
+/**
+ * Wait until the bot has read the end of the turn `label`'s prompt started. The fake runs one turn at a time, and each — a compaction
+ * too — ends with one result, so that end is the one with the prompt's own number. Never by a newer `lastTurnEndAt` in the state file:
+ * the end of the turn BEFORE can reach the disk late and pass for this turn's.
+ */
+async function waitForTurnEnd(label: string): Promise<void> {
+  await getCharness().waitFor(`the bot to read the end of ${label}'s turn`, agentTimeoutMs, () => {
+    const promptIndex = listPrompts().findIndex((prompt) => prompt.text.includes(label));
+    return promptIndex >= 0 && countJsonStreamTurnEnds(getCharness().output, `${group.id}:${topicThreadId}`) > promptIndex + countCompactions();
+  });
+}
+
+function readTracking(): { lastContextTokens?: number } | undefined {
   return readState().compactIdleTracking?.[`${group.id}:${topicThreadId}`];
 }
 
@@ -223,19 +245,18 @@ describe('a message sent while /sleep runs is held and answered after it, end to
     fakeTelegram.pushOperatorMessage(topicThreadId, 'ARM-1 [fake:arm-check] watch the training you started');
     await getCharness().waitFor('the agent to arm the watch', agentTimeoutMs, () => getToolCalls('schedule_create').length === 1);
     await getCharness().waitFor('the arming turn to end, grown', agentTimeoutMs, () => readTracking()?.lastContextTokens === grownContextTokens);
-    const turnEndBefore = readTracking()?.lastTurnEndAt ?? 0;
     fakeTelegram.pushOperatorMessage(topicThreadId, `ASK-1 [fake:answer] remind me about the ${askedLabel} ${fakeScheduleAskedToken(askedJobSeconds, askedLabel)}`);
     await getCharness().waitFor('the agent to arm the job asked for', agentTimeoutMs, () => getToolCalls('schedule_create').length === 2);
     // The turn ends: `/sleep` then finds nothing running and a compaction due.
-    await getCharness().waitFor('the asking turn to end', agentTimeoutMs, () => (readTracking()?.lastTurnEndAt ?? 0) > turnEndBefore);
+    await waitForTurnEnd('ASK-1');
     const askingPrompt = listPrompts().find((prompt) => prompt.text.includes('ASK-1'));
     assert.ok(askingPrompt);
     sleptPid = askingPrompt.pid;
   });
 
   it('/sleep compacts first; the job fires during that compaction and is held; a message typed meanwhile waits behind the command; the result says what came wakes the agent now', async () => {
-    const job = Object.values(readState().schedules ?? {}).find((record) => record.name === `asked ${askedLabel}`);
-    assert.ok(job?.nextRunAt, 'the job the person asked for is armed');
+    const job = await getJobOnceSaved(`asked ${askedLabel}`);
+    assert.ok(job.nextRunAt, 'the job the person asked for is armed');
     assert.equal(job.isUserRequested, true);
     const sleepAtMs = job.nextRunAt - sleepAheadOfFireMs;
     assert.ok(sleepAtMs > Date.now(), `precondition: the flow reached /sleep ahead of the fire (${sleepAtMs - Date.now()} ms left)`);
@@ -286,12 +307,10 @@ describe('a message sent while /sleep runs is held and answered after it, end to
   });
 
   it('the agent\'s own job fires while a turn runs and waits for it; /sleep interrupts that turn and removes the job: its run is dropped — not held, no wake, never read', async () => {
-    const turnEndBefore = readTracking()?.lastTurnEndAt ?? 0;
     fakeTelegram.pushOperatorMessage(topicThreadId, `ARM-2 [fake:answer] ${fakeScheduleOnceToken(driftJobSeconds, driftLabel)}`);
     await getCharness().waitFor('the agent to arm its own one-shot', agentTimeoutMs, () => getToolCalls('schedule_create').length === 3);
-    await getCharness().waitFor('the arming turn to end', agentTimeoutMs, () => (readTracking()?.lastTurnEndAt ?? 0) > turnEndBefore);
-    const job = Object.values(readState().schedules ?? {}).find((record) => record.name === `queued ${driftLabel}`);
-    assert.ok(job);
+    await waitForTurnEnd('ARM-2');
+    const job = await getJobOnceSaved(`queued ${driftLabel}`);
     assert.equal(job.isUserRequested, false, 'precondition: the agent\'s own job, which /sleep removes');
     fakeTelegram.pushOperatorMessage(topicThreadId, `BUSY-2 [fake:answer] [work-ms:${longTurnWorkMs}] a long task`);
     await getCharness().waitFor('the long turn to start', agentTimeoutMs, () => listPrompts().some((prompt) => prompt.text.includes('BUSY-2')));

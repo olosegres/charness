@@ -226,6 +226,16 @@ function readClosedRequests(): ClosedRequestRecord[] {
   return readJsonLines<ClosedRequestRecord>(path.join(getLayout().dataDir, 'requests.jsonl'));
 }
 
+/** The id of the request a message opened after `openBefore` was read: the «queued» notice and the agent's turn can come before its save. */
+async function getNewRequestIdOnceSaved(openBefore: ReadonlySet<string>): Promise<string> {
+  let requestId = '';
+  await assertOnceSaved(() => {
+    requestId = Object.values(readState().openRequests ?? {}).map((open) => open.id).find((id) => !openBefore.has(id)) ?? '';
+    assert.match(requestId, /^req_/, 'the message opened its request');
+  });
+  return requestId;
+}
+
 function readPersistedSchedules(): ScheduleRecord[] {
   return Object.values(readState().schedules ?? {});
 }
@@ -714,8 +724,7 @@ describe('A request waits for its schedule in a Telegram topic end to end: built
       await getCharness().waitFor('the agent to take the replayed message in', bufferedFlowTimeoutMs, () =>
         readFakeLog<FakeClaudeTurn>(fakeClaudeLogFileNames.turns).some((turn) => turn.issueKey === 'WZ-26'));
       assert.ok(isNoticeHeld, 'the message was the first of the stop\'s window: its «queued» notice is the one held');
-      const requestId = Object.values(readState().openRequests ?? {}).map((open) => open.id).find((id) => !openBefore.has(id)) ?? '';
-      assert.match(requestId, /^req_/);
+      const requestId = await getNewRequestIdOnceSaved(openBefore);
       await getCharness().waitFor('the stop after its silent turn', bufferedFlowTimeoutMs, () => countOutputLines(stopLine) > stopsBefore + 1);
       // Decided at its own end, while the notice is still held: the watch was there before the replay wrote the message.
       await getCharness().waitFor('its silent turn to be counted while the notice is held', replyTimeoutMs, () =>
@@ -811,8 +820,7 @@ describe('A request waits for its schedule in a Telegram topic end to end: built
       fakeTelegram.pushOperatorMessage(topicThreadId, 'XF-36 [fake:answer] a message the stop holds');
       await getCharness().waitFor('the message to be queued behind the stop', replyTimeoutMs, () => countTopicMessages('your message is queued') > queuedBefore);
       assert.equal(countOutputLines(stoppedLine), stoppedBefore, 'the stop is still under way: the message waits in its window');
-      const requestId = Object.values(readState().openRequests ?? {}).map((open) => open.id).find((id) => !openBefore.has(id)) ?? '';
-      assert.match(requestId, /^req_/, 'the message opened its request');
+      const requestId = await getNewRequestIdOnceSaved(openBefore);
       const launchesBefore = getSessionLaunches(getLayout()).length;
       // /quit queues behind the stop, marked as ending the conversation.
       fakeTelegram.pushOperatorMessage(topicThreadId, '/quit');
@@ -917,8 +925,7 @@ describe('A request waits for its schedule in a Telegram topic end to end: built
       fakeTelegram.pushOperatorMessage(topicThreadId, 'XH-38 [fake:answer] a message the stop holds before the folder is left');
       await getCharness().waitFor('the message to be queued behind the stop', replyTimeoutMs, () => countTopicMessages('your message is queued') > queuedBefore);
       assert.equal(countOutputLines(stoppedLine), stoppedBefore, 'the stop is still under way: the message waits in its window');
-      const requestId = Object.values(readState().openRequests ?? {}).map((open) => open.id).find((id) => !openBefore.has(id)) ?? '';
-      assert.match(requestId, /^req_/, 'the message opened its request');
+      const requestId = await getNewRequestIdOnceSaved(openBefore);
       const launchesBefore = getSessionLaunches(getLayout()).length;
       // The tap's toast is a Bot API round trip, and the leave's unpin and delete after it are paced sends: the toast is held here until
       // the stop is over, as those seconds would in production, so a mark taken only after them comes too late for the stop.
@@ -966,8 +973,7 @@ describe('A request waits for its schedule in a Telegram topic end to end: built
     fakeTelegram.pushOperatorMessage(topicThreadId, `${messageIssueKey} [fake:answer] a message written while the conversation resumes`);
     await getCharness().waitFor('the message to wait in the resume\'s window', replyTimeoutMs, () =>
       topic.listMessages().filter((message) => message.text.includes('your message is queued')).length > queuedBefore);
-    const requestId = Object.values(readState().openRequests ?? {}).map((open) => open.id).find((id) => !openBefore.has(id)) ?? '';
-    assert.match(requestId, /^req_/, 'the message opened its request');
+    const requestId = await getNewRequestIdOnceSaved(openBefore);
     assert.equal(getSessionLaunches(getLayout()).length, launchesBefore + 1, 'still inside the resume: no fresh start yet');
     return requestId;
   }

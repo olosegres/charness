@@ -45,7 +45,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { fakeClaudeLogFileNames, fakeScheduleAskedToken, fakeScheduleHourlyToken, type FakeClaudePrompt, type FakeClaudeToolCall } from './jiraE2e/fakeClaudeContract';
 import type { ScheduleRecord } from '../scheduler/types';
@@ -231,7 +231,7 @@ describe('/sleep keeps what the person asked for, end to end: built charness, fa
     for (const keptLine of lines.slice(keptAt + 1, keptAt + 3)) assert.match(keptLine, /^ {2}· \d{4}-\d{2}-\d{2} at \d{2}:\d{2} · /, 'a kept one-shot reads with its date and time');
     assert.equal(lines.at(-1), 'Your reminders stay: 1.');
 
-    assert.deepEqual(readPersistedSchedules().map((record) => record.name).sort(), [askedJobName, legacyLaterName, reminderText].sort(), 'state.json holds exactly what was kept');
+    await assertOnceSaved(() => assert.deepEqual(readPersistedSchedules().map((record) => record.name).sort(), [askedJobName, legacyLaterName, reminderText].sort(), 'state.json holds exactly what was kept'));
     await getCharness().waitFor('the old alert to be unpinned', replyTimeoutMs, () => !fakeTelegram.listPinnedMessageIds().includes(legacyAlertId));
   });
 
