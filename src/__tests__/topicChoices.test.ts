@@ -19,7 +19,7 @@ import { keyToString } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, openCodeAdapterName } from '../adapters/adapterNames';
-import { buildTopicChoicesFromOldState, openCodeModelPrefsFileName } from '../topicChoices';
+import { buildTopicChoicesFromOldState, openCodeModelPrefsFileName, type TopicDefaults } from '../topicChoices';
 
 const chatId = -1001111111111;
 const generalTopic = makeTelegramKey(chatId, 0);
@@ -265,5 +265,22 @@ describe('StateStore: what a topic takes from General', () => {
     await store.flush();
     assert.equal(readStateFile().topicDefaults, undefined);
     assert.deepEqual(readStateFile().topicChoices, {});
+  });
+
+  it('a tracker conversation takes none of General\'s values, whichever are set', async () => {
+    const store = await openStore();
+    const jiraPrefsBefore = store.getDisplayPrefs(jiraIssue);
+    const defaults: Required<TopicDefaults> = {
+      thinking: 'full', toolResults: 'full', subagent: 'full', view: 'answers', timestamps: true,
+      claudeModel: 'opus', claudeMode: 'claude-per-turn', openCode: { model: 'openai/o3' },
+    };
+    for (const setting of Object.keys(defaults) as (keyof TopicDefaults)[]) await store.setTopicDefault(generalTopic, setting, defaults[setting]);
+
+    for (const setting of Object.keys(defaults) as (keyof TopicDefaults)[]) {
+      assert.equal(store.getTopicSetting(jiraIssue, setting), undefined, setting);
+      assert.notEqual(store.getTopicSetting(topicA, setting), undefined, `${setting}: a Telegram topic takes it`);
+    }
+    assert.deepEqual(store.getDisplayPrefs(jiraIssue), jiraPrefsBefore);
+    assert.equal(store.getClaudeModel(jiraIssue), null);
   });
 });
