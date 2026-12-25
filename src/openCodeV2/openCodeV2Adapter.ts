@@ -2522,24 +2522,22 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     };
   }
 
-  /** The catalog entry of the model the topic runs, else would run; `null` when the server cannot tell. */
-  private async findTopicModel(key: SessionKey): Promise<OpenCodeV2ModelInfo | null> {
+  /** The model the topic runs, else would run, and its catalog entry; `null` where the server cannot tell. */
+  private async findTopicModel(key: SessionKey): Promise<{ label: string | null; model: OpenCodeV2ModelInfo | null }> {
     const label = await this.getProspectiveModelLabel(key);
-    if (label === null) return null;
+    if (label === null) return { label, model: null };
     const models = await this.listEnabledChatModels(this.getTopicFolder(key));
-    return models.find((model) => getOpenCodeV2ModelLabel(model) === label) ?? null;
+    return { label, model: models.find((model) => getOpenCodeV2ModelLabel(model) === label) ?? null };
   }
 
   async getAvailableEffortLevels(key: SessionKey): Promise<string[]> {
-    const model = await this.findTopicModel(key);
+    const { model } = await this.findTopicModel(key);
     return model?.variants.map((variant) => variant.id) ?? [];
   }
 
   async setEffort(key: SessionKey, level: string): Promise<EffortSetOutcome> {
-    const model = await this.findTopicModel(key);
-    if (model === null || model.variants.length === 0) {
-      return { status: 'refused', reason: t('effort.not_supported', { model: await this.getProspectiveModelLabel(key) ?? '?' }) };
-    }
+    const { label, model } = await this.findTopicModel(key);
+    if (model === null || model.variants.length === 0) return { status: 'refused', reason: t('effort.not_supported', { model: label ?? '?' }) };
     const available = model.variants.map((variant) => variant.id);
     if (!available.includes(level)) return { status: 'refused', reason: t('effort.invalid_level', { level, valid: available.join(', ') }) };
     saveEffortPref(key, level);
@@ -2550,7 +2548,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   async clearEffort(key: SessionKey): Promise<void> {
     clearEffortPref(key);
     if (!this.sessions.get(keyToString(key))?.model) return;
-    const model = await this.findTopicModel(key);
+    const { model } = await this.findTopicModel(key);
     if (model) {
       this.applyEffort(key, model, null);
       return;

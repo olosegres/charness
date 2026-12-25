@@ -343,6 +343,16 @@ describe('model and effort on OpenCode 2', () => {
     assert.equal(getServerModel(sessionId), undefined, 'a default the bot read is never set');
   });
 
+  test('an effort picked while the folder\'s list cannot be read is refused after one look at it, not two', async () => {
+    createTopic();
+    const readAgain = fake.failCalls(/^GET \/api\/plugin$/, 500);
+    const requestCount = fake.requests.length;
+    const outcome = await adapter.setEffort(key, 'high');
+    readAgain();
+    assert.deepEqual(outcome, { status: 'refused', reason: t('effort.not_supported', { model: '?' }) });
+    assert.equal(fake.requests.slice(requestCount).filter((request) => request.path === '/api/plugin').length, 1);
+  });
+
   test('without a pick the next start would run the folder default', async () => {
     createTopic();
     assert.equal(adapter.getCurrentModel(key), null);
