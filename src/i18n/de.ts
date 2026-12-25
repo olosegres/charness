@@ -1547,7 +1547,7 @@ export const deDict: Record<string, string> = {
   'accounts.openCodeProfileRequiresTopic': 'Starte zuerst OpenCode mit /opencode in einem verknüpften Thema und wähle das Konto dort aus.',
   'accounts.openCodeMoveDeferred': 'Wechselt zu «{name}», sobald der aktuelle Durchgang endet.',
   'accounts.openCodeMoveCancelled': 'Der Wechsel zu «{name}» ist abgebrochen.',
-  'accounts.openCodeProfileUnavailable': 'Das OpenCode-Konto konnte nicht gewechselt werden. Prüfe die Anmeldung und versuche es erneut.',
+  'accounts.openCodeProfileUnavailable': 'Das OpenCode-Konto antwortet nicht oder bietet dieses Modell nicht an — prüfe seine Anmeldung: /accounts',
   'accounts.openCodeProfilePicked': 'OpenCode-Konto für dieses Thema: {name}.',
   'accounts.askProvider': '➕ Welcher OpenCode-Provider? Sende seine ID als nächste Nachricht (zum Beispiel openai oder openrouter).',
   'accounts.stale': 'Diese Ansicht ist veraltet — sie wird neu aufgebaut.',

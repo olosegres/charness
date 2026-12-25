@@ -1,0 +1,62 @@
+/**
+ * @description How old an OpenCode login's model list may be (`OpenCodeAdapter.getAvailableModels`): a screen takes the list the bot
+ * remembers for five minutes, a move onto the login asks it anew (`maxAgeMs`), and a login that gives no answer then offers nothing —
+ * a remembered list let topics move onto an account that had lost its sign-in (TGC-71). The `opencode` CLI is a script here.
+ *
+ * Test case: N/A — Charness has no Jira tracker.
+ */
+
+import { after, before, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { OpenCodeAdapter, resetOpenCodeProviderCaches } from '../adapters/openCodeAdapter';
+
+const isWindows = process.platform === 'win32';
+
+describe('the age of an OpenCode login\'s model list', { skip: isWindows ? 'the fake CLI is a shell script' : false }, () => {
+  const originalPath = process.env.PATH;
+  let folder = '';
+  const setCli = (body: string): void => fs.writeFileSync(path.join(folder, 'opencode'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+
+  before(() => {
+    folder = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-model-list-'));
+    process.env.PATH = `${folder}${path.delimiter}${originalPath ?? ''}`;
+  });
+
+  beforeEach(resetOpenCodeProviderCaches);
+
+  after(() => {
+    process.env.PATH = originalPath;
+    fs.rmSync(folder, { recursive: true, force: true });
+    resetOpenCodeProviderCaches();
+  });
+
+  const loginOf = {
+    'the store login': () => new OpenCodeAdapter(),
+    'a named login': () => new OpenCodeAdapter({ id: 'second', provider: 'openai', label: 'Second', dataHome: path.join(folder, 'second') }),
+  };
+
+  for (const [name, createAdapter] of Object.entries(loginOf)) {
+    it(`${name}: a screen reads the remembered list, a move reads the login's own answer`, async () => {
+      const adapter = createAdapter();
+      setCli('echo openai/gpt-a');
+      assert.deepEqual(await adapter.getAvailableModels(), ['openai/gpt-a']);
+      setCli('echo openai/gpt-b');
+      assert.deepEqual(await adapter.getAvailableModels(), ['openai/gpt-a']);
+      assert.deepEqual(await adapter.getAvailableModels(undefined, { maxAgeMs: 0 }), ['openai/gpt-b']);
+      assert.deepEqual(await adapter.getAvailableModels(), ['openai/gpt-b'], 'and the screens follow it');
+    });
+
+    it(`${name}: no answer, or an empty one, offers nothing to a move`, async () => {
+      const adapter = createAdapter();
+      for (const body of ['exit 1', 'true']) {
+        setCli('echo openai/gpt-a');
+        assert.deepEqual(await adapter.getAvailableModels(undefined, { maxAgeMs: 0 }), ['openai/gpt-a']);
+        setCli(body);
+        assert.deepEqual(await adapter.getAvailableModels(undefined, { maxAgeMs: 0 }), [], body);
+      }
+    });
+  }
+});

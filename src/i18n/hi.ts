@@ -1546,7 +1546,7 @@ export const hiDict: Record<string, string> = {
   'accounts.openCodeProfileRequiresTopic': 'पहले किसी जुड़े हुए विषय में /opencode से OpenCode शुरू करें, फिर वहीं खाता चुनें।',
   'accounts.openCodeMoveDeferred': 'मौजूदा बारी खत्म होने पर «{name}» पर चला जाएगा।',
   'accounts.openCodeMoveCancelled': '«{name}» पर जाना रद्द कर दिया गया।',
-  'accounts.openCodeProfileUnavailable': 'OpenCode खाता नहीं बदल सका। साइन-इन जाँचें और फिर कोशिश करें।',
+  'accounts.openCodeProfileUnavailable': 'OpenCode खाता जवाब नहीं दे रहा या यह मॉडल नहीं देता — उसका साइन-इन जाँचें: /accounts',
   'accounts.openCodeProfilePicked': 'इस विषय का OpenCode खाता: {name}।',
   'accounts.askProvider': '➕ कौन-सा OpenCode प्रदाता? अगले संदेश में उसकी id भेजें (जैसे openai या openrouter)।',
   'accounts.stale': 'यह स्क्रीन पुरानी हो चुकी है — इसे फिर से बनाया गया है।',

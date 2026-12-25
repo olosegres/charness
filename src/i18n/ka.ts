@@ -1547,7 +1547,7 @@ export const kaDict: Record<string, string> = {
   'accounts.openCodeProfileRequiresTopic': 'ჯერ დაკავშირებულ თემაში გაუშვით OpenCode ბრძანებით /opencode, შემდეგ კი იქვე აირჩიეთ ანგარიში.',
   'accounts.openCodeMoveDeferred': 'მიმდინარე სვლის დასრულებისას გადაერთვება «{name}»-ზე.',
   'accounts.openCodeMoveCancelled': '«{name}»-ზე გადართვა გაუქმდა.',
-  'accounts.openCodeProfileUnavailable': 'OpenCode-ის ანგარიში ვერ შეიცვალა. შეამოწმეთ, შესული ხართ თუ არა ანგარიშში, და სცადეთ ხელახლა.',
+  'accounts.openCodeProfileUnavailable': 'OpenCode-ის ანგარიში არ პასუხობს ან ამ მოდელს არ იძლევა — შეამოწმეთ მასში შესვლა: /accounts',
   'accounts.openCodeProfilePicked': 'ამ თემის OpenCode ანგარიში: {name}.',
   'accounts.askProvider': '➕ რომელი OpenCode პროვაიდერი? შემდეგ შეტყობინებაში გამოაგზავნეთ მისი id (მაგალითად, openai ან openrouter).',
   'accounts.stale': 'ეს ეკრანი მოძველებულია — თავიდან აიგო.',

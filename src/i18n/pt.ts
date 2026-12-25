@@ -1548,7 +1548,7 @@ export const ptDict: Record<string, string> = {
   'accounts.openCodeProfileRequiresTopic': 'Primeiro inicia o OpenCode com /opencode num tópico vinculado e escolhe a conta nesse tópico.',
   'accounts.openCodeMoveDeferred': 'Muda para «{name}» quando o turno atual terminar.',
   'accounts.openCodeMoveCancelled': 'A mudança para «{name}» foi cancelada.',
-  'accounts.openCodeProfileUnavailable': 'Não foi possível mudar a conta do OpenCode. Verifica a sessão da conta e tenta novamente.',
+  'accounts.openCodeProfileUnavailable': 'A conta do OpenCode não responde ou não oferece este modelo — verifica o início de sessão: /accounts',
   'accounts.openCodeProfilePicked': 'Conta do OpenCode para este tópico: {name}.',
   'accounts.askProvider': '➕ Que provider OpenCode? Envia o seu id na mensagem seguinte (por exemplo openai ou openrouter).',
   'accounts.stale': 'Este ecrã está desatualizado — é redesenhado.',

@@ -48,8 +48,8 @@ export interface OpenCodeForAllTopicsPorts {
   checkIsWaitingForLimit: (key: SessionKey) => boolean;
   /** Whether the topic waits for a usage limit that `choice` is not under. */
   checkIsWaitingClearOf: (key: SessionKey, choice: OpenCodeChoice) => Promise<boolean>;
-  /** The limit move of a waiting topic onto `choice`: its work goes on there at once. */
-  moveWaiting: (key: SessionKey, choice: OpenCodeChoice) => Promise<void>;
+  /** The limit move of a waiting topic onto `choice`: its work goes on there at once. Resolves why `choice` cannot take it, else `null`. */
+  moveWaiting: (key: SessionKey, choice: OpenCodeChoice) => Promise<string | null>;
   /** Move a conversation that is not working onto `choice`, live or asleep. */
   moveSession: (key: SessionKey, choice: OpenCodeChoice) => Promise<OpenCodeSessionMove>;
   /** Run `move` as the conversation's own step, holding the messages sent meanwhile until it is over. */
@@ -138,8 +138,14 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
       // Its wait ended meanwhile by a message, which moved it, or by a command.
       if (!state.checkIsOpenCodeOwed(key)) continue;
       state.deleteOpenCodeOwed(key);
-      await ports.moveWaiting(key, choice);
+      await moveWaitingTopic(key, choice);
     }
+  }
+
+  /** The limit move of a waiting topic; one that `choice` cannot take keeps waiting where it is and is told why. */
+  async function moveWaitingTopic(key: SessionKey, choice: OpenCodeChoice): Promise<void> {
+    const reason = await ports.moveWaiting(key, choice);
+    if (reason !== null) await ports.tellNotMoved(key, choice, reason);
   }
 
   /** Whether General's change has to move the topic before anything more is written into its session. */
@@ -183,7 +189,7 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
     }
     const choice = state.getTopicDefaults().openCode;
     if (choice !== undefined && ports.checkIsWaitingForLimit(key)) {
-      await ports.moveWaiting(key, choice);
+      await moveWaitingTopic(key, choice);
       return;
     }
     state.addOpenCodeOwed(key);

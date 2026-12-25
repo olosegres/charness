@@ -1550,7 +1550,7 @@ export const ruDict: Record<string, string> = {
   'accounts.openCodeProfileRequiresTopic': 'Сначала запусти OpenCode через /opencode в привязанной теме, затем выбери аккаунт там.',
   'accounts.openCodeMoveDeferred': 'Переключится на «{name}», когда закончится текущий ход.',
   'accounts.openCodeMoveCancelled': 'Переключение на «{name}» отменено.',
-  'accounts.openCodeProfileUnavailable': 'Не удалось переключить аккаунт OpenCode. Проверь вход в аккаунт и попробуй снова.',
+  'accounts.openCodeProfileUnavailable': 'Аккаунт OpenCode не отвечает или не даёт эту модель — проверь вход в него: /accounts',
   'accounts.openCodeProfilePicked': 'Аккаунт OpenCode для этой темы: {name}.',
   'accounts.askProvider': '➕ Какой провайдер OpenCode? Отправь его id следующим сообщением (например, openai или openrouter).',
   'accounts.stale': 'Этот экран устарел — он обновлён.',

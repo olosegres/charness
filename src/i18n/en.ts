@@ -1590,7 +1590,7 @@ export const enDict: Record<string, string> = {
   'accounts.openCodeProfileRequiresTopic': 'Start OpenCode with /opencode in a bound topic first, then pick the account there.',
   'accounts.openCodeMoveDeferred': 'Switches to «{name}» when the current turn ends.',
   'accounts.openCodeMoveCancelled': 'The switch to «{name}» is cancelled.',
-  'accounts.openCodeProfileUnavailable': 'Could not switch OpenCode accounts. Check that the account is signed in and try again.',
+  'accounts.openCodeProfileUnavailable': 'The OpenCode account does not answer or does not offer this model — check its sign-in: /accounts',
   'accounts.openCodeProfilePicked': 'OpenCode account for this topic: {name}.',
   'accounts.askProvider': '➕ Which OpenCode provider? Send its id as the next message (for example openai or openrouter).',
   'accounts.stale': 'This screen is out of date — it is re-rendered.',

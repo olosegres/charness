@@ -1547,7 +1547,7 @@ export const esDict: Record<string, string> = {
   'accounts.openCodeProfileRequiresTopic': 'Primero inicia OpenCode con /opencode en un tema vinculado y elige la cuenta allí.',
   'accounts.openCodeMoveDeferred': 'Cambiará a «{name}» cuando termine el turno actual.',
   'accounts.openCodeMoveCancelled': 'El cambio a «{name}» se ha cancelado.',
-  'accounts.openCodeProfileUnavailable': 'No se pudo cambiar de cuenta de OpenCode. Comprueba el inicio de sesión y vuelve a intentarlo.',
+  'accounts.openCodeProfileUnavailable': 'La cuenta de OpenCode no responde o no ofrece este modelo; comprueba su inicio de sesión: /accounts',
   'accounts.openCodeProfilePicked': 'Cuenta de OpenCode para este tema: {name}.',
   'accounts.askProvider': '➕ ¿Qué provider de OpenCode? Envía su id en el siguiente mensaje (por ejemplo openai u openrouter).',
   'accounts.stale': 'Esta pantalla está desactualizada — se vuelve a mostrar.',

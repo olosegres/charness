@@ -1541,7 +1541,7 @@ export const jaDict: Record<string, string> = {
   'accounts.openCodeProfileRequiresTopic': 'フォルダーを紐づけたトピックで先に /opencode を実行し、そのトピックでアカウントを選んでください。',
   'accounts.openCodeMoveDeferred': '現在のターンが終わると「{name}」に切り替わります。',
   'accounts.openCodeMoveCancelled': '「{name}」への切り替えはキャンセルされました。',
-  'accounts.openCodeProfileUnavailable': 'OpenCode のアカウントを切り替えられませんでした。サインインを確認して、もう一度お試しください。',
+  'accounts.openCodeProfileUnavailable': 'OpenCode のアカウントが応答しないか、このモデルを提供していません — サインインを確認してください: /accounts',
   'accounts.openCodeProfilePicked': 'このトピックの OpenCode アカウント: {name}。',
   'accounts.askProvider': '➕ どの OpenCode プロバイダーですか？次のメッセージでその id を送ってください（例: openai、openrouter）。',
   'accounts.stale': 'この画面は古くなっています。再描画しました。',

@@ -1547,7 +1547,7 @@ export const frDict: Record<string, string> = {
   'accounts.openCodeProfileRequiresTopic': 'Lance d’abord OpenCode avec /opencode dans un sujet lié, puis choisis le compte dans ce sujet.',
   'accounts.openCodeMoveDeferred': 'Passe à «{name}» à la fin du tour en cours.',
   'accounts.openCodeMoveCancelled': 'Le passage à «{name}» est annulé.',
-  'accounts.openCodeProfileUnavailable': 'Impossible de changer de compte OpenCode. Vérifie la connexion au compte et réessaie.',
+  'accounts.openCodeProfileUnavailable': 'Le compte OpenCode ne répond pas ou ne propose pas ce modèle — vérifie sa connexion : /accounts',
   'accounts.openCodeProfilePicked': 'Compte OpenCode pour ce sujet : {name}.',
   'accounts.askProvider': '➕ Quel provider OpenCode ? Envoyez son identifiant dans le message suivant (par exemple openai ou openrouter).',
   'accounts.stale': 'Cet écran est périmé — il est réaffiché.',

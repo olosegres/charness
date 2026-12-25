@@ -1541,7 +1541,7 @@ export const zhDict: Record<string, string> = {
   'accounts.openCodeProfileRequiresTopic': '请先在已绑定的话题中用 /opencode 启动 OpenCode，然后在该话题中选择账号。',
   'accounts.openCodeMoveDeferred': '当前回合结束后将切换到「{name}」。',
   'accounts.openCodeMoveCancelled': '切换到「{name}」已取消。',
-  'accounts.openCodeProfileUnavailable': '无法切换 OpenCode 账号。请确认账号已登录后重试。',
+  'accounts.openCodeProfileUnavailable': 'OpenCode 账号没有响应或不提供此模型 — 请检查其登录：/accounts',
   'accounts.openCodeProfilePicked': '此话题的 OpenCode 账号：{name}。',
   'accounts.askProvider': '➕ 连接哪个 OpenCode provider？请在下一条消息中发送它的 id（例如 openai 或 openrouter）。',
   'accounts.stale': '此界面已过期——已重新生成。',

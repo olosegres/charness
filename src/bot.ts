@@ -11433,17 +11433,25 @@ function formatFallbackEntryById(entry: FallbackChainEntry): string {
   return formatFallbackEntryLabel(entry, { claude: t('fallback.backendClaude'), openCode: t('fallback.backendOpenCode'), topicModel: t('fallback.topicModel') });
 }
 
+/** How old a login's model list may be (`AgentAdapter.getAvailableModels`); absent: as long as the backend remembers it. */
+interface OpenCodeModelListOptions {
+  maxAgeMs?: number;
+}
+
+/** For a move onto a login: the list is asked for anew. The seconds let the checks of ONE move share one answer. */
+const moveModelList: OpenCodeModelListOptions = { maxAgeMs: 2000 };
+
 /**
  * @description What is connected NOW — the input of the chain draft, the picker rows and the ranking: every
  * Claude profile with its usage view, the OpenCode models the server is authenticated for (its live catalog —
  * `opencode models` lists only providers with credentials; an absent or failing CLI yields none), every named OpenCode
  * login with its own catalog (read only for a signed-in one, cached like the store's), the models topics recently picked
- * (newest first; a pick on a named login with its login) and the OpenCode limit marks.
+ * (newest first; a pick on a named login with its login) and the OpenCode limit marks. `modelList`: how old a catalog may be.
  */
-async function detectFallbackOptions(): Promise<FallbackDetection> {
+async function detectFallbackOptions(modelList: OpenCodeModelListOptions = {}): Promise<FallbackDetection> {
   let openCodeModels: string[] = [];
   try {
-    openCodeModels = (await getAdapter(openCodeAdapterName).getAvailableModels?.()) ?? [];
+    openCodeModels = (await getAdapter(openCodeAdapterName).getAvailableModels?.(undefined, modelList)) ?? [];
   } catch (e) {
     console.warn('[fallback] the OpenCode catalog is unavailable:', e instanceof Error ? e.message : e);
   }
@@ -11456,7 +11464,7 @@ async function detectFallbackOptions(): Promise<FallbackDetection> {
     else recentOpenCodeAccountModels.push({ account, label });
   }
   const { metered, plans } = await detectOpenCodeBilling();
-  const openCodeAccounts = (await detectOpenCodeAccounts()).map((account) => (metered.namedLogins.has(account.id) ? { ...account, isMetered: true } : account));
+  const openCodeAccounts = (await detectOpenCodeAccounts(modelList)).map((account) => (metered.namedLogins.has(account.id) ? { ...account, isMetered: true } : account));
   return {
     claudeProfiles: getClaudeProfileUsageViews(),
     openCodeModels,
@@ -11498,7 +11506,7 @@ async function detectOpenCodeBilling() {
 }
 
 /** The named OpenCode logins for {@link detectFallbackOptions}: a login whose folder or catalog cannot be read is left out or offers no model. */
-async function detectOpenCodeAccounts(): Promise<NonNullable<FallbackDetection['openCodeAccounts']>> {
+async function detectOpenCodeAccounts(modelList: OpenCodeModelListOptions): Promise<NonNullable<FallbackDetection['openCodeAccounts']>> {
   let profiles: OpenCodeProfile[];
   try {
     profiles = listOpenCodeProfiles(resolveDataDir());
@@ -11511,7 +11519,7 @@ async function detectOpenCodeAccounts(): Promise<NonNullable<FallbackDetection['
     let models: string[] = [];
     if (isSignedIn) {
       try {
-        models = (await getOpenCodeProfileAdapter(profile).getAvailableModels?.()) ?? [];
+        models = (await getOpenCodeProfileAdapter(profile).getAvailableModels?.(undefined, modelList)) ?? [];
       } catch (e) {
         console.warn(`[fallback] the catalog of the OpenCode login ${profile.id} is unavailable:`, e instanceof Error ? e.message : e);
       }
@@ -11704,7 +11712,8 @@ async function planFallbackSwitchFrom(
   // The Claude rungs are judged on fresh figures whatever backend hit the limit (a minute's cache) — waited for only briefly:
   // a stuck usage endpoint must never hold the switch or the wait notice of a topic that just hit its limit.
   await refreshUsageWithinBudget((options) => claudeUsageRefresher.refreshAll(options));
-  const detection = await detectFallbackOptions();
+  // A login that no longer works must not take the topic over, so none is judged by the models it listed earlier.
+  const detection = await detectFallbackOptions(moveModelList);
   const { plan, waitTarget } = decideLimitSwitch({
     isTelegram,
     from,
@@ -11946,6 +11955,7 @@ async function switchTopicToFallbackEntryNow(
       const moved = await moveOpenCodeAccount(key, to.account, buildOpenCodeModelLabel(to), { isAfterLimit: true });
       if (moved.status !== 'moved') return fail(moved.text);
     } else {
+      if (!await checkIsOpenCodeTargetOffered(to)) return fail(t('accounts.openCodeProfileUnavailable'));
       const error = await getThreadAdapter(key).setModel?.(key, buildOpenCodeModelLabel(to));
       if (error) return fail(error);
     }
@@ -11961,6 +11971,7 @@ async function switchTopicToFallbackEntryNow(
     let modelError: string | null | undefined;
     try {
       try {
+        if (to.backend === 'opencode' && !await checkIsOpenCodeTargetOffered(to)) return await fail(t('accounts.openCodeProfileUnavailable'));
         bridge = await buildFallbackBridge(key, {
           fromLabel: from ? formatFallbackEntryById(from) : formatThreadBackend(key),
           toLabel: formatFallbackEntryById(to),
@@ -12201,6 +12212,9 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
     let bridge: string | null;
     let isStoppingBackground: boolean;
     try {
+      // Nothing is left for an account that does not work: the conversation stays where it is.
+      const openCodeTarget = getPickedOpenCodeTarget(target);
+      if (openCodeTarget !== null && !await checkIsOpenCodeTargetOffered(openCodeTarget)) throw new Error(t('accounts.openCodeProfileUnavailable'));
       bridge = options.isBridged
         ? await buildFallbackBridge(key, {
           fromLabel: formatThreadBackend(key),
@@ -12258,6 +12272,12 @@ function buildBackendSwitchTargetOfRung(to: FallbackChainEntry): BackendSwitchTa
   if (to.backend === 'claude') return { backend: 'claude', profile: to.profile, isProfilePicked: true, model: to.model };
   const target: BackendSwitchTarget = { backend: 'opencode', modelLabel: buildOpenCodeModelLabel(to), model: { providerId: to.providerId, modelId: to.modelId } };
   return { ...target, account: to.account ?? null };
+}
+
+/** The OpenCode login and model a manual switch names; `null` for Claude and for a switch that names no model (`/opencode`). */
+function getPickedOpenCodeTarget(target: BackendSwitchTarget): OpenCodeMoveTarget | null {
+  if (target.backend !== 'opencode' || target.model === null) return null;
+  return { backend: 'opencode', ...target.model, ...(typeof target.account === 'string' ? { account: target.account } : {}) };
 }
 
 /** What a person's pick is answered with when its move broke off with an internal error, which goes to the log too. */
@@ -12338,7 +12358,9 @@ const openCodeForAllTopics = createOpenCodeForAllTopics({
   },
   moveWaiting: (key, choice) => withThreadLocale(key, async () => {
     const to = await resolveOpenCodeMoveTarget(key, choice.account, choice.model ?? null);
-    if (to !== null) await switchTopicToFallbackEntry(key, getTopicFallbackPosition(key), to, { isAnnounced: true });
+    if (to === null) return t('accounts.openCodeProfileUnavailable');
+    await switchTopicToFallbackEntry(key, getTopicFallbackPosition(key), to, { isAnnounced: true });
+    return null;
   }),
   moveSession: async (key, choice) => {
     // Also made on the way to a message's delivery: a move that breaks off ends its own window and only says why.
@@ -12410,7 +12432,8 @@ type OpenCodeAccountMoveResult = { status: 'moved' | 'deferred' | 'refused'; tex
 async function moveOpenCodeAccount(key: SessionKey, account: string | undefined, model: string | null, options: OpenCodeAccountMoveOptions = {}): Promise<OpenCodeAccountMoveResult> {
   await pendingOpenCodeMoves.drop(key);
   if (getTopicBackendFamily(key) !== 'opencode') return { status: 'refused', text: t('accounts.openCodeProfileRequiresTopic') };
-  const to = await resolveOpenCodeMoveTarget(key, account, model);
+  // A topic whose login is being removed has nothing to stay on: any list says which model it takes.
+  const to = await resolveOpenCodeMoveTarget(key, account, model, options.isBusyIgnored === true ? {} : moveModelList);
   if (to === null) return { status: 'refused', text: t('accounts.openCodeProfileUnavailable') };
   const result = await applyOpenCodeAccountMove(key, to, options);
   if (result.status !== 'busy') return { status: result.status, text: result.text };
@@ -12515,18 +12538,34 @@ function formatOpenCodeMoveTargetName(to: OpenCodeMoveTarget): string {
 }
 
 /** The named login `account` (absent = the store login) and the models its server offers, as `provider/model` labels; `null` when the login is gone. */
-async function readOpenCodeLoginModels(account: string | undefined): Promise<{ profile: OpenCodeProfile | undefined; models: string[] } | null> {
+async function readOpenCodeLoginModels(account: string | undefined, modelList: OpenCodeModelListOptions = {}): Promise<{ profile: OpenCodeProfile | undefined; models: string[] } | null> {
   const profile = account === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), account);
   if (account !== undefined && profile === undefined) return null;
-  return { profile, models: (await getOpenCodeProfileAdapter(profile).getAvailableModels?.()) ?? [] };
+  return { profile, models: (await getOpenCodeProfileAdapter(profile).getAvailableModels?.(undefined, modelList)) ?? [] };
+}
+
+/**
+ * Whether the login of `to` answers now and offers its model. Asked right before every move onto it: a login that lost its sign-in or its
+ * model since the bot last listed its models would answer the topic's messages with errors only.
+ */
+async function checkIsOpenCodeTargetOffered(to: OpenCodeMoveTarget): Promise<boolean> {
+  const label = buildOpenCodeModelLabel(to);
+  try {
+    const login = await readOpenCodeLoginModels(to.account, moveModelList);
+    if (login?.models.includes(label)) return true;
+    console.warn(`[accounts] no move onto ${to.account ?? 'the store login'}: it does not offer ${label} now`);
+  } catch (e) {
+    console.warn(`[accounts] no move onto ${to.account ?? 'the store login'}: its models cannot be read:`, e instanceof Error ? e.message : e);
+  }
+  return false;
 }
 
 /**
  * @description The rung a move onto `account` goes to, read from that login's own catalog (D17's model rule); `null` when the login is
  * gone, the provider cannot be told (the store login with no model known) or the login offers no fitting model.
  */
-async function resolveOpenCodeMoveTarget(key: SessionKey, account: string | undefined, requestedModel: string | null): Promise<OpenCodeMoveTarget | null> {
-  const login = await readOpenCodeLoginModels(account);
+async function resolveOpenCodeMoveTarget(key: SessionKey, account: string | undefined, requestedModel: string | null, modelList: OpenCodeModelListOptions = moveModelList): Promise<OpenCodeMoveTarget | null> {
+  const login = await readOpenCodeLoginModels(account, modelList);
   if (login === null) return null;
   const { profile, models } = login;
   const running = getThreadAdapter(key).getCurrentModel?.(key) ?? null;
@@ -12562,6 +12601,8 @@ async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget,
 async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeMoveTarget, options: OpenCodeAccountMoveOptions): Promise<{ status: 'moved' | 'busy' | 'refused'; text: string }> {
   const refused = (text: string) => ({ status: 'refused' as const, text });
   if (getTopicBackendFamily(key) !== 'opencode') return refused(t('accounts.openCodeProfileRequiresTopic'));
+  // Ahead of anything the move stops: a refused topic goes on where it is.
+  if (options.isBusyIgnored !== true && !await checkIsOpenCodeTargetOffered(to)) return refused(t('accounts.openCodeProfileUnavailable'));
   const current = getThreadAdapter(key);
   if (options.isAfterLimit !== true && options.isBusyIgnored !== true && checkIsTurnOrWorkRunning(current, key)) return { status: 'busy', text: '' };
   const profile = to.account === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), to.account);

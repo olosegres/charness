@@ -1500,16 +1500,17 @@ export function parseProvidersResponse(raw: unknown): ParsedProvidersConfig {
 }
 
 /**
- * @description Fetch available models from OpenCode CLI.
- * Results are cached for 5 minutes.
+ * @description The models a login offers (`opencode models` under its environment), remembered for 5 minutes. With `maxAgeMs` the
+ * answer is no older than that, and a login that gives none offers nothing: a list remembered from before is no answer then.
  */
-async function fetchAvailableModels(profile?: OpenCodeProfile): Promise<string[]> {
+async function fetchAvailableModels(profile?: OpenCodeProfile, maxAgeMs?: number): Promise<string[]> {
   const now = Date.now();
-  if (!profile && cachedModels && now - modelsCacheTime < modelsCacheTtlMs) {
+  const maxAge = maxAgeMs ?? modelsCacheTtlMs;
+  if (!profile && cachedModels && now - modelsCacheTime < maxAge) {
     return cachedModels;
   }
   const cachedProfileModels = profile ? profileModelsCache.get(profile.id) : undefined;
-  if (cachedProfileModels && now - cachedProfileModels.time < modelsCacheTtlMs) return cachedProfileModels.models;
+  if (cachedProfileModels && now - cachedProfileModels.time < maxAge) return cachedProfileModels.models;
   
   try {
     // No shell: a path with spaces (Windows' `C:\\Program Files\\…`) stays one argument; a `.cmd` shim is launched as such.
@@ -1522,14 +1523,14 @@ async function fetchAvailableModels(profile?: OpenCodeProfile): Promise<string[]
     const models = stdout.trim().split('\n').filter(line => line.includes('/'));
     if (!profile && models.length > 0) {
       cachedModels = models;
-      modelsCacheTime = now;
+      modelsCacheTime = Date.now();
       console.log(`[OpenCode] Fetched ${models.length} models from CLI`);
     }
-    if (profile && models.length > 0) profileModelsCache.set(profile.id, { models, time: now });
+    if (profile && models.length > 0) profileModelsCache.set(profile.id, { models, time: Date.now() });
     return models;
   } catch (e) {
     console.log(`[OpenCode] Failed to fetch models:`, e instanceof Error ? e.message : e);
-    return profile ? [] : cachedModels || [];
+    return profile || maxAgeMs !== undefined ? [] : cachedModels || [];
   }
 }
 
@@ -3079,8 +3080,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   /**
    * @description Get list of available models from OpenCode CLI.
    */
-  async getAvailableModels(): Promise<string[]> {
-    return fetchAvailableModels(this.profile);
+  async getAvailableModels(_workDir?: string, options: { maxAgeMs?: number } = {}): Promise<string[]> {
+    return fetchAvailableModels(this.profile, options.maxAgeMs);
   }
 
   /** @description The variants of a catalog model (`provider/model`) from the providers config (cached like the session's own read); `[]` for none. */

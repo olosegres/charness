@@ -1548,8 +1548,11 @@ export interface AgentAdapter extends EventEmitter {
    * {@link getCurrentModel} gives the id the agent reports. `null` with no agent or no name given.
    */
   getLaunchedModel?(key: SessionKey): string | null;
-  /** Get available models from backend */
-  getAvailableModels?(workDir?: string): Promise<string[]>;
+  /**
+   * Get available models from backend. With `maxAgeMs` the answer is no older than that, and nothing remembered stands in for an answer
+   * that did not come: none is offered then (a backend that always asks anew ignores it).
+   */
+  getAvailableModels?(workDir?: string, options?: { maxAgeMs?: number }): Promise<string[]>;
   /** The variants (effort levels) a catalog model offers — `provider/model` — with no conversation involved (`/workers`); `[]` for none or an unknown model. */
   getCatalogModelVariants?(model: string): Promise<string[]>;
 

@@ -20,6 +20,8 @@
 
 **An OpenCode topic no longer loses its conversation when its model or account is refused.** When OpenCode answered your messages with an error, for example because the account was signed out, the bot took it for a stuck session and in the end started a new, empty conversation. Now you see the error, and the conversation stays.
 
+**A topic is no longer moved to an OpenCode account that has stopped working.** The bot went by the list of models it had read up to five minutes before, so a topic could land on an account that had lost its sign-in meanwhile and answer every message with errors. Now it asks the account first, for a pick by hand, for the move at a usage limit and for the choice made in General. When the account does not answer or does not offer the model, the topic stays where it is and says why.
+
 **`/login` now works in a topic on OpenCode.** It was sent to the model as an ordinary message; the sign-in was only reachable through `/accounts`. Now it opens the sign-in menu of the account the topic runs on. Finishing a sign-in by link or code, or giving a named login a new key, restarts that OpenCode server and cuts the turns running on it.
 
 **On Claude, `/login` no longer leaves an API-key step waiting for your next message.** If you had asked to add a provider's API key and then sent `/login` instead of the key, your first ordinary message after signing in was taken for the key and did not reach the agent; a single word would have been saved as the key. Now `/login` cancels the key step and says so, as every other command does.

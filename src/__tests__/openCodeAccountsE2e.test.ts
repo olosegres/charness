@@ -45,8 +45,10 @@
  *      one after its turn, one with its own choice stays, and General's Claude agent stays on Claude;
  *  21. an album and a message typed right after it, following General's change, the message while the new account's models are looked up:
  *      both reach the new account, in order;
- *  22. /quit in a topic General's change had still to move: nothing of the old account is left;
- *  23. `/login` in a topic whose conversation has ended and that chose nothing itself: the sign-in of General's account opens.
+ *  22. an account that offers no models any more, though the bot listed them a moment ago: a topic that follows General, a pick by hand
+ *      and a move off a usage limit all stay where they are, in the same conversation;
+ *  23. /quit in a topic General's change had still to move: nothing of the old account is left;
+ *  24. `/login` in a topic whose conversation has ended and that chose nothing itself: the sign-in of General's account opens.
  *
  * Nothing leaves the machine: every server is on loopback, every agent a fake, and the fake ChatGPT tokens are expired (the usage
  * poller never sends one). Everything the test starts is stopped in `after`.
@@ -1208,6 +1210,55 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     assert.deepEqual(listRoutes().slice(routesBefore).map((route) => route.account), ['research', 'research']);
     assert.equal(readAgent(topicC.threadId)?.openCodeProfileId, 'research');
     endTurn(sessionC, 'SECOND-C');
+  });
+
+  it('an account that no longer offers its models takes no topic, though the bot listed them a moment ago: one that follows General, a pick by hand and a move off a usage limit all stay on the account they run, in the same conversation (TGC-71)', async () => {
+    await restartWithState((persisted) => {
+      persisted.fallbackChain = [{ backend: 'opencode', providerId: 'openrouter', modelId: routerModel, account: 'research' }];
+    });
+    const onStore = { login: 'store', model: `openai/${gpt}` };
+    await pickForAllTopics('OpenCode · openai', 'openai', gpt);
+    const sessionC = getSessionOf(topicC.folder);
+    await assertPromptRoute(topicC.threadId, 'ALIVE-C', { sessionId: sessionC, ...onStore });
+    endTurn(sessionC, 'ALIVE-C');
+    await assertPromptRoute(topicD.threadId, 'ALIVE-D', { sessionId: sessionOfD, ...onStore });
+    endTurn(sessionOfD, 'ALIVE-D');
+    await pickForAllTopics('OpenCode · Research', 'Research', routerModelB);
+    const board = await openLimitsBoard(fakeTelegram, driverD, topicD.threadId);
+    await driverD.tapAndAwaitAnswer(board.message, board.rowData('OpenCode · Research'));
+    await driverD.waitForMessageText('Research\'s model page', board.message, (text) => text.endsWith('pick the model for this topic:'));
+    // The bot has just listed Research's models; from here on the account offers none.
+    const noModelsFile = path.join(path.dirname(getLoginAuthFile('research')), fakeNoModelsFileName);
+    fs.writeFileSync(noModelsFile, '');
+
+    const refusal = enDict['accounts.openCodeProfileUnavailable'];
+    const notApplied = enDict['topicSetting.openCodeNotApplied'].replace('{name}', `Research · ${routerModelB}`).replace('{reason}', refusal);
+    await assertPromptRoute(topicC.threadId, 'GONE-C-1', { sessionId: sessionC, ...onStore });
+    await driverC.waitForMessage('why C stays where it is', (message) => message.text === notApplied);
+    endTurn(sessionC, 'GONE-C-1');
+    await assertPromptRoute(topicC.threadId, 'GONE-C-2', { sessionId: sessionC, ...onStore });
+    assert.equal(driverC.listMessages().filter((message) => message.text === notApplied).length, 1, 'told once');
+
+    assert.ok((await tapButton(driverD, board.message, routerModel)).includes(refusal), 'the pick by hand is refused');
+    await assertPromptRoute(topicD.threadId, 'GONE-D', { sessionId: sessionOfD, ...onStore });
+    endTurn(sessionOfD, 'GONE-D');
+    assert.equal(readChoices(topicD.threadId)?.openCode, undefined, 'and chooses nothing');
+
+    // C's turn ends in a usage limit, and the list's one other rung is on the account that offers nothing.
+    const noticesBefore = listSwitchNotices(driverC).length;
+    fakeOpenCode.emitUsageLimit(sessionC, computeResetsAtIso(2));
+    fakeOpenCode.emitSessionIdle(sessionC);
+    await getCharness().waitFor('C\'s usage-limit wait', replyTimeoutMs, () => readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicC.threadId)]?.kind === 'usageLimit');
+    await new Promise((resolve) => setTimeout(resolve, pacerSettleMs));
+    assert.equal(listSwitchNotices(driverC).length, noticesBefore, 'no move is announced');
+    assert.equal(readAgent(topicC.threadId)?.openCodeProfileId, undefined, 'C waits on its own account');
+    assert.equal(getSessionOf(topicC.folder), sessionC, 'and keeps its conversation');
+    fs.rmSync(noModelsFile);
+    // The limit is over for the steps below.
+    await restartWithState((persisted) => {
+      delete persisted.openCodeModelLimits;
+      delete persisted.apiRetries;
+    });
   });
 
   it('/quit in a topic General\'s change had still to move: nothing of the old account is left, /login opens General\'s (TGC-71)', async () => {

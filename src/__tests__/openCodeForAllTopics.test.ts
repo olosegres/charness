@@ -94,7 +94,9 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
       checkIsWaitingClearOf: async (key) => world.waitingForLimit.has(keyToString(key)) && !world.limitCovers.has(keyToString(key)),
       moveWaiting: async (key, choice) => {
         world.atLimitMove?.(key);
-        world.limitMoves.push({ topic: keyToString(key), choice });
+        const refusal = world.refusals.get(keyToString(key)) ?? null;
+        if (refusal === null) world.limitMoves.push({ topic: keyToString(key), choice });
+        return refusal;
       },
       moveSession: async (key, choice) => {
         const refusal = world.refusals.get(keyToString(key)) ?? null;
@@ -292,6 +294,20 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
     await createModule().pickForAllTopics(generalTopic, firstPick);
     assert.deepEqual(world.limitMoves, [{ topic: keyToString(waiting), choice: firstPick }]);
     assert.deepEqual([waiting, idle].map((key) => store.checkIsOpenCodeOwed(key)), [false, true]);
+  });
+
+  it('a waiting topic General\'s account cannot take keeps waiting where it is and is told why, once: on General\'s pick and on «As in General»', async () => {
+    const module = createModule();
+    await addOpenCodeTopic(waiting, 'openai/gpt-5');
+    world.waitingForLimit.add(keyToString(waiting));
+    world.refusals.set(keyToString(waiting), 'the account offers no model');
+    await module.pickForAllTopics(generalTopic, firstPick);
+    assert.deepEqual(world.notMoved, [{ topic: keyToString(waiting), reason: 'the account offers no model' }]);
+    await store.setOpenCodeChoice(waiting, { model: 'openai/gpt-5' });
+    await module.followGeneral(waiting);
+    assert.equal(world.notMoved.length, 2);
+    assert.deepEqual([world.limitMoves, world.moves], [[], []]);
+    assert.equal(world.models.get(keyToString(waiting)), 'openai/gpt-5');
   });
 
   it('a waiting topic with nothing recorded is moved from the login it runs on, not from General\'s new one', async () => {
