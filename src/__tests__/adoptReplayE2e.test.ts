@@ -28,6 +28,9 @@
  *   → the bot goes away while Telegram refuses an answer (429), on both backends, stopped and hot reloaded: what it held, what the agent
  *     wrote during the stop too, is shown by the next bot, once and in order. Claude's log is read on from behind it, so nobody else tells it.
  *
+ *   → in the operator's private chat, texts a bot left to the next one, which is killed before it could send them: the bot after it shows
+ *     them, the one longer than a message whole before the next.
+ *
  *   → a per-turn process that outlived the bot is stopped the way the backend promises, in the three shapes an adopt meets: idle
  *     with its CLI version known (stopped as soon as the adopt has replayed), idle before any turn (the version is unknown, so
  *     it is kept and the stop comes at the end of its next turn), and in the middle of a turn (the turn is delivered through
@@ -46,7 +49,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram } from './telegramE2e/fakeTelegram';
-import { TopicDriver } from './telegramE2e/topicDriver';
+import { PrivateChatDriver, TopicDriver } from './telegramE2e/topicDriver';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -80,6 +83,7 @@ const knownVersionThreadId = 125;
 const refusedStopThreadId = 126;
 const refusedPerTurnThreadId = 127;
 const refusedReloadThreadId = 128;
+const privateThreadId = 129;
 const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
 const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username: 'fake_charness_bot' };
 /** Not a Telegram token: the fake Bot API accepts any `/bot<token>/` path, and the real host is never contacted. */
@@ -92,6 +96,7 @@ const knownVersionFolder = 'replay-known-version';
 const refusedStopFolder = 'replay-refused-stop';
 const refusedPerTurnFolder = 'replay-refused-per-turn';
 const refusedReloadFolder = 'replay-refused-reload';
+const privateFolder = 'replay-private';
 const seedLabel = 'SEED-1';
 const downtimeLabel = 'DOWN-1';
 const perTurnDowntimeLabel = 'PT-2';
@@ -255,7 +260,7 @@ async function startCharnessReadingAdoptedSessionsAtOnce(): Promise<IsolatedChar
 describe('A prompt forwarded to an adopted session waits for the replay of its downtime tail: built charness, fake Bot API, fake claude', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
-    layout = createIsolatedInstanceLayout('charness-adoptreplay-', [topicFolder, perTurnFolder, limitsOffFolder, adoptedStopFolder, knownVersionFolder, refusedStopFolder, refusedPerTurnFolder, refusedReloadFolder], getFlowDeadlineMs());
+    layout = createIsolatedInstanceLayout('charness-adoptreplay-', [topicFolder, perTurnFolder, limitsOffFolder, adoptedStopFolder, knownVersionFolder, refusedStopFolder, refusedPerTurnFolder, refusedReloadFolder, privateFolder], getFlowDeadlineMs());
     defaultTmuxSessionsBefore = listTmuxSessions([]);
 
     process.on('exit', removeInstanceSync);
@@ -274,7 +279,8 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
       TELEGRAM_BOT_TOKEN: fakeBotToken,
       TELEGRAM_API_ROOT: apiRoot,
       ALLOWED_GROUP_ID: group.id.toString(),
-      CHAT_MODE: 'group',
+      CHAT_MODE: 'both',
+      OWNER_USER_ID: operator.id.toString(),
       DATA_DIR: layout.dataDir,
       WORK_ROOT: layout.workRoot,
       TMUX_TMPDIR: layout.tmuxTmpDir,
@@ -350,6 +356,29 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
       assert.deepEqual(shownByTheStop, []);
     });
   }
+
+  it('in a private chat, texts left to a bot that is killed before it could send them: the next one shows them, each whole before the next', async () => {
+    fakeTelegram.isPrivateChatWithTopics = true;
+    const driver = new PrivateChatDriver(fakeTelegram, getCharness, operator, agentStartTimeoutMs, privateThreadId);
+    await startAgentIn({ threadId: privateThreadId, folder: privateFolder }, driver, false);
+    await getCharness().stop();
+    const longLines = Array.from({ length: 400 }, (_line, index) => `PRIVATE line ${index}.`);
+    const lastText = 'PRIVATE and the last text.';
+    const savedPath = path.join(getLayout().dataDir, 'shown-answers', `${encodeURIComponent(keyToString(makeTelegramKey(operator.id, privateThreadId)))}.json`);
+    fs.mkdirSync(path.dirname(savedPath), { recursive: true });
+    fs.writeFileSync(savedPath, JSON.stringify({ mark: null, unsentTexts: [longLines.join('\n'), lastText] }));
+    const checkIsLeftText = (payload: Record<string, unknown>): boolean => String(payload.text).includes('PRIVATE');
+    fakeTelegram.tooManyRequests = { retryAfterSec: 20, isMatch: checkIsLeftText };
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    await getCharness().waitFor('the first text refused', agentStartTimeoutMs, () => fakeTelegram.listCalls('sendMessage').some(({ payload }) => checkIsLeftText(payload)));
+    await getCharness().kill();
+    fakeTelegram.tooManyRequests = null;
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    const listShownLines = (): string[] => driver.listMessages().flatMap(({ text }) => text.split('\n')).filter((line) => line.includes('PRIVATE'));
+    await getCharness().waitFor('all of it shown', agentStartTimeoutMs, () => listShownLines().length > longLines.length).catch(() => {});
+    assert.deepEqual(listShownLines(), [...longLines, lastText]);
+    await getCharness().waitFor('nothing kept any more', agentStartTimeoutMs, () => !fs.existsSync(savedPath));
+  });
 
   it('a turn that ran to a usage limit while the bot was down is replayed once, and the resume prompt waits for it: two turns, two messages', async () => {
     await runLimitedTurnWhileBotIsDown(downtimeLabel, new Date(Date.now() - resetAgoMs).toISOString());

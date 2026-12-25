@@ -2190,7 +2190,8 @@ const shownAnswers = createShownAnswers<SessionKey>({ getKeyId: keyToString, loa
 /** @description What the bot before this one still had to send to the topic when it went away: shown first, before the agent is heard again. */
 function tellUnsentTexts(key: SessionKey): void {
   shownAnswers.tellUnsentTexts(key, (texts) => {
-    for (const text of texts) {
+    // A private chat sends each text by itself, and the second would not wait for the last message of a long first one.
+    for (const text of checkIsDmKey(key) ? [texts.join('\n\n')] : texts) {
       markNeedsNewMessage(key);
       void getOutboundFor(key).deliver(key, { text }, { isComplete: true });
       // What parts it from the agent's next words (a tool it called) was told to the bot before, and only to it.

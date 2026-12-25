@@ -303,6 +303,8 @@ export class FakeTelegram {
    * that never model a private chat.
    */
   isPrivateChatStartRequired = false;
+  /** Whether a private chat with the bot has topics (the bot's «topics in private chats» mode): a send there may name one. Off by default. */
+  isPrivateChatWithTopics = false;
   /**
    * While set, the topic the bot creates also reaches it as the `forum_topic_created` service message (`from` is the bot
    * itself): whether Telegram delivers a bot its own service messages is not documented, so a flow can make it so.
@@ -450,12 +452,12 @@ export class FakeTelegram {
 
   /**
    * @description `from` writes `text` to the bot in their private chat (a command, say) — which opens the chat, as writing to a bot does;
-   * resolves the message id. The message carries no topic.
+   * resolves the message id. Without a `threadId` the message carries no topic (see {@link isPrivateChatWithTopics}).
    */
-  pushPrivateMessage(from: TelegramUser, text: string): number {
+  pushPrivateMessage(from: TelegramUser, text: string, threadId: number | null = null): number {
     this.openPrivateChat(from);
     const commandEntities = getCommandEntities(text);
-    const message = this.storeMessage(null, text, from, { ...(commandEntities ? { entities: commandEntities } : {}) }, getPrivateChat(from));
+    const message = this.storeMessage(threadId, text, from, { ...(commandEntities ? { entities: commandEntities } : {}) }, getPrivateChat(from));
     this.pushUpdate({ message });
     return message.message_id;
   }
@@ -1142,11 +1144,11 @@ export class FakeTelegram {
   private sendBotMessage(payload: Record<string, unknown>): ApiOk | ApiError {
     if (String(payload.text).length > telegramTextMaxLength) return { ok: false, error_code: 400, description: 'Bad Request: message is too long' };
     const privateUser = this.privateChatUsers.get(Number(payload.chat_id));
-    // A private chat has no topics: the Bot API refuses a send into one that names a topic.
-    if (privateUser && payload.message_thread_id !== undefined) return { ok: false, error_code: 400, description: 'Bad Request: message thread not found' };
+    // A private chat has no topics unless the bot turned them on: the Bot API refuses a send into one that names a topic.
+    if (privateUser && payload.message_thread_id !== undefined && !this.isPrivateChatWithTopics) return { ok: false, error_code: 400, description: 'Bad Request: message thread not found' };
     if (!privateUser && this.isPrivateChatStartRequired && Number(payload.chat_id) > 0) return { ok: false, error_code: 403, description: "Forbidden: bot can't initiate conversation with a user" };
     const chat = privateUser ? getPrivateChat(privateUser) : this.getGroup(payload).chat;
-    const threadId = privateUser ? null : Number(payload.message_thread_id ?? generalTopicThreadId);
+    const threadId = privateUser ? (payload.message_thread_id === undefined ? null : Number(payload.message_thread_id)) : Number(payload.message_thread_id ?? generalTopicThreadId);
     const replyParameters = payload.reply_parameters as { message_id?: number; allow_sending_without_reply?: boolean } | undefined;
     const found = replyParameters === undefined ? undefined : this.messages.get(Number(replyParameters.message_id));
     const target = found && !found.isDeleted && found.chat.id === chat.id ? found : undefined;

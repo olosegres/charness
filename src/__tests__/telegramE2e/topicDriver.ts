@@ -121,11 +121,11 @@ export class TopicDriver {
 
 /**
  * @description The same, in the private chat of the bot with `user`: its messages are the bot's messages there, a typed message is
- * `user`'s own to the bot, and a tap is theirs. It has no topic.
+ * `user`'s own to the bot, and a tap is theirs. Without a `privateThreadId` it writes to no topic.
  */
 export class PrivateChatDriver extends TopicDriver {
-  constructor(fakeTelegram: FakeTelegram, getCharness: () => IsolatedCharness, private readonly user: TelegramUser, replyTimeoutMs: number = defaultReplyTimeoutMs) {
-    super(fakeTelegram, getCharness, 0, replyTimeoutMs);
+  constructor(fakeTelegram: FakeTelegram, getCharness: () => IsolatedCharness, private readonly user: TelegramUser, replyTimeoutMs: number = defaultReplyTimeoutMs, private readonly privateThreadId: number | null = null) {
+    super(fakeTelegram, getCharness, privateThreadId ?? 0, replyTimeoutMs);
   }
 
   override listMessages(): FakeTelegramMessage[] {
@@ -133,7 +133,7 @@ export class PrivateChatDriver extends TopicDriver {
   }
 
   protected override pushText(text: string): number {
-    return this.fakeTelegram.pushPrivateMessage(this.user, text);
+    return this.fakeTelegram.pushPrivateMessage(this.user, text, this.privateThreadId);
   }
 
   override tapAndAwaitAnswer(message: FakeTelegramMessage, callbackData: string, from: TelegramUser = this.user): Promise<string> {
