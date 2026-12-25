@@ -55,6 +55,8 @@ async function waitUntil(check: () => boolean, label: string): Promise<void> {
 describe('model and effort on OpenCode 2', () => {
   let fake: FakeOpenCodeV2Server;
   let adapter: OpenCodeV2Adapter;
+  /** Every adapter of the running test: each keeps the test process alive until its session is stopped. */
+  const startedAdapters: OpenCodeV2Adapter[] = [];
   let outputs: string[];
   let topicCount = 0;
   let key: SessionKey;
@@ -70,7 +72,7 @@ describe('model and effort on OpenCode 2', () => {
   });
 
   afterEach(async () => {
-    await adapter.stopSessionAndWait(key);
+    for (const startedAdapter of startedAdapters.splice(0)) await startedAdapter.stopSessionAndWait(key);
     fake.setModels(models);
     fake.setDefaultModel(defaultModel);
     fake.setLoading(false);
@@ -81,9 +83,10 @@ describe('model and effort on OpenCode 2', () => {
     fake.activeSessionIds.clear();
   });
 
-  /** The bot starts anew: the old adapter is stopped by nothing, the new one knows what is saved. */
+  /** The bot starts anew: the old adapter is stopped by nothing until the test ends, the new one knows what is saved. */
   function startBot(): void {
     adapter = new OpenCodeV2Adapter({ externalUrl: fake.url, env: { OPENCODE_PASSWORD: password }, pluginRetry: { budgetMs: 50, delayMs: 10 }, modelListRetryMs });
+    startedAdapters.push(adapter);
     const ownOutputs: string[] = [];
     outputs = ownOutputs;
     adapter.on('output', (_key: SessionKey, text: string) => ownOutputs.push(text));
