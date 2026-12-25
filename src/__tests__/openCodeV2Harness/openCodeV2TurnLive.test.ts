@@ -38,6 +38,10 @@ import { startOpenCodeV2Server, type OpenCodeV2Server } from './server';
 
 const binary = resolveOpenCodeV2Binary();
 const turnTimeoutMs = 180_000;
+/** For steps that take well under a second each: hundreds of times that, and still a failure within seconds. */
+const shortStepTimeoutMs = 20_000;
+/** Ending the conversations of one test takes milliseconds; one that does not end fails its own test only. */
+const cleanupTimeoutMs = 30_000;
 const waitStepMs = 50;
 /** Longer than every batch window of the rendering. */
 const quietMs = 1_000;
@@ -65,6 +69,8 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
   let folder: string;
   let subagentMode: DisplayVerbosityMode;
   const adapters: OpenCodeV2Adapter[] = [];
+  /** Lets go of what the test holds back ({@link createHold}). */
+  const holdReleases = new Set<() => void>();
   const topics = new Map<string, TopicRecord>();
 
   const topic = (of: SessionKey = key): TopicRecord => {
@@ -77,8 +83,8 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
   };
   const texts = (of: SessionKey = key) => topic(of).outputs.map((output) => output.text);
 
-  async function waitUntil(check: () => boolean, label: string): Promise<void> {
-    const deadline = Date.now() + turnTimeoutMs;
+  async function waitUntil(check: () => boolean, label: string, timeoutMs = turnTimeoutMs): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
     while (!check()) {
       if (Date.now() > deadline) assert.fail(`did not happen: ${label}; outputs ${JSON.stringify(texts())}, statuses ${JSON.stringify(topic().statuses)}\n${server.log().slice(-2000)}`);
       await sleep(waitStepMs);
@@ -86,9 +92,19 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
   }
 
   /** The turn of the topic is over and everything of it has been posted. */
-  async function waitForTurnEnd(of: SessionKey = key): Promise<void> {
-    await waitUntil(() => !adapter.checkIsBusy(of), 'the turn ends');
+  async function waitForTurnEnd(of: SessionKey = key, timeoutMs = turnTimeoutMs): Promise<void> {
+    await waitUntil(() => !adapter.checkIsBusy(of), 'the turn ends', timeoutMs);
     await sleep(quietMs);
+  }
+
+  /** Something the test holds back until `release`. The test's end lets go of it too: after a failure the clean-up would wait behind it. */
+  function createHold(): { held: Promise<void>; release: () => void } {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    holdReleases.add(release);
+    return { held, release };
   }
 
   /** The bot's adapter; one that a later one replaced (the bot restarted) records nothing more. */
@@ -124,15 +140,21 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
   });
 
   afterEach(async () => {
-    for (const created of adapters) {
-      await created.stopSessionAndWait(key);
-      await created.stopSessionAndWait(otherKey);
-    }
-    adapters.splice(0, adapters.length, adapter);
+    for (const release of holdReleases) release();
+    holdReleases.clear();
+    // First of all a bot for the next test: one whose conversation does not end would hold that test up as well.
+    const used = adapters.splice(0);
+    adapter = createAdapter();
     topics.clear();
     respond = null;
+    for (const created of used) {
+      await created.stopSessionAndWait(key);
+      await created.stopSessionAndWait(otherKey);
+      // What it still asks by itself would go on for minutes once the server is gone.
+      created['server'].close();
+    }
     server.model.releaseHanging();
-  });
+  }, { timeout: cleanupTimeoutMs });
 
   after(async () => {
     await server?.stop();
@@ -277,10 +299,7 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     server.model.enqueue({ kind: 'hang', text: 'partial words ' });
     adapter.sendInput(key, 'hang');
     await waitUntil(() => texts().length > 0, 'the first words');
-    let releaseRead = () => {};
-    const held = new Promise<void>((resolve) => {
-      releaseRead = resolve;
-    });
+    const { held, release: releaseRead } = createHold();
     const { listInbox } = OpenCodeV2Client.prototype;
     const inboxReads = context.mock.method(OpenCodeV2Client.prototype, 'listInbox', async function readHeld(this: OpenCodeV2Client, sessionId: string) {
       await held;
@@ -370,19 +389,15 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     }
   }
 
-  /** The bot cannot reach the server again, once its stream drops, until the returned function is called. */
-  function holdReconnect(context: TestContext): () => void {
-    let release = () => {};
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+  /** The bot's stream drops, and the bot cannot reach the server again until `held` is over. */
+  function dropStream(context: TestContext, held: Promise<void>): void {
     const botServer = adapter['server'];
     const ensure = botServer.ensure.bind(botServer);
     context.mock.method(botServer, 'ensure', async () => {
       await held;
       return ensure();
     });
-    return release;
+    adapter['eventStream']?.['controller']?.abort();
   }
 
   test('an answer written while the stream was down is posted when it is back, once', async (context) => {
@@ -391,8 +406,8 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     const callsBefore = primaryCalls().length;
     adapter.sendInput(key, 'while you are away');
     await waitUntil(() => primaryCalls().length > callsBefore, 'the model is asked');
-    const release = holdReconnect(context);
-    adapter['eventStream']?.['controller']?.abort();
+    const { held, release } = createHold();
+    dropStream(context, held);
     await waitForIdleServer();
     assert.deepEqual(texts(), []);
     release();
@@ -421,22 +436,20 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
     test(`the stream drops ${moment}: the message runs once and is answered once`, async (context) => {
       await start();
       const heard: string[] = [];
-      let release = () => {};
+      const { held, release } = createHold();
+      let isCut = false;
       const drop = () => {
-        release = holdReconnect(context);
-        adapter['eventStream']?.['controller']?.abort();
+        isCut = true;
+        dropStream(context, held);
       };
       const handleEvent = adapter['handleEvent'].bind(adapter);
-      context.after(() => {
-        adapter['handleEvent'] = handleEvent;
-      });
       adapter['handleEvent'] = (event) => {
         const { type } = Object(event);
+        if (type === 'server.connected') isCut = false;
         // The cut comes right ahead of the frame that says so.
-        if (moment === 'as it is handed to the model' && type === 'session.inbox.delivered') {
-          drop();
-          return;
-        }
+        if (moment === 'as it is handed to the model' && type === 'session.inbox.delivered') drop();
+        // Frames that came in one piece with that one are handed on even now; a stream that was cut there brings none of them.
+        if (isCut) return;
         heard.push(type);
         handleEvent(event);
       };
@@ -448,16 +461,17 @@ describe('turns of the OpenCode 2 backend on the real binary', { skip: binary.sk
       server.model.enqueue({ kind: 'hang', text: 'heard you' });
       const callsBefore = primaryCalls().length;
       adapter.sendInput(key, 'through the gap');
-      await waitUntil(() => server.model.hangingCount() === 1, 'the message is on the model');
-      assert.equal(adapter['eventStream']?.['isConnected'], false, 'precondition: the stream is still down');
+      await waitUntil(() => server.model.hangingCount() === 1, 'the message is on the model', shortStepTimeoutMs);
+      // The bot may hear that a message is handed over only after the model was called.
+      await waitUntil(() => adapter['eventStream']?.['isConnected'] === false, 'precondition: the stream is down', shortStepTimeoutMs);
       assert.deepEqual(heard.filter((type) => type === 'session.inbox.delivered'), [], 'precondition: the bot did not hear that it was handed over');
       assert.equal(heard.includes('session.inbox.enqueued'), moment === 'as it is handed to the model', 'precondition: when the stream dropped');
 
       release();
-      await waitUntil(() => heard.filter((type) => type === 'server.connected').length > 0, 'the stream is back');
+      await waitUntil(() => heard.includes('server.connected'), 'the stream is back', shortStepTimeoutMs);
       server.model.releaseHanging();
-      await waitUntil(() => texts().includes('heard you'), 'the answer');
-      await waitForTurnEnd();
+      await waitUntil(() => texts().includes('heard you'), 'the answer', shortStepTimeoutMs);
+      await waitForTurnEnd(key, shortStepTimeoutMs);
       assert.equal(primaryCalls().length - callsBefore, 1);
       assert.equal(countInCall(primaryCalls().at(-1), 'through the gap'), 1);
       assert.deepEqual(texts(), ['heard you']);

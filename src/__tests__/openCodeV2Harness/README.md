@@ -65,3 +65,7 @@ No second harness: a piece of work that needs more extends this one.
 - The harness never repeats a request: a connection error does not say whether the server took it. A test that wants a retry (a
   lost answer, the same message id) sends it itself.
 - Waits are generous (minutes): a turn on a loaded box takes tens of seconds; a wait names what it waited for when it fails.
+- The server calls the model and tells the bot about it on two connections, and either may land first (the model's was ahead by
+  1–13 ms in 19 of 20 runs): wait for what the bot must have heard, never take the model call as proof of it.
+- What a test holds back (a reconnect, a read) is let go at the start of its clean-up, and the clean-up has a time limit: ending a
+  conversation waits for the server, so a hold left by a failed test would take the suite's whole time.
