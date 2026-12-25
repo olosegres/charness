@@ -12,6 +12,7 @@ import {
   getThinkingEventAction,
   getThinkingAnswerStartAction,
   getThinkingQueueWithFrame,
+  getThinkingQueueAfterClear,
   formatThinkingDurationSeconds,
   parseThinkingDurationSeconds,
 } from '../utils/thinkingRender';
@@ -83,6 +84,26 @@ describe('getThinkingQueueWithFrame — what waits while a send is on its way', 
   it('a next thought never replaces what the topic keeps of the one before', () => {
     assert.deepEqual(getThinkingQueueWithFrame([final('first')], live('second')), [final('first'), live('second')]);
     assert.deepEqual(getThinkingQueueWithFrame([final('first'), live('second')], final('second')), [final('first'), final('second')]);
+  });
+});
+
+describe('getThinkingQueueAfterClear — the thinking message is taken down while frames wait', () => {
+  const live = (frame: string) => ({ frame, isFinal: false });
+  const final = (frame: string) => ({ frame, isFinal: true });
+
+  it('a thought that still runs goes, with what waits of it', () => {
+    assert.deepEqual(getThinkingQueueAfterClear(null, []), { waiting: [], isMessageKept: false });
+    assert.deepEqual(getThinkingQueueAfterClear(live('a'), [live('ab')]), { waiting: [], isMessageKept: false });
+  });
+
+  it('a thought that ended stays, whether its last frame waits or is on its way', () => {
+    assert.deepEqual(getThinkingQueueAfterClear(live('a'), [final('ab')]), { waiting: [final('ab')], isMessageKept: true });
+    assert.deepEqual(getThinkingQueueAfterClear(final('ab'), []), { waiting: [], isMessageKept: true });
+  });
+
+  it('the next thought behind it goes without having been shown', () => {
+    assert.deepEqual(getThinkingQueueAfterClear(live('a'), [final('ab'), live('second')]), { waiting: [final('ab')], isMessageKept: true });
+    assert.deepEqual(getThinkingQueueAfterClear(final('ab'), [live('second')]), { waiting: [], isMessageKept: true });
   });
 });
 

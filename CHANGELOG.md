@@ -6,6 +6,8 @@
 
 **With `/thinking full`, a thought the agent has finished no longer looks as if it were still going on.** Its message kept the «•••» heading for good. The heading now changes to «💭 thought for 12s» when the thought ends, and the full text stays under it.
 
+**On Claude per turn, a thought you chose to keep no longer disappears when the agent's process stops after its answer.** With `/thinking short` or `full`, the message could be deleted when Telegram was slow to take its last change. The same went for `/quit`, `/new` and an error at that moment, on every agent.
+
 **On Claude the seconds in «💭 thought for 12s» no longer include the tools the agent ran after the thought.** A short thought before a ten-minute build read as ten minutes of thinking. With `/thinking short` or `full`, each thought before a tool is now a message of its own, as on OpenCode.
 
 **On Claude the sub-agent line now says what the sub-agent is doing.** It read «🤖 sub-agent: sub-agent»; now it shows the task's name from the start, for example «🤖 sub-agent: Count the files · 0:14», as on OpenCode. When several run at once, it names the one that has run longest, moves on to the next when that one is done, and goes when the last one ends. A sub-agent that works in the background keeps its line after the agent has written to you; before, the line went with the agent's turn and you could not see that anything was still running.

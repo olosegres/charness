@@ -361,6 +361,7 @@ import {
   getThinkingEventAction,
   getThinkingAnswerStartAction,
   getThinkingQueueWithFrame,
+  getThinkingQueueAfterClear,
   type ThinkingQueueFrame,
   formatThinkingDurationSeconds,
 } from './utils/thinkingRender';
@@ -1873,21 +1874,23 @@ interface ThreadMessageState {
    * {@link statusMessageId} so the live "☁️ thinking …" indicator can persist
    * across tool-status churn. Lifecycle per the thinking
    * {@link DisplayVerbosityMode}: edited live while reasoning, then (per mode)
-   * collapsed to "💭 thought for {N}s", left as-is, or deleted when the answer
-   * starts. `null` = no thinking message. The accumulated reasoning text
+   * collapsed to "💭 thought for {N}s", kept whole under that line, or deleted when
+   * the answer starts or the turn ends. `null` = no thinking message. The accumulated reasoning text
    * mirrors what the adapter sent, so a `full`-mode live frame can re-render
    * the full body on each edit.
    */
   thinkingMessageId: number | null;
   /**
    * Monotonic generation for the thinking-message lifecycle, bumped on every
-   * {@link clearThinkingMessage} (session end / question takeover). A create in
+   * {@link clearThinkingMessage} that takes a running thought down (session end,
+   * a stopped process, an error; where the mode keeps no thought, also an answer
+   * text, a question and the turn's end). A create in
    * flight captures it before its `await` and re-checks after: a clear that
    * lands mid-create bumps the generation, so the just-created message is
    * DELETED instead of resurrecting `thinkingMessageId` as an orphan under the
    * "session ended" / question UI. (Mirror of {@link statusFrameGeneration} —
-   * the persist path `finishThinkingMessage` does NOT bump it, so a normal
-   * collapse/keep leaves the message in the chat.)
+   * the persist path `finishThinkingMessage` does NOT bump it, nor does a clear
+   * while a thought's last frame is still to be sent: what the mode keeps stays.)
    */
   thinkingFrameGeneration: number;
   /**
@@ -2082,6 +2085,8 @@ interface StatusCoalesceState {
 interface ThinkingCoalesceState {
   /** Frames not yet sent, oldest first: what the topic keeps of thoughts that ended, then at most one live frame of the running one. */
   pending: ThinkingQueueFrame<AgentFrame>[];
+  /** The frame on its way to Telegram now (its turn in the send queue included). */
+  sending: ThinkingQueueFrame<AgentFrame> | null;
   /** A `flushThinkingCoalescer` loop is currently running. */
   inFlight: boolean;
   /** Last frame that actually reached Telegram — skip an identical re-send. */
@@ -3831,7 +3836,7 @@ function getThinkingCoalesceState(key: SessionKey): ThinkingCoalesceState {
   const k = keyToString(key);
   let s = thinkingCoalescers.get(k);
   if (!s) {
-    s = { pending: [], inFlight: false, lastSentHtml: null };
+    s = { pending: [], sending: null, inFlight: false, lastSentHtml: null };
     thinkingCoalescers.set(k, s);
   }
   return s;
@@ -3841,7 +3846,9 @@ function getThinkingCoalesceState(key: SessionKey): ThinkingCoalesceState {
  * @description Tear down a thread's thinking message + coalescer. Called on
  * every session-end / takeover path (close, stop, error) so a live
  * "☁️ thinking …" frame never lingers after the reasoning it described is gone
- * (mirrors `deleteStatusMessage` for the dedicated thinking id). Best-effort:
+ * (mirrors `deleteStatusMessage` for the dedicated thinking id). A thought that
+ * ended and that the mode keeps is no live frame: while its last edit waits for its
+ * turn in the send queue its message is still the tracked one, and it stays. Best-effort:
  * the delete is fire-and-forget; the in-memory id/coalescer are cleared
  * synchronously so a racing emit can't resurrect a stale frame.
  */
@@ -3849,7 +3856,9 @@ function clearThinkingMessage(key: SessionKey): void {
   const s = getThreadMessageState(key);
   const coalescer = thinkingCoalescers.get(keyToString(key));
   if (coalescer) {
-    coalescer.pending = [];
+    const { waiting, isMessageKept } = getThinkingQueueAfterClear(coalescer.sending, coalescer.pending);
+    coalescer.pending = waiting;
+    if (isMessageKept) return;
     coalescer.lastSentHtml = null;
   }
   // Bump UNCONDITIONALLY (even with no id tracked): a `sendThinkingFrame` create
@@ -16572,6 +16581,7 @@ async function flushThinkingCoalescer(key: SessionKey): Promise<void> {
   c.inFlight = true;
   try {
     for (let next = c.pending.shift(); next !== undefined; next = c.pending.shift()) {
+      c.sending = next;
       if (next.frame.html !== c.lastSentHtml) {
         const sent = await sendThinkingFrame(key, next.frame);
         if (sent) c.lastSentHtml = next.frame.html;
@@ -16579,6 +16589,7 @@ async function flushThinkingCoalescer(key: SessionKey): Promise<void> {
       if (next.isFinal) finishThinkingMessage(key);
     }
   } finally {
+    c.sending = null;
     c.inFlight = false;
   }
 }

@@ -90,6 +90,23 @@ export function getThinkingQueueWithFrame<Frame>(waiting: readonly ThinkingQueue
   return [...(isLiveFrameWaiting ? waiting.slice(0, -1) : waiting), next];
 }
 
+export interface ThinkingQueueClear<Frame> {
+  /** What still goes out. */
+  waiting: ThinkingQueueFrame<Frame>[];
+  /** The message is one of a thought that ended: it stays, and the frames above settle it. */
+  isMessageKept: boolean;
+}
+
+/**
+ * @description What is left to send when the thinking message is taken down (the process stopped, the session closed, an error): a thought
+ * that still runs goes with all that waits of it. One that ended while its last frame is being sent (`sending`) or waits is already the
+ * topic's: only the live frames of a thought after it go.
+ */
+export function getThinkingQueueAfterClear<Frame>(sending: ThinkingQueueFrame<Frame> | null, waiting: readonly ThinkingQueueFrame<Frame>[]): ThinkingQueueClear<Frame> {
+  const lastFinalIndex = waiting.map((queued) => queued.isFinal).lastIndexOf(true);
+  return { waiting: waiting.slice(0, lastFinalIndex + 1), isMessageKept: lastFinalIndex >= 0 || sending?.isFinal === true };
+}
+
 /**
  * @description Decide what the bot does to the thinking message when the real
  * answer starts (first `output` of the response). Only `minimal` removes it;

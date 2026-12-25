@@ -27,6 +27,8 @@
  *   → a turn that thinks and asks at once: no «•••» line ever appears under the question; the «thought for» line the settings keep stands
  *     above it and outlives it
  *   → a turn that thinks twice under `/thinking full`: both thoughts stay, neither headed by the «•••» of work in progress
+ *   → on Claude per turn, whose process stops right after the turn, a thought kept by `/thinking full` or `short` while Telegram is slow
+ *     to take its message or its last edit: it stays, headed by its seconds
  *
  * The reminder is read where the agent reads it: the fake's log of the prompts it was written. Nothing leaves the machine.
  * The branches the flow cannot reach — an interrupted or failed turn, a message that opened the turn instead of joining it, the OpenCode
@@ -383,4 +385,40 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
     for (const message of shownThoughts) assert.match(message.text.split('\n')[0], thoughtForLineRe);
     await topic.sendAndAwaitReply('/thinking minimal', '✅ Thinking mode: minimal');
   });
+
+  /** How many times the topic's process was stopped with its conversation kept (Claude per turn does it after every turn). */
+  function countStops(): number {
+    return getCharness().output.split('\n').filter((line) => line.includes(`[ClaudeJson] session ${topicKey} suspended`)).length;
+  }
+
+  const keptThought = 'It is sent, so nothing is left.';
+  const slowSends: ReadonlyArray<{ mode: string; label: string; slow: string; method: string; checkIsSlow: (text: string) => boolean; keptLines: string[] }> = [
+    { mode: 'full', label: 'STEP-14', slow: 'message', method: 'sendMessage', checkIsSlow: (text) => text.startsWith(thinkingLine), keptLines: ['', keptThought] },
+    { mode: 'full', label: 'STEP-15', slow: 'last edit', method: 'editMessageText', checkIsSlow: (text) => thoughtForLineRe.test(text.split('\n')[0]), keptLines: ['', keptThought] },
+    { mode: 'short', label: 'STEP-16', slow: 'message', method: 'sendMessage', checkIsSlow: (text) => text === thinkingLine, keptLines: [] },
+    { mode: 'short', label: 'STEP-17', slow: 'last edit', method: 'editMessageText', checkIsSlow: (text) => thoughtForLineRe.test(text), keptLines: [] },
+  ];
+  for (const { mode, label, slow, method, checkIsSlow, keptLines } of slowSends) {
+    it(`Claude per turn, /thinking ${mode}: a thought whose ${slow} is still on its way when the process stops stays in the topic`, async () => {
+      if (label === slowSends[0].label) await topic.sendAndAwaitReply('/claude_mode perturn', 'same conversation resumed');
+      const settingsReply = await topic.sendAndAwaitReply(`/thinking ${mode}`, `✅ Thinking mode: ${mode}`);
+      const stopsBefore = countStops();
+      let release: () => void = () => {};
+      fakeTelegram.holdNextResponse(method, new Promise<void>((resolve) => { release = resolve; }), (payload) => typeof payload.text === 'string' && checkIsSlow(payload.text));
+      startStepsTurn(label, [{ messages: ['The note.'] }, { thinking: keptThought }, { pauseMs: textPartsGapMs }, { text: answeredViaMcpFinalText }]);
+      const thought = await topic.waitForMessage('the thinking line', (message) => message.message_id > settingsReply.message_id && message.text.startsWith(thinkingLine));
+      try {
+        await getCharness().waitFor(`the process to stop after the ${label} turn`, replyTimeoutMs, () => countStops() > stopsBefore);
+      } finally {
+        release();
+      }
+      // The next reply lands after anything the stop still had to delete.
+      await topic.sendAndAwaitReply(`${label}9 a plain message`, `Working on ${label}9.`);
+      const keptMessage = topic.listMessages().find((message) => message.message_id === thought.message_id);
+      assert.ok(keptMessage, 'the thought is still there');
+      const [header, ...lines] = keptMessage.text.split('\n');
+      assert.match(header, thoughtForLineRe);
+      assert.deepEqual(lines, keptLines);
+    });
+  }
 });
