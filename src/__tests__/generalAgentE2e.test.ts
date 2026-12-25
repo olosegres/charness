@@ -337,8 +337,10 @@ describe('General talks to an agent in the root folder, end to end: built charne
     assert.deepEqual(getCharness().output.match(/thread not found/g), null, 'no send named General\'s thread id');
   });
 
-  it('a message in General reaches the agent in the root folder, and its answer comes back to General', async () => {
+  it('a message in General reaches the agent in the root folder: the typing sign shows in General, and the answer comes back there', async () => {
+    const typingSignsBefore = fakeTelegram.countTypingSigns(generalTopicThreadId);
     await sendAndAwaitTurn('GEN-1', '[fake:answer] list the projects');
+    assert.ok(fakeTelegram.countTypingSigns(generalTopicThreadId) > typingSignsBefore, 'General shows that the agent works');
     const prompt = await waitForPrompt('GEN-1');
     assert.ok(prompt.text.includes('topic: "General"'), prompt.text);
     assert.ok(prompt.text.includes('folder: work (the root folder:'), prompt.text);
@@ -524,7 +526,9 @@ describe('General talks to an agent in the root folder, end to end: built charne
     await sendPrivateAndAwait('/claude', `ready in ${rootLabel}`);
     const banner = await waitForPrivateMessage('the status line in the private chat', (message) => message.text.includes(rootLabel) && !message.text.includes('ready in') && !message.text.includes(noAgentText));
     await waitForPinned('the private chat\'s status line to be pinned', banner);
+    const typingSignsBefore = fakeTelegram.countPrivateTypingSigns(operator.id);
     await sendPrivateAndAwait('DM-1 [fake:answer] list the projects', 'Working on DM-1.');
+    assert.ok(fakeTelegram.countPrivateTypingSigns(operator.id) > typingSignsBefore, 'the private chat shows that the agent works');
     // A tap in the private chat whose update names no topic is not taken for the main thread's either.
     assert.equal(await deploy.tapInaccessibleAndAwaitAnswer(banner, `bind_${projectFolder}`), tooOldToast);
     await sendPrivateAndAwait('DM-2 [fake:answer] go on', 'Working on DM-2.');

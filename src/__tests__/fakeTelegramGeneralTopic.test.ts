@@ -1,7 +1,7 @@
 /**
  * @description How the fake Bot API treats a group's General topic, as the real server does: what arrives from it carries
  * neither `message_thread_id` nor `is_topic_message`, and a send that names the topic id 1 is refused («message thread not
- * found»), `sendChatAction` excepted. A fake that stamped and accepted the id hid a bot that sends it: the real server's
+ * found»). A typing action is the reverse: it is shown in General only when it names the id 1. A fake that stamped and accepted the id hid a bot that sends it: the real server's
  * refusal reads to the bot as a deleted topic.
  */
 
@@ -89,15 +89,23 @@ describe('the fake Bot API\'s General topic', () => {
     assert.equal(update.message?.is_topic_message, true);
   });
 
-  it('refuses a send that names General by its id and posts nothing, but accepts a typing action there', async () => {
+  it('refuses a send that names General by its id and posts nothing', async () => {
     const before = fakeTelegram.listBotMessages(generalTopicThreadId).length;
     const refused = await callApi('sendMessage', { chat_id: group.id, text: 'to General by id', message_thread_id: generalTopicThreadId });
-    const typing = await callApi('sendChatAction', { chat_id: group.id, action: 'typing', message_thread_id: generalTopicThreadId });
 
     assert.equal(refused.ok, false);
     assert.equal(refused.description, 'Bad Request: message thread not found');
-    assert.equal(typing.ok, true);
     assert.equal(fakeTelegram.listBotMessages(generalTopicThreadId).length, before);
+  });
+
+  it('shows a typing action in General only when it names the id 1, and one that names no topic in no topic', async () => {
+    const unaddressed = await callApi('sendChatAction', { chat_id: group.id, action: 'typing' });
+    assert.equal(unaddressed.ok, true);
+    assert.deepEqual([fakeTelegram.countTypingSigns(generalTopicThreadId), fakeTelegram.countTypingSigns(topicThreadId)], [0, 0]);
+
+    const inGeneral = await callApi('sendChatAction', { chat_id: group.id, action: 'typing', message_thread_id: generalTopicThreadId });
+    assert.equal(inGeneral.ok, true);
+    assert.deepEqual([fakeTelegram.countTypingSigns(generalTopicThreadId), fakeTelegram.countTypingSigns(topicThreadId)], [1, 0]);
   });
 
   it('puts a send without a thread id in General and answers it without topic fields', async () => {

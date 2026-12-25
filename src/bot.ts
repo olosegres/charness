@@ -5308,8 +5308,9 @@ async function sendThreadTypingIndicator(key: SessionKey): Promise<void> {
       bot.telegram.sendChatAction(
         getTelegramChatId(key),
         'typing',
-        // Omit thread_id for General; see buildSendExtra docs.
-        checkIsGeneral(key) ? undefined : { message_thread_id: getTelegramThreadId(key) },
+        // General is named here, unlike in a send (`buildSendExtra`): Telegram accepts its id 1 for a chat action, and an action
+        // that names no topic is shown in none. A private chat has no topics to name.
+        checkIsPrivateChatMainKey(key) ? undefined : { message_thread_id: getTelegramThreadId(key) },
       ),
     );
   } catch (e) {

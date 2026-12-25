@@ -37,7 +37,8 @@ import type { InlineKeyboardButton } from 'telegraf/typings/core/types/typegram'
 /**
  * The forum's General topic, by the id the fake files its messages under. On the wire General has NO id: a message in it
  * carries neither `message_thread_id` nor `is_topic_message` ({@link getWireMessage}), and a bot send that names the id 1
- * is refused («message thread not found», `sendChatAction` excepted), so a send addresses General by leaving the id out.
+ * is refused («message thread not found»), so a send addresses General by leaving the id out. `sendChatAction` is the other way
+ * round: it accepts the id 1, and only then is the typing sign shown in General ({@link FakeTelegram.countTypingSigns}).
  */
 export const generalTopicThreadId = 1;
 
@@ -749,6 +750,19 @@ export class FakeTelegram {
     const message = this.storeMessage(threadId, text, this.options.botUser);
     this.pinnedMessageIds.add(message.message_id);
     return message.message_id;
+  }
+
+  /**
+   * @description How many typing signs a person who has topic `threadId` open was shown. As measured on the real server: a chat
+   * action that names no topic belongs to the group as a whole and is shown in no topic, General included; the id 1 is General's.
+   */
+  countTypingSigns(threadId: number): number {
+    return this.listCalls('sendChatAction').filter(({ payload }) => Number(payload.chat_id) === this.options.group.id && Number(payload.message_thread_id) === threadId).length;
+  }
+
+  /** @description How many typing signs the private chat with `userId` was shown: it has no topics, so the action names none. */
+  countPrivateTypingSigns(userId: number): number {
+    return this.listCalls('sendChatAction').filter(({ payload }) => Number(payload.chat_id) === userId && payload.message_thread_id === undefined).length;
   }
 
   /** @description The calls of one method, in order. */
