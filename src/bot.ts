@@ -9610,8 +9610,8 @@ async function handleAgentStart(
   ending?: ConversationEnding,
 ): Promise<void> {
   const text = startText?.text;
-  // Refuse to start an agent without a binding: starting without one would silently launch against WORK_ROOT,
-  // which is almost never wanted (plan §11 Этап 4).
+  // Refuse to start an agent in a topic without a folder: it must not fall into WORK_ROOT silently. That folder is General's
+  // default and any topic's by choice (`getTopicFolder`).
   if (!getTopicFolder(key)) {
     await replyToThread(key, t('thread.no_binding'), buildFolderPicker(key));
     return;
@@ -12864,7 +12864,7 @@ const sessionButtonTitleMaxLength = 40;
  * Lists resumable sessions for the thread's bound folder as BOTH numbered
  * text and tappable inline buttons, then arms session-pick mode so a bare
  * digit reply resumes the matching session. Guards mirror the `resume_<idx>`
- * button: topical-thread-only + binding required. Reused by the `/sessions`
+ * button: a folder is required (General has the root one). Reused by the `/sessions`
  * and `/resume` commands and the `open_sessions` inline button so the picker
  * source stays single-sourced.
  */
@@ -12874,7 +12874,7 @@ async function handleSessionsList(key: SessionKey): Promise<void> {
     return;
   }
 
-  // Guarded by the `!state.getBinding` early-return above, so workDir is
+  // Guarded by the `!getTopicFolder` early-return above, so workDir is
   // non-null here; the explicit check keeps the no-fallback contract honest.
   const workDirDecision = getWorkDirStartDecision(key);
   if (!workDirDecision.ok) {
@@ -15542,7 +15542,7 @@ bot.action(/^agent_(.+)$/, async (ctx) => {
     try {
       await ctx.answerCbQuery(t('cb.agent_switched', { label: adapter.label }));
       // One-tap start: switch + start the agent (was select-only — the user then
-      // had to type /claude). `handleAgentStart` owns the General / binding /
+      // had to type /claude). `handleAgentStart` owns the folder and
       // already-active guards and the self-greeting ready-text suppression, and
       // `switchThreadAdapter` inside it persists the adapter choice.
       await handleAgentStart(key, adapterName, undefined, ending);

@@ -252,7 +252,7 @@ export function resolveThreadKeyForMode(
 /**
  * @description Convenience: is this the General topic? Used by command
  * handlers that have different semantics in General vs. a thematic topic
- * (e.g. `/ls` is General-only, `/bind` is topic-only).
+ * (e.g. `/quitall` is General-only, and General without a binding works in the root folder).
  *
  * Mode-aware: the supergroup surface marks General with `1`, the DM surface
  * with `0` (no `message_thread_id`). Pass the active {@link ChatMode} so the
