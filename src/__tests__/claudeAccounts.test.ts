@@ -206,6 +206,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
         openCodeMoves.push({ key, profileId: profile?.id });
         return `moved to ${profile?.label ?? 'the store login'}`;
       },
+      followGeneralOpenCode: async () => {},
       applyAutoSwitch: async (key, isGeneral, enabled) => {
         if (isGeneral) await harness.state.setClaudeAutoSwitchOnLimitGlobalDefault(enabled);
         else await harness.state.setClaudeAutoSwitchOnLimitOverride(key, enabled);
@@ -236,6 +237,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
       String(/^acct_(?:addchatgpt|chatgpt_(?:use|login)_[a-z0-9_-]+|chatgpt_default|dc_\d{1,2}|dcok_\d{1,2}|dcre_\d{1,2}|ocuse_\d{1,2}|ocadd|renmenu|login_menu|rm_menu)$/),
       String(/^acct_use_([a-z0-9][a-z0-9_-]{0,31})$/),
       'acct_follow',
+      'acct_followoc',
       String(/^acct_oc_(\d{1,9})_(\d{1,3})$/),
       'acct_mgl',
       String(/^acct_mg_([a-z0-9][a-z0-9_-]{0,31})$/),
@@ -945,7 +947,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
       isGeneralTopic = true;
       operatorSwitches.length = 0;
       await harness.runCommand('accounts', 'use openai/gpt-5');
-      assert.equal(harness.replies.at(-1)?.text, 'An OpenCode model is picked inside a topic.');
+      assert.equal(harness.replies.at(-1)?.text, 'OpenCode for all topics is chosen in /limits.');
       assert.deepEqual(operatorSwitches, []);
     } finally {
       isGeneralTopic = false;

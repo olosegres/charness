@@ -49,7 +49,7 @@ const openCodeAdapterLabel = 'OpenCode';
 
 /** The numbered-pick affordance is state of a module instance: fresh per-thread sets, no port beyond them is reached. */
 const { applyModelPagePickArming, checkIsNumberedModelPickArmed, getNumberedModelPick } = createModelProviders({
-  getTopicWorkDir: () => undefined,
+  keepOpenCodeChoice: async () => {}, followGeneralOpenCode: async () => {}, forgetOpenCodeStoreLogin: async () => {}, adoptInheritedOpenCode: async () => {}, checkHasOpenCodeAccount: async () => false, getTopicWorkDir: () => undefined,
   ...createInertBotCore(),
   awaitingModelSelection: new Set(),
   awaitingSessionSelection: new Set(),

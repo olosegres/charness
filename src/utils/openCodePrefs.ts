@@ -28,15 +28,27 @@ import { openCodeModelPrefsFileName } from '../topicChoices';
  */
 const modelStateFile = path.join(resolveDataDir(), openCodeModelPrefsFileName);
 
+/** The model a topic with no record of its own takes: its choice, else General's (`bot.ts` registers the reader). */
+let readInheritedModel: ((key: SessionKey) => string | null) | null = null;
+
+export function registerInheritedOpenCodeModelReader(reader: (key: SessionKey) => string | null): void {
+  readInheritedModel = reader;
+}
+
+/** The model the topic runs, else the one it would: the recorded one, else the one it takes from its choice or General. */
 export function loadSavedModel(key: SessionKey): { providerID: string; modelID: string } | null {
+  const label = loadRecordedModel(key) ?? readInheritedModel?.(key) ?? null;
+  const idx = label?.indexOf('/') ?? -1;
+  return label !== null && idx > 0 ? { providerID: label.slice(0, idx), modelID: label.slice(idx + 1) } : null;
+}
+
+/** The `provider/model` recorded for the topic itself, or `null`. */
+export function loadRecordedModel(key: SessionKey): string | null {
   try {
     if (!fs.existsSync(modelStateFile)) return null;
     const data = JSON.parse(fs.readFileSync(modelStateFile, 'utf-8'));
     const saved = data[keyToString(key)] as string | undefined;
-    if (!saved) return null;
-    const idx = saved.indexOf('/');
-    if (idx <= 0) return null;
-    return { providerID: saved.slice(0, idx), modelID: saved.slice(idx + 1) };
+    return saved || null;
   } catch (e) {
     // Audit S15: surface and archive a corrupt prefs file so the next
     // save can start clean; previous silent return left users wondering
@@ -63,6 +75,19 @@ export function listSavedOpenCodeModelPicks(): Array<{ keyString: string; label:
     return Object.entries(data).flatMap(([keyString, label]) => (keyString.includes(':') && typeof label === 'string' && label.indexOf('/') > 0 ? [{ keyString, label }] : []));
   } catch {
     return [];
+  }
+}
+
+export function clearModelPref(key: SessionKey): void {
+  try {
+    if (!fs.existsSync(modelStateFile)) return;
+    const data = JSON.parse(fs.readFileSync(modelStateFile, 'utf-8'));
+    if (!(keyToString(key) in data)) return;
+    delete data[keyToString(key)];
+    if (!checkMayWriteAt(modelStateFile)) return;
+    dataDirFs.writeFileSync(modelStateFile, JSON.stringify(data, null, 2));
+  } catch (e) {
+    console.error(`[OpenCode] Failed to clear model pref:`, e instanceof Error ? e.message : e);
   }
 }
 

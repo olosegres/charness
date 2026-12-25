@@ -50,7 +50,7 @@ test('a technical prompt is routed as one after the wait, and the reminder that 
   const body = getFunctionBody('forwardPromptToAgent');
   const route = body.slice(body.indexOf('await deliverLatePrompt({'));
   assert.match(route, /isTechnical: isTechnicalPrompt,/, 'the routing knows the prompt is technical (no buffer, no wake, no report)');
-  assert.match(route, /checkIsSessionActive: \(\) => checkIsAcceptingInput\(key\) && !\(isTechnicalPrompt && \(adapter\.checkIsBusy\?\.\(key\) \?\? false\)\),/, 'and wants a session that takes input and is idle (review 25 nit 7)');
+  assert.match(route, /checkIsSessionActive: \(\) => checkIsTakingPrompts\(key\) && !\(isTechnicalPrompt && \(adapter\.checkIsBusy\?\.\(key\) \?\? false\)\),/, 'and wants a session that takes input and is idle (review 25 nit 7)');
   const reminder = getFunctionBody('postTodoReminder');
   assert.match(reminder, /!== 'forwarded'/, 'the reminder reads the outcome: whatever is not in the session was not posted');
   assert.match(reminder, /return isPosted && !isDropped;/, 'a dropped reminder is not posted');

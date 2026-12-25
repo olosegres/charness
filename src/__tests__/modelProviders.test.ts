@@ -5,7 +5,7 @@
  * recording topic sends). The thread runs the default Claude backend, whose model list needs no process.
  * Pinned:
  *
- *   • WIRING — the commands and the fifteen buttons the module registers, in order;
+ *   • WIRING — the commands and the sixteen buttons the module registers, in order;
  *   • the picker and its per-thread state, which the bot also reads (the numbered-pick arming) and clears
  *     (teardown) — owned by the bot and passed in;
  *   • the provider-credential flow's guards: a key that cannot be real is never taken for a secret, and
@@ -31,7 +31,7 @@ import { getAdapter, getThreadAdapter, setThreadAdapter } from '../adapters/crea
 import { createOpenCodeProfile, removeOpenCodeProfile } from '../utils/openCodeProfiles';
 import { getOpenCodeAuthFilePath } from '../utils/openCodeAuthLogin';
 import { buildMessageSnapshotKey } from '../connectors/telegram/commands/callbackMessage';
-import { claudeJsonStreamAdapterName, terminalAdapterName } from '../adapters/adapterNames';
+import { claudeJsonStreamAdapterName, openCodeAdapterName, terminalAdapterName } from '../adapters/adapterNames';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { effortSameCallback } from '../utils/effortPickerPlan';
 import type { OpenCodeAuthMethod } from '../utils/openCodeAuthLogin';
@@ -53,6 +53,7 @@ const expectedActionPatterns = [
   String(modelPickCallbackRe),
   '/^mdall_(.+)$/',
   'mdsame',
+  'mdsameoc',
   recentModelsOpenCallback,
   String(recentModelPickCallbackRe),
   String(providerHideCallbackRe),
@@ -101,6 +102,10 @@ let whileTitleIsRead: (() => void) | null = null;
 let dataDir = '';
 /** What the limits-list port answers. */
 let isAccountMissingFromLimitsList = false;
+/** Whether the stand-in bot has an OpenCode account connected. */
+let hasOpenCodeAccount = false;
+/** What the module asked of the bot about OpenCode's account and model, in order. */
+const openCodeCalls: string[] = [];
 const disconnectProviderLists = new Map<string, string[]>();
 const signInRequests: SignInRequest[] = [];
 /** The two steps of ending the topic's other sign-ins, and whether the new key was awaited at each. */
@@ -130,6 +135,11 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     setInstanceDefaultEffortReader(createInstanceDefaultEffortReader(() => settingsPath, (line) => settingsLogLines.push(line)));
     modelProviders = createModelProviders({
       getTopicWorkDir: () => undefined,
+      adoptInheritedOpenCode: async () => { openCodeCalls.push('adopt'); },
+      keepOpenCodeChoice: async () => { openCodeCalls.push('keep'); },
+      followGeneralOpenCode: async () => { openCodeCalls.push('follow'); },
+      forgetOpenCodeStoreLogin: async (providerId) => { openCodeCalls.push(`forget ${providerId}`); },
+      checkHasOpenCodeAccount: async () => hasOpenCodeAccount,
       ...harness.core,
       awaitingModelSelection,
       awaitingSessionSelection,
@@ -168,7 +178,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     await harness.stop();
   });
 
-  it('registers /connect /disconnect /model /effort and its fifteen buttons, in the order the bot has always had', () => {
+  it('registers /connect /disconnect /model /effort and its sixteen buttons, in the order the bot has always had', () => {
     assert.deepEqual(harness.registeredCommandNames, expectedCommandNames);
     assert.deepEqual(harness.registeredActionPatterns, expectedActionPatterns);
   });
@@ -329,6 +339,53 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     await harness.tapButton(picker.messageId, 'mdall_fable');
     assert.equal(harness.state.getTopicDefaults().claudeModel, 'sonnet', 'only General sets the model for all topics');
     await harness.asGeneral(() => harness.state.setClaudeModelForAllTopics(harness.generalKey, null));
+  });
+
+  it('General\'s /model names OpenCode\'s account and model for all topics, only while an OpenCode account is connected', async () => {
+    const pickerText = async (): Promise<string> => {
+      await harness.asGeneral(() => harness.runCommand('model'));
+      return harness.replies.at(-1)?.text ?? '';
+    };
+    hasOpenCodeAccount = true;
+    try {
+      assert.match(await pickerText(), /\nClaude: decides itself\nOpenCode: not set\n/);
+      await harness.state.setOpenCodeForAllTopics(harness.generalKey, { model: 'openai/gpt-5.5' }, []);
+      assert.match(await pickerText(), /\nOpenCode: openai · gpt-5\.5 — \/limits\n/);
+    } finally {
+      hasOpenCodeAccount = false;
+      await harness.state.setOpenCodeForAllTopics(harness.generalKey, null, []);
+    }
+    assert.doesNotMatch(await pickerText(), /OpenCode/);
+  });
+
+  it('/model in an OpenCode topic: «As in General» returns account and model together, and a typed pick is the topic\'s own', async () => {
+    const adapter = getAdapter('opencode');
+    const { setModel, getAvailableModels, getCurrentModel } = adapter;
+    let running = 'openai/gpt-5';
+    adapter.setModel = async (_key, modelId) => { openCodeCalls.push(`set ${modelId}`); running = modelId; return null; };
+    adapter.getAvailableModels = async () => ['openai/gpt-5', 'openai/o3'];
+    adapter.getCurrentModel = () => running;
+    setThreadAdapter(harness.key, openCodeAdapterName);
+    openCodeCalls.length = 0;
+    try {
+      await harness.state.setOpenCodeForAllTopics(harness.generalKey, { model: 'openai/o3' }, []);
+      await harness.runCommand('model');
+      const picker = harness.replies.at(-1);
+      assert.equal(harness.getKeyboardLabels(picker).flat().at(-1), 'As in General (openai · o3)');
+      await harness.tapButton(picker!.messageId!, 'mdsameoc');
+      assert.deepEqual(openCodeCalls, ['follow']);
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'As in General');
+
+      openCodeCalls.length = 0;
+      await harness.runCommand('model', 'openai/o3');
+      assert.deepEqual(openCodeCalls, ['adopt', 'set openai/o3', 'keep'], 'what it took from General is recorded before the model changes');
+      await harness.runCommand('model');
+      assert.match(harness.replies.at(-1)?.text ?? '', /openai\/o3 — as in General/);
+    } finally {
+      Object.assign(adapter, { setModel, getAvailableModels, getCurrentModel });
+      setThreadAdapter(harness.key, claudeJsonStreamAdapterName);
+      await harness.state.setOpenCodeForAllTopics(harness.generalKey, null, []);
+    }
   });
 
   it('a name nothing would check is refused: an unknown one with no agent running, an OpenCode model typed in General', async () => {
@@ -708,8 +765,10 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       adapter.disconnectProvider = async () => ({ kind: 'stillActiveViaEnv' });
       await harness.runCommand('disconnect', 'openai');
       assert.equal(harness.replies.at(-1)?.text, '⚠️ The stored sign-in of «openai» (OpenAI) was removed, but it is still active: OpenCode enables it from an environment variable. Unset that variable and restart OpenCode to drop it, or hide it from the picker via /model.');
+      openCodeCalls.length = 0;
       adapter.disconnectProvider = async () => ({ kind: 'removed' });
       await harness.runCommand('disconnect', 'openai');
+      assert.deepEqual(openCodeCalls, ['forget openai'], 'only a removed sign-in takes the choices of it along');
       assert.equal(harness.replies.at(-1)?.text, '✅ «openai» (OpenAI) removed — its sign-in left OpenCode’s own store.');
       // A typed id that is no provider's has no account to name: it is quoted as typed.
       adapter.disconnectProvider = async () => ({ kind: 'invalidProvider' });

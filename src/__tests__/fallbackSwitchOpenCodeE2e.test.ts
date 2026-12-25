@@ -41,8 +41,8 @@
  *     model: ✖️ Cancel changes nothing, ✅ Continue resumes the PARKED OpenCode session on that model with the bridge;
  *   · the ✓ OpenCode row opens the model page of where the topic runs: a pick changes the model, same session, no question;
  *   · `/accounts` → another provider on an OpenCode topic switches the model at once, same session, no question;
- *   · the General board: a Claude row sets the instance default (the ✓ follows), an OpenCode row only says a model is picked
- *     inside a topic and changes nothing;
+ *   · the General board: a Claude row sets the instance default (the ✓ follows), an OpenCode row picks the model for all
+ *     topics — a topic waiting for a usage limit goes on with it at once — and «Not set» takes the pick back;
  *   · a ChatGPT subscription's usage (a snapshot seeded into `state.json`; the instance's `auth.json` holds no `oauth`
  *     record, so nothing ever reaches chatgpt.com) shows on both screens;
  *   · an idle Claude account whose last reading is frozen (stale, 100 %, its resets already passed — the bot could not
@@ -268,6 +268,11 @@ function getTopicKey(threadId: number): string {
 /** What `state.json` holds for the topic's agent (its backend and the session ids), once the bot has written it. */
 function readAgent(threadId: number): NonNullable<PersistedState['agents']>[string] | undefined {
   return readPersistedState(getLayout()).agents?.[getTopicKey(threadId)];
+}
+
+/** What a person chose in the topic itself; `undefined` for a topic that follows General. */
+function readChoices(threadId: number): NonNullable<PersistedState['topicChoices']>[string] | undefined {
+  return readPersistedState(getLayout()).topicChoices?.[getTopicKey(threadId)];
 }
 
 /** The operator's message that opens a request in the topic, labelled so its prompt is found in the agent's log. */
@@ -616,6 +621,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     assert.deepEqual(openCodeTopic.getKeyboardData(question), [], 'the keyboard is consumed');
     assert.equal(readAgent(openCodeToOpenCode.threadId)?.name, openCodeAdapterName);
     assert.equal(readPersistedState(getLayout()).claudeProfileOverrides?.[getTopicKey(openCodeToOpenCode.threadId)], undefined, 'no pick was recorded');
+    assert.equal(readChoices(openCodeToOpenCode.threadId)?.claudeAccount, undefined, 'the topic keeps following General');
     assert.equal(getSessionLaunches(getLayout()).length, launchesBefore, 'no Claude process was started');
 
     const staleAnswer = await openCodeTopic.tapAndAwaitAnswer(question, continueCallback);
@@ -664,6 +670,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
       return waitForSwitchQuestion(claudeTopic, askedAfter);
     };
 
+    const choiceBefore = readChoices(claudeToOpenCode.threadId)?.openCode;
     const first = await askToSwitch();
     assertSwitchQuestion(claudeTopic, first, `🔁 Switch this topic from Claude to OpenCode ${sameProviderOpenCodeModel}?`);
     assert.equal(readAgent(claudeToOpenCode.threadId)?.name, claudeJsonStreamAdapterName, 'nothing moved before the answer');
@@ -671,6 +678,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     await claudeTopic.waitForMessageText('the question to turn into the cancel line', first, (text) => text === '✖️ Cancelled — this topic stays on Claude.');
     assert.equal(readAgent(claudeToOpenCode.threadId)?.name, claudeJsonStreamAdapterName, 'still on Claude');
     assert.equal(fakeOpenCode.prompts.length, promptsBefore, 'nothing reached OpenCode');
+    assert.deepEqual(readChoices(claudeToOpenCode.threadId)?.openCode, choiceBefore, 'a cancelled question leaves no choice');
     await getCharness().waitFor('the board to come back after the question', replyTimeoutMs, () => claudeTopic.getKeyboardData(board.message).flat().includes(board.rowData('OpenCode · openai')));
 
     const second = await askToSwitch();
@@ -678,6 +686,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     await getCharness().waitFor('the backend to be OpenCode in state.json', agentStartTimeoutMs, () => readAgent(claudeToOpenCode.threadId)?.name === openCodeAdapterName);
     await claudeTopic.waitForMessageText('the question to turn into the outcome line', second, (text) => text === `🔁 Switched this topic to OpenCode ${sameProviderOpenCodeModel}.`);
     assert.equal(readAgent(claudeToOpenCode.threadId)?.opencodeSessionId, parkedOpenCodeSession, 'the SAME OpenCode session');
+    await getCharness().waitFor('the confirmed model to become the topic\'s own', replyTimeoutMs, () => readChoices(claudeToOpenCode.threadId)?.openCode?.model === sameProviderOpenCodeModel);
     await getCharness().waitFor('the bridge to reach the resumed OpenCode session', agentStartTimeoutMs, () => fakeOpenCode.prompts.length > promptsBefore);
     const bridge = fakeOpenCode.prompts.at(-1);
     assert.equal(bridge?.sessionId, parkedOpenCodeSession);
@@ -696,6 +705,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     const questionsBefore = claudeTopic.listMessages().filter(checkIsSwitchQuestion).length;
     const toast = await claudeTopic.tapAndAwaitAnswer(board.message, claudeTopic.getKeyboardData(board.message).flat()[0]);
     assert.match(toast, /openai\/gpt-5/, 'the pick is confirmed with the model');
+    await getCharness().waitFor('a pick by hand to become the topic\'s own', replyTimeoutMs, () => readChoices(claudeToOpenCode.threadId)?.openCode?.model === chainOpenCodeModel);
     assert.equal(claudeTopic.listMessages().filter(checkIsSwitchQuestion).length, questionsBefore, 'no question');
 
     const promptsBefore = fakeOpenCode.prompts.length;
@@ -862,9 +872,25 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     assert.deepEqual(stored?.buckets.map((bucket) => bucket.percent), [100, 100, 100]);
   });
 
-  it('the General board: a Claude row sets the instance default and the ✓ follows; an OpenCode row only says a model is picked inside a topic and changes nothing', async () => {
+  it('the General board: a Claude row sets the instance default and the ✓ follows; an OpenCode row picks the model for all topics, a topic waiting for a limit goes on with it at once, and «Not set» takes the pick back', async () => {
+    // C follows General on OpenCode; its model hits a limit and the list offers nothing else, so it waits.
+    await restartWithState((persisted) => {
+      persisted.fallbackChain = [{ backend: 'opencode', providerId: 'google', modelId: 'gemini-2.5-pro' }];
+      delete persisted.openCodeModelLimits;
+    });
+    const threadId = openCodeToOpenCode.threadId;
+    const sessionId = getOpenCodeSessionOf(openCodeToOpenCode.folder).id;
+    const sessionPrompts = () => fakeOpenCode.prompts.filter((prompt) => prompt.sessionId === sessionId);
+    ask(threadId, 'WAIT-GENERAL');
+    await getCharness().waitFor('the prompt to reach OpenCode', agentStartTimeoutMs, () => sessionPrompts().some((prompt) => prompt.text.includes('WAIT-GENERAL')));
+    fakeOpenCode.emitSessionBusy(sessionId);
+    fakeOpenCode.emitUsageLimit(sessionId, resetsAtIso);
+    fakeOpenCode.emitSessionIdle(sessionId);
+    await getCharness().waitFor('the usage-limit wait', replyTimeoutMs, () => readPersistedState(getLayout()).apiRetries?.[getTopicKey(threadId)]?.kind === 'usageLimit');
+    assert.equal(readChoices(threadId)?.openCode, undefined, 'the bot\'s own limit moves chose nothing for it');
+
     const board = await openLimitsBoard(fakeTelegram, general, generalTopicThreadId);
-    assert.match(board.message.text, /Defaults for all topics: 🔁 Auto switch: ON · ⏳ Wait for reset: ON — \/limits_autoswitch\n\nChoose the Claude account for all topics:$/);
+    assert.match(board.message.text, /Defaults for all topics: 🔁 Auto switch: ON · ⏳ Wait for reset: ON — \/limits_autoswitch\n\nAccounts for all topics, Claude and OpenCode separately:$/);
     assert.match(board.rowLabel(`Claude · ${exhaustedAccountName}`), /^✓ Claude · Main/, 'the default account carries the ✓ in General');
     assert.equal(readPersistedState(getLayout()).claudeProfileDefault, undefined, 'no default of its own yet');
 
@@ -873,16 +899,32 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     await getCharness().waitFor('the default account in state.json', replyTimeoutMs, () => readPersistedState(getLayout()).claudeProfileDefault === takeoverAccount);
     await getCharness().waitFor('the ✓ to follow the tap', replyTimeoutMs, () => general.getKeyboardLabels(board.message).flat().some((label) => label.startsWith(`✓ Claude · ${takeoverAccount}`)));
     assert.ok(!general.getKeyboardLabels(board.message).flat().some((label) => label.startsWith(`✓ Claude · ${exhaustedAccountName}`)), 'the old default lost its ✓');
-
-    const agentsBefore = JSON.stringify(readPersistedState(getLayout()).agents);
-    const openCodeToast = await general.tapAndAwaitAnswer(board.message, board.rowData('OpenCode · openai'));
-    assert.equal(openCodeToast, 'An OpenCode model is picked inside a topic.');
-    assert.equal(readPersistedState(getLayout()).claudeProfileDefault, takeoverAccount, 'the OpenCode row changed nothing');
-    assert.equal(JSON.stringify(readPersistedState(getLayout()).agents), agentsBefore, 'no topic was touched');
-
-    // Put the default back so the flow ends where it started.
+    // Put the Claude default back so the flow ends where it started.
     await general.tapAndAwaitAnswer(board.message, board.rowData(`Claude · ${exhaustedAccountName}`));
     await getCharness().waitFor('the default account back to the built-in one in state.json (stored as no value)', replyTimeoutMs, () => readPersistedState(getLayout()).claudeProfileDefault === undefined);
+    // A row's button carries the drawing it sits in: the next tap waits for the board drawn anew.
+    await getCharness().waitFor('the ✓ back on the built-in account', replyTimeoutMs, () => general.getKeyboardLabels(board.message).flat().some((label) => label.startsWith(`✓ Claude · ${exhaustedAccountName}`)));
+
+    // An OpenCode row in General: the account's models, picked for all topics.
+    const promptsBefore = sessionPrompts().length;
+    const openModelPage = async (): Promise<void> => {
+      await general.tapAndAwaitAnswer(board.message, board.rowData('OpenCode · openai'));
+      await general.waitForMessageText('the model page for all topics', board.message, (text) => text === 'OpenCode · openai — pick the model for all topics:');
+    };
+    const tapButton = (label: string): Promise<string> => general.tapAndAwaitAnswer(board.message, general.getButtonData(board.message, label));
+    await openModelPage();
+    assert.ok(!general.getKeyboardLabels(board.message).flat().includes(enDict['limits.notSetButton']), 'nothing to take back yet');
+    await tapButton('gpt-5');
+    await getCharness().waitFor('General\'s OpenCode choice in state.json', replyTimeoutMs, () => readPersistedState(getLayout()).topicDefaults?.openCode?.model === chainOpenCodeModel);
+    await getCharness().waitFor('the waiting topic to go on', agentStartTimeoutMs, () => sessionPrompts().length > promptsBefore);
+    assert.equal(sessionPrompts().at(-1)?.model, chainOpenCodeModel, 'in the same conversation, on General\'s model');
+    await getCharness().waitFor('the wait dropped', replyTimeoutMs, () => readPersistedState(getLayout()).apiRetries?.[getTopicKey(threadId)] === undefined);
+    fakeOpenCode.emitSessionIdle(sessionId);
+    await getCharness().waitFor('the board drawn again with the ✓', replyTimeoutMs, () => general.getKeyboardLabels(board.message).flat().includes('✓ OpenCode · openai'));
+
+    await openModelPage();
+    await tapButton(enDict['limits.notSetButton']);
+    await getCharness().waitFor('the choice taken back', replyTimeoutMs, () => readPersistedState(getLayout()).topicDefaults?.openCode === undefined);
   });
 
   it('an AUTOMATIC limit switch to the other backend keeps a set-aside question open — message, buttons, pin, record — and a late tap reaches the OpenCode conversation AFTER the context bridge', async () => {

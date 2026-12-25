@@ -388,7 +388,7 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     const atWrite = getBody('function deliverPersonPromptAtWrite(', 'function createPersonBufferedSettle(');
     assert.ok(atWrite.includes('return deliverLatePrompt({'));
     assert.ok(atWrite.includes('checkIsWindowOpen: () => startupPromptBuffer.checkIsStarting(keyToString(key)),'));
-    assert.ok(atWrite.includes('checkIsSessionActive: () => checkIsAcceptingInput(key),'), 'the adapter the topic runs NOW (`checkIsAcceptingInput` reads it at the call)');
+    assert.ok(atWrite.includes('checkIsSessionActive: () => checkIsTakingPrompts(key),'), 'the adapter the topic runs NOW (`checkIsAcceptingInput` reads it at the call)');
     assert.ok(atWrite.includes('const bufferedText = `${requestHeader}${getPromptWithThreadMessageContext(key, text, messageContext)}`;'), 'buffered with its header and context folded in');
     assert.ok(atWrite.includes('await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, requestId), { isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier });'), 'a dropped one is told about and closes its request');
     assert.ok(atWrite.includes('forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, isTapped }),'), 'the forward\'s own outcome is the answer');
@@ -405,7 +405,7 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
 
   it('the delivery ports read the session at the write and return where the prompt went, with no wrapper that throws the answer away', () => {
     assert.ok(botSource.includes('forwardPrompt: (key, text, options) => forwardPromptToAgent(key, getThreadAdapter(key), text, undefined, { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute }),'), 'a buffered person\'s prompt keeps its mid-turn watch decision');
-    assert.ok(botSource.includes('checkIsSessionActive: (key) => checkIsAcceptingInput(key),'));
+    assert.ok(botSource.includes('checkIsSessionActive: (key) => checkIsTakingPrompts(key),'));
     assert.match(botSource, /wakeSession: \(key, options\) => \(checkIsTelegramKey\(key\)\n\s*\? wakeSleepingSessionForPrompt\(key, undefined, options\.isPersonInput === true \? 'person' : 'bot'\)\n\s*: wakeSleepingSessionForPrompt\(key, async \(notice\) => \{ console\.log\(`\[promptDelivery\] \$\{keyToString\(key\)\}: \$\{notice\}`\); \}, options\.isPersonInput === true \? 'person' : 'bot'\)\),/, 'a tracker conversation\'s resume notice is logged, never sent to Telegram; only a person\'s prompt wakes as a person\'s start (S3)');
     assert.match(getBody('async function wakeSleepingSessionForPrompt(', 'async function replayBufferedPrompts('), /return origin === 'person' \? ensureAgentSessionForWordsNow\(key\) : ensureAgentSessionNow\(key, \{\}\);/, 'a bot prompt\'s wake is the plain ensure');
     // A session post whose prompt found no session and nothing to wake is a failed post (its caller retries it), never one that reads as written.
@@ -606,7 +606,8 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const move = getBody('async function applyOpenCodeAccountMove(', 'async function switchTopicByOperator(');
     assert.match(move, /openCodeAccountMoveStops\.add\(keyToString\(key\)\);\n\s*try \{\n\s*if \(current\.stopSessionForResume\) await current\.stopSessionForResume\(key\);\n\s*else await current\.stopSessionAndWait\?\.\(key\);\n\s*\} finally \{\n\s*openCodeAccountMoveStops\.delete\(keyToString\(key\)\);/, 'marked for exactly the stop');
     // What it does to the window and the prompts in it: `startupPromptBuffer.test.ts`.
-    assert.match(move, /return runCommandSessionTransition\(key, \(\) => startupPromptBuffer\.runStart\(keyToString\(key\), async \(\) => \{/, 'a move that breaks off leaves no window open: every later message would stay queued');
+    assert.match(move, /return runCommandSessionTransition\(key, \(\) => startupPromptBuffer\.runStart\(keyToString\(key\), \(\) => moveOpenCodeAccountInTransition\(key, to, options\)\)\);/, 'a move that breaks off leaves no window open: every later message would stay queued');
+    assert.match(getBody('const openCodeForAllTopics = createOpenCodeForAllTopics({', 'tellNotMoved:'), /startupPromptBuffer\.runStart\(keyToString\(key\), \(\) => moveOpenCodeAccountInTransition\(key, to, \{\}\)\)/, 'so does the move General\'s change brings, made outside that one');
     const stopped = getBody('function handleAgentStopped(', 'function handleConversationLost(');
     const early = stopped.indexOf('if (openCodeAccountMoveStops.has(keyToString(key)) || topicsBeingPutToSleep.has(keyToString(key))) {');
     assert.ok(early > 0 && early < stopped.indexOf('cancelApiRetry(key);') && early < stopped.indexOf('clearThreadCompaction(key);'), 'checked before anything a real end drops');
@@ -674,8 +675,9 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('a process a release or a move is stopping is no live session for a prompt: a person\'s prompt and every buffer-or-forward prompt route on whether the process takes input, so they wake the conversation and wait behind that stop instead of being written into a process that abandons them (review 24 nit 3)', () => {
     assert.match(getBody('function checkIsAcceptingInput(', 'function deliverPromptOrBuffer('), /return adapter\.checkIsAcceptingInput\?\.\(key\) \?\? adapter\.checkIsActive\(key\);/, 'a backend with no such check: as live as it is active');
-    assert.match(getBody('function deliverPersonPromptAtWrite(', 'function createPersonBufferedSettle('), /checkIsSessionActive: \(\) => checkIsAcceptingInput\(key\),/, 'a person\'s prompt, routed at its write');
-    assert.match(getBody('const promptDeliveryDeps: PromptDeliveryDeps = {', 'function checkIsAcceptingInput('), /checkIsSessionActive: \(key\) => checkIsAcceptingInput\(key\),/, 'a scheduled run, a tracker post, a nudge, a move\'s first prompt');
+    assert.match(getBody('function checkIsTakingPrompts(', 'function deliverPromptOrBuffer('), /return checkIsAcceptingInput\(key\) && !openCodeForAllTopics\.checkIsMoveDue\(key\);/, 'a topic General\'s change has still to move takes nothing before it moved');
+    assert.match(getBody('function deliverPersonPromptAtWrite(', 'function createPersonBufferedSettle('), /checkIsSessionActive: \(\) => checkIsTakingPrompts\(key\),/, 'a person\'s prompt, routed at its write');
+    assert.match(getBody('const promptDeliveryDeps: PromptDeliveryDeps = {', 'function checkIsAcceptingInput('), /checkIsSessionActive: \(key\) => checkIsTakingPrompts\(key\),/, 'a scheduled run, a tracker post, a nudge, a move\'s first prompt');
   });
 
   it('a person whose message an ending command dropped is told the conversation was being ended or switched, not that the agent was starting — read at the drop, while the command holds the conversation (review 24 nit 5)', () => {
@@ -698,7 +700,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   // › "breaks off"; a move within the same agent: `openCodeAccountsE2e.test.ts` › "breaks off" and `fallbackSwitchE2e.test.ts` › "does not start".
   it('a pick of any kind and the limit notice\'s button are answered when the move breaks off, and a move whose model is refused tells the message it carried as lost', () => {
     const pick = getBody('async function switchTopicByOperator(', 'async function makeOperatorSwitch(');
-    assert.match(pick, /try \{\n\s*return await makeOperatorSwitch\(key, to\);\n\s*\} catch \(e\) \{\n\s*return \{ kind: 'refused', text: getBrokenOffPickNotice\(key, buildBackendSwitchTargetOfRung\(to\), e\) \};/, 'one catch around every route');
+    assert.match(pick, /try \{\n\s*const outcome = await makeOperatorSwitch\(key, to\);\n[^\n]*keepOpenCodeChoice\(key\);\n\s*return outcome;\n\s*\} catch \(e\) \{\n\s*return \{ kind: 'refused', text: getBrokenOffPickNotice\(key, buildBackendSwitchTargetOfRung\(to\), e\) \};/, 'one catch around every route');
     const button = getBody('async function takeFallbackSwitchOffer(', 'async function listClaudeProfilesForAgent(');
     assert.match(button, /await switchTopicToFallbackEntry\([^]*?\} catch \(e\) \{\n\s*return getBrokenOffPickNotice\(key, target, e\);/);
     const move = getBody('async function switchTopicToFallbackEntryNow(', 'async function moveTopicToOtherBackend(');
@@ -881,8 +883,8 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   });
 
   it('every routing point reads whether the process takes input, and so does the ensure\'s plan: the adapter\'s own suspend after a torn frame is resumed for the prompt, not read `ready` while the prompt meets a dying process (review 25 nits 4 and 7)', () => {
-    assert.match(getBody('async function bringAgentSessionUp(', 'function getResumableSessionId('), /const plan = getEnsureSessionPlan\(\{\n(?:\s*\/\/[^\n]*\n)*\s*isActive: checkIsAcceptingInput\(key\),/);
-    assert.match(getBody('async function forwardPromptToAgent(', 'interface PromptForwardOptions'), /checkIsSessionActive: \(\) => checkIsAcceptingInput\(key\) && !\(isTechnicalPrompt && \(adapter\.checkIsBusy\?\.\(key\) \?\? false\)\),/, 'the adopt-replay re-route, the technical prompt\'s idle test kept');
+    assert.match(getBody('async function bringAgentSessionUp(', 'function getResumableSessionId('), /const plan = getEnsureSessionPlan\(\{\n(?:\s*\/\/[^\n]*\n)*\s*isActive: checkIsTakingPrompts\(key\),/);
+    assert.match(getBody('async function forwardPromptToAgent(', 'interface PromptForwardOptions'), /checkIsSessionActive: \(\) => checkIsTakingPrompts\(key\) && !\(isTechnicalPrompt && \(adapter\.checkIsBusy\?\.\(key\) \?\? false\)\),/, 'the adopt-replay re-route, the technical prompt\'s idle test kept');
   });
 });
 

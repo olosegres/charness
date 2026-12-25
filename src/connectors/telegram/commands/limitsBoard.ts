@@ -7,7 +7,8 @@
  * with its name only (`[✓ ]Claude · work`, `OpenCode · Second · openai`) — the figures do not fit a phone's button. A tap in a topic
  * switches the topic through the one switch path (`switchTopicByOperator`, `bot.ts`): a Claude account changes the account, an OpenCode
  * account opens its model page and a model pick moves the topic onto that account, the ✓ row opens the model page of where the topic
- * runs; in General a Claude row sets the instance default and an OpenCode row only says that a model is picked inside a topic.
+ * runs; in General a Claude row sets the account for all topics and an OpenCode row opens the models of its account, one of which —
+ * or «Not set» — becomes OpenCode's account and model for all topics.
  * The old text verbs (`rebuild`, `clear`, `switch`, `wait`) are handed to the `/limits_autoswitch` runner. The reminders setting is not
  * on the board (D24); an older board's reminders row still opens the `/limits_reminders` picker. See README.md in this folder and
  * `utils/limitsBoardPlan.ts`.
@@ -23,7 +24,10 @@ import type { ClaudeUsageSnapshot } from '../../../utils/claudeUsage';
 import { getOpenCodeAccountName } from '../../../utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from '../../../utils/openCodeProviderCatalog';
 import {
+  buildOpenCodeModelLabel,
+  getRunningModelOfAccount,
   listOpenCodeModelsOfAccount,
+  parseOpenCodeModelLabel,
   type FallbackChainEntry,
   type FallbackDetection,
 } from '../../../utils/fallbackChain';
@@ -34,7 +38,10 @@ import type { OperatorSwitchOutcome } from '../../../utils/operatorSwitchPlan';
 import { refreshUsageWithinBudget } from '../../../utils/usageRefreshBudget';
 import { buildMessageSnapshotKey, createDrawingRevisions, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackToast';
-import { buildOpenCodeProviderPage, buildProviderModelPage, handleModelPick, handleProviderTap, type ProviderModelPage } from './modelPage';
+import { buildOpenCodeProviderPage, buildProviderModelPage, decideProviderTap, handleModelPick, handleProviderTap, type ProviderModelPage } from './modelPage';
+import { formatOpenCodeChoiceName } from '../../../utils/openCodeChoiceName';
+import type { OpenCodeChoice } from '../../../topicChoices';
+import { resolveDataDir } from '../../../state';
 import type { BotCore } from './botCore';
 
 /**
@@ -49,6 +56,8 @@ const boardUnrevisedRowCallbackRe = /^lim_[co]_\d{1,3}$/;
 const boardModelPickCallbackRe = /^lim_m_(\d{1,3})$/;
 const boardPageCallbackRe = /^lim_pg_(\d{1,3})$/;
 const boardBackCallback = 'lim_back';
+/** «Not set» on a model page in General: no OpenCode account and model for all topics. */
+const boardUnsetCallback = 'lim_unset';
 /** The reminders row of a board from before the row left it (D24): its tap still opens the `/limits_reminders` picker. */
 const boardRemindersCallback = 'lim_rem';
 
@@ -121,6 +130,8 @@ export interface LimitsBoardPorts
   peekOpenCodeProviderCatalog: () => Promise<OpenCodeProviderCatalog | null>;
   /** Start the sign-in of the named OpenCode login `account` (its provider's method menu); says so when the login is gone. */
   startOpenCodeAccountSignIn: (key: SessionKey, account: string) => Promise<void>;
+  /** General's OpenCode account and model for all topics (`null`: none), reaching the topics without a choice of their own. */
+  setOpenCodeForAllTopics: (generalKey: SessionKey, choice: OpenCodeChoice | null) => Promise<void>;
   /** S3: a Claude account's places in use under the per-account cap and the bot's wakes waiting for it; `null` while no cap is set. */
   getAccountPlaces: (account: string) => { inUse: number; max: number; waitingWakes: number } | null;
 }
@@ -139,7 +150,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     getInstanceTimezone, refreshUsage, detectFallbackOptions, getTopicPosition, pickClaudeAccount, switchTopicByOperator,
     listClaudeModels, runAutoSwitchCommand, getArmedLimitRetryFireAt, openRemindersPicker, getOpenCodeAccountUsage, startOpenCodeAccountSignIn, peekOpenCodeProviderCatalog,
-    getAccountPlaces,
+    getAccountPlaces, setOpenCodeForAllTopics,
   } = ports;
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -177,6 +188,14 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     return isGeneral ? { backend: 'claude', profile: getState().getClaudeProfileGlobalDefault(), model: null } : getTopicPosition(key);
   }
 
+  /** General's OpenCode account and model for all topics as a rung; `null` for none. */
+  function getGeneralOpenCodeRung(): FallbackChainEntry | null {
+    const choice = getState().getTopicDefaults().openCode;
+    const parsed = choice?.model === undefined ? null : parseOpenCodeModelLabel(choice.model);
+    if (choice === undefined || parsed === null) return null;
+    return { backend: 'opencode', ...parsed, ...(choice.account === undefined ? {} : { account: choice.account }) };
+  }
+
   /** ` (as in General)` after a topic's setting that follows General; nothing for its own value and in General. */
   function formatSourceSuffix(setting: LimitSettingValue, isGeneral: boolean): string {
     return !isGeneral && setting.override === undefined ? ` (${t('limits.sourceGeneral')})` : '';
@@ -205,6 +224,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     const rows = buildLimitsBoardRows({
       detection,
       current: getCurrentRung(key, isGeneral),
+      ...(isGeneral ? { generalOpenCode: getGeneralOpenCodeRung() } : {}),
       words: getProgramWords(),
       getOpenCodeAccountLabel: readOpenCodeAccountLabel,
       getOpenCodeProviderName: getOpenCodeProviderNameOf,
@@ -259,7 +279,8 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
 
   /** The model page of a row, in the message the board sits in: the shared page builder, the snapshot its buttons index. */
   async function showModelPage(key: SessionKey, messageId: number, row: BoardRowRef, models: string[], page: number): Promise<void> {
-    const rung = getTopicPosition(key);
+    const isForAllTopics = checkIsGeneral(key) && row.kind === 'opencode';
+    const rung = isForAllTopics ? getGeneralOpenCodeRung() : getTopicPosition(key);
     const callbacks = {
       buildPage: buildPageCallback,
       buildPick: buildModelPickCallback,
@@ -277,6 +298,11 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
         timezone: getInstanceTimezone(),
         nowMs: Date.now(),
         callbacks,
+        ...(isForAllTopics ? {
+          isForAllTopics,
+          providerName: readOpenCodeAccountLabel({ provider: row.id, account: row.account }),
+          extraRows: getState().getTopicDefaults().openCode === undefined ? [] : [[Markup.button.callback(t('limits.notSetButton'), boardUnsetCallback)]],
+        } : {}),
       })
       : buildProviderModelPage({
         program: t('fallback.backendClaude'),
@@ -307,6 +333,28 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
   /** What the shared provider-pick handlers need from the board: the switch path, the toast and the way back to the board. */
   function buildPickDeps(ctx: Context, key: SessionKey, messageId: number, isGeneral: boolean) {
     return { ctx, key, switchTopicByOperator, answerWholeText: answerWithWholeText, rerender: () => rerenderBoard(key, messageId, isGeneral) };
+  }
+
+  /** A model picked in General: its account and model become OpenCode's for all topics. */
+  async function pickOpenCodeForAll(ctx: Context, key: SessionKey, messageId: number, row: BoardRowRef, modelId: string): Promise<void> {
+    const choice: OpenCodeChoice = { ...(row.account === undefined ? {} : { account: row.account }), model: buildOpenCodeModelLabel({ providerId: row.id, modelId }) };
+    await setOpenCodeForAllTopics(key, choice);
+    const name = formatOpenCodeChoiceName(resolveDataDir(), getState().getOpenCodeDefaultLabels(), choice);
+    await answerWithWholeText(ctx, key, t('limits.openCodeForAllSet', { name }));
+    await rerenderBoard(key, messageId, true);
+  }
+
+  /** An OpenCode row tapped in General: the account's models, the one there is at once — «for all topics» either way. */
+  async function handleGeneralOpenCodeTap(ctx: Context, key: SessionKey, messageId: number, row: BoardRowRef): Promise<void> {
+    const detection = await detectFallbackOptions();
+    const target = { providerId: row.id, account: row.account };
+    const isSignedOut = row.account !== undefined && detection.openCodeAccounts?.find(({ id }) => id === row.account)?.isSignedIn !== true;
+    const models = isSignedOut ? [] : listOpenCodeModelsOfAccount(detection, target);
+    const decision = decideProviderTap({ models, isHere: getRunningModelOfAccount(getGeneralOpenCodeRung(), row.id, row.account) !== null });
+    if (decision === 'stale') { await answerStale(ctx, key, messageId, true); return; }
+    if (decision === 'switchNow') { await pickOpenCodeForAll(ctx, key, messageId, row, models[0]); return; }
+    await answerCallbackQuerySafely(ctx);
+    await showModelPage(key, messageId, row, models, 0);
   }
 
   function checkIsBound(key: SessionKey): boolean {
@@ -342,8 +390,8 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
       await rerenderBoard(key, messageId, isGeneral);
     }));
 
-    // An OpenCode account's row: its model page (an account with one model switches at once); never in General. A named login
-    // without its sign-in: its sign-in, anywhere.
+    // An OpenCode account's row: its model page (an account with one model switches at once), in General for all topics. A named
+    // login without its sign-in: its sign-in, anywhere.
     bot.action(boardOpenCodeRowCallbackRe, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
       const row = resolveBoardRow(key, messageId, ctx.match);
       if (messageId === null || row === undefined || (row.kind !== 'opencode' && row.kind !== 'openCodeSignIn')) { await answerStale(ctx, key, messageId, isGeneral); return; }
@@ -352,7 +400,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
         await startOpenCodeAccountSignIn(key, row.account);
         return;
       }
-      if (isGeneral) { await answerCallbackQuerySafely(ctx, t('limits.openCodeInTopicOnly')); return; }
+      if (isGeneral) { await handleGeneralOpenCodeTap(ctx, key, messageId, row); return; }
       if (!checkIsBound(key)) { await answerWithWholeText(ctx, key, t('thread.bind_required')); return; }
       const detection = await detectFallbackOptions();
       const models = listOpenCodeModelsOfAccount(detection, { providerId: row.id, account: row.account });
@@ -384,10 +432,18 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
       const snapshot = getSnapshot(key, messageId);
       const model = snapshot?.kind === 'page' ? snapshot.models[Number(ctx.match[1])] : undefined;
       if (messageId === null || snapshot?.kind !== 'page' || model === undefined) { await answerStale(ctx, key, messageId, isGeneral); return; }
+      if (isGeneral && snapshot.row.kind === 'opencode') { await pickOpenCodeForAll(ctx, key, messageId, snapshot.row, model); return; }
       const to: FallbackChainEntry = snapshot.row.kind === 'claude'
         ? { backend: 'claude', profile: snapshot.row.id, model }
         : { backend: 'opencode', providerId: snapshot.row.id, modelId: model, ...(snapshot.row.account === undefined ? {} : { account: snapshot.row.account }) };
       await handleModelPick(buildPickDeps(ctx, key, messageId, isGeneral), to);
+    }));
+
+    bot.action(boardUnsetCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      if (messageId === null || !isGeneral || getSnapshot(key, messageId)?.kind !== 'page') { await answerStale(ctx, key, messageId, isGeneral); return; }
+      await setOpenCodeForAllTopics(key, null);
+      await answerWithWholeText(ctx, key, t('model.general.notSet', { program: t('fallback.backendOpenCode') }));
+      await rerenderBoard(key, messageId, isGeneral);
     }));
 
     bot.action(boardBackCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {

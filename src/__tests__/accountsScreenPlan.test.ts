@@ -54,7 +54,7 @@ test('the main screen: the header, «Claude Code» and «OpenCode» with every a
     buildOpenCode(buildAccount({ id: 'second', label: 'Second', source: 'named', authKind: 'subscription', plan: 'plus', email: 'second@example.com' }), { isActive: true, topicCount: 1 }),
     buildOpenCode(buildAccount({ id: 'off', label: 'Off', source: 'named', isSignedIn: false, authKind: null })),
   ];
-  const view = buildAccountsMainView({ isGeneral: false, current: 'OpenCode «Second» · openai/gpt-5.5', claude, openCode, openCodeRevision: 7, removedDefaultNote: null, followDefaultName: 'Main' });
+  const view = buildAccountsMainView({ isGeneral: false, current: 'OpenCode «Second» · openai/gpt-5.5', claude, openCode, openCodeRevision: 7, removedDefaultNote: null, followDefaultName: 'Main' , followOpenCodeName: null, generalOpenCodeName: null});
   assert.equal(view.text, [
     '👤 This topic runs on: OpenCode «Second» · openai/gpt-5.5',
     'Claude Code',
@@ -82,12 +82,12 @@ test('the main screen: the header, «Claude Code» and «OpenCode» with every a
 });
 
 test('General: its own header and hint lines; no OpenCode account at all says so; the signed-out ~/.claude note closes the Claude section', () => {
-  const view = buildAccountsMainView({ isGeneral: true, current: 'Main', claude: [], openCode: [], openCodeRevision: 7, removedDefaultNote: 'NOTE', followDefaultName: null });
+  const view = buildAccountsMainView({ isGeneral: true, current: 'Main', claude: [], openCode: [], openCodeRevision: 7, removedDefaultNote: 'NOTE', followDefaultName: null , followOpenCodeName: null, generalOpenCodeName: null});
   assert.equal(view.text, [
     '👤 Claude account for all topics: Main',
     'Claude Code\n\nNOTE',
     'OpenCode — none yet. ➕ Add connects a provider.',
-    'Usage: % of each window used, then when it resets (🔄 in 2h = in two hours).\nTap a Claude account to use it in all topics (topics with their own pick keep it).\nTap an OpenCode account to manage it — a topic picks its OpenCode account itself.\nWhat happens on a usage limit is set in /limits_autoswitch.',
+    'Usage: % of each window used, then when it resets (🔄 in 2h = in two hours).\nTap a Claude account to use it in all topics (topics with their own pick keep it).\nTap an OpenCode account to manage it; for all topics it is chosen in /limits.\nWhat happens on a usage limit is set in /limits_autoswitch.',
     'Choose active account:',
   ].join('\n\n'));
   assert.deepEqual(getData(view), [['acct_mgl', 'acct_addmenu']]);
@@ -188,7 +188,7 @@ test('callbacks: every one under Telegram\'s 64 bytes; the retired buttons\' pat
     openCode: Array.from({ length: 120 }, (_, index) => buildOpenCode(buildAccount({ id: `id${index}` }))),
     openCodeRevision: 123456789,
     removedDefaultNote: null,
-    followDefaultName: null,
+    followDefaultName: null, followOpenCodeName: null, generalOpenCodeName: null,
   });
   for (const data of getData(view).flat()) assert.ok(Buffer.byteLength(data) <= 64, data);
   for (const data of [...getData(view).flat(), 'acct_ocsi_7_7', 'acct_ocrm_7_7', 'acct_ocrmok_7_7', 'acct_ocmg_7_7', 'acct_ocrn_7_7', 'acct_mgl', 'acct_mg_default', 'acct_addmenu', 'acct_addp_1', 'acct_addpg_1', 'acct_ocname_openrouter', 'acct_octype', 'acct_rm_work', 'acct_login_work']) {

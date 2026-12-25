@@ -46,7 +46,7 @@ const namedCallers: Record<string, string> = {
   'handleAgentStart: const ensured = await ensureAgentSession(key, { args: freshStartText, accountChoice: \'person\' });': '`/claude`, `/opencode` on a sleeping topic (its account chosen with places: S3)',
   'ensureAgentSessionForWordsNow: return await ensureAgentSessionNow(key, { accountChoice: \'person\' });': 'the ensure for a person\'s words; its two callers are named here (S3)',
   "command('schedule'): const result = await sessionTransitions.run(keyToString(key), () => ensureAgentSessionForWordsNow(key));": '`/schedule` (a person\'s words to the agent: its account chosen with places, S3)',
-  'executeBackendSwitch: return await resumeTopicOnNewSession(key, {': 'the operator\'s move onto the other backend',
+  'executeBackendSwitch: const isAgentUp = await resumeTopicOnNewSession(key, {': 'the operator\'s move onto the other backend',
   // No slot needed by construction:
   'ensureAgentSession: return sessionTransitions.run(keyToString(key), () => ensureAgentSessionNow(key, options));': 'the queued form of the ensure itself',
   'resumeTopicOnNewSession: const ensured = await ensureAgentSession(key);': 'the second half of a move; its callers are named here',

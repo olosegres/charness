@@ -26,6 +26,7 @@ import {
   accountAddApiCallback,
   accountAddCallback,
   accountFollowDefaultCallback,
+  accountFollowOpenCodeCallback,
   buildAccountLoginCallback,
   buildAccountRemoveCallback,
   buildAccountRenameCallback,
@@ -218,6 +219,10 @@ export interface AccountsMainInput {
   removedDefaultNote: string | null;
   /** The account for all topics, while this topic has a Claude pick of its own; `null` otherwise (and in General). */
   followDefaultName: string | null;
+  /** The OpenCode account for all topics, while this OpenCode topic has a choice of its own; `null` otherwise. */
+  followOpenCodeName: string | null;
+  /** General: OpenCode's account and model for all topics (`openai · gpt-5.5`); `null` for none, and in a topic. */
+  generalOpenCodeName: string | null;
 }
 
 /**
@@ -230,7 +235,10 @@ export function buildAccountsMainView(input: AccountsMainInput): ScreenView {
     formatBlock(`${row.isActive ? '✓' : '•'} ${row.label} — ${formatClaudeAccountDetail(row)}${formatTopicCount(row.topicCount)}`, usageLines));
   const openCodeBlocks = input.openCode.map(({ account, isActive, topicCount, usageLines }) =>
     formatBlock(`${isActive ? '✓' : '•'} ${account.label} — ${formatOpenCodeAccountDetail(account)}${formatTopicCount(topicCount)}`, usageLines));
-  const header = input.isGeneral ? t('accounts.headerGeneral', { name: input.current }) : t('accounts.header', { current: input.current });
+  const generalOpenCodeLine = input.generalOpenCodeName === null ? [] : [t('accounts.headerGeneralOpenCode', { name: input.generalOpenCodeName })];
+  const header = input.isGeneral
+    ? [t('accounts.headerGeneral', { name: input.current }), ...generalOpenCodeLine].join('\n')
+    : t('accounts.header', { current: input.current });
   const claudeSection = [t('accounts.claudeSection'), ...claudeBlocks, ...(input.removedDefaultNote === null ? [] : [input.removedDefaultNote])].join('\n\n');
   const openCodeSection = openCodeBlocks.length === 0 ? t('accounts.openCodeNoneYet') : [t('fallback.backendOpenCode'), ...openCodeBlocks].join('\n\n');
   const hints = [t('account.usageHint'), t(input.isGeneral ? 'accounts.tapHintGeneral' : 'accounts.tapHint'), t('account.autoSwitchHint')].join('\n');
@@ -249,6 +257,9 @@ export function buildAccountsMainView(input: AccountsMainInput): ScreenView {
   ]);
   if (input.followDefaultName !== null) {
     rows.push([{ text: t('account.followButton', { name: shortenClaudeProfileLabel(input.followDefaultName) }), data: accountFollowDefaultCallback }]);
+  }
+  if (input.followOpenCodeName !== null) {
+    rows.push([{ text: t('account.followButton', { name: shortenClaudeProfileLabel(input.followOpenCodeName) }), data: accountFollowOpenCodeCallback }]);
   }
   return { text, rows };
 }

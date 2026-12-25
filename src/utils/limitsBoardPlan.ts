@@ -7,7 +7,7 @@
  *     names it, `[ · <provider id>]` when the name differs) and nothing else: the buttons carry no usage,
  *     no reset and no model (the figures do not fit a phone's button) — only an account billed to API credits ends in
  *     ` 💳` (a tap on it spends money). The `✓` marks the active row only — where the
- *     topic runs now, in General the default Claude account. An account that CANNOT WORK and that a sign-in mends (signed out, its
+ *     topic runs now; in General one per program: the Claude and the OpenCode account for all topics. An account that CANNOT WORK and that a sign-in mends (signed out, its
  *     login expired, refused by the API) stays on the board as a row that is no switch target — `🔑 <program> · <account>`: a tap
  *     signs it in again (the 🔑 of `/accounts`), it never moves a topic; one its organization turned off has no row (a sign-in does not mend it).
  *     A named OpenCode login without its sign-in is such a row too (`🔑 OpenCode · <name> · <provider>`).
@@ -94,6 +94,8 @@ export interface LimitsBoardInput {
   detection: FallbackDetection;
   /** Where the topic runs; in General the Claude account for all topics (no model); `null` for no agent / an unknown OpenCode model. */
   current: FallbackChainEntry | null;
+  /** In General, the OpenCode account and model for all topics, which carries a ✓ of its own; absent in a topic. */
+  generalOpenCode?: FallbackChainEntry | null;
   /** The localised program names (`Claude` / `OpenCode`). */
   words: { claude: string; openCode: string };
   getOpenCodeAccountLabel: OpenCodeAccountLabelReader;
@@ -168,7 +170,7 @@ export function buildLimitsBoardRows(input: LimitsBoardInput): LimitsBoardRow[] 
       ...(account.account === undefined ? {} : { account: account.account }),
       name: account.label,
       program: input.words.openCode,
-      isActive: account.isSignedIn && getRunningModelOfAccount(current, account.provider, account.account) !== null,
+      isActive: account.isSignedIn && getRunningModelOfAccount(input.generalOpenCode ?? current, account.provider, account.account) !== null,
     }));
   }
   return rows;

@@ -562,6 +562,9 @@ import {
 } from './utils/openCodeAuthLogin';
 import { createAgentLogin, formatOpenCodeAccountTitle, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
 import { createPendingOpenCodeMoves, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
+import { clearModelPref, loadRecordedModel, registerInheritedOpenCodeModelReader, saveModelPref } from './utils/openCodePrefs';
+import { createOpenCodeForAllTopics } from './openCodeForAllTopics';
+import { formatOpenCodeChoiceName } from './utils/openCodeChoiceName';
 import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsOpenCodeStoreLoginBeingAdded, createOpenCodeWorkerAccounts, getOpenCodeAccountKey, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeAccount, type OpenCodeProfile } from './utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
@@ -6403,6 +6406,8 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
   // fields we kept.
   await state.removeAgent(key);
   await state.setAgent(key, next);
+  // A topic General's OpenCode change still had to reach left OpenCode: it gets General's when it comes back.
+  if (newName !== openCodeAdapterName) await openCodeForAllTopics.releaseOwedTopic(key);
   return switchCutOffWork;
 }
 
@@ -6593,6 +6598,11 @@ async function startAgentSession(key: SessionKey, args?: string): Promise<string
   getOutboundFor(key).setActivity(key, adapter.selfGreetsOnStart ? 'working' : 'starting');
 
   try {
+    if (adapter.name === openCodeAdapterName) {
+      // A new conversation keeps nothing of an account General's change had still to move it off.
+      await openCodeForAllTopics.releaseOwedTopic(key);
+      await openCodeForAllTopics.adoptInherited(key);
+    }
     await storeGeneralFolder(key);
     await adapter.startSession(key, workDir, args);
 
@@ -6803,6 +6813,8 @@ async function bringAgentSessionUp(
     return { ok: false, reason: 'not-served', message: '' };
   }
   await waitForPendingRespawn(key);
+  // General's OpenCode change reaches the topic before the words that bring it here do.
+  await openCodeForAllTopics.moveOwedTopic(key);
   // Resolve which adapter to run. `getThreadAdapterNameRaw` returns the
   // in-memory pick WITHOUT any default fallback, so "no pick yet" stays
   // distinguishable and the chain never silently defaults to a backend. When
@@ -6824,7 +6836,7 @@ async function bringAgentSessionUp(
     // Whether the process takes input, as a prompt reads it: a process the adapter is stopping by itself (a torn stdin frame's suspend,
     // outside this queue) is resumed — the resume joins that stop — instead of read `ready` while the prompt meets a dying process (review
     // 25 nit 4). Every other stop runs in this queue and is over before the plan reads.
-    isActive: checkIsAcceptingInput(key),
+    isActive: checkIsTakingPrompts(key),
     isStarting: startupPromptBuffer.checkIsStarting(keyToString(key)),
     hasBinding: getTopicFolder(key) !== null,
     adapterName,
@@ -6923,6 +6935,7 @@ async function resumeSleepingSession(
   startupPromptBuffer.markStarting(kStr);
   markNeedsNewMessage(key);
   try {
+    if (adapter.name === openCodeAdapterName) await openCodeForAllTopics.adoptInherited(key);
     // A conversation the bot saw take a turn whose transcript is now missing is lost, not new: the resume fails.
     const isConversationRecorded = checkIsConversationRecorded(state.getAgent(key)?.seenWatermark, sessionId);
     await adapter.resumeSession(key, workDirDecision.workDir, sessionId, { ...resumeOptions, isConversationRecorded });
@@ -7323,7 +7336,7 @@ async function forwardPromptToAgent(
     checkIsWindowOpen: () => startupPromptBuffer.checkIsStarting(keyToString(key)),
     // Whether the process takes input, as every routing point reads it: one a release or a move is stopping takes nothing (review 25
     // nit 7). A technical prompt goes only into an idle one.
-    checkIsSessionActive: () => checkIsAcceptingInput(key) && !(isTechnicalPrompt && (adapter.checkIsBusy?.(key) ?? false)),
+    checkIsSessionActive: () => checkIsTakingPrompts(key) && !(isTechnicalPrompt && (adapter.checkIsBusy?.(key) ?? false)),
     // A person's prompt is refused while a command ends or replaces the conversation, as at its own write (review 25 #1).
     ...(isPersonInput ? {
       checkIsRefused: () => checkIsPersonPromptRefused(key, options.requestId ?? null),
@@ -9846,6 +9859,15 @@ const {
   getOpenCodeAccountTitle,
   checkIsOpenCodeAccountMissingFromLimitsList: (providerId, accountId) => checkIsOpenCodeAccountMissingFromChain(state.getFallbackChain(), providerId, accountId),
   getInstanceSettingsPath: () => getInstanceSettingsPath(),
+  keepOpenCodeChoice: (key) => keepOpenCodeChoice(key),
+  adoptInheritedOpenCode: (key) => openCodeForAllTopics.adoptInherited(key),
+  checkHasOpenCodeAccount: async () => {
+    const catalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
+    const { accounts } = await readOpenCodeAccountsOfCatalog(catalog);
+    return accounts.some((account) => account.isSignedIn);
+  },
+  followGeneralOpenCode: (key) => followGeneralOpenCode(key),
+  forgetOpenCodeStoreLogin: (providerId) => state.clearOpenCodeAccountChoices((choice) => choice.account === undefined && choice.model?.startsWith(`${providerId}/`) === true),
 });
 
 command('claude', (ctx, key, parsed) => handleStartCommand(ctx, parsed, key, 'claude'));
@@ -11663,8 +11685,12 @@ async function planFallbackSwitch(key: SessionKey, cls: AgentApiErrorClass, epis
   const waitingPick = pendingOpenCodeMoves.take(key);
   let isWaitingPickChosen = false;
   try {
-    const plan = await planFallbackSwitchFrom(key, cls, episodeId, from, isTelegram, waitingPick);
+    // A topic General's change had still to move goes there the same way, in place of the list's next account. Where the limit
+    // puts it, it stays.
+    const owedPick = waitingPick === undefined ? await readOwedOpenCodeTarget(key) : undefined;
+    const plan = await planFallbackSwitchFrom(key, cls, episodeId, from, isTelegram, waitingPick ?? owedPick);
     isWaitingPickChosen = waitingPick !== undefined && plan.action === 'auto' && checkIsSameFallbackEntry(plan.to, waitingPick);
+    if (plan.action === 'auto') state.deleteOpenCodeOwed(key);
     return plan;
   } finally {
     if (waitingPick !== undefined && !isWaitingPickChosen) await announceOpenCodeMoveCancelled(key, waitingPick);
@@ -12227,11 +12253,14 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
     cancelApiRetry(key); // a wait armed for the backend just left is over
     // A model the pick's rung names comes along with the program: the session starts on it.
     if (target.backend === 'claude' && target.model !== null) await state.setClaudeModelRun(key, target.model);
-    return await resumeTopicOnNewSession(key, {
+    const isAgentUp = await resumeTopicOnNewSession(key, {
       modelToPin: getBackendSwitchModelToPin(target),
       isMessageCarried: isTextTyped || endReading?.isMessageCarried === true,
       getFirstPrompt: () => (bridge === null ? null : { text: bridge, carriedRequestIds: [] }),
     });
+    // Every switch made here is a person's; one that names a model picked it for this topic.
+    if (isAgentUp && target.backend === 'opencode' && target.model !== null) await keepOpenCodeChoice(key);
+    return isAgentUp;
   } finally {
     stopRefusingMessages();
   }
@@ -12272,6 +12301,88 @@ async function announceOpenCodeMoveCancelled(key: SessionKey, to: OpenCodeMoveTa
   });
 }
 
+/** Keep what a person just put the topic on as its own OpenCode account and model; General has no choice of its own. */
+async function keepOpenCodeChoice(key: SessionKey): Promise<void> {
+  if (checkIsGeneral(key) || getTopicBackendFamily(key) !== 'opencode') return;
+  const model = getThreadAdapter(key).getCurrentModel?.(key) ?? loadRecordedModel(key);
+  const account = state.getAgent(key)?.openCodeProfileId;
+  if (model === null && account === undefined) return;
+  await state.setOpenCodeChoice(key, { ...(account === undefined ? {} : { account }), ...(model === null ? {} : { model }) });
+}
+
+/** The topic takes General's OpenCode account and model again (`openCodeForAllTopics.ts`); a move of its own still waiting is dropped. */
+async function followGeneralOpenCode(key: SessionKey): Promise<void> {
+  await pendingOpenCodeMoves.drop(key);
+  await openCodeForAllTopics.followGeneral(key);
+}
+
+/** Where General's OpenCode change takes a topic it has still to reach; `undefined` for any other. */
+async function readOwedOpenCodeTarget(key: SessionKey): Promise<OpenCodeMoveTarget | undefined> {
+  const choice = state.getTopicDefaults().openCode;
+  if (!state.checkIsOpenCodeOwed(key) || choice === undefined) return undefined;
+  return (await resolveOpenCodeMoveTarget(key, choice.account, choice.model ?? null)) ?? undefined;
+}
+
+/** General's OpenCode account and model reaching the topics without a choice of their own (`openCodeForAllTopics.ts`). */
+const openCodeForAllTopics = createOpenCodeForAllTopics({
+  // Read at the call: the store is created at start.
+  state: {
+    getAgent: (key) => state.getAgent(key),
+    setAgent: (key, data) => state.setAgent(key, data),
+    getTopicChoices: (key) => state.getTopicChoices(key),
+    getTopicDefaults: () => state.getTopicDefaults(),
+    getTopicSetting: (key, setting) => state.getTopicSetting(key, setting),
+    setOpenCodeChoice: (key, choice) => state.setOpenCodeChoice(key, choice),
+    setOpenCodeForAllTopics: (generalKey, choice, owed) => state.setOpenCodeForAllTopics(generalKey, choice, owed),
+    addOpenCodeOwed: (key) => state.addOpenCodeOwed(key),
+    checkIsOpenCodeOwed: (key) => state.checkIsOpenCodeOwed(key),
+    deleteOpenCodeOwed: (key) => state.deleteOpenCodeOwed(key),
+    deleteOpenCodeAccountRecord: (key) => state.deleteOpenCodeAccountRecord(key),
+  },
+  loadRecordedModel,
+  saveRecordedModel: saveModelPref,
+  clearRecordedModel: clearModelPref,
+  listConversationKeys: () => [
+    ...state.listBindings().map(({ key }) => key),
+    ...listSavedOpenCodeModelPicks().flatMap(({ keyString }) => tryKeyFromString(keyString) ?? []),
+  ],
+  checkHasOpenCodeConversation: (key) => getTopicBackendFamily(key) === 'opencode' && state.getOpenCodeSessionId(key) !== null,
+  checkRunsOpenCode: (key) => getTopicBackendFamily(key) === 'opencode',
+  checkIsWorking: (key) => checkIsTurnOrWorkRunning(getThreadAdapter(key), key),
+  readRunningModel: async (key) => {
+    const adapter = getThreadAdapter(key);
+    return adapter.getCurrentModel?.(key) ?? (await adapter.getProspectiveModelLabel?.(key).catch(() => null)) ?? null;
+  },
+  checkIsWaitingForLimit: (key) => getArmedApiRetry(key)?.kind === 'usageLimit',
+  checkIsWaitingClearOf: async (key, choice) => {
+    if (getArmedApiRetry(key)?.kind !== 'usageLimit') return false;
+    const to = await resolveOpenCodeMoveTarget(key, choice.account, choice.model ?? null);
+    if (to === null) return false;
+    const limitedUntil = state.getOpenCodeModelLimitedUntil(buildOpenCodeLimitKey(to));
+    return limitedUntil === undefined || Date.parse(limitedUntil) <= Date.now();
+  },
+  moveWaiting: (key, choice) => withThreadLocale(key, async () => {
+    const to = await resolveOpenCodeMoveTarget(key, choice.account, choice.model ?? null);
+    if (to !== null) await switchTopicToFallbackEntry(key, getTopicFallbackPosition(key), to, { isAnnounced: true });
+  }),
+  moveSession: async (key, choice) => {
+    const to = await resolveOpenCodeMoveTarget(key, choice.account, choice.model ?? null);
+    if (to === null) return t('accounts.openCodeProfileUnavailable');
+    // Also made on the way to a message's delivery: a move that breaks off ends its own window and only says why.
+    try {
+      const moved = await startupPromptBuffer.runStart(keyToString(key), () => moveOpenCodeAccountInTransition(key, to, {}));
+      return moved.status === 'refused' ? moved.text : null;
+    } catch (e) {
+      console.warn(`[accounts] ${keyToString(key)}: the move to the OpenCode account of all topics broke off:`, e);
+      return e instanceof Error ? e.message : t('accounts.openCodeProfileUnavailable');
+    }
+  },
+  runInTransition: (key, move) => runCommandSessionTransition(key, () => startupPromptBuffer.runStart(keyToString(key), move)),
+  tellNotMoved: (key, choice, reason) => withThreadLocale(key, async () => {
+    await replyToThread(key, t('topicSetting.openCodeNotApplied', { name: formatOpenCodeChoiceName(resolveDataDir(), state.getOpenCodeDefaultLabels(), choice), reason }));
+  }),
+});
+
 /**
  * The moves onto another OpenCode login the operator asked for while the agent worked (D18, `utils/openCodePendingMoves.ts`): made
  * once the turn is over — the limit move when the turn ended in a usage limit (the wait is armed then), else the plain move.
@@ -12292,6 +12403,8 @@ const pendingOpenCodeMoves = createPendingOpenCodeMoves({
     }
     const result = await applyOpenCodeAccountMove(key, to, {});
     if (result.status === 'busy') return 'busy';
+    // Every waiting move is a person's pick.
+    if (result.status === 'moved') await keepOpenCodeChoice(key);
     console.log(`[accounts] ${keyToString(key)}: the OpenCode move onto ${to.account ?? 'the store login'} waited for the turn's end: ${result.status}`);
     await replyToThread(key, result.text);
     return 'done';
@@ -12372,6 +12485,7 @@ function readOpenCodeAccountUsage(target: { provider: string; account?: string }
  */
 async function removeNamedOpenCodeLogin(profile: OpenCodeProfile): Promise<{ moved: number; stayed: number }> {
   await cancelOpenCodeOAuthLoginsOfAccount(profile.id);
+  await state.clearOpenCodeAccountChoices((choice) => choice.account === profile.id);
   let moved = 0;
   let stayed = 0;
   for (const { key } of state.listBindings()) {
@@ -12398,7 +12512,7 @@ async function moveTopicOffRemovedOpenCodeLogin(key: SessionKey): Promise<boolea
   if (getArmedApiRetry(key)?.kind !== 'usageLimit') return (await moveOpenCodeAccount(key, undefined, null, { isBusyIgnored: true })).status === 'moved';
   const to = await resolveOpenCodeMoveTarget(key, undefined, null);
   if (to === null) return false;
-  await switchTopicByOperator(key, to);
+  await switchTopicByOperator(key, to, { isByHand: false });
   // Read off the topic, not the outcome: one whose agent did not start on the store login has left the removed one all the same.
   return state.getAgent(key)?.openCodeProfileId === undefined;
 }
@@ -12466,7 +12580,11 @@ interface OpenCodeAccountMoveOptions {
  * move off ends the startup window it opened and tells what waited in it (`StartupPromptBuffer.runStart`).
  */
 async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget, options: OpenCodeAccountMoveOptions): Promise<{ status: 'moved' | 'busy' | 'refused'; text: string }> {
-  return runCommandSessionTransition(key, () => startupPromptBuffer.runStart(keyToString(key), async () => {
+  return runCommandSessionTransition(key, () => startupPromptBuffer.runStart(keyToString(key), () => moveOpenCodeAccountInTransition(key, to, options)));
+}
+
+/** {@link applyOpenCodeAccountMove}'s work, for a caller already inside the conversation's transition. */
+async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeMoveTarget, options: OpenCodeAccountMoveOptions): Promise<{ status: 'moved' | 'busy' | 'refused'; text: string }> {
     const refused = (text: string) => ({ status: 'refused' as const, text });
     if (getTopicBackendFamily(key) !== 'opencode') return refused(t('accounts.openCodeProfileRequiresTopic'));
     const current = getThreadAdapter(key);
@@ -12514,7 +12632,6 @@ async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget,
       startupPromptBuffer.discardPrompts(keyToString(key));
     }
     return refused(t('accounts.openCodeProfileUnavailable'));
-  }));
 }
 
 /**
@@ -12529,9 +12646,11 @@ async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget,
  * The outcome tells the screen what to say; the question and the limit move's notice are already posted. A move that breaks off with an
  * internal error is `refused` with its reason, whichever move it was.
  */
-async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry): Promise<OperatorSwitchOutcome> {
+async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry, options: { isByHand?: boolean } = {}): Promise<OperatorSwitchOutcome> {
   try {
-    return await makeOperatorSwitch(key, to);
+    const outcome = await makeOperatorSwitch(key, to);
+    if (options.isByHand !== false && to.backend === 'opencode' && outcome.kind === 'switched') await keepOpenCodeChoice(key);
+    return outcome;
   } catch (e) {
     return { kind: 'refused', text: getBrokenOffPickNotice(key, buildBackendSwitchTargetOfRung(to), e) };
   }
@@ -12546,6 +12665,8 @@ async function makeOperatorSwitch(key: SessionKey, to: FallbackChainEntry): Prom
   // A newer pick replaces an OpenCode login move still waiting for the turn's end (D18).
   await pendingOpenCodeMoves.drop(key);
   const currentFamily = getTopicBackendFamily(key);
+  // A topic with nothing recorded runs what it takes from General: the pick is compared with that.
+  if (currentFamily === 'opencode') await openCodeForAllTopics.adoptInherited(key);
   const from = getTopicFallbackPosition(key);
   const isUsageLimitWaitArmed = getArmedApiRetry(key)?.kind === 'usageLimit';
   const route = decideOperatorSwitch({
@@ -12630,7 +12751,8 @@ async function takeFallbackSwitchOffer(key: SessionKey, episodeId: number, index
   const target = buildBackendSwitchTargetOfRung(decision.to);
   try {
     // General has no choice of its own: a button of its limit notice moves only its agent, like the bot's own move.
-    const { notice, isAgentDown } = await switchTopicToFallbackEntry(key, offer.from, decision.to, { isAnnounced: false, ...(checkIsGeneral(key) ? { accountSource: 'limit' } : {}) });
+    const { notice, isAgentDown, isFailed } = await switchTopicToFallbackEntry(key, offer.from, decision.to, { isAnnounced: false, ...(checkIsGeneral(key) ? { accountSource: 'limit' } : {}) });
+    if (decision.to.backend === 'opencode' && !isFailed && !isAgentDown) await keepOpenCodeChoice(key);
     return isAgentDown ? buildBackendSwitchNotStartedNotice(target) : notice;
   } catch (e) {
     return getBrokenOffPickNotice(key, target, e);
@@ -12777,6 +12899,7 @@ const { registerLimitsBoardCommands, registerLimitsBoardCallbacks } = createLimi
   getOpenCodeAccountUsage: readOpenCodeAccountUsage,
   peekOpenCodeProviderCatalog: () => readOpenCodeProviderCatalog({ isServerStartAllowed: false }),
   getAccountPlaces: readAccountPlacesOf,
+  setOpenCodeForAllTopics: (generalKey, choice) => openCodeForAllTopics.pickForAllTopics(generalKey, choice),
   startOpenCodeAccountSignIn: async (key, account) => {
     const profile = getOpenCodeProfile(resolveDataDir(), account);
     if (profile === undefined) await replyToThread(key, t('connect.accountGone', { name: getOpenCodeAccountLabel(account) }));
@@ -12852,9 +12975,11 @@ const {
   disconnectOpenCodeProvider: applyProviderDisconnect,
   startOpenCodeConnect: showConnectMethodPicker,
   showOpenCodeSignInMethods: showOpenCodeLoginSignInMethods,
+  followGeneralOpenCode: (key) => followGeneralOpenCode(key),
   pickOpenCodeProfile: async (key, profile) => {
     try {
       const moved = await moveOpenCodeAccount(key, profile?.id, null);
+      if (moved.status === 'moved') await keepOpenCodeChoice(key);
       return moved.text;
     } catch (e) {
       return getBrokenOffPickNotice(key, { backend: 'opencode', modelLabel: null, model: null, account: profile?.id ?? null }, e);
@@ -14735,7 +14860,7 @@ async function saveTelegramFileToThread(
 const promptDeliveryDeps: PromptDeliveryDeps = {
   startupBuffer: startupPromptBuffer,
   forwardPrompt: (key, text, options) => forwardPromptToAgent(key, getThreadAdapter(key), text, undefined, { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute }),
-  checkIsSessionActive: (key) => checkIsAcceptingInput(key),
+  checkIsSessionActive: (key) => checkIsTakingPrompts(key),
   // A tracker conversation has no topic to say a resume's notice in: it is logged.
   // Only a person's prompt takes a person's start (S3): a bot-made one that finds the conversation asleep takes the plain ensure.
   wakeSession: (key, options) => (checkIsTelegramKey(key)
@@ -14766,6 +14891,14 @@ const promptDeliveryDeps: PromptDeliveryDeps = {
 function checkIsAcceptingInput(key: SessionKey): boolean {
   const adapter = getThreadAdapter(key);
   return adapter.checkIsAcceptingInput?.(key) ?? adapter.checkIsActive(key);
+}
+
+/**
+ * @description Whether a prompt is written into the session as it runs: a live one, unless General's OpenCode change has still to move
+ * the topic first — its wake does that (`openCodeForAllTopics.ts`).
+ */
+function checkIsTakingPrompts(key: SessionKey): boolean {
+  return checkIsAcceptingInput(key) && !openCodeForAllTopics.checkIsMoveDue(key);
 }
 
 function deliverPromptOrBuffer(
@@ -15983,7 +16116,7 @@ function deliverPersonPromptAtWrite(
   const isMidTurnAnswerWatched = checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId }, state.getDisplayPrefs(key).view);
   return deliverLatePrompt({
     checkIsWindowOpen: () => startupPromptBuffer.checkIsStarting(keyToString(key)),
-    checkIsSessionActive: () => checkIsAcceptingInput(key),
+    checkIsSessionActive: () => checkIsTakingPrompts(key),
     // A command ends or replaces the conversation, or one closed this prompt's request while it was in delivery: the prompt is not
     // delivered — read ahead of any window (review 25 #1, review 28 nit 4).
     checkIsRefused: () => checkIsPersonPromptRefused(key, requestId),
@@ -20346,7 +20479,8 @@ export async function startBot(): Promise<void> {
   // Every Claude spawn from here on reads the conversation's account profile (`/account`).
   registerClaudeConfigDirReader(resolveThreadClaudeConfigDir);
   registerClaudeModelReader((key) => state.getClaudeModel(key));
-  registerOpenCodeProfileReader((key) => getOpenCodeProfile(resolveDataDir(), state.getAgent(key)?.openCodeProfileId));
+  registerOpenCodeProfileReader((key) => getOpenCodeProfile(resolveDataDir(), openCodeForAllTopics.getAccountId(key)));
+  registerInheritedOpenCodeModelReader((key) => openCodeForAllTopics.getInheritedModel(key));
   setOpenCodeAccountLabelReader((id) => getOpenCodeProfile(resolveDataDir(), id)?.label);
   // The «Bot skills» switch (`/bot_skills`): every agent start, the OpenCode server's start and the bot MCP's instructions read it.
   setBotSkillsReader(botSkillsReader);

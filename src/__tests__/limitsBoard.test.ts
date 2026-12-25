@@ -13,7 +13,7 @@
  *   • a tap in a topic: a Claude account goes through the `/accounts` pick (the outcome is the toast, `asked` has none),
  *     the ✓ row and an OpenCode provider open the shared model page (a provider with one model switches at once), a
  *     page pick goes through the switch path, a refusal stays on the page, anything else returns to the board;
- *   • a tap in General: a Claude row sets the default, an OpenCode row only says a model is picked inside a topic;
+ *   • a tap in General: a Claude row sets the default, an OpenCode row opens its models, and one of them — or «Not set» — is for all topics;
  *   • an unbound topic is refused; a tap on a message the board knows nothing about (or another chat's) never acts;
  *   • the old text verbs go to the `/limits_autoswitch` runner.
  */
@@ -126,6 +126,7 @@ describe('limitsBoard: /limits over its ports', () => {
         if (generalPickSetsDefault && isGeneral) await harness.state.setClaudeProfileGlobalDefault(name);
         return claudePickLine;
       },
+      setOpenCodeForAllTopics: async (generalKey, choice) => { await harness.state.setOpenCodeForAllTopics(generalKey, choice, []); },
       switchTopicByOperator: async (key, to) => {
         operatorSwitches.push({ key, to });
         if (operatorOutcome.kind === 'switched') position = to;
@@ -150,7 +151,7 @@ describe('limitsBoard: /limits over its ports', () => {
     await harness.stop();
   });
 
-  it('registers /limits and its seven buttons', () => {
+  it('registers /limits and its eight buttons', () => {
     assert.deepEqual(harness.registeredCommandNames, ['limits']);
     assert.deepEqual(harness.registeredActionPatterns, [
       String(/^lim_c_(\d{1,9})_(\d{1,3})$/),
@@ -158,6 +159,7 @@ describe('limitsBoard: /limits over its ports', () => {
       String(/^lim_[co]_\d{1,3}$/),
       String(/^lim_pg_(\d{1,3})$/),
       String(/^lim_m_(\d{1,3})$/),
+      'lim_unset',
       'lim_back',
       'lim_rem',
     ]);
@@ -492,7 +494,7 @@ describe('limitsBoard: /limits over its ports', () => {
     assert.equal(lastEdit().labels[0][0], 'only-model ✓');
   });
 
-  it('General: the board says its rows are defaults, a Claude row sets the instance default, an OpenCode row only says a model is picked inside a topic', async () => {
+  it('General: the board says its rows are for all topics, a Claude row sets that account, an OpenCode row opens the models to pick one for all topics', async () => {
     isGeneralTopic = true;
     claudePicks.length = 0;
     operatorSwitches.length = 0;
@@ -501,19 +503,63 @@ describe('limitsBoard: /limits over its ports', () => {
       const [heading, , , settingsLine, caption] = board.text.split('\n\n');
       assert.equal(heading, 'Usage (% used)', 'the usage block is on the General board too');
       assert.equal(settingsLine, 'Defaults for all topics: 🔁 Auto switch: ON · ⏳ Wait for reset: ON — /limits_autoswitch');
-      assert.equal(caption, 'Choose the Claude account for all topics:');
+      assert.equal(caption, 'Accounts for all topics, Claude and OpenCode separately:');
       assert.deepEqual(board.labels, ['Claude · perf', '✓ Claude · default', 'OpenCode · openai', 'OpenCode · openrouter', 'OpenCode · solo'], 'General has no reminders row either');
       assert.equal(board.labels[1].startsWith('✓ Claude · default'), true, 'the default account carries the ✓');
       claudePickLine = '✅ Claude account for all topics: perf.';
       await harness.tapButton(board.messageId, row(board.messageId, 'lim_c', 0));
       assert.deepEqual(claudePicks, [{ key: harness.key, isGeneral: true, name: 'perf' }]);
       assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), claudePickLine);
+      await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 2)); // openai: two models, a page
+      assert.equal(lastEdit().text, 'OpenCode · openai — pick the model for all topics:');
+      assert.deepEqual(lastEdit().data, [['lim_m_0'], ['lim_m_1'], ['lim_back']], 'nothing chosen yet: no «Not set»');
+      await harness.tapButton(board.messageId, 'lim_m_0');
+      assert.deepEqual(harness.state.getTopicDefaults().openCode, { model: 'openai/gpt-5' });
+      assert.equal(
+        harness.fakeTelegram.callbackAnswers.at(-1),
+        '✅ OpenCode for all topics: openai · gpt-5\nTopics with a choice of their own keep it, the others move with their next message.',
+      );
+      assert.equal(lastEdit().labels[2][0], '✓ OpenCode · openai', 'back on the board, with a ✓ of its own');
+      assert.match(lastEdit().labels[1][0], /^✓ Claude · default/, 'the Claude ✓ stays beside it');
+
       await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 2));
-      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'An OpenCode model is picked inside a topic.');
-      assert.deepEqual(operatorSwitches, []);
+      assert.deepEqual(lastEdit().labels.map(([label]) => label), ['gpt-5 ✓', 'gpt-5-mini ⛔ ' + lastEdit().labels[1][0].split('⛔ ')[1], 'Not set', '⬅️ Back']);
+      await harness.tapButton(board.messageId, 'lim_unset');
+      assert.equal(harness.state.getTopicDefaults().openCode, undefined);
+      assert.equal(
+        harness.fakeTelegram.callbackAnswers.at(-1),
+        '✅ OpenCode for all topics: not set. New conversations run its own default, started ones keep what they run.',
+      );
+      assert.equal(lastEdit().labels[2][0], 'OpenCode · openai', 'the ✓ is gone');
+
+      await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 4)); // one model only: chosen at once
+      assert.deepEqual(harness.state.getTopicDefaults().openCode, { model: 'solo/only-model' });
+      assert.equal(lastEdit().labels[4][0], '✓ OpenCode · solo');
+      await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 4)); // ticked: its page, where «Not set» is
+      assert.deepEqual(lastEdit().data, [['lim_m_0'], ['lim_unset'], ['lim_back']]);
+      assert.deepEqual(operatorSwitches, [], 'General moves no conversation of its own to OpenCode');
     } finally {
+      await harness.state.setOpenCodeForAllTopics(harness.key, null, []);
       isGeneralTopic = false;
       claudePickLine = '✅ Claude account for this topic: work.';
+    }
+  });
+
+  it('an account signed out since the board was drawn is never chosen for all topics', async () => {
+    isGeneralTopic = true;
+    detection = { ...detection, openCodeAccounts: [{ id: 'second', provider: 'openai', isSignedIn: true, models: ['openai/o3'] }] };
+    try {
+      const board = await openBoard();
+      const secondRow = board.labels.indexOf('OpenCode · second · openai') - 2;
+      assert.ok(secondRow >= 0, 'precondition: the account has its row');
+      detection = { ...detection, openCodeAccounts: [{ id: 'second', provider: 'openai', isSignedIn: false, models: ['openai/o3'] }] };
+      await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', secondRow + 2));
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This screen is out of date — it is re-rendered.');
+      assert.equal(harness.state.getTopicDefaults().openCode, undefined);
+      assert.ok(lastEdit().labels.flat().includes('🔑 OpenCode · second · openai'), 'it is redrawn as a sign-in');
+    } finally {
+      resetDetection();
+      isGeneralTopic = false;
     }
   });
 

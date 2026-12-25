@@ -47,6 +47,8 @@ export interface ModelPageInput {
   callbacks: ModelPageCallbacks;
   /** Appended to a model's caption (` ⛔ 14:00`); `''` for none. */
   getSuffix?: (modelId: string) => string;
+  /** Rows below the models, above the way back. */
+  extraRows?: ReturnType<typeof Markup.button.callback>[][];
 }
 
 export interface ModelPageButtons {
@@ -76,6 +78,7 @@ export function buildModelPageButtons(input: ModelPageInput): ModelPageButtons {
     if (currentPage < totalPages - 1) arrows.push(Markup.button.callback(t('model.next_button'), callbacks.buildPage(currentPage + 1)));
     rows.push(arrows);
   }
+  rows.push(...(input.extraRows ?? []));
   if (callbacks.back) rows.push([Markup.button.callback(callbacks.back.label, callbacks.back.data)]);
   return { rows, pageModels: slice, currentPage, totalPages };
 }
@@ -100,9 +103,12 @@ export interface ProviderModelPageInput {
   current: string | null;
   callbacks: ModelPageCallbacks;
   getSuffix?: (modelId: string) => string;
+  extraRows?: ModelPageInput['extraRows'];
+  /** The page of General: its model is picked for all topics. */
+  isForAllTopics?: boolean;
 }
 
-/** @description A provider's model page: «<program> · <provider> — pick the model for this topic:» over the shared buttons. */
+/** @description A provider's model page: «<program> · <provider> — pick the model for this topic:» (in General «for all topics») over the shared buttons. */
 export function buildProviderModelPage(input: ProviderModelPageInput): ProviderModelPage {
   const { rows } = buildModelPageButtons({
     provider: input.providerId,
@@ -111,8 +117,10 @@ export function buildProviderModelPage(input: ProviderModelPageInput): ProviderM
     current: input.current,
     callbacks: input.callbacks,
     getSuffix: input.getSuffix,
+    extraRows: input.extraRows,
   });
-  return { text: t('limits.pickModel', { label: `${input.program} · ${input.providerName ?? input.providerId}` }), keyboard: Markup.inlineKeyboard(rows) };
+  const label = `${input.program} · ${input.providerName ?? input.providerId}`;
+  return { text: t(input.isForAllTopics ? 'limits.pickModelForAll' : 'limits.pickModel', { label }), keyboard: Markup.inlineKeyboard(rows) };
 }
 
 export interface OpenCodeProviderPageInput {
@@ -128,6 +136,9 @@ export interface OpenCodeProviderPageInput {
   timezone: string;
   nowMs: number;
   callbacks: ModelPageCallbacks;
+  providerName?: ProviderModelPageInput['providerName'];
+  extraRows?: ModelPageInput['extraRows'];
+  isForAllTopics?: boolean;
 }
 
 /** @description An OpenCode provider's page: ✓ on the model the topic runs, ` ⛔ <reset>` on a limited one. */
@@ -135,6 +146,9 @@ export function buildOpenCodeProviderPage(input: OpenCodeProviderPageInput): Pro
   return buildProviderModelPage({
     program: t('fallback.backendOpenCode'),
     providerId: input.providerId,
+    providerName: input.providerName,
+    extraRows: input.extraRows,
+    isForAllTopics: input.isForAllTopics,
     models: input.models,
     page: input.page,
     current: getRunningModelOfAccount(input.rung, input.providerId, input.account),

@@ -40,6 +40,8 @@ export const accountAddCallback = 'acct_add';
 export const accountAddApiCallback = 'acct_addapi';
 /** A topic drops its own pick and follows the instance default again. */
 export const accountFollowDefaultCallback = 'acct_follow';
+/** «↩ Account for all topics» of an OpenCode topic with a choice of its own. */
+export const accountFollowOpenCodeCallback = 'acct_followoc';
 /** An OpenCode account's model page: a model on the open page (the index into its models) and a page arrow. */
 export const accountOpenCodeModelCallbackRe = /^acct_ocm_(\d{1,3})$/;
 export const accountOpenCodePageCallbackRe = /^acct_ocpg_(\d{1,3})$/;

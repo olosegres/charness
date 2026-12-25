@@ -7,6 +7,8 @@ import { getAdapter, getOpenCodeProfileAdapter, getThreadAdapter } from '../../.
 import { checkIsClaudeBackend, claudeTmuxAdapterName, openCodeAdapterName } from '../../../adapters/adapterNames';
 import { checkIsClaudeModelName, checkIsRunningClaudeModel, findClaudeModelAlias } from '../../../utils/claudeModelPlan';
 import { fallbackClaudeModelAliases } from '../../../utils/fallbackChain';
+import { formatOpenCodeChoiceName } from '../../../utils/openCodeChoiceName';
+import { resolveDataDir } from '../../../state';
 import { AgentBackendNoticeError } from '../../../adapters/backendUnavailableError';
 import type { AgentAdapter, EffortSetOutcome } from '../../../types';
 import type { SessionKey } from '../../../sessionKey';
@@ -155,6 +157,8 @@ const claudeModelForAllRe = /^mdall_(.+)$/;
 const claudeModelDecidesChoice = '-';
 /** «As in General» of a Claude topic's `/model`. */
 const claudeModelSameCallback = 'mdsame';
+/** «As in General» of an OpenCode topic: the account and the model together. */
+const openCodeModelSameCallback = 'mdsameoc';
 /** Models per row of General's picker. */
 const claudeModelButtonsPerRow = 2;
 
@@ -215,7 +219,7 @@ function getCurrentModelLabel(adapter: AgentAdapter, key: SessionKey): string {
  * against the catalog) has something to offer: an empty level would be a dead
  * end, so the button is simply absent.
  */
-function buildModelProviderKeyboard(catalog: ModelCatalog, recentModels: readonly string[]) {
+function buildModelProviderKeyboard(catalog: ModelCatalog, recentModels: readonly string[], extraRows: ReturnType<typeof Markup.button.callback>[][]) {
   const hiddenProviderSet = new Set(catalog.hiddenProviders);
   const visibleRows: ReturnType<typeof Markup.button.callback>[][] = [];
   const hiddenRows: ReturnType<typeof Markup.button.callback>[][] = [];
@@ -247,7 +251,7 @@ function buildModelProviderKeyboard(catalog: ModelCatalog, recentModels: readonl
       Markup.button.callback(t('model.hide_button'), buildProviderHideCallback(providerIndex)),
     ]);
   });
-  return Markup.inlineKeyboard([...visibleRows, ...hiddenRows]);
+  return Markup.inlineKeyboard([...visibleRows, ...hiddenRows, ...extraRows]);
 }
 
 function buildModelProviderText(catalog: ModelCatalog, current: string): string {
@@ -291,10 +295,11 @@ export function buildModelProviderRender(
   catalog: ModelCatalog,
   current: string,
   recentModels: readonly string[] = [],
+  options: Pick<ModelPageRenderOptions, 'currentText' | 'extraRows'> = {},
 ): ModelPickerRender {
   return {
-    text: buildModelProviderText(catalog, current),
-    keyboard: buildModelProviderKeyboard(catalog, recentModels),
+    text: buildModelProviderText(catalog, options.currentText ?? current),
+    keyboard: buildModelProviderKeyboard(catalog, recentModels, options.extraRows ?? []),
     pageModels: [],
     isNumberedPickArmed: false,
   };
@@ -461,6 +466,16 @@ export interface ModelProvidersPorts
   getInstanceSettingsPath: () => string;
   /** The topic's project folder, whose model list a backend may answer by; `undefined` = none bound. */
   getTopicWorkDir: (key: SessionKey) => string | undefined;
+  /** Record what an OpenCode topic with nothing recorded runs on, ahead of a pick that changes the model alone. */
+  adoptInheritedOpenCode: (key: SessionKey) => Promise<void>;
+  /** Keep the OpenCode account and model a person just put the topic on as its own. */
+  keepOpenCodeChoice: (key: SessionKey) => Promise<void>;
+  /** Whether any OpenCode account is connected: General's `/model` names what OpenCode runs only then. */
+  checkHasOpenCodeAccount: () => Promise<boolean>;
+  /** «As in General» in an OpenCode topic: it takes General's account and model again. */
+  followGeneralOpenCode: (key: SessionKey) => Promise<void>;
+  /** OpenCode's own login of a provider was removed: no choice of it is left, General's or a topic's. */
+  forgetOpenCodeStoreLogin: (providerId: string) => Promise<void>;
 }
 
 /**
@@ -469,7 +484,7 @@ export interface ModelProvidersPorts
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -507,6 +522,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     // Read after the wake, which waited in the conversation's queue: a move across backends queued ahead has the topic on the other
     // adapter now, and the pick goes to the agent the topic runs (review 24 nit 2).
     const adapter = getThreadAdapter(key);
+    // A topic that has been taking General's account keeps it under a model of its own.
+    if (adapter.name === openCodeAdapterName) await adoptInheritedOpenCode(key);
     const setModelError = adapter.setModel ? await adapter.setModel(key, modelId) : null;
     // With no live process a Claude adapter names the model of the one before: the pick is what the next start runs.
     const isNotRunning = checkIsClaudeBackend(adapter.name) && !adapter.checkIsActive(key);
@@ -570,6 +587,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await getState().setClaudeModelChoice(key, modelId);
       await updatePinnedStatus(key).catch(() => {});
     }
+    if (result.isOk && getThreadAdapter(key).name === openCodeAdapterName) await keepOpenCodeChoice(key);
     return result;
   }
 
@@ -597,11 +615,18 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   }
 
   /** General's `/model`: the model of all topics, a button per alias and «Claude decides». */
-  function buildGeneralModelPicker() {
+  async function buildGeneralModelPicker() {
     const model = getState().getTopicDefaults().claudeModel ?? null;
+    const openCode = getState().getTopicDefaults().openCode;
+    const openCodeLine = !await checkHasOpenCodeAccount()
+      ? []
+      : [openCode === undefined
+        ? t('model.general.openCodeNotSetLine')
+        : t('model.general.openCodeLine', { name: formatOpenCodeChoiceName(resolveDataDir(), getState().getOpenCodeDefaultLabels(), openCode) })];
     const text = [
       t('model.general.title'),
       model === null ? t('model.general.claudeDecidesLine') : t('model.general.claudeLine', { model }),
+      ...openCodeLine,
       t('model.general.keepNote'),
     ].join('\n');
     const buildButton = (label: string, choice: string, isChosen: boolean) =>
@@ -653,7 +678,24 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   ): ModelPickerRender | null {
     return checkIsClaudeBackend(adapter.name)
       ? buildClaudeModelPage(key, adapter, catalog, page, options)
-      : buildModelPageRender(catalog, providerIndex, page, getCurrentModelLabel(adapter, key), options);
+      : buildModelPageRender(catalog, providerIndex, page, getCurrentModelLabel(adapter, key), { ...options, ...buildOpenCodeChoiceView(key, adapter) });
+  }
+
+  /**
+   * @description What an OpenCode topic's `/model` adds: where its account and model come from, and «As in General». General has no
+   * choice of its own, so its screens add nothing.
+   */
+  function buildOpenCodeChoiceView(key: SessionKey, adapter: AgentAdapter): Pick<ModelPageRenderOptions, 'currentText' | 'extraRows'> {
+    if (adapter.name !== openCodeAdapterName || checkIsGeneral(key)) return {};
+    const current = getCurrentModelLabel(adapter, key);
+    const general = getState().getTopicDefaults().openCode;
+    const isFromGeneral = general !== undefined && general.account === getState().getAgent(key)?.openCodeProfileId && general.model === current;
+    const source = getState().getTopicChoices(key).openCode !== undefined ? 'topicSetting.sourceTopic' : isFromGeneral ? 'topicSetting.sourceGeneral' : null;
+    const generalName = general === undefined ? t('model.current_default') : formatOpenCodeChoiceName(resolveDataDir(), getState().getOpenCodeDefaultLabels(), general);
+    return {
+      currentText: source === null ? current : t('topicSetting.valueWithSource', { value: current, source: t(source) }),
+      extraRows: [[Markup.button.callback(t('topicSetting.sameAsGeneralButton', { value: generalName }), openCodeModelSameCallback)]],
+    };
   }
 
   /**
@@ -833,6 +875,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     // Named before the sign-in goes: the name the operator gave the store login is released with it.
     const account = formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(providerId, undefined));
     const result = await adapter.disconnectProvider(key, providerId);
+    if (result.kind === 'removed') await forgetOpenCodeStoreLogin(providerId);
     await replyToThread(key, getProviderDisconnectReply(result, { account, providerId }));
   }
 
@@ -1010,7 +1053,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     }
 
     const render = checkHasProviderLevel(catalog.visibleProviders.length, catalog.hiddenProviders.length)
-      ? buildModelProviderRender(catalog, current, getRecentModelsForPicker(adapter, catalog))
+      ? buildModelProviderRender(catalog, current, getRecentModelsForPicker(adapter, catalog), buildOpenCodeChoiceView(key, adapter))
       // Single offered provider → the provider level is a one-button detour;
       // `providers` then holds exactly that one entry, hence index 0.
       : buildThreadModelPage(key, adapter, catalog, 0, 0, { isWithNumberedList: true });
@@ -1033,6 +1076,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       catalog,
       getCurrentModelLabel(adapter, key),
       getRecentModelsForPicker(adapter, catalog),
+      buildOpenCodeChoiceView(key, adapter),
     );
     applyModelPagePickArming(key, render);
     await editModelPickerMessage(ctx, render);
@@ -1227,7 +1271,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
 
       // General has no model of its own to pick: its picker is for all topics.
       if (checkIsGeneral(key)) {
-        const picker = buildGeneralModelPicker();
+        const picker = await buildGeneralModelPicker();
         await replyToThread(key, picker.text, picker.keyboard);
         return;
       }
@@ -1354,7 +1398,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await answerCallbackQuerySafely(ctx, t('cb.model_set', { model: model ?? t('model.general.claudeDecidesButton') }));
       await replyToThread(key, await setClaudeModelForAll(key, model));
       const messageId = getCallbackMessageId(ctx);
-      const picker = buildGeneralModelPicker();
+      const picker = await buildGeneralModelPicker();
       if (messageId !== null) await editThreadMessage(key, messageId, picker.text, picker.keyboard);
     });
 
@@ -1374,6 +1418,23 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       const catalog = await getModelCatalog(key, adapter, (notice) => replyToThread(key, notice));
       if (catalog === null) return;
       const render = buildClaudeModelPage(key, adapter, catalog, 0, { isWithNumberedList: false });
+      if (!render) return;
+      applyModelPagePickArming(key, render);
+      await editModelPickerMessage(ctx, render);
+    });
+
+    bot.action(openCodeModelSameCallback, async (ctx) => {
+      const key = await authoriseContext(ctx);
+      if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
+      await answerCallbackQuerySafely(ctx, t('cb.topic_setting_same'));
+      await followGeneralOpenCode(key);
+      const adapter = getThreadAdapter(key);
+      if (adapter.name !== openCodeAdapterName) return;
+      const catalog = await getModelCatalog(key, adapter, (notice) => replyToThread(key, notice));
+      if (catalog === null) return;
+      const render = checkHasProviderLevel(catalog.visibleProviders.length, catalog.hiddenProviders.length)
+        ? buildModelProviderRender(catalog, getCurrentModelLabel(adapter, key), getRecentModelsForPicker(adapter, catalog), buildOpenCodeChoiceView(key, adapter))
+        : buildThreadModelPage(key, adapter, catalog, 0, 0, { isWithNumberedList: false });
       if (!render) return;
       applyModelPagePickArming(key, render);
       await editModelPickerMessage(ctx, render);

@@ -19,11 +19,13 @@ import type { InboundCommand } from '../../../platform/inbound';
 import type { ClaudeConfigDirApplyResult } from '../../../adapters/claudeConfigDir';
 import { appendLimitsListNote, type ClaudeLoginProfile } from '../../../agentLogin/agentLogin';
 import { getRunningModelOfAccount, listOpenCodeModelsOfProvider, parseOpenCodeModelLabel, type FallbackChainEntry } from '../../../utils/fallbackChain';
+import { formatOpenCodeChoiceName } from '../../../utils/openCodeChoiceName';
 import type { BackendFamily } from '../../../utils/backendSwitchPlan';
 import {
   createOpenCodeProfile,
   deriveOpenCodeProfileId,
   getOpenCodeAccountKey,
+  getOpenCodeAccountName,
   getOpenCodeAccountNameEntries,
   openCodeStoreAccountId,
   renameOpenCodeProfile,
@@ -107,6 +109,7 @@ import {
   accountAutoSwitchOnCallback,
   accountBackCallback,
   accountFollowDefaultCallback,
+  accountFollowOpenCodeCallback,
   accountLoginCallbackRe,
   accountSignInCallbackRe,
   accountOpenCodeModelCallbackRe,
@@ -214,6 +217,8 @@ export interface ClaudeAccountsPorts
    * `autoswitch on|off` verb and the old `acct_autosw_*` buttons write it through here.
    */
   applyAutoSwitch: (key: SessionKey, isGeneral: boolean, enabled: boolean) => Promise<string>;
+  /** «↩ Account for all topics» in an OpenCode topic: it takes General's account and model again. */
+  followGeneralOpenCode: (key: SessionKey) => Promise<void>;
   /** `~/.claude`, where the default login lives; injectable so a test signs out a temp directory, never the real one. */
   getHomeClaudeDir?: () => string;
   /** Whether the API accepts a pasted key (`utils/anthropicApiKeyCheck.ts`); injectable so a test never reaches the network. */
@@ -290,7 +295,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     getDataDir, getInstanceTimezone, refreshClaudeUsage, syncClaudeProfiles, readClaudeAuthStatus, startClaudeProfileLogin, applyClaudeProfile,
     applyClaudeProfileEverywhere, noteLimitWaitsBeforeAccountChange, switchTopicByOperator, readOpenCodeAccounts, listOpenCodeModelsOfAccount, getOpenCodeAccountUsage, removeOpenCodeLogin,
-    getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, showOpenCodeSignInMethods, pickOpenCodeProfile, checkIsOpenCodeStoreSignInRunning, noteNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, applyAutoSwitch, getHomeClaudeDir,
+    getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, showOpenCodeSignInMethods, pickOpenCodeProfile, checkIsOpenCodeStoreSignInRunning, noteNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, applyAutoSwitch, followGeneralOpenCode, getHomeClaudeDir,
     verifyAnthropicApiKey, getProfileUsageView, checkIsProfileMissingFromLimitsList, noteClaudeAccountsChanged,
   } = ports;
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
@@ -563,9 +568,17 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     return counts;
   }
 
-  /** The OpenCode accounts as the screen shows them: the ✓ (a topic only), the topics on each, the usage under it. */
+  /** General's OpenCode account and model for all topics, as the account and provider they are of; `null` for none. */
+  function getGeneralOpenCodeTarget(): { providerId: string; modelId: string; account?: string } | null {
+    const choice = getState().getTopicDefaults().openCode;
+    const parsed = choice?.model === undefined ? null : parseOpenCodeModelLabel(choice.model);
+    return parsed === null || choice === undefined ? null : { ...parsed, ...(choice.account === undefined ? {} : { account: choice.account }) };
+  }
+
+  /** The OpenCode accounts as the screen shows them: the ✓ (where the topic runs; in General the one for all topics), the topics on each, the usage under it. */
   function buildOpenCodeScreenAccounts(key: SessionKey, isGeneral: boolean, accounts: readonly OpenCodeAccount[]): OpenCodeScreenAccount[] {
-    const rung = isGeneral ? null : getTopicRun(key).rung;
+    const generalTarget = getGeneralOpenCodeTarget();
+    const rung: FallbackChainEntry | null = !isGeneral ? getTopicRun(key).rung : generalTarget === null ? null : { backend: 'opencode', ...generalTarget };
     const topicCounts = countOpenCodeTopics();
     return accounts.map((account) => {
       const accountId = account.id === openCodeStoreAccountId ? undefined : account.id;
@@ -610,8 +623,24 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
         : null,
       // Offered by what a person chose here: an account the bot moved the topic to is left by General's next pick.
       followDefaultName: !isGeneral && getState().getTopicChoices(key).claudeAccount !== undefined ? formatLabel(getState().getClaudeProfileGlobalDefault()) : null,
+      followOpenCodeName: getFollowOpenCodeName(key, isGeneral),
+      generalOpenCodeName: getGeneralOpenCodeName(isGeneral),
     });
     return { view, openCode };
+  }
+
+  /** General's header line: OpenCode's account and model for all topics. */
+  function getGeneralOpenCodeName(isGeneral: boolean): string | null {
+    const choice = getState().getTopicDefaults().openCode;
+    return !isGeneral || choice === undefined ? null : formatOpenCodeChoiceName(getDataDir(), getState().getOpenCodeDefaultLabels(), choice);
+  }
+
+  /** The account for all topics an OpenCode topic with a choice of its own may go back to. */
+  function getFollowOpenCodeName(key: SessionKey, isGeneral: boolean): string | null {
+    const choice = getState().getTopicDefaults().openCode;
+    if (isGeneral || choice === undefined || getTopicRun(key).family !== 'opencode' || getState().getTopicChoices(key).openCode === undefined) return null;
+    const target = getGeneralOpenCodeTarget();
+    return target === null ? null : getOpenCodeAccountName(getState().getOpenCodeDefaultLabels(), { provider: target.providerId, account: target.account });
   }
 
   function toKeyboard(view: ScreenView) {
@@ -1110,11 +1139,11 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     return { ctx, key, switchTopicByOperator, answerWholeText: answerWithWholeText, rerender: () => rerenderPicker(key, messageId, isGeneral) };
   }
 
-  /** `/accounts use <provider>/<model>`: the model a topic runs, through the same path as a tap; never in General. */
+  /** `/accounts use <provider>/<model>`: the model a topic runs, through the same path as a tap; General's is chosen in `/limits`. */
   async function applyTypedOpenCodePick(key: SessionKey, isGeneral: boolean, label: string): Promise<void> {
     const parsed = parseOpenCodeModelLabel(label);
     if (parsed === null) { await replyToThread(key, t('account.usage')); return; }
-    if (isGeneral) { await replyToThread(key, t('limits.openCodeInTopicOnly')); return; }
+    if (isGeneral) { await replyToThread(key, t('model.general.openCodeInLimits')); return; }
     if (getState().getBinding(key) === null) { await replyToThread(key, t('thread.bind_required')); return; }
     const outcome = await switchTopicByOperator(key, { backend: 'opencode', providerId: parsed.providerId, modelId: parsed.modelId });
     if (outcome.kind !== 'asked') await replyToThread(key, outcome.text);
@@ -1122,7 +1151,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
 
   /** `/accounts use <OpenCode account>`: the topic that runs OpenCode moves onto it (its model kept where the account offers it). */
   async function applyTypedOpenCodeAccount(key: SessionKey, isGeneral: boolean, account: OpenCodeAccount): Promise<string> {
-    if (isGeneral) return t('limits.openCodeInTopicOnly');
+    if (isGeneral) return t('model.general.openCodeInLimits');
     if (getState().getBinding(key) === null) return t('thread.bind_required');
     const profile = getNamedLogin(account);
     if (account.id !== openCodeStoreAccountId && profile === undefined) return t('connect.accountGone', { name: account.label });
@@ -1312,6 +1341,13 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     bot.action(accountFollowDefaultCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
       if (isGeneral) { await answerCallbackQuerySafely(ctx); return; }
       await answerWithWholeText(ctx, key, await applyFollowDefault(key));
+      await rerenderPicker(key, messageId, isGeneral);
+    }));
+
+    bot.action(accountFollowOpenCodeCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
+      if (isGeneral) { await answerCallbackQuerySafely(ctx); return; }
+      await answerCallbackQuerySafely(ctx, t('cb.topic_setting_same'));
+      await followGeneralOpenCode(key);
       await rerenderPicker(key, messageId, isGeneral);
     }));
 

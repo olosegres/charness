@@ -109,7 +109,8 @@ const fakeOpenCodeVersion = '1.17.11';
 const gpt = 'gpt-5.5';
 const gptMini = 'gpt-5.5-mini';
 const routerModel = 'model-a';
-const openCodeModels = [`openai/${gpt}`, `openai/${gptMini}`, `openrouter/${routerModel}`, 'openrouter/model-b'] as const;
+const routerModelB = 'model-b';
+const openCodeModels = [`openai/${gpt}`, `openai/${gptMini}`, `openrouter/${routerModel}`, `openrouter/${routerModelB}`] as const;
 /** Fake keys (never real ones): OpenRouter's shape, so the bot takes them for keys. */
 const teamKey = `sk-or-v1-${'1a2b3c4d'.repeat(8)}`;
 const researchKey = `sk-or-v1-${'9f8e7d6c'.repeat(8)}`;
@@ -254,6 +255,11 @@ function getPromptOf(label: string): { sessionId: string; model: string | null }
   const prompt = fakeOpenCode.prompts.find((candidate) => candidate.text.includes(label));
   assert.ok(prompt, `the prompt ${label}`);
   return prompt;
+}
+
+/** What the fake Claude read with `label` in it, if it did. */
+function getClaudePrompt(label: string): FakeClaudePrompt | undefined {
+  return readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).find((prompt) => prompt.text.includes(label));
 }
 
 /** The newest prompt a named login's server relayed. */
@@ -1105,5 +1111,48 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await ask(topicA.threadId, 'AFTER-ESC');
     endTurn(getPromptOf('AFTER-ESC').sessionId, 'AFTER-ESC');
     await driverA.waitForMessage('the answer', (message) => message.text.includes('Answer to AFTER-ESC.'));
+  });
+
+  it('General picks an OpenCode account and model in /limits: a topic with nothing chosen goes there with its next message in the same conversation, a working one\'s turn is not cut, one with its own choice stays, and General\'s Claude agent stays on Claude', async () => {
+    const sessionC = getSessionOf(topicC.folder);
+    endTurn(sessionC, 'BEFORE-C');
+    endTurn(sessionOfD, 'BEFORE-D');
+    // A chooses a model of its own on the store login (the removal above took the choice it had).
+    const boardA = await openLimitsBoard(fakeTelegram, driverA, topicA.threadId);
+    await driverA.tapAndAwaitAnswer(boardA.message, boardA.rowData('OpenCode · openai'));
+    await driverA.waitForMessageText('the store login\'s model page', boardA.message, (text) => text.endsWith('pick the model for this topic:'));
+    await tapButton(driverA, boardA.message, gptMini);
+    await assertPromptRoute(topicA.threadId, 'OWN-A', { sessionId: sessionA, login: 'store', model: `openai/${gptMini}` });
+    endTurn(sessionA, 'OWN-A');
+    // General's own agent runs Claude.
+    await general.sendAndAwaitReply('/claude', 'ready in');
+    fakeTelegram.pushOperatorMessage(generalTopicThreadId, 'GENERAL-1 please carry on');
+    await getCharness().waitFor('GENERAL-1 to reach Claude', agentStartTimeoutMs, () => getClaudePrompt('GENERAL-1') !== undefined);
+    await startWorkingTurn(topicD.threadId, topicD.folder, 'BUSY-D');
+    const abortsBefore = fakeOpenCode.listRequests('POST', `/session/${sessionOfD}/abort`).length;
+
+    const board = await openLimitsBoard(fakeTelegram, general, generalTopicThreadId);
+    assert.ok(board.message.text.endsWith(enDict['limits.boardCaptionGeneral']), board.message.text);
+    await general.tapAndAwaitAnswer(board.message, board.rowData('OpenCode · Research'));
+    await general.waitForMessageText('Research\'s model page for all topics', board.message, (text) => text === 'OpenCode · Research — pick the model for all topics:');
+    await tapButton(general, board.message, routerModelB);
+    await assertOnceSaved(() => assert.deepEqual(readPersistedState(getLayout()).topicDefaults?.openCode, { account: 'research', model: `openrouter/${routerModelB}` }));
+
+    // The idle topic moves only now, with its next message.
+    await assertPromptRoute(topicC.threadId, 'NEXT-C', { sessionId: sessionC, login: 'research', model: `openrouter/${routerModelB}` });
+    assert.equal(readAgent(topicC.threadId)?.openCodeProfileId, 'research');
+    endTurn(sessionC, 'NEXT-C');
+    // The working topic: its turn goes on untouched, and it moves once that turn is over.
+    assert.equal(fakeOpenCode.listRequests('POST', `/session/${sessionOfD}/abort`).length, abortsBefore, 'the turn under way was not cut');
+    assert.equal(readAgent(topicD.threadId)?.openCodeProfileId, undefined, 'still on the store login while its turn runs');
+    endTurn(sessionOfD, 'BUSY-D');
+    await assertPromptRoute(topicD.threadId, 'NEXT-D', { sessionId: sessionOfD, login: 'research', model: `openrouter/${routerModelB}` });
+    endTurn(sessionOfD, 'NEXT-D');
+    // The topic with a model of its own stays; General stays on Claude, in the same process.
+    await assertPromptRoute(topicA.threadId, 'STAYS-A', { sessionId: sessionA, login: 'store', model: `openai/${gptMini}` });
+    endTurn(sessionA, 'STAYS-A');
+    fakeTelegram.pushOperatorMessage(generalTopicThreadId, 'GENERAL-2 please carry on');
+    await getCharness().waitFor('GENERAL-2 to reach Claude', agentStartTimeoutMs, () => getClaudePrompt('GENERAL-2') !== undefined);
+    assert.equal(getClaudePrompt('GENERAL-2')?.pid, getClaudePrompt('GENERAL-1')?.pid, 'the same Claude process and conversation');
   });
 });

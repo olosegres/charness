@@ -1,0 +1,164 @@
+/**
+ * @description General's OpenCode account and model (`/limits` in General) reaching the topics that chose none of their own. A topic
+ * on OpenCode with a conversation keeps what it runs until its next message (`openCodeOwed` in `state.json`), so no turn is cut and
+ * the conversation goes on where it was; every other topic without a choice just loses what was recorded for it and takes General's
+ * when it next runs OpenCode. A topic waiting for a usage limit the new account is not under goes on there at once. After a restart
+ * only the owed topics are worked off: comparing every topic with General again would undo the bot's own limit moves.
+ */
+
+import { openCodeAdapterName } from './adapters/adapterNames';
+import { keyToString, type SessionKey } from './sessionKey';
+import type { StateStore } from './state';
+import type { OpenCodeChoice } from './topicChoices';
+import { checkIsTelegramKey } from './connectors/telegram/sessionKeyCodec';
+
+export interface OpenCodeForAllTopicsPorts {
+  state: Pick<
+    StateStore,
+    | 'getAgent'
+    | 'setAgent'
+    | 'getTopicChoices'
+    | 'getTopicDefaults'
+    | 'getTopicSetting'
+    | 'setOpenCodeChoice'
+    | 'setOpenCodeForAllTopics'
+    | 'addOpenCodeOwed'
+    | 'checkIsOpenCodeOwed'
+    | 'deleteOpenCodeOwed'
+    | 'deleteOpenCodeAccountRecord'
+  >;
+  /** The model recorded for the topic itself (`utils/openCodePrefs.ts`). */
+  loadRecordedModel: (key: SessionKey) => string | null;
+  saveRecordedModel: (key: SessionKey, label: string) => void;
+  clearRecordedModel: (key: SessionKey) => void;
+  /** Every conversation that may hold an OpenCode record: the bound topics and the ones with a saved model. */
+  listConversationKeys: () => SessionKey[];
+  /** Whether the topic runs OpenCode now and has a conversation there to keep. */
+  checkHasOpenCodeConversation: (key: SessionKey) => boolean;
+  /** Whether the topic runs OpenCode now. */
+  checkRunsOpenCode: (key: SessionKey) => boolean;
+  /** Whether its agent is in a turn or has work of its own under way. */
+  checkIsWorking: (key: SessionKey) => boolean;
+  /** The `provider/model` the topic runs, asked of its agent; `null` when it cannot say. */
+  readRunningModel: (key: SessionKey) => Promise<string | null>;
+  /** Whether the topic waits for a usage limit's reset. */
+  checkIsWaitingForLimit: (key: SessionKey) => boolean;
+  /** Whether the topic waits for a usage limit that `choice` is not under. */
+  checkIsWaitingClearOf: (key: SessionKey, choice: OpenCodeChoice) => Promise<boolean>;
+  /** The limit move of a waiting topic onto `choice`: its work goes on there at once. */
+  moveWaiting: (key: SessionKey, choice: OpenCodeChoice) => Promise<void>;
+  /** Move a conversation that is not working onto `choice`, live or asleep; the reason it could not be, or `null`. */
+  moveSession: (key: SessionKey, choice: OpenCodeChoice) => Promise<string | null>;
+  /** Run `move` as the conversation's own step, holding the messages sent meanwhile until it is over. */
+  runInTransition: (key: SessionKey, move: () => Promise<void>) => Promise<void>;
+  /** Say in the topic why it stays where it is. */
+  tellNotMoved: (key: SessionKey, choice: OpenCodeChoice, reason: string) => Promise<void>;
+}
+
+export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
+  const { state } = ports;
+
+  function checkHasRecord(key: SessionKey): boolean {
+    return state.getAgent(key)?.openCodeProfileId !== undefined || ports.loadRecordedModel(key) !== null;
+  }
+
+  async function deleteRecord(key: SessionKey): Promise<void> {
+    ports.clearRecordedModel(key);
+    await state.deleteOpenCodeAccountRecord(key);
+  }
+
+  /** The named login a topic uses: the recorded one; with nothing recorded, its choice's or General's. */
+  function getAccountId(key: SessionKey): string | undefined {
+    return checkHasRecord(key) ? state.getAgent(key)?.openCodeProfileId : state.getTopicSetting(key, 'openCode')?.account;
+  }
+
+  /** The model a topic with nothing recorded takes; `null` leaves the server's default. */
+  function getInheritedModel(key: SessionKey): string | null {
+    return state.getAgent(key)?.openCodeProfileId !== undefined ? null : state.getTopicSetting(key, 'openCode')?.model ?? null;
+  }
+
+  /** Record, for a topic about to run OpenCode with nothing of its own, what it takes from its choice or General. */
+  async function adoptInherited(key: SessionKey): Promise<void> {
+    if (checkHasRecord(key)) return;
+    const choice = state.getTopicSetting(key, 'openCode');
+    if (choice === undefined) return;
+    if (choice.model !== undefined) ports.saveRecordedModel(key, choice.model);
+    if (choice.account !== undefined) await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: choice.account });
+  }
+
+  /**
+   * @description General's pick (`null`: «Not set») for every topic without an OpenCode choice of its own, General's own agent
+   * included. With «Not set» nothing moves: an owed topic's record goes when its next conversation starts.
+   */
+  async function pickForAllTopics(generalKey: SessionKey, choice: OpenCodeChoice | null): Promise<void> {
+    const keys = new Map<string, SessionKey>();
+    for (const key of [...ports.listConversationKeys(), generalKey]) keys.set(keyToString(key), key);
+    const owed: SessionKey[] = [];
+    const waiting: SessionKey[] = [];
+    for (const key of keys.values()) {
+      // General has no choice of its own: what an older state read there gives way to this pick.
+      const isChosen = keyToString(key) !== keyToString(generalKey) && state.getTopicChoices(key).openCode !== undefined;
+      if (!checkIsTelegramKey(key) || isChosen) continue;
+      if (!ports.checkHasOpenCodeConversation(key)) {
+        await deleteRecord(key);
+        continue;
+      }
+      if (choice !== null && await ports.checkIsWaitingClearOf(key, choice)) {
+        waiting.push(key);
+        continue;
+      }
+      if (!checkHasRecord(key)) {
+        const model = await ports.readRunningModel(key);
+        if (model !== null) ports.saveRecordedModel(key, model);
+      }
+      owed.push(key);
+    }
+    await state.setOpenCodeForAllTopics(generalKey, choice, owed);
+    if (choice === null) return;
+    for (const key of waiting) await ports.moveWaiting(key, choice);
+  }
+
+  /** Whether General's change has to move the topic before anything more is written into its session. */
+  function checkIsMoveDue(key: SessionKey): boolean {
+    return state.checkIsOpenCodeOwed(key) && state.getTopicDefaults().openCode !== undefined
+      && ports.checkRunsOpenCode(key) && !ports.checkIsWorking(key);
+  }
+
+  /** The owed move of a topic, made quietly; a working one stays owed, and one that cannot move is told once and not tried again. */
+  async function moveOwedTopic(key: SessionKey): Promise<void> {
+    const choice = state.getTopicDefaults().openCode;
+    if (!checkIsMoveDue(key) || choice === undefined) return;
+    state.deleteOpenCodeOwed(key);
+    const reason = await ports.moveSession(key, choice);
+    if (reason !== null) await ports.tellNotMoved(key, choice, reason);
+  }
+
+  /** An owed topic starts a new conversation or leaves OpenCode: nothing of the old account is kept for it. */
+  async function releaseOwedTopic(key: SessionKey): Promise<void> {
+    if (!state.checkIsOpenCodeOwed(key)) return;
+    state.deleteOpenCodeOwed(key);
+    await deleteRecord(key);
+  }
+
+  /**
+   * @description «As in General» / «↩ Account for all topics»: the topic drops its choice and takes General's as it takes any pick
+   * made in it — now, on a limit wait by going on there, and a working one with its next message. With nothing chosen in General
+   * it keeps what it runs until its next conversation.
+   */
+  async function followGeneral(key: SessionKey): Promise<void> {
+    await state.setOpenCodeChoice(key, null);
+    if (!ports.checkHasOpenCodeConversation(key)) {
+      await deleteRecord(key);
+      return;
+    }
+    const choice = state.getTopicDefaults().openCode;
+    if (choice !== undefined && ports.checkIsWaitingForLimit(key)) {
+      await ports.moveWaiting(key, choice);
+      return;
+    }
+    state.addOpenCodeOwed(key);
+    await ports.runInTransition(key, () => moveOwedTopic(key));
+  }
+
+  return { adoptInherited, checkIsMoveDue, followGeneral, getAccountId, getInheritedModel, moveOwedTopic, pickForAllTopics, releaseOwedTopic };
+}

@@ -22,6 +22,7 @@ import { checkIsTelegramKey } from './connectors/telegram/sessionKeyCodec';
 import {
   buildTopicChoicesFromOldState,
   openCodeModelPrefsFileName,
+  type OpenCodeChoice,
   type TopicChoices,
   type TopicDefaults,
   type TopicSetting,
@@ -3682,6 +3683,71 @@ export class StateStore {
       (this.state.claudeModelRuns ??= {})[keyToString(key)] = model;
       this.scheduleSave();
     });
+  }
+
+  // ── OpenCode account and model (`openCodeForAllTopics.ts`) ──
+
+  /** A person's OpenCode account and model for the topic (`null`: it follows General again); it waits for no move of General's. */
+  async setOpenCodeChoice(key: SessionKey, choice: OpenCodeChoice | null): Promise<void> {
+    await this.withLock(key, async () => {
+      this.writeTopicChoice(keyToString(key), 'openCode', choice);
+      this.deleteOpenCodeOwedOfKey(keyToString(key));
+      this.scheduleSave();
+    });
+  }
+
+  /** General's OpenCode account and model for all topics (`null`: none), and the topics that change has still to reach. */
+  async setOpenCodeForAllTopics(generalKey: SessionKey, choice: OpenCodeChoice | null, owed: readonly SessionKey[]): Promise<void> {
+    await this.setTopicDefault(generalKey, 'openCode', choice);
+    if (owed.length === 0) delete this.state.openCodeOwed;
+    else this.state.openCodeOwed = owed.map(keyToString);
+    this.scheduleSave();
+  }
+
+  checkIsOpenCodeOwed(key: SessionKey): boolean {
+    return this.state.openCodeOwed?.includes(keyToString(key)) === true;
+  }
+
+  addOpenCodeOwed(key: SessionKey): void {
+    if (this.checkIsOpenCodeOwed(key)) return;
+    this.state.openCodeOwed = [...(this.state.openCodeOwed ?? []), keyToString(key)];
+    this.scheduleSave();
+  }
+
+  deleteOpenCodeOwed(key: SessionKey): void {
+    this.deleteOpenCodeOwedOfKey(keyToString(key));
+  }
+
+  private deleteOpenCodeOwedOfKey(keyStr: string): void {
+    const owed = this.state.openCodeOwed;
+    if (owed === undefined || !owed.includes(keyStr)) return;
+    const rest = owed.filter((candidate) => candidate !== keyStr);
+    if (rest.length === 0) delete this.state.openCodeOwed;
+    else this.state.openCodeOwed = rest;
+    this.scheduleSave();
+  }
+
+  /** Forget the OpenCode account a conversation runs on, the parked one too (its model is the preference file's, `utils/openCodePrefs.ts`). */
+  async deleteOpenCodeAccountRecord(key: SessionKey): Promise<void> {
+    await this.withLock(key, async () => {
+      const keyStr = keyToString(key);
+      delete this.state.agents[keyStr]?.openCodeProfileId;
+      delete this.state.parkedSessions?.[keyStr]?.openCodeProfileId;
+      this.scheduleSave();
+    });
+  }
+
+  /** An OpenCode account was removed: General's value and every topic's choice that name it go (`checkIsRemoved`). */
+  async clearOpenCodeAccountChoices(checkIsRemoved: (choice: OpenCodeChoice) => boolean): Promise<void> {
+    const defaults = this.state.topicDefaults;
+    if (defaults?.openCode !== undefined && checkIsRemoved(defaults.openCode)) {
+      delete defaults.openCode;
+      if (Object.keys(defaults).length === 0) delete this.state.topicDefaults;
+    }
+    for (const [keyStr, choices] of Object.entries(this.state.topicChoices ?? {})) {
+      if (choices.openCode !== undefined && checkIsRemoved(choices.openCode)) this.writeTopicChoice(keyStr, 'openCode', null);
+    }
+    await this.flush();
   }
 
   private deleteClaudeModelRunOfKey(keyStr: string): boolean {

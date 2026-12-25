@@ -126,6 +126,12 @@ the key was asked gets nothing.
 The model level of the picker is drawn by the SHARED model page (`modelPage.ts`, below): `buildModelPageRender` hands it the
 `/model` callbacks (`mdlp_` arrows, `mdl_` picks, `mdlback`) and keeps the numbered list and the header for itself.
 
+**OpenCode and General** (`../../../openCodeForAllTopics.ts`). A person's pick on an OpenCode topic is its OpenCode choice (the `keepOpenCodeChoice` port:
+account and model together); a topic that only inherited General's named login records it first (`adoptInheritedOpenCode`), so a model-only pick keeps it.
+The source line and «As in General (…)» (`mdsameoc` → `followGeneralOpenCode`) open the provider level and the model pages of a topic; General's `/model`
+names OpenCode's model for all topics when an OpenCode account is connected (`hasOpenCodeAccount`). `/disconnect` of a store login drops the choices of it
+(`forgetOpenCodeStoreLogin`).
+
 `/effort` has two faces (`utils/effortPickerPlan.ts` builds the text and rows, the module renders them). **In General** it
 is the INSTANCE default effort: the picker says it is the default of every topic without an effort of its own, offers the
 Claude levels with ✓ on the current one, and a tap (or `/effort <level>`) writes `defaultEffort` into `settings.json`
@@ -601,7 +607,9 @@ on|off` and the old `acct_autosw_on` / `acct_autosw_off` buttons still work and 
 `applyAutoSwitch` port (`fallbackChain.ts` owns the write and the confirmation). **Where the topic really runs.** The header (`accounts.header`: «This topic runs on: Claude «work»» / «OpenCode «Second» · openai/gpt-5» / «OpenCode» while its
 model is unknown) and the ✓ come from the `getTopicRun` port — the backend family of the topic's agent and its rung, the rung's account included — not from the pick:
 the ✓ sits on the account the Claude session RUNS on (which is not the pick while a switch is deferred), on the OpenCode account while OpenCode runs, and with
-no agent on the pick the next start takes. General keeps its own header and the ✓ on the instance default.
+no agent on the pick the next start takes. General keeps its own header and the ✓ on the instance default,
+and names and ✓-marks OpenCode's account for all topics (`generalOpenCodeName`; chosen in `/limits`, so a typed OpenCode pick there only says so). A topic with
+an OpenCode choice of its own also has `acct_followoc` («↩ Account for all topics (…)», the `followGeneralOpenCode` port).
 
 **An OpenCode account's tap** (`handleOpenCodeTap`, D17): General opens its own screen; a named login without its sign-in starts it; an unbound topic
 is told to bind a folder; a topic that runs OpenCode on the same provider elsewhere moves the conversation onto it through `pickOpenCodeProfile`
@@ -682,7 +690,7 @@ line apart — `<name> — <first usage line>` per signed-in Claude account that
 (the `getOpenCodeAccountUsage` port: the store's per-provider record, a named login's own) `openai (ChatGPT) — …`, `Second (ChatGPT) — …`; the lines are `formatClaudeProfileUsageLines`, the ONE renderer `/accounts` uses, so the wording — `⏱ 5h … 🔄 in 3h · week …`,
 `⛔ at its limit until …`, `(stale)` — is never a second copy; an account that CANNOT WORK has a line by why (`<name> — 🔑 not signed in` = `account.row.loggedOut`, `🔑 sign-in expired`, `🔑 refused by the API (401/403)`, `🚫 its organization turned it off`; `limits.signedOutMark` / `rejectedMark` / `orgDisabledMark`, by `getClaudeProfileUsability`) so it never vanishes from the board; no line at all ⇒ no block and no heading), the two automatic-switching settings (read through
 `utils/limitSettings.ts`, with a link to `/limits_autoswitch`; General prefixes «Defaults for all topics:») and the caption `limits.boardCaption`
-(«Choose the active model:»; General `limits.boardCaptionGeneral`, «Choose the default Claude account:»). Every Claude account (in `/accounts` order)
+(«Choose the active model:»; General `limits.boardCaptionGeneral`, «Accounts for all topics, Claude and OpenCode separately:»). Every Claude account (in `/accounts` order)
 and every OpenCode account (`listLimitsBoardOpenCodeAccounts`: each provider the store serves models of and every named login of the detection, in
 OpenCode's provider order, store login first — the `/accounts` order) is one full-width button labelled by `buildLimitsBoardRows` as `[✓ ]<program> · <account>` (an
 OpenCode account as `/accounts` names it, `formatOpenCodeAccountButtonName`; a named login without its sign-in is `🔑 OpenCode · <name> · <provider>`, kind
@@ -697,7 +705,8 @@ A tap in a topic: an unbound topic is told to bind a folder first; a Claude row 
 switch path), except the ✓ row, which opens the shared model page of the topic's account (the adapter's aliases, from `listClaudeModels`); an OpenCode row opens
 that ACCOUNT's page (its models: the store catalog, or the named login's own from the detection; `handleProviderTap` with the account: one model is
 switched at once unless the topic runs on it; a pick carries the account in its rung); a page pick is `handleModelPick` (see `modelPage.ts`: the short toast, `refused` keeps the page, `asked` has no toast, anything else returns to the board with the ✓ moved). In General a Claude row sets the default account (the same pick
-with `isGeneral`), an OpenCode row only toasts `limits.openCodeInTopicOnly`. Every button indexes a per-MESSAGE snapshot (`buildMessageSnapshotKey`, the newest 50); a row
+with `isGeneral`); an OpenCode row picks for all topics (`handleGeneralOpenCodeTap`: the account's model page «… for all topics», one model at once unless it
+carries the ✓, «Not set» = `lim_unset`; the `setOpenCodeForAllTopics` port → `openCodeForAllTopics.ts`), the ✓ per program. Every button indexes a per-MESSAGE snapshot (`buildMessageSnapshotKey`, the newest 50); a row
 button also carries the REVISION of the board drawing (every drawing stores a new one), so a tap queued from an older drawing never resolves against rows that changed
 since. A tap on a message the board knows nothing about — a restart, another chat, an older drawing — answers `accounts.stale`, re-renders and never acts, and a row
 button on a page (or a page button on the board) is stale too. Providers outside OpenCode's featured ones are ordered by their display name (the `peekOpenCodeProviderCatalog`
