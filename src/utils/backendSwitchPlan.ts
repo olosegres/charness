@@ -14,8 +14,9 @@ import { checkIsClaudeBackend, openCodeAdapterName } from '../adapters/adapterNa
 import { getClaudeProfileLabel } from './claudeProfileLabels';
 import { getOpenCodeAccountLabel } from './openCodeProfiles';
 
+const backendFamilies = ['claude', 'opencode'] as const;
 /** The two agent families a topic can hand a conversation between. */
-export type BackendFamily = 'claude' | 'opencode';
+export type BackendFamily = (typeof backendFamilies)[number];
 
 /**
  * Where a manual switch goes. A Claude target names an account: `isProfilePicked` is whether the operator PICKED it
@@ -58,10 +59,28 @@ export function getBackendSwitchModelToPin(target: BackendSwitchTarget): string 
   return target.backend === 'claude' ? target.model : `${target.model.providerId}/${target.model.modelId}`;
 }
 
-/** The one-shot keyboard of the question: continue / cancel. Constant data — the question is identified by its message. */
+/** The one-shot keyboard of the question: continue / cancel. The question itself is identified by its message. */
 export const backendSwitchContinueCallback = 'bsw_ok';
 export const backendSwitchCancelCallback = 'bsw_no';
-export const backendSwitchCallbackRe = /^bsw_(ok|no)$/;
+export const backendSwitchCallbackRe = /^bsw_(ok(_claude|_opencode)?|no)$/;
+
+/**
+ * @description The data of ✅ Continue. A question that carries a text typed with the command names the agent the text is for: the text
+ * itself is kept in memory only, so after a restart the button is all that says there was one (TGC-112).
+ */
+export function buildBackendSwitchContinueData(input: { target: BackendSwitchTarget; userMessage?: string }): string {
+  return input.userMessage === undefined ? backendSwitchContinueCallback : `${backendSwitchContinueCallback}_${input.target.backend}`;
+}
+
+/**
+ * @description What a tap on a question that is out of date says, by the tapped button's data ({@link buildBackendSwitchContinueData}):
+ * nothing was switched and, when the question carried a typed text, that the text did not reach the agent it was for.
+ */
+export function buildBackendSwitchStaleText(callbackData: string): string {
+  const stale = t('backendSwitch.stale');
+  const textFor = backendFamilies.find((family) => callbackData === `${backendSwitchContinueCallback}_${family}`);
+  return textFor === undefined ? stale : `${stale}\n${t('agent.queued_prompt_dropped', { label: formatBackendFamily(textFor) })}`;
+}
 
 /** A family by name: `Claude` / `OpenCode`. */
 export function formatBackendFamily(family: BackendFamily): string {

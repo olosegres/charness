@@ -3,7 +3,8 @@
  * (`utils/backendSwitchPlan.ts` decides when it is asked): «Switch this topic from OpenCode to Claude «work»? The
  * conversation context will be handed over in compacted form.» with ✅ Continue / ✖️ Cancel. It is a one-shot
  * keyboard: a tap consumes it (the message is edited into the outcome, the keyboard dropped), and an old one — the
- * topic changed backend meanwhile, a newer question replaced it, the bot restarted — only says it is out of date.
+ * topic changed backend meanwhile, a newer question replaced it, the bot restarted — only says it is out of date, and that the
+ * text typed with the command did not reach the agent when it carried one.
  * The switch itself is a port (`bot.ts`: the cross-backend move of the usage-limit switch, with the context
  * bridge as the first prompt). See README.md in this folder.
  */
@@ -14,15 +15,16 @@ import { t } from '../../../i18n';
 import {
   backendSwitchCallbackRe,
   backendSwitchCancelCallback,
-  backendSwitchContinueCallback,
+  buildBackendSwitchContinueData,
   buildBackendSwitchQuestion,
+  buildBackendSwitchStaleText,
   formatBackendFamily,
   formatBackendSwitchTarget,
   type BackendFamily,
   type BackendSwitchTarget,
 } from '../../../utils/backendSwitchPlan';
 import type { ConversationEnding } from '../../../utils/conversationEnding';
-import { buildMessageSnapshotKey, getCallbackMessageId } from './callbackMessage';
+import { buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import type { BotCore } from './botCore';
 
 /** Questions whose snapshot is kept (the newest); an older keyboard is refused as out of date. */
@@ -62,6 +64,8 @@ export function createBackendSwitch(ports: BackendSwitchPorts) {
   const pendingByMessage = new Map<string, PendingSwitch>();
   /** The one open question per topic (its snapshot key): a newer question retires the older one's snapshot. */
   const snapshotKeyByTopic = new Map<string, string>();
+  /** Questions a tap was answered on (the newest): a second tap that was already on its way must not write over the outcome. */
+  const answeredQuestions = new Map<string, true>();
 
   function forget(snapshotKey: string): void {
     const pending = pendingByMessage.get(snapshotKey);
@@ -75,7 +79,7 @@ export function createBackendSwitch(ports: BackendSwitchPorts) {
    */
   async function askBackendSwitch(key: SessionKey, request: { from: BackendFamily; target: BackendSwitchTarget; userMessage?: string }): Promise<void> {
     const keyboard = Markup.inlineKeyboard([[
-      Markup.button.callback(t('handover.continueButton'), backendSwitchContinueCallback),
+      Markup.button.callback(t('handover.continueButton'), buildBackendSwitchContinueData(request)),
       Markup.button.callback(t('handover.cancelButton'), backendSwitchCancelCallback),
     ]]);
     const messageId = await replyToThread(key, buildBackendSwitchQuestion(request), keyboard);
@@ -104,16 +108,19 @@ export function createBackendSwitch(ports: BackendSwitchPorts) {
       // A button with no message to resolve a snapshot against (a very old message) is out of date by definition.
       if (messageId === null) { await ctx.answerCbQuery(t('backendSwitch.stale')); return; }
       const snapshotKey = buildMessageSnapshotKey(key, messageId);
+      if (answeredQuestions.has(snapshotKey)) { await ctx.answerCbQuery(t('backendSwitch.stale')); return; }
       const pending = pendingByMessage.get(snapshotKey);
       // Out of date: nothing remembered (an older question, a restart), another topic's, or the topic is no longer on
-      // the backend it was asked from. The keyboard is consumed all the same.
+      // the backend it was asked from. The keyboard is consumed all the same. A text typed with the command goes nowhere now, and
+      // a tap on ✅ Continue is told so (✖️ Cancel gave the text up).
       if (!pending || pending.topicKey !== keyToString(key) || getCurrentFamily(key) !== pending.from) {
         await ctx.answerCbQuery(t('backendSwitch.stale'));
         forget(snapshotKey);
-        await editThreadMessage(key, messageId, t('backendSwitch.stale'));
+        await editThreadMessage(key, messageId, buildBackendSwitchStaleText(ctx.match[0]));
         return;
       }
       forget(snapshotKey);
+      rememberBoundedSnapshot(answeredQuestions, snapshotKey, true, pendingQuestionLimit);
       const to = formatBackendSwitchTarget(pending.target);
       if (ctx.match[0] === backendSwitchCancelCallback) {
         await ctx.answerCbQuery();

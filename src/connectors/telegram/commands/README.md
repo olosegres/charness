@@ -500,7 +500,7 @@ runners (`src/runners/` is the hub, `utils/runnersScreenPlan.ts` the pure text a
 
 ## `backendSwitch.ts`
 
-The question before a MANUAL switch of a topic between the two agent backends (`bsw_ok` / `bsw_no`): «🔁 Switch this
+The question before a MANUAL switch of a topic between the two agent backends (`bsw_ok…` / `bsw_no`): «🔁 Switch this
 topic from OpenCode to Claude «work»?» + the shared line `handover.note` («The conversation context will be handed
 over in compacted form.»), buttons `handover.continueButton` / `handover.cancelButton` (the same two for the `/limits`
 questions). `utils/backendSwitchPlan.ts` decides WHEN it is asked (`checkNeedsBackendSwitchConfirmation`: the topic runs
@@ -516,7 +516,9 @@ to hand over means an agent with at least one readable turn (`readConversationTu
 so a just-started agent switches at once. A text typed with the command rides in the
 bridge; when the target does not start, or the switch breaks off, the topic is told that the text did not reach the agent. The module keeps one snapshot per question MESSAGE (newest 20, one open
 question per topic): a tap with no snapshot, on another topic, or after the topic changed backend only answers «out of
-date»; Continue edits the question into «Switching…» then the outcome (or the failure), Cancel into a line naming where
+date». The typed text is in that snapshot only, so the data of ✅ Continue names the agent a text was typed for (`bsw_ok_claude`, `bsw_ok_opencode`;
+plain `bsw_ok` without a text): once out of date, after a restart too, the tap adds that the text did not reach that agent. A second tap on an
+answered question gets the toast alone, so it never writes over the outcome. Continue edits the question into «Switching…» then the outcome (or the failure), Cancel into a line naming where
 the topic stays; both drop the keyboard. Continue holds the conversation as ending (`holdConversationEnding`) ahead of its toast and
 the «Switching…» edit and hands the hold to the switch, so a stop under way drops what it held instead of resuming the backend being left
 (`requests/README.md` § Turn starts). Ports: `getCurrentFamily`, `holdConversationEnding`, `performBackendSwitch`.

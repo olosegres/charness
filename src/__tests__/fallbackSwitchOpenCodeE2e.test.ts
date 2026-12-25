@@ -207,6 +207,8 @@ const handoverNote = 'The conversation context will be handed over in compacted 
 const continueButton = '✅ Continue';
 const cancelButton = '✖️ Cancel';
 const continueCallback = 'bsw_ok';
+/** ✅ Continue of a question that carries a text typed for OpenCode. */
+const continueWithTextCallback = 'bsw_ok_opencode';
 /** Typed after `/opencode` in a reply, in the topic that is handed over. */
 const handOverWords = 'explain what this message means';
 const cancelCallback = 'bsw_no';
@@ -289,10 +291,10 @@ function getLatestMessageId(driver: TopicDriver): number {
 }
 
 /** Assert the question's text and its two buttons; the text is the question line, then the shared hand-over line. */
-function assertSwitchQuestion(driver: TopicDriver, question: FakeTelegramMessage, questionLine: string): void {
+function assertSwitchQuestion(driver: TopicDriver, question: FakeTelegramMessage, questionLine: string, continueData: string = continueCallback): void {
   assert.equal(question.text, `${questionLine}\n${handoverNote}`);
   assert.deepEqual(driver.getKeyboardLabels(question), [[continueButton, cancelButton]]);
-  assert.deepEqual(driver.getKeyboardData(question), [[continueCallback, cancelCallback]]);
+  assert.deepEqual(driver.getKeyboardData(question), [[continueData, cancelCallback]]);
 }
 
 /** Tap a Claude account in the topic's `/accounts` picker (the account is the one the pick names). */
@@ -533,10 +535,10 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     const askedAfter = getLatestMessageId(toClaudeTopic);
     fakeTelegram.pushOperatorMessage(openCodeToClaude.threadId, `/opencode ${handOverWords}`, { replyToMessageId: quoted.message_id });
     const question = await waitForSwitchQuestion(toClaudeTopic, askedAfter);
-    assertSwitchQuestion(toClaudeTopic, question, `🔁 Switch this topic from Claude to OpenCode ${defaultOpenCodeModel}?`);
+    assertSwitchQuestion(toClaudeTopic, question, `🔁 Switch this topic from Claude to OpenCode ${defaultOpenCodeModel}?`, continueWithTextCallback);
     assert.equal(readAgent(openCodeToClaude.threadId)?.name, claudeJsonStreamAdapterName, 'nothing moved before the answer');
 
-    await toClaudeTopic.tapAndAwaitAnswer(question, continueCallback);
+    await toClaudeTopic.tapAndAwaitAnswer(question, continueWithTextCallback);
 
     await getCharness().waitFor('the OpenCode session to be resumed', agentStartTimeoutMs, () => fakeOpenCode.listRequests('GET', `/session/${openCodeSessionOfB}`).length > sessionRequestsBefore);
     await getCharness().waitFor('the backend to be OpenCode again in state.json', replyTimeoutMs, () => readAgent(openCodeToClaude.threadId)?.name === openCodeAdapterName);

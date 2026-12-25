@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**A text you typed with `/claude` or `/opencode` is no longer lost without a word when its «Switch this topic…?» question has gone out of date.** If the bot restarted, or a newer question replaced the first one, before you tapped «Continue», the topic only said that the question was out of date. Now it also says that your message did not reach the agent, so you know to send it again.
+
 **A command run on a runner with `charness runners exec` no longer ends now and then with a stray «No such file or directory» line.** The line came from the runner's own helper and followed the command's exit marker.
 
 **An agent's reminder of its earlier question now replies to it, so one tap opens the question.** The send tools now report the ids of the messages they posted and take `reply_to`, so an agent can also point back at an earlier message of its own. Each report also says how to remind you of that message later, so a reminder that comes from a scheduled run now normally replies to the question without being told to. Only messages the agent posted in that topic can be replied to. A reply that cannot be linked (a deleted message) never loses the text: it goes out plain and the agent is told. A `/compact` summary also keeps the ids of the questions still waiting for your answer.

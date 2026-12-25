@@ -9,6 +9,8 @@
  *     and drops the keyboard; ✖️ Cancel changes nothing and drops it too;
  *   • one-shot: a second tap, a question replaced by a newer one, one left in the history after the topic changed
  *     backend, or one the bot knows nothing about (a restart) only says it is out of date;
+ *   • a question that carried a text typed with the command says, once out of date, that the text did not reach the agent — after a restart
+ *     too; a cancelled one, one without a text and one already answered say nothing of the kind (TGC-112);
  *   • a switch that fails is reported in the same message;
  *   • ✅ Continue holds the conversation as ending ahead of its toast and its «switching» edit, and hands the hold to the switch;
  *     ✖️ Cancel holds nothing (review 24, own pass).
@@ -71,7 +73,7 @@ describe('backendSwitch: the question over its ports', () => {
   });
 
   it('registers its two buttons under one pattern', () => {
-    assert.deepEqual(harness.registeredActionPatterns, [String(/^bsw_(ok|no)$/)]);
+    assert.deepEqual(harness.registeredActionPatterns, [String(/^bsw_(ok(_claude|_opencode)?|no)$/)]);
   });
 
   it('posts the question with ✅ Continue and ✖️ Cancel', async () => {
@@ -178,6 +180,65 @@ describe('backendSwitch: the question over its ports', () => {
     await harness.tapButton(98765, 'bsw_ok');
     assert.equal(switches.length, 0);
     assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This question is out of date — nothing was switched.');
+  });
+
+  describe('a question that carried a text typed with the command, once it is out of date (TGC-112)', () => {
+    const staleText = 'This question is out of date — nothing was switched.';
+    const getLostText = (label: string) => `${staleText}\n⚠️ A message you sent while ${label} was starting did not reach it. Send it again.`;
+    /** The data of the newest question's two buttons, as Telegram keeps them on the message. */
+    const getButtons = () => harness.getKeyboardData(harness.replies.at(-1))[0];
+    const getLastEdit = (messageId: number) => harness.edits.filter((edit) => edit.messageId === messageId).at(-1)?.text;
+
+    it('✅ Continue after a restart: the topic is told that the text did not reach the agent it was typed for', async () => {
+      switches.length = 0;
+      currentFamily = 'opencode';
+      await ask({ from: 'opencode', target: toClaude, userMessage: 'fix the flaky test' });
+      // A message id this instance never posted: what a restarted bot sees, with the button the question carried.
+      const afterRestart = 98766;
+      await harness.tapButton(afterRestart, getButtons()[0]);
+      assert.equal(getLastEdit(afterRestart), getLostText('Claude'));
+      currentFamily = 'claude';
+      await ask({ from: 'claude', target: toOpenCode, userMessage: 'fix the flaky test' });
+      await harness.tapButton(afterRestart + 1, getButtons()[0]);
+      assert.equal(getLastEdit(afterRestart + 1), getLostText('OpenCode'));
+      assert.equal(switches.length, 0);
+    });
+
+    it('✖️ Cancel after a restart, and a question without a text: only out of date', async () => {
+      currentFamily = 'opencode';
+      await ask({ from: 'opencode', target: toClaude, userMessage: 'fix the flaky test' });
+      await harness.tapButton(98768, getButtons()[1]);
+      assert.equal(getLastEdit(98768), staleText, 'the person gave the text up themselves');
+      await ask({ from: 'opencode', target: toClaude });
+      await harness.tapButton(98769, getButtons()[0]);
+      assert.equal(getLastEdit(98769), staleText);
+    });
+
+    it('a question replaced by a newer one, and one of a topic that changed backend meanwhile: the text is told as not delivered', async () => {
+      switches.length = 0;
+      currentFamily = 'opencode';
+      const older = await ask({ from: 'opencode', target: toClaude, userMessage: 'fix the flaky test' });
+      const olderContinue = getButtons()[0];
+      const newer = await ask({ from: 'opencode', target: toClaude, userMessage: 'write the docs' });
+      await harness.tapButton(older, olderContinue);
+      assert.equal(getLastEdit(older), getLostText('Claude'));
+      currentFamily = 'claude';
+      await harness.tapButton(newer, getButtons()[0]);
+      assert.equal(getLastEdit(newer), getLostText('Claude'));
+      assert.equal(switches.length, 0);
+    });
+
+    it('a second tap on a question already answered leaves its outcome as it is: the text did go along', async () => {
+      switches.length = 0;
+      currentFamily = 'opencode';
+      const messageId = await ask({ from: 'opencode', target: toClaude, userMessage: 'fix the flaky test' });
+      const continueData = getButtons()[0];
+      await harness.tapButton(messageId, continueData);
+      await harness.tapButton(messageId, continueData);
+      assert.deepEqual(switches.map((entry) => entry.userMessage), ['fix the flaky test']);
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), staleText);
+      assert.equal(getLastEdit(messageId), '🔁 Switched this topic to Claude «Main».');
+    });
   });
 
   it('a switch that fails is reported in the same message', async () => {

@@ -1266,8 +1266,9 @@ The setup of automatic switching on a usage limit, with a short text: a title, w
   with the command, `/opencode do X`, rides in it; if that agent does not start, the topic says that the text did not reach it). When the topic holds a conversation to hand over (an agent with at
   least one turn, running or asleep) the bot first asks «🔁 Switch this topic from OpenCode to Claude «work»? The
   conversation context will be handed over in compacted form.» with ✅ Continue / ✖️ Cancel: Continue switches and
-  turns the question into one line saying so, Cancel changes nothing; either consumes the keyboard, and an old
-  question only says it is out of date. A topic with nothing to hand over (no agent, or one just started and not yet
+  turns the question into one line saying so, Cancel changes nothing; either consumes the keyboard. A question that is out of
+  date (a newer one replaced it, the topic was switched meanwhile, the bot restarted) switches nothing and says so; when it carried a text
+  typed with the command, Continue also says that the text did not reach the agent, so you send it again. A topic with nothing to hand over (no agent, or one just started and not yet
   spoken to) switches at once, and a Claude account tapped on a Claude topic applies at once, as before. `/model`
   lists only the current backend's models, so it never switches backend.
 - The reset of the exhausted entry does **not** move the topic back by itself —

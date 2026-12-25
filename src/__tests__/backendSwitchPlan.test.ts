@@ -14,6 +14,7 @@ import {
   backendSwitchCallbackRe,
   backendSwitchCancelCallback,
   backendSwitchContinueCallback,
+  buildBackendSwitchContinueData,
   buildBackendSwitchQuestion,
   checkNeedsBackendSwitchConfirmation,
   formatBackendSwitchBridgeLabel,
@@ -80,11 +81,16 @@ describe('the question (English)', () => {
     );
   });
 
-  it('the buttons\' data is constant and matches the one pattern', () => {
+  it('the buttons\' data matches the one pattern; ✅ Continue names the agent a typed text is for, and only then', () => {
     assert.equal(backendSwitchContinueCallback, 'bsw_ok');
     assert.equal(backendSwitchCancelCallback, 'bsw_no');
     assert.ok(backendSwitchCallbackRe.test('bsw_ok') && backendSwitchCallbackRe.test('bsw_no'));
     assert.ok(!backendSwitchCallbackRe.test('bsw_ok_1'));
+    const target = { backend: 'opencode', modelLabel: null, model: null } as const;
+    assert.equal(buildBackendSwitchContinueData({ target }), 'bsw_ok');
+    const dataWithText = buildBackendSwitchContinueData({ target, userMessage: 'fix the flaky test' });
+    assert.equal(dataWithText, 'bsw_ok_opencode');
+    assert.ok(backendSwitchCallbackRe.test(dataWithText));
   });
 });
 
