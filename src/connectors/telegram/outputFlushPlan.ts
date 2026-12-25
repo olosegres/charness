@@ -116,9 +116,13 @@ export function appendPendingOutput(
   isContinuation: boolean,
   startsNewParagraph = false,
 ): string {
-  if (!pending) return output;
-  if (isContinuation) return pending + output;
-  return startsNewParagraph ? `${pending}\n\n${output}` : `${pending}\n${output}`;
+  return pending ? `${pending}${getOutputJoint(isContinuation, startsNewParagraph)}${output}` : output;
+}
+
+/** @description What {@link appendPendingOutput} puts before a batch that joins the ones waiting. */
+export function getOutputJoint(isContinuation: boolean, startsNewParagraph: boolean): string {
+  if (isContinuation) return '';
+  return startsNewParagraph ? '\n\n' : '\n';
 }
 
 /**

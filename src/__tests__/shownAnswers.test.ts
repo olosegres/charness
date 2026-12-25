@@ -12,9 +12,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { countLandedText, countLetters, createShownAnswers, type AgentTextPosition, type ShownAnswerMark } from '../utils/shownAnswers';
-import { loadShownAnswerMark, saveShownAnswerMark } from '../utils/shownAnswerMarks';
-import { createGroupOutputBacklog, startFinalGroupOutputAttempt } from '../utils/groupOutputBacklog';
+import { countLandedText, countLetters, createShownAnswers, type ShownAnswers, type AgentTextPosition, type SavedShownAnswer, type ShownAnswerMark } from '../utils/shownAnswers';
+import { loadShownAnswer, saveShownAnswer } from '../utils/shownAnswerMarks';
+import { createGroupOutputBacklog, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputBacklog, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
 import { addPendingOutput } from '../connectors/telegram/outputFlushPlan';
 import { splitMessage } from '../connectors/telegram/messageSplit';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -27,10 +27,47 @@ function getPosition(length: number, partId = 'prt_1', messageId = 'msg_1'): Age
   return { sessionId: 'ses_1', messageId, partId, length };
 }
 
-function createLedger(saved: ShownAnswerMark | null = null) {
-  const saves: (ShownAnswerMark | null)[] = [];
-  const shown = createShownAnswers<string>({ getKeyId: (key) => key, load: () => saved, save: (_key, mark) => saves.push(mark) });
+function createLedger(mark: ShownAnswerMark | null = null, unsentTexts: string[] = []) {
+  const saves: SavedShownAnswer[] = [];
+  const shown = createShownAnswers<string>({ getKeyId: (key) => key, load: () => ({ mark, unsentTexts }), save: (_key, saved) => saves.push(saved) });
   return { shown, saves };
+}
+
+/** A topic's backlog that takes each of `texts` as a message of its own, told to the ledger as the bot does. */
+function queueMessages(shown: ShownAnswers<string>, texts: readonly string[], getPositionOf: (text: string) => AgentTextPosition | undefined) {
+  const backlog = createGroupOutputBacklog();
+  for (const text of texts) {
+    shown.closeMessage(topic);
+    shown.noteQueued(topic, text, getPositionOf(text));
+    addPendingOutput(backlog, { needsNewMessage: true }, { output: text, isContinuation: false, startsNewParagraph: false });
+  }
+  return backlog;
+}
+
+/** The final attempt of a stop, wired as in the bot (`getGroupOutputDrainDeps`), while Telegram takes no message that says `refused`. */
+async function sendBeforeGoingAway(shown: ShownAnswers<string>, backlog: GroupOutputBacklog, refused: string): Promise<string[]> {
+  const tried: string[] = [];
+  const deps: GroupOutputDrainDeps = {
+    sendSegment: async ({ output }) => {
+      if (shown.checkIsCutOff(topic)) return { unsentRemainder: null };
+      tried.push(output);
+      if (output === refused) return { unsentRemainder: output, isRetryable: true };
+      shown.noteLanded(topic, countLandedText(output), { id: 8, text: output });
+      return { unsentRemainder: null };
+    },
+    onStalled: () => assert.fail('nothing is tried again by a bot that goes away'),
+    onDropped: (_segment, unsentRemainder, reason) => {
+      shown.noteDropped(topic, unsentRemainder, reason === 'refused');
+      if (!shown.checkIsCutOff(topic)) shown.closeMessage(topic);
+    },
+    onAllSettled: () => shown.noteAllSettled(topic),
+    onSendError: () => {},
+  };
+  await startFinalGroupOutputAttempt(backlog, deps);
+  // What the agent writes after that is queued as ever, and its turn to be sent comes.
+  for (const output of ['late', 'later']) addPendingOutput(backlog, { needsNewMessage: true }, { output, isContinuation: false, startsNewParagraph: false });
+  await landGroupOutput(backlog, deps);
+  return tried;
 }
 
 describe('what is shown of an answer', () => {
@@ -40,7 +77,7 @@ describe('what is shown of an answer', () => {
     shown.noteQueued(topic, 'words', getPosition(15));
     assert.equal(shown.getMark(topic), null);
     shown.noteLanded(topic, countLandedText('The first words'), { id: 7, text: 'The first words' });
-    assert.deepEqual(saves, [{ position: getPosition(15), message: { id: 7, text: 'The first words' } }], 'saved at once');
+    assert.deepEqual(saves, [{ mark: { position: getPosition(15), message: { id: 7, text: 'The first words' } }, unsentTexts: [] }], 'saved at once');
   });
 
   it('an edit counts only the words it adds', () => {
@@ -122,39 +159,45 @@ describe('what is shown of an answer', () => {
   });
 
   it('the bot goes away and cannot send a piece in time: nothing after it is sent either, and all of it is told by the next one', async () => {
-    const saved = { position: getPosition(5), message: { id: 7, text: 'Words' } };
-    const { shown, saves } = createLedger(saved);
-    const backlog = createGroupOutputBacklog();
-    const sent: string[] = [];
-    const send = (key: string, output: string) => {
-      shown.noteQueued(key, output, getPosition(output.length, `prt_${output}`));
-      addPendingOutput(backlog, { needsNewMessage: true }, { output, isContinuation: false, startsNewParagraph: false });
-    };
-    send(topic, 'first');
-    send(topic, 'second');
-    send(topic, 'third');
+    const { shown, saves } = createLedger();
+    const backlog = queueMessages(shown, ['first', 'second', 'third'], (text) => getPosition(text.length, `prt_${text}`));
     shown.noteGoingAway();
-    await startFinalGroupOutputAttempt(backlog, {
-      // As in the bot: `getGroupOutputDrainDeps`.
-      sendSegment: async ({ output }) => {
-        if (shown.checkIsCutOff(topic)) return { unsentRemainder: output, isRetryable: true };
-        sent.push(output);
-        if (output === 'second') return { unsentRemainder: output, isRetryable: true };
-        shown.noteLanded(topic, countLandedText(output), { id: 8, text: output });
-        return { unsentRemainder: null };
-      },
-      onStalled: () => {},
-      onDropped: (_segment, unsentRemainder, reason) => {
-        shown.closeMessage(topic);
-        shown.noteDropped(topic, unsentRemainder, reason === 'refused');
-      },
-      onAllSettled: () => shown.noteAllSettled(topic),
-      onSendError: () => {},
-    });
-    assert.deepEqual(sent, ['first', 'second']);
+    assert.deepEqual(await sendBeforeGoingAway(shown, backlog, 'second'), ['first', 'second']);
     shown.notePassedOver(topic, getPosition(9, 'prt_later'));
-    assert.deepEqual(saves.at(-1)?.position, getPosition(5, 'prt_first'));
+    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(5, 'prt_first'), message: null }, unsentTexts: [] }, 'the history tells the rest');
     assert.equal(shown.checkIsCutOff('other'), false, 'another topic goes on');
+  });
+
+  it('the same with text no history tells (Claude\'s): it is saved with what is still written meanwhile, each message one', async () => {
+    const { shown, saves } = createLedger();
+    const backlog = queueMessages(shown, ['first', 'second', 'third'], () => undefined);
+    shown.noteGoingAway();
+    assert.deepEqual(saves.at(-1)?.unsentTexts, ['first', 'second', 'third'], 'before the last sends: the process may be killed in them');
+    assert.deepEqual(await sendBeforeGoingAway(shown, backlog, 'second'), ['first', 'second']);
+    shown.noteQueued(topic, ' goes', undefined);
+    shown.noteQueued(topic, 'on', undefined, '\n');
+    assert.deepEqual(saves.at(-1), { mark: null, unsentTexts: ['second', 'third goes\non'] });
+  });
+
+  it('of a text sent in part only the rest is saved; one still on its way that lands is not', () => {
+    const { shown, saves } = createLedger();
+    shown.noteQueued(topic, 'One two', undefined);
+    shown.noteQueued(topic, ' three', undefined);
+    shown.noteGoingAway();
+    shown.noteLanded(topic, countLandedText('One'), null);
+    assert.deepEqual(saves.at(-1)?.unsentTexts, [' two three']);
+    shown.noteLanded(topic, countLandedText('two three'), null);
+    assert.deepEqual(saves.at(-1)?.unsentTexts, []);
+  });
+
+  it('what the bot before left unsent is handed over once, and kept until then', () => {
+    const { shown, saves } = createLedger(null, ['left']);
+    shown.noteQueued(topic, 'new', getPosition(3));
+    shown.noteLanded(topic, countLandedText('new'), null);
+    assert.deepEqual(saves.at(-1)?.unsentTexts, ['left']);
+    assert.deepEqual(shown.takeUnsentTexts(topic), ['left']);
+    assert.deepEqual(saves.at(-1)?.unsentTexts, []);
+    assert.deepEqual(shown.takeUnsentTexts(topic), []);
   });
 
   it('a stop of the conversation alone, or a piece Telegram refused, cuts nothing off', () => {
@@ -178,12 +221,12 @@ describe('what is shown of an answer', () => {
 
   it('goes on from what was saved; a boundary closes its message; a released conversation leaves nothing', () => {
     const saved = { position: getPosition(5), message: { id: 7, text: 'Words' } };
-    const { shown, saves } = createLedger(saved);
+    const { shown, saves } = createLedger(saved, ['left']);
     assert.deepEqual(shown.getMark(topic), saved);
     shown.closeMessage(topic);
     shown.closeMessage(topic);
     shown.forget(topic);
-    assert.deepEqual(saves, [{ ...saved, message: null }, null], 'nothing is written twice');
+    assert.deepEqual(saves, [{ mark: { ...saved, message: null }, unsentTexts: ['left'] }, { mark: null, unsentTexts: [] }], 'nothing is written twice');
   });
 });
 
@@ -191,18 +234,21 @@ describe('the file of a topic', () => {
   const key = makeTelegramKey(-1001111111111, 77);
 
   it('is read back as written, for the owner only, and is gone once the topic has nothing to go on by', () => {
-    const mark: ShownAnswerMark = { position: { ...getPosition(5), partId: null }, message: { id: 7, text: 'Words' } };
-    assert.equal(loadShownAnswerMark(key), null);
-    saveShownAnswerMark(key, mark);
-    assert.deepEqual(loadShownAnswerMark(key), mark);
+    const nothing: SavedShownAnswer = { mark: null, unsentTexts: [] };
+    const saved: SavedShownAnswer = { mark: { position: { ...getPosition(5), partId: null }, message: { id: 7, text: 'Words' } }, unsentTexts: ['left'] };
+    assert.deepEqual(loadShownAnswer(key), nothing);
+    saveShownAnswer(key, saved);
+    assert.deepEqual(loadShownAnswer(key), saved);
     const folder = path.join(getTestDataDir(), 'shown-answers');
     const [fileName] = fs.readdirSync(folder);
     assert.equal(fs.statSync(path.join(folder, fileName)).mode & 0o777, 0o600);
-    fs.writeFileSync(path.join(folder, fileName), '{"position":{"sessionId":1}}');
-    assert.equal(loadShownAnswerMark(key), null, 'a file that says something else is not gone by');
+    fs.writeFileSync(path.join(folder, fileName), '{"mark":{"position":{"sessionId":1}},"unsentTexts":[1,"left"]}');
+    assert.deepEqual(loadShownAnswer(key), { mark: null, unsentTexts: ['left'] }, 'what says something else is not gone by');
     fs.writeFileSync(path.join(folder, fileName), '{');
-    assert.equal(loadShownAnswerMark(key), null);
-    saveShownAnswerMark(key, null);
+    assert.deepEqual(loadShownAnswer(key), nothing);
+    saveShownAnswer(key, { mark: null, unsentTexts: ['left'] });
+    assert.deepEqual(loadShownAnswer(key).unsentTexts, ['left'], 'a topic without a place in a history has one too');
+    saveShownAnswer(key, nothing);
     assert.deepEqual(fs.readdirSync(folder), []);
   });
 });
@@ -211,8 +257,12 @@ describe('the file of a topic', () => {
 describe('the bot\'s half', () => {
   it('a bot that goes away says so before the last sends, and a topic cut off gets nothing more, on either way out', () => {
     assert.match(getFunctionBody('finalizePendingOutputOnShutdown'), /shownAnswers\.noteGoingAway\(\);[^]*startFinalGroupOutputAttempt/);
-    assert.match(getFunctionBody('getGroupOutputDrainDeps'), /if \(shownAnswers\.checkIsCutOff\(key\)\) return \{ unsentRemainder: segment\.output, isRetryable: true \};/);
-    assert.match(getFunctionBody('sendAgentChunks'), /shownAnswers\.checkIsCutOff\(key\) \? null/);
+    assert.match(getFunctionBody('getGroupOutputDrainDeps'), /if \(shownAnswers\.checkIsCutOff\(key\)\) return \{ unsentRemainder: null \};/);
+    assert.match(getFunctionBody('sendAgentChunks'), /if \(shownAnswers\.checkIsCutOff\(key\)\) return;/);
+  });
+
+  it('what the bot before could not send is shown before its agents are taken up', () => {
+    assert.match(getFunctionBody('reattachExistingSessions'), /setThreadAdapter\(key, agent\.name\);[^]*tellUnsentTexts\(key\);[^]*listExistingTmuxSessions/);
   });
 
   it('a deleted topic leaves no file', () => {

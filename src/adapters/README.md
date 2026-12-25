@@ -800,7 +800,8 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
 - **An answer the bot restarted in** (TGC-126; also OpenCode 2, `openCodeV2/README.md`). Every message that reaches a Telegram topic saves
   how far into which text part the topic was shown the answer (`utils/shownAnswers.ts`; `DATA_DIR/shown-answers/<topic>.json`), so it holds
   after a crash too; the adapter names the place on its output (`OutboundHints.position`). A graceful stop first has the adapters hand over
-  what they were gathering (`flushAllPendingOutput`), within the drain's usual bound. The boot's resume (`isBotRestart`) opens the event
+  what they were gathering (`flushAllPendingOutput`), within the drain's usual bound. What it cannot send by then is told by the next bot:
+  from the history, or, where none tells it (Claude's text, an error line), from the same file, which keeps the unsent text itself. The boot's resume (`isBotRestart`) opens the event
   stream, reads the history once while the conversation's events wait, and tells what lies behind the place (`openCodeShownText.ts`): the
   rest of a cut text goes on in its message (`textShownBefore`; where none can be gone on in, a new one with the code block opened again).
   OpenCode stores a part still being written as an EMPTY text and repeats no delta (1.18.30), so such a part is told when it ends.

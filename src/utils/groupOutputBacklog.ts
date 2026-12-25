@@ -16,7 +16,7 @@
  *     and a stop never hold separate slices that could be sent out of order.
  *  4. A stop gives every piece queued so far ONE final attempt: a 429 then drops the rest of that piece, logged
  *     ({@link startFinalGroupOutputAttempt}). Nothing is dropped up front. When the bot itself goes away the pieces behind a dropped one
- *     are not sent at all: the next bot tells them in their order (`shownAnswers.ts` `checkIsCutOff`, asked by the bot's send).
+ *     are not sent any more, and the next bot tells them all in their order (`shownAnswers.ts` `checkIsCutOff`, asked by the bot's send).
  *  5. Nothing waits for ever: every send is bounded by its Bot API deadline, and the callers bound their waits
  *     (`streamedOutputLanding.ts`).
  */

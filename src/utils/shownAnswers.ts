@@ -7,6 +7,10 @@
  * is SHOWN. This module keeps the queued pieces of a topic in their order and counts them off as messages land: by letters, everything but
  * white space and backticks — the only things joining and splitting add or drop. The position reached is saved at once.
  *
+ * Text of no history (all of Claude's, whose log is read on from where the bot stopped reading; an error line) can be told by nobody but
+ * the bot that holds it. From the moment the bot goes away, what a topic still waits for of it is saved with the position, up to date
+ * with every message that lands, and the next bot shows it before anything else.
+ *
  * Pure apart from its ports; the file is `shownAnswerMarks.ts`.
  */
 
@@ -32,6 +36,13 @@ export interface ShownAnswerMark {
   message: ShownAnswerMessage | null;
 }
 
+/** @description All that is kept of a topic from one bot to the next. */
+export interface SavedShownAnswer {
+  mark: ShownAnswerMark | null;
+  /** What the bot before could not send any more and no history tells, oldest first, each a message of its own. */
+  unsentTexts: string[];
+}
+
 /** @description A message (or an edit that grew one) that reached the topic, measured by {@link countLandedText}. */
 export interface LandedText {
   letterCount: number;
@@ -45,36 +56,47 @@ interface QueuedText {
   offset: number;
   /** Where `text` ends; `null` for a text that is not in the history (an error line). */
   position: AgentTextPosition | null;
+  /** What stands between it and the text queued before it; `null`: it opens a message of its own. */
+  joint: string | null;
 }
 
-interface TopicState {
+interface TopicState<K> {
+  key: K;
   mark: ShownAnswerMark | null;
+  /** From the bot before, until {@link ShownAnswers.takeUnsentTexts}. */
+  unsentTexts: string[];
   queued: QueuedText[];
+  /** The next text queued opens a message of its own. */
+  isMessageClosed: boolean;
   /** The bot goes away and could not send a text of the topic: the mark stays before it, and the next bot tells it and all behind it. */
   isCutOff: boolean;
+  /** What was saved last, serialised. */
+  saved: string;
 }
 
 export interface ShownAnswersPorts<K> {
   getKeyId: (key: K) => string;
-  load: (key: K) => ShownAnswerMark | null;
-  /** `null` removes what is saved. Never throws. */
-  save: (key: K, mark: ShownAnswerMark | null) => void;
+  load: (key: K) => SavedShownAnswer;
+  /** Never throws. */
+  save: (key: K, saved: SavedShownAnswer) => void;
 }
 
 export interface ShownAnswers<K> {
   /** What the topic was shown last; `null` when that is not known. */
   getMark: (key: K) => ShownAnswerMark | null;
-  /** The agent's text goes to the topic's output, which sends it later. */
-  noteQueued: (key: K, text: string, position: AgentTextPosition | undefined) => void;
+  /** What the bot before this one could not send any more: to be shown now, ahead of anything else, and handed over only once. */
+  takeUnsentTexts: (key: K) => string[];
+  /** The agent's text goes to the topic's output, which sends it later; `joint` stands between it and what is queued before it. */
+  noteQueued: (key: K, text: string, position: AgentTextPosition | undefined, joint?: string) => void;
   /** The text up to `position` is not to be shown (a view hides it), or there is none: counted once everything queued before it is out. */
   notePassedOver: (key: K, position: AgentTextPosition) => void;
   /** Queued text reached the topic; `message` — where it stands, `null` when more text cannot go into that message. */
   noteLanded: (key: K, landed: LandedText, message: ShownAnswerMessage | null) => void;
   /** Queued text was given up. `isOver`: for good, it is not to be told after a restart either. */
   noteDropped: (key: K, text: string, isOver: boolean) => void;
-  /** The bot is about to go away: from here on a text given up, but not for good, cuts its topic off. */
+  /** The bot is about to go away: from here on a text given up, but not for good, cuts its topic off, and what is not sent is saved. */
   noteGoingAway: () => void;
-  /** Nothing more is to be sent to the topic: it would stand before the text that was given up, and be told a second time. */
+  /** Nothing more is to be sent to the topic: it would stand before the text that was given up. The next bot tells both. */
   checkIsCutOff: (key: K) => boolean;
   /** Nothing queued is left to send: whatever was miscounted ends here. */
   noteAllSettled: (key: K) => void;
@@ -185,7 +207,7 @@ function skipEnding(queued: QueuedText, tickCount: number): number {
 interface TakenText {
   /** Where the counted text ends; `null` when none of it is in the history. */
   position: AgentTextPosition | null;
-  /** More text may go on right behind it, in the same message: it ended where a queued text ends, and nothing hidden follows. */
+  /** More text may go on right behind it, in the same message: it ended where a queued text ends, and nothing hidden or apart follows. */
   isOpenEnded: boolean;
 }
 
@@ -202,79 +224,127 @@ function takeLanded(queue: QueuedText[], landed: LandedText): TakenText {
     if (letters === 0) ticks = skipEnding(next, ticks);
     const isWhole = next.offset === next.text.length;
     if (isWhole || next.offset > offsetBefore) position = getReachedPosition(next) ?? position;
-    if (!isWhole) return { position, isOpenEnded: next.offset === 0 && !isPassedOver };
+    if (!isWhole) return { position, isOpenEnded: next.offset === 0 && next.joint !== null && !isPassedOver };
     isPassedOver = next.text === '';
     queue.shift();
   }
   return { position, isOpenEnded: !isPassedOver };
 }
 
+/** The queued text that is in no history, as the messages it would have made. */
+function getUnsentTexts(queue: readonly QueuedText[]): string[] {
+  const texts: string[] = [];
+  let isPreviousUnsent = false;
+  for (const { text, offset, position, joint } of queue) {
+    const rest = text.slice(offset);
+    if (position === null) {
+      if (isPreviousUnsent && joint !== null) texts.push(`${texts.pop()}${joint}${rest}`);
+      else texts.push(rest);
+    }
+    isPreviousUnsent = position === null;
+  }
+  return texts.filter((text) => text.trim() !== '');
+}
+
 export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers<K> {
-  const topics = new Map<string, TopicState>();
+  const topics = new Map<string, TopicState<K>>();
   let isGoingAway = false;
 
-  function getTopic(key: K): TopicState {
+  function getTopic(key: K): TopicState<K> {
     const keyId = ports.getKeyId(key);
     const known = topics.get(keyId);
     if (known) return known;
-    const topic: TopicState = { mark: ports.load(key), queued: [], isCutOff: false };
+    const loaded = ports.load(key);
+    const topic: TopicState<K> = { key, ...loaded, queued: [], isMessageClosed: false, isCutOff: false, saved: JSON.stringify(loaded) };
     topics.set(keyId, topic);
     return topic;
   }
 
-  function setMark(key: K, topic: TopicState, mark: ShownAnswerMark | null): void {
-    if (topic.isCutOff || (mark === null && topic.mark === null)) return;
-    topic.mark = mark;
-    ports.save(key, mark);
+  function save(topic: TopicState<K>): void {
+    const next: SavedShownAnswer = { mark: topic.mark, unsentTexts: [...topic.unsentTexts, ...(isGoingAway ? getUnsentTexts(topic.queued) : [])] };
+    const serialised = JSON.stringify(next);
+    if (serialised === topic.saved) return;
+    topic.saved = serialised;
+    ports.save(topic.key, next);
   }
 
-  function queue(topic: TopicState, text: string, position: AgentTextPosition | null): void {
-    topic.queued.push({ text, offset: 0, position });
+  function setMark(topic: TopicState<K>, mark: ShownAnswerMark | null): void {
+    if (!topic.isCutOff) topic.mark = mark;
+  }
+
+  function queue(topic: TopicState<K>, text: string, position: AgentTextPosition | null, joint: string | null): void {
+    topic.queued.push({ text, offset: 0, position, joint });
     if (topic.queued.length > queuedTextsMax) topic.queued.shift();
   }
 
   function noteLanded(key: K, landed: LandedText, message: ShownAnswerMessage | null): void {
     const topic = getTopic(key);
     const { position, isOpenEnded } = takeLanded(topic.queued, landed);
-    if (position !== null) setMark(key, topic, { position, message: isOpenEnded ? message : null });
+    if (position !== null) setMark(topic, { position, message: isOpenEnded ? message : null });
     // A text outside the history stands below the answer now.
-    else closeMessage(key);
+    else closeMarkMessage(topic);
+    save(topic);
   }
 
-  function closeMessage(key: K): void {
-    const topic = getTopic(key);
-    if (topic.mark?.message) setMark(key, topic, { ...topic.mark, message: null });
+  function closeMarkMessage(topic: TopicState<K>): void {
+    if (topic.mark?.message) setMark(topic, { ...topic.mark, message: null });
   }
 
   return {
     getMark: (key) => getTopic(key).mark,
-    noteQueued: (key, text, position) => queue(getTopic(key), text, position ?? null),
+    takeUnsentTexts: (key) => {
+      const topic = getTopic(key);
+      const { unsentTexts } = topic;
+      topic.unsentTexts = [];
+      save(topic);
+      return unsentTexts;
+    },
+    noteQueued: (key, text, position, joint = '') => {
+      const topic = getTopic(key);
+      queue(topic, text, position ?? null, topic.isMessageClosed ? null : joint);
+      topic.isMessageClosed = false;
+      if (isGoingAway) save(topic);
+    },
     notePassedOver: (key, position) => {
       const topic = getTopic(key);
-      queue(topic, '', position);
+      queue(topic, '', position, null);
       if (topic.queued.length === 1) noteLanded(key, countLandedText(''), null);
     },
     noteLanded,
     noteDropped: (key, text, isOver) => {
       const topic = getTopic(key);
+      if (!isOver && isGoingAway) {
+        // It stays queued: that is what the next bot is left with.
+        topic.isCutOff = true;
+        return;
+      }
       const { position } = takeLanded(topic.queued, countLandedText(text));
-      if (isOver && position !== null) setMark(key, topic, { position, message: null });
-      if (!isOver && isGoingAway) topic.isCutOff = true;
+      if (isOver && position !== null) setMark(topic, { position, message: null });
+      save(topic);
     },
-    noteGoingAway: () => { isGoingAway = true; },
+    noteGoingAway: () => {
+      isGoingAway = true;
+      for (const topic of topics.values()) save(topic);
+    },
     checkIsCutOff: (key) => getTopic(key).isCutOff,
     noteAllSettled: (key) => {
       const topic = getTopic(key);
+      if (topic.isCutOff) return;
       const last = topic.queued.filter(({ position }) => position !== null).at(-1);
       topic.queued = [];
-      if (last?.position) setMark(key, topic, { position: last.position, message: null });
+      if (last?.position) setMark(topic, { position: last.position, message: null });
+      save(topic);
     },
-    closeMessage,
+    closeMessage: (key) => {
+      const topic = getTopic(key);
+      topic.isMessageClosed = true;
+      closeMarkMessage(topic);
+      save(topic);
+    },
     forget: (key) => {
       const topic = getTopic(key);
-      topic.queued = [];
-      topic.isCutOff = false;
-      setMark(key, topic, null);
+      Object.assign(topic, { mark: null, unsentTexts: [], queued: [], isCutOff: false });
+      save(topic);
     },
   };
 }

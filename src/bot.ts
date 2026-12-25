@@ -303,9 +303,9 @@ import { renderAgentEmphasisHtml, renderAgentFrame, renderAgentHtml, type AgentF
 import { getOpenFenceLine, splitMessage, MAX_MESSAGE_LEN } from './connectors/telegram/messageSplit';
 import { buildFoldedMessage } from './connectors/telegram/foldedMessage';
 import { unpinMessagesReportingRetryable } from './connectors/telegram/unpinMessages';
-import { addPendingOutput, checkHasPendingOutput, getNewestPendingSeq, getOutputFlushPlan } from './connectors/telegram/outputFlushPlan';
+import { addPendingOutput, checkHasPendingOutput, getGroupDeltaContinuation, getNewestPendingSeq, getOutputFlushPlan, getOutputJoint } from './connectors/telegram/outputFlushPlan';
 import { countLandedText, createShownAnswers, type LandedText } from './utils/shownAnswers';
-import { loadShownAnswerMark, saveShownAnswerMark } from './utils/shownAnswerMarks';
+import { loadShownAnswer, saveShownAnswer } from './utils/shownAnswerMarks';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
 import { checkIsTelegramFailureRetryable, getFailedSendOutcome, getSendFailureReason } from './connectors/telegram/telegramFailureRetry';
 import { callTelegramAtBoot } from './connectors/telegram/bootTelegramCall';
@@ -2185,7 +2185,15 @@ const answeredPhraseFilter = createAnsweredPhraseFilter<SessionKey>({
 });
 
 /** How far each topic has been shown its agent's answer: a restarted bot goes on there (`utils/shownAnswers.ts`). */
-const shownAnswers = createShownAnswers<SessionKey>({ getKeyId: keyToString, load: loadShownAnswerMark, save: saveShownAnswerMark });
+const shownAnswers = createShownAnswers<SessionKey>({ getKeyId: keyToString, load: loadShownAnswer, save: saveShownAnswer });
+
+/** @description What the bot before this one still had to send to the topic when it went away: shown first, before the agent is heard again. */
+function tellUnsentTexts(key: SessionKey): void {
+  for (const text of shownAnswers.takeUnsentTexts(key)) {
+    markNeedsNewMessage(key);
+    void getOutboundFor(key).deliver(key, { text }, { isComplete: true });
+  }
+}
 
 /** @description The agent's text is not going to the topic, and not after a restart either. */
 function noteAgentTextPassedOver(key: SessionKey, meta: OutboundHints | undefined): void {
@@ -5454,7 +5462,8 @@ function flushGroupOutput(key: SessionKey, q: OutputQueueState): void {
 function getGroupOutputDrainDeps(key: SessionKey, q: OutputQueueState): GroupOutputDrainDeps {
   return {
     sendSegment: async (segment) => {
-      if (shownAnswers.checkIsCutOff(key)) return { unsentRemainder: segment.output, isRetryable: true };
+      // Left to the next bot: settled as far as this one goes, so nothing is dropped, put back or tried again.
+      if (shownAnswers.checkIsCutOff(key)) return { unsentRemainder: null };
       return sendOutputImmediate(key, segment.output, segment.isContinuation, segment.startsNewMessage);
     },
     onStalled: () => {
@@ -5462,13 +5471,14 @@ function getGroupOutputDrainDeps(key: SessionKey, q: OutputQueueState): GroupOut
       armOutputRetry(key, q);
     },
     onDropped: (segment, unsentRemainder, reason) => {
+      // What the bot could not send any more before it goes away is told by the next one; what Telegram refuses it would refuse again.
+      shownAnswers.noteDropped(key, unsentRemainder, reason === 'refused');
+      const isLeftToNextBot = shownAnswers.checkIsCutOff(key);
       const remainderSize = `${unsentRemainder.length} chars`;
       if (reason === 'refused') console.warn(`[send] ${keyToString(key)} output remainder (${remainderSize}) was refused by Telegram for good and was dropped`);
-      else console.warn(`[send] ${keyToString(key)} output remainder (${remainderSize}) failed on its final attempt at a stop and was dropped`);
+      else console.warn(`[send] ${keyToString(key)} output remainder (${remainderSize}) failed on its final attempt at a stop and ${isLeftToNextBot ? 'is left to the next bot' : 'was dropped'}`);
       // Text that took the new-message mark and is dropped leaves the mark with the thread again.
-      if (segment.startsNewMessage) markNeedsNewMessage(key);
-      // What a stop could not send in time is told after the restart; what Telegram refuses it would refuse again.
-      shownAnswers.noteDropped(key, unsentRemainder, reason === 'refused');
+      if (segment.startsNewMessage && !isLeftToNextBot) markNeedsNewMessage(key);
     },
     onAllSettled: () => shownAnswers.noteAllSettled(key),
     onSendError: (error) => console.error(`[send] ${keyToString(key)} output send failed; it is not sent again:`, error.message),
@@ -5663,7 +5673,8 @@ async function sendAgentChunks(key: SessionKey, chunks: string[]): Promise<void>
   // burst (DM finalize / overflow-spill) lands in one send, not a trickle.
   const toSend = glueBacklogFrames(chunks, MAX_MESSAGE_LEN, (chunk) => renderAgentHtml(chunk).length);
   for (const chunk of toSend) {
-    const id = shownAnswers.checkIsCutOff(key) ? null : await replyChunkWithFallback(key, renderAgentHtml(chunk), chunk);
+    if (shownAnswers.checkIsCutOff(key)) return;
+    const id = await replyChunkWithFallback(key, renderAgentHtml(chunk), chunk);
     if (id) {
       msgState.lastMessageId = id;
       msgState.lastMessageText = chunk;
@@ -18051,6 +18062,7 @@ async function reattachExistingSessions(
     try {
       setThreadAdapter(key, agent.name);
       rehydrated += 1;
+      if (checkIsTelegramKey(key)) tellUnsentTexts(key);
     } catch (e) {
       // Unknown adapter in state (renamed / removed). Log and move on.
       console.warn(
@@ -20592,7 +20604,9 @@ export async function startBot(): Promise<void> {
   registerOutputTransport({
     ...transport,
     deliverOutput(key, output, meta) {
-      shownAnswers.noteQueued(key, output, meta?.position);
+      const startsNewParagraph = meta?.startsNewParagraph === true;
+      const isContinuation = getGroupDeltaContinuation(meta?.isContinuation === true, checkAdapterOutputsDeltas(key), startsNewParagraph);
+      shownAnswers.noteQueued(key, output, meta?.position, getOutputJoint(isContinuation, startsNewParagraph));
       transport.deliverOutput(key, output, meta);
     },
   });

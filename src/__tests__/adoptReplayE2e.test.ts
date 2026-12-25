@@ -25,6 +25,9 @@
  *     reading, a reattach that took longer than the first read (a loaded host, many topics) let the replay in ahead of the
  *     boot recovery: the notice for the finished window, and the recovery skipped the episode as already armed.
  *
+ *   → the bot goes away while Telegram refuses an answer (429), on both backends, stopped and hot reloaded: what it held, what the agent
+ *     wrote during the stop too, is shown by the next bot, once and in order. Claude's log is read on from behind it, so nobody else tells it.
+ *
  *   → a per-turn process that outlived the bot is stopped the way the backend promises, in the three shapes an adopt meets: idle
  *     with its CLI version known (stopped as soon as the adopt has replayed), idle before any turn (the version is unknown, so
  *     it is kept and the stop comes at the end of its next turn), and in the middle of a turn (the turn is delivered through
@@ -65,7 +68,7 @@ import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { keyToString } from '../sessionKey';
 import { buildJsonStreamTmuxSessionName, getJsonStreamSessionPaths, resolveJsonStreamSessionDir } from '../utils/jsonStreamHost';
 import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
-import { fakeClaudeLogFileNames, getFakeClaudeTranscriptPath, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeLogFileNames, getFakeClaudeTranscriptPath, getFakeTurnStepsToken, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -74,6 +77,9 @@ const perTurnThreadId = 122;
 const limitsOffThreadId = 123;
 const adoptedStopThreadId = 124;
 const knownVersionThreadId = 125;
+const refusedStopThreadId = 126;
+const refusedPerTurnThreadId = 127;
+const refusedReloadThreadId = 128;
 const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
 const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username: 'fake_charness_bot' };
 /** Not a Telegram token: the fake Bot API accepts any `/bot<token>/` path, and the real host is never contacted. */
@@ -83,6 +89,9 @@ const perTurnFolder = 'replay-per-turn';
 const limitsOffFolder = 'replay-limits-off';
 const adoptedStopFolder = 'replay-adopted-stop';
 const knownVersionFolder = 'replay-known-version';
+const refusedStopFolder = 'replay-refused-stop';
+const refusedPerTurnFolder = 'replay-refused-per-turn';
+const refusedReloadFolder = 'replay-refused-reload';
 const seedLabel = 'SEED-1';
 const downtimeLabel = 'DOWN-1';
 const perTurnDowntimeLabel = 'PT-2';
@@ -119,6 +128,9 @@ const perTurnTopicSpec: TopicSpec = { threadId: perTurnThreadId, folder: perTurn
 const limitsOffTopicSpec: TopicSpec = { threadId: limitsOffThreadId, folder: limitsOffFolder };
 const adoptedStopTopicSpec: TopicSpec = { threadId: adoptedStopThreadId, folder: adoptedStopFolder };
 const knownVersionTopicSpec: TopicSpec = { threadId: knownVersionThreadId, folder: knownVersionFolder };
+const refusedStopTopicSpec: TopicSpec = { threadId: refusedStopThreadId, folder: refusedStopFolder };
+const refusedPerTurnTopicSpec: TopicSpec = { threadId: refusedPerTurnThreadId, folder: refusedPerTurnFolder };
+const refusedReloadTopicSpec: TopicSpec = { threadId: refusedReloadThreadId, folder: refusedReloadFolder };
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -243,7 +255,7 @@ async function startCharnessReadingAdoptedSessionsAtOnce(): Promise<IsolatedChar
 describe('A prompt forwarded to an adopted session waits for the replay of its downtime tail: built charness, fake Bot API, fake claude', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
-    layout = createIsolatedInstanceLayout('charness-adoptreplay-', [topicFolder, perTurnFolder, limitsOffFolder, adoptedStopFolder, knownVersionFolder], getFlowDeadlineMs());
+    layout = createIsolatedInstanceLayout('charness-adoptreplay-', [topicFolder, perTurnFolder, limitsOffFolder, adoptedStopFolder, knownVersionFolder, refusedStopFolder, refusedPerTurnFolder, refusedReloadFolder], getFlowDeadlineMs());
     defaultTmuxSessionsBefore = listTmuxSessions([]);
 
     process.on('exit', removeInstanceSync);
@@ -292,6 +304,51 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
     fakeTelegram.pushOperatorMessage(topicThreadId, `${seedLabel} hello`);
     await topic.waitForMessage('the first answer', (message) => message.text.includes(`Working on ${seedLabel}.`));
   });
+
+  /** Bind the topic, on the backend asked for, and start its agent. */
+  async function startAgentIn(spec: TopicSpec, driver: TopicDriver, isPerTurn: boolean): Promise<void> {
+    await driver.sendAndAwaitReply(`/bind ${spec.folder}`, `Bound to \`${spec.folder}\``);
+    if (isPerTurn) {
+      const picker = await driver.sendAndAwaitReply('/claude_mode', 'Claude Code backend — current:');
+      await driver.tapAndAwaitAnswer(picker, `ccmode_${perTurnAdapterName}`);
+      await driver.waitForMessage('the per-turn pick', (message) => message.text.includes('applies on next start'));
+    }
+    await driver.sendAndAwaitReply('/claude', 'ready in');
+  }
+
+  for (const { way, isSignalledTwice, topics } of [
+    { way: 'stopped', isSignalledTwice: false, topics: [{ spec: refusedStopTopicSpec, label: 'REFUSED-1', isPerTurn: false }, { spec: refusedPerTurnTopicSpec, label: 'REFUSED-2', isPerTurn: true }] },
+    { way: 'hot reloaded (nodemon signals it twice)', isSignalledTwice: true, topics: [{ spec: refusedReloadTopicSpec, label: 'REFUSED-3', isPerTurn: false }] },
+  ]) {
+    it(`the bot is ${way} while Telegram takes no message of an answer (429): after the restart the topic shows all of it, once and in order`, async () => {
+      const cases = topics.map(({ spec, label, isPerTurn }) => ({
+        spec, label, isPerTurn, driver: new TopicDriver(fakeTelegram, getCharness, spec.threadId, agentStartTimeoutMs), texts: [`${label} one.`, `${label} two.`, `${label} three.`],
+      }));
+      const listShown = (label: string, driver: TopicDriver): string[] => driver.listMessages().map((message) => message.text).filter((text) => text.startsWith(label));
+      for (const { spec, driver, isPerTurn } of cases) await startAgentIn(spec, driver, isPerTurn);
+      // Only the first text is refused: those behind it must not stand before it.
+      const checkIsFirstText = (payload: Record<string, unknown>, text: string): boolean => String(payload.text).includes(text);
+      fakeTelegram.tooManyRequests = { retryAfterSec: 0.3, isMatch: (payload) => cases.some(({ texts }) => checkIsFirstText(payload, texts[0])) };
+      for (const { spec, texts } of cases) {
+        fakeTelegram.pushOperatorMessage(spec.threadId, `go on ${getFakeTurnStepsToken([
+          { text: texts[0] }, { tool: 'Read' }, { text: texts[1] }, { tool: 'Read' }, { text: texts[2] }, { pauseMs: 6_000 },
+        ])}`);
+      }
+      for (const { texts } of cases) {
+        await getCharness().waitFor(`«${texts[0]}» refused`, agentStartTimeoutMs, () => fakeTelegram.listCalls('sendMessage').some((call) => checkIsFirstText(call.payload, texts[0])));
+      }
+      await getCharness().stop({ isSignalledTwice });
+      const shownByTheStop = cases.flatMap(({ label, driver }) => listShown(label, driver));
+      fakeTelegram.tooManyRequests = null;
+      charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+      for (const { spec, label, driver, texts } of cases) {
+        await getCharness().waitFor('the end of the turn', agentStartTimeoutMs, () => getCharness().output.includes(`${claudeJsonStreamUsageLogPrefix}${group.id}:${spec.threadId}:`));
+        await driver.sendAndAwaitReply('/version', 'Charness');
+        assert.deepEqual(listShown(label, driver), texts);
+      }
+      assert.deepEqual(shownByTheStop, []);
+    });
+  }
 
   it('a turn that ran to a usage limit while the bot was down is replayed once, and the resume prompt waits for it: two turns, two messages', async () => {
     await runLimitedTurnWhileBotIsDown(downtimeLabel, new Date(Date.now() - resetAgoMs).toISOString());

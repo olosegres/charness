@@ -284,6 +284,11 @@ export class FakeTelegram {
    * 48 hours): the message stays.
    */
   isMessageDeletionRefused = false;
+  /**
+   * While set, every call whose payload `isMatch` is refused the way the Bot API refuses one of a chat that is sent to too fast: a 429 that
+   * names how long to wait (`retry_after`; a flow may give a part of a second). It is recorded and applies nothing.
+   */
+  tooManyRequests: { retryAfterSec: number; isMatch: (payload: Record<string, unknown>) => boolean } | null = null;
   /** Whether the bot may create topics (`can_manage_topics`); while unset, `createForumTopic` is refused as the Bot API refuses it. */
   canManageTopics = true;
   /** Whether `getChatMember` answers for the bot as a group administrator with the rights it asks for; unset (the default): as a plain member. */
@@ -947,6 +952,12 @@ export class FakeTelegram {
       return;
     }
     this.calls.push({ method, payload, receivedAtMs: Date.now() });
+    if (this.tooManyRequests?.isMatch(payload)) {
+      const { retryAfterSec } = this.tooManyRequests;
+      response.writeHead(429, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ ok: false, error_code: 429, description: `Too Many Requests: retry after ${retryAfterSec}`, parameters: { retry_after: retryAfterSec } }));
+      return;
+    }
     const failureIndex = this.callFailures.findIndex((failure) => failure.method === method && failure.isMatch(payload));
     if (failureIndex >= 0) {
       const [failure] = this.callFailures.splice(failureIndex, 1);
