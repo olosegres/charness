@@ -4,7 +4,9 @@
  */
 import { Markup, type Context } from 'telegraf';
 import { getAdapter, getOpenCodeProfileAdapter, getThreadAdapter } from '../../../adapters/createAdapter';
-import { openCodeAdapterName } from '../../../adapters/adapterNames';
+import { checkIsClaudeBackend, claudeTmuxAdapterName, openCodeAdapterName } from '../../../adapters/adapterNames';
+import { checkIsClaudeModelName, checkIsRunningClaudeModel, findClaudeModelAlias } from '../../../utils/claudeModelPlan';
+import { fallbackClaudeModelAliases } from '../../../utils/fallbackChain';
 import { AgentBackendNoticeError } from '../../../adapters/backendUnavailableError';
 import type { AgentAdapter, EffortSetOutcome } from '../../../types';
 import type { SessionKey } from '../../../sessionKey';
@@ -146,6 +148,15 @@ export function takeConnectMenuMessages(menus: Map<string, ConnectMethodSnapshot
 const connectMethodSnapshotLimit = 20;
 
 export const defaultConnectProviderId = 'openai';
+
+/** A model for all topics, tapped in General's `/model`: `mdall_<alias>`, `mdall_-` for «Claude decides». */
+const claudeModelForAllPrefix = 'mdall_';
+const claudeModelForAllRe = /^mdall_(.+)$/;
+const claudeModelDecidesChoice = '-';
+/** «As in General» of a Claude topic's `/model`. */
+const claudeModelSameCallback = 'mdsame';
+/** Models per row of General's picker. */
+const claudeModelButtonsPerRow = 2;
 
 interface ConnectCommandArgs {
   providerId: string;
@@ -333,6 +344,10 @@ export interface ModelPageRenderOptions {
    * printing numbers nothing responds to would be worse than printing none.
    */
   isWithNumberedList: boolean;
+  /** What the header calls the current model when that is more than the id the ✓ goes by. */
+  currentText?: string;
+  /** Rows below the page's own. */
+  extraRows?: ReturnType<typeof Markup.button.callback>[][];
 }
 
 /**
@@ -373,7 +388,7 @@ export function buildModelPageRender(
     count: providerModels.length,
     page: currentPage + 1,
     totalPages,
-    current,
+    current: options.currentText ?? current,
   });
   const numberedList = options.isWithNumberedList
     ? pageModels.map((modelId, offset) => `${offset + 1}. ${getModelShortLabel(modelId, provider)}`).join('\n')
@@ -383,7 +398,7 @@ export function buildModelPageRender(
 
   return {
     text,
-    keyboard: Markup.inlineKeyboard(rows),
+    keyboard: Markup.inlineKeyboard([...rows, ...(options.extraRows ?? [])]),
     pageModels,
     isNumberedPickArmed: options.isWithNumberedList,
   };
@@ -493,7 +508,9 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     // adapter now, and the pick goes to the agent the topic runs (review 24 nit 2).
     const adapter = getThreadAdapter(key);
     const setModelError = adapter.setModel ? await adapter.setModel(key, modelId) : null;
-    const displayLabel = adapter.getCurrentModel?.(key) || modelId;
+    // With no live process a Claude adapter names the model of the one before: the pick is what the next start runs.
+    const isNotRunning = checkIsClaudeBackend(adapter.name) && !adapter.checkIsActive(key);
+    const displayLabel = (isNotRunning ? null : adapter.getCurrentModel?.(key)) || modelId;
     // Read AFTER the switch: a model that does not offer the level in force
     // clears it (`effort.cleared_on_model_switch`), so a pre-switch read would
     // report a level the new model no longer runs. Same resolution rule as
@@ -520,6 +537,123 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       }
     }
     return { ...decision, setModelError, displayLabel };
+  }
+
+  // ── the Claude model: a topic's own choice, or General's for all topics ──
+
+  function buildRefusedPick(message: string, modelId: string) {
+    return { isOk: false, message, setModelError: message, displayLabel: modelId };
+  }
+
+  function buildUnknownClaudeModel(modelId: string) {
+    return buildRefusedPick(t('model.unknownClaude', { model: modelId, valid: fallbackClaudeModelAliases.join(', ') }), modelId);
+  }
+
+  /**
+   * @description A model a person picked through `/model`: in a topic on Claude it is the topic's own from then on, so it is kept over
+   * `/new` and, with no agent running, for the next start; in General it is the model of every topic without one. A name that would be
+   * kept with nothing running to refuse it is checked first.
+   */
+  async function applyPersonModelPick(
+    key: SessionKey,
+    modelId: string,
+  ): Promise<{ isOk: boolean; message: string; setModelError: string | null; displayLabel: string }> {
+    if (checkIsGeneral(key)) {
+      if (modelId.includes('/')) return buildRefusedPick(t('model.general.openCodeInLimits'), modelId);
+      if (!checkIsClaudeModelName(modelId)) return buildUnknownClaudeModel(modelId);
+      return { isOk: true, message: await setClaudeModelForAll(key, modelId), setModelError: null, displayLabel: modelId };
+    }
+    const before = getThreadAdapter(key);
+    if (checkIsClaudeBackend(before.name) && !before.checkIsActive(key) && !checkIsClaudeModelName(modelId)) return buildUnknownClaudeModel(modelId);
+    const result = await applyModelSelection(key, modelId);
+    if (result.isOk && checkIsClaudeBackend(getThreadAdapter(key).name)) {
+      await getState().setClaudeModelChoice(key, modelId);
+      await updatePinnedStatus(key).catch(() => {});
+    }
+    return result;
+  }
+
+  /** General's model for all topics (`null`: Claude decides), and the answer to the pick. */
+  async function setClaudeModelForAll(key: SessionKey, model: string | null): Promise<string> {
+    await getState().setClaudeModelForAllTopics(key, model);
+    if (model === null) return t('model.general.notSet', { program: t('fallback.backendClaude') });
+    const answer = t('model.general.setConfirmation', { model });
+    return await applyModelToGeneralAgent(key, model) ? `${answer}\n${t('model.general.runsNow')}` : answer;
+  }
+
+  /** General's own idle agent takes a new model at once, the person being there to see it; a working one is not cut short. */
+  async function applyModelToGeneralAgent(key: SessionKey, model: string): Promise<boolean> {
+    const adapter = getThreadAdapter(key);
+    // The tmux backend takes it at its next start, as every topic there does.
+    if (!checkIsClaudeBackend(adapter.name) || adapter.name === claudeTmuxAdapterName || !adapter.setModel || !adapter.checkIsActive(key)) return false;
+    if (adapter.checkIsWorking?.(key) ?? adapter.checkIsBusy?.(key) ?? false) return false;
+    const error = await adapter.setModel(key, model);
+    if (error !== null) {
+      console.warn(`[model] ${keyToString(key)}: General's agent did not take ${model}:`, error);
+      return false;
+    }
+    await updatePinnedStatus(key).catch(() => {});
+    return true;
+  }
+
+  /** General's `/model`: the model of all topics, a button per alias and «Claude decides». */
+  function buildGeneralModelPicker() {
+    const model = getState().getTopicDefaults().claudeModel ?? null;
+    const text = [
+      t('model.general.title'),
+      model === null ? t('model.general.claudeDecidesLine') : t('model.general.claudeLine', { model }),
+      t('model.general.keepNote'),
+    ].join('\n');
+    const buildButton = (label: string, choice: string, isChosen: boolean) =>
+      Markup.button.callback(isChosen ? `${label} ✓` : label, `${claudeModelForAllPrefix}${choice}`);
+    const aliasButtons = fallbackClaudeModelAliases.map((alias) => buildButton(alias, alias, alias === model));
+    const aliasRows = Array.from({ length: Math.ceil(aliasButtons.length / claudeModelButtonsPerRow) }, (_unused, index) =>
+      aliasButtons.slice(index * claudeModelButtonsPerRow, (index + 1) * claudeModelButtonsPerRow),
+    );
+    const decidesRow = [buildButton(t('model.general.claudeDecidesButton'), claudeModelDecidesChoice, model === null)];
+    return { text, keyboard: Markup.inlineKeyboard([...aliasRows, decidesRow]) };
+  }
+
+  /**
+   * @description The model page of a Claude topic: the model it runs (and the one its next start takes, when that differs), where it
+   * comes from, and «As in General».
+   */
+  function buildClaudeModelPage(
+    key: SessionKey,
+    adapter: AgentAdapter,
+    catalog: ModelCatalog,
+    page: number,
+    options: ModelPageRenderOptions,
+  ): ModelPickerRender | null {
+    const running = adapter.checkIsActive(key) ? adapter.getCurrentModel?.(key) ?? null : null;
+    const kept = getState().getClaudeModel(key);
+    const generalModel = getState().getTopicDefaults().claudeModel ?? null;
+    const model = running ?? kept;
+    const label = model ?? t('model.current_default');
+    const isNextDifferent = running !== null && kept !== null && !checkIsRunningClaudeModel(running, kept);
+    const withNext = isNextDifferent ? t('model.current_nextStart', { current: label, next: kept }) : label;
+    // A model a limit move brought is neither: it is named alone.
+    const source = getState().getTopicChoices(key).claudeModel !== undefined ? 'topicSetting.sourceTopic' : kept === generalModel ? 'topicSetting.sourceGeneral' : null;
+    const currentText = source === null ? withNext : t('topicSetting.valueWithSource', { value: withNext, source: t(source) });
+    return buildModelPageRender(catalog, 0, page, findClaudeModelAlias(model, fallbackClaudeModelAliases) ?? label, {
+      ...options,
+      currentText,
+      extraRows: [[Markup.button.callback(t('topicSetting.sameAsGeneralButton', { value: generalModel ?? t('model.current_default') }), claudeModelSameCallback)]],
+    });
+  }
+
+  /** A model page as the topic's agent wants it. */
+  function buildThreadModelPage(
+    key: SessionKey,
+    adapter: AgentAdapter,
+    catalog: ModelCatalog,
+    providerIndex: number,
+    page: number,
+    options: ModelPageRenderOptions,
+  ): ModelPickerRender | null {
+    return checkIsClaudeBackend(adapter.name)
+      ? buildClaudeModelPage(key, adapter, catalog, page, options)
+      : buildModelPageRender(catalog, providerIndex, page, getCurrentModelLabel(adapter, key), options);
   }
 
   /**
@@ -838,7 +972,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await replyToThread(key, t('model.invalid_number'));
       return;
     }
-    const { message } = await applyModelSelection(key, selected);
+    const { message } = await applyPersonModelPick(key, selected);
     await replyToThread(key, message);
   }
 
@@ -879,7 +1013,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       ? buildModelProviderRender(catalog, current, getRecentModelsForPicker(adapter, catalog))
       // Single offered provider → the provider level is a one-button detour;
       // `providers` then holds exactly that one entry, hence index 0.
-      : buildModelPageRender(catalog, 0, 0, current, { isWithNumberedList: true });
+      : buildThreadModelPage(key, adapter, catalog, 0, 0, { isWithNumberedList: true });
     if (!render) {
       clearModelPagePick(key);
       await replyToThread(key, t('model.none_available', { current }));
@@ -1086,11 +1220,17 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       // filters the picker only and must never break an explicit pick or a saved
       // model pref.
       if (args) {
-        const { message } = await applyModelSelection(key, args);
+        const { message } = await applyPersonModelPick(key, args);
         await replyToThread(key, message);
         return;
       }
 
+      // General has no model of its own to pick: its picker is for all topics.
+      if (checkIsGeneral(key)) {
+        const picker = buildGeneralModelPicker();
+        await replyToThread(key, picker.text, picker.keyboard);
+        return;
+      }
       await showModelPicker(key, adapter);
     });
 
@@ -1155,13 +1295,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       const adapter = getThreadAdapter(key);
       const catalog = await getModelCatalog(key, adapter, (notice) => answerWithWholeText(ctx, key, notice));
       if (catalog === null) return;
-      const render = buildModelPageRender(
-        catalog,
-        Number(ctx.match[1]),
-        Number(ctx.match[2]),
-        getCurrentModelLabel(adapter, key),
-        { isWithNumberedList: true },
-      );
+      const render = buildThreadModelPage(key, adapter, catalog, Number(ctx.match[1]), Number(ctx.match[2]), { isWithNumberedList: true });
       if (!render) { await ctx.answerCbQuery(t('cb.model_provider_gone')); return; }
       applyModelPagePickArming(key, render);
       await editModelPickerMessage(ctx, render);
@@ -1187,7 +1321,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         : catalog.byProvider.get(provider)?.[modelIndex];
       if (modelId === undefined) { await ctx.answerCbQuery(t('cb.model_provider_gone')); return; }
 
-      const { isOk, message, setModelError, displayLabel } = await applyModelSelection(key, modelId);
+      const { isOk, message, setModelError, displayLabel } = await applyPersonModelPick(key, modelId);
       if (!isOk) {
         await answerWithWholeText(ctx, key, t('cb.model_error', { error: setModelError ?? message }));
         return;
@@ -1197,13 +1331,10 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       // The pick is made, so the page's bare-digit affordance must go (an armed
       // thread swallows a later ordinary "3" prompt) — and with it the numbers in
       // the text. Re-render the SAME page so the ✓ moves to the model just picked.
-      const refreshed = buildModelPageRender(
-        catalog,
-        providerIndex,
-        Math.floor(modelIndex / modelPageSize),
-        getCurrentModelLabel(adapter, key),
-        { isWithNumberedList: false },
-      );
+      // In General the pick was for all topics: a page of General's own agent has nothing to show for it.
+      const refreshed = checkIsGeneral(key)
+        ? null
+        : buildThreadModelPage(key, adapter, catalog, providerIndex, Math.floor(modelIndex / modelPageSize), { isWithNumberedList: false });
       if (refreshed) {
         applyModelPagePickArming(key, refreshed);
         await editModelPickerMessage(ctx, refreshed);
@@ -1211,6 +1342,41 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         clearModelPagePick(key);
       }
       await replyToThread(key, message);
+    });
+
+    bot.action(claudeModelForAllRe, async (ctx) => {
+      const key = await authoriseContext(ctx);
+      if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
+      const choice = ctx.match[1];
+      const isKnown = choice === claudeModelDecidesChoice || fallbackClaudeModelAliases.includes(choice);
+      if (!checkIsGeneral(key) || !isKnown) { await ctx.answerCbQuery(t('cb.model_provider_gone')); return; }
+      const model = choice === claudeModelDecidesChoice ? null : choice;
+      await answerCallbackQuerySafely(ctx, t('cb.model_set', { model: model ?? t('model.general.claudeDecidesButton') }));
+      await replyToThread(key, await setClaudeModelForAll(key, model));
+      const messageId = getCallbackMessageId(ctx);
+      const picker = buildGeneralModelPicker();
+      if (messageId !== null) await editThreadMessage(key, messageId, picker.text, picker.keyboard);
+    });
+
+    // The topic drops its own model; a running agent takes General's now, like any pick made here.
+    bot.action(claudeModelSameCallback, async (ctx) => {
+      const key = await authoriseContext(ctx);
+      if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
+      await getState().setClaudeModelChoice(key, null);
+      await answerCallbackQuerySafely(ctx, t('cb.topic_setting_same'));
+      const adapter = getThreadAdapter(key);
+      if (!checkIsClaudeBackend(adapter.name)) return;
+      const model = getState().getClaudeModel(key);
+      if (model !== null) {
+        const isRunning = adapter.checkIsActive(key);
+        await replyToThread(key, isRunning ? (await applyModelSelection(key, model)).message : t('model.saved_for_next_start', { model }));
+      }
+      const catalog = await getModelCatalog(key, adapter, (notice) => replyToThread(key, notice));
+      if (catalog === null) return;
+      const render = buildClaudeModelPage(key, adapter, catalog, 0, { isWithNumberedList: false });
+      if (!render) return;
+      applyModelPagePickArming(key, render);
+      await editModelPickerMessage(ctx, render);
     });
 
     // 🕘 Recently used → the flat cross-provider list of earlier picks.
@@ -1242,7 +1408,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       );
       if (modelId === null) { await ctx.answerCbQuery(t('cb.model_recent_gone')); return; }
 
-      const { isOk, message, setModelError, displayLabel } = await applyModelSelection(key, modelId);
+      const { isOk, message, setModelError, displayLabel } = await applyPersonModelPick(key, modelId);
       if (!isOk) {
         await answerWithWholeText(ctx, key, t('cb.model_error', { error: setModelError ?? message }));
         return;
@@ -1323,7 +1489,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         await ctx.answerCbQuery(t('cb.not_supported', { label: adapter.label }));
         return;
       }
-      const { isOk, message, setModelError, displayLabel } = await applyModelSelection(key, modelId);
+      const { isOk, message, setModelError, displayLabel } = await applyPersonModelPick(key, modelId);
       if (!isOk) {
         await answerWithWholeText(ctx, key, t('cb.model_error', { error: setModelError ?? message }));
         return;

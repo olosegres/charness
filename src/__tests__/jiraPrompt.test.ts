@@ -563,13 +563,14 @@ describe('the launch model and effort of a Jira session (R15)', () => {
   const defaults = { model: 'opus', effort: 'high' };
 
   it('the platform defaults apply when nothing was picked; an explicit effort pick wins', () => {
-    assert.deepEqual(getSessionLaunchOptions({ savedEffort: null, defaults, botDefaultEffort: 'xhigh' }), { model: 'opus', effort: 'high' });
-    assert.deepEqual(getSessionLaunchOptions({ savedEffort: 'low', defaults, botDefaultEffort: 'xhigh' }), { model: 'opus', effort: 'low' });
+    assert.deepEqual(getSessionLaunchOptions({ chosenModel: null, savedEffort: null, defaults, botDefaultEffort: 'xhigh' }), { model: 'opus', effort: 'high' });
+    assert.deepEqual(getSessionLaunchOptions({ chosenModel: null, savedEffort: 'low', defaults, botDefaultEffort: 'xhigh' }), { model: 'opus', effort: 'low' });
   });
 
   it('without platform defaults a session launches as before: Claude\'s model, the bot\'s effort', () => {
-    assert.deepEqual(getSessionLaunchOptions({ savedEffort: null, defaults: null, botDefaultEffort: 'xhigh' }), { model: null, effort: 'xhigh' });
-    assert.deepEqual(getSessionLaunchOptions({ savedEffort: null, defaults: { model: null, effort: null }, botDefaultEffort: 'xhigh' }), { model: null, effort: 'xhigh' });
+    assert.deepEqual(getSessionLaunchOptions({ chosenModel: null, savedEffort: null, defaults: null, botDefaultEffort: 'xhigh' }), { model: null, effort: 'xhigh' });
+    assert.deepEqual(getSessionLaunchOptions({ chosenModel: null, savedEffort: null, defaults: { model: null, effort: null }, botDefaultEffort: 'xhigh' }), { model: null, effort: 'xhigh' });
+    assert.equal(getSessionLaunchOptions({ chosenModel: 'sonnet', savedEffort: null, defaults, botDefaultEffort: 'xhigh' }).model, 'sonnet', 'the model the conversation is to run goes first');
   });
 
   it('the json-stream adapter uses them on both its start and its resume', () => {

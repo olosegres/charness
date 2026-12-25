@@ -5,7 +5,7 @@
  * recording topic sends). The thread runs the default Claude backend, whose model list needs no process.
  * Pinned:
  *
- *   • WIRING — the commands and the thirteen buttons the module registers, in order;
+ *   • WIRING — the commands and the fifteen buttons the module registers, in order;
  *   • the picker and its per-thread state, which the bot also reads (the numbered-pick arming) and clears
  *     (teardown) — owned by the bot and passed in;
  *   • the provider-credential flow's guards: a key that cannot be real is never taken for a secret, and
@@ -51,6 +51,8 @@ const expectedCommandNames = ['connect', 'disconnect', 'model', 'effort'];
 const expectedActionPatterns = [
   String(providerPageCallbackRe),
   String(modelPickCallbackRe),
+  '/^mdall_(.+)$/',
+  'mdsame',
   recentModelsOpenCallback,
   String(recentModelPickCallbackRe),
   String(providerHideCallbackRe),
@@ -166,7 +168,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     await harness.stop();
   });
 
-  it('registers /connect /disconnect /model /effort and its thirteen buttons, in the order the bot has always had', () => {
+  it('registers /connect /disconnect /model /effort and its fifteen buttons, in the order the bot has always had', () => {
     assert.deepEqual(harness.registeredCommandNames, expectedCommandNames);
     assert.deepEqual(harness.registeredActionPatterns, expectedActionPatterns);
   });
@@ -176,18 +178,20 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     const picker = harness.replies.at(-1);
     assert.match(picker?.text ?? '', /4 models/);
     assert.match(picker?.text ?? '', /1\. fable\n2\. opus\n3\. sonnet\n4\. haiku/);
-    assert.deepEqual(harness.getKeyboardData(picker), [['mdl_0_0'], ['mdl_0_1'], ['mdl_0_2'], ['mdl_0_3']]);
+    assert.deepEqual(harness.getKeyboardData(picker), [['mdl_0_0'], ['mdl_0_1'], ['mdl_0_2'], ['mdl_0_3'], ['mdsame']]);
     assert.deepEqual(threadModelLists.get(keyString), ['fable', 'opus', 'sonnet', 'haiku']);
     assert.equal(awaitingModelSelection.has(keyString), true, 'a bare digit now picks from this page');
   });
 
-  it('a tap on a model is answered, and — with no session — the backend\'s refusal reaches the user', async () => {
+  it('a tap on a model is answered, and — with no session — the model is kept for the next start', async () => {
     const picker = harness.replies.at(-1)?.messageId;
     assert.ok(picker);
     const answersBefore = harness.fakeTelegram.callbackAnswers.length;
     await harness.tapButton(picker, 'mdl_0_1');
     assert.equal(harness.fakeTelegram.callbackAnswers.length, answersBefore + 1);
-    assert.match(harness.fakeTelegram.callbackAnswers.at(-1) ?? '', /No active session/);
+    assert.match(harness.replies.at(-1)?.text ?? '', /Model saved: opus — applies on next agent start/);
+    assert.equal(harness.state.getClaudeModel(harness.key), 'opus');
+    await harness.state.setClaudeModelChoice(harness.key, null);
   });
 
   it('a model pick the backend refuses is answered with the refusal WHOLE: a short one as the toast, a long one cut for the toast and posted in full — on the picker button and on the legacy button alike', async () => {
@@ -266,10 +270,106 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     threadModelLists.set(keyString, ['sonnet', 'opus', 'haiku']);
     await harness.runCommand('model', '3');
     assert.equal(awaitingModelSelection.has(keyString), false, 'a typed pick disarms, or the next plain "3" would be swallowed');
-    assert.match(harness.replies.at(-1)?.text ?? '', /No active session/);
+    assert.match(harness.replies.at(-1)?.text ?? '', /Model saved: haiku/);
+    await harness.state.setClaudeModelChoice(harness.key, null);
 
     await harness.runCommand('model', '99');
     assert.match(harness.replies.at(-1)?.text ?? '', /number|invalid/i, 'an out-of-range number is refused');
+  });
+
+  it('/model in General is for all topics: its picker, a tap and «Claude decides»; a topic with a model of its own keeps it', async () => {
+    const getGeneralData = () => harness.getKeyboardData(harness.replies.at(-1));
+    await harness.asGeneral(async () => {
+      await harness.runCommand('model');
+      const picker = harness.replies.at(-1);
+      assert.equal(picker?.text, '🧠 Model for all topics\nClaude: decides itself\nTopics with a model of their own keep it.');
+      assert.deepEqual(getGeneralData(), [['mdall_fable', 'mdall_opus'], ['mdall_sonnet', 'mdall_haiku'], ['mdall_-']]);
+      assert.equal(harness.getKeyboardLabels(picker).flat().at(-1), 'Claude decides ✓');
+      assert.ok(picker?.messageId);
+
+      await harness.tapButton(picker.messageId, 'mdall_opus');
+      const answer = harness.replies.at(-1)?.text ?? '';
+      assert.match(answer, /^✅ Claude model for all topics: opus\n/);
+      assert.doesNotMatch(answer, /already runs on it/, 'General has no agent running');
+      assert.ok(harness.getKeyboardLabels(harness.edits.at(-1)).flat().includes('opus ✓'));
+    });
+    assert.equal(harness.state.getClaudeModel(harness.key), 'opus', 'a topic with no choice follows');
+
+    await harness.state.setClaudeModelChoice(harness.key, 'haiku');
+    await harness.asGeneral(() => harness.runCommand('model', 'sonnet'));
+    assert.equal(harness.state.getClaudeModel(harness.key), 'haiku', 'a choice made in the topic stays');
+    assert.equal(harness.state.getTopicDefaults().claudeModel, 'sonnet');
+
+    const picker = harness.replies.at(-1)?.messageId;
+    assert.ok(picker);
+    await harness.asGeneral(() => harness.tapButton(picker, 'mdall_-'));
+    assert.equal(harness.state.getTopicDefaults().claudeModel, undefined);
+    assert.equal(harness.replies.at(-1)?.text, '✅ Claude for all topics: not set. New conversations run its own default, started ones keep what they run.');
+    await harness.state.setClaudeModelChoice(harness.key, null);
+  });
+
+  it('a topic\'s /model says where its model comes from and takes General\'s again; a tap of General\'s buttons from a topic is refused', async () => {
+    await harness.asGeneral(() => harness.runCommand('model', 'sonnet'));
+    await harness.runCommand('model', 'opus');
+    await harness.runCommand('model');
+    const picker = harness.replies.at(-1);
+    assert.match(picker?.text ?? '', /opus — set for this topic/);
+    assert.equal(harness.getKeyboardLabels(picker).flat().at(-1), 'As in General (sonnet)');
+    assert.ok(harness.getKeyboardLabels(picker).flat().includes('opus ✓'));
+    assert.ok(picker?.messageId);
+
+    await harness.tapButton(picker.messageId, 'mdl_0_1');
+    await harness.tapButton(picker.messageId, 'mdsame');
+    assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'As in General');
+    assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, undefined);
+    assert.equal(harness.state.getClaudeModel(harness.key), 'sonnet');
+    assert.equal(harness.replies.at(-1)?.text, 'Model saved: sonnet — applies on next agent start.');
+    assert.match(String(harness.fakeTelegram.listCalls('editMessageText').at(-1)?.payload.text), /sonnet — as in General/);
+
+    await harness.tapButton(picker.messageId, 'mdall_fable');
+    assert.equal(harness.state.getTopicDefaults().claudeModel, 'sonnet', 'only General sets the model for all topics');
+    await harness.asGeneral(() => harness.state.setClaudeModelForAllTopics(harness.generalKey, null));
+  });
+
+  it('a name nothing would check is refused: an unknown one with no agent running, an OpenCode model typed in General', async () => {
+    await harness.runCommand('model', 'gpt-9');
+    assert.match(harness.replies.at(-1)?.text ?? '', /Unknown Claude model: gpt-9/);
+    await harness.asGeneral(async () => {
+      await harness.runCommand('model', 'gpt-9');
+      assert.match(harness.replies.at(-1)?.text ?? '', /Unknown Claude model: gpt-9/);
+      await harness.runCommand('model', 'openai/gpt-5.5');
+      assert.equal(harness.replies.at(-1)?.text, 'OpenCode for all topics is chosen in /limits.');
+    });
+    assert.equal(harness.state.getTopicDefaults().claudeModel, undefined);
+    assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, undefined);
+  });
+
+  it('General\'s own idle agent takes the model for all topics at once; a working one is left alone', async () => {
+    const adapter = getThreadAdapter(harness.generalKey);
+    assert.ok(adapter instanceof ClaudeJsonStreamAdapter);
+    const generalKeyString = keyToString(harness.generalKey);
+    const session = createStreamSessionFixture({ key: harness.generalKey, model: 'opus' });
+    adapter['sessions'].set(generalKeyString, session);
+    const applied: string[] = [];
+    const originalSetModel = adapter.setModel;
+    adapter.setModel = async (_key, modelId) => {
+      applied.push(modelId);
+      return null;
+    };
+    try {
+      await harness.asGeneral(() => harness.runCommand('model', 'sonnet'));
+      assert.deepEqual(applied, ['sonnet']);
+      assert.match(harness.replies.at(-1)?.text ?? '', /\nThe agent in General already runs on it\.$/);
+
+      session.isBusy = true;
+      await harness.asGeneral(() => harness.runCommand('model', 'haiku'));
+      assert.deepEqual(applied, ['sonnet'], 'a turn is not cut short');
+      assert.doesNotMatch(harness.replies.at(-1)?.text ?? '', /already runs on it/);
+    } finally {
+      adapter.setModel = originalSetModel;
+      adapter['sessions'].delete(generalKeyString);
+      await harness.state.setClaudeModelForAllTopics(harness.generalKey, null);
+    }
   });
 
   it('/effort in a topic names the level in force and where it comes from; a pick is saved for the next session, answered, and the picker follows', async () => {

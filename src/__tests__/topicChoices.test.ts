@@ -213,6 +213,40 @@ describe('StateStore: what a topic takes from General', () => {
     assert.equal(store.resolveClaudeProfileName(topicB), 'default', 'the bot\'s record of another account stays');
   });
 
+  it('a Claude model is the topic\'s choice, else General\'s; a limit move\'s model sits on top until a new conversation, a choice in the topic or General\'s pick', async () => {
+    const store = await openStore();
+    assert.equal(store.getClaudeModel(topicA), null, 'nothing chosen: Claude decides');
+    await store.setClaudeModelForAllTopics(generalTopic, 'opus');
+    await store.setClaudeModelChoice(topicB, 'haiku');
+    await store.setClaudeModelRun(topicA, 'sonnet');
+    await store.setClaudeModelRun(topicB, 'sonnet');
+    await store.setClaudeModelRun(generalTopic, 'sonnet');
+    await store.setClaudeModelRun(jiraIssue, 'sonnet');
+    assert.equal(store.getClaudeModel(topicB), 'sonnet', 'the move is what the topic runs on');
+    assert.equal(store.getClaudeModel(jiraIssue), null, 'a tracker conversation keeps none and takes none of General\'s');
+
+    await store.flush();
+    const rebooted = await openStore();
+    assert.equal(rebooted.getClaudeModel(topicA), 'sonnet');
+
+    await rebooted.clearAgentSessionIds(topicB);
+    assert.equal(rebooted.getClaudeModel(topicB), 'haiku', 'a new conversation runs the topic\'s own model again');
+
+    await rebooted.setClaudeModelRun(topicB, 'sonnet');
+    await rebooted.setClaudeModelForAllTopics(generalTopic, 'fable');
+    assert.equal(rebooted.getClaudeModel(topicA), 'fable');
+    assert.equal(rebooted.getClaudeModel(generalTopic), 'fable', 'General\'s own agent follows the pick too');
+    assert.equal(rebooted.getClaudeModel(topicB), 'sonnet', 'a topic with a model of its own is not touched');
+
+    await rebooted.setClaudeModelChoice(topicB, 'opus');
+    assert.equal(rebooted.getClaudeModel(topicB), 'opus', 'a choice replaces what the move brought');
+
+    await rebooted.setClaudeModelForAllTopics(generalTopic, null);
+    assert.equal(rebooted.getClaudeModel(topicA), null);
+    await rebooted.flush();
+    assert.equal(readStateFile().claudeModelRuns, undefined);
+  });
+
   it('a setting is the topic\'s choice, else General\'s value for a Telegram topic only, and General\'s pick replaces what its own agent kept', async () => {
     const store = await openStore();
     await store.setTopicChoice(generalTopic, 'view', 'stream');

@@ -1889,9 +1889,11 @@ export class StateStore {
       // marker becomes a dead key — drop it with the ids instead of letting
       // `state.json` accumulate one per retired session.
       const droppedMarker = this.dropLimitEpisodeRecovered(k);
+      // The model a limit move brought belongs to the conversation that goes away.
+      const droppedModelRun = this.deleteClaudeModelRunOfKey(k);
       const existing = this.state.agents[k];
       if (!existing) {
-        if (droppedMarker) this.scheduleSave();
+        if (droppedMarker || droppedModelRun) this.scheduleSave();
         return;
       }
       const { claudeSessionId, opencodeSessionId, jsonStreamTail, startedAt, mcpToolDigest, ...rest } = existing;
@@ -3644,6 +3646,49 @@ export class StateStore {
       this.deleteClaudeProfileRecordOfKey(k);
       this.scheduleSave();
     });
+  }
+
+  /** The Claude model the conversation starts and wakes on: the one a limit move brought, else the topic's choice, else General's; `null` with none. */
+  getClaudeModel(key: SessionKey): string | null {
+    return this.state.claudeModelRuns?.[keyToString(key)] ?? this.getTopicSetting(key, 'claudeModel') ?? null;
+  }
+
+  /** A person's model for the topic (`null`: it follows General again); what a limit move brought gives way to it. */
+  async setClaudeModelChoice(key: SessionKey, model: string | null): Promise<void> {
+    await this.withLock(key, async () => {
+      const keyStr = keyToString(key);
+      this.writeTopicChoice(keyStr, 'claudeModel', model);
+      this.deleteClaudeModelRunOfKey(keyStr);
+      this.scheduleSave();
+    });
+  }
+
+  /**
+   * @description General's Claude model for all topics (`null`: Claude decides). Every conversation without a model of its own loses
+   * what a limit move brought it, General's own agent too.
+   */
+  async setClaudeModelForAllTopics(generalKey: SessionKey, model: string | null): Promise<void> {
+    await this.setTopicDefault(generalKey, 'claudeModel', model);
+    for (const keyStr of Object.keys(this.state.claudeModelRuns ?? {})) {
+      if (this.state.topicChoices?.[keyStr]?.claudeModel === undefined) this.deleteClaudeModelRunOfKey(keyStr);
+    }
+    this.scheduleSave();
+  }
+
+  /** The model a limit move brought to the conversation: no one's choice, a new conversation drops it. A tracker conversation keeps none. */
+  async setClaudeModelRun(key: SessionKey, model: string): Promise<void> {
+    if (!checkIsTelegramKey(key)) return;
+    await this.withLock(key, async () => {
+      (this.state.claudeModelRuns ??= {})[keyToString(key)] = model;
+      this.scheduleSave();
+    });
+  }
+
+  private deleteClaudeModelRunOfKey(keyStr: string): boolean {
+    if (this.state.claudeModelRuns?.[keyStr] === undefined) return false;
+    delete this.state.claudeModelRuns[keyStr];
+    if (Object.keys(this.state.claudeModelRuns).length === 0) delete this.state.claudeModelRuns;
+    return true;
   }
 
   private deleteClaudeProfileRecordOfKey(keyStr: string): void {

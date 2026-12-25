@@ -28,6 +28,7 @@ import {
   registerJsonStreamTailWriter,
   registerSessionLaunchDefaultsReader,
   registerClaudeConfigDirReader,
+  registerClaudeModelReader,
   registerClaudeRateLimitSink,
   registerClaudeTurnCostSink,
   registerOpenCodeServerUpBudgetMs,
@@ -11418,7 +11419,7 @@ function getClaudeProfileUsageView(name: string): ClaudeProfileUsageView {
 
 /** The model a topic's Claude session runs (or last ran), for the usage ranking's choice of windows. */
 function getThreadClaudeModel(key: SessionKey): string | null {
-  return getThreadAdapter(key).getCurrentModel?.(key) ?? state.getAgent(key)?.model ?? null;
+  return getThreadAdapter(key).getCurrentModel?.(key) ?? state.getClaudeModel(key) ?? state.getAgent(key)?.model ?? null;
 }
 
 /** Whether the topic's agent is a Claude backend (a usage limit there is a limit of its account profile). */
@@ -11909,6 +11910,8 @@ async function switchTopicToFallbackEntryNow(
   let firstPrompt: LimitResumeMessage | null = null;
   let isMessageCarried = false;
   let isStoppingBackground = false;
+  // A person's tap that changed the model alone chose it; a model that comes with an account or a program, or with the bot's own move, did not.
+  const isModelPick = options.isAutomatic !== true && !checkIsGeneral(key) && from?.backend === 'claude' && to.backend === 'claude' && from.profile === to.profile;
   if (from?.backend === 'claude' && to.backend === 'claude') {
     // The same account on another model (a pick beyond the limit's scope) is no account pick: the topic keeps following General.
     if (accountSource !== null && from.profile !== to.profile) await state.setClaudeProfileOverride(key, to.profile, accountSource);
@@ -11927,6 +11930,7 @@ async function switchTopicToFallbackEntryNow(
       lostWorkFoldingKeys.delete(k);
     }
     if (outcome === 'deferred' || outcome === 'restartRequired') {
+      await keepClaudeModelOfMove(key, to, isModelPick);
       fallbackSwitchOffers.delete(k);
       const notice = buildFallbackDeferredNotice(from, to, reason);
       await say(notice);
@@ -11990,6 +11994,8 @@ async function switchTopicToFallbackEntryNow(
   const isHoldingTurnEnd = !apiRetryKicksInFlight.has(k);
   if (isHoldingTurnEnd) apiRetryKicksInFlight.add(k);
   try {
+    // Ahead of the resume: the session starts on it.
+    await keepClaudeModelOfMove(key, to, isModelPick);
     cancelApiRetry(key); // retires the offer too: the switch consumed it
     const notice = `${getFallbackSwitchedNotice(from, to, runningModel, reason)}${isStoppingBackground ? `\n${t('fallback.backgroundStopped')}` : ''}`;
     console.log(`[fallback] ${k}: switched from ${from ? formatFallbackEntryById(from) : '?'} to ${formatFallbackEntryById(to)} after ${reason === 'signIn' ? 'its account was refused' : 'a usage limit'}${firstPrompt ? ' (cross-backend, bridged)' : ''}; resuming`);
@@ -12007,6 +12013,16 @@ async function switchTopicToFallbackEntryNow(
   } finally {
     if (isHoldingTurnEnd) apiRetryKicksInFlight.delete(k);
   }
+}
+
+/**
+ * @description The model a rung names, kept for the topic moved there: as its own choice when a person picked the model
+ * (`isModelPick`), else as the model the move brought, which a new conversation drops.
+ */
+async function keepClaudeModelOfMove(key: SessionKey, to: FallbackChainEntry, isModelPick: boolean): Promise<void> {
+  if (to.backend !== 'claude' || to.model === null) return;
+  if (isModelPick) await state.setClaudeModelChoice(key, to.model);
+  else await state.setClaudeModelRun(key, to.model);
 }
 
 /**
@@ -12209,6 +12225,8 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
     // The operator hears that the background work died with the old session; its agent hears it in the first prompt.
     if (isStoppingBackground) await replyToThread(key, t('fallback.backgroundStopped'));
     cancelApiRetry(key); // a wait armed for the backend just left is over
+    // A model the pick's rung names comes along with the program: the session starts on it.
+    if (target.backend === 'claude' && target.model !== null) await state.setClaudeModelRun(key, target.model);
     return await resumeTopicOnNewSession(key, {
       modelToPin: getBackendSwitchModelToPin(target),
       isMessageCarried: isTextTyped || endReading?.isMessageCarried === true,
@@ -12569,10 +12587,15 @@ async function makeOperatorSwitch(key: SessionKey, to: FallbackChainEntry): Prom
         const outcome = await applyClaudeProfileToThread(key);
         switchedText = t('account.setThisTopic', { name: getClaudeProfileLabel(to.profile), apply: t(`account.applied.${outcome}`) });
       }
+      const isModelPick = isModelChangeOnly && !checkIsGeneral(key);
       const modelToPin = getFallbackModelToPin(to, runningModel);
-      if (modelToPin === null) return { kind: 'switched', text: switchedText === '' && to.model !== null ? t('cb.model_set', { model: to.model }) : switchedText, label };
+      if (modelToPin === null) {
+        await keepClaudeModelOfMove(key, to, isModelPick);
+        return { kind: 'switched', text: switchedText === '' && to.model !== null ? t('cb.model_set', { model: to.model }) : switchedText, label };
+      }
       const { isOk, message, setModelError } = await applyModelSelection(key, modelToPin);
       if (!isOk) return { kind: 'refused', text: t('cb.model_error', { error: setModelError ?? message }) };
+      await keepClaudeModelOfMove(key, to, isModelPick);
       return { kind: 'switched', text: switchedText === '' ? message : `${switchedText}\n${message}`, label };
     }
     case 'askFirst': {
@@ -20322,6 +20345,7 @@ export async function startBot(): Promise<void> {
   //     It starts polling once the sessions are restored.
   // Every Claude spawn from here on reads the conversation's account profile (`/account`).
   registerClaudeConfigDirReader(resolveThreadClaudeConfigDir);
+  registerClaudeModelReader((key) => state.getClaudeModel(key));
   registerOpenCodeProfileReader((key) => getOpenCodeProfile(resolveDataDir(), state.getAgent(key)?.openCodeProfileId));
   setOpenCodeAccountLabelReader((id) => getOpenCodeProfile(resolveDataDir(), id)?.label);
   // The «Bot skills» switch (`/bot_skills`): every agent start, the OpenCode server's start and the bot MCP's instructions read it.

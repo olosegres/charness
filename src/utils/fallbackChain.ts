@@ -18,6 +18,7 @@
  * No I/O, no `Date.now()`: the caller passes the clock and the detection views, so every rule is unit-tested.
  */
 
+import { checkIsRunningClaudeModel } from './claudeModelPlan';
 import { checkIsValidClaudeProfileName, defaultClaudeProfileName } from './claudeProfiles';
 import { buildClaudeProfilesReport, formatClaudeUsageResetAt, getClaudeChainExclusion, getClaudeUsageBucket, getClaudeUsageBucketAsOf, getRelevantClaudeUsageKinds, type ClaudeLaunchChainScope, type ClaudeProfileUsageView } from './claudeUsage';
 
@@ -191,7 +192,7 @@ export function formatFallbackEntryLabel(
  */
 export function getFallbackModelToPin(to: FallbackChainEntry, runningModel: string | null): string | null {
   if (to.backend !== 'claude' || to.model === null) return null;
-  const isRunning = runningModel !== null && runningModel.toLowerCase().includes(to.model.toLowerCase());
+  const isRunning = runningModel !== null && checkIsRunningClaudeModel(runningModel, to.model);
   return isRunning ? null : to.model;
 }
 

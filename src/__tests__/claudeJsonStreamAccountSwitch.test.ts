@@ -36,7 +36,6 @@ import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { assertDescriptorOpen, captureDescriptor, getDescriptorState, type CapturedDescriptor } from './fileDescriptorProbe';
 import { unnumberedProcessGeneration } from '../types';
 import { minAutoStopClaudeCodeVersion } from '../utils/claudeCodeVersion';
-import { t } from '../i18n';
 
 const key: SessionKey = makeTelegramKey(-100999222, 78);
 const limitResult = JSON.stringify({ type: 'result', is_error: true, result: "You've hit your weekly limit" }) + '\n';
@@ -126,13 +125,13 @@ describe('a re-spawn never races a stop (review 22 #1 a)', () => {
     assert.deepEqual(respawns, ['/profiles/perf']);
   });
 
-  it('no change re-spawns a process being stopped: an account switch reads it as inactive, an effort pick is stored for the next start, a model pick is refused as with no agent running', async () => {
+  it('no change re-spawns a process being stopped: an account switch reads it as inactive, an effort pick is stored for the next start, a model pick is accepted for the next start', async () => {
     const { adapter, respawns } = setupPerTurn(minAutoStopClaudeCodeVersion);
     const session = adapter['sessions'].get(keyToString(key))!;
     session.isStopping = true;
     assert.equal(await adapter.applyClaudeConfigDir(key, { isAfterLimit: true }), 'inactive');
     assert.equal((await adapter.setEffort(key, 'high')).status, 'stored');
-    assert.equal(await adapter.setModel(key, 'opus'), t('model.start_agent_first'));
+    assert.equal(await adapter.setModel(key, 'opus'), null);
     await adapter.clearEffort(key);
     assert.deepEqual(respawns, []);
   });

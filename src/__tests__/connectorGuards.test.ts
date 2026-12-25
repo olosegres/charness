@@ -398,7 +398,7 @@ describe('the guards are wired where they must run', () => {
     const allowed = [
       'accountLoad/wakeAdmission.ts', 'adapters/adapterNames.ts', 'cli/connectorGuards.ts', 'connectors/telegram/sessionKeyCodec.ts', 'topicChoices.ts', 'utils/claudeAuthRefusal.ts', 'cli/envLoader.ts', 'configDirectory.ts', 'connectors/jira/configFile.ts', 'dataDirFs.ts', 'instanceLock.ts', 'legacyNames.ts', 'limitNotes/reminderChoices.ts', 'opencodePlugin/compactionGuidance.ts', 'opencodePlugin/skillsBlock.ts', 'platform/connectorSet.ts', 'processIdentity.ts',
       'requests/requestGroup.ts', 'sessionKey.ts', 'shutdown.ts', 'state.ts', 'stateFile.ts', 'topicTalkers.ts', 'utils/agentEnvironment.ts', 'utils/agentMessageIds.ts', 'utils/autoContinueOnLimit.ts',
-      'utils/checkIsRecord.ts', 'utils/claudeProfiles.ts', 'utils/claudeUsage.ts', 'utils/compactOnIdle.ts', 'utils/displayVerbosity.ts', 'utils/fallbackChain.ts',
+      'utils/checkIsRecord.ts', 'utils/claudeModelPlan.ts', 'utils/claudeProfiles.ts', 'utils/claudeUsage.ts', 'utils/compactOnIdle.ts', 'utils/displayVerbosity.ts', 'utils/fallbackChain.ts',
       'utils/mediaGroupRecords.ts', 'utils/minutesOverride.ts', 'utils/modelRecentPlan.ts', 'utils/questionWaitChoices.ts', 'utils/surrogateSafeCut.ts', 'utils/threadToggle.ts', 'utils/topicIndicatorPlan.ts',
       'utils/topicView.ts', 'utils/workingSignals.ts',
     ];

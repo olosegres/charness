@@ -18,7 +18,6 @@ import {
 } from './claudeSetModel.testSetup';
 import { ClaudeCliAdapter } from '../adapters/claudeCliAdapter';
 import { defaultEffortLevel } from '../effortLevels';
-import { t } from '../i18n';
 import { keyToString, keyFromString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
@@ -44,12 +43,12 @@ function createAdapter(): { adapter: ClaudeCliAdapter; sent: string[] } {
 }
 
 describe('Claude setModel session guard (S3)', () => {
-  it('no active session → returns the notice, does NOT type into tmux', async () => {
+  it('no active session → accepted for the next start, does NOT type into tmux', async () => {
     const key: SessionKey = makeTelegramKey(-100555, 1);
     const { adapter, sent } = createAdapter();
 
     const result = await adapter.setModel(key, 'opus');
-    assert.equal(result, t('model.start_agent_first'), 'must return the start-agent-first notice');
+    assert.equal(result, null, 'the pick is kept by the caller and read at the next start');
     assert.deepEqual(sent, [], 'no keystrokes when there is no session (was: silent no-op + false success)');
   });
 

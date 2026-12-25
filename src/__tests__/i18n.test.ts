@@ -204,7 +204,6 @@ test('file intake keys exist in every locale', () => {
 
 test('model-selection keys exist in every locale (S5)', () => {
   assert.ok(checkKeyInAllLangs('model.saved_for_next_start'), 'model.saved_for_next_start missing in some locale');
-  assert.ok(checkKeyInAllLangs('model.start_agent_first'), 'model.start_agent_first missing in some locale');
 });
 
 test('start-notice model + effort keys exist in every locale', () => {

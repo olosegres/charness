@@ -51,6 +51,8 @@ import { getClaudeBinary } from '../utils/resolveBinary';
 import { claudeLoginPastePromptRe } from '../utils/claudeAuthLogin';
 import { claudeConfigDirVariableName, parseClaudeConfigDirFromCommand } from '../utils/claudeProfiles';
 import type { ClaudeConfigDirReader } from './claudeConfigDir';
+import type { ClaudeModelReader } from './sessionLaunchDefaults';
+import { claudeModelFlag } from '../utils/jsonStreamHost';
 import {
   SPINNER_TICK_RE,
   POST_THINKING_TRAILER_RE,
@@ -3022,6 +3024,17 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
    */
   private displayPrefsReader: DisplayPrefsReader | null = null;
   private claudeConfigDirReader: ClaudeConfigDirReader | null = null;
+  private claudeModelReader: ClaudeModelReader | null = null;
+
+  setClaudeModelReader(reader: ClaudeModelReader): void {
+    this.claudeModelReader = reader;
+  }
+
+  /** The kept model as launch arguments: this backend has no other way to take one before it is up. */
+  private getClaudeModelArguments(key: SessionKey): string[] {
+    const model = this.claudeModelReader?.(key) ?? null;
+    return model === null ? [] : [claudeModelFlag, model];
+  }
 
   setClaudeConfigDirReader(reader: ClaudeConfigDirReader): void {
     this.claudeConfigDirReader = reader;
@@ -3475,6 +3488,7 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
       // free-text `args` at the end would otherwise be read as a second plugin folder.
       ...(await getClaudeAgentPluginFlags(claudePath, checkIsBotSkillsEnabled(key))),
       '--session-id', claudeSessionId,
+      ...this.getClaudeModelArguments(key),
       ...mcpFlagsArr,
       // The tmux backend is frozen: no skills restore (a compaction there asks the agent to load its skills again).
       ...prepareClaudeCompactHookFlags(resolveDataDir(), configDir, { skillsRestore: null }),
@@ -3854,15 +3868,12 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
    * on success (best-effort: claude doesn't ack the change synchronously).
    * Audit S10 / #39: unified signature with OpenCode adapter.
    *
-   * Unlike OpenCode, Claude has NO model-pref persistence — model switching is
-   * a TUI keystroke with no on-disk pref to replay at next start. So with no
-   * active session there is nothing to do but refuse, otherwise `sendInput`
-   * silently no-ops and the caller would report a false "model set" success
-   * (reachable today via the ungated numeric-pick path).
+   * A live switch is a TUI keystroke. With no active session there is nothing to
+   * type into: the next start reads the kept model (`claudeModelReader`).
    */
   async setModel(key: SessionKey, modelId: string): Promise<string | null> {
     const session = this.sessions.get(keyToString(key));
-    if (!session?.isActive) return t('model.start_agent_first');
+    if (!session?.isActive) return null;
     this.sendInput(key, `/model ${modelId}`);
     // No explicit /effort pref → (re)apply the bot's default for the newly
     // picked model (claude self-clamps unsupported levels). An explicit pick
@@ -4160,6 +4171,7 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
       // Followed by an option on purpose (see `startSession`): `--plugin-dir` takes several values on older CLIs.
       ...(await getClaudeAgentPluginFlags(claudePath, checkIsBotSkillsEnabled(key))),
       '--resume', sessionId,
+      ...this.getClaudeModelArguments(key),
       ...mcpFlagsArr,
       ...prepareClaudeCompactHookFlags(resolveDataDir(), configDir, { skillsRestore: null }),
     ];

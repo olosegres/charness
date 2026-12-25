@@ -9,7 +9,7 @@ import type { OpenCodePendingQuestion } from './openCodeAdapter';
 import { TerminalAdapter } from './terminalAdapter';
 import { ClaudeJsonStreamAdapter } from './claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, openCodeAdapterName, checkIsClaudeBackend } from './adapterNames';
-import type { SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
+import type { ClaudeModelReader, SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
 import type { ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
 import { removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import type { SkillGivenTwice } from '../utils/skillsGivenTwice';
@@ -70,6 +70,10 @@ function checkAdapterTakesShownAnswers(adapter: AgentAdapter): adapter is AgentA
 
 function checkAdapterTakesLaunchDefaults(adapter: AgentAdapter): adapter is AgentAdapter & { setSessionLaunchDefaultsReader(reader: SessionLaunchDefaultsReader): void } {
   return 'setSessionLaunchDefaultsReader' in adapter && typeof adapter.setSessionLaunchDefaultsReader === 'function';
+}
+
+function checkAdapterTakesClaudeModelReader(adapter: AgentAdapter): adapter is AgentAdapter & { setClaudeModelReader(reader: ClaudeModelReader): void } {
+  return 'setClaudeModelReader' in adapter && typeof adapter.setClaudeModelReader === 'function';
 }
 
 function checkAdapterTakesClaudeConfigDirReader(adapter: AgentAdapter): adapter is AgentAdapter & { setClaudeConfigDirReader(reader: ClaudeConfigDirReader): void } {
@@ -325,6 +329,17 @@ export function registerClaudeConfigDirReader(reader: ClaudeConfigDirReader): vo
   }
 }
 
+/** The Claude model kept per conversation — same late-wiring idiom. */
+let claudeModelReader: ClaudeModelReader | null = null;
+
+/** Register the reader of a conversation's kept Claude model. Wired by the bot once its state is loaded; both Claude adapters read it at every start and resume. */
+export function registerClaudeModelReader(reader: ClaudeModelReader): void {
+  claudeModelReader = reader;
+  for (const adapter of adapterInstances.values()) {
+    if (checkAdapterTakesClaudeModelReader(adapter)) adapter.setClaudeModelReader(reader);
+  }
+}
+
 /** Where the json-stream adapter reports `rate_limit_event` frames (the per-profile usage cache) — same idiom. */
 let claudeRateLimitSink: ClaudeRateLimitSink | null = null;
 
@@ -524,6 +539,9 @@ function getAdapterInstance(name: string, profile?: OpenCodeProfile): AgentAdapt
     }
     if (claudeConfigDirReader && checkAdapterTakesClaudeConfigDirReader(adapter)) {
       adapter.setClaudeConfigDirReader(claudeConfigDirReader);
+    }
+    if (claudeModelReader && checkAdapterTakesClaudeModelReader(adapter)) {
+      adapter.setClaudeModelReader(claudeModelReader);
     }
     if (claudeRateLimitSink && checkAdapterTakesClaudeRateLimitSink(adapter)) {
       adapter.setClaudeRateLimitSink(claudeRateLimitSink);

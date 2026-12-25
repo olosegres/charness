@@ -144,7 +144,7 @@ import {
 import { checkIsSameClaudeConfigDir, resolveHomeClaudeDir } from '../utils/claudeProfiles';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName } from './adapterNames';
 import { checkIsClaudeAutoStopSupported } from '../utils/claudeCodeVersion';
-import { getSessionLaunchOptions, type SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
+import { getSessionLaunchOptions, type ClaudeModelReader, type SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
 import { checkIsNotificationTurnPending, getPendingWorkHoldRemainingMs, getPendingWorkSignals, pendingWorkHoldDefaultMs, type PendingWorkInput } from '../utils/jsonStreamPendingWork';
 import { getInputsAfterEcho, getInputsAfterTurnEnd, getInputsOnTheirWay, getInputsWithOldestEchoMarked, getInputsWithoutEchoMarks, type UnconsumedInput } from '../utils/jsonStreamUnconsumedInput';
 import {
@@ -679,6 +679,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   private seenWatermarkWriter: SeenWatermarkWriter | null = null;
   private jsonStreamTailWriter: JsonStreamTailWriter | null = null;
   private sessionLaunchDefaultsReader: SessionLaunchDefaultsReader | null = null;
+  private claudeModelReader: ClaudeModelReader | null = null;
   private claudeConfigDirReader: ClaudeConfigDirReader | null = null;
   /** The stops in flight — the module-level map shared by both lifecycles' instances (see {@link stopsInFlightByKey}). */
   private readonly stopsInFlight = stopsInFlightByKey;
@@ -710,6 +711,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     this.claudeConfigDirReader = reader;
   }
 
+  setClaudeModelReader(reader: ClaudeModelReader): void {
+    this.claudeModelReader = reader;
+  }
+
   private claudeRateLimitSink: ClaudeRateLimitSink | null = null;
   private claudeTurnCostSink: ClaudeTurnCostSink | null = null;
 
@@ -730,6 +735,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
 
   private getLaunchOptions(key: SessionKey): { model: string | null; effort: string } {
     return getSessionLaunchOptions({
+      chosenModel: this.claudeModelReader?.(key) ?? null,
       savedEffort: this.getEffort(key),
       defaults: this.sessionLaunchDefaultsReader?.(key) ?? null,
       botDefaultEffort: getInstanceDefaultEffort(),
@@ -2936,9 +2942,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   //  Model / effort (S6) — spawn flags; a live change re-spawns with --resume
   // ─────────────────────────────────────────────────────────────────────────
 
+  /** With no live process there is nothing to change here: the next start reads the kept model (`claudeModelReader`). */
   async setModel(key: SessionKey, modelId: string): Promise<string | null> {
     const session = this.sessions.get(keyToString(key));
-    if (!session || !this.checkIsLiveForRespawn(session)) return t('model.start_agent_first');
+    if (!session || !this.checkIsLiveForRespawn(session)) return null;
     await this.respawnWithChange(session, { model: modelId, effort: session.effort });
     return null;
   }
