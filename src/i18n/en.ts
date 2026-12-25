@@ -25,6 +25,7 @@ export const enDict: Record<string, string> = {
   'bind.usage': 'Usage: /bind <subdir>\nExample: /bind overview',
   'bind.current': '📂 Currently bound: {subdir}',
   'bind.current_none': '📂 Not bound yet',
+  'folder.rootLabel': '{folder} (root)',
   'bind.in_general': '/bind only works in topical threads, not in General.',
   'bind.invalid_chars': '❌ Folder name must not contain control characters.',
   'bind.not_found': '❌ Folder «{subdir}» not found under WORK_ROOT ({workRoot}).',
@@ -48,6 +49,7 @@ export const enDict: Record<string, string> = {
   'topic.nameTooLong': '❌ A topic name holds at most {max} characters. Send a shorter one.',
   'topic.askFolder': '📁 Which folder should «{name}» work in?',
   'topic.sameFolderButton': '📁 {subdir} (as here)',
+  'topic.sameFolderRootButton': '📁 {folder} (root, as here)',
   'topic.otherFolderButton': '📂 Other folder',
   'topic.pickFolder': '📂 Choose the folder for «{name}»:',
   'topic.createFolderPrompt': '✏️ Send a name for the new folder — it is created under WORK_ROOT and «{name}» works in it.',
@@ -194,6 +196,7 @@ export const enDict: Record<string, string> = {
   'binding.welcome.auto_bound': '• Auto-bound: the topic name matches the folder',
   'binding.welcome.existed': '• The folder was already there — bound to it',
   'binding.welcome.shared': '• ⚠️ Also used by: {threads} — sessions stay independent',
+  'binding.welcome.rootNote': '• ⚠️ All topics\' folders are inside: the agent can change them too',
   'binding.welcome.sharedMore': '+{count} more',
   'binding.welcome.start_prompt': 'Start a conversation:',
 

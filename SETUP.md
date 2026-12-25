@@ -274,7 +274,7 @@ your chosen providers need them.
 
 | Variable | Default | Set only when |
 |---|---|---|
-| `WORK_ROOT` | `$PWD` | You cannot control the process cwd; normal launch uses `cd <projects-parent> && charness` |
+| `WORK_ROOT` | `$PWD` | You cannot control the process cwd; normal launch uses `cd <projects-parent> && charness`. A topic can work in a folder under it, or in `WORK_ROOT` itself ([`/bind`](docs/commands.md#bind)) |
 | `OPENCODE_URL` | `http://localhost:4096` | You use a custom OpenCode port or external server; the port must differ per instance |
 | `OPENCODE_USERNAME` | `opencode` | `OPENCODE_PASSWORD` is set and its user is not `opencode` |
 | `OPENCODE_PASSWORD` | a random one per server start | You run the OpenCode server yourself with a password, or other tools of yours must reach the server the bot starts: the bot then starts it with this password instead of a random one (a change reaches a server the bot already runs at its next start). Without it the bot's server still requires a password — a new one each start, kept in `DATA_DIR/.opencode-server-credential` (readable by the bot's user only) — so no other account of the machine can drive the agents through it. A password-less `opencode serve` of the bot's user on the bot's port is stopped and replaced once no topic works in it: one an older bot left running, and also one you run yourself (only the bot's topics count, so a turn of yours in its TUI ends with it). To run your own server there, start it with `OPENCODE_SERVER_PASSWORD` and set `OPENCODE_PASSWORD` to the same value |

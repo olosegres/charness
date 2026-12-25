@@ -185,12 +185,25 @@ test('rejects empty / whitespace-only input', () => {
   });
 });
 
-test('rejects binding to WORK_ROOT itself', () => {
-  // Plan §13.7 / D35: `/bind .` is the unbound state we just spent the
-  // stage stopping users from sliding into.
+test('rejects binding to WORK_ROOT itself unless the caller allows it', () => {
   assert.throws(() => validateSubdir(workRoot, '.'), (e: unknown) => {
     return e instanceof BindError && e.code === 'BIND_OUTSIDE_ROOT';
   });
+});
+
+test('a caller that allows WORK_ROOT gets it as «.», however it was written', () => {
+  for (const written of ['.', './', 'alpha/..', workRoot, ' . ']) {
+    assert.equal(validateSubdir(workRoot, written, { isRootAllowed: true }), '.', written);
+  }
+});
+
+test('allowing WORK_ROOT allows nothing outside it, and an empty name is still no name', () => {
+  assert.throws(() => validateSubdir(workRoot, '..', { isRootAllowed: true }), (e: unknown) => e instanceof BindError && e.code === 'BIND_OUTSIDE_ROOT');
+  assert.throws(() => validateSubdir(workRoot, '  ', { isRootAllowed: true }), (e: unknown) => e instanceof BindError && e.code === 'BIND_INVALID_CHARS');
+});
+
+test('resolveBoundWorkDir starts a binding of WORK_ROOT in WORK_ROOT', () => {
+  assert.deepEqual(resolveBoundWorkDir(workRoot, { subdir: '.' }), { kind: 'proceed', subdir: '.', workDir: fs.realpathSync(workRoot) });
 });
 
 test('rejects a path that resolves to a file, not a directory', () => {

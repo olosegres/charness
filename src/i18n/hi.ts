@@ -21,6 +21,7 @@ export const hiDict: Record<string, string> = {
   'bind.usage': 'उपयोग: /bind <subdir>\nउदाहरण: /bind overview',
   'bind.current': '📂 वर्तमान बाइंडिंग: {subdir}',
   'bind.current_none': '📂 अभी तक बाउंड नहीं',
+  'folder.rootLabel': '{folder} (रूट)',
   'bind.in_general': '/bind केवल विषय-वस्तु थ्रेड्स में काम करता है, General में नहीं।',
   'bind.invalid_chars': '❌ फ़ोल्डर नाम में नियंत्रण वर्ण नहीं होने चाहिए।',
   'bind.not_found': '❌ फ़ोल्डर «{subdir}» WORK_ROOT ({workRoot}) के अंतर्गत नहीं मिला।',
@@ -44,6 +45,7 @@ export const hiDict: Record<string, string> = {
   'topic.nameTooLong': '❌ थ्रेड के नाम में अधिकतम {max} अक्षर हो सकते हैं। छोटा नाम भेजें।',
   'topic.askFolder': '📁 «{name}» किस फ़ोल्डर में काम करे?',
   'topic.sameFolderButton': '📁 {subdir} (यहाँ जैसा)',
+  'topic.sameFolderRootButton': '📁 {folder} (रूट, यहाँ जैसा)',
   'topic.otherFolderButton': '📂 दूसरा फ़ोल्डर',
   'topic.pickFolder': '📂 «{name}» के लिए फ़ोल्डर चुनें:',
   'topic.createFolderPrompt': '✏️ नए फ़ोल्डर का नाम भेजें — वह WORK_ROOT के अंतर्गत बनेगा और «{name}» उसी में काम करेगा।',
@@ -190,6 +192,7 @@ export const hiDict: Record<string, string> = {
   'binding.welcome.auto_bound': '• स्वतः बाउंड: थ्रेड नाम फ़ोल्डर से मेल खाता है',
   'binding.welcome.existed': '• फ़ोल्डर पहले से मौजूद था — उससे बाउंड किया गया',
   'binding.welcome.shared': '• ⚠️ इसका उपयोग इन थ्रेड्स में भी हो रहा है: {threads} — सत्र स्वतंत्र रहते हैं',
+  'binding.welcome.rootNote': '• ⚠️ सभी थ्रेड्स के फ़ोल्डर इसके अंदर हैं: एजेंट उन्हें भी बदल सकता है',
   'binding.welcome.sharedMore': '+{count} और',
   'binding.welcome.start_prompt': 'एक बातचीत शुरू करें:',
 

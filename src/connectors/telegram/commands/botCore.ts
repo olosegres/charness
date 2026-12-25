@@ -98,6 +98,8 @@ export interface BotCore {
   /** Run `fn` with the topic's resolved locale for `t(…)`. */
   withThreadLocale: <TResult>(key: SessionKey, fn: () => TResult) => TResult;
   checkIsGeneral: (key: SessionKey) => boolean;
+  /** A bound folder as a person reads it: the work root by its own name and the word for «root» (`formatFolderLabel`). */
+  getFolderLabel: (subdir: string) => string;
   /** Refresh (or create) the topic's pinned status banner. */
   updatePinnedStatus: (key: SessionKey) => Promise<void>;
   /** Close the topic's open request as cancelled (the conversation was cancelled or ended). */

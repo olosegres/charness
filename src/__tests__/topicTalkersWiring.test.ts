@@ -56,7 +56,7 @@ test('the talker branch reaches no armed input step, no bind picker, no shell, n
   const adminOnlyRoutes = [
     'checkIsAuthLoginAwaitingCode', 'checkIsOpenCodeOAuthAwaitingReply', 'checkIsAwaitingProfileName', 'checkIsAwaitingTopicInput',
     'getAwaitedSttStep', 'pendingProviderConnects', 'claimReminderTextCapture', 'handleRunnersAddressText', 'awaitingFolderName',
-    'awaitingModelSelection', 'awaitingSessionSelection', 'ensureAgentSession', 'buildBindKeyboard',
+    'awaitingModelSelection', 'awaitingSessionSelection', 'ensureAgentSession', 'buildFolderPicker', 'buildBindKeyboard',
     'listAvailableSubdirs', 'autoBindTopicByName', 'getClaudeReplyRoute', 'adapter.sendInput', 'submit', 'cancelProfileNameCapture',
   ];
   for (const route of adminOnlyRoutes) assert.ok(!body.includes(route), `a talker's text must not reach ${route}`);
@@ -78,7 +78,7 @@ test('a talker\'s voice note and file are refused in a raw shell, and with no ag
   assert.match(getSourceSlice("bot.on(message('voice'), async (ctx) => {", 'const sttSettings'), /speaker\.role === 'talker' && await refuseTalkerInTerminalTopic\(key\)/);
   assert.match(getSourceSlice('  incomingFileMessageFilter,\n  async (ctx) => {', 'handleIncomingFile(ctx, key, isFromTalker)'), /isFromTalker && await refuseTalkerInTerminalTopic\(key, /);
   const guidance = getFunctionBody('sendNoAgentGuidance');
-  assert.ok(guidance.indexOf('isFromTalker') < guidance.indexOf('buildBindKeyboard'), 'the talker line comes before — and instead of — the folder picker');
+  assert.ok(guidance.indexOf('isFromTalker') < guidance.indexOf('buildFolderPicker'), 'the talker line comes before — and instead of — the folder picker');
   assert.match(guidance, /if \(isFromTalker\) \{\s*await sendHint\(t\('access\.noAgentForTalkerNotice'\)\);\s*return;/);
   assert.match(getFunctionBody('processVoiceJob'), /sendNoAgentGuidance\(key, messageContext\?\.nonOperatorSender !== undefined,/);
   assert.match(getFunctionBody('checkFileIntakeGatePassed'), /sendNoAgentGuidance\(key, isFromTalker, sendHint\)/);
@@ -220,7 +220,7 @@ test('/access is admin-only by default: the command is registered with no talker
 
 test('a bind tells the topic how many people may talk to the agent there and where they now reach it — the list belongs to the topic, not the folder', () => {
   const welcome = getFunctionBody('sendBindingWelcome');
-  assert.match(welcome, /const reachCount = state\.getTopicReachCount\(key, getGroupGeneralKey\(key\)\);\s*if \(reachCount > 0\) lines\.push\(t\('access\.bindNote', \{ count: reachCount, subdir \}\)\);/, 'General\'s list and the waiting invitations reach the new folder too');
+  assert.match(welcome, /const reachCount = state\.getTopicReachCount\(key, getGroupGeneralKey\(key\)\);\s*if \(reachCount > 0\) lines\.push\(t\('access\.bindNote', \{ count: reachCount, subdir: getFolderLabel\(subdir\) \}\)\);/, 'General\'s list and the waiting invitations reach the new folder too');
 });
 
 test('the admin cache fetches the admins\' @usernames with their ids, through the connector\'s one membership path', () => {

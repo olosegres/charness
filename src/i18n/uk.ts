@@ -26,6 +26,7 @@ export const ukDict: Record<string, string> = {
   'bind.usage': 'Використання: /bind <subdir>\nПриклад: /bind overview',
   'bind.current': '📂 Зараз прив\'язано: {subdir}',
   'bind.current_none': '📂 Ще не прив\'язано',
+  'folder.rootLabel': '{folder} (коренева)',
   'bind.in_general':
     '/bind працює лише в тематичних тредах, не в General.',
   'bind.invalid_chars': '❌ Назва папки не повинна містити керуючих символів.',
@@ -50,6 +51,7 @@ export const ukDict: Record<string, string> = {
   'topic.nameTooLong': '❌ Назва треду — не більше {max} символів. Надішли коротшу.',
   'topic.askFolder': '📁 З якою папкою має працювати «{name}»?',
   'topic.sameFolderButton': '📁 {subdir} (як тут)',
+  'topic.sameFolderRootButton': '📁 {folder} (коренева, як тут)',
   'topic.otherFolderButton': '📂 Інша папка',
   'topic.pickFolder': '📂 Обери папку для «{name}»:',
   'topic.createFolderPrompt': '✏️ Надішли назву нової папки — її буде створено в WORK_ROOT, і «{name}» працюватиме в ній.',
@@ -196,6 +198,7 @@ export const ukDict: Record<string, string> = {
   'binding.welcome.auto_bound': '• Прив\'язано автоматично: назва теми збіглася з папкою',
   'binding.welcome.existed': '• Папка вже була — прив\'язано до неї',
   'binding.welcome.shared': '• ⚠️ Папку використовують і інші треди: {threads} — сесії незалежні',
+  'binding.welcome.rootNote': '• ⚠️ Усередині папки всіх тредів: агент зможе змінювати й їх',
   'binding.welcome.sharedMore': 'ще {count}',
   'binding.welcome.start_prompt': 'Почни розмову:',
 

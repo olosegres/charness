@@ -5,7 +5,7 @@
  */
 import { Markup } from 'telegraf';
 import { t } from '../../i18n';
-import { paginateBindList } from '../../validation';
+import { paginateBindList, rootSubdir } from '../../validation';
 
 /** Inline-keyboard page size for `/bind`. 20 fits one phone screen comfortably. */
 export const BIND_PAGE_SIZE = 20;
@@ -27,7 +27,10 @@ export const bindPageNoopCallback = 'bind_page_noop';
 
 /** The callback data of a picker's buttons: `/bind` acts on the topic the keyboard sits in, `/topic` on its wizard. */
 export interface BindPickerCallbacks {
-  /** The folder button of `subdir`, the `index`-th entry of the WHOLE list (not of its page). */
+  /**
+   * The folder button of `subdir`, the `index`-th entry of the WHOLE list (not of its page). The work root's button comes with
+   * `rootSubdir` and the index past the list: a wizard that keeps its list by index keeps the root last.
+   */
   getFolderCallback: (subdir: string, index: number) => string;
   getPageCallback: (page: number) => string;
   createFolderCallback: string;
@@ -58,7 +61,8 @@ export function checkIsBindPickerExtra(extra: object): boolean {
 }
 
 /**
- * @description Build a `subdir`-suggestion keyboard for `/bind` and friends.
+ * @description Build a `subdir`-suggestion keyboard for `/bind` and friends. `rootLabel` names the work root: its button stands
+ * above the folders on every page, and `subdirs` does not list it.
  *
  * Lists are paginated at {@link BIND_PAGE_SIZE} entries: a `WORK_ROOT` with
  * many subfolders (mono-repo workspace, packages dir, etc.) would otherwise
@@ -87,6 +91,7 @@ export function checkIsBindPickerExtra(extra: object): boolean {
  */
 export function buildBindKeyboard(
   subdirs: readonly string[],
+  rootLabel: string,
   page: number = 0,
   pageSize: number = BIND_PAGE_SIZE,
   isBound: boolean = false,
@@ -97,6 +102,7 @@ export function buildBindKeyboard(
 
   const rows = [
     [Markup.button.callback(t('bind.create_button'), callbacks.createFolderCallback)],
+    [Markup.button.callback(`🗂 ${rootLabel}`, callbacks.getFolderCallback(rootSubdir, subdirs.length))],
   ];
   // A bound topic gets a full-width «leave current dir» row PREPENDED above the
   // «create new folder» row — this is the folded-in `/unbind`. Its callback

@@ -21,6 +21,7 @@ export const deDict: Record<string, string> = {
   'bind.usage': 'Verwendung: /bind <subdir>\nBeispiel: /bind overview',
   'bind.current': '📂 Aktuell verknüpft: {subdir}',
   'bind.current_none': '📂 Noch nicht verknüpft',
+  'folder.rootLabel': '{folder} (Stammordner)',
   'bind.in_general': '/bind funktioniert nur in thematischen Threads, nicht in General.',
   'bind.invalid_chars': '❌ Der Ordnername darf keine Steuerzeichen enthalten.',
   'bind.not_found': '❌ Ordner «{subdir}» nicht unter WORK_ROOT ({workRoot}) gefunden.',
@@ -44,6 +45,7 @@ export const deDict: Record<string, string> = {
   'topic.nameTooLong': '❌ Ein Thread-Name hat höchstens {max} Zeichen. Sende einen kürzeren.',
   'topic.askFolder': '📁 In welchem Ordner soll «{name}» arbeiten?',
   'topic.sameFolderButton': '📁 {subdir} (wie hier)',
+  'topic.sameFolderRootButton': '📁 {folder} (Stammordner, wie hier)',
   'topic.otherFolderButton': '📂 Anderer Ordner',
   'topic.pickFolder': '📂 Wähle den Ordner für «{name}»:',
   'topic.createFolderPrompt': '✏️ Sende den Namen des neuen Ordners — er wird unter WORK_ROOT erstellt und «{name}» arbeitet darin.',
@@ -190,6 +192,7 @@ export const deDict: Record<string, string> = {
   'binding.welcome.auto_bound': '• Automatisch verknüpft: Thread-Name passt zum Ordner',
   'binding.welcome.existed': '• Der Ordner existierte bereits — damit verknüpft',
   'binding.welcome.shared': '• ⚠️ Auch genutzt von: {threads} — Sessions bleiben unabhängig',
+  'binding.welcome.rootNote': '• ⚠️ Darin liegen die Ordner aller Threads: der Agent kann auch sie ändern',
   'binding.welcome.sharedMore': '+{count} weitere',
   'binding.welcome.start_prompt': 'Beginne eine Unterhaltung:',
 

@@ -49,6 +49,14 @@ export type BindErrorCode =
   | 'BIND_OUTSIDE_ROOT'
   | 'BIND_NOT_DIRECTORY';
 
+/** What a binding on `WORK_ROOT` itself stores. Never the empty string, which reads as «no folder». */
+export const rootSubdir = '.';
+
+export interface ValidateSubdirOptions {
+  /** `WORK_ROOT` itself is an answer ({@link rootSubdir}). Only a caller whose conversation may work in every project says so. */
+  isRootAllowed?: boolean;
+}
+
 /**
  * @description Resolve `rawSubdir` against `workRoot` and confirm it
  * actually lives inside it. Returns the *relative* form (e.g. `"overview"`)
@@ -56,7 +64,7 @@ export type BindErrorCode =
  * mount rename. Throws `BindError` on every failure mode the caller needs
  * to distinguish.
  */
-export function validateSubdir(workRoot: string, rawSubdir: string): string {
+export function validateSubdir(workRoot: string, rawSubdir: string, { isRootAllowed = false }: ValidateSubdirOptions = {}): string {
   // Control chars and NUL bytes can be stored on disk but explode in
   // shell-quoted paths downstream (tmux send-keys, opencode HTTP URLs).
   // Reject up front so the failure mode is a localised reply, not a
@@ -98,11 +106,9 @@ export function validateSubdir(workRoot: string, rawSubdir: string): string {
     throw new BindError('BIND_OUTSIDE_ROOT', `subdir resolves outside WORK_ROOT: ${canonicalCandidate}`);
   }
 
-  // Reject /bind . — binding to WORK_ROOT itself is exactly the unbound
-  // state we just spent the whole stage stopping users from sliding into.
-  // It also has no meaningful project context (no CLAUDE.md / .git scope).
   if (canonicalCandidate === realRoot) {
-    throw new BindError('BIND_OUTSIDE_ROOT', 'cannot bind to WORK_ROOT itself; pick a subfolder');
+    if (!isRootAllowed) throw new BindError('BIND_OUTSIDE_ROOT', 'cannot bind to WORK_ROOT itself; pick a subfolder');
+    return rootSubdir;
   }
 
   const stat = fs.statSync(canonicalCandidate);
@@ -133,7 +139,8 @@ export function resolveBoundWorkDir(
 ): BoundWorkDirDecision {
   if (!binding) return { kind: 'refuse' };
   try {
-    const subdir = validateSubdir(workRoot, binding.subdir);
+    // A stored root is one somebody chose (or General's own): whether a conversation may take it is asked where it is bound.
+    const subdir = validateSubdir(workRoot, binding.subdir, { isRootAllowed: true });
     return { kind: 'proceed', subdir, workDir: fs.realpathSync(path.resolve(workRoot, subdir)) };
   } catch (e) {
     if (e instanceof BindError) return { kind: 'invalid', error: e };

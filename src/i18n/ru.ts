@@ -24,6 +24,7 @@ export const ruDict: Record<string, string> = {
   'bind.usage': 'Использование: /bind <subdir>\nПример: /bind overview',
   'bind.current': '📂 Сейчас привязано: {subdir}',
   'bind.current_none': '📂 Пока не привязано',
+  'folder.rootLabel': '{folder} (корневая)',
   'bind.in_general':
     '/bind работает только в тематических тредах, не в General.',
   'bind.invalid_chars': '❌ В имени папки запрещены управляющие символы.',
@@ -48,6 +49,7 @@ export const ruDict: Record<string, string> = {
   'topic.nameTooLong': '❌ Название треда — не больше {max} символов. Пришли покороче.',
   'topic.askFolder': '📁 С какой папкой должен работать «{name}»?',
   'topic.sameFolderButton': '📁 {subdir} (как здесь)',
+  'topic.sameFolderRootButton': '📁 {folder} (корневая, как здесь)',
   'topic.otherFolderButton': '📂 Другая папка',
   'topic.pickFolder': '📂 Выбери папку для «{name}»:',
   'topic.createFolderPrompt': '✏️ Пришли название новой папки — она будет создана в WORK_ROOT, и «{name}» будет работать в ней.',
@@ -194,6 +196,7 @@ export const ruDict: Record<string, string> = {
   'binding.welcome.auto_bound': '• Привязано автоматически: имя треда совпало с папкой',
   'binding.welcome.existed': '• Папка уже была — привязано к ней',
   'binding.welcome.shared': '• ⚠️ Папку используют и другие треды: {threads} — сессии независимы',
+  'binding.welcome.rootNote': '• ⚠️ Внутри папки всех топиков: агент сможет менять и их',
   'binding.welcome.sharedMore': 'ещё {count}',
   'binding.welcome.start_prompt': 'Начни диалог:',
 

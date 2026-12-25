@@ -13,6 +13,7 @@ import path from 'path';
 import { Telegraf } from 'telegraf';
 import type { User } from 'telegraf/typings/core/types/typegram';
 import type { BotCore, CommandContext, RegisterCommand } from '../connectors/telegram/commands/botCore';
+import { formatFolderLabel } from '../utils/folderLabel';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { SessionKey } from '../sessionKey';
 import { getStateStore, type StateStore } from '../state';
@@ -24,6 +25,8 @@ import { FakeTelegram } from './telegramE2e/fakeTelegram';
 
 export const harnessGroup = { id: -1001111111111, title: 'ExampleGroup' };
 export const harnessThreadId = 111;
+/** The work root a module under test names the root folder by. */
+export const harnessWorkRoot = '/home/user/src';
 export const harnessOperator = { id: 424242, is_bot: false, first_name: 'Operator' };
 const botUser = { id: 7000000001, is_bot: true as const, first_name: 'Fake bot', username: 'fake_charness_bot' };
 /** Not a Telegram token: the fake Bot API accepts any `/bot<token>/` path. */
@@ -176,6 +179,7 @@ export class CommandHarness {
       authoriseSpeaker: async () => ({ key: this.foreignChatKey ?? this.key, role: 'admin' }),
       withThreadLocale: (_key, run) => run(),
       checkIsGeneral: () => this.isGeneral,
+      getFolderLabel: (subdir) => formatFolderLabel(subdir, harnessWorkRoot),
       updatePinnedStatus: async (key) => {
         this.pinnedStatusUpdateKeys.push(key);
       },
@@ -284,6 +288,7 @@ export function createInertBotCore(): BotCore {
     authoriseSpeaker: async () => null,
     withThreadLocale: (_key, run) => run(),
     checkIsGeneral: () => false,
+    getFolderLabel: (subdir) => formatFolderLabel(subdir, harnessWorkRoot),
     updatePinnedStatus: async () => {},
     cancelConversationRequest: () => {},
     wakeSleepingSession: async () => null,

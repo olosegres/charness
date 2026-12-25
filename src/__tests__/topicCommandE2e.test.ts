@@ -76,6 +76,10 @@ const sameFolderLabel = enDict['topic.sameFolderButton'].replace('{subdir}', fol
 const otherFolderLabel = enDict['topic.otherFolderButton'];
 const createFolderLabel = enDict['bind.create_button'];
 const cancelLabel = enDict['topic.cancelButton'];
+/** The work root of the instance is the folder `work`: its name in texts, its button in the picker, its «as here» button. */
+const rootFolderLabel = fillTemplate(enDict['folder.rootLabel'], { folder: 'work' });
+const rootButtonLabel = `🗂 ${rootFolderLabel}`;
+const sameRootLabel = fillTemplate(enDict['topic.sameFolderRootButton'], { folder: 'work' });
 const escHint = enDict['login.esc_hint'];
 /** The start of the welcome's shared-folder row, up to where the other topics are named. */
 const sharedRowStart = enDict['binding.welcome.shared'].split('{threads}')[0];
@@ -248,7 +252,7 @@ describe('/topic end to end: built charness, fake Bot API', () => {
     await originTopic.tapAndAwaitAnswer(question, originTopic.getButtonData(question, otherFolderLabel));
     await originTopic.waitForMessageText('the picker', question, (text) => text === fillTemplate(enDict['topic.pickFolder'], { name: 'Second one' }));
     const labels = originTopic.getKeyboardLabels(question).flat();
-    assert.deepEqual(labels, [createFolderLabel, `📁 ${folders.current}`, `📁 ${folders.other}`, cancelLabel], '/bind\'s own layout: the create row, then the folders, then the way out');
+    assert.deepEqual(labels, [createFolderLabel, rootButtonLabel, `📁 ${folders.current}`, `📁 ${folders.other}`, cancelLabel], '/bind\'s own layout: the create row, the root, the folders, then the way out');
 
     await originTopic.tapAndAwaitAnswer(question, originTopic.getButtonData(question, `📁 ${folders.other}`));
     const created = await waitForTopicCount(2);
@@ -417,5 +421,24 @@ describe('/topic end to end: built charness, fake Bot API', () => {
     await newTopic.sendAndAwaitReply('/bind', enDict['bind.current'].replace('{subdir}', folders.other));
     assert.equal(newTopic.listMessages().filter((message) => message.text.includes(enDict['binding.welcome.start_prompt'])).length, 1, 'one welcome');
     assert.ok(!welcome.text.includes(enDict['binding.welcome.existed']), 'the new topic\'s welcome leaves the note to the topic the folder was asked for in');
+  });
+
+  it('the picker\'s root button makes a topic on the work root, and `/topic` there offers the root «as here»', async () => {
+    const sentId = fakeTelegram.pushOperatorMessage(generalTopicThreadId, '/topic At the root');
+    const picker = await generalTopic.waitForMessage('the picker', (message) => message.message_id > sentId && message.text === fillTemplate(enDict['topic.pickFolder'], { name: 'At the root' }));
+    await generalTopic.tapAndAwaitAnswer(picker, generalTopic.getButtonData(picker, rootButtonLabel));
+    const rootTopicCreated = await waitForTopicCount(7);
+    await generalTopic.waitForMessageText('the answer', picker, (text) => text === fillTemplate(enDict['topic.created'], { name: 'At the root', subdir: rootFolderLabel }));
+    const rootTopic = new TopicDriver(fakeTelegram, getCharness, rootTopicCreated.threadId, replyTimeoutMs);
+    const welcome = await rootTopic.waitForMessage('the welcome', (message) => message.text.includes(`Bound to \`${rootFolderLabel}\``));
+    assert.ok(welcome.text.includes(enDict['binding.welcome.rootNote']), 'the welcome warns that every topic\'s folder is inside');
+    await getCharness().waitFor('the root topic bound', replyTimeoutMs, () => readBinding(rootTopicCreated.threadId)?.subdir === '.');
+
+    const againId = fakeTelegram.pushOperatorMessage(rootTopicCreated.threadId, '/topic Beside the root');
+    const question = await rootTopic.waitForMessage('the folder question', (message) => message.message_id > againId && message.text === fillTemplate(enDict['topic.askFolder'], { name: 'Beside the root' }));
+    assert.deepEqual(rootTopic.getKeyboardLabels(question)[0], [sameRootLabel]);
+    await rootTopic.tapAndAwaitAnswer(question, rootTopic.getButtonData(question, sameRootLabel));
+    const besideRoot = await waitForTopicCount(8);
+    await getCharness().waitFor('the second root topic bound', replyTimeoutMs, () => readBinding(besideRoot.threadId)?.subdir === '.');
   });
 });

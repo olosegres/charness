@@ -21,6 +21,7 @@ export const esDict: Record<string, string> = {
   'bind.usage': 'Uso: /bind <subdir>\nEjemplo: /bind overview',
   'bind.current': '📂 Vinculado actualmente: {subdir}',
   'bind.current_none': '📂 Sin vincular todavía',
+  'folder.rootLabel': '{folder} (raíz)',
   'bind.in_general': '/bind solo funciona en hilos temáticos, no en General.',
   'bind.invalid_chars': '❌ El nombre de la carpeta no debe contener caracteres de control.',
   'bind.not_found': '❌ Carpeta «{subdir}» no encontrada bajo WORK_ROOT ({workRoot}).',
@@ -44,6 +45,7 @@ export const esDict: Record<string, string> = {
   'topic.nameTooLong': '❌ El nombre de un hilo admite como máximo {max} caracteres. Envía uno más corto.',
   'topic.askFolder': '📁 ¿En qué carpeta debe trabajar «{name}»?',
   'topic.sameFolderButton': '📁 {subdir} (como aquí)',
+  'topic.sameFolderRootButton': '📁 {folder} (raíz, como aquí)',
   'topic.otherFolderButton': '📂 Otra carpeta',
   'topic.pickFolder': '📂 Elige la carpeta para «{name}»:',
   'topic.createFolderPrompt': '✏️ Envía el nombre de la nueva carpeta — se creará bajo WORK_ROOT y «{name}» trabajará en ella.',
@@ -190,6 +192,7 @@ export const esDict: Record<string, string> = {
   'binding.welcome.auto_bound': '• Vinculado automáticamente: el nombre del hilo coincide con la carpeta',
   'binding.welcome.existed': '• La carpeta ya existía — vinculada a ella',
   'binding.welcome.shared': '• ⚠️ También la usan los hilos: {threads} — las sesiones siguen siendo independientes',
+  'binding.welcome.rootNote': '• ⚠️ Dentro están las carpetas de todos los hilos: el agente también puede cambiarlas',
   'binding.welcome.sharedMore': '+{count} más',
   'binding.welcome.start_prompt': 'Inicia una conversación:',
 

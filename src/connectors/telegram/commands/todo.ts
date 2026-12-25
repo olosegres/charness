@@ -221,7 +221,7 @@ function buildTodoKeyboard(screen: TodoScreen): object {
 /** The picker snapshots kept: one per picker message, the oldest dropped. */
 const projectPickerSnapshotLimit = 200;
 
-type TodoPorts = Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral'> & {
+type TodoPorts = Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral' | 'getFolderLabel'> & {
   getTodoRegistry: () => TodoRegistry;
   readTodoSettings: () => TodoReminderSettings;
   /** Where `settings.json` lives (the config directory of the instance's real env file). */
@@ -235,7 +235,7 @@ type TodoPorts = Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' 
 
 export function createTodo(ports: TodoPorts) {
   const {
-    bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
+    bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral, getFolderLabel,
     getTodoRegistry, readTodoSettings, getSettingsPath, listTodoProjects, getConversationLabel, getConversationActivity,
   } = ports;
   /** Per picker message: the join candidates its indexes point at (the topic list changes under an old keyboard). */
@@ -243,7 +243,7 @@ export function createTodo(ports: TodoPorts) {
 
   /** The name a topic's view is titled with: its topic name when the bot knows it, else its folder. */
   function getTopicLabel(key: SessionKey): string {
-    return getTopicNameOrFolder(getState().getBinding(key)) ?? key.thread;
+    return getTopicNameOrFolder(getState().getBinding(key), getFolderLabel) ?? key.thread;
   }
 
   /** `key`'s project as the topic view and the picker show it. */

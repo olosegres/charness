@@ -39,8 +39,9 @@ import { BIND_PAGE_SIZE } from '../connectors/telegram/bindPicker';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { SessionKey } from '../sessionKey';
 import { t } from '../i18n';
+import { getRootFolderName } from '../utils/folderLabel';
 import { topicNameMaxLength } from '../utils/topicIndicatorPlan';
-import { createCommandHarness, harnessGroup, type CommandHarness, type RecordedSend } from './commandModuleHarness';
+import { createCommandHarness, harnessGroup, harnessWorkRoot, type CommandHarness, type RecordedSend } from './commandModuleHarness';
 
 const folderRepoName = 'repo-one';
 const otherFolders = ['alpha', 'beta', 'gamma'];
@@ -104,6 +105,7 @@ describe('topicCommand: /topic over its ports', () => {
         disarmedFolderCreationKeys.push(key);
       },
       listAvailableSubdirs: () => workFolders,
+      getRootFolderName: () => getRootFolderName(harnessWorkRoot),
       createWorkFolder: async (_key, rawName) => {
         createdFolderNames.push(rawName);
         return folderOutcome;
@@ -224,19 +226,38 @@ describe('topicCommand: /topic over its ports', () => {
       assert.equal(topic.checkIsAwaitingTopicInput(harness.key), false);
     });
 
-    it('in General — no folder there — the picker comes at once, without the «as here» question', async () => {
+    it('in General the picker comes at once, without the «as here» question, with a folder of its own too', async () => {
       harness.isGeneral = true;
-      await harness.state.removeBinding(harness.key);
       await harness.runCommand('topic', 'Release notes');
       const picker = getLastReply();
       assert.equal(picker.text, t('topic.pickFolder', { name: 'Release notes' }));
       const wizardId = getWizardId(picker);
       assert.deepEqual(harness.getKeyboardData(picker), [
         [buildTopicCreateFolderCallback(wizardId)],
+        [buildTopicFolderCallback(wizardId, 3)],
         [buildTopicFolderCallback(wizardId, 0), buildTopicFolderCallback(wizardId, 1)],
         [buildTopicFolderCallback(wizardId, 2)],
         [buildTopicCancelCallback(wizardId)],
       ]);
+      assert.deepEqual(harness.getKeyboardLabels(picker)[1], ['🗂 src (root)']);
+    });
+
+    it('the root button of the picker makes the topic on the work root', async () => {
+      await harness.state.removeBinding(harness.key);
+      await harness.runCommand('topic', 'Release notes');
+      const picker = getLastReply();
+      await harness.tapButton(picker.messageId ?? 0, buildTopicFolderCallback(getWizardId(picker), otherFolders.length));
+      assert.deepEqual(boundTopics.map((bound) => bound.subdir), ['.']);
+      assert.equal(harness.edits.at(-1)?.text, t('topic.created', { name: 'Release notes', subdir: 'src (root)' }));
+    });
+
+    it('a topic on the work root is offered it by name, and «as here» keeps it', async () => {
+      await harness.state.setBinding(harness.key, '.');
+      await harness.runCommand('topic', 'Release notes');
+      const question = getLastReply();
+      assert.deepEqual(harness.getKeyboardLabels(question)[0], ['📁 src (root, as here)']);
+      await harness.tapButton(question.messageId ?? 0, buildTopicSameFolderCallback(getWizardId(question)));
+      assert.deepEqual(boundTopics.map((bound) => bound.subdir), ['.']);
     });
 
     it('an unbound topic sees the picker at once too', async () => {
@@ -315,6 +336,7 @@ describe('topicCommand: /topic over its ports', () => {
       assert.equal(picker?.text, t('topic.pickFolder', { name: 'Release notes' }));
       assert.deepEqual(harness.getKeyboardData(picker).flat(), [
         buildTopicCreateFolderCallback(wizardId),
+        buildTopicFolderCallback(wizardId, 3),
         buildTopicFolderCallback(wizardId, 0), buildTopicFolderCallback(wizardId, 1), buildTopicFolderCallback(wizardId, 2),
         buildTopicCancelCallback(wizardId),
       ]);

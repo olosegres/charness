@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert';
 import { runWithLocale } from '../i18n';
-import { formatPinnedStatus } from '../pinnedStatus';
+import { formatPinnedStatus, type PinnedStatusInputs } from '../pinnedStatus';
 import type { BindingData } from '../state';
 
 /**
@@ -16,8 +16,18 @@ const baseBinding: BindingData = {
   createdAt: '2026-05-12T10:00:00Z',
 };
 
+/** The banner of a binding whose folder reads as it is bound: every binding but the root's. */
+function formatBoundStatus(inputs: Omit<PinnedStatusInputs, 'folderLabel'>): string {
+  return formatPinnedStatus({ ...inputs, folderLabel: inputs.binding.subdir });
+}
+
+test('formatPinnedStatus: the folder is written by its label, so the work root never reads as a dot', () => {
+  const out = formatPinnedStatus({ binding: { ...baseBinding, subdir: '.' }, folderLabel: 'src (root)', agentLabel: null, model: null, isActive: false });
+  assert.strictEqual(out, '📁 src (root) · no agent · ⚪ idle');
+});
+
 test('formatPinnedStatus: bound but no agent yet', () => {
-  const out = formatPinnedStatus({
+  const out = formatBoundStatus({
     binding: baseBinding,
     agentLabel: null,
     model: null,
@@ -27,7 +37,7 @@ test('formatPinnedStatus: bound but no agent yet', () => {
 });
 
 test('formatPinnedStatus: claude idle', () => {
-  const out = formatPinnedStatus({
+  const out = formatBoundStatus({
     binding: baseBinding,
     agentLabel: 'Claude Code',
     model: null,
@@ -37,7 +47,7 @@ test('formatPinnedStatus: claude idle', () => {
 });
 
 test('formatPinnedStatus: claude running', () => {
-  const out = formatPinnedStatus({
+  const out = formatBoundStatus({
     binding: baseBinding,
     agentLabel: 'Claude Code',
     model: null,
@@ -47,7 +57,7 @@ test('formatPinnedStatus: claude running', () => {
 });
 
 test('formatPinnedStatus: opencode running with model', () => {
-  const out = formatPinnedStatus({
+  const out = formatBoundStatus({
     binding: baseBinding,
     agentLabel: 'OpenCode',
     model: 'anthropic/claude-3-5-sonnet',
@@ -60,11 +70,11 @@ test('formatPinnedStatus: opencode running with model', () => {
 });
 
 test('formatPinnedStatus: the effort the session uses — and the next start\'s when it differs', () => {
-  const same = formatPinnedStatus({ binding: baseBinding, agentLabel: 'Claude Code', model: null, effort: 'medium', isActive: true });
+  const same = formatBoundStatus({ binding: baseBinding, agentLabel: 'Claude Code', model: null, effort: 'medium', isActive: true });
   assert.strictEqual(same, '📁 overview · Claude Code · ⚙️ medium · 🟢 running');
-  const diverged = formatPinnedStatus({ binding: baseBinding, agentLabel: 'Claude Code', model: null, effort: 'xhigh', effortNextStart: 'medium', isActive: true });
+  const diverged = formatBoundStatus({ binding: baseBinding, agentLabel: 'Claude Code', model: null, effort: 'xhigh', effortNextStart: 'medium', isActive: true });
   assert.strictEqual(diverged, '📁 overview · Claude Code · ⚙️ xhigh (medium from the next start) · 🟢 running');
-  const noEffort = formatPinnedStatus({ binding: baseBinding, agentLabel: 'Terminal', model: null, effort: null, effortNextStart: 'medium', isActive: true });
+  const noEffort = formatBoundStatus({ binding: baseBinding, agentLabel: 'Terminal', model: null, effort: null, effortNextStart: 'medium', isActive: true });
   assert.strictEqual(noEffort, '📁 overview · Terminal · 🟢 running', 'no effort concept: nothing to say');
 });
 
@@ -72,7 +82,7 @@ test('formatPinnedStatus: closed topic suppresses running indicator', () => {
   // A closed topic can still hold a binding (plan D49), and the banner
   // should make the closure obvious — the user can't drive the agent
   // while it's closed, so a `🟢 running` row would just be confusing.
-  const out = formatPinnedStatus({
+  const out = formatBoundStatus({
     binding: { ...baseBinding, closed: true },
     agentLabel: 'Claude Code',
     model: 'sonnet',
@@ -82,7 +92,7 @@ test('formatPinnedStatus: closed topic suppresses running indicator', () => {
 });
 
 test('formatPinnedStatus: closed wins over idle too', () => {
-  const out = formatPinnedStatus({
+  const out = formatBoundStatus({
     binding: { ...baseBinding, closed: true },
     agentLabel: null,
     model: null,
@@ -94,7 +104,7 @@ test('formatPinnedStatus: closed wins over idle too', () => {
 test('formatPinnedStatus: deep subdir paths are passed through verbatim', () => {
   // `validateSubdir` only allows simple subdirs today, but the banner is
   // dumb on purpose — whatever the binding row has is what the user sees.
-  const out = formatPinnedStatus({
+  const out = formatBoundStatus({
     binding: { ...baseBinding, subdir: 'overview/api/v2' },
     agentLabel: 'Claude Code',
     model: null,
@@ -107,7 +117,7 @@ test('formatPinnedStatus: parts are separated by " · " consistently', () => {
   // Regression for any future refactor that tries to be clever with spacing
   // — the separator must stay exactly " · " (space, middle dot, space) so
   // Telegram clients render the banner the same way everywhere.
-  const out = formatPinnedStatus({
+  const out = formatBoundStatus({
     binding: baseBinding,
     agentLabel: 'X',
     model: 'Y',
@@ -119,14 +129,14 @@ test('formatPinnedStatus: parts are separated by " · " consistently', () => {
 
 test('formatPinnedStatus: an idle agent whose watched workers run says so after its state; none, or a closed topic, adds nothing', () => {
   const inputs = { binding: baseBinding, agentLabel: 'Claude Code', model: 'opus', isActive: false };
-  assert.strictEqual(formatPinnedStatus({ ...inputs, workerCount: 2 }), '📁 overview · Claude Code · opus · ⚪ idle · ⏳ workers: 2');
-  assert.strictEqual(formatPinnedStatus({ ...inputs, workerCount: 0 }), '📁 overview · Claude Code · opus · ⚪ idle');
-  assert.strictEqual(formatPinnedStatus({ ...inputs, binding: { ...baseBinding, closed: true }, workerCount: 2 }), '📁 overview · Claude Code · opus · 🔒 closed');
+  assert.strictEqual(formatBoundStatus({ ...inputs, workerCount: 2 }), '📁 overview · Claude Code · opus · ⚪ idle · ⏳ workers: 2');
+  assert.strictEqual(formatBoundStatus({ ...inputs, workerCount: 0 }), '📁 overview · Claude Code · opus · ⚪ idle');
+  assert.strictEqual(formatBoundStatus({ ...inputs, binding: { ...baseBinding, closed: true }, workerCount: 2 }), '📁 overview · Claude Code · opus · 🔒 closed');
 });
 
 test('formatPinnedStatus: the worker part is English like the rest of the banner, whatever locale the refresh runs under', () => {
   const inputs = { binding: baseBinding, agentLabel: 'Claude Code', model: null, isActive: false, workerCount: 2 };
-  const english = runWithLocale('en', () => formatPinnedStatus(inputs));
+  const english = runWithLocale('en', () => formatBoundStatus(inputs));
   assert.strictEqual(english, '📁 overview · Claude Code · ⚪ idle · ⏳ workers: 2');
-  assert.strictEqual(runWithLocale('ru', () => formatPinnedStatus(inputs)), english);
+  assert.strictEqual(runWithLocale('ru', () => formatBoundStatus(inputs)), english);
 });

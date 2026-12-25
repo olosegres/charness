@@ -14,6 +14,8 @@ import type { BindingData } from './state';
 export interface PinnedStatusInputs {
   /** The persistent binding row for this thread. */
   binding: BindingData;
+  /** The bound folder as a person reads it (`formatFolderLabel`), in English like the rest of the banner. */
+  folderLabel: string;
   /**
    * Adapter display label (e.g. `"Claude Code"`). `null` means no adapter
    * has been chosen yet for this thread — the banner shows `"no agent"`.
@@ -47,7 +49,7 @@ export interface PinnedStatusInputs {
  *
  * Layout (dot-separated, single line so the Telegram pin stays compact):
  *
- *   📁 <subdir> · <agentLabel|no agent> [· <model>] · <state> [· ⏳ workers: <n>]
+ *   📁 <folder> · <agentLabel|no agent> [· <model>] · <state> [· ⏳ workers: <n>]
  *
  * The worker part says the topic is at work while its agent rests and its detached workers run (a stopped process reads
  * `⚪ idle` then); it is left out with no worker and on a closed topic.
@@ -64,7 +66,7 @@ export interface PinnedStatusInputs {
 export function formatPinnedStatus(inputs: PinnedStatusInputs): string {
   const parts: string[] = [];
 
-  parts.push(`📁 ${inputs.binding.subdir}`);
+  parts.push(`📁 ${inputs.folderLabel}`);
   parts.push(inputs.agentLabel ?? 'no agent');
   if (inputs.model) parts.push(inputs.model);
   if (inputs.effort) parts.push(`⚙️ ${inputs.effort}${inputs.effortNextStart ? ` (${inputs.effortNextStart} from the next start)` : ''}`);

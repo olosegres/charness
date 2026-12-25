@@ -53,7 +53,7 @@ const telegramServiceUserId = 777000;
 
 /** What the module needs from the bot: the shared core and the things only the composition root knows. */
 export interface TopicAccessPorts
-  extends Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessageDetailed' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral'> {
+  extends Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessageDetailed' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral' | 'getFolderLabel'> {
   /** The ids of the group's admins (the admin cache): an admin is never added. */
   getAdminIds: () => Promise<ReadonlySet<string>>;
   /** The admins' lowercase @usernames (the same cache): a typed @username names an admin whose id the bot has not seen. */
@@ -121,7 +121,7 @@ function getTextMentionTarget(message: Message.TextMessage): AccessTarget | null
  * @description Build the `/access` screen over its ports: the command, its typed forms and its buttons.
  */
 export function createTopicAccess(ports: TopicAccessPorts) {
-  const { bot, command, getState, replyToThread, editThreadMessageDetailed, authoriseContext, withThreadLocale, checkIsGeneral, getAdminIds, getAdminUsernames, getBotUserId, getBotUsername, getGroupGeneralKey, checkIsDmKey, recentWriters, seenSenders } = ports;
+  const { bot, command, getState, replyToThread, editThreadMessageDetailed, authoriseContext, withThreadLocale, checkIsGeneral, getFolderLabel, getAdminIds, getAdminUsernames, getBotUserId, getBotUsername, getGroupGeneralKey, checkIsDmKey, recentWriters, seenSenders } = ports;
 
   /** Per MESSAGE, keyed by chat + message id (`buildMessageSnapshotKey`): a message id is unique only within one chat. */
   const screenSnapshots = new Map<string, ScreenSnapshot>();
@@ -135,7 +135,7 @@ export function createTopicAccess(ports: TopicAccessPorts) {
   function listTopicsWithTalkers(generalKey: SessionKey): { name: string; talkerCount: number }[] {
     return getState().getTopicTalkerCounts()
       .filter((topic) => keyToString(topic.key) !== keyToString(generalKey))
-      .map((topic) => ({ name: getTopicNameOrFolder(getState().getBinding(topic.key)) ?? `#${getTelegramThreadId(topic.key)}`, talkerCount: topic.talkerCount }));
+      .map((topic) => ({ name: getTopicNameOrFolder(getState().getBinding(topic.key), getFolderLabel) ?? `#${getTelegramThreadId(topic.key)}`, talkerCount: topic.talkerCount }));
   }
 
   function buildListScreen(key: SessionKey, page: number, footerNote?: string): AccessScreen {
@@ -202,7 +202,8 @@ export function createTopicAccess(ports: TopicAccessPorts) {
         return formatAccessRefusal({ kind: 'refused', refusalKey: 'access.refuseListed', person: formatPersonLabel(decision.person) }, scope);
       }
       recentWriters.forgetWriter(keyToString(key), decision.person.userId);
-      await replyToThread(key, buildAccessGrantedNotice({ scope, person: decision.person, folder: getState().getBinding(key)?.subdir ?? null }));
+      const subdir = getState().getBinding(key)?.subdir;
+      await replyToThread(key, buildAccessGrantedNotice({ scope, person: decision.person, folder: subdir === undefined ? null : getFolderLabel(subdir) }));
       return null;
     }
     const inviteResult = await getState().addTopicInvite(key, decision.username, granter);

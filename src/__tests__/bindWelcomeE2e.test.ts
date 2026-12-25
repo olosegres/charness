@@ -43,7 +43,9 @@
  *     refused; a refused bulk delete costs one keyboard edit per picker, at most a bounded number of them, no delete each
  *   → a tap on a folder with a typed «create new folder» name right behind it: bound to the tapped folder, no folder made
  *   → a rebind or a leave strips the buttons of the topic's previous welcome: its ▶️ Claude / ▶️ OpenCode / 📋 Resume act on the
- *     topic's CURRENT folder, whatever the old welcome says.
+ *     topic's CURRENT folder, whatever the old welcome says
+ *   → the work root itself: a typed `/bind .` and the root button (on the second page of a new topic's picker) bind it under
+ *     the label «work (root)», the welcome warns that every topic's folder is inside, and the binding survives a restart.
  *
  * What the unit tests cover instead: the picker's layout (`bindKeyboard.test.ts`), the folder-name rules (`folderName.test.ts`),
  * what a `forum_topic_created` leads to (`forumTopicCreated.test.ts`). `/topic`'s own greeting: `topicCommandE2e.test.ts`.
@@ -122,6 +124,12 @@ const privateTopicName = 'Private chat thread';
 const lateToastLogLine = '[callback] the tap was answered after its query expired';
 /** The agent must start long before a response the flow holds back is released: this is how long the flow waits to see it. */
 const startWhileSweepHeldTimeoutMs = 20 * 1000;
+/** How the bot names the work root of the instance, whose folder is `work`, and the button that binds it. */
+const rootFolderLabel = enDict['folder.rootLabel'].replace('{folder}', 'work');
+const rootButtonLabel = `🗂 ${rootFolderLabel}`;
+/** The callback data of the picker's page arrows (the wire ids of the default `/bind` picker). */
+const firstPageData = 'bind_page_0';
+const secondPageData = 'bind_page_1';
 /** The id the group has in `t.me/c/<id>/…` links: the Bot API id without its `-100`. */
 const groupLinkId = '1111111111';
 /** Names that match no folder: an admin's topic with one is offered the picker, a non-admin's waits for the admin's bind. */
@@ -233,6 +241,7 @@ async function assertOneBoundMessage(driver: TopicDriver, afterMessageId: number
 
   assert.equal(welcome.text.includes(t('binding.welcome.auto_bound')), expected.isAutoBound === true, `the welcome says why the bot bound it only when the bot did: ${JSON.stringify(welcome.text)}`);
   assert.equal(welcome.text.includes(t('binding.welcome.existed')), expected.isExistingFolder === true, `the welcome says the folder was there already only when it was: ${JSON.stringify(welcome.text)}`);
+  assert.equal(welcome.text.includes(enDict['binding.welcome.rootNote']), folder === rootFolderLabel, `the welcome warns about the other topics' folders for the work root only: ${JSON.stringify(welcome.text)}`);
   const sharedWith = expected.sharedWith ?? [];
   if (expected.sharedWithText !== undefined || sharedWith.length > 0) {
     const sharedRow = t('binding.welcome.shared', { threads: expected.sharedWithText ?? sharedWith.join(', ') });
@@ -806,5 +815,29 @@ describe('/bind end to end: built charness, fake Bot API', () => {
     const picker = await openPicker(leaveTopic, welcomeStepFolders.leaving);
     await leaveTopic.tapAndAwaitAnswer(picker, bindLeaveCurrentCallback);
     await getCharness().waitFor('the welcome\'s buttons removed', replyTimeoutMs, () => leaveTopic.getKeyboardData(welcome).flat().length === 0);
+  });
+
+  it('a typed /bind . binds the work root, named by its own folder: the welcome warns that every topic\'s folder is inside', async () => {
+    const { threadId, topic: rootTopic } = await openFreshPicker('Root typed');
+    const sentId = fakeTelegram.pushOperatorMessage(threadId, '/bind .');
+    await assertOneBoundMessage(rootTopic, sentId, rootFolderLabel);
+    await assertOnceSaved(() => assert.equal(readBinding(threadId)?.subdir, '.', 'the root is stored as «.»'));
+  });
+
+  it('the root button is on every page of the picker: tapped on the second one it binds a new topic to the work root', async () => {
+    const { threadId, topic: rootTopic, picker } = await openFreshPicker('Root by button');
+    assert.ok(rootTopic.getKeyboardLabels(picker).flat().includes(rootButtonLabel), 'the first page has the root button');
+    assert.ok(rootTopic.getKeyboardData(picker).flat().includes(secondPageData), 'the folder list has a second page by now');
+    await rootTopic.tapAndAwaitAnswer(picker, secondPageData);
+    await getCharness().waitFor('the second page', replyTimeoutMs, () => rootTopic.getKeyboardData(picker).flat().includes(firstPageData));
+    assert.ok(rootTopic.getKeyboardLabels(picker).flat().includes(rootButtonLabel), 'and so does the second');
+
+    await rootTopic.tapAndAwaitAnswer(picker, rootTopic.getButtonData(picker, rootButtonLabel));
+    await assertOneBoundMessage(rootTopic, picker.message_id, rootFolderLabel, { sharedWith: [byName('Root typed')] });
+    await assertOnceSaved(() => assert.equal(readBinding(threadId)?.subdir, '.'));
+
+    charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), () => {});
+    await openPicker(rootTopic, rootFolderLabel);
+    assert.equal(readBinding(threadId)?.subdir, '.', 'the root binding survives a restart');
   });
 });

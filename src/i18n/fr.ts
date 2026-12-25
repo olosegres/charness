@@ -21,6 +21,7 @@ export const frDict: Record<string, string> = {
   'bind.usage': 'Utilisation : /bind <subdir>\nExemple : /bind overview',
   'bind.current': '📂 Actuellement lié : {subdir}',
   'bind.current_none': '📂 Pas encore lié',
+  'folder.rootLabel': '{folder} (racine)',
   'bind.in_general': '/bind ne fonctionne que dans les fils thématiques, pas dans General.',
   'bind.invalid_chars': '❌ Le nom du dossier ne doit pas contenir de caractères de contrôle.',
   'bind.not_found': '❌ Dossier «{subdir}» introuvable sous WORK_ROOT ({workRoot}).',
@@ -44,6 +45,7 @@ export const frDict: Record<string, string> = {
   'topic.nameTooLong': '❌ Un nom de fil compte au plus {max} caractères. Envoyez-en un plus court.',
   'topic.askFolder': '📁 Dans quel dossier «{name}» doit-il travailler ?',
   'topic.sameFolderButton': '📁 {subdir} (comme ici)',
+  'topic.sameFolderRootButton': '📁 {folder} (racine, comme ici)',
   'topic.otherFolderButton': '📂 Autre dossier',
   'topic.pickFolder': '📂 Choisissez le dossier pour «{name}» :',
   'topic.createFolderPrompt': '✏️ Envoyez le nom du nouveau dossier — il sera créé sous WORK_ROOT et «{name}» y travaillera.',
@@ -190,6 +192,7 @@ export const frDict: Record<string, string> = {
   'binding.welcome.auto_bound': '• Lié automatiquement : le nom du fil correspond au dossier',
   'binding.welcome.existed': '• Le dossier existait déjà — lié à celui-ci',
   'binding.welcome.shared': '• ⚠️ Aussi utilisé par les fils : {threads} — les sessions restent indépendantes',
+  'binding.welcome.rootNote': '• ⚠️ Les dossiers de tous les fils sont dedans : l’agent peut aussi les modifier',
   'binding.welcome.sharedMore': '+{count} autres',
   'binding.welcome.start_prompt': 'Démarrez une conversation :',
 

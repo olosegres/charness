@@ -1288,11 +1288,15 @@ How often an agent that **launches workers** is told where the accounts' limits 
 
 ### `/bind`
 
-Bare: current binding + folder picker, with «leave current dir» (the old `/unbind`) and «create new folder» buttons. Leaving the folder ends the conversation: a message sent while it runs is not delivered, and neither is a message the agent had not read yet when you left — written behind a turn it was still working on; each is said not to have reached the agent, so you can send it again. One it had read is not.
+Bare: current binding + folder picker, with «leave current dir» (the old `/unbind`) and «create new folder» buttons.
+
+The picker also offers the **root folder** — the `WORK_ROOT` that holds every other folder — under its own name with «(root)»; `/bind .` binds it too. An agent there sees and can change every project, those other topics work on included, and nothing locks them: the welcome warns of it. Screens name it `<folder> (root)`; a Jira project cannot use it.
+
+Leaving the folder ends the conversation: a message sent while it runs is not delivered, and neither is a message the agent had not read yet when you left — written behind a turn it was still working on; each is said not to have reached the agent, so you can send it again. One it had read is not.
 
 ### `/topic`
 
-`/topic [name]` — open another forum topic on a folder, without leaving this one. Asks the new topic's name (`/topic <name>` takes it from the command; the topic is bound under the name Telegram stored, which can differ from the typed one — Telegram drops a ✅), then the folder: «📁 &lt;folder&gt; (as here)» — the folder this topic is bound to — or «📂 Other folder», which is the `/bind` picker with «create new folder»; in General and in an unbound topic the picker comes at once. Then the bot creates the topic (it needs the `can_manage_topics` right — `/doctor` checks it), binds it, shows the usual binding welcome there and turns the question into the answer with an «Open topic →» button. «✖️ Cancel» on the question and in the picker, and `/esc` at any step, end it. No agent starts by itself: start one in the new topic as in any bound topic. Works in the group only — in the bot's private chat it says so.
+`/topic [name]` — open another forum topic on a folder, without leaving this one. Asks the new topic's name (`/topic <name>` takes it from the command; the topic is bound under the name Telegram stored, which can differ from the typed one — Telegram drops a ✅), then the folder: «📁 &lt;folder&gt; (as here)» — the folder this topic is bound to — or «📂 Other folder», which is the `/bind` picker with «create new folder» and the root folder; in General and in an unbound topic the picker comes at once. Then the bot creates the topic (it needs the `can_manage_topics` right — `/doctor` checks it), binds it, shows the usual binding welcome there and turns the question into the answer with an «Open topic →» button. «✖️ Cancel» on the question and in the picker, and `/esc` at any step, end it. No agent starts by itself: start one in the new topic as in any bound topic. Works in the group only — in the bot's private chat it says so.
 
 ### `/access`
 

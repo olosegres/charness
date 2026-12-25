@@ -8,6 +8,7 @@ import type { SessionKey } from '../../../sessionKey';
 import { keyToString } from '../../../sessionKey';
 import { t } from '../../../i18n';
 import { topicNameMaxLength } from '../../../utils/topicIndicatorPlan';
+import { rootSubdir } from '../../../validation';
 import { checkIsApiError, getErrorDescription } from '../../../sendErrorClassifier';
 import { getTelegramChatId, makeTelegramKey } from '../sessionKeyCodec';
 import { BIND_PAGE_SIZE, buildBindKeyboard, type BindPickerCallbacks } from '../bindPicker';
@@ -88,7 +89,9 @@ export function checkIsMissingTopicRightsError(error: unknown): boolean {
  */
 export type WorkFolderResult = { outcome: 'invalid' } | { outcome: 'failed' } | { outcome: 'ready'; subdir: string; alreadyExisted: boolean };
 
-export interface TopicCommandPorts extends Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'editThreadKeyboard' | 'authoriseContext'> {
+export interface TopicCommandPorts extends Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'editThreadKeyboard' | 'authoriseContext' | 'checkIsGeneral' | 'getFolderLabel'> {
+  /** The work root's own folder name, for the button of a topic that already works there. */
+  getRootFolderName: () => string;
   /** Whether the key is the owner's private chat — it has no topics to create. */
   checkIsDmKey: (key: SessionKey) => boolean;
   /** End `/bind`'s own «create new folder» question of the topic — two readers of the next plain message would race for it. */
@@ -120,7 +123,7 @@ interface TopicWizard {
   name: string | null;
   /** The folder the origin topic is bound to when the question was asked; `null` in General or an unbound topic. */
   currentSubdir: string | null;
-  /** The folders the picker listed: its buttons index into this list. */
+  /** The folders the picker listed, the work root last: its buttons index into this list. */
   folders: string[];
   messageId: number | null;
   /** Set by the tap that starts creating the topic, so a second tap of the same keyboard makes no second topic. */
@@ -141,8 +144,8 @@ export function getPublicChatUsername(chat: Chat | undefined): string | null {
  */
 export function createTopicCommand(ports: TopicCommandPorts) {
   const {
-    bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, checkIsDmKey,
-    disarmFolderCreation, listAvailableSubdirs, createWorkFolder, bindNewTopic,
+    bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, checkIsDmKey, checkIsGeneral,
+    getFolderLabel, getRootFolderName, disarmFolderCreation, listAvailableSubdirs, createWorkFolder, bindNewTopic,
   } = ports;
 
   const wizards = new Map<string, TopicWizard>();
@@ -269,17 +272,23 @@ export function createTopicCommand(ports: TopicCommandPorts) {
     await askFolder(wizard);
   }
 
+  /** The picker of page `page` over the wizard's folders: the root, its last entry, is drawn as the root button. */
+  function buildPicker(wizard: TopicWizard, page: number): ReturnType<typeof buildBindKeyboard> {
+    return buildBindKeyboard(wizard.folders.slice(0, -1), getFolderLabel(rootSubdir), page, BIND_PAGE_SIZE, false, buildTopicPickerCallbacks(wizard.id));
+  }
+
   /** The folder question: «as here» or «other» in a bound topic, the picker at once in General or an unbound one. */
   async function askFolder(wizard: TopicWizard): Promise<void> {
     const name = wizard.name ?? '';
-    wizard.currentSubdir = getState().getBinding(wizard.originKey)?.subdir ?? null;
+    // General is where one starts topics for other folders: it is not asked about its own.
+    wizard.currentSubdir = checkIsGeneral(wizard.originKey) ? null : getState().getBinding(wizard.originKey)?.subdir ?? null;
     if (wizard.currentSubdir === null) {
       await showPicker(wizard);
       return;
     }
     const cancelButton = buildTopicCancelButton(wizard.id);
     const keyboard = Markup.inlineKeyboard([
-      [Markup.button.callback(t('topic.sameFolderButton', { subdir: wizard.currentSubdir }), buildTopicSameFolderCallback(wizard.id))],
+      [Markup.button.callback(formatSameFolderCaption(wizard.currentSubdir), buildTopicSameFolderCallback(wizard.id))],
       [Markup.button.callback(t('topic.otherFolderButton'), buildTopicOtherFolderCallback(wizard.id))],
       [Markup.button.callback(cancelButton.label, cancelButton.callback)],
     ]);
@@ -288,8 +297,8 @@ export function createTopicCommand(ports: TopicCommandPorts) {
 
   /** The `/bind` folder picker, pointing at the wizard: in place of the question when there is one, else as a new message. */
   async function showPicker(wizard: TopicWizard): Promise<void> {
-    wizard.folders = listAvailableSubdirs();
-    const keyboard = buildBindKeyboard(wizard.folders, 0, BIND_PAGE_SIZE, false, buildTopicPickerCallbacks(wizard.id));
+    wizard.folders = [...listAvailableSubdirs(), rootSubdir];
+    const keyboard = buildPicker(wizard, 0);
     const text = t('topic.pickFolder', { name: wizard.name ?? '' });
     if (wizard.messageId !== null && await editThreadMessage(wizard.originKey, wizard.messageId, text, keyboard)) return;
     wizard.messageId = await replyToThread(wizard.originKey, text, keyboard);
@@ -309,7 +318,7 @@ export function createTopicCommand(ports: TopicCommandPorts) {
       return;
     }
     // The new topic's welcome is its own greeting: the note that the folder was there goes to the topic the name was typed in.
-    if (folder.alreadyExisted) await replyToThread(wizard.originKey, t('bind.create_exists', { subdir: folder.subdir }));
+    if (folder.alreadyExisted) await replyToThread(wizard.originKey, t('bind.create_exists', { subdir: getFolderLabel(folder.subdir) }));
     await createTopic(wizard, folder.subdir);
   }
 
@@ -337,7 +346,7 @@ export function createTopicCommand(ports: TopicCommandPorts) {
     }
     forgetWizard(wizard);
     const bindFailure = await bindNewTopic(makeTelegramKey(chatId, threadId), subdir, name);
-    const text = bindFailure === null ? t('topic.created', { name, subdir }) : t('topic.createdNotBound', { name, reason: bindFailure });
+    const text = bindFailure === null ? t('topic.created', { name, subdir: getFolderLabel(subdir) }) : t('topic.createdNotBound', { name, reason: bindFailure });
     const link = buildTopicLink({ chatId, username: wizard.chatUsername }, threadId);
     const keyboard = link === null ? null : Markup.inlineKeyboard([[Markup.button.url(t('topic.openButton'), link)]]);
     await showAnswer(wizard, text, keyboard);
@@ -348,6 +357,12 @@ export function createTopicCommand(ports: TopicCommandPorts) {
     const options = { ...extra, ...(keyboard ?? {}) };
     if (wizard.messageId !== null && await editThreadMessage(wizard.originKey, wizard.messageId, text, options)) return;
     await replyToThread(wizard.originKey, text, options);
+  }
+
+  /** The «as here» button of the folder `subdir`; the root's says both words in one pair of brackets. */
+  function formatSameFolderCaption(subdir: string): string {
+    if (subdir !== rootSubdir) return t('topic.sameFolderButton', { subdir });
+    return t('topic.sameFolderRootButton', { folder: getRootFolderName() });
   }
 
   // ── the command and the buttons ──
@@ -422,7 +437,7 @@ export function createTopicCommand(ports: TopicCommandPorts) {
     bot.action(topicPageCallbackRe, async (ctx) => {
       const wizard = await takeWizardTap(ctx, ctx.match[1]);
       if (!wizard) return;
-      const keyboard = buildBindKeyboard(wizard.folders, Number(ctx.match[2]), BIND_PAGE_SIZE, false, buildTopicPickerCallbacks(wizard.id));
+      const keyboard = buildPicker(wizard, Number(ctx.match[2]));
       if (wizard.messageId !== null) await editThreadKeyboard(wizard.originKey, wizard.messageId, keyboard.reply_markup, 'topic');
     });
 

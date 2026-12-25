@@ -21,6 +21,7 @@ export const kaDict: Record<string, string> = {
   'bind.usage': 'გამოყენება: /bind <subdir>\nმაგალითი: /bind overview',
   'bind.current': '📂 მიმდინარე კავშირი: {subdir}',
   'bind.current_none': '📂 ჯერ არ არის დაკავშირებული',
+  'folder.rootLabel': '{folder} (ძირეული)',
   'bind.in_general': '/bind მუშაობს მხოლოდ თემატურ თემებში, General-ში არა.',
   'bind.invalid_chars': '❌ საქაღალდის სახელი არ უნდა შეიცავდეს კონტროლის სიმბოლოებს.',
   'bind.not_found': '❌ საქაღალდე «{subdir}» ვერ მოიძებნა WORK_ROOT-ის ქვეშ ({workRoot}).',
@@ -44,6 +45,7 @@ export const kaDict: Record<string, string> = {
   'topic.nameTooLong': '❌ თემის სახელი შეიძლება შეიცავდეს არაუმეტეს {max} სიმბოლოს. გამოგვიგზავნეთ უფრო მოკლე.',
   'topic.askFolder': '📁 რომელ საქაღალდეში იმუშაოს «{name}»-მა?',
   'topic.sameFolderButton': '📁 {subdir} (როგორც აქ)',
+  'topic.sameFolderRootButton': '📁 {folder} (ძირეული, როგორც აქ)',
   'topic.otherFolderButton': '📂 სხვა საქაღალდე',
   'topic.pickFolder': '📂 აირჩიეთ საქაღალდე «{name}»-სთვის:',
   'topic.createFolderPrompt': '✏️ გამოგვიგზავნეთ ახალი საქაღალდის სახელი — ის შეიქმნება WORK_ROOT-ის ქვეშ და «{name}» მასში იმუშავებს.',
@@ -190,6 +192,7 @@ export const kaDict: Record<string, string> = {
   'binding.welcome.auto_bound': '• ავტომატურად დაკავშირდა: თემის სახელი ემთხვევა საქაღალდეს',
   'binding.welcome.existed': '• საქაღალდე უკვე არსებობდა — დაკავშირდა მასთან',
   'binding.welcome.shared': '• ⚠️ ასევე გამოიყენება თემების მიერ: {threads} — სესიები დამოუკიდებელია',
+  'binding.welcome.rootNote': '• ⚠️ შიგნით ყველა თემის საქაღალდეა: აგენტს მათი შეცვლაც შეუძლია',
   'binding.welcome.sharedMore': '+{count} სხვა',
   'binding.welcome.start_prompt': 'დაიწყეთ საუბარი:',
 

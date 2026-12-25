@@ -21,6 +21,7 @@ export const jaDict: Record<string, string> = {
   'bind.usage': '使い方: /bind <subdir>\n例: /bind overview',
   'bind.current': '📂 現在のバインド: {subdir}',
   'bind.current_none': '📂 まだバインドされていません',
+  'folder.rootLabel': '{folder}（ルート）',
   'bind.in_general': '/bind はトピックスレッドでのみ動作します。General では使えません。',
   'bind.invalid_chars': '❌ フォルダ名に制御文字を含めることはできません。',
   'bind.not_found': '❌ フォルダ «{subdir}» が WORK_ROOT ({workRoot}) に見つかりません。',
@@ -44,6 +45,7 @@ export const jaDict: Record<string, string> = {
   'topic.nameTooLong': '❌ トピック名は最大 {max} 文字です。もっと短い名前を送信してください。',
   'topic.askFolder': '📁 «{name}» はどのフォルダで作業しますか？',
   'topic.sameFolderButton': '📁 {subdir}（ここと同じ）',
+  'topic.sameFolderRootButton': '📁 {folder}（ルート、ここと同じ）',
   'topic.otherFolderButton': '📂 別のフォルダ',
   'topic.pickFolder': '📂 «{name}» のフォルダを選んでください：',
   'topic.createFolderPrompt': '✏️ 新しいフォルダ名を送信してください — WORK_ROOT の下に作成され、«{name}» はそこで作業します。',
@@ -190,6 +192,7 @@ export const jaDict: Record<string, string> = {
   'binding.welcome.auto_bound': '• 自動バインド: スレッド名がフォルダと一致',
   'binding.welcome.existed': '• フォルダは既に存在していたため、そこにバインドしました',
   'binding.welcome.shared': '• ⚠️ 他のスレッドでも使用中: {threads} — セッションは独立しています',
+  'binding.welcome.rootNote': '• ⚠️ すべてのトピックのフォルダがこの中にあります：エージェントはそれらも変更できます',
   'binding.welcome.sharedMore': 'ほか {count} 件',
   'binding.welcome.start_prompt': '会話を開始:',
 

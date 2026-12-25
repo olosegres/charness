@@ -21,6 +21,7 @@ export const uzDict: Record<string, string> = {
   'bind.usage': 'Foydalanish: /bind <subdir>\nMisol: /bind overview',
   'bind.current': '📂 Joriy bog‘lanish: {subdir}',
   'bind.current_none': '📂 Hali bog‘lanmagan',
+  'folder.rootLabel': '{folder} (ildiz)',
   'bind.in_general': '/bind faqat mavzu mavzularida ishlaydi, General da emas.',
   'bind.invalid_chars': '❌ Papka nomida boshqaruv belgilari bo‘lmasligi kerak.',
   'bind.not_found': '❌ «{subdir}» papkasi WORK_ROOT ({workRoot}) ostida topilmadi.',
@@ -44,6 +45,7 @@ export const uzDict: Record<string, string> = {
   'topic.nameTooLong': '❌ Mavzu nomi ko‘pi bilan {max} belgidan iborat bo‘ladi. Qisqaroq nom yuboring.',
   'topic.askFolder': '📁 «{name}» qaysi papkada ishlasin?',
   'topic.sameFolderButton': '📁 {subdir} (bu yerdagidek)',
+  'topic.sameFolderRootButton': '📁 {folder} (ildiz, bu yerdagidek)',
   'topic.otherFolderButton': '📂 Boshqa papka',
   'topic.pickFolder': '📂 «{name}» uchun papkani tanlang:',
   'topic.createFolderPrompt': '✏️ Yangi papka nomini yuboring — u WORK_ROOT ostida yaratiladi va «{name}» shu yerda ishlaydi.',
@@ -190,6 +192,7 @@ export const uzDict: Record<string, string> = {
   'binding.welcome.auto_bound': '• Avtomatik bog‘landi: mavzu nomi papkaga mos keldi',
   'binding.welcome.existed': '• Papka allaqachon mavjud edi — unga bog‘landi',
   'binding.welcome.shared': '• ⚠️ Bu papkani boshqa mavzular ham ishlatadi: {threads} — seanslar mustaqil',
+  'binding.welcome.rootNote': '• ⚠️ Barcha mavzularning papkalari shu ichida: agent ularni ham o‘zgartira oladi',
   'binding.welcome.sharedMore': 'yana {count} ta',
   'binding.welcome.start_prompt': 'Suhbatni boshlang:',
 

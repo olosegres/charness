@@ -21,6 +21,7 @@ export const ptDict: Record<string, string> = {
   'bind.usage': 'Uso: /bind <subdir>\nExemplo: /bind overview',
   'bind.current': '📂 Vinculado atualmente: {subdir}',
   'bind.current_none': '📂 Ainda não vinculado',
+  'folder.rootLabel': '{folder} (raiz)',
   'bind.in_general': '/bind só funciona em tópicos temáticos, não no General.',
   'bind.invalid_chars': '❌ O nome da pasta não deve conter caracteres de controlo.',
   'bind.not_found': '❌ Pasta «{subdir}» não encontrada sob WORK_ROOT ({workRoot}).',
@@ -44,6 +45,7 @@ export const ptDict: Record<string, string> = {
   'topic.nameTooLong': '❌ O nome de um tópico tem no máximo {max} caracteres. Envia um mais curto.',
   'topic.askFolder': '📁 Em que pasta deve trabalhar «{name}»?',
   'topic.sameFolderButton': '📁 {subdir} (como aqui)',
+  'topic.sameFolderRootButton': '📁 {folder} (raiz, como aqui)',
   'topic.otherFolderButton': '📂 Outra pasta',
   'topic.pickFolder': '📂 Escolhe a pasta para «{name}»:',
   'topic.createFolderPrompt': '✏️ Envia o nome da nova pasta — será criada sob WORK_ROOT e «{name}» trabalhará nela.',
@@ -190,6 +192,7 @@ export const ptDict: Record<string, string> = {
   'binding.welcome.auto_bound': '• Vinculado automaticamente: o nome do tópico corresponde à pasta',
   'binding.welcome.existed': '• A pasta já existia — vinculada a ela',
   'binding.welcome.shared': '• ⚠️ Também usada pelos tópicos: {threads} — as sessões mantêm-se independentes',
+  'binding.welcome.rootNote': '• ⚠️ Lá dentro estão as pastas de todos os tópicos: o agente também as pode alterar',
   'binding.welcome.sharedMore': '+{count} outros',
   'binding.welcome.start_prompt': 'Inicia uma conversa:',
 

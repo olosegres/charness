@@ -9,7 +9,11 @@ export interface TopicLabelSource {
   subdir: string;
 }
 
-/** @description The topic's own name, else its bound folder; `null` when the bot knows neither (an unbound topic never named). */
-export function getTopicNameOrFolder(binding: TopicLabelSource | null | undefined): string | null {
-  return binding?.topicName || binding?.subdir || null;
+/**
+ * @description The topic's own name, else its bound folder as `formatFolder` writes one; `null` when the bot knows neither (an
+ * unbound topic never named).
+ */
+export function getTopicNameOrFolder(binding: TopicLabelSource | null | undefined, formatFolder: (subdir: string) => string): string | null {
+  if (binding?.topicName) return binding.topicName;
+  return binding?.subdir ? formatFolder(binding.subdir) : null;
 }

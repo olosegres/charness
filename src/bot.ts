@@ -181,7 +181,8 @@ import {
   zonePickCallbackRe,
 } from './connectors/telegram/timezonePicker';
 import { recomputeSchedulesForTimezoneChange } from './scheduler/timezoneRecompute';
-import { validateSubdir, resolveBoundWorkDir, BindError, findAutobindSubdir } from './validation';
+import { validateSubdir, resolveBoundWorkDir, BindError, findAutobindSubdir, rootSubdir } from './validation';
+import { formatFolderLabel, formatRootLabel, getRootFolderName } from './utils/folderLabel';
 import { BIND_PAGE_SIZE, bindCreateFolderCallback, bindLeaveCurrentCallback, bindPageNoopCallback, buildBindKeyboard, checkIsBindPickerExtra } from './connectors/telegram/bindPicker';
 import { OpenBindMessages } from './connectors/telegram/openBindMessages';
 import { stripStaleKeyboards, sweepOpenBindMessages } from './connectors/telegram/bindSweep';
@@ -1737,7 +1738,7 @@ function getTodoConversationLabel(conversationKey: string): string {
     return title === null ? key.thread : `${key.thread} «${title}»`;
   }
   const binding = state.getBinding(key);
-  return `#${binding?.topicName ?? `topic ${key.thread}`}${binding ? ` (${binding.subdir})` : ''}`;
+  return `#${binding?.topicName ?? `topic ${key.thread}`}${binding ? ` (${getFolderLabel(binding.subdir)})` : ''}`;
 }
 
 /**
@@ -4539,7 +4540,9 @@ function computePinnedStatusText(key: SessionKey): string | null {
     }
   }
 
-  return formatPinnedStatus({ binding, agentLabel, model, effort: effortView?.level ?? null, effortNextStart: effortView?.nextStartLevel ?? null, isActive, workerCount: getTopicWorkers(key).count });
+  // The pinned line is English in every language.
+  const folderLabel = runWithLocale(defaultLocale, () => getFolderLabel(binding.subdir));
+  return formatPinnedStatus({ binding, folderLabel, agentLabel, model, effort: effortView?.level ?? null, effortNextStart: effortView?.nextStartLevel ?? null, isActive, workerCount: getTopicWorkers(key).count });
 }
 
 /**
@@ -6062,7 +6065,7 @@ function getWorkDirStartDecision(key: SessionKey): { ok: true; workDir: string }
   if (decision.kind === 'proceed') return { ok: true, workDir: decision.workDir };
   return withThreadLocale(key, () => {
     if (decision.kind === 'refuse') return { ok: false as const, message: t('thread.bind_required') };
-    return { ok: false as const, message: formatBindErrorMessage(decision.error, binding?.subdir ?? '') };
+    return { ok: false as const, message: formatBindErrorMessage(decision.error, binding ? getFolderLabel(binding.subdir) : '') };
   });
 }
 
@@ -6130,6 +6133,17 @@ function listAvailableSubdirs(workRoot: string, limit = 200): string[] {
     .slice(0, limit);
   subdirCache.set(cacheKey, { value: result, ts: Date.now() });
   return result;
+}
+
+/** How the bound folder `subdir` is written for a person (`utils/folderLabel.ts`). */
+function getFolderLabel(subdir: string): string {
+  return formatFolderLabel(subdir, ENV.workRoot);
+}
+
+/** The folder picker of `key`: the root folder, the folders under it and, in a bound topic, «leave the current one». */
+function buildFolderPicker(key: SessionKey, page = 0) {
+  const isLeaveOffered = !!state.getBinding(key) && !checkIsGeneral(key);
+  return buildBindKeyboard(listAvailableSubdirs(ENV.workRoot), getFolderLabel(rootSubdir), page, BIND_PAGE_SIZE, isLeaveOffered);
 }
 
 /**
@@ -6530,7 +6544,8 @@ async function startAgentSession(key: SessionKey, args?: string): Promise<string
     // return — no message can slip into a second buffer.
     void replayBufferedPrompts(key);
 
-    const subdir = state.getBinding(key)?.subdir ?? path.basename(ENV.workRoot);
+    const boundSubdir = state.getBinding(key)?.subdir;
+    const subdir = boundSubdir === undefined ? path.basename(ENV.workRoot) : getFolderLabel(boundSubdir);
     // Resolve what the fresh session will actually run with, for the ready
     // notice. Effort follows the `/status` rule: a backend without `getEffort`
     // has no effort concept (null → no effort line), otherwise an unset pref
@@ -7759,6 +7774,7 @@ const botCore: BotCore = {
   authoriseSpeaker: authoriseTopicSpeaker,
   withThreadLocale,
   checkIsGeneral,
+  getFolderLabel,
   updatePinnedStatus,
   cancelConversationRequest,
   wakeSleepingSession,
@@ -7907,7 +7923,7 @@ const toolRequests = createToolRequests({
 
 const webSearchConsent = createWebSearchConsent({
   ...agentRequestPorts,
-  getTopicName: (key) => getTopicNameOrFolder(state.getBinding(key)),
+  getTopicName: (key) => getTopicNameOrFolder(state.getBinding(key), getFolderLabel),
 });
 
 /**
@@ -8168,7 +8184,7 @@ command('status', async (_ctx, key) => {
     }
     const body = rows.map(r => t('status.global_row', {
       key: keyToString(r.key),
-      subdir: r.subdir,
+      subdir: getFolderLabel(r.subdir),
       agent: r.agentLabel,
       status: formatBindingStatus(r),
     })).join('\n');
@@ -8184,11 +8200,11 @@ command('status', async (_ctx, key) => {
   const adapterName = getThreadAdapterNameRaw(key);
   const binding = state.getBinding(key);
   // The full path ends with the folder's name; the name alone when the path cannot be resolved.
-  let folder: string | null = binding?.subdir ?? null;
+  let folder: string | null = binding ? getFolderLabel(binding.subdir) : null;
   if (binding) {
     try {
       const resolved = resolveBoundWorkDir(ENV.workRoot, binding);
-      if (resolved.kind === 'proceed') folder = resolved.workDir;
+      if (resolved.kind === 'proceed') folder = binding.subdir === rootSubdir ? formatRootLabel(resolved.workDir) : resolved.workDir;
     } catch (error) {
       console.warn(`[Status] failed to resolve work directory for ${keyToString(key)}:`, error instanceof Error ? error.message : error);
     }
@@ -8437,7 +8453,7 @@ async function applyBinding(
 ): Promise<ApplyBindingResult> {
   let subdir: string;
   try {
-    subdir = validateSubdir(ENV.workRoot, rawSubdir);
+    subdir = validateSubdir(ENV.workRoot, rawSubdir, { isRootAllowed: true });
   } catch (e) {
     let msg: string;
     if (e instanceof BindError) {
@@ -8751,15 +8767,13 @@ command('bind', async (_ctx, key, parsed) => {
     // "what am I bound to?" without a separate /where.
     const binding = state.getBinding(key);
     const currentLine = binding
-      ? t('bind.current', { subdir: binding.subdir })
+      ? t('bind.current', { subdir: getFolderLabel(binding.subdir) })
       : t('bind.current_none');
     const usage = `${currentLine}\n\n${t('bind.usage')}`;
-    const subdirs = listAvailableSubdirs(ENV.workRoot);
-    // Always show the keyboard — even with zero subdirs it carries the
-    // «create new folder» button, which is the only way to bootstrap a folder
-    // from an empty WORK_ROOT without the slash form. When already bound it
-    // also carries the «leave current dir» button (the folded-in /unbind).
-    await replyToThread(key, usage, buildBindKeyboard(subdirs, 0, BIND_PAGE_SIZE, !!binding));
+    // Always show the keyboard — even with zero subdirs it carries the «create new folder» button (the only way to bootstrap
+    // a folder from an empty WORK_ROOT without the slash form) and the root folder. A bound topic also gets «leave current dir»
+    // (the folded-in /unbind).
+    await replyToThread(key, usage, buildFolderPicker(key));
     return;
   }
   await replyToBindResult(key, await applyBinding(key, arg));
@@ -8924,12 +8938,12 @@ command('list', async (_ctx, key) => {
   const body = rows.map(r => {
     if (r.closed) {
       return t('list.row_closed', {
-        threadId: getTelegramThreadId(r.key), subdir: r.subdir, agent: r.agentLabel,
+        threadId: getTelegramThreadId(r.key), subdir: getFolderLabel(r.subdir), agent: r.agentLabel,
       });
     }
     return t('list.row', {
       threadId: getTelegramThreadId(r.key),
-      subdir: r.subdir,
+      subdir: getFolderLabel(r.subdir),
       agent: r.agentLabel,
       status: formatBindingStatus(r),
     });
@@ -9066,7 +9080,7 @@ command('whoami', async (ctx, key) => {
       chatId: getTelegramChatId(key),
       threadId: getTelegramThreadId(key),
       allowed,
-      binding: binding ? `\`${binding.subdir}\`` : t('whoami.binding_unbound'),
+      binding: binding ? `\`${getFolderLabel(binding.subdir)}\`` : t('whoami.binding_unbound'),
     }),
     { parse_mode: 'Markdown' },
   );
@@ -9141,8 +9155,7 @@ command('help', async (ctx, key) => {
   }
   const binding = state.getBinding(key);
   if (!binding) {
-    const subdirs = listAvailableSubdirs(ENV.workRoot);
-    const extra = buildBindKeyboard(subdirs, 0, BIND_PAGE_SIZE, !!state.getBinding(key));
+    const extra = buildFolderPicker(key);
     await replyToThread(key, t('help.thread_unbound'), {
       parse_mode: 'Markdown',
       ...(extra ?? {}),
@@ -9151,7 +9164,7 @@ command('help', async (ctx, key) => {
   }
   await replyToThread(
     key,
-    t('help.thread_bound', { subdir: binding.subdir }),
+    t('help.thread_bound', { subdir: getFolderLabel(binding.subdir) }),
     { parse_mode: 'Markdown' },
   );
 }, { isTalkerAllowed: true });
@@ -9278,7 +9291,8 @@ async function sendBindingWelcome(key: SessionKey, subdir: string, notes: Bindin
     stats = { claudeMdSize: null, mcpServerCount: null, gitBranch: null, gitClean: null };
   }
 
-  const lines: string[] = [t('binding.welcome.header', { subdir })];
+  const lines: string[] = [t('binding.welcome.header', { subdir: getFolderLabel(subdir) })];
+  if (subdir === rootSubdir) lines.push(t('binding.welcome.rootNote'));
   if (notes.isAutoBound) lines.push(t('binding.welcome.auto_bound'));
   if (notes.isExistingFolder) lines.push(t('binding.welcome.existed'));
   if (stats.claudeMdSize) lines.push(t('binding.welcome.claude_md', { size: stats.claudeMdSize }));
@@ -9301,7 +9315,7 @@ async function sendBindingWelcome(key: SessionKey, subdir: string, notes: Bindin
   // The list of people who may talk to the agent belongs to the TOPIC, not the folder: after a bind they reach the agent of the
   // folder it is bound to now — those on the topic's own list, on General's (group-wide) and the invited who have not written yet.
   const reachCount = state.getTopicReachCount(key, getGroupGeneralKey(key));
-  if (reachCount > 0) lines.push(t('access.bindNote', { count: reachCount, subdir }));
+  if (reachCount > 0) lines.push(t('access.bindNote', { count: reachCount, subdir: getFolderLabel(subdir) }));
   lines.push('');
   lines.push(t('binding.welcome.start_prompt'));
 
@@ -9559,9 +9573,7 @@ async function handleAgentStart(
   // Refuse to start an agent without a binding: starting without one would silently launch against WORK_ROOT,
   // which is almost never wanted (plan §11 Этап 4).
   if (!state.getBinding(key)) {
-    const subdirs = listAvailableSubdirs(ENV.workRoot);
-    const extra = buildBindKeyboard(subdirs, 0, BIND_PAGE_SIZE, !!state.getBinding(key));
-    await replyToThread(key, t('thread.no_binding'), extra);
+    await replyToThread(key, t('thread.no_binding'), buildFolderPicker(key));
     return;
   }
   // "Claude Code" is one user-facing choice with several backends (json-stream,
@@ -12756,6 +12768,7 @@ const {
     awaitingFolderName.delete(keyToString(key));
   },
   listAvailableSubdirs: () => listAvailableSubdirs(ENV.workRoot),
+  getRootFolderName: () => getRootFolderName(ENV.workRoot),
   createWorkFolder,
   bindNewTopic,
 });
@@ -12823,9 +12836,7 @@ async function handleSessionsList(key: SessionKey): Promise<void> {
     return;
   }
   if (!state.getBinding(key)) {
-    const subdirs = listAvailableSubdirs(ENV.workRoot);
-    const extra = buildBindKeyboard(subdirs, 0, BIND_PAGE_SIZE, !!state.getBinding(key));
-    await replyToThread(key, t('thread.no_binding'), extra);
+    await replyToThread(key, t('thread.no_binding'), buildFolderPicker(key));
     return;
   }
 
@@ -14246,13 +14257,11 @@ bot.on(message('text'), async (ctx) => {
   }
   const binding = state.getBinding(key);
   if (!binding) {
-    const subdirs = listAvailableSubdirs(ENV.workRoot);
-    const extra = buildBindKeyboard(subdirs, 0, BIND_PAGE_SIZE, !!state.getBinding(key));
-    await replyToThread(key, t('thread.no_binding'), extra);
+    await replyToThread(key, t('thread.no_binding'), buildFolderPicker(key));
     return;
   }
   if (isJustAutoBound) return;
-  await replyToThread(key, t('thread.no_agent_with_binding', { subdir: binding.subdir }));
+  await replyToThread(key, t('thread.no_agent_with_binding', { subdir: getFolderLabel(binding.subdir) }));
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -14514,12 +14523,10 @@ async function sendNoAgentGuidance(
   }
   const binding = state.getBinding(key);
   if (!binding) {
-    const subdirs = listAvailableSubdirs(ENV.workRoot);
-    const extra = buildBindKeyboard(subdirs, 0, BIND_PAGE_SIZE, !!state.getBinding(key));
-    await sendHint(t('thread.no_binding'), extra);
+    await sendHint(t('thread.no_binding'), buildFolderPicker(key));
     return;
   }
-  await sendHint(t('thread.no_agent_with_binding', { subdir: binding.subdir }));
+  await sendHint(t('thread.no_agent_with_binding', { subdir: getFolderLabel(binding.subdir) }));
 }
 
 /**
@@ -15034,8 +15041,7 @@ bot.on(message('forum_topic_created'), async (ctx) => {
   if (topicName && !state.getBinding(key)) {
     pendingTopicNames.set(keyToString(key), { name: topicName, ts: Date.now(), isFromAdmin: true });
   }
-  const extra = buildBindKeyboard(subdirs, 0, BIND_PAGE_SIZE, !!state.getBinding(key));
-  await replyToThread(key, t('thread.welcome_pick'), extra);
+  await replyToThread(key, t('thread.welcome_pick'), buildFolderPicker(key));
 });
 
 /**
@@ -15209,8 +15215,7 @@ bot.action(/^bind_page_(\d+)$/, async (ctx) => {
     return;
   }
   const page = parseInt(ctx.match[1], 10);
-  const subdirs = listAvailableSubdirs(ENV.workRoot);
-  const keyboard = buildBindKeyboard(subdirs, page, BIND_PAGE_SIZE, !!state.getBinding(key));
+  const keyboard = buildFolderPicker(key, page);
   // Answered BEFORE the edit: the edit waits in the paced send queue, which can outlive the callback.
   await ctx.answerCbQuery();
   const pickerMessageId = getCallbackMessageId(ctx);
@@ -15294,7 +15299,7 @@ bot.action(/^bind_(.+)$/, async (ctx) => {
   const pickerMessageId = getCallbackMessageId(ctx);
   const run = await bindPickerClaims.runClaimed(key, pickerMessageId, async () => {
     // A toast that comes too late (the query expired) changes nothing about the bind the person asked for.
-    await answerCallbackQuerySafely(ctx, t('cb.binding_to', { subdir }));
+    await answerCallbackQuerySafely(ctx, t('cb.binding_to', { subdir: getFolderLabel(subdir) }));
     const result = await applyBinding(key, subdir);
     if (!result.ok) {
       await replyToBindResult(key, result);

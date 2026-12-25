@@ -21,6 +21,7 @@ export const zhDict: Record<string, string> = {
   'bind.usage': '用法：/bind <subdir>\n示例：/bind overview',
   'bind.current': '📂 当前绑定：{subdir}',
   'bind.current_none': '📂 尚未绑定',
+  'folder.rootLabel': '{folder}（根目录）',
   'bind.in_general': '/bind 仅在主题话题中有效，不在 General 中。',
   'bind.invalid_chars': '❌ 文件夹名不得包含控制字符。',
   'bind.not_found': '❌ 在 WORK_ROOT ({workRoot}) 下未找到文件夹 «{subdir}»。',
@@ -44,6 +45,7 @@ export const zhDict: Record<string, string> = {
   'topic.nameTooLong': '❌ 话题名称最多 {max} 个字符，请发送更短的名称。',
   'topic.askFolder': '📁 «{name}» 要在哪个文件夹中工作？',
   'topic.sameFolderButton': '📁 {subdir}（与此处相同）',
+  'topic.sameFolderRootButton': '📁 {folder}（根目录，与此处相同）',
   'topic.otherFolderButton': '📂 其他文件夹',
   'topic.pickFolder': '📂 为 «{name}» 选择文件夹：',
   'topic.createFolderPrompt': '✏️ 请发送新文件夹的名称 — 它将在 WORK_ROOT 下创建，«{name}» 将在其中工作。',
@@ -190,6 +192,7 @@ export const zhDict: Record<string, string> = {
   'binding.welcome.auto_bound': '• 已自动绑定：话题名与文件夹匹配',
   'binding.welcome.existed': '• 文件夹已存在 — 已绑定到它',
   'binding.welcome.shared': '• ⚠️ 以下话题也在使用：{threads} — 会话保持独立',
+  'binding.welcome.rootNote': '• ⚠️ 所有话题的文件夹都在里面：代理也能修改它们',
   'binding.welcome.sharedMore': '另有 {count} 个',
   'binding.welcome.start_prompt': '开始对话：',
 

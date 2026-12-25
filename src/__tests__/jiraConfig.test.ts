@@ -358,6 +358,10 @@ describe('validateJiraConfig', () => {
     assert.equal(errors[2], 'jira.json projects.ESCAPE.folder: is outside WORK_ROOT');
   });
 
+  it('WORK_ROOT itself is no project folder: a Jira agent never works across every project', () => {
+    assert.deepEqual(getErrors(createConfig({ projects: { PROJ: { folder: '.', triggerStatuses: ['AI To Do'] } } })), ['jira.json projects.PROJ.folder: is outside WORK_ROOT']);
+  });
+
   it('a folder is stored in the canonical relative form a binding uses, not as written', () => {
     for (const folder of ['./proj-work/', ' proj-work ', path.join(workRoot, 'proj-work')]) {
       const result = validateJiraConfig(
