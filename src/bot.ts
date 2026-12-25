@@ -12232,8 +12232,8 @@ interface OpenCodeAccountMoveOptions {
 
 /**
  * @description The move onto `to` now, as the conversation's one transition: `busy` when the agent works (unless `isAfterLimit` or
- * `isBusyIgnored`), `refused` when the topic runs no OpenCode or the login is gone; on a failed resume onto the new login the topic goes
- * back to where it ran. An operator's move ends an armed retry (it is the new start); the two other moves keep it. An error that breaks the
+ * `isBusyIgnored`), `refused` when the topic runs no OpenCode or the login is gone; on a failed resume onto the new login, and on an error
+ * that breaks the move off, the topic goes back to the login and the model it ran. An operator's move ends an armed retry (it is the new start); the two other moves keep it. An error that breaks the
  * move off ends the startup window it opened and tells what waited in it (`StartupPromptBuffer.runStart`).
  */
 async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget, options: OpenCodeAccountMoveOptions): Promise<{ status: 'moved' | 'busy' | 'refused'; text: string }> {
@@ -12260,16 +12260,26 @@ async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget,
         openCodeAccountMoveStops.delete(keyToString(key));
       }
     }
-    const modelError = await target.setModel?.(key, model);
-    if (!modelError) {
-      await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: profile?.id, model });
-      if (current === target || !sessionId || await resumeSleepingSession(key, sessionId) === null) {
-        if (options.isAfterLimit !== true && options.isBusyIgnored !== true) cancelApiRetry(key);
-        await updatePinnedStatus(key).catch(() => {});
-        return { status: 'moved', text: t('accounts.openCodeProfilePicked', { name: formatOpenCodeMoveTargetName(to) }) };
-      }
+    const returnToPreviousLogin = async (): Promise<void> => {
       await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: previous, model: oldModel ?? undefined });
       if (oldModel) await current.setModel?.(key, oldModel);
+    };
+    try {
+      const modelError = await target.setModel?.(key, model);
+      if (!modelError) {
+        await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: profile?.id, model });
+        if (current === target || !sessionId || await resumeSleepingSession(key, sessionId) === null) {
+          if (options.isAfterLimit !== true && options.isBusyIgnored !== true) cancelApiRetry(key);
+          await updatePinnedStatus(key).catch(() => {});
+          return { status: 'moved', text: t('accounts.openCodeProfilePicked', { name: formatOpenCodeMoveTargetName(to) }) };
+        }
+        await returnToPreviousLogin();
+      }
+    } catch (e) {
+      // The person is told that the move failed: their next message must not go to the login or the model it was to bring.
+      await returnToPreviousLogin().catch((undoError) =>
+        console.warn(`[accounts] ${keyToString(key)}: the login and the model from before the move were not put back:`, undoError instanceof Error ? undoError.message : undoError));
+      throw e;
     }
     if (sessionId && current !== target && await resumeSleepingSession(key, sessionId) !== null) {
       startupPromptBuffer.discardPrompts(keyToString(key));

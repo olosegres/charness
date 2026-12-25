@@ -492,7 +492,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const screen = await openAccounts(driverA);
     recordSave.failNext();
     assert.equal(await tapButton(driverA, screen, 'OpenCode · Second · openai'), getFailedLine('OpenCode «Second»'));
-    await assertPromptRoute(topicA.threadId, 'BROKEN-1', { sessionId: sessionA, login: 'store' });
+    await assertPromptRoute(topicA.threadId, 'BROKEN-1', { sessionId: sessionA, login: 'store', model: `openai/${gptMini}` });
     endTurn(sessionA, 'BROKEN-1');
 
     const board = await openLimitsBoard(fakeTelegram, driverA, topicA.threadId);
@@ -501,14 +501,16 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     recordSave.failNext();
     assert.equal(await tapButton(driverA, board.message, routerModel), getFailedLine(`OpenCode «Research» openrouter/${routerModel}`));
 
+    // The failed pick named a model of another provider: the topic keeps its own.
     await startWorkingTurn(topicA.threadId, topicA.folder, 'BROKEN-2');
+    assert.equal(getPromptOf('BROKEN-2').model, `openai/${gptMini}`);
     const picker = await openAccounts(driverA);
     assert.equal(await tapButton(driverA, picker, 'OpenCode · Second · openai'), 'Switches to «Second» when the current turn ends.');
     recordSave.failNext();
     endTurn(sessionA, 'BROKEN-2');
     const waitedLine = getFailedLine(`OpenCode «Second» openai/${gptMini}`);
     await driverA.waitForMessage('the waiting move to be told as failed', (message) => message.text === waitedLine);
-    await assertPromptRoute(topicA.threadId, 'BROKEN-3', { sessionId: sessionA, login: 'store' });
+    await assertPromptRoute(topicA.threadId, 'BROKEN-3', { sessionId: sessionA, login: 'store', model: `openai/${gptMini}` });
     endTurn(sessionA, 'BROKEN-3');
     assert.equal(driverA.listMessages().filter((message) => message.text === waitedLine).length, 1, 'told once');
   });
