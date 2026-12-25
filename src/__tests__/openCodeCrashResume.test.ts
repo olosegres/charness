@@ -44,10 +44,13 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { takeBackSleepingRequestMessages } from '../requests/conversationEnd';
 import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
+import type { OpenCodeProfile } from '../utils/openCodeProfiles';
 
 const key: SessionKey = makeTelegramKey(-100777, 7);
 const sessionId = 'ses_persisted_7';
 const workDir = '/tmp/work-crash';
+/** A login with a server of its own (nothing is started: its folder does not exist). */
+const secondLogin: OpenCodeProfile = { id: 'second', provider: 'openai', label: 'Second', dataHome: '/tmp/work-crash-second' };
 const restoredNotice = runWithLocale(defaultLocale, () => t('openCodeServer.restartedSessionRestoredNotice'));
 const lostNotice = runWithLocale(defaultLocale, () => t('openCodeServer.restartedSessionLostNotice'));
 const serverUnavailableNotice = runWithLocale(defaultLocale, () => t('agent.serverUnavailableNotice', { label: 'OpenCode' }));
@@ -79,14 +82,14 @@ function createActiveSession(isTurnInFlight = false): OpenCodeSession {
  * `false` → 404, so resume throws and the teardown fallback runs. `isTurnInFlight`:
  * the session was mid-turn when the server went down (its reply is lost).
  */
-function createAdapter(sessionExists: boolean, isTurnInFlight = false): {
+function createAdapter(sessionExists: boolean, isTurnInFlight = false, profile?: OpenCodeProfile): {
   adapter: OpenCodeAdapter;
   outputs: string[];
   closedKeys: SessionKey[];
   getSessionRequests: string[];
   promptPosts: string[];
 } {
-  const adapter = new OpenCodeAdapter();
+  const adapter = new OpenCodeAdapter(profile);
   adapter['sessions'].set(keyToString(key), createActiveSession(isTurnInFlight));
 
   const getSessionRequests: string[] = [];
@@ -380,6 +383,37 @@ describe('OpenCode crash-resume in restartServer', () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.deepEqual(promptPosts, []);
     assert.deepEqual(lostMessages, [], 'not a second time');
+  });
+
+  it('a prompt to a named account whose server just died, before the bot noticed: the server is brought back and takes the prompt', async () => {
+    const { adapter, outputs, promptPosts } = createAdapter(true, false, secondLogin);
+    const calls = scriptServerRestart(adapter, { isServerDownAtFirst: true });
+    assert.equal(adapter['serverRestart'], null, 'precondition: no restart is under way');
+
+    adapter.sendInput(key, 'the question typed right after the server died');
+    assert.deepEqual(promptPosts, [], 'nothing is posted to the dead server');
+    await adapter['serverRestart'];
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(calls.ensures, 1);
+    assert.deepEqual(promptPosts, [`/session/${sessionId}/prompt_async`], 'the restarted server takes it, once');
+    assert.deepEqual(outputs, []);
+  });
+
+  it('a failed request to a named account names that account\'s own server', async () => {
+    const { apiRequest } = OpenCodeAdapter.prototype as unknown as { apiRequest: (method: string, urlPath: string) => Promise<unknown> };
+    const { adapter } = createAdapter(true, false, secondLogin);
+    const ownServer = 'http://127.0.0.1:1';
+    Object.defineProperty(adapter, 'profileServer', { value: { ...adapter['profileServer'], getEndpoint: () => ownServer, getHeaders: () => ({}) } });
+    const { fetch } = globalThis;
+    try {
+      for (const code of ['ECONNREFUSED', 'ECONNRESET']) {
+        globalThis.fetch = async () => { throw new TypeError('fetch failed', { cause: { code } }); };
+        await assert.rejects(apiRequest.call(adapter, 'GET', '/config'), (error: Error) => error.message.includes(ownServer) && !error.message.includes(adapter['baseUrl']));
+      }
+    } finally {
+      globalThis.fetch = fetch;
+    }
   });
 
   it('a session start or resume brings a down server up through the same retries, telling the topic in its language', async () => {

@@ -26,6 +26,8 @@
 
 **The Russian texts of `/login` and `/limits` now say «ты», and the German ones «Themen», like the rest of the bot.**
 
+**A message sent right after the server of an extra OpenCode account crashed is no longer lost.** For up to two seconds the bot did not notice the crash: the message went to the dead server, and the error named the address of another one. Now the message waits until the server is back, and an error names the right address.
+
 **`/login` now works in a topic on OpenCode.** It was sent to the model as an ordinary message; the sign-in was only reachable through `/accounts`. Now it opens the sign-in menu of the account the topic runs on. Finishing a sign-in by link or code, or giving a named login a new key, restarts that OpenCode server and cuts the turns running on it.
 
 **On Claude, `/login` no longer leaves an API-key step waiting for your next message.** If you had asked to add a provider's API key and then sent `/login` instead of the key, your first ordinary message after signing in was taken for the key and did not reach the agent; a single word would have been saved as the key. Now `/login` cancels the key step and says so, as every other command does.

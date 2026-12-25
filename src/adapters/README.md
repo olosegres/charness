@@ -730,7 +730,9 @@ selected server at once, a working one when its turn ends (`utils/openCodePendin
 in a usage limit makes the waiting pick the limit move's target when it can take the work over); the model is kept when the login offers it, else the provider's first there. A fallback rung names the
 login it runs on (`account`), and a limit marks only that login's model (`buildOpenCodeLimitKey`). Account servers run outside the worker tree
 and are re-adopted after a restart — one left on an older OpenCode is replaced when adopted, one launched with another skills setting is
-replaced once idle; removing an account (`removeOpenCodeAccount`) deletes its sign-in, name and provider first, then stops its server for good,
+replaced once idle. A dead account server is noticed by a look every 2 s; a prompt that comes earlier starts the restart itself and waits for it
+(`postTakenPrompt`, once per prompt). `opencode models` is asked once per login at a time (`shareModelLookup`): everyone who asks meanwhile gets that
+answer, and one begun before a sign-in changed is not remembered. Removing an account (`removeOpenCodeAccount`) deletes its sign-in, name and provider first, then stops its server for good,
 and keeps the rest of its folder (workers' transcripts); its id is never given out again. The default server's
 lifecycle is unchanged.
 

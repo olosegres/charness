@@ -2123,9 +2123,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         ? (causeUnknown as { code?: string })
         : null;
       if (cause?.code === 'ECONNREFUSED') {
-        throw new Error(`OpenCode server not available at ${this.baseUrl}. Is "opencode serve" running?`);
+        throw new Error(`OpenCode server not available at ${this.getServerUrl()}. Is "opencode serve" running?`);
       }
-      throw new Error(`OpenCode server connection failed (${this.baseUrl}): ${getOpenCodeErrorMessage(e)}`, { cause: e });
+      throw new Error(`OpenCode server connection failed (${this.getServerUrl()}): ${getOpenCodeErrorMessage(e)}`, { cause: e });
     }
 
     // prompt_async returns 204 with no body
@@ -2547,18 +2547,21 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * Every wait between here and the post ends with a look whether the prompt is still wanted ({@link checkIsPromptWanted}); a held prompt
    * comes back as it was first taken.
    */
-  private postTakenPrompt(key: SessionKey, prompt: TakenPrompt): void {
+  private postTakenPrompt(key: SessionKey, prompt: TakenPrompt, isAfterRestart = false): void {
     const { text: input, isMidTurnAnswerWatched } = prompt;
     if (prompt.isStopped) {
       this.logStoppedPrompt(key);
       return;
     }
+    // The death of a named login's server is looked for only every 2 s: a prompt that comes earlier brings the server back itself,
+    // once: a server that dies again at once is left to that look.
+    if (!isAfterRestart && !this.serverRestart && this.profileServer?.checkIsRunning() === false) void this.restartServer();
     if (this.serverRestart) {
       // Posted now, the prompt would hit the server that is down and be lost with
       // a raw `fetch failed`; it goes out once the restart has restored the session.
       // A restart that failed has stopped the session: the topic was told to send again.
       console.log(`[OpenCode] holding a prompt for ${keyToString(key)} until the server restart ends`);
-      void this.serverRestart.then(() => this.postTakenPrompt(key, prompt));
+      void this.serverRestart.then(() => this.postTakenPrompt(key, prompt, true));
       return;
     }
     const session = this.sessions.get(keyToString(key));
