@@ -763,6 +763,14 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   `/esc` or by a prompt that replaces a provider retry, one that failed, any summary message with an error (also of a compaction
   OpenCode started itself), one whose end the history did not tell, and every resumed conversation — the bot may have restarted in the
   middle of one.
+- **A compaction the bot restarted in** (TGC-116). The call dies with the bot, OpenCode goes on. `DATA_DIR/opencode-compactions.json`
+  (`utils/openCodeCompactionMarks.ts`) keeps who asked for one and when, until its end is told; the resume takes it up
+  (`takeUpBotCompaction` → `compactionRecovered`): the history says whether it is over, else the event stream does. OpenCode announces a
+  message and the kind of its parts only once, before the text, so after a resume the first piece of an unannounced message makes the bot
+  read the history (`getMissedMessageRead`; the conversation's events wait for it, in their order): an unknown part would pass for the
+  answer's text, the model's reasoning too. A summary that was under way at the resume, the server's own as well, is not relayed in pieces but
+  handed on whole once it is finished, as a summary, and the topic's settings say what is shown. The reattach recap counts and shows no
+  summary; the server's own one that ended while the bot was away is told nowhere.
 - **A prompt taken but not posted yet.** `sendPromptAsync` can wait before it posts: for a server restart, for an ending compaction, for
   the abort of a provider retry, for the look at the history above. A stop meanwhile (`/esc`, `/c`, `/quit`, `/new`, and the bot's own: its
   interrupt of a question it lost track of, a move to another login) raises `promptStopCounts`, and a prompt taken before it is not

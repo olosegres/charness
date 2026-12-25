@@ -23,7 +23,9 @@
  *     server died, went silent or stopped working on it; a compaction that failed or was interrupted is a failure although
  *     `/summarize` answers `true` for it;
  *   - what a failed or interrupted compaction left in OpenCode's history is removed before any prompt goes out, so the next message
- *     gets its answer.
+ *     gets its answer;
+ *   - one the bot asked for before it restarted is taken up with its conversation (TGC-116): how it ended is told once, and its
+ *     summary is never posted as an answer (what the topic sees: `compactionInstructionGapsOpenCodeE2e.test.ts`).
  *
  * Harness mirrors openCodeRenameSession.test.ts: real adapter, the server's API
  * answered at the stubbed HTTP boundary, sessions injected via bracket access.
@@ -38,6 +40,7 @@ import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { OutboundHints } from '../platform/outbound';
 import { OpenCodeApiFailure, useStubbedOpenCodeServer, type JsonValue, type OpenCodeApiRequest } from './openCodeServerStub';
 import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
+import { loadOpenCodeCompactionMark, saveOpenCodeCompactionMark } from '../utils/openCodeCompactionMarks';
 
 const openCodeServer = useStubbedOpenCodeServer();
 
@@ -883,6 +886,127 @@ describe('OpenCode context compaction', () => {
         adapter.sendInput(key, 'later');
         await wait(pollMs);
         assert.deepEqual(listChanges(), [removal, removal, 'prompt next', 'prompt later']);
+      });
+    });
+
+    describe('one the bot asked for before it restarted', () => {
+      const answerMessageId = 'msg_answer_under_way';
+      const requestRecord: JsonValue = { info: { id: 'msg_request', sessionID: sessionId, role: 'user' }, parts: [{ id: 'prt_request', type: 'compaction' }] };
+
+      interface TakenUp {
+        adapter: OpenCodeAdapter;
+        key: SessionKey;
+        calls: OpenCodeApiRequest[];
+        /** The compactions the adapter reported as taken up. */
+        recovered: Array<Promise<CompactionResult>>;
+        outputs: string[];
+      }
+
+      function createStoredSummaryRecord(info: Record<string, JsonValue>, text = ''): JsonValue {
+        return { info: { id: summaryMessageId, sessionID: sessionId, role: 'assistant', summary: true, time: { created: Date.now() }, ...info }, parts: [{ id: 'prt_text', type: 'text', text }] };
+      }
+
+      /** A bot that comes back to the conversation and, unless `markedSessionId` is `null`, finds the mark of a compaction it had asked for. */
+      async function takeUp(server: SlowServer, markedSessionId: string | null = sessionId): Promise<TakenUp> {
+        const { adapter, key, calls } = createSlowServerAdapter(server);
+        const recovered: TakenUp['recovered'] = [];
+        const outputs: string[] = [];
+        adapter.on('compactionRecovered', (_key: SessionKey, outcome: Promise<CompactionResult>) => { recovered.push(outcome); });
+        adapter.on('output', (_key: SessionKey, text: string) => { outputs.push(text); });
+        adapter['sessions'].clear();
+        adapter['ensureServerForSession'] = async () => {};
+        saveOpenCodeCompactionMark(key, markedSessionId === null ? null : { sessionId: markedSessionId, startedAtMs: Date.now() - 1_000 });
+        await adapter.resumeSession(key, workDir, sessionId);
+        return { adapter, key, calls, recovered, outputs };
+      }
+
+      const summarize = async (): Promise<JsonValue> => true;
+
+      it('is marked while it runs, and no longer once it ended', async () => {
+        const { adapter, key } = createSlowServerAdapter({ status: () => busyStatus, summarize: () => neverAnswered });
+        const compaction = adapter.compactContext(key);
+        await wait(1);
+        assert.equal(loadOpenCodeCompactionMark(key)?.sessionId, sessionId);
+        feedCompacted(adapter);
+        assert.equal((await getResultInTime(compaction)).ok, true);
+        assert.equal(loadOpenCodeCompactionMark(key), null);
+      });
+
+      it('is over with its summary stored: a success, the summary handed on whole as the bot\'s own, and the mark goes', async () => {
+        const { adapter, key, recovered, outputs } = await takeUp({ status: () => ({}), summarize, messages: () => [requestRecord, createStoredSummaryRecord({ finish: 'stop' }, 'The whole summary.')] });
+        assert.equal(recovered.length, 1);
+        assert.equal((await getResultInTime(recovered[0])).ok, true);
+        assert.deepEqual(outputs.filter((text) => text.includes('summary')), ['The whole summary.']);
+        assert.equal(adapter['sessions'].get(keyToString(key))?.botCompactionSummaryMessageId, summaryMessageId);
+        assert.equal(loadOpenCodeCompactionMark(key), null);
+      });
+
+      it('failed meanwhile: a failure with its reason', async () => {
+        const { recovered } = await takeUp({ status: () => ({}), summarize, messages: () => [requestRecord, createStoredSummaryRecord({ finish: 'error', error: { name: 'APIError', data: { message: 'the model is not available' } } })] });
+        assert.match(getError(await getResultInTime(recovered[0])), /the model is not available/);
+      });
+
+      it('was dropped by the server: a failure at once, and a message sent right after the restart waits until its request is gone', async () => {
+        const { adapter, key, calls, recovered } = await takeUp({ status: () => ({}), summarize, messages: () => [requestRecord] });
+        adapter.sendInput(key, 'next');
+        assert.match(getError(await getResultInTime(recovered[0])), /stopped before it was done/);
+        await wait(pollMs);
+        assert.deepEqual(calls.flatMap((call) => (call.method === 'DELETE' ? ['remove'] : call.urlPath.includes('/prompt_async') ? ['prompt'] : [])), ['remove', 'prompt']);
+      });
+
+      it('a server that does not show its history for now is no failure: the event stream tells the end', async () => {
+        const { adapter, recovered } = await takeUp({ status: () => busyStatus, summarize, messages: () => { throw new OpenCodeApiFailure(500, 'boom'); } });
+        await wait(pollMs);
+        // No announcement came since: what is written now can only be the summary.
+        feedEvent(adapter, 'message.part.delta', { sessionID: sessionId, messageID: summaryMessageId, partID: 'prt_text', field: 'text', delta: 'half a summary' });
+        await wait(pollMs);
+        feedCompacted(adapter);
+        assert.equal((await getResultInTime(recovered[0])).ok, true);
+        assert.equal(adapter['sessions'].values().next().value?.currentResponseText, '');
+      });
+
+      it('belonged to another conversation of the topic: nothing is told, and the mark goes', async () => {
+        const { key, recovered } = await takeUp({ status: () => ({}), summarize }, 'ses_other');
+        assert.equal(recovered.length, 0);
+        assert.equal(loadOpenCodeCompactionMark(key), null);
+      });
+
+      it('none was asked for: nothing is told', async () => {
+        const { recovered } = await takeUp({ status: () => busyStatus, summarize }, null);
+        assert.equal(recovered.length, 0);
+      });
+
+      it('a restart of the server alone, with the bot still waiting for it: it is not taken up a second time', async () => {
+        const { adapter, key } = createSlowServerAdapter({ status: () => busyStatus, summarize: () => neverAnswered });
+        let recoveredCount = 0;
+        adapter.on('compactionRecovered', () => { recoveredCount += 1; });
+        adapter['ensureServerForSession'] = async () => {};
+        const session = adapter['sessions'].get(keyToString(key));
+        const compaction = adapter.compactContext(key);
+        await wait(1);
+        await adapter.resumeSession(key, workDir, sessionId);
+        assert.equal(recoveredCount, 0);
+        assert.ok(session);
+        session.botCompactionOutcome = { isCompleted: true };
+        await getResultInTime(compaction);
+      });
+
+      it('its summary is not told as an answer the topic missed, although an answer after it is', async () => {
+        const answer: JsonValue = { info: { id: 'msg_later', sessionID: sessionId, role: 'assistant', finish: 'stop' }, parts: [{ type: 'text', text: 'It is 39.' }] };
+        const { adapter, key } = await takeUp({ status: () => ({}), summarize, messages: () => [requestRecord, createStoredSummaryRecord({ finish: 'stop' }, 'The whole summary.'), answer] });
+        const recap = await adapter.getReattachRecap(key, workDir, sessionId, { sessionId, opencodeMessageId: 'msg_request' });
+        assert.deepEqual([recap.missedCount, recap.turns], [1, [{ role: 'assistant', text: 'It is 39.' }]]);
+      });
+
+      it('an ordinary answer under way at the restart: the model\'s reasoning is no part of it, the text that follows is', async () => {
+        const record: JsonValue = { info: { id: answerMessageId, sessionID: sessionId, role: 'assistant' }, parts: [{ id: 'prt_reasoning', type: 'reasoning', text: '' }] };
+        const { adapter } = await takeUp({ status: () => busyStatus, summarize, messages: () => [record] }, null);
+        const feedDelta = (partID: string, delta: string): void => feedEvent(adapter, 'message.part.delta', { sessionID: sessionId, messageID: answerMessageId, partID, field: 'text', delta });
+        feedDelta('prt_reasoning', 'I should look. ');
+        feedDelta('prt_answer', 'It is ');
+        await wait(pollMs);
+        feedDelta('prt_answer', '39.');
+        assert.equal(adapter['sessions'].values().next().value?.currentResponseText, 'It is 39.');
       });
     });
 

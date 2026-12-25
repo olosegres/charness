@@ -23,6 +23,10 @@
  *     section in the `/compact` and the server's own compaction; and the section is posted for neither, although the fake's
  *     summary holds one (the bot's own gate); a sub-agent session of the topic follows it (the plugin finds the topic's flag through
  *     the session's `parentID`); back `on`: the flag is gone, the plugin asks again and both post what is new again.
+ *   → the bot restarts during a `/compact` (TGC-116) — before the summary's first word, in the model's reasoning, in the summary's text,
+ *     or it is away until the compaction is over: the usual completion line and section, nothing else of the summary, and the next
+ *     answer a message of its own; with the summary SHOWN it comes whole
+ *   → the bot restarts during a compaction of the server's own: its summary stays hidden too, and its section is posted.
  *
  * What the unit tests cover instead: the pure filter and tracker (`streamedCompactionSummary.test.ts`, `compactOnIdle.test.ts`),
  * the module over a stub adapter incl. the idle compaction's order (`compactionInstructionGaps.test.ts`), the adapter's hints
@@ -40,7 +44,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { FakeOpenCodeServer, loadBuiltOpenCodeCompactPlugin, writeFakeOpenCodeBinary } from './openCodeE2e/fakeOpenCodeServer';
+import { FakeOpenCodeServer, loadBuiltOpenCodeCompactPlugin, writeFakeOpenCodeBinary, type FakeCompactionStep } from './openCodeE2e/fakeOpenCodeServer';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -85,7 +89,7 @@ const summaryBody = 'FAKE-SUMMARY-BODY: the refactor is half done.';
 const closingText = 'FAKE-CLOSING: next, run the suite.';
 const instructionGapsText = '1. Mistake (repeated): pushed without asking. Change: add a never-push-without-permission rule to CLAUDE.md.\n2. Mistake: skipped the lint step. Change: a lint line in the commit skill.';
 /** One more item for each compaction whose self-review must bring something the topic was not shown yet. */
-const newItems = ['parser', 'router', 'cache', 'layout', 'logger', 'worker'].map((area, index) => `${index + 3}. Mistake: broke the ${area} build. Change: a ${area} check in the commit skill.`);
+const newItems = ['parser', 'router', 'cache', 'layout', 'logger', 'worker', 'mailer', 'search', 'export', 'billing', 'calendar', 'gallery'].map((area, index) => `${index + 3}. Mistake: broke the ${area} build. Change: a ${area} check in the commit skill.`);
 const agentWorkText = 'AGENT-WORK: still reading the parser.';
 const agentMixedText = 'AGENT-MIXED: the parser is half read. ';
 const agentAfterText = 'AGENT-AFTER: back to the parser.';
@@ -237,6 +241,51 @@ async function runCompact(summary: string, messageId: string): Promise<void> {
   fakeOpenCode.setNextSummarize({ messageId, chunks: cutSummary(summary) });
   fakeTelegram.pushOperatorMessage(openCodeTopic.threadId, '/compact');
   await getCharness().waitFor('the compaction to reach the server', replyTimeoutMs, () => fakeOpenCode.listRequests('POST', `/session/${getTopicSessionId()}/summarize`).length > summarizesBefore && fakeOpenCode.pluginContexts.length > pluginRunsBefore);
+}
+
+const reasoningText = 'FAKE-REASONING: I need to follow the instructions carefully. ';
+
+/**
+ * A compaction that stops at `step` until the bot was restarted there: `restart` resolves with the bot back, and the server goes on —
+ * at once while the bot is away (`isOverWhileAway`), or once it is back and has taken the conversation up.
+ */
+function pauseCompactionAt(step: FakeCompactionStep, isOverWhileAway = false): { onStep: (step: FakeCompactionStep) => Promise<void>; restart: () => Promise<void> } {
+  let noteReached = (): void => {};
+  let letGoOn = (): void => {};
+  const reached = new Promise<void>((resolve) => { noteReached = resolve; });
+  const goOn = new Promise<void>((resolve) => { letGoOn = resolve; });
+  return {
+    onStep: async (current) => {
+      if (current !== step) return;
+      noteReached();
+      await goOn;
+    },
+    restart: async () => {
+      await reached;
+      // What was streamed so far is out before the bot goes.
+      await sleep(pastDebounceMs);
+      await getCharness().stop();
+      if (isOverWhileAway) {
+        letGoOn();
+        await getCharness().waitFor('the compaction to be over', replyTimeoutMs, () => fakeOpenCode.listCompactingSessionIds().length === 0);
+      }
+      charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+      await getCharness().waitFor('the bot to listen again', replyTimeoutMs, () => fakeOpenCode.countEventStreams() === 1);
+      letGoOn();
+    },
+  };
+}
+
+/** The agent answers a message after the compaction: the answer is a message of its own. */
+async function assertNextAnswerStandsAlone(label: string): Promise<void> {
+  const messageBefore = getNewestMessageId();
+  const answer = `ANSWER-${label}: 39`;
+  fakeTelegram.pushOperatorMessage(openCodeTopic.threadId, `QUESTION-${label}`);
+  await getCharness().waitFor('the message to reach the server', replyTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes(`QUESTION-${label}`)));
+  fakeOpenCode.emitSessionBusy(getTopicSessionId());
+  fakeOpenCode.emitAssistantText(getTopicSessionId(), `msg_answer_${label}`, answer);
+  fakeOpenCode.emitSessionIdle(getTopicSessionId());
+  await topic.waitForMessage('the answer', (message) => message.message_id > messageBefore && message.text === answer);
 }
 
 describe('The self-review section on OpenCode: built charness, fake Bot API, fake OpenCode', () => {
@@ -481,5 +530,70 @@ describe('The self-review section on OpenCode: built charness, fake Bot API, fak
     assert.equal(ownSectionMessage.text, `${enDict['compact.selfReviewHeader']}\n\n${newItems[5]}`);
     assert.deepEqual(getLatestPluginContext(), [getOpenCodeCompactPluginContext(true)], 'the plugin asks for the section in the server\'s own compaction again');
     assert.deepEqual(await fakeOpenCode.runCompactionPluginFor(fakeOpenCode.addChildSession(getTopicSessionId())), [getOpenCodeCompactPluginContext(true)], 'and the topic\'s sub-agents are asked again');
+  });
+
+  const restartCases: Array<{ name: string; step: FakeCompactionStep; isOverWhileAway?: boolean }> = [
+    { name: 'before the summary\'s first word', step: 'announced' },
+    { name: 'in the model\'s reasoning', step: 'reasoningStarted' },
+    { name: 'in the summary\'s text', step: 'textStarted' },
+    { name: 'and is away until it is over', step: 'textStarted', isOverWhileAway: true },
+  ];
+  for (const [index, { name, step, isOverWhileAway }] of restartCases.entries()) {
+    it(`summary HIDDEN, the bot restarts during a /compact ${name}: the completion line and the section, once, nothing else of it (TGC-116)`, async () => {
+      const label = `restart_${index}`;
+      const newItem = newItems[6 + index];
+      const messageBefore = getNewestMessageId();
+      const summarizesBefore = fakeOpenCode.listRequests('POST', `/session/${getTopicSessionId()}/summarize`).length;
+      const pause = pauseCompactionAt(step, isOverWhileAway);
+      fakeOpenCode.setNextSummarize({ messageId: `msg_summary_${label}`, chunks: cutSummary(buildSummary(getSectionWithNewItem(6 + index))), reasoningChunks: [reasoningText, reasoningText], onStep: pause.onStep });
+      fakeTelegram.pushOperatorMessage(openCodeTopic.threadId, '/compact');
+      await pause.restart();
+      await topic.waitForMessage('the section', (message) => message.message_id > messageBefore && message.text === `${enDict['compact.selfReviewHeader']}\n\n${newItem}`);
+      await waitForSendQueueToDrain();
+
+      const texts = listTextsAfter(messageBefore);
+      assert.equal(texts.filter((text) => text === enDict['compact.started']).length, 1);
+      assert.equal(texts.filter((text) => text === enDict['compact.done']).length, 1, JSON.stringify(texts));
+      assert.equal(texts.filter((text) => text.includes(newItem)).length, 1, 'the section once');
+      assert.ok(!texts.some((text) => text.includes(summaryBody) || text.includes(closingText) || text.includes(reasoningText.trim()) || hasMarker(text)), `nothing else of the summary: ${JSON.stringify(texts)}`);
+      assert.equal(fakeOpenCode.listRequests('POST', `/session/${getTopicSessionId()}/summarize`).length, summarizesBefore + 1, 'it is not asked for again');
+      await assertNextAnswerStandsAlone(label);
+    });
+  }
+
+  it('summary HIDDEN, the bot restarts in the summary\'s text of the server\'s own compaction: only the section is posted (TGC-116)', async () => {
+    const messageBefore = getNewestMessageId();
+    const pause = pauseCompactionAt('textStarted');
+    const compaction = fakeOpenCode.emitCompactionSummary(getTopicSessionId(), { messageId: 'msg_summary_restart_own', chunks: cutSummary(buildSummary(getSectionWithNewItem(10))), onStep: pause.onStep });
+    await pause.restart();
+    await compaction;
+    await topic.waitForMessage('the section', (message) => message.message_id > messageBefore && message.text === `${enDict['compact.selfReviewHeader']}\n\n${newItems[10]}`);
+    await waitForSendQueueToDrain();
+
+    const texts = listTextsAfter(messageBefore);
+    assert.ok(!texts.some((text) => text.includes(summaryBody) || text.includes(closingText) || hasMarker(text)), `the summary stays hidden: ${JSON.stringify(texts)}`);
+    assert.ok(!texts.includes(enDict['compact.done']), 'nobody asked for it, so its end is not told');
+    await assertNextAnswerStandsAlone('restart_own');
+  });
+
+  it('summary SHOWN, the bot restarts in the summary\'s text during a /compact: the whole summary, clean, and one completion line (TGC-116)', async () => {
+    await setSummaryVisible(true);
+    const messageBefore = getNewestMessageId();
+    const pause = pauseCompactionAt('textStarted');
+    fakeOpenCode.setNextSummarize({ messageId: 'msg_summary_restart_shown', chunks: cutSummary(buildSummary(getSectionWithNewItem(11))), onStep: pause.onStep });
+    fakeTelegram.pushOperatorMessage(openCodeTopic.threadId, '/compact');
+    await pause.restart();
+    await topic.waitForMessage('the completion line', (message) => message.message_id > messageBefore && message.text === enDict['compact.done']);
+    await topic.waitForMessage('the end of the summary', (message) => message.message_id > messageBefore && message.text.includes(closingText));
+    await waitForSendQueueToDrain();
+
+    const texts = listTextsAfter(messageBefore);
+    const summaryMessages = texts.filter((text) => text.includes(closingText));
+    assert.equal(summaryMessages.length, 1, JSON.stringify(texts));
+    assert.ok([summaryBody, enDict['compact.selfReviewHeader'], newItems[11], '1. load these skills: commit'].every((part) => summaryMessages[0].includes(part)), `whole: ${summaryMessages[0]}`);
+    assert.ok(!texts.some(hasMarker), 'no marker reaches the topic');
+    assert.equal(texts.filter((text) => text === enDict['compact.done']).length, 1);
+    await assertNextAnswerStandsAlone('restart_shown');
+    await setSummaryVisible(false);
   });
 });

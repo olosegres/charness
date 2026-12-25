@@ -11,6 +11,8 @@
  *   → summary SHOWN, `/compact`: the stream whole, with no marker, no skills block, the section in one message
  *   → `/compact_self_review off`, then on: the plugin is told, and the section is left out, then posted again
  *   → summary SHOWN, the bot restarts in the middle of a `/compact`: the completion line once, the whole summary once
+ *   → summary HIDDEN, the bot restarts in the summary's text, or is away until the `/compact` is over: the completion line and the
+ *     section once, nothing else of the summary, and the next answer a message of its own (TGC-116)
  *   → a turn fails, then `/compact` fails the same way: asked three times, its failure posted once beside the turn's
  *   → `/compact`, then `/esc` while it runs: one «stopped», and the next message is answered
  *   → `/compact` twice: the second is told that the first still runs, which ends as usual
@@ -37,7 +39,7 @@ import {
   compactionSkillsBlockEndMarker,
   compactionSkillsBlockStartMarker,
 } from '../opencodePlugin/compactionGuidance';
-import { restartCharnessWithState } from './e2e/fallbackFlowKit';
+import { restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { OpenCodeV2Flow } from './openCodeE2e/openCodeV2FlowKit';
 import type { TopicDriver } from './telegramE2e/topicDriver';
 
@@ -54,6 +56,8 @@ const sectionTexts = [
   '1. Mistake: left the user an hour with no answer. Change: «answer at once» on top of the talking section.',
   '1. Mistake: wrote test data over a real file. Change: a guard that refuses paths outside the temp folder.',
   '1. Mistake: read half of a long document. Change: the reading rule says «whole, not the first lines».',
+  '1. Mistake: answered in another language than the question. Change: the language rule moves to the first screen.',
+  '1. Mistake: ordered cloud servers twice. Change: list what already exists ahead of any purchase.',
 ];
 const skillName = 'fake-review-skill';
 const failureReason = 'FAKE-FAILURE: the provider refused this request';
@@ -122,9 +126,9 @@ function setHistoryMessage(id: string, status: string, fields: Record<string, un
   flow.fake.messages.set(sessionId, [...others, { id, type: 'compaction', status, time: { created: Date.now() }, ...fields }]);
 }
 
-/** The summary as it is written, and its end. */
-function streamSummary(summary: FlowSummary, id: string, reason: 'manual' | 'auto'): void {
-  for (const piece of cutSummary(summary)) emit('session.compaction.delta', { text: piece });
+/** The summary as it is written, from its piece `fromPiece` on, and its end. */
+function streamSummary(summary: FlowSummary, id: string, reason: 'manual' | 'auto', fromPiece = 0): void {
+  for (const piece of cutSummary(summary).slice(fromPiece)) emit('session.compaction.delta', { text: piece });
   setHistoryMessage(id, 'completed', { summary: summary.text });
   emit('session.compaction.ended', { reason, text: summary.text });
 }
@@ -322,6 +326,39 @@ describe('Compaction on OpenCode 2, end to end', () => {
     assert.equal(listCompactionCalls().length, callsBefore + 1, 'it is not asked for again');
     await setSwitch('compact_summary', false);
   });
+
+  for (const { name, isOverWhileAway } of [{ name: 'in the middle of the summary\'s text', isOverWhileAway: false }, { name: 'and is away until it is over', isOverWhileAway: true }]) {
+    it(`summary HIDDEN, the bot restarts during a /compact ${name}: the completion line and the section, once, nothing else of it (TGC-116)`, async () => {
+      const before = getNewestMessageId();
+      const callsBefore = listCompactionCalls().length;
+      const summary = takeSummary();
+      const piecesBefore = 2;
+      const id = await startSlowCompact();
+      for (const piece of cutSummary(summary).slice(0, piecesBefore)) emit('session.compaction.delta', { text: piece });
+      await flow.getCharness().stop();
+      if (isOverWhileAway) {
+        streamSummary(summary, id, 'manual', piecesBefore);
+        flow.fake.activeSessionIds.delete(sessionId);
+        emit('session.execution.succeeded');
+      }
+      flow.setCharness(await startCharnessOnInstance(flow.getLayout(), flow.fakeTelegram));
+      await flow.waitFor('the conversation to be taken up', () => flow.fake.countStreams() === 1);
+      if (!isOverWhileAway) {
+        streamSummary(summary, id, 'manual', piecesBefore);
+        await flow.endTurn(sessionId);
+      }
+      await topic.waitForMessage('the section', (message) => message.message_id > before && message.text === summary.sectionMessage);
+      await runTurn(`OC-AFTER-RESTART-${isOverWhileAway ? 'AWAY' : 'TEXT'}`);
+      await waitForSendsToDrain();
+
+      const texts = listTextsAfter(before);
+      assert.deepEqual(listCompactionLines(before), [enDict['compact.started'], enDict['compact.done']]);
+      assert.equal(texts.filter((text) => text.includes(summary.sectionText)).length, 1, 'the section once');
+      assert.ok(!texts.some((text) => text.includes(summaryBody) || text.includes(checklistLine) || hasMarker(text)), `the summary stays hidden: ${JSON.stringify(texts)}`);
+      assert.equal(texts.filter((text) => text.startsWith('Done with OC-AFTER-RESTART')).length, 1, 'the next answer is a message of its own');
+      assert.equal(listCompactionCalls().length, callsBefore + 1, 'it is not asked for again');
+    });
+  }
 
   it('/compact that fails the way the turn before it did: asked three times, posted once beside the turn\'s failure', async () => {
     const error = { type: 'provider.unknown', message: failureReason };

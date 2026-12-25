@@ -46,6 +46,7 @@ import {
   type MidTurnAnswerWatch,
 } from '../utils/midTurnAnswerWatch';
 import { checkIsOpenCodeSessionWorking, checkIsResponseHeadersTimeout, openCodeCompactionWaitPolicy, type OpenCodeCompactionOutcome, type OpenCodeCompactionWaitPolicy } from '../utils/openCodeCompactionWait';
+import { loadOpenCodeCompactionMark, saveOpenCodeCompactionMark } from '../utils/openCodeCompactionMarks';
 import { checkIsOpenCodeMessageId, createOpenCodeMessageId } from '../utils/openCodeMessageId';
 import { checkIsRecord } from '../utils/checkIsRecord';
 import {
@@ -149,6 +150,14 @@ export interface OpenCodeSession {
   promptsHeldByCompaction: Array<() => void>;
   /** The id of the summary message the bot's own compaction wrote (learned while its call was open), kept after the call returned: the last of its text may stream later. */
   botCompactionSummaryMessageId: string | null;
+  /** When the conversation was taken up; `null` for a new one, and once the message that may have been under way then is known ({@link OpenCodeAdapter.getMissedMessageRead}). */
+  resumedAtMs: number | null;
+  /** The compaction summary that was being written when the conversation was taken up: its start went past the bot, so it is posted whole once it is finished. */
+  missedSummaryMessageId: string | null;
+  /** The summary posted whole, or given up on: each is posted once ({@link OpenCodeAdapter.postWholeSummary}). */
+  wholeSummaryMessageId: string | null;
+  /** The conversation's own events that wait for a look at its history, in their order; `null` when none is under way. */
+  heldEvents: Array<() => void> | null;
   /** The message the text in {@link currentResponseText} belongs to (the `messageID` of its deltas); `null` before the first delta. Reset alongside it. */
   responseMessageId: string | null;
   /** {@link currentResponseText} holds that summary: its tails carry `isCompactionSummary`. Reset alongside it. */
@@ -581,6 +590,17 @@ function checkIsRenderableTextPart(part: OpenCodePart): part is OpenCodePart & {
   );
 }
 
+/** The prose of a stored message, its text parts joined; `''` when it has none. */
+function getOpenCodeMessageText(parts: OpenCodePart[]): string {
+  return parts.filter(checkIsRenderableTextPart).map((part) => part.text.trim()).join('\n\n');
+}
+
+/** The stored message `messageId` of a `GET /session/:id/message` payload. */
+function findOpenCodeMessageRecord(records: unknown, messageId: string): OpenCodeMessageRecord | null {
+  if (!Array.isArray(records)) return null;
+  return records.find((record: OpenCodeMessageRecord | null) => record?.info?.id === messageId) ?? null;
+}
+
 /**
  * @description Map raw `GET /session/:id/message` records to the last `limit`
  * conversational turns (oldest→newest) for the resume context block.
@@ -601,12 +621,8 @@ export function mapOpenCodeMessagesToTurns(records: unknown, limit: number): Rec
     const role = info?.role;
     if (role !== 'user' && role !== 'assistant') continue;
     if (!Array.isArray(parts)) continue;
-    const textChunks: string[] = [];
-    for (const part of parts) {
-      if (checkIsRenderableTextPart(part)) textChunks.push(part.text.trim());
-    }
-    if (textChunks.length === 0) continue;
-    turns.push({ role, text: textChunks.join('\n\n') });
+    const text = getOpenCodeMessageText(parts);
+    if (text) turns.push({ role, text });
   }
   return turns.slice(-limit);
 }
@@ -621,7 +637,8 @@ export function mapOpenCodeMessagesToTurns(records: unknown, limit: number): Rec
  * including the message whose `info.id === watermarkId`, then counts each later
  * `assistant`-role record that carries at least one non-empty text part (the
  * same renderability rule as {@link mapOpenCodeMessagesToTurns}, so the count
- * matches what a turn body would show).
+ * matches what a turn body would show). A compaction summary is no answer, and
+ * is not counted.
  *
  * `isWatermarkKnown` is `false` — and `missedCount` `0` — when the payload is
  * not an array, no `watermarkId` was given, or the id is absent from the records
@@ -644,7 +661,7 @@ export function countOpenCodeAssistantMessagesSinceId(
       if (info?.id === watermarkId) foundWatermark = true;
       continue;
     }
-    if (info?.role !== 'assistant' || !Array.isArray(parts)) continue;
+    if (info?.role !== 'assistant' || info.summary === true || !Array.isArray(parts)) continue;
     if (parts.some(checkIsRenderableTextPart)) missedCount += 1;
   }
   if (!foundWatermark) return { missedCount: 0, isWatermarkKnown: false };
@@ -695,13 +712,18 @@ export function getLatestOpenCodeCompactionSummary(records: unknown): string | n
     if (!record || typeof record !== 'object') continue;
     const { info, parts } = record as OpenCodeMessageRecord;
     if (info?.role !== 'assistant' || info.summary !== true || !Array.isArray(parts)) continue;
-    const chunks: string[] = [];
-    for (const part of parts) {
-      if (checkIsRenderableTextPart(part)) chunks.push(part.text.trim());
-    }
-    if (chunks.length > 0) summaryText = chunks.join('\n\n');
+    summaryText = getOpenCodeMessageText(parts) || summaryText;
   }
   return summaryText;
+}
+
+/** The finished summary of the compaction that started at `startedAtMs`, by a `GET /session/:id/message` payload; `null` when it holds none. */
+export function findFinishedOpenCodeCompactionSummary(records: unknown, startedAtMs: number): { messageId: string; text: string } | null {
+  if (!Array.isArray(records)) return null;
+  const summaries: OpenCodeMessageRecord[] = records.filter((record: OpenCodeMessageRecord | null) => record?.info?.role === 'assistant' && record.info.summary === true);
+  const { info, parts } = summaries.at(-1) ?? {};
+  if (!info?.id || !info.finish || info.error || (info.time?.created ?? 0) < startedAtMs) return null;
+  return { messageId: info.id, text: Array.isArray(parts) ? getOpenCodeMessageText(parts) : '' };
 }
 
 /**
@@ -2104,6 +2126,10 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
           botCompactionOutcome: null,
           promptsHeldByCompaction: [],
           botCompactionSummaryMessageId: null,
+          resumedAtMs: null,
+          missedSummaryMessageId: null,
+          wholeSummaryMessageId: null,
+          heldEvents: null,
           responseMessageId: null,
           isResponseCompactionSummary: false,
           childResponseText: '',
@@ -3426,21 +3452,30 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // compaction prompt (F2/S6) — only send it when non-empty so an ordinary
     // `/compact` stays byte-identical to before.
     const trimmedInstruction = instruction?.trim();
-    // While the call is open the summary message the server announces is this call's (see `handleMessageUpdate`): the bot
-    // reads its section itself after the call, so its streamed tails are marked as the bot's.
-    session.isBotCompactionInFlight = true;
-    session.botCompactionOutcome = null;
+    const startedAtMs = Date.now();
     // One left from before is this one's now: done with it, or removed with it.
     this.sessionIdsWithPendingCompaction.delete(session.sessionId);
+    saveOpenCodeCompactionMark(key, { sessionId: session.sessionId, startedAtMs });
+    console.log(`[OpenCode] Compacting session ${session.sessionId} with ${modelRef.providerID}/${modelRef.modelID}`);
+    return this.followBotCompaction(session, () => this.waitForBotCompaction(session, startedAtMs, {
+      providerID: modelRef.providerID,
+      modelID: modelRef.modelID,
+      ...(trimmedInstruction ? { instruction: trimmedInstruction } : {}),
+    }));
+  }
+
+  /** OpenCode sessions a compaction of the bot is followed on: a server restart takes the conversation up again under that wait. */
+  private readonly sessionIdsBeingCompacted = new Set<string>();
+
+  /** The bot's compaction from its start, or from where the bot takes it up, to its end; `waitForEnd` rejects with the reason when it failed. */
+  private async followBotCompaction(session: OpenCodeSession, waitForEnd: () => Promise<void>): Promise<CompactionResult> {
+    // While it is open the summary message the server announces is this compaction's (see `handleMessageUpdate`): the bot
+    // reads its section itself after it, so its streamed tails are marked as the bot's.
+    session.isBotCompactionInFlight = true;
+    session.botCompactionOutcome = null;
+    this.sessionIdsBeingCompacted.add(session.sessionId);
     try {
-      await this.waitForBotCompaction(session, {
-        providerID: modelRef.providerID,
-        modelID: modelRef.modelID,
-        ...(trimmedInstruction ? { instruction: trimmedInstruction } : {}),
-      });
-      console.log(
-        `[OpenCode] Compacting session ${session.sessionId} with ${modelRef.providerID}/${modelRef.modelID}`,
-      );
+      await waitForEnd();
       // With no word on how it ended, a mark set meanwhile stays: the next prompt looks at the history.
       if (session.botCompactionOutcome !== null) this.sessionIdsWithPendingCompaction.delete(session.sessionId);
       // Counts are always `null` here: `/summarize` reports none, so the bot's
@@ -3455,11 +3490,91 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       return { ok: false, error: t('compact.failed', { reason }) };
     } finally {
       session.isBotCompactionInFlight = false;
+      this.sessionIdsBeingCompacted.delete(session.sessionId);
+      // The topic may have a compaction of another conversation under way by now.
+      if (loadOpenCodeCompactionMark(session.key)?.sessionId === session.sessionId) saveOpenCodeCompactionMark(session.key, null);
       const heldPrompts = session.promptsHeldByCompaction.splice(0);
       if (this.checkIsConversationHeld(session)) {
         for (const postPrompt of heldPrompts) postPrompt();
       }
     }
+  }
+
+  /** The conversation is taken up and a compaction the bot asked for before its restart has not been told to be over: follow it to its end, which the bot tells. */
+  private takeUpBotCompaction(session: OpenCodeSession): void {
+    const mark = loadOpenCodeCompactionMark(session.key);
+    if (mark === null || this.sessionIdsBeingCompacted.has(mark.sessionId)) return;
+    if (mark.sessionId !== session.sessionId) {
+      saveOpenCodeCompactionMark(session.key, null);
+      return;
+    }
+    console.log(`[OpenCode] the compaction of ${session.sessionId} asked for before the restart is followed on`);
+    this.emit('compactionRecovered', session.key, this.followBotCompaction(session, () => this.waitForTakenUpCompaction(session, mark.startedAtMs)));
+  }
+
+  /**
+   * @description {@link waitForBotCompaction} for a compaction whose call died with the bot's last run. It may be over: the history tells. Else
+   * the event stream does, as long as the server works on it. Until the server says so, prompts are held ({@link checkIsBotCompactionEnding}):
+   * one posted over a request nobody works on would run it.
+   */
+  private async waitForTakenUpCompaction(session: OpenCodeSession, startedAtMs: number): Promise<void> {
+    // The server first: one that is done by then has its summary in the history read after it. No answer counts as working, as in the watch.
+    const sessionStatus = await this.apiRequest<unknown>('GET', buildDirectoryScopedPath('/session/status', session.workDir)).catch(() => null);
+    const state = await this.readTakenUpCompaction(session, startedAtMs);
+    if (state === 'done') return;
+    if (state === 'unfinished' && session.botCompactionOutcome === null && !checkIsOpenCodeSessionWorking(sessionStatus, session.sessionId)) {
+      session.botCompactionOutcome = { isCompleted: false, reason: unfinishedCompactionReason };
+    }
+    this.sessionIdsWithPendingCompaction.delete(session.sessionId);
+    const waitEnd = new AbortController();
+    try {
+      await Promise.race([this.watchBotCompaction(session, waitEnd.signal), this.waitForCompactionOutcome(session, waitEnd.signal)]);
+    } catch (e) {
+      // Its end may have fallen between the look at the history and the first event the bot heard.
+      if (await this.readTakenUpCompaction(session, startedAtMs) === 'done') return;
+      throw e;
+    } finally {
+      waitEnd.abort();
+    }
+    if (session.botCompactionOutcome?.isCompleted === false) throw new Error(session.botCompactionOutcome.reason);
+  }
+
+  /** What the history says of the compaction, `null` when it cannot be read: a summary that is done is posted, a failure is thrown. */
+  private async readTakenUpCompaction(session: OpenCodeSession, startedAtMs: number): Promise<'done' | 'unfinished' | null> {
+    const records = await this.readSessionMessages(session);
+    if (!this.checkIsConversationHeld(session)) throw new Error(closedConversationReason);
+    if (records === null) return null;
+    const failure = getOpenCodeCompactionFailure(records, startedAtMs);
+    if (failure !== null) {
+      session.botCompactionOutcome = { isCompleted: false, reason: failure };
+      throw new Error(failure);
+    }
+    const summary = findFinishedOpenCodeCompactionSummary(records, startedAtMs);
+    if (summary === null) return 'unfinished';
+    session.botCompactionOutcome = { isCompleted: true };
+    session.botCompactionSummaryMessageId = summary.messageId;
+    // One announced since the bot is back was heard from its first word.
+    const isHeard = session.compactionSummaryMessageId === summary.messageId && session.missedSummaryMessageId !== summary.messageId;
+    if (!isHeard) this.postWholeSummary(session, summary.messageId, summary.text);
+    return 'done';
+  }
+
+  /** Until the event stream said how the bot's compaction ended: sooner than the next look of {@link watchBotCompaction}. */
+  private async waitForCompactionOutcome(session: OpenCodeSession, signal: AbortSignal): Promise<void> {
+    while (session.botCompactionOutcome === null) await sleep(this.compactionWaitPolicy.outcomeEventGraceMs, signal);
+  }
+
+  /** Hand the bot a summary whose text it did not hear, or not all of it, in one piece; the topic's settings say what of it is shown. */
+  private postWholeSummary(session: OpenCodeSession, messageId: string, text: string): void {
+    if (session.wholeSummaryMessageId === messageId) return;
+    session.wholeSummaryMessageId = messageId;
+    if (!text) return;
+    this.emit('output', session.key, text, {
+      isContinuation: false,
+      isCompactionSummary: true,
+      compactionSummaryMessageId: messageId,
+      isBotIssuedCompaction: messageId === session.botCompactionSummaryMessageId,
+    });
   }
 
   /** OpenCode sessions whose history may still hold the request of a compaction that did not succeed ({@link removePendingCompaction}). */
@@ -3502,8 +3617,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * failed — an answered call is no proof of success, OpenCode answers `true` for a failed, an interrupted or a never started one too. So it
    * does for one a stop aborted, whose events reach nobody any more: a conversation the topic has left has no compaction to report.
    */
-  private async waitForBotCompaction(session: OpenCodeSession, body: Record<string, unknown>): Promise<void> {
-    const startedAtMs = Date.now();
+  private async waitForBotCompaction(session: OpenCodeSession, startedAtMs: number, body: Record<string, unknown>): Promise<void> {
     const waitEnd = new AbortController();
     const watch = this.watchBotCompaction(session, waitEnd.signal);
     const call = this.apiRequest(
@@ -3694,7 +3808,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // Only trust the watermark id when it was taken against THIS session.
     const watermarkId = watermark?.sessionId === sessionId ? watermark.opencodeMessageId : undefined;
     const { missedCount, isWatermarkKnown } = countOpenCodeAssistantMessagesSinceId(records, watermarkId);
-    const turns = mapOpenCodeMessagesToTurns(records, resumeContextTurnLimit);
+    // A compaction summary is shown, or kept hidden, as the topic's setting says: never here.
+    const answers = Array.isArray(records) ? records.filter((record: OpenCodeMessageRecord | null) => record?.info?.summary !== true) : records;
+    const turns = mapOpenCodeMessagesToTurns(answers, resumeContextTurnLimit);
     const isActive = checkIsOpenCodeTurnInFlight(records);
     // Head watermark = the latest assistant message id, scoped to THIS session.
     // Omitted when none resolvable (head unknown → no idempotent advance).
@@ -3805,6 +3921,10 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         botCompactionOutcome: null,
         promptsHeldByCompaction: [],
         botCompactionSummaryMessageId: null,
+        resumedAtMs: Date.now(),
+        missedSummaryMessageId: null,
+        wholeSummaryMessageId: null,
+        heldEvents: null,
         responseMessageId: null,
         isResponseCompactionSummary: false,
         childResponseText: '',
@@ -3863,6 +3983,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       // for tens of seconds; the topic must not wait on it for the reattach
       // notice. Session + SSE are live here.
       this.emit('started', key);
+      this.takeUpBotCompaction(session);
 
       // History is only a fallback for context that predates this attachment.
       // It must not hold up the resumed session's ready signal or post a recap.
@@ -4903,6 +5024,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     if (session && isSubagentEvent) {
       appendDiagLog(`sse route-descendant ${eventType} es=${eventSessionId} -> ${session.sessionId}`);
     }
+    if (session?.isActive && !isSubagentEvent && this.holdEvent(session, event, directory)) return;
 
     switch (eventType) {
       case 'message.part.updated':
@@ -4955,6 +5077,68 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         }
         break;
     }
+  }
+
+  /**
+   * @description Whether an event of the conversation itself waits for a look at its history: one that needs the look starts it, and those
+   * after it wait too, so they are told in their order.
+   */
+  private holdEvent(session: OpenCodeSession, event: OpenCodeSseEvent, directory: string | undefined): boolean {
+    const dispatch = (): void => this.dispatchSseEvent(session.key, event, directory);
+    if (session.heldEvents !== null) {
+      session.heldEvents.push(dispatch);
+      return true;
+    }
+    const readMissed = this.getMissedMessageRead(session, event);
+    if (readMissed === null) return false;
+    const heldEvents = [dispatch];
+    session.heldEvents = heldEvents;
+    void this.readSessionMessages(session).then((records) => {
+      session.heldEvents = null;
+      if (this.sessions.get(keyToString(session.key)) !== session) return;
+      readMissed(records);
+      for (const dispatchHeld of heldEvents) dispatchHeld();
+    });
+    return true;
+  }
+
+  /**
+   * @description What the bot has to read of a message that was under way when it took the conversation up: OpenCode announces a message, and
+   * the kind of each part, once, before the text. `null`: nothing for this event. Two looks at most:
+   *  - at the first piece of a message nobody announced: whether it is a compaction summary, and which of its parts are the model's reasoning;
+   *  - at the end of such a summary: its text, to be posted whole ({@link postWholeSummary}).
+   */
+  private getMissedMessageRead(session: OpenCodeSession, event: OpenCodeSseEvent): ((records: unknown) => void) | null {
+    const info = event.type === 'message.updated' ? (event.properties.info as OpenCodeMessageInfo | undefined) : undefined;
+    if (info?.role === 'assistant' && info.id && session.resumedAtMs !== null) {
+      const isUnderWaySinceBefore = info.time?.created !== undefined && info.time.created < session.resumedAtMs;
+      if (!isUnderWaySinceBefore) session.resumedAtMs = null;
+      else if (info.summary === true) this.noteMissedSummary(session, info.id);
+    }
+    const missedSummaryId = session.missedSummaryMessageId;
+    const isSummaryOver = event.type === 'session.compacted' || (info?.id === missedSummaryId && Boolean(info?.finish) && !info?.error);
+    if (missedSummaryId !== null && isSummaryOver && session.wholeSummaryMessageId !== missedSummaryId) {
+      return (records) => this.postWholeSummary(session, missedSummaryId, getOpenCodeMessageText(findOpenCodeMessageRecord(records, missedSummaryId)?.parts ?? []));
+    }
+    if (session.resumedAtMs === null || (event.type !== 'message.part.updated' && event.type !== 'message.part.delta')) return null;
+    const messageId = (event.properties.messageID as string | undefined) || (event.properties.part as OpenCodePart | undefined)?.messageID;
+    if (!messageId || session.seenUserMessageIds.has(messageId)) return null;
+    return (records) => {
+      session.resumedAtMs = null;
+      const record = findOpenCodeMessageRecord(records, messageId);
+      for (const part of record?.parts ?? []) {
+        if (part.id && part.type) session.partTypes.set(part.id, part.type);
+      }
+      // The history did not tell: while the bot's compaction runs, what is written is its summary.
+      if (record ? record.info?.summary === true : session.isBotCompactionInFlight) this.noteMissedSummary(session, messageId);
+    };
+  }
+
+  private noteMissedSummary(session: OpenCodeSession, messageId: string): void {
+    session.resumedAtMs = null;
+    session.missedSummaryMessageId = messageId;
+    session.compactionSummaryMessageId = messageId;
+    if (session.isBotCompactionInFlight) session.botCompactionSummaryMessageId = messageId;
   }
 
   private getSessionIdFromEvent(event: OpenCodeSseEvent): string | null {
@@ -5166,6 +5350,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const field = properties.field as string | undefined;
     const partId = (properties.partID as string) || part?.id;
     const messageId = (properties.messageID as string | undefined) || part?.messageID;
+    if (messageId !== undefined && !isSubagent && messageId === session.missedSummaryMessageId) return;
 
     // Track part type from message.part.updated events (full part object)
     if (part?.type && partId) {

@@ -52,6 +52,13 @@ describe('countOpenCodeAssistantMessagesSinceId', () => {
     assert.deepEqual(result, { missedCount: 1, isWatermarkKnown: true });
   });
 
+  it('a compaction summary is no missed answer, and can be the watermark (TGC-116)', () => {
+    const summary = { info: { id: 'm7', role: 'assistant', summary: true }, parts: [{ type: 'text', text: 'the summary' }] };
+    const answer = { info: { id: 'm8', role: 'assistant' }, parts: [{ type: 'text', text: 'missed answer 3' }] };
+    assert.deepEqual(countOpenCodeAssistantMessagesSinceId([...records, summary], 'm6'), { missedCount: 0, isWatermarkKnown: true });
+    assert.deepEqual(countOpenCodeAssistantMessagesSinceId([...records, summary, answer], 'm7'), { missedCount: 1, isWatermarkKnown: true });
+  });
+
   it('is watermark-unknown when the id is absent from the records (pruned / wrong session)', () => {
     const result = countOpenCodeAssistantMessagesSinceId(records, 'does-not-exist');
     assert.deepEqual(result, { missedCount: 0, isWatermarkKnown: false });

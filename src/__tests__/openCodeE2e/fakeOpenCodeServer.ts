@@ -107,6 +107,18 @@ export interface FakeOpenCodeSession {
   title: string | null;
 }
 
+/** A moment of a compaction: the summary message stored and announced; the first of its reasoning, or of its text, streamed; all written, not finished. */
+export type FakeCompactionStep = 'announced' | 'reasoningStarted' | 'textStarted' | 'written';
+
+/** A compaction summary as the server stores it: there from its announcement on, its text only once it is finished. */
+interface StoredSummary {
+  messageId: string;
+  text: string;
+  createdAt: number;
+  hasReasoning: boolean;
+  isFinished: boolean;
+}
+
 /** A compaction summary the fake plays out: the assistant message the server stores with `summary: true` and the text streamed into it. */
 export interface FakeCompactionSummary {
   messageId: string;
@@ -114,6 +126,10 @@ export interface FakeCompactionSummary {
   chunks: readonly string[];
   /** Milliseconds between two pieces: longer than the bot's output debounce (500 ms), so each piece reaches it as its own tail. */
   chunkGapMs?: number;
+  /** What the model thinks before it writes: a reasoning part of the same message, streamed ahead of the text. */
+  reasoningChunks?: readonly string[];
+  /** Awaited at each {@link FakeCompactionStep}: a flow restarts the bot there, and the server goes on when it is let. */
+  onStep?: (step: FakeCompactionStep) => Promise<void>;
 }
 
 /** What the fake waits between the pieces of a summary unless a flow says otherwise: past the adapter's 500 ms debounce. */
@@ -295,7 +311,7 @@ export class FakeOpenCodeServer {
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private sessionCounter = 0;
   /** The compaction summaries each session's server stored, oldest first: what `GET /session/:id/message` adds after the prompts. */
-  private readonly storedSummaries = new Map<string, Array<{ messageId: string; text: string }>>();
+  private readonly storedSummaries = new Map<string, StoredSummary[]>();
   /** Per session, the newest user message a prompt stored: what a step that begins now reads. */
   private readonly newestUserMessageIds = new Map<string, string>();
   /**
@@ -498,13 +514,24 @@ export class FakeOpenCodeServer {
     const gapMs = summary.chunkGapMs ?? defaultSummaryChunkGapMs;
     this.runningTurns.add(sessionId);
     this.broadcast({ type: 'session.status', properties: { sessionID: sessionId, status: { type: 'busy' } } }, session.directory);
-    const info = { id: summary.messageId, sessionID: sessionId, role: 'assistant', summary: true, time: { created: Date.now() } };
+    const stored: StoredSummary = { messageId: summary.messageId, text: '', createdAt: Date.now(), hasReasoning: summary.reasoningChunks !== undefined, isFinished: false };
+    this.storedSummaries.set(sessionId, [...(this.storedSummaries.get(sessionId) ?? []), stored]);
+    const info = { id: summary.messageId, sessionID: sessionId, role: 'assistant', summary: true, time: { created: stored.createdAt } };
     this.broadcast({ type: 'message.updated', properties: { info } }, session.directory);
-    for (const [index, chunk] of summary.chunks.entries()) {
-      this.broadcast({ type: 'message.part.delta', properties: { sessionID: sessionId, messageID: summary.messageId, partID: `${summary.messageId}_text`, field: 'text', delta: chunk } }, session.directory);
-      if (index < summary.chunks.length - 1) await new Promise<void>((resolve) => setTimeout(resolve, gapMs));
-    }
-    this.storedSummaries.set(sessionId, [...(this.storedSummaries.get(sessionId) ?? []), { messageId: summary.messageId, text: summary.chunks.join('') }]);
+    await summary.onStep?.('announced');
+    const streamPart = async (partType: 'reasoning' | 'text', chunks: readonly string[], startedStep: FakeCompactionStep): Promise<void> => {
+      const partId = `${summary.messageId}_${partType}`;
+      if (partType === 'reasoning') this.broadcast({ type: 'message.part.updated', properties: { part: { id: partId, messageID: summary.messageId, sessionID: sessionId, type: partType } } }, session.directory);
+      for (const [index, chunk] of chunks.entries()) {
+        this.broadcast({ type: 'message.part.delta', properties: { sessionID: sessionId, messageID: summary.messageId, partID: partId, field: 'text', delta: chunk } }, session.directory);
+        if (index === 0) await summary.onStep?.(startedStep);
+        if (index < chunks.length - 1) await new Promise<void>((resolve) => setTimeout(resolve, gapMs));
+      }
+    };
+    await streamPart('reasoning', summary.reasoningChunks ?? [], 'reasoningStarted');
+    await streamPart('text', summary.chunks, 'textStarted');
+    await summary.onStep?.('written');
+    Object.assign(stored, { text: summary.chunks.join(''), isFinished: true });
     this.pushStoredMessage(sessionId, { info: { id: summary.messageId, sessionID: sessionId, role: 'assistant', summary: true, finish: 'stop', parentID: compactionUserId }, parts: [{ type: 'text', text: summary.chunks.join('') }] });
     await new Promise<void>((resolve) => setTimeout(resolve, gapMs));
     if (!options.isFinishDropped) this.broadcast({ type: 'message.updated', properties: { info: { ...info, finish: 'stop' } } }, session.directory);
@@ -766,7 +793,7 @@ export class FakeOpenCodeServer {
     if (method === 'POST' && record.path === '/mcp') return reply(this.registerMcp(record));
     if (method === 'GET' && record.path === '/question') return reply(this.servedQuestions);
     if (method === 'GET' && record.path === '/skill') return reply(this.options.skills ?? []);
-    if (method === 'GET' && record.path === '/session/status') return reply({});
+    if (method === 'GET' && record.path === '/session/status') return reply(Object.fromEntries(this.listCompactingSessionIds().map((id) => [id, { type: 'busy' }])));
     if (method === 'GET' && record.path === '/session') return reply([...this.sessions.values()].filter((session) => session.directory === record.directory).map(toApiSession));
     if (method === 'POST' && record.path === '/session') return reply(toApiSession(this.createSession(record)));
     if (method === 'POST' && record.path === '/instance/dispose') return reply(true);
@@ -804,6 +831,11 @@ export class FakeOpenCodeServer {
     this.unhandled.push(record);
     response.writeHead(notFoundStatus, { 'content-type': jsonContentType });
     response.end(JSON.stringify({ error: `the fake OpenCode does not model ${method} ${record.path}` }));
+  }
+
+  /** How many clients listen to the event stream now. */
+  countEventStreams(): number {
+    return this.eventStreams.size;
   }
 
   private openEventStream(response: http.ServerResponse): void {
@@ -919,14 +951,24 @@ export class FakeOpenCodeServer {
    * What `GET /session/:id/message` returns: the prompts the bot sent into the session, as stored user messages, then the
    * compaction summaries — or, once a flow recorded a skill call in the session, its whole history in the order it happened.
    */
-  private buildStoredMessages(session: FakeOpenCodeSession): Array<{ info: { id: string; role: 'user' | 'assistant'; summary?: true }; parts: Array<{ type: string; text?: string }> }> {
+  private buildStoredMessages(session: FakeOpenCodeSession): Array<{ info: { id: string; role: 'user' | 'assistant'; summary?: true; time?: { created: number }; finish?: string }; parts: Array<{ type: string; text?: string }> }> {
     if (this.sessionsWithSkillCalls.has(session.id)) return this.timelines.get(session.id) ?? [];
     const prompts = this.prompts
       .filter((prompt) => prompt.sessionId === session.id)
       .map((prompt, index) => ({ info: { id: `msg_${session.id}_${index}`, role: 'user' as const }, parts: [{ type: 'text' as const, text: prompt.text }] }));
-    const summaries = (this.storedSummaries.get(session.id) ?? [])
-      .map((summary) => ({ info: { id: summary.messageId, role: 'assistant' as const, summary: true as const }, parts: [{ type: 'text' as const, text: summary.text }] }));
+    const summaries = (this.storedSummaries.get(session.id) ?? []).flatMap(({ messageId, text, createdAt, hasReasoning, isFinished }) => [
+      { info: { id: `${messageId}_compaction`, role: 'user' as const }, parts: [{ id: `${messageId}_request`, type: 'compaction' }] },
+      {
+        info: { id: messageId, role: 'assistant' as const, summary: true as const, time: { created: createdAt }, ...(isFinished ? { finish: 'stop' } : {}) },
+        parts: [...(hasReasoning ? [{ id: `${messageId}_reasoning`, type: 'reasoning', text: '' }] : []), { id: `${messageId}_text`, type: 'text', text }],
+      },
+    ]);
     return [...prompts, ...summaries];
+  }
+
+  /** The sessions with a compaction under way: what `GET /session/status` lists as busy (the fake keeps no other turn's status there). */
+  listCompactingSessionIds(): string[] {
+    return [...this.storedSummaries].filter(([, summaries]) => summaries.some((summary) => !summary.isFinished)).map(([sessionId]) => sessionId);
   }
 
   private recordPrompt(session: FakeOpenCodeSession, body: PromptBody | null): void {

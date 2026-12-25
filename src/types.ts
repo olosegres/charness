@@ -799,7 +799,7 @@ export interface AgentRuntimeInfo {
  * the adapter), same convention as {@link AgentAdapter.renameSession}'s string.
  *
  * `isPostponed`: the backend's server is gone and the topic was told so. The compaction is kept, and its end comes as
- * `compactionRecovered` once the conversation is taken up again (OpenCode 2), so the bot posts nothing of it now.
+ * `compactionRecovered` once the conversation is taken up again (only OpenCode 2 puts one off), so the bot posts nothing of it now.
  */
 export type CompactionResult =
   | { ok: true; preTokens: number | null; postTokens: number | null }
@@ -938,7 +938,7 @@ export interface WebSearchConsentRecord {
  * - 'midTurnAnswerMissing' (key: SessionKey) — a turn that took a person's message in mid-turn ended normally with no delivered answer after it (no successful call of the bot's send tools or `answer_request`; the agent's plain text does not count; json-stream, OpenCode); the bot writes one reminder (`utils/midTurnAnswerWatch.ts`)
  * - 'turnEnded' (key: SessionKey, event: TurnEndedEvent) — a turn's terminal `result` was processed (json-stream); the per-turn lifecycle stops the process on it (L5); the event says whether input is still on its way (the next turn's)
  * - 'contextCompacted' (key: SessionKey, trigger: string | null) — a compaction COMPLETED (json-stream): one the bot issued, or the CLI's own overflow compaction; the conversation's context was replaced by a summary (Jira prompt context C6)
- * - 'compactionRecovered' (key: SessionKey, outcome: Promise<CompactionResult>) — a `compactContext` asked for before the bot restarted, or put off as the server was gone, is taken up again (OpenCode 2): nobody waits on that call any more, so the bot tells the topic how it ends
+ * - 'compactionRecovered' (key: SessionKey, outcome: Promise<CompactionResult>) — a `compactContext` asked for before the bot restarted, or put off as the server was gone, is taken up again (OpenCode; put off only by OpenCode 2): nobody waits on that call any more, so the bot tells the topic how it ends
  * - 'skillsGivenTwice' (key: SessionKey, skills: SkillGivenTwice[]) — a compaction gave the agent the full text of these skills twice (the backend's own copy beside the bot's restore; `utils/skillsGivenTwice.ts`): json-stream reads it from the transcript a moment after the compaction, OpenCode from the bot plugin's note at the turn's end; told once per compaction
  * - 'conversationLost' (key: SessionKey)          — a live re-spawn (an account, model or effort change; json-stream) found the conversation's transcript gone and began a NEW conversation under the same id; the bot tells the topic and resets what the conversation was told
  * - 'messagesLost' (key: SessionKey, texts: string[]) — the conversation left the topic with these messages of a person unread, as they were sent: the server no longer has it, or another topic picked it (OpenCode 2); or an interrupt stopped them before they were posted (OpenCode 1); the bot closes their requests and tells the topic
