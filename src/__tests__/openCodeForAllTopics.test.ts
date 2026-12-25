@@ -45,6 +45,14 @@ interface World {
   /** Topics whose limit covers General's pick: they keep waiting. */
   limitCovers: Set<string>;
   refusals: Map<string, string>;
+  /** Topics whose agent turns out to be in a turn when the move would be made. */
+  busyAtMove: Set<string>;
+  /** Runs while a move looks its account's models up, ahead of the move itself. */
+  duringLookup: ((key: SessionKey) => Promise<void>) | null;
+  /** Runs while a topic's agent is asked for its model. */
+  duringModelRead: ((key: SessionKey) => Promise<void>) | null;
+  /** Topics whose agent cannot say which model it runs. */
+  unreadableModels: Set<string>;
   moves: Array<{ topic: string; choice: OpenCodeChoice }>;
   limitMoves: Array<{ topic: string; choice: OpenCodeChoice }>;
   notMoved: Array<{ topic: string; reason: string }>;
@@ -76,17 +84,22 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
       checkHasOpenCodeConversation: (key) => world.onOpenCode.has(keyToString(key)) && world.conversations.has(keyToString(key)),
       checkRunsOpenCode: (key) => world.onOpenCode.has(keyToString(key)),
       checkIsWorking: (key) => world.working.has(keyToString(key)),
-      readRunningModel: async () => 'openai/server-default',
+      readRunningModel: async (key) => {
+        await world.duringModelRead?.(key);
+        return world.unreadableModels.has(keyToString(key)) ? null : 'openai/server-default';
+      },
       checkIsWaitingForLimit: (key) => world.waitingForLimit.has(keyToString(key)),
       checkIsWaitingClearOf: async (key) => world.waitingForLimit.has(keyToString(key)) && !world.limitCovers.has(keyToString(key)),
       moveWaiting: async (key, choice) => { world.limitMoves.push({ topic: keyToString(key), choice }); },
       moveSession: async (key, choice) => {
         const refusal = world.refusals.get(keyToString(key)) ?? null;
-        if (refusal !== null) return refusal;
+        await world.duringLookup?.(key);
+        if (refusal !== null) return { status: 'refused', reason: refusal };
+        if (world.busyAtMove.has(keyToString(key))) return { status: 'busy' };
         world.moves.push({ topic: keyToString(key), choice });
         if (choice.model !== undefined) world.models.set(keyToString(key), choice.model);
         await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: choice.account });
-        return null;
+        return { status: 'moved' };
       },
       runInTransition: (_key, move) => move(),
       tellNotMoved: async (key, _choice, reason) => { world.notMoved.push({ topic: keyToString(key), reason }); },
@@ -108,7 +121,7 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
     store = await openStore();
     world = {
       models: new Map(), conversations: new Set(), onOpenCode: new Set(), working: new Set(), waitingForLimit: new Set(),
-      limitCovers: new Set(), refusals: new Map(), moves: [], limitMoves: [], notMoved: [],
+      limitCovers: new Set(), refusals: new Map(), busyAtMove: new Set(), duringLookup: null, duringModelRead: null, unreadableModels: new Set(), moves: [], limitMoves: [], notMoved: [],
     };
   });
 
@@ -152,6 +165,82 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
     await store.flush();
     store = await openStore();
     assert.equal(createModule().checkIsMoveDue(idle), false);
+  });
+
+  it('a move that finds the agent working again leaves the topic owed, quietly, and is made with the first message after that turn', async () => {
+    await addOpenCodeTopic(idle, 'openai/gpt-5');
+    const module = createModule();
+    await module.pickForAllTopics(generalTopic, firstPick);
+    world.busyAtMove.add(keyToString(idle));
+    await module.moveOwedTopic(idle);
+    assert.deepEqual(world.moves, []);
+    assert.deepEqual(world.notMoved, []);
+    assert.equal(store.checkIsOpenCodeOwed(idle), true, 'the topic is not left on the old account for good');
+
+    world.busyAtMove.clear();
+    await module.moveOwedTopic(idle);
+    assert.deepEqual(world.moves, [{ topic: keyToString(idle), choice: firstPick }]);
+    assert.equal(module.checkIsMoveDue(idle), false);
+  });
+
+  it('a message that comes while the new account\'s models are looked up still finds the move due, so it is not written to the old account', async () => {
+    await addOpenCodeTopic(idle, 'openai/gpt-5');
+    const module = createModule();
+    await module.pickForAllTopics(generalTopic, firstPick);
+    const seenDuringLookup: boolean[] = [];
+    world.duringLookup = async (key) => { seenDuringLookup.push(module.checkIsMoveDue(key)); };
+    await module.moveOwedTopic(idle);
+    assert.deepEqual(seenDuringLookup, [true]);
+    assert.equal(module.checkIsMoveDue(idle), false, 'the move is made');
+  });
+
+  it('General changing again while a topic moves takes the topic on to the last pick; a refusal of the earlier pick is not told', async () => {
+    await addOpenCodeTopic(idle, 'openai/gpt-5');
+    await addOpenCodeTopic(stuck, 'openai/gpt-5');
+    const module = createModule();
+    for (const key of [idle, stuck]) {
+      await module.pickForAllTopics(generalTopic, firstPick);
+      world.moves = [];
+      if (key === stuck) world.refusals.set(keyToString(stuck), 'the account is signed out');
+      world.duringLookup = async () => {
+        world.duringLookup = null;
+        world.refusals.clear();
+        await module.pickForAllTopics(generalTopic, secondPick);
+      };
+      await module.moveOwedTopic(key);
+      assert.deepEqual(world.moves.at(-1), { topic: keyToString(key), choice: secondPick });
+      assert.equal(store.checkIsOpenCodeOwed(key), false);
+    }
+    assert.deepEqual(world.notMoved, []);
+  });
+
+  it('an owed topic whose model could not be read stays on the account it runs on until it moves', async () => {
+    await addOpenCodeTopic(serverDefault, null);
+    world.unreadableModels.add(keyToString(serverDefault));
+    const module = createModule();
+    await module.pickForAllTopics(generalTopic, firstPick);
+    assert.equal(store.checkIsOpenCodeOwed(serverDefault), true);
+    assert.equal(module.getAccountId(serverDefault), undefined, 'its conversation still lives on the store login');
+    assert.equal(module.getInheritedModel(serverDefault), null);
+    await module.adoptInherited(serverDefault);
+    assert.equal(store.getAgent(serverDefault)?.openCodeProfileId, undefined);
+
+    await module.moveOwedTopic(serverDefault);
+    assert.equal(module.getAccountId(serverDefault), 'second');
+  });
+
+  it('a topic that starts its first OpenCode conversation while General\'s pick is worked through takes the new value', async () => {
+    await addOpenCodeTopic(serverDefault, null);
+    const module = createModule();
+    await store.setOpenCodeForAllTopics(generalTopic, firstPick, []);
+    world.duringModelRead = async () => {
+      await module.adoptInherited(onClaude);
+      world.onOpenCode.add(keyToString(onClaude));
+      world.conversations.add(keyToString(onClaude));
+    };
+    await module.pickForAllTopics(generalTopic, secondPick);
+    assert.equal(world.models.get(keyToString(onClaude)), 'openai/gpt-5.5-mini');
+    assert.equal(module.getAccountId(onClaude), undefined);
   });
 
   it('a topic that does not run OpenCode drops its record, and takes the last pick, account and model, when it next does', async () => {

@@ -11,7 +11,8 @@
  *         with `Failed to authorize: State mismatch`;
  *     the login written is an `oauth` record whose token is a JWT carrying an email and a ChatGPT plan ({@link getFakeChatGptEmail}),
  *     already expired — the bot's usage poller then never sends it anywhere (nothing leaves the machine);
- *   • `models` — the models of the providers the folder's `auth.json` signs in (none while it carries {@link fakeNoModelsFileName});
+ *   • `models` — the models of the providers the folder's `auth.json` signs in (none while it carries {@link fakeNoModelsFileName};
+ *     while it carries {@link fakeModelsHoldFileName} the list waits, and {@link fakeModelsHeldFileName} says a list is waiting);
  *   • `serve --port <n>` — a named login's own server: a relay to the flow's {@link FakeOpenCodeServer} that logs every prompt with the
  *     login it came through (`opencode-account-routes.jsonl`: the folder's name, `store` for none);
  *   • `db path`, `--version`.
@@ -31,6 +32,10 @@ export const fakeOpenCodeAuthLoginLog = 'opencode-auth-logins.jsonl';
 export const fakeSignInHoldFileName = 'hold-sign-in';
 /** While a login folder's `opencode/` holds this file, `opencode models` lists nothing for it. */
 export const fakeNoModelsFileName = 'no-models';
+/** While a login folder's `opencode/` holds this file, `opencode models` waits before it lists anything for it. */
+export const fakeModelsHoldFileName = 'hold-models';
+/** Written beside {@link fakeModelsHoldFileName} by the `opencode models` that waits. */
+export const fakeModelsHeldFileName = 'models-held';
 /** The account the store's sign-ins name (a named login: its folder's name). */
 export const fakeStoreAccountName = 'store';
 /** The plan the fake ChatGPT sign-in carries. */
@@ -105,10 +110,14 @@ const writeLogin = (provider) => {
 if (args[0] === '--version') {
   console.log(${JSON.stringify(options.version)});
 } else if (args[0] === 'models') {
-  if (!existsSync(path.join(authDir, ${JSON.stringify(fakeNoModelsFileName)}))) {
+  const holdFile = path.join(authDir, ${JSON.stringify(fakeModelsHoldFileName)});
+  const list = () => {
+    if (existsSync(holdFile)) { writeFileSync(path.join(authDir, ${JSON.stringify(fakeModelsHeldFileName)}), ''); setTimeout(list, 50); return; }
+    if (existsSync(path.join(authDir, ${JSON.stringify(fakeNoModelsFileName)}))) return;
     const signedIn = Object.keys(readAuth());
     for (const model of models) if (signedIn.includes(model.split('/')[0])) console.log(model);
-  }
+  };
+  list();
 } else if (args.join(' ') === 'db path') {
   console.log(path.join(authDir, 'opencode-custom.db'));
 } else if (args[0] === 'auth' && args[1] === 'login' && args[2] === '-p' && args[4] === '-m' && args.length === 6) {

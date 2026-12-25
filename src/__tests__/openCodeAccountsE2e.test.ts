@@ -43,7 +43,10 @@
  *  19. /esc takes the buttons off `/login`'s menu: before any tap, at the API-key step and while the browser sign-in waits;
  *  20. General picks an OpenCode account and model for all topics: a topic with nothing chosen goes there with its next message, a working
  *      one after its turn, one with its own choice stays, and General's Claude agent stays on Claude;
- *  21. `/login` in a topic whose conversation has ended and that chose nothing itself: the sign-in of General's account opens.
+ *  21. an album and a message typed right after it, following General's change, the message while the new account's models are looked up:
+ *      both reach the new account, in order;
+ *  22. /quit in a topic General's change had still to move: nothing of the old account is left;
+ *  23. `/login` in a topic whose conversation has ended and that chose nothing itself: the sign-in of General's account opens.
  *
  * Nothing leaves the machine: every server is on loopback, every agent a fake, and the fake ChatGPT tokens are expired (the usage
  * poller never sends one). Everything the test starts is stopped in `after`.
@@ -60,6 +63,8 @@ import { TopicDriver } from './telegramE2e/topicDriver';
 import { FakeOpenCodeServer } from './openCodeE2e/fakeOpenCodeServer';
 import {
   buildFakeChatGptCredential,
+  fakeModelsHeldFileName,
+  fakeModelsHoldFileName,
   fakeNoModelsFileName,
   fakeOpenCodeAuthLoginLog,
   fakeOpenCodeRouteLog,
@@ -273,6 +278,15 @@ function getClaudePrompt(label: string): FakeClaudePrompt | undefined {
 /** The newest prompt a named login's server relayed. */
 function getNewestRoute(): FakeOpenCodeRoute | undefined {
   return listRoutes().at(-1);
+}
+
+/** In General's `/limits`: the account of row `row`, called `name` on its page, and `model` for all topics. */
+async function pickForAllTopics(row: string, name: string, model: string): Promise<void> {
+  const board = await openLimitsBoard(fakeTelegram, general, generalTopicThreadId);
+  await general.tapAndAwaitAnswer(board.message, board.rowData(row));
+  await general.waitForMessageText(`${name}'s model page for all topics`, board.message, (text) => text === `OpenCode · ${name} — pick the model for all topics:`);
+  await tapButton(general, board.message, model);
+  await assertOnceSaved(() => assert.ok(readPersistedState(getLayout()).topicDefaults?.openCode?.model?.endsWith(`/${model}`)));
 }
 
 /** A turn of topic `threadId` that keeps working: its prompt is in, the session is busy. */
@@ -1161,6 +1175,50 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     fakeTelegram.pushOperatorMessage(generalTopicThreadId, 'GENERAL-2 please carry on');
     await getCharness().waitFor('GENERAL-2 to reach Claude', agentStartTimeoutMs, () => getClaudePrompt('GENERAL-2') !== undefined);
     assert.equal(getClaudePrompt('GENERAL-2')?.pid, getClaudePrompt('GENERAL-1')?.pid, 'the same Claude process and conversation');
+  });
+
+  it('an album and a message typed right after it, following General\'s change: both reach the new account, in order, though its models are still being looked up when the message comes (TGC-71)', async () => {
+    await pickForAllTopics('OpenCode · openai', 'openai', gpt);
+    const sessionC = getSessionOf(topicC.folder);
+    await assertPromptRoute(topicC.threadId, 'ON-STORE-C', { sessionId: sessionC, login: 'store', model: `openai/${gpt}` });
+    endTurn(sessionC, 'ON-STORE-C');
+    await pickForAllTopics('OpenCode · Research', 'Research', routerModelB);
+    // After a restart the account's models are not known yet: the move has to ask for them.
+    await restartWithState(() => undefined);
+    const researchFolder = path.dirname(getLoginAuthFile('research'));
+    const holdFile = path.join(researchFolder, fakeModelsHoldFileName);
+    fs.writeFileSync(holdFile, '');
+    const routesBefore = listRoutes().length;
+    // An album is handed over on a timer, outside the topic's queue: what is typed after it does not wait for it.
+    for (const photo of ['first', 'second']) {
+      const fileId = `album-c-${photo}`;
+      fakeTelegram.registerFile(fileId, Buffer.from(`fake ${photo} photo`));
+      fakeTelegram.pushOperatorFile(topicC.threadId, 'photo', fileId, { mediaGroupId: 'album-c', ...(photo === 'first' ? { caption: 'FIRST-C please carry on' } : {}) });
+    }
+    await getCharness().waitFor('the move to look the models up', replyTimeoutMs, () => fs.existsSync(path.join(researchFolder, fakeModelsHeldFileName)));
+    fakeTelegram.pushOperatorMessage(topicC.threadId, 'SECOND-C please carry on');
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const isWrittenEarly = fakeOpenCode.prompts.some((prompt) => prompt.text.includes('SECOND-C'));
+    fs.rmSync(holdFile);
+    await getCharness().waitFor('both messages to reach OpenCode', agentStartTimeoutMs, () => ['FIRST-C', 'SECOND-C'].every((label) => fakeOpenCode.prompts.some((prompt) => prompt.text.includes(label))));
+    assert.equal(isWrittenEarly, false, 'the typed message waits for the move');
+    assert.deepEqual(fakeOpenCode.prompts.filter((prompt) => /(FIRST|SECOND)-C/u.test(prompt.text)).map(({ sessionId, model, text }) => [sessionId, model, /(FIRST|SECOND)-C/u.exec(text)?.[0]]), [
+      [sessionC, `openrouter/${routerModelB}`, 'FIRST-C'],
+      [sessionC, `openrouter/${routerModelB}`, 'SECOND-C'],
+    ]);
+    assert.deepEqual(listRoutes().slice(routesBefore).map((route) => route.account), ['research', 'research']);
+    assert.equal(readAgent(topicC.threadId)?.openCodeProfileId, 'research');
+    endTurn(sessionC, 'SECOND-C');
+  });
+
+  it('/quit in a topic General\'s change had still to move: nothing of the old account is left, /login opens General\'s (TGC-71)', async () => {
+    await pickForAllTopics('OpenCode · openai', 'openai', gpt);
+    await assertPromptRoute(topicD.threadId, 'ON-STORE-D', { sessionId: sessionOfD, login: 'store', model: `openai/${gpt}` });
+    endTurn(sessionOfD, 'ON-STORE-D');
+    await pickForAllTopics('OpenCode · Research', 'Research', routerModelB);
+    await driverD.sendAndAwaitReply('/quit', 'stopped');
+    await assertLoginOpens(driverD, topicD.threadId, 'Research');
+    assert.ok(!readPersistedState(getLayout()).openCodeOwed?.includes(getTopicKey(topicD.threadId)), 'and it waits for no move');
   });
 
   it('`/login` in a topic whose conversation has ended and that chose nothing itself opens the sign-in of General\'s account, not of the provider\'s login in OpenCode\'s own store (TGC-71)', async () => {

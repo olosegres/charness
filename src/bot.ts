@@ -6272,6 +6272,7 @@ async function releaseConversationIds(key: SessionKey): Promise<void> {
   wakeQueue.cancel(key);
   await state.setWaitingForClaudeAccount(key, false);
   await state.clearAgentSessionIds(key);
+  await openCodeForAllTopics.releaseOwedTopic(key);
   if (checkIsTelegramKey(key)) shownAnswers.forget(key);
   clearThreadCompaction(key);
   // Stopping a session cancels what it asked; one that is not up has nobody else to do it, and its requests would stand in the way
@@ -6856,8 +6857,9 @@ async function bringAgentSessionUp(
   const plan = getEnsureSessionPlan({
     // Whether the process takes input, as a prompt reads it: a process the adapter is stopping by itself (a torn stdin frame's suspend,
     // outside this queue) is resumed — the resume joins that stop — instead of read `ready` while the prompt meets a dying process (review
-    // 25 nit 4). Every other stop runs in this queue and is over before the plan reads.
-    isActive: checkIsTakingPrompts(key),
+    // 25 nit 4). Every other stop runs in this queue and is over before the plan reads. Not `checkIsTakingPrompts`: a topic whose move to
+    // General's OpenCode account found it working is live all the same, and is never resumed beside its own process.
+    isActive: checkIsAcceptingInput(key),
     isStarting: startupPromptBuffer.checkIsStarting(keyToString(key)),
     hasBinding: getTopicFolder(key) !== null,
     adapterName,
@@ -12318,7 +12320,8 @@ const openCodeForAllTopics = createOpenCodeForAllTopics({
     ...state.listBindings().map(({ key }) => key),
     ...listSavedOpenCodeModelPicks().flatMap(({ keyString }) => tryKeyFromString(keyString) ?? []),
   ],
-  checkHasOpenCodeConversation: (key) => getTopicBackendFamily(key) === 'opencode' && state.getOpenCodeSessionId(key) !== null,
+  checkHasOpenCodeConversation: (key) => getTopicBackendFamily(key) === 'opencode'
+    && (state.getOpenCodeSessionId(key) !== null || startupPromptBuffer.checkIsStarting(keyToString(key))),
   checkRunsOpenCode: (key) => getTopicBackendFamily(key) === 'opencode',
   checkIsWorking: (key) => checkIsTurnOrWorkRunning(getThreadAdapter(key), key),
   readRunningModel: async (key) => {
@@ -12338,15 +12341,15 @@ const openCodeForAllTopics = createOpenCodeForAllTopics({
     if (to !== null) await switchTopicToFallbackEntry(key, getTopicFallbackPosition(key), to, { isAnnounced: true });
   }),
   moveSession: async (key, choice) => {
-    const to = await resolveOpenCodeMoveTarget(key, choice.account, choice.model ?? null);
-    if (to === null) return t('accounts.openCodeProfileUnavailable');
     // Also made on the way to a message's delivery: a move that breaks off ends its own window and only says why.
     try {
+      const to = await resolveOpenCodeMoveTarget(key, choice.account, choice.model ?? null);
+      if (to === null) return { status: 'refused', reason: t('accounts.openCodeProfileUnavailable') };
       const moved = await startupPromptBuffer.runStart(keyToString(key), () => moveOpenCodeAccountInTransition(key, to, {}));
-      return moved.status === 'refused' ? moved.text : null;
+      return moved.status === 'refused' ? { status: 'refused', reason: moved.text } : { status: moved.status };
     } catch (e) {
       console.warn(`[accounts] ${keyToString(key)}: the move to the OpenCode account of all topics broke off:`, e);
-      return e instanceof Error ? e.message : t('accounts.openCodeProfileUnavailable');
+      return { status: 'refused', reason: e instanceof Error ? e.message : t('accounts.openCodeProfileUnavailable') };
     }
   },
   runInTransition: (key, move) => runCommandSessionTransition(key, () => startupPromptBuffer.runStart(keyToString(key), move)),
@@ -13324,6 +13327,7 @@ command(['quit', 'q'], async (_ctx, key) => {
     else adapter.stopSession(key);
     // Explicit quit releases the session for good — no auto-reattach later.
     await state.clearAgentSessionIds(key);
+    await openCodeForAllTopics.releaseOwedTopic(key);
     return t('agent.stopped', { label: adapter.label });
   });
   await replyToThread(key, reply);

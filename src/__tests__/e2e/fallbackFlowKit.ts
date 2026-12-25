@@ -43,6 +43,8 @@ export interface PersistedState {
   /** General's values for all topics, and what a person chose in each topic (`topicChoices.ts`). */
   topicDefaults?: TopicDefaults;
   topicChoices?: Record<string, TopicChoices>;
+  /** The topics General's last OpenCode change has still to reach. */
+  openCodeOwed?: string[];
   /** What the operator was told of the accounts' sign-ins (`utils/claudeAccountAlert.ts`). */
   claudeAccountAlerts?: ClaudeAccountAlertState;
   /** The per-topic account picks, keyed by the topic. */

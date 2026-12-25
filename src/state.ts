@@ -3698,10 +3698,10 @@ export class StateStore {
 
   /** General's OpenCode account and model for all topics (`null`: none), and the topics that change has still to reach. */
   async setOpenCodeForAllTopics(generalKey: SessionKey, choice: OpenCodeChoice | null, owed: readonly SessionKey[]): Promise<void> {
-    await this.setTopicDefault(generalKey, 'openCode', choice);
+    // Ahead of the await: nothing may read the new value without the topics it has still to reach.
     if (owed.length === 0) delete this.state.openCodeOwed;
     else this.state.openCodeOwed = owed.map(keyToString);
-    this.scheduleSave();
+    await this.setTopicDefault(generalKey, 'openCode', choice);
   }
 
   checkIsOpenCodeOwed(key: SessionKey): boolean {
