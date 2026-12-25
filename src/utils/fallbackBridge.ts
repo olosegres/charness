@@ -3,8 +3,8 @@
  * when a topic moves between Claude Code and OpenCode the adapter changes, the new session cannot read the
  * old transcript, and the only thing it knows is what its first prompt tells it. That prompt is built here:
  * why it takes over, the folder it shares with its predecessor, the predecessor's last turns verbatim
- * (user and assistant), and the instruction to establish the state of the work from the project itself
- * before carrying on — then to say in one short message what the task is, what is done and what remains.
+ * (user and assistant; a long one is cut, unless the agent has not answered it), and the instruction to establish
+ * the state of the work from the project itself before carrying on — then to say in one short message what the task is, what is done and what remains.
  *
  * English on purpose (an agent-facing template, like the thread-context preamble) with a baked reply-language
  * directive. Pure: the turns and labels come from the caller, so the shape is unit-tested.
@@ -16,7 +16,10 @@ import type { RecentTurn } from '../types';
 /** How many of the previous agent's last turns the bridge carries (user and assistant turns alike). */
 export const fallbackBridgeTurnLimit = 6;
 
-/** A single turn longer than this is cut in the middle — the bridge is a hand-over, not a transcript copy. */
+/**
+ * A single turn longer than this is cut in the middle — the bridge is a hand-over, not a transcript copy. Not one after the previous
+ * agent's last answer: that agent may not have read it, and the bridge is then the only place its words are left.
+ */
 export const fallbackBridgeTurnMaxChars = 2500;
 
 /** The compaction summary of the earlier conversation is cut the same way above this: it is the longest text a bridge carries. */
@@ -69,11 +72,12 @@ export function buildFallbackBridgePrompt(input: {
     return lines.join('\n');
   }
   lines.push('', `--- Last ${input.turns.length} turn(s) of ${input.fromLabel} (oldest first) ---`);
-  for (const turn of input.turns) {
+  const lastAnswerIndex = input.turns.map((turn) => turn.role).lastIndexOf('assistant');
+  for (const [index, turn] of input.turns.entries()) {
     const label = turn.role === 'user' ? 'User' : 'Assistant';
     // The accounts note's figures are of the moment it was written: a new agent must not read them as today's.
-    const text = turn.role === 'user' ? getUserPromptWithoutGlue(turn.text) : turn.text;
-    lines.push('', `${label}:`, truncateTurnText(text.trim()));
+    const text = (turn.role === 'user' ? getUserPromptWithoutGlue(turn.text) : turn.text).trim();
+    lines.push('', `${label}:`, index > lastAnswerIndex ? text : truncateTurnText(text));
   }
   lines.push('', '--- End of the previous agent\'s turns ---');
   return lines.join('\n');

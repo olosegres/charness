@@ -20,7 +20,8 @@
  *   → the same moment met by `/quit` and `/new`, each in a topic of its own: said once, in either view
  *   → by a pick in `/sessions`, of the same conversation and of another one: said once, and not shown among the picked one's last
  *     messages; when the pick fails, it is said once too
- *   → and by a move to Claude: the hand-over carries the message and nothing is said; when Claude does not start, it is said once.
+ *   → and by a move to Claude: the hand-over carries the message, a long one in whole, and nothing is said; when Claude does not start,
+ *     it is said once.
  *     `/sleep` in that moment: `sleepCommandOpenCodeE2e.test.ts`.
  *
  * What the unit tests cover instead: the abort request and the wedged-turn watch (`openCodeInterrupt.test.ts`), the
@@ -77,8 +78,8 @@ const pickTopics = [
   { picked: 'a conversation that cannot be opened', view: 'answers', threadId: 191, folder: 'pick-failing', isPickFailing: true, isWaitingAfterPick: false },
 ] as const;
 const moveTopics = [
-  { view: 'stream', threadId: 179, folder: 'move-stream' },
-  { view: 'answers', threadId: 181, folder: 'move-answers' },
+  { view: 'stream', threadId: 179, folder: 'move-stream', isMessageLong: false },
+  { view: 'answers', threadId: 181, folder: 'move-answers', isMessageLong: true },
 ] as const;
 const brokenMoveTopic = { view: 'stream', threadId: 183, folder: 'move-broken' } as const;
 const fakeOpenCodeVersion = '1.17.11';
@@ -192,6 +193,8 @@ interface HeldMessageTopic {
   view: 'stream' | 'answers';
   /** The folder has a conversation from before the one the message waits for. */
   isWithOlderConversation?: boolean;
+  /** Longer than what a hand-over shows of a turn. */
+  isMessageLong?: boolean;
 }
 
 interface HeldMessage {
@@ -205,7 +208,7 @@ interface HeldMessage {
  * A topic of its own whose OpenCode conversation answered one turn and sleeps, and a message to it that the bot has taken and not posted
  * yet: the first prompt of a resumed conversation looks at its history first, and that look is held.
  */
-async function holdMessageBeforePost({ threadId, folder, view, isWithOlderConversation }: HeldMessageTopic): Promise<HeldMessage> {
+async function holdMessageBeforePost({ threadId, folder, view, isWithOlderConversation, isMessageLong }: HeldMessageTopic): Promise<HeldMessage> {
   const driver = new TopicDriver(fakeTelegram, getCharness, threadId, replyTimeoutMs);
   await driver.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
   await driver.sendAndAwaitReply('/opencode', 'ready in');
@@ -221,7 +224,7 @@ async function holdMessageBeforePost({ threadId, folder, view, isWithOlderConver
   let letPost = (): void => {};
   fakeOpenCode.holdNextRequest('GET', /^\/session\/status$/, new Promise<null>((resolve) => { letPost = () => resolve(null); }));
   const looksBefore = fakeOpenCode.listRequests('GET', '/session/status').length;
-  const text = `${folder} second task`;
+  const text = `${folder} second task${isMessageLong ? `: ${'one more detail of it, '.repeat(130)}and that is all` : ''}`;
   fakeTelegram.pushOperatorMessage(threadId, text);
   await getCharness().waitFor('the bot to look at the history', replyTimeoutMs, () => fakeOpenCode.listRequests('GET', '/session/status').length > looksBefore);
   return { driver, text, letPost };
@@ -452,7 +455,7 @@ describe('/interrupt on an OpenCode topic end to end: built charness, fake Bot A
   }
 
   for (const moveTopic of moveTopics) {
-    it(`a move to Claude over a message not posted yet, /verbosity ${moveTopic.view}: the hand-over carries it once, and nobody is asked to send it again`, async () => {
+    it(`a move to Claude over a${moveTopic.isMessageLong ? ' long' : ''} message not posted yet, /verbosity ${moveTopic.view}: the hand-over carries it once, and nobody is asked to send it again`, async () => {
       const handOversBefore = listBridgePrompts(getLayout()).length;
       const held = await holdMessageBeforePost(moveTopic);
       const question = await moveToClaude(held.driver);

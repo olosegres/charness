@@ -2,7 +2,7 @@
  * @description Unit tests for {@link ../utils/fallbackBridge} — the first prompt a cross-backend fallback switch
  * hands the new agent: why it takes over, the reply-language directive, the previous agent's last turns
  * verbatim (the forwarded thread-context glue stripped from user turns), the summary of an earlier compaction
- * under its own heading (context, never a turn), over-long turns cut in the middle,
+ * under its own heading (context, never a turn), over-long turns cut in the middle except what the agent has not answered,
  * and the turn-less shape when the old transcript could not be read.
  */
 
@@ -56,6 +56,23 @@ test('bridge: an over-long turn keeps its head and tail with a cut marker', () =
   assert.equal(truncateTurnText('short'), 'short');
   const prompt = buildFallbackBridgePrompt({ ...base, resetsAtText: null, turns: [{ role: 'assistant', text: long }] });
   assert.match(prompt, /characters cut/);
+});
+
+test('bridge: what the person said after the agent\'s last answer goes in whole, however long: no agent may have read it', () => {
+  const createLongText = (start: string) => `${start} ${'a detail, '.repeat(400)}and that is all of ${start}`;
+  const prompt = buildFallbackBridgePrompt({
+    ...base,
+    resetsAtText: null,
+    turns: [
+      { role: 'user', text: createLongText('the answered ask') },
+      { role: 'assistant', text: createLongText('the answer') },
+      { role: 'user', text: createLongText('the first new ask') },
+      { role: 'user', text: createLongText('the second new ask') },
+    ],
+  });
+  assert.ok(prompt.includes(`User:\n${createLongText('the first new ask')}\n`));
+  assert.ok(prompt.includes(`User:\n${createLongText('the second new ask')}\n`));
+  assert.equal(prompt.match(/characters cut/g)?.length, 2, 'the answered ask and its answer are cut');
 });
 
 const summaryHeading = /--- Summary of the earlier conversation \([^)]*not a message of the user\) ---/;

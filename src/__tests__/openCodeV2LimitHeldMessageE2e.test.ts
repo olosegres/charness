@@ -112,13 +112,13 @@ async function restartWithChain(chain: FallbackChainEntry[], edit: (state: Persi
   }));
 }
 
-/** A turn on `<label>-1` runs, and `<label>-2` waits for its next step. */
-async function startWithWaitingMessage(topic: FlowTopic, label: string): Promise<string> {
+/** A turn on `<label>-1` runs, and `<label>-2` waits for its next step; `ending`: more words of the waiting one. */
+async function startWithWaitingMessage(topic: FlowTopic, label: string, ending = ''): Promise<string> {
   const driver = flow.createDriver(topic.threadId);
   await driver.sendAndAwaitReply(`/bind ${topic.folder}`, `Bound to \`${topic.folder}\``);
   await driver.sendAndAwaitReply('/opencode', 'ready in');
   const sessionId = await flow.beginTurn(topic.threadId, `${label}-1 write the parser`);
-  await flow.sendPrompt(topic.threadId, `${label}-2 and its tests`);
+  await flow.sendPrompt(topic.threadId, `${label}-2 and its tests${ending}`);
   return sessionId;
 }
 
@@ -377,12 +377,14 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     await flow.waitFor('the message to leave OpenCode\'s inbox', () => listInboxTexts(sessionId).length === 0);
   });
 
-  it('the person\'s own move to Claude over a running turn: the hand-over carries the message, and nobody is asked to send it again', async () => {
+  it('the person\'s own move to Claude over a running turn: the hand-over carries the message, a long one in whole, and nobody is asked to send it again', async () => {
     await restartWithChain([usedUpRung], (state) => {
       state.displayPrefs = { [getTopicKey(ownMoveTopic)]: { view: 'answers' }, [getTopicKey(ownBrokenTopic)]: { view: 'answers' }, [getTopicKey(quitTopic)]: { view: 'answers' } };
     });
     const handOversBefore = listBridgePrompts(flow.getLayout()).length;
-    const sessionId = await startWithWaitingMessage(ownMoveTopic, 'OWN');
+    // Longer than what a hand-over shows of a turn.
+    const ending = `: ${'one more detail of them, '.repeat(120)}and that is all`;
+    const sessionId = await startWithWaitingMessage(ownMoveTopic, 'OWN', ending);
     const driver = flow.createDriver(ownMoveTopic.threadId);
     const question = await driver.sendAndAwaitReply('/claude', 'Switch this topic from OpenCode to');
     await driver.tapAndAwaitAnswer(question, driver.getButtonData(question, enDict['handover.continueButton']));
@@ -390,6 +392,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
 
     const handOver = listBridgePrompts(flow.getLayout())[handOversBefore];
     assert.equal(handOver.text.split('OWN-2').length - 1, 1, handOver.text);
+    assert.ok(handOver.text.includes(`OWN-2 and its tests${ending}`), handOver.text);
     await flow.waitFor('the message to leave OpenCode\'s inbox', () => listInboxTexts(sessionId).length === 0);
     await driver.waitForMessageText('the move to be over', question, (text) => text.startsWith('🔁 Switched this topic to'));
     // A command's reply is behind whatever the move had to say.
