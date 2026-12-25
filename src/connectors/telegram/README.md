@@ -215,7 +215,8 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   item may wake a sleeping conversation, and when that fails the whole album is refused, never handed over without that item.
   An album is handed over once no new item came for 2 s and none is still downloading (`utils/mediaGroupCollector.ts` `expectItem`): a topic's
   updates run one by one, so its files download one after another, and a slow one used to split the album. One file holds it for 5 minutes at
-  most; what arrives after that is handed over as a prompt of its own. The album is in memory until then: it holds an automatic update back
+  most; what arrives after that is handed over as a prompt of its own. An item whose file cannot be saved still gives the album its caption,
+  reply quote and forwarded mark (`fileIntake.ts` `getAlbumPrompt`); with no file saved nothing is handed over. The album is in memory until then: it holds an automatic update back
   (`getIdleVerdict`, `isAlbumArriving`), and a stop of the bot tells its topic to send it again (`gracefulShutdown`'s `tellLostInput`).
 - **Message context** (`inbound.ts` `getTelegramMessageContext`, folded by `utils/messageContext.ts`): ONE reader
   turns how a message arrived into the block that leads its prompt — the reply quote (`[Replying to an earlier

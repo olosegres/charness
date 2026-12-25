@@ -155,10 +155,12 @@ test('a single file sent as a reply carries the quote into its announcement', ()
   assert.match(body, /deliverPromptByState\(\s*key\s*,\s*promptText\s*,\s*\{[^}]*\}\s*,\s*undefined\s*,\s*messageContext\s*\)/);
 });
 
-test('an album sent as a reply carries the quote: each member records it, the flush folds the first', () => {
+// Which member's quote and caption the album takes: telegramFileIntake.test.ts › "an album's prompt".
+test('an album sent as a reply carries the quote: each member records it, one whose file failed too, the flush hands over the album\'s', () => {
+  assert.doesNotMatch(getFunctionBody('handleAlbumFile'), /savedPath === null\) return/);
   assert.match(getFunctionBody('handleAlbumFile'), /const\s+messageContext\s*=\s*await\s+getMessageContext\(\s*key\s*,\s*ctx\.message\s*\);\s*albumCollector\.collect\([^;]*\bmessageContext,/);
   const flush = getSourceSlice('const albumCollector = ', 'function buildAlbumGroupKey(');
-  assert.match(flush, /const\s+messageContext\s*=\s*orderedItems\.find\(\(item\)\s*=>\s*item\.messageContext\)\?\.messageContext/);
+  assert.match(flush, /const\s*\{[^}]*\bmessageContext\b[^}]*\}\s*=\s*albumPrompt/);
   assert.match(flush, /deliverPromptByState\(\s*key\s*,\s*promptText\s*,\s*\{[^}]*\}\s*,\s*undefined\s*,\s*messageContext\s*\)/);
 });
 

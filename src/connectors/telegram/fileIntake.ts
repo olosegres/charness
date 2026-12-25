@@ -25,6 +25,7 @@
 
 import { anyOf, message } from 'telegraf/filters';
 import type { Message } from 'telegraf/typings/core/types/typegram';
+import type { MessageContext } from '../../utils/messageContext';
 
 /**
  * @name TelegramFileKind
@@ -382,6 +383,47 @@ export function buildAlbumPromptText(files: AlbumFile[], caption?: string): stri
   const trimmedCaption = caption?.trim();
   if (trimmedCaption) lines.push(trimmedCaption);
   return lines.join('\n');
+}
+
+/**
+ * @description One member of an in-flight album, buffered between its download and the album's flush. Telegram puts the album's
+ * caption on ONE arbitrary member, and a client may mark every member as a reply / forwarded or only some, so each member keeps
+ * what rode on it, one whose file could not be saved too.
+ */
+export interface AlbumItem {
+  /**
+   * The originating message id. Album members arrive with monotonically increasing ids, so sorting by it restores the person's
+   * visual order even when the downloads finish out of order.
+   */
+  messageId: number;
+  /** `null` when the file could not be saved (too big, a failed download): the topic has been told. */
+  albumFile: AlbumFile | null;
+  caption?: string;
+  /** The message-context block when THIS item was sent as a reply or forwarded. */
+  messageContext?: MessageContext;
+  /** The sender, by Telegram user id — the album's request is filed under them. */
+  requesterId: string;
+}
+
+/** What a settled album hands to the agent: one prompt, the context it carries and whose request it is. */
+export interface AlbumPrompt {
+  promptText: string;
+  messageContext?: MessageContext;
+  requesterId: string;
+}
+
+/**
+ * @description The ONE prompt of a settled album: its saved files in the person's order, with the first caption and the first
+ * message context found on ANY member — the member that carries them may be the one whose file failed (TGC-113). `null` when no
+ * file was saved: nothing to hand over.
+ */
+export function getAlbumPrompt(items: AlbumItem[]): AlbumPrompt | null {
+  const orderedItems = [...items].sort((a, b) => a.messageId - b.messageId);
+  const files = orderedItems.flatMap((item) => item.albumFile ?? []);
+  if (files.length === 0) return null;
+  const caption = orderedItems.find((item) => item.caption?.trim())?.caption;
+  const messageContext = orderedItems.find((item) => item.messageContext)?.messageContext;
+  return { promptText: buildAlbumPromptText(files, caption), messageContext, requesterId: orderedItems[0].requesterId };
 }
 
 /**

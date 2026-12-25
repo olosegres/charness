@@ -23,6 +23,8 @@
  *   → a text sent while a per-turn Claude is being stopped after its turn, held for the wake that follows, which breaks off with the same
  *     error: told once too, and it does not come with the next text (TGC-114)
  *   → an album whose photos download slower than the pause that ends an album: OpenCode gets it as one message, with its caption (TGC-113)
+ *   → an album whose first file, the one with the caption, is too big for the bot to download: the topic says so, and OpenCode gets one
+ *     message with the other files and the caption (TGC-113)
  *   → the bot stops while an album is still downloading: the person is told once to send it again, and no part of it reaches the agent,
  *     then or after the restart (TGC-113)
  *   → `/quit` during the limit wait, with the message a request: nothing reads it any more, and the person is told
@@ -71,6 +73,8 @@ const claudeStartTimeoutMs = 60 * 1000;
 const slowDownloadMs = 3 * 1000;
 /** How long the fake Claude takes to exit when it is stopped: a message sent then lands in the stop. */
 const claudeStopHoldMs = 3 * 1000;
+/** Above the 20 MB the Bot API lets a bot download. */
+const tooBigFileBytes = 21 * 1024 * 1024;
 const continueNudge = enDict['apiRetry.continueNudge'];
 const claudeNotStartedText = enDict['agent.start_failed'].replace('{label}', 'Claude Code (stream)').replace('{error}', '').trim();
 const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
@@ -509,6 +513,22 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     const prompts = flow.listPrompts().slice(promptsBefore).map((prompt) => prompt.text);
     assert.equal(prompts.length, 1, `one message: ${prompts.join(' | ')}`);
     assert.ok(prompts[0].includes('3 files') && prompts[0].split('ALBUM-3').length === 2, `all of it, with the caption once: ${prompts[0]}`);
+  });
+
+  it('an album whose file with the caption cannot be downloaded: OpenCode gets the other files with the caption, once', async () => {
+    const { threadId } = slowAlbumTopic;
+    const driver = flow.createDriver(threadId);
+    const promptsBefore = flow.listPrompts().length;
+    for (const index of [1, 2, 3]) {
+      const fileId = `album-big-${index}`;
+      flow.fakeTelegram.registerFile(fileId, Buffer.alloc(index === 1 ? tooBigFileBytes : 64, index));
+      flow.fakeTelegram.pushOperatorFile(threadId, 'document', fileId, { mediaGroupId: 'album-big', ...(index === 1 ? { caption: 'ALBUM-6 the recording and its notes' } : {}) });
+    }
+    await driver.waitForMessage('the file that is too big', (message) => message.text.includes(enDict['file.too_big'].split('{cap}')[0]));
+    await flow.waitFor('the other files to reach the agent', () => flow.listPrompts().some((prompt) => prompt.text.includes('unique-album-big-3')));
+    const prompts = flow.listPrompts().slice(promptsBefore).map((prompt) => prompt.text);
+    assert.equal(prompts.length, 1, prompts.join(' | '));
+    assert.ok(prompts[0].includes('2 files') && prompts[0].split('ALBUM-6').length === 2, `the other files, with the caption once: ${prompts[0]}`);
   });
 
   it('the bot stops while an album is still downloading: told once, and no part of it reaches the agent, nor after the restart', async () => {

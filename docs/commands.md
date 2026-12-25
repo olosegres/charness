@@ -1541,7 +1541,9 @@ the agent:
   combined `[Telegram album]` prompt instead of N separate ones. When no agent
   can take it, none of its files is handed over and the topic says so once.
   The album waits until each file is downloaded or has failed, five minutes per
-  file at most; a file that comes later is sent to the agent on its own. An
+  file at most; a file that comes later is sent to the agent on its own. When a
+  file cannot be downloaded, the topic says so once and the agent gets the
+  others, with the caption even if it was on that file. An
   automatic update waits for it. If the bot is stopped or restarted before the
   album is complete, the topic says that it did not reach the agent: send it
   again.

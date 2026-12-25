@@ -362,7 +362,7 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     assert.match(getBody('async function deliverPromptDuringStartup(', 'async function deliverActivePrompt('), /notePersonActivity\(key\);\n\s*await deliverPromptByState\(key, text, intake, undefined, messageContext\);\n\}/);
     for (const call of [
       "await deliverPromptByState(key, wrappedPrompt, { source: 'schedule', requesterId: getTopicRequesterId(ctx.from) });",
-      "await deliverPromptByState(key, promptText, { source: 'album', requesterId: orderedItems[0].requesterId }, undefined, messageContext);",
+      "await deliverPromptByState(key, promptText, { source: 'album', requesterId }, undefined, messageContext);",
       "await deliverPromptByState(key, promptText, { source: 'file', requesterId: getTopicRequesterId(ctx.from) }, undefined, messageContext);",
     ]) assert.ok(botSource.includes(call), call);
     // The helper opens the request first and routes the write after it, by what the session is then.
@@ -379,7 +379,7 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     assert.doesNotMatch(botSource, /deliverPromptOrBuffer\([^;]*checkIsStarting/);
     assert.doesNotMatch(botSource, /deliverPromptOrBuffer\([^;]*`,\s*(?:true|false|isStarting),/);
     assert.doesNotMatch(botSource, /const isStarting = /);
-    assert.ok(getBody('function deliverPromptOrBuffer(', 'interface AlbumCollectorItem').includes('return deliverPromptWithDeps(promptDeliveryDeps, key, promptText, onBufferedSettled, options);'));
+    assert.ok(getBody('function deliverPromptOrBuffer(', 'const albumCollector = ').includes('return deliverPromptWithDeps(promptDeliveryDeps, key, promptText, onBufferedSettled, options);'));
   });
 
   it('a person\'s prompt is written by what the session is at the write: buffered behind a window, forwarded to a live session, a sleeping one woken', () => {

@@ -430,13 +430,13 @@ import {
   getMediaGroupId,
   buildSavedFileName,
   buildFilePromptText,
-  buildAlbumPromptText,
+  getAlbumPrompt,
   checkIsFileTooBig,
   telegramFileDownloadCapBytes,
   incomingFileMessageFilter,
   findSavedFileName,
 } from './connectors/telegram/fileIntake';
-import type { TelegramFileMeta, AlbumFile } from './connectors/telegram/fileIntake';
+import type { TelegramFileMeta, AlbumItem } from './connectors/telegram/fileIntake';
 import { createAlbumIntakeGate } from './utils/albumIntakeGate';
 import { createMediaGroupCollector } from './utils/mediaGroupCollector';
 import { createRepliedImageFetcher } from './connectors/telegram/repliedImageFetch';
@@ -14462,32 +14462,6 @@ function checkIsTopicServed(key: SessionKey): boolean {
 }
 
 /**
- * @description One member of an in-flight album, buffered in the collector
- * between the per-item download and the debounced flush. `caption` is the
- * caption that rode THIS item (Telegram puts it on a single, arbitrary album
- * member); the flush picks the first non-empty one.
- */
-interface AlbumCollectorItem {
-  /**
-   * The originating message id. Album members arrive with monotonically
-   * increasing ids, so sorting by it at flush time restores the user's visual
-   * order even though Telegraf dispatches the burst concurrently (per-item
-   * downloads can finish out of order).
-   */
-  messageId: number;
-  albumFile: AlbumFile;
-  caption?: string;
-  /**
-   * The message-context block when THIS item was sent as a REPLY or forwarded. A
-   * client may mark every album member or only some, so the flush, like the
-   * caption's, takes the first one.
-   */
-  messageContext?: MessageContext;
-  /** The sender, by Telegram user id — the album's request is filed under them. */
-  requesterId: string;
-}
-
-/**
  * @description Per-(thread, media_group) album batcher. Telegram delivers an
  * album as N messages sharing `media_group_id` in a quick burst; this coalesces
  * them so the agent gets ONE combined prompt after the burst settles, and gating
@@ -14496,27 +14470,23 @@ interface AlbumCollectorItem {
  * request is opened — so a session that finished booting (or stopping) mid-burst
  * takes it the way it stands then.
  */
-const albumCollector = createMediaGroupCollector<AlbumCollectorItem>({
+const albumCollector = createMediaGroupCollector<AlbumItem>({
   debounceMs: ALBUM_DEBOUNCE_MS,
   maxExpectMs: albumFileWaitLimitMs,
   onFlush: (groupKey, items) => {
     const { key } = parseAlbumGroupKey(groupKey);
     void withThreadLocale(key, async () => {
       if (items.length === 0) return; // Group existed only to hold a claimed hint.
-      // Restore the user's visual order — downloads may have completed (and
-      // thus collected) out of order under Telegraf's concurrent dispatch.
-      const orderedItems = [...items].sort((a, b) => a.messageId - b.messageId);
-      const files = orderedItems.map((item) => item.albumFile);
-      const caption = orderedItems.find((item) => item.caption && item.caption.trim())?.caption;
-      const messageContext = orderedItems.find((item) => item.messageContext)?.messageContext;
-      const promptText = buildAlbumPromptText(files, caption);
+      const albumPrompt = getAlbumPrompt(items);
+      if (!albumPrompt) return; // No file of it could be saved: the topic was told so when the download failed.
+      const { promptText, messageContext, requesterId } = albumPrompt;
       // User took over (album upload) before a pending API-error retry fired →
       // cancel it silently, like the text/voice handlers.
       cancelApiRetry(key);
       // A user album is genuine user activity: the idle countdown restarts.
       notePersonActivity(key);
       try {
-        await deliverPromptByState(key, promptText, { source: 'album', requesterId: orderedItems[0].requesterId }, undefined, messageContext);
+        await deliverPromptByState(key, promptText, { source: 'album', requesterId }, undefined, messageContext);
       } catch (err) {
         // The files were downloaded already (each item before the flush): what failed is the album's prompt.
         console.error('[Bot] album flush failed:', err);
@@ -14568,8 +14538,9 @@ function parseAlbumGroupKey(groupKey: string): { key: SessionKey } {
  * ({@link albumIntakeGate}); the download happens per item, its error reply
  * deduped to once per album via the collector's one-shot guard, and only the
  * COMBINED prompt is debounced (the flush in {@link albumCollector}), never
- * while an item is still downloading. A successful download is buffered into
- * the collector; a failed one still lets the album flush announce the rest.
+ * while an item is still downloading. An item whose file could not be saved is
+ * buffered too, without a file: the caption, the reply quote or the forwarded
+ * mark of the whole album may ride on it.
  */
 async function handleAlbumFile(
   ctx: NarrowedContext<Context, Update.MessageUpdate>,
@@ -14600,12 +14571,10 @@ async function handleAlbumFile(
         await replyToThread(key, text);
       }
     });
-    if (savedPath === null) return; // Error already deduped; let the rest flush.
-
     const messageContext = await getMessageContext(key, ctx.message);
     albumCollector.collect(groupKey, {
       messageId: ctx.message.message_id,
-      albumFile: { kind: meta.kind, savedPath, fileSize: meta.fileSize },
+      albumFile: savedPath === null ? null : { kind: meta.kind, savedPath, fileSize: meta.fileSize },
       caption: meta.caption,
       messageContext,
       requesterId: getTopicRequesterId(ctx.from),

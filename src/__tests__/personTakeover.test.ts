@@ -19,7 +19,7 @@ const personRoutes: ReadonlyArray<{ name: string; start: string; end: string; fi
   { name: 'typed text', start: "bot.on(message('text'), async (ctx) => {", end: "bot.on(message('voice')", firstStep: 'await deliverPromptDuringStartup(' },
   { name: 'a topic member\'s text', start: 'async function handleTalkerText(', end: 'async function refuseTalkerInTerminalTopic(', firstStep: 'await deliverPromptDuringStartup(' },
   { name: 'a voice note', start: "bot.on(message('voice'), async (ctx) => {", end: 'const albumCollector = ', firstStep: 'await deliverPromptDuringStartup(' },
-  { name: 'an album', start: 'const albumCollector = createMediaGroupCollector<AlbumCollectorItem>({', end: 'async function handleIncomingFile(', firstStep: 'await deliverPromptByState(' },
+  { name: 'an album', start: 'const albumCollector = createMediaGroupCollector<AlbumItem>({', end: 'async function handleIncomingFile(', firstStep: 'await deliverPromptByState(' },
   { name: 'a file', start: 'async function handleIncomingFile(', end: 'async function deliverPromptDuringStartup(', firstStep: 'await deliverPromptByState(' },
   { name: 'a late answer', start: 'async function deliverLateAnswerPrompt(', end: 'async function retirePendingQuestion(', firstStep: 'return deliverPromptByState(' },
   { name: '/schedule', start: "command('schedule', async (ctx, key, parsed) => {", end: 'const reminderWizards = ', firstStep: 'await sessionTransitions.run(' },
