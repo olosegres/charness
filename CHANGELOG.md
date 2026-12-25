@@ -24,6 +24,8 @@
 
 **`/effort` in a topic now names the level you will get first, and then the one still running.** «xhigh (medium from the next start) — as in General» read as if xhigh were General's. Now it says «medium — as in General (from the next start; still xhigh now)».
 
+**The Russian texts of `/login` and `/limits` now say «ты», and the German ones «Themen», like the rest of the bot.**
+
 **`/login` now works in a topic on OpenCode.** It was sent to the model as an ordinary message; the sign-in was only reachable through `/accounts`. Now it opens the sign-in menu of the account the topic runs on. Finishing a sign-in by link or code, or giving a named login a new key, restarts that OpenCode server and cuts the turns running on it.
 
 **On Claude, `/login` no longer leaves an API-key step waiting for your next message.** If you had asked to add a provider's API key and then sent `/login` instead of the key, your first ordinary message after signing in was taken for the key and did not reach the agent; a single word would have been saved as the key. Now `/login` cancels the key step and says so, as every other command does.

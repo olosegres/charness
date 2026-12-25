@@ -214,7 +214,7 @@ export const deDict: Record<string, string> = {
   'pair.locked':
     'ℹ️ Die Gruppen-ID ist über ALLOWED_GROUP_ID gesetzt — Auto-Pairing ist deaktiviert. ' +
     'Um die Gruppe zu wechseln, ändere die Variable und starte den Bot neu.',
-  'pair.only_forum': '❌ /pair funktioniert nur in einer Forum-Supergroup (Topics aktivieren).',
+  'pair.only_forum': '❌ /pair funktioniert nur in einer Forum-Supergroup (Themen aktivieren).',
   'pair.not_admin': '❌ Nur ein Gruppen-Administrator oder Ersteller kann den Bot verknüpfen.',
   'pair.not_owner': '❌ Nur der Besitzer des Bots kann ihn mit einer Gruppe verknüpfen.',
   'pair.not_current_creator': '❌ Der Bot bedient eine andere Gruppe; nur deren Ersteller kann ihn hierher verlegen.',
@@ -509,18 +509,18 @@ export const deDict: Record<string, string> = {
   'model.set_success': '🧠 Modell gesetzt auf: {model}',
   'model.saved_for_next_start': 'Modell gespeichert: {model} — wird beim nächsten Agent-Start angewendet.',
   'model.current_default': 'Standard',
-  'model.general.title': '🧠 Modell für alle Topics',
+  'model.general.title': '🧠 Modell für alle Themen',
   'model.general.claudeLine': 'Claude: {model}',
   'model.general.claudeDecidesLine': 'Claude: entscheidet selbst',
   'model.general.claudeDecidesButton': 'Claude entscheidet',
   'model.general.openCodeLine': 'OpenCode: {name} — /limits',
   'model.general.openCodeNotSetLine': 'OpenCode: nicht gesetzt',
-  'model.general.keepNote': 'Topics mit eigenem Modell behalten es.',
-  'model.general.setConfirmation': '✅ Claude-Modell für alle Topics: {model}\nTopics mit eigenem Modell behalten es. Es gilt ab dem nächsten Start oder Aufwachen jedes Topics — laufende Sitzungen werden nicht neu gestartet.',
+  'model.general.keepNote': 'Themen mit eigenem Modell behalten es.',
+  'model.general.setConfirmation': '✅ Claude-Modell für alle Themen: {model}\nThemen mit eigenem Modell behalten es. Es gilt ab dem nächsten Start oder Aufwachen jedes Themas — laufende Sitzungen werden nicht neu gestartet.',
   'model.general.runsNow': 'Der Agent in General läuft schon damit.',
-  'model.general.notSet': '✅ {program} für alle Topics: nicht gesetzt. Neue Gespräche nutzen den eigenen Standard, begonnene behalten ihr Modell.',
-  'model.general.openCodeInLimits': 'OpenCode für alle Topics wird in /limits gewählt.',
+  'model.general.notSet': '✅ {program} für alle Themen: nicht gesetzt. Neue Gespräche nutzen den eigenen Standard, begonnene behalten ihr Modell.',
   'model.general.claudeDecidesSet': '✅ Claude für alle Themen: Claude wählt das Modell selbst. Neue Gespräche nutzen das gewählte, begonnene behalten ihres.',
+  'model.general.openCodeInLimits': 'OpenCode für alle Themen wird in /limits gewählt.',
   'model.unknownClaude': 'Ich kenne dieses Claude-Modell nicht. Wenn es ein Tippfehler ist, wähle ein anderes: /model.',
   'model.nameWithSpaces': 'Ein Modellname hat keine Leerzeichen — nichts wurde geändert. Auswählen: /model.',
   'model.none_available': '🧠 Aktuell: {current}\n\nKeine Modelle verfügbar. Setze eines manuell mit /model <provider/model>.',
@@ -795,7 +795,7 @@ export const deDict: Record<string, string> = {
   'connect.keyNotSaved': 'der Key konnte nicht gespeichert werden',
   'quit_all.none_active': 'Keine Agenten laufen — nichts zu stoppen.',
   'quit_all.summary': '🚪 {stopped} von {total} aktiven Agenten beendet.',
-  'quit_all.general_only': '/quitall ist nur im General-Topic verfügbar.',
+  'quit_all.general_only': '/quitall ist nur im Thema General verfügbar.',
 
   'clearMessages.summary':
     '🗑 {deleted} von {total} Nachrichten gelöscht. ' +
@@ -964,7 +964,7 @@ export const deDict: Record<string, string> = {
   'claudeMode.pick': '⚙️ Claude Code Backend: {label}\n{hint}\nWähle ein Backend (Wechsel behält denselben Dialog):',
   'claudeMode.pickGeneral': '⚙️ Claude-Code-Modus für alle Themen: {label}\n{note}\n{hint}\nModus wählen:',
   'claudeMode.setGeneral': '✅ Claude-Code-Modus für alle Themen: {label}\nThemen mit eigenem Modus behalten ihn. Er gilt ab dem nächsten Start oder Aufwecken der Sitzung in jedem Thema — laufende Sitzungen werden nicht neu gestartet.',
-  'claudeMode.not_claude': "Dieses Topic ist nicht auf Claude Code — /claude_mode wechselt nur Claude's Backend.",
+  'claudeMode.not_claude': "Dieses Thema ist nicht auf Claude Code — /claude_mode wechselt nur Claude's Backend.",
   'claudeMode.already': 'Bereits {label}.',
   'claudeMode.set_idle': '⚙️ Claude-Backend: {label} — wird beim nächsten Start angewendet.',
   'claudeMode.switched_resumed': '⚙️ Gewechselt zu {label} — derselbe Dialog fortgesetzt.',
@@ -1012,7 +1012,7 @@ export const deDict: Record<string, string> = {
   'trace.usageHint': 'Verwendung: /trace on | off | on all | off all | (kein Argument — Status)',
 
   'timestamps.onReply':
-    '🕐 Zeitstempel aktiviert: jeder an den Agent weitergeleitete Prompt erhält die Sendezeit als erste Zeile (nie im Topic gepostet).',
+    '🕐 Zeitstempel aktiviert: jeder an den Agent weitergeleitete Prompt erhält die Sendezeit als erste Zeile (nie im Thema gepostet).',
   'timestamps.offReply': '🕐 Zeitstempel für diesen Thread deaktiviert.',
   'timestamps.status': '🕐 Zeitstempel: {state}',
   'timestamps.statusGeneral': '🕐 Zeitstempel für alle Themen: {state}',
@@ -1084,7 +1084,7 @@ export const deDict: Record<string, string> = {
   'schedule.statusElapsedMinutes': '{minutes} Min.',
   'schedule.statusElapsedHours': '{hours} Std. {minutes} Min.',
   'schedule.pausedUnbound':
-    '⏸ Zeitpläne pausiert: {count} — das Topic wurde vom Ordner getrennt. /bind bringt sie zurück.',
+    '⏸ Zeitpläne pausiert: {count} — das Thema wurde vom Ordner getrennt. /bind bringt sie zurück.',
   'schedule.resumedRebind': '▶️ Zeitpläne fortgesetzt: {count} (nächster Lauf ab jetzt neu berechnet).',
   'schedule.noAgent':
     '⚠️ Nichts geplant — in diesem Thema läuft kein Agent, ein geplanter Lauf hätte also nichts zu starten. Starte zuerst /claude oder /opencode.',
@@ -1403,8 +1403,8 @@ export const deDict: Record<string, string> = {
   'account.autoSwitchHint': 'Was bei einem Nutzungslimit geschieht, wird in /limits_autoswitch eingestellt.',
   'fallback.backendClaude': 'Claude',
   'fallback.backendOpenCode': 'OpenCode',
-  'fallback.topicModel': 'Modell des Topics',
-  'fallback.topicModelButton': 'Modell des Topics behalten',
+  'fallback.topicModel': 'Modell des Themas',
+  'fallback.topicModelButton': 'Modell des Themas behalten',
   'fallback.noAgent': 'kein Agent',
   'fallback.addButton': '➕ Hinzufügen',
   'fallback.clearButton': '🗑 Leeren',
