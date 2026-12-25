@@ -185,6 +185,54 @@ describe('an event of a session no topic is known to hold', () => {
     assert.equal(requests.filter((request) => request.startsWith('GET /question?')).length, 1, 'answered: not asked again');
   });
 
+  for (const { what, told: toldThen, replyCount } of [
+    { what: 'question', told: ['2 question que_1'], replyCount: 0 },
+    { what: 'permission', told: [], replyCount: 1 },
+  ]) {
+    it(`is a ${what}, and the server gives its list but not yet whose session it is: it is asked again until it does`, async (context) => {
+      context.mock.timers.enable({ apis: ['setTimeout'] });
+      holdTopic(laterKey, laterId);
+      failingReads = Infinity;
+      if (what === 'question') openQuestions = [{ id: 'que_1', sessionID: childId, questions: [question] }];
+      else openPermissions = [{ id: 'per_1', sessionID: childId }];
+      send(`${what}.asked`, childId, { id: 'any', questions: [question] });
+      await letTimePass(context.mock.timers, 45);
+      assert.deepEqual([getTold(), getReplies()], [[], []]);
+      failingReads = 0;
+      await letTimePass(context.mock.timers, 60);
+      assert.deepEqual(getTold(), toldThen);
+      assert.equal(getReplies().length, replyCount);
+    });
+  }
+
+  it('is a question, and the server lists a permission of a session it does not have any more: the question is shown all the same', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    holdTopic(firstKey, firstId);
+    holdTopic(laterKey, laterId);
+    failingReads = Infinity;
+    openQuestions = [{ id: 'que_1', sessionID: childId, questions: [question] }];
+    openPermissions = [{ id: 'per_1', sessionID: 'ses_gone' }];
+    send('question.asked', childId, { id: 'que_1', questions: [question] });
+    await letTimePass(context.mock.timers, 20);
+    failingReads = 0;
+    await letTimePass(context.mock.timers, 90);
+    assert.deepEqual(getTold(), ['2 question que_1']);
+    assert.deepEqual(getReplies(), []);
+  });
+
+  it('a question the bot asks about by name: whose another one is does not matter, whose this one is does', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    holdTopic(laterKey, laterId);
+    const resyncWith = async (requestId: string): Promise<string> => {
+      openQuestions = [{ id: requestId, sessionID: 'ses_gone', questions: [question] }];
+      const answer = adapter.resyncOpenQuestion(laterKey, 'que_1');
+      await letTimePass(context.mock.timers, 20);
+      return answer;
+    };
+    assert.equal(await resyncWith('que_other'), 'none');
+    assert.equal(await resyncWith('que_1'), 'unknown');
+  });
+
   it('is a question that is over by the time the server answers: it is not shown', async (context) => {
     context.mock.timers.enable({ apis: ['setTimeout'] });
     holdTopic(laterKey, laterId);

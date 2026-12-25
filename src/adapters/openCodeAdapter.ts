@@ -6506,18 +6506,20 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
   /**
    * @description Give the permissions the conversation and its sub-agents ask for since before the bot was back: nobody announces them again, and
-   * the turn would wait for ever. Never throws; `false` when they could not be read.
+   * the turn would wait for ever. Never throws; `false` when they, or whose they are, could not be read.
    */
   private async approveOpenPermissions(session: OpenCodeSession): Promise<boolean> {
     try {
       const permissions = await this.apiRequest<unknown>('GET', buildDirectoryScopedPath('/permission', session.workDir));
       if (!Array.isArray(permissions)) return false;
+      let isEveryOwnerRead = true;
       for (const permission of permissions) {
         if (!checkIsRecord(permission) || typeof permission.sessionID !== 'string') continue;
-        await this.ownerlessEvents.learnAncestors(permission.sessionID);
+        const isOwnerRead = await this.ownerlessEvents.learnAncestors(permission.sessionID);
+        if (!isOwnerRead) isEveryOwnerRead = false;
         if (this.checkIsOfConversation(permission.sessionID, session)) this.handlePermissionAsked(session.key, permission, session.workDir);
       }
-      return true;
+      return isEveryOwnerRead;
     } catch (e) {
       console.warn(`[OpenCode] the open permissions of ${keyToString(session.key)} could not be read:`, e instanceof Error ? e.message : e);
       return false;
@@ -6537,17 +6539,18 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     this.openRequestsReadTimer.unref?.();
   }
 
-  /** `false` at the first list the server does not give. Never throws. */
+  /** `false` when something could not be read; the other topics' requests are taken up all the same. Never throws. */
   private async readOpenRequests(): Promise<boolean> {
+    let isEverythingRead = true;
     for (const session of [...this.sessions.values()]) {
       if (!session.isActive) continue;
       const isPermissionsRead = await this.approveOpenPermissions(session);
-      if (!isPermissionsRead) return false;
+      if (!isPermissionsRead) isEverythingRead = false;
       if (session.pendingQuestion) continue;
       const outcome = await this.restoreOpenQuestion(session);
-      if (outcome === 'readFailed') return false;
+      if (outcome === 'readFailed') isEverythingRead = false;
     }
-    return true;
+    return isEverythingRead;
   }
 
   /** Is the session this topic's own or a sub-agent's of it, and does the topic still hold it? */
@@ -6557,16 +6560,23 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
   /**
    * @description The open question of the conversation or of a sub-agent of it, as {@link getOpenQuestionForSession} picks it; `undefined` when
-   * the server's answer is no list.
+   * the server's answer is no list, or when none was found and the server did not tell whose one of them is.
    */
   private async readOpenQuestion(session: OpenCodeSession, options: { requestId?: string; exceptRequestId?: string }): Promise<OpenCodePendingQuestion | null | undefined> {
     const response = await this.apiRequest<unknown>('GET', buildDirectoryScopedPath('/question', session.workDir));
     if (!Array.isArray(response)) return undefined;
-    for (const askingId of listAskingSessionIds(response)) await this.ownerlessEvents.learnAncestors(askingId);
-    return getOpenQuestionForSession(response, session.sessionId, session.workDir, {
+    const { requestId } = options;
+    const candidates = requestId === undefined ? response : response.filter((entry) => checkIsRecord(entry) && entry.id === requestId);
+    let isEveryOwnerRead = true;
+    for (const askingId of listAskingSessionIds(candidates)) {
+      const isOwnerRead = await this.ownerlessEvents.learnAncestors(askingId);
+      if (!isOwnerRead) isEveryOwnerRead = false;
+    }
+    const question = getOpenQuestionForSession(candidates, session.sessionId, session.workDir, {
       ...options,
       checkIsSubagent: (askingId) => this.checkIsOfConversation(askingId, session),
     });
+    return question === null && !isEveryOwnerRead ? undefined : question;
   }
 
   /**

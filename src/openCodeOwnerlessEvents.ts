@@ -83,14 +83,18 @@ export class OpenCodeOwnerlessEvents<TEvent> {
     }
   }
 
-  /** @description Find out who started the session, and who started that one, up to a topic's own or the first one. Never throws. */
-  async learnAncestors(sessionId: string): Promise<void> {
+  /**
+   * @description Find out who started the session, and who started that one, up to a topic's own or the first one. Never throws; `false` when
+   * the server did not tell, so whose session it is stays unknown.
+   */
+  async learnAncestors(sessionId: string): Promise<boolean> {
     let topId = this.getTopId(sessionId);
     let isRead = true;
     while (isRead && !this.ports.checkHasOwner(topId) && !this.rootIds.has(topId)) {
       isRead = await this.readParentOnce(topId);
       topId = this.getTopId(sessionId);
     }
+    return isRead;
   }
 
   private place(entry: OwnerlessEvent<TEvent>): void {
