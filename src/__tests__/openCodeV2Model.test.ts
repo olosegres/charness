@@ -36,6 +36,7 @@ const defaultModel = { providerID: 'openai', id: 'gpt-5.4' };
 const defaultEffort = 'low';
 /** The order the plugin gets it in: the nearest below first, then the ones above. */
 const defaultEffortLevels = ['medium', 'low', 'none', 'high', 'xhigh', 'max'];
+const miniNotFound = 'Model "openai/gpt-5.4-mini" not found. Use /model to see available models.';
 /** What the real server lists while it loads a folder anew: its own models alone, the first of them as the default. */
 const builtInModels: FakeOpenCodeV2Model[] = [{ providerID: 'opencode', id: 'free', variants: ['high'] }];
 
@@ -412,7 +413,63 @@ describe('model and effort on OpenCode 2', () => {
     await waitUntil(() => getServerModel(sessionId) !== undefined, 'the model is stored');
     assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
     await send(sessionId, 'two');
-    assert.deepEqual(outputs, ['Model "openai/gpt-5.4-mini" not found. Use /model to see available models.']);
+    assert.deepEqual(outputs, [miniNotFound, 'Model: openai/gpt-5.4'], 'what is gone, and what runs instead');
+  });
+
+  test('a picked model that is gone gives way to the one the conversation ran: told once for a pick, also after a bot restart', async () => {
+    createTopic();
+    const sessionId = await startAnswered();
+    assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
+    await adapter.stopSessionAndWait(key);
+    fake.setModels([models[0]]);
+    /** The bot starts, comes back to the conversation, and the next message is answered on the folder's default. */
+    const answerAfterRestart = async (text: string) => {
+      startBot();
+      await adapter.resumeSession(key, folder, sessionId);
+      await send(sessionId, text);
+      beginStep(sessionId, `msg_${text}`, defaultModel);
+      await sleep(100);
+    };
+    await answerAfterRestart('one');
+    assert.deepEqual(outputs, [miniNotFound, 'Model: openai/gpt-5.4']);
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
+    await answerAfterRestart('two');
+    assert.deepEqual(outputs, [], 'the topic knows');
+
+    // Back in the list it is picked again, and gone again: that is another pick.
+    fake.setModels(models);
+    assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
+    await adapter.stopSessionAndWait(key);
+    fake.setModels([models[0]]);
+    await answerAfterRestart('three');
+    assert.deepEqual(outputs, [miniNotFound, 'Model: openai/gpt-5.4']);
+  });
+
+  test('a conversation whose own model is gone as well moves to the default, and the topic is told though it knew of the pick', async () => {
+    createTopic();
+    fake.setDefaultModel({ providerID: 'local', id: 'plain' });
+    const sessionId = await start();
+    await send(sessionId, 'first');
+    beginStep(sessionId, 'msg_a0', { providerID: 'local', id: 'plain' });
+    await waitUntil(() => getServerModel(sessionId) !== undefined, 'the model of the first answer is stored');
+    assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
+    await adapter.stopSessionAndWait(key);
+    fake.setModels([models[0], models[2]]);
+    await adapter.resumeSession(key, folder, sessionId);
+    await send(sessionId, 'one');
+    await waitUntil(() => outputs.length > 0, 'the pick is reported');
+    assert.equal(getServerModel(sessionId)?.id, 'plain');
+    await adapter.stopSessionAndWait(key);
+
+    fake.setModels([models[0]]);
+    fake.setDefaultModel(defaultModel);
+    outputs.length = 0;
+    await adapter.resumeSession(key, folder, sessionId);
+    await send(sessionId, 'two');
+    beginStep(sessionId, 'msg_a2', defaultModel);
+    await waitUntil(() => outputs.length > 1, 'both lines');
+    assert.deepEqual(outputs, [miniNotFound, 'Model: openai/gpt-5.4']);
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
   });
 
   test('an effort pick goes out with the next prompt and can be dropped again', async () => {

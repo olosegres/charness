@@ -2444,8 +2444,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       const models = await this.listEnabledChatModels(directory);
       const listed = wanted.map((label) => findOpenCodeV2Model(label, models));
       const chosen = listed.find((model) => model !== null);
-      if (chosen && (isFolderLoaded || chosen === listed[0])) {
-        return { model: buildOpenCodeV2ModelRef(chosen, loadSavedEffort(key)), isModelOpen: false, expectedModel: getOpenCodeV2ModelLabel(chosen), unlistedModel: null };
+      const isFirstWanted = chosen === listed[0];
+      if (chosen && (isFolderLoaded || isFirstWanted)) {
+        return {
+          model: buildOpenCodeV2ModelRef(chosen, loadSavedEffort(key)),
+          isModelOpen: false,
+          expectedModel: getOpenCodeV2ModelLabel(chosen),
+          unlistedModel: isFirstWanted ? null : wanted[0],
+        };
       }
       if (wanted.length > 0 && !isFolderLoaded) return open;
       const { client } = await this.connect();
@@ -2463,15 +2469,25 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
   }
 
-  /** The second look at a model that was missing. The topic is told of one that is gone. */
+  /**
+   * The second look at a model that was missing. The topic is told of one that is gone, and by the line of the next answer
+   * (`handleModelObserved`) what runs instead. A pick stays saved, so where the conversation keeps its own model that is said once.
+   */
   private async closeModelChoice(session: OpenCodeV2Session, isFolderLoaded: boolean): Promise<void> {
-    const { model, isModelOpen, expectedModel, unlistedModel } = await this.chooseModel(session.key, session.workDir, session.model, isFolderLoaded);
+    const { key, model: former } = session;
+    const { model, isModelOpen, expectedModel, unlistedModel } = await this.chooseModel(key, session.workDir, former, isFolderLoaded);
     // Picked anew, or stopped, meanwhile.
     if (isModelOpen || !session.isModelOpen || !session.isActive) return;
     session.model = model;
     session.isModelOpen = false;
-    session.toldModel ??= expectedModel;
-    if (unlistedModel !== null) this.emit('output', session.key, getModelNotFoundNotice(unlistedModel));
+    const isModelKept = former !== null && model !== null && getOpenCodeV2ModelLabel(former) === getOpenCodeV2ModelLabel(model);
+    if (unlistedModel === null || (isModelKept && this.promptStore.loadToldMissingModel(key) === unlistedModel)) {
+      session.toldModel ??= expectedModel;
+      return;
+    }
+    this.promptStore.saveToldMissingModel(key, unlistedModel);
+    session.toldModel = null;
+    this.emit('output', key, getModelNotFoundNotice(unlistedModel));
   }
 
   /** `provider/model` of the live session, else of the next one; `null` when the server cannot tell. */
@@ -2503,6 +2519,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (!found) return getModelNotFoundNotice(modelId);
     const label = getOpenCodeV2ModelLabel(found);
     saveModelPref(key, label);
+    this.promptStore.saveToldMissingModel(key, null);
     const pick = loadSavedEffort(key);
     const isPickLost = pick !== null && !found.variants.some((variant) => variant.id === pick);
     if (isPickLost) {

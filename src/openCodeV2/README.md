@@ -35,7 +35,9 @@ Built, on an instance with the activation file:
 - With «Bot skills» on, the agent has the bot's skills.
 - `/model` and `/effort` work as on OpenCode 1 and apply from the next message; a pick holds across the move. Before a start they
   offer what the topic's folder has, its own config's models too. A name the folder's list lacks is refused. A saved model that left
-  the list gives way, with the next message, to the one the conversation ran, else to the default; one line says so when it is the default.
+  the list gives way, with the next message, to the one the conversation ran, else to the default: one line says it was not found, and
+  the answer's `Model: <provider/model>` names what runs instead. Where the conversation keeps its own model, that is said once for a
+  pick, also over bot restarts; a new conversation, and one whose own model is gone too, says it each time.
 - The first answer after a `/model` pick posts `Model: <provider/model>`, and so does an answer on a model the topic was not shown (the
   default could not be read at the start, or another one ran); any other start and resume says nothing.
 - A conversation is started or come back to while the server loads the folder anew (its plugins changed, or the bot has just updated its
@@ -285,7 +287,8 @@ Built, on an instance with the activation file:
   is started. The same is done when the plugin has not taken the effort yet. Only a prompt new to the server proves that much: one it
   has already (`checkIsKnownToServer`: it waited through a bot restart, or its answer was lost) is answered at once, so it is started
   as it is, on the model the conversation has, and the choice waits for the next new prompt. A stored model that is gone is replaced
-  by the default as read right then: the server cannot unset one.
+  by the default as read right then: the server cannot unset one. A pick is never dropped from the saved ones, so the one the topic was
+  told is gone is noted in `DATA_DIR/opencode2/told-missing-models.json` until the next `/model` pick.
 - **What the plugin is told and asked besides `compact`**: the self-review setting, and the efforts for a session with no model of its
   own, when a session is created or taken up and when they change, again before a prompt if it did not take them (a new server process
   is told again); the note of a skill given twice at

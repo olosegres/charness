@@ -7,7 +7,7 @@
  * (`compaction.ts`), saved before its call too.
  *
  * Beside them `DATA_DIR/opencode2/left-behind.json`: by session, the ids of given-up messages until the server took them back. By
- * session, as any topic may come back to it.
+ * session, as any topic may come back to it. And `told-missing-models.json`: by topic, the picked model it was told is gone.
  */
 
 import * as fs from 'node:fs';
@@ -52,11 +52,13 @@ export class OpenCodeV2PromptStore {
   private readonly directory: string;
   private readonly compactionDirectory: string;
   private readonly leftBehindPath: string;
+  private readonly toldMissingModelsPath: string;
 
   constructor(dataDirectory: string) {
     this.directory = path.join(dataDirectory, 'opencode2', 'prompts');
     this.compactionDirectory = path.join(dataDirectory, 'opencode2', 'compactions');
     this.leftBehindPath = path.join(dataDirectory, 'opencode2', 'left-behind.json');
+    this.toldMissingModelsPath = path.join(dataDirectory, 'opencode2', 'told-missing-models.json');
   }
 
   private getFilePath(key: SessionKey, directory = this.directory): string {
@@ -133,35 +135,38 @@ export class OpenCodeV2PromptStore {
         this.load(key).records.some((record) => record.sessionId === sessionId) || this.loadCompaction(key)?.sessionId === sessionId));
   }
 
-  private loadAllLeftBehind(): Record<string, string[]> {
+  /** The entries of a file that holds a JSON object; none when there is no such file or it cannot be read. */
+  private loadEntries(filePath: string): Record<string, unknown> {
     try {
-      const saved: unknown = JSON.parse(fs.readFileSync(this.leftBehindPath, 'utf8'));
-      if (!checkIsRecord(saved)) return {};
-      return Object.fromEntries(Object.entries(saved).map(([sessionId, ids]) => [
-        sessionId,
-        Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [],
-      ]));
+      const saved: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      return checkIsRecord(saved) ? saved : {};
     } catch (error) {
-      if (!checkIsMissingFile(error)) console.error('[OpenCode 2] what was left on the server could not be read:', error instanceof Error ? error.message : error);
+      if (!checkIsMissingFile(error)) console.error(`[OpenCode 2] ${path.basename(filePath)} could not be read:`, error instanceof Error ? error.message : error);
       return {};
+    }
+  }
+
+  /** Never throws. `null` drops the entry, the last one its file. */
+  private saveEntry(filePath: string, name: string, value: string | string[] | null): void {
+    const { [name]: _replaced, ...others } = this.loadEntries(filePath);
+    const entries = value === null ? others : { ...others, [name]: value };
+    try {
+      if (!checkMayWriteAt(filePath)) return;
+      if (Object.keys(entries).length === 0) dataDirFs.rmSync(filePath, { force: true });
+      else writeJsonFileAtomically(filePath, entries, savedWorkFileMode);
+    } catch (error) {
+      console.error(`[OpenCode 2] ${path.basename(filePath)} could not be saved:`, error instanceof Error ? error.message : error);
     }
   }
 
   /** @description The given-up messages the server may still hold for the session. */
   loadLeftBehind(sessionId: string): string[] {
-    return this.loadAllLeftBehind()[sessionId] ?? [];
+    const ids = this.loadEntries(this.leftBehindPath)[sessionId];
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
   }
 
   private saveLeftBehind(sessionId: string, messageIds: string[]): void {
-    const { [sessionId]: _replaced, ...others } = this.loadAllLeftBehind();
-    const all = messageIds.length > 0 ? { ...others, [sessionId]: messageIds } : others;
-    try {
-      if (!checkMayWriteAt(this.leftBehindPath)) return;
-      if (Object.keys(all).length === 0) dataDirFs.rmSync(this.leftBehindPath, { force: true });
-      else writeJsonFileAtomically(this.leftBehindPath, all, savedWorkFileMode);
-    } catch (error) {
-      console.error('[OpenCode 2] what was left on the server could not be saved:', error instanceof Error ? error.message : error);
-    }
+    this.saveEntry(this.leftBehindPath, sessionId, messageIds.length > 0 ? messageIds : null);
   }
 
   addLeftBehind(sessionId: string, messageId: string): void {
@@ -171,5 +176,15 @@ export class OpenCodeV2PromptStore {
 
   deleteLeftBehind(sessionId: string, messageId: string): void {
     this.saveLeftBehind(sessionId, this.loadLeftBehind(sessionId).filter((id) => id !== messageId));
+  }
+
+  /** @description The picked model (`provider/model`) the topic was told is gone; the pick stays saved, so only this tells it knows. */
+  loadToldMissingModel(key: SessionKey): string | null {
+    const label = this.loadEntries(this.toldMissingModelsPath)[keyToString(key)];
+    return typeof label === 'string' ? label : null;
+  }
+
+  saveToldMissingModel(key: SessionKey, label: string | null): void {
+    if (this.loadToldMissingModel(key) !== label) this.saveEntry(this.toldMissingModelsPath, keyToString(key), label);
   }
 }
