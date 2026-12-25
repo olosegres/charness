@@ -98,7 +98,7 @@ test('a pass runs on what may let a wake go: a usage poll (and every 30 minutes 
 test('an account pick keeps who made it: only the operator\'s pins', () => {
   assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /const overrideSource: ClaudeProfileOverrideSource = options\.isAutomatic === true \? \(reason === 'signIn' \? 'signIn' : 'limit'\) : 'operator';/);
   assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /state\.setClaudeProfileOverride\(key, to\.profile, overrideSource\)/);
-  assert.match(getFunctionBody('switchTopicByOperator'), /state\.setClaudeProfileOverride\(key, to\.profile, 'operator'\)/);
+  assert.match(getFunctionBody('makeOperatorSwitch'), /state\.setClaudeProfileOverride\(key, to\.profile, 'operator'\)/);
   assert.match(getFunctionBody('executeBackendSwitch'), /\{ name: target\.profile, source: 'operator' \}/);
   assert.match(getFunctionBody('recordWakeAdmissionMove'), /const source = getWakeMoveSource\(getClaudeProfileUsageView\(own\), Date\.now\(\)\);[^]*?state\.setClaudeProfileOverride\(key, account, source\)/);
   assert.doesNotMatch(botSource, /setClaudeProfileOverride\(key, [\w.]+\)/, 'no pick is recorded without saying who made it');

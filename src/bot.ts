@@ -11374,11 +11374,22 @@ function resolveLiveClaudeProfileName(key: SessionKey): string {
  * @description Apply the account a Claude topic now resolves to (the follow-the-default tap): the plain apply, except
  * while a usage-limit wait is armed and the account differs from the one the process runs — then it is the same limit
  * move an operator's pick makes ({@link switchTopicByOperator}): applied NOW, the topic resumes like after a limit switch.
+ * A move that breaks off with an internal error is told in the topic, and the account applies at the next start.
  */
 async function applyClaudePickToThread(key: SessionKey): Promise<ClaudeProfileApplyOutcome> {
+  const to: FallbackChainEntry = { backend: 'claude', profile: state.resolveClaudeProfileName(key), model: null };
+  try {
+    return await moveThreadToClaudePick(key, to);
+  } catch (e) {
+    await replyToThread(key, getBrokenOffPickNotice(key, buildBackendSwitchTargetOfRung(to), e));
+    return 'inactive';
+  }
+}
+
+/** {@link applyClaudePickToThread}'s work: the limit move, or the plain apply. */
+async function moveThreadToClaudePick(key: SessionKey, to: FallbackChainEntry): Promise<ClaudeProfileApplyOutcome> {
   if (checkIsClaudeProfileBackend(key)) {
     const from = getTopicFallbackPosition(key);
-    const to: FallbackChainEntry = { backend: 'claude', profile: state.resolveClaudeProfileName(key), model: null };
     const route = decideOperatorSwitch({ isUsageLimitWaitArmed: getArmedApiRetry(key)?.kind === 'usageLimit', from, to, currentFamily: 'claude', hasConversation: false });
     if (route === 'limitMove') {
       const { isSwitched, isFailed, isAgentDown } = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true });
@@ -12075,6 +12086,9 @@ const pendingOpenCodeMoves = createPendingOpenCodeMoves({
     return 'done';
   }),
   announceCancelled: announceOpenCodeMoveCancelled,
+  announceFailed: (key, to, error) => withThreadLocale(key, async () => {
+    await replyToThread(key, getBrokenOffPickNotice(key, buildBackendSwitchTargetOfRung(to), error));
+  }),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   pollMs: 1000,
   log: (line) => console.log(line),
@@ -12273,9 +12287,19 @@ async function applyOpenCodeAccountMove(key: SessionKey, to: OpenCodeMoveTarget,
  *     conversation) and pins the rung's model when it names one; an OpenCode pick is the `/model` apply (its reply);
  *     a topic with no agent only records a Claude pick for its next start;
  *   - the other backend → the hand-over question when there is a conversation, else the switch at once.
- * The outcome tells the screen what to say; the question and the limit move's notice are already posted.
+ * The outcome tells the screen what to say; the question and the limit move's notice are already posted. A move that breaks off with an
+ * internal error is `refused` with its reason, whichever move it was.
  */
 async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry): Promise<OperatorSwitchOutcome> {
+  try {
+    return await makeOperatorSwitch(key, to);
+  } catch (e) {
+    return { kind: 'refused', text: getBrokenOffPickNotice(key, buildBackendSwitchTargetOfRung(to), e) };
+  }
+}
+
+/** {@link switchTopicByOperator}'s work: the move decided and made. */
+async function makeOperatorSwitch(key: SessionKey, to: FallbackChainEntry): Promise<OperatorSwitchOutcome> {
   // The operator's own pick of an account whose API credits were used up is the act that ends that mark (topped up, or
   // trying anyway): a failing request marks it again. An API account keeps the refusal as unconfirmed, so the first turn that
   // goes through still records the renewal.
@@ -12299,12 +12323,7 @@ async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry): P
   const label = formatBackendSwitchTarget(target);
   switch (route) {
     case 'limitMove': {
-      let moved: FallbackMoveOutcome;
-      try {
-        moved = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true });
-      } catch (e) {
-        return { kind: 'refused', text: getBrokenOffPickNotice(key, target, e) };
-      }
+      const moved = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true });
       if (moved.isFailed) return { kind: 'refused', text: moved.notice };
       if (moved.isAgentDown) return { kind: 'refused', text: buildBackendSwitchNotStartedNotice(target) };
       if (to.backend === 'opencode') return { kind: 'switched', text: t('backendSwitch.switched', { to: label }), label };
@@ -12342,12 +12361,7 @@ async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry): P
       return { kind: 'asked' };
     }
     case 'switchNow': {
-      let isAgentUp: boolean;
-      try {
-        isAgentUp = await executeBackendSwitch(key, target, { isBridged: false });
-      } catch (e) {
-        return { kind: 'refused', text: getBrokenOffPickNotice(key, target, e) };
-      }
+      const isAgentUp = await executeBackendSwitch(key, target, { isBridged: false });
       if (!isAgentUp) return { kind: 'refused', text: buildBackendSwitchNotStartedNotice(target) };
       return { kind: 'switched', text: t('backendSwitch.switched', { to: label }), label };
     }
@@ -12592,7 +12606,14 @@ const {
   disconnectOpenCodeProvider: applyProviderDisconnect,
   startOpenCodeConnect: showConnectMethodPicker,
   showOpenCodeSignInMethods: showOpenCodeLoginSignInMethods,
-  pickOpenCodeProfile: async (key, profile) => (await moveOpenCodeAccount(key, profile?.id, null)).text,
+  pickOpenCodeProfile: async (key, profile) => {
+    try {
+      const moved = await moveOpenCodeAccount(key, profile?.id, null);
+      return moved.text;
+    } catch (e) {
+      return getBrokenOffPickNotice(key, { backend: 'opencode', modelLabel: null, model: null, account: profile?.id ?? null }, e);
+    }
+  },
   checkIsOpenCodeStoreSignInRunning: (provider) => checkIsOpenCodeSignInUnderWay({ provider }),
   noteNewOpenCodeLogin: (profile) => newOpenCodeLogins.note(profile),
   releaseAbandonedOpenCodeLogins: async () => { await newOpenCodeLogins.releaseAbandoned(); },

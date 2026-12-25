@@ -4,7 +4,7 @@
  * replaces it, `/esc`, `/quit`, a release and a usage-limit move drop it; memory only, so a bot restart forgets it and the topic
  * stays where it ran. The turn's end is read by polling the adapter's busy flags (OpenCode emits no turn-end event); what the move
  * does once the turn is over — a plain move, or the limit move when the turn ended in a usage limit — is the `apply` port's, decided
- * at that moment, never at the tap.
+ * at that moment, never at the tap. A move that breaks off with an internal error is told in the topic: the person was promised it.
  */
 
 import { keyToString, type SessionKey } from '../sessionKey';
@@ -22,6 +22,8 @@ export interface PendingOpenCodeMovesPorts {
   apply: (key: SessionKey, to: OpenCodeMoveTarget) => Promise<'done' | 'busy'>;
   /** Tell the operator a move they were promised will not happen. */
   announceCancelled: (key: SessionKey, to: OpenCodeMoveTarget) => Promise<void>;
+  /** Tell the operator, and the log, that a move they were promised broke off with `error`. */
+  announceFailed: (key: SessionKey, to: OpenCodeMoveTarget, error: unknown) => Promise<void>;
   sleep: (ms: number) => Promise<void>;
   pollMs: number;
   log: (line: string) => void;
@@ -77,7 +79,13 @@ export function createPendingOpenCodeMoves(ports: PendingOpenCodeMovesPorts): Pe
     lastToken += 1;
     const token = lastToken;
     moves.set(k, { to, token });
-    waitAndMove(key, token).catch((e) => ports.log(`[accounts] ${k}: the OpenCode move that waited for the turn's end failed: ${e instanceof Error ? e.message : String(e)}`));
+    waitAndMove(key, token)
+      .catch((e) => {
+        // Nobody waits for it any more; a newer pick made meanwhile stays.
+        if (moves.get(k)?.token === token) moves.delete(k);
+        return ports.announceFailed(key, to, e);
+      })
+      .catch((e) => ports.log(`[accounts] ${k}: telling that the waiting OpenCode move failed did not work: ${e instanceof Error ? e.message : String(e)}`));
   }
 
   return {

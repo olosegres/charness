@@ -3168,7 +3168,11 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     const applied = new Promise<void>((resolve) => {
       setTimeout(() => {
         void this.applyClaudeConfigDir(session.key)
-          .catch((e) => console.warn(`[ClaudeJson] ${keyToString(session.key)}: the deferred profile switch failed:`, e instanceof Error ? e.message : e))
+          .catch((e) => {
+            console.warn(`[ClaudeJson] ${keyToString(session.key)}: the deferred profile switch failed:`, e instanceof Error ? e.message : e);
+            // The pick was answered long ago with «applies when its turn ends»: only this tells the person that it did not.
+            this.emit('error', session.key, e instanceof Error ? e : new Error(String(e)));
+          })
           // Over: re-spawned (this session is replaced, `isRespawning` covered the way), a no-op, or deferred again.
           .finally(() => {
             session.isConfigDirSwitchReleased = false;

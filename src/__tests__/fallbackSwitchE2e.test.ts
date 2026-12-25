@@ -34,6 +34,7 @@
  *     rung that has room posts the «🔁 Switch to …» offer instead of moving the topic
  *   → with Claude not starting any more, a tap on the next such offer, and one on the other account's row of the `/limits` board with
  *     no process running, are answered with «Switching to … failed», not with silence or «switched»; the next message works again
+ *   → the same with no limit wait: a pick on the board, and «↩ Use the account for all topics» of `/accounts`
  *   → with an EMPTY list and a THIRD signed-in account, the topic that hits its limit continues on the account whose weekly window
  *     resets SOONEST — not on the one with the most headroom (an account's figures reach the bot the way they do from a real
  *     process: the `rate_limit_event` frame its agent streams; the isolated instance has no sign-in to poll with)
@@ -89,6 +90,7 @@ import {
   waitForSessionRespawn,
   type PersistedState,
 } from './e2e/fallbackFlowKit';
+import { accountFollowDefaultCallback } from '../utils/claudeAccountPickerPlan';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { getJsonStreamSessionPaths, resolveJsonStreamSessionDir } from '../utils/jsonStreamHost';
@@ -656,6 +658,38 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     await getCharness().waitFor('the next message to reach the agent on the first account', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'LIM-13').length === 1);
     assert.equal(getLaunchOfTurn(getLayout(), 'LIM-13', 0).claudeConfigDir, null);
     await getCharness().waitFor('topic C\'s agent to end its last turn', replyTimeoutMs, () => checkIsAgentIdle(thirdTopicThreadId));
+  });
+
+  it('with no limit wait, a pick of another account whose Claude does not start is told as failed, and so is «↩ Use the account for all topics»', async () => {
+    const failedLineStart = (account: string): string => `${enDict['backendSwitch.failed'].split('{error}')[0].replace('{to}', `Claude «${account}»`)}Failed to start Claude stream session: `;
+    const askAndRest = async (label: string, configDir: string | null): Promise<void> => {
+      fakeTelegram.pushOperatorMessage(thirdTopicThreadId, `${label} please carry on`);
+      await getCharness().waitFor(`the message ${label} to reach the agent`, agentStartTimeoutMs, () => getAgentTurns(getLayout(), label).length === 1);
+      assert.equal(getLaunchOfTurn(getLayout(), label, 0).claudeConfigDir, configDir, `${label}: the account`);
+      await getCharness().waitFor('topic C\'s agent to end its last turn', replyTimeoutMs, () => checkIsAgentIdle(thirdTopicThreadId));
+    };
+
+    const board = await openBoard(thirdTopic, thirdTopicThreadId);
+    breakClaude();
+    try {
+      const answer = await thirdTopic.tapAndAwaitAnswer(board.message, board.rowData(takeoverAccount));
+      assert.ok(answer.startsWith(failedLineStart(takeoverAccount)), `the tap is answered with the reason: ${answer}`);
+    } finally {
+      writeFakeClaudeLauncher(getLayout(), null);
+    }
+    // The pick stays the topic's own: the next message starts the agent on it.
+    await askAndRest('LIM-14', getAccountConfigDir(getLayout(), takeoverAccount));
+
+    const screen = await thirdTopic.openAccounts((message) => thirdTopic.getKeyboardData(message).flat().includes(accountFollowDefaultCallback));
+    breakClaude();
+    try {
+      const answer = await thirdTopic.tapAndAwaitAnswer(screen, accountFollowDefaultCallback);
+      assert.equal(answer, enDict['account.followSet'].replace('{name}', exhaustedAccountName).replace('{apply}', enDict['account.applied.inactive']), 'not «restarted under it»');
+      await thirdTopic.waitForMessage('the line that the move failed', (message) => message.text.startsWith(failedLineStart(exhaustedAccountName)));
+    } finally {
+      writeFakeClaudeLauncher(getLayout(), null);
+    }
+    await askAndRest('LIM-15', null);
   });
 
   it('a prompt sent while the previous turn\'s last text is still on its Bot API round trip: the reply is a message of its own, not an edit of the previous turn\'s', async () => {

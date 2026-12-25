@@ -13,7 +13,8 @@
  *   5. the `/accounts` text: every account a block, one blank line apart, ✓ where the topic runs; buttons of the removed kinds answer
  *      «out of date»;
  *   6. a move while the agent works waits for the turn's end (same session, model kept); the ✓ row opens that login's model page;
- *      a move back to the store login now; `/esc` drops a waiting move;
+ *      a move back to the store login now; `/esc` drops a waiting move; a move that breaks off with an internal error — from
+ *      `/accounts`, from a login's model page on `/limits`, and one that waited for the turn's end — is told as failed, with the reason;
  *   7. a waiting move whose turn ends in a usage limit with auto switch ON and another rung in the list: ONE move, onto the operator's
  *      pick, ONE notice;
  *   8. `/limits`: a named login's row → its model page → a pick moves the topic onto it (same session); a signed-out login's 🔑 row starts
@@ -71,7 +72,8 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { assertOnceSaved, computeResetsAtIso, listSwitchNotices, openLimitsBoard, readPersistedState, restartCharnessWithState, startCharnessOnInstance, type PersistedState } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, computeResetsAtIso, listSwitchNotices, openLimitsBoard, readPersistedState, restartCharnessWithState, startCharnessOnInstance, type InstanceLaunch, type PersistedState } from './e2e/fallbackFlowKit';
+import { createFailingStateSave, stateSaveError } from './e2e/failingStateSaveKit';
 import { getOpenCodeLoginKey, parseOpenCodeCredentials } from '../utils/openCodeUsage';
 import { enDict } from '../i18n/en';
 import { openCodeAdapterName } from '../adapters/adapterNames';
@@ -134,8 +136,8 @@ function removeInstanceSync(): void {
   removeIsolatedInstanceSync(layout, charness);
 }
 
-async function restartWithState(edit: (state: PersistedState) => void): Promise<void> {
-  charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), edit);
+async function restartWithState(edit: (state: PersistedState) => void, launch?: InstanceLaunch): Promise<void> {
+  charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), edit, launch);
 }
 
 function getTopicKey(threadId: number): string {
@@ -480,6 +482,35 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     assert.equal(readAgent(topicA.threadId)?.openCodeProfileId, undefined, 'the dropped move never lands');
     await assertPromptRoute(topicA.threadId, 'ESC-2', { sessionId: sessionA, login: 'store' });
     endTurn(sessionA, 'ESC-2');
+  });
+
+  it('a move onto another login that breaks off with an internal error is told as failed, with the reason: picked in /accounts, on a login\'s model page on /limits, and put off to the turn\'s end', async () => {
+    const recordSave = createFailingStateSave(getLayout(), 'setAgent');
+    await restartWithState(() => undefined, recordSave.launch);
+    const getFailedLine = (target: string): string => enDict['backendSwitch.failed'].replace('{to}', target).replace('{error}', stateSaveError);
+
+    const screen = await openAccounts(driverA);
+    recordSave.failNext();
+    assert.equal(await tapButton(driverA, screen, 'OpenCode · Second · openai'), getFailedLine('OpenCode «Second»'));
+    await assertPromptRoute(topicA.threadId, 'BROKEN-1', { sessionId: sessionA, login: 'store' });
+    endTurn(sessionA, 'BROKEN-1');
+
+    const board = await openLimitsBoard(fakeTelegram, driverA, topicA.threadId);
+    await driverA.tapAndAwaitAnswer(board.message, board.rowData('OpenCode · Research'));
+    await driverA.waitForMessageText('Research\'s model page', board.message, (text) => text === 'OpenCode · openrouter — pick the model for this topic:');
+    recordSave.failNext();
+    assert.equal(await tapButton(driverA, board.message, routerModel), getFailedLine(`OpenCode «Research» openrouter/${routerModel}`));
+
+    await startWorkingTurn(topicA.threadId, topicA.folder, 'BROKEN-2');
+    const picker = await openAccounts(driverA);
+    assert.equal(await tapButton(driverA, picker, 'OpenCode · Second · openai'), 'Switches to «Second» when the current turn ends.');
+    recordSave.failNext();
+    endTurn(sessionA, 'BROKEN-2');
+    const waitedLine = getFailedLine(`OpenCode «Second» openai/${gptMini}`);
+    await driverA.waitForMessage('the waiting move to be told as failed', (message) => message.text === waitedLine);
+    await assertPromptRoute(topicA.threadId, 'BROKEN-3', { sessionId: sessionA, login: 'store' });
+    endTurn(sessionA, 'BROKEN-3');
+    assert.equal(driverA.listMessages().filter((message) => message.text === waitedLine).length, 1, 'told once');
   });
 
   it('a waiting move whose turn ends in a usage limit, auto switch ON and another rung in the list: ONE move, onto the operator\'s pick, and ONE notice', async () => {

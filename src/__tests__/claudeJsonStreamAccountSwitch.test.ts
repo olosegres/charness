@@ -231,6 +231,20 @@ describe('claude-json-stream account switch after a limit', () => {
     assert.equal(adapter.checkIsRespawnPending(makeTelegramKey(-100999222, 79)), false, 'another topic');
   });
 
+  it('a deferred switch whose new process does not start is told: the person was promised it at the turn\'s end', async () => {
+    const { adapter } = setup();
+    const session = adapter['sessions'].get(keyToString(key))!;
+    const errors: string[] = [];
+    adapter.on('error', (_key: SessionKey, error: Error) => errors.push(error.message));
+    adapter['respawnWithChange'] = async () => { throw new Error('no claude'); };
+    session.isBusy = true;
+    assert.equal(await adapter.applyClaudeConfigDir(key), 'deferred');
+    adapter['onStdout'](session, okResult);
+    await afterTimerTick();
+    assert.deepEqual(errors, ['no claude']);
+    assert.equal(adapter.checkIsRespawnPending(key), false, 'nothing waits for it any more');
+  });
+
   it('a switch pending on a process that stops working with NO turn end (a task hold lapsing, an input past its grace) is no re-spawn coming: nothing holds the turn (review 17 nit 5)', async () => {
     const { adapter, respawns } = setup();
     const session = adapter['sessions'].get(keyToString(key))!;

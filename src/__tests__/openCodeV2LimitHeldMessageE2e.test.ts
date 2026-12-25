@@ -48,7 +48,8 @@ import * as path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { enDict } from '../i18n/en';
 import { assertOnceSaved, listBridgePrompts, openLimitsBoard, readPersistedState, restartCharnessWithState, type InstanceLaunch, type PersistedState } from './e2e/fallbackFlowKit';
-import { builtCliPath, readJsonLines, writeFakeClaudeLauncher } from './e2e/isolatedCharness';
+import { createFailingStateSave, stateSaveError, type FailingStateSave } from './e2e/failingStateSaveKit';
+import { readJsonLines, writeFakeClaudeLauncher } from './e2e/isolatedCharness';
 import { fakeClaudeExitFlushDelayFileName, fakeClaudeLogFileNames, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
 import { flowGroup, OpenCodeV2Flow, type FakeTurnError } from './openCodeE2e/openCodeV2FlowKit';
 import type { FallbackChainEntry } from '../utils/fallbackChain';
@@ -93,8 +94,7 @@ const claudeNotStartedText = enDict['agent.start_failed'].replace('{label}', 'Cl
 const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
 const notTakenByStartLine = enDict['agent.queued_prompt_dropped'].replace('{label}', 'Claude Code (stream)');
 const moveFailedLine = enDict['backendSwitch.failed'].replace('{to}', 'Claude «Main»').replace('{error}', enDict['backendSwitch.agentNotStarted']);
-const recordSaveError = 'the disk is full';
-const moveBrokenOffLine = enDict['backendSwitch.failed'].replace('{to}', 'Claude «Main»').replace('{error}', recordSaveError);
+const moveBrokenOffLine = enDict['backendSwitch.failed'].replace('{to}', 'Claude «Main»').replace('{error}', stateSaveError);
 const flow = new OpenCodeV2Flow({
   prefix: 'charness-ocv2held-',
   folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, albumTopic, claudeWakeErrorTopic, openCodeWakeErrorTopic, claudeStopErrorTopic, slowAlbumTopic, wakingAlbumTopic, limitBrokenTopic, pickBrokenTopic, waitPickBrokenTopic, offerBrokenTopic, ownErrorTopic, pickErrorTopic, limitErrorTopic, quitTopic, waitTopic].map((topic) => topic.folder),
@@ -288,51 +288,13 @@ function holdNextClaudeWake(): { checkIsWaking: () => boolean; endWake: () => vo
   };
 }
 
-/** The file that says so to the preload of {@link createFailingRecordSaveLaunch}. */
-function getFailRecordSaveMark(): string {
-  return path.join(flow.getLayout().testRoot, 'fail-next-record-save');
-}
-
-/** The next save of a topic's record (a wake writes it first, a move once the old agent is stopped) throws, once; every save after it works. */
-function failNextRecordSave(): void {
-  fs.writeFileSync(getFailRecordSaveMark(), '');
+/** The save of a topic's record a wake makes first, and a move once the old agent is stopped. */
+function getRecordSave(): FailingStateSave {
+  return createFailingStateSave(flow.getLayout(), 'removeAgent');
 }
 
 function readClaudePrompts(): string[] {
   return readJsonLines<FakeClaudePrompt>(path.join(flow.getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).map((prompt) => prompt.text);
-}
-
-/**
- * A start of the instance with a preload that lets a test fail the bot's own work inside a wake or a move, where nothing outside the
- * process reaches ({@link failNextRecordSave}).
- */
-function createFailingRecordSaveLaunch(): InstanceLaunch {
-  const { testRoot } = flow.getLayout();
-  const mark = getFailRecordSaveMark();
-  const preload = path.join(testRoot, 'failRecordSave.cjs');
-  fs.writeFileSync(preload, `
-    const fs = require('node:fs');
-    const Module = require('node:module');
-    const load = Module._load;
-    let isPatched = false;
-    Module._load = function (...args) {
-      const loaded = load.apply(this, args);
-      if (!isPatched && typeof loaded?.StateStore === 'function') {
-        isPatched = true;
-        const { prototype } = loaded.StateStore;
-        const removeAgent = prototype.removeAgent;
-        prototype.removeAgent = async function (...removeArgs) {
-          if (fs.existsSync(${JSON.stringify(mark)})) {
-            fs.unlinkSync(${JSON.stringify(mark)});
-            throw new Error(${JSON.stringify(recordSaveError)});
-          }
-          return removeAgent.apply(this, removeArgs);
-        };
-      }
-      return loaded;
-    };
-  `);
-  return { options: { launch: { file: process.execPath, args: ['--require', preload, builtCliPath] } } };
 }
 
 /** The topic's agent sleeps; a text, a `/schedule` text and an album each meet a wake that breaks off, and the wake after it works. */
@@ -344,8 +306,8 @@ async function assertBrokenWakeTold(
   await driver.sendAndAwaitReply(`/bind ${topic.folder}`, `Bound to \`${topic.folder}\``);
   await driver.sendAndAwaitReply(agent.command, 'ready in');
   await driver.sendAndAwaitReply('/sleep', enDict['sleep.resultTitleText']);
-  const toldText = [enDict['agent.start_failed'].replace('{error}', recordSaveError), enDict['agent.queued_prompt_dropped']].join('\n').replaceAll('{label}', agent.label);
-  const listTold = () => driver.listMessages().map((message) => message.text).filter((text) => text.includes(recordSaveError) || text.includes(enDict['file.download_failed']));
+  const toldText = [enDict['agent.start_failed'].replace('{error}', stateSaveError), enDict['agent.queued_prompt_dropped']].join('\n').replaceAll('{label}', agent.label);
+  const listTold = () => driver.listMessages().map((message) => message.text).filter((text) => text.includes(stateSaveError) || text.includes(enDict['file.download_failed']));
   const { threadId } = topic;
   const words = (name: string) => `${agent.command.slice(1)}-${name}`;
   const sends: Array<[string, () => void]> = [
@@ -361,7 +323,7 @@ async function assertBrokenWakeTold(
   ];
   const told: string[] = [];
   for (const [name, send] of sends) {
-    failNextRecordSave();
+    getRecordSave().failNext();
     send();
     // A command's reply is behind whatever the broken wake had to say.
     await driver.sendAndAwaitReply('/version', 'Charness');
@@ -558,7 +520,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
 
   it('a wake that breaks off with an internal error: a text, a `/schedule` text and an album are each told once, with the reason, and reach no agent', async () => {
     await flow.getCharness().stop();
-    await flow.boot(createFailingRecordSaveLaunch());
+    await flow.boot(getRecordSave().launch);
     await assertBrokenWakeTold(claudeWakeErrorTopic, { command: '/claude', label: 'Claude Code (stream)', readPrompts: readClaudePrompts });
     await assertBrokenWakeTold(openCodeWakeErrorTopic, { command: '/opencode', label: 'OpenCode', readPrompts: () => flow.listPrompts().map((prompt) => prompt.text) });
   });
@@ -576,10 +538,10 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     try {
       flow.fakeTelegram.pushOperatorMessage(threadId, 'STOP-1 [fake:answer] write the parser');
       await flow.getCharness().waitFor('the stop after the turn', claudeStartTimeoutMs, () => flow.getCharness().output.includes(`${getTopicKey(claudeStopErrorTopic)} stopping the idle process`));
-      failNextRecordSave();
+      getRecordSave().failNext();
       flow.fakeTelegram.pushOperatorMessage(threadId, 'STOP-2 and its tests');
       await driver.waitForMessage('the message to be held', (message) => message.text.includes('your message is queued'));
-      await flow.getCharness().waitFor('the wake to break off', claudeStartTimeoutMs, () => flow.getCharness().output.split(recordSaveError).length > 1 && !fs.existsSync(getFailRecordSaveMark()));
+      await flow.getCharness().waitFor('the wake to break off', claudeStartTimeoutMs, () => flow.getCharness().output.split(stateSaveError).length > 1 && getRecordSave().checkHasFailed());
     } finally {
       fs.rmSync(exitDelayFile, { force: true });
     }
@@ -598,7 +560,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     const sessionId = await startWithWaitingMessage(ownErrorTopic, 'OWNERROR');
     const driver = flow.createDriver(ownErrorTopic.threadId);
     const question = await driver.sendAndAwaitReply('/claude', 'Switch this topic from OpenCode to');
-    failNextRecordSave();
+    getRecordSave().failNext();
     await driver.tapAndAwaitAnswer(question, driver.getButtonData(question, enDict['handover.continueButton']));
     await driver.waitForMessageText('the move to be told as failed', question, (text) => text === moveBrokenOffLine);
     await assertCarriedMessageToldLost(ownErrorTopic, sessionId);
@@ -609,17 +571,17 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     const driver = flow.createDriver(pickErrorTopic.threadId);
     await driver.sendAndAwaitReply(`/bind ${pickErrorTopic.folder}`, `Bound to \`${pickErrorTopic.folder}\``);
     await driver.sendAndAwaitReply('/opencode', 'ready in');
-    failNextRecordSave();
+    getRecordSave().failNext();
     await driver.sendAndAwaitReply('/accounts use default', moveBrokenOffLine);
     assert.equal(countNotReadLines(pickErrorTopic), 0, 'nothing waited, so nothing is told as lost');
   });
 
   it('the limit\'s move breaks off the same way: the message is told as lost, once', async () => {
-    await restartWithChain([usedUpRung, { backend: 'claude', profile: 'default', model: null }], undefined, createFailingRecordSaveLaunch());
+    await restartWithChain([usedUpRung, { backend: 'claude', profile: 'default', model: null }], undefined, getRecordSave().launch);
     const sessionId = await startWithWaitingMessage(limitErrorTopic, 'LIMITERROR');
-    failNextRecordSave();
+    getRecordSave().failNext();
     await useUpQuotaAndLeave(sessionId);
-    await flow.waitFor('the move to break off', () => !fs.existsSync(getFailRecordSaveMark()));
+    await flow.waitFor('the move to break off', () => getRecordSave().checkHasFailed());
     await assertCarriedMessageToldLost(limitErrorTopic, sessionId);
   });
 

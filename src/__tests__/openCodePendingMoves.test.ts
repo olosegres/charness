@@ -1,7 +1,7 @@
 /**
  * `utils/openCodePendingMoves.ts` — the OpenCode login move that waits for the end of the agent's turn: made once the turn is over,
  * replaced by a newer pick, dropped (silently or with the operator told), cancelled with a word when the topic left OpenCode, and
- * waiting again when a new turn started just before the move, and claimed by the usage-limit planner.
+ * waiting again when a new turn started just before the move, told as failed when it broke off, and claimed by the usage-limit planner.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -21,16 +21,22 @@ function createHarness() {
   const applyOutcomes: Array<'done' | 'busy'> = [];
   const applied: OpenCodeMoveTarget[] = [];
   const cancelled: OpenCodeMoveTarget[] = [];
+  const failed: Array<{ to: OpenCodeMoveTarget; reason: string }> = [];
   const sleepers: Array<() => void> = [];
   let onApply: (() => void) | null = null;
+  let onRead: (() => void) | null = null;
   const moves = createPendingOpenCodeMoves({
-    readTurnState: () => turn,
+    readTurnState: () => {
+      onRead?.();
+      return turn;
+    },
     apply: async (_key, to) => {
       applied.push(to);
       onApply?.();
       return applyOutcomes.shift() ?? 'done';
     },
     announceCancelled: async (_key, to) => { cancelled.push(to); },
+    announceFailed: async (_key, to, error) => { failed.push({ to, reason: error instanceof Error ? error.message : '' }); },
     sleep: () => new Promise<void>((resolve) => { sleepers.push(resolve); }),
     pollMs: 1000,
     log: () => {},
@@ -44,10 +50,12 @@ function createHarness() {
     moves,
     applied,
     cancelled,
+    failed,
     applyOutcomes,
     tick,
     setTurn: (next: OpenCodeTurnState) => { turn = next; },
     setOnApply: (callback: () => void) => { onApply = callback; },
+    setOnRead: (callback: () => void) => { onRead = callback; },
   };
 }
 
@@ -141,4 +149,30 @@ test('a take claims the waiting move: returned once, unannounced, and the poll n
   await harness.tick();
   assert.deepEqual(harness.applied, [], 'the taken move is the taker\'s to make');
   assert.deepEqual(harness.cancelled, [], 'a take tells the operator nothing by itself');
+});
+
+test('a move that breaks off is told as failed, once, and waits no more; a later pick moves the topic', async () => {
+  const harness = createHarness();
+  harness.setOnApply(() => { throw new Error('the disk is full'); });
+  harness.setTurn('over');
+  harness.moves.defer(key, second);
+  await harness.tick();
+  assert.deepEqual(harness.failed, [{ to: second, reason: 'the disk is full' }]);
+  assert.equal(harness.moves.peek(key), undefined);
+  await harness.tick();
+  assert.equal(harness.failed.length, 1);
+  harness.setOnApply(() => {});
+  harness.moves.defer(key, third);
+  await harness.tick();
+  assert.deepEqual(harness.applied, [second, third]);
+  assert.equal(harness.failed.length, 1);
+});
+
+test('a look at the turn that breaks off is told too, and the move is not left waiting with nobody to make it', async () => {
+  const harness = createHarness();
+  harness.setOnRead(() => { throw new Error('no state'); });
+  harness.moves.defer(key, second);
+  await harness.tick();
+  assert.deepEqual(harness.failed, [{ to: second, reason: 'no state' }]);
+  assert.equal(harness.moves.peek(key), undefined);
 });

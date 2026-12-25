@@ -522,7 +522,8 @@ plain `bsw_ok` without a text): once out of date, after a restart too, the tap a
 answered question gets the toast alone, so it never writes over the outcome. Continue edits the question into «Switching…» then the outcome (or the failure), Cancel into a line naming where
 the topic stays; both drop the keyboard. An agent that did not come up is a failure too (`performBackendSwitch` resolves `false`;
 `buildBackendSwitchNotStartedNotice`, also the answer to an operator's pick and to the limit notice's button), never «switched»; a pick or that
-button whose move breaks off with an internal error is answered with its reason (`getBrokenOffPickNotice`), as the question is. Continue holds the conversation as ending (`holdConversationEnding`) ahead of its toast and
+button whose move breaks off with an internal error is answered with its reason (`getBrokenOffPickNotice`), as the question is — a move within the
+same agent too (another account, another OpenCode login), and a move that waited for the turn's end says so in the topic (an OpenCode login's: `announceFailed`; a Claude account's: the adapter's `error`). Continue holds the conversation as ending (`holdConversationEnding`) ahead of its toast and
 the «Switching…» edit and hands the hold to the switch, so a stop under way drops what it held instead of resuming the backend being left
 (`requests/README.md` § Turn starts). Ports: `getCurrentFamily`, `holdConversationEnding`, `performBackendSwitch`.
 

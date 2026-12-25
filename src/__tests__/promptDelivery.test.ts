@@ -695,10 +695,10 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   });
 
   // The question, a pick with nothing to hand over and the automatic limit move run at process level: `openCodeV2LimitHeldMessageE2e.test.ts`
-  // › "breaks off".
-  it('a pick during a limit wait and the limit notice\'s button are answered when the move breaks off, and a move whose model is refused tells the message it carried as lost', () => {
-    const limitMove = getBody("    case 'limitMove': {", "    case 'sameFamily': {");
-    assert.match(limitMove, /try \{\n\s*moved = await switchTopicToFallbackEntry\([^\n]*\n\s*\} catch \(e\) \{\n\s*return \{ kind: 'refused', text: getBrokenOffPickNotice\(key, target, e\) \};/);
+  // › "breaks off"; a move within the same agent: `openCodeAccountsE2e.test.ts` › "breaks off" and `fallbackSwitchE2e.test.ts` › "does not start".
+  it('a pick of any kind and the limit notice\'s button are answered when the move breaks off, and a move whose model is refused tells the message it carried as lost', () => {
+    const pick = getBody('async function switchTopicByOperator(', 'async function makeOperatorSwitch(');
+    assert.match(pick, /try \{\n\s*return await makeOperatorSwitch\(key, to\);\n\s*\} catch \(e\) \{\n\s*return \{ kind: 'refused', text: getBrokenOffPickNotice\(key, buildBackendSwitchTargetOfRung\(to\), e\) \};/, 'one catch around every route');
     const button = getBody('async function takeFallbackSwitchOffer(', 'async function listClaudeProfilesForAgent(');
     assert.match(button, /await switchTopicToFallbackEntry\([^]*?\} catch \(e\) \{\n\s*return getBrokenOffPickNotice\(key, target, e\);/);
     const move = getBody('async function switchTopicToFallbackEntryNow(', 'async function moveTopicToOtherBackend(');
