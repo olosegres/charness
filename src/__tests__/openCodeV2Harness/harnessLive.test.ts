@@ -3,8 +3,8 @@
  * relies on. The server starts on a private store and reports the pin; a session created at a project folder runs a scripted
  * text turn (events from `session.step.started` to `session.execution.succeeded`; the captured model request carries the
  * prompt, the scripted model id and the harness's credential), a scripted tool turn (the next model call carries the tool's
- * real output), a provider error the server retries, and a hanging turn the interrupt ends; a restart keeps the store; stopping
- * leaves no process of the store behind.
+ * real output), a provider error the server retries, and a hanging turn the interrupt ends; a restart keeps the store; a call to a
+ * remote model never leaves the machine; stopping leaves no process of the store behind.
  *
  * Run: `yarn test:live` (every live test outside `src/__tests__/live/`) or this file alone with the global setup. Unset variable → fails with a message;
  * skipped only on CI. Test case: N/A — Charness has no Jira tracker.
@@ -13,15 +13,18 @@
 import { after, before, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { pinnedOpenCodeV2Version, resolveOpenCodeV2Binary } from './binary';
+import { offlineEnvironment, pinnedOpenCodeV2Version, resolveOpenCodeV2Binary } from './binary';
 import { getEventSessionId, type OpenCodeV2Event } from './eventStream';
 import { claudeAgentProviderId, connectFakeClaude, createFakeClaude, type FakeClaude } from './fakeClaudeSetup';
 import { listProcessesWithEnvironmentEntry, getLocationQuery, scriptedModelId, startOpenCodeV2Server, type OpenCodeV2Server } from './server';
 
 const binary = resolveOpenCodeV2Binary();
 const turnTimeoutMs = 180_000;
+/** The refusal is local and immediate; a call that got out would be answered instead. */
+const refusalTimeoutMs = 20_000;
 
 interface DataEnvelope<T> {
   data: T;
@@ -154,6 +157,43 @@ describe('the OpenCode 2 live harness', { skip: binary.skipReason, timeout: 10 *
     await server.events.waitFor(isOfSession(session.id, 'session.compaction.ended'), { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'compaction.ended' });
     await server.model.waitForRequest('compaction', before + 1);
     assert.equal(server.model.unscripted.length, 0);
+  });
+
+  test('the server\'s own remote model is called through the proxy only, which refuses it', async () => {
+    // A stand-in for the dead proxy of `offlineEnvironment`: what it hears is what would have left the machine.
+    const heard: string[] = [];
+    const proxy = net.createServer((socket) => {
+      socket.on('error', () => undefined);
+      socket.once('data', (chunk) => {
+        heard.push(chunk.toString().split('\r\n')[0]);
+        socket.end('HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n');
+      });
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    const address = proxy.address();
+    assert.ok(typeof address === 'object' && address !== null);
+    const watched = await startOpenCodeV2Server({ binaryPath: binary.binaryPath ?? '', environment: { HTTPS_PROXY: `http://127.0.0.1:${address.port}` } });
+    try {
+      const created = await watched.request<DataEnvelope<SessionInfo>>('POST', '/api/session', {
+        model: { providerID: 'opencode', id: 'big-pickle' },
+        location: { directory: watched.projects[0] },
+      });
+      const sessionId = created.json?.data.id;
+      assert.ok(sessionId, created.text);
+      await watched.request('POST', `/api/session/${sessionId}/prompt`, { text: 'hello' });
+      await watched.events.waitFor(isOfSession(sessionId, 'session.retry.scheduled'), { timeoutMs: refusalTimeoutMs, label: 'the refused call' });
+      assert.ok(heard.includes('CONNECT opencode.ai:443 HTTP/1.1'), heard.join(', '));
+    } finally {
+      await watched.stop();
+      proxy.close();
+    }
+  });
+
+  test('the server runs behind the dead proxy', { skip: process.platform === 'linux' ? false : 'reading a process\'s environment needs /proc (Linux)' }, () => {
+    const ofStore = listProcessesWithEnvironmentEntry(`XDG_DATA_HOME=${path.join(server.root, 'data')}`);
+    const guarded = listProcessesWithEnvironmentEntry(`HTTPS_PROXY=${offlineEnvironment.HTTPS_PROXY}`);
+    assert.ok(ofStore.length > 0);
+    assert.deepEqual(ofStore.filter((pid) => !guarded.includes(pid)), []);
   });
 
   // The processes are found through Linux's /proc; elsewhere the list is always empty and would prove nothing.

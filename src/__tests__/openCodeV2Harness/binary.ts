@@ -21,6 +21,19 @@ export const openCodeV2BinaryVariable = 'CHARNESS_OPENCODE2_BIN';
 
 const versionReadTimeoutMs = 60_000;
 
+/**
+ * @description What keeps a server of the pinned binary on this machine. It has a provider of its own, `opencode/…`: a real remote
+ * model that needs no sign-in and is a folder's default until the config is loaded, so a test that goes wrong would send it the
+ * prompt and the project's files. Every outside call goes to a proxy nobody listens on and is refused at once; the scripted model
+ * and the other loopback stand-ins are reached directly.
+ */
+export const offlineEnvironment: Readonly<Record<string, string>> = {
+  HTTP_PROXY: 'http://127.0.0.1:9',
+  HTTPS_PROXY: 'http://127.0.0.1:9',
+  NO_PROXY: '127.0.0.1,localhost,::1',
+  OPENCODE_DISABLE_MODELS_FETCH: '1',
+};
+
 /** The pinned binary to run, or why the live tests are skipped. */
 export type OpenCodeV2BinaryPick = { binaryPath: string; skipReason?: undefined } | { binaryPath?: undefined; skipReason: string };
 

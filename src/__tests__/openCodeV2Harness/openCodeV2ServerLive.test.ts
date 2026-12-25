@@ -23,7 +23,7 @@ import { getBuildHash } from '../../opencodePlugin/buildHash';
 import { shippedOpenCodePluginDirectory } from '../../utils/installOpenCodePlugin';
 import { checkIsProcessIdentityCurrent, getProcessIdentity, signalExternallyHostedProcess } from '../../installManager';
 import { createOpenCodeMessageId } from '../../utils/openCodeMessageId';
-import { resolveOpenCodeV2Binary } from './binary';
+import { offlineEnvironment, resolveOpenCodeV2Binary } from './binary';
 import { getEventSessionId, openEventStream } from './eventStream';
 import { startScriptedModel, type ScriptedModelServer } from './scriptedModel';
 import { killUntilGone, listProcessesWithEnvironmentEntry, scriptedModelId, scriptedProviderId, writeConfig } from './server';
@@ -123,8 +123,9 @@ describe('the bot\'s OpenCode 2 server on the real binary', { skip: binary.skipR
     writeConfig(getOpenCodeV2Store(dataDirectory).config, model.baseUrl);
     const managedBinary = getOpenCodeV2BinaryPath(dataDirectory);
     fs.mkdirSync(path.dirname(managedBinary), { recursive: true });
+    const offlineExports = Object.entries(offlineEnvironment).map(([name, value]) => `export ${name}='${value}'`).join('\n');
     // The real binary behind a wrapper that keeps the test off the network, the only thing here the bot does not set; `exec` keeps the pid.
-    fs.writeFileSync(managedBinary, `#!/bin/sh\nexport OPENCODE_DISABLE_MODELS_FETCH=1\nexec '${binary.binaryPath}' "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(managedBinary, `#!/bin/sh\n${offlineExports}\nexec '${binary.binaryPath}' "$@"\n`, { mode: 0o755 });
   });
 
   after(async () => {

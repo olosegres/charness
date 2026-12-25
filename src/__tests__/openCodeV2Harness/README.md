@@ -20,7 +20,7 @@ No second harness: a piece of work that needs more extends this one.
 ## Files
 
 - `binary.ts` — the pin (`pinnedOpenCodeV2Version`) and `resolveOpenCodeV2Binary`: the variable, executable, `--version` equal to
-  the pin (read with a throwaway home), else a clear error.
+  the pin (read with a throwaway home), else a clear error; `offlineEnvironment`: a proxy nobody listens on, for all but loopback.
 - `scriptedModel.ts` — a loopback OpenAI Responses endpoint (`POST /v1/responses`, SSE): plays queued turns (`text`, `toolCall`,
   `error`, `cut`, `hang`), captures every request whole (headers incl. the credential, body; `gzip` / `zstd` bodies decoded;
   what was played to it and when its answer closed) and
@@ -48,14 +48,17 @@ No second harness: a piece of work that needs more extends this one.
 - `fakeSearchPlugin/` — a plugin with two web search providers that answer from the machine; used with
   `-opencode.websearch.*`, which switches the server's own off, so no search leaves it.
 - `harnessLive.test.ts` — the harness's own proof: pin, text turn, tool turn, retried provider error, interrupt, restart, compaction,
-  no process left, a `claude-agent` turn on the stand-in.
+  no call to a remote model, no process left, a `claude-agent` turn on the stand-in.
 - `serverLifecycle.test.ts`, `eventStream.test.ts` — failed starts, killed runs, broken connections, on stand-in binaries and
   servers (`fakeServeBinary.ts`, `startedServerOwner.ts`); part of `test:unit`, no pinned binary needed.
 
 ## Rules
 
 - The environment of the server is built from scratch: nothing of the caller's `OPENCODE_*`, provider keys or real XDG folders
-  reaches it; models.dev is not fetched, `~/.claude` is not read.
+  reaches it; `~/.claude` is not read.
+- Every server of the pinned binary runs with `offlineEnvironment` (`binary.ts`), one a test starts by itself too: the binary has
+  remote models of its own (`opencode/…`) that need no sign-in, and a session that lands on one sends it the prompt and the
+  project's files (it happened on a loaded machine, 2026-12-25).
 - Assert on captured requests and real events, never on what the script answered.
 - Queue no reply for a turn the test stops: the next turn takes what is left in the queue.
 - One scripted model over several servers keeps every server's requests: read them from the test's own first one.

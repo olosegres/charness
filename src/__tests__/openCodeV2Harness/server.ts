@@ -2,9 +2,9 @@
  * @description The ONE real-binary harness for OpenCode 2 (shared by all work on it: the adapter, the plugin, the accounts, the switch):
  * `startOpenCodeV2Server` runs the PINNED binary (`binary.ts`) as `opencode serve` in a throwaway store — its own `HOME` and
  * four XDG folders under a fresh temp folder, an empty environment apart from what is listed here, a random server password,
- * a free loopback port — with the scripted model (`scriptedModel.ts`) as its only provider and default model. Nothing it does
- * reaches the real account's OpenCode data, the live server or the network: models.dev is not fetched (`OPENCODE_DISABLE_MODELS_FETCH`),
- * `~/.claude` is not read (`OPENCODE_DISABLE_CLAUDE_CODE`), updates are off.
+ * a free loopback port — with the scripted model (`scriptedModel.ts`) as its default model. Nothing it does reaches the real
+ * account's OpenCode data, the live server or the network (`offlineEnvironment`), `~/.claude` is not read
+ * (`OPENCODE_DISABLE_CLAUDE_CODE`), updates are off.
  *
  * What a test gets: `request` (JSON over HTTP with the server's Basic credential), one `events` stream opened at start,
  * the `model` (enqueue turns, read captured requests), project folders to use as session locations, `restart` (same store,
@@ -22,7 +22,7 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { getIsolatedHomeEnvironment } from './binary';
+import { getIsolatedHomeEnvironment, offlineEnvironment } from './binary';
 import { exitOnSignal } from '../e2e/isolatedCharness';
 import { openEventStream, type OpenCodeV2EventStream } from './eventStream';
 import { openHttpResponse, readResponseBody } from './httpRequest';
@@ -197,7 +197,7 @@ async function startOnStore(store: LiveStore, options: OpenCodeV2ServerOptions, 
     TMPDIR: path.join(root, 'tmp'),
     ...homeEnvironment,
     OPENCODE_PASSWORD: password,
-    OPENCODE_DISABLE_MODELS_FETCH: '1',
+    ...offlineEnvironment,
     OPENCODE_DISABLE_CLAUDE_CODE: '1',
     OPENCODE_DISABLE_AUTOUPDATE: '1',
     ...options.environment,
