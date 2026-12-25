@@ -7,22 +7,22 @@ export const kaDict: Record<string, string> = {
   'access.group_only': 'მე მხოლოდ კონფიგურირებულ ფორუმ სუპერჯგუფში ვმუშაობ.',
 
   'thread.no_binding':
-    '📁 ეს თემა არ არის დაკავშირებული საქაღალდესთან. გამოიყენეთ /bind <subdir> ან აირჩიეთ სიიდან.',
+    '📁 ეს თემა არ არის დაკავშირებული საქაღალდესთან. გამოიყენეთ /bind <საქაღალდე> ან აირჩიეთ სიიდან.',
   'thread.bind_required':
-    '📁 ჯერ დააკავშირეთ საქაღალდე: /bind <subdir>. აგენტი მუშაობს მხოლოდ დაკავშირებულ საქაღალდეში.',
+    '📁 ჯერ დააკავშირეთ საქაღალდე: /bind <საქაღალდე>. აგენტი მუშაობს მხოლოდ დაკავშირებულ საქაღალდეში.',
   'thread.unbound': '📁 კავშირი მოხსნილია.',
   'thread.welcome_pick':
-    '👋 თემა შეიქმნა. დააკავშირეთ საქაღალდე: /bind <subdir>, ან აირჩიეთ ქვემოდან.',
+    '👋 თემა შეიქმნა. დააკავშირეთ საქაღალდე: /bind <საქაღალდე>, ან აირჩიეთ ქვემოდან.',
   'thread.no_agent_with_binding':
     '📁 საქაღალდე «{subdir}» დაკავშირებულია. გაუშვით /claude ან /opencode დიალოგის დასაწყებად.',
 
-  'bind.usage': 'გამოყენება: /bind <subdir>\nმაგალითი: /bind overview',
+  'bind.usage': 'გამოყენება: /bind <საქაღალდე>\nმაგალითი: /bind overview',
   'bind.current': '📂 მიმდინარე კავშირი: {subdir}',
   'bind.current_none': '📂 ჯერ არ არის დაკავშირებული',
   'folder.rootLabel': '{folder} (ძირეული)',
   'bind.invalid_chars': '❌ საქაღალდის სახელი არ უნდა შეიცავდეს კონტროლის სიმბოლოებს.',
   'bind.not_found': '❌ საქაღალდე «{subdir}» ვერ მოიძებნა WORK_ROOT-ის ქვეშ ({workRoot}).',
-  'bind.outside_root': '❌ ბილიკი გადადის WORK_ROOT-ის ფარგლებს გარეთ.',
+  'bind.outside_root': '❌ ბილიკი გადის ძირეული საქაღალდის ფარგლებს გარეთ.',
   'bind.not_directory': '❌ «{subdir}» არსებობს, მაგრამ საქაღალდე არ არის.',
 
   'bind.leave_button': '⬅️ მიმდინარე დირექტორიის დატოვება',
@@ -66,9 +66,9 @@ export const kaDict: Record<string, string> = {
   'help.general':
     '*აქაც აგენტთან საუბარია:* /claude ან /opencode, საქაღალდე `{folder}`. აგენტის ბრძანებები ისე მუშაობს, როგორც თემაში.\n\n' +
     '*ბრძანებები General-ში:*\n' +
-    '/ls — `WORK_ROOT` ქვესაქაღალდეების სია\n' +
+    '/ls — ძირეული საქაღალდის შიგნით არსებული საქაღალდეები\n' +
     '/list — თემების სია\n' +
-    '/status — ყველა თემის სტატუსი\n' +
+    '/status — General-ის აგენტისა და ყველა თემის სტატუსი\n' +
     '/quitall — ყველა მომუშავე აგენტის გამორთვა\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — ხმის ამოცნობის პარამეტრები\n' +
@@ -85,15 +85,15 @@ export const kaDict: Record<string, string> = {
     '/whoami /version — გამართვა',
   'help.thread_unbound':
     '*თემა არ არის დაკავშირებული საქაღალდესთან.*\n' +
-    '/bind <subdir> — დაკავშირება (ან სიიდან არჩევა)\n' +
-    '/ls — `WORK_ROOT` ქვესაქაღალდეები (General-ში)',
+    '/bind <საქაღალდე> — დაკავშირება (ან სიიდან არჩევა)\n' +
+    '/ls — ძირეული საქაღალდის შიგნით არსებული საქაღალდეები (General-ში)',
   'help.thread_bound':
     '*თემა დაკავშირებულია `{subdir}`-თან.*\n' +
     '/claude /opencode — აგენტის გაშვება\n' +
     '/terminal — shell-ის გახსნა ამ საქაღალდეში\n' +
     '/new — სესიის გადატვირთვა (ძველი → /sessions)\n' +
     '/model /sessions — გადართვა\n' +
-    '/effort — reasoning effort დონე\n' +
+    '/effort — მოდელის ძალისხმევა\n' +
     '/verbosity — გამოტანის დეტალურობა და რას აჩვენებს თემა (ნაკადი / პასუხები)\n' +
     '/quit /status /output — კონტროლი\n' +
     '/sleep — დააძინე აგენტი ახლავე: გააჩერე და მოაშორე ყველაფერი, რაც მას აღვიძებს\n' +
@@ -174,7 +174,7 @@ export const kaDict: Record<string, string> = {
     'მუშაობის დასაწყებად 3 ნაბიჯია:\n' +
     '1️⃣ გამხადეთ ჯგუფის ადმინისტრატორი უფლებებით Manage Topics, Delete Messages და Pin Messages\n' +
     '2️⃣ გაუშვით /doctor, რომ ნახოთ, რა აკლია კიდევ\n' +
-    '3️⃣ შექმენით თემა: თუ მისი სახელი პროექტის საქაღალდეს ემთხვევა, მე თვითონ მივაბამ, სხვა შემთხვევაში აირჩიეთ საქაღალდე ჩემი სიიდან (ან /bind <subdir>). შემდეგ გაუშვით აგენტი: /claude ან /opencode\n\n' +
+    '3️⃣ შექმენით თემა: თუ მისი სახელი პროექტის საქაღალდეს ემთხვევა, მე თვითონ მივაბამ, სხვა შემთხვევაში აირჩიეთ საქაღალდე ჩემი სიიდან (ან /bind <საქაღალდე>). შემდეგ გაუშვით აგენტი: /claude ან /opencode\n\n' +
     'პროექტების საქაღალდეები: `{workRoot}`',
 
   'binding.welcome.header': '📁 დაკავშირებულია `{subdir}`-თან',
@@ -190,6 +190,7 @@ export const kaDict: Record<string, string> = {
   'binding.welcome.rootNote': '• ⚠️ შიგნით ყველა თემის საქაღალდეა: აგენტს მათი შეცვლაც შეუძლია',
   'binding.welcome.sharedMore': '+{count} სხვა',
   'binding.welcome.start_prompt': 'დაიწყეთ საუბარი:',
+  'binding.welcome.resumeButtonLabel': '📋 გაგრძელება…',
 
   'mcp.header': '🔌 *ამ თემისთვის MCP სერვერები:*',
   'mcp.row': '• `{name}` — {source}',
@@ -335,15 +336,15 @@ export const kaDict: Record<string, string> = {
   'agent.workingIndicator': '{glyph} ვმუშაობ…',
   'terminal.ready': '🖥 ტერმინალი მზადაა {subdir}{argsSuffix}-ში\nთითოეული შეტყობინება შესრულდება როგორც ბრძანება. /c — Ctrl+C, /up /down — ისტორია, /tab — შევსება, /quit — დახურვა.',
 
-  'effort.choose': '⚙️ Effort ამ თემაში: {current} — {source}',
-  'effort.chooseNextStart': '⚙️ Effort ამ თემაში: {current} (შემდეგი გაშვებიდან {next}) — {source}',
+  'effort.choose': '⚙️ ძალისხმევა ამ თემაში: {current} — {source}',
+  'effort.chooseNextStart': '⚙️ ძალისხმევა ამ თემაში: {current} (შემდეგი გაშვებიდან {next}) — {source}',
   'effort.sourceGeneral': 'როგორც General-ში',
   'effort.sourceTopic': 'ამ თემისთვის დაყენებული',
   'effort.sameAsGeneralButton': 'როგორც General-ში ({level})',
-  'effort.sameAsGeneralConfirmation': '✅ ამ თემის effort ისევ General-ს მიჰყვება: {level}',
-  'effort.general.choose': '⚙️ ნაგულისხმევი effort ყველა თემისთვის: {current}\nთემა საკუთარი effort-ის გარეშე ამ დონეზე მუშაობს; საკუთარი effort-ის მქონე თემები მას ინარჩუნებენ.',
-  'effort.general.setConfirmation': '✅ ნაგულისხმევი effort ყველა თემისთვის: {level}\nსაკუთარი effort-ის მქონე თემები მას ინარჩუნებენ. მოქმედებს თითოეული თემის სესიის შემდეგი გაშვებიდან ან გაღვიძებიდან — გაშვებული სესიები არ გადაიტვირთება.',
-  'effort.general.writeFailedNotice': '⚠️ ნაგულისხმევი effort ვერ შეინახა: {path}-ში ჩაწერა შეუძლებელია ({code}). გახადეთ მისი დირექტორია ჩასაწერი.',
+  'effort.sameAsGeneralConfirmation': '✅ ამ თემის ძალისხმევა ისევ General-ს მიჰყვება: {level}',
+  'effort.general.choose': '⚙️ ნაგულისხმევი ძალისხმევა ყველა თემისთვის: {current}\nთემა საკუთარი ძალისხმევის გარეშე ამ დონეზე მუშაობს; საკუთარი ძალისხმევის მქონე თემები მას ინარჩუნებენ.',
+  'effort.general.setConfirmation': '✅ ნაგულისხმევი ძალისხმევა ყველა თემისთვის: {level}\nსაკუთარი ძალისხმევის მქონე თემები მას ინარჩუნებენ. მოქმედებს თითოეული თემის სესიის შემდეგი გაშვებიდან ან გაღვიძებიდან — გაშვებული სესიები არ გადაიტვირთება.',
+  'effort.general.writeFailedNotice': '⚠️ ნაგულისხმევი ძალისხმევა ვერ შეინახა: {path}-ში ჩაწერა შეუძლებელია ({code}). გახადეთ მისი დირექტორია ჩასაწერი.',
   'update.updated.heading': '🔄 Charness განახლდა: {from} → {to}',
   'update.updatedCommits.heading': '🔄 Charness განახლდა: {from} → {to} ({count} კომიტი)',
   'update.nowRunning.heading': '🔄 Charness ახლა არის {to} (იყო {from})',
@@ -430,14 +431,14 @@ export const kaDict: Record<string, string> = {
   'update.cmd.cannotInstall': 'ℹ️ ამ ინსტალაციას თავისით განახლება არ შეუძლია — განაახლეთ ხელით (იხ. /update).',
   'update.cmd.checking': 'მოწმდება…',
   'version.updateAvailable': '⬆️ ხელმისაწვდომია განახლება: {version} — /update',
-  'effort.set_success': '✅ Effort: {level}',
-  'effort.current_hint': '⚙️ Effort: {effort}\nშესაცვლელად გაუშვით /effort',
+  'effort.set_success': '✅ ძალისხმევა: {level}',
+  'effort.current_hint': '⚙️ ძალისხმევა: {effort}\nშესაცვლელად გაუშვით /effort',
   'effort.invalid_level': '⚠️ დონე «{level}» არასწორია. ხელმისაწვდომი: {valid}.',
-  'effort.not_available': 'ℹ️ მიმდინარე მოდელისთვის reasoning effort დონეები არ არის ხელმისაწვდომი.',
-  'effort.not_supported': 'ℹ️ მოდელს {model} არ აქვს reasoning effort დონეები.',
+  'effort.not_available': 'ℹ️ მიმდინარე მოდელისთვის ძალისხმევის დონეები არ არის ხელმისაწვდომი.',
+  'effort.not_supported': 'ℹ️ მოდელს {model} არ აქვს ძალისხმევის დონეები.',
   'effort.start_agent_first': 'ℹ️ დონე შენახულია. აგენტი არ არის გაშვებული — მოქმედებს შემდეგ გაშვებაზე.',
-  'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` გასუფთავდა: ახალი მოდელი `{model}` არ უჭერს მხარს.',
-  'effort.unsupported_backend': '{label}-ისთვის effort კონტროლი არ არის მხარდაჭერილი.',
+  'effort.cleared_on_model_switch': 'ℹ️ ძალისხმევა `{level}` გასუფთავდა: ახალი მოდელი `{model}` არ უჭერს მხარს.',
+  'effort.unsupported_backend': '{label}-ისთვის ძალისხმევის მართვა არ არის მხარდაჭერილი.',
   'effort.no_session': 'აგენტი არ არის გაშვებული. გაუშვით /claude ან /opencode.',
 
   'thinking.live': '•••',
@@ -718,7 +719,7 @@ export const kaDict: Record<string, string> = {
   'autoContinueLimits.limitReachedDisabled': '🚧 გამოყენების ლიმიტს მიაღწია. ამ თემისთვის განულების ლოდინი გამორთულია, ამიტომ დაველოდები — მომწერეთ, როდის გავაგრძელო (ლოდინის ჩასართავად /limits_autoswitch).',
 
   'connect.empty_key': '❌ API გასაღები ცარიელია. შემდეგ შეტყობინებად გამოგვიგზავნეთ გასაღები.',
-  'connect.invalid_key': '❌ ეს არ ჰგავს API key-ს (შეიცავს ჰარებს ან არა-ლათინურ სიმბოლოებს). შემდეგ შეტყობინებად გამოგზავნეთ მხოლოდ key, ან თავიდან გაუშვით /connect.',
+  'connect.invalid_key': '❌ ეს არ ჰგავს API გასაღებს (შეიცავს ჰარებს ან არა-ლათინურ სიმბოლოებს). შემდეგ შეტყობინებად გამოგზავნეთ მხოლოდ გასაღები, ან თავიდან გაუშვით /connect.',
   'connect.invalid_provider': '❌ არასწორი პროვაიდერის id «{provider}». მაგალითი: /connect openai',
   'connect.unsupported_provider': '⚠️ პროვაიდერი «{provider}» არ უჭერს მხარს მარტივი API-გასაღებით შესვლას ამ პროცესით. გამოიყენეთ OpenCode UI/CLI ამ პროვაიდერისთვის.',
   'connect.unsupported_backend': 'ამ ბილდში OpenCode პროვაიდერის ავთენტიფიკაცია მიუწვდომელია.',
@@ -922,7 +923,7 @@ export const kaDict: Record<string, string> = {
   'cb.connect_method_expired': 'ეს დაკავშირების მენიუ ვადაგასულია — ხელახლა გაუშვით /connect',
   'cb.invalid_option': 'არასწორი ვარიანტი',
   'cb.sent_option': 'გაგზავნილია: {option}',
-  'cb.effort_set': 'Effort: {level}',
+  'cb.effort_set': 'ძალისხმევა: {level}',
   'cb.effort_error': 'შეცდომა: {error}',
   'cb.effort_same': 'როგორც General-ში: {level}',
   'cb.claudeMode_already': 'უკვე აქტიურია',
@@ -947,7 +948,7 @@ export const kaDict: Record<string, string> = {
   'cb.view_set': 'ეს თემა აჩვენებს: {view}',
 
   'session.list_header': 'გასაგრძელებელი სესიები ({label}):',
-  'session.list_footer': 'გამოგვიგზავნეთ 1–{max} გასაგრძელებლად · 0 გასასვლელად',
+  'session.list_footer': 'გამოგვიგზავნეთ {numbers} გასაგრძელებლად · 0 გასასვლელად',
   'session.none': 'ამ საქაღალდეში გასაგრძელებელი სესიები არ არის.',
   'session.cancelled': 'გაუქმებულია. სესიის არჩევა დახურულია.',
   'session.invalid': 'არასწორი ნომერი. შეიყვანეთ მნიშვნელობა 1-დან {max}-მდე.',

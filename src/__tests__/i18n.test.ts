@@ -76,7 +76,6 @@ const markedUpTextKeys = new Set([
   'error.tg.perm.manage_topics',
   'help.general',
   'help.thread_bound',
-  'help.thread_unbound',
   'list.row',
   'list.row_closed',
   'ls.header',
@@ -683,6 +682,37 @@ test('General and bound help render as legacy Markdown with literal command name
       }
     }
   }
+});
+
+test('General\'s help says «the root folder», never the name of a variable, and that /status shows General\'s agent too — in every locale', () => {
+  for (const locale of localeCodes) {
+    for (const code of ['help.general', 'help.thread_unbound', 'bind.outside_root']) {
+      assert.ok(!getKeyInLang(locale, code)?.includes('WORK_ROOT'), `${code} in ${locale} names WORK_ROOT`);
+    }
+    const statusLine = getKeyInLang(locale, 'help.general')?.split('\n').find((line) => line.startsWith('/status '));
+    assert.ok(statusLine?.includes('General'), `${locale}: ${statusLine}`);
+  }
+});
+
+test('no English word stands in for a translated one: effort, API key, the folder to type, the button that lists the conversations', () => {
+  const effortKeys = Object.keys(enDict).filter((code) => code.startsWith('effort.') || code === 'cb.effort_set');
+  const apiKeyKeys = Object.keys(enDict).filter((code) => code.startsWith('connect.'));
+  assert.ok(effortKeys.length > 0 && apiKeyKeys.length > 0);
+  for (const locale of localeCodes.filter((code) => code !== 'en')) {
+    // French says «effort» itself; the command and the placeholder keep their names everywhere.
+    const englishEffort = locale === 'fr' ? /reasoning/i : /(?<![/{])effort|reasoning/i;
+    for (const code of effortKeys) assert.doesNotMatch(getKeyInLang(locale, code) ?? '', englishEffort, `${code} in ${locale}`);
+    const effortHelp = getKeyInLang(locale, 'help.thread_bound')?.split('\n').find((line) => line.startsWith('/effort '));
+    assert.doesNotMatch(effortHelp ?? '', englishEffort, `/effort in the help of ${locale}`);
+    for (const code of apiKeyKeys) {
+      assert.doesNotMatch(getKeyInLang(locale, code) ?? '', locale === 'de' ? /API key/ : /API[ -]key/, `${code} in ${locale}`);
+    }
+    for (const code of Object.keys(enDict)) assert.ok(!getKeyInLang(locale, code)?.includes('<subdir>'), `${code} in ${locale} says <subdir>`);
+    for (const code of ['help.general', 'bind.outside_root', 'binding.welcome.resumeButtonLabel']) {
+      assert.notEqual(getKeyInLang(locale, code), getKeyInLang('en', code), `${code} in ${locale}`);
+    }
+  }
+  for (const locale of ['ru', 'uk', 'uz'] as const) assert.doesNotMatch(getKeyInLang(locale, 'help.general') ?? '', /debug/i, locale);
 });
 
 test('General\'s help opens by saying it is a chat with an agent in its folder, and sends nobody to a topic — in every locale', () => {

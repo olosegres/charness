@@ -7,22 +7,22 @@ export const frDict: Record<string, string> = {
   'access.group_only': 'Je ne fonctionne que dans le super-groupe forum configuré.',
 
   'thread.no_binding':
-    '📁 Ce fil n\'est pas lié à un dossier. Utilisez /bind <subdir> ou choisissez dans la liste.',
+    '📁 Ce fil n\'est pas lié à un dossier. Utilisez /bind <dossier> ou choisissez dans la liste.',
   'thread.bind_required':
-    '📁 Liez d\'abord un dossier : /bind <subdir>. L\'agent ne fonctionne que dans le dossier lié.',
+    '📁 Liez d\'abord un dossier : /bind <dossier>. L\'agent ne fonctionne que dans le dossier lié.',
   'thread.unbound': '📁 Lien effacé.',
   'thread.welcome_pick':
-    '👋 Fil créé. Liez un dossier : /bind <subdir>, ou choisissez-en un ci-dessous.',
+    '👋 Fil créé. Liez un dossier : /bind <dossier>, ou choisissez-en un ci-dessous.',
   'thread.no_agent_with_binding':
     '📁 Le dossier «{subdir}» est lié. Lancez /claude ou /opencode pour commencer le dialogue.',
 
-  'bind.usage': 'Utilisation : /bind <subdir>\nExemple : /bind overview',
+  'bind.usage': 'Utilisation : /bind <dossier>\nExemple : /bind overview',
   'bind.current': '📂 Actuellement lié : {subdir}',
   'bind.current_none': '📂 Pas encore lié',
   'folder.rootLabel': '{folder} (racine)',
   'bind.invalid_chars': '❌ Le nom du dossier ne doit pas contenir de caractères de contrôle.',
   'bind.not_found': '❌ Dossier «{subdir}» introuvable sous WORK_ROOT ({workRoot}).',
-  'bind.outside_root': '❌ Le chemin sort de WORK_ROOT.',
+  'bind.outside_root': '❌ Le chemin sort du dossier racine.',
   'bind.not_directory': '❌ «{subdir}» existe mais n\'est pas un dossier.',
 
   'bind.leave_button': '⬅️ Quitter le dossier actuel',
@@ -66,9 +66,9 @@ export const frDict: Record<string, string> = {
   'help.general':
     '*Ici aussi, vous parlez à un agent :* /claude ou /opencode, dossier `{folder}`. Les commandes de l’agent fonctionnent comme dans un sujet.\n\n' +
     '*Commandes dans General :*\n' +
-    '/ls — lister les sous-dossiers `WORK_ROOT`\n' +
+    '/ls — dossiers dans le dossier racine\n' +
     '/list — lister les fils\n' +
-    '/status — état de tous les fils\n' +
+    '/status — état de l’agent dans General et de tous les fils\n' +
     '/quitall — arrêter tous les agents en cours\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — réglages de la reconnaissance vocale\n' +
@@ -85,15 +85,15 @@ export const frDict: Record<string, string> = {
     '/whoami /version — débogage',
   'help.thread_unbound':
     '*Le fil n\'est pas lié à un dossier.*\n' +
-    '/bind <subdir> — lier (ou choisir dans la liste)\n' +
-    '/ls — sous-dossiers `WORK_ROOT` (dans General)',
+    '/bind <dossier> — lier (ou choisir dans la liste)\n' +
+    '/ls — dossiers dans le dossier racine (dans General)',
   'help.thread_bound':
     '*Fil lié à `{subdir}`.*\n' +
     '/claude /opencode — démarrer un agent\n' +
     '/terminal — ouvrir un shell dans ce dossier\n' +
     '/new — redémarrer la session (l\'ancienne → /sessions)\n' +
     '/model /sessions — basculer\n' +
-    '/effort — niveau de reasoning effort\n' +
+    '/effort — effort du modèle\n' +
     '/verbosity — détail de sortie et ce que le sujet affiche (flux / réponses)\n' +
     '/quit /status /output — contrôle\n' +
     '/sleep — endormir l’agent maintenant : l’arrêter et retirer ce qui le réveillerait\n' +
@@ -174,7 +174,7 @@ export const frDict: Record<string, string> = {
     'Prêt à travailler en 3 étapes :\n' +
     '1️⃣ Faites de moi un admin du groupe avec les droits Manage Topics, Delete Messages et Pin Messages\n' +
     '2️⃣ Lancez /doctor pour voir ce qui manque encore\n' +
-    '3️⃣ Créez un fil : si son nom correspond à un dossier de projet, je le lie moi-même, sinon choisissez un dossier dans ma liste (ou /bind <subdir>). Puis démarrez un agent : /claude ou /opencode\n\n' +
+    '3️⃣ Créez un fil : si son nom correspond à un dossier de projet, je le lie moi-même, sinon choisissez un dossier dans ma liste (ou /bind <dossier>). Puis démarrez un agent : /claude ou /opencode\n\n' +
     'Dossiers de projets : `{workRoot}`',
 
   'binding.welcome.header': '📁 Lié à `{subdir}`',
@@ -190,6 +190,7 @@ export const frDict: Record<string, string> = {
   'binding.welcome.rootNote': '• ⚠️ Les dossiers de tous les fils sont dedans : l’agent peut aussi les modifier',
   'binding.welcome.sharedMore': '+{count} autres',
   'binding.welcome.start_prompt': 'Démarrez une conversation :',
+  'binding.welcome.resumeButtonLabel': '📋 Reprendre…',
 
   'mcp.header': '🔌 *Serveurs MCP pour ce fil :*',
   'mcp.row': '• `{name}` — {source}',
@@ -433,8 +434,8 @@ export const frDict: Record<string, string> = {
   'effort.set_success': '✅ Effort : {level}',
   'effort.current_hint': '⚙️ Effort : {effort}\nLancez /effort pour le changer',
   'effort.invalid_level': '⚠️ Niveau «{level}» invalide. Disponibles : {valid}.',
-  'effort.not_available': 'ℹ️ Aucun niveau de reasoning effort disponible pour le modèle actuel.',
-  'effort.not_supported': 'ℹ️ Le modèle {model} n\'a pas de niveaux de reasoning effort.',
+  'effort.not_available': 'ℹ️ Aucun niveau d\'effort disponible pour le modèle actuel.',
+  'effort.not_supported': 'ℹ️ Le modèle {model} n\'a pas de niveaux d\'effort.',
   'effort.start_agent_first': 'ℹ️ Niveau enregistré. Aucun agent en cours — sera appliqué au prochain démarrage.',
   'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` effacé : le nouveau modèle `{model}` ne le prend pas en charge.',
   'effort.unsupported_backend': 'Le contrôle d\'effort n\'est pas pris en charge pour {label}.',
@@ -718,7 +719,7 @@ export const frDict: Record<string, string> = {
   'autoContinueLimits.limitReachedDisabled': '🚧 Limite d’usage atteinte. L’attente de la réinitialisation est désactivée pour ce sujet, je patiente donc — écrivez-moi quand continuer (/limits_autoswitch pour activer l’attente).',
 
   'connect.empty_key': '❌ La clé API est vide. Envoyez la clé comme prochain message.',
-  'connect.invalid_key': '❌ Cela ne ressemble pas à une API key (elle contient des espaces ou des caractères non latins). Envoyez uniquement la key comme prochain message, ou relancez /connect.',
+  'connect.invalid_key': '❌ Cela ne ressemble pas à une clé API (elle contient des espaces ou des caractères non latins). Envoyez uniquement la clé comme prochain message, ou relancez /connect.',
   'connect.invalid_provider': '❌ ID de provider invalide «{provider}». Exemple : /connect openai',
   'connect.unsupported_provider': '⚠️ Le provider «{provider}» ne prend pas en charge la connexion par clé API simple via ce flux. Utilisez l\'UI/CLI OpenCode pour ce provider.',
   'connect.unsupported_backend': 'L\'auth de provider OpenCode n\'est pas disponible dans ce build.',
@@ -947,7 +948,7 @@ export const frDict: Record<string, string> = {
   'cb.view_set': 'Ce sujet affiche : {view}',
 
   'session.list_header': 'Sessions à reprendre ({label}) :',
-  'session.list_footer': 'Envoyez 1–{max} pour reprendre · 0 pour quitter',
+  'session.list_footer': 'Envoyez {numbers} pour reprendre · 0 pour quitter',
   'session.none': 'Aucune session à reprendre dans ce dossier.',
   'session.cancelled': 'Annulé. Sélecteur de session fermé.',
   'session.invalid': 'Numéro invalide. Entrez une valeur de 1 à {max}.',

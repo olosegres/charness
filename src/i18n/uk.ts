@@ -12,22 +12,22 @@ export const ukDict: Record<string, string> = {
   'access.group_only': 'Я працюю лише в налаштованій forum-супергрупі.',
 
   'thread.no_binding':
-    '📁 Цей тред не прив\'язаний до папки. Використай /bind <subdir> або обери зі списку.',
+    '📁 Цей тред не прив\'язаний до папки. Використай /bind <папка> або обери зі списку.',
   'thread.bind_required':
-    '📁 Спершу прив\'яжи папку: /bind <subdir>. Агент запускається лише в прив\'язаній папці.',
+    '📁 Спершу прив\'яжи папку: /bind <папка>. Агент запускається лише в прив\'язаній папці.',
   'thread.unbound': '📁 Прив\'язку знято.',
   'thread.welcome_pick':
-    '👋 Тред створено. Прив\'яжи папку: /bind <subdir>, або обери одну нижче.',
+    '👋 Тред створено. Прив\'яжи папку: /bind <папка>, або обери одну нижче.',
   'thread.no_agent_with_binding':
     '📁 Папка «{subdir}» прив\'язана. Запусти /claude або /opencode, щоб почати діалог.',
 
-  'bind.usage': 'Використання: /bind <subdir>\nПриклад: /bind overview',
+  'bind.usage': 'Використання: /bind <папка>\nПриклад: /bind overview',
   'bind.current': '📂 Зараз прив\'язано: {subdir}',
   'bind.current_none': '📂 Ще не прив\'язано',
   'folder.rootLabel': '{folder} (коренева)',
   'bind.invalid_chars': '❌ Назва папки не повинна містити керуючих символів.',
   'bind.not_found': '❌ Папку «{subdir}» не знайдено в WORK_ROOT ({workRoot}).',
-  'bind.outside_root': '❌ Шлях виходить за межі WORK_ROOT.',
+  'bind.outside_root': '❌ Шлях веде за межі кореневої папки.',
   'bind.not_directory': '❌ «{subdir}» існує, але це не папка.',
 
   'bind.leave_button': '⬅️ Покинути поточну папку',
@@ -71,9 +71,9 @@ export const ukDict: Record<string, string> = {
   'help.general':
     '*Тут теж чат з агентом:* /claude або /opencode, папка `{folder}`. Команди агента — як у топіку.\n\n' +
     '*Команди в General:*\n' +
-    '/ls — підпапки `WORK_ROOT`\n' +
+    '/ls — папки всередині кореневої\n' +
     '/list — список тредів\n' +
-    '/status — статус усіх тредів\n' +
+    '/status — статус агента в General і всіх тредів\n' +
     '/quitall — завершити всіх агентів\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — налаштування розпізнавання голосу\n' +
@@ -87,18 +87,18 @@ export const ukDict: Record<string, string> = {
     '/todo — списки завдань агентів усіх проєктів; їхні налаштування\n' +
     '/topic — відкрити ще один тред на папці\n' +
     '/access — хто, крім адмінів, може писати агенту в усіх топіках\n' +
-    '/whoami /version — debug',
+    '/whoami /version — для налагодження',
   'help.thread_unbound':
     '*Тред не прив\'язаний до папки.*\n' +
-    '/bind <subdir> — прив\'язати (або обери зі списку)\n' +
-    '/ls — підпапки `WORK_ROOT` (в General)',
+    '/bind <папка> — прив\'язати (або обери зі списку)\n' +
+    '/ls — папки всередині кореневої (в General)',
   'help.thread_bound':
     '*Тред прив\'язаний до `{subdir}`.*\n' +
     '/claude /opencode — запустити агента\n' +
     '/terminal — відкрити shell у цій папці\n' +
     '/new — перезапустити сесію (стара → /sessions)\n' +
     '/model /sessions — переключення\n' +
-    '/effort — рівень reasoning-effort\n' +
+    '/effort — зусилля моделі\n' +
     '/verbosity — деталізація виводу і що показує топік (потік / відповіді)\n' +
     '/quit /status /output — контроль\n' +
     '/sleep — приспати агента зараз: зупинити й прибрати все, що його будить\n' +
@@ -179,7 +179,7 @@ export const ukDict: Record<string, string> = {
     'Щоб почати роботу, три кроки:\n' +
     '1️⃣ Зроби мене адміністратором групи з правами Manage Topics, Delete Messages і Pin Messages\n' +
     '2️⃣ Запусти /doctor, щоб побачити, чого ще бракує\n' +
-    '3️⃣ Створи тред: якщо його назва збігається з папкою проєкту, я прив’яжу її сам, інакше обери папку з мого списку (або /bind <subdir>). Потім запусти агента: /claude або /opencode\n\n' +
+    '3️⃣ Створи тред: якщо його назва збігається з папкою проєкту, я прив’яжу її сам, інакше обери папку з мого списку (або /bind <папка>). Потім запусти агента: /claude або /opencode\n\n' +
     'Папки проєктів: `{workRoot}`',
 
   'binding.welcome.header': '📁 Прив\'язано до `{subdir}`',
@@ -195,6 +195,7 @@ export const ukDict: Record<string, string> = {
   'binding.welcome.rootNote': '• ⚠️ Усередині папки всіх тредів: агент зможе змінювати й їх',
   'binding.welcome.sharedMore': 'ще {count}',
   'binding.welcome.start_prompt': 'Почни розмову:',
+  'binding.welcome.resumeButtonLabel': '📋 Відновити…',
 
   'mcp.header': '🔌 *MCP-сервери для цього треда:*',
   'mcp.row': '• `{name}` — {source}',
@@ -340,15 +341,15 @@ export const ukDict: Record<string, string> = {
   'agent.workingIndicator': '{glyph} працюю…',
   'terminal.ready': '🖥 Термінал готовий у {subdir}{argsSuffix}\nКожне повідомлення виконується як команда. /c — Ctrl+C, /up /down — історія, /tab — автодоповнення, /quit — закрити.',
 
-  'effort.choose': '⚙️ Effort у цьому топіку: {current} — {source}',
-  'effort.chooseNextStart': '⚙️ Effort у цьому топіку: {current} ({next} з наступного старту) — {source}',
+  'effort.choose': '⚙️ Зусилля в цьому топіку: {current} — {source}',
+  'effort.chooseNextStart': '⚙️ Зусилля в цьому топіку: {current} ({next} з наступного старту) — {source}',
   'effort.sourceGeneral': 'як у General',
   'effort.sourceTopic': 'задано для цього топіка',
   'effort.sameAsGeneralButton': 'Як у General ({level})',
-  'effort.sameAsGeneralConfirmation': '✅ Effort цього топіка знову як у General: {level}',
-  'effort.general.choose': '⚙️ Effort за замовчуванням для всіх топіків: {current}\nТопік без власного effort працює на цьому рівні; топіки зі своїм effort його зберігають.',
-  'effort.general.setConfirmation': '✅ Effort за замовчуванням для всіх топіків: {level}\nТопіки зі своїм effort його зберігають. Застосується з наступного старту або пробудження сесії кожного топіка — запущені сесії не перезапускаються.',
-  'effort.general.writeFailedNotice': '⚠️ Не вдалося зберегти effort за замовчуванням: у {path} не можна писати ({code}). Зроби його каталог доступним для запису.',
+  'effort.sameAsGeneralConfirmation': '✅ Зусилля в цьому топіку знову як у General: {level}',
+  'effort.general.choose': '⚙️ Зусилля за замовчуванням для всіх топіків: {current}\nТопік без власного налаштування працює на цьому рівні; топіки зі своїм налаштуванням його зберігають.',
+  'effort.general.setConfirmation': '✅ Зусилля за замовчуванням для всіх топіків: {level}\nТопіки зі своїм налаштуванням його зберігають. Застосується з наступного старту або пробудження сесії кожного топіка — запущені сесії не перезапускаються.',
+  'effort.general.writeFailedNotice': '⚠️ Не вдалося зберегти зусилля за замовчуванням: у {path} не можна писати ({code}). Зроби його каталог доступним для запису.',
   'update.updated.heading': '🔄 Charness оновлено: {from} → {to}',
   'update.updatedCommits.heading': '🔄 Charness оновлено: {from} → {to} (комітів: {count})',
   'update.nowRunning.heading': '🔄 Тепер Charness {to} (було {from})',
@@ -435,14 +436,14 @@ export const ukDict: Record<string, string> = {
   'update.cmd.cannotInstall': 'ℹ️ Це встановлення не вміє оновлюватися саме — оновіть вручну (див. /update).',
   'update.cmd.checking': 'Перевіряю…',
   'version.updateAvailable': '⬆️ Доступне оновлення: {version} — /update',
-  'effort.set_success': '✅ Effort: {level}',
-  'effort.current_hint': '⚙️ Effort: {effort}\nЗмінити — /effort',
+  'effort.set_success': '✅ Зусилля: {level}',
+  'effort.current_hint': '⚙️ Зусилля: {effort}\nЗмінити — /effort',
   'effort.invalid_level': '⚠️ Рівень «{level}» недопустимий. Доступні: {valid}.',
-  'effort.not_available': 'ℹ️ Для поточної моделі рівні reasoning effort недоступні.',
-  'effort.not_supported': 'ℹ️ Модель {model} не має рівнів reasoning effort.',
+  'effort.not_available': 'ℹ️ Для поточної моделі рівні зусилля недоступні.',
+  'effort.not_supported': 'ℹ️ Модель {model} не має рівнів зусилля.',
   'effort.start_agent_first': 'ℹ️ Рівень збережено. Агент не запущений — застосується при наступному старті.',
-  'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` скинуто: нова модель `{model}` його не підтримує.',
-  'effort.unsupported_backend': 'Керування effort не підтримується для {label}.',
+  'effort.cleared_on_model_switch': 'ℹ️ Зусилля `{level}` скинуто: нова модель `{model}` його не підтримує.',
+  'effort.unsupported_backend': 'Налаштування зусилля не підтримується для {label}.',
   'effort.no_session': 'Агент не запущений. Спершу /claude чи /opencode.',
 
   'thinking.live': '•••',
@@ -722,13 +723,13 @@ export const ukDict: Record<string, string> = {
   'autoContinueLimits.setGlobal': '✅ Авто-продовження після ліміту використання: {state} для ВСІХ тем (перевизначення по темах діють далі).',
   'autoContinueLimits.limitReachedDisabled': '🚧 Досягнуто ліміту використання. Очікування скидання для цього топіка вимкнено, тож я чекаю — напиши, коли продовжувати (/limits_autoswitch, щоб увімкнути очікування).',
 
-  'connect.empty_key': '❌ API key порожній. Надішли ключ наступним повідомленням.',
-  'connect.invalid_key': '❌ Це не схоже на API key (є пробіли або нелатинські символи). Надішли наступним повідомленням лише сам ключ або запусти /connect знову.',
+  'connect.empty_key': '❌ API-ключ порожній. Надішли ключ наступним повідомленням.',
+  'connect.invalid_key': '❌ Це не схоже на API-ключ (є пробіли або нелатинські символи). Надішли наступним повідомленням лише сам ключ або запусти /connect знову.',
   'connect.invalid_provider': '❌ Некоректний provider id «{provider}». Наприклад: /connect openai',
-  'connect.unsupported_provider': '⚠️ Provider «{provider}» не підтримує простий вхід через API key у цьому flow. Скористайся OpenCode UI/CLI для цього provider.',
+  'connect.unsupported_provider': '⚠️ Провайдер «{provider}» не підтримує простий вхід за API-ключем через бота. Скористайся OpenCode UI/CLI для цього провайдера.',
   'connect.unsupported_backend': 'OpenCode provider auth недоступний у цій збірці.',
   'connect.failed': '❌ {account} не підключено: {reason}',
-  'connect.cancelled': 'Введення API key скасовано.',
+  'connect.cancelled': 'Введення API-ключа скасовано.',
   'connect.pick_method': '🔐 {account} — як увійти?',
   'connect.no_methods': '⚠️ OpenCode не знає способу входу для {account}.',
   'connect.methodsFailed': '⚠️ Не вдалося дізнатися, як увійти в {account}: {reason}',
@@ -927,7 +928,7 @@ export const ukDict: Record<string, string> = {
   'cb.connect_method_expired': 'Це меню підключення застаріло — запусти /connect ще раз',
   'cb.invalid_option': 'Некоректний варіант',
   'cb.sent_option': 'Надіслано: {option}',
-  'cb.effort_set': 'Effort: {level}',
+  'cb.effort_set': 'Зусилля: {level}',
   'cb.effort_error': 'Помилка: {error}',
   'cb.effort_same': 'Як у General: {level}',
   'cb.claudeMode_already': 'Вже активно',
@@ -952,7 +953,7 @@ export const ukDict: Record<string, string> = {
   'cb.view_set': 'Цей топік показує: {view}',
 
   'session.list_header': 'Сесії для відновлення ({label}):',
-  'session.list_footer': 'Надішли 1–{max} щоб відновити · 0 для виходу',
+  'session.list_footer': 'Надішли {numbers} щоб відновити · 0 для виходу',
   'session.none': 'Немає сесій для відновлення в цій папці.',
   'session.cancelled': 'Скасовано. Вибір сесії закрито.',
   'session.invalid': 'Неправильний номер. Введи значення від 1 до {max}.',

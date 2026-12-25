@@ -7,22 +7,22 @@ export const zhDict: Record<string, string> = {
   'access.group_only': '我只在配置的论坛超级群组中工作。',
 
   'thread.no_binding':
-    '📁 该话题未绑定文件夹。使用 /bind <subdir> 或从列表中选择。',
+    '📁 该话题未绑定文件夹。使用 /bind <文件夹> 或从列表中选择。',
   'thread.bind_required':
-    '📁 请先绑定文件夹：/bind <subdir>。代理仅在已绑定的文件夹中运行。',
+    '📁 请先绑定文件夹：/bind <文件夹>。代理仅在已绑定的文件夹中运行。',
   'thread.unbound': '📁 绑定已解除。',
   'thread.welcome_pick':
-    '👋 话题已创建。绑定文件夹：/bind <subdir>，或从下方列表选择。',
+    '👋 话题已创建。绑定文件夹：/bind <文件夹>，或从下方列表选择。',
   'thread.no_agent_with_binding':
     '📁 文件夹 «{subdir}» 已绑定。运行 /claude 或 /opencode 开始对话。',
 
-  'bind.usage': '用法：/bind <subdir>\n示例：/bind overview',
+  'bind.usage': '用法：/bind <文件夹>\n示例：/bind overview',
   'bind.current': '📂 当前绑定：{subdir}',
   'bind.current_none': '📂 尚未绑定',
   'folder.rootLabel': '{folder}（根目录）',
   'bind.invalid_chars': '❌ 文件夹名不得包含控制字符。',
   'bind.not_found': '❌ 在 WORK_ROOT ({workRoot}) 下未找到文件夹 «{subdir}»。',
-  'bind.outside_root': '❌ 路径超出 WORK_ROOT。',
+  'bind.outside_root': '❌ 路径超出根目录。',
   'bind.not_directory': '❌ «{subdir}» 存在，但不是文件夹。',
 
   'bind.leave_button': '⬅️ 离开当前目录',
@@ -66,9 +66,9 @@ export const zhDict: Record<string, string> = {
   'help.general':
     '*这里也是与代理的聊天：* /claude 或 /opencode，文件夹 `{folder}`。代理命令与话题中一样使用。\n\n' +
     '*General 中的命令：*\n' +
-    '/ls — 列出 `WORK_ROOT` 子文件夹\n' +
+    '/ls — 根目录中的文件夹\n' +
     '/list — 列出话题\n' +
-    '/status — 所有话题的状态\n' +
+    '/status — General 中的代理和所有话题的状态\n' +
     '/quitall — 退出所有运行中的代理\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — 语音识别设置\n' +
@@ -85,15 +85,15 @@ export const zhDict: Record<string, string> = {
     '/whoami /version — 调试',
   'help.thread_unbound':
     '*话题未绑定文件夹。*\n' +
-    '/bind <subdir> — 绑定（或从列表选择）\n' +
-    '/ls — `WORK_ROOT` 子文件夹（在 General 中）',
+    '/bind <文件夹> — 绑定（或从列表选择）\n' +
+    '/ls — 根目录中的文件夹（在 General 中）',
   'help.thread_bound':
     '*话题已绑定到 `{subdir}`。*\n' +
     '/claude /opencode — 启动代理\n' +
     '/terminal — 在此文件夹中打开 shell\n' +
     '/new — 重启会话（旧的 → /sessions）\n' +
     '/model /sessions — 切换\n' +
-    '/effort — reasoning effort 级别\n' +
+    '/effort — 模型的推理强度\n' +
     '/verbosity — 输出详细度及话题显示的内容（流 / 回答）\n' +
     '/quit /status /output — 控制\n' +
     '/sleep — 立即让代理休眠：停止它并移除会唤醒它的一切\n' +
@@ -174,7 +174,7 @@ export const zhDict: Record<string, string> = {
     '三步即可开始工作：\n' +
     '1️⃣ 将我设为群组管理员，并授予 Manage Topics、Delete Messages 和 Pin Messages 权限\n' +
     '2️⃣ 运行 /doctor 查看还缺少什么\n' +
-    '3️⃣ 创建话题：名称与项目文件夹相同时我会自动绑定，否则请从我的列表中选择文件夹（或使用 /bind <subdir>）。然后启动代理：/claude 或 /opencode\n\n' +
+    '3️⃣ 创建话题：名称与项目文件夹相同时我会自动绑定，否则请从我的列表中选择文件夹（或使用 /bind <文件夹>）。然后启动代理：/claude 或 /opencode\n\n' +
     '项目文件夹：`{workRoot}`',
 
   'binding.welcome.header': '📁 已绑定到 `{subdir}`',
@@ -190,6 +190,7 @@ export const zhDict: Record<string, string> = {
   'binding.welcome.rootNote': '• ⚠️ 所有话题的文件夹都在里面：代理也能修改它们',
   'binding.welcome.sharedMore': '另有 {count} 个',
   'binding.welcome.start_prompt': '开始对话：',
+  'binding.welcome.resumeButtonLabel': '📋 恢复…',
 
   'mcp.header': '🔌 *此话题的 MCP 服务器：*',
   'mcp.row': '• `{name}` — {source}',
@@ -335,15 +336,15 @@ export const zhDict: Record<string, string> = {
   'agent.workingIndicator': '{glyph} 工作中…',
   'terminal.ready': '🖥 终端已就绪，在 {subdir}{argsSuffix}\n每条消息作为命令执行。/c — Ctrl+C，/up /down — 历史，/tab — 补全，/quit — 关闭。',
 
-  'effort.choose': '⚙️ 此话题的 effort：{current} — {source}',
-  'effort.chooseNextStart': '⚙️ 此话题的 effort：{current}（下次启动起为 {next}）— {source}',
+  'effort.choose': '⚙️ 此话题的推理强度：{current} — {source}',
+  'effort.chooseNextStart': '⚙️ 此话题的推理强度：{current}（下次启动起为 {next}）— {source}',
   'effort.sourceGeneral': '同 General',
   'effort.sourceTopic': '已为此话题设置',
   'effort.sameAsGeneralButton': '同 General（{level}）',
-  'effort.sameAsGeneralConfirmation': '✅ 此话题的 effort 重新跟随 General：{level}',
-  'effort.general.choose': '⚙️ 所有话题的默认 effort：{current}\n没有自己 effort 的话题使用此级别；有自己 effort 的话题保持不变。',
-  'effort.general.setConfirmation': '✅ 所有话题的默认 effort：{level}\n有自己 effort 的话题保持不变。从每个话题下次会话启动或唤醒时生效 — 正在运行的会话不会重启。',
-  'effort.general.writeFailedNotice': '⚠️ 无法保存默认 effort：{path} 不可写（{code}）。请使其目录可写。',
+  'effort.sameAsGeneralConfirmation': '✅ 此话题的推理强度重新跟随 General：{level}',
+  'effort.general.choose': '⚙️ 所有话题的默认推理强度：{current}\n没有自己推理强度的话题使用此级别；有自己推理强度的话题保持不变。',
+  'effort.general.setConfirmation': '✅ 所有话题的默认推理强度：{level}\n有自己推理强度的话题保持不变。从每个话题下次会话启动或唤醒时生效 — 正在运行的会话不会重启。',
+  'effort.general.writeFailedNotice': '⚠️ 无法保存默认推理强度：{path} 不可写（{code}）。请使其目录可写。',
   'update.updated.heading': '🔄 Charness 已更新：{from} → {to}',
   'update.updatedCommits.heading': '🔄 Charness 已更新：{from} → {to}（{count} 个提交）',
   'update.nowRunning.heading': '🔄 Charness 现在是 {to}（原为 {from}）',
@@ -430,14 +431,14 @@ export const zhDict: Record<string, string> = {
   'update.cmd.cannotInstall': 'ℹ️ 此安装无法自行更新 — 请手动更新（见 /update）。',
   'update.cmd.checking': '正在检查…',
   'version.updateAvailable': '⬆️ 有可用更新：{version} — /update',
-  'effort.set_success': '✅ Effort: {level}',
-  'effort.current_hint': '⚙️ Effort：{effort}\n运行 /effort 可更改',
+  'effort.set_success': '✅ 推理强度: {level}',
+  'effort.current_hint': '⚙️ 推理强度：{effort}\n运行 /effort 可更改',
   'effort.invalid_level': '⚠️ 级别 «{level}» 无效。可用：{valid}。',
-  'effort.not_available': 'ℹ️ 当前模型没有可用的 reasoning effort 级别。',
-  'effort.not_supported': 'ℹ️ 模型 {model} 没有 reasoning effort 级别。',
+  'effort.not_available': 'ℹ️ 当前模型没有可用的推理强度级别。',
+  'effort.not_supported': 'ℹ️ 模型 {model} 没有推理强度级别。',
   'effort.start_agent_first': 'ℹ️ 级别已保存。没有运行中的代理 — 下次启动时应用。',
-  'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` 已清除：新模型 `{model}` 不支持它。',
-  'effort.unsupported_backend': '{label} 不支持 effort 控制。',
+  'effort.cleared_on_model_switch': 'ℹ️ 推理强度 `{level}` 已清除：新模型 `{model}` 不支持它。',
+  'effort.unsupported_backend': '{label} 不支持设置推理强度。',
   'effort.no_session': '没有运行中的代理。用 /claude 或 /opencode 启动。',
 
   'thinking.live': '•••',
@@ -717,13 +718,13 @@ export const zhDict: Record<string, string> = {
   'autoContinueLimits.setGlobal': '✅ 达到用量上限后自动继续：所有话题 {state}（各话题的覆盖设置仍然有效）。',
   'autoContinueLimits.limitReachedDisabled': '🚧 已达到用量上限。此话题已关闭等待重置，所以我会停下等待——请告诉我何时继续（/limits_autoswitch 可开启等待）。',
 
-  'connect.empty_key': '❌ API key 为空。请在下一条消息中发送 key。',
-  'connect.invalid_key': '❌ 这看起来不像 API key（包含空格或非拉丁字符）。请在下一条消息中仅发送 key，或重新运行 /connect。',
+  'connect.empty_key': '❌ API 密钥为空。请在下一条消息中发送密钥。',
+  'connect.invalid_key': '❌ 这看起来不像 API 密钥（包含空格或非拉丁字符）。请在下一条消息中仅发送密钥，或重新运行 /connect。',
   'connect.invalid_provider': '❌ 无效的 provider id «{provider}»。示例：/connect openai',
-  'connect.unsupported_provider': '⚠️ Provider «{provider}» 不支持通过此流程的简单 API key 登录。请为此 provider 使用 OpenCode UI/CLI。',
+  'connect.unsupported_provider': '⚠️ Provider «{provider}» 不支持通过此流程的简单 API 密钥登录。请为此 provider 使用 OpenCode UI/CLI。',
   'connect.unsupported_backend': '此构建中不可用 OpenCode provider 认证。',
   'connect.failed': '❌ {account} 未能登录：{reason}',
-  'connect.cancelled': 'API key 输入已取消。',
+  'connect.cancelled': 'API 密钥输入已取消。',
   'connect.pick_method': '🔐 {account} — 如何登录？',
   'connect.no_methods': '⚠️ OpenCode 不知道 {account} 的任何登录方式。',
   'connect.methodsFailed': '⚠️ 无法读取 {account} 的登录方式：{reason}',
@@ -743,10 +744,10 @@ export const zhDict: Record<string, string> = {
   'connect.accountTitle': '«{name}» ({provider})',
   'connect.method_chatGptBrowser': '🌐 在浏览器中登录 ChatGPT',
   'connect.method_chatGptDevice': '📟 用设备码登录 ChatGPT',
-  'connect.method_apiKey': '🔑 API key',
+  'connect.method_apiKey': '🔑 API 密钥',
   'connect.methodHint_chatGptBrowser': '🌐 浏览器：登录 ChatGPT；之后浏览器无法打开一个 localhost 页面——把该页面的地址发给我。',
   'connect.methodHint_chatGptDevice': '📟 设备码：在 OpenAI 的页面上输入代码。ChatGPT 必须允许设备码（Settings → Security）。',
-  'connect.methodHint_apiKey': '🔑 API key：粘贴服务商的 API key——按用量计费。',
+  'connect.methodHint_apiKey': '🔑 API 密钥：粘贴服务商的 API 密钥——按用量计费。',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': '登录未完成',
   'connect.oauth_failed_noLink': '2 分钟内没有收到登录链接',
@@ -755,8 +756,8 @@ export const zhDict: Record<string, string> = {
   'connect.oauth_sameAccountBusy': '⏳ {account} 正在登录（{where}）：请在那里完成或用 /esc 取消。',
   'connect.busyInTopic': '话题 {topic}',
   'connect.busyElsewhere': '在另一个话题中',
-  'connect.prompt_key_account': '🔑 请在下一条消息中发送 {account} 的 API key——我会立刻删除它。',
-  'connect.apiKey_success_account': '✅ OpenCode 账号 «{name}» 已登录：{provider} · API key。',
+  'connect.prompt_key_account': '🔑 请在下一条消息中发送 {account} 的 API 密钥——我会立刻删除它。',
+  'connect.apiKey_success_account': '✅ OpenCode 账号 «{name}» 已登录：{provider} · API 密钥。',
   'connect.accountGone': '⚠️ 账号 «{name}» 已被删除——它的登录已停止，没有保存任何内容。',
   'connect.keyNotSaved': '无法保存密钥',
   'quit_all.none_active': '没有运行中的代理 — 无需停止。',
@@ -922,7 +923,7 @@ export const zhDict: Record<string, string> = {
   'cb.connect_method_expired': '此连接菜单已过期 — 请再次运行 /connect',
   'cb.invalid_option': '无效选项',
   'cb.sent_option': '已发送：{option}',
-  'cb.effort_set': 'Effort: {level}',
+  'cb.effort_set': '推理强度: {level}',
   'cb.effort_error': '错误：{error}',
   'cb.effort_same': '同 General：{level}',
   'cb.claudeMode_already': '已激活',
@@ -947,7 +948,7 @@ export const zhDict: Record<string, string> = {
   'cb.view_set': '本话题显示：{view}',
 
   'session.list_header': '可恢复的会话（{label}）：',
-  'session.list_footer': '发送 1–{max} 恢复 · 0 退出',
+  'session.list_footer': '发送 {numbers} 恢复 · 0 退出',
   'session.none': '此文件夹中没有可恢复的会话。',
   'session.cancelled': '已取消。会话选择器已关闭。',
   'session.invalid': '无效编号。请输入 1 到 {max} 之间的值。',

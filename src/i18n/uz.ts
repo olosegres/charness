@@ -7,22 +7,22 @@ export const uzDict: Record<string, string> = {
   'access.group_only': 'Men faqat sozlangan forum supergruppada ishlayman.',
 
   'thread.no_binding':
-    '📁 Bu mavzu papkaga bog‘lanmagan. /bind <subdir> ishlating yoki ro‘yxatdan tanlang.',
+    '📁 Bu mavzu papkaga bog‘lanmagan. /bind <papka> ishlating yoki ro‘yxatdan tanlang.',
   'thread.bind_required':
-    '📁 Avval papkani bog‘lang: /bind <subdir>. Agent faqat bog‘langan papkada ishlaydi.',
+    '📁 Avval papkani bog‘lang: /bind <papka>. Agent faqat bog‘langan papkada ishlaydi.',
   'thread.unbound': '📁 Bog‘lanish olib tashlandi.',
   'thread.welcome_pick':
-    '👋 Mavzu yaratildi. Papkani bog‘lang: /bind <subdir>, yoki quyidan tanlang.',
+    '👋 Mavzu yaratildi. Papkani bog‘lang: /bind <papka>, yoki quyidan tanlang.',
   'thread.no_agent_with_binding':
     '📁 «{subdir}» papkasi bog‘langan. Dialogni boshlash uchun /claude yoki /opencode ni ishga tushiring.',
 
-  'bind.usage': 'Foydalanish: /bind <subdir>\nMisol: /bind overview',
+  'bind.usage': 'Foydalanish: /bind <papka>\nMisol: /bind overview',
   'bind.current': '📂 Joriy bog‘lanish: {subdir}',
   'bind.current_none': '📂 Hali bog‘lanmagan',
   'folder.rootLabel': '{folder} (ildiz)',
   'bind.invalid_chars': '❌ Papka nomida boshqaruv belgilari bo‘lmasligi kerak.',
   'bind.not_found': '❌ «{subdir}» papkasi WORK_ROOT ({workRoot}) ostida topilmadi.',
-  'bind.outside_root': '❌ Yo‘l WORK_ROOT dan tashqariga chiqadi.',
+  'bind.outside_root': '❌ Yo‘l ildiz papkadan tashqariga chiqadi.',
   'bind.not_directory': '❌ «{subdir}» mavjud, lekin papka emas.',
 
   'bind.leave_button': '⬅️ Joriy katalogni tark etish',
@@ -66,9 +66,9 @@ export const uzDict: Record<string, string> = {
   'help.general':
     '*Bu yerda ham agent bilan suhbat:* /claude yoki /opencode, papka `{folder}`. Agent buyruqlari mavzudagidek ishlaydi.\n\n' +
     '*General dagi buyruqlar:*\n' +
-    '/ls — `WORK_ROOT` quyi papkalarini sanab o‘ting\n' +
+    '/ls — ildiz papka ichidagi papkalar\n' +
     '/list — mavzularni sanab o‘ting\n' +
-    '/status — barcha mavzular holati\n' +
+    '/status — General dagi agent va barcha mavzular holati\n' +
     '/quitall — har bir ishlayotgan agentni to‘xtating\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — ovozni aniqlash sozlamalari\n' +
@@ -82,18 +82,18 @@ export const uzDict: Record<string, string> = {
     '/todo — barcha loyihalar agentlarining vazifa ro\'yxatlari; ularning sozlamalari\n' +
     '/topic — papkada yana bitta mavzu ochish\n' +
     '/access — adminlardan tashqari kim barcha mavzularda agent bilan gaplasha oladi\n' +
-    '/whoami /version — debugging',
+    '/whoami /version — nosozliklarni aniqlash',
   'help.thread_unbound':
     '*Mavzu papkaga bog‘lanmagan.*\n' +
-    '/bind <subdir> — bog‘lash (yoki ro‘yxatdan tanlash)\n' +
-    '/ls — `WORK_ROOT` quyi papkalari (General da)',
+    '/bind <papka> — bog‘lash (yoki ro‘yxatdan tanlash)\n' +
+    '/ls — ildiz papka ichidagi papkalar (General da)',
   'help.thread_bound':
     '*Mavzu `{subdir}` ga bog‘langan.*\n' +
     '/claude /opencode — agentni boshlash\n' +
     '/terminal — bu papkada shell ochish\n' +
     '/new — seansni qayta boshlash (eskisi → /sessions)\n' +
     '/model /sessions — almashtirish\n' +
-    '/effort — reasoning effort darajasi\n' +
+    '/effort — modelning kuchi\n' +
     "/verbosity — chiqish batafsilligi va mavzu nimani ko'rsatadi (oqim / javoblar)\n" +
     '/quit /status /output — boshqaruv\n' +
     '/sleep — agentni hozir uxlatish: to‘xtatish va uni uyg‘otadigan narsalarni olib tashlash\n' +
@@ -174,7 +174,7 @@ export const uzDict: Record<string, string> = {
     'Ishni boshlash uchun 3 qadam:\n' +
     '1️⃣ Meni guruh admini qiling va Manage Topics, Delete Messages hamda Pin Messages huquqlarini bering\n' +
     '2️⃣ Yana nima yetishmasligini ko‘rish uchun /doctor ni ishga tushiring\n' +
-    '3️⃣ Mavzu yarating: nomi loyiha papkasiga mos kelsa, men uni o‘zim bog‘layman, aks holda ro‘yxatimdan papkani tanlang (yoki /bind <subdir>). Keyin agentni ishga tushiring: /claude yoki /opencode\n\n' +
+    '3️⃣ Mavzu yarating: nomi loyiha papkasiga mos kelsa, men uni o‘zim bog‘layman, aks holda ro‘yxatimdan papkani tanlang (yoki /bind <papka>). Keyin agentni ishga tushiring: /claude yoki /opencode\n\n' +
     'Loyiha papkalari: `{workRoot}`',
 
   'binding.welcome.header': '📁 `{subdir}` ga bog‘landi',
@@ -190,6 +190,7 @@ export const uzDict: Record<string, string> = {
   'binding.welcome.rootNote': '• ⚠️ Barcha mavzularning papkalari shu ichida: agent ularni ham o‘zgartira oladi',
   'binding.welcome.sharedMore': 'yana {count} ta',
   'binding.welcome.start_prompt': 'Suhbatni boshlang:',
+  'binding.welcome.resumeButtonLabel': '📋 Davom ettirish…',
 
   'mcp.header': '🔌 *Ushbu mavzu uchun MCP serverlar:*',
   'mcp.row': '• `{name}` — {source}',
@@ -335,15 +336,15 @@ export const uzDict: Record<string, string> = {
   'agent.workingIndicator': '{glyph} ishlamoqda…',
   'terminal.ready': '🖥 {subdir}{argsSuffix} da terminal tayyor\nHar bir xabar buyruq sifatida bajariladi. /c — Ctrl+C, /up /down — tarix, /tab — to‘ldirish, /quit — yopish.',
 
-  'effort.choose': '⚙️ Shu mavzudagi effort: {current} — {source}',
-  'effort.chooseNextStart': '⚙️ Shu mavzudagi effort: {current} (keyingi boshlashdan {next}) — {source}',
+  'effort.choose': '⚙️ Shu mavzudagi kuch: {current} — {source}',
+  'effort.chooseNextStart': '⚙️ Shu mavzudagi kuch: {current} (keyingi boshlashdan {next}) — {source}',
   'effort.sourceGeneral': 'General kabi',
   'effort.sourceTopic': 'shu mavzu uchun belgilangan',
   'effort.sameAsGeneralButton': 'General kabi ({level})',
-  'effort.sameAsGeneralConfirmation': '✅ Shu mavzuning effort qiymati yana General kabi: {level}',
-  'effort.general.choose': '⚙️ Barcha mavzular uchun standart effort: {current}\nO‘z effort qiymati yo‘q mavzu shu darajada ishlaydi; o‘z effort qiymati bor mavzular uni saqlab qoladi.',
-  'effort.general.setConfirmation': '✅ Barcha mavzular uchun standart effort: {level}\nO‘z effort qiymati bor mavzular uni saqlab qoladi. Har bir mavzuning keyingi sessiya boshlanishi yoki uyg‘onishidan qo‘llanadi — ishlayotgan sessiyalar qayta ishga tushirilmaydi.',
-  'effort.general.writeFailedNotice': '⚠️ Standart effort saqlanmadi: {path} ga yozib bo‘lmaydi ({code}). Uning katalogini yozish mumkin qiling.',
+  'effort.sameAsGeneralConfirmation': '✅ Shu mavzuning kuch darajasi yana General kabi: {level}',
+  'effort.general.choose': '⚙️ Barcha mavzular uchun standart kuch: {current}\nO‘z kuch darajasi yo‘q mavzu shu darajada ishlaydi; o‘z kuch darajasi bor mavzular uni saqlab qoladi.',
+  'effort.general.setConfirmation': '✅ Barcha mavzular uchun standart kuch: {level}\nO‘z kuch darajasi bor mavzular uni saqlab qoladi. Har bir mavzuning keyingi sessiya boshlanishi yoki uyg‘onishidan qo‘llanadi — ishlayotgan sessiyalar qayta ishga tushirilmaydi.',
+  'effort.general.writeFailedNotice': '⚠️ Standart kuch saqlanmadi: {path} ga yozib bo‘lmaydi ({code}). Uning katalogini yozish mumkin qiling.',
   'update.updated.heading': '🔄 Charness yangilandi: {from} → {to}',
   'update.updatedCommits.heading': '🔄 Charness yangilandi: {from} → {to} ({count} ta commit)',
   'update.nowRunning.heading': '🔄 Charness endi {to} (avval {from})',
@@ -430,14 +431,14 @@ export const uzDict: Record<string, string> = {
   'update.cmd.cannotInstall': 'ℹ️ Bu o‘rnatish o‘zini yangilay olmaydi — qo‘lda yangilang (/update ga qarang).',
   'update.cmd.checking': 'Tekshirilmoqda…',
   'version.updateAvailable': '⬆️ Yangilanish mavjud: {version} — /update',
-  'effort.set_success': '✅ Effort: {level}',
-  'effort.current_hint': '⚙️ Effort: {effort}\nO‘zgartirish uchun /effort',
+  'effort.set_success': '✅ Kuch: {level}',
+  'effort.current_hint': '⚙️ Kuch: {effort}\nO‘zgartirish uchun /effort',
   'effort.invalid_level': '⚠️ «{level}» darajasi yaroqsiz. Mavjud: {valid}.',
-  'effort.not_available': 'ℹ️ Joriy model uchun reasoning effort darajalari mavjud emas.',
-  'effort.not_supported': 'ℹ️ {model} modelida reasoning effort darajalari yo‘q.',
+  'effort.not_available': 'ℹ️ Joriy model uchun kuch darajalari mavjud emas.',
+  'effort.not_supported': 'ℹ️ {model} modelida kuch darajalari yo‘q.',
   'effort.start_agent_first': 'ℹ️ Daraja saqlandi. Agent ishlamayapti — keyingi boshlashda qo‘llanadi.',
-  'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` tozalandi: yangi `{model}` model uni qo‘llab-quvvatlamaydi.',
-  'effort.unsupported_backend': '{label} uchun effort boshqaruvi qo‘llab-quvvatlanmaydi.',
+  'effort.cleared_on_model_switch': 'ℹ️ Kuch `{level}` tozalandi: yangi `{model}` model uni qo‘llab-quvvatlamaydi.',
+  'effort.unsupported_backend': '{label} uchun kuch sozlamasi qo‘llab-quvvatlanmaydi.',
   'effort.no_session': 'Agent ishlamayapti. /claude yoki /opencode bilan boshlang.',
 
   'thinking.live': '•••',
@@ -922,7 +923,7 @@ export const uzDict: Record<string, string> = {
   'cb.connect_method_expired': 'Bu ulanish menyusi eskirdi — /connect ni qayta ishga tushiring',
   'cb.invalid_option': 'Yaroqsiz variant',
   'cb.sent_option': 'Yuborildi: {option}',
-  'cb.effort_set': 'Effort: {level}',
+  'cb.effort_set': 'Kuch: {level}',
   'cb.effort_error': 'Xato: {error}',
   'cb.effort_same': 'General kabi: {level}',
   'cb.claudeMode_already': 'Allaqachon faol',
@@ -947,7 +948,7 @@ export const uzDict: Record<string, string> = {
   'cb.view_set': "Bu mavzu ko'rsatadi: {view}",
 
   'session.list_header': 'Davom ettiriladigan seanslar ({label}):',
-  'session.list_footer': 'Davom ettirish 1–{max} · chiqish 0',
+  'session.list_footer': 'Davom ettirish {numbers} · chiqish 0',
   'session.none': 'Bu papkada davom ettiriladigan seanslar yo‘q.',
   'session.cancelled': 'Bekor qilindi. Seans tanlovchi yopildi.',
   'session.invalid': 'Yaroqsiz raqam. 1 dan {max} gacha qiymat kiriting.',

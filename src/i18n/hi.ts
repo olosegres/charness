@@ -7,22 +7,22 @@ export const hiDict: Record<string, string> = {
   'access.group_only': 'मैं केवल कॉन्फ़िगर किए गए फ़ोरम सुपरग्रुप में काम करता हूँ।',
 
   'thread.no_binding':
-    '📁 यह थ्रेड किसी फ़ोल्डर से बाउंड नहीं है। /bind <subdir> का उपयोग करें या सूची से चुनें।',
+    '📁 यह थ्रेड किसी फ़ोल्डर से बाउंड नहीं है। /bind <फ़ोल्डर> का उपयोग करें या सूची से चुनें।',
   'thread.bind_required':
-    '📁 पहले फ़ोल्डर बाइंड करें: /bind <subdir>। एजेंट केवल बाउंड फ़ोल्डर में चलता है।',
+    '📁 पहले फ़ोल्डर बाइंड करें: /bind <फ़ोल्डर>। एजेंट केवल बाउंड फ़ोल्डर में चलता है।',
   'thread.unbound': '📁 बाइंडिंग हटाई गई।',
   'thread.welcome_pick':
-    '👋 थ्रेड बनाया गया। फ़ोल्डर बाइंड करें: /bind <subdir>, या नीचे से चुनें।',
+    '👋 थ्रेड बनाया गया। फ़ोल्डर बाइंड करें: /bind <फ़ोल्डर>, या नीचे से चुनें।',
   'thread.no_agent_with_binding':
     '📁 फ़ोल्डर «{subdir}» बाउंड है। संवाद शुरू करने के लिए /claude या /opencode चलाएँ।',
 
-  'bind.usage': 'उपयोग: /bind <subdir>\nउदाहरण: /bind overview',
+  'bind.usage': 'उपयोग: /bind <फ़ोल्डर>\nउदाहरण: /bind overview',
   'bind.current': '📂 वर्तमान बाइंडिंग: {subdir}',
   'bind.current_none': '📂 अभी तक बाउंड नहीं',
   'folder.rootLabel': '{folder} (रूट)',
   'bind.invalid_chars': '❌ फ़ोल्डर नाम में नियंत्रण वर्ण नहीं होने चाहिए।',
   'bind.not_found': '❌ फ़ोल्डर «{subdir}» WORK_ROOT ({workRoot}) के अंतर्गत नहीं मिला।',
-  'bind.outside_root': '❌ पथ WORK_ROOT के बाहर जाता है।',
+  'bind.outside_root': '❌ पथ रूट फ़ोल्डर के बाहर जाता है।',
   'bind.not_directory': '❌ «{subdir}» मौजूद है लेकिन एक फ़ोल्डर नहीं है।',
 
   'bind.leave_button': '⬅️ वर्तमान डायरेक्टरी छोड़ें',
@@ -66,9 +66,9 @@ export const hiDict: Record<string, string> = {
   'help.general':
     '*यह भी एजेंट के साथ चैट है:* /claude या /opencode, फ़ोल्डर `{folder}`। एजेंट के कमांड टॉपिक की तरह काम करते हैं।\n\n' +
     '*General में कमांड:*\n' +
-    '/ls — `WORK_ROOT` सबफ़ोल्डर सूचीबद्ध करें\n' +
+    '/ls — रूट फ़ोल्डर के अंदर के फ़ोल्डर\n' +
     '/list — थ्रेड सूचीबद्ध करें\n' +
-    '/status — सभी थ्रेड्स की स्थिति\n' +
+    '/status — General के एजेंट और सभी थ्रेड्स की स्थिति\n' +
     '/quitall — हर चल रहे एजेंट को बंद करें\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — वॉइस रिकग्निशन सेटिंग्स\n' +
@@ -85,15 +85,15 @@ export const hiDict: Record<string, string> = {
     '/whoami /version — डिबग',
   'help.thread_unbound':
     '*थ्रेड किसी फ़ोल्डर से बाउंड नहीं है।*\n' +
-    '/bind <subdir> — बाइंड करें (या सूची से चुनें)\n' +
-    '/ls — `WORK_ROOT` सबफ़ोल्डर (General में)',
+    '/bind <फ़ोल्डर> — बाइंड करें (या सूची से चुनें)\n' +
+    '/ls — रूट फ़ोल्डर के अंदर के फ़ोल्डर (General में)',
   'help.thread_bound':
     '*थ्रेड `{subdir}` से बाउंड है।*\n' +
     '/claude /opencode — एजेंट शुरू करें\n' +
     '/terminal — इस फ़ोल्डर में शेल खोलें\n' +
     '/new — सत्र पुनः प्रारंभ करें (पुराना → /sessions)\n' +
     '/model /sessions — स्विच\n' +
-    '/effort — reasoning effort स्तर\n' +
+    '/effort — मॉडल का प्रयास\n' +
     '/verbosity — आउटपुट विस्तार और टॉपिक क्या दिखाता है (स्ट्रीम / उत्तर)\n' +
     '/quit /status /output — नियंत्रण\n' +
     '/sleep — एजेंट को अभी सुलाएँ: उसे रोकें और जो उसे जगाए वह हटाएँ\n' +
@@ -174,7 +174,7 @@ export const hiDict: Record<string, string> = {
     'तीन चरणों में काम के लिए तैयार:\n' +
     '1️⃣ मुझे ग्रुप एडमिन बनाएँ और अधिकार दें: Manage Topics, Delete Messages, Pin Messages\n' +
     '2️⃣ /doctor चलाएँ और देखें कि अभी क्या कमी है\n' +
-    '3️⃣ एक थ्रेड बनाएँ: यदि उसका नाम किसी प्रोजेक्ट फ़ोल्डर से मेल खाता है तो वह अपने आप उसी फ़ोल्डर से जुड़ जाता है, नहीं तो मेरी सूची से फ़ोल्डर चुनें (या /bind <subdir>)। फिर एजेंट शुरू करें: /claude या /opencode\n\n' +
+    '3️⃣ एक थ्रेड बनाएँ: यदि उसका नाम किसी प्रोजेक्ट फ़ोल्डर से मेल खाता है तो वह अपने आप उसी फ़ोल्डर से जुड़ जाता है, नहीं तो मेरी सूची से फ़ोल्डर चुनें (या /bind <फ़ोल्डर>)। फिर एजेंट शुरू करें: /claude या /opencode\n\n' +
     'प्रोजेक्ट फ़ोल्डर: `{workRoot}`',
 
   'binding.welcome.header': '📁 `{subdir}` से बाउंड',
@@ -190,6 +190,7 @@ export const hiDict: Record<string, string> = {
   'binding.welcome.rootNote': '• ⚠️ सभी थ्रेड्स के फ़ोल्डर इसके अंदर हैं: एजेंट उन्हें भी बदल सकता है',
   'binding.welcome.sharedMore': '+{count} और',
   'binding.welcome.start_prompt': 'एक बातचीत शुरू करें:',
+  'binding.welcome.resumeButtonLabel': '📋 फिर से शुरू करें…',
 
   'mcp.header': '🔌 *इस थ्रेड के लिए MCP सर्वर:*',
   'mcp.row': '• `{name}` — {source}',
@@ -335,15 +336,15 @@ export const hiDict: Record<string, string> = {
   'agent.workingIndicator': '{glyph} काम कर रहा है…',
   'terminal.ready': '🖥 {subdir}{argsSuffix} में टर्मिनल तैयार\nहर संदेश एक कमांड के रूप में चलता है। /c — Ctrl+C, /up /down — इतिहास, /tab — पूर्णता, /quit — बंद।',
 
-  'effort.choose': '⚙️ इस टॉपिक का effort: {current} — {source}',
-  'effort.chooseNextStart': '⚙️ इस टॉपिक का effort: {current} (अगली शुरुआत से {next}) — {source}',
+  'effort.choose': '⚙️ इस टॉपिक का प्रयास: {current} — {source}',
+  'effort.chooseNextStart': '⚙️ इस टॉपिक का प्रयास: {current} (अगली शुरुआत से {next}) — {source}',
   'effort.sourceGeneral': 'General जैसा',
   'effort.sourceTopic': 'इस टॉपिक के लिए सेट',
   'effort.sameAsGeneralButton': 'General जैसा ({level})',
-  'effort.sameAsGeneralConfirmation': '✅ इस टॉपिक का effort फिर से General के अनुसार: {level}',
-  'effort.general.choose': '⚙️ सभी टॉपिक के लिए डिफ़ॉल्ट effort: {current}\nजिस टॉपिक का अपना effort नहीं है वह इसी स्तर पर चलता है; अपने effort वाले टॉपिक उसे बनाए रखते हैं।',
-  'effort.general.setConfirmation': '✅ सभी टॉपिक के लिए डिफ़ॉल्ट effort: {level}\nअपने effort वाले टॉपिक उसे बनाए रखते हैं। यह हर टॉपिक के अगले सेशन स्टार्ट या वेक-अप से लागू होगा — चल रहे सेशन रीस्टार्ट नहीं होते।',
-  'effort.general.writeFailedNotice': '⚠️ डिफ़ॉल्ट effort सहेजा नहीं जा सका: {path} में लिखा नहीं जा सकता ({code})। उसकी डायरेक्टरी को लिखने योग्य बनाएँ।',
+  'effort.sameAsGeneralConfirmation': '✅ इस टॉपिक का प्रयास फिर से General के अनुसार: {level}',
+  'effort.general.choose': '⚙️ सभी टॉपिक के लिए डिफ़ॉल्ट प्रयास: {current}\nजिस टॉपिक का अपना प्रयास स्तर नहीं है वह इसी स्तर पर चलता है; अपने प्रयास स्तर वाले टॉपिक उसे बनाए रखते हैं।',
+  'effort.general.setConfirmation': '✅ सभी टॉपिक के लिए डिफ़ॉल्ट प्रयास: {level}\nअपने प्रयास स्तर वाले टॉपिक उसे बनाए रखते हैं। यह हर टॉपिक के अगले सेशन स्टार्ट या वेक-अप से लागू होगा — चल रहे सेशन रीस्टार्ट नहीं होते।',
+  'effort.general.writeFailedNotice': '⚠️ डिफ़ॉल्ट प्रयास सहेजा नहीं जा सका: {path} में लिखा नहीं जा सकता ({code})। उसकी डायरेक्टरी को लिखने योग्य बनाएँ।',
   'update.updated.heading': '🔄 Charness अपडेट हुआ: {from} → {to}',
   'update.updatedCommits.heading': '🔄 Charness अपडेट हुआ: {from} → {to} ({count} कमिट)',
   'update.nowRunning.heading': '🔄 Charness अब {to} है (पहले {from})',
@@ -430,14 +431,14 @@ export const hiDict: Record<string, string> = {
   'update.cmd.cannotInstall': 'ℹ️ यह इंस्टॉल खुद को अपडेट नहीं कर सकता — हाथ से अपडेट करें (देखें /update)।',
   'update.cmd.checking': 'जाँच रहा हूँ…',
   'version.updateAvailable': '⬆️ अपडेट उपलब्ध: {version} — /update',
-  'effort.set_success': '✅ Effort: {level}',
-  'effort.current_hint': '⚙️ Effort: {effort}\nबदलने के लिए /effort चलाएँ',
+  'effort.set_success': '✅ प्रयास: {level}',
+  'effort.current_hint': '⚙️ प्रयास: {effort}\nबदलने के लिए /effort चलाएँ',
   'effort.invalid_level': '⚠️ स्तर «{level}» अमान्य है। उपलब्ध: {valid}।',
-  'effort.not_available': 'ℹ️ वर्तमान मॉडल के लिए कोई reasoning effort स्तर उपलब्ध नहीं।',
-  'effort.not_supported': 'ℹ️ मॉडल {model} में कोई reasoning effort स्तर नहीं है।',
+  'effort.not_available': 'ℹ️ वर्तमान मॉडल के लिए कोई प्रयास स्तर उपलब्ध नहीं।',
+  'effort.not_supported': 'ℹ️ मॉडल {model} में कोई प्रयास स्तर नहीं है।',
   'effort.start_agent_first': 'ℹ️ स्तर सहेजा गया। कोई एजेंट नहीं चल रहा — अगली शुरुआत पर लागू होगा।',
-  'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` हटाया गया: नया मॉडल `{model}` इसे समर्थन नहीं करता।',
-  'effort.unsupported_backend': '{label} के लिए effort नियंत्रण समर्थित नहीं।',
+  'effort.cleared_on_model_switch': 'ℹ️ प्रयास `{level}` हटाया गया: नया मॉडल `{model}` इसे समर्थन नहीं करता।',
+  'effort.unsupported_backend': '{label} के लिए प्रयास नियंत्रण समर्थित नहीं।',
   'effort.no_session': 'कोई एजेंट नहीं चल रहा। /claude या /opencode से एक शुरू करें।',
 
   'thinking.live': '•••',
@@ -717,13 +718,13 @@ export const hiDict: Record<string, string> = {
   'autoContinueLimits.setGlobal': '✅ उपयोग-सीमा के बाद स्वतः पुनःआरंभ: सभी विषयों के लिए {state} (प्रति-विषय ओवरराइड अब भी लागू रहते हैं)।',
   'autoContinueLimits.limitReachedDisabled': '🚧 उपयोग-सीमा पूरी हो गई। इस टॉपिक के लिए रीसेट की प्रतीक्षा बंद है, इसलिए मैं रुका रहूँगा — कब जारी रखना है, मुझे लिखें (प्रतीक्षा चालू करने के लिए /limits_autoswitch)।',
 
-  'connect.empty_key': '❌ API key खाली है। अगले संदेश में key भेजें।',
-  'connect.invalid_key': '❌ यह API key जैसा नहीं लगता (इसमें स्पेस या गैर-लैटिन अक्षर हैं)। अगले संदेश में केवल key भेजें, या /connect फिर से चलाएँ।',
+  'connect.empty_key': '❌ API कुंजी खाली है। अगले संदेश में कुंजी भेजें।',
+  'connect.invalid_key': '❌ यह API कुंजी जैसा नहीं लगता (इसमें स्पेस या गैर-लैटिन अक्षर हैं)। अगले संदेश में केवल कुंजी भेजें, या /connect फिर से चलाएँ।',
   'connect.invalid_provider': '❌ अमान्य प्रदाता id «{provider}»। उदाहरण: /connect openai',
-  'connect.unsupported_provider': '⚠️ प्रदाता «{provider}» इस प्रवाह के माध्यम से सरल API-key लॉगिन का समर्थन नहीं करता। इस प्रदाता के लिए OpenCode UI/CLI का उपयोग करें।',
+  'connect.unsupported_provider': '⚠️ प्रदाता «{provider}» इस प्रवाह के माध्यम से सरल API कुंजी लॉगिन का समर्थन नहीं करता। इस प्रदाता के लिए OpenCode UI/CLI का उपयोग करें।',
   'connect.unsupported_backend': 'इस बिल्ड में OpenCode प्रदाता प्रमाणीकरण उपलब्ध नहीं।',
   'connect.failed': '❌ {account} साइन इन नहीं हुआ: {reason}',
-  'connect.cancelled': 'API key प्रविष्टि रद्द।',
+  'connect.cancelled': 'API कुंजी प्रविष्टि रद्द।',
   'connect.pick_method': '🔐 {account} — साइन इन कैसे करें?',
   'connect.no_methods': '⚠️ OpenCode {account} के लिए कोई साइन-इन तरीका नहीं जानता।',
   'connect.methodsFailed': '⚠️ {account} में साइन इन का तरीका पढ़ा नहीं जा सका: {reason}',
@@ -743,10 +744,10 @@ export const hiDict: Record<string, string> = {
   'connect.accountTitle': '«{name}» ({provider})',
   'connect.method_chatGptBrowser': '🌐 ब्राउज़र में ChatGPT',
   'connect.method_chatGptDevice': '📟 डिवाइस कोड से ChatGPT',
-  'connect.method_apiKey': '🔑 API key',
+  'connect.method_apiKey': '🔑 API कुंजी',
   'connect.methodHint_chatGptBrowser': '🌐 ब्राउज़र: ChatGPT में साइन इन करें; फिर ब्राउज़र एक localhost पेज नहीं खोल पाएगा — उसका पता मुझे भेजें।',
   'connect.methodHint_chatGptDevice': '📟 डिवाइस कोड: OpenAI के पेज पर एक कोड दर्ज करें। ChatGPT में डिवाइस कोड की अनुमति होनी चाहिए (Settings → Security)।',
-  'connect.methodHint_apiKey': '🔑 API key: प्रदाता की API key पेस्ट करें — उपयोग के अनुसार बिल।',
+  'connect.methodHint_apiKey': '🔑 API कुंजी: प्रदाता की API कुंजी पेस्ट करें — उपयोग के अनुसार बिल।',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'साइन-इन पूरा नहीं हुआ',
   'connect.oauth_failed_noLink': '2 मिनट में कोई साइन-इन लिंक नहीं आया',
@@ -755,8 +756,8 @@ export const hiDict: Record<string, string> = {
   'connect.oauth_sameAccountBusy': '⏳ {account} पहले से साइन इन हो रहा है ({where}): उसे पूरा करें या वहाँ /esc से रद्द करें।',
   'connect.busyInTopic': 'टॉपिक {topic}',
   'connect.busyElsewhere': 'किसी दूसरे टॉपिक में',
-  'connect.prompt_key_account': '🔑 {account} की API key अगले संदेश में भेजें — मैं उसे तुरंत हटा दूँगा।',
-  'connect.apiKey_success_account': '✅ OpenCode खाता «{name}» साइन इन हुआ: {provider} · API key।',
+  'connect.prompt_key_account': '🔑 {account} की API कुंजी अगले संदेश में भेजें — मैं उसे तुरंत हटा दूँगा।',
+  'connect.apiKey_success_account': '✅ OpenCode खाता «{name}» साइन इन हुआ: {provider} · API कुंजी।',
   'connect.accountGone': '⚠️ खाता «{name}» हटा दिया गया — उसका साइन-इन रोक दिया गया और कुछ भी सहेजा नहीं गया।',
   'connect.keyNotSaved': 'key सहेजी नहीं जा सकी',
   'quit_all.none_active': 'कोई एजेंट नहीं चल रहा — रोकने के लिए कुछ नहीं।',
@@ -922,7 +923,7 @@ export const hiDict: Record<string, string> = {
   'cb.connect_method_expired': 'यह कनेक्ट मेनू समाप्त हो गया — /connect फिर से चलाएँ',
   'cb.invalid_option': 'अमान्य विकल्प',
   'cb.sent_option': 'भेजा: {option}',
-  'cb.effort_set': 'Effort: {level}',
+  'cb.effort_set': 'प्रयास: {level}',
   'cb.effort_error': 'त्रुटि: {error}',
   'cb.effort_same': 'General जैसा: {level}',
   'cb.claudeMode_already': 'पहले से सक्रिय',
@@ -947,7 +948,7 @@ export const hiDict: Record<string, string> = {
   'cb.view_set': 'यह टॉपिक दिखाता है: {view}',
 
   'session.list_header': 'पुनः आरंभ करने योग्य सत्र ({label}):',
-  'session.list_footer': 'पुनः आरंभ 1–{max} · बाहर निकलने के लिए 0 भेजें',
+  'session.list_footer': 'पुनः आरंभ {numbers} · बाहर निकलने के लिए 0 भेजें',
   'session.none': 'इस फ़ोल्डर में पुनः आरंभ करने योग्य कोई सत्र नहीं।',
   'session.cancelled': 'रद्द। सत्र चयनकर्ता बंद।',
   'session.invalid': 'अमान्य नंबर। 1 से {max} तक का मान दर्ज करें।',

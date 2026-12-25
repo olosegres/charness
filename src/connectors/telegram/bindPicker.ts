@@ -122,11 +122,11 @@ export function buildBindKeyboard(
   if (totalPages > 1) {
     const nav = [];
     if (currentPage > 0) {
-      nav.push(Markup.button.callback('⬅️ Prev', callbacks.getPageCallback(currentPage - 1)));
+      nav.push(Markup.button.callback(t('model.prev_button'), callbacks.getPageCallback(currentPage - 1)));
     }
     nav.push(Markup.button.callback(`${currentPage + 1}/${totalPages}`, bindPageNoopCallback));
     if (currentPage < totalPages - 1) {
-      nav.push(Markup.button.callback('Next ➡️', callbacks.getPageCallback(currentPage + 1)));
+      nav.push(Markup.button.callback(t('model.next_button'), callbacks.getPageCallback(currentPage + 1)));
     }
     rows.push(nav);
   }

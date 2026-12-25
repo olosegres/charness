@@ -7,22 +7,22 @@ export const jaDict: Record<string, string> = {
   'access.group_only': '設定されたフォーラムスーパーグループでのみ動作します。',
 
   'thread.no_binding':
-    '📁 このスレッドはフォルダにバインドされていません。/bind <subdir> を使うかリストから選んでください。',
+    '📁 このスレッドはフォルダにバインドされていません。/bind <フォルダ> を使うかリストから選んでください。',
   'thread.bind_required':
-    '📁 まずフォルダをバインドしてください: /bind <subdir>。エージェントはバインドされたフォルダ内でのみ動作します。',
+    '📁 まずフォルダをバインドしてください: /bind <フォルダ>。エージェントはバインドされたフォルダ内でのみ動作します。',
   'thread.unbound': '📁 バインドを解除しました。',
   'thread.welcome_pick':
-    '👋 スレッドを作成しました。フォルダをバインド: /bind <subdir>、または下から選んでください。',
+    '👋 スレッドを作成しました。フォルダをバインド: /bind <フォルダ>、または下から選んでください。',
   'thread.no_agent_with_binding':
     '📁 フォルダ «{subdir}» がバインドされています。/claude または /opencode を実行してダイアログを開始してください。',
 
-  'bind.usage': '使い方: /bind <subdir>\n例: /bind overview',
+  'bind.usage': '使い方: /bind <フォルダ>\n例: /bind overview',
   'bind.current': '📂 現在のバインド: {subdir}',
   'bind.current_none': '📂 まだバインドされていません',
   'folder.rootLabel': '{folder}（ルート）',
   'bind.invalid_chars': '❌ フォルダ名に制御文字を含めることはできません。',
   'bind.not_found': '❌ フォルダ «{subdir}» が WORK_ROOT ({workRoot}) に見つかりません。',
-  'bind.outside_root': '❌ パスが WORK_ROOT の外に出ています。',
+  'bind.outside_root': '❌ パスがルートフォルダの外に出ています。',
   'bind.not_directory': '❌ «{subdir}» は存在しますが、フォルダではありません。',
 
   'bind.leave_button': '⬅️ 現在のディレクトリを離れる',
@@ -66,9 +66,9 @@ export const jaDict: Record<string, string> = {
   'help.general':
     '*ここもエージェントとのチャットです:* /claude または /opencode、フォルダ `{folder}`。エージェントのコマンドはトピックと同じように使えます。\n\n' +
     '*General のコマンド:*\n' +
-    '/ls — `WORK_ROOT` サブフォルダ一覧\n' +
+    '/ls — ルートフォルダ内のフォルダ一覧\n' +
     '/list — スレッド一覧\n' +
-    '/status — 全スレッドの状態\n' +
+    '/status — General のエージェントと全スレッドの状態\n' +
     '/quitall — 実行中の全エージェントを終了\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — 音声認識の設定\n' +
@@ -85,15 +85,15 @@ export const jaDict: Record<string, string> = {
     '/whoami /version — デバッグ',
   'help.thread_unbound':
     '*スレッドがフォルダにバインドされていません。*\n' +
-    '/bind <subdir> — バインド（またはリストから選択）\n' +
-    '/ls — `WORK_ROOT` サブフォルダ（General で）',
+    '/bind <フォルダ> — バインド（またはリストから選択）\n' +
+    '/ls — ルートフォルダ内のフォルダ一覧（General で）',
   'help.thread_bound':
     '*スレッドは `{subdir}` にバインドされています。*\n' +
     '/claude /opencode — エージェントを起動\n' +
     '/terminal — このフォルダでシェルを開く\n' +
     '/new — セッションを再起動（旧 → /sessions）\n' +
     '/model /sessions — 切り替え\n' +
-    '/effort — reasoning effort レベル\n' +
+    '/effort — モデルの推論の強度\n' +
     '/verbosity — 出力の詳細度とトピックに表示するもの（ストリーム / 回答）\n' +
     '/quit /status /output — 制御\n' +
     '/sleep — エージェントを今すぐ眠らせる：停止し、起こすものを取り除く\n' +
@@ -174,7 +174,7 @@ export const jaDict: Record<string, string> = {
     '3 ステップで準備完了:\n' +
     '1️⃣ 私をグループ管理者にして、Manage Topics・Delete Messages・Pin Messages の権限を付与してください\n' +
     '2️⃣ /doctor を実行して、まだ足りないものを確認\n' +
-    '3️⃣ トピックを作成: 名前がプロジェクトフォルダと一致すれば自動で紐付け、それ以外は一覧からフォルダを選択（または /bind <subdir>）。その後エージェントを起動: /claude または /opencode\n\n' +
+    '3️⃣ トピックを作成: 名前がプロジェクトフォルダと一致すれば自動で紐付け、それ以外は一覧からフォルダを選択（または /bind <フォルダ>）。その後エージェントを起動: /claude または /opencode\n\n' +
     'プロジェクトフォルダ: `{workRoot}`',
 
   'binding.welcome.header': '📁 `{subdir}` にバインドしました',
@@ -190,6 +190,7 @@ export const jaDict: Record<string, string> = {
   'binding.welcome.rootNote': '• ⚠️ すべてのトピックのフォルダがこの中にあります：エージェントはそれらも変更できます',
   'binding.welcome.sharedMore': 'ほか {count} 件',
   'binding.welcome.start_prompt': '会話を開始:',
+  'binding.welcome.resumeButtonLabel': '📋 再開…',
 
   'mcp.header': '🔌 *このスレッドの MCP サーバー:*',
   'mcp.row': '• `{name}` — {source}',
@@ -335,15 +336,15 @@ export const jaDict: Record<string, string> = {
   'agent.workingIndicator': '{glyph} 作業中…',
   'terminal.ready': '🖥 {subdir}{argsSuffix} でターミナル準備完了\n各メッセージはコマンドとして実行されます。/c — Ctrl+C、/up /down — 履歴、/tab — 補完、/quit — 閉じる。',
 
-  'effort.choose': '⚙️ このトピックの effort: {current} — {source}',
-  'effort.chooseNextStart': '⚙️ このトピックの effort: {current}（次回の起動から {next}）— {source}',
+  'effort.choose': '⚙️ このトピックの推論の強度: {current} — {source}',
+  'effort.chooseNextStart': '⚙️ このトピックの推論の強度: {current}（次回の起動から {next}）— {source}',
   'effort.sourceGeneral': 'General と同じ',
   'effort.sourceTopic': 'このトピックで設定',
   'effort.sameAsGeneralButton': 'General に合わせる（{level}）',
-  'effort.sameAsGeneralConfirmation': '✅ このトピックの effort は再び General に従います: {level}',
-  'effort.general.choose': '⚙️ 全トピックの既定 effort: {current}\n独自の effort を持たないトピックはこのレベルで動作し、独自の effort があるトピックはそれを保持します。',
-  'effort.general.setConfirmation': '✅ 全トピックの既定 effort: {level}\n独自の effort があるトピックはそれを保持します。各トピックの次回のセッション開始または復帰から適用されます — 実行中のセッションは再起動されません。',
-  'effort.general.writeFailedNotice': '⚠️ 既定の effort を保存できませんでした: {path} に書き込めません（{code}）。ディレクトリを書き込み可能にしてください。',
+  'effort.sameAsGeneralConfirmation': '✅ このトピックの推論の強度は再び General に従います: {level}',
+  'effort.general.choose': '⚙️ 全トピックの既定の推論の強度: {current}\n独自の推論の強度を持たないトピックはこのレベルで動作し、独自の推論の強度があるトピックはそれを保持します。',
+  'effort.general.setConfirmation': '✅ 全トピックの既定の推論の強度: {level}\n独自の推論の強度があるトピックはそれを保持します。各トピックの次回のセッション開始または復帰から適用されます — 実行中のセッションは再起動されません。',
+  'effort.general.writeFailedNotice': '⚠️ 既定の推論の強度を保存できませんでした: {path} に書き込めません（{code}）。ディレクトリを書き込み可能にしてください。',
   'update.updated.heading': '🔄 Charness を更新しました：{from} → {to}',
   'update.updatedCommits.heading': '🔄 Charness を更新しました：{from} → {to}（{count} コミット）',
   'update.nowRunning.heading': '🔄 Charness は {to} になりました（以前は {from}）',
@@ -430,14 +431,14 @@ export const jaDict: Record<string, string> = {
   'update.cmd.cannotInstall': 'ℹ️ このインストールは自分で更新できません — 手動で更新してください（/update 参照）。',
   'update.cmd.checking': '確認中…',
   'version.updateAvailable': '⬆️ 更新があります：{version} — /update',
-  'effort.set_success': '✅ Effort: {level}',
-  'effort.current_hint': '⚙️ Effort: {effort}\n変更するには /effort',
+  'effort.set_success': '✅ 推論の強度: {level}',
+  'effort.current_hint': '⚙️ 推論の強度: {effort}\n変更するには /effort',
   'effort.invalid_level': '⚠️ レベル «{level}» は無効です。利用可能: {valid}。',
-  'effort.not_available': 'ℹ️ 現在のモデルでは reasoning effort レベルは利用できません。',
-  'effort.not_supported': 'ℹ️ モデル {model} には reasoning effort レベルがありません。',
+  'effort.not_available': 'ℹ️ 現在のモデルでは推論の強度レベルは利用できません。',
+  'effort.not_supported': 'ℹ️ モデル {model} には推論の強度レベルがありません。',
   'effort.start_agent_first': 'ℹ️ レベルを保存しました。エージェント未実行 — 次回起動時に適用されます。',
-  'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` をクリア: 新しいモデル `{model}` はサポートしていません。',
-  'effort.unsupported_backend': '{label} の effort 制御はサポートされていません。',
+  'effort.cleared_on_model_switch': 'ℹ️ 推論の強度 `{level}` をクリア: 新しいモデル `{model}` はサポートしていません。',
+  'effort.unsupported_backend': '{label} の推論の強度の設定はサポートされていません。',
   'effort.no_session': 'エージェントが実行中ではありません。/claude または /opencode で起動してください。',
 
   'thinking.live': '•••',
@@ -717,13 +718,13 @@ export const jaDict: Record<string, string> = {
   'autoContinueLimits.setGlobal': '✅ 使用量上限後の自動再開：すべてのトピックで {state}（トピックごとの上書きは引き続き有効）。',
   'autoContinueLimits.limitReachedDisabled': '🚧 使用量上限に達しました。このトピックではリセット待ちがオフなので、このまま待機します。続行するタイミングを教えてください（/limits_autoswitch で待機をオンに）。',
 
-  'connect.empty_key': '❌ API key が空です。次のメッセージでキーを送信してください。',
-  'connect.invalid_key': '❌ これは API key のようには見えません（スペースや非ラテン文字が含まれています）。次のメッセージで key だけを送信するか、/connect をもう一度実行してください。',
+  'connect.empty_key': '❌ API キーが空です。次のメッセージでキーを送信してください。',
+  'connect.invalid_key': '❌ これは API キーのようには見えません（スペースや非ラテン文字が含まれています）。次のメッセージでキーだけを送信するか、/connect をもう一度実行してください。',
   'connect.invalid_provider': '❌ 無効なプロバイダー id «{provider}»。例: /connect openai',
-  'connect.unsupported_provider': '⚠️ プロバイダー «{provider}» はこのフローでのシンプル API key ログインをサポートしていません。このプロバイダーには OpenCode UI/CLI を使用してください。',
+  'connect.unsupported_provider': '⚠️ プロバイダー «{provider}» はこのフローでのシンプル API キーでのログインをサポートしていません。このプロバイダーには OpenCode UI/CLI を使用してください。',
   'connect.unsupported_backend': 'このビルドでは OpenCode プロバイダー認証は利用できません。',
   'connect.failed': '❌ {account} はサインインされませんでした：{reason}',
-  'connect.cancelled': 'API key 入力がキャンセルされました。',
+  'connect.cancelled': 'API キー入力がキャンセルされました。',
   'connect.pick_method': '🔐 {account} — サインイン方法は？',
   'connect.no_methods': '⚠️ OpenCode は {account} のサインイン方法を知りません。',
   'connect.methodsFailed': '⚠️ {account} のサインイン方法を読み取れませんでした：{reason}',
@@ -743,10 +744,10 @@ export const jaDict: Record<string, string> = {
   'connect.accountTitle': '«{name}» ({provider})',
   'connect.method_chatGptBrowser': '🌐 ブラウザで ChatGPT',
   'connect.method_chatGptDevice': '📟 デバイスコードで ChatGPT',
-  'connect.method_apiKey': '🔑 API key',
+  'connect.method_apiKey': '🔑 API キー',
   'connect.methodHint_chatGptBrowser': '🌐 ブラウザ：ChatGPT にサインインすると、ブラウザは localhost ページを開けません — そのアドレスを送ってください。',
   'connect.methodHint_chatGptDevice': '📟 デバイスコード：OpenAI のページでコードを入力します。ChatGPT でデバイスコードを許可しておく必要があります（Settings → Security）。',
-  'connect.methodHint_apiKey': '🔑 API key：プロバイダーの API key を貼り付けます — 従量課金です。',
+  'connect.methodHint_apiKey': '🔑 API キー：プロバイダーの API キーを貼り付けます — 従量課金です。',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'サインインが完了しませんでした',
   'connect.oauth_failed_noLink': '2 分以内にサインインリンクが届きませんでした',
@@ -755,8 +756,8 @@ export const jaDict: Record<string, string> = {
   'connect.oauth_sameAccountBusy': '⏳ {account} はすでにサインイン中です（{where}）：そちらを完了するか /esc で取り消してください。',
   'connect.busyInTopic': 'トピック {topic}',
   'connect.busyElsewhere': '別のトピック',
-  'connect.prompt_key_account': '🔑 {account} の API key を次のメッセージで送ってください — すぐに削除します。',
-  'connect.apiKey_success_account': '✅ OpenCode アカウント «{name}» にサインインしました：{provider} · API key。',
+  'connect.prompt_key_account': '🔑 {account} の API キーを次のメッセージで送ってください — すぐに削除します。',
+  'connect.apiKey_success_account': '✅ OpenCode アカウント «{name}» にサインインしました：{provider} · API キー。',
   'connect.accountGone': '⚠️ アカウント «{name}» は削除されました — そのサインインは停止され、何も保存されていません。',
   'connect.keyNotSaved': 'キーを保存できませんでした',
   'quit_all.none_active': '実行中のエージェントがいません — 停止するものはありません。',
@@ -922,7 +923,7 @@ export const jaDict: Record<string, string> = {
   'cb.connect_method_expired': 'この接続メニューは期限切れです — /connect を再実行してください',
   'cb.invalid_option': '無効なオプション',
   'cb.sent_option': '送信: {option}',
-  'cb.effort_set': 'Effort: {level}',
+  'cb.effort_set': '推論の強度: {level}',
   'cb.effort_error': 'エラー: {error}',
   'cb.effort_same': 'General と同じ: {level}',
   'cb.claudeMode_already': '既にアクティブ',
@@ -947,7 +948,7 @@ export const jaDict: Record<string, string> = {
   'cb.view_set': 'このトピックの表示: {view}',
 
   'session.list_header': '再開可能なセッション（{label}）:',
-  'session.list_footer': '1–{max} を送信して再開 · 0 で終了',
+  'session.list_footer': '{numbers} を送信して再開 · 0 で終了',
   'session.none': 'このフォルダに再開可能なセッションはありません。',
   'session.cancelled': 'キャンセルしました。セッション選択を閉じました。',
   'session.invalid': '無効な番号です。1 から {max} までの値を入力してください。',

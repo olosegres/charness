@@ -13,6 +13,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { runWithLocale } from '../i18n';
 import { BIND_PAGE_SIZE, buildBindKeyboard, checkIsBindPickerExtra, type BindPickerCallbacks } from '../connectors/telegram/bindPicker';
 
 const rootLabel = 'src (root)';
@@ -162,5 +163,15 @@ describe('checkIsBindPickerExtra — which sends are /bind pickers', () => {
     assert.equal(checkIsBindPickerExtra({ parse_mode: 'Markdown' }), false);
     assert.equal(checkIsBindPickerExtra({ reply_markup: { inline_keyboard: [[{ text: 'x', callback_data: 'y' }]] } }), false);
     assert.equal(checkIsBindPickerExtra({ reply_markup: null }), false);
+  });
+});
+
+describe('buildBindKeyboard — the arrows speak the topic\'s language', () => {
+  const subdirs = ['alpha', 'beta', 'gamma'];
+  const pageSize = 1;
+
+  it('a middle page of a Russian topic', () => {
+    const keyboard = runWithLocale('ru', () => buildBindKeyboard(subdirs, rootLabel, 1, pageSize));
+    assert.deepEqual(keyboard.reply_markup.inline_keyboard.at(-1)?.map((button) => button.text), ['⬅️ Назад', '2/3', 'Вперёд ➡️']);
   });
 });

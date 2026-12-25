@@ -7,22 +7,22 @@ export const deDict: Record<string, string> = {
   'access.group_only': 'Ich arbeite nur in der konfigurierten Forum-Supergroup.',
 
   'thread.no_binding':
-    '📁 Dieser Thread ist nicht mit einem Ordner verknüpft. Verwende /bind <subdir> oder wähle aus der Liste.',
+    '📁 Dieser Thread ist nicht mit einem Ordner verknüpft. Verwende /bind <Ordner> oder wähle aus der Liste.',
   'thread.bind_required':
-    '📁 Verknüpfe zuerst einen Ordner: /bind <subdir>. Der Agent läuft nur im verknüpften Ordner.',
+    '📁 Verknüpfe zuerst einen Ordner: /bind <Ordner>. Der Agent läuft nur im verknüpften Ordner.',
   'thread.unbound': '📁 Verknüpfung aufgehoben.',
   'thread.welcome_pick':
-    '👋 Thread erstellt. Verknüpfe einen Ordner: /bind <subdir>, oder wähle einen aus der Liste.',
+    '👋 Thread erstellt. Verknüpfe einen Ordner: /bind <Ordner>, oder wähle einen aus der Liste.',
   'thread.no_agent_with_binding':
     '📁 Ordner «{subdir}» ist verknüpft. Starte /claude oder /opencode, um den Dialog zu beginnen.',
 
-  'bind.usage': 'Verwendung: /bind <subdir>\nBeispiel: /bind overview',
+  'bind.usage': 'Verwendung: /bind <Ordner>\nBeispiel: /bind overview',
   'bind.current': '📂 Aktuell verknüpft: {subdir}',
   'bind.current_none': '📂 Noch nicht verknüpft',
   'folder.rootLabel': '{folder} (Stammordner)',
   'bind.invalid_chars': '❌ Der Ordnername darf keine Steuerzeichen enthalten.',
   'bind.not_found': '❌ Ordner «{subdir}» nicht unter WORK_ROOT ({workRoot}) gefunden.',
-  'bind.outside_root': '❌ Pfad verlässt WORK_ROOT.',
+  'bind.outside_root': '❌ Der Pfad führt aus dem Stammordner hinaus.',
   'bind.not_directory': '❌ «{subdir}» existiert, ist aber kein Ordner.',
 
   'bind.leave_button': '⬅️ Aktuellen Ordner verlassen',
@@ -66,9 +66,9 @@ export const deDict: Record<string, string> = {
   'help.general':
     '*Auch hier ist ein Chat mit einem Agenten:* /claude oder /opencode, Ordner `{folder}`. Die Befehle des Agenten funktionieren wie in einem Thema.\n\n' +
     '*Befehle in General:*\n' +
-    '/ls — `WORK_ROOT`-Unterordner auflisten\n' +
+    '/ls — Ordner im Stammordner\n' +
     '/list — Threads auflisten\n' +
-    '/status — Status aller Threads\n' +
+    '/status — Status des Agenten in General und aller Threads\n' +
     '/quitall — jeden laufenden Agent beenden\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — Spracherkennung einstellen\n' +
@@ -85,15 +85,15 @@ export const deDict: Record<string, string> = {
     '/whoami /version — Debug',
   'help.thread_unbound':
     '*Thread ist nicht mit einem Ordner verknüpft.*\n' +
-    '/bind <subdir> — verknüpfen (oder aus Liste wählen)\n' +
-    '/ls — `WORK_ROOT`-Unterordner (in General)',
+    '/bind <Ordner> — verknüpfen (oder aus Liste wählen)\n' +
+    '/ls — Ordner im Stammordner (in General)',
   'help.thread_bound':
     '*Thread verknüpft mit `{subdir}`.*\n' +
     '/claude /opencode — Agent starten\n' +
     '/terminal — Shell in diesem Ordner öffnen\n' +
     '/new — Session neu starten (alte → /sessions)\n' +
     '/model /sessions — wechseln\n' +
-    '/effort — Reasoning-Effort-Stufe\n' +
+    '/effort — Aufwand des Modells\n' +
     '/verbosity — Ausgabedetail und was das Thema zeigt (Stream / Antworten)\n' +
     '/quit /status /output — Steuerung\n' +
     '/sleep — den Agenten jetzt schlafen legen: stoppen und alles entfernen, was ihn weckt\n' +
@@ -174,7 +174,7 @@ export const deDict: Record<string, string> = {
     'In 3 Schritten startklar:\n' +
     '1️⃣ Mach mich zum Gruppen-Admin mit den Rechten Manage Topics, Delete Messages und Pin Messages\n' +
     '2️⃣ Führe /doctor aus, um zu sehen, was noch fehlt\n' +
-    '3️⃣ Lege einen Thread an: Passt sein Name zu einem Projektordner, verknüpfe ich ihn selbst, sonst wähle einen Ordner aus meiner Liste (oder /bind <subdir>). Starte dann einen Agenten: /claude oder /opencode\n\n' +
+    '3️⃣ Lege einen Thread an: Passt sein Name zu einem Projektordner, verknüpfe ich ihn selbst, sonst wähle einen Ordner aus meiner Liste (oder /bind <Ordner>). Starte dann einen Agenten: /claude oder /opencode\n\n' +
     'Projektordner: `{workRoot}`',
 
   'binding.welcome.header': '📁 Verknüpft mit `{subdir}`',
@@ -190,6 +190,7 @@ export const deDict: Record<string, string> = {
   'binding.welcome.rootNote': '• ⚠️ Darin liegen die Ordner aller Threads: der Agent kann auch sie ändern',
   'binding.welcome.sharedMore': '+{count} weitere',
   'binding.welcome.start_prompt': 'Beginne eine Unterhaltung:',
+  'binding.welcome.resumeButtonLabel': '📋 Fortsetzen…',
 
   'mcp.header': '🔌 *MCP-Server für diesen Thread:*',
   'mcp.row': '• `{name}` — {source}',
@@ -335,15 +336,15 @@ export const deDict: Record<string, string> = {
   'agent.workingIndicator': '{glyph} arbeite…',
   'terminal.ready': '🖥 Terminal bereit in {subdir}{argsSuffix}\nJede Nachricht wird als Befehl ausgeführt. /c — Ctrl+C, /up /down — Verlauf, /tab — Vervollständigung, /quit — schließen.',
 
-  'effort.choose': '⚙️ Effort in diesem Thema: {current} — {source}',
-  'effort.chooseNextStart': '⚙️ Effort in diesem Thema: {current} ({next} ab dem nächsten Start) — {source}',
+  'effort.choose': '⚙️ Aufwand in diesem Thema: {current} — {source}',
+  'effort.chooseNextStart': '⚙️ Aufwand in diesem Thema: {current} ({next} ab dem nächsten Start) — {source}',
   'effort.sourceGeneral': 'wie in General',
   'effort.sourceTopic': 'für dieses Thema gesetzt',
   'effort.sameAsGeneralButton': 'Wie in General ({level})',
-  'effort.sameAsGeneralConfirmation': '✅ Effort in diesem Thema folgt wieder General: {level}',
-  'effort.general.choose': '⚙️ Standard-Effort für alle Themen: {current}\nJedes Thema ohne eigenen Effort läuft auf dieser Stufe; Themen mit eigenem Effort behalten ihn.',
-  'effort.general.setConfirmation': '✅ Standard-Effort für alle Themen: {level}\nThemen mit eigenem Effort behalten ihn. Gilt ab dem nächsten Sitzungsstart oder Aufwecken jedes Themas — laufende Sitzungen werden nicht neu gestartet.',
-  'effort.general.writeFailedNotice': '⚠️ Der Standard-Effort konnte nicht gespeichert werden: {path} ist nicht beschreibbar ({code}). Das Verzeichnis beschreibbar machen.',
+  'effort.sameAsGeneralConfirmation': '✅ Aufwand in diesem Thema folgt wieder General: {level}',
+  'effort.general.choose': '⚙️ Standardaufwand für alle Themen: {current}\nJedes Thema ohne eigenen Aufwand läuft auf dieser Stufe; Themen mit eigenem Aufwand behalten ihn.',
+  'effort.general.setConfirmation': '✅ Standardaufwand für alle Themen: {level}\nThemen mit eigenem Aufwand behalten ihn. Gilt ab dem nächsten Sitzungsstart oder Aufwecken jedes Themas — laufende Sitzungen werden nicht neu gestartet.',
+  'effort.general.writeFailedNotice': '⚠️ Der Standardaufwand konnte nicht gespeichert werden: {path} ist nicht beschreibbar ({code}). Das Verzeichnis beschreibbar machen.',
   'update.updated.heading': '🔄 Charness aktualisiert: {from} → {to}',
   'update.updatedCommits.heading': '🔄 Charness aktualisiert: {from} → {to} ({count} Commits)',
   'update.nowRunning.heading': '🔄 Charness ist jetzt {to} (vorher {from})',
@@ -430,14 +431,14 @@ export const deDict: Record<string, string> = {
   'update.cmd.cannotInstall': 'ℹ️ Diese Installation kann sich nicht selbst aktualisieren — von Hand aktualisieren (siehe /update).',
   'update.cmd.checking': 'Prüfe …',
   'version.updateAvailable': '⬆️ Update verfügbar: {version} — /update',
-  'effort.set_success': '✅ Effort: {level}',
-  'effort.current_hint': '⚙️ Effort: {effort}\nMit /effort änderbar',
+  'effort.set_success': '✅ Aufwand: {level}',
+  'effort.current_hint': '⚙️ Aufwand: {effort}\nMit /effort änderbar',
   'effort.invalid_level': '⚠️ Stufe «{level}» ist ungültig. Verfügbar: {valid}.',
-  'effort.not_available': 'ℹ️ Für das aktuelle Modell sind keine Reasoning-Effort-Stufen verfügbar.',
-  'effort.not_supported': 'ℹ️ Modell {model} hat keine Reasoning-Effort-Stufen.',
+  'effort.not_available': 'ℹ️ Für das aktuelle Modell sind keine Aufwandsstufen verfügbar.',
+  'effort.not_supported': 'ℹ️ Modell {model} hat keine Aufwandsstufen.',
   'effort.start_agent_first': 'ℹ️ Stufe gespeichert. Kein Agent läuft — wird beim nächsten Start angewendet.',
-  'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` zurückgesetzt: das neue Modell `{model}` unterstützt ihn nicht.',
-  'effort.unsupported_backend': 'Effort-Steuerung wird für {label} nicht unterstützt.',
+  'effort.cleared_on_model_switch': 'ℹ️ Aufwand `{level}` zurückgesetzt: das neue Modell `{model}` unterstützt ihn nicht.',
+  'effort.unsupported_backend': 'Die Einstellung des Aufwands wird für {label} nicht unterstützt.',
   'effort.no_session': 'Kein Agent läuft. Starte einen mit /claude oder /opencode.',
 
   'thinking.live': '•••',
@@ -718,7 +719,7 @@ export const deDict: Record<string, string> = {
   'autoContinueLimits.limitReachedDisabled': '🚧 Nutzungslimit erreicht. Das Warten auf das Zurücksetzen ist für dieses Thema aus, ich warte also — schreib mir, wann es weitergehen soll (/limits_autoswitch schaltet das Warten ein).',
 
   'connect.empty_key': '❌ API-Key ist leer. Sende den Key als nächste Nachricht.',
-  'connect.invalid_key': '❌ Das sieht nicht wie ein API key aus (er enthält Leerzeichen oder nicht-lateinische Zeichen). Sende als nächste Nachricht nur den Key oder starte /connect erneut.',
+  'connect.invalid_key': '❌ Das sieht nicht wie ein API-Key aus (er enthält Leerzeichen oder nicht-lateinische Zeichen). Sende als nächste Nachricht nur den Key oder starte /connect erneut.',
   'connect.invalid_provider': '❌ Ungültige Provider-ID «{provider}». Beispiel: /connect openai',
   'connect.unsupported_provider': '⚠️ Provider «{provider}» unterstützt keinen einfachen API-Key-Login über diesen Ablauf. Verwende die OpenCode-UI/CLI für diesen Provider.',
   'connect.unsupported_backend': 'OpenCode-Provider-Auth ist in diesem Build nicht verfügbar.',
@@ -922,7 +923,7 @@ export const deDict: Record<string, string> = {
   'cb.connect_method_expired': 'Dieses Verbinden-Menü ist abgelaufen — /connect erneut ausführen',
   'cb.invalid_option': 'Ungültige Option',
   'cb.sent_option': 'Gesendet: {option}',
-  'cb.effort_set': 'Effort: {level}',
+  'cb.effort_set': 'Aufwand: {level}',
   'cb.effort_error': 'Fehler: {error}',
   'cb.effort_same': 'Wie in General: {level}',
   'cb.claudeMode_already': 'Bereits aktiv',
@@ -947,7 +948,7 @@ export const deDict: Record<string, string> = {
   'cb.view_set': 'Dieses Thema zeigt: {view}',
 
   'session.list_header': 'Sessions zum Fortsetzen ({label}):',
-  'session.list_footer': 'Sende 1–{max} zum Fortsetzen · 0 zum Abbrechen',
+  'session.list_footer': 'Sende {numbers} zum Fortsetzen · 0 zum Abbrechen',
   'session.none': 'Keine fortsetzbaren Sessions in diesem Ordner.',
   'session.cancelled': 'Abgebrochen. Session-Auswahl geschlossen.',
   'session.invalid': 'Ungültige Nummer. Gib einen Wert von 1 bis {max} ein.',

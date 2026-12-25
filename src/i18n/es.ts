@@ -7,22 +7,22 @@ export const esDict: Record<string, string> = {
   'access.group_only': 'Solo funciono en el supergrupo foro configurado.',
 
   'thread.no_binding':
-    '📁 Este hilo no está vinculado a una carpeta. Usa /bind <subdir> o elige de la lista.',
+    '📁 Este hilo no está vinculado a una carpeta. Usa /bind <carpeta> o elige de la lista.',
   'thread.bind_required':
-    '📁 Vincula primero una carpeta: /bind <subdir>. El agente solo funciona en la carpeta vinculada.',
+    '📁 Vincula primero una carpeta: /bind <carpeta>. El agente solo funciona en la carpeta vinculada.',
   'thread.unbound': '📁 Vínculo eliminado.',
   'thread.welcome_pick':
-    '👋 Hilo creado. Vincula una carpeta: /bind <subdir>, o elige una de la lista.',
+    '👋 Hilo creado. Vincula una carpeta: /bind <carpeta>, o elige una de la lista.',
   'thread.no_agent_with_binding':
     '📁 La carpeta «{subdir}» está vinculada. Ejecuta /claude o /opencode para iniciar el diálogo.',
 
-  'bind.usage': 'Uso: /bind <subdir>\nEjemplo: /bind overview',
+  'bind.usage': 'Uso: /bind <carpeta>\nEjemplo: /bind overview',
   'bind.current': '📂 Vinculado actualmente: {subdir}',
   'bind.current_none': '📂 Sin vincular todavía',
   'folder.rootLabel': '{folder} (raíz)',
   'bind.invalid_chars': '❌ El nombre de la carpeta no debe contener caracteres de control.',
   'bind.not_found': '❌ Carpeta «{subdir}» no encontrada bajo WORK_ROOT ({workRoot}).',
-  'bind.outside_root': '❌ La ruta sale de WORK_ROOT.',
+  'bind.outside_root': '❌ La ruta sale de la carpeta raíz.',
   'bind.not_directory': '❌ «{subdir}» existe pero no es una carpeta.',
 
   'bind.leave_button': '⬅️ Salir del directorio actual',
@@ -66,9 +66,9 @@ export const esDict: Record<string, string> = {
   'help.general':
     '*Este también es un chat con un agente:* /claude o /opencode, carpeta `{folder}`. Los comandos del agente funcionan como en un tema.\n\n' +
     '*Comandos en General:*\n' +
-    '/ls — listar subcarpetas `WORK_ROOT`\n' +
+    '/ls — carpetas dentro de la carpeta raíz\n' +
     '/list — listar hilos\n' +
-    '/status — estado de todos los hilos\n' +
+    '/status — estado del agente en General y de todos los hilos\n' +
     '/quitall — detener todos los agentes en ejecución\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — ajustes del reconocimiento de voz\n' +
@@ -85,15 +85,15 @@ export const esDict: Record<string, string> = {
     '/whoami /version — depuración',
   'help.thread_unbound':
     '*El hilo no está vinculado a una carpeta.*\n' +
-    '/bind <subdir> — vincular (o elegir de la lista)\n' +
-    '/ls — subcarpetas `WORK_ROOT` (en General)',
+    '/bind <carpeta> — vincular (o elegir de la lista)\n' +
+    '/ls — carpetas dentro de la carpeta raíz (en General)',
   'help.thread_bound':
     '*Hilo vinculado a `{subdir}`.*\n' +
     '/claude /opencode — iniciar un agente\n' +
     '/terminal — abrir un shell en esta carpeta\n' +
     '/new — reiniciar la sesión (la anterior → /sessions)\n' +
     '/model /sessions — cambiar\n' +
-    '/effort — nivel de reasoning effort\n' +
+    '/effort — esfuerzo del modelo\n' +
     '/verbosity — detalle de salida y qué muestra el tema (stream / respuestas)\n' +
     '/quit /status /output — control\n' +
     '/sleep — dormir al agente ahora: detenerlo y quitar lo que lo despertaría\n' +
@@ -174,7 +174,7 @@ export const esDict: Record<string, string> = {
     'Listo para trabajar en 3 pasos:\n' +
     '1️⃣ Hazme admin del grupo con los derechos Manage Topics, Delete Messages y Pin Messages\n' +
     '2️⃣ Ejecuta /doctor para ver qué falta\n' +
-    '3️⃣ Crea un hilo: si su nombre coincide con una carpeta de proyecto, la vinculo yo; si no, elige una carpeta de mi lista (o /bind <subdir>). Luego inicia un agente: /claude u /opencode\n\n' +
+    '3️⃣ Crea un hilo: si su nombre coincide con una carpeta de proyecto, la vinculo yo; si no, elige una carpeta de mi lista (o /bind <carpeta>). Luego inicia un agente: /claude u /opencode\n\n' +
     'Carpetas de proyectos: `{workRoot}`',
 
   'binding.welcome.header': '📁 Vinculado a `{subdir}`',
@@ -190,6 +190,7 @@ export const esDict: Record<string, string> = {
   'binding.welcome.rootNote': '• ⚠️ Dentro están las carpetas de todos los hilos: el agente también puede cambiarlas',
   'binding.welcome.sharedMore': '+{count} más',
   'binding.welcome.start_prompt': 'Inicia una conversación:',
+  'binding.welcome.resumeButtonLabel': '📋 Reanudar…',
 
   'mcp.header': '🔌 *Servidores MCP para este hilo:*',
   'mcp.row': '• `{name}` — {source}',
@@ -335,15 +336,15 @@ export const esDict: Record<string, string> = {
   'agent.workingIndicator': '{glyph} trabajando…',
   'terminal.ready': '🖥 Terminal listo en {subdir}{argsSuffix}\nCada mensaje se ejecuta como un comando. /c — Ctrl+C, /up /down — historial, /tab — autocompletar, /quit — cerrar.',
 
-  'effort.choose': '⚙️ Effort en este tema: {current} — {source}',
-  'effort.chooseNextStart': '⚙️ Effort en este tema: {current} ({next} desde el próximo inicio) — {source}',
+  'effort.choose': '⚙️ Esfuerzo en este tema: {current} — {source}',
+  'effort.chooseNextStart': '⚙️ Esfuerzo en este tema: {current} ({next} desde el próximo inicio) — {source}',
   'effort.sourceGeneral': 'como en General',
   'effort.sourceTopic': 'definido para este tema',
   'effort.sameAsGeneralButton': 'Como en General ({level})',
-  'effort.sameAsGeneralConfirmation': '✅ El effort de este tema vuelve a seguir a General: {level}',
-  'effort.general.choose': '⚙️ Effort por defecto para todos los temas: {current}\nCada tema sin effort propio funciona con este nivel; los temas con effort propio lo conservan.',
-  'effort.general.setConfirmation': '✅ Effort por defecto para todos los temas: {level}\nLos temas con effort propio lo conservan. Se aplica desde el próximo inicio o reactivación de la sesión de cada tema; las sesiones en ejecución no se reinician.',
-  'effort.general.writeFailedNotice': '⚠️ No se pudo guardar el effort por defecto: {path} no se puede escribir ({code}). Haz que su directorio sea escribible.',
+  'effort.sameAsGeneralConfirmation': '✅ El esfuerzo de este tema vuelve a seguir a General: {level}',
+  'effort.general.choose': '⚙️ Esfuerzo por defecto para todos los temas: {current}\nCada tema sin esfuerzo propio funciona con este nivel; los temas con esfuerzo propio lo conservan.',
+  'effort.general.setConfirmation': '✅ Esfuerzo por defecto para todos los temas: {level}\nLos temas con esfuerzo propio lo conservan. Se aplica desde el próximo inicio o reactivación de la sesión de cada tema; las sesiones en ejecución no se reinician.',
+  'effort.general.writeFailedNotice': '⚠️ No se pudo guardar el esfuerzo por defecto: {path} no se puede escribir ({code}). Haz que su directorio sea escribible.',
   'update.updated.heading': '🔄 Charness actualizado: {from} → {to}',
   'update.updatedCommits.heading': '🔄 Charness actualizado: {from} → {to} ({count} commits)',
   'update.nowRunning.heading': '🔄 Charness ahora es {to} (antes {from})',
@@ -430,14 +431,14 @@ export const esDict: Record<string, string> = {
   'update.cmd.cannotInstall': 'ℹ️ Esta instalación no puede actualizarse sola — actualiza a mano (ver /update).',
   'update.cmd.checking': 'Comprobando…',
   'version.updateAvailable': '⬆️ Actualización disponible: {version} — /update',
-  'effort.set_success': '✅ Effort: {level}',
-  'effort.current_hint': '⚙️ Effort: {effort}\nUsa /effort para cambiarlo',
+  'effort.set_success': '✅ Esfuerzo: {level}',
+  'effort.current_hint': '⚙️ Esfuerzo: {effort}\nUsa /effort para cambiarlo',
   'effort.invalid_level': '⚠️ Nivel «{level}» inválido. Disponibles: {valid}.',
-  'effort.not_available': 'ℹ️ No hay niveles de reasoning effort disponibles para el modelo actual.',
-  'effort.not_supported': 'ℹ️ El modelo {model} no tiene niveles de reasoning effort.',
+  'effort.not_available': 'ℹ️ No hay niveles de esfuerzo disponibles para el modelo actual.',
+  'effort.not_supported': 'ℹ️ El modelo {model} no tiene niveles de esfuerzo.',
   'effort.start_agent_first': 'ℹ️ Nivel guardado. No hay agente en ejecución — se aplicará en el próximo inicio.',
-  'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` eliminado: el nuevo modelo `{model}` no lo soporta.',
-  'effort.unsupported_backend': 'El control de effort no es compatible con {label}.',
+  'effort.cleared_on_model_switch': 'ℹ️ Esfuerzo `{level}` eliminado: el nuevo modelo `{model}` no lo soporta.',
+  'effort.unsupported_backend': 'El ajuste del esfuerzo no es compatible con {label}.',
   'effort.no_session': 'No hay agente en ejecución. Inicia uno con /claude o /opencode.',
 
   'thinking.live': '•••',
@@ -717,13 +718,13 @@ export const esDict: Record<string, string> = {
   'autoContinueLimits.setGlobal': '✅ Reanudación automática tras un límite de uso: {state} para TODOS los temas (las anulaciones por tema siguen aplicándose).',
   'autoContinueLimits.limitReachedDisabled': '🚧 Límite de uso alcanzado. La espera del reinicio está desactivada en este tema, así que esperaré: escríbeme cuándo continuar (/limits_autoswitch para activar la espera).',
 
-  'connect.empty_key': '❌ La API key está vacía. Envía la clave como próximo mensaje.',
-  'connect.invalid_key': '❌ Eso no parece una API key (tiene espacios o caracteres no latinos). Envía solo la key como próximo mensaje, o ejecuta /connect de nuevo.',
+  'connect.empty_key': '❌ La clave de API está vacía. Envía la clave como próximo mensaje.',
+  'connect.invalid_key': '❌ Eso no parece una clave de API (tiene espacios o caracteres no latinos). Envía solo la clave como próximo mensaje, o ejecuta /connect de nuevo.',
   'connect.invalid_provider': '❌ ID de provider inválido «{provider}». Ejemplo: /connect openai',
-  'connect.unsupported_provider': '⚠️ El provider «{provider}» no soporta un inicio de sesión por API key simple mediante este flujo. Usa la UI/CLI de OpenCode para este provider.',
+  'connect.unsupported_provider': '⚠️ El provider «{provider}» no soporta un inicio de sesión por clave de API simple mediante este flujo. Usa la UI/CLI de OpenCode para este provider.',
   'connect.unsupported_backend': 'La auth de provider OpenCode no está disponible en este build.',
   'connect.failed': '❌ {account} no se conectó: {reason}',
-  'connect.cancelled': 'Entrada de API key cancelada.',
+  'connect.cancelled': 'Entrada de la clave de API cancelada.',
   'connect.pick_method': '🔐 {account} — ¿cómo iniciar sesión?',
   'connect.no_methods': '⚠️ OpenCode no conoce ningún método de inicio de sesión para {account}.',
   'connect.methodsFailed': '⚠️ No se pudo leer cómo iniciar sesión en {account}: {reason}',
@@ -743,10 +744,10 @@ export const esDict: Record<string, string> = {
   'connect.accountTitle': '«{name}» ({provider})',
   'connect.method_chatGptBrowser': '🌐 ChatGPT en el navegador',
   'connect.method_chatGptDevice': '📟 ChatGPT con código de dispositivo',
-  'connect.method_apiKey': '🔑 API key',
+  'connect.method_apiKey': '🔑 Clave de API',
   'connect.methodHint_chatGptBrowser': '🌐 Navegador: inicia sesión con ChatGPT; luego el navegador no podrá abrir una página localhost — envíame su dirección.',
   'connect.methodHint_chatGptDevice': '📟 Código de dispositivo: introduce un código en la página de OpenAI. ChatGPT debe permitir códigos de dispositivo (Settings → Security).',
-  'connect.methodHint_apiKey': '🔑 API key: pega la API key del proveedor — se cobra por uso.',
+  'connect.methodHint_apiKey': '🔑 Clave de API: pega la clave de API del proveedor — se cobra por uso.',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'el inicio de sesión no terminó',
   'connect.oauth_failed_noLink': 'no llegó ningún enlace de inicio de sesión en 2 minutos',
@@ -755,8 +756,8 @@ export const esDict: Record<string, string> = {
   'connect.oauth_sameAccountBusy': '⏳ {account} ya está iniciando sesión ({where}): termínalo o cancélalo allí con /esc.',
   'connect.busyInTopic': 'tema {topic}',
   'connect.busyElsewhere': 'en otro tema',
-  'connect.prompt_key_account': '🔑 Envía la API key de {account} como próximo mensaje — lo borro enseguida.',
-  'connect.apiKey_success_account': '✅ Cuenta de OpenCode «{name}» conectada: {provider} · API key.',
+  'connect.prompt_key_account': '🔑 Envía la clave de API de {account} como próximo mensaje — lo borro enseguida.',
+  'connect.apiKey_success_account': '✅ Cuenta de OpenCode «{name}» conectada: {provider} · clave de API.',
   'connect.accountGone': '⚠️ La cuenta «{name}» se eliminó — su inicio de sesión se detuvo y no se guardó nada.',
   'connect.keyNotSaved': 'no se pudo guardar la clave',
   'quit_all.none_active': 'No hay agentes en ejecución — nada que detener.',
@@ -922,7 +923,7 @@ export const esDict: Record<string, string> = {
   'cb.connect_method_expired': 'Este menú de conexión expiró — ejecuta /connect de nuevo',
   'cb.invalid_option': 'Opción inválida',
   'cb.sent_option': 'Enviado: {option}',
-  'cb.effort_set': 'Effort: {level}',
+  'cb.effort_set': 'Esfuerzo: {level}',
   'cb.effort_error': 'Error: {error}',
   'cb.effort_same': 'Como en General: {level}',
   'cb.claudeMode_already': 'Ya activo',
@@ -947,7 +948,7 @@ export const esDict: Record<string, string> = {
   'cb.view_set': 'Este tema muestra: {view}',
 
   'session.list_header': 'Sesiones para reanudar ({label}):',
-  'session.list_footer': 'Envía 1–{max} para reanudar · 0 para salir',
+  'session.list_footer': 'Envía {numbers} para reanudar · 0 para salir',
   'session.none': 'No hay sesiones reanudables en esta carpeta.',
   'session.cancelled': 'Cancelado. Selector de sesión cerrado.',
   'session.invalid': 'Número inválido. Introduce un valor de 1 a {max}.',

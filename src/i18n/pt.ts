@@ -7,22 +7,22 @@ export const ptDict: Record<string, string> = {
   'access.group_only': 'Só funciono no supergrupo fórum configurado.',
 
   'thread.no_binding':
-    '📁 Este tópico não está vinculado a uma pasta. Usa /bind <subdir> ou escolhe da lista.',
+    '📁 Este tópico não está vinculado a uma pasta. Usa /bind <pasta> ou escolhe da lista.',
   'thread.bind_required':
-    '📁 Vincula primeiro uma pasta: /bind <subdir>. O agente só funciona na pasta vinculada.',
+    '📁 Vincula primeiro uma pasta: /bind <pasta>. O agente só funciona na pasta vinculada.',
   'thread.unbound': '📁 Vínculo removido.',
   'thread.welcome_pick':
-    '👋 Tópico criado. Vincula uma pasta: /bind <subdir>, ou escolhe uma da lista.',
+    '👋 Tópico criado. Vincula uma pasta: /bind <pasta>, ou escolhe uma da lista.',
   'thread.no_agent_with_binding':
     '📁 A pasta «{subdir}» está vinculada. Inicia /claude ou /opencode para começar o diálogo.',
 
-  'bind.usage': 'Uso: /bind <subdir>\nExemplo: /bind overview',
+  'bind.usage': 'Uso: /bind <pasta>\nExemplo: /bind overview',
   'bind.current': '📂 Vinculado atualmente: {subdir}',
   'bind.current_none': '📂 Ainda não vinculado',
   'folder.rootLabel': '{folder} (raiz)',
   'bind.invalid_chars': '❌ O nome da pasta não deve conter caracteres de controlo.',
   'bind.not_found': '❌ Pasta «{subdir}» não encontrada sob WORK_ROOT ({workRoot}).',
-  'bind.outside_root': '❌ O caminho sai de WORK_ROOT.',
+  'bind.outside_root': '❌ O caminho sai da pasta raiz.',
   'bind.not_directory': '❌ «{subdir}» existe mas não é uma pasta.',
 
   'bind.leave_button': '⬅️ Sair da pasta atual',
@@ -66,9 +66,9 @@ export const ptDict: Record<string, string> = {
   'help.general':
     '*Aqui também é uma conversa com um agente:* /claude ou /opencode, pasta `{folder}`. Os comandos do agente funcionam como num tópico.\n\n' +
     '*Comandos no General:*\n' +
-    '/ls — listar subpastas `WORK_ROOT`\n' +
+    '/ls — pastas dentro da pasta raiz\n' +
     '/list — listar tópicos\n' +
-    '/status — estado de todos os tópicos\n' +
+    '/status — estado do agente no General e de todos os tópicos\n' +
     '/quitall — parar todos os agentes em execução\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — configurações de reconhecimento de voz\n' +
@@ -85,15 +85,15 @@ export const ptDict: Record<string, string> = {
     '/whoami /version — depuração',
   'help.thread_unbound':
     '*O tópico não está vinculado a uma pasta.*\n' +
-    '/bind <subdir> — vincular (ou escolher da lista)\n' +
-    '/ls — subpastas `WORK_ROOT` (no General)',
+    '/bind <pasta> — vincular (ou escolher da lista)\n' +
+    '/ls — pastas dentro da pasta raiz (no General)',
   'help.thread_bound':
     '*Tópico vinculado a `{subdir}`.*\n' +
     '/claude /opencode — iniciar um agente\n' +
     '/terminal — abrir um shell nesta pasta\n' +
     '/new — reiniciar a sessão (a antiga → /sessions)\n' +
     '/model /sessions — trocar\n' +
-    '/effort — nível de reasoning effort\n' +
+    '/effort — esforço do modelo\n' +
     '/verbosity — detalhe da saída e o que o tópico mostra (stream / respostas)\n' +
     '/quit /status /output — controlo\n' +
     '/sleep — pôr o agente a dormir agora: pará-lo e retirar o que o acordaria\n' +
@@ -174,7 +174,7 @@ export const ptDict: Record<string, string> = {
     'Pronto para trabalhar em 3 passos:\n' +
     '1️⃣ Torna-me admin do grupo com os direitos Manage Topics, Delete Messages e Pin Messages\n' +
     '2️⃣ Executa /doctor para ver o que ainda falta\n' +
-    '3️⃣ Cria um tópico: se o nome corresponder a uma pasta de projeto, eu ligo-o sozinho; senão escolhe uma pasta da minha lista (ou /bind <subdir>). Depois inicia um agente: /claude ou /opencode\n\n' +
+    '3️⃣ Cria um tópico: se o nome corresponder a uma pasta de projeto, eu ligo-o sozinho; senão escolhe uma pasta da minha lista (ou /bind <pasta>). Depois inicia um agente: /claude ou /opencode\n\n' +
     'Pastas de projetos: `{workRoot}`',
 
   'binding.welcome.header': '📁 Vinculado a `{subdir}`',
@@ -190,6 +190,7 @@ export const ptDict: Record<string, string> = {
   'binding.welcome.rootNote': '• ⚠️ Lá dentro estão as pastas de todos os tópicos: o agente também as pode alterar',
   'binding.welcome.sharedMore': '+{count} outros',
   'binding.welcome.start_prompt': 'Inicia uma conversa:',
+  'binding.welcome.resumeButtonLabel': '📋 Retomar…',
 
   'mcp.header': '🔌 *Servidores MCP para este tópico:*',
   'mcp.row': '• `{name}` — {source}',
@@ -335,15 +336,15 @@ export const ptDict: Record<string, string> = {
   'agent.workingIndicator': '{glyph} a trabalhar…',
   'terminal.ready': '🖥 Terminal pronto em {subdir}{argsSuffix}\nCada mensagem executa como um comando. /c — Ctrl+C, /up /down — histórico, /tab — autocompletar, /quit — fechar.',
 
-  'effort.choose': '⚙️ Effort neste tópico: {current} — {source}',
-  'effort.chooseNextStart': '⚙️ Effort neste tópico: {current} ({next} a partir do próximo início) — {source}',
+  'effort.choose': '⚙️ Esforço neste tópico: {current} — {source}',
+  'effort.chooseNextStart': '⚙️ Esforço neste tópico: {current} ({next} a partir do próximo início) — {source}',
   'effort.sourceGeneral': 'como em General',
   'effort.sourceTopic': 'definido para este tópico',
   'effort.sameAsGeneralButton': 'Como em General ({level})',
-  'effort.sameAsGeneralConfirmation': '✅ O effort deste tópico volta a seguir o General: {level}',
-  'effort.general.choose': '⚙️ Effort predefinido para todos os tópicos: {current}\nCada tópico sem effort próprio corre neste nível; os tópicos com effort próprio mantêm-no.',
-  'effort.general.setConfirmation': '✅ Effort predefinido para todos os tópicos: {level}\nOs tópicos com effort próprio mantêm-no. Aplica-se a partir do próximo início ou reativação da sessão de cada tópico — as sessões em execução não são reiniciadas.',
-  'effort.general.writeFailedNotice': '⚠️ Não foi possível guardar o effort predefinido: {path} não pode ser escrito ({code}). Torna a sua pasta gravável.',
+  'effort.sameAsGeneralConfirmation': '✅ O esforço deste tópico volta a seguir o General: {level}',
+  'effort.general.choose': '⚙️ Esforço predefinido para todos os tópicos: {current}\nCada tópico sem esforço próprio corre neste nível; os tópicos com esforço próprio mantêm-no.',
+  'effort.general.setConfirmation': '✅ Esforço predefinido para todos os tópicos: {level}\nOs tópicos com esforço próprio mantêm-no. Aplica-se a partir do próximo início ou reativação da sessão de cada tópico — as sessões em execução não são reiniciadas.',
+  'effort.general.writeFailedNotice': '⚠️ Não foi possível guardar o esforço predefinido: {path} não pode ser escrito ({code}). Torna a sua pasta gravável.',
   'update.updated.heading': '🔄 Charness atualizado: {from} → {to}',
   'update.updatedCommits.heading': '🔄 Charness atualizado: {from} → {to} ({count} commits)',
   'update.nowRunning.heading': '🔄 O Charness agora é {to} (era {from})',
@@ -430,14 +431,14 @@ export const ptDict: Record<string, string> = {
   'update.cmd.cannotInstall': 'ℹ️ Esta instalação não consegue se atualizar sozinha — atualize à mão (veja /update).',
   'update.cmd.checking': 'Verificando…',
   'version.updateAvailable': '⬆️ Atualização disponível: {version} — /update',
-  'effort.set_success': '✅ Effort: {level}',
-  'effort.current_hint': '⚙️ Effort: {effort}\nUsa /effort para alterar',
+  'effort.set_success': '✅ Esforço: {level}',
+  'effort.current_hint': '⚙️ Esforço: {effort}\nUsa /effort para alterar',
   'effort.invalid_level': '⚠️ Nível «{level}» inválido. Disponíveis: {valid}.',
-  'effort.not_available': 'ℹ️ Sem níveis de reasoning effort disponíveis para o modelo atual.',
-  'effort.not_supported': 'ℹ️ O modelo {model} não tem níveis de reasoning effort.',
+  'effort.not_available': 'ℹ️ Sem níveis de esforço disponíveis para o modelo atual.',
+  'effort.not_supported': 'ℹ️ O modelo {model} não tem níveis de esforço.',
   'effort.start_agent_first': 'ℹ️ Nível guardado. Sem agente em execução — será aplicado no próximo início.',
-  'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` removido: o novo modelo `{model}` não o suporta.',
-  'effort.unsupported_backend': 'O controlo de effort não é suportado para {label}.',
+  'effort.cleared_on_model_switch': 'ℹ️ Esforço `{level}` removido: o novo modelo `{model}` não o suporta.',
+  'effort.unsupported_backend': 'O ajuste do esforço não é suportado para {label}.',
   'effort.no_session': 'Sem agente em execução. Inicia um com /claude ou /opencode.',
 
   'thinking.live': '•••',
@@ -717,13 +718,13 @@ export const ptDict: Record<string, string> = {
   'autoContinueLimits.setGlobal': '✅ Retomada automática após um limite de uso: {state} para TODOS os tópicos (substituições por tópico ainda se aplicam).',
   'autoContinueLimits.limitReachedDisabled': '🚧 Limite de uso atingido. A espera do reinício está desativada neste tópico, por isso fico a aguardar — escreve-me quando continuar (/limits_autoswitch para ativar a espera).',
 
-  'connect.empty_key': '❌ A API key está vazia. Envia a chave como próxima mensagem.',
-  'connect.invalid_key': '❌ Isto não parece uma API key (tem espaços ou caracteres não latinos). Envia apenas a key como próxima mensagem, ou executa /connect novamente.',
+  'connect.empty_key': '❌ A chave de API está vazia. Envia a chave como próxima mensagem.',
+  'connect.invalid_key': '❌ Isto não parece uma chave de API (tem espaços ou caracteres não latinos). Envia apenas a chave como próxima mensagem, ou executa /connect novamente.',
   'connect.invalid_provider': '❌ ID de provider inválido «{provider}». Exemplo: /connect openai',
-  'connect.unsupported_provider': '⚠️ O provider «{provider}» não suporta um login por API key simples neste fluxo. Usa a UI/CLI do OpenCode para este provider.',
+  'connect.unsupported_provider': '⚠️ O provider «{provider}» não suporta um login por chave de API simples neste fluxo. Usa a UI/CLI do OpenCode para este provider.',
   'connect.unsupported_backend': 'A auth de provider OpenCode não está disponível neste build.',
   'connect.failed': '❌ {account} não foi ligada: {reason}',
-  'connect.cancelled': 'Introdução de API key cancelada.',
+  'connect.cancelled': 'Introdução da chave de API cancelada.',
   'connect.pick_method': '🔐 {account} — como iniciar sessão?',
   'connect.no_methods': '⚠️ O OpenCode não conhece nenhum método de início de sessão para {account}.',
   'connect.methodsFailed': '⚠️ Não foi possível ler como iniciar sessão em {account}: {reason}',
@@ -743,10 +744,10 @@ export const ptDict: Record<string, string> = {
   'connect.accountTitle': '«{name}» ({provider})',
   'connect.method_chatGptBrowser': '🌐 ChatGPT no navegador',
   'connect.method_chatGptDevice': '📟 ChatGPT com código de dispositivo',
-  'connect.method_apiKey': '🔑 API key',
+  'connect.method_apiKey': '🔑 Chave de API',
   'connect.methodHint_chatGptBrowser': '🌐 Navegador: entra no ChatGPT; depois o navegador não consegue abrir uma página localhost — envia-me o endereço dela.',
   'connect.methodHint_chatGptDevice': '📟 Código de dispositivo: introduz um código na página da OpenAI. O ChatGPT tem de permitir códigos de dispositivo (Settings → Security).',
-  'connect.methodHint_apiKey': '🔑 API key: cola a API key do fornecedor — paga por uso.',
+  'connect.methodHint_apiKey': '🔑 Chave de API: cola a chave de API do fornecedor — paga por uso.',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'o início de sessão não terminou',
   'connect.oauth_failed_noLink': 'não chegou nenhum link de início de sessão em 2 minutos',
@@ -755,8 +756,8 @@ export const ptDict: Record<string, string> = {
   'connect.oauth_sameAccountBusy': '⏳ {account} já está a iniciar sessão ({where}): conclui-o ou cancela-o lá com /esc.',
   'connect.busyInTopic': 'tópico {topic}',
   'connect.busyElsewhere': 'noutro tópico',
-  'connect.prompt_key_account': '🔑 Envia a API key de {account} como próxima mensagem — apago-a logo.',
-  'connect.apiKey_success_account': '✅ Conta OpenCode «{name}» ligada: {provider} · API key.',
+  'connect.prompt_key_account': '🔑 Envia a chave de API de {account} como próxima mensagem — apago-a logo.',
+  'connect.apiKey_success_account': '✅ Conta OpenCode «{name}» ligada: {provider} · chave de API.',
   'connect.accountGone': '⚠️ A conta «{name}» foi removida — o seu início de sessão parou e nada foi guardado.',
   'connect.keyNotSaved': 'não foi possível guardar a chave',
   'quit_all.none_active': 'Sem agentes em execução — nada a parar.',
@@ -922,7 +923,7 @@ export const ptDict: Record<string, string> = {
   'cb.connect_method_expired': 'Este menu de ligação expirou — executa /connect novamente',
   'cb.invalid_option': 'Opção inválida',
   'cb.sent_option': 'Enviado: {option}',
-  'cb.effort_set': 'Effort: {level}',
+  'cb.effort_set': 'Esforço: {level}',
   'cb.effort_error': 'Erro: {error}',
   'cb.effort_same': 'Como em General: {level}',
   'cb.claudeMode_already': 'Já ativo',
@@ -947,7 +948,7 @@ export const ptDict: Record<string, string> = {
   'cb.view_set': 'Este tópico mostra: {view}',
 
   'session.list_header': 'Sessões para retomar ({label}):',
-  'session.list_footer': 'Envia 1–{max} para retomar · 0 para sair',
+  'session.list_footer': 'Envia {numbers} para retomar · 0 para sair',
   'session.none': 'Sem sessões retomáveis nesta pasta.',
   'session.cancelled': 'Cancelado. Seletor de sessão fechado.',
   'session.invalid': 'Número inválido. Introduz um valor de 1 a {max}.',

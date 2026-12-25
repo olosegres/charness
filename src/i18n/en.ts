@@ -26,7 +26,7 @@ export const enDict: Record<string, string> = {
   'folder.rootLabel': '{folder} (root)',
   'bind.invalid_chars': '❌ Folder name must not contain control characters.',
   'bind.not_found': '❌ Folder «{subdir}» not found under WORK_ROOT ({workRoot}).',
-  'bind.outside_root': '❌ Path escapes WORK_ROOT.',
+  'bind.outside_root': '❌ The path leads outside the root folder.',
   'bind.not_directory': '❌ «{subdir}» exists but is not a directory.',
 
   'bind.leave_button': '⬅️ Leave current dir',
@@ -70,9 +70,9 @@ export const enDict: Record<string, string> = {
   'help.general':
     '*This is a chat with an agent too:* /claude or /opencode, folder `{folder}`. Agent commands work as in a topic.\n\n' +
     '*Commands in General:*\n' +
-    '/ls — list `WORK_ROOT` subfolders\n' +
+    '/ls — folders inside the root folder\n' +
     '/list — list threads\n' +
-    '/status — status of all threads\n' +
+    '/status — status of the agent in General and of all threads\n' +
     '/quitall — quit every running agent\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — voice recognition settings\n' +
@@ -90,7 +90,7 @@ export const enDict: Record<string, string> = {
   'help.thread_unbound':
     '*Thread is not bound to a folder.*\n' +
     '/bind <subdir> — bind (or pick from the list)\n' +
-    '/ls — `WORK_ROOT` subfolders (in General)',
+    '/ls — folders inside the root folder (in General)',
   'help.thread_bound':
     '*Thread bound to `{subdir}`.*\n' +
     '/claude /opencode — start an agent\n' +
@@ -194,6 +194,7 @@ export const enDict: Record<string, string> = {
   'binding.welcome.rootNote': '• ⚠️ All topics\' folders are inside: the agent can change them too',
   'binding.welcome.sharedMore': '+{count} more',
   'binding.welcome.start_prompt': 'Start a conversation:',
+  'binding.welcome.resumeButtonLabel': '📋 Resume…',
 
   'mcp.header': '🔌 *MCP servers for this thread:*',
   'mcp.row': '• `{name}` — {source}',
@@ -958,7 +959,7 @@ export const enDict: Record<string, string> = {
   'cb.view_set': 'This topic shows: {view}',
 
   'session.list_header': 'Sessions to resume ({label}):',
-  'session.list_footer': 'Send 1–{max} to resume · 0 to exit',
+  'session.list_footer': 'Send {numbers} to resume · 0 to exit',
   'session.none': 'No resumable sessions in this folder.',
   'session.cancelled': 'Cancelled. Session picker closed.',
   'session.invalid': 'Invalid number. Enter a value from 1 to {max}.',

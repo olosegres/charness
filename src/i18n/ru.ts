@@ -10,22 +10,22 @@ export const ruDict: Record<string, string> = {
   'access.group_only': 'Я работаю только в настроенной forum-супергруппе.',
 
   'thread.no_binding':
-    '📁 Этот тред не привязан к папке. Используй /bind <subdir> или выбери из списка.',
+    '📁 Этот тред не привязан к папке. Используй /bind <папка> или выбери из списка.',
   'thread.bind_required':
-    '📁 Сначала привяжи папку: /bind <subdir>. Агент запускается только в привязанной папке.',
+    '📁 Сначала привяжи папку: /bind <папка>. Агент запускается только в привязанной папке.',
   'thread.unbound': '📁 Привязка снята.',
   'thread.welcome_pick':
-    '👋 Тред создан. Привяжи папку: /bind <subdir>, или выбери из списка ниже.',
+    '👋 Тред создан. Привяжи папку: /bind <папка>, или выбери из списка ниже.',
   'thread.no_agent_with_binding':
     '📁 Папка «{subdir}» привязана. Запусти /claude или /opencode чтобы начать диалог.',
 
-  'bind.usage': 'Использование: /bind <subdir>\nПример: /bind overview',
+  'bind.usage': 'Использование: /bind <папка>\nПример: /bind overview',
   'bind.current': '📂 Сейчас привязано: {subdir}',
   'bind.current_none': '📂 Пока не привязано',
   'folder.rootLabel': '{folder} (корневая)',
   'bind.invalid_chars': '❌ В имени папки запрещены управляющие символы.',
   'bind.not_found': '❌ Папка «{subdir}» не найдена в WORK_ROOT ({workRoot}).',
-  'bind.outside_root': '❌ Путь выходит за пределы WORK_ROOT.',
+  'bind.outside_root': '❌ Путь ведёт за пределы корневой папки.',
   'bind.not_directory': '❌ «{subdir}» существует, но это не папка.',
 
   'bind.leave_button': '⬅️ Покинуть текущую папку',
@@ -69,9 +69,9 @@ export const ruDict: Record<string, string> = {
   'help.general':
     '*Здесь тоже чат с агентом:* /claude или /opencode, папка `{folder}`. Команды агента — как в топике.\n\n' +
     '*Команды в General:*\n' +
-    '/ls — подпапки `WORK_ROOT`\n' +
+    '/ls — папки внутри корневой\n' +
     '/list — список тредов\n' +
-    '/status — статус всех тредов\n' +
+    '/status — статус агента в General и всех тредов\n' +
     '/quitall — завершить всех агентов\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — настройки распознавания голоса\n' +
@@ -85,18 +85,18 @@ export const ruDict: Record<string, string> = {
     '/todo — списки задач агентов всех проектов; их настройки\n' +
     '/topic — открыть ещё один тред на папке\n' +
     '/access — кто, кроме админов, может писать агенту во всех топиках\n' +
-    '/whoami /version — debug',
+    '/whoami /version — для отладки',
   'help.thread_unbound':
     '*Тред не привязан к папке.*\n' +
-    '/bind <subdir> — привязать (или выбери в списке)\n' +
-    '/ls — подпапки `WORK_ROOT` (в General)',
+    '/bind <папка> — привязать (или выбери в списке)\n' +
+    '/ls — папки внутри корневой (в General)',
   'help.thread_bound':
     '*Тред привязан к `{subdir}`.*\n' +
     '/claude /opencode — старт агента\n' +
     '/terminal — открыть shell в этой папке\n' +
     '/new — перезапустить сессию (старая → /sessions)\n' +
     '/model /sessions — переключение\n' +
-    '/effort — уровень reasoning effort\n' +
+    '/effort — усилие модели\n' +
     '/verbosity — детализация вывода и что показывает топик (поток / ответы)\n' +
     '/quit /status /output — контроль\n' +
     '/sleep — усыпить агента сейчас: остановить и убрать всё, что его будит\n' +
@@ -177,7 +177,7 @@ export const ruDict: Record<string, string> = {
     'Три шага до начала работы:\n' +
     '1️⃣ Сделай меня админом группы с правами Manage Topics, Delete Messages и Pin Messages\n' +
     '2️⃣ Запусти /doctor — он покажет, чего ещё не хватает\n' +
-    '3️⃣ Создай топик: если его название совпадает с папкой проекта, я сам привяжу его к ней, иначе выбери папку из моего списка (или /bind <subdir>). Потом запусти агента: /claude или /opencode\n\n' +
+    '3️⃣ Создай топик: если его название совпадает с папкой проекта, я сам привяжу его к ней, иначе выбери папку из моего списка (или /bind <папка>). Потом запусти агента: /claude или /opencode\n\n' +
     'Папки проектов: `{workRoot}`',
 
   'binding.welcome.header': '📁 Привязано к `{subdir}`',
@@ -193,6 +193,7 @@ export const ruDict: Record<string, string> = {
   'binding.welcome.rootNote': '• ⚠️ Внутри папки всех топиков: агент сможет менять и их',
   'binding.welcome.sharedMore': 'ещё {count}',
   'binding.welcome.start_prompt': 'Начни диалог:',
+  'binding.welcome.resumeButtonLabel': '📋 Возобновить…',
 
   'mcp.header': '🔌 *MCP-серверы для этого треда:*',
   'mcp.row': '• `{name}` — {source}',
@@ -338,15 +339,15 @@ export const ruDict: Record<string, string> = {
   'agent.workingIndicator': '{glyph} работаю…',
   'terminal.ready': '🖥 Терминал готов в {subdir}{argsSuffix}\nЛюбое сообщение выполнится как команда. /c — Ctrl+C, /up /down — история, /tab — автодополнение, /quit — закрыть.',
 
-  'effort.choose': '⚙️ Effort в этом топике: {current} — {source}',
-  'effort.chooseNextStart': '⚙️ Effort в этом топике: {current} ({next} со следующего старта) — {source}',
+  'effort.choose': '⚙️ Усилие в этом топике: {current} — {source}',
+  'effort.chooseNextStart': '⚙️ Усилие в этом топике: {current} ({next} со следующего старта) — {source}',
   'effort.sourceGeneral': 'как в General',
   'effort.sourceTopic': 'задано для этого топика',
   'effort.sameAsGeneralButton': 'Как в General ({level})',
-  'effort.sameAsGeneralConfirmation': '✅ Effort этого топика снова как в General: {level}',
-  'effort.general.choose': '⚙️ Effort по умолчанию для всех топиков: {current}\nТопик без собственного effort работает на этом уровне; у топиков со своим effort он сохраняется.',
-  'effort.general.setConfirmation': '✅ Effort по умолчанию для всех топиков: {level}\nУ топиков со своим effort он сохраняется. Применится со следующего старта или пробуждения сессии каждого топика — запущенные сессии не перезапускаются.',
-  'effort.general.writeFailedNotice': '⚠️ Не удалось сохранить effort по умолчанию: в {path} нельзя писать ({code}). Сделай его каталог доступным для записи.',
+  'effort.sameAsGeneralConfirmation': '✅ Усилие в этом топике снова как в General: {level}',
+  'effort.general.choose': '⚙️ Усилие по умолчанию для всех топиков: {current}\nТопик без своей настройки работает на этом уровне; топики со своей настройкой её сохраняют.',
+  'effort.general.setConfirmation': '✅ Усилие по умолчанию для всех топиков: {level}\nТопики со своей настройкой её сохраняют. Применится со следующего старта или пробуждения сессии каждого топика — запущенные сессии не перезапускаются.',
+  'effort.general.writeFailedNotice': '⚠️ Не удалось сохранить усилие по умолчанию: в {path} нельзя писать ({code}). Сделай его каталог доступным для записи.',
   'update.updated.heading': '🔄 Charness обновлён: {from} → {to}',
   'update.updatedCommits.heading': '🔄 Charness обновлён: {from} → {to} (коммитов: {count})',
   'update.nowRunning.heading': '🔄 Теперь Charness {to} (было {from})',
@@ -433,14 +434,14 @@ export const ruDict: Record<string, string> = {
   'update.cmd.cannotInstall': 'ℹ️ Эта установка не умеет обновляться сама — обновите вручную (см. /update).',
   'update.cmd.checking': 'Проверяю…',
   'version.updateAvailable': '⬆️ Доступно обновление: {version} — /update',
-  'effort.set_success': '✅ Effort: {level}',
-  'effort.current_hint': '⚙️ Effort: {effort}\nИзменить — /effort',
+  'effort.set_success': '✅ Усилие: {level}',
+  'effort.current_hint': '⚙️ Усилие: {effort}\nИзменить — /effort',
   'effort.invalid_level': '⚠️ Уровень «{level}» недопустим. Доступные: {valid}.',
-  'effort.not_available': 'ℹ️ Для текущей модели уровни reasoning effort недоступны.',
-  'effort.not_supported': 'ℹ️ Модель {model} не поддерживает уровни reasoning effort.',
+  'effort.not_available': 'ℹ️ Для текущей модели уровни усилия недоступны.',
+  'effort.not_supported': 'ℹ️ Модель {model} не поддерживает уровни усилия.',
   'effort.start_agent_first': 'ℹ️ Уровень сохранён. Агент не запущен — применю при следующем старте.',
-  'effort.cleared_on_model_switch': 'ℹ️ Effort `{level}` сброшен: новая модель `{model}` его не поддерживает.',
-  'effort.unsupported_backend': 'Управление effort не поддерживается для {label}.',
+  'effort.cleared_on_model_switch': 'ℹ️ Усилие `{level}` сброшено: новая модель `{model}` его не поддерживает.',
+  'effort.unsupported_backend': 'Настройка усилия не поддерживается для {label}.',
   'effort.no_session': 'Агент не запущен. Сначала /claude или /opencode.',
 
   'thinking.live': '•••',
@@ -720,13 +721,13 @@ export const ruDict: Record<string, string> = {
   'autoContinueLimits.setGlobal': '✅ Авто-продолжение после лимита использования: {state} для ВСЕХ топиков (переопределения по топикам продолжают действовать).',
   'autoContinueLimits.limitReachedDisabled': '🚧 Достигнут лимит использования. Ожидание сброса для этого топика выключено, поэтому я жду — напиши, когда продолжать (/limits_autoswitch, чтобы включить ожидание).',
 
-  'connect.empty_key': '❌ API key пустой. Пришли ключ следующим сообщением.',
+  'connect.empty_key': '❌ API-ключ пустой. Пришли ключ следующим сообщением.',
   'connect.invalid_key': '❌ Это не похоже на API-ключ (есть пробелы или не-латинские символы). Пришли следующим сообщением только сам ключ или запусти /connect заново.',
   'connect.invalid_provider': '❌ Некорректный provider id «{provider}». Например: /connect openai',
-  'connect.unsupported_provider': '⚠️ Provider «{provider}» не поддерживает простой API-key вход через этот flow. Используй OpenCode UI/CLI для этого provider.',
+  'connect.unsupported_provider': '⚠️ Провайдер «{provider}» не поддерживает простой вход по API-ключу через бота. Используй OpenCode UI/CLI для этого провайдера.',
   'connect.unsupported_backend': 'OpenCode provider auth недоступен в этом билде.',
   'connect.failed': '❌ {account} не подключён: {reason}',
-  'connect.cancelled': 'Ввод API key отменён.',
+  'connect.cancelled': 'Ввод API-ключа отменён.',
   'connect.pick_method': '🔐 {account} — как войти?',
   'connect.no_methods': '⚠️ OpenCode не знает способа входа для {account}.',
   'connect.methodsFailed': '⚠️ Не удалось узнать, как войти в {account}: {reason}',
@@ -925,7 +926,7 @@ export const ruDict: Record<string, string> = {
   'cb.connect_method_expired': 'Меню подключения устарело — запустите /connect снова',
   'cb.invalid_option': 'Некорректный вариант',
   'cb.sent_option': 'Отправлено: {option}',
-  'cb.effort_set': 'Effort: {level}',
+  'cb.effort_set': 'Усилие: {level}',
   'cb.effort_error': 'Ошибка: {error}',
   'cb.effort_same': 'Как в General: {level}',
   'cb.claudeMode_already': 'Уже активно',
@@ -950,7 +951,7 @@ export const ruDict: Record<string, string> = {
   'cb.view_set': 'Этот топик показывает: {view}',
 
   'session.list_header': 'Сессии для возобновления ({label}):',
-  'session.list_footer': 'Отправьте 1–{max} чтобы возобновить · 0 для выхода',
+  'session.list_footer': 'Отправьте {numbers} чтобы возобновить · 0 для выхода',
   'session.none': 'Нет сессий для возобновления в этой папке.',
   'session.cancelled': 'Отменено. Выбор сессии закрыт.',
   'session.invalid': 'Неверный номер. Введите число от 1 до {max}.',

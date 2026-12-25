@@ -256,6 +256,7 @@ import { createTopicIsolationGate } from './connectors/telegram/topicIsolationGa
 import { getUpdateLocation } from './connectors/telegram/updateLocation';
 import { checkIsTopicActive, describeTopicIsolation, getMessageTopicId } from './utils/topicIsolation';
 import { getGeneralTopicName, getTopicNameOrFolder } from './utils/topicLabel';
+import { buildSessionList } from './utils/sessionListPlan';
 import { updateAnnouncementInstallCallbackRe } from './utils/updateScreenPlan';
 import { createBotApiHttpAgent, createBotApiHttpsAgent, wireBotApiClient } from './connectors/telegram/botApiConnection';
 import { getPersistedConversations, getUnservedStateError } from './platform/unservedStateGuard';
@@ -7760,20 +7761,6 @@ function getPromptWithThreadMessageContext(key: SessionKey, text: string, messag
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-//  Model selection helper — used by /model and the numeric-reply flow
-// ═══════════════════════════════════════════════════════════════════════════════
-
-function formatTimeAgo(date: Date): string {
-  const diffMs = Date.now() - date.getTime();
-  const diffMin = Math.floor(diffMs / 60000);
-  if (diffMin < 1) return 'just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-  return `${Math.floor(diffHours / 24)}d ago`;
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
 //  Commands
 // ═══════════════════════════════════════════════════════════════════════════════
 
@@ -9320,7 +9307,7 @@ function buildStartAgentKeyboard() {
       Markup.button.callback('▶️ Claude', 'agent_claude'),
       Markup.button.callback('▶️ OpenCode', 'agent_opencode'),
     ],
-    [Markup.button.callback('📋 Resume…', 'open_sessions')],
+    [Markup.button.callback(t('binding.welcome.resumeButtonLabel'), 'open_sessions')],
   ]);
 }
 
@@ -12910,9 +12897,6 @@ function buildAgentKeyboard(
   return Markup.inlineKeyboard(buttons, { columns: 2 });
 }
 
-/** Max chars of a session title rendered on an inline resume button. */
-const sessionButtonTitleMaxLength = 40;
-
 /**
  * @description Shared `/sessions` (and `/resume` synonym) handler.
  *
@@ -12960,17 +12944,9 @@ async function handleSessionsList(key: SessionKey): Promise<void> {
   threadSessionLists.set(kStr, shown.map(s => s.id));
   awaitingSessionSelection.add(kStr);
 
-  const lines = [t('session.list_header', { label: adapter.label })];
-  const buttons = shown.map((s, idx) => {
-    const timeAgo = formatTimeAgo(s.updatedAt);
-    const title = (s.title || s.id).slice(0, sessionButtonTitleMaxLength);
-    lines.push(`${idx + 1}. ${title} (${timeAgo})`);
-    return Markup.button.callback(`${title} (${timeAgo})`, `resume_${idx}`);
-  });
-  lines.push('');
-  lines.push(t('session.list_footer', { max: shown.length }));
-
-  await replyToThread(key, lines.join('\n'), Markup.inlineKeyboard(buttons, { columns: 1 }));
+  const list = buildSessionList(shown, adapter.label, Date.now(), t);
+  const buttons = list.buttons.map((button) => Markup.button.callback(button.text, button.data));
+  await replyToThread(key, list.text, Markup.inlineKeyboard(buttons, { columns: 1 }));
 }
 
 /**
