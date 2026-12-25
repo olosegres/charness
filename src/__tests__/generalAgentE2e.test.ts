@@ -14,10 +14,12 @@
  *     button of an announcement, which is posted in General only, is answered as ever
  *   → the agent asks: the question is pinned in General; left open it is set aside, the agent's reply to it lands in General, and a
  *     tap answers and unpins it (V6)
+ *   → `/login` signs Claude in from General: the link, the pasted code and the confirmation stay there, and the agent goes on
  *   → `/claude_mode`, `/new` and `/sessions` work in General (V8)
  *   → a restart mid-answer, `/sleep` then a message, `/quitall` (V10)
  *   → General forgotten, `/sessions` and a pick as the very first start there (V8)
- *   → `/opencode` in General: a conversation in the root folder, answered in General (V3)
+ *   → `/opencode` in General: a conversation in the root folder, answered in General (V3); `/login` there opens the sign-in of the
+ *     account its model runs on, and nothing of it reaches the agent
  *   → `/status` and `/list` in General before its first start, after it, and with General as the only conversation (V11)
  *   → the owner's private chat, main thread, with the private chats served: the same no-agent answer, start and pinned line (V14)
  *
@@ -66,6 +68,7 @@ import {
   fakeAskQuestion,
   fakeClaudeHoldReleaseFileName,
   fakeClaudeLogFileNames,
+  fakeClaudeLoginUrl,
   getFakeClaudeTranscriptPath,
   type FakeClaudePrompt,
 } from './jiraE2e/fakeClaudeContract';
@@ -94,6 +97,8 @@ const openCodeModels = ['example/model-one'];
 /** A conversation of the root folder started outside the bot, as the real CLI records it: `/sessions` lists it. */
 const seededSessionId = '11111111-2222-4333-8444-555555555555';
 const seededPrompt = 'GEN-SEED look over the projects';
+/** What the operator pastes back after the sign-in page. */
+const pastedLoginCode = 'the-pasted-login-code';
 const voiceWords = 'what is in here';
 const voiceFileBytes = 2048;
 const voiceDurationSeconds = 3;
@@ -408,6 +413,17 @@ describe('General talks to an agent in the root folder, end to end: built charne
     await general.sendAndAwaitReply('/list', `General: \`${rootLabel}\``);
   });
 
+  it('/login in General signs Claude in there, and the next message goes on with the same conversation', async () => {
+    const sessionId = readGeneralState().claudeSessionId;
+    await general.sendAndAwaitReply('/login', fakeClaudeLoginUrl);
+    await general.sendAndAwaitReply(pastedLoginCode, 'Signed in to Claude');
+    await sendAndAwaitTurn('GEN-10', '[fake:answer] signed in now');
+    assert.equal(readGeneralState().claudeSessionId, sessionId, 'the same conversation');
+    const promptTexts = listPrompts().map((prompt) => prompt.text);
+    assert.ok(!promptTexts.some((text) => text.includes('/login') || text.includes(pastedLoginCode)), 'neither the command nor the code reached the agent');
+    assertNothingElsewhere();
+  });
+
   it('/claude_mode, /new and /sessions work in General', async () => {
     await general.sendAndAwaitReply('/claude_mode', 'Claude Code backend — current:');
     await general.sendAndAwaitReply('/new', `ready in ${rootLabel}`);
@@ -464,6 +480,24 @@ describe('General talks to an agent in the root folder, end to end: built charne
     fakeOpenCode.emitSessionIdle(prompt.sessionId);
     await general.waitForMessage('the OpenCode answer in General', (message) => message.text.includes('GEN-8 is done.'), agentTimeoutMs);
     assert.equal(readGeneralState().openCodeSessionId, prompt.sessionId);
+    assertNothingElsewhere();
+  });
+
+  it('/login in General on OpenCode opens the sign-in of the account its model runs on; the next message reaches the agent', async () => {
+    const promptsBefore = fakeOpenCode.prompts.length;
+    // The provider has one way to sign in, so the key is asked for at once.
+    await general.sendAndAwaitReply('/login', '🔑 Send the API key for «example»');
+    await general.sendAndAwaitReply('/esc', enDict['connect.cancelled']);
+    assert.equal(fakeOpenCode.prompts.length, promptsBefore, '/login is not a prompt');
+    fakeTelegram.pushOperatorMessage(generalTopicThreadId, 'GEN-11 after the sign-in');
+    await getCharness().waitFor('the message to reach OpenCode', agentTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes('GEN-11')));
+    const prompt = fakeOpenCode.prompts.find((candidate) => candidate.text.includes('GEN-11'));
+    assert.ok(prompt);
+    assert.equal(prompt.sessionId, readGeneralState().openCodeSessionId, 'the same conversation');
+    fakeOpenCode.emitSessionBusy(prompt.sessionId);
+    fakeOpenCode.emitAssistantText(prompt.sessionId, 'msg_general_2', 'GEN-11 is done.');
+    fakeOpenCode.emitSessionIdle(prompt.sessionId);
+    await general.waitForMessage('the OpenCode answer after the sign-in', (message) => message.text.includes('GEN-11 is done.'), agentTimeoutMs);
     assertNothingElsewhere();
   });
 
