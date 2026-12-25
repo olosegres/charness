@@ -152,7 +152,7 @@ test('OpenCode models uses the stripped child environment at its exec boundary',
     path.join(__dirname, '..', 'adapters', 'openCodeAdapter.ts'),
     'utf8',
   );
-  const functionStart = adapterSource.indexOf('async function fetchAvailableModels');
+  const functionStart = adapterSource.indexOf('async function lookUpModels');
   const functionEnd = adapterSource.indexOf('\nfunction ', functionStart + 1);
   const functionSource = adapterSource.slice(functionStart, functionEnd);
   assert.ok(functionStart >= 0);

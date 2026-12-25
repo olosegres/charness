@@ -700,7 +700,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   // › "breaks off"; a move within the same agent: `openCodeAccountsE2e.test.ts` › "breaks off" and `fallbackSwitchE2e.test.ts` › "does not start".
   it('a pick of any kind and the limit notice\'s button are answered when the move breaks off, and a move whose model is refused tells the message it carried as lost', () => {
     const pick = getBody('async function switchTopicByOperator(', 'async function makeOperatorSwitch(');
-    assert.match(pick, /try \{\n\s*const outcome = await makeOperatorSwitch\(key, to\);\n[^\n]*keepOpenCodeChoice\(key\);\n\s*return outcome;\n\s*\} catch \(e\) \{\n\s*return \{ kind: 'refused', text: getBrokenOffPickNotice\(key, buildBackendSwitchTargetOfRung\(to\), e\) \};/, 'one catch around every route');
+    assert.match(pick, /Promise<OperatorSwitchOutcome> \{\n\s*try \{\n[^]*return await makeOperatorSwitch\([^]*return await openCodeForAllTopics\.runPersonPick\(key, async \(\) => \{\n\s*const outcome = await makeOperatorSwitch\(key, to\);\n[^\n]*keepOpenCodeChoice\(key\);\n\s*return outcome;\n\s*\}\);\n\s*\} catch \(e\) \{\n\s*return \{ kind: 'refused', text: getBrokenOffPickNotice\(key, buildBackendSwitchTargetOfRung\(to\), e\) \};/, 'one catch around every route');
     const button = getBody('async function takeFallbackSwitchOffer(', 'async function listClaudeProfilesForAgent(');
     assert.match(button, /await switchTopicToFallbackEntry\([^]*?\} catch \(e\) \{\n\s*return getBrokenOffPickNotice\(key, target, e\);/);
     const move = getBody('async function switchTopicToFallbackEntryNow(', 'async function moveTopicToOtherBackend(');
