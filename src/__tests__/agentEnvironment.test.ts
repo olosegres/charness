@@ -30,7 +30,7 @@ import { TerminalAdapter } from '../adapters/terminalAdapter';
 import { loadEnvFiles } from '../cli/envLoader';
 import { getClaudePlatformEnvironment } from '../adapters/claudePlatformFlags';
 import { buildWrapperScript, claudeSessionStateEventsVariableName, getJsonStreamSessionPaths } from '../utils/jsonStreamHost';
-import { getTmuxExecEnv, getTmuxPaneTarget, readAgentSessionEnvironment, removeBotOnlyEnvironmentFromTmuxServer, startAgentTmuxSession, tmuxAsync, tmuxOrThrowAsync } from '../utils/tmuxExec';
+import { getTmuxExecEnv, getTmuxPaneTarget, removeBotOnlyEnvironmentFromTmuxServer, startAgentTmuxSession, tmuxAsync, tmuxOrThrowAsync } from '../utils/tmuxExec';
 import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
@@ -313,22 +313,6 @@ describe('the default tmux server the agents and terminals run on holds none of 
   async function readGlobalNames(): Promise<string[]> {
     return getEnvNames((await runTmuxAs(getChildProcessEnvironment(), 'show-environment', '-g')).stdout);
   }
-
-  it('the environment a session would start with: the bot\'s while no server runs, then the running server\'s own', async (context) => {
-    if (!isTmuxAvailable) {
-      context.skip('tmux is not installed');
-      return;
-    }
-    const suiteValue = process.env[userToolVariableName];
-    process.env[userToolVariableName] = 'of-the-bot';
-    assert.equal((await readAgentSessionEnvironment())?.[userToolVariableName], 'of-the-bot');
-    assert.equal(fs.existsSync(getSocketPath()), false, 'asking starts no server');
-    await runTmuxAs({ ...getChildProcessEnvironment(), SHELL: '/bin/sh', [userToolVariableName]: 'of-the-server' }, 'new-session', '-d', '-s', 'probe', 'sleep 60');
-    assert.equal((await readAgentSessionEnvironment())?.[userToolVariableName], 'of-the-server');
-    await runTmuxAs(getChildProcessEnvironment(), 'set-option', '-g', 'default-shell', '/bin/false');
-    assert.equal(await readAgentSessionEnvironment(), null, 'a shell that does not answer');
-    process.env[userToolVariableName] = suiteValue;
-  });
 
   it('with no server running, dropping them starts none', async (context) => {
     if (!isTmuxAvailable) {

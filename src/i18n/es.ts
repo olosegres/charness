@@ -518,7 +518,7 @@ export const esDict: Record<string, string> = {
   'model.general.runsNow': 'El agente de General ya usa este modelo.',
   'model.general.notSet': '✅ {program} para todos los temas: sin definir. Las conversaciones nuevas usan su opción por defecto; las empezadas conservan la suya.',
   'model.general.openCodeInLimits': 'OpenCode para todos los temas se elige en /limits.',
-  'model.unknownClaude': '❌ Modelo de Claude desconocido: {model}. Elige {valid} o escribe el id completo (claude-…).',
+  'model.unknownClaude': 'No conozco este modelo de Claude. Si es una errata, elige otro: /model.',
   'model.current_nextStart': '{current} ({next} desde el próximo inicio)',
   'model.none_available': '🧠 Actual: {current}\n\nNo hay modelos disponibles. Define uno manualmente con /model <provider/model>.',
   'model.invalid_number': '❌ Número inválido. Ejecuta /model para ver la lista.',

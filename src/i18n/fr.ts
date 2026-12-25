@@ -518,7 +518,7 @@ export const frDict: Record<string, string> = {
   'model.general.runsNow': 'L\'agent de General l\'utilise déjà.',
   'model.general.notSet': '✅ {program} pour tous les sujets : non défini. Les nouvelles conversations prennent son réglage par défaut, celles en cours gardent le leur.',
   'model.general.openCodeInLimits': 'OpenCode pour tous les sujets se choisit dans /limits.',
-  'model.unknownClaude': '❌ Modèle Claude inconnu : {model}. Choisissez {valid} ou saisissez l\'identifiant complet (claude-…).',
+  'model.unknownClaude': 'Je ne connais pas ce modèle Claude. Si c\'est une faute de frappe, choisissez-en un autre : /model.',
   'model.current_nextStart': '{current} ({next} au prochain démarrage)',
   'model.none_available': '🧠 Actuel : {current}\n\nAucun modèle disponible. Définis-en un manuellement avec /model <provider/model>.',
   'model.invalid_number': '❌ Numéro invalide. Lance /model pour voir la liste.',

@@ -518,7 +518,7 @@ export const jaDict: Record<string, string> = {
   'model.general.runsNow': 'General のエージェントはすでにこのモデルで動いています。',
   'model.general.notSet': '✅ 全トピックの {program}: 未設定。新しい会話は既定のモデルで、開始済みの会話は今のモデルのままです。',
   'model.general.openCodeInLimits': '全トピックの OpenCode は /limits で選びます。',
-  'model.unknownClaude': '❌ 不明な Claude モデル: {model}。{valid} を選ぶか、完全なモデル id（claude-…）を入力してください。',
+  'model.unknownClaude': 'この Claude モデルは知りません。入力ミスなら、別のモデルを選んでください: /model',
   'model.current_nextStart': '{current}（次回の起動から {next}）',
   'model.none_available': '🧠 現在: {current}\n\n利用できるモデルがありません。/model <provider/model> で手動設定してください。',
   'model.invalid_number': '❌ 番号が無効です。/model を実行して一覧を確認してください。',

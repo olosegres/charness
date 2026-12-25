@@ -474,8 +474,6 @@ export interface ModelProvidersPorts
   keepOpenCodeChoice: (key: SessionKey) => Promise<void>;
   /** Whether any OpenCode account is connected: General's `/model` names what OpenCode runs only then. */
   checkHasOpenCodeAccount: () => Promise<boolean>;
-  /** Whether the Claude `key` starts may go through an endpoint with model names of its own, a gateway or a cloud provider. */
-  checkTakesAnyClaudeModelName: (key: SessionKey) => Promise<boolean>;
   /** «As in General» in an OpenCode topic: it takes General's account and model again. */
   followGeneralOpenCode: (key: SessionKey) => Promise<void>;
   /** OpenCode's own login of a provider was removed: no choice of it is left, General's or a topic's. */
@@ -488,7 +486,7 @@ export interface ModelProvidersPorts
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, checkTakesAnyClaudeModelName, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -566,14 +564,14 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     return { isOk: false, message, setModelError: message, displayLabel: modelId };
   }
 
-  function buildUnknownClaudeModel(modelId: string) {
-    return buildRefusedPick(t('model.unknownClaude', { model: modelId, valid: fallbackClaudeModelAliases.join(', ') }), modelId);
+  /** The answer to a Claude pick, with a line more for a name the bot does not know: a gateway's own, a newer alias, or a typo. */
+  function appendUnknownClaudeModelLine(answer: string, modelId: string): string {
+    return checkIsClaudeModelName(modelId) ? answer : `${answer}\n${t('model.unknownClaude')}`;
   }
 
   /**
    * @description A model a person picked through `/model`: in a topic on Claude it is the topic's own from then on, so it is kept over
-   * `/new` and, with no agent running, for the next start; in General it is the model of every topic without one. The name is checked
-   * first: a running Claude takes any, and a typo kept here would break the topic's next start. Behind a gateway any name may be right.
+   * `/new` and, with no agent running, for the next start; in General it is the model of every topic without one. Any name is taken.
    */
   async function applyPersonModelPick(
     key: SessionKey,
@@ -581,19 +579,17 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   ): Promise<{ isOk: boolean; message: string; setModelError: string | null; displayLabel: string }> {
     if (checkIsGeneral(key)) {
       // `provider/model` is how OpenCode names a model, and how a gateway may.
-      const isOpenCodeName = modelId.includes('/') && !checkIsBedrockModelArn(modelId);
-      if ((isOpenCodeName || !checkIsClaudeModelName(modelId)) && !await checkTakesAnyClaudeModelName(key)) {
-        return isOpenCodeName ? buildRefusedPick(t('model.general.openCodeInLimits'), modelId) : buildUnknownClaudeModel(modelId);
+      if (modelId.includes('/') && !checkIsBedrockModelArn(modelId) && await checkHasOpenCodeAccount()) {
+        return buildRefusedPick(t('model.general.openCodeInLimits'), modelId);
       }
-      return { isOk: true, message: await setClaudeModelForAll(key, modelId), setModelError: null, displayLabel: modelId };
-    }
-    if (checkIsClaudeBackend(getThreadAdapter(key).name) && !checkIsClaudeModelName(modelId) && !await checkTakesAnyClaudeModelName(key)) {
-      return buildUnknownClaudeModel(modelId);
+      const message = appendUnknownClaudeModelLine(await setClaudeModelForAll(key, modelId), modelId);
+      return { isOk: true, message, setModelError: null, displayLabel: modelId };
     }
     const result = await applyModelSelection(key, modelId);
     if (result.isOk && checkIsClaudeBackend(getThreadAdapter(key).name)) {
       await getState().setClaudeModelChoice(key, modelId);
       await updatePinnedStatus(key).catch(() => {});
+      return { ...result, message: appendUnknownClaudeModelLine(result.message, modelId) };
     }
     if (result.isOk && getThreadAdapter(key).name === openCodeAdapterName) await keepOpenCodeChoice(key);
     return result;
@@ -663,7 +659,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     const generalModel = getState().getTopicDefaults().claudeModel ?? null;
     const model = running ?? kept;
     const label = model ?? t('model.current_default');
-    const isNextDifferent = running !== null && kept !== null && !checkIsRunningClaudeModel(running, kept);
+    const isNextDifferent = running !== null && kept !== null && adapter.getLaunchedModel?.(key) !== kept && !checkIsRunningClaudeModel(running, kept);
     const withNext = isNextDifferent ? t('model.current_nextStart', { current: label, next: kept }) : label;
     // A model a limit move brought is neither: it is named alone.
     const source = getState().getTopicChoices(key).claudeModel !== undefined ? 'topicSetting.sourceTopic' : kept === generalModel ? 'topicSetting.sourceGeneral' : null;

@@ -522,7 +522,7 @@ export const enDict: Record<string, string> = {
   'model.general.runsNow': 'The agent in General already runs on it.',
   'model.general.notSet': '✅ {program} for all topics: not set. New conversations run its own default, started ones keep what they run.',
   'model.general.openCodeInLimits': 'OpenCode for all topics is chosen in /limits.',
-  'model.unknownClaude': '❌ Unknown Claude model: {model}. Pick {valid}, or type a full model id (claude-…).',
+  'model.unknownClaude': 'I don\'t know this Claude model. If it is a typo, pick another: /model.',
   'model.current_nextStart': '{current} ({next} from the next start)',
   'model.none_available': '🧠 Current: {current}\n\nNo models available. Use /model <provider/model> to set one manually.',
   'model.invalid_number': '❌ Invalid number. Run /model to see the list.',

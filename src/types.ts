@@ -1542,6 +1542,12 @@ export interface AgentAdapter extends EventEmitter {
    */
   setModel?(key: SessionKey, modelId: string): Promise<string | null>;
   getCurrentModel?(key: SessionKey): string | null;
+
+  /**
+   * @description The model name the running agent was started with, as it was picked (`default`, a gateway's own name), where
+   * {@link getCurrentModel} gives the id the agent reports. `null` with no agent or no name given.
+   */
+  getLaunchedModel?(key: SessionKey): string | null;
   /** Get available models from backend */
   getAvailableModels?(workDir?: string): Promise<string[]>;
   /** The variants (effort levels) a catalog model offers — `provider/model` — with no conversation involved (`/workers`); `[]` for none or an unknown model. */

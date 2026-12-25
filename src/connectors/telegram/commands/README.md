@@ -130,10 +130,10 @@ date. When `/esc` had a sign-in to cancel, only the menus already tapped go; one
 `auth.json` (`writeOpenCodeProfileApiKey`, `0600`, atomic) and its server reloads — never into OpenCode's store; a login removed since
 the key was asked gets nothing.
 
-**A typed Claude model name** is checked before it is kept (`checkIsClaudeModelName`, `utils/claudeModelPlan.ts`): a running Claude takes any word, and a
-typo would break the topic's next start. A name it does not know is refused only while the `checkTakesAnyClaudeModelName` port answers no:
-`utils/claudeModelEndpoint.ts` looks for a gateway or a cloud provider in the environment an agent's session would get (`readAgentSessionEnvironment`: the
-tmux server's, not the bot's) and in every settings file Claude Code reads, the account's folder included; a source it cannot read counts as one.
+**A typed Claude model name** is always taken and kept, in a topic and in General: a gateway names its models itself, and Claude Code adds aliases. For one
+`checkIsClaudeModelName` (`utils/claudeModelPlan.ts`) does not know, the answer gets one more line (`model.unknownClaude`). The exception is General with an
+OpenCode account connected (`checkHasOpenCodeAccount`): `provider/model` there points to `/limits`, a Bedrock ARN excepted. The model page compares what the
+next start takes with the name the running agent was started with (`AgentAdapter.getLaunchedModel`): the id it reports does not contain `default` or `best`.
 
 The model level of the picker is drawn by the SHARED model page (`modelPage.ts`, below): `buildModelPageRender` hands it the
 `/model` callbacks (`mdlp_` arrows, `mdl_` picks, `mdlback`) and keeps the numbered list and the header for itself.

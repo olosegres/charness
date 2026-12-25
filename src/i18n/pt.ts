@@ -518,7 +518,7 @@ export const ptDict: Record<string, string> = {
   'model.general.runsNow': 'O agente do General já usa este modelo.',
   'model.general.notSet': '✅ {program} para todos os tópicos: não definido. Conversas novas usam o padrão dele, as iniciadas mantêm o que usam.',
   'model.general.openCodeInLimits': 'O OpenCode para todos os tópicos é escolhido em /limits.',
-  'model.unknownClaude': '❌ Modelo do Claude desconhecido: {model}. Escolha {valid} ou digite o id completo (claude-…).',
+  'model.unknownClaude': 'Não conheço este modelo do Claude. Se for um erro de digitação, escolha outro: /model.',
   'model.current_nextStart': '{current} ({next} a partir do próximo início)',
   'model.none_available': '🧠 Atual: {current}\n\nNenhum modelo disponível. Defina um manualmente com /model <provider/model>.',
   'model.invalid_number': '❌ Número inválido. Execute /model para ver a lista.',

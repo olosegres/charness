@@ -37,15 +37,19 @@ import { prepareMcpFlags, cleanupMcpTempFiles } from '../mcpConfig';
 import { prepareClaudeCompactHookFlags } from '../utils/claudeCompactHook';
 import { claudeSettingsFlag } from '../utils/claudeApiKeyHelper';
 import type { ClaudeConfigDirApplyResult, ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
-import { getClaudeLaunchSettingsFilePaths, getClaudePlatformEnvironment, getClaudePlatformFlags } from './claudePlatformFlags';
+import { checkLoadsUserClaudeSettings, getClaudePlatformEnvironment, getClaudePlatformFlags } from './claudePlatformFlags';
 import { getClaudeAgentPluginFlags, getUnloadedAgentSkillsDir } from '../utils/agentPlugin';
 import { checkIsBotSkillsEnabled } from '../utils/botSkills';
 import {
   checkIsIdleCompactionEnabled,
   checkIsLaunchAutoCompactWindowStale,
   getAutoCompactWindowOfSettingsArgument,
+  getClaudeLocalSettingsRoot,
+  getClaudeManagedSettingsDir,
+  getClaudeSettingsFilePaths,
   getContextCapTokens,
   getLaunchAutoCompactWindow,
+  getLocalSettingsRootProbe,
   readOwnAutoCompactWindows,
   type LaunchAutoCompactWindow,
   type LaunchAutoCompactWindowSetting,
@@ -137,7 +141,7 @@ import {
   type JsonStreamSessionPaths,
   type StdoutTailState,
 } from '../utils/jsonStreamHost';
-import { checkIsSameClaudeConfigDir } from '../utils/claudeProfiles';
+import { checkIsSameClaudeConfigDir, resolveHomeClaudeDir } from '../utils/claudeProfiles';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName } from './adapterNames';
 import { checkIsClaudeAutoStopSupported } from '../utils/claudeCodeVersion';
 import { getSessionLaunchOptions, type ClaudeModelReader, type SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
@@ -1532,7 +1536,12 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     const capTokens = getContextCapTokens(key);
     // Nothing in the user's files can change the answer: neither a cap nor idle compaction.
     if (capTokens === null && !isIdleCompactionEnabled) return null;
-    const ownWindows = readOwnAutoCompactWindows(getClaudeLaunchSettingsFilePaths(key, workDir, configDir));
+    const ownWindows = readOwnAutoCompactWindows(getClaudeSettingsFilePaths({
+      userConfigDir: checkLoadsUserClaudeSettings(key) ? configDir ?? process.env.CLAUDE_CONFIG_DIR ?? resolveHomeClaudeDir() : null,
+      workDir,
+      localSettingsRoot: getClaudeLocalSettingsRoot(workDir, getLocalSettingsRootProbe()),
+      managedSettingsDir: getClaudeManagedSettingsDir(),
+    }));
     return getLaunchAutoCompactWindow({ isIdleCompactionEnabled, capTokens, ownWindows });
   }
 
@@ -2952,6 +2961,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   getCurrentModel(key: SessionKey): string | null {
     const session = this.sessions.get(keyToString(key));
     return session?.reportedModel ?? session?.model ?? null;
+  }
+
+  getLaunchedModel(key: SessionKey): string | null {
+    return this.sessions.get(keyToString(key))?.model ?? null;
   }
 
   async getAvailableModels(): Promise<string[]> {

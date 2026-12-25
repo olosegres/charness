@@ -67,6 +67,7 @@ const expectedActionPatterns = [
   effortSameCallback,
 ];
 const secretMessageId = 77;
+const bedrockArn = 'arn:aws:bedrock:us-east-1:111111111111:application-inference-profile/team-prod';
 /** What the Claude backend answers to a pick while no agent runs: the pick IS stored, the notice says when it applies. */
 const noAgentNotice = 'ℹ️ Level saved. No agent running — it will apply on next start.';
 
@@ -104,8 +105,6 @@ let dataDir = '';
 let isAccountMissingFromLimitsList = false;
 /** Whether the stand-in bot has an OpenCode account connected. */
 let hasOpenCodeAccount = false;
-/** Whether the topic's Claude goes through an endpoint with model names of its own, as `bot.ts` finds it. */
-let takesAnyClaudeModelName = false;
 /** What the module asked of the bot about OpenCode's account and model, in order. */
 const openCodeCalls: string[] = [];
 /** The named OpenCode login the topic runs on, as `bot.ts` tells it. */
@@ -145,7 +144,6 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       followGeneralOpenCode: async () => { openCodeCalls.push('follow'); },
       forgetOpenCodeStoreLogin: async (providerId) => { openCodeCalls.push(`forget ${providerId}`); },
       checkHasOpenCodeAccount: async () => hasOpenCodeAccount,
-      checkTakesAnyClaudeModelName: async () => takesAnyClaudeModelName,
       ...harness.core,
       awaitingModelSelection,
       awaitingSessionSelection,
@@ -403,17 +401,41 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     }
   });
 
-  it('a name nothing would check is refused: an unknown one with no agent running, an OpenCode model typed in General', async () => {
+  const unknownModelLine = 'I don\'t know this Claude model. If it is a typo, pick another: /model.';
+
+  it('a Claude model the bot does not know is taken with no agent running and in General, and the answer says so', async () => {
     await harness.runCommand('model', 'gpt-9');
-    assert.match(harness.replies.at(-1)?.text ?? '', /Unknown Claude model: gpt-9/);
+    const topicAnswer = harness.replies.at(-1)?.text ?? '';
+    assert.match(topicAnswer, /^Model saved: gpt-9 — applies on next agent start\.\n/);
+    assert.ok(topicAnswer.endsWith(`\n${unknownModelLine}`), topicAnswer);
+    assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, 'gpt-9');
     await harness.asGeneral(async () => {
       await harness.runCommand('model', 'gpt-9');
-      assert.match(harness.replies.at(-1)?.text ?? '', /Unknown Claude model: gpt-9/);
-      await harness.runCommand('model', 'openai/gpt-5.5');
-      assert.equal(harness.replies.at(-1)?.text, 'OpenCode for all topics is chosen in /limits.');
+      const answer = harness.replies.at(-1)?.text ?? '';
+      assert.match(answer, /^✅ Claude model for all topics: gpt-9\n/);
+      assert.ok(answer.endsWith(`\n${unknownModelLine}`), answer);
+      assert.equal(harness.state.getTopicDefaults().claudeModel, 'gpt-9');
     });
-    assert.equal(harness.state.getTopicDefaults().claudeModel, undefined);
-    assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, undefined);
+    await harness.state.setClaudeModelForAllTopics(harness.generalKey, null);
+    await harness.state.setClaudeModelChoice(harness.key, null);
+  });
+
+  it('`provider/model` typed in General points to /limits while an OpenCode account is connected; without one it is a Claude model', async () => {
+    await harness.asGeneral(async () => {
+      hasOpenCodeAccount = true;
+      try {
+        await harness.runCommand('model', 'openai/gpt-5.5');
+        assert.equal(harness.replies.at(-1)?.text, 'OpenCode for all topics is chosen in /limits.');
+        assert.equal(harness.state.getTopicDefaults().claudeModel, undefined);
+        await harness.runCommand('model', bedrockArn);
+        assert.equal(harness.state.getTopicDefaults().claudeModel, bedrockArn, 'a slash of Bedrock\'s own');
+      } finally {
+        hasOpenCodeAccount = false;
+      }
+      await harness.runCommand('model', 'team/prod');
+      assert.equal(harness.state.getTopicDefaults().claudeModel, 'team/prod');
+    });
+    await harness.state.setClaudeModelForAllTopics(harness.generalKey, null);
   });
 
   /** Runs `act` with a live Claude agent in the topic; resolves to the models that agent was told to run. */
@@ -432,60 +454,59 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     } finally {
       adapter.setModel = originalSetModel;
       adapter['sessions'].delete(keyString);
-      takesAnyClaudeModelName = false;
       await harness.state.setClaudeModelChoice(harness.key, null);
     }
     return applied;
   }
 
-  it('an unknown Claude model is refused with the agent running too: it is neither applied nor kept', async () => {
+  it('a running Claude is told to run a model the bot does not know, and the answer says so', async () => {
     const applied = await recordAppliedModels(async () => {
-      await harness.runCommand('model', 'opsu');
-      assert.match(harness.replies.at(-1)?.text ?? '', /Unknown Claude model: opsu/);
-      assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, undefined);
+      await harness.runCommand('model', 'team-prod');
+      const answer = harness.replies.at(-1)?.text ?? '';
+      assert.match(answer, /^🧠 Model set to: /);
+      assert.ok(answer.endsWith(`\n${unknownModelLine}`), answer);
+      assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, 'team-prod');
     });
-    assert.deepEqual(applied, []);
+    assert.deepEqual(applied, ['team-prod']);
   });
 
-  /** Names Claude Code or a cloud provider takes, whatever the topic's Claude talks to. */
-  const claudeModelNames = [
-    'default',
-    'best',
-    'Opus',
-    'sonnet[1m]',
-    'claude-opus-5-5',
-    'claude-sonnet-4-5@20250929',
-    'us.anthropic.claude-opus-4-8-v1:0',
-    'arn:aws:bedrock:us-east-1:111111111111:application-inference-profile/team-prod',
-  ];
-
-  it('every name Claude Code or a cloud provider has for a model is taken and kept, in a topic and in General', async () => {
+  it('a name Claude Code or a cloud provider has for a model is taken without that line, in a topic and in General', async () => {
+    const claudeModelNames = [
+      'default', 'best', 'Opus', 'sonnet[1m]', 'claude-opus-5-5', 'claude-sonnet-4-5@20250929', 'us.anthropic.claude-opus-4-8-v1:0', 'anthropic/claude-opus-5-5', bedrockArn,
+    ];
     const applied = await recordAppliedModels(async () => {
-      for (const model of [...claudeModelNames, 'anthropic/claude-opus-5-5']) {
+      for (const model of claudeModelNames) {
         await harness.runCommand('model', model);
-        assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, model, harness.replies.at(-1)?.text);
+        assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, model);
+        assert.ok(!harness.replies.at(-1)?.text.includes(unknownModelLine), model);
       }
     });
-    assert.deepEqual(applied, [...claudeModelNames, 'anthropic/claude-opus-5-5']);
+    assert.deepEqual(applied, claudeModelNames);
     await harness.asGeneral(async () => {
       for (const model of claudeModelNames) {
         await harness.runCommand('model', model);
-        assert.equal(harness.state.getTopicDefaults().claudeModel, model, harness.replies.at(-1)?.text);
+        assert.equal(harness.state.getTopicDefaults().claudeModel, model);
+        assert.ok(!harness.replies.at(-1)?.text.includes(unknownModelLine), model);
       }
     });
     await harness.state.setClaudeModelForAllTopics(harness.generalKey, null);
   });
 
-  it('a gateway\'s own names are taken where the topic\'s Claude goes through one, in a topic and in General', async () => {
-    const applied = await recordAppliedModels(async () => {
-      takesAnyClaudeModelName = true;
-      await harness.runCommand('model', 'team-prod');
-      assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, 'team-prod');
-      await harness.asGeneral(() => harness.runCommand('model', 'team/prod'));
-      assert.equal(harness.state.getTopicDefaults().claudeModel, 'team/prod');
-    });
-    assert.deepEqual(applied, ['team-prod']);
-    await harness.state.setClaudeModelForAllTopics(harness.generalKey, null);
+  it('the model page names a model for the next start only when the agent was not started with it, whatever id it reports', async () => {
+    const adapter = getThreadAdapter(harness.key);
+    assert.ok(adapter instanceof ClaudeJsonStreamAdapter);
+    adapter['sessions'].set(keyString, createStreamSessionFixture({ key: harness.key, model: 'default', reportedModel: 'claude-opus-5-5' }));
+    try {
+      await harness.state.setClaudeModelChoice(harness.key, 'default');
+      await harness.runCommand('model');
+      assert.match(harness.replies.at(-1)?.text ?? '', /claude-opus-5-5 — set for this topic/);
+      await harness.state.setClaudeModelChoice(harness.key, 'haiku');
+      await harness.runCommand('model');
+      assert.match(harness.replies.at(-1)?.text ?? '', /claude-opus-5-5 \(haiku from the next start\) — set for this topic/);
+    } finally {
+      adapter['sessions'].delete(keyString);
+      await harness.state.setClaudeModelChoice(harness.key, null);
+    }
   });
 
   it('General\'s own idle agent takes the model for all topics at once; a working one is left alone', async () => {

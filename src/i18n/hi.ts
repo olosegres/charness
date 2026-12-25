@@ -518,7 +518,7 @@ export const hiDict: Record<string, string> = {
   'model.general.runsNow': 'General का एजेंट अभी से इसी पर चल रहा है।',
   'model.general.notSet': '✅ सभी टॉपिक के लिए {program}: तय नहीं। नई बातचीत उसके अपने डिफ़ॉल्ट पर चलेगी, शुरू हो चुकी अपने मॉडल पर रहेगी।',
   'model.general.openCodeInLimits': 'सभी टॉपिक के लिए OpenCode /limits में चुना जाता है।',
-  'model.unknownClaude': '❌ अज्ञात Claude मॉडल: {model}। {valid} चुनें या पूरा मॉडल id लिखें (claude-…)।',
+  'model.unknownClaude': 'मैं इस Claude मॉडल को नहीं जानता। अगर यह टाइपिंग की गलती है, तो दूसरा चुनें: /model',
   'model.current_nextStart': '{current} (अगले स्टार्ट से {next})',
   'model.none_available': '🧠 वर्तमान: {current}\n\nकोई मॉडल उपलब्ध नहीं है। /model <provider/model> से मैन्युअल रूप से सेट करें।',
   'model.invalid_number': '❌ अमान्य संख्या। सूची देखने के लिए /model चलाएँ।',

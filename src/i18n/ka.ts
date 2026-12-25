@@ -518,7 +518,7 @@ export const kaDict: Record<string, string> = {
   'model.general.runsNow': 'General-ის აგენტი უკვე მასზე მუშაობს.',
   'model.general.notSet': '✅ {program} ყველა თემისთვის: არ არის მითითებული. ახალი საუბრები მის საკუთარ ნაგულისხმევზე წავა, დაწყებული თავისაზე დარჩება.',
   'model.general.openCodeInLimits': 'OpenCode ყველა თემისთვის /limits-ში ირჩევა.',
-  'model.unknownClaude': '❌ უცნობი Claude მოდელი: {model}. აირჩიეთ {valid} ან ჩაწერეთ მოდელის სრული id (claude-…).',
+  'model.unknownClaude': 'Claude-ის ასეთ მოდელს არ ვიცნობ. თუ ეს ბეჭდვის შეცდომაა, აირჩიეთ სხვა: /model.',
   'model.current_nextStart': '{current} (შემდეგი გაშვებიდან {next})',
   'model.none_available': '🧠 მიმდინარე: {current}\n\nხელმისაწვდომი მოდელები არ არის. დააყენეთ ხელით: /model <provider/model>.',
   'model.invalid_number': '❌ არასწორი ნომერი. სიის სანახავად გაუშვით /model.',

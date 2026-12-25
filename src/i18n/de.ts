@@ -518,7 +518,7 @@ export const deDict: Record<string, string> = {
   'model.general.runsNow': 'Der Agent in General läuft schon damit.',
   'model.general.notSet': '✅ {program} für alle Topics: nicht gesetzt. Neue Gespräche nutzen den eigenen Standard, begonnene behalten ihr Modell.',
   'model.general.openCodeInLimits': 'OpenCode für alle Topics wird in /limits gewählt.',
-  'model.unknownClaude': '❌ Unbekanntes Claude-Modell: {model}. Wähle {valid} oder gib eine vollständige Modell-ID ein (claude-…).',
+  'model.unknownClaude': 'Ich kenne dieses Claude-Modell nicht. Wenn es ein Tippfehler ist, wähle ein anderes: /model.',
   'model.current_nextStart': '{current} (ab dem nächsten Start {next})',
   'model.none_available': '🧠 Aktuell: {current}\n\nKeine Modelle verfügbar. Setze eines manuell mit /model <provider/model>.',
   'model.invalid_number': '❌ Ungültige Nummer. Führe /model aus, um die Liste zu sehen.',

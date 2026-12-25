@@ -518,7 +518,7 @@ export const zhDict: Record<string, string> = {
   'model.general.runsNow': 'General 中的代理已经在使用它。',
   'model.general.notSet': '✅ 所有话题的 {program}：未设置。新对话使用它自己的默认值，已开始的对话保持原样。',
   'model.general.openCodeInLimits': '所有话题的 OpenCode 在 /limits 中选择。',
-  'model.unknownClaude': '❌ 未知的 Claude 模型：{model}。请选择 {valid}，或输入完整的模型 id（claude-…）。',
+  'model.unknownClaude': '我不认识这个 Claude 模型。如果是打错了，请另选一个：/model',
   'model.current_nextStart': '{current}（下次启动起为 {next}）',
   'model.none_available': '🧠 当前：{current}\n\n没有可用模型。请用 /model <provider/model> 手动指定。',
   'model.invalid_number': '❌ 编号无效。运行 /model 查看列表。',

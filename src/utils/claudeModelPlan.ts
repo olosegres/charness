@@ -1,5 +1,5 @@
 /**
- * @description What the screens and moves that name a Claude model share: which names may be kept for a conversation,
+ * @description What the screens and moves that name a Claude model share: which names the bot knows,
  * and whether a running model is the one a short name stands for.
  */
 
@@ -11,8 +11,8 @@ const claudeModelIdRe = /^[\w.:/-]*claude-[\w.:/@-]+(?:\[1m\])?$/i;
 const bedrockModelArnRe = /^arn:[\w-]+:bedrock:\S+$/i;
 
 /**
- * Whether `model` is a name Claude Code or a cloud provider has for a Claude model. A typo kept for a later start would break every start
- * that reads it; what a gateway calls its models only the topic's setup tells (`claudeModelEndpoint.ts`).
+ * Whether `model` is a name Claude Code or a cloud provider has for a Claude model. Another one may be right too — a gateway names its
+ * models itself —, so it is taken as well, and the answer says that the bot does not know it.
  */
 export function checkIsClaudeModelName(model: string): boolean {
   return claudeModelAliasRe.test(model) || claudeModelIdRe.test(model) || checkIsBedrockModelArn(model);

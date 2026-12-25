@@ -11,7 +11,7 @@
  *   → a Claude model chosen in a topic with no agent is its own, kept over General's pick and `/new`
  *   → a Claude model chosen in General: General's own idle agent takes it at once; a running idle topic keeps its model until it
  *     sleeps; a sleeping one wakes on it, same conversation
- *   → a model name Claude Code does not know: refused, and taken once the user's own Claude settings name a gateway
+ *   → a Claude model the bot does not know: the answer says so, and the topic runs it
  *   → the Claude Code mode chosen in General: a sleeping topic wakes in it, same conversation; a running one keeps its own
  *   → a new topic runs General's model, view and account
  *   → `/login` in a stopped topic that last ran tmux while General's mode is JSON-stream: the bot runs the sign-in itself
@@ -264,21 +264,11 @@ describe('Topics follow General until a person chooses their own value: built ch
     assert.deepEqual(getFlagValues((await ask(threadIds.ownModel)).argv, '--model'), ['haiku']);
   });
 
-  it('a model name Claude Code does not know is refused, and taken once the user\'s own Claude settings name a gateway', async () => {
-    await ownModel.sendAndAwaitReply('/model team-prod', 'Unknown Claude model: team-prod');
-    const settingsFile = path.join(getLayout().instanceHome, '.claude', 'settings.json');
-    const settingsBefore = fs.existsSync(settingsFile) ? fs.readFileSync(settingsFile, 'utf8') : null;
-    const settings: Record<string, unknown> = settingsBefore === null ? {} : JSON.parse(settingsBefore);
-    fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-    fs.writeFileSync(settingsFile, JSON.stringify({ ...settings, env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9/gateway' } }));
-    try {
-      await ownModel.sendAndAwaitReply('/model team-prod', 'Model set to: ');
-      assert.deepEqual(getFlagValues((await ask(threadIds.ownModel)).argv, '--model'), ['team-prod']);
-    } finally {
-      if (settingsBefore === null) fs.rmSync(settingsFile);
-      else fs.writeFileSync(settingsFile, settingsBefore);
-    }
-    await ownModel.sendAndAwaitReply('/model haiku', 'Model set to: ');
+  it('a Claude model the bot does not know: the answer says so, and the topic runs it', async () => {
+    const answer = await ownModel.sendAndAwaitReply('/model team-prod', 'Model set to: team-prod');
+    assert.match(answer.text, /I don't know this Claude model\./);
+    assert.deepEqual(getFlagValues((await ask(threadIds.ownModel)).argv, '--model'), ['team-prod']);
+    await ownModel.sendAndAwaitReply('/model haiku', 'Model set to: haiku');
   });
 
   it('the Claude Code mode chosen in General: a sleeping topic wakes in it, same conversation; a running one keeps its own', async () => {

@@ -518,7 +518,7 @@ export const uzDict: Record<string, string> = {
   'model.general.runsNow': 'General agenti allaqachon shu modelda ishlayapti.',
   'model.general.notSet': '✅ Barcha mavzular uchun {program}: belgilanmagan. Yangi suhbatlar uning o‘z sozlamasida, boshlanganlari o‘zinikida qoladi.',
   'model.general.openCodeInLimits': 'Barcha mavzular uchun OpenCode /limits da tanlanadi.',
-  'model.unknownClaude': '❌ Noma’lum Claude modeli: {model}. {valid} ni tanlang yoki to‘liq model id yozing (claude-…).',
+  'model.unknownClaude': 'Men bunday Claude modelini bilmayman. Agar bu yozuv xatosi bo‘lsa, boshqasini tanlang: /model.',
   'model.current_nextStart': '{current} (keyingi ishga tushishdan {next})',
   'model.none_available': '🧠 Joriy: {current}\n\nMavjud model yo\'q. /model <provider/model> orqali qo\'lda tanlang.',
   'model.invalid_number': '❌ Raqam noto\'g\'ri. Ro\'yxatni ko\'rish uchun /model ni ishga tushiring.',
