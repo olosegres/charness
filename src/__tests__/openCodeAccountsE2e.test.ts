@@ -819,6 +819,10 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const heldSignIn = listAuthLogins().filter((login) => login.account === 'second').at(-1);
     assert.ok(heldSignIn && heldSignIn.method === 'ChatGPT Pro/Plus (headless)', 'the sign-in under way');
 
+    // The bot has seen the store login's models; while the account is removed that login gives no answer about them.
+    await openLimitsBoard(fakeTelegram, driverA, topicA.threadId);
+    const noModelsFile = path.join(path.dirname(getStoreAuthFile()), fakeNoModelsFileName);
+    fs.writeFileSync(noModelsFile, '');
     const promptsOfC = fakeOpenCode.prompts.filter((prompt) => prompt.sessionId === sessionC).length;
     const manage = await openAccounts(driverA);
     await driverA.tapAndAwaitAnswer(manage, 'acct_mgl');
@@ -835,6 +839,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await getCharness().waitFor('the removal confirmed', replyTimeoutMs, () => answer.includes(removedLine) || driverA.listMessages().some((message) => message.text.startsWith(removedLine)));
     const confirmation = answer.includes(removedLine) ? answer : driverA.listMessages().find((message) => message.text.startsWith(removedLine))?.text ?? '';
     assert.ok(confirmation.includes('Topics moved to «openai»: 3.'), confirmation);
+    fs.rmSync(noModelsFile);
 
     await assertOnceSaved(() => {
       for (const topic of [topicA, topicC, topicD]) assert.equal(readAgent(topic.threadId)?.openCodeProfileId, undefined, `${topic.folder} runs on the store login`);

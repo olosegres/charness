@@ -11872,6 +11872,8 @@ interface FallbackMoveOptions {
   ending?: ConversationEnding;
   /** Who the move's Claude account is recorded as set by; `null`: nothing is recorded (the topic follows General onto it). */
   accountSource?: ClaudeProfileOverrideSource | null;
+  /** The OpenCode login the topic leaves is being removed (`OpenCodeAccountMoveOptions.isBusyIgnored`). */
+  isLoginRemoved?: boolean;
 }
 
 /**
@@ -11974,7 +11976,7 @@ async function switchTopicToFallbackEntryNow(
   } else if (to.backend === 'opencode' && !checkIsFallbackMoveAcrossBackends(key, from, to)) {
     if (to.account !== state.getAgent(key)?.openCodeProfileId) {
       // Another login of the conversation: the same session moves onto it now — the turn ended with the limit.
-      const moved = await moveOpenCodeAccount(key, to.account, buildOpenCodeModelLabel(to), { isAfterLimit: true });
+      const moved = await moveOpenCodeAccount(key, to.account, buildOpenCodeModelLabel(to), { isAfterLimit: true, isBusyIgnored: options.isLoginRemoved });
       if (moved.status !== 'moved') return fail(moved.text);
     } else {
       if (!await checkIsOpenCodeTargetOffered(to)) return fail(t('accounts.openCodeProfileUnavailable'));
@@ -12541,9 +12543,10 @@ async function removeNamedOpenCodeLogin(profile: OpenCodeProfile): Promise<{ mov
 /** One topic of {@link removeNamedOpenCodeLogin} onto the store login: the limit move while a usage-limit wait is armed, else a move now. */
 async function moveTopicOffRemovedOpenCodeLogin(key: SessionKey): Promise<boolean> {
   if (getArmedApiRetry(key)?.kind !== 'usageLimit') return (await moveOpenCodeAccount(key, undefined, null, { isBusyIgnored: true })).status === 'moved';
-  const to = await resolveOpenCodeMoveTarget(key, undefined, null);
+  // Nothing to stay on: the store login takes the topic also when it does not answer this minute.
+  const to = await resolveOpenCodeMoveTarget(key, undefined, null, {});
   if (to === null) return false;
-  await switchTopicByOperator(key, to, { isByHand: false });
+  await switchTopicByOperator(key, to, { isLoginRemoved: true });
   // Read off the topic, not the outcome: one whose agent did not start on the store login has left the removed one all the same.
   return state.getAgent(key)?.openCodeProfileId === undefined;
 }
@@ -12695,10 +12698,10 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeMove
  * The outcome tells the screen what to say; the question and the limit move's notice are already posted. A move that breaks off with an
  * internal error is `refused` with its reason, whichever move it was.
  */
-async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry, options: { isByHand?: boolean } = {}): Promise<OperatorSwitchOutcome> {
+async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry, options: { isLoginRemoved?: boolean } = {}): Promise<OperatorSwitchOutcome> {
   try {
     // No person's pick for this topic: nothing is held for it and nothing kept as its choice.
-    if (options.isByHand === false) return await makeOperatorSwitch(key, to);
+    if (options.isLoginRemoved === true) return await makeOperatorSwitch(key, to, { isLoginRemoved: true });
     return await openCodeForAllTopics.runPersonPick(key, async () => {
       const outcome = await makeOperatorSwitch(key, to);
       if (to.backend === 'opencode' && outcome.kind === 'switched') await keepOpenCodeChoice(key);
@@ -12710,7 +12713,7 @@ async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry, op
 }
 
 /** {@link switchTopicByOperator}'s work: the move decided and made. */
-async function makeOperatorSwitch(key: SessionKey, to: FallbackChainEntry): Promise<OperatorSwitchOutcome> {
+async function makeOperatorSwitch(key: SessionKey, to: FallbackChainEntry, { isLoginRemoved }: { isLoginRemoved?: boolean } = {}): Promise<OperatorSwitchOutcome> {
   // The operator's own pick of an account whose API credits were used up is the act that ends that mark (topped up, or
   // trying anyway): a failing request marks it again. An API account keeps the refusal as unconfirmed, so the first turn that
   // goes through still records the renewal.
@@ -12736,7 +12739,7 @@ async function makeOperatorSwitch(key: SessionKey, to: FallbackChainEntry): Prom
   const label = formatBackendSwitchTarget(target);
   switch (route) {
     case 'limitMove': {
-      const moved = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true });
+      const moved = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true, isLoginRemoved });
       if (moved.isFailed) return { kind: 'refused', text: moved.notice };
       if (moved.isAgentDown) return { kind: 'refused', text: buildBackendSwitchNotStartedNotice(target) };
       if (to.backend === 'opencode') return { kind: 'switched', text: t('backendSwitch.switched', { to: label }), label };
@@ -12745,7 +12748,7 @@ async function makeOperatorSwitch(key: SessionKey, to: FallbackChainEntry): Prom
     case 'sameFamily': {
       if (to.backend === 'opencode') {
         if (to.account !== state.getAgent(key)?.openCodeProfileId) {
-          const moved = await moveOpenCodeAccount(key, to.account, buildOpenCodeModelLabel(to));
+          const moved = await moveOpenCodeAccount(key, to.account, buildOpenCodeModelLabel(to), { isBusyIgnored: isLoginRemoved });
           return moved.status === 'refused' ? { kind: 'refused', text: moved.text } : { kind: moved.status === 'moved' ? 'switched' : 'deferred', text: moved.text, label };
         }
         const { isOk, isDeferred, message, setModelError } = await applyModelSelection(key, buildOpenCodeModelLabel(to), { loginId: to.account });
