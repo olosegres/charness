@@ -110,6 +110,16 @@ describe('json-stream adapter — the sub-agent line names the task', () => {
     assert.deepEqual(events, [{ active: false, title: null }]);
   });
 
+  it('an interrupt ends it at once: the CLI stops the sub-agent and may answer with no `result`', () => {
+    const { adapter, events, feed } = createTurn();
+    feed(...getStart(counting));
+    events.length = 0;
+    adapter.sendEscape(key);
+    assert.deepEqual(events, [{ active: false, title: null }]);
+    feed(...getEnd(counting), { type: 'result', subtype: 'error_during_execution', is_error: true });
+    assert.equal(events.length, 1, 'what the CLI still says of it opens no line again');
+  });
+
   it('a sub-agent the turn waits for goes with the process a `/model` pick replaces mid-turn, one word for the line', async () => {
     const { adapter, events, feed } = createTurn();
     replaceProcessByFixture(adapter);
@@ -182,6 +192,16 @@ describe('json-stream adapter — the sub-agent line names the task', () => {
       adapter['pollTailTick'](session);
       adapter['onStdout'](nextSession, getStart(reading).map((frame) => `${JSON.stringify(frame)}\n`).join(''));
       assert.deepEqual(events.slice(1), [{ active: true, title: reading.description }]);
+    });
+
+    it('stay over an interrupt, which stops the turn only', () => {
+      const { adapter, events, feed } = createTurn();
+      feed(...getBackgroundStart(counting, counting));
+      events.length = 0;
+      adapter.sendEscape(key);
+      assert.deepEqual(events, []);
+      feed(turnResult, getBackgroundList());
+      assert.deepEqual(events, [{ active: false, title: null }]);
     });
 
     it('go with it also when the new process does not start', async () => {

@@ -12,7 +12,7 @@
 
 **On Claude the sub-agent line now says what the sub-agent is doing.** It read «🤖 sub-agent: sub-agent»; now it shows the task's name from the start, for example «🤖 sub-agent: Count the files · 0:14», as on OpenCode. When several run at once, it names the one that has run longest, moves on to the next when that one is done, and goes when the last one ends. A sub-agent that works in the background keeps its line after the agent has written to you; before, the line went with the agent's turn and you could not see that anything was still running.
 
-**On Claude the sub-agent line no longer stays and counts on after you changed the model, the effort or the account while a sub-agent was at work.** The change starts the agent's process anew and the sub-agent ends with the old one, but its line went on for up to half an hour, and the next sub-agent took over its time. Now the line goes at once.
+**On Claude the sub-agent line no longer stays and counts on after you changed the model, the effort or the account while a sub-agent was at work.** The change starts the agent's process anew and the sub-agent ends with the old one, but its line went on for up to half an hour, and the next sub-agent took over its time. Now the line goes at once, and so it does when you stop the agent with `/esc`.
 
 **The line of a sub-agent that works for over half an hour no longer starts again from 0:00.** The bot takes a line away after 30 minutes, in case its sub-agent is long gone. If the sub-agent is still at work, its next step brings the line back, and now it counts on from the real start.
 

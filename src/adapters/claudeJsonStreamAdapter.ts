@@ -1872,6 +1872,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
     session.outstandingToolUseIds.clear();
     this.endTurnThinking(session);
+    // The interrupt stops the turn's own sub-agents too (measured on 2.1.358); one in the background works on.
+    this.endTurnSubagents(session);
     // When the CLI DOES emit a terminal `result{is_error}` for this abort, it
     // carries no text → `claudeStreamJson` labels it the literal `'API error'`.
     // Arm the one-shot so `handleTurnEnd` swallows it instead of relaying a bogus

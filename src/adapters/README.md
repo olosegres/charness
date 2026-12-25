@@ -94,7 +94,8 @@ Newline-delimited JSON, one object per line, parsed in
   starts: `tool_use_id` of its `Agent` call and its `description`; each of its own
   frames repeats them (`parent_tool_use_id`, `task_description`; measured on
   2.1.358). The sub-agent line takes its name from them and loses the sub-agent on
-  the `task_notification` with that `tool_use_id`, at the latest at the turn's end.
+  the `task_notification` with that `tool_use_id`, at the latest at the turn's end
+  or at an interrupt, which stops it with the turn (measured on 2.1.358).
   One in the background (`is_backgrounded:true`; its `task_id` came on the
   `background_tasks_changed` list right before) works on after the `result`, so it
   keeps the line until its notification or until it is off that list. A re-spawn
