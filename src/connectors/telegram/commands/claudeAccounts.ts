@@ -217,7 +217,7 @@ export interface ClaudeAccountsPorts
    * `autoswitch on|off` verb and the old `acct_autosw_*` buttons write it through here.
    */
   applyAutoSwitch: (key: SessionKey, isGeneral: boolean, enabled: boolean) => Promise<string>;
-  /** «↩ Account for all topics» in an OpenCode topic: it takes General's account and model again. */
+  /** «As in General» in an OpenCode topic: it takes General's account and model again. */
   followGeneralOpenCode: (key: SessionKey) => Promise<void>;
   /** `~/.claude`, where the default login lives; injectable so a test signs out a temp directory, never the real one. */
   getHomeClaudeDir?: () => string;

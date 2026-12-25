@@ -630,7 +630,7 @@ model is unknown) and the ✓ come from the `getTopicRun` port — the backend f
 the ✓ sits on the account the Claude session RUNS on (which is not the pick while a switch is deferred), on the OpenCode account while OpenCode runs, and with
 no agent on the pick the next start takes. General keeps its own header and the ✓ on the instance default,
 and names and ✓-marks OpenCode's account for all topics (`generalOpenCodeName`; chosen in `/limits`, so a typed OpenCode pick there only says so). A topic with
-an OpenCode choice of its own also has `acct_followoc` («↩ Account for all topics (…)», the `followGeneralOpenCode` port).
+an OpenCode choice of its own also has `acct_followoc` («As in General (…)», the `followGeneralOpenCode` port).
 
 **An OpenCode account's tap** (`handleOpenCodeTap`, D17): General opens its own screen; a named login without its sign-in starts it; an unbound topic
 is told to bind a folder; a topic that runs OpenCode on the same provider elsewhere moves the conversation onto it through `pickOpenCodeProfile`
