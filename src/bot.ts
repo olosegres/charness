@@ -3116,7 +3116,7 @@ async function announceUsageLimitOrSwitch(
   const endDecision = limitWaitDecisions.begin(keyToString(key), initialWait, episodeId);
   try {
     let wait = initialWait;
-    let plan: Awaited<ReturnType<typeof planFallbackSwitch>> = { action: 'none', from: null, earliest: null };
+    let plan: LimitSwitchPlan = { action: 'none', from: null, earliest: null };
     try {
       plan = await planFallbackSwitch(key, cls, episodeId);
     } catch (e) {
@@ -3128,7 +3128,10 @@ async function announceUsageLimitOrSwitch(
         console.warn(`[fallback] ${keyToString(key)}: the auto-switch to ${formatFallbackEntryById(to)} failed:`, e instanceof Error ? e.message : e);
         return { isSwitched: false };
       });
-      if (outcome.isSwitched) return;
+      if (outcome.isSwitched) {
+        if (plan.isPersonPick) await keepOpenCodeChoice(key);
+        return;
+      }
     }
     if (!checkIsLimitWaitStanding(initialWait, getLimitEpisode(key))) {
       console.log(`[fallback] ${keyToString(key)}: the limit wait is gone (cancelled, or replaced by another) — nothing to announce`);
@@ -3198,7 +3201,7 @@ async function handleBalanceExhausted(key: SessionKey, cls: AgentApiErrorClass):
   balanceExhaustedNoticedThreads.add(k);
   topicIndicator.requestRefresh(key);
   const episodeId = Date.now();
-  let plan: Awaited<ReturnType<typeof planFallbackSwitch>> = { action: 'none', from: position, earliest: null };
+  let plan: LimitSwitchPlan = { action: 'none', from: position, earliest: null };
   try {
     plan = await planFallbackSwitch(key, cls, episodeId);
   } catch (e) {
@@ -3219,6 +3222,7 @@ async function handleBalanceExhausted(key: SessionKey, cls: AgentApiErrorClass):
     } finally {
       ending?.release();
     }
+    if (outcome.isSwitched && plan.isPersonPick) await keepOpenCodeChoice(key);
     // The notice is already in the topic; an open request still hears that the work stopped.
     if (!outcome.isSwitched) await announceLimitWait(key, stopped, texts, false);
     return;
@@ -11641,7 +11645,7 @@ function notePersonActivity(key: SessionKey): void {
  * account free its wait, like a topic's, ends at the EARLIEST reset of those accounts (`earliest`) and the retry kick moves it there;
  * the offer's buttons are Telegram's. With auto-switch OFF, or on OpenCode, such a conversation waits for its own reset.
  */
-async function planFallbackSwitch(key: SessionKey, cls: AgentApiErrorClass, episodeId: number): Promise<FallbackSwitchPlan & { from: FallbackChainEntry | null; earliest: LimitWaitTarget | null }> {
+async function planFallbackSwitch(key: SessionKey, cls: AgentApiErrorClass, episodeId: number): Promise<LimitSwitchPlan> {
   const from = getTopicFallbackPosition(key);
   const isTelegram = checkIsTelegramKey(key);
   if (from === null || !checkIsLimitSwitchPossible(isTelegram, from)) return { action: 'none', from, earliest: null };
@@ -11656,11 +11660,14 @@ async function planFallbackSwitch(key: SessionKey, cls: AgentApiErrorClass, epis
     const plan = await planFallbackSwitchFrom(key, cls, episodeId, from, isTelegram, waitingPick ?? owedPick);
     isWaitingPickChosen = waitingPick !== undefined && plan.action === 'auto' && checkIsSameFallbackEntry(plan.to, waitingPick);
     if (plan.action === 'auto') state.deleteOpenCodeOwed(key);
-    return plan;
+    return { ...plan, isPersonPick: isWaitingPickChosen };
   } finally {
     if (waitingPick !== undefined && !isWaitingPickChosen) await announceOpenCodeMoveCancelled(key, waitingPick);
   }
 }
+
+/** What {@link planFallbackSwitch} decided. `isPersonPick`: the move is the one a person picked while the agent worked. */
+type LimitSwitchPlan = FallbackSwitchPlan & { from: FallbackChainEntry | null; earliest: LimitWaitTarget | null; isPersonPick?: boolean };
 
 /** {@link planFallbackSwitch} past its claim of the waiting pick: mark the limited rung, read fresh figures, decide. */
 async function planFallbackSwitchFrom(

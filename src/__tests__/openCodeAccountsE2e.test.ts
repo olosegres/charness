@@ -16,7 +16,7 @@
  *      a move back to the store login now; `/esc` drops a waiting move; a move that breaks off with an internal error — from
  *      `/accounts`, from a login's model page on `/limits`, and one that waited for the turn's end — is told as failed, with the reason;
  *   7. a waiting move whose turn ends in a usage limit with auto switch ON and another rung in the list: ONE move, onto the operator's
- *      pick, ONE notice;
+ *      pick, ONE notice, and the pick is the topic's own choice;
  *   8. `/limits`: a named login's row → its model page → a pick moves the topic onto it (same session); a signed-out login's 🔑 row starts
  *      its sign-in (📟 device code); a tap from an older drawing of the board, and one of the old format, are refused; the ChatGPT
  *      usage entries of the named logins, one blank line apart — also of a login whose models cannot be read;
@@ -166,6 +166,11 @@ function getTopicKey(threadId: number): string {
 
 function readAgent(threadId: number): NonNullable<PersistedState['agents']>[string] | undefined {
   return readPersistedState(getLayout()).agents?.[getTopicKey(threadId)];
+}
+
+/** What a person chose in the topic. */
+function readChoices(threadId: number): NonNullable<PersistedState['topicChoices']>[string] | undefined {
+  return readPersistedState(getLayout()).topicChoices?.[getTopicKey(threadId)];
 }
 
 /** OpenCode's own sign-in store of the instance. */
@@ -607,6 +612,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     assert.equal(readAgent(topicA.threadId)?.openCodeProfileId, 'second', 'one move: it stays on the pick');
     assert.equal(driverA.listMessages().filter((message) => message.text === cancelLine).length, cancelLinesBefore, 'the pick is not called off');
     endTurn(sessionA, 'LIMIT-1');
+    await assertOnceSaved(() => assert.deepEqual(readChoices(topicA.threadId)?.openCode, { account: 'second', model: `openai/${gptMini}` }, 'the pick is the topic\'s own choice: General no longer moves it'));
   });
 
   it('/limits: a named login\'s row → its model page → a pick moves the topic onto it (same session); a signed-out login\'s 🔑 row starts its sign-in (📟 device code); a tap from an older drawing is refused', async () => {
