@@ -19,7 +19,7 @@ import type { InboundCommand } from '../../../platform/inbound';
 import type { ClaudeConfigDirApplyResult } from '../../../adapters/claudeConfigDir';
 import { appendLimitsListNote, type ClaudeLoginProfile } from '../../../agentLogin/agentLogin';
 import { getRunningModelOfAccount, listOpenCodeModelsOfProvider, parseOpenCodeModelLabel, type FallbackChainEntry } from '../../../utils/fallbackChain';
-import { formatOpenCodeChoiceName } from '../../../utils/openCodeChoiceName';
+import { formatOpenCodeChoiceName, getOpenCodeChoiceRung } from '../../../utils/openCodeChoiceName';
 import type { BackendFamily } from '../../../utils/backendSwitchPlan';
 import {
   createOpenCodeProfile,
@@ -568,17 +568,9 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     return counts;
   }
 
-  /** General's OpenCode account and model for all topics, as the account and provider they are of; `null` for none. */
-  function getGeneralOpenCodeTarget(): { providerId: string; modelId: string; account?: string } | null {
-    const choice = getState().getTopicDefaults().openCode;
-    const parsed = choice?.model === undefined ? null : parseOpenCodeModelLabel(choice.model);
-    return parsed === null || choice === undefined ? null : { ...parsed, ...(choice.account === undefined ? {} : { account: choice.account }) };
-  }
-
   /** The OpenCode accounts as the screen shows them: the ✓ (where the topic runs; in General the one for all topics), the topics on each, the usage under it. */
   function buildOpenCodeScreenAccounts(key: SessionKey, isGeneral: boolean, accounts: readonly OpenCodeAccount[]): OpenCodeScreenAccount[] {
-    const generalTarget = getGeneralOpenCodeTarget();
-    const rung: FallbackChainEntry | null = !isGeneral ? getTopicRun(key).rung : generalTarget === null ? null : { backend: 'opencode', ...generalTarget };
+    const rung = isGeneral ? getOpenCodeChoiceRung(getState().getTopicDefaults().openCode) : getTopicRun(key).rung;
     const topicCounts = countOpenCodeTopics();
     return accounts.map((account) => {
       const accountId = account.id === openCodeStoreAccountId ? undefined : account.id;
@@ -639,7 +631,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
   function getFollowOpenCodeName(key: SessionKey, isGeneral: boolean): string | null {
     const choice = getState().getTopicDefaults().openCode;
     if (isGeneral || choice === undefined || getTopicRun(key).family !== 'opencode' || getState().getTopicChoices(key).openCode === undefined) return null;
-    const target = getGeneralOpenCodeTarget();
+    const target = getOpenCodeChoiceRung(choice);
     return target === null ? null : getOpenCodeAccountName(getState().getOpenCodeDefaultLabels(), { provider: target.providerId, account: target.account });
   }
 

@@ -27,7 +27,6 @@ import {
   buildOpenCodeModelLabel,
   getRunningModelOfAccount,
   listOpenCodeModelsOfAccount,
-  parseOpenCodeModelLabel,
   type FallbackChainEntry,
   type FallbackDetection,
 } from '../../../utils/fallbackChain';
@@ -39,7 +38,7 @@ import { refreshUsageWithinBudget } from '../../../utils/usageRefreshBudget';
 import { buildMessageSnapshotKey, createDrawingRevisions, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackToast';
 import { buildOpenCodeProviderPage, buildProviderModelPage, decideProviderTap, handleModelPick, handleProviderTap, type ProviderModelPage } from './modelPage';
-import { formatOpenCodeChoiceName } from '../../../utils/openCodeChoiceName';
+import { formatOpenCodeChoiceName, getOpenCodeChoiceRung } from '../../../utils/openCodeChoiceName';
 import type { OpenCodeChoice } from '../../../topicChoices';
 import { resolveDataDir } from '../../../state';
 import type { BotCore } from './botCore';
@@ -188,14 +187,6 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     return isGeneral ? { backend: 'claude', profile: getState().getClaudeProfileGlobalDefault(), model: null } : getTopicPosition(key);
   }
 
-  /** General's OpenCode account and model for all topics as a rung; `null` for none. */
-  function getGeneralOpenCodeRung(): FallbackChainEntry | null {
-    const choice = getState().getTopicDefaults().openCode;
-    const parsed = choice?.model === undefined ? null : parseOpenCodeModelLabel(choice.model);
-    if (choice === undefined || parsed === null) return null;
-    return { backend: 'opencode', ...parsed, ...(choice.account === undefined ? {} : { account: choice.account }) };
-  }
-
   /** ` (as in General)` after a topic's setting that follows General; nothing for its own value and in General. */
   function formatSourceSuffix(setting: LimitSettingValue, isGeneral: boolean): string {
     return !isGeneral && setting.override === undefined ? ` (${t('limits.sourceGeneral')})` : '';
@@ -224,7 +215,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     const rows = buildLimitsBoardRows({
       detection,
       current: getCurrentRung(key, isGeneral),
-      ...(isGeneral ? { generalOpenCode: getGeneralOpenCodeRung() } : {}),
+      ...(isGeneral ? { generalOpenCode: getOpenCodeChoiceRung(getState().getTopicDefaults().openCode) } : {}),
       words: getProgramWords(),
       getOpenCodeAccountLabel: readOpenCodeAccountLabel,
       getOpenCodeProviderName: getOpenCodeProviderNameOf,
@@ -280,7 +271,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
   /** The model page of a row, in the message the board sits in: the shared page builder, the snapshot its buttons index. */
   async function showModelPage(key: SessionKey, messageId: number, row: BoardRowRef, models: string[], page: number): Promise<void> {
     const isForAllTopics = checkIsGeneral(key) && row.kind === 'opencode';
-    const rung = isForAllTopics ? getGeneralOpenCodeRung() : getTopicPosition(key);
+    const rung = isForAllTopics ? getOpenCodeChoiceRung(getState().getTopicDefaults().openCode) : getTopicPosition(key);
     const callbacks = {
       buildPage: buildPageCallback,
       buildPick: buildModelPickCallback,
@@ -350,7 +341,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     const target = { providerId: row.id, account: row.account };
     const isSignedOut = row.account !== undefined && detection.openCodeAccounts?.find(({ id }) => id === row.account)?.isSignedIn !== true;
     const models = isSignedOut ? [] : listOpenCodeModelsOfAccount(detection, target);
-    const decision = decideProviderTap({ models, isHere: getRunningModelOfAccount(getGeneralOpenCodeRung(), row.id, row.account) !== null });
+    const decision = decideProviderTap({ models, isHere: getRunningModelOfAccount(getOpenCodeChoiceRung(getState().getTopicDefaults().openCode), row.id, row.account) !== null });
     if (decision === 'stale') { await answerStale(ctx, key, messageId, true); return; }
     if (decision === 'switchNow') { await pickOpenCodeForAll(ctx, key, messageId, row, models[0]); return; }
     await answerCallbackQuerySafely(ctx);
