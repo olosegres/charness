@@ -900,6 +900,7 @@ export const frDict: Record<string, string> = {
     '⚠️ state.json était corrompu ; liens réinitialisés. Relancez /bind si nécessaire.',
 
   'cb.access_denied': 'Accès refusé',
+  'cb.messageTooOldToast': 'Ce message est trop ancien — rouvrez l’écran.',
   'cb.bind_only_topical': '/bind ne fonctionne que dans les fils thématiques',
   'cb.bind_picker_used': 'Cette sélection a déjà été utilisée.',
   'cb.binding_to': 'Liaison à {subdir}…',

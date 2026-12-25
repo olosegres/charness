@@ -900,6 +900,7 @@ export const deDict: Record<string, string> = {
     '⚠️ state.json war beschädigt; Verknüpfungen zurückgesetzt. Führe /bind erneut aus, wo nötig.',
 
   'cb.access_denied': 'Zugriff verweigert',
+  'cb.messageTooOldToast': 'Diese Nachricht ist zu alt — öffne den Bildschirm neu.',
   'cb.bind_only_topical': '/bind funktioniert nur in thematischen Threads',
   'cb.bind_picker_used': 'Diese Auswahl wurde bereits verwendet.',
   'cb.binding_to': 'Verknüpfe mit {subdir}…',

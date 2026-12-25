@@ -900,6 +900,7 @@ export const ptDict: Record<string, string> = {
     '⚠️ O state.json estava corrompido; vínculos reiniciados. Executa /bind onde for necessário.',
 
   'cb.access_denied': 'Acesso negado',
+  'cb.messageTooOldToast': 'Esta mensagem é antiga demais — abra a tela de novo.',
   'cb.bind_only_topical': '/bind só funciona em tópicos temáticos',
   'cb.bind_picker_used': 'Esta seleção já foi usada.',
   'cb.binding_to': 'A vincular a {subdir}…',

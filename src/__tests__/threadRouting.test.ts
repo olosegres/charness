@@ -450,6 +450,16 @@ test('both: the served group resolves to a group key (chatId = group id)', () =>
   assert.equal(checkIsDmThreadKey(key!, OWNER_USER_ID, true), false);
 });
 
+test('a tap whose update does not name its topic resolves to no conversation — never to General or the private chat\'s main thread', () => {
+  // Telegram's stand-in for a message it no longer hands over carries the chat and the message id only.
+  const callbackQueryMessage = { message_thread_id: undefined, is_topic_message: undefined };
+  assert.equal(resolveThreadKeyForMode({ chat: servedGroupChat, callbackQueryMessage, isTopicUnknown: true }, bothRouting), null);
+  assert.equal(resolveThreadKeyForMode({ chat: ownerDmPrivateChat, callbackQueryMessage, isTopicUnknown: true }, bothRouting), null);
+  // The same fields on a message Telegram does hand over are General's: there the missing topic says so.
+  assert.deepEqual(resolveThreadKeyForMode({ chat: servedGroupChat, callbackQueryMessage, isTopicUnknown: false }, bothRouting), makeTelegramKey(ALLOWED, GENERAL_THREAD_ID));
+  assert.deepEqual(resolveThreadKeyForMode({ chat: ownerDmPrivateChat, callbackQueryMessage, isTopicUnknown: false }, bothRouting), makeTelegramKey(OWNER_USER_ID, DM_GENERAL_THREAD_ID));
+});
+
 test('both: a foreign private chat is dropped (owner gating) — never a group key', () => {
   // A non-owner DM: the owner-DM resolver rejects it (id mismatch) and the group
   // resolver rejects it (not a supergroup) → null. No leak onto either surface.

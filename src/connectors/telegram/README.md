@@ -45,6 +45,10 @@ a lane command ends no pending input step (`handleRoutedCommandMessage` skips `e
 overtake the update that is the step's answer — a pasted key, a folder name —, and ending the step first would send
 that answer to the agent as a prompt. Prompts, captions and callback queries stay in the normal queue.
 
+A tap on a message Telegram no longer hands over (`InaccessibleMessage`: `date` 0, chat and message id only) does not name its topic
+(`updateLocation.ts`, `messageOfUnknownTopic`). A missing thread id means General everywhere else, so such a tap never reaches a handler:
+a middleware in `bot.ts` answers it with a toast (`cb.messageTooOldToast`), and `getThreadKey` resolves it to no conversation.
+
 ## Output transport (`output/`)
 
 Chosen once at boot by `CHAT_MODE` — an internal detail of this connector, not the platform seam.

@@ -84,6 +84,11 @@ export interface RouteInput {
   message?: RouteMessage | undefined;
   /** From `ctx.callbackQuery?.message` (inline-button presses). */
   callbackQueryMessage?: RouteMessage | undefined;
+  /**
+   * The update does not say which topic it is in (a tap on a message Telegram no longer hands over). Its missing thread id then means
+   * «unknown», not General, so it resolves to no conversation.
+   */
+  isTopicUnknown?: boolean;
 }
 
 /**
@@ -227,13 +232,15 @@ export function getOwnPrivateChatKey(input: OwnPrivateChatInput): SessionKey | n
  * supergroup), so trying both in `both` is unambiguous — an update matches at
  * most one. The owner-DM resolver runs first when the DM surface is live
  * (skipped when inert); the group resolver runs unless we are DM-only. A
- * non-matching surface returns `null` → drop. The single composition behind
+ * non-matching surface returns `null` → drop, and so does an update whose topic
+ * is unknown. The single composition behind
  * `bot.ts:getThreadKey`, kept pure here so it is unit-testable.
  */
 export function resolveThreadKeyForMode(
   input: RouteInput,
   routing: SurfaceRouting,
 ): SessionKey | null {
+  if (input.isTopicUnknown) return null;
   if (routing.isDmSurfaceActive) {
     const dmKey = resolveDmThreadKey(input, routing.ownerUserId);
     if (dmKey) return dmKey;

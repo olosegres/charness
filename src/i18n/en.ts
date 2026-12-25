@@ -911,6 +911,7 @@ export const enDict: Record<string, string> = {
     '⚠️ state.json was corrupted; bindings reset. Re-run /bind where needed.',
 
   'cb.access_denied': 'Access denied',
+  'cb.messageTooOldToast': 'This message is too old — open the screen again.',
   'cb.bind_only_topical': '/bind only works in topical threads',
   'cb.bind_picker_used': 'This picker was already used.',
   'cb.binding_to': 'Binding to {subdir}…',

@@ -88,8 +88,17 @@ export class TopicDriver {
 
   /** @description The operator (or `from`) taps `callbackData` on `message` and waits for the callback to be answered. */
   async tapAndAwaitAnswer(message: FakeTelegramMessage, callbackData: string, from?: TelegramUser): Promise<string> {
+    return this.awaitTapAnswer(callbackData, () => this.fakeTelegram.pushCallback(message.message_id, callbackData, from));
+  }
+
+  /** @description The same tap on a message Telegram no longer hands over: the bot is not told which topic it is in. */
+  async tapInaccessibleAndAwaitAnswer(message: FakeTelegramMessage, callbackData: string): Promise<string> {
+    return this.awaitTapAnswer(callbackData, () => this.fakeTelegram.pushCallbackOnInaccessibleMessage(message.message_id, callbackData));
+  }
+
+  private async awaitTapAnswer(callbackData: string, tap: () => void): Promise<string> {
     const answersBefore = this.fakeTelegram.callbackAnswers.length;
-    this.fakeTelegram.pushCallback(message.message_id, callbackData, from);
+    tap();
     await this.getCharness().waitFor(`the tap on ${callbackData} to be answered`, this.replyTimeoutMs, () => this.fakeTelegram.callbackAnswers.length > answersBefore);
     return this.fakeTelegram.callbackAnswers[answersBefore];
   }

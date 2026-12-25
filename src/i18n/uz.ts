@@ -900,6 +900,7 @@ export const uzDict: Record<string, string> = {
     '⚠️ state.json buzilgan edi; bog‘lanishlar qayta o‘rnatildi. Kerak bo‘lsa /buy ni qayta ishga tushiring.',
 
   'cb.access_denied': 'Kirish rad etildi',
+  'cb.messageTooOldToast': 'Bu xabar juda eski — ekranni qayta oching.',
   'cb.bind_only_topical': '/bind faqat mavzu mavzularida ishlaydi',
   'cb.bind_picker_used': 'Bu tanlov allaqachon ishlatilgan.',
   'cb.binding_to': '{subdir} ga bog‘lanmoqda…',

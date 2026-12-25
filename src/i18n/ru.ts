@@ -903,6 +903,7 @@ export const ruDict: Record<string, string> = {
     '⚠️ state.json был повреждён, привязки пересозданы. Повтори /bind где нужно.',
 
   'cb.access_denied': 'Доступ запрещён',
+  'cb.messageTooOldToast': 'Это сообщение слишком старое — откройте экран заново.',
   'cb.bind_only_topical': '/bind работает только в тематических тредах',
   'cb.bind_picker_used': 'Этот список уже использован.',
   'cb.binding_to': 'Привязываю к {subdir}…',

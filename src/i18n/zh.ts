@@ -900,6 +900,7 @@ export const zhDict: Record<string, string> = {
     '⚠️ state.json 已损坏；绑定已重置。在需要的地方重新运行 /bind。',
 
   'cb.access_denied': '访问被拒绝',
+  'cb.messageTooOldToast': '这条消息太旧了 —— 请重新打开此界面。',
   'cb.bind_only_topical': '/bind 仅在主题话题中有效',
   'cb.bind_picker_used': '此选择已被使用。',
   'cb.binding_to': '正在绑定到 {subdir}…',

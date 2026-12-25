@@ -614,13 +614,30 @@ export class FakeTelegram {
 
   /** @description `from` (the operator by default) taps the button carrying `callbackData` on the bot's message `messageId`. */
   pushCallback(messageId: number, callbackData: string, from: TelegramUser = this.options.operator): void {
+    this.pushTap(getWireMessage(this.getTappedMessage(messageId)), callbackData, from);
+  }
+
+  /**
+   * @description The same tap on a message Telegram no longer hands over (`InaccessibleMessage`): the update names its chat and id with
+   * `date` 0, and not its topic, whatever topic the message is in.
+   */
+  pushCallbackOnInaccessibleMessage(messageId: number, callbackData: string, from: TelegramUser = this.options.operator): void {
+    const { chat, message_id } = getWireMessage(this.getTappedMessage(messageId));
+    this.pushTap({ chat, message_id, date: 0 }, callbackData, from);
+  }
+
+  private getTappedMessage(messageId: number): FakeTelegramMessage {
     const message = this.messages.get(messageId);
     if (!message) throw new Error(`no message ${messageId} to tap a button on`);
+    return message;
+  }
+
+  private pushTap(message: object, callbackData: string, from: TelegramUser): void {
     this.pushUpdate({
       callback_query: {
         id: (this.nextCallbackQueryId++).toString(),
         from,
-        message: getWireMessage(message),
+        message,
         chat_instance: 'fake-chat-instance',
         data: callbackData,
       },

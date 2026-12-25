@@ -900,6 +900,7 @@ export const esDict: Record<string, string> = {
     '⚠️ state.json estaba corrupto; vínculos reiniciados. Vuelve a ejecutar /bind donde haga falta.',
 
   'cb.access_denied': 'Acceso denegado',
+  'cb.messageTooOldToast': 'Este mensaje es demasiado antiguo — abre la pantalla de nuevo.',
   'cb.bind_only_topical': '/bind solo funciona en hilos temáticos',
   'cb.bind_picker_used': 'Esta selección ya se usó.',
   'cb.binding_to': 'Vinculando a {subdir}…',

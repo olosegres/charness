@@ -905,6 +905,7 @@ export const ukDict: Record<string, string> = {
     '⚠️ state.json був пошкоджений; прив\'язки скинуто. Повтори /bind де потрібно.',
 
   'cb.access_denied': 'Доступ заборонено',
+  'cb.messageTooOldToast': 'Це повідомлення надто старе — відкрийте екран знову.',
   'cb.bind_only_topical': '/bind працює лише в тематичних тредах',
   'cb.bind_picker_used': 'Цей список уже використано.',
   'cb.binding_to': 'Прив\'язую до {subdir}…',

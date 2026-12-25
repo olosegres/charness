@@ -900,6 +900,7 @@ export const hiDict: Record<string, string> = {
     '⚠️ state.json दूषित था; बाइंडिंग रीसेट की गई। आवश्यकतानुसार /bind पुनः चलाएँ।',
 
   'cb.access_denied': 'पहुँच अस्वीकृत',
+  'cb.messageTooOldToast': 'यह संदेश बहुत पुराना है — स्क्रीन फिर से खोलें।',
   'cb.bind_only_topical': '/bind केवल विषय-वस्तु थ्रेड्स में काम करता है',
   'cb.bind_picker_used': 'यह चयन पहले ही उपयोग हो चुका है।',
   'cb.binding_to': '{subdir} से बाइंड हो रहा है…',

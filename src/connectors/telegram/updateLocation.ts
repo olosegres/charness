@@ -32,7 +32,8 @@ function getMessageLocation(message: PlacedMessage): UpdateLocation {
 
 /**
  * @description The one walk over the update types that says where an update happened: the dispatcher queues by it
- * (`updateDispatcher.ts`), the topic isolation gates by it (`topicIsolationGate.ts`). `null` for an update with no chat (an inline
+ * (`updateDispatcher.ts`), the topic isolation gates by it (`topicIsolationGate.ts`), the routing reads from it that a tap's topic is
+ * unknown (`bot.ts` `checkIsTopicUnknown`). `null` for an update with no chat (an inline
  * query, a poll, a tap on an inline-mode message).
  */
 export function getUpdateLocation(update: Update): UpdateLocation | null {

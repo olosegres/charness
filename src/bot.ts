@@ -253,6 +253,7 @@ import {
 } from './platform/connectorSet';
 import { installTelegramCallGuard } from './connectors/telegram/telegramCallGuard';
 import { createTopicIsolationGate } from './connectors/telegram/topicIsolationGate';
+import { getUpdateLocation } from './connectors/telegram/updateLocation';
 import { checkIsTopicActive, describeTopicIsolation, getMessageTopicId } from './utils/topicIsolation';
 import { generalTopicName, getTopicNameOrFolder } from './utils/topicLabel';
 import { createBotApiHttpAgent, createBotApiHttpsAgent, wireBotApiClient } from './connectors/telegram/botApiConnection';
@@ -1273,6 +1274,16 @@ bot.use(async (ctx, next) => {
     console.warn('[topic-name] noting the creation name of a topic failed:', e instanceof Error ? e.message : e);
   }
   return next();
+});
+
+// A tap on a message Telegram no longer hands over does not say which topic it is in: the person is told so here, before any handler, or
+// the button would act on General (or be refused as «Access denied»). Only in a chat the bot serves; elsewhere the gates answer as always.
+bot.use(async (ctx, next) => {
+  if (!ctx.callbackQuery || !checkIsTopicUnknown(ctx) || !checkIsServedChat(ctx)) return next();
+  console.warn(`[callback] refused a tap on message ${getCallbackMessageId(ctx)}: Telegram no longer hands it over, so its topic is unknown`);
+  await ctx.answerCbQuery(t('cb.messageTooOldToast')).catch((e) => {
+    console.warn('[callback] answering a refused tap failed:', e instanceof Error ? e.message : e);
+  });
 });
 
 // Default-deny for talkers on buttons: a person an admin let talk to the agent here may tap only the agent's own question
@@ -4000,8 +4011,19 @@ function getThreadKey(ctx: Context): SessionKey | null {
           is_topic_message: 'is_topic_message' in cbMsg ? cbMsg.is_topic_message : undefined,
         }
       : undefined,
+    isTopicUnknown: checkIsTopicUnknown(ctx),
   };
   return getThreadKeyForRoute(routeInput);
+}
+
+/** @description Whether the update names a message but not its topic: a tap on a message Telegram no longer hands over. */
+function checkIsTopicUnknown(ctx: Context): boolean {
+  return getUpdateLocation(ctx.update)?.kind === 'messageOfUnknownTopic';
+}
+
+/** @description Whether the update comes from a chat the bot serves, whatever its topic. */
+function checkIsServedChat(ctx: Context): boolean {
+  return getThreadKeyForRoute({ chat: getRouteChat(ctx) }) !== null;
 }
 
 /** @description The thread key of a route, under the instance's surface settings — for a `ctx` and for a raw update alike. */

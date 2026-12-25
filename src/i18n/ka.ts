@@ -900,6 +900,7 @@ export const kaDict: Record<string, string> = {
     '⚠️ state.json დაზიანებული იყო; კავშირები გადატვირთულია. სადცა საჭიროა ხელახლა გაუშვით /bind.',
 
   'cb.access_denied': 'წვდომა უარყოფილია',
+  'cb.messageTooOldToast': 'ეს შეტყობინება ძალიან ძველია — გახსენით ეკრანი თავიდან.',
   'cb.bind_only_topical': '/bind მუშაობს მხოლოდ თემატურ თემებში',
   'cb.bind_picker_used': 'ეს არჩევანი უკვე გამოყენებულია.',
   'cb.binding_to': 'დაკავშირება {subdir}-თან…',

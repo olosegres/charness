@@ -9,6 +9,8 @@
  *   → `/claude` in General: the agent starts in the root folder, the pinned status line lands in General and stays, and General's
  *     folder, agent and conversation are stored (V3, V4)
  *   → a message is answered in General (V3); `/bind` in General names its root folder
+ *   → taps on a message of «Deploy» Telegram no longer hands over (its update names no topic) are refused with a toast of their own:
+ *     General's folder, agent and conversation stay, also while its agent has a question open and in the private chat
  *   → the agent asks: the question is pinned in General; left open it is set aside, the agent's reply to it lands in General, and a
  *     tap answers and unpins it (V6)
  *   → `/claude_mode`, `/new` and `/sessions` work in General (V8)
@@ -66,6 +68,7 @@ import {
   getFakeClaudeTranscriptPath,
   type FakeClaudePrompt,
 } from './jiraE2e/fakeClaudeContract';
+import { bindCreateFolderCallback } from '../connectors/telegram/bindPicker';
 import { enDict } from '../i18n/en';
 import { rootSubdir } from '../validation';
 import { threadContextNeighboursLine } from '../threadContextPreamble';
@@ -81,6 +84,8 @@ const deployBase = 'Deploy';
 const rootLabel = 'work (root)';
 const generalKey = `${group.id}:${generalTopicThreadId}`;
 const noAgentText = enDict['thread.no_agent_with_binding'].replace('{subdir}', rootLabel);
+
+const tooOldToast = enDict['cb.messageTooOldToast'];
 
 const openCodeVersion = '1.17.11';
 const openCodeModels = ['example/model-one'];
@@ -181,6 +186,13 @@ function forgetGeneral(persisted: PersistedState): void {
 
 function assertNothingElsewhere(): void {
   assert.deepEqual(deploy.listMessages().filter((message) => message.message_id > lastDeployMessageId), [], 'nothing of General\'s reached another topic');
+}
+
+/** The project topic's newest message: the one the taps «from another topic» sit on. */
+function getLastDeployMessage(): FakeTelegramMessage {
+  const message = deploy.listMessages().find((candidate) => candidate.message_id === lastDeployMessageId);
+  if (!message) throw new Error('the project topic has no message yet');
+  return message;
 }
 
 /** `/sessions` in General; resolves the list, the seeded conversation on it. */
@@ -333,6 +345,19 @@ describe('General talks to an agent in the root folder, end to end: built charne
     assertNothingElsewhere();
   });
 
+  it('taps on another topic\'s message that Telegram no longer hands over are refused: General keeps its folder, agent and conversation', async () => {
+    const before = readGeneralState();
+    const toasts: string[] = [];
+    for (const callbackData of ['agent_opencode', `bind_${projectFolder}`, bindCreateFolderCallback]) {
+      toasts.push(await deploy.tapInaccessibleAndAwaitAnswer(getLastDeployMessage(), callbackData));
+    }
+    assert.deepEqual(toasts, [tooOldToast, tooOldToast, tooOldToast]);
+    // The next message goes to the same agent: it is neither a new folder's name nor another conversation's.
+    await sendAndAwaitTurn('GEN-9', '[fake:answer] still here');
+    await assertOnceSaved(() => assert.deepEqual(readGeneralState(), before));
+    assertNothingElsewhere();
+  });
+
   it('the agent asks in General: the question is pinned there; left open it is set aside, the agent\'s reminder replies to it, and a tap answers and unpins it', async () => {
     const turnEndsBefore = countTurnEnds();
     const sentMessageId = fakeTelegram.pushOperatorMessage(generalTopicThreadId, 'GEN-2 [fake:ask] ask me something');
@@ -340,6 +365,8 @@ describe('General talks to an agent in the root folder, end to end: built charne
       && message.text.includes(fakeAskQuestion.question)
       && general.getKeyboardData(message).flat().some((data) => data.startsWith('qa_')), agentTimeoutMs);
     await waitForPinned('the question to be pinned', question);
+    // The same button of another topic's old message does not answer General's question.
+    assert.equal(await deploy.tapInaccessibleAndAwaitAnswer(getLastDeployMessage(), general.getKeyboardData(question).flat()[0]), tooOldToast);
     // Nobody answers: when the wait ends the question is set aside, the agent is told its message id and its turn goes on.
     await waitForTurnEnd('GEN-2', turnEndsBefore);
     assert.ok(fakeTelegram.listPinnedMessageIds().includes(question.message_id), 'a set-aside question keeps its pin');
@@ -452,6 +479,9 @@ describe('General talks to an agent in the root folder, end to end: built charne
     const banner = await waitForPrivateMessage('the status line in the private chat', (message) => message.text.includes(rootLabel) && !message.text.includes('ready in') && !message.text.includes(noAgentText));
     await waitForPinned('the private chat\'s status line to be pinned', banner);
     await sendPrivateAndAwait('DM-1 [fake:answer] list the projects', 'Working on DM-1.');
+    // A tap in the private chat whose update names no topic is not taken for the main thread's either.
+    assert.equal(await deploy.tapInaccessibleAndAwaitAnswer(banner, `bind_${projectFolder}`), tooOldToast);
+    await sendPrivateAndAwait('DM-2 [fake:answer] go on', 'Working on DM-2.');
     await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).bindings?.[`${operator.id}:0`]?.subdir, rootSubdir));
     assert.deepEqual(getCharness().output.match(/thread not found/g), null, 'no send named a thread in the private chat');
   });

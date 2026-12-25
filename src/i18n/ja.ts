@@ -900,6 +900,7 @@ export const jaDict: Record<string, string> = {
     '⚠️ state.json が破損していました; バインドをリセットしました。必要なところで /bind を再実行してください。',
 
   'cb.access_denied': 'アクセス拒否',
+  'cb.messageTooOldToast': 'このメッセージは古すぎます — 画面を開き直してください。',
   'cb.bind_only_topical': '/bind はトピックスレッドでのみ動作します',
   'cb.bind_picker_used': 'この選択はすでに使われました。',
   'cb.binding_to': '{subdir} にバインド中…',
