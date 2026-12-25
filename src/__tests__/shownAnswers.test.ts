@@ -298,6 +298,12 @@ describe('the bot\'s half', () => {
     assert.match(getFunctionBody('reattachExistingSessions'), /setThreadAdapter\(key, agent\.name\);[^]*tellUnsentTexts\(key\);[^]*listExistingTmuxSessions/);
   });
 
+  it('in a private chat a message Telegram gave no answer for counts as shown, as in a group', () => {
+    const body = getFunctionBody('sendAgentChunks');
+    assert.match(body, /if \(outcome\.kind === 'failed'\) \{\s*shownAnswers\.noteDropped\(key, chunk, false\);\s*continue;\s*\}[^]*noteAgentTextLanded\(key, countLandedText\(chunk\)\);/);
+    assert.doesNotMatch(body, /replyChunkWithFallback/);
+  });
+
   it('what ran before this bot is read before this one is noted', () => {
     assert.match(getFunctionBody('startBot'), /shownAnswerVersions\.lastRun = state\.getLastRunVersion\(\)\?\.version;[^]*reattachExistingSessions\(/);
   });

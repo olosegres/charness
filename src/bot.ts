@@ -5686,14 +5686,15 @@ async function sendAgentChunks(key: SessionKey, chunks: string[]): Promise<void>
   const toSend = glueBacklogFrames(chunks, MAX_MESSAGE_LEN, (chunk) => renderAgentHtml(chunk).length);
   for (const chunk of toSend) {
     if (shownAnswers.checkIsCutOff(key)) return;
-    const id = await replyChunkWithFallback(key, renderAgentHtml(chunk), chunk);
-    if (id) {
-      msgState.lastMessageId = id;
-      msgState.lastMessageText = chunk;
-      noteAgentTextLanded(key, countLandedText(chunk));
-    } else {
+    const outcome = await replyChunkDetailed(key, renderAgentHtml(chunk), chunk);
+    if (outcome.kind === 'failed') {
       shownAnswers.noteDropped(key, chunk, false);
+      continue;
     }
+    // One Telegram gave no answer for may be in the topic: it counts as shown, as in a group (`sendOutputChunks`).
+    msgState.lastMessageId = outcome.kind === 'sent' ? outcome.messageId : null;
+    msgState.lastMessageText = outcome.kind === 'sent' ? chunk : null;
+    noteAgentTextLanded(key, countLandedText(chunk));
   }
 }
 

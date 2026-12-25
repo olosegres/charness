@@ -351,6 +351,6 @@ test('private chat: a new-message mark set while an earlier text is still being 
 
 test('private chat: the bot\'s own send never clears the mark — only the text that starts a new message takes it', () => {
   // `sendAgentChunks` is the bot's half of the case above, and `bot.ts` cannot be imported by a test: its source is read.
-  assert.match(getFunctionBody('sendAgentChunks'), /msgState\.lastMessageId = id;/, 'the send loop');
+  assert.match(getFunctionBody('sendAgentChunks'), /msgState\.lastMessageId = /, 'the send loop');
   assert.doesNotMatch(getFunctionBody('sendAgentChunks'), /needsNewMessage/);
 });
