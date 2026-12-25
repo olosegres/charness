@@ -188,6 +188,21 @@ describe('a json-stream session adopted at a restart is read only from the boot\
     assert.ok(outputs.some((text) => text.includes('replayed text')), 'the downtime text is delivered too');
   });
 
+  it('a process launched without a model of its own still names the model it answered with after a restart (TGC-71)', async () => {
+    const before = new ClaudeJsonStreamAdapter();
+    const saved: JsonStreamTailOffset[] = [];
+    before.setJsonStreamTailWriter((_key, tail) => saved.push(tail));
+    const initWithModelLine = JSON.stringify({ type: 'system', subtype: 'init', session_id: claudeSessionId, model: 'claude-opus-4-8' }) + '\n';
+    before['drainStdoutTail'](createHeldSession(before, initWithModelLine, null));
+    assert.equal(before.getCurrentModel(key), 'claude-opus-4-8', 'precondition: known before the restart');
+
+    const adapter = new ClaudeJsonStreamAdapter();
+    const record = saved.at(-1);
+    assert.ok(record, 'the position is saved');
+    await adoptLiveProcess(adapter, initWithModelLine, record);
+    assert.equal(adapter.getCurrentModel(key), 'claude-opus-4-8');
+  });
+
   it('a turn in flight at the restart that had EMITTED answer text is adopted with an UNKNOWN cursor: what it streamed was emitted by the old process, so its replayed `result` does not emit the whole final message again', async () => {
     // The restart landed after the turn's last text was emitted (the saved offset is past it) and before its `result` was read.
     const adapter = new ClaudeJsonStreamAdapter();

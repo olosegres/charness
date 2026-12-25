@@ -493,6 +493,7 @@ export interface AdoptedTailStart {
   isTurnInFlight: boolean;
   outstandingToolUseIds: string[];
   claudeCodeVersion: string | null;
+  reportedModel: string | null;
   notificationTurnPendingSinceMs: number | null;
   /** `null` when the record carries none (nothing was pending): the adopt counts the hold from now. */
   lastTurnEndedAtMs: number | null;
@@ -522,7 +523,7 @@ export function resolveAdoptedTail(
 ): AdoptedTailStart {
   if (persistedTail === null || persistedTail.sessionId !== claudeSessionId) {
     return {
-      startOffset: stdoutSizeBytes, backgroundTasks: [], isTurnInFlight: false, outstandingToolUseIds: [], claudeCodeVersion: null,
+      startOffset: stdoutSizeBytes, backgroundTasks: [], isTurnInFlight: false, outstandingToolUseIds: [], claudeCodeVersion: null, reportedModel: null,
       notificationTurnPendingSinceMs: null, lastTurnEndedAtMs: null, scheduledJobs: [], isConfigDirSwitchPending: false, isAnswerEmittedInTurn: false,
     };
   }
@@ -533,6 +534,7 @@ export function resolveAdoptedTail(
     isTurnInFlight: persistedTail.isTurnInFlight ?? false,
     outstandingToolUseIds: persistedTail.outstandingToolUseIds ?? [],
     claudeCodeVersion: persistedTail.claudeCodeVersion ?? null,
+    reportedModel: persistedTail.reportedModel ?? null,
     notificationTurnPendingSinceMs: persistedTail.notificationTurnPendingSinceMs ?? null,
     lastTurnEndedAtMs: persistedTail.lastTurnEndedAtMs ?? null,
     scheduledJobs: persistedTail.scheduledJobs ?? [],

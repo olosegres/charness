@@ -1262,8 +1262,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       // otherwise clear the restored turn after its silence window and let the stale-tool stop kill it.
       lastStdoutActivityAt: Date.now(), outstandingToolUseIds: new Set(outstandingToolUseIds),
       // The model and level the surviving process was spawned with are in its own wrapper too: it keeps them whatever
-      // the topic resolves to now, and a later re-spawn passes them on.
-      model: launchFlags.model, reportedModel: null, effort: launchFlags.effort,
+      // the topic resolves to now, and a later re-spawn passes them on. The model it answered with comes from the record.
+      model: launchFlags.model, reportedModel: adoptedTail.reportedModel, effort: launchFlags.effort,
       // The account the surviving process runs on is in its own wrapper; the bot compares it with the topic's pick.
       // A switch the user picked while the process worked survives the reload: it still applies at the turn's end.
       configDir: readWrapperScriptConfigDir(paths.wrapperFile), launchedAtMs: readWrapperScriptLaunchedAtMs(paths.wrapperFile), isConfigDirSwitchPending: adoptedTail.isConfigDirSwitchPending, isConfigDirSwitchReleased: false, startCostUsd: null,
@@ -3262,6 +3262,7 @@ function buildTailRecord(session: StreamSession, offsetBytes: number): JsonStrea
     outstandingToolUseIds: [...session.outstandingToolUseIds],
     // Only once known: the record never claims a version the process did not report.
     ...(session.claudeCodeVersion !== null ? { claudeCodeVersion: session.claudeCodeVersion } : {}),
+    ...(session.reportedModel !== null ? { reportedModel: session.reportedModel } : {}),
     // The pending work only while there is some: an idle record stays as it was.
     ...(backgroundTasks.length > 0 ? { backgroundTasks } : {}),
     ...(isWorkPending ? { lastTurnEndedAtMs: session.lastTurnEndedAt } : {}),

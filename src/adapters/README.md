@@ -387,7 +387,8 @@ process is told with its next prompt, never "your next message". A release (`/qu
 drops it with the session ids.
 
 **Version gate (L-D10).** The task list is reported from Claude Code 2.1.287 on
-(`system/init` `claude_code_version`, persisted with the tail record), so a
+(`system/init` `claude_code_version`, persisted with the tail record, as is the model the
+process reported: `/model` compares it with the next start's), so a
 process whose version is unknown or older is never auto-stopped (one log line),
 and a switch to `claude-per-turn` is refused for a conversation whose last known
 version — the live process's, else the persisted one — is below the gate; an

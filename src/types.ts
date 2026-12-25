@@ -90,6 +90,8 @@ export interface JsonStreamTailOffset {
   backgroundTaskIds?: string[];
   /** The CLI version the process reported on its `init` (`claude_code_version`), restored on adopt for the auto-stop gate (L-D10). */
   claudeCodeVersion?: string;
+  /** The model the process answered with, restored on adopt: one launched without `--model` names it nowhere else. */
+  reportedModel?: string;
   /**
    * Whether a turn was in flight as of `offsetBytes` — set when a user turn is
    * written, cleared by its `result`. Restored on adopt so a process in a long,
