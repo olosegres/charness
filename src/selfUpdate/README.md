@@ -16,7 +16,7 @@ Pure decisions first, effects after:
   by "is this a container".
 - `updatePolicy.ts` — `decideNpmUpdate` (hold, no downgrade / prerelease / deprecated, `engines.node`, a major only offered),
   `decideGitUpdate` (a range that adds a `MIGRATION_*.md` is the checkout's "major"; a failed commit is not retried),
-  `getIdleVerdict` (no agent working, no unconsumed input, no sign-in or wizard, no human message for the quiet period).
+  `getIdleVerdict` (no agent working, no unconsumed input, no sign-in or wizard, no album whose files are still coming in, no human message for the quiet period).
 - `releaseNotes.ts` — the what's-new summary from the INSTALLED `CHANGELOG.md`: npm = the sections after `from` up to `to`;
   checkout = the entries a `git diff` of the file ADDED. The entry splitter is `../changelogEntries.ts`, the same one the
   release gate uses (every entry opens with a bold first sentence, which is the headline).

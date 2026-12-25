@@ -63,7 +63,12 @@ export interface MediaGroupCollector<TItem> {
    * (or without) any item is collected.
    */
   checkShouldAnnounceOnce(groupKey: string): boolean;
-  /** Number of groups currently buffered — for tests / diagnostics. */
+  /**
+   * The bot stops: every open group ends unflushed. Returns the keys of those that lose something, a collected item or one on its way, for
+   * the caller to tell; what still comes afterwards is ignored, so nothing told as lost is handed over in the last moment.
+   */
+  close(): string[];
+  /** Number of groups currently open. */
   readonly size: number;
 }
 
@@ -86,6 +91,7 @@ export function createMediaGroupCollector<TItem>(
 ): MediaGroupCollector<TItem> {
   const { debounceMs, maxExpectMs, onFlush } = options;
   const groups = new Map<string, GroupState<TItem>>();
+  let isClosed = false;
 
   function flush(groupKey: string): void {
     const group = groups.get(groupKey);
@@ -131,11 +137,13 @@ export function createMediaGroupCollector<TItem>(
 
   return {
     collect(groupKey, item) {
+      if (isClosed) return;
       const group = ensureGroup(groupKey);
       group.items.push(item);
       armDebounce(groupKey, group);
     },
     expectItem(groupKey) {
+      if (isClosed) return () => {};
       const group = ensureGroup(groupKey);
       group.expectedCount += 1;
       stopTimer(group);
@@ -152,10 +160,18 @@ export function createMediaGroupCollector<TItem>(
       return stopExpecting;
     },
     checkShouldAnnounceOnce(groupKey) {
+      if (isClosed) return false;
       const group = ensureGroup(groupKey);
       if (group.isAnnounced) return false;
       group.isAnnounced = true;
       return true;
+    },
+    close() {
+      isClosed = true;
+      const lostKeys = [...groups].filter(([, group]) => group.items.length > 0 || group.expectedCount > 0).map(([groupKey]) => groupKey);
+      for (const group of groups.values()) stopTimer(group);
+      groups.clear();
+      return lostKeys;
     },
     get size() {
       return groups.size;

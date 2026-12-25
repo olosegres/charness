@@ -120,20 +120,22 @@ export interface IdleInput {
   hasBufferedStartupPrompt: boolean;
   isSignInRunning: boolean;
   isWizardOpen: boolean;
+  /** An album's files are being downloaded or gathered: they wait in memory, a restart would lose the album. */
+  isAlbumArriving: boolean;
   /** Epoch ms of the last human message, `null` when none since the start. */
   lastHumanMessageAt: number | null;
   now: number;
   quietMs: number;
-  /** «Update now» skips the quiet rule, never the work / sign-in rules. */
+  /** «Update now» skips the quiet rule, never another one. */
   isUserRequested: boolean;
 }
 
-export type IdleVerdict = { isIdle: true } | { isIdle: false; reason: 'working' | 'unconsumedInput' | 'startupBuffer' | 'signIn' | 'wizard' | 'recentMessage' };
+export type IdleVerdict = { isIdle: true } | { isIdle: false; reason: 'working' | 'unconsumedInput' | 'startupBuffer' | 'signIn' | 'wizard' | 'albumArriving' | 'recentMessage' };
 
 /**
  * @description May the bot restart now? Only when no agent works, no input waits to be consumed, no sign-in or
- * wizard is in progress, and no human wrote for the quiet period. A sleeping or idle-but-alive agent session is fine:
- * it survives the restart. «Update now» still waits for work and sign-ins, not for the quiet period.
+ * wizard is in progress, no album is arriving, and no human wrote for the quiet period. A sleeping or idle-but-alive agent session is fine:
+ * it survives the restart. «Update now» still waits for all but the quiet period.
  */
 export function getIdleVerdict(input: IdleInput): IdleVerdict {
   if (input.isAnyAgentWorking) return { isIdle: false, reason: 'working' };
@@ -141,6 +143,7 @@ export function getIdleVerdict(input: IdleInput): IdleVerdict {
   if (input.hasUnconsumedInput) return { isIdle: false, reason: 'unconsumedInput' };
   if (input.hasBufferedStartupPrompt) return { isIdle: false, reason: 'startupBuffer' };
   if (input.isWizardOpen) return { isIdle: false, reason: 'wizard' };
+  if (input.isAlbumArriving) return { isIdle: false, reason: 'albumArriving' };
   const isQuiet = input.lastHumanMessageAt === null || input.now - input.lastHumanMessageAt >= input.quietMs;
   if (!isQuiet && !input.isUserRequested) return { isIdle: false, reason: 'recentMessage' };
   return { isIdle: true };

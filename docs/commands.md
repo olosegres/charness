@@ -1541,7 +1541,10 @@ the agent:
   combined `[Telegram album]` prompt instead of N separate ones. When no agent
   can take it, none of its files is handed over and the topic says so once.
   The album waits until each file is downloaded or has failed, five minutes per
-  file at most; a file that comes later is sent to the agent on its own.
+  file at most; a file that comes later is sent to the agent on its own. An
+  automatic update waits for it. If the bot is stopped or restarted before the
+  album is complete, the topic says that it did not reach the agent: send it
+  again.
 - Limits and cleanup: 20 MB per file (Telegram Bot API cap); forwarding a
   bare `/clear` purges the topic's intake dir (the agent's context is gone,
   so the files are useless); files older than 30 days are swept daily.

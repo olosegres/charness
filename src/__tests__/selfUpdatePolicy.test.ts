@@ -9,6 +9,7 @@
 
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import { getFunctionBody } from './botSource';
 import { npmHoldMs, quietPeriodMs } from '../selfUpdate/constants';
 import {
   decideGitUpdate,
@@ -155,6 +156,7 @@ describe('the idle verdict', () => {
       hasBufferedStartupPrompt: false,
       isSignInRunning: false,
       isWizardOpen: false,
+      isAlbumArriving: false,
       lastHumanMessageAt: now - quietPeriodMs,
       now,
       quietMs: quietPeriodMs,
@@ -174,12 +176,19 @@ describe('the idle verdict', () => {
     assert.deepEqual(getIdleVerdict(idleInput({ hasBufferedStartupPrompt: true })), { isIdle: false, reason: 'startupBuffer' });
     assert.deepEqual(getIdleVerdict(idleInput({ isSignInRunning: true })), { isIdle: false, reason: 'signIn' });
     assert.deepEqual(getIdleVerdict(idleInput({ isWizardOpen: true })), { isIdle: false, reason: 'wizard' });
+    assert.deepEqual(getIdleVerdict(idleInput({ isAlbumArriving: true })), { isIdle: false, reason: 'albumArriving' });
     assert.deepEqual(getIdleVerdict(idleInput({ lastHumanMessageAt: now - quietPeriodMs + 1 })), { isIdle: false, reason: 'recentMessage' });
   });
 
-  test('«Update now» skips the quiet rule only: it still waits for work and sign-ins', () => {
+  test('the bot counts every album still coming in: its files are only in memory', () => {
+    // What a stop in that moment tells the person: openCodeV2LimitHeldMessageE2e.test.ts › "the bot stops while an album is still downloading".
+    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isAlbumArriving: albumCollector\.size > 0,/);
+  });
+
+  test('«Update now» skips the quiet rule only: it still waits for work, sign-ins and an album whose files are on their way', () => {
     assert.deepEqual(getIdleVerdict(idleInput({ lastHumanMessageAt: now - 1, isUserRequested: true })), { isIdle: true });
     assert.deepEqual(getIdleVerdict(idleInput({ isAnyAgentWorking: true, isUserRequested: true })), { isIdle: false, reason: 'working' });
     assert.deepEqual(getIdleVerdict(idleInput({ isSignInRunning: true, isUserRequested: true })), { isIdle: false, reason: 'signIn' });
+    assert.deepEqual(getIdleVerdict(idleInput({ isAlbumArriving: true, isUserRequested: true })), { isIdle: false, reason: 'albumArriving' });
   });
 });

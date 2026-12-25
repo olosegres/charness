@@ -14526,6 +14526,27 @@ const albumCollector = createMediaGroupCollector<AlbumCollectorItem>({
   },
 });
 
+/** The most a stop waits for the lines of {@link tellAlbumsLostByStop}: Telegram may be out of reach. */
+const albumLostNoticeMaxMs = 1500;
+
+/**
+ * @description The bot stops while albums are still downloading, or in the pause that ends one: their files are in memory only and Telegram
+ * sends them once, so each topic is told to send its album again (TGC-113). The part that is there is not handed over: the agent would
+ * start on an album in pieces.
+ */
+async function tellAlbumsLostByStop(): Promise<void> {
+  const lostKeys = albumCollector.close();
+  if (lostKeys.length === 0) return;
+  console.log(`[shutdown] ${lostKeys.length} album(s) still coming in are lost; telling their topics`);
+  const notices = lostKeys.map((groupKey) => {
+    const { key } = parseAlbumGroupKey(groupKey);
+    return withThreadLocale(key, () => replyToThread(key, t('file.albumLostByStop')));
+  });
+  // The state was saved already: once more for the ids of these lines, which `/clear_messages` deletes by.
+  const telling = Promise.allSettled(notices).then(() => state.flush());
+  await Promise.race([telling, new Promise<void>((resolve) => { setTimeout(resolve, albumLostNoticeMaxMs).unref(); })]);
+}
+
 /** The gate's answer per album ({@link checkFileIntakeGatePassed}), given by its first item. */
 const albumIntakeGate = createAlbumIntakeGate({ keepMs: albumGateAnswerKeepMs });
 
@@ -19547,8 +19568,8 @@ async function postUpdateMessageToGeneral(message: UpdateMessage): Promise<void>
 
 /**
  * @description Whether the bot may be restarted now, from what it knows: no agent working in any bound topic (`checkIsWorking`, else
- * `checkIsBusy`), no input an adapter has not taken in, nothing held in the startup buffer, no sign-in, no in-memory wizard or pasted
- * key, and no human message within the quiet period. A sleeping or idle-but-alive session does not count: it survives the restart.
+ * `checkIsBusy`), no input an adapter has not taken in, nothing held in the startup buffer, no album still coming in, no sign-in, no in-memory
+ * wizard or pasted key, and no human message within the quiet period. A sleeping or idle-but-alive session does not count: it survives the restart.
  */
 function getUpdateIdleVerdict(isUserRequested: boolean): IdleVerdict {
   const keys = getServedBindings().map(({ key }) => key);
@@ -19568,6 +19589,7 @@ function getUpdateIdleVerdict(isUserRequested: boolean): IdleVerdict {
       awaitingSessionSelection.size > 0 ||
       pendingProviderConnects.size > 0 ||
       checkIsAnySttInputAwaited(),
+    isAlbumArriving: albumCollector.size > 0,
     lastHumanMessageAt: lastHumanInboundAt,
     now: Date.now(),
     quietMs: quietPeriodMs,
@@ -20716,6 +20738,7 @@ export async function startBot(): Promise<void> {
       releaseLock: isLockKept ? keepLockAcrossRestart : releaseLock,
       exit,
       drainPendingUpdates: () => updateDispatcher.drainIdle(updateDrainTimeoutMs),
+      tellLostInput: () => tellAlbumsLostByStop(),
       finalizePendingOutput: () => finalizePendingOutputOnShutdown(),
       // The agents' tool calls already running (an answer being posted and pinned) finish before the server goes: cut, the agent
       // would be told the call failed although the requester already sees its answer.

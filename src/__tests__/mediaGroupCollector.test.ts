@@ -213,3 +213,26 @@ describe('createMediaGroupCollector — per-group one-shot announcement', () => 
     assert.equal(collector.checkShouldAnnounceOnce('g'), true, 'guard reset once the album flushed');
   });
 });
+
+describe('createMediaGroupCollector — the bot stops while groups are open (TGC-113)', () => {
+  it('names the groups that lose something, once, and hands nothing of them over afterwards', (testContext) => {
+    testContext.mock.timers.enable({ apis: ['setTimeout'] });
+    const flushes: string[] = [];
+    const collector = createMediaGroupCollector<number>({ debounceMs: testDebounceMs, maxExpectMs: testMaxExpectMs, onFlush: (groupKey) => flushes.push(groupKey) });
+    collector.collect('collected', 1);
+    const stopExpecting = collector.expectItem('expected');
+    collector.checkShouldAnnounceOnce('only a hint');
+
+    assert.deepEqual(collector.close(), ['collected', 'expected']);
+    assert.equal(collector.size, 0);
+    // The download still running ends, and the item behind it in the topic's queue begins: told as lost, none of it may go out.
+    collector.collect('expected', 1);
+    stopExpecting();
+    collector.expectItem('expected')();
+    collector.collect('expected', 2);
+    assert.equal(collector.checkShouldAnnounceOnce('expected'), false, 'nor is anything more said about it');
+    testContext.mock.timers.tick(testMaxExpectMs * 2);
+    assert.deepEqual(flushes, []);
+    assert.deepEqual(collector.close(), [], 'told once');
+  });
+});

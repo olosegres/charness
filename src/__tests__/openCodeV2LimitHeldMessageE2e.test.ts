@@ -23,6 +23,8 @@
  *   → a text sent while a per-turn Claude is being stopped after its turn, held for the wake that follows, which breaks off with the same
  *     error: told once too, and it does not come with the next text (TGC-114)
  *   → an album whose photos download slower than the pause that ends an album: OpenCode gets it as one message, with its caption (TGC-113)
+ *   → the bot stops while an album is still downloading: the person is told once to send it again, and no part of it reaches the agent,
+ *     then or after the restart (TGC-113)
  *   → `/quit` during the limit wait, with the message a request: nothing reads it any more, and the person is told
  *   → no other account: nothing is sent while the topic waits for the reset, nor by a restart; the resume takes the message along
  *
@@ -507,6 +509,32 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     const prompts = flow.listPrompts().slice(promptsBefore).map((prompt) => prompt.text);
     assert.equal(prompts.length, 1, `one message: ${prompts.join(' | ')}`);
     assert.ok(prompts[0].includes('3 files') && prompts[0].split('ALBUM-3').length === 2, `all of it, with the caption once: ${prompts[0]}`);
+  });
+
+  it('the bot stops while an album is still downloading: told once, and no part of it reaches the agent, nor after the restart', async () => {
+    const { threadId } = slowAlbumTopic;
+    const driver = flow.createDriver(threadId);
+    const releaseFirst = flow.fakeTelegram.holdFileDownloads();
+    for (const index of [1, 2, 3]) {
+      const fileId = `album-cut-${index}`;
+      flow.fakeTelegram.registerFile(fileId, Buffer.alloc(64, index));
+      flow.fakeTelegram.pushOperatorFile(threadId, 'photo', fileId, { mediaGroupId: 'album-cut', ...(index === 1 ? { caption: 'ALBUM-4 the three screens' } : {}) });
+    }
+    // The first photo is in, the second one on its way: the album is open on both counts.
+    await flow.waitFor('the download of photo 1', () => flow.fakeTelegram.getHeldFileDownloadCount() === 1);
+    const releaseRest = flow.fakeTelegram.holdFileDownloads();
+    releaseFirst();
+    await flow.waitFor('the download of photo 2', () => flow.fakeTelegram.getHeldFileDownloadCount() === 1);
+    await flow.getCharness().stop();
+    releaseRest();
+    const countTold = () => driver.listMessages().filter((message) => message.text === enDict['file.albumLostByStop']).length;
+    assert.equal(countTold(), 1, driver.listMessages().map((message) => message.text).join('\n---\n'));
+
+    await flow.boot();
+    flow.fakeTelegram.pushOperatorMessage(threadId, 'ALBUM-5 go on');
+    await flow.waitFor('the next text to reach the agent', () => flow.listPrompts().some((prompt) => prompt.text.includes('ALBUM-5')));
+    assert.deepEqual(flow.listPrompts().map((prompt) => prompt.text).filter((text) => text.includes('album-cut') || text.includes('ALBUM-4')), []);
+    assert.equal(countTold(), 1);
   });
 
   it('the limit\'s move to a Claude that does not start: told once too', async () => {

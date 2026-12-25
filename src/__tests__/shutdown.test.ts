@@ -546,3 +546,12 @@ test('without the dep (a hot worker, whose supervisor owns the sidecar) nothing 
   await drained();
   assert.ok(!events.some((event) => event.startsWith('stopSidecars')));
 });
+
+test('what the restart loses is told once the queued updates had their time and the state is safe; a throw there does not stop the exit (TGC-113)', async () => {
+  const { deps, events, exitCode } = makeDeps();
+  deps.drainPendingUpdates = async () => { events.push('drain'); };
+  deps.tellLostInput = async () => { events.push('tellLostInput'); throw new Error('Telegram is away'); };
+  await returns(gracefulShutdown(deps));
+  assert.deepEqual(events, ['cleanupTimers', 'bot.stop(SIGTERM)', 'drain', 'state.flush:start', 'state.flush:resolved', 'tellLostInput', 'releaseLock', 'exit(0)']);
+  assert.equal(exitCode(), 0);
+});

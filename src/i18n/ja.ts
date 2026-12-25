@@ -883,6 +883,7 @@ export const jaDict: Record<string, string> = {
   'file.too_big':
     '📎 ファイルが Bot API の制限（{cap} MB）を超えています — ダウンロードできません。より小さいファイルを送信してください。',
   'file.download_failed': '📎 ファイルのダウンロードに失敗しました。再試行してください。',
+  'file.albumLostByStop': '⚠️ アルバムがエージェントに届く前にボットが停止しました。もう一度送ってください。',
   'file.downloadFailedWithReasonNotice': '📎 ファイルのダウンロードに失敗しました。{reason}',
   'file.localBotApiFileMissingReason': 'ローカルの Telegram Bot API サーバーはこのファイルを自分のディスクに保存していますが、ボットからはそこが見えません。サーバーの作業フォルダーを同じパスでボットから見えるようにするか、サーバーを --local なしで起動してください。',
   'file.localBotApiFileNoAccessReason': 'ローカルの Telegram Bot API サーバーはこのファイルを自分のディスクに保存していますが、ボットには読み取る権限がありません。ボットのユーザーにサーバーの作業フォルダーの読み取り権限を与えてください。',
