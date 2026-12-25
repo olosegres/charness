@@ -10,6 +10,8 @@
  *   → `/model` lists the OpenCode 2 server's models of the topic's folder
  *   → a topic whose folder alone has a model: after `/quit`, `/model` picks it and the next `/opencode` starts on it; after another
  *     pick the first answer's `Model:` line names what runs
+ *   → General picks an OpenCode model for all topics: a topic that chose none goes on in its conversation on that model with its next
+ *     message, and one with its own pick stays
  *   → another version behind the server's URL: a start and `/model` tell the topic which one was found
  *
  * What the unit tests cover instead: which file selects which backend and the adapter's members (`openCodeV2Selector.test.ts`,
@@ -24,7 +26,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
-import { FakeTelegram } from './telegramE2e/fakeTelegram';
+import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { FakeOpenCodeServer, writeFakeOpenCodeBinary } from './openCodeE2e/fakeOpenCodeServer';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
@@ -42,7 +44,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { openLimitsBoard, readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { enDict } from '../i18n/en';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
@@ -60,6 +62,8 @@ const laterTopic = { threadId: 173, folder: 'ocv2-later' };
 const configuredTopic = { threadId: 174, folder: 'ocv2-own-model' };
 const folderOnlyModel = { providerID: 'project', id: 'own' };
 const defaultModel = { providerID: 'openai', id: 'gpt-5.4' };
+/** What General picks for all topics. */
+const generalModel = { providerID: 'openai', id: 'gpt-5.4-mini' };
 const fakeOpenCodeVersion = '1.17.11';
 const openCodeModels = ['openai/gpt-5.4'] as const;
 const serverPassword = 'fake-password-of-the-loopback-server';
@@ -220,6 +224,39 @@ describe('an instance moved to OpenCode 2 end to end: built charness, fake Bot A
     fakeOpenCodeV2.emit('session.step.started', { sessionID, assistantMessageID: 'msg_m1', agent: 'build', model: defaultModel });
     await topic.waitForMessage('the model line', (message) => message.text === 'Model: openai/gpt-5.4');
     fakeOpenCodeV2.emit('session.execution.succeeded', { sessionID });
+  });
+
+  it('an OpenCode model picked in General: a topic that chose none goes on in its conversation on it, with its next message; one with its own pick stays', async () => {
+    fakeOpenCodeV2.setModels([defaultModel, generalModel]);
+    const general = createDriver(generalTopicThreadId);
+    const board = await openLimitsBoard(fakeTelegram, general, generalTopicThreadId);
+    await general.tapAndAwaitAnswer(board.message, board.rowData('OpenCode'));
+    await general.waitForMessageText('the model page for all topics', board.message, (text) => text.includes('pick the model for all topics:'));
+    const pickData = general.getKeyboardData(board.message).flat()[general.getKeyboardLabels(board.message).flat().findIndex((label) => label.includes(generalModel.id))];
+    await general.tapAndAwaitAnswer(board.message, pickData);
+    const topicKey = `${group.id}:${newTopic.threadId}`;
+    await getCharness().waitFor('the topic to be owed General\'s change', replyTimeoutMs, () => readPersistedState(getLayout()).openCodeOwed?.includes(topicKey) === true);
+
+    const session = [...fakeOpenCodeV2.sessions].reverse().find(({ directory }) => directory === path.join(getLayout().workRoot, newTopic.folder));
+    assert.ok(session);
+    const getModel = () => (session.model ? { providerID: session.model.providerID, id: session.model.id } : undefined);
+    assert.notDeepEqual(getModel(), generalModel, 'nothing moves at the pick');
+    const requestsBefore = fakeOpenCodeV2.requests.length;
+    fakeTelegram.pushOperatorMessage(newTopic.threadId, 'MOVE-4 go on');
+    await getCharness().waitFor('the prompt to reach the server', replyTimeoutMs, () => fakeOpenCodeV2.inbox.some((item) => item.text.includes('MOVE-4')));
+    assert.equal(fakeOpenCodeV2.inbox.find((item) => item.text.includes('MOVE-4'))?.sessionID, session.id, 'the same conversation');
+    assert.deepEqual(
+      fakeOpenCodeV2.requests.slice(requestsBefore).filter(({ method, path: route }) => method === 'POST' && /\/(?:model|prompt)$/u.test(route)).map(({ path: route }) => route.split('/').at(-1)),
+      ['model', 'prompt'],
+      'the model is changed ahead of the message',
+    );
+    assert.deepEqual(getModel(), generalModel);
+    await getCharness().waitFor('the topic to be owed nothing', replyTimeoutMs, () => readPersistedState(getLayout()).openCodeOwed?.includes(topicKey) !== true);
+
+    fakeTelegram.pushOperatorMessage(configuredTopic.threadId, 'MOVE-5 go on');
+    await getCharness().waitFor('the other topic\'s prompt', replyTimeoutMs, () => fakeOpenCodeV2.inbox.some((item) => item.text.includes('MOVE-5')));
+    const own = fakeOpenCodeV2.sessions.find(({ id }) => id === configuredSessionId)?.model;
+    assert.deepEqual(own && { providerID: own.providerID, id: own.id }, defaultModel, 'its own pick');
   });
 
   it('another version behind the URL: the topic is told what was found', async () => {

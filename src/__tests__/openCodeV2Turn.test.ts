@@ -700,13 +700,13 @@ describe('a turn on OpenCode 2', () => {
 
   const toolServerPuts = () => fake.requests.filter((request) => request.method === 'PUT' && request.path === `/api/experimental/mcp/${botToolServerName}`);
 
-  /** One prompt that reaches the server and whose turn ends. */
   /** What the bot changed on the server from request `before` on. Not the note it takes after each turn: that call waits for nothing and may land late. */
   function listChanges(before: number): Array<string | undefined> {
     return fake.requests.slice(before).filter((request) => request.method !== 'GET').map((request) => request.path.split('/').at(-1))
       .filter((name) => name !== 'takeSkillsGivenTwiceNote');
   }
 
+  /** One prompt that reaches the server and whose turn ends. */
   async function runTurn(sessionId: string, text: string): Promise<void> {
     adapter.sendInput(key, text);
     await deliver(sessionId, text);
