@@ -64,7 +64,7 @@ export const uzDict: Record<string, string> = {
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 yopiq',
 
   'help.general':
-    '*Bu yerda ham agent bilan suhbat:* /claude yoki /opencode, jild `{folder}`. Agent buyruqlari mavzudagidek ishlaydi.\n\n' +
+    '*Bu yerda ham agent bilan suhbat:* /claude yoki /opencode, papka `{folder}`. Agent buyruqlari mavzudagidek ishlaydi.\n\n' +
     '*General dagi buyruqlar:*\n' +
     '/ls — `WORK_ROOT` quyi papkalarini sanab o‘ting\n' +
     '/list — mavzularni sanab o‘ting\n' +

@@ -69,7 +69,7 @@ export const ukDict: Record<string, string> = {
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 закритий',
 
   'help.general':
-    '*Тут теж чат з агентом:* /claude або /opencode, тека `{folder}`. Команди агента — як у топіку.\n\n' +
+    '*Тут теж чат з агентом:* /claude або /opencode, папка `{folder}`. Команди агента — як у топіку.\n\n' +
     '*Команди в General:*\n' +
     '/ls — підпапки `WORK_ROOT`\n' +
     '/list — список тредів\n' +
