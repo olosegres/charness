@@ -8,7 +8,7 @@
 
 **A button under a very old message no longer acts on General.** When Telegram no longer hands a message over, it does not say which topic the tapped button is in, and the bot took it for General: it could bind General to another folder, start an agent there or answer the question its agent had open. Now the bot answers that the message is too old and does nothing else, except under the update and sign-in notices, whose buttons still work.
 
-**`/login` now works in a topic on OpenCode.** It was sent to the model as an ordinary message; the sign-in was only reachable through `/accounts`. Now it opens the sign-in menu of the account the topic runs on.
+**`/login` now works in a topic on OpenCode.** It was sent to the model as an ordinary message; the sign-in was only reachable through `/accounts`. Now it opens the sign-in menu of the account the topic runs on. Finishing a sign-in by link or code, or giving a named login a new key, restarts that OpenCode server and cuts the turns running on it.
 
 **On Claude, `/login` no longer leaves an API-key step waiting for your next message.** If you had asked to add a provider's API key and then sent `/login` instead of the key, your first ordinary message after signing in was taken for the key and did not reach the agent; a single word would have been saved as the key. Now `/login` cancels the key step and says so, as every other command does.
 
