@@ -162,7 +162,12 @@ describe('OpenCode wedged-turn noResponse event', () => {
     }));
     feedSessionIdle(adapter);
 
-    assert.deepEqual(outputs, ['OpenCode error: Model not found: openrouter/model-a.'], 'the person reads why');
+    // OpenCode reports the same failure a second time a moment later, as the stack trace of its own code.
+    adapter['routeSseData'](globalEnvelope('session.error', {
+      sessionID: ownSessionId,
+      error: { name: 'UnknownError', data: { message: 'ProviderModelNotFoundError: Model not found: openrouter/model-a.\n    at SessionPrompt.getModel (/$bunfs/root/src/index.js:101:7)\n    at async loop (/$bunfs/root/src/index.js:202:9)' } },
+    }));
+    assert.deepEqual(outputs, ['OpenCode error: Model not found: openrouter/model-a.'], 'the person reads why, once and without a stack trace');
     assert.deepEqual(noResponseKeys, []);
 
     // The next prompt is judged anew.

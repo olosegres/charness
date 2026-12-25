@@ -65,16 +65,24 @@ export function redactOpenCodeCredentials(message: string): string {
  * ({@link getOpenCodeErrorLogText}).
  */
 const openCodePluginDiagnosticsMarker = '\n\n[Debug Info]';
+/**
+ * OpenCode reports some failures a second time as the exception of its own code: `<Name>Error: <the same reason>` with the stack
+ * under it. Neither helps the person in the topic, and without them both reports read the same.
+ */
+const openCodeExceptionNameRe = /^[A-Z]\w*Error: /;
+const openCodeStackRe = /\n\s+at \S[\s\S]*$/;
 
 /**
- * @description The surfaced form of an error string: the plugin diagnostics cut ({@link openCodePluginDiagnosticsMarker}),
- * the credentials redacted, the length capped. Redaction runs BEFORE the cap: capping first could cut a secret
+ * @description The surfaced form of an error string: the plugin diagnostics cut ({@link openCodePluginDiagnosticsMarker}), the name
+ * and stack of an exception cut ({@link openCodeStackRe}), the credentials redacted, the length capped. Redaction runs BEFORE the cap: capping first could cut a secret
  * assignment in half and leave the head of the credential visible.
  */
 function redactOpenCodeErrorMessage(message: string): string {
   const diagnosticsStart = message.indexOf(openCodePluginDiagnosticsMarker);
   const reason = diagnosticsStart >= 0 ? message.slice(0, diagnosticsStart) : message;
-  return redactOpenCodeCredentials(reason).slice(0, openCodeErrorMessageMaxLength);
+  const isException = openCodeStackRe.test(reason);
+  const words = isException ? reason.replace(openCodeStackRe, '').replace(openCodeExceptionNameRe, '') : reason;
+  return redactOpenCodeCredentials(words).slice(0, openCodeErrorMessageMaxLength);
 }
 
 /** @description The message string of OpenCode's known error shapes (`{ data: { message } }`, `{ message }`, a string), else `null`. */
