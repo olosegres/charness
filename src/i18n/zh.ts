@@ -961,6 +961,8 @@ export const zhDict: Record<string, string> = {
   'cb.claudeMode_already': '已激活',
   'cb.claudeMode_switching': '切换中…',
   'claudeMode.pick': '⚙️ Claude Code 后端 — 当前: {label}\n{hint}\n选择后端（切换保持同一对话）：',
+  'claudeMode.pickGeneral': '⚙️ 所有话题的 Claude Code 模式：{label}\n{note}\n{hint}\n请选择模式：',
+  'claudeMode.setGeneral': '✅ 所有话题的 Claude Code 模式：{label}\n自行选择了模式的话题保持不变。各话题在下次启动或唤醒会话时生效——正在运行的会话不会重启。',
   'claudeMode.not_claude': "此话题不在 Claude Code 上 — /claude_mode 仅切换 Claude 的后端。",
   'claudeMode.already': '已是 {label}。',
   'claudeMode.set_idle': '⚙️ Claude 后端: {label} — 下次启动时应用。',

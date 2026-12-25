@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**The Claude Code mode you pick with `/claude_mode` in General is now the mode of every topic.** Before, each topic had to be switched one by one. Now every topic without a mode of its own takes General's from its next start or wake-up, with the same conversation; a running agent is not restarted. A mode you picked in a topic stays, and «As in General» gives the topic back. `/claude_mode` in General used to change General only.
+
 **The OpenCode account and model you pick with `/limits` in General are now those of every topic.** Before, General only said that an OpenCode model is picked inside a topic. Now an OpenCode row there opens the account's models, and every topic without an OpenCode choice of its own takes the account and the model together: one with a conversation goes on there with your next message, a turn under way is not cut, and a topic waiting for a usage limit goes on at once. A topic where you picked a model or account yourself keeps it, and «As in General» (or «↩ Account for all topics») gives it back. «Not set» takes the choice back. General's own agent stays on Claude if it runs Claude.
 
 **What you choose in General with `/verbosity`, `/thinking`, `/tool_results`, `/subagent` and `/timestamps` now holds for every topic.** Before, you had to set it in each topic again, and a new topic started with the defaults. Now every topic that has not chosen such a setting itself takes General's, old and new ones alike; what you chose in a topic stays. «All as in General» and `/timestamps same` give a topic back to General. These commands in General used to change General only.

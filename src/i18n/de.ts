@@ -961,6 +961,8 @@ export const deDict: Record<string, string> = {
   'cb.claudeMode_already': 'Bereits aktiv',
   'cb.claudeMode_switching': 'Wechsle…',
   'claudeMode.pick': '⚙️ Claude Code Backend — aktuell: {label}\n{hint}\nWähle ein Backend (Wechsel behält denselben Dialog):',
+  'claudeMode.pickGeneral': '⚙️ Claude-Code-Modus für alle Themen: {label}\n{note}\n{hint}\nModus wählen:',
+  'claudeMode.setGeneral': '✅ Claude-Code-Modus für alle Themen: {label}\nThemen mit eigenem Modus behalten ihn. Er gilt ab dem nächsten Start oder Aufwecken der Sitzung in jedem Thema — laufende Sitzungen werden nicht neu gestartet.',
   'claudeMode.not_claude': "Dieses Topic ist nicht auf Claude Code — /claude_mode wechselt nur Claude's Backend.",
   'claudeMode.already': 'Bereits {label}.',
   'claudeMode.set_idle': '⚙️ Claude-Backend: {label} — wird beim nächsten Start angewendet.',

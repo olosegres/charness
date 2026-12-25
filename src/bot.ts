@@ -42,8 +42,6 @@ import {
   checkIsSameConversationSwitch,
   resolveClaudeBackendName,
   resolveStartAdapterName,
-  parseClaudeBackendArg,
-  getClaudeModeAction,
 } from './adapters/createAdapter';
 import { ClaudeJsonStreamAdapter } from './adapters/claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, checkIsJsonStreamBackend, openCodeAdapterName, terminalAdapterName } from './adapters/adapterNames';
@@ -569,6 +567,7 @@ import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsO
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
+import { createClaudeMode, getClaudeBackendLabel } from './connectors/telegram/commands/claudeMode';
 import { createDisplayModes, formatTopicView } from './connectors/telegram/commands/displayModes';
 import { createReminders, type ReminderWizardSession } from './connectors/telegram/commands/reminders';
 import { checkIsConnectMenuWaiting, createModelProviders, defaultConnectProviderId, endWaitingConnectMenus, getWaitingStoreMenuProviders, takeConnectMenuMessages, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
@@ -6563,6 +6562,17 @@ function stopAdoptedPerTurnSessionWhenIdle(key: SessionKey, adapter: ClaudeJsonS
 /** How often an adopted per-turn process that is still working is re-checked for idleness (L5). */
 const adoptedPerTurnStopPollMs = 5000;
 
+/**
+ * @description A conversation that is not running takes its topic's Claude mode before it starts or resumes: the topic's own
+ * choice, else General's (`commands/claudeMode.ts`). A live process keeps its mode.
+ */
+async function applyStartClaudeBackend(key: SessionKey): Promise<void> {
+  const adapter = getThreadAdapter(key);
+  if (adapter.checkIsActive(key)) return;
+  const backend = claudeMode.getStartBackend(key, adapter.name);
+  if (backend !== adapter.name) await switchThreadAdapter(key, backend);
+}
+
 async function startAgentSession(key: SessionKey, args?: string): Promise<string> {
   const kStr = keyToString(key);
   // The bound folder IS the agent's cwd — refuse to start without one. The
@@ -6587,6 +6597,7 @@ async function startAgentSession(key: SessionKey, args?: string): Promise<string
   // Here, at the start (C6): a request whose ensure finds this start under way builds its prompt against an
   // empty sent-set, so it carries the whole issue even though its own ensure did not start anything.
   noteConversationContextReset(key, 'fresh session');
+  await applyStartClaudeBackend(key);
   const adapter = getThreadAdapter(key);
 
   // Boot loader. A self-greeting agent (Claude) prints its banner shortly — keep
@@ -6820,11 +6831,15 @@ async function bringAgentSessionUp(
   // distinguishable and the chain never silently defaults to a backend. When
   // nothing resolves (bound topic that never picked an agent, no caller
   // fallback) we REFUSE — the user must start/pick an agent first.
-  const adapterName =
+  const keptAdapterName =
     getThreadAdapterNameRaw(key) ??
     state.getAgent(key)?.name ??
     options.fallbackAdapterName ??
     null;
+  // A conversation that is not running wakes in its topic's Claude mode, General's while the topic chose none.
+  const adapterName = keptAdapterName === null || getThreadAdapter(key).checkIsActive(key)
+    ? keptAdapterName
+    : claudeMode.getStartBackend(key, keptAdapterName);
   // L-D10: a session start or resume on the per-turn pick for a conversation whose last known CLI is below
   // the gate keeps the PICK (a Jira `jira.json` pick included) and runs this one session without the per-turn
   // stop — the stop gate refuses every auto-stop of an old process, which is the idle lifecycle on that CLI.
@@ -9876,42 +9891,6 @@ command('terminal', (ctx, key, parsed) => handleStartCommand(ctx, parsed, key, '
 
 registerProviderCommands();
 
-/** Human label for a Claude backend name (the adapters share `label`
- *  "Claude Code", so the picker/notices need a distinguishing name). */
-function getClaudeBackendLabel(name: string): string {
-  if (name === claudeJsonStreamAdapterName) return '⚡ JSON-stream';
-  if (name === claudePerTurnAdapterName) return '🔁 Per-turn';
-  return '🖥 tmux';
-}
-
-/** The `/claude_mode` button text of a backend: its label, the deprecated tmux backend marked as such. A notice
- *  keeps the plain label instead — the deprecation hint under it already says it. */
-function getClaudeBackendButtonLabel(name: string): string {
-  return name === claudeTmuxAdapterName ? t('claudeMode.tmuxButtonLabel') : getClaudeBackendLabel(name);
-}
-
-/** The one-line hint that the tmux backend is deprecated and which backend to use instead. */
-function getTmuxDeprecatedHint(): string {
-  return t('claudeMode.tmuxDeprecatedHint', { recommended: getClaudeBackendLabel(getDefaultClaudeBackendName()) });
-}
-
-/** `text` with the tmux deprecation hint under it when `backendName` is the tmux backend; unchanged otherwise. */
-function appendTmuxDeprecatedHint(backendName: string, text: string): string {
-  return backendName === claudeTmuxAdapterName ? `${text}\n${getTmuxDeprecatedHint()}` : text;
-}
-
-/** Build the `/claude_mode` picker: one button per Claude backend, `✓` on the
- *  current one. Callback data `ccmode_<adapterName>`. */
-function buildClaudeModeKeyboard(current: string) {
-  const buttons = [claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName].map((name) =>
-    Markup.button.callback(
-      name === current ? `${getClaudeBackendButtonLabel(name)} ✓` : getClaudeBackendButtonLabel(name),
-      `ccmode_${name}`,
-    ),
-  );
-  return Markup.inlineKeyboard(buttons, { columns: 1 });
-}
-
 /**
  * @description Switch a thread's Claude Code backend (tmux-scrape ↔ json-stream)
  * live. Both drive the same CLI against the same on-disk transcript, so an
@@ -9959,34 +9938,14 @@ async function switchClaudeBackendNow(key: SessionKey, target: string, label: st
   return `${msg || t('claudeMode.switched_fresh', { label })}${backgroundStoppedSuffix}`;
 }
 
-command('claude_mode', async (_ctx, key, parsed) => {
-  // Gate on the thread adapter name — the raw pick, else the Claude default via
-  // `resolveClaudeBackendName` so a fresh no-pick topic still reads as a Claude
-  // topic — but compare/✓ against the EFFECTIVE Claude backend, the same
-  // resolution the start path uses. See `getClaudeModeAction` for the live bug
-  // this split resolution fixes (a fresh thread under a legacy env-forced
-  // 'claude' default no-oped the first `/claude_mode tmux`).
-  const arg = parsed.argsText.toLowerCase();
-  const action = getClaudeModeAction({
-    threadAdapterName: getThreadAdapterNameRaw(key) ?? resolveClaudeBackendName(key),
-    effectiveBackendName: resolveClaudeBackendName(key),
-    requestedBackendName: parseClaudeBackendArg(arg),
-  });
-  if (action.kind === 'notClaude') { await replyToThread(key, t('claudeMode.not_claude')); return; }
-  if (action.kind === 'already') {
-    await replyToThread(key, appendTmuxDeprecatedHint(action.backendName, t('claudeMode.already', { label: getClaudeBackendLabel(action.backendName) })));
-    return;
-  }
-  if (action.kind === 'switch') {
-    await replyToThread(key, appendTmuxDeprecatedHint(action.backendName, await applyClaudeBackendSwitch(key, action.backendName)));
-    return;
-  }
-  await replyToThread(
-    key,
-    t('claudeMode.pick', { label: getClaudeBackendLabel(action.currentBackendName), hint: getTmuxDeprecatedHint() }),
-    buildClaudeModeKeyboard(action.currentBackendName),
-  );
+const claudeMode = createClaudeMode({
+  ...botCore,
+  checkIsSessionActive: (key) => getThreadAdapter(key).checkIsActive(key),
+  applyClaudeBackendSwitch,
+  getPerTurnRefusal,
 });
+
+claudeMode.registerClaudeModeCommands();
 
 registerModelCommands();
 
@@ -13178,6 +13137,7 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
   const workDir = workDirDecision.workDir;
   // A person's cold start of another conversation (S3): with a per-account cap set, its account is chosen with places and its place held.
   await applyPersonStartAccountChoice(key, { pickedSessionId: sessionId });
+  await applyStartClaudeBackend(key);
   const adapter = getThreadAdapter(key);
   markNeedsNewMessage(key);
   // What the conversation being left took in, read off its process before the resume replaces it: the requests close only once the pick
@@ -15708,24 +15668,7 @@ bot.action(new RegExp(`^${skipArmedRetryCallbackPrefix}(\\d+)$`), async (ctx) =>
 
 registerReminderCallbacks();
 
-bot.action(/^ccmode_(.+)$/, async (ctx) => {
-  const key = await authoriseContext(ctx);
-  if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-  const target = ctx.match[1];
-  if (!checkIsClaudeBackend(target)) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-  // Compare against the EFFECTIVE backend (what /claude would start), same as
-  // the command handler — the raw thread name may be a legacy default-adapter
-  // fallback that never matches what a start would actually open.
-  const current = resolveClaudeBackendName(key);
-  if (target === current) { await ctx.answerCbQuery(t('cb.claudeMode_already')); return; }
-  await ctx.answerCbQuery(t('cb.claudeMode_switching'));
-  await replyToThread(key, appendTmuxDeprecatedHint(target, await applyClaudeBackendSwitch(key, target)));
-  // Re-render the picker so the `✓` follows the new backend (mirrors effort_cb).
-  const pickerMessageId = getCallbackMessageId(ctx);
-  if (pickerMessageId !== null) {
-    await editThreadKeyboard(key, pickerMessageId, buildClaudeModeKeyboard(resolveClaudeBackendName(key)).reply_markup, 'ccmode_cb');
-  }
-});
+claudeMode.registerClaudeModeCallbacks();
 
 registerDisplayModeCallbacks();
 

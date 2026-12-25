@@ -961,6 +961,8 @@ export const uzDict: Record<string, string> = {
   'cb.claudeMode_already': 'Allaqachon faol',
   'cb.claudeMode_switching': 'Almashtirilmoqda…',
   'claudeMode.pick': '⚙️ Claude Code backend — joriy: {label}\n{hint}\nBackend tanlang (almashtirish bir xil suhbatni saqlaydi):',
+  'claudeMode.pickGeneral': '⚙️ Barcha mavzular uchun Claude Code rejimi: {label}\n{note}\n{hint}\nRejimni tanlang:',
+  'claudeMode.setGeneral': '✅ Barcha mavzular uchun Claude Code rejimi: {label}\nO\'z rejimi bor mavzular uni saqlab qoladi. Har bir mavzuda sessiyaning keyingi boshlanishi yoki uyg\'onishidan kuchga kiradi — ishlayotgan sessiyalar qayta ishga tushirilmaydi.',
   'claudeMode.not_claude': "Bu mavzu Claude Code da emas — /claude_mode faqat Claude backend ini almashtiradi.",
   'claudeMode.already': 'Allaqachon {label}.',
   'claudeMode.set_idle': '⚙️ Claude backend: {label} — keyingi boshlashda qo‘llanadi.',

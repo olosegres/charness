@@ -961,6 +961,8 @@ export const ptDict: Record<string, string> = {
   'cb.claudeMode_already': 'Já ativo',
   'cb.claudeMode_switching': 'A trocar…',
   'claudeMode.pick': '⚙️ Backend do Claude Code — atual: {label}\n{hint}\nEscolhe um backend (a troca mantém a mesma conversa):',
+  'claudeMode.pickGeneral': '⚙️ Modo do Claude Code para todos os tópicos: {label}\n{note}\n{hint}\nEscolha um modo:',
+  'claudeMode.setGeneral': '✅ Modo do Claude Code para todos os tópicos: {label}\nTópicos com um modo próprio o mantêm. Vale a partir do próximo início ou despertar da sessão de cada tópico — sessões em andamento não são reiniciadas.',
   'claudeMode.not_claude': "Este tópico não está no Claude Code — /claude_mode só troca o backend do Claude.",
   'claudeMode.already': 'Já {label}.',
   'claudeMode.set_idle': '⚙️ Backend do Claude: {label} — aplica-se no próximo início.',

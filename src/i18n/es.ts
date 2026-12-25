@@ -961,6 +961,8 @@ export const esDict: Record<string, string> = {
   'cb.claudeMode_already': 'Ya activo',
   'cb.claudeMode_switching': 'Cambiando…',
   'claudeMode.pick': '⚙️ Backend de Claude Code — actual: {label}\n{hint}\nElige un backend (el cambio mantiene la misma conversación):',
+  'claudeMode.pickGeneral': '⚙️ Modo de Claude Code para todos los temas: {label}\n{note}\n{hint}\nElige un modo:',
+  'claudeMode.setGeneral': '✅ Modo de Claude Code para todos los temas: {label}\nLos temas con un modo propio lo conservan. Se aplica desde el próximo inicio o reactivación de la sesión de cada tema; las sesiones en curso no se reinician.',
   'claudeMode.not_claude': "Este topic no está en Claude Code — /claude_mode solo cambia el backend de Claude.",
   'claudeMode.already': 'Ya {label}.',
   'claudeMode.set_idle': '⚙️ Backend de Claude: {label} — se aplicará en el próximo inicio.',

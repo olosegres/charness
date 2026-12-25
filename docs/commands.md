@@ -114,6 +114,10 @@ from the `SHELL` env (fallback `/bin/bash`).
 
 Switch this topic's Claude backend (json-stream ⇄ per-turn ⇄ tmux, deprecated); bare shows a picker. The backends themselves are described in [Claude Code backends](backends.md#claude-code-backends-claude_mode).
 
+A mode you pick in a topic is the topic's own; «As in General (⚡ JSON-stream)» under the picker gives the topic back to General.
+
+**In General** `/claude_mode` picks the mode for all topics. Every topic without a mode of its own takes it from its next start or wake-up, with the same conversation; a running agent is not restarted, General's own included. A conversation last run by a Claude Code too old for per-turn keeps its mode.
+
 ### `/login`
 
 Signs in the agent the topic runs. On Claude it works on all three Claude Code backends; the json-stream backends run the sign-in out-of-band, posting the link into the topic and taking the pasted code back — see [Claude Code backends](backends.md#claude-code-backends-claude_mode). On the json-stream backends it always signs in «Main», the login in `~/.claude`, also when the topic runs on another account: sign that one in from [`/accounts`](#accounts). On OpenCode it opens the sign-in menu of the topic's account: the provider of its named login, else of its model (OpenAI when neither is known) — the same menu a 🔑 in [`/accounts`](#accounts) opens. A finished sign-in by link or code, or a new key of a named login, restarts the OpenCode server it belongs to, so turns running on that server are cut. On both, a step still waiting for your next message (an API key, a name) is cancelled first. Only one sign-in waits in a topic at a time, however it was started: a new one cancels the earlier one and the topic says so, so what you paste always goes to the newest. More accounts are added from [`/accounts`](#accounts).

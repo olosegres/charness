@@ -527,7 +527,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.equal(wedge.match(/startAgentSession\(/g)?.length, 1);
     assert.ok(wedge.indexOf('takeBackReplacedConversationMessages(') < wedge.indexOf('await releaseThreadSession(key);'), 'what goes with the old conversation is read before the release drops it');
     assert.match(getBody('async function applyClaudeBackendSwitch(', 'async function switchClaudeBackendNow('), /return runCommandSessionTransition\(key, \(\) => switchClaudeBackendNow\(key, target, label\)\);/, '/claude_mode');
-    const switchNow = getBody('async function switchClaudeBackendNow(', "command('claude_mode'");
+    const switchNow = getBody('async function switchClaudeBackendNow(', 'const claudeMode = createClaudeMode(');
     assert.ok(switchNow.includes('if ((await resumeSleepingSession(key, sessionId, { isWithRecentContext: true })) === null) {'), 'its resume opens a window, as a wake\'s does');
     assert.match(switchNow, /startupPromptBuffer\.discardBotPrompts\(keyToString\(key\)\);\n\s*\}\n\s*const msg = await startAgentSession\(key\);/, 'the fresh start takes the failed resume\'s window over');
     assert.doesNotMatch(switchNow, /\.resumeSession\(/, 'no resume without a window');

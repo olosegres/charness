@@ -966,6 +966,8 @@ export const ukDict: Record<string, string> = {
   'cb.claudeMode_already': 'Вже активно',
   'cb.claudeMode_switching': 'Переключаю…',
   'claudeMode.pick': '⚙️ Бекенд Claude Code — зараз: {label}\n{hint}\nОбери бекенд (переключення зберігає той самий діалог):',
+  'claudeMode.pickGeneral': '⚙️ Режим Claude Code для всіх топіків: {label}\n{note}\n{hint}\nОбери режим:',
+  'claudeMode.setGeneral': '✅ Режим Claude Code для всіх топіків: {label}\nТопіки з власним режимом його зберігають. Застосується з наступного старту або пробудження сесії в кожному топіку — поточні сесії не перезапускаються.',
   'claudeMode.not_claude': 'Цей топік не на Claude Code — /claude_mode переключає лише бекенд Claude.',
   'claudeMode.already': 'Вже {label}.',
   'claudeMode.set_idle': '⚙️ Бекенд Claude: {label} — застосується при наступному старті.',

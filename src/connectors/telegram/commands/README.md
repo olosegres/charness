@@ -95,12 +95,19 @@ must make ONE reminder) and `finishReminderWizard` / `expireReminderWizard`, and
 (`checkIsReadOnlyLaneCommand`: `/limits`, `/status`, `/whoami`, `/help`, which may overtake the topic's queue and so end no input step)
 through `cancelReminderWizard`. The scheduler engine arrives through a getter: it is built after the handlers register.
 
+## `claudeMode.ts`
+
+`/claude_mode` and its `ccmode_*` buttons: a topic's mode, General's mode for all topics, «As in General». The live switch
+stays in `bot.ts` (the `applyClaudeBackendSwitch` port). `getStartBackend` is the one rule for which mode a start or a wake
+takes — the topic's choice, else General's, a conversation too old for per-turn keeping its own — and `bot.ts` asks it only
+for a conversation that is not running.
+
 ## `modelProviders.ts`
 
 `/model` (the provider → models picker), `/effort`, `/connect`, `/disconnect` and the thirteen buttons behind them. The
 module registers in THREE places: `registerProviderCommands` (where `/connect` and `/disconnect` sat),
 `registerModelCommands` (`/model`, `/effort`) and `registerModelCallbacks`; the neighbouring `/claude_mode`
-stays in `bot.ts` between the first two. On an OpenCode topic the provider level opens with a "Recently used"
+(`claudeMode.ts`) registers between the first two. On an OpenCode topic the provider level opens with a "Recently used"
 row (`mdlrecent`) — a flat list of the `provider/model` ids picked before, instance-wide, most recent first,
 persisted in `state.json` (`recentModels`, written by the single `applyModelSelection` choke point) and filtered
 against the live catalog at render time (`utils/modelRecentPlan.ts`); the row is absent when nothing is left.

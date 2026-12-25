@@ -961,6 +961,8 @@ export const hiDict: Record<string, string> = {
   'cb.claudeMode_already': 'पहले से सक्रिय',
   'cb.claudeMode_switching': 'स्विच कर रहा है…',
   'claudeMode.pick': '⚙️ Claude Code बैकएंड — वर्तमान: {label}\n{hint}\nएक बैकएंड चुनें (स्विच वही बातचीत बनाए रखता है):',
+  'claudeMode.pickGeneral': '⚙️ सभी टॉपिक के लिए Claude Code मोड: {label}\n{note}\n{hint}\nमोड चुनें:',
+  'claudeMode.setGeneral': '✅ सभी टॉपिक के लिए Claude Code मोड: {label}\nजिन टॉपिक का अपना मोड है, वे उसे रखते हैं। यह हर टॉपिक के अगले सेशन की शुरुआत या जागने से लागू होता है — चल रहे सेशन दोबारा शुरू नहीं होते।',
   'claudeMode.not_claude': "यह टॉपिक Claude Code पर नहीं है — /claude_mode केवल Claude का बैकएंड बदलता है।",
   'claudeMode.already': 'पहले से {label}।',
   'claudeMode.set_idle': '⚙️ Claude बैकएंड: {label} — अगली शुरुआत पर लागू।',

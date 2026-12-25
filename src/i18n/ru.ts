@@ -964,6 +964,8 @@ export const ruDict: Record<string, string> = {
   'cb.claudeMode_already': 'Уже активно',
   'cb.claudeMode_switching': 'Переключаю…',
   'claudeMode.pick': '⚙️ Режим Claude Code — сейчас: {label}\n{hint}\nВыбери бэкенд (переключение сохраняет тот же диалог):',
+  'claudeMode.pickGeneral': '⚙️ Режим Claude Code для всех топиков: {label}\n{note}\n{hint}\nВыбери режим:',
+  'claudeMode.setGeneral': '✅ Режим Claude Code для всех топиков: {label}\nТопики со своим режимом его сохраняют. Применится со следующего старта или пробуждения сессии в каждом топике — идущие сессии не перезапускаются.',
   'claudeMode.not_claude': 'Этот топик не на Claude Code — /claude_mode переключает только бэкенд Claude.',
   'claudeMode.already': 'Уже {label}.',
   'claudeMode.set_idle': '⚙️ Бэкенд Claude: {label} — применится при следующем старте.',

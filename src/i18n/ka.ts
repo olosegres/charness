@@ -961,6 +961,8 @@ export const kaDict: Record<string, string> = {
   'cb.claudeMode_already': 'უკვე აქტიურია',
   'cb.claudeMode_switching': 'გადართვა…',
   'claudeMode.pick': '⚙️ Claude Code ბექენდი — მიმდინარე: {label}\n{hint}\nაირჩიეთ ბექენდი (გადართვა ინარჩუნებს იგივე საუბარს):',
+  'claudeMode.pickGeneral': '⚙️ Claude Code-ის რეჟიმი ყველა თემისთვის: {label}\n{note}\n{hint}\nაირჩიეთ რეჟიმი:',
+  'claudeMode.setGeneral': '✅ Claude Code-ის რეჟიმი ყველა თემისთვის: {label}\nთემები, რომლებსაც საკუთარი რეჟიმი აქვთ, მას ინარჩუნებენ. ამოქმედდება თითოეული თემის სესიის შემდეგი გაშვებიდან ან გაღვიძებიდან — მიმდინარე სესიები არ გადაიტვირთება.',
   'claudeMode.not_claude': "ეს თემა Claude Code-ზე არ არის — /claude_mode მხოლოდ Claude-ის ბექენდს ცვლის.",
   'claudeMode.already': 'უკვე {label}.',
   'claudeMode.set_idle': '⚙️ Claude ბექენდი: {label} — მოქმედებს შემდეგ გაშვებაზე.',

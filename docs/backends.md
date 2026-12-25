@@ -68,7 +68,8 @@ the pending sign-in (the link message says so).
 All three drive the same `claude` CLI against the same on-disk
 transcript, so `/claude_mode` switches a live topic seamlessly — the
 conversation resumes on the other backend. The pick persists per topic
-(▶️ Claude and `/claude` reopen it; on a sleeping topic they resume it).
+(▶️ Claude and `/claude` reopen it; on a sleeping topic they resume it); a topic
+with no pick of its own takes [the mode chosen in General](commands.md#claude_mode).
 Billing note: the json-stream backends strip `ANTHROPIC_API_KEY` from the
 agent's env, so usage bills to your Claude subscription rather than an API key.
 

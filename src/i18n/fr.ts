@@ -961,6 +961,8 @@ export const frDict: Record<string, string> = {
   'cb.claudeMode_already': 'Déjà actif',
   'cb.claudeMode_switching': 'Basculement…',
   'claudeMode.pick': '⚙️ Backend Claude Code — actuel : {label}\n{hint}\nChoisissez un backend (le basculement garde la même conversation) :',
+  'claudeMode.pickGeneral': '⚙️ Mode Claude Code pour tous les sujets : {label}\n{note}\n{hint}\nChoisissez un mode :',
+  'claudeMode.setGeneral': '✅ Mode Claude Code pour tous les sujets : {label}\nLes sujets qui ont leur propre mode le gardent. Il s\'applique au prochain démarrage ou réveil de la session de chaque sujet — les sessions en cours ne sont pas redémarrées.',
   'claudeMode.not_claude': "Ce topic n'est pas sur Claude Code — /claude_mode ne bascule que le backend de Claude.",
   'claudeMode.already': 'Déjà {label}.',
   'claudeMode.set_idle': '⚙️ Backend Claude : {label} — s\'appliquera au prochain démarrage.',

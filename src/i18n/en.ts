@@ -972,6 +972,8 @@ export const enDict: Record<string, string> = {
   'cb.claudeMode_already': 'Already active',
   'cb.claudeMode_switching': 'Switching…',
   'claudeMode.pick': '⚙️ Claude Code backend — current: {label}\n{hint}\nPick a backend (switching keeps the same conversation):',
+  'claudeMode.pickGeneral': '⚙️ Claude Code mode for all topics: {label}\n{note}\n{hint}\nPick a mode:',
+  'claudeMode.setGeneral': '✅ Claude Code mode for all topics: {label}\nTopics with a mode of their own keep it. It applies from each topic\'s next session start or wake-up — running sessions are not restarted.',
   'claudeMode.not_claude': "This topic isn't on Claude Code — /claude_mode only switches Claude's backend.",
   'claudeMode.already': 'Already {label}.',
   'claudeMode.set_idle': '⚙️ Claude backend: {label} — applies on next start.',

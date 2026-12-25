@@ -1379,7 +1379,8 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
 
   it('/claude_mode shows the third option; a tap persists the per-turn backend for the topic', async () => {
     const picker = await topic.sendAndAwaitReply('/claude_mode', 'Claude Code backend — current:');
-    assert.deepEqual(topic.getKeyboardData(picker), [['ccmode_claude-json-stream'], [`ccmode_${perTurnAdapterName}`], ['ccmode_claude']], 'three backends, per-turn in the middle');
+    assert.deepEqual(topic.getKeyboardData(picker), [['ccmode_claude-json-stream'], [`ccmode_${perTurnAdapterName}`], ['ccmode_claude'], ['ccmode_same']], 'three backends, per-turn in the middle, then General\'s');
+    assert.equal(topic.getKeyboardLabels(picker).flat().at(-1), 'As in General (⚡ JSON-stream)');
     assert.ok(topic.getKeyboardLabels(picker).flat().some((label) => label.includes('Per-turn')), 'the option is labelled');
 
     const answer = await topic.tapAndAwaitAnswer(picker, `ccmode_${perTurnAdapterName}`);
