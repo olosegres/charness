@@ -376,6 +376,9 @@ import {
   getSubagentStatusAction,
   checkShouldEnqueueSubagentStatus,
   checkShouldExpireSubagentStatus,
+  getSubagentLineClock,
+  noSubagentLineClock,
+  type SubagentLineClock,
 } from './utils/subagentStatusRender';
 import { checkAreRequestsEnabled, checkIsAgentEventShown, checkIsStreamShown, type AgentStreamEvent } from './utils/topicView';
 import {
@@ -1381,9 +1384,9 @@ const subagentTickMs = 10_000;
  * `message.finish`, so the adapter's defensive close never fires and the
  * self-re-arming {@link subagentTickMs} timer would otherwise churn the frame
  * forever, tripping the per-group 429 flood limit and starving the topic (live
- * incident 2026-08-03). Sub-agent delegations here run ~3 min; 30 min is
- * generously above any realistic length, so this only ever fires on a genuinely
- * abandoned frame — never on a healthy in-flight delegation.
+ * incident 2026-08-03). A sub-agent that works in the background can run longer
+ * than this: its line goes too, and its next step opens a new one that counts on
+ * from the same start ({@link getSubagentLineClock}).
  */
 const subagentStatusMaxAgeMs = 30 * 60 * 1000;
 
@@ -1967,11 +1970,8 @@ interface ThreadMessageState {
    * delegation start, deleted on its end / session teardown / question takeover.
    */
   subagentStatusMessageId: number | null;
-  /**
-   * Epoch ms when the current sub-agent status message opened — the base for
-   * the elapsed `m:ss` counter. `null` when no message is open.
-   */
-  subagentStartedAt: number | null;
+  /** Since when the sub-agent line counts its `m:ss`, and when the one now shown was opened. */
+  subagentClock: SubagentLineClock;
   /**
    * Sticky last non-null delegation title for the open sub-agent status
    * message, re-rendered on every elapsed tick. `null` = the delegation never
@@ -3727,7 +3727,7 @@ function getThreadMessageState(key: SessionKey): ThreadMessageState {
   const k = keyToString(key);
   let s = threadMessageStates.get(k);
   if (!s) {
-    s = { lastMessageId: null, lastMessageText: null, needsNewMessage: true, typingLoaderTimer: null, statusMessageId: null, thinkingMessageId: null, thinkingFrameGeneration: 0, statusFrameGeneration: 0, statusFrameSend: null, thinkingFrameSend: { statusFrameSend: null }, subagentFrameSend: { statusFrameSend: null }, livenessTimer: null, lastActivityText: null, livenessGlyphIndex: 0, wasBusy: false, workingSince: null, lastLivenessSentAt: 0, statusIdleSuppressed: false, busyOnsetArmedUntil: 0, subagentStatusMessageId: null, subagentStartedAt: null, subagentTitle: null, subagentTimer: null, lastSubagentText: null, subagentEditInFlight: false, voiceProgressNoteIds: [], undeletedMessageIds: [] };
+    s = { lastMessageId: null, lastMessageText: null, needsNewMessage: true, typingLoaderTimer: null, statusMessageId: null, thinkingMessageId: null, thinkingFrameGeneration: 0, statusFrameGeneration: 0, statusFrameSend: null, thinkingFrameSend: { statusFrameSend: null }, subagentFrameSend: { statusFrameSend: null }, livenessTimer: null, lastActivityText: null, livenessGlyphIndex: 0, wasBusy: false, workingSince: null, lastLivenessSentAt: 0, statusIdleSuppressed: false, busyOnsetArmedUntil: 0, subagentStatusMessageId: null, subagentClock: noSubagentLineClock, subagentTitle: null, subagentTimer: null, lastSubagentText: null, subagentEditInFlight: false, voiceProgressNoteIds: [], undeletedMessageIds: [] };
     threadMessageStates.set(k, s);
   }
   return s;
@@ -16936,7 +16936,7 @@ async function refreshSubagentStatus(key: SessionKey): Promise<void> {
   const state = getThreadMessageState(key);
   const messageId = state.subagentStatusMessageId;
   if (messageId === null) return;
-  const elapsedMs = Date.now() - (state.subagentStartedAt ?? Date.now());
+  const elapsedMs = Date.now() - (state.subagentClock.startedAt ?? Date.now());
   const text = buildSubagentElapsedText(state.subagentTitle, elapsedMs);
   // S1' coalescing: skip when an edit is already draining the pacer, or when the
   // text is unchanged from the last edit we DECIDED to enqueue. Both guards, and
@@ -16996,15 +16996,16 @@ function armSubagentTimer(key: SessionKey, state: ThreadMessageState): void {
     // server-side session death emits no clean idle/finish, so without this the
     // timer would churn the frame forever (live incident 2026-08-03). A silent
     // death leaves `checkIsActive` true, so the age cap is the load-bearing net.
+    const isOwningSessionActive = getThreadAdapter(key).checkIsActive(key);
     if (
       checkShouldExpireSubagentStatus({
-        startedAtMs: state.subagentStartedAt,
+        openedAtMs: state.subagentClock.openedAt,
         nowMs: Date.now(),
         maxAgeMs: subagentStatusMaxAgeMs,
-        isOwningSessionActive: getThreadAdapter(key).checkIsActive(key),
+        isOwningSessionActive,
       })
     ) {
-      clearSubagentStatus(key);
+      clearSubagentStatus(key, isOwningSessionActive ? 'cap' : 'close');
       return;
     }
     void withThreadLocale(key, () => refreshSubagentStatus(key).finally(() => {
@@ -17022,9 +17023,10 @@ function armSubagentTimer(key: SessionKey, state: ThreadMessageState): void {
  * clears thinking/status (close, stop, error, question takeover) so the
  * "working" indicator never lingers after the work it described is gone.
  * Best-effort delete; the in-memory fields are nulled synchronously so a racing
- * emit can't resurrect a stale frame.
+ * emit can't resurrect a stale frame. `cap`: the age cap closed it, and the
+ * sub-agent may still be at work ({@link getSubagentLineClock}).
  */
-function clearSubagentStatus(key: SessionKey): void {
+function clearSubagentStatus(key: SessionKey, change: 'cap' | 'close' = 'close'): void {
   const state = getThreadMessageState(key);
   if (state.subagentTimer) {
     clearTimeout(state.subagentTimer);
@@ -17032,7 +17034,7 @@ function clearSubagentStatus(key: SessionKey): void {
   }
   const id = state.subagentStatusMessageId;
   setSubagentFrameId(key, null);
-  state.subagentStartedAt = null;
+  state.subagentClock = getSubagentLineClock(state.subagentClock, change, Date.now());
   state.subagentTitle = null;
   state.lastSubagentText = null;
   // Reset the coalescing flag so a later frame is never wedged silent by a
@@ -17053,7 +17055,7 @@ function clearSubagentStatus(key: SessionKey): void {
  * - `refresh` — update the sticky title (when the event carried one), re-edit
  *   with the current elapsed time, keep the timer armed.
  * - `close`   — {@link clearSubagentStatus} (stop timer + delete message).
- * - `noop`    — a defensive `active:false` with nothing open; do nothing.
+ * - `noop`    — an `active:false` with nothing open; only a count the age cap kept is over.
  *
  * Wrapped so async sends never throw back into the EventEmitter (mirrors
  * `handleAgentQuestion`).
@@ -17063,14 +17065,17 @@ function handleSubagentStatus(key: SessionKey, payload: SubagentStatusEvent): vo
   // switch mid-turn is closed by its own `active: false` through this gate's exemption below.
   if (!checkIsAgentEventShownInTopic(key, 'subagentStatus') && payload.active) return;
   const state = getThreadMessageState(key);
-  // `subagentStartedAt` is set synchronously when an `open` begins (before its
+  // The clock's `openedAt` is set synchronously when an `open` begins (before its
   // `await`), so a second `active:true` arriving while the first create is still
   // in flight resolves to `refresh` (a harmless no-op until the id lands) rather
   // than opening a SECOND message that orphans the first.
-  const hasMessage = state.subagentStatusMessageId !== null || state.subagentStartedAt !== null;
+  const hasMessage = state.subagentStatusMessageId !== null || state.subagentClock.openedAt !== null;
   const action = getSubagentStatusAction({ hasMessage, eventActive: payload.active });
 
-  if (action === 'noop') return;
+  if (action === 'noop') {
+    state.subagentClock = noSubagentLineClock;
+    return;
+  }
   if (action === 'close') {
     clearSubagentStatus(key);
     return;
@@ -17079,20 +17084,20 @@ function handleSubagentStatus(key: SessionKey, payload: SubagentStatusEvent): vo
   (async () => {
     try {
       if (action === 'open') {
-        state.subagentStartedAt = Date.now();
+        state.subagentClock = getSubagentLineClock(state.subagentClock, 'open', Date.now());
         state.subagentTitle = payload.title;
         // Fresh frame — clear the dedup record + coalescing flag so the first
         // tick's edit lands even if it renders the same text as a prior (cleared)
         // frame, and a stale in-flight flag can't wedge the new frame silent.
         state.lastSubagentText = null;
         state.subagentEditInFlight = false;
-        const text = buildSubagentElapsedText(state.subagentTitle, 0);
+        const text = buildSubagentElapsedText(state.subagentTitle, Date.now() - (state.subagentClock.startedAt ?? Date.now()));
         await runStatusFrameSend(state.subagentFrameSend, async (signal) => {
           const id = await replyToThread(key, renderAgentHtml(text), { parse_mode: 'HTML' }, { plainFallbackText: text, signal });
           if (id === null) return;
           // A close (teardown) may have landed during the create — don't leave the
           // just-created message orphaned and untracked; remove it. Told by this send's
-          // own signal: a line opened meanwhile has set `subagentStartedAt` again.
+          // own signal: a line opened meanwhile has set the clock again.
           if (signal.aborted) {
             await deleteThreadMessage(key, id);
             return;

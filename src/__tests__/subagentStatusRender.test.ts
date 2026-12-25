@@ -16,6 +16,8 @@ import {
   checkShouldSendSubagentStatus,
   checkShouldEnqueueSubagentStatus,
   checkShouldExpireSubagentStatus,
+  getSubagentLineClock,
+  noSubagentLineClock,
 } from '../utils/subagentStatusRender';
 
 describe('formatElapsed — m:ss with two-digit seconds', () => {
@@ -168,43 +170,76 @@ describe('checkShouldExpireSubagentStatus — S2 close-instead-of-rearm gate', (
 
   it('owning session inactive → true (close even when young)', () => {
     assert.equal(
-      checkShouldExpireSubagentStatus({ startedAtMs: 1000, nowMs: 2000, maxAgeMs, isOwningSessionActive: false }),
+      checkShouldExpireSubagentStatus({ openedAtMs: 1000, nowMs: 2000, maxAgeMs, isOwningSessionActive: false }),
       true,
     );
   });
 
   it('active + within the age cap → false (keep ticking)', () => {
     assert.equal(
-      checkShouldExpireSubagentStatus({ startedAtMs: 0, nowMs: maxAgeMs - 1, maxAgeMs, isOwningSessionActive: true }),
+      checkShouldExpireSubagentStatus({ openedAtMs: 0, nowMs: maxAgeMs - 1, maxAgeMs, isOwningSessionActive: true }),
       false,
     );
   });
 
   it('active + exactly at the age cap → false (strict `>` boundary)', () => {
     assert.equal(
-      checkShouldExpireSubagentStatus({ startedAtMs: 0, nowMs: maxAgeMs, maxAgeMs, isOwningSessionActive: true }),
+      checkShouldExpireSubagentStatus({ openedAtMs: 0, nowMs: maxAgeMs, maxAgeMs, isOwningSessionActive: true }),
       false,
     );
   });
 
   it('active + past the age cap → true (bounds a silent server-side death)', () => {
     assert.equal(
-      checkShouldExpireSubagentStatus({ startedAtMs: 0, nowMs: maxAgeMs + 1, maxAgeMs, isOwningSessionActive: true }),
+      checkShouldExpireSubagentStatus({ openedAtMs: 0, nowMs: maxAgeMs + 1, maxAgeMs, isOwningSessionActive: true }),
       true,
     );
   });
 
-  it('null startedAt + active → false (treated as just-started, never force-closes a healthy frame)', () => {
+  it('null openedAt + active → false (treated as just-started, never force-closes a healthy frame)', () => {
     assert.equal(
-      checkShouldExpireSubagentStatus({ startedAtMs: null, nowMs: 5_000_000, maxAgeMs, isOwningSessionActive: true }),
+      checkShouldExpireSubagentStatus({ openedAtMs: null, nowMs: 5_000_000, maxAgeMs, isOwningSessionActive: true }),
       false,
     );
   });
 
-  it('null startedAt + inactive → true (the inactive check wins before the age branch)', () => {
+  it('null openedAt + inactive → true (the inactive check wins before the age branch)', () => {
     assert.equal(
-      checkShouldExpireSubagentStatus({ startedAtMs: null, nowMs: 5_000_000, maxAgeMs, isOwningSessionActive: false }),
+      checkShouldExpireSubagentStatus({ openedAtMs: null, nowMs: 5_000_000, maxAgeMs, isOwningSessionActive: false }),
       true,
     );
+  });
+});
+
+describe('getSubagentLineClock — the count of a sub-agent that outlives the age cap goes on', () => {
+  const minuteMs = 60_000;
+  const maxAgeMs = 30 * minuteMs;
+  const startedAt = 1_000_000;
+  const opened = getSubagentLineClock(noSubagentLineClock, 'open', startedAt);
+  const cappedAt = startedAt + maxAgeMs + 1;
+  const capped = getSubagentLineClock(opened, 'cap', cappedAt);
+
+  it('the first line counts from its opening', () => {
+    assert.deepEqual(opened, { startedAt, openedAt: startedAt });
+  });
+
+  it('the line the cap closed is not open, and the one its next step opens counts from the first start', () => {
+    assert.equal(capped.openedAt, null);
+    const reopenedAt = cappedAt + minuteMs;
+    assert.deepEqual(getSubagentLineClock(capped, 'open', reopenedAt), { startedAt, openedAt: reopenedAt });
+  });
+
+  it('the cap gives the reopened line its full time, not one tick', () => {
+    const reopened = getSubagentLineClock(capped, 'open', cappedAt);
+    const checkIsExpiredAt = (nowMs: number): boolean => checkShouldExpireSubagentStatus({ openedAtMs: reopened.openedAt, nowMs, maxAgeMs, isOwningSessionActive: true });
+    assert.equal(checkIsExpiredAt(cappedAt + maxAgeMs), false);
+    assert.equal(checkIsExpiredAt(cappedAt + maxAgeMs + 1), true);
+  });
+
+  it('the sub-agent\'s end, with the line open or closed by the cap: the next one starts at 0:00', () => {
+    for (const clock of [opened, capped]) {
+      const closed = getSubagentLineClock(clock, 'close', cappedAt);
+      assert.deepEqual(getSubagentLineClock(closed, 'open', cappedAt), { startedAt: cappedAt, openedAt: cappedAt });
+    }
   });
 });

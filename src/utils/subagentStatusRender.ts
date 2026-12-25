@@ -126,21 +126,42 @@ export function checkShouldEnqueueSubagentStatus(input: {
 /**
  * @description S2 hard safety net for the dedicated sub-agent status tick:
  * should the frame be CLOSED (instead of re-arming the elapsed-tick timer)?
- * `true` when the owning session is no longer active, OR the frame has outlived
- * any realistic delegation (`maxAgeMs`). A session that dies server-side emits
+ * `true` when the owning session is no longer active, OR the frame has been open
+ * for longer than the cap (`maxAgeMs`). A session that dies server-side emits
  * no clean idle/finish, so the adapter's defensive close never fires and the
  * self-re-arming timer would otherwise live forever churning the topic (live
- * 2026-08-03). A `null` `startedAtMs` (should never happen while a message is
+ * 2026-08-03). A `null` `openedAtMs` (should never happen while a message is
  * open) is treated as "just started", so a transient race can never force-close
  * an otherwise healthy frame on the age branch.
  */
 export function checkShouldExpireSubagentStatus(input: {
-  startedAtMs: number | null;
+  openedAtMs: number | null;
   nowMs: number;
   maxAgeMs: number;
   isOwningSessionActive: boolean;
 }): boolean {
   if (!input.isOwningSessionActive) return true;
-  const startedAt = input.startedAtMs ?? input.nowMs;
-  return input.nowMs - startedAt > input.maxAgeMs;
+  const openedAt = input.openedAtMs ?? input.nowMs;
+  return input.nowMs - openedAt > input.maxAgeMs;
+}
+
+/** @description When the sub-agent line opened, and since when it counts. */
+export interface SubagentLineClock {
+  /** The base of the `m:ss` counter. Outlives a line that {@link checkShouldExpireSubagentStatus}'s cap closed. */
+  startedAt: number | null;
+  /** When the line now shown (or on its way) was opened: the base of the cap. `null` = no line. */
+  openedAt: number | null;
+}
+
+export const noSubagentLineClock: SubagentLineClock = { startedAt: null, openedAt: null };
+
+/**
+ * @description The line's clock after it was opened, closed by the age cap, or closed because the work is over. The cap cannot tell a
+ * dead session from a sub-agent that is long at work, so it only takes the line away: the next word of the same sub-agent opens it
+ * again, and the count goes on from the first start.
+ */
+export function getSubagentLineClock(clock: SubagentLineClock, change: 'open' | 'cap' | 'close', nowMs: number): SubagentLineClock {
+  if (change === 'open') return { startedAt: clock.startedAt ?? nowMs, openedAt: nowMs };
+  if (change === 'cap') return { startedAt: clock.startedAt, openedAt: null };
+  return noSubagentLineClock;
 }
