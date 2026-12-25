@@ -467,7 +467,8 @@ export class OpenCodeV2Client {
    *
    * That holds for a folder's FIRST load. While the server loads one anew (a plugin or the list of plugins changed), the plugins stay
    * listed and the config's models are missing, some 100 ms or as long as a plugin takes to start, and no read tells: a model missing
-   * here may be there a moment later. Only a prompt waits for the end of it (`OpenCodeV2Adapter.postInput`).
+   * here may be there a moment later. So the adapter reads the list once more where something is missing (`listEnabledChatModels`), and
+   * gives a conversation's model up only after a prompt: that alone waits for the end of it (`postInput`).
    */
   async listModels(directory?: string): Promise<OpenCodeV2ModelInfo[]> {
     const deadline = Date.now() + this.catalogWaitMs;

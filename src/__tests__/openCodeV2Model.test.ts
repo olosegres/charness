@@ -25,6 +25,8 @@ const configuredFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-model-own-'
 const password = 'pw';
 const waitStepMs = 10;
 const waitLimitMs = 5_000;
+/** The wait before a list that lacks a model is read once more. */
+const modelListRetryMs = 100;
 
 const models: FakeOpenCodeV2Model[] = [
   { providerID: 'openai', id: 'gpt-5.4', variants: ['low', 'high', 'xhigh'] },
@@ -81,7 +83,7 @@ describe('model and effort on OpenCode 2', () => {
 
   /** The bot starts anew: the old adapter is stopped by nothing, the new one knows what is saved. */
   function startBot(): void {
-    adapter = new OpenCodeV2Adapter({ externalUrl: fake.url, env: { OPENCODE_PASSWORD: password }, pluginRetry: { budgetMs: 50, delayMs: 10 } });
+    adapter = new OpenCodeV2Adapter({ externalUrl: fake.url, env: { OPENCODE_PASSWORD: password }, pluginRetry: { budgetMs: 50, delayMs: 10 }, modelListRetryMs });
     const ownOutputs: string[] = [];
     outputs = ownOutputs;
     adapter.on('output', (_key: SessionKey, text: string) => ownOutputs.push(text));
@@ -110,9 +112,10 @@ describe('model and effort on OpenCode 2', () => {
       .filter((request) => request.method === 'POST' && (request.path === `/api/session/${sessionId}/model` || request.path === `/api/session/${sessionId}/prompt`))
       .map((request) => (request.path.endsWith('/prompt') ? 'prompt' : 'model'));
 
+  /** Returns once the prompt was started: one that only waits for the folder is there earlier. */
   async function send(sessionId: string, text: string): Promise<void> {
     adapter.sendInput(key, text);
-    await waitUntil(() => fake.inbox.some((item) => item.text === text && item.sessionID === sessionId), `the prompt «${text}»`);
+    await waitUntil(() => fake.inbox.some((item) => item.text === text && item.sessionID === sessionId && item.resume), `the prompt «${text}»`);
   }
 
   /** A turn's step of the session on `model`, as the server announces it. */
@@ -310,6 +313,71 @@ describe('model and effort on OpenCode 2', () => {
     assert.deepEqual(getServerModel(sessionId), { providerID: 'openai', id: 'gpt-5.4-mini', variant: 'medium' });
   });
 
+  /** What `ask` answers when the folder is being loaded anew as it first looks at the list, and that is over at once. */
+  async function askInReload<TAnswer>(ask: () => Promise<TAnswer>): Promise<TAnswer> {
+    const countReads = () => fake.requests.filter((request) => request.path === '/api/model').length;
+    const readCount = countReads();
+    fake.setReloading([{ providerID: 'opencode', id: 'mini-free' }]);
+    const answer = ask();
+    await waitUntil(() => countReads() > readCount, 'the list is read');
+    fake.setReloading(null);
+    return answer;
+  }
+
+  // An automatic move at a limit has no second try of its own, and a person would be told something untrue.
+  test('a model or an effort picked while the folder is loaded anew is found at a second look, one named in part too', async () => {
+    createTopic();
+    const sessionId = await startAnswered();
+    assert.equal(await askInReload(() => adapter.setModel(key, 'openai/gpt-5.4-mini')), null);
+    assert.equal(adapter.getCurrentModel(key), 'openai/gpt-5.4-mini');
+    assert.equal(await askInReload(() => adapter.setModel(key, 'plain')), null);
+    assert.equal(await askInReload(() => adapter.setModel(key, 'mini')), null);
+    assert.equal(adapter.getCurrentModel(key), 'openai/gpt-5.4-mini', 'not the built-in one that has the word too');
+    assert.deepEqual(await askInReload(() => adapter.setEffort(key, 'low')), { status: 'applied' });
+    await send(sessionId, 'one');
+    assert.deepEqual(getServerModel(sessionId), { ...mini, variant: 'low' });
+  });
+
+  test('a model picked in the reload of a folder the bot has not read yet is found at a second look', async () => {
+    createTopic();
+    assert.equal(await askInReload(() => adapter.setModel(key, 'openai/gpt-5.4-mini')), null);
+  });
+
+  test('a pick that looks twice at the list does not undo a later one', async () => {
+    createTopic();
+    fake.setReloading(builtInModels);
+    const first = adapter.setModel(key, 'openai/gpt-5.4-mini');
+    const second = adapter.setModel(key, 'local/plain');
+    fake.setReloading(null);
+    assert.deepEqual(await Promise.all([first, second]), [null, null]);
+    assert.equal(adapter.getCurrentModel(key), 'local/plain');
+  });
+
+  test('a list read while the folder is loaded anew is read once more; a model that is gone for good is waited for once', async () => {
+    createTopic();
+    const all = models.map((model) => `${model.providerID}/${model.id}`);
+    await start();
+    assert.deepEqual(await askInReload(() => adapter.getAvailableModels(folder)), all);
+    // The rungs of `/limits_autoswitch` are looked up in the server's own folder, which no topic has read.
+    assert.deepEqual(await askInReload(() => adapter.getAvailableModels()), all);
+    assert.deepEqual(await askInReload(() => adapter.getCatalogModelVariants('openai/gpt-5.4')), ['low', 'high', 'xhigh']);
+
+    fake.setModels([models[0]]);
+    const countReads = () => fake.requests.filter((request) => request.path === '/api/model').length;
+    const readCount = countReads();
+    assert.deepEqual(await adapter.getAvailableModels(folder), ['openai/gpt-5.4']);
+    assert.equal(countReads() - readCount, 2);
+    assert.deepEqual(await adapter.getAvailableModels(folder), ['openai/gpt-5.4']);
+    assert.equal(countReads() - readCount, 3);
+  });
+
+  test('a start without a pick while the folder is loaded anew shows the folder\'s own default, once the folder was read before', async () => {
+    createTopic();
+    await adapter.getAvailableModels(folder);
+    await askInReload(() => adapter.startSession(key, folder));
+    assert.equal(adapter.getCurrentModel(key), 'openai/gpt-5.4');
+  });
+
   test('a model picked before the start is what the session is created on, and the next start keeps it', async () => {
     createTopic();
     assert.equal(await adapter.setModel(key, 'OpenAI/GPT-5.4-mini'), null);
@@ -499,6 +567,7 @@ describe('model and effort on OpenCode 2', () => {
     assert.deepEqual(await adapter.setEffort(key, 'high'), { status: 'applied' });
     await send(sessionId, 'one');
     fake.setReloading(builtInModels);
+    // Longer than the second look at the list waits.
     await adapter.clearEffort(key);
     fake.setReloading(null);
     await send(sessionId, 'two');

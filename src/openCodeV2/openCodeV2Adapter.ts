@@ -122,6 +122,8 @@ const defaultLostConfirmDelayMs = 1_000;
 
 /** The wait before a failed check of the saved inputs, or a failed cancel of a form, is made again: it doubles with every failure in a row, up to the limit. */
 const defaultResyncRetryDelayMs = 1_000;
+/** A folder is loaded anew in some 100 ms, 234 ms at most on two busy cores (measured). */
+const defaultModelListRetryMs = 1_000;
 const maxResyncRetryDelayMs = 60_000;
 /** The topic is told that its prompt does not get through after this long. */
 const defaultPromptDelayNoticeMs = 30_000;
@@ -160,6 +162,8 @@ export interface OpenCodeV2AdapterOptions {
   lostConfirmDelayMs?: number;
   /** The first wait before a failed check of the saved inputs, or a failed cancel of a form, is made again; a test seam. */
   resyncRetryDelayMs?: number;
+  /** The wait before a model list that lacks something is read once more; a test seam. */
+  modelListRetryMs?: number;
   /** How long a prompt may not get through before the topic is told; a test seam. */
   promptDelayNoticeMs?: number;
   /** What runs the server; a test seam. */
@@ -285,6 +289,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private readonly botToolServer: OpenCodeV2BotToolServer;
   /** By `keyToString`. */
   private readonly sessions = new Map<string, OpenCodeV2Session>();
+  /** What each folder's list held when it was last read, as `provider/model`; the server's own folder under `''`. */
+  private readonly listedModels = new Map<string, ReadonlySet<string>>();
   /** `provider/model` → the variants it offered when a catalog was last read, for the reads that cannot wait. */
   private readonly knownVariants = new Map<string, string[]>();
   /** Child session → the session that started it. */
@@ -302,6 +308,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   });
   /** Starts and stops of a topic, one at a time. */
   private readonly lifecycle = new KeyedTransitionQueue();
+  /** A topic's `/model` and `/effort` picks, one at a time: one that looks twice at the list never undoes a later one. */
+  private readonly picks = new KeyedTransitionQueue();
   /** The calls that change a session, by session id. */
   private readonly sessionCalls = new KeyedTransitionQueue();
   /** Open while any topic has a session or is starting one. */
@@ -315,6 +323,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private readonly fallbackRenameGraceMs: number;
   private readonly lostConfirmDelayMs: number;
   private readonly resyncRetryDelayMs: number;
+  private readonly modelListRetryMs: number;
   private readonly promptDelayNoticeMs: number;
   private readonly promptStore: OpenCodeV2PromptStore;
   private readonly pluginRetry: OpenCodeV2PluginRetry;
@@ -329,6 +338,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.fallbackRenameGraceMs = options.fallbackRenameGraceMs ?? defaultFallbackRenameGraceMs;
     this.lostConfirmDelayMs = options.lostConfirmDelayMs ?? defaultLostConfirmDelayMs;
     this.resyncRetryDelayMs = options.resyncRetryDelayMs ?? defaultResyncRetryDelayMs;
+    this.modelListRetryMs = options.modelListRetryMs ?? defaultModelListRetryMs;
     this.promptDelayNoticeMs = options.promptDelayNoticeMs ?? defaultPromptDelayNoticeMs;
     this.promptStore = new OpenCodeV2PromptStore(resolveDataDir());
     this.pluginRetry = options.pluginRetry ?? defaultOpenCodeV2PluginRetry;
@@ -2391,13 +2401,37 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   // — Models —
 
-  private async listEnabledChatModels(directory?: string): Promise<OpenCodeV2ModelInfo[]> {
-    const { client } = await this.connect();
+  private async readChatModels(client: OpenCodeV2Client, directory: string | undefined): Promise<OpenCodeV2ModelInfo[]> {
     const models = await client.listModels(directory);
     // A model from a config file has no type.
-    const chat = models.filter((model) => model.enabled && (model.type ?? 'chat') === 'chat');
-    for (const model of chat) this.knownVariants.set(getOpenCodeV2ModelLabel(model), model.variants.map((variant) => variant.id));
-    return chat;
+    return models.filter((model) => model.enabled && (model.type ?? 'chat') === 'chat');
+  }
+
+  /**
+   * The models a folder offers. While the server loads it anew the list lacks those of the config, and nothing the server answers says
+   * so: a list without `wanted` (as `/model` takes it), or without a model it should hold, is read once more a moment later.
+   */
+  private async listEnabledChatModels(directory?: string, wanted?: string): Promise<OpenCodeV2ModelInfo[]> {
+    const { client } = await this.connect();
+    const folder = directory ?? '';
+    let models = await this.readChatModels(client, directory);
+    const labels = new Set(models.map(getOpenCodeV2ModelLabel));
+    const isWantedMissing = wanted !== undefined && findOpenCodeV2Model(wanted, models) === null;
+    if (isWantedMissing || this.listExpectedModels(folder).some((label) => !labels.has(label))) {
+      await sleep(this.modelListRetryMs);
+      models = await this.readChatModels(client, directory);
+    }
+    this.listedModels.set(folder, new Set(models.map(getOpenCodeV2ModelLabel)));
+    for (const model of models) this.knownVariants.set(getOpenCodeV2ModelLabel(model), model.variants.map((variant) => variant.id));
+    return models;
+  }
+
+  /** What the folder listed last; of one not read yet, what all the others have in common: the models of the person's own config. */
+  private listExpectedModels(folder: string): string[] {
+    const own = this.listedModels.get(folder);
+    if (own) return [...own];
+    const [first, ...others] = this.listedModels.values();
+    return first ? [...first].filter((label) => others.every((labels) => labels.has(label))) : [];
   }
 
   async getAvailableModels(workDir?: string): Promise<string[]> {
@@ -2406,7 +2440,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   }
 
   async getCatalogModelVariants(model: string): Promise<string[]> {
-    const models = await this.listEnabledChatModels();
+    const models = await this.listEnabledChatModels(undefined, model);
     const found = models.find((entry) => getOpenCodeV2ModelLabel(entry) === model);
     return found?.variants.map((variant) => variant.id) ?? [];
   }
@@ -2513,26 +2547,29 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     return saved ? `${saved.providerID}/${saved.modelID}` : null;
   }
 
-  async setModel(key: SessionKey, modelId: string): Promise<string | null> {
-    const session = this.sessions.get(keyToString(key));
-    const found = findOpenCodeV2Model(modelId, await this.listEnabledChatModels(this.getTopicFolder(key)));
-    if (!found) return getModelNotFoundNotice(modelId);
-    const label = getOpenCodeV2ModelLabel(found);
-    saveModelPref(key, label);
-    this.promptStore.saveToldMissingModel(key, null);
-    const pick = loadSavedEffort(key);
-    const isPickLost = pick !== null && !found.variants.some((variant) => variant.id === pick);
-    if (isPickLost) {
-      clearEffortPref(key);
-      this.emit('output', key, t('effort.cleared_on_model_switch', { level: pick, model: label }));
-    }
-    if (session) {
-      session.model = buildOpenCodeV2ModelRef(found, isPickLost ? null : pick);
-      session.isModelOpen = false;
-      session.toldModel = null;
-    }
-    console.log(`[OpenCode 2] the model of ${keyToString(key)} is ${label}`);
-    return null;
+  setModel(key: SessionKey, modelId: string): Promise<string | null> {
+    return this.picks.run(keyToString(key), async () => {
+      const models = await this.listEnabledChatModels(this.getTopicFolder(key), modelId);
+      const found = findOpenCodeV2Model(modelId, models);
+      if (!found) return getModelNotFoundNotice(modelId);
+      const label = getOpenCodeV2ModelLabel(found);
+      saveModelPref(key, label);
+      this.promptStore.saveToldMissingModel(key, null);
+      const pick = loadSavedEffort(key);
+      const isPickLost = pick !== null && !found.variants.some((variant) => variant.id === pick);
+      if (isPickLost) {
+        clearEffortPref(key);
+        this.emit('output', key, t('effort.cleared_on_model_switch', { level: pick, model: label }));
+      }
+      const session = this.sessions.get(keyToString(key));
+      if (session) {
+        session.model = buildOpenCodeV2ModelRef(found, isPickLost ? null : pick);
+        session.isModelOpen = false;
+        session.toldModel = null;
+      }
+      console.log(`[OpenCode 2] the model of ${keyToString(key)} is ${label}`);
+      return null;
+    });
   }
 
   getEffort(key: SessionKey): string | null {
@@ -2560,7 +2597,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private async findTopicModel(key: SessionKey): Promise<{ label: string | null; model: OpenCodeV2ModelInfo | null }> {
     const label = await this.getProspectiveModelLabel(key);
     if (label === null) return { label, model: null };
-    const models = await this.listEnabledChatModels(this.getTopicFolder(key));
+    const models = await this.listEnabledChatModels(this.getTopicFolder(key), label);
     return { label, model: models.find((model) => getOpenCodeV2ModelLabel(model) === label) ?? null };
   }
 
@@ -2569,35 +2606,39 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     return model?.variants.map((variant) => variant.id) ?? [];
   }
 
-  async setEffort(key: SessionKey, level: string): Promise<EffortSetOutcome> {
-    const { label, model } = await this.findTopicModel(key);
-    if (model === null || model.variants.length === 0) return { status: 'refused', reason: t('effort.not_supported', { model: label ?? '?' }) };
-    const available = model.variants.map((variant) => variant.id);
-    if (!available.includes(level)) return { status: 'refused', reason: t('effort.invalid_level', { level, valid: available.join(', ') }) };
-    saveEffortPref(key, level);
-    this.applyEffort(key, model, level);
-    return { status: 'applied' };
+  setEffort(key: SessionKey, level: string): Promise<EffortSetOutcome> {
+    return this.picks.run(keyToString(key), async () => {
+      const { label, model } = await this.findTopicModel(key);
+      if (model === null || model.variants.length === 0) return { status: 'refused', reason: t('effort.not_supported', { model: label ?? '?' }) };
+      const available = model.variants.map((variant) => variant.id);
+      if (!available.includes(level)) return { status: 'refused', reason: t('effort.invalid_level', { level, valid: available.join(', ') }) };
+      saveEffortPref(key, level);
+      this.applyEffort(key, model, level);
+      return { status: 'applied' };
+    });
   }
 
-  async clearEffort(key: SessionKey): Promise<void> {
-    clearEffortPref(key);
-    if (!this.sessions.get(keyToString(key))?.model) return;
-    let model: OpenCodeV2ModelInfo | null = null;
-    try {
-      ({ model } = await this.findTopicModel(key));
-    } catch (error) {
-      console.warn(`[OpenCode 2] the default effort of ${keyToString(key)} could not be looked up:`, error instanceof Error ? error.message : error);
-    }
-    if (model) {
-      this.applyEffort(key, model, null);
-      return;
-    }
-    // Missing from one list is no proof that the model is gone: the next prompt looks once more, and sets the default effort.
-    const session = this.sessions.get(keyToString(key));
-    if (!session?.model) return;
-    const { providerID, id } = session.model;
-    session.model = { providerID, id };
-    session.isModelOpen = true;
+  clearEffort(key: SessionKey): Promise<void> {
+    return this.picks.run(keyToString(key), async () => {
+      clearEffortPref(key);
+      if (!this.sessions.get(keyToString(key))?.model) return;
+      let model: OpenCodeV2ModelInfo | null = null;
+      try {
+        ({ model } = await this.findTopicModel(key));
+      } catch (error) {
+        console.warn(`[OpenCode 2] the default effort of ${keyToString(key)} could not be looked up:`, error instanceof Error ? error.message : error);
+      }
+      if (model) {
+        this.applyEffort(key, model, null);
+        return;
+      }
+      // Missing from the list is no proof that the model is gone: the next prompt looks once more, and sets the default effort.
+      const session = this.sessions.get(keyToString(key));
+      if (!session?.model) return;
+      const { providerID, id } = session.model;
+      session.model = { providerID, id };
+      session.isModelOpen = true;
+    });
   }
 
   /** The live session's next prompt runs `model` with the effort of `pick`; with no model set, the plugin is told the effort. */

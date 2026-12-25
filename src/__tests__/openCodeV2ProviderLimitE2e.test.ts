@@ -6,7 +6,8 @@
  *   boot → a turn is in flight on the folder's default model
  *   → the server retries a per-minute throttle by itself: one short notice, the turn goes on and answers
  *   → the instance holds a two-model `/limits_autoswitch` list (OpenCode's own login): the provider's quota is used up, the
- *     server's retry is stopped and the SAME conversation goes on, on the next model, with the bot's "continue"
+ *     server's retry is stopped and the SAME conversation goes on, on the next model, with the bot's "continue" — though the
+ *     server lists only its built-in models just then, as while it loads the folder anew
  *   → the next model's quota is used up too, the list's next rung is a Claude account: a new Claude conversation starts with the
  *     OpenCode history as its first prompt
  *   → `/opencode` by hand asks, ✅ resumes the SAME OpenCode conversation
@@ -75,15 +76,20 @@ describe('Provider limits on OpenCode 2 end to end: built charness, fake Bot API
     assert.equal(flow.countInterrupts(sessionId), 0, 'the server\'s own retry is not stopped');
   });
 
-  it('a used-up quota: the retry is stopped and the same conversation goes on, on the next model of the list', async () => {
+  it('a used-up quota while the folder is loaded anew: the retry is stopped and the same conversation goes on, on the next model of the list', async () => {
     flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), (state) => {
       state.fallbackChain = [firstModel, nextModel].map((model) => ({ backend: 'opencode', providerId: model.providerID, modelId: model.id }));
     }));
     await flow.beginTurn(threadId, 'LIMIT-2 write the lexer');
     const callsBefore = flow.fakeTelegram.calls.length;
+    const countListReads = () => flow.fake.requests.filter((request) => request.path === '/api/model').length;
+    const readsBefore = countListReads();
+    flow.fake.setReloading([{ providerID: 'opencode', id: 'big-pickle' }]);
     flow.scheduleRetry(sessionId, usedUpQuota, 2 * 60 * 60 * 1000);
     await flow.waitFor('the server\'s retry to be stopped', () => flow.countInterrupts(sessionId) === 1);
     await flow.endTurn(sessionId, 'interrupted');
+    await flow.waitFor('the bot to look for the next model', () => countListReads() > readsBefore);
+    flow.fake.setReloading(null);
     await flow.waitFor('the "continue" to reach the conversation', () => flow.listPrompts().some((prompt) => prompt.text.includes(continueNudge)));
 
     const nudge = flow.listPrompts().find((prompt) => prompt.text.includes(continueNudge));

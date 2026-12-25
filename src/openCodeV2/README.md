@@ -44,6 +44,10 @@ Built, on an instance with the activation file:
   own): it runs on its own model and effort all the same, never on a built-in one, and its first message goes out when that is over
   (some 100 ms). An effort dropped meanwhile gives way to the default one with the next message. A message that waited on the server
   through a bot restart runs on the model the conversation had; a `/model` pick made since applies from the next message.
+- `/model`, `/effort`, the lists of models and a move to another model at a limit find the folder's models also while it is loaded anew: a
+  list that lacks a model it had, or the one asked for, is read once more after a second, so a wrong name is refused a second later. A
+  plugin that takes longer to start still costs such a pick its answer («not found», «no reasoning-effort levels»: the next try works),
+  and at a limit the topic then waits for the reset.
 - A folder that takes longer than 30 s to load: the start goes on without the list of models, and the pick and the effort are set with
   the first message. A list that cannot be read then either holds no message up: it runs on the model the server chooses, a line names
   it, and the next message sets the pick.
@@ -291,6 +295,10 @@ Built, on an instance with the activation file:
   stored model that is gone is replaced by the default as read right then: the server cannot unset one. A pick is never dropped
   from the saved ones, so the one the topic was told is gone is noted in `DATA_DIR/opencode2/told-missing-models.json` until the
   next `/model` pick.
+- **The list of models** (`listEnabledChatModels`, the one way the bot reads it) has a second look for the same reason. What a list should
+  hold: what the folder listed last; for a folder not read yet (the server's own, which `/limits_autoswitch` reads) what all the others
+  have in common. A model gone for good is waited for once. A topic's picks go one at a time, so that one that looks twice never
+  undoes a later one.
 - **What the plugin is told and asked besides `compact`**: the self-review setting, and the efforts for a session with no model of its
   own, when a session is created or taken up and when they change, again before a prompt if it did not take them (a new server process
   is told again); the note of a skill given twice at
