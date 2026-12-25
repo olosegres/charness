@@ -60,6 +60,7 @@ import { TopicDriver } from './telegramE2e/topicDriver';
 import { fakeClaudeUsageWindowsFileName, getFlagValues, getLaunchSessionId, type FakeClaudeUsageWindows } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
+  countJsonStreamTurnEnds,
   createIsolatedInstanceLayout,
   exitOnSignal,
   getFlowDeadlineMs,
@@ -188,9 +189,9 @@ interface AgentStreamFrame {
 }
 
 /**
- * Whether the fake agent of a topic has ended its last turn: its stream carries a `result` after the last prompt it
- * echoed (a tool result is not a prompt). Frames the agent is still writing are not read: `readJsonLines` takes only
- * the lines a newline has ended.
+ * Whether the fake agent of a topic has ended its last turn — what a restart of the bot waits for: the next instance reads what this one
+ * has not. Its stream carries a `result` after the last prompt it echoed (a tool result is not a prompt). Frames the agent is still
+ * writing are not read: `readJsonLines` takes only the lines a newline has ended.
  */
 function checkIsAgentIdle(threadId: number): boolean {
   const { stdoutFile } = getJsonStreamSessionPaths(resolveJsonStreamSessionDir(getLayout().dataDir, makeTelegramKey(group.id, threadId)));
@@ -206,6 +207,20 @@ function checkIsAgentIdle(threadId: number): boolean {
 /** Send a labelled prompt whose first turn the fake agent ends on a usage limit that resets at {@link resetsAtIso}; its message id. */
 function askAgentToHitTheLimit(threadId: number, label: string): number {
   return fakeTelegram.pushOperatorMessage(threadId, `${label} [fake:usage-limit-once] [limit-resets:${resetsAtIso}] please carry on`);
+}
+
+/**
+ * Topic C's next message: it starts the agent on `configDir`'s account, and the BOT has read the end of its turn. The agent's own log is
+ * ahead of that ({@link checkIsAgentIdle}): the bot reads it by polls, up to 1.5 s apart, and until then the agent is a working one to
+ * it — a tap on another account is put off to the turn's end.
+ */
+async function askTopicCAndAwaitTurnEnd(label: string, configDir: string | null): Promise<void> {
+  const countTurnEnds = (): number => countJsonStreamTurnEnds(getCharness().output, `${group.id}:${thirdTopicThreadId}`);
+  const turnEndsBefore = countTurnEnds();
+  fakeTelegram.pushOperatorMessage(thirdTopicThreadId, `${label} please carry on`);
+  await getCharness().waitFor(`the message ${label} to reach the agent`, agentStartTimeoutMs, () => getAgentTurns(getLayout(), label).length === 1);
+  assert.equal(getLaunchOfTurn(getLayout(), label, 0).claudeConfigDir, configDir, `${label}: the account`);
+  await getCharness().waitFor(`the bot to read the end of the turn of ${label}`, replyTimeoutMs, () => countTurnEnds() > turnEndsBefore);
 }
 
 /** Every start of the fake agent fails from here, until the launcher is written again (`writeFakeClaudeLauncher`). */
@@ -512,8 +527,10 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     assert.ok(getFlagValues(resumed.argv, '--model').includes('opus'), 'on the model that was picked');
     await getCharness().waitFor('the wait to be over', replyTimeoutMs, () => readPersistedState(getLayout()).apiRetries === undefined);
     assert.equal(readPersistedState(getLayout()).claudeProfileOverrides?.[`${group.id}:${fourthTopicThreadId}`], undefined, 'the topic still follows General\'s account');
-    // The resumed turn must have ANSWERED before the next step restarts the bot: a restart in the middle of a turn is another scenario.
+    // The resumed turn must have ANSWERED and ENDED before the next step restarts the bot: a restart in the middle of a turn is another
+    // scenario, and the turn goes on after its text — its `answer_request` call to the bot comes behind it.
     await getCharness().waitFor('the resumed turn to answer', agentStartTimeoutMs, () => fourthTopic.listMessages().filter((message) => message.text.includes('Working on LIM-7')).length >= 2);
+    await getCharness().waitFor('topic D\'s agent to end its last turn', replyTimeoutMs, () => checkIsAgentIdle(fourthTopicThreadId));
   });
 
   it('with a wait armed by an exhausted SHARED weekly window, Fable is stopped too (it drains that window as well): the pick only changes the model and the wait stays', async () => {
@@ -653,22 +670,12 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     }
     assert.equal(getAgentTurns(getLayout(), 'LIM-11').length, 1, 'no continue ran');
 
-    // The next step restarts the bot: the topic works again first, and its agent is at rest.
-    fakeTelegram.pushOperatorMessage(thirdTopicThreadId, 'LIM-13 please carry on');
-    await getCharness().waitFor('the next message to reach the agent on the first account', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'LIM-13').length === 1);
-    assert.equal(getLaunchOfTurn(getLayout(), 'LIM-13', 0).claudeConfigDir, null);
-    await getCharness().waitFor('topic C\'s agent to end its last turn', replyTimeoutMs, () => checkIsAgentIdle(thirdTopicThreadId));
+    // The next step picks another account for an agent at rest: the topic works again first.
+    await askTopicCAndAwaitTurnEnd('LIM-13', null);
   });
 
   it('with no limit wait, a pick of another account whose Claude does not start is told as failed, and so is «↩ Use the account for all topics»', async () => {
     const failedLineStart = (account: string): string => `${enDict['backendSwitch.failed'].split('{error}')[0].replace('{to}', `Claude «${account}»`)}Failed to start Claude stream session: `;
-    const askAndRest = async (label: string, configDir: string | null): Promise<void> => {
-      fakeTelegram.pushOperatorMessage(thirdTopicThreadId, `${label} please carry on`);
-      await getCharness().waitFor(`the message ${label} to reach the agent`, agentStartTimeoutMs, () => getAgentTurns(getLayout(), label).length === 1);
-      assert.equal(getLaunchOfTurn(getLayout(), label, 0).claudeConfigDir, configDir, `${label}: the account`);
-      await getCharness().waitFor('topic C\'s agent to end its last turn', replyTimeoutMs, () => checkIsAgentIdle(thirdTopicThreadId));
-    };
-
     const board = await openBoard(thirdTopic, thirdTopicThreadId);
     breakClaude();
     try {
@@ -678,7 +685,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
       writeFakeClaudeLauncher(getLayout(), null);
     }
     // The pick stays the topic's own: the next message starts the agent on it.
-    await askAndRest('LIM-14', getAccountConfigDir(getLayout(), takeoverAccount));
+    await askTopicCAndAwaitTurnEnd('LIM-14', getAccountConfigDir(getLayout(), takeoverAccount));
 
     const screen = await thirdTopic.openAccounts((message) => thirdTopic.getKeyboardData(message).flat().includes(accountFollowDefaultCallback));
     breakClaude();
@@ -689,7 +696,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     } finally {
       writeFakeClaudeLauncher(getLayout(), null);
     }
-    await askAndRest('LIM-15', null);
+    await askTopicCAndAwaitTurnEnd('LIM-15', null);
   });
 
   it('a prompt sent while the previous turn\'s last text is still on its Bot API round trip: the reply is a message of its own, not an edit of the previous turn\'s', async () => {
