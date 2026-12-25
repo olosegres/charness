@@ -214,4 +214,8 @@ describe('the bot\'s half', () => {
     assert.match(getFunctionBody('getGroupOutputDrainDeps'), /if \(shownAnswers\.checkIsCutOff\(key\)\) return \{ unsentRemainder: segment\.output, isRetryable: true \};/);
     assert.match(getFunctionBody('sendAgentChunks'), /shownAnswers\.checkIsCutOff\(key\) \? null/);
   });
+
+  it('a deleted topic leaves no file', () => {
+    assert.match(getFunctionBody('handleSendError'), /kind === 'thread-deleted'[^]*shownAnswers\.forget\(key\);[^]*kind === 'topic-closed'/);
+  });
 });

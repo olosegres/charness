@@ -4285,6 +4285,7 @@ async function handleSendError(key: SessionKey, err: unknown): Promise<void> {
     console.log(`[gc] thread ${keyToString(key)} not found — removing binding`);
     await state.removeBinding(key);
     clearInMemoryThreadState(key);
+    if (checkIsTelegramKey(key)) shownAnswers.forget(key);
     // The in-flight reminder wizard is dropped HERE rather than inside
     // `clearInMemoryThreadState`, which also runs on `/unbind`: a reminder needs
     // neither a folder nor an agent, so leaving a folder must NOT abandon a wizard
