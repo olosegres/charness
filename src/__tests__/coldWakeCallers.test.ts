@@ -96,8 +96,12 @@ test('a pass runs on what may let a wake go: a usage poll (and every 30 minutes 
 });
 
 test('an account pick keeps who made it: only the operator\'s pins', () => {
-  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /const overrideSource: ClaudeProfileOverrideSource = options\.isAutomatic === true \? \(reason === 'signIn' \? 'signIn' : 'limit'\) : 'operator';/);
-  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /state\.setClaudeProfileOverride\(key, to\.profile, overrideSource\)/);
+  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /const automaticSource: ClaudeProfileOverrideSource = reason === 'signIn' \? 'signIn' : 'limit';/);
+  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /const accountSource = options\.accountSource !== undefined \? options\.accountSource : options\.isAutomatic === true \? automaticSource : 'operator';/);
+  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /state\.setClaudeProfileOverride\(key, to\.profile, accountSource\)/);
+  // A limit notice's button in General moves only its agent, and «↩» records nothing: neither is a person's choice of an account.
+  assert.match(getFunctionBody('takeFallbackSwitchOffer'), /checkIsGeneral\(key\) \? \{ accountSource: 'limit' \} : \{\}/);
+  assert.match(getFunctionBody('moveThreadToClaudePick'), /switchTopicToFallbackEntry\(key, from, to, \{ isAnnounced: true, accountSource: null \}\)/);
   assert.match(getFunctionBody('makeOperatorSwitch'), /state\.setClaudeProfileOverride\(key, to\.profile, 'operator'\)/);
   assert.match(getFunctionBody('executeBackendSwitch'), /\{ name: target\.profile, source: 'operator' \}/);
   assert.match(getFunctionBody('recordWakeAdmissionMove'), /const source = getWakeMoveSource\(getClaudeProfileUsageView\(own\), Date\.now\(\)\);[^]*?state\.setClaudeProfileOverride\(key, account, source\)/);

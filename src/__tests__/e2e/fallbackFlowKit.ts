@@ -22,6 +22,7 @@ import type { ClaudeCostBaseline } from '../../utils/claudeApiSpend';
 import type { LimitNoteRecord } from '../../limitNotes/plan';
 import type { LimitReminderChoice } from '../../limitNotes/reminderChoices';
 import type { PendingQuestionState, ReAskedQuestionRecord, SetAsideQuestionRecord, ToolRequestRecord } from '../../types';
+import type { TopicChoices, TopicDefaults } from '../../topicChoices';
 
 /** The line the bot prints once its long polling is up. */
 const launchLine = 'Launching Telegraf bot (long polling';
@@ -37,6 +38,11 @@ const resetHourUtc = 1;
 /** The slice of `state.json` the flows read and edit. */
 export interface PersistedState {
   claudeProfiles?: Record<string, ClaudeProfileRecord>;
+  /** General's account for all topics; absent for `default`. */
+  claudeProfileDefault?: string;
+  /** General's values for all topics, and what a person chose in each topic (`topicChoices.ts`). */
+  topicDefaults?: TopicDefaults;
+  topicChoices?: Record<string, TopicChoices>;
   /** What the operator was told of the accounts' sign-ins (`utils/claudeAccountAlert.ts`). */
   claudeAccountAlerts?: ClaudeAccountAlertState;
   /** The per-topic account picks, keyed by the topic. */

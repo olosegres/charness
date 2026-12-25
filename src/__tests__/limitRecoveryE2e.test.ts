@@ -61,7 +61,22 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { assertOnceSaved, getAgentTurns, getAllAgentTurns, readPersistedState, restartCharnessWithState, startCharnessOnInstance, type PersistedState } from './e2e/fallbackFlowKit';
+import {
+  assertOnceSaved,
+  computeResetsAtIso,
+  getAccountConfigDir,
+  getAgentTurns,
+  getAllAgentTurns,
+  getLaunchOfTurn,
+  getSessionLaunches,
+  readPersistedState,
+  restartCharnessWithState,
+  startCharnessOnInstance,
+  type PersistedState,
+} from './e2e/fallbackFlowKit';
+import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
+import { accountFollowDefaultCallback } from '../utils/claudeAccountPickerPlan';
+import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { backdateTranscriptApiError, formatUtcResetClock } from './e2e/limitFlowKit';
 import { fakeClaudeAlwaysUsageLimitFileName, fakeClaudeApiErrorDelayFileName, fakeClaudeApiErrorOnceFileName, getFakeClaudeTranscriptPath } from './jiraE2e/fakeClaudeContract';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -76,6 +91,15 @@ const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username
 /** Not a Telegram token: the fake Bot API accepts any `/bot<token>/` path, and the real host is never contacted. */
 const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
 const topicFolder = 'recovery-topic';
+/** The topic of the last steps: it picks an account by hand and then taps «↩» while it waits for a limit. */
+const followThreadId = 122;
+const followFolder = 'recovery-follow';
+/** The four topics of the very last step, all in {@link followFolder}: each waits for a usage limit when General picks another account. */
+const waitingThreadIds = { follows: 123, ownModel: 124, aimedElsewhere: 125, byHand: 126 };
+/** The second and third Claude accounts the last steps seed beside `~/.claude` (`default`). */
+const secondAccount = 'work';
+const thirdAccount = 'spare';
+const limitDaysAhead = 2;
 const requestLabel = 'REC-1';
 
 const replyTimeoutMs = 20 * 1000;
@@ -115,6 +139,7 @@ let charness: IsolatedCharness | null = null;
 let fakeTelegram: FakeTelegram;
 let general: TopicDriver;
 let topic: TopicDriver;
+let followTopic: TopicDriver;
 let defaultTmuxSessionsBefore: string[] = [];
 
 function getLayout(): IsolatedInstanceLayout {
@@ -198,7 +223,7 @@ async function restartWithHandledLog(mutatePersisted: (persisted: PersistedState
 describe('The boot recovery of a parked usage limit end to end: built charness, fake Bot API, fake claude', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
-    layout = createIsolatedInstanceLayout('charness-limitrec-', [topicFolder], getFlowDeadlineMs());
+    layout = createIsolatedInstanceLayout('charness-limitrec-', [topicFolder, followFolder], getFlowDeadlineMs());
     defaultTmuxSessionsBefore = listTmuxSessions([]);
 
     process.on('exit', removeInstanceSync);
@@ -208,6 +233,7 @@ describe('The boot recovery of a parked usage limit end to end: built charness, 
     fakeTelegram = new FakeTelegram({ botUser, operator, group });
     general = new TopicDriver(fakeTelegram, getCharness, generalTopicThreadId, replyTimeoutMs);
     topic = new TopicDriver(fakeTelegram, getCharness, topicThreadId, replyTimeoutMs);
+    followTopic = new TopicDriver(fakeTelegram, getCharness, followThreadId, replyTimeoutMs);
     const apiRoot = await fakeTelegram.start();
     writeInstanceEnvFile(layout, {
       TELEGRAM_BOT_TOKEN: fakeBotToken,
@@ -509,5 +535,107 @@ describe('The boot recovery of a parked usage limit end to end: built charness, 
     assert.ok(!getCharness().output.includes(probeArmedLogPhrase), 'no second probe');
     assert.deepEqual(listProbeNotices(callsBeforeRestart), [], 'and no probe notice');
     assert.ok(getCharness().output.includes('it came again after the probe'), 'confirmed by the repeat');
+  });
+
+  it('«↩ Use the account for all topics» tapped while the topic waits for a limit leaves it following General', async () => {
+    const key = keyToString(makeTelegramKey(group.id, followThreadId));
+    writeIntoRunningInstance(getLayout(), () => {
+      for (const name of [secondAccount, thirdAccount]) {
+        createClaudeProfileLayout({ dataDir: getLayout().dataDir, name, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') });
+      }
+    });
+    fs.rmSync(path.join(getLayout().fakeStateDir, fakeClaudeApiErrorOnceFileName), { force: true });
+    charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
+      // Three signed-in accounts and nothing left of the limits above; with the automatic switch OFF a limit is waited for.
+      delete persisted.apiRetries;
+      const createdAt = new Date().toISOString();
+      persisted.claudeProfiles = {
+        default: { createdAt, loggedIn: true },
+        [secondAccount]: { createdAt, loggedIn: true },
+        [thirdAccount]: { createdAt, loggedIn: true },
+      };
+      persisted.claudeAutoSwitchOnLimitEnabled = false;
+      persisted.fallbackChain = [];
+    });
+    await followTopic.sendAndAwaitReply(`/bind ${followFolder}`, `Bound to \`${followFolder}\``);
+    await followTopic.sendAndAwaitReply('/claude', 'ready in');
+    await followTopic.sendAndAwaitReply(`/accounts use ${secondAccount}`, 'Claude account for this topic');
+    fakeTelegram.pushOperatorMessage(followThreadId, `FOL-1 [fake:usage-limit-once] [limit-resets:${computeResetsAtIso(limitDaysAhead)}] please carry on`);
+    await getCharness().waitFor('the limit wait to be armed', agentStartTimeoutMs, () => readPersistedState(getLayout()).apiRetries?.[key] !== undefined);
+    assert.equal(getLaunchOfTurn(getLayout(), 'FOL-1', 0).claudeConfigDir, getAccountConfigDir(getLayout(), secondAccount), 'the limit is the hand-picked account\'s');
+
+    const screen = await followTopic.openAccounts((message) => followTopic.getKeyboardData(message).flat().includes(accountFollowDefaultCallback));
+    const turnsBefore = getAllAgentTurns(getLayout()).length;
+    await followTopic.tapAndAwaitAnswer(screen, accountFollowDefaultCallback);
+    await getCharness().waitFor('the work to continue on General\'s account', agentStartTimeoutMs, () => getAllAgentTurns(getLayout()).length > turnsBefore);
+    await assertOnceSaved(() => {
+      assert.equal(readPersistedState(getLayout()).claudeProfileOverrides?.[key], undefined, 'no account of its own is left on the topic');
+    });
+
+    await general.sendAndAwaitReply(`/accounts use ${thirdAccount}`, 'Claude account for all topics');
+    fakeTelegram.pushOperatorMessage(followThreadId, 'FOL-2 please carry on');
+    await getCharness().waitFor('the next message to be taken', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'FOL-2').length === 1);
+    assert.equal(getLaunchOfTurn(getLayout(), 'FOL-2', 0).claudeConfigDir, getAccountConfigDir(getLayout(), thirdAccount), 'the topic follows General again');
+  });
+
+  it('General\'s account for all topics takes along the topics that wait for a limit and follow it; one whose account was chosen by hand keeps waiting', async () => {
+    const getKey = (threadId: number): string => keyToString(makeTelegramKey(group.id, threadId));
+    const drivers = Object.values(waitingThreadIds).map((threadId) => ({ threadId, driver: new TopicDriver(fakeTelegram, getCharness, threadId, replyTimeoutMs) }));
+    const getDriver = (threadId: number): TopicDriver => drivers.find((entry) => entry.threadId === threadId)!.driver;
+    charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
+      delete persisted.apiRetries;
+      delete persisted.claudeProfileDefault;
+      const createdAt = new Date().toISOString();
+      persisted.claudeProfiles = {
+        default: { createdAt, loggedIn: true },
+        [secondAccount]: { createdAt, loggedIn: true },
+        [thirdAccount]: { createdAt, loggedIn: true },
+      };
+    });
+    for (const { driver } of drivers) {
+      await driver.sendAndAwaitReply(`/bind ${followFolder}`, `Bound to \`${followFolder}\``);
+      await driver.sendAndAwaitReply('/claude', 'ready in');
+    }
+    await getDriver(waitingThreadIds.ownModel).sendAndAwaitReply('/model sonnet', 'Model set to');
+    await getDriver(waitingThreadIds.byHand).sendAndAwaitReply(`/accounts use ${secondAccount}`, 'Claude account for this topic');
+    const armWait = async (threadId: number, label: string): Promise<void> => {
+      fakeTelegram.pushOperatorMessage(threadId, `${label} [fake:usage-limit-once] [limit-resets:${computeResetsAtIso(limitDaysAhead)}] please carry on`);
+      await getCharness().waitFor(`the limit wait of ${label}`, agentStartTimeoutMs, () => readPersistedState(getLayout()).apiRetries?.[getKey(threadId)] !== undefined);
+    };
+    await armWait(waitingThreadIds.follows, 'WAIT-1');
+    await armWait(waitingThreadIds.ownModel, 'WAIT-2');
+    await armWait(waitingThreadIds.aimedElsewhere, 'WAIT-3');
+    await armWait(waitingThreadIds.byHand, 'WAIT-4');
+    // A topic that switches by itself from now on still waits where a person put it.
+    await getDriver(waitingThreadIds.byHand).sendAndAwaitReply('/limits_autoswitch switch on', 'for this topic');
+    charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
+      const wait = persisted.apiRetries?.[getKey(waitingThreadIds.aimedElsewhere)];
+      assert.ok(wait, 'the wait to aim elsewhere is saved');
+      wait.resumeOn = { backend: 'claude', profile: secondAccount, model: null };
+    });
+    const following = [waitingThreadIds.follows, waitingThreadIds.ownModel, waitingThreadIds.aimedElsewhere];
+    const sessionIds = new Map(following.map((threadId) => [threadId, readPersistedState(getLayout()).agents?.[getKey(threadId)]?.claudeSessionId]));
+    const byHandWait = readPersistedState(getLayout()).apiRetries?.[getKey(waitingThreadIds.byHand)];
+    const listLaunchesOn = (account: string, threadId: number): string[][] => getSessionLaunches(getLayout())
+      .filter((launch) => launch.claudeConfigDir === getAccountConfigDir(getLayout(), account) && launch.argv.includes(sessionIds.get(threadId) ?? ''))
+      .filter((launch) => getAllAgentTurns(getLayout()).some((turn) => turn.pid === launch.pid))
+      .map((launch) => launch.argv);
+
+    await general.sendAndAwaitReply(`/accounts use ${thirdAccount}`, 'Claude account for all topics');
+
+    for (const threadId of following) {
+      await getCharness().waitFor(`topic ${threadId} to go on with its conversation on General's account`, agentStartTimeoutMs, () => listLaunchesOn(thirdAccount, threadId).length > 0);
+    }
+    const [ownModelArgv] = listLaunchesOn(thirdAccount, waitingThreadIds.ownModel);
+    assert.equal(ownModelArgv[ownModelArgv.indexOf('--model') + 1], 'sonnet', 'on its own model');
+    await assertOnceSaved(() => {
+      const persisted = readPersistedState(getLayout());
+      for (const threadId of following) {
+        assert.equal(persisted.apiRetries?.[getKey(threadId)], undefined, `topic ${threadId} waits no more`);
+        assert.equal(persisted.topicChoices?.[getKey(threadId)]?.claudeAccount, undefined, 'and nobody chose an account there');
+      }
+    });
+    assert.equal(readPersistedState(getLayout()).apiRetries?.[getKey(waitingThreadIds.byHand)]?.fireAt, byHandWait?.fireAt, 'the topic with its own account still waits');
+    assert.equal(readPersistedState(getLayout()).topicChoices?.[getKey(waitingThreadIds.byHand)]?.claudeAccount, secondAccount);
   });
 });

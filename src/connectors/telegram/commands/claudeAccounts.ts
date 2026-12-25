@@ -153,8 +153,13 @@ export interface ClaudeAccountsPorts
   readClaudeAuthStatus: (configDir: string | null) => Promise<ClaudeAuthStatus | null>;
   /** Start the out-of-band sign-in of `profile`; the relay posts the link and the outcome into the topic. */
   startClaudeProfileLogin: (key: SessionKey, profile: ClaudeLoginProfile) => Promise<void>;
-  /** Bring ONE topic's live Claude session onto the profile it now resolves to. */
+  /** Bring ONE topic's live Claude session onto the account it follows again («↩»); nothing is recorded as its own. */
   applyClaudeProfile: (key: SessionKey) => Promise<ClaudeProfileApplyOutcome>;
+  /**
+   * General is about to change the account for all topics: read which conversations follow it and wait for a usage limit, BEFORE the
+   * change; the returned call, made after it, moves those waits onto the new account, so their work goes on there at once.
+   */
+  noteLimitWaitsBeforeAccountChange: () => (account: string) => void;
   /** Bring every served topic's live Claude session onto its resolved profile (after a General change / a removal). */
   applyClaudeProfileEverywhere: () => Promise<void>;
   /**
@@ -284,7 +289,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     getDataDir, getInstanceTimezone, refreshClaudeUsage, syncClaudeProfiles, readClaudeAuthStatus, startClaudeProfileLogin, applyClaudeProfile,
-    applyClaudeProfileEverywhere, switchTopicByOperator, readOpenCodeAccounts, listOpenCodeModelsOfAccount, getOpenCodeAccountUsage, removeOpenCodeLogin,
+    applyClaudeProfileEverywhere, noteLimitWaitsBeforeAccountChange, switchTopicByOperator, readOpenCodeAccounts, listOpenCodeModelsOfAccount, getOpenCodeAccountUsage, removeOpenCodeLogin,
     getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, showOpenCodeSignInMethods, pickOpenCodeProfile, checkIsOpenCodeStoreSignInRunning, noteNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, applyAutoSwitch, getHomeClaudeDir,
     verifyAnthropicApiKey, getProfileUsageView, checkIsProfileMissingFromLimitsList, noteClaudeAccountsChanged,
   } = ports;
@@ -603,7 +608,8 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       removedDefaultNote: isDefaultRemoved
         ? t('accounts.defaultRemovedNote', { name: formatLabel(defaultClaudeProfileName), login: formatCommandName(defaultClaudeProfileName) })
         : null,
-      followDefaultName: !isGeneral && getState().getClaudeProfileOverride(key) !== undefined ? formatLabel(getState().getClaudeProfileGlobalDefault()) : null,
+      // Offered by what a person chose here: an account the bot moved the topic to is left by General's next pick.
+      followDefaultName: !isGeneral && getState().getTopicChoices(key).claudeAccount !== undefined ? formatLabel(getState().getClaudeProfileGlobalDefault()) : null,
     });
     return { view, openCode };
   }
@@ -692,10 +698,12 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     if (isGeneral) {
       // The operator's pick is the act that ends a used-up-credits mark (in a topic the switch path clears it).
       getState().liftClaudeProfileCreditExhaustion(name);
-      // General's agent follows the pick too: an account a limit move gave General itself would keep it off it.
-      await getState().setClaudeProfileOverride(key, null);
-      await getState().setClaudeProfileGlobalDefault(name);
+      const moveLimitWaits = noteLimitWaitsBeforeAccountChange();
+      // General's agent and every topic with no account chosen follow the pick: an account a limit move gave one of them would keep
+      // it off it. A topic where a person chose an account keeps it.
+      await getState().setClaudeAccountForAllTopics(key, name);
       await applyClaudeProfileEverywhere();
+      moveLimitWaits(name);
       return `${t('account.setGlobal', { name: formatLabel(name) })}${meteredNote}`;
     }
     const outcome = await switchTopicByOperator(key, { backend: 'claude', profile: name, model: null });
@@ -703,9 +711,9 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     return outcome.kind === 'switched' ? `${outcome.text}${meteredNote}` : outcome.text;
   }
 
-  /** A topic drops its own pick; its session follows the instance default from now on. */
+  /** A topic drops its own account; its session follows the one for all topics from now on. */
   async function applyFollowDefault(key: SessionKey): Promise<string> {
-    await getState().setClaudeProfileOverride(key, null);
+    await getState().followGeneralClaudeAccount(key);
     const name = getState().getClaudeProfileGlobalDefault();
     const outcome = await applyClaudeProfile(key);
     return t('account.followSet', { name: formatLabel(name), apply: describeApplyOutcome(outcome) });

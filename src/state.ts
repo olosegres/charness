@@ -1,4 +1,4 @@
-import { promises as fsp } from 'fs';
+import { promises as fsp, readFileSync } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { randomBytes } from 'node:crypto';
@@ -18,6 +18,14 @@ import {
 } from './types';
 import { keyToString, tryKeyFromString, type SessionKey } from './sessionKey';
 import { claudeTmuxAdapterName } from './adapters/adapterNames';
+import { checkIsTelegramKey } from './connectors/telegram/sessionKeyCodec';
+import {
+  buildTopicChoicesFromOldState,
+  openCodeModelPrefsFileName,
+  type TopicChoices,
+  type TopicDefaults,
+  type TopicSetting,
+} from './topicChoices';
 import { resolveDefaultDataDir } from './legacyNames';
 import { stateFileName } from './stateFile';
 import { defaultDisplayVerbosityMode, normalizeDisplayVerbosityMode } from './utils/displayVerbosity';
@@ -43,7 +51,7 @@ import type { ClaudeApiCreditSpend } from './utils/claudeApiCredit';
 import type { ClaudeAuthRefusal, ClaudeAuthRefusalStatusCheckEnd } from './utils/claudeAuthRefusal';
 import type { ClaudeAccountAlertState } from './utils/claudeAccountAlert';
 import type { TopicIsolation } from './utils/topicIsolation';
-import type { ClaudeProfileOverrideSource } from './accountLoad/wakeAdmission';
+import { resolveClaudeProfileOverrideSource, type ClaudeProfileOverrideSource } from './accountLoad/wakeAdmission';
 import type { OpenCodeProviderUsageRecord } from './utils/openCodeUsage';
 import type { OpenCodeAccountUsageRecord } from './utils/openCodeProfiles';
 import { pushRecentModel } from './utils/modelRecentPlan';
@@ -717,6 +725,18 @@ export interface StateV1 {
    */
   claudeProfileOverrideSources?: Record<string, ClaudeProfileOverrideSource>;
   /**
+   * What a topic takes from General until a person chooses its own value there (`topicChoices.ts`): General's values here (its Claude
+   * account is {@link claudeProfileDefault}), what a person chose in each topic in {@link topicChoices}. A topic with nothing chosen
+   * has no entry there, but the map itself is never dropped, empty or not: its presence says the one-time reading of an older state
+   * (`buildTopicChoicesFromOldState`) is done. General's own entry holds only what that reading left there, until its next pick.
+   */
+  topicDefaults?: TopicDefaults;
+  topicChoices?: Record<string, TopicChoices>;
+  /** The topics General's last OpenCode change has still to reach. */
+  openCodeOwed?: string[];
+  /** The Claude model a limit move brought to a topic: dropped by a new conversation, by a choice there, and by General's pick. */
+  claudeModelRuns?: Record<string, string>;
+  /**
    * The topic isolation of the last valid `settings.json` (`utils/topicIsolation.ts`): it stays in force when a restart finds the file
    * broken. Absent until an isolation was set once.
    */
@@ -1029,7 +1049,20 @@ function emptyState(): StateV1 {
     bindings: {},
     agents: {},
     messages: {},
+    topicChoices: {},
   };
+}
+
+/** The saved OpenCode model of each conversation (`utils/openCodePrefs.ts`), for the one-time reading of an older state; none when unreadable. */
+function readOpenCodeModelPrefs(filePath: string): Record<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(filePath, 'utf-8'));
+    if (typeof parsed !== 'object' || parsed === null) return {};
+    return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[state] the saved OpenCode models cannot be read:', e instanceof Error ? e.message : e);
+    return {};
+  }
 }
 
 /** Per-thread message-id cap — older ids beyond this are dropped to keep state small. */
@@ -1375,7 +1408,10 @@ export class StateStore {
       this.state.messages ??= {};
       // The idle-compaction user-latch is retired: drop its dead key from an older file.
       delete this.state.compactIdleLatchedThreads;
-      if (!isHeldByOtherInstance) this.migratePersonActivityTracking();
+      if (!isHeldByOtherInstance) {
+        this.migratePersonActivityTracking();
+        this.migrateTopicChoices();
+      }
     } else if (loaded.reason === 'missing') {
       this.state = emptyState();
       // No save: nothing yet to persist. First setter will trigger a debounce.
@@ -1402,6 +1438,23 @@ export class StateStore {
       entry.lastPersonActivityAt ??= entry.lastActivityAt !== undefined && entry.lastActivityAt > 0 ? entry.lastActivityAt : now;
     }
     this.state.personActivityTrackingSince = now;
+    this.scheduleSave();
+  }
+
+  /**
+   * @description The one-time reading of which stored values a person chose in each topic ({@link buildTopicChoicesFromOldState}), by the
+   * first boot that keeps them. Guarded by {@link StateV1.topicChoices} itself, so a later boot never turns the bot's records into choices.
+   */
+  private migrateTopicChoices(): void {
+    if (this.state.topicChoices !== undefined) return;
+    this.state.topicChoices = buildTopicChoicesFromOldState({
+      state: this.state,
+      openCodeModels: readOpenCodeModelPrefs(path.join(this.dataDir, openCodeModelPrefsFileName)),
+      checkIsTelegramKeyString: (keyString) => {
+        const key = tryKeyFromString(keyString);
+        return key !== null && checkIsTelegramKey(key);
+      },
+    });
     this.scheduleSave();
   }
 
@@ -3519,25 +3572,26 @@ export class StateStore {
    * threads whose pick was dropped, so the caller can re-point their live sessions.
    */
   async removeClaudeProfileRecord(name: string): Promise<SessionKey[]> {
-    const dropped: SessionKey[] = [];
     if (this.state.claudeProfiles) {
       delete this.state.claudeProfiles[name];
       if (Object.keys(this.state.claudeProfiles).length === 0) delete this.state.claudeProfiles;
     }
     if (this.state.claudeProfileDefault === name) delete this.state.claudeProfileDefault;
-    for (const [keyStr, picked] of Object.entries(this.state.claudeProfileOverrides ?? {})) {
-      if (picked !== name) continue;
-      delete this.state.claudeProfileOverrides![keyStr];
-      this.setClaudeProfileOverrideSource(keyStr, undefined);
-      // A key of an unregistered platform is dropped from the map; there is nothing to re-point.
-      const key = tryKeyFromString(keyStr);
-      if (key) dropped.push(key);
-    }
-    if (this.state.claudeProfileOverrides && Object.keys(this.state.claudeProfileOverrides).length === 0) {
-      delete this.state.claudeProfileOverrides;
+    const droppedKeyStrings = this.listKeyStringsOfClaudeProfile(name);
+    for (const keyStr of droppedKeyStrings) {
+      if (this.state.claudeProfileOverrides?.[keyStr] === name) this.deleteClaudeProfileRecordOfKey(keyStr);
+      if (this.state.topicChoices?.[keyStr]?.claudeAccount === name) this.writeTopicChoice(keyStr, 'claudeAccount', null);
     }
     await this.flush();
-    return dropped;
+    // A key of an unregistered platform is dropped from the maps; there is nothing to re-point.
+    return droppedKeyStrings.map((keyStr) => tryKeyFromString(keyStr)).filter((key): key is SessionKey => key !== null);
+  }
+
+  /** The conversations that run on `name` or have it chosen, as stored (General's default is not one). */
+  private listKeyStringsOfClaudeProfile(name: string): string[] {
+    const running = Object.entries(this.state.claudeProfileOverrides ?? {}).filter(([, picked]) => picked === name);
+    const chosen = Object.entries(this.state.topicChoices ?? {}).filter(([, choices]) => choices.claudeAccount === name);
+    return [...new Set([...running.map(([keyStr]) => keyStr), ...chosen.map(([keyStr]) => keyStr)])];
   }
 
   /** The instance-wide profile pick (General), `default` when none was ever set. */
@@ -3549,29 +3603,116 @@ export class StateStore {
     });
   }
 
-  /** The thread's own pick as stored (it may name a removed profile), or `undefined` when it follows the default. */
+  /** The account record the thread runs on as stored (a person's pick or the bot's move), or `undefined` with none. */
   getClaudeProfileOverride(key: SessionKey): string | undefined {
     return this.state.claudeProfileOverrides?.[keyToString(key)];
   }
 
-  /** The profile the thread effectively uses — override, then instance default, then `default`. */
+  /** The profile the thread effectively uses — its record, then what a person chose there, then General's, then `default`. */
   resolveClaudeProfileName(key: SessionKey): string {
     return resolveClaudeProfileNameFromSelection({
       globalDefault: this.state.claudeProfileDefault,
       threadOverride: this.getClaudeProfileOverride(key),
+      threadChoice: this.getTopicChoices(key).claudeAccount,
       knownNames: this.getClaudeProfileNames(),
     });
   }
 
-  /** Threads whose stored pick names `name` (General's default is not a thread). */
-  listClaudeProfileOverrideKeys(name: string): SessionKey[] {
-    const keys: SessionKey[] = [];
-    for (const [keyStr, picked] of Object.entries(this.state.claudeProfileOverrides ?? {})) {
-      if (picked !== name) continue;
-      const key = tryKeyFromString(keyStr);
-      if (key) keys.push(key);
+  /**
+   * @description Who put the thread on the account it has of its own: the record's source, else the person who chose it (a choice
+   * whose record is gone), else `null` — the thread follows General.
+   */
+  getClaudeAccountSource(key: SessionKey): ClaudeProfileOverrideSource | null {
+    if (this.getClaudeProfileOverride(key) !== undefined) {
+      return resolveClaudeProfileOverrideSource(this.getClaudeProfileOverrideSource(key), checkIsTelegramKey(key));
     }
-    return keys;
+    return this.getTopicChoices(key).claudeAccount === undefined ? null : 'operator';
+  }
+
+  /** Threads that run on `name` or have it chosen (General's default is not a thread). */
+  listClaudeProfileOverrideKeys(name: string): SessionKey[] {
+    return this.listKeyStringsOfClaudeProfile(name).map((keyStr) => tryKeyFromString(keyStr)).filter((key): key is SessionKey => key !== null);
+  }
+
+  /**
+   * @description General's pick of the account for all topics: every conversation where nobody chose an account loses the bot's record,
+   * so it takes General's — General's own agent too (`generalKey`, whose pick is never a choice).
+   */
+  async setClaudeAccountForAllTopics(generalKey: SessionKey, name: string): Promise<void> {
+    const generalKeyString = keyToString(generalKey);
+    this.writeTopicChoice(generalKeyString, 'claudeAccount', null);
+    for (const keyStr of Object.keys(this.state.claudeProfileOverrides ?? {})) {
+      if (this.state.topicChoices?.[keyStr]?.claudeAccount === undefined) this.deleteClaudeProfileRecordOfKey(keyStr);
+    }
+    this.scheduleSave();
+    await this.setClaudeProfileGlobalDefault(name);
+  }
+
+  /** «↩ Account for all topics»: the topic drops what a person chose there and its record, and follows General from now on. */
+  async followGeneralClaudeAccount(key: SessionKey): Promise<void> {
+    await this.withLock(key, async () => {
+      const k = keyToString(key);
+      this.writeTopicChoice(k, 'claudeAccount', null);
+      this.deleteClaudeProfileRecordOfKey(k);
+      this.scheduleSave();
+    });
+  }
+
+  private deleteClaudeProfileRecordOfKey(keyStr: string): void {
+    delete this.state.claudeProfileOverrides?.[keyStr];
+    if (this.state.claudeProfileOverrides && Object.keys(this.state.claudeProfileOverrides).length === 0) {
+      delete this.state.claudeProfileOverrides;
+    }
+    this.setClaudeProfileOverrideSource(keyStr, undefined);
+  }
+
+  // ── what a topic takes from General (`topicChoices.ts`) ──
+
+  /** What a person chose in the topic. */
+  getTopicChoices(key: SessionKey): TopicChoices {
+    return this.state.topicChoices?.[keyToString(key)] ?? {};
+  }
+
+  /** General's values for all topics. */
+  getTopicDefaults(): TopicDefaults {
+    return this.state.topicDefaults ?? {};
+  }
+
+  /**
+   * @description The value of a setting where no record says otherwise: what a person chose in the topic, else General's — for
+   * Telegram topics only, a tracker conversation takes none of General's new values.
+   */
+  getTopicSetting<TSetting extends keyof TopicDefaults>(key: SessionKey, setting: TSetting): TopicChoices[TSetting] {
+    return this.getTopicChoices(key)[setting] ?? (checkIsTelegramKey(key) ? this.getTopicDefaults()[setting] : undefined);
+  }
+
+  /** Keep (`value`) or forget (`null`) what a person chose in the topic. A choice is stored even when it equals General's value. */
+  async setTopicChoice<TSetting extends TopicSetting>(key: SessionKey, setting: TSetting, value: NonNullable<TopicChoices[TSetting]> | null): Promise<void> {
+    await this.withLock(key, async () => {
+      this.writeTopicChoice(keyToString(key), setting, value);
+      this.scheduleSave();
+    });
+  }
+
+  /** General's value of a setting for all topics (`null`: none); what General's own agent kept of its own gives way to it. */
+  async setTopicDefault<TSetting extends keyof TopicDefaults>(generalKey: SessionKey, setting: TSetting, value: NonNullable<TopicDefaults[TSetting]> | null): Promise<void> {
+    this.writeTopicChoice(keyToString(generalKey), setting, null);
+    const defaults: TopicDefaults = { ...this.state.topicDefaults };
+    if (value === null) delete defaults[setting];
+    else defaults[setting] = value;
+    if (Object.keys(defaults).length === 0) delete this.state.topicDefaults;
+    else this.state.topicDefaults = defaults;
+    this.scheduleSave();
+  }
+
+  /** The one write of a topic's choices: a topic with nothing chosen has no entry, the map stays ({@link StateV1.topicChoices}). */
+  private writeTopicChoice<TSetting extends TopicSetting>(keyStr: string, setting: TSetting, value: NonNullable<TopicChoices[TSetting]> | null): void {
+    const choicesByKey = (this.state.topicChoices ??= {});
+    const choices: TopicChoices = { ...choicesByKey[keyStr] };
+    if (value === null) delete choices[setting];
+    else choices[setting] = value;
+    if (Object.keys(choices).length === 0) delete choicesByKey[keyStr];
+    else choicesByKey[keyStr] = choices;
   }
 
   /** Set the instance-wide pick from General (`default` clears it). Debounced — a preference. */
@@ -3584,13 +3725,18 @@ export class StateStore {
   }
 
   /**
-   * @description Set the thread's own pick and who made it (`source`, {@link StateV1.claudeProfileOverrideSources}); `null` makes the
-   * thread follow the instance default again. A pick of `default` is stored EXPLICITLY (it must win over a non-default instance
-   * default). The same account picked again by someone else changes only who made it. Debounced.
+   * @description Set the account record the thread runs on and who made it (`source`, {@link StateV1.claudeProfileOverrideSources});
+   * `null` drops the record. A record of `default` is stored EXPLICITLY (it must win over a non-default instance default). The same
+   * account set again by someone else changes only who made it. A person's pick (`operator`) is also kept as the topic's choice,
+   * which the bot's later moves never erase. Debounced.
    */
   async setClaudeProfileOverride(key: SessionKey, name: string | null, source?: ClaudeProfileOverrideSource): Promise<void> {
     const k = keyToString(key);
     await this.withLock(key, async () => {
+      if (name !== null && source === 'operator' && this.state.topicChoices?.[k]?.claudeAccount !== name) {
+        this.writeTopicChoice(k, 'claudeAccount', name);
+        this.scheduleSave();
+      }
       const isSameName = (this.state.claudeProfileOverrides?.[k] ?? null) === name;
       if (isSameName && (name === null || this.state.claudeProfileOverrideSources?.[k] === source)) return;
       if (name === null) {

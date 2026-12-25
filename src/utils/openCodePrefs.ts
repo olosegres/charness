@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import { checkMayWriteAt, dataDirFs } from '../dataDirFs';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { resolveDataDir } from '../state';
+import { openCodeModelPrefsFileName } from '../topicChoices';
 
 /**
  * Persist per-thread model selection so it survives bot restarts.
@@ -25,7 +26,7 @@ import { resolveDataDir } from '../state';
  * their model via `/model`; we deliberately don't try to migrate (one of two
  * adapters, easy to recover, not worth the migration complexity).
  */
-const modelStateFile = path.join(resolveDataDir(), '.opencode-model-prefs.json');
+const modelStateFile = path.join(resolveDataDir(), openCodeModelPrefsFileName);
 
 export function loadSavedModel(key: SessionKey): { providerID: string; modelID: string } | null {
   try {

@@ -468,18 +468,20 @@ export function checkClaudeProfileDirExists(dataDir: string, name: string): bool
 }
 
 /**
- * @description Which profile a conversation uses: its own override when it names a known profile, else the
- * instance default when THAT is known, else `default`. A selection that names a removed profile is not an
+ * @description Which profile a conversation uses: its own override (the record it runs on) when it names a known profile, else
+ * what a person chose there, else the instance default when THAT is known, else `default`. A selection that names a removed profile is not an
  * error — the conversation silently runs on `default` (the removal already told the operator).
  */
 export function resolveClaudeProfileName(input: {
   globalDefault: string | undefined;
   threadOverride: string | undefined;
+  threadChoice?: string;
   knownNames: ReadonlySet<string>;
 }): string {
   const checkIsKnown = (name: string | undefined): name is string =>
     name !== undefined && (name === defaultClaudeProfileName || input.knownNames.has(name));
   if (checkIsKnown(input.threadOverride)) return input.threadOverride;
+  if (checkIsKnown(input.threadChoice)) return input.threadChoice;
   if (checkIsKnown(input.globalDefault)) return input.globalDefault;
   return defaultClaudeProfileName;
 }

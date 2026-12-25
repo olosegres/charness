@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**A Claude account you choose in General now reaches the topics the bot had moved to another one.** After a limit or a lost sign-in such a topic stayed where the bot had put it, as if you had chosen that account there. Now it comes back to the account for all topics, and a topic that waits for a limit to reset goes on with it at once. A topic whose account you chose yourself keeps it, and «↩ Use the account for all topics» now works during a wait too.
+
 **General is now a chat with an agent too.** `/claude` or `/opencode` in General starts an agent in the folder that holds all your projects, and from then on you talk to it as in any topic: messages, voice, files, questions with buttons, `/new`, `/sessions`, `/claude_mode`, `/sleep`. Nothing starts by itself after the update, and the other topics work as before. `/status` there shows General's own report first and the other topics after it, and the agent is told that every project is inside its folder and that other agents work there. The people on General's `/access` list may talk to this agent as well. The main thread of your private chat with the bot works the same way.
 
 **A topic can now work in the folder that holds all your projects.** The folder list of `/bind` and `/topic` has a button for it, named after the folder with «(root)», and `/bind .` does the same. An agent there can read and change every project, also the ones other topics work on, so the message that confirms the folder says so.

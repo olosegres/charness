@@ -608,7 +608,6 @@ import {
   getWakeMoveOrder,
   getWakeMoveSource,
   checkIsWarmOwnPlaceWaitOn,
-  resolveClaudeProfileOverrideSource,
   wakeQueueBootSettleMs,
   type ClaudeProfileOverrideSource,
 } from './accountLoad/wakeAdmission';
@@ -10657,8 +10656,7 @@ function readWakeAccounts(leaveOutStartHoldOf: string | null = null): WakeAccoun
  * like a sign-in move): the conversation then runs there over the per-account cap, as a person's message does.
  */
 function checkIsConversationPinnedToUsable(key: SessionKey, ownView: ClaudeProfileUsageView, nowMs: number): boolean {
-  const source = state.getClaudeProfileOverride(key) === undefined ? null : resolveClaudeProfileOverrideSource(state.getClaudeProfileOverrideSource(key), checkIsTelegramKey(key));
-  return checkIsWakePinned(source, checkIsAccountUsable(ownView, nowMs));
+  return checkIsWakePinned(state.getClaudeAccountSource(key), checkIsAccountUsable(ownView, nowMs));
 }
 
 /** One account's view from a reading; an account the reading has no record of is read on its own. */
@@ -10771,7 +10769,7 @@ function getWakeCandidatesOf(key: SessionKey, targetAccount: string | null, read
   const model = getThreadClaudeModel(key);
   const ownAccount = targetAccount ?? state.resolveClaudeProfileName(key);
   const ownView = getWakeAccountView(reading, ownAccount);
-  const source = state.getClaudeProfileOverride(key) === undefined ? null : resolveClaudeProfileOverrideSource(state.getClaudeProfileOverrideSource(key), checkIsTelegramKey(key));
+  const source = state.getClaudeAccountSource(key);
   const chainScope = getClaudeLaunchChainScope(state.getFallbackChain());
   return getWakeCandidateAccounts({
     ownAccount,
@@ -11035,6 +11033,31 @@ function fireLimitWaitsForClearedAccounts(clearedAccounts: ReadonlySet<string>):
     entry.timer.unref?.();
     console.log(`[account-load] ${k}: an account its limit wait may resume on has room again — the wait goes on now, through the wake queue`);
   }
+}
+
+/**
+ * @description General is about to change the Claude account for all topics. Read BEFORE the change (a sleeping conversation resolves
+ * to the new account right after it) the conversations that follow it and wait for a usage limit; the returned call, made after the
+ * change, aims their waits at the new account, each with its own model, and fires them alone, through the wake queue. A wait whose
+ * limit the new account does not end — it is the limited one, or cannot take work now — stays as it is.
+ */
+function noteLimitWaitsBeforeAccountChange(): (account: string) => void {
+  const waiting = [...apiRetryTimers].flatMap(([k, entry]) => {
+    const key = entry.kind !== 'usageLimit' || entry.timer === null ? null : tryKeyFromString(k);
+    if (key === null || (!checkIsGeneral(key) && state.getTopicChoices(key).claudeAccount !== undefined)) return [];
+    const from = getTopicFallbackPosition(key);
+    return from?.backend === 'claude' ? [{ key, limitedAccount: from.profile }] : [];
+  });
+  return (account) => {
+    if (!checkIsAccountUsable(getClaudeProfileUsageView(account), Date.now())) return;
+    for (const { key, limitedAccount } of waiting) {
+      const entry = apiRetryTimers.get(keyToString(key));
+      if (limitedAccount === account || !entry || entry.timer === null) continue;
+      console.log(`[accounts] ${keyToString(key)}: General's account is ${account} now — its limit wait goes on there`);
+      // Due now: the retarget adds the reset buffer back.
+      retargetLimitWait(key, entry.fireAt, { entry: { backend: 'claude', profile: account, model: null }, untilMs: Date.now() - resetBufferMs });
+    }
+  };
 }
 
 /**
@@ -11541,11 +11564,12 @@ async function applyClaudePickToThread(key: SessionKey): Promise<ClaudeProfileAp
 
 /** {@link applyClaudePickToThread}'s work: the limit move, or the plain apply. */
 async function moveThreadToClaudePick(key: SessionKey, to: FallbackChainEntry): Promise<ClaudeProfileApplyOutcome> {
+  // «↩»: the topic follows General's account again, so the move records no account of its own.
   if (checkIsClaudeProfileBackend(key)) {
     const from = getTopicFallbackPosition(key);
     const route = decideOperatorSwitch({ isUsageLimitWaitArmed: getArmedApiRetry(key)?.kind === 'usageLimit', from, to, currentFamily: 'claude', hasConversation: false });
     if (route === 'limitMove') {
-      const { isSwitched, isFailed, isAgentDown } = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true });
+      const { isSwitched, isFailed, isAgentDown } = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true, accountSource: null });
       // No agent runs, and why is said: the account applies at the next start.
       if (isFailed || isAgentDown) return 'inactive';
       return isSwitched ? 'respawned' : 'deferred';
@@ -11810,6 +11834,16 @@ interface FallbackMoveOutcome {
   isAgentDown?: boolean;
 }
 
+/** How a move onto another rung is made (`switchTopicToFallbackEntry`). */
+interface FallbackMoveOptions {
+  isAnnounced: boolean;
+  isAutomatic?: boolean;
+  reason?: FallbackSwitchReason;
+  ending?: ConversationEnding;
+  /** Who the move's Claude account is recorded as set by; `null`: nothing is recorded (the topic follows General onto it). */
+  accountSource?: ClaudeProfileOverrideSource | null;
+}
+
 /**
  * @description Move a limited topic onto rung `to` and continue the work there. WITHIN a backend the
  * conversation is kept: a Claude rung sets the topic's profile (the `/account` apply path re-spawns the live
@@ -11833,7 +11867,7 @@ async function switchTopicToFallbackEntry(
   key: SessionKey,
   from: FallbackChainEntry | null,
   to: FallbackChainEntry,
-  options: { isAnnounced: boolean; isAutomatic?: boolean; reason?: FallbackSwitchReason; ending?: ConversationEnding },
+  options: FallbackMoveOptions,
 ): Promise<FallbackMoveOutcome> {
   // The limit decides where the work continues: an OpenCode login move still waiting for the turn's end would race it. It is the
   // target when it could take the work over (`decideLimitSwitch`); a move elsewhere tells the operator their pick is off.
@@ -11853,11 +11887,12 @@ async function switchTopicToFallbackEntryNow(
   key: SessionKey,
   from: FallbackChainEntry | null,
   to: FallbackChainEntry,
-  options: { isAnnounced: boolean; isAutomatic?: boolean; reason?: FallbackSwitchReason; ending?: ConversationEnding },
+  options: FallbackMoveOptions,
 ): Promise<FallbackMoveOutcome> {
   const reason = options.reason ?? 'limit';
-  // Who the move's account pick is recorded as made by: the bot's automatic move (a limit, a refused account), else the operator's pick.
-  const overrideSource: ClaudeProfileOverrideSource = options.isAutomatic === true ? (reason === 'signIn' ? 'signIn' : 'limit') : 'operator';
+  // Who the move's account is recorded as set by: the bot's automatic move (a limit, a refused account), else the person who picked it.
+  const automaticSource: ClaudeProfileOverrideSource = reason === 'signIn' ? 'signIn' : 'limit';
+  const accountSource = options.accountSource !== undefined ? options.accountSource : options.isAutomatic === true ? automaticSource : 'operator';
   const k = keyToString(key);
   const toLabel = formatFallbackEntry(to);
   const runningModel = readRunningModelBeforeMove(key, from, to);
@@ -11876,7 +11911,7 @@ async function switchTopicToFallbackEntryNow(
   let isStoppingBackground = false;
   if (from?.backend === 'claude' && to.backend === 'claude') {
     // The same account on another model (a pick beyond the limit's scope) is no account pick: the topic keeps following General.
-    if (from.profile !== to.profile) await state.setClaudeProfileOverride(key, to.profile, overrideSource);
+    if (accountSource !== null && from.profile !== to.profile) await state.setClaudeProfileOverride(key, to.profile, accountSource);
     // The turn is dead after a limit: re-spawn now, even over background work (it is stopped; the notice says so).
     lostWorkFoldingKeys.add(k);
     let outcome: ClaudeProfileApplyOutcome;
@@ -11929,7 +11964,7 @@ async function switchTopicToFallbackEntryNow(
           resetsAtText: getFallbackResetTime(from),
         });
         // An automatic fallback keeps the conversation (parked, bridged): the questions it had set aside stay open for a late answer.
-        isStoppingBackground = await moveTopicToOtherBackend(key, ending, to.backend, to.backend === 'claude' ? { name: to.profile, source: overrideSource } : null, {
+        isStoppingBackground = await moveTopicToOtherBackend(key, ending, to.backend, to.backend === 'claude' && accountSource !== null ? { name: to.profile, source: accountSource } : null, {
           isConversationKept: options.isAutomatic === true,
           endReading,
           openCodeAccount: to.backend === 'opencode' ? to.account ?? null : undefined,
@@ -12571,7 +12606,8 @@ async function takeFallbackSwitchOffer(key: SessionKey, episodeId: number, index
   if (decision.kind === 'expired' || offer === null) return null;
   const target = buildBackendSwitchTargetOfRung(decision.to);
   try {
-    const { notice, isAgentDown } = await switchTopicToFallbackEntry(key, offer.from, decision.to, { isAnnounced: false });
+    // General has no choice of its own: a button of its limit notice moves only its agent, like the bot's own move.
+    const { notice, isAgentDown } = await switchTopicToFallbackEntry(key, offer.from, decision.to, { isAnnounced: false, ...(checkIsGeneral(key) ? { accountSource: 'limit' } : {}) });
     return isAgentDown ? buildBackendSwitchNotStartedNotice(target) : notice;
   } catch (e) {
     return getBrokenOffPickNotice(key, target, e);
@@ -12776,6 +12812,7 @@ const {
   startClaudeProfileLogin: (key, profile) => startClaudeAuthLogin(key, profile),
   applyClaudeProfile: applyClaudePickToThread,
   applyClaudeProfileEverywhere,
+  noteLimitWaitsBeforeAccountChange,
   noteClaudeAccountsChanged: () => noteClaudeProfileUsability(),
   switchTopicByOperator,
   readOpenCodeAccounts: async (options) => {

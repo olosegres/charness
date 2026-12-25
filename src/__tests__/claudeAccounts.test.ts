@@ -53,6 +53,8 @@ let isGeneralTopic = false;
 let applyOutcome: ClaudeProfileApplyOutcome = 'inactive';
 const appliedKeys: SessionKey[] = [];
 let applyEverywhereCalls = 0;
+/** The accounts General's picks moved the waiting topics onto. */
+const accountsMovedToWaits: string[] = [];
 let accountsChangedCalls = 0;
 /**
  * What the stand-in bot answers when a rung is picked on a topic: `null` = the topic runs Claude (the pick is recorded and
@@ -151,6 +153,9 @@ describe('claudeAccounts: /accounts over its ports', () => {
       applyClaudeProfileEverywhere: async () => {
         applyEverywhereCalls += 1;
       },
+      noteLimitWaitsBeforeAccountChange: () => (account) => {
+        accountsMovedToWaits.push(account);
+      },
       noteClaudeAccountsChanged: () => {
         accountsChangedCalls += 1;
       },
@@ -158,7 +163,8 @@ describe('claudeAccounts: /accounts over its ports', () => {
         operatorSwitches.push({ key, to });
         if (operatorSwitchOutcome) return operatorSwitchOutcome;
         if (to.backend !== 'claude') return { kind: 'switched', text: `Model: ${to.providerId}/${to.modelId} (the /model reply)`, label: `OpenCode ${to.providerId}/${to.modelId}` };
-        await harness.state.setClaudeProfileOverride(key, to.profile);
+        // As the bot records a person's pick.
+        await harness.state.setClaudeProfileOverride(key, to.profile, 'operator');
         appliedKeys.push(key);
         return { kind: 'switched', text: t('account.setThisTopic', { name: to.profile, apply: t(`account.applied.${applyOutcome}`) }), label: `Claude «${to.profile}»` };
       },

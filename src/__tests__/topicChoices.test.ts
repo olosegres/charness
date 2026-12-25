@@ -1,0 +1,235 @@
+/**
+ * @description What a topic takes from General and what stays its own (`topicChoices.ts`, `StateStore`): the one-time reading of
+ * an older state (which stored values a person chose), the Claude account a person chose against the bot's own moves, General's
+ * pick of the account for all topics, «↩ Account for all topics», removing an account, and the settings General holds. The
+ * stores are reloaded from disk where persistence is the point. The screens and the limit waits are the flows' own
+ * (`limitRecoveryE2e`, `topicsFollowGeneralE2e`).
+ */
+
+/** Test case: N/A — Charness has no Jira tracker. */
+
+import { after, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { StateStore } from '../state';
+import { removeStoreFolder } from './stateStoreTestKit';
+import { keyToString } from '../sessionKey';
+import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
+import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, openCodeAdapterName } from '../adapters/adapterNames';
+import { buildTopicChoicesFromOldState, openCodeModelPrefsFileName } from '../topicChoices';
+
+const chatId = -1001111111111;
+const generalTopic = makeTelegramKey(chatId, 0);
+const topicA = makeTelegramKey(chatId, 11);
+const topicB = makeTelegramKey(chatId, 12);
+const topicC = makeTelegramKey(chatId, 13);
+const jiraIssue = makeJiraKey('PROJ-1');
+
+const checkIsTelegramKeyString = (keyString: string): boolean => !keyString.startsWith('jira:');
+
+describe('buildTopicChoicesFromOldState: what a person chose, read from an older state', () => {
+  it('takes every stored kind a person set, and leaves the bot\'s own records out', () => {
+    const [byHand, byLimit, oldRecord, output, stamps, tmux, perTurn, defaultMode, openCode, parked, modelOnly] =
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((thread) => keyToString(makeTelegramKey(chatId, thread)));
+    const choices = buildTopicChoicesFromOldState({
+      state: {
+        agents: {
+          [tmux]: { name: claudeTmuxAdapterName },
+          [perTurn]: { name: openCodeAdapterName },
+          [defaultMode]: { name: claudeJsonStreamAdapterName },
+          [openCode]: { name: openCodeAdapterName, openCodeProfileId: 'second' },
+          [keyToString(jiraIssue)]: { name: claudeTmuxAdapterName },
+        },
+        parkedSessions: {
+          [perTurn]: { adapterName: claudePerTurnAdapterName },
+          [parked]: { adapterName: openCodeAdapterName, openCodeProfileId: 'third' },
+        },
+        displayPrefs: {
+          [output]: { thinking: 'minimal', toolResults: 'short', view: 'stream' },
+          [keyToString(jiraIssue)]: { thinking: 'full' },
+        },
+        timestampThreads: [stamps],
+        claudeProfileOverrides: { [byHand]: 'work', [byLimit]: 'work', [oldRecord]: 'default', [keyToString(jiraIssue)]: 'work' },
+        claudeProfileOverrideSources: { [byHand]: 'operator', [byLimit]: 'limit', [keyToString(jiraIssue)]: 'limit' },
+      },
+      openCodeModels: { [openCode]: 'openai/gpt-5.5', [modelOnly]: 'openai/gpt-5.5-mini', [keyToString(jiraIssue)]: 'openai/gpt-5.5' },
+      checkIsTelegramKeyString,
+    });
+    assert.deepEqual(choices, {
+      [byHand]: { claudeAccount: 'work' },
+      // A record older than its author is a person's in a topic; `default` chosen there counts too.
+      [oldRecord]: { claudeAccount: 'default' },
+      // The level kept at the built-in default is a choice too.
+      [output]: { thinking: 'minimal', toolResults: 'short', view: 'stream' },
+      [stamps]: { timestamps: true },
+      [tmux]: { claudeMode: claudeTmuxAdapterName },
+      [perTurn]: { claudeMode: claudePerTurnAdapterName },
+      [openCode]: { openCode: { account: 'second', model: 'openai/gpt-5.5' } },
+      [parked]: { openCode: { account: 'third' } },
+      [modelOnly]: { openCode: { model: 'openai/gpt-5.5-mini' } },
+    });
+  });
+
+  it('a tracker conversation with no author on its account record is the bot\'s', () => {
+    assert.deepEqual(
+      buildTopicChoicesFromOldState({ state: { agents: {}, claudeProfileOverrides: { [keyToString(jiraIssue)]: 'work' } }, openCodeModels: {}, checkIsTelegramKeyString }),
+      {},
+    );
+  });
+});
+
+describe('StateStore: what a topic takes from General', () => {
+  let dataDir = '';
+  let openStores: StateStore[] = [];
+  const folders: Array<{ dataDir: string; stores: StateStore[] }> = [];
+
+  /** A store over the test's folder, read from disk. */
+  async function openStore(): Promise<StateStore> {
+    const store = new StateStore(dataDir);
+    openStores.push(store);
+    await store.init();
+    return store;
+  }
+
+  async function openStoreWithAccounts(...names: string[]): Promise<StateStore> {
+    const store = await openStore();
+    for (const name of names) await store.upsertClaudeProfileRecord(name, { createdAt: '2026-10-01T00:00:00.000Z' });
+    return store;
+  }
+
+  beforeEach(() => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'topic-choices-'));
+    openStores = [];
+    folders.push({ dataDir, stores: openStores });
+  });
+
+  after(async () => {
+    for (const folder of folders) await removeStoreFolder(folder.dataDir, folder.stores);
+  });
+
+  const readStateFile = (): Record<string, unknown> => JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'));
+  const writeOpenCodeModels = (models: Record<string, string>): void => fs.writeFileSync(path.join(dataDir, openCodeModelPrefsFileName), JSON.stringify(models));
+
+  it('the first boot on an older state writes the choices once, changes nothing else, and a later boot reads no records as choices', async () => {
+    const before = await openStoreWithAccounts('work');
+    await before.setClaudeProfileOverride(topicA, 'work', 'operator');
+    await before.setClaudeProfileOverride(topicB, 'work', 'limit');
+    await before.flush();
+    const oldState = readStateFile();
+    delete oldState.topicChoices;
+    // The release before already ran the person clock's own one-time pass.
+    oldState.personActivityTrackingSince = 1;
+    fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify(oldState));
+    writeOpenCodeModels({ [keyToString(topicC)]: 'openai/gpt-5.5' });
+
+    const updated = await openStore();
+    assert.deepEqual(updated.getTopicChoices(topicA), { claudeAccount: 'work' });
+    assert.deepEqual(updated.getTopicChoices(topicB), {});
+    assert.deepEqual(updated.getTopicChoices(topicC), { openCode: { model: 'openai/gpt-5.5' } });
+    assert.equal(updated.resolveClaudeProfileName(topicA), 'work');
+    assert.equal(updated.resolveClaudeProfileName(topicB), 'work');
+    await updated.flush();
+    const { topicChoices, ...rest } = readStateFile();
+    assert.deepEqual(rest, oldState, 'the update changes nothing else');
+    assert.ok(topicChoices);
+
+    writeOpenCodeModels({ [keyToString(topicB)]: 'openai/gpt-5.5' });
+    const rebooted = await openStore();
+    assert.deepEqual(rebooted.getTopicChoices(topicB), {}, 'a record written after the pass is not a choice');
+  });
+
+  it('an older state with nothing chosen is marked as read, so a record written later never becomes a choice', async () => {
+    fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ version: 1, bindings: {}, agents: {}, messages: {} }));
+    const updated = await openStore();
+    await updated.flush();
+    assert.deepEqual(readStateFile().topicChoices, {});
+
+    writeOpenCodeModels({ [keyToString(topicA)]: 'openai/gpt-5.5' });
+    const rebooted = await openStore();
+    assert.deepEqual(rebooted.getTopicChoices(topicA), {});
+  });
+
+  it('a person\'s pick is the topic\'s choice and the bot\'s later move never erases it; a bot move alone chooses nothing', async () => {
+    const store = await openStoreWithAccounts('work', 'spare');
+    await store.setClaudeProfileOverride(topicA, 'work', 'operator');
+    await store.setClaudeProfileOverride(topicA, 'spare', 'limit');
+    await store.setClaudeProfileOverride(topicB, 'spare', 'spread');
+
+    assert.deepEqual(store.getTopicChoices(topicA), { claudeAccount: 'work' });
+    assert.equal(store.resolveClaudeProfileName(topicA), 'spare', 'the move is what the topic runs on');
+    assert.equal(store.getClaudeAccountSource(topicA), 'limit');
+    assert.deepEqual(store.getTopicChoices(topicB), {});
+    assert.equal(store.getClaudeAccountSource(topicC), null);
+
+    await store.setClaudeProfileOverride(topicA, null);
+    assert.equal(store.resolveClaudeProfileName(topicA), 'work', 'without a record the choice applies');
+    assert.equal(store.getClaudeAccountSource(topicA), 'operator');
+  });
+
+  it('General\'s account for all topics brings along the topics the bot moved; one chosen by hand stays, and returns to its choice when its present account is removed', async () => {
+    const store = await openStoreWithAccounts('work', 'spare', 'team');
+    await store.setClaudeProfileOverride(topicA, 'work', 'limit');
+    await store.setClaudeProfileOverride(topicB, 'spare', 'operator');
+    await store.setClaudeProfileOverride(topicB, 'work', 'limit');
+    await store.setClaudeProfileOverride(generalTopic, 'work', 'limit');
+
+    await store.setClaudeAccountForAllTopics(generalTopic, 'team');
+    assert.equal(store.resolveClaudeProfileName(topicA), 'team');
+    assert.equal(store.getClaudeProfileOverride(topicA), undefined);
+    assert.equal(store.resolveClaudeProfileName(generalTopic), 'team', 'General\'s own agent comes along');
+    assert.equal(store.resolveClaudeProfileName(topicB), 'work');
+    assert.equal(store.resolveClaudeProfileName(topicC), 'team');
+
+    const moved = await store.removeClaudeProfileRecord('work');
+    assert.deepEqual(moved.map(keyToString), [keyToString(topicB)]);
+    assert.equal(store.resolveClaudeProfileName(topicB), 'spare');
+  });
+
+  it('a choice equal to General\'s account counts: General\'s later pick leaves the topic on it', async () => {
+    const store = await openStoreWithAccounts('work', 'spare');
+    await store.setClaudeAccountForAllTopics(generalTopic, 'work');
+    await store.setClaudeProfileOverride(topicA, 'work', 'operator');
+    await store.setClaudeAccountForAllTopics(generalTopic, 'spare');
+    assert.equal(store.resolveClaudeProfileName(topicA), 'work');
+    assert.equal(store.resolveClaudeProfileName(topicB), 'spare');
+  });
+
+  it('«↩ Account for all topics» drops the topic\'s choice and record; removing an account drops the choices that name it', async () => {
+    const store = await openStoreWithAccounts('work', 'spare');
+    await store.setClaudeProfileOverride(topicA, 'work', 'operator');
+    await store.setClaudeProfileOverride(topicB, 'spare', 'operator');
+    await store.setClaudeProfileOverride(topicB, 'default', 'limit');
+
+    await store.followGeneralClaudeAccount(topicA);
+    assert.deepEqual(store.getTopicChoices(topicA), {});
+    assert.equal(store.getClaudeProfileOverride(topicA), undefined);
+
+    const moved = await store.removeClaudeProfileRecord('spare');
+    assert.deepEqual(moved.map(keyToString), [keyToString(topicB)]);
+    assert.deepEqual(store.getTopicChoices(topicB), {});
+    assert.equal(store.resolveClaudeProfileName(topicB), 'default', 'the bot\'s record of another account stays');
+  });
+
+  it('a setting is the topic\'s choice, else General\'s value for a Telegram topic only, and General\'s pick replaces what its own agent kept', async () => {
+    const store = await openStore();
+    await store.setTopicChoice(generalTopic, 'view', 'stream');
+    await store.setTopicDefault(generalTopic, 'view', 'answers');
+    await store.setTopicChoice(topicA, 'view', 'stream');
+
+    assert.deepEqual(store.getTopicChoices(generalTopic), {});
+    assert.equal(store.getTopicSetting(generalTopic, 'view'), 'answers');
+    assert.equal(store.getTopicSetting(topicA, 'view'), 'stream');
+    assert.equal(store.getTopicSetting(topicB, 'view'), 'answers');
+    assert.equal(store.getTopicSetting(jiraIssue, 'view'), undefined);
+
+    await store.setTopicChoice(topicA, 'view', null);
+    await store.setTopicDefault(generalTopic, 'view', null);
+    assert.equal(store.getTopicSetting(topicA, 'view'), undefined);
+    await store.flush();
+    assert.equal(readStateFile().topicDefaults, undefined);
+    assert.deepEqual(readStateFile().topicChoices, {});
+  });
+});
