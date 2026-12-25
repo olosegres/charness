@@ -6504,10 +6504,14 @@ function getPerTurnRefusal(key: SessionKey): { version: string } | null {
  * @description Persist what a (re)started session needs for the next boot: the
  * backend session id and adapter name, and — for a json-stream process, which
  * is adopted across restarts with the tool list it got at THIS start — the
- * digest of the bot-MCP tools it connected to (lifecycle plan L4).
+ * digest of the bot-MCP tools it connected to (lifecycle plan L4). The pinned
+ * line is drawn from this record: at a topic's first start the adapter's
+ * `started` comes before the agent is on record and draws «no agent», so the
+ * line is refreshed here again (skipped when it already reads right).
  */
 async function persistSessionStart(key: SessionKey, adapter: AgentAdapter): Promise<void> {
   await persistAdapterSessionIds(key, adapter, state);
+  if (checkIsTelegramKey(key)) updatePinnedStatus(key).catch(() => {});
   // The session id is new or changed: the hook's and the plugin's flags for it (`/compact_self_review`) are due.
   syncThreadCompactSelfReviewFlags(key);
   if (checkIsJsonStreamBackend(adapter.name) && botMcpToolDigestReader) {

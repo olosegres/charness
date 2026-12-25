@@ -10,7 +10,8 @@
  *   → each former phrase typed — `claude`, `клод`, `запусти клода`, `claude fix the bug`, `opencode add tests` — is an ordinary
  *     message: the topic answers with the hint to start an agent, no process starts, the topic has no agent
  *   → a voice note saying «Claude.» likewise: the transcript is echoed (the engine chain of `stt.json` ran), then the same hint
- *   → `/claude` starts the default backend: a json-stream process, the topic's agent is json-stream
+ *   → `/claude` starts the default backend: a json-stream process, the topic's agent is json-stream, and the pinned status line
+ *     says it runs — also at the topic's very first start; after `/quit` it says idle
  *   → after `/quit` (which releases the conversation) the word `claude` still starts nothing
  *   → a topic that picked the per-turn backend: `/claude` starts per-turn, not json-stream and not tmux.
  *
@@ -65,6 +66,11 @@ const spokenPhrase = 'Claude.';
 /** The words that used to start an agent when typed: bare, with a verb in front, and with a prompt behind. */
 const formerStartPhrases = ['claude', 'клод', 'запусти клода', 'claude fix the bug', 'opencode add tests'];
 
+/** The topic's pinned status line before any agent, with Claude up and with Claude stopped. */
+const noAgentLine = new RegExp(`^📁 ${projectFolder} · no agent · ⚪ idle$`);
+const claudeRunningLine = new RegExp(`^📁 ${projectFolder} · Claude Code.* · 🟢 running$`);
+const claudeIdleLine = new RegExp(`^📁 ${projectFolder} · Claude Code.* · ⚪ idle$`);
+
 const replyTimeoutMs = 20 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
 
@@ -99,9 +105,14 @@ function getNoAgentHint(): string {
   return t('thread.no_agent_with_binding', { subdir: projectFolder });
 }
 
+/** Wait until the topic's pinned status line reads as `expected`. */
+async function waitForStatusLine(expected: RegExp): Promise<void> {
+  await getCharness().waitFor(`the pinned status line to read ${expected}`, replyTimeoutMs, () => topic.listMessages().some((message) => expected.test(message.text)));
+}
+
 /**
  * A command in, an agent out: `trigger` is what makes the bot start it; the topic hears the agent's ready notice, the fake CLI
- * logs exactly one new json-stream process, and the topic's agent is `expectedAgentName`.
+ * logs exactly one new json-stream process, the topic's agent is `expectedAgentName` and the pinned status line says it runs.
  */
 async function assertStartsAgent(trigger: () => Promise<unknown>, expectedAgentName: string): Promise<void> {
   const launchesBefore = getSessionLaunches(getLayout()).length;
@@ -109,6 +120,7 @@ async function assertStartsAgent(trigger: () => Promise<unknown>, expectedAgentN
   await getCharness().waitFor('the agent started by the command', agentStartTimeoutMs, () => getSessionLaunches(getLayout()).length > launchesBefore);
   assert.equal(getSessionLaunches(getLayout()).length, launchesBefore + 1, 'exactly one process was started');
   await getCharness().waitFor('the topic\'s agent persisted', replyTimeoutMs, () => readTopicAgentName() === expectedAgentName);
+  await waitForStatusLine(claudeRunningLine);
 }
 
 /**
@@ -176,6 +188,7 @@ describe('the start command end to end, and the former start phrases: built char
   it('boots and binds the topic to a folder', async () => {
     charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
     await topic.sendAndAwaitReply(`/bind ${projectFolder}`, `Bound to \`${projectFolder}\``);
+    await waitForStatusLine(noAgentLine);
   });
 
   it('a former start phrase typed — bare, with a verb, with a prompt, in either language — starts no agent: the topic answers with the hint', async () => {
@@ -199,6 +212,7 @@ describe('the start command end to end, and the former start phrases: built char
 
   it('after `/quit` the word `claude` still starts nothing, and `/claude` starts the agent again', async () => {
     await topic.sendAndAwaitReply('/quit', 'stopped');
+    await waitForStatusLine(claudeIdleLine);
     await assertStartsNoAgent(() => topic.sendAndAwaitReply('claude', getNoAgentHint()));
     await assertStartsAgent(() => topic.sendAndAwaitReply('/claude', 'ready in'), claudeJsonStreamAdapterName);
   });

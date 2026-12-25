@@ -88,6 +88,11 @@ const deployBase = 'Deploy';
 /** The isolated instance's work root is the folder `work`: General's folder reads as this. */
 const rootLabel = 'work (root)';
 const generalKey = `${group.id}:${generalTopicThreadId}`;
+/** The pinned status line of a conversation in the root folder: how it starts, and how it reads with each agent up or stopped. */
+const statusLineStart = `📁 ${rootLabel} · `;
+const claudeRunningLine = /· Claude Code.* · 🟢 running$/;
+const claudeIdleLine = /· Claude Code.* · ⚪ idle$/;
+const openCodeRunningLine = /· OpenCode.* · 🟢 running$/;
 const noAgentText = enDict['thread.no_agent_with_binding'].replace('{subdir}', rootLabel);
 
 const tooOldToast = enDict['cb.messageTooOldToast'];
@@ -171,6 +176,14 @@ async function waitForPrompt(label: string): Promise<FakeClaudePrompt> {
 /** Wait for the text the fake's turn about `label` writes, in General. */
 async function waitForAnswer(label: string): Promise<void> {
   await general.waitForMessage(`the answer to ${label} in General`, (message) => message.text.includes(`Working on ${label}.`), agentTimeoutMs);
+}
+
+/** Wait until the conversation's pinned status line — the newest one, edited in place — reads as `expected`. */
+async function waitForStatusLine(expected: RegExp, listMessages: () => FakeTelegramMessage[] = () => general.listMessages()): Promise<void> {
+  await getCharness().waitFor(`the pinned status line to read ${expected}`, replyTimeoutMs, () => {
+    const statusLine = listMessages().filter((message) => message.text.startsWith(statusLineStart)).at(-1);
+    return statusLine !== undefined && expected.test(statusLine.text);
+  });
 }
 
 async function waitForPinned(description: string, message: FakeTelegramMessage): Promise<void> {
@@ -329,6 +342,7 @@ describe('General talks to an agent in the root folder, end to end: built charne
     await general.sendAndAwaitReply('/claude', `ready in ${rootLabel}`);
     const banner = await general.waitForMessage('the status line in General', (message) => message.text.includes(rootLabel) && !message.text.includes('ready in'), agentTimeoutMs);
     await waitForPinned('the status line to be pinned', banner);
+    await waitForStatusLine(claudeRunningLine);
     await assertOnceSaved(() => {
       const stored = readGeneralState();
       assert.equal(stored.subdir, rootSubdir);
@@ -341,6 +355,7 @@ describe('General talks to an agent in the root folder, end to end: built charne
     const typingSignsBefore = fakeTelegram.countTypingSigns(generalTopicThreadId);
     await sendAndAwaitTurn('GEN-1', '[fake:answer] list the projects');
     assert.ok(fakeTelegram.countTypingSigns(generalTopicThreadId) > typingSignsBefore, 'General shows that the agent works');
+    await waitForStatusLine(claudeRunningLine);
     const prompt = await waitForPrompt('GEN-1');
     assert.ok(prompt.text.includes('topic: "General"'), prompt.text);
     assert.ok(prompt.text.includes('folder: work (the root folder:'), prompt.text);
@@ -431,6 +446,7 @@ describe('General talks to an agent in the root folder, end to end: built charne
     await general.sendAndAwaitReply('/new', `ready in ${rootLabel}`);
     await sendAndAwaitTurn('GEN-4', '[fake:answer] a fresh conversation');
     assert.notEqual(readGeneralState().claudeSessionId, firstClaudeSessionId, '/new started another conversation');
+    await waitForStatusLine(claudeRunningLine);
     await listGeneralSessions();
   });
 
@@ -446,11 +462,14 @@ describe('General talks to an agent in the root folder, end to end: built charne
 
     const sleepSentAt = fakeTelegram.pushOperatorMessage(generalTopicThreadId, '/sleep');
     await general.waitForMessage('General put to sleep', (message) => message.message_id > sleepSentAt && message.text.startsWith(enDict['sleep.resultTitleText']), sleepTimeoutMs);
+    await waitForStatusLine(claudeIdleLine);
     await sendAndAwaitTurn('GEN-6', '[fake:answer] wake up');
     assert.equal(readGeneralState().claudeSessionId, sessionId, 'woken on the same conversation');
+    await waitForStatusLine(claudeRunningLine);
 
     await general.sendAndAwaitReply('/quitall', enDict['quit_all.summary'].replace('{stopped}', '1').replace('{total}', '1'));
     assert.equal(readGeneralState().claudeSessionId, undefined, '/quitall released the conversation');
+    await waitForStatusLine(claudeIdleLine);
     assertNothingElsewhere();
   });
 
@@ -466,12 +485,14 @@ describe('General talks to an agent in the root folder, end to end: built charne
       assert.equal(stored.subdir, rootSubdir);
       assert.equal(stored.claudeSessionId, seededSessionId, 'the picked conversation is General\'s');
     });
+    await waitForStatusLine(claudeRunningLine);
     await sendAndAwaitTurn('GEN-7', '[fake:answer] go on');
     await general.sendAndAwaitReply('/quitall', enDict['quit_all.summary'].replace('{stopped}', '1').replace('{total}', '1'));
   });
 
   it('OpenCode: /opencode in General starts a conversation in the root folder, and the answer comes back to General', async () => {
     await general.sendAndAwaitReply('/opencode', `ready in ${rootLabel}`);
+    await waitForStatusLine(openCodeRunningLine);
     fakeTelegram.pushOperatorMessage(generalTopicThreadId, 'GEN-8 hello from General');
     await getCharness().waitFor('the prompt to reach OpenCode', agentTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes('GEN-8')));
     const prompt = fakeOpenCode.prompts.find((candidate) => candidate.text.includes('GEN-8'));
@@ -526,6 +547,7 @@ describe('General talks to an agent in the root folder, end to end: built charne
     await sendPrivateAndAwait('/claude', `ready in ${rootLabel}`);
     const banner = await waitForPrivateMessage('the status line in the private chat', (message) => message.text.includes(rootLabel) && !message.text.includes('ready in') && !message.text.includes(noAgentText));
     await waitForPinned('the private chat\'s status line to be pinned', banner);
+    await waitForStatusLine(claudeRunningLine, () => fakeTelegram.listPrivateBotMessages(operator.id));
     const typingSignsBefore = fakeTelegram.countPrivateTypingSigns(operator.id);
     await sendPrivateAndAwait('DM-1 [fake:answer] list the projects', 'Working on DM-1.');
     assert.ok(fakeTelegram.countPrivateTypingSigns(operator.id) > typingSignsBefore, 'the private chat shows that the agent works');
