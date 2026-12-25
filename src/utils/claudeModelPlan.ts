@@ -3,12 +3,23 @@
  * and whether a running model is the one a short name stands for.
  */
 
-/** An alias Claude Code resolves, or a full model id, either with its long-context suffix. */
-const claudeModelNameRe = /^(?:fable|opus|sonnet|haiku|opusplan|claude-[a-z0-9.-]+)(?:\[1m\])?$/;
+/** An alias Claude Code resolves, in any case, with or without its long-context suffix. */
+const claudeModelAliasRe = /^(?:default|best|fable|opus|sonnet|haiku|opusplan)(?:\[1m\])?$/i;
+/** A full model id: Anthropic's own (`claude-opus-5-5`), Vertex's (`…@20250929`), Bedrock's (`us.anthropic.claude-…`), a gateway's (`anthropic/claude-…`). */
+const claudeModelIdRe = /^[\w.:/-]*claude-[\w.:/@-]+(?:\[1m\])?$/i;
+/** A Bedrock inference profile or custom model, whose name need not say `claude`. */
+const bedrockModelArnRe = /^arn:[\w-]+:bedrock:\S+$/i;
 
-/** Whether `model` may be kept for a later start: a typo kept there would break every start that reads it. */
+/**
+ * Whether `model` is a name Claude Code or a cloud provider has for a Claude model. A typo kept for a later start would break every start
+ * that reads it; what a gateway calls its models only the topic's setup tells (`claudeModelEndpoint.ts`).
+ */
 export function checkIsClaudeModelName(model: string): boolean {
-  return claudeModelNameRe.test(model);
+  return claudeModelAliasRe.test(model) || claudeModelIdRe.test(model) || checkIsBedrockModelArn(model);
+}
+
+export function checkIsBedrockModelArn(model: string): boolean {
+  return bedrockModelArnRe.test(model);
 }
 
 /** Whether the running model id (`claude-opus-5-5`) is the one `model` names (an alias, or the id itself). */

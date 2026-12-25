@@ -1,6 +1,8 @@
 import type { SessionKey } from '../sessionKey';
 import { checkIsTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { addAgentBinDirToPath, getAgentEnvironment } from '../utils/agentEnvironment';
+import { getClaudeLocalSettingsRoot, getClaudeManagedSettingsDir, getClaudeSettingsFilePaths, getLocalSettingsRootProbe } from '../utils/claudeAutoCompactWindow';
+import { resolveHomeClaudeDir } from '../utils/claudeProfiles';
 
 /**
  * @description Claude Code flags a session needs because of its conversation's
@@ -32,6 +34,16 @@ export function getClaudePlatformFlags(key: SessionKey): string[] {
 /** @description Whether a session of `key`'s platform loads the user's own Claude settings: only a Telegram topic's (see above). */
 export function checkLoadsUserClaudeSettings(key: SessionKey): boolean {
   return checkIsTelegramKey(key);
+}
+
+/** @description The settings files a launch of `key`'s conversation in `workDir` under `configDir` (`null`: the default account) reads, missing ones included. */
+export function getClaudeLaunchSettingsFilePaths(key: SessionKey, workDir: string, configDir: string | null): string[] {
+  return getClaudeSettingsFilePaths({
+    userConfigDir: checkLoadsUserClaudeSettings(key) ? configDir ?? process.env.CLAUDE_CONFIG_DIR ?? resolveHomeClaudeDir() : null,
+    workDir,
+    localSettingsRoot: getClaudeLocalSettingsRoot(workDir, getLocalSettingsRootProbe()),
+    managedSettingsDir: getClaudeManagedSettingsDir(),
+  });
 }
 
 /**

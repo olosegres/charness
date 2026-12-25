@@ -5,7 +5,7 @@
 import { Markup, type Context } from 'telegraf';
 import { getAdapter, getOpenCodeProfileAdapter, getThreadAdapter } from '../../../adapters/createAdapter';
 import { checkIsClaudeBackend, claudeTmuxAdapterName, openCodeAdapterName } from '../../../adapters/adapterNames';
-import { checkIsClaudeModelName, checkIsRunningClaudeModel, findClaudeModelAlias } from '../../../utils/claudeModelPlan';
+import { checkIsBedrockModelArn, checkIsClaudeModelName, checkIsRunningClaudeModel, findClaudeModelAlias } from '../../../utils/claudeModelPlan';
 import { fallbackClaudeModelAliases } from '../../../utils/fallbackChain';
 import { formatOpenCodeChoiceName } from '../../../utils/openCodeChoiceName';
 import { resolveDataDir } from '../../../state';
@@ -474,6 +474,8 @@ export interface ModelProvidersPorts
   keepOpenCodeChoice: (key: SessionKey) => Promise<void>;
   /** Whether any OpenCode account is connected: General's `/model` names what OpenCode runs only then. */
   checkHasOpenCodeAccount: () => Promise<boolean>;
+  /** Whether the Claude `key` starts may go through an endpoint with model names of its own, a gateway or a cloud provider. */
+  checkTakesAnyClaudeModelName: (key: SessionKey) => Promise<boolean>;
   /** «As in General» in an OpenCode topic: it takes General's account and model again. */
   followGeneralOpenCode: (key: SessionKey) => Promise<void>;
   /** OpenCode's own login of a provider was removed: no choice of it is left, General's or a topic's. */
@@ -486,7 +488,7 @@ export interface ModelProvidersPorts
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, checkTakesAnyClaudeModelName, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -571,18 +573,23 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   /**
    * @description A model a person picked through `/model`: in a topic on Claude it is the topic's own from then on, so it is kept over
    * `/new` and, with no agent running, for the next start; in General it is the model of every topic without one. The name is checked
-   * first: a running Claude takes any, and a typo kept here would break the topic's next start.
+   * first: a running Claude takes any, and a typo kept here would break the topic's next start. Behind a gateway any name may be right.
    */
   async function applyPersonModelPick(
     key: SessionKey,
     modelId: string,
   ): Promise<{ isOk: boolean; message: string; setModelError: string | null; displayLabel: string }> {
     if (checkIsGeneral(key)) {
-      if (modelId.includes('/')) return buildRefusedPick(t('model.general.openCodeInLimits'), modelId);
-      if (!checkIsClaudeModelName(modelId)) return buildUnknownClaudeModel(modelId);
+      // `provider/model` is how OpenCode names a model, and how a gateway may.
+      const isOpenCodeName = modelId.includes('/') && !checkIsBedrockModelArn(modelId);
+      if ((isOpenCodeName || !checkIsClaudeModelName(modelId)) && !await checkTakesAnyClaudeModelName(key)) {
+        return isOpenCodeName ? buildRefusedPick(t('model.general.openCodeInLimits'), modelId) : buildUnknownClaudeModel(modelId);
+      }
       return { isOk: true, message: await setClaudeModelForAll(key, modelId), setModelError: null, displayLabel: modelId };
     }
-    if (checkIsClaudeBackend(getThreadAdapter(key).name) && !checkIsClaudeModelName(modelId)) return buildUnknownClaudeModel(modelId);
+    if (checkIsClaudeBackend(getThreadAdapter(key).name) && !checkIsClaudeModelName(modelId) && !await checkTakesAnyClaudeModelName(key)) {
+      return buildUnknownClaudeModel(modelId);
+    }
     const result = await applyModelSelection(key, modelId);
     if (result.isOk && checkIsClaudeBackend(getThreadAdapter(key).name)) {
       await getState().setClaudeModelChoice(key, modelId);

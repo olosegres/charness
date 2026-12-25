@@ -99,6 +99,33 @@ export async function startAgentTmuxSession(...newSessionArgs: string[]): Promis
   return tmuxOrThrowAsync(...newSessionArgs);
 }
 
+/** The `NAME=value` lines of an `env` or `tmux show-environment` output; the further lines of a multi-line value are passed over. */
+function parseEnvironmentLines(text: string): Record<string, string> {
+  const environment: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const match = /^([A-Za-z_]\w*)=(.*)$/.exec(line);
+    if (match) environment[match[1]] = match[2];
+  }
+  return environment;
+}
+
+/**
+ * @description The environment an agent's session would start with now: the running tmux server's own (the bot's reaches a server only when
+ * it starts it), through the shell tmux runs a session's command with, whose startup files (`.zshenv`, `config.fish`) may add to it.
+ * `null` when the shell does not answer. It holds the user's keys: never log it.
+ */
+export async function readAgentSessionEnvironment(): Promise<Record<string, string> | null> {
+  const serverEnvironment = await tmuxAsync('show-environment', '-g');
+  const environment = serverEnvironment === '' ? getTmuxExecEnv() : parseEnvironmentLines(serverEnvironment);
+  const shell = await tmuxAsync('show-options', '-gv', 'default-shell') || process.env.SHELL || '/bin/sh';
+  try {
+    const { stdout } = await execFilePromise(shell, ['-c', 'env'], { encoding: 'utf-8', timeout: 5000, env: environment });
+    return parseEnvironmentLines(stdout);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * @description Reject `args` with NUL or other control characters before
  * passing to a backend. These are unsafe in shell-quoted contexts (the

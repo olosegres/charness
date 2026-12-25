@@ -680,6 +680,9 @@ import { buildBackendSwitchNotStartedNotice, checkNeedsBackendSwitchConfirmation
 import { createSelfUpdate } from './connectors/telegram/commands/selfUpdate';
 import { createStt } from './connectors/telegram/commands/stt';
 import type { ClaudeRateLimitEvent, ClaudeTurnCostReport } from './adapters/claudeConfigDir';
+import { getClaudeLaunchSettingsFilePaths } from './adapters/claudePlatformFlags';
+import { checkMayClaudeTakeAnyModelName } from './utils/claudeModelEndpoint';
+import { readAgentSessionEnvironment } from './utils/tmuxExec';
 import { addClaudeApiSpend, computeClaudeTurnCostUsd, formatUsd, getClaudeTurnCostOutcome } from './utils/claudeApiSpend';
 import {
   buildClaudeProfilesCreditReport,
@@ -9889,6 +9892,15 @@ const {
     const catalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
     const { accounts } = await readOpenCodeAccountsOfCatalog(catalog);
     return accounts.some((account) => account.isSignedIn);
+  },
+  checkTakesAnyClaudeModelName: async (key) => {
+    const configDir = resolveClaudeProfileDir(resolveDataDir(), state.resolveClaudeProfileName(key)) ?? process.env.CLAUDE_CONFIG_DIR ?? null;
+    return checkMayClaudeTakeAnyModelName({
+      environment: await readAgentSessionEnvironment(),
+      settingsFilePaths: getClaudeLaunchSettingsFilePaths(key, getBoundWorkDir(key) ?? ENV.workRoot, configDir),
+      configDir,
+      homeClaudeDir: resolveHomeClaudeDir(),
+    });
   },
   followGeneralOpenCode: (key) => followGeneralOpenCode(key),
   forgetOpenCodeStoreLogin: (providerId) => state.clearOpenCodeAccountChoices((choice) => choice.account === undefined && choice.model?.startsWith(`${providerId}/`) === true),

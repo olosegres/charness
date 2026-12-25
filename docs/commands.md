@@ -128,6 +128,8 @@ Switch model through a two-level picker: providers, then that provider's models 
 
 On Claude a model you pick in a topic is the topic's own: it stays over `/new`, and with no agent running it applies on the next start. «As in General» under the model list gives the topic back to General.
 
+`/model <name>` on Claude takes an alias (`opus`, `sonnet[1m]`, `best`, …), `default` (Claude Code's own default for the account) and a full Claude id, also as Amazon Bedrock or Google Vertex writes it. Any other word is answered «Unknown Claude model», so a typo does not break the topic's next start. Behind a gateway or a cloud provider (`ANTHROPIC_BASE_URL` and the like, in the agent's environment or in Claude Code's own settings) models have names of their own, so any name is taken there — also when the bot cannot tell whether one is in use. In General, without a gateway, `provider/model` is read as an OpenCode model, and that one is picked in [`/limits`](#limits).
+
 **In General** `/model` picks the Claude model for all topics: a button per model and «Claude decides». Every topic without a model of its own takes it from its next start or wake-up — a running agent is not restarted, except General's own idle one, which takes it at once. «Claude decides» leaves new conversations on Claude Code's own default. With a connected OpenCode account the screen also names OpenCode's model for all topics, picked in [`/limits`](#limits).
 
 On OpenCode a model or account you pick in a topic is the topic's own as well; «As in General (openai · gpt-5.5)» under the list gives back both at once.
