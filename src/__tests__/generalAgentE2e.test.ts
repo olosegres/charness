@@ -481,9 +481,7 @@ describe('General talks to an agent in the root folder, end to end: built charne
     charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), forgetGeneral);
     assert.deepEqual(readGeneralState(), { subdir: undefined, agent: undefined, claudeSessionId: undefined, openCodeSessionId: undefined });
     const sessions = await listGeneralSessions();
-    const label = general.getKeyboardLabels(sessions).flat().find((candidate) => candidate.endsWith(seededPrompt));
-    assert.ok(label, 'the seeded conversation has a button that is not cut at the end');
-    await general.tapAndAwaitAnswer(sessions, general.getButtonData(sessions, label));
+    await general.tapAndAwaitAnswer(sessions, general.getSessionButtonData(sessions, seededPrompt));
     await assertOnceSaved(() => {
       const stored = readGeneralState();
       assert.equal(stored.subdir, rootSubdir);

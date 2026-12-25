@@ -1189,7 +1189,7 @@ describe('A question the idle compaction re-asked stays too, when the conversati
   it('picking another conversation from /sessions closes the re-asked question of the one that sleeps', async () => {
     // Another conversation of this folder, as the CLI left it: the fake's own transcripts are not listed as resumable.
     const otherSessionId = randomUUID();
-    const otherFirstPrompt = 'An older conversation about the lexer';
+    const otherFirstPrompt = 'An older talk about the lexer';
     const workDir = path.join(getLayout().workRoot, projectFolder);
     const transcriptPath = getFakeClaudeTranscriptPath({ homeDir: getLayout().instanceHome, workDir, sessionId: otherSessionId });
     fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
@@ -1198,9 +1198,7 @@ describe('A question the idle compaction re-asked stays too, when the conversati
 
     const reasked = await putReAskedQuestionAndSleep('REASK-PICK');
     const list = await topic.sendAndAwaitReply('/sessions', 'Sessions to resume');
-    const pickedIndex = topic.getKeyboardLabels(list).flat().findIndex((label) => label.startsWith(otherFirstPrompt));
-    assert.notEqual(pickedIndex, -1, `precondition: the other conversation is listed: ${topic.getKeyboardLabels(list).flat().join(' | ')}`);
-    await topic.tapAndAwaitAnswer(list, topic.getKeyboardData(list).flat()[pickedIndex]);
+    await topic.tapAndAwaitAnswer(list, topic.getSessionButtonData(list, otherFirstPrompt));
     await assertReAskedQuestionClosed(reasked);
   });
 

@@ -122,6 +122,17 @@ export class TopicDriver {
     return data[index];
   }
 
+  /**
+   * @description The callback data of the button of the conversation titled `title` in a `/sessions` list: the button carries the number of
+   * its line and the title. A title longer than a button shows is cut there, so a test's own title has to be short.
+   */
+  getSessionButtonData(list: FakeTelegramMessage, title: string): string {
+    const labels = this.getKeyboardLabels(list).flat();
+    const position = labels.findIndex((label, index) => label === `${index + 1}. ${title}`);
+    if (position < 0) throw new Error(`no conversation «${title}» in ${labels.join(' | ')}`);
+    return this.getKeyboardData(list).flat()[position];
+  }
+
   /** @description The links of a message's keyboard, in order. */
   getKeyboardUrls(message: FakeTelegramMessage): string[] {
     return (message.reply_markup?.inline_keyboard ?? []).flat().flatMap((button) => ('url' in button ? [button.url] : []));

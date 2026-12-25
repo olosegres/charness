@@ -180,11 +180,10 @@ function writeSkillLoadedTranscript(): void {
 async function resumeThroughSessionsList(title: string, sessionId: string): Promise<{ listedTitles: string[]; preview: FakeTelegramMessage; postedTexts: string }> {
   const list = await topic.sendAndAwaitReply('/sessions', sessionsListHeader);
   const listedTitles = topic.getKeyboardLabels(list).flat();
-  const pickedIndex = listedTitles.findIndex((label) => label.startsWith(title));
-  assert.notEqual(pickedIndex, -1, `the conversation is listed under its first real prompt "${title}": ${listedTitles.join(' | ')}`);
+  const buttonData = topic.getSessionButtonData(list, title);
 
   const launchesBefore = getSessionLaunches(getLayout()).length;
-  await topic.tapAndAwaitAnswer(list, topic.getKeyboardData(list).flat()[pickedIndex]);
+  await topic.tapAndAwaitAnswer(list, buttonData);
   const preview = await topic.waitForMessage(
     'the preview of the resumed conversation',
     (message) => message.message_id > list.message_id && message.text.includes('Resumed — last'),
