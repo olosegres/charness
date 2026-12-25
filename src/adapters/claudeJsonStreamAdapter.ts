@@ -298,8 +298,11 @@ export interface StreamSession {
   sessionId: string;
   // — external process transport (plan 2026-07-05-jsonstream-restart-isolation:
   //   claude is tmux-hosted, NOT a bot child, so bot restarts never touch it) —
-  /** pid of the external claude process (from the wrapper's `pid` file). */
-  pid: number;
+  /**
+   * pid of the external claude process (from the wrapper's `pid` file); `null` once the adapter has ended it. A session whose re-spawn
+   * failed outlives its process, and the system gives a freed number to somebody else's.
+   */
+  pid: number | null;
   /** Host-file layout (stdin fifo / stdout log / pid / exitcode / …). */
   paths: JsonStreamSessionPaths;
   /** Non-blocking write fd on the stdin FIFO; {@link closedFifoFd} once it is closed. */
@@ -971,7 +974,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // Exit detection (locked decision): the wrapper writes `exitcode` when
     // claude exits; pid-alive covers a hard-killed wrapper that never wrote it.
     const exitCode = readExitCodeFile(session.paths.exitCodeFile);
-    if (exitCode !== null || !checkIsPidAlive(session.pid)) {
+    if (exitCode !== null || session.pid === null || !checkIsPidAlive(session.pid)) {
       // Final drain — bytes flushed at process exit may postdate the read above.
       try { this.drainStdoutTail(session); } catch { /* already reported above */ }
       this.finalizeExternalExit(session, exitCode ?? readExitCodeFile(session.paths.exitCodeFile));
@@ -1449,13 +1452,28 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    * metadata back at exit — a metadata-only stub when the transcript was removed meanwhile — and the next launch on the
    * same conversation id decides from the transcript: it must find what the exit leaves, and never run beside the old
    * process, which could still write into the file the new one uses.
+   *
+   * Once per process: its number is forgotten then, so a later stop of a session that stayed signals nobody.
    */
   private async terminateSessionProcess(session: StreamSession): Promise<void> {
-    try { process.kill(session.pid, 'SIGTERM'); } catch { /* already gone */ }
+    const { pid } = session;
+    this.signalSessionProcess(session, 'SIGTERM');
     await tmuxAsync('kill-session', '-t', getTmuxSessionTarget(buildJsonStreamTmuxSessionName(session.key)));
-    const outcome = await waitForPidExitOrKill(session.pid);
+    if (pid === null) return;
+    const outcome = await waitForPidExitOrKill(pid);
+    session.pid = null;
     if (outcome !== 'exited') {
-      console.warn(`[ClaudeJson] ${keyToString(session.key)}: process ${session.pid} was still running ${pidExitWaitTimeoutMs} ms after it was stopped${outcome === 'killed' ? ' — killed it' : ' and survived a kill'}`);
+      console.warn(`[ClaudeJson] ${keyToString(session.key)}: process ${pid} was still running ${pidExitWaitTimeoutMs} ms after it was stopped${outcome === 'killed' ? ' — killed it' : ' and survived a kill'}`);
+    }
+  }
+
+  /** Signal the session's process; one the adapter has ended already gets nothing. */
+  private signalSessionProcess(session: StreamSession, signal: 'SIGTERM' | 'SIGKILL'): void {
+    if (session.pid === null) return;
+    try {
+      process.kill(session.pid, signal);
+    } catch {
+      // Gone already: the exit wait or the tail poll's exit check finds that too.
     }
   }
 
@@ -1981,11 +1999,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     console.error(`[ClaudeJson] ${keyToString(session.key)}: a stdin frame was left half-written; nothing more is written to this process, it is suspended and its next prompt resumes the conversation`);
     void this.suspendSession(session.key).catch((e) => {
       console.warn(`[ClaudeJson] suspending ${keyToString(session.key)} after its broken stdin failed (${e instanceof Error ? e.message : String(e)}); killing its process`);
-      try {
-        process.kill(session.pid, 'SIGKILL');
-      } catch {
-        // Gone already: the tail poll's exit check finds that too.
-      }
+      this.signalSessionProcess(session, 'SIGKILL');
     });
   }
 

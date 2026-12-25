@@ -12,13 +12,17 @@
  * - a deferred switch reads as a re-spawn about to start from the turn's end on, and the re-spawn as one under way
  *   (`checkIsRespawnPending`): the turn probe holds the turn end meanwhile, so no reminder starts a launch beside it;
  * - a re-spawn whose new process does not start closes the old one's stdin pipe once: the system gives its number to the next file the
- *   bot opens (seen: the state file, then a socket — the bot exited), so neither the stop that follows nor a late write may use it.
+ *   bot opens (seen: the state file, then a socket — the bot exited), so neither the stop that follows nor a late write may use it;
+ * - the same re-spawn ends the old process once: its number, too, is given to somebody else's process one day, which the stop that follows
+ *   would end — with SIGKILL when SIGTERM is not enough.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
 
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -192,6 +196,52 @@ describe('a re-spawn whose new process does not start leaves the old pipe\'s num
     adapter['clearTimers'](session);
     await assert.rejects(lateWrite);
     assert.equal(fs.readFileSync(filePath, 'utf8'), '');
+  });
+});
+
+describe('a re-spawn whose new process does not start leaves the old process\'s number alone', () => {
+  let bystander: ChildProcess | null = null;
+
+  afterEach(() => {
+    mock.restoreAll();
+    bystander?.kill('SIGKILL');
+    bystander = null;
+  });
+
+  /** A process of the test's own that ignores SIGTERM, as the bystander that is given the old process's number. */
+  async function startBystander(): Promise<{ process: ChildProcess; pid: number }> {
+    const child = spawn('sh', ['-c', 'trap "" TERM; echo ready; exec sleep 60'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    bystander = child;
+    await once(child.stdout, 'data');
+    assert.ok(child.pid, 'the bystander started');
+    return { process: child, pid: child.pid };
+  }
+
+  it('the stop that follows sends no signal to the process that has the number now', async () => {
+    const { process: numberOwner, pid } = await startBystander();
+    const adapter = new ClaudeJsonStreamAdapter();
+    adapter.setClaudeConfigDirReader(() => '/profiles/perf');
+    adapter['sessions'].set(keyToString(key), createStreamSessionFixture({ key, workDir: '/tmp/jsonstream-account-work', sessionId: 'sess-acct', pid }));
+    adapter['spawnSession'] = async () => { throw new Error('the CLI did not come up'); };
+
+    // The system reuses a number when it likes, so the test plays the old process: it has the number first, and ends at the switch's SIGTERM.
+    const signalsToOldProcess: Array<string | number | undefined> = [];
+    const oldProcessKill = mock.method(process, 'kill', (target: number, signal?: string | number) => {
+      assert.equal(target, pid, 'only the session\'s process is signalled');
+      if (signal === 0) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+      signalsToOldProcess.push(signal);
+      return true;
+    });
+    await assert.rejects(adapter.applyClaudeConfigDir(key), /did not come up/);
+    assert.deepEqual(signalsToOldProcess, ['SIGTERM'], 'the switch ended the old process');
+    oldProcessKill.mock.restore();
+
+    // From here on the number is the bystander's, and signals are real.
+    const kill = mock.method(process, 'kill');
+    await adapter.stopSessionAndWait(key);
+    assert.equal(adapter['sessions'].size, 0, 'the stop ran to its end');
+    assert.deepEqual(kill.mock.calls.map((call) => call.arguments).filter(([target]) => target === pid), []);
+    assert.deepEqual([numberOwner.exitCode, numberOwner.signalCode], [null, null], 'the bystander still runs');
   });
 });
 
