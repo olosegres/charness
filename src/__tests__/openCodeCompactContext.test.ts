@@ -965,6 +965,34 @@ describe('OpenCode context compaction', () => {
         assert.equal(adapter['sessions'].values().next().value?.currentResponseText, '');
       });
 
+      it('a server that does not show its history, and what is written now turns out to be an ordinary answer: it reaches the topic, without the reasoning', async () => {
+        const { adapter, outputs } = await takeUp({ status: () => busyStatus, summarize, messages: () => { throw new OpenCodeApiFailure(500, 'boom'); } });
+        await wait(pollMs);
+        const feedDelta = (partID: string, delta: string): void => feedEvent(adapter, 'message.part.delta', { sessionID: sessionId, messageID: answerMessageId, partID, field: 'text', delta });
+        const hints: Array<{ isCompactionSummary?: boolean } | undefined> = [];
+        adapter.on('output', (_key: SessionKey, _text: string, hint?: { isCompactionSummary?: boolean }) => { hints.push(hint); });
+        feedDelta('prt_reasoning', 'I should look. ');
+        await wait(pollMs);
+        feedEvent(adapter, 'message.part.updated', { part: { id: 'prt_reasoning', sessionID: sessionId, messageID: answerMessageId, type: 'reasoning', text: 'I should look. ' } });
+        feedDelta('prt_answer', 'It is ');
+        feedDelta('prt_answer', '39.');
+        const outputsBefore = outputs.length;
+        feedEvent(adapter, 'message.updated', { info: { id: answerMessageId, sessionID: sessionId, role: 'assistant', finish: 'stop' } });
+        await wait(pollMs);
+        assert.deepEqual(outputs.slice(outputsBefore), ['It is 39.']);
+        assert.deepEqual(hints.map((hint) => hint?.isCompactionSummary === true), [false]);
+      });
+
+      it('a summary under way at the restart that ended in an error is not posted by a later compaction\'s end', async () => {
+        const { adapter, outputs } = await takeUp({ status: () => busyStatus, summarize, messages: () => [requestRecord, createStoredSummaryRecord({ time: { created: 1 } }, 'Half a summary')] }, null);
+        feedEvent(adapter, 'message.part.delta', { sessionID: sessionId, messageID: summaryMessageId, partID: 'prt_text', field: 'text', delta: 'Half' });
+        await wait(pollMs);
+        feedEvent(adapter, 'message.updated', { info: { id: summaryMessageId, sessionID: sessionId, role: 'assistant', summary: true, finish: 'error', error: { name: 'MessageAbortedError', data: { message: 'Aborted' } } } });
+        feedCompacted(adapter);
+        await wait(pollMs);
+        assert.deepEqual(outputs.filter((text) => text.includes('Half')), []);
+      });
+
       it('belonged to another conversation of the topic: nothing is told, and the mark goes', async () => {
         const { key, recovered } = await takeUp({ status: () => ({}), summarize }, 'ses_other');
         assert.equal(recovered.length, 0);

@@ -31,6 +31,7 @@ export function createOpenCodeSessionFixture(overrides: Partial<OpenCodeSession>
     resumedAtMs: null,
     missedSummaryMessageId: null,
     wholeSummaryMessageId: null,
+    unprovenSummaryParts: null,
     heldEvents: null,
     responseMessageId: null,
     isResponseCompactionSummary: false,

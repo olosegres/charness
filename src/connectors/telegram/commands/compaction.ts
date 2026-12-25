@@ -610,7 +610,10 @@ export function createCompaction(ports: CompactionPorts) {
       const compaction = await outcome;
       result = await readCompactionReport(key, compaction, { isSelfReviewEnabled: getState().checkIsCompactSelfReviewEnabled(key), checkIsConversationOver });
     } finally {
-      if (isMarkOwn) threadsCompacting.delete(kStr);
+      if (isMarkOwn) {
+        threadsCompacting.delete(kStr);
+        threadsWithStoppedCompaction.delete(kStr);
+      }
     }
     await tellNarratedCompactionResult(key, result, { isNarrated: checkIsTelegramKey(key), logTag: 'compact-recovered' });
   }

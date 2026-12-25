@@ -769,7 +769,9 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   message and the kind of its parts only once, before the text, so after a resume the first piece of an unannounced message makes the bot
   read the history (`getMissedMessageRead`; the conversation's events wait for it, in their order): an unknown part would pass for the
   answer's text, the model's reasoning too. A summary that was under way at the resume, the server's own as well, is not relayed in pieces but
-  handed on whole once it is finished, as a summary, and the topic's settings say what is shown. The reattach recap counts and shows no
+  handed on whole once it is finished, as a summary, and the topic's settings say what is shown. When the history cannot be read and the
+  resume left a compaction running, an unannounced message is only guessed to be its summary: its parts are held, and handed on as an
+  ordinary answer when its own announcement says it is one (`unprovenSummaryParts`). The reattach recap counts and shows no
   summary; the server's own one that ended while the bot was away is told nowhere.
 - **A prompt taken but not posted yet.** `sendPromptAsync` can wait before it posts: for a server restart, for an ending compaction, for
   the abort of a provider retry, for the look at the history above. A stop meanwhile (`/esc`, `/c`, `/quit`, `/new`, and the bot's own: its

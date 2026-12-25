@@ -99,4 +99,17 @@ describe('a compaction the backend put off', () => {
     await compaction.narrateRecoveredCompaction(key, Promise.resolve(done));
     assert.deepEqual(getReplyTexts(), [enDict['compact.done']]);
   });
+
+  it('taken up after a restart and stopped by a person: it is told as stopped, and the next one that fails with its own reason', async () => {
+    let fail: (result: CompactionResult) => void = () => {};
+    const recovered = compaction.narrateRecoveredCompaction(key, new Promise((resolve) => { fail = resolve; }));
+    compaction.noteCompactionStoppedByPerson(key);
+    fail({ ok: false, error: 'aborted' });
+    await recovered;
+    assert.deepEqual(getReplyTexts(), [enDict['compact.stopped']]);
+
+    adapter.result = { ok: false, error: 'it failed' };
+    await harness.runCommand('compact');
+    assert.deepEqual(getReplyTexts().slice(1), [enDict['compact.started'], 'it failed']);
+  });
 });

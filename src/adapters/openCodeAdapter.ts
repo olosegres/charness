@@ -156,6 +156,11 @@ export interface OpenCodeSession {
   missedSummaryMessageId: string | null;
   /** The summary posted whole, or given up on: each is posted once ({@link OpenCodeAdapter.postWholeSummary}). */
   wholeSummaryMessageId: string | null;
+  /**
+   * The parts of {@link missedSummaryMessageId} as they came, while it is only taken for a summary because the history could not be read:
+   * its own announcement tells, and when it is an ordinary answer they are told after all. `null`: known to be a summary, or none.
+   */
+  unprovenSummaryParts: Array<Record<string, unknown>> | null;
   /** The conversation's own events that wait for a look at its history, in their order; `null` when none is under way. */
   heldEvents: Array<() => void> | null;
   /** The message the text in {@link currentResponseText} belongs to (the `messageID` of its deltas); `null` before the first delta. Reset alongside it. */
@@ -2129,6 +2134,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
           resumedAtMs: null,
           missedSummaryMessageId: null,
           wholeSummaryMessageId: null,
+          unprovenSummaryParts: null,
           heldEvents: null,
           responseMessageId: null,
           isResponseCompactionSummary: false,
@@ -3924,6 +3930,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         resumedAtMs: Date.now(),
         missedSummaryMessageId: null,
         wholeSummaryMessageId: null,
+        unprovenSummaryParts: null,
         heldEvents: null,
         responseMessageId: null,
         isResponseCompactionSummary: false,
@@ -5115,8 +5122,14 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       if (!isUnderWaySinceBefore) session.resumedAtMs = null;
       else if (info.summary === true) this.noteMissedSummary(session, info.id);
     }
+    if (session.unprovenSummaryParts !== null && info?.id === session.missedSummaryMessageId) {
+      if (info?.summary === true) session.unprovenSummaryParts = null;
+      else this.takeBackMissedSummary(session, session.unprovenSummaryParts);
+    }
     const missedSummaryId = session.missedSummaryMessageId;
-    const isSummaryOver = event.type === 'session.compacted' || (info?.id === missedSummaryId && Boolean(info?.finish) && !info?.error);
+    // What a summary that failed had written is told by nobody, also when a later compaction ends.
+    if (missedSummaryId !== null && info?.id === missedSummaryId && info.error) session.wholeSummaryMessageId = missedSummaryId;
+    const isSummaryOver = event.type === 'session.compacted' || (info?.id === missedSummaryId && Boolean(info?.finish));
     if (missedSummaryId !== null && isSummaryOver && session.wholeSummaryMessageId !== missedSummaryId) {
       return (records) => this.postWholeSummary(session, missedSummaryId, getOpenCodeMessageText(findOpenCodeMessageRecord(records, missedSummaryId)?.parts ?? []));
     }
@@ -5129,8 +5142,11 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       for (const part of record?.parts ?? []) {
         if (part.id && part.type) session.partTypes.set(part.id, part.type);
       }
-      // The history did not tell: while the bot's compaction runs, what is written is its summary.
-      if (record ? record.info?.summary === true : session.isBotCompactionInFlight) this.noteMissedSummary(session, messageId);
+      if (record?.info?.summary === true) this.noteMissedSummary(session, messageId);
+      if (record !== null || !session.isBotCompactionInFlight) return;
+      // The history did not tell: while the bot's compaction runs, what is written is most likely its summary.
+      this.noteMissedSummary(session, messageId);
+      session.unprovenSummaryParts = [];
     };
   }
 
@@ -5139,6 +5155,20 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     session.missedSummaryMessageId = messageId;
     session.compactionSummaryMessageId = messageId;
     if (session.isBotCompactionInFlight) session.botCompactionSummaryMessageId = messageId;
+  }
+
+  /** The message taken for a missed summary is an ordinary answer: `parts`, held back until now, are told like those of any other. */
+  private takeBackMissedSummary(session: OpenCodeSession, parts: ReadonlyArray<Record<string, unknown>>): void {
+    session.missedSummaryMessageId = null;
+    session.compactionSummaryMessageId = null;
+    session.botCompactionSummaryMessageId = null;
+    session.unprovenSummaryParts = null;
+    // A part's kind comes with its end at the latest, which may be behind its text here.
+    for (const properties of parts) {
+      const part = properties.part as OpenCodePart | undefined;
+      if (part?.id && part.type) session.partTypes.set(part.id, part.type);
+    }
+    for (const properties of parts) this.handlePartUpdate(session.key, properties, false);
   }
 
   private getSessionIdFromEvent(event: OpenCodeSseEvent): string | null {
@@ -5350,7 +5380,10 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const field = properties.field as string | undefined;
     const partId = (properties.partID as string) || part?.id;
     const messageId = (properties.messageID as string | undefined) || part?.messageID;
-    if (messageId !== undefined && !isSubagent && messageId === session.missedSummaryMessageId) return;
+    if (messageId !== undefined && !isSubagent && messageId === session.missedSummaryMessageId) {
+      session.unprovenSummaryParts?.push(properties);
+      return;
+    }
 
     // Track part type from message.part.updated events (full part object)
     if (part?.type && partId) {
