@@ -279,8 +279,9 @@ export interface OpenCodeSession {
   seenUserMessageIds: Set<string>;
   /**
    * Whether ANY assistant activity (message.updated / part, own OR sub-agent
-   * child) was observed since the last prompt was sent. Reset false on prompt
-   * send; a healthy turn always sets it. Its absence at idle is the wedge signal.
+   * child), or an error of the turn, was observed since the last prompt was sent.
+   * Reset false on prompt send; a healthy or a refused turn always sets it. Its
+   * absence at idle is the wedge signal.
    */
   sawTurnActivity: boolean;
   /**
@@ -6108,8 +6109,13 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     }
     session?.handledTurnErrorTexts.add(errorMsg);
     console.error(`[OpenCode] ${keyToString(key)}: turn failure (${channel}):`, getOpenCodeErrorLogText(error));
-    // A failed turn owes no reminder for a message it took in.
-    if (session) session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
+    if (session) {
+      // A failed turn owes no reminder for a message it took in.
+      session.midTurnAnswerWatch = createIdleMidTurnAnswerWatch();
+      // OpenCode said why the turn did not run (a model it no longer has), so the conversation is not stuck: its idle must
+      // not start the recovery of a stuck one, which ends in a new, empty conversation.
+      session.sawTurnActivity = true;
+    }
 
     // A PARENT-session error aborts the current turn/generation, so the
     // delegation the dedicated sub-agent status describes is no longer running:

@@ -149,6 +149,29 @@ describe('OpenCode wedged-turn noResponse event', () => {
     assert.equal(noResponseKeys.length, 0, 'a healthy turn must never fire noResponse');
   });
 
+  it('a turn OpenCode refused with an error (the model is gone) → idle emits NO noResponse: the recovery would end in an empty conversation (TGC-71)', () => {
+    const { adapter, noResponseKeys } = createAdapterWithSession({
+      awaitingTurnResponse: true,
+      sawTurnActivity: false,
+    });
+    const outputs: string[] = [];
+    adapter.on('output', (_key: SessionKey, text: string) => outputs.push(text));
+
+    adapter['routeSseData'](globalEnvelope('session.error', {
+      sessionID: ownSessionId, error: { name: 'UnknownError', data: { message: 'Model not found: openrouter/model-a.' } },
+    }));
+    feedSessionIdle(adapter);
+
+    assert.deepEqual(outputs, ['OpenCode error: Model not found: openrouter/model-a.'], 'the person reads why');
+    assert.deepEqual(noResponseKeys, []);
+
+    // The next prompt is judged anew.
+    adapter['apiRequest'] = (async () => ({})) as OpenCodeAdapter['apiRequest'];
+    adapter['sendPromptAsync'](key, 'please carry on');
+    feedSessionIdle(adapter);
+    assert.equal(noResponseKeys.length, 1, 'a prompt OpenCode leaves without a word is still a stuck session');
+  });
+
   it('the user prompt echo (a text part, NOT an assistant message) does NOT mask a wedge', () => {
     // Regression: prompt_async emits message.part events for the USER prompt;
     // counting those as activity masked the wedge (live 2026-08-16).

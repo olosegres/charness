@@ -769,7 +769,9 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
 - **Wedged turns.** A bloated session can accept every prompt (`prompt_async` 204) while its agent loop exits at
   step 0: `session.idle` arrives with ZERO assistant activity, and even a server-side summarize hits the dead
   loop. `sawTurnActivity` is set ONLY by an assistant `message.updated` — the USER prompt echoes back as
-  `message.part` events, and counting those masked every wedge. The bot recovers in three escalating tiers, one
+  `message.part` events, and counting those masked every wedge. A turn the server refused with an error of its own
+  (`handleOwnTurnFailure`: a model or a sign-in that is gone) counts as activity: the error is the answer, and the last tier below would cost
+  the topic its conversation. The bot recovers in three escalating tiers, one
   attempt each per prompt episode (`utils/wedgeRecovery.ts`, `handleNoResponse` in `bot.ts`): `resend` →
   `fork` (a fresh session carrying the full conversation) → `restart` (blank session, dialog dropped) → give up.
   The replay rides `isRecoveryReplay` so the tier only advances.

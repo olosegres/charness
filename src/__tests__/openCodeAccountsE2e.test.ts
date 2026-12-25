@@ -757,8 +757,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await getCharness().waitFor('C\'s usage-limit wait', replyTimeoutMs, () => readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicC.threadId)]?.kind === 'usageLimit');
     // D: its turn fails with a temporary error — a retry is armed minutes ahead.
     await startWorkingTurn(topicD.threadId, topicD.folder, 'RETRY-D');
-    // As the real server fails a turn: the step's assistant message stored with the error, then the error and the idle (a turn with no
-    // assistant message at all reads as a wedged session, which the bot runs again).
+    // As the real server fails a turn: the step's assistant message stored with the error, then the error and the idle.
     const overloaded = { name: 'APIError', data: { message: 'The provider is overloaded (529)', statusCode: 529, isRetryable: false } };
     fakeOpenCode.emitFailedAssistantMessage(sessionD, 'msg_retry_d', overloaded);
     fakeOpenCode.emitSessionError(sessionD, overloaded);
