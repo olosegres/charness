@@ -59,7 +59,7 @@ export const deDict: Record<string, string> = {
   'ls.header': '📁 Unterordner von `{workRoot}`:',
   'ls.empty': '📁 Keine verknüpfbaren Unterordner unter WORK_ROOT.',
   'list.header': '🧵 Thread-Verknüpfungen ({count}):',
-  'list.empty': '🧵 Noch keine Verknüpfungen. Erstelle einen Thread und führe /bind aus.',
+  'list.empty': '🧵 Noch keine Verknüpfungen. Starte einen Agenten in General mit /claude oder /opencode, oder erstelle einen Thread und führe /bind aus.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 geschlossen',
 
@@ -1245,7 +1245,7 @@ export const deDict: Record<string, string> = {
   'startup.item.grant_admin':
     'Mache mich zum Admin mit diesen Rechten: {missing}.',
   'startup.item.bind_topic':
-    'Erstelle ein Thema und binde es mit /bind an einen Ordner.',
+    'Starte einen Agenten direkt in General mit /claude oder /opencode, oder erstelle ein Thema und binde es mit /bind an einen Ordner.',
   'startup.item.install_agent':
     'Installiere ein Agent-CLI — claude oder opencode.',
   'startup.item.optional_groq':

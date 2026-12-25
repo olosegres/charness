@@ -59,7 +59,7 @@ export const ptDict: Record<string, string> = {
   'ls.header': '📁 Subpastas de `{workRoot}`:',
   'ls.empty': '📁 Sem subpastas vinculáveis sob WORK_ROOT.',
   'list.header': '🧵 Vínculos de tópicos ({count}):',
-  'list.empty': '🧵 Ainda sem vínculos. Cria um tópico e executa /bind.',
+  'list.empty': '🧵 Ainda sem vínculos. Inicia um agente no General com /claude ou /opencode, ou cria um tópico e executa /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 fechado',
 
@@ -1246,7 +1246,7 @@ export const ptDict: Record<string, string> = {
   'startup.item.grant_admin':
     'Torne-me administrador com estes direitos: {missing}.',
   'startup.item.bind_topic':
-    'Crie um tópico e vincule-o a uma pasta com /bind.',
+    'Inicie um agente diretamente no General com /claude ou /opencode, ou crie um tópico e vincule-o a uma pasta com /bind.',
   'startup.item.install_agent':
     'Instale uma CLI de agente — claude ou opencode.',
   'startup.item.optional_groq':

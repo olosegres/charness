@@ -63,7 +63,7 @@ export const enDict: Record<string, string> = {
   'ls.header': '📁 Subfolders of `{workRoot}`:',
   'ls.empty': '📁 No bindable subfolders under WORK_ROOT.',
   'list.header': '🧵 Thread bindings ({count}):',
-  'list.empty': '🧵 No bindings yet. Create a thread and run /bind.',
+  'list.empty': '🧵 No bindings yet. Start an agent in General with /claude or /opencode, or create a thread and run /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 closed',
 
@@ -1287,7 +1287,7 @@ export const enDict: Record<string, string> = {
   'startup.item.grant_admin':
     'Make me an admin with these rights: {missing}.',
   'startup.item.bind_topic':
-    'Create a topic and bind it to a folder with /bind.',
+    'Start an agent right in General with /claude or /opencode, or create a topic and bind it to a folder with /bind.',
   'startup.item.install_agent':
     'Install an agent CLI — claude or opencode.',
   'startup.item.optional_groq':

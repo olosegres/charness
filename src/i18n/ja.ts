@@ -59,7 +59,7 @@ export const jaDict: Record<string, string> = {
   'ls.header': '📁 `{workRoot}` のサブフォルダ:',
   'ls.empty': '📁 WORK_ROOT の下にバインド可能なサブフォルダがありません。',
   'list.header': '🧵 スレッドバインド ({count}):',
-  'list.empty': '🧵 バインドがまだありません。スレッドを作成して /bind を実行してください。',
+  'list.empty': '🧵 バインドがまだありません。General で /claude か /opencode を使ってエージェントを起動するか、スレッドを作成して /bind を実行してください。',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 クローズ済み',
 
@@ -1239,7 +1239,7 @@ export const jaDict: Record<string, string> = {
   'startup.item.grant_admin':
     '次の権限を付与して私を管理者にしてください：{missing}。',
   'startup.item.bind_topic':
-    'トピックを作成し、/bind でフォルダーに紐付けてください。',
+    'General で直接 /claude か /opencode を使ってエージェントを起動するか、トピックを作成して /bind でフォルダーに紐付けてください。',
   'startup.item.install_agent':
     'エージェント CLI をインストールしてください — claude または opencode。',
   'startup.item.optional_groq':

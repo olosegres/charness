@@ -59,7 +59,7 @@ export const esDict: Record<string, string> = {
   'ls.header': '📁 Subcarpetas de `{workRoot}`:',
   'ls.empty': '📁 No hay subcarpetas vinculables bajo WORK_ROOT.',
   'list.header': '🧵 Vínculos de hilos ({count}):',
-  'list.empty': '🧵 Aún no hay vínculos. Crea un hilo y ejecuta /bind.',
+  'list.empty': '🧵 Aún no hay vínculos. Inicia un agente en General con /claude u /opencode, o crea un hilo y ejecuta /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 cerrado',
 
@@ -1245,7 +1245,7 @@ export const esDict: Record<string, string> = {
   'startup.item.grant_admin':
     'Hazme administrador con estos permisos: {missing}.',
   'startup.item.bind_topic':
-    'Crea un tema y vincúlalo a una carpeta con /bind.',
+    'Inicia un agente directamente en General con /claude u /opencode, o crea un tema y vincúlalo a una carpeta con /bind.',
   'startup.item.install_agent':
     'Instala una CLI de agente — claude u opencode.',
   'startup.item.optional_groq':

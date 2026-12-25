@@ -1202,6 +1202,17 @@ test('startup readiness status keys exist in every locale', () => {
   }
 });
 
+test('a bot with no folder bound yet points at both ways to start: an agent in General, or a topic of its own', () => {
+  for (const locale of localeCodes) {
+    for (const code of ['startup.item.bind_topic', 'list.empty'] as const) {
+      const out = runWithLocale(locale, () => t(code));
+      for (const hint of ['General', '/claude', '/opencode', '/bind']) {
+        assert.ok(out.includes(hint), `expected "${hint}" in ${locale} ${code}: "${out}"`);
+      }
+    }
+  }
+});
+
 test('the voice setup hints point at /stt (and the broken-file notice at stt.json) in every locale', () => {
   for (const locale of localeCodes) {
     for (const code of ['voice.no_api_key', 'startup.item.optional_groq', 'voice.config_invalid'] as const) {

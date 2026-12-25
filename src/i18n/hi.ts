@@ -59,7 +59,7 @@ export const hiDict: Record<string, string> = {
   'ls.header': '📁 `{workRoot}` के सबफ़ोल्डर:',
   'ls.empty': '📁 WORK_ROOT के अंतर्गत कोई बाइंड करने योग्य सबफ़ोल्डर नहीं।',
   'list.header': '🧵 थ्रेड बाइंडिंग ({count}):',
-  'list.empty': '🧵 अभी तक कोई बाइंडिंग नहीं। एक थ्रेड बनाएँ और /bind चलाएँ।',
+  'list.empty': '🧵 अभी तक कोई बाइंडिंग नहीं। General में /claude या /opencode से एजेंट शुरू करें, या एक थ्रेड बनाएँ और /bind चलाएँ।',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 बंद',
 
@@ -1244,7 +1244,7 @@ export const hiDict: Record<string, string> = {
   'startup.item.grant_admin':
     'मुझे इन अधिकारों के साथ एडमिन बनाएँ: {missing}।',
   'startup.item.bind_topic':
-    'एक टॉपिक बनाएँ और /bind से उसे किसी फ़ोल्डर से बाँधें।',
+    'सीधे General में /claude या /opencode से एजेंट शुरू करें, या एक टॉपिक बनाएँ और /bind से उसे किसी फ़ोल्डर से बाँधें।',
   'startup.item.install_agent':
     'एक एजेंट CLI इंस्टॉल करें — claude या opencode।',
   'startup.item.optional_groq':

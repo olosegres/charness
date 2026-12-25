@@ -59,7 +59,7 @@ export const zhDict: Record<string, string> = {
   'ls.header': '📁 `{workRoot}` 的子文件夹：',
   'ls.empty': '📁 WORK_ROOT 下没有可绑定的子文件夹。',
   'list.header': '🧵 话题绑定（{count}）：',
-  'list.empty': '🧵 暂无绑定。创建话题并运行 /bind。',
+  'list.empty': '🧵 暂无绑定。在 General 中用 /claude 或 /opencode 启动代理，或创建话题并运行 /bind。',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 已关闭',
 
@@ -1239,7 +1239,7 @@ export const zhDict: Record<string, string> = {
   'startup.item.grant_admin':
     '将我设为管理员并授予以下权限：{missing}。',
   'startup.item.bind_topic':
-    '创建一个话题，并使用 /bind 将其绑定到一个文件夹。',
+    '直接在 General 中用 /claude 或 /opencode 启动代理，或创建一个话题，并使用 /bind 将其绑定到一个文件夹。',
   'startup.item.install_agent':
     '安装一个智能体 CLI —— claude 或 opencode。',
   'startup.item.optional_groq':

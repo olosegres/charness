@@ -62,7 +62,7 @@ export const ruDict: Record<string, string> = {
   'ls.header': '📁 Подпапки `{workRoot}`:',
   'ls.empty': '📁 В WORK_ROOT нет подходящих подпапок.',
   'list.header': '🧵 Привязки тредов ({count}):',
-  'list.empty': '🧵 Привязок ещё нет. Создай тред и напиши /bind.',
+  'list.empty': '🧵 Привязок ещё нет. Запусти агента в General командой /claude или /opencode либо создай тред и напиши /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 закрыт',
 
@@ -1248,7 +1248,7 @@ export const ruDict: Record<string, string> = {
   'startup.item.grant_admin':
     'Сделайте меня админом с правами: {missing}.',
   'startup.item.bind_topic':
-    'Создайте тему и привяжите её к папке командой /bind.',
+    'Запустите агента прямо в General командой /claude или /opencode либо создайте тему и привяжите её к папке командой /bind.',
   'startup.item.install_agent':
     'Установите агентский CLI — claude или opencode.',
   'startup.item.optional_groq':

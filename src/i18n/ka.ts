@@ -59,7 +59,7 @@ export const kaDict: Record<string, string> = {
   'ls.header': '📁 `{workRoot}`-ის ქვესაქაღალდეები:',
   'ls.empty': '📁 WORK_ROOT-ის ქვეშ დასაკავშირებელი ქვესაქაღალდეები არ არის.',
   'list.header': '🧵 თემების კავშირები ({count}):',
-  'list.empty': '🧵 ჯერ კავშირები არ არის. შექმენით თემა და გაუშვით /bind.',
+  'list.empty': '🧵 ჯერ კავშირები არ არის. გაუშვით აგენტი General-ში ბრძანებით /claude ან /opencode, ან შექმენით თემა და გაუშვით /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 დახურულია',
 
@@ -1245,7 +1245,7 @@ export const kaDict: Record<string, string> = {
   'startup.item.grant_admin':
     'გამხადეთ ადმინი შემდეგი უფლებებით: {missing}.',
   'startup.item.bind_topic':
-    'შექმენით თემა და მიაბით საქაღალდეს /bind ბრძანებით.',
+    'გაუშვით აგენტი პირდაპირ General-ში ბრძანებით /claude ან /opencode, ან შექმენით თემა და მიაბით საქაღალდეს /bind ბრძანებით.',
   'startup.item.install_agent':
     'დააინსტალირეთ აგენტის CLI — claude ან opencode.',
   'startup.item.optional_groq':

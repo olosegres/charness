@@ -64,7 +64,7 @@ export const ukDict: Record<string, string> = {
   'ls.header': '📁 Підпапки `{workRoot}`:',
   'ls.empty': '📁 У WORK_ROOT немає придатних підпапок.',
   'list.header': '🧵 Прив\'язки тредів ({count}):',
-  'list.empty': '🧵 Прив\'язок ще немає. Створи тред і виконай /bind.',
+  'list.empty': '🧵 Прив\'язок ще немає. Запусти агента в General командою /claude чи /opencode або створи тред і виконай /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 закритий',
 
@@ -1250,7 +1250,7 @@ export const ukDict: Record<string, string> = {
   'startup.item.grant_admin':
     'Зроби мене адміністратором із такими правами: {missing}.',
   'startup.item.bind_topic':
-    'Створи тему та прив\'яжи її до папки командою /bind.',
+    'Запусти агента прямо в General командою /claude чи /opencode або створи тему та прив\'яжи її до папки командою /bind.',
   'startup.item.install_agent':
     'Встанови агентський CLI — claude або opencode.',
   'startup.item.optional_groq':

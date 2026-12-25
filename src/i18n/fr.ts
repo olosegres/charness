@@ -59,7 +59,7 @@ export const frDict: Record<string, string> = {
   'ls.header': '📁 Sous-dossiers de `{workRoot}` :',
   'ls.empty': '📁 Aucun sous-dossier liaisable sous WORK_ROOT.',
   'list.header': '🧵 Liens de fils ({count}) :',
-  'list.empty': '🧵 Aucun lien pour l\'instant. Créez un fil et lancez /bind.',
+  'list.empty': '🧵 Aucun lien pour l\'instant. Démarrez un agent dans General avec /claude ou /opencode, ou créez un fil et lancez /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 fermé',
 
@@ -1245,7 +1245,7 @@ export const frDict: Record<string, string> = {
   'startup.item.grant_admin':
     'Faites de moi un administrateur avec ces droits : {missing}.',
   'startup.item.bind_topic':
-    'Créez un sujet et liez-le à un dossier avec /bind.',
+    'Démarrez un agent directement dans General avec /claude ou /opencode, ou créez un sujet et liez-le à un dossier avec /bind.',
   'startup.item.install_agent':
     'Installez un CLI d’agent — claude ou opencode.',
   'startup.item.optional_groq':

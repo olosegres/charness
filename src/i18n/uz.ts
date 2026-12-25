@@ -59,7 +59,7 @@ export const uzDict: Record<string, string> = {
   'ls.header': '📁 `{workRoot}` quyi papkalari:',
   'ls.empty': '📁 WORK_ROOT ostida bog‘lanadigan quyi papkalar yo‘q.',
   'list.header': '🧵 Mavzu bog‘lanishlari ({count}):',
-  'list.empty': '🧵 Hali bog‘lanishlar yo‘q. Mavzu yarating va /bind ni ishga tushiring.',
+  'list.empty': '🧵 Hali bog‘lanishlar yo‘q. General da /claude yoki /opencode bilan agentni ishga tushiring yoki mavzu yarating va /bind ni ishga tushiring.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 yopiq',
 
@@ -1245,7 +1245,7 @@ export const uzDict: Record<string, string> = {
   'startup.item.grant_admin':
     'Meni quyidagi huquqlar bilan administrator qiling: {missing}.',
   'startup.item.bind_topic':
-    'Mavzu yarating va uni /bind buyrug‘i bilan papkaga bog‘lang.',
+    'To‘g‘ridan-to‘g‘ri General da /claude yoki /opencode bilan agentni ishga tushiring yoki mavzu yarating va uni /bind buyrug‘i bilan papkaga bog‘lang.',
   'startup.item.install_agent':
     'Agent CLI o‘rnating — claude yoki opencode.',
   'startup.item.optional_groq':
