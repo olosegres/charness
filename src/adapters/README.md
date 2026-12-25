@@ -805,7 +805,7 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   stream, reads the history once while the conversation's events wait, and tells what lies behind the place (`openCodeShownText.ts`): the
   rest of a cut text goes on in its message (`textShownBefore`; where none can be gone on in, a new one with the code block opened again).
   OpenCode stores a part still being written as an EMPTY text and repeats no delta (1.18.30), so such a part is told when it ends.
-  When the history cannot be read three times, every text still being written is told when it ends, and what ended while the bot was away
+  When the history cannot be read three times, the text shown last is told on when it ends, and what else was written while the bot was away
   is in the recap only. Otherwise the recap says nothing; it still does after more than `missedTextsMax` texts, and where the place is not known (the first start of a
   version that saves it, a conversation picked in `/sessions`). Not covered: a sub-agent's own text and a drop of the stream alone.
 - **A prompt taken but not posted yet.** `sendPromptAsync` can wait before it posts: for a server restart, for an ending compaction, for

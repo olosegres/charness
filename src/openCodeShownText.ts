@@ -81,8 +81,6 @@ export class OpenCodeTextProgress {
   private readonly toldPartIds = new Set<string>();
   /** Parts whose beginning went past the bot, still being written: how much of each the topic has. */
   private readonly awaitedParts = new Map<string, number>();
-  /** What was written before the bot came back is not known: a part it did not hear begin is one it hears from the middle. */
-  private isHistoryUnknown = false;
   private streamedPart: { messageId: string; partId: string; length: number } | null = null;
 
   /** The history was read: what the bot tells of `text` now, if anything. */
@@ -95,9 +93,8 @@ export class OpenCodeTextProgress {
     return null;
   }
 
-  /** The history could not be read: what the topic lacks of a text comes with the event that ends it. */
+  /** The history could not be read: what the topic lacks of the text it was shown last comes with the event that ends it. */
   noteHistoryUnknown({ partId, length }: AgentTextPosition): void {
-    this.isHistoryUnknown = true;
     if (partId !== null && !this.begunPartIds.has(partId)) this.awaitedParts.set(partId, length);
   }
 
@@ -107,7 +104,6 @@ export class OpenCodeTextProgress {
     if (messageId === undefined || partId === undefined) return { kind: 'stream' };
     if (this.toldPartIds.has(partId)) return { kind: 'ignore' };
     this.notePartBegun(part);
-    if (this.isHistoryUnknown && !this.begunPartIds.has(partId) && !this.awaitedParts.has(partId)) this.awaitedParts.set(partId, 0);
     const shownLength = this.awaitedParts.get(partId);
     if (shownLength !== undefined) {
       if (part?.time?.end === undefined || part.text === undefined) return { kind: 'ignore' };
@@ -140,6 +136,5 @@ export class OpenCodeTextProgress {
   noteTurnEnded(): void {
     this.begunPartIds.clear();
     this.toldPartIds.clear();
-    this.isHistoryUnknown = false;
   }
 }

@@ -304,19 +304,31 @@ describe('the words a conversation missed, when the server does not give its his
     assert.deepEqual(getTold(), ['2 text whole answer']);
   });
 
-  it('come with the end of the text, once: its deltas would leave a gap; a text begun meanwhile too, one that begins now streams', async (context) => {
+  it('come with the end of the text, once: its deltas would leave a gap; one that begins now streams', async (context) => {
     context.mock.timers.enable({ apis: ['setTimeout'] });
     failingHistoryReads = Infinity;
     await comeBack(context.mock.timers);
     sendDelta('prt_1', 'swer');
     sendPart('prt_1', 'The whole answer', { start: 1, end: 2 });
-    sendDelta('prt_2', 'half');
-    sendPart('prt_2', 'The other half', { start: 1, end: 2 });
     sendPart('prt_3', '', { start: 3 });
     sendDelta('prt_3', 'And this.');
     send('session.idle', laterId);
     await settle();
-    assert.deepEqual(getTold(), ['2 text whole answer', '2 text The other half', '2 text And this.']);
+    assert.deepEqual(getTold(), ['2 text whole answer', '2 text And this.']);
+  });
+
+  it('are the agent\'s: what OpenCode writes to it, and the summary of a compaction, are not told as its answer', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    failingHistoryReads = Infinity;
+    await comeBack(context.mock.timers);
+    const sendWhole = (messageID: string, text: string) =>
+      send('message.part.updated', laterId, { part: { id: `prt_${messageID}`, messageID, sessionID: laterId, type: 'text', text, time: { start: 1, end: 2 } } });
+    send('message.updated', laterId, { info: { id: 'msg_user', sessionID: laterId, role: 'user' } });
+    sendWhole('msg_user', 'Continue if you have next steps');
+    send('message.updated', laterId, { info: { id: 'msg_summary', sessionID: laterId, role: 'assistant', summary: true } });
+    sendWhole('msg_summary', 'What was done so far');
+    await settle();
+    assert.deepEqual(getTold(), []);
   });
 });
 
