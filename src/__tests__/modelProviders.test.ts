@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { checkIsConnectMenuWaiting, createModelProviders, endWaitingConnectMenus, getWaitingStoreMenuProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from '../connectors/telegram/commands/modelProviders';
+import { checkIsConnectMenuWaiting, createModelProviders, endWaitingConnectMenus, getWaitingStoreMenuProviders, takeConnectMenuMessages, type ConnectMethodSnapshot, type PendingProviderConnect } from '../connectors/telegram/commands/modelProviders';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { getInstanceDefaultEffort, setInstanceDefaultEffortReader } from '../effortLevels';
 import { createInstanceDefaultEffortReader, resetInstanceSettingsCache } from '../instanceSettings';
@@ -837,7 +837,7 @@ test('getWaitingStoreMenuProviders: only THIS topic\'s store-login menus that st
   assert.deepEqual(getWaitingStoreMenuProviders(old, 'A', nowMs - 1), ['openai'], 'just inside it: still asked');
 });
 
-test('endWaitingConnectMenus: /esc ends this topic\'s waiting menus of the accounts it names — a new named login, or the store login a ➕ is adding — they stop waiting and stay usable; another topic\'s, a tapped one and an account not named are left', () => {
+test('endWaitingConnectMenus: /esc ends this topic\'s waiting menus of the accounts it names — a new named login, or the store login a ➕ is adding — they stop waiting; another topic\'s, a tapped one and an account not named are left', () => {
   const nowMs = Date.now();
   const second = { id: 'second', provider: 'openai', label: 'Second', dataHome: '/x' };
   const third = { id: 'third', provider: 'openai', label: 'Third', dataHome: '/y' };
@@ -855,6 +855,21 @@ test('endWaitingConnectMenus: /esc ends this topic\'s waiting menus of the accou
   assert.equal(checkIsConnectMenuWaiting(menus, { provider: 'openai', profileId: 'second' }, nowMs), true, 'topic B\'s menu still waits');
   assert.equal(checkIsConnectMenuWaiting(menus, { provider: 'anthropic' }, nowMs), false, 'the store login being added no longer holds its name');
   assert.deepEqual(menus.map((menu) => menu.shownAtMs === undefined), [true, false, false, false, true, true], 'the others as they were');
-  assert.equal(menus[0].methods.length, 0, 'the menu itself is kept (an older menu still signs in its own account)');
   assert.deepEqual(endWaitingConnectMenus(menus, 'A', checkIsEnded), [], 'a second /esc finds nothing');
+});
+
+test('takeConnectMenuMessages: /esc takes this topic\'s menus — with `isTappedOnly` only those a method was picked from; another topic\'s stays', () => {
+  const nowMs = Date.now();
+  const createMenus = (): Map<string, ConnectMethodSnapshot> => new Map([
+    ['a-untapped', { providerId: 'openai', methods: [], topic: 'A', messageId: 1, shownAtMs: nowMs }],
+    ['a-tapped', { providerId: 'openai', methods: [], topic: 'A', messageId: 2 }],
+    ['b-tapped', { providerId: 'openai', methods: [], topic: 'B', messageId: 3 }],
+  ]);
+  const tappedOnly = createMenus();
+  assert.deepEqual(takeConnectMenuMessages(tappedOnly, 'A', { isTappedOnly: true }), [2]);
+  assert.deepEqual([...tappedOnly.keys()], ['a-untapped', 'b-tapped']);
+  const all = createMenus();
+  assert.deepEqual(takeConnectMenuMessages(all, 'A', { isTappedOnly: false }), [1, 2]);
+  assert.deepEqual([...all.keys()], ['b-tapped']);
+  assert.deepEqual(takeConnectMenuMessages(all, 'A', { isTappedOnly: false }), [], 'a second /esc finds nothing');
 });

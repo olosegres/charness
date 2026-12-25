@@ -39,7 +39,8 @@
  *  17. Claude's `/login` in a Claude topic cancels an awaited API key too: after the sign-in the next message reaches Claude;
  *  18. one sign-in at a time in a topic: Claude's sign-in started by a button ends an awaited API key (the next message is a prompt), an
  *      API key asked while Claude's link is open goes to OpenCode, never to Claude, and an API key asked while OpenCode's own browser
- *      sign-in waits is saved as the key; each time the topic says the earlier one was cancelled.
+ *      sign-in waits is saved as the key; each time the topic says the earlier one was cancelled;
+ *  19. /esc takes the buttons off `/login`'s menu: before any tap, at the API-key step and while the browser sign-in waits.
  *
  * Nothing leaves the machine: every server is on loopback, every agent a fake, and the fake ChatGPT tokens are expired (the usage
  * poller never sends one). Everything the test starts is stopped in `after`.
@@ -1070,5 +1071,39 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverA.waitForMessage('the confirmation of the key', (message) => message.message_id > secondMenu.message_id && message.text.startsWith('✅ OpenCode account «openai» signed in: OpenAI · API key.'));
     assert.deepEqual(readJson(getStoreAuthFile()).openai, { type: 'api', key: openAiKey });
     assert.equal(listReplacedLines(driverA, hint.message_id).length, 1, 'the topic says the browser sign-in was cancelled');
+  });
+
+  it('/esc takes the buttons off the /login menu — before any tap, at the API-key step and while the browser sign-in waits —, a late tap starts nothing, and the next message reaches the agent (TGC-71)', async () => {
+    const openMenu = async (): Promise<FakeTelegramMessage> => {
+      const commandId = fakeTelegram.pushOperatorMessage(topicA.threadId, '/login');
+      return driverA.waitForMessage('the method menu', (message) => message.message_id > commandId && message.text.startsWith('🔐 «openai» (OpenAI) — how to sign in?'));
+    };
+    const waitForNoButtons = async (menu: FakeTelegramMessage): Promise<void> => {
+      await getCharness().waitFor('the menu to lose its buttons', replyTimeoutMs, () => {
+        const current = driverA.listMessages().find((message) => message.message_id === menu.message_id);
+        return current !== undefined && driverA.getKeyboardData(current).length === 0;
+      });
+      assert.equal(await driverA.tapAndAwaitAnswer(menu, 'connm_2'), enDict['cb.connect_method_expired'], 'a late tap starts no sign-in');
+    };
+
+    const untappedMenu = await openMenu();
+    fakeTelegram.pushOperatorMessage(topicA.threadId, '/esc');
+    await waitForNoButtons(untappedMenu);
+
+    const keyMenu = await openMenu();
+    await tapButton(driverA, keyMenu, '🔑 API key');
+    await driverA.waitForMessage('the key prompt', (message) => message.message_id > keyMenu.message_id && message.text.startsWith('🔑 Send the API key for «openai» (OpenAI)'));
+    await driverA.sendAndAwaitReply('/esc', enDict['connect.cancelled']);
+    await waitForNoButtons(keyMenu);
+
+    const browserMenu = await openMenu();
+    await tapButton(driverA, browserMenu, '🌐 ChatGPT in the browser');
+    await driverA.waitForMessage('the loopback hint', (message) => message.message_id > browserMenu.message_id && message.text.startsWith('🔑 Your browser then opens a localhost page'));
+    await driverA.sendAndAwaitReply('/esc', enDict['login.cancelled']);
+    await waitForNoButtons(browserMenu);
+
+    await ask(topicA.threadId, 'AFTER-ESC');
+    endTurn(getPromptOf('AFTER-ESC').sessionId, 'AFTER-ESC');
+    await driverA.waitForMessage('the answer', (message) => message.text.includes('Answer to AFTER-ESC.'));
   });
 });

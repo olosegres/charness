@@ -78,8 +78,9 @@ export interface ConnectMethodSnapshot {
   profile?: OpenCodeProfile;
   /** When the menu was posted; absent for a menu never posted (one method starts at once) and once a method of it was tapped. */
   shownAtMs?: number;
-  /** The topic it was posted in (`keyToString`); set with {@link shownAtMs}. */
+  /** The topic it was posted in (`keyToString`) and its message there; absent for a menu never posted. */
   topic?: string;
+  messageId?: number;
 }
 
 /** How long a posted method menu counts as a sign-in under way (it keeps a name given at ➕ reserved): a sign-in times out in 5 minutes. */
@@ -113,8 +114,8 @@ export function getWaitingStoreMenuProviders(menus: Iterable<ConnectMethodSnapsh
 /**
  * @description `/esc` at a sign-in method menu: the topic's menus that still wait for a pick and sign in an account `checkIsEnded` names
  * (a login a ➕ Add just created, or the store login a ➕ Add is giving a provider's first account) stop waiting — the sign-in they
- * offered is over, so what they held is freed. The menus stay usable. Resolves the menus that ended (none: `/esc` keeps its other
- * meanings).
+ * offered is over, so what they held is freed. Resolves the menus that ended (none: `/esc` keeps its other meanings). Their buttons are
+ * {@link takeConnectMenuMessages}'s.
  */
 export function endWaitingConnectMenus(menus: Iterable<ConnectMethodSnapshot>, topic: string, checkIsEnded: (menu: ConnectMethodSnapshot) => boolean): ConnectMethodSnapshot[] {
   const ended: ConnectMethodSnapshot[] = [];
@@ -124,6 +125,21 @@ export function endWaitingConnectMenus(menus: Iterable<ConnectMethodSnapshot>, t
     ended.push(menu);
   }
   return ended;
+}
+
+/**
+ * @description `/esc` took back a sign-in: `topic`'s method menus are forgotten, so a late tap on one answers «expired» and starts
+ * nothing. `isTappedOnly`: only the menus a method was picked from, whose sign-in is the one that ended — one that still waits for a pick
+ * stays. Resolves the ids of their messages, for the caller to take the buttons off.
+ */
+export function takeConnectMenuMessages(menus: Map<string, ConnectMethodSnapshot>, topic: string, { isTappedOnly }: { isTappedOnly: boolean }): number[] {
+  const messageIds: number[] = [];
+  for (const [snapshotKey, menu] of [...menus]) {
+    if (menu.topic !== topic || menu.messageId === undefined || (isTappedOnly && menu.shownAtMs !== undefined)) continue;
+    menus.delete(snapshotKey);
+    messageIds.push(menu.messageId);
+  }
+  return messageIds;
 }
 
 /** How many method menus are kept; an older menu's buttons answer «expired». */
@@ -643,7 +659,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       [t('connect.pick_method', { account }), ...hints].join('\n'),
       Markup.inlineKeyboard(buttons, { columns: 1 }),
     );
-    if (messageId !== null) rememberBoundedSnapshot(connectMethodLists, buildMessageSnapshotKey(key, messageId), { ...snapshot, shownAtMs: Date.now(), topic: keyToString(key) }, connectMethodSnapshotLimit);
+    if (messageId !== null) rememberBoundedSnapshot(connectMethodLists, buildMessageSnapshotKey(key, messageId), { ...snapshot, shownAtMs: Date.now(), topic: keyToString(key), messageId }, connectMethodSnapshotLimit);
   }
 
   /** A method picked (or the only one): OAuth runs `opencode auth login` out-of-band; the API key arms the key paste. */
@@ -1325,7 +1341,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       if (!entry || !method) { await ctx.answerCbQuery(t('cb.connect_method_expired')); return; }
       await ctx.answerCbQuery();
       // A tapped menu no longer waits for a pick: the sign-in it started is under way by itself (its flow, its key prompt), and once
-      // that ends without a sign-in nothing holds the account any more. The menu itself stays usable.
+      // that ends without a sign-in nothing holds the account any more. The menu itself stays usable, until /esc.
       delete entry.shownAtMs;
       await startConnectMethod(key, entry, method);
     });

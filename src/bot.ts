@@ -566,7 +566,7 @@ import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit,
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
 import { createDisplayModes, formatTopicView } from './connectors/telegram/commands/displayModes';
 import { createReminders, type ReminderWizardSession } from './connectors/telegram/commands/reminders';
-import { checkIsConnectMenuWaiting, createModelProviders, defaultConnectProviderId, endWaitingConnectMenus, getWaitingStoreMenuProviders, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
+import { checkIsConnectMenuWaiting, createModelProviders, defaultConnectProviderId, endWaitingConnectMenus, getWaitingStoreMenuProviders, takeConnectMenuMessages, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
 import { answerCallbackWithFittedText, answerCallbackWithWholeText } from './connectors/telegram/commands/callbackToast';
 import { createCompaction, type ThreadContextReading } from './connectors/telegram/commands/compaction';
 import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens, readClaudeLastModelCallAtMsSync } from './utils/claudeRuntimeInfo';
@@ -13559,6 +13559,13 @@ command('tab', async (_ctx, key) => {
   else await replyToThread(key, `Not supported for ${adapter.label}`);
 });
 
+/** `/esc` ends the topic's sign-in method menus (`takeConnectMenuMessages`) and takes their buttons off, without holding up the interrupt. */
+function retireConnectMenus(key: SessionKey, options: { isTappedOnly: boolean }): void {
+  for (const messageId of takeConnectMenuMessages(connectMethodLists, keyToString(key), options)) {
+    void editThreadKeyboard(key, messageId, null, 'connect-menu');
+  }
+}
+
 command(escapeCommandNames, async (ctx, key) => {
   // A talker's /esc only interrupts the running turn: the prompts below are an admin's (a sign-in, a name for an account or a
   // topic), and ending one is the admin's own word.
@@ -13572,6 +13579,7 @@ command(escapeCommandNames, async (ctx, key) => {
       return;
     }
     if (cancelPendingLogin(key)) {
+      retireConnectMenus(key, { isTappedOnly: true });
       await replyToThread(key, t('login.cancelled'));
       return;
     }
@@ -13584,6 +13592,9 @@ command(escapeCommandNames, async (ctx, key) => {
     const endedMenus = endWaitingConnectMenus(connectMethodLists.values(), keyToString(key), (menu) => (menu.profile === undefined
       ? storeLoginsBeingAdded.has(menu.providerId)
       : newOpenCodeLogins.checkIsNew(menu.profile.id)));
+    // Nothing else was waiting: every method menu of the topic is over, also the one whose API-key step this /esc has just cancelled
+    // (`exitPendingInputModes`).
+    retireConnectMenus(key, { isTappedOnly: false });
     if (endedMenus.length > 0) {
       const account = await getOpenCodeAccountTitle(endedMenus[0].providerId, endedMenus[0].profile);
       await replyToThread(key, t('connect.newAccountCancelled', { account: formatOpenCodeAccountTitle(account) }));
