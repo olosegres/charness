@@ -106,6 +106,8 @@ let isAccountMissingFromLimitsList = false;
 let hasOpenCodeAccount = false;
 /** What the module asked of the bot about OpenCode's account and model, in order. */
 const openCodeCalls: string[] = [];
+/** The named OpenCode login the topic runs on, as `bot.ts` tells it. */
+let topicOpenCodeLogin: string | undefined;
 const disconnectProviderLists = new Map<string, string[]>();
 const signInRequests: SignInRequest[] = [];
 /** The two steps of ending the topic's other sign-ins, and whether the new key was awaited at each. */
@@ -136,6 +138,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     modelProviders = createModelProviders({
       getTopicWorkDir: () => undefined,
       adoptInheritedOpenCode: async () => { openCodeCalls.push('adopt'); },
+      getTopicOpenCodeLoginId: () => topicOpenCodeLogin,
       keepOpenCodeChoice: async () => { openCodeCalls.push('keep'); },
       followGeneralOpenCode: async () => { openCodeCalls.push('follow'); },
       forgetOpenCodeStoreLogin: async (providerId) => { openCodeCalls.push(`forget ${providerId}`); },
@@ -381,7 +384,16 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       assert.deepEqual(openCodeCalls, ['adopt', 'set openai/o3', 'keep'], 'what it took from General is recorded before the model changes');
       await harness.runCommand('model');
       assert.match(harness.replies.at(-1)?.text ?? '', /openai\/o3 — as in General/);
+
+      // The same model on another account is not General's choice.
+      await harness.state.setOpenCodeForAllTopics(harness.generalKey, { account: 'research', model: 'openai/o3' }, []);
+      await harness.runCommand('model');
+      assert.doesNotMatch(harness.replies.at(-1)?.text ?? '', /as in General/);
+      topicOpenCodeLogin = 'research';
+      await harness.runCommand('model');
+      assert.match(harness.replies.at(-1)?.text ?? '', /openai\/o3 — as in General/, 'also with nothing recorded for the topic itself');
     } finally {
+      topicOpenCodeLogin = undefined;
       Object.assign(adapter, { setModel, getAvailableModels, getCurrentModel });
       setThreadAdapter(harness.key, claudeJsonStreamAdapterName);
       await harness.state.setOpenCodeForAllTopics(harness.generalKey, null, []);

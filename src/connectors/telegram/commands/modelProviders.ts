@@ -468,6 +468,8 @@ export interface ModelProvidersPorts
   getTopicWorkDir: (key: SessionKey) => string | undefined;
   /** Record what an OpenCode topic with nothing recorded runs on, ahead of a pick that changes the model alone. */
   adoptInheritedOpenCode: (key: SessionKey) => Promise<void>;
+  /** The named login the topic runs OpenCode on, General's while nothing is recorded for it; `undefined` on OpenCode's own store login. */
+  getTopicOpenCodeLoginId: (key: SessionKey) => string | undefined;
   /** Keep the OpenCode account and model a person just put the topic on as its own. */
   keepOpenCodeChoice: (key: SessionKey) => Promise<void>;
   /** Whether any OpenCode account is connected: General's `/model` names what OpenCode runs only then. */
@@ -484,7 +486,7 @@ export interface ModelProvidersPorts
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -689,7 +691,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     if (adapter.name !== openCodeAdapterName || checkIsGeneral(key)) return {};
     const current = getCurrentModelLabel(adapter, key);
     const general = getState().getTopicDefaults().openCode;
-    const isFromGeneral = general !== undefined && general.account === getState().getAgent(key)?.openCodeProfileId && general.model === current;
+    const isFromGeneral = general !== undefined && general.account === getTopicOpenCodeLoginId(key) && general.model === current;
     const source = getState().getTopicChoices(key).openCode !== undefined ? 'topicSetting.sourceTopic' : isFromGeneral ? 'topicSetting.sourceGeneral' : null;
     const generalName = general === undefined ? t('model.current_default') : formatOpenCodeChoiceName(resolveDataDir(), getState().getOpenCodeDefaultLabels(), general);
     return {

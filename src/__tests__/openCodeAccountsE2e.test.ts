@@ -40,7 +40,10 @@
  *  18. one sign-in at a time in a topic: Claude's sign-in started by a button ends an awaited API key (the next message is a prompt), an
  *      API key asked while Claude's link is open goes to OpenCode, never to Claude, and an API key asked while OpenCode's own browser
  *      sign-in waits is saved as the key; each time the topic says the earlier one was cancelled;
- *  19. /esc takes the buttons off `/login`'s menu: before any tap, at the API-key step and while the browser sign-in waits.
+ *  19. /esc takes the buttons off `/login`'s menu: before any tap, at the API-key step and while the browser sign-in waits;
+ *  20. General picks an OpenCode account and model for all topics: a topic with nothing chosen goes there with its next message, a working
+ *      one after its turn, one with its own choice stays, and General's Claude agent stays on Claude;
+ *  21. `/login` in a topic whose conversation has ended and that chose nothing itself: the sign-in of General's account opens.
  *
  * Nothing leaves the machine: every server is on loopback, every agent a fake, and the fake ChatGPT tokens are expired (the usage
  * poller never sends one). Everything the test starts is stopped in `after`.
@@ -322,9 +325,19 @@ function listReplacedLines(driver: TopicDriver, messageId: number): FakeTelegram
   return driver.listMessages().filter((message) => message.message_id > messageId && message.text === '✖ The sign-in that was waiting here was cancelled: a new one has started.');
 }
 
-/** The user messages the fake Claude read, as texts. */
-function listClaudePrompts(): string[] {
-  return readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).map((prompt) => prompt.text);
+/**
+ * `/login`, then `/esc`, in a topic on an OpenRouter account: the key prompt names `account`, and the conversation is left alone.
+ * OpenRouter has one way to sign in, so the key is asked for at once.
+ */
+async function assertLoginOpens(driver: TopicDriver, threadId: number, account: string): Promise<void> {
+  const promptsBefore = fakeOpenCode.prompts.length;
+  const sessionsBefore = [...fakeOpenCode.sessions.keys()];
+  const commandId = fakeTelegram.pushOperatorMessage(threadId, '/login');
+  const signIn = await driver.waitForMessage(`the sign-in /login opens for ${account}`, (message) => message.message_id > commandId && /^(🔐|🔑) /u.test(message.text));
+  assert.ok(signIn.text.startsWith(`🔑 Send the API key for «${account}» (OpenRouter) as the next message`), `the sign-in of ${account}: ${signIn.text}`);
+  await driver.sendAndAwaitReply('/esc', enDict['connect.cancelled']);
+  assert.equal(fakeOpenCode.prompts.length, promptsBefore, '/login is not a prompt');
+  assert.deepEqual([...fakeOpenCode.sessions.keys()], sessionsBefore, 'no new conversation');
 }
 
 /** The topic's agent answers and its turn ends. */
@@ -890,18 +903,6 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverF.sendAndAwaitReply(`/bind ${topicF.folder}`, `Bound to \`${topicF.folder}\``);
     await driverF.sendAndAwaitReply('/opencode', 'ready in');
     const sessionId = getSessionOf(topicF.folder);
-    /** `/login`, then `/esc`: the key prompt names the account, and the conversation is left alone. */
-    const assertLoginOpens = async (account: string): Promise<void> => {
-      const promptsBefore = fakeOpenCode.prompts.length;
-      const sessionsBefore = [...fakeOpenCode.sessions.keys()];
-      const commandId = fakeTelegram.pushOperatorMessage(topicF.threadId, '/login');
-      // OpenRouter has one way to sign in, so the key is asked for at once.
-      const signIn = await driverF.waitForMessage(`the sign-in /login opens for ${account}`, (message) => message.message_id > commandId && /^(🔐|🔑) /u.test(message.text));
-      assert.ok(signIn.text.startsWith(`🔑 Send the API key for «${account}» (OpenRouter) as the next message`), `the sign-in of ${account}: ${signIn.text}`);
-      await driverF.sendAndAwaitReply('/esc', enDict['connect.cancelled']);
-      assert.equal(fakeOpenCode.prompts.length, promptsBefore, '/login is not a prompt');
-      assert.deepEqual([...fakeOpenCode.sessions.keys()], sessionsBefore, 'no new conversation');
-    };
     /** The topic answers one message on the account, so that nothing runs any more. */
     const answerOn = async (label: string, login: string): Promise<void> => {
       await assertPromptRoute(topicF.threadId, label, { sessionId, login, model });
@@ -919,10 +920,10 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
         await waitForLogin(topicF.threadId, login, `topic F on ${account}`);
       }
       await answerOn(`LOGIN-${account}`, login);
-      await assertLoginOpens(account);
+      await assertLoginOpens(driverF, topicF.threadId, account);
 
       await driverF.sendAndAwaitReply('/sleep', enDict['sleep.resultTitleText']);
-      await assertLoginOpens(account);
+      await assertLoginOpens(driverF, topicF.threadId, account);
       await driverF.sendAndAwaitReply('/status', 'sleeping, resumes on the next message');
       await answerOn(`WOKEN-${account}`, login);
     }
@@ -1031,7 +1032,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     await driverE.sendAndAwaitReply('the-pasted-login-code', 'Signed in to Claude');
 
     const messageId = fakeTelegram.pushOperatorMessage(topicE.threadId, 'CLAUDE-AFTER-LOGIN please carry on');
-    await getCharness().waitFor('the message to reach Claude', agentStartTimeoutMs, () => listClaudePrompts().some((text) => text.includes('CLAUDE-AFTER-LOGIN')));
+    await getCharness().waitFor('the message to reach Claude', agentStartTimeoutMs, () => getClaudePrompt('CLAUDE-AFTER-LOGIN') !== undefined);
     assert.ok(!driverE.listMessages().some((message) => message.message_id > messageId && message.text === enDict['connect.invalid_key']), 'not answered as a bad key');
   });
 
@@ -1154,5 +1155,18 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     fakeTelegram.pushOperatorMessage(generalTopicThreadId, 'GENERAL-2 please carry on');
     await getCharness().waitFor('GENERAL-2 to reach Claude', agentStartTimeoutMs, () => getClaudePrompt('GENERAL-2') !== undefined);
     assert.equal(getClaudePrompt('GENERAL-2')?.pid, getClaudePrompt('GENERAL-1')?.pid, 'the same Claude process and conversation');
+  });
+
+  it('`/login` in a topic whose conversation has ended and that chose nothing itself opens the sign-in of General\'s account, not of the provider\'s login in OpenCode\'s own store (TGC-71)', async () => {
+    await driverC.sendAndAwaitReply('/quit', 'stopped');
+    // General's next pick leaves nothing recorded for a topic without a conversation.
+    const board = await openLimitsBoard(fakeTelegram, general, generalTopicThreadId);
+    await general.tapAndAwaitAnswer(board.message, board.rowData('OpenCode · Research'));
+    await general.waitForMessageText('Research\'s model page for all topics', board.message, (text) => text === 'OpenCode · Research — pick the model for all topics:');
+    await tapButton(general, board.message, routerModel);
+    await assertOnceSaved(() => assert.equal(readPersistedState(getLayout()).topicDefaults?.openCode?.model, `openrouter/${routerModel}`));
+    assert.equal(readAgent(topicC.threadId)?.openCodeProfileId, undefined, 'nothing of its own is recorded');
+
+    await assertLoginOpens(driverC, topicC.threadId, 'Research');
   });
 });

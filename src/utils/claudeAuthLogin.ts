@@ -87,6 +87,8 @@ export type LoginCommandRoute = 'outOfBand' | 'openCodeSignIn' | 'forwardToAgent
  * Claude default" call: a terminal or no-pick thread has no Claude raw pick, so
  * gating on the raw name avoids wrongly intercepting `/login` on those threads
  * (which a default-resolving check would do once json-stream is the default).
+ * For a stopped Claude thread the caller hands in the mode it will wake in, which
+ * General may have changed since it last ran.
  * `checkIsJsonStreamBackend` is injected to keep this helper free of an adapter
  * import.
  */

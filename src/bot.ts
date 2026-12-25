@@ -6563,14 +6563,18 @@ function stopAdoptedPerTurnSessionWhenIdle(key: SessionKey, adapter: ClaudeJsonS
 const adoptedPerTurnStopPollMs = 5000;
 
 /**
- * @description A conversation that is not running takes its topic's Claude mode before it starts or resumes: the topic's own
- * choice, else General's (`commands/claudeMode.ts`). A live process keeps its mode.
+ * @description The backend the topic's next words run on, when `adapterName` is the one it is on: a live process keeps its mode, a
+ * conversation that is not running takes its topic's Claude mode — the topic's own choice, else General's (`commands/claudeMode.ts`).
  */
+function getNextBackendName(key: SessionKey, adapterName: string): string {
+  return getThreadAdapter(key).checkIsActive(key) ? adapterName : claudeMode.getStartBackend(key, adapterName);
+}
+
+/** A conversation that is not running moves to its topic's Claude mode before it starts or resumes ({@link getNextBackendName}). */
 async function applyStartClaudeBackend(key: SessionKey): Promise<void> {
-  const adapter = getThreadAdapter(key);
-  if (adapter.checkIsActive(key)) return;
-  const backend = claudeMode.getStartBackend(key, adapter.name);
-  if (backend !== adapter.name) await switchThreadAdapter(key, backend);
+  const { name } = getThreadAdapter(key);
+  const backend = getNextBackendName(key, name);
+  if (backend !== name) await switchThreadAdapter(key, backend);
 }
 
 async function startAgentSession(key: SessionKey, args?: string): Promise<string> {
@@ -6837,9 +6841,7 @@ async function bringAgentSessionUp(
     options.fallbackAdapterName ??
     null;
   // A conversation that is not running wakes in its topic's Claude mode, General's while the topic chose none.
-  const adapterName = keptAdapterName === null || getThreadAdapter(key).checkIsActive(key)
-    ? keptAdapterName
-    : claudeMode.getStartBackend(key, keptAdapterName);
+  const adapterName = keptAdapterName === null ? null : getNextBackendName(key, keptAdapterName);
   // L-D10: a session start or resume on the per-turn pick for a conversation whose last known CLI is below
   // the gate keeps the PICK (a Jira `jira.json` pick included) and runs this one session without the per-turn
   // stop — the stop gate refuses every auto-stop of an old process, which is the idle lifecycle on that CLI.
@@ -9876,6 +9878,7 @@ const {
   getInstanceSettingsPath: () => getInstanceSettingsPath(),
   keepOpenCodeChoice: (key) => keepOpenCodeChoice(key),
   adoptInheritedOpenCode: (key) => openCodeForAllTopics.adoptInherited(key),
+  getTopicOpenCodeLoginId: (key) => getTopicOpenCodeLoginId(key),
   checkHasOpenCodeAccount: async () => {
     const catalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
     const { accounts } = await readOpenCodeAccountsOfCatalog(catalog);
@@ -11580,9 +11583,12 @@ function getOpenCodePositionOfLabel(key: SessionKey, label: string | null | unde
   return account === undefined ? { backend: 'opencode', ...parsed } : { backend: 'opencode', ...parsed, account };
 }
 
-/** The named login the topic's OpenCode conversation runs on, by its id; `undefined` on OpenCode's own store login. */
+/**
+ * The named login the topic runs OpenCode on, by its id; `undefined` on OpenCode's own store login. A topic with nothing recorded
+ * runs on the one it takes from General.
+ */
 function getTopicOpenCodeLoginId(key: SessionKey): string | undefined {
-  return state.getAgent(key)?.openCodeProfileId;
+  return openCodeForAllTopics.getAccountId(key);
 }
 
 /**
@@ -14148,11 +14154,13 @@ bot.on(message('text'), async (ctx) => {
     // TUI to host the OAuth flow → run it out-of-band (spawn `claude auth login`,
     // relay the URL). On an OpenCode thread it opens the sign-in of the topic's
     // account. Every other backend keeps the verbatim forward (tmux's TUI hosts
-    // /login itself). The route reads the RAW backend pick, so a terminal or
-    // no-agent thread is never wrongly intercepted once json-stream is the default.
+    // /login itself). The route starts from the RAW backend pick, so a terminal or
+    // no-agent thread is never wrongly intercepted once json-stream is the default;
+    // a stopped Claude topic goes by the mode the message would wake it in.
+    const rawBackendName = getThreadAdapterNameRaw(key);
     const loginRoute = getLoginCommandRoute({
       command: cmd,
-      rawBackendName: getThreadAdapterNameRaw(key),
+      rawBackendName: rawBackendName === undefined ? undefined : getNextBackendName(key, rawBackendName),
       checkIsJsonStreamBackend,
     });
     if (loginRoute !== 'forwardToAgent') {

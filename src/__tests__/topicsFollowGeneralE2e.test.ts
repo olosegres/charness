@@ -13,6 +13,7 @@
  *     sleeps; a sleeping one wakes on it, same conversation
  *   → the Claude Code mode chosen in General: a sleeping topic wakes in it, same conversation; a running one keeps its own
  *   → a new topic runs General's model, view and account
+ *   → `/login` in a stopped topic that last ran tmux while General's mode is JSON-stream: the bot runs the sign-in itself
  *
  * Nothing leaves the machine: the Bot API is on loopback and the agent is a fake. Everything the test starts is stopped in `after`.
  */
@@ -25,7 +26,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { getFlagValues, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeLoginUrl, getFlagValues, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   countJsonStreamTurnEnds,
@@ -50,7 +51,9 @@ import {
 } from './e2e/fallbackFlowKit';
 import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
+import { claudeTmuxAdapterName } from '../adapters/adapterNames';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { enDict } from '../i18n/en';
 import { keyToString } from '../sessionKey';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
@@ -294,5 +297,15 @@ describe('Topics follow General until a person chooses their own value: built ch
     assert.deepEqual(getFlagValues(turn.argv, '--model'), ['sonnet']);
     assert.equal(turn.claudeConfigDir, getAccountConfigDir(getLayout(), secondAccount));
     await fresh.waitForMessage('the tool result, General\'s detail level', (message) => message.message_id > turn.messageId && message.text.includes(toolResultText));
+  });
+
+  it('`/login` in a stopped topic goes by the mode it will wake in, not the one it last ran: the bot runs the sign-in itself', async () => {
+    const followerKey = keyToString(makeTelegramKey(group.id, threadIds.follower));
+    // As General's earlier tmux mode left it; General is on JSON-stream now.
+    charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), (persisted) => {
+      persisted.agents = { ...persisted.agents, [followerKey]: { ...persisted.agents?.[followerKey], name: claudeTmuxAdapterName } };
+    });
+    await follower.sendAndAwaitReply('/login', fakeClaudeLoginUrl);
+    await follower.sendAndAwaitReply('/esc', enDict['login.cancelled']);
   });
 });
