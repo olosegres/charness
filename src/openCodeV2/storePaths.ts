@@ -36,8 +36,15 @@ export function getOpenCodeV2StoreDataHome(dataDirectory: string, storeName = de
   return path.join(getOpenCodeV2StoresRoot(dataDirectory), storeName, dataFolderName);
 }
 
+/** @description The data folder `dataHome` is a store of: `null` when it is not the data home of an OpenCode 2 store. */
+export function findOpenCodeV2DataDirectory(dataHome: string): string | null {
+  const resolved = path.resolve(dataHome);
+  const dataDirectory = path.resolve(resolved, '..', '..', '..', '..');
+  return getOpenCodeV2StoreDataHome(dataDirectory, path.basename(path.dirname(resolved))) === resolved ? dataDirectory : null;
+}
+
 /** @description The database a data home holds: OpenCode's, under its own folder. */
-function getOpenCodeV2DatabasePath(dataHome: string): string {
+export function getOpenCodeV2DatabasePath(dataHome: string): string {
   return path.join(dataHome, 'opencode', 'opencode.db');
 }
 

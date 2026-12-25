@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkIsRecord } from './checkIsRecord';
+import { parseOpenCodeStoreCredential } from './openCodeStoreCredentials';
 import { chatGptProviderId, checkIsValidChatGptToken, type OpenCodeProviderCredential } from './openCodeUsage';
 
 /**
@@ -22,14 +23,9 @@ export function readOpenCodeWorkerCredential(root: string, id: string): OpenCode
     try {
       const row = db.prepare('SELECT value FROM credential WHERE integration_id = ? AND active = 1 LIMIT 1').get(chatGptProviderId);
       if (typeof row?.value !== 'string') return undefined;
-      const value = JSON.parse(row.value);
-      if (!checkIsRecord(value) || value.type !== 'oauth' || !checkIsValidChatGptToken(value.access)
-        || typeof value.expires !== 'number' || value.expires <= Date.now()) return undefined;
-      const accountId = checkIsRecord(value.metadata) ? value.metadata.accountID : null;
-      return {
-        kind: 'subscription', accessToken: value.access, expiresAtMs: value.expires,
-        accountId: typeof accountId === 'string' && accountId !== '' ? accountId : null,
-      };
+      const { kind, accessToken, expiresAtMs, accountId } = parseOpenCodeStoreCredential(row.value);
+      if (kind !== 'subscription' || !checkIsValidChatGptToken(accessToken) || expiresAtMs === null || expiresAtMs <= Date.now()) return undefined;
+      return { kind, accessToken, expiresAtMs, accountId };
     } finally {
       db.close();
     }

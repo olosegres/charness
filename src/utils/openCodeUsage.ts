@@ -62,6 +62,8 @@ export interface OpenCodeProviderCredential {
   /** Epoch ms; `null` when the record carries none. */
   expiresAtMs: number | null;
   accountId: string | null;
+  /** Set for a login read from an OpenCode 2 store (`null`: it names no email). Its token renews, so it never tells the login apart. */
+  storedEmail?: string | null;
   /** Original subscription to try once if the worker token is refused. */
   fallback?: OpenCodeProviderCredential;
 }
@@ -162,15 +164,17 @@ export function readChatGptTokenProfile(accessToken: string): ChatGptTokenProfil
 /**
  * @description A key that tells one sign-in of a provider from another and stays the same while OpenCode renews its token:
  * the account id (on the record, else off a ChatGPT token) with the token's email — two people of one ChatGPT workspace
- * share its account id —, else a hash of the token, else the credential's kind. A hash only: the token and the ids never
- * leave the credential.
+ * share its account id —, else a hash of the token, else the credential's kind. An OpenCode 2 login goes by the email its
+ * store keeps instead of the token. A hash only: the token and the ids never leave the credential.
  */
 export function getOpenCodeLoginKey(credential: OpenCodeProviderCredential): string {
   const token = credential.accessToken;
   const accountId = credential.accountId ?? (token === null ? null : readAccountIdFromJwt(token));
-  if (accountId === null && token === null) return credential.kind;
-  const identity = accountId === null ? [token] : [accountId, token === null ? null : readChatGptTokenProfile(token)?.email ?? null];
-  return createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+  const email = (token === null ? null : readChatGptTokenProfile(token)?.email) ?? credential.storedEmail ?? null;
+  const isStoreLogin = credential.storedEmail !== undefined;
+  const namedBy = isStoreLogin ? email : token;
+  if (accountId === null && namedBy === null) return credential.kind;
+  return createHash('sha256').update(JSON.stringify(accountId === null ? [namedBy] : [accountId, email])).digest('hex');
 }
 
 /** Unlike a login key, this changes as soon as the worker renews its token. */

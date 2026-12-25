@@ -107,6 +107,9 @@ Built, on an instance with the activation file:
   was being started too.
 - A named account runs on a store of its own: its own sign-ins, conversations and server, which starts at the first use. Removing
   the account stops its server; the store stays on disk. The logins OpenCode 1 keeps in `opencode-profiles/` are not read.
+- `/accounts`, `/limits`, `/status` and `claude_profiles` show who each store is signed in as, with the server up or stopped;
+  usage figures are kept over restarts and renewed tokens. A store that cannot be read is never shown as signed out. With an
+  external server there are no sign-ins or figures to read. Agents get no command to launch a detached worker on these accounts yet.
 - A topic with a conversation refuses a change of account: moving a conversation from one store into another is not built yet.
 - With an external server a named account is refused with one line: that server has one store.
 - The person's own OpenCode config works on every account: `AGENTS.md`, instruction files, agents, commands, skills, modes,
@@ -200,7 +203,7 @@ Built, on an instance with the activation file:
 | `contextTokens.ts` | The context figures, from a step and from the history; the sums are `../utils/openCodeTokens.ts`. |
 | `openCodeV2Server.ts` | One server on one store: binary, environment and life: start, adopt, replace, crash restart, `externalUrl` (checked, never started). Its file header has the paths. |
 | `userConfig.ts` | The person's own config in a store: links, rewritten copies (paths made whole, tool servers given the person's folders, a withheld provider's `apiKey` dropped) and the provider key variables a server keeps. Its fingerprint is part of the server's settings, so a change replaces an idle server. |
-| `storePaths.ts` | Where the stores lie (`DATA_DIR/opencode2/stores/<name>`: `default` and one per named account), and which data dir a sign-in folder belongs to. `../utils/openCodeProfiles.ts` lists the accounts there. |
+| `storePaths.ts` | Where the stores lie (`DATA_DIR/opencode2/stores/<name>`: `default` and one per named account), and which data dir a sign-in folder belongs to. `../utils/openCodeProfiles.ts` lists the accounts there. Their sign-ins are read by `../utils/openCodeStoreCredentials.ts`: the `credential` table of the store's database, read only. |
 | `client.ts` | The `/api/*` client. |
 
 - **V1 is left as it is** (`../adapters/openCodeAdapter.ts`, its profile server, plugin, fake and flows) until it is deleted. The V2

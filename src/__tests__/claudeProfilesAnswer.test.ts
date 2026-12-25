@@ -159,6 +159,20 @@ describe('the short claude_profiles answer', () => {
     assert.match(line, /^✗ default «Main»: signs in only through the machine's environment, which your workers do not get · /);
   });
 
+  it('on OpenCode 2 the accounts have no launch environment: the section says there is no command yet and names no path', () => {
+    const report = createReport();
+    const openCodeAccounts = (report.openCodeAccounts ?? []).map(({ env: _env, ...account }) => account);
+    const lines = formatClaudeProfilesAnswer({ ...report, openCodeAccounts }, null, nowMs).split('\n');
+    assert.deepEqual(lines.slice(lines.findIndex((line) => line.startsWith('OpenCode accounts'))), [
+      'OpenCode accounts (OpenCode 2: there is no command to launch a detached worker on them yet):',
+      '• default/openai: ChatGPT team · 5h 1% 🔄 in 4h · week 98% 🔄 in 3d 20h',
+      '• default/opencode: enabled by OpenCode',
+      '• default/anthropic: subscription',
+      '• default/gitlab: API key',
+      '• second/openai «Second»: ChatGPT plus · 5h — · week 98% 🔄 in 3d 21h',
+    ]);
+  });
+
   it('a resume says so on its second line; a hand-over leads with the NEW worker\'s account, which gets the ✓', () => {
     const resumed = { ...createReport(), recommended: 'default', pickReason: 'warm' as const, resume: { verdict: 'resume' as const, profile: 'default', reason: 'warm' as const, pickReason: 'warm' as const } };
     const [first, second] = formatClaudeProfilesAnswer(resumed, 'default', nowMs).split('\n');

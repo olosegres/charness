@@ -220,7 +220,7 @@ interface OpenCodeSharedEnv {
 }
 
 function getOpenCodeSharedEnv(accounts: readonly OpenCodeWorkerAccount[]): OpenCodeSharedEnv {
-  const storeHomes = [...new Set(accounts.filter((account) => account.isDefault).map((account) => account.env.XDG_DATA_HOME))];
+  const storeHomes = [...new Set(accounts.filter((account) => account.isDefault).flatMap((account) => account.env?.XDG_DATA_HOME ?? []))];
   const [firstAccount, ...otherAccounts] = accounts;
   const unsetEnv = firstAccount === undefined ? [] : firstAccount.unsetEnv.filter((name) => otherAccounts.every((account) => account.unsetEnv.includes(name)));
   return { dataHome: storeHomes.length === 1 ? storeHomes[0] : null, unsetEnv };
@@ -235,8 +235,9 @@ export function formatOpenCodeAccountLine(account: OpenCodeWorkerAccount, shared
   const label = account.label === account.id || account.label === account.provider ? '' : ` «${account.label}»`;
   // Only a ChatGPT login's windows are read: no figures, no words about them.
   const usage = account.usage === null ? '' : ` · ${formatClaudeUsageWindows(account.usage.buckets, account.usage.isStale === true, nowMs)}`;
-  const home = account.env.XDG_DATA_HOME === shared.dataHome ? '' : ` · XDG_DATA_HOME=${account.env.XDG_DATA_HOME}`;
-  const ownUnset = account.unsetEnv.filter((name) => !shared.unsetEnv.includes(name));
+  // Without a launch environment (OpenCode 2) nothing is said about launching.
+  const home = account.env === undefined || account.env.XDG_DATA_HOME === shared.dataHome ? '' : ` · XDG_DATA_HOME=${account.env.XDG_DATA_HOME}`;
+  const ownUnset = account.env === undefined ? [] : account.unsetEnv.filter((name) => !shared.unsetEnv.includes(name));
   const unset = ownUnset.length === 0 ? '' : ` · unset ${ownUnset.join(' ')}`;
   return `• ${account.id}/${account.provider}${label}: ${describeOpenCodeSignIn(account)}${usage}${home}${unset}`;
 }
@@ -246,11 +247,15 @@ function formatOpenCodeSection(accounts: readonly OpenCodeWorkerAccount[], nowMs
   const signedIn = accounts.filter((account) => account.loggedIn);
   if (signedIn.length === 0) return [];
   const shared = getOpenCodeSharedEnv(signedIn);
+  const lines = signedIn.map((account) => formatOpenCodeAccountLine(account, shared, nowMs));
+  if (signedIn.every((account) => account.env === undefined)) {
+    return ['OpenCode accounts (OpenCode 2: there is no command to launch a detached worker on them yet):', ...lines];
+  }
   const home = shared.dataHome === null ? 'the line\'s XDG_DATA_HOME' : `XDG_DATA_HOME=${shared.dataHome} unless the line names its own`;
   const unset = shared.unsetEnv.length === 0 ? 'the line\'s unset variables removed' : `${shared.unsetEnv.join(' ')} and the line's own unset variables removed`;
   return [
     `OpenCode accounts (choose by provider, --model <provider>/<model>; launch AND resume with ${home}, ${unset}):`,
-    ...signedIn.map((account) => formatOpenCodeAccountLine(account, shared, nowMs)),
+    ...lines,
   ];
 }
 
@@ -309,7 +314,7 @@ export function buildClaudeProfilesAnswerFingerprint(report: ClaudeProfilesRepor
   });
   const openCode = (report.openCodeAccounts ?? []).filter((account) => account.loggedIn).map((account) => {
     const buckets = account.usage?.buckets ?? [];
-    return `${account.id}/${account.provider}:${account.plan ?? ''}:${getWeeklySteps(buckets, account.usage?.isStale === true, nowMs)}${getSessionCeilingMark(buckets, nowMs)}:${account.env.XDG_DATA_HOME}:${account.unsetEnv.join(',')}`;
+    return `${account.id}/${account.provider}:${account.plan ?? ''}:${getWeeklySteps(buckets, account.usage?.isStale === true, nowMs)}${getSessionCeilingMark(buckets, nowMs)}:${account.env?.XDG_DATA_HOME ?? ''}:${account.unsetEnv.join(',')}`;
   });
   return [report.relevantBuckets.join(','), ...claude, '|', ...openCode].join(';');
 }

@@ -291,9 +291,9 @@ describe('/workers end to end: built charness, fake Bot API, fake agent, fake Op
       { id: 'second', label: 'Second ChatGPT', provider: 'openai', loggedIn: true, authKind: 'subscription' },
       { id: 'team', label: 'Team Router', provider: 'openrouter', loggedIn: true, authKind: 'apiKey' },
     ]);
-    assert.equal(named[0].env.XDG_DATA_HOME, profile.dataHome);
+    assert.equal(named[0].env?.XDG_DATA_HOME, profile.dataHome);
     assert.equal(named[0].usage?.isStale, true);
-    assert.equal(named[1].env.XDG_DATA_HOME, team.dataHome);
+    assert.equal(named[1].env?.XDG_DATA_HOME, team.dataHome);
     assert.ok(named[1].unsetEnv.includes('OPENROUTER_API_KEY'), 'a worker on the named login never runs on an OpenRouter key from the agent\'s environment');
     assert.doesNotMatch(JSON.stringify(report), /fixture-only|fixture-router-key/);
   });
@@ -328,7 +328,7 @@ describe('/workers end to end: built charness, fake Bot API, fake agent, fake Op
     const entry = report.openCodeAccounts.find((account) => account.id === 'team-router');
     assert.ok(entry, `the named OpenRouter login is listed: ${JSON.stringify(report.openCodeAccounts.map(({ id, provider }) => ({ id, provider })))}`);
     assert.deepEqual({ provider: entry.provider, label: entry.label, loggedIn: entry.loggedIn, authKind: entry.authKind }, { provider: 'openrouter', label: 'Research Router', loggedIn: true, authKind: 'apiKey' });
-    assert.equal(entry.env.XDG_DATA_HOME, router.dataHome, 'a worker launched with this env uses the login\'s own key');
+    assert.equal(entry.env?.XDG_DATA_HOME, router.dataHome, 'a worker launched with this env uses the login\'s own key');
     assert.doesNotMatch(JSON.stringify(report), /fixture-only/, 'no key reaches the agent');
     assert.ok(entry.unsetEnv.includes('OPENROUTER_API_KEY'), `the provider's own key variable is unset for the worker: ${entry.unsetEnv.join(', ')}`);
   });

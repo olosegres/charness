@@ -10,7 +10,8 @@
  *    login from before), its name in the `label` file, served by its own OpenCode server. On OpenCode 1 the folder is
  *    `DATA_DIR/opencode-profiles/<id>/`, its sign-in in `opencode/auth.json`, and its server shares the transcript database. On
  *    OpenCode 2 it is the data folder of a store of its own (`DATA_DIR/opencode2/stores/<id>/data`, `openCodeV2/storePaths.ts`),
- *    its sign-ins and conversations in that store's database; `opencode-profiles/` is not read there.
+ *    its sign-ins and conversations in that store's database; `opencode-profiles/` is not read there. The store login of
+ *    OpenCode 2 is in the `default` store. Sign-ins are read through `openCodeStoreCredentials.ts`.
  * Names follow the Claude account name rules and are unique across Claude and OpenCode accounts
  * ({@link getOpenCodeAccountNameEntries}).
  */
@@ -27,7 +28,8 @@ import { getXdgCacheHome } from './xdgCacheHome';
 import { deriveClaudeProfileId, type ClaudeProfileNameEntry } from './claudeProfileLabels';
 import { checkIsValidClaudeProfileName } from './claudeProfiles';
 import type { ClaudeUsageSnapshot } from './claudeUsage';
-import { getOpenCodeAuthFilePath, getOpenCodeDataHome } from './openCodeAuthLogin';
+import { getOpenCodeAuthFilePath, getOpenCodeDataHome, getOpenCodeStoreDataHome } from './openCodeAuthLogin';
+import { readOpenCodeLogins, type OpenCodeLoginsRead } from './openCodeStoreCredentials';
 import { readOpenCodeWorkerCredential } from './openCodeWorkerCredential';
 import { checkIsValidProviderId, compareOpenCodeProviders, getOpenCodeProviderName, type OpenCodeProviderCatalog } from './openCodeProviderCatalog';
 import {
@@ -36,8 +38,6 @@ import {
   getOpenCodeLoginKey,
   getWorkerTokenHash,
   readChatGptTokenProfile,
-  readOpenCodeCredentials,
-  readOpenCodeCredentialsFile,
   type OpenCodeAuthKind,
   type OpenCodeProviderCredential,
   type OpenCodeProviderUsageRecord,
@@ -111,7 +111,8 @@ export interface OpenCodeWorkerAccount {
   /** A ChatGPT sign-in's email and plan. */
   email?: string;
   plan?: string;
-  env: { XDG_DATA_HOME: string };
+  /** Absent on OpenCode 2: there is no command to launch a detached worker on a store yet. */
+  env?: { XDG_DATA_HOME: string };
   /**
    * The variables a worker must not inherit: the bot's own OpenCode ones and the provider's key variables — so a named login, signed
    * in or not, never runs on a key from the agent's environment. A store login that lives on its variable keeps that variable.
@@ -128,6 +129,11 @@ function getProfilesRoot(dataDir: string): string {
 /** The `XDG_DATA_HOME` of a named login: its folder on OpenCode 1, the data folder of its store on OpenCode 2. */
 function getProfileDataHome(dataDir: string, id: string): string {
   return getOpenCodeV2ActivationOf(dataDir) ? getOpenCodeV2StoreDataHome(dataDir, id) : path.join(getProfilesRoot(dataDir), id);
+}
+
+/** @description The `XDG_DATA_HOME` of the login that is no account: OpenCode's own on OpenCode 1, the default store's on OpenCode 2. */
+export function getOpenCodeDefaultDataHome(dataDir: string): string {
+  return getOpenCodeV2ActivationOf(dataDir) ? getOpenCodeV2StoreDataHome(dataDir) : getOpenCodeStoreDataHome();
 }
 
 /** @description Creates a named login's folder with its name and provider. Throws `EEXIST` on a folder that is already there. */
@@ -266,7 +272,7 @@ export function removeOpenCodeProfile(profile: OpenCodeProfile): void {
 }
 
 function getOpenCodeCredential(dataHome: string, provider: string): OpenCodeProviderCredential | undefined {
-  return readOpenCodeCredentials(getOpenCodeAuthFilePath({ XDG_DATA_HOME: dataHome }))?.[provider];
+  return readOpenCodeLogins(dataHome).credentials?.[provider];
 }
 
 /** Only the usage and plan of an existing ChatGPT subscription use the worker login. */
@@ -277,20 +283,24 @@ function getUsageCredential(id: string, provider: string, credential: OpenCodePr
   return { ...worker, fallback: credential };
 }
 
-function getNamedUsageCredential(profile: OpenCodeProfile, workerRoot?: string | null, rejectedHash?: string) {
-  return getUsageCredential(profile.id, profile.provider, getOpenCodeCredential(profile.dataHome, profile.provider), workerRoot, rejectedHash);
+function getNamedUsageCredential(profile: OpenCodeProfile, logins: OpenCodeLoginsRead, workerRoot?: string | null, rejectedHash?: string) {
+  return getUsageCredential(profile.id, profile.provider, logins.credentials?.[profile.provider], workerRoot, rejectedHash);
 }
 
 export function readOpenCodeStoreUsageCredentials(storeDataHome: string, workerRoot: string | null, rejectedHash?: string) {
-  const credentials = readOpenCodeCredentials(getOpenCodeAuthFilePath({ XDG_DATA_HOME: storeDataHome }));
+  const { credentials } = readOpenCodeLogins(storeDataHome);
   const subscription = getUsageCredential(openCodeStoreAccountId, chatGptProviderId, credentials?.[chatGptProviderId], workerRoot, rejectedHash);
   if (credentials && subscription) credentials[chatGptProviderId] = subscription;
   return credentials;
 }
 
-/** @description Whether a named login holds a sign-in of its provider (a subscription, an API key or any other record). */
+/**
+ * @description Whether a named login holds a sign-in of its provider (a subscription, an API key or any other record). A
+ * store that cannot be asked is never a no.
+ */
 export function checkIsOpenCodeProfileSignedIn(profile: OpenCodeProfile): boolean {
-  return getOpenCodeCredential(profile.dataHome, profile.provider) !== undefined;
+  const logins = readOpenCodeLogins(profile.dataHome);
+  return logins.isUnknown || logins.credentials?.[profile.provider] !== undefined;
 }
 
 /**
@@ -378,7 +388,7 @@ export function getOpenCodeProfileEnv(env: NodeJS.ProcessEnv, profile: OpenCodeP
 /** A ChatGPT subscription's email and plan, read off its token; nothing for any other sign-in. */
 function getAccountIdentity(provider: string, credential: OpenCodeProviderCredential | undefined): Pick<OpenCodeAccount, 'email' | 'plan'> {
   if (provider !== chatGptProviderId || credential?.kind !== 'subscription' || credential.accessToken === null) return {};
-  const identity = readChatGptTokenProfile(credential.accessToken) ?? {};
+  const identity = { ...(credential.storedEmail ? { email: credential.storedEmail } : {}), ...readChatGptTokenProfile(credential.accessToken) };
   // The weekly-only Pro tier uses the internal plan code `prolite`.
   if (identity.plan === 'prolite') return { ...identity, plan: 'Pro' };
   return identity;
@@ -468,8 +478,8 @@ export function checkIsOpenCodeAccountMetered(account: Pick<OpenCodeAccount, 'au
 /**
  * @description Every OpenCode account: OpenCode's own store (each stored sign-in, then each provider the catalog counts as
  * connected without one) and every named login. Sorted the way OpenCode lists providers ({@link compareOpenCodeProviders});
- * within a provider the store account first, then named logins by name. An unreadable store `auth.json` lists no stored
- * sign-in; an unreadable named login is left out ({@link readOpenCodeProfiles}).
+ * within a provider the store account first, then named logins by name. An unreadable store lists no stored sign-in; an
+ * unreadable named login is left out ({@link readOpenCodeProfiles}).
  */
 export function listOpenCodeAccounts(input: ListOpenCodeAccountsInput): OpenCodeAccount[] {
   return readOpenCodeAccounts(input).accounts;
@@ -477,12 +487,12 @@ export function listOpenCodeAccounts(input: ListOpenCodeAccountsInput): OpenCode
 
 /**
  * @description {@link listOpenCodeAccounts} with whether the list is COMPLETE: the provider catalog is known (it lists the providers an
- * environment variable, `opencode.json` or nothing at all enables), the store's `auth.json` was read (or is missing) and every named
+ * environment variable, `opencode.json` or nothing at all enables), the store's sign-ins were read (or there are none) and every named
  * login could be read. Only a complete list may be taken as «this account is not there» (the rule S1 set for dropping records).
  */
 export function readOpenCodeAccounts(input: ListOpenCodeAccountsInput): { accounts: OpenCodeAccount[]; isComplete: boolean } {
   const { catalog } = input;
-  const store = readOpenCodeCredentialsFile(getOpenCodeAuthFilePath({ XDG_DATA_HOME: input.storeDataHome }));
+  const store = readOpenCodeLogins(input.storeDataHome);
   const storeCredentials = store.credentials ?? {};
   const storeProviders = new Set([...Object.keys(storeCredentials).filter(checkIsValidProviderId), ...(catalog?.connected ?? [])]);
   const storeAccounts = [...storeProviders].map((provider): OpenCodeAccount => {
@@ -504,14 +514,15 @@ export function readOpenCodeAccounts(input: ListOpenCodeAccountsInput): { accoun
   });
   const named = readOpenCodeProfiles(input.dataDir);
   const namedAccounts = named.profiles.map((profile): OpenCodeAccount => {
-    const credential = getNamedUsageCredential(profile, input.workerRoot, input.getRejectedWorkerTokenHash?.(profile.id));
+    const logins = readOpenCodeLogins(profile.dataHome);
+    const credential = getNamedUsageCredential(profile, logins, input.workerRoot, input.getRejectedWorkerTokenHash?.(profile.id));
     return {
       id: profile.id,
       provider: profile.provider,
       providerName: getOpenCodeProviderName(catalog, profile.provider),
       label: profile.label,
       source: 'named',
-      isSignedIn: credential !== undefined,
+      isSignedIn: logins.isUnknown || credential !== undefined,
       authKind: credential?.kind ?? null,
       ...getAccountIdentity(profile.provider, credential),
       dataHome: profile.dataHome,
@@ -607,7 +618,7 @@ export function createOpenCodeWorkerAccounts(options: {
   function getNamedLogins(profiles: readonly OpenCodeProfile[]) {
     const workerRoot = options.getWorkerRoot?.();
     return profiles.map((profile) => {
-      const credential = getNamedUsageCredential(profile, workerRoot, getRejectedWorkerTokenHash(profile.id));
+      const credential = getNamedUsageCredential(profile, readOpenCodeLogins(profile.dataHome), workerRoot, getRejectedWorkerTokenHash(profile.id));
       const loginKey = credential === undefined ? null : getOpenCodeLoginKey(credential);
       const stored = options.usageStore.getAll()[profile.id];
       // The poller compares records by their JSON: it gets the record without the key, so an unchanged one is not saved again.
@@ -641,6 +652,7 @@ export function createOpenCodeWorkerAccounts(options: {
   function getAccounts(catalog: OpenCodeProviderCatalog | null = null): OpenCodeWorkerAccount[] {
     const storeDataHome = getOpenCodeDataHome(options.getDefaultEnv());
     const env = options.getEnv();
+    const isOpenCodeV2 = getOpenCodeV2ActivationOf(options.getDataDir()) !== null;
     const { accounts } = readAccounts(catalog);
     const named = new Map(getNamedLogins(readNamedProfiles().profiles).map((login) => [login.profile.id, login]));
     const toWorkerAccount = (account: OpenCodeAccount): OpenCodeWorkerAccount => {
@@ -656,7 +668,7 @@ export function createOpenCodeWorkerAccounts(options: {
         authKind,
         ...(account.email === undefined ? {} : { email: account.email }),
         ...(account.plan === undefined ? {} : { plan: account.plan }),
-        env: { XDG_DATA_HOME: account.dataHome },
+        ...(isOpenCodeV2 ? {} : { env: { XDG_DATA_HOME: account.dataHome } }),
         unsetEnv: listOpenCodeAccountUnsetEnv(account.provider, catalog, isStore && account.source === 'env', env),
         usage: (isStore ? storeUsage : named.get(account.id)?.record?.usage) ?? null,
       };

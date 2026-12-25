@@ -52,8 +52,7 @@ import { resolveDataDir } from '../state';
 import { checkIsSameClaudeConfigDir, repairClaudeProfileFolderForLaunch } from '../utils/claudeProfiles';
 import { readStateFileObject } from '../stateFile';
 import { checkIsRecord } from '../utils/checkIsRecord';
-import { getOpenCodeStoreDataHome } from '../utils/openCodeAuthLogin';
-import { createOpenCodeWorkerAccounts, type OpenCodeAccountUsageRecord, type OpenCodeWorkerAccount } from '../utils/openCodeProfiles';
+import { createOpenCodeWorkerAccounts, getOpenCodeDefaultDataHome, type OpenCodeAccountUsageRecord, type OpenCodeWorkerAccount } from '../utils/openCodeProfiles';
 import type { OpenCodeProviderUsageRecord } from '../utils/openCodeUsage';
 import { getClaudeLaunchChainScope, normaliseFallbackChain } from '../utils/fallbackChain';
 import { countOccupancy } from '../accountLoad/occupancy';
@@ -184,7 +183,9 @@ export function formatOpenCodeAccountCliLine(account: OpenCodeWorkerAccount, now
     : account.authKind === 'subscription'
       ? [describeOpenCodeSubscription(account), account.email, formatClaudeUsageWindows(account.usage?.buckets ?? [], account.usage?.isStale === true, nowMs)].filter(Boolean).join('  ')
       : account.authKind === 'apiKey' ? 'API key (pay per use)' : 'enabled by OpenCode';
-  return `${account.loggedIn ? '•' : '✗'} ${account.id}/${account.provider}${label}  XDG_DATA_HOME=${account.env.XDG_DATA_HOME}  ${signIn}  unset ${account.unsetEnv.join(' ')}`;
+  const name = `${account.loggedIn ? '•' : '✗'} ${account.id}/${account.provider}${label}`;
+  // OpenCode 2 gives no launch environment, so there is nothing to unset either.
+  return account.env === undefined ? `${name}  ${signIn}` : `${name}  XDG_DATA_HOME=${account.env.XDG_DATA_HOME}  ${signIn}  unset ${account.unsetEnv.join(' ')}`;
 }
 
 /** The bot's OpenCode accounts off `state.json` and the disk, as `claude_profiles` lists them (no catalog here: no connection). */
@@ -211,7 +212,7 @@ function readOpenCodeWorkerAccounts(dataDir: string, stateFile: Readonly<Record<
   return createOpenCodeWorkerAccounts({
     getWorkerRoot: readOpenCodeWorkerRoot,
     getDataDir: () => dataDir,
-    getDefaultEnv: () => ({ XDG_DATA_HOME: getOpenCodeStoreDataHome() }),
+    getDefaultEnv: () => ({ XDG_DATA_HOME: getOpenCodeDefaultDataHome(dataDir) }),
     getStoreUsage: (provider) => storeUsage.get(provider),
     getStoreLabels: () => storeLabels,
     getEnv: () => process.env,

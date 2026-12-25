@@ -4,6 +4,7 @@
  * file byte- and mtime-identical, a conversation is known to its own server only, nothing registers a shared service, and a
  * removed account's server stops. The person's own config works in a turn on a named account: instructions, agent, command,
  * skill, tool server (given the person's folders and no server password), a key file and the file `OPENCODE_CONFIG` names.
+ * The bot reads a store's sign-in out of its database the way the server writes it, with the server up and stopped.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -19,7 +20,8 @@ import { createOpenCodeV2Server, getOpenCodeV2BinaryPath, type OpenCodeV2Connect
 import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
 import { defaultOpenCodeV2StoreName, getOpenCodeV2Store } from '../../openCodeV2/storePaths';
 import { createOpenCodeMessageId } from '../../utils/openCodeMessageId';
-import { createOpenCodeProfile } from '../../utils/openCodeProfiles';
+import { checkIsOpenCodeProfileSignedIn, createOpenCodeProfile, getOpenCodeProfile } from '../../utils/openCodeProfiles';
+import { readOpenCodeLogins } from '../../utils/openCodeStoreCredentials';
 import { offlineEnvironment, resolveOpenCodeV2Binary } from './binary';
 import { getEventSessionId, openEventStream } from './eventStream';
 import { startScriptedModel, type ScriptedModelServer } from './scriptedModel';
@@ -161,6 +163,29 @@ describe('OpenCode 2 accounts, a store and a server each, on the real binary', {
     const other = connections.get('home');
     assert.ok(other);
     assert.equal((await other.client.getInfo()).version, pinnedOpenCodeV2Version);
+  });
+
+  test('the bot reads a store\'s sign-in as the server keeps it, with the server up and stopped', async () => {
+    const profile = getOpenCodeProfile(dataDirectory, 'home');
+    const server = servers.get('home');
+    const connection = connections.get('home');
+    assert.ok(profile && server && connection);
+    assert.equal(checkIsOpenCodeProfileSignedIn(profile), false, 'a store that ran a turn and holds no login');
+    const expires = Date.now() + 3_600_000;
+    for (const value of [
+      { type: 'key', key: 'fixture-key' },
+      { type: 'oauth', methodID: 'chatgpt-token-sharing', refresh: 'fixture-refresh', access: 'fixture-access', expires, metadata: { email: 'someone@example.com' } },
+    ]) {
+      await connection.client.request('POST', '/api/credential', { body: { integrationID: 'openai', label: value.type, value }, isUnwrapped: true });
+    }
+    const expected = {
+      credentials: { openai: { kind: 'subscription', accessToken: 'fixture-access', expiresAtMs: expires, accountId: null, storedEmail: 'someone@example.com' } },
+      isComplete: true,
+      isUnknown: false,
+    };
+    assert.deepEqual(readOpenCodeLogins(profile.dataHome), expected, 'the last login saved is the active one');
+    await server.stop();
+    assert.deepEqual(readOpenCodeLogins(profile.dataHome), expected);
   });
 });
 

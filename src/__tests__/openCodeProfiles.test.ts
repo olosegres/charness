@@ -387,7 +387,7 @@ test('worker account output keeps the default, reports signed-out profiles, and 
   assert.deepEqual(personalAccount, { id: 'personal', label: 'Personal ChatGPT', isDefault: false, provider: 'openai', loggedIn: false, authKind: null, env: { XDG_DATA_HOME: personal.dataHome }, unsetEnv: defaultAccount.unsetEnv, usage: null });
   assert.deepEqual(teamAccount.unsetEnv, ['OPENROUTER_API_KEY', 'OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], 'a named OpenRouter login never runs on an OpenRouter key from the environment');
   assert.deepEqual([teamAccount.provider, teamAccount.loggedIn, teamAccount.authKind, teamAccount.usage], ['openrouter', true, 'apiKey', null]);
-  assert.equal(workAccount.env.XDG_DATA_HOME, work.dataHome);
+  assert.equal(workAccount.env?.XDG_DATA_HOME, work.dataHome);
   assert.equal(workAccount.usage?.buckets[0].percent, 73);
   assert.doesNotMatch(JSON.stringify([accounts.getAccounts(), stored]), /secret-/);
 
@@ -538,7 +538,7 @@ test('agents see every OpenCode account of every provider: ChatGPT\'s store logi
   assert.deepEqual(storeRouter.unsetEnv, ['OPENROUTER_API_KEY', 'OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], 'its stored key wins over one in the environment');
   assert.deepEqual(storeGoogle.unsetEnv, ['OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], 'a store login that lives on its variable keeps it');
   assert.deepEqual(offAccount.unsetEnv, ['OPENROUTER_API_KEY', 'OPENCODE_AUTH_CONTENT', 'OPENCODE_DB'], 'a signed-out named login never runs on the environment\'s key');
-  assert.deepEqual([storeRouter.env.XDG_DATA_HOME, teamAccount.env.XDG_DATA_HOME], [storeDataHome, team.dataHome]);
+  assert.deepEqual([storeRouter.env?.XDG_DATA_HOME, teamAccount.env?.XDG_DATA_HOME], [storeDataHome, team.dataHome]);
   assert.equal(off.provider, 'openrouter');
   assert.doesNotMatch(JSON.stringify(listed), /secret|from-env/, 'no key in the answer');
   assert.deepEqual(accounts.getAccounts().map(({ id, provider }) => `${id}/${provider}`), ['default/openai', 'default/openrouter', 'off/openrouter', 'team/openrouter'], 'without the catalog: stored sign-ins and named logins');

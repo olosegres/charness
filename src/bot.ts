@@ -569,7 +569,6 @@ import {
   skipArmedRetryCallbackPrefix,
 } from './utils/autoContinueOnLimit';
 import {
-  getOpenCodeStoreDataHome,
   parseOAuthCallbackFromReply,
 } from './utils/openCodeAuthLogin';
 import { createAgentLogin, formatOpenCodeAccountTitle, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
@@ -578,7 +577,7 @@ import { clearModelPref, loadRecordedModel, registerInheritedOpenCodeModelReader
 import { checkIsSameOpenCodeChoice, createOpenCodeForAllTopics, type OpenCodeWaitingMove } from './openCodeForAllTopics';
 import { formatOpenCodeChoiceName } from './utils/openCodeChoiceName';
 import type { OpenCodeChoice } from './topicChoices';
-import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsOpenCodeStoreLoginBeingAdded, createOpenCodeWorkerAccounts, getOpenCodeAccountKey, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeAccount, type OpenCodeProfile } from './utils/openCodeProfiles';
+import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsOpenCodeStoreLoginBeingAdded, createOpenCodeWorkerAccounts, getOpenCodeAccountKey, getOpenCodeDefaultDataHome, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeAccount, type OpenCodeProfile } from './utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
@@ -11575,7 +11574,7 @@ const openCodeUsagePoller = createOpenCodeUsagePoller({
 const openCodeWorkerAccounts = createOpenCodeWorkerAccounts({
   getWorkerRoot: readOpenCodeWorkerRoot,
   getDataDir: resolveDataDir,
-  getDefaultEnv: () => ({ XDG_DATA_HOME: getOpenCodeStoreDataHome() }),
+  getDefaultEnv: () => ({ XDG_DATA_HOME: getOpenCodeDefaultDataHome(resolveDataDir()) }),
   getStoreUsage: (provider) => state.getOpenCodeProviderUsage(provider),
   getStoreLabels: () => state.getOpenCodeDefaultLabels(),
   getEnv: () => process.env,
