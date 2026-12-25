@@ -6548,6 +6548,26 @@ async function ensureAgentSession(
 }
 
 /**
+ * @description The ensure for a PERSON's words, inside the conversation's transition: a message that wakes a sleeping conversation
+ * ({@link wakeSleepingSessionForPrompt}) and `/schedule`. Its account is chosen with places, and an error that breaks it off on the way —
+ * the switch, the account choice, a save — is a failed start like any other, with its reason: thrown on, it reached only the log, and the
+ * person took their words for delivered (TGC-114). What the bot itself sends keeps the throw, which each of its callers handles its own way.
+ */
+async function ensureAgentSessionForWordsNow(key: SessionKey): Promise<EnsureAgentSessionResult> {
+  const kStr = keyToString(key);
+  const isWindowOpenAlready = startupPromptBuffer.checkIsStarting(kStr);
+  try {
+    return await ensureAgentSessionNow(key, { accountChoice: 'person' });
+  } catch (e) {
+    console.error(`[ensure] ${kStr}: bringing the session up for a person's words broke off:`, e);
+    // The startup window it opened would hold every later message for a start that is over.
+    if (!isWindowOpenAlready) startupPromptBuffer.discardPrompts(kStr);
+    const { label } = getThreadAdapter(key);
+    return { ok: false, reason: 'start-failed', message: getAgentStartFailureText(label, e, (error) => t('agent.start_failed', { label, error })) };
+  }
+}
+
+/**
  * Starts, resumes and idle stops of one conversation run one after another — see
  * {@link ensureAgentSession} and {@link suspendThreadSession}.
  */
@@ -6987,7 +7007,7 @@ async function wakeSleepingSessionForPrompt(
   const ensured = await sessionTransitions.run(keyToString(key), async () => {
     if (!state.getBinding(key) || getResumableSessionId(key) === null) return null;
     // A person's message is never queued for an account's slot: the ensure chooses its account and logs its cold wake.
-    return ensureAgentSessionNow(key, origin === 'person' ? { accountChoice: 'person' } : {});
+    return origin === 'person' ? ensureAgentSessionForWordsNow(key) : ensureAgentSessionNow(key, {});
   });
   if (ensured === null) return { isAwake: false, isNoticePosted: false, isEnded: true };
   const notice = buildEnsureNotice(ensured, { isMessageWaiting: isMessage, label: getThreadAdapter(key).label });
@@ -13433,7 +13453,7 @@ command('schedule', async (ctx, key, parsed) => {
   // The person took over, like with any message they type: an armed usage-limit wait is over, ahead of the wake.
   cancelApiRetry(key);
   // The person's words go to the agent: a sleeping conversation wakes as a person's start (S3, its account chosen with places).
-  const result = await ensureAgentSession(key, { accountChoice: 'person' });
+  const result = await sessionTransitions.run(keyToString(key), () => ensureAgentSessionForWordsNow(key));
   if (!result.ok) {
     // A bound topic that never started an agent (`no-adapter`) gets a
     // schedule-specific warning: a scheduled run needs an agent to launch,

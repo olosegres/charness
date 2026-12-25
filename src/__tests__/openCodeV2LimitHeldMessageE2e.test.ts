@@ -17,6 +17,9 @@
  *   → `/schedule <text>` to it: the line too; a bare `/schedule`, which carries no words, gets the reason alone (TGC-99)
  *   → an album of three photos to one that fails to start once and would start for the second photo: the line once, and no photo reaches
  *     the agent, since the person is told to send the album again (TGC-99)
+ *   → a text, `/schedule <text>` and an album to a sleeping conversation, Claude's and OpenCode's, whose next wake breaks off with an internal
+ *     error (its record cannot be saved) and whose wake after it would work: each is told once, with the reason, as a failed start is, and
+ *     none of it reaches the agent; the next text does (TGC-114)
  *   → an album whose photos download slower than the pause that ends an album: OpenCode gets it as one message, with its caption (TGC-113)
  *   → `/quit` during the limit wait, with the message a request: nothing reads it any more, and the person is told
  *   → no other account: nothing is sent while the topic waits for the reset, nor by a restart; the resume takes the message along
@@ -33,7 +36,7 @@ import * as path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { enDict } from '../i18n/en';
 import { assertOnceSaved, listBridgePrompts, openLimitsBoard, readPersistedState, restartCharnessWithState, type PersistedState } from './e2e/fallbackFlowKit';
-import { readJsonLines, writeFakeClaudeLauncher } from './e2e/isolatedCharness';
+import { builtCliPath, readJsonLines, writeFakeClaudeLauncher } from './e2e/isolatedCharness';
 import { fakeClaudeLogFileNames, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
 import { flowGroup, OpenCodeV2Flow, type FakeTurnError } from './openCodeE2e/openCodeV2FlowKit';
 import type { FallbackChainEntry } from '../utils/fallbackChain';
@@ -46,6 +49,8 @@ const ownBrokenTopic = { threadId: 225, folder: 'ocv2-held-own-broken' };
 const typedBrokenTopic = { threadId: 229, folder: 'ocv2-held-typed-broken' };
 const sleepBrokenTopic = { threadId: 231, folder: 'ocv2-held-sleep-broken' };
 const albumTopic = { threadId: 233, folder: 'ocv2-held-album' };
+const claudeWakeErrorTopic = { threadId: 237, folder: 'ocv2-held-wake-error' };
+const openCodeWakeErrorTopic = { threadId: 239, folder: 'ocv2-held-wake-error-oc' };
 const slowAlbumTopic = { threadId: 235, folder: 'ocv2-held-slow-album' };
 const limitBrokenTopic = { threadId: 227, folder: 'ocv2-held-limit-broken' };
 const quitTopic = { threadId: 223, folder: 'ocv2-held-quit' };
@@ -65,7 +70,7 @@ const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
 const notTakenByStartLine = enDict['agent.queued_prompt_dropped'].replace('{label}', 'Claude Code (stream)');
 const flow = new OpenCodeV2Flow({
   prefix: 'charness-ocv2held-',
-  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, albumTopic, slowAlbumTopic, limitBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
+  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, albumTopic, claudeWakeErrorTopic, openCodeWakeErrorTopic, slowAlbumTopic, limitBrokenTopic, quitTopic, waitTopic].map((topic) => topic.folder),
   models: [usedUpModel, nextModel],
 });
 
@@ -175,6 +180,81 @@ function breakNextClaudeWake(): () => void {
   return () => {
     writeFakeClaudeLauncher(flow.getLayout(), null);
   };
+}
+
+const recordSaveError = 'the disk is full';
+
+/**
+ * Start the instance with a preload that lets a test fail the bot's own work inside a wake, where nothing outside the process reaches: the
+ * returned function makes the next save of a topic's record (a wake writes it first) throw, once. Every save after it works.
+ */
+async function bootWithFailingRecordSave(): Promise<() => void> {
+  const { testRoot } = flow.getLayout();
+  const mark = path.join(testRoot, 'fail-next-record-save');
+  const preload = path.join(testRoot, 'failRecordSave.cjs');
+  fs.writeFileSync(preload, `
+    const fs = require('node:fs');
+    const Module = require('node:module');
+    const load = Module._load;
+    let isPatched = false;
+    Module._load = function (...args) {
+      const loaded = load.apply(this, args);
+      if (!isPatched && typeof loaded?.StateStore === 'function') {
+        isPatched = true;
+        const { prototype } = loaded.StateStore;
+        const removeAgent = prototype.removeAgent;
+        prototype.removeAgent = async function (...removeArgs) {
+          if (fs.existsSync(${JSON.stringify(mark)})) {
+            fs.unlinkSync(${JSON.stringify(mark)});
+            throw new Error(${JSON.stringify(recordSaveError)});
+          }
+          return removeAgent.apply(this, removeArgs);
+        };
+      }
+      return loaded;
+    };
+  `);
+  await flow.boot({ options: { launch: { file: process.execPath, args: ['--require', preload, builtCliPath] } } });
+  return () => fs.writeFileSync(mark, '');
+}
+
+/** The topic's agent sleeps; a text, a `/schedule` text and an album each meet a wake that breaks off, and the wake after it works. */
+async function assertBrokenWakeTold(
+  topic: FlowTopic,
+  agent: { command: string; label: string; readPrompts: () => string[]; failNextRecordSave: () => void },
+): Promise<void> {
+  const driver = flow.createDriver(topic.threadId);
+  await driver.sendAndAwaitReply(`/bind ${topic.folder}`, `Bound to \`${topic.folder}\``);
+  await driver.sendAndAwaitReply(agent.command, 'ready in');
+  await driver.sendAndAwaitReply('/sleep', enDict['sleep.resultTitleText']);
+  const toldText = [enDict['agent.start_failed'].replace('{error}', recordSaveError), enDict['agent.queued_prompt_dropped']].join('\n').replaceAll('{label}', agent.label);
+  const listTold = () => driver.listMessages().map((message) => message.text).filter((text) => text.includes(recordSaveError) || text.includes(enDict['file.download_failed']));
+  const { threadId } = topic;
+  const words = (name: string) => `${agent.command.slice(1)}-${name}`;
+  const sends: Array<[string, () => void]> = [
+    ['a text', () => flow.fakeTelegram.pushOperatorMessage(threadId, `${words('WAKE')} write the docs`)],
+    ['a /schedule text', () => flow.fakeTelegram.pushOperatorMessage(threadId, `/schedule ${words('WAKE')} every morning`)],
+    ['an album', () => {
+      for (const index of [1, 2, 3]) {
+        const fileId = `${words('wake')}-${index}`;
+        flow.fakeTelegram.registerFile(fileId, Buffer.alloc(64, index));
+        flow.fakeTelegram.pushOperatorFile(threadId, 'photo', fileId, { mediaGroupId: words('album'), ...(index === 3 ? { caption: `${words('WAKE')} the screens` } : {}) });
+      }
+    }],
+  ];
+  const told: string[] = [];
+  for (const [name, send] of sends) {
+    agent.failNextRecordSave();
+    send();
+    // A command's reply is behind whatever the broken wake had to say.
+    await driver.sendAndAwaitReply('/version', 'Charness');
+    told.push(toldText);
+    assert.deepEqual(listTold(), told, `${agent.command}: ${name} is told about once`);
+  }
+  // This one wakes the agent: whatever the broken wakes left behind would come with it.
+  flow.fakeTelegram.pushOperatorMessage(threadId, `${words('AWAKE')} go on`);
+  await flow.getCharness().waitFor('the next text to reach the agent', claudeStartTimeoutMs, () => agent.readPrompts().some((text) => text.includes(words('AWAKE'))));
+  assert.deepEqual(agent.readPrompts().filter((text) => text.includes(words('WAKE')) || text.includes(words('wake'))), [], `${agent.command}: nothing told as lost reaches the agent`);
 }
 
 /** Claude did not start: the topic hears that, and once that the message the hand-over carried is lost. */
@@ -344,6 +424,14 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     assert.equal(driver.listMessages().filter((message) => message.text.includes(notTakenByStartLine)).length, 1, 'the person is told once');
     assert.deepEqual(readAlbumPrompts('ALBUM-1').map((prompt) => prompt.text), [], 'nothing of the refused album is handed over');
     assert.ok(readAlbumPrompts('ALBUM-2')[0].text.includes('3 files'), 'a whole album is');
+  });
+
+  it('a wake that breaks off with an internal error: a text, a `/schedule` text and an album are each told once, with the reason, and reach no agent', async () => {
+    await flow.getCharness().stop();
+    const failNextRecordSave = await bootWithFailingRecordSave();
+    const readClaudePrompts = () => readJsonLines<FakeClaudePrompt>(path.join(flow.getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).map((prompt) => prompt.text);
+    await assertBrokenWakeTold(claudeWakeErrorTopic, { command: '/claude', label: 'Claude Code (stream)', readPrompts: readClaudePrompts, failNextRecordSave });
+    await assertBrokenWakeTold(openCodeWakeErrorTopic, { command: '/opencode', label: 'OpenCode', readPrompts: () => flow.listPrompts().map((prompt) => prompt.text), failNextRecordSave });
   });
 
   it('an album whose photos download slower than the pause that ends an album: OpenCode gets it as one message, with its caption', async () => {

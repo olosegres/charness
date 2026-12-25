@@ -22,7 +22,7 @@ const personRoutes: ReadonlyArray<{ name: string; start: string; end: string; fi
   { name: 'an album', start: 'const albumCollector = createMediaGroupCollector<AlbumCollectorItem>({', end: 'async function handleIncomingFile(', firstStep: 'await deliverPromptByState(' },
   { name: 'a file', start: 'async function handleIncomingFile(', end: 'async function deliverPromptDuringStartup(', firstStep: 'await deliverPromptByState(' },
   { name: 'a late answer', start: 'async function deliverLateAnswerPrompt(', end: 'async function retirePendingQuestion(', firstStep: 'return deliverPromptByState(' },
-  { name: '/schedule', start: "command('schedule', async (ctx, key, parsed) => {", end: 'const reminderWizards = ', firstStep: 'await ensureAgentSession(' },
+  { name: '/schedule', start: "command('schedule', async (ctx, key, parsed) => {", end: 'const reminderWizards = ', firstStep: 'await sessionTransitions.run(' },
 ];
 
 describe('a person\'s words end an armed usage-limit wait ahead of their delivery', () => {

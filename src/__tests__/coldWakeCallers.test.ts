@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { botSource, getFunctionBody, getSourceSlice } from './botSource';
 
 /** The calls that bring a session up. */
-const sessionStarterCallPattern = /\b(ensureAgentSession|ensureAgentSessionNow|resumeTopicOnNewSession)\(/;
+const sessionStarterCallPattern = /\b(ensureAgentSession|ensureAgentSessionNow|ensureAgentSessionForWordsNow|resumeTopicOnNewSession)\(/;
 /** A top-level line a call is inside of: a declaration, the end of a destructured `const` (`} = createX(`), or a statement. */
 const topLevelLinePattern = /^(?:export )?(?:async )?function (\w+)|^(?:export )?(?:const|let) (\w+)|^\} = (\w+)\(|^(\w+)\('([\w-]*)'/;
 
@@ -41,10 +41,11 @@ const namedCallers: Record<string, string> = {
   'remindAnswerTail: const ensured = await ensureAgentSession(key, { isResumeOnly: true });': 'an answer-tail reminder — the engine\'s `coldWakeGate` before it',
   'createSessionPostDeps: const result = await ensureAgentSession(keyFromString(conversationKey), { fallbackAdapterName, ...(wakeOrigin === \'person\' ? { accountChoice: \'person\' as const } : {}) });': '`postToSession` — its `awaitWakeSlot` before each ensure (a bot post waits; a tracker requester\'s post has none: its ensure chooses its account with places and logs its cold wake, S3)',
   // A person's (never queued):
-  'wakeSleepingSessionForPrompt: return ensureAgentSessionNow(key, origin === \'person\' ? { accountChoice: \'person\' } : {});': 'a person\'s message to a sleeping topic (the ensure chooses its account with places and logs its cold wake: S3); a bot prompt that finds it asleep again after its own gate takes the plain ensure, as before S3',
+  'wakeSleepingSessionForPrompt: return origin === \'person\' ? ensureAgentSessionForWordsNow(key) : ensureAgentSessionNow(key, {});': 'a person\'s message to a sleeping topic (the ensure chooses its account with places and logs its cold wake: S3); a bot prompt that finds it asleep again after its own gate takes the plain ensure, as before S3',
   'wakeSleepingSession: return (await ensureAgentSessionNow(key, {})).message;': '`/compact`, `/model`, `/effort` on a sleeping topic',
   'handleAgentStart: const ensured = await ensureAgentSession(key, { args: freshStartText, accountChoice: \'person\' });': '`/claude`, `/opencode` on a sleeping topic (its account chosen with places: S3)',
-  "command('schedule'): const result = await ensureAgentSession(key, { accountChoice: 'person' });": '`/schedule` (a person\'s words to the agent: its account chosen with places, S3)',
+  'ensureAgentSessionForWordsNow: return await ensureAgentSessionNow(key, { accountChoice: \'person\' });': 'the ensure for a person\'s words; its two callers are named here (S3)',
+  "command('schedule'): const result = await sessionTransitions.run(keyToString(key), () => ensureAgentSessionForWordsNow(key));": '`/schedule` (a person\'s words to the agent: its account chosen with places, S3)',
   'executeBackendSwitch: await resumeTopicOnNewSession(key, {': 'the operator\'s move onto the other backend',
   // No slot needed by construction:
   'ensureAgentSession: return sessionTransitions.run(keyToString(key), () => ensureAgentSessionNow(key, options));': 'the queued form of the ensure itself',

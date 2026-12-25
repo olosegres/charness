@@ -6,7 +6,10 @@
  */
 
 export interface AlbumIntakeGate {
-  /** The album's answer: `runCheck` runs for its first item only. A check that threw is not an answer: the next item runs its own. */
+  /**
+   * The album's answer: `runCheck` runs for its first item only. A check that threw is not an answer: the next item runs its own. A wake
+   * that breaks off with an error does not throw here, it answers «no» like any failed start (TGC-114).
+   */
   check(groupKey: string, runCheck: () => Promise<boolean>): Promise<boolean>;
 }
 

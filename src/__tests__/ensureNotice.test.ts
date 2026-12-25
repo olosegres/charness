@@ -37,6 +37,11 @@ describe('the notice after an agent was to be brought up for a person (TGC-99)',
     assert.equal(build({ ok: true, message: '' }, true), '');
   });
 
+  it('an error that breaks the ensure for a person\'s words off is a failed start with its reason, and closes the window it opened (TGC-114)', () => {
+    // End to end, for Claude and OpenCode 2: openCodeV2LimitHeldMessageE2e.test.ts › "a wake that breaks off with an internal error". The window has no way in there.
+    assert.match(getFunctionBody('ensureAgentSessionForWordsNow'), /const isWindowOpenAlready = startupPromptBuffer\.checkIsStarting\(kStr\);\n\s*try \{[^]*\} catch \(e\) \{[^]*if \(!isWindowOpenAlready\) startupPromptBuffer\.discardPrompts\(kStr\);[^]*reason: 'start-failed'/);
+  });
+
   it('a wake says it for a person\'s message, `/schedule` for a text typed with it — a bare `/schedule` loses nothing', () => {
     assert.match(getFunctionBody('wakeSleepingSessionForPrompt'), /const notice = buildEnsureNotice\(ensured, \{ isMessageWaiting: isMessage, label: getThreadAdapter\(key\)\.label \}\);\n\s*if \(notice\) await sendNotice\(notice\);/);
     const schedule = getSourceSlice("command('schedule', async (ctx, key, parsed) => {", 'const reminderWizards = ');
