@@ -861,7 +861,8 @@ with the thread's last-used backend.
   "tomorrow 15:00" itself, then calls the bot-injected `schedule_create` /
   `schedule_list` / `schedule_cancel` MCP tools (cron, one-shot, or
   N-times; min interval 5 min; up to 30 agent jobs per topic — reminders are
-  counted separately, see [`/reminders`](#reminders)).
+  counted separately, see [`/reminders`](#reminders)). When the agent does not
+  start, the topic says why and that your request did not reach it.
 - Charness tells the agent to create the job before saying it’s watching for a release or a reply to a comment, or promising a reminder.
 - Restart-safe: timers re-arm at boot; a run missed during downtime fires
   one catch-up annotated with the missed time.

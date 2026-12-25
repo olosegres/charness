@@ -16,7 +16,7 @@
 
 **A text typed after `/claude` or `/opencode` is no longer lost without a word when that agent does not start.** The topic said only that the start failed; now it also says that your message did not reach the agent, so you know to send it again. The same goes for a text that was to be handed over with the conversation, and for a start that breaks off with an internal error, which used to leave the topic without any answer.
 
-**A message to a sleeping conversation is no longer lost without a word when the agent does not wake.** The topic said only why the start failed; now the same message also says that your text, voice note or file did not reach the agent, so you know to send it again. A tap on an option of the agent's question loses nothing: the question keeps its buttons, and the topic says only why the start failed.
+**A message to a sleeping conversation is no longer lost without a word when the agent does not wake.** The topic said only why the start failed; now the same message also says that your text, voice note or file did not reach the agent, so you know to send it again. The same goes for the text of a `/schedule`. A tap on an option of the agent's question loses nothing: the question keeps its buttons, and the topic says only why the start failed.
 
 **An album to a sleeping agent now arrives whole or not at all.** When the agent did not wake for the first photo but did for the next one, it got the album without that photo and often without the caption. The album is now refused as a whole, and the topic says once that it did not reach the agent.
 

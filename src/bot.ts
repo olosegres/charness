@@ -331,6 +331,7 @@ import { landStreamedOutputWithinLimit } from './utils/streamedOutputLanding';
 import { runStatusFrameSend, takeBackStatusFrameSend, type StatusFrameSend, type StatusFrameSendSlot } from './utils/statusFrameSend';
 import { checkIsStartTextLost, getFreshStartText, getUntakenStartText } from './utils/startText';
 import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
+import { buildEnsureNotice } from './utils/ensureNotice';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
 import { AgentBackendNoticeError, AgentBackendUnavailableError, getAgentBackendUnavailableText } from './adapters/backendUnavailableError';
 import { getOpenCodeV2Activation } from './openCodeV2/selectOpenCodeVersion';
@@ -6962,8 +6963,7 @@ async function wakeSleepingSessionForPrompt(
     return ensureAgentSessionNow(key, origin === 'person' ? { accountChoice: 'person' } : {});
   });
   if (ensured === null) return { isAwake: false, isNoticePosted: false, isEnded: true };
-  const isMessageLost = isMessage && !ensured.ok && ensured.reason === 'start-failed';
-  const notice = [ensured.message, isMessageLost ? t('agent.queued_prompt_dropped', { label: getThreadAdapter(key).label }) : ''].filter(Boolean).join('\n');
+  const notice = buildEnsureNotice(ensured, { isMessageWaiting: isMessage, label: getThreadAdapter(key).label });
   if (notice) await sendNotice(notice);
   return { isAwake: ensured.ok && getThreadAdapter(key).checkIsActive(key), isNoticePosted: Boolean(notice) };
 }
@@ -13410,8 +13410,9 @@ command('schedule', async (ctx, key, parsed) => {
     // A bound topic that never started an agent (`no-adapter`) gets a
     // schedule-specific warning: a scheduled run needs an agent to launch,
     // so there is nothing to schedule until one is started. Every other
-    // failure (e.g. `unbound`) keeps the shared reply.
-    const message = result.reason === 'no-adapter' ? t('schedule.noAgent') : result.message;
+    // failure (e.g. `unbound`) keeps the shared reply; a start that failed
+    // also says that the typed request is lost (TGC-99).
+    const message = result.reason === 'no-adapter' ? t('schedule.noAgent') : buildEnsureNotice(result, { isMessageWaiting: text !== '', label: getThreadAdapter(key).label });
     await replyToThread(key, message);
     return;
   }

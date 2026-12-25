@@ -14,6 +14,7 @@
  *   → `/claude <text>` over an idle conversation, to a Claude that does not start, and `/claude <text>` again with nothing left to hand
  *     over: each time the person is told once that the text did not reach an agent (TGC-99)
  *   → an ordinary text to a sleeping Claude conversation that does not come up: the same line, once, under the reason (TGC-99)
+ *   → `/schedule <text>` to it: the line too; a bare `/schedule`, which carries no words, gets the reason alone (TGC-99)
  *   → an album of three photos to one that fails to start once and would start for the second photo: the line once, and no photo reaches
  *     the agent, since the person is told to send the album again (TGC-99)
  *   → `/quit` during the limit wait, with the message a request: nothing reads it any more, and the person is told
@@ -294,6 +295,19 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     const told = listTold();
     assert.equal(told.length, 1, driver.listMessages().map((message) => message.text).join('\n---\n'));
     assert.ok(told[0].includes(claudeNotStartedText), `the reason and what became of the text come together: ${told[0]}`);
+  });
+
+  it('`/schedule <text>` to a sleeping conversation whose Claude does not start: told that the text is lost, a bare `/schedule` only why', async () => {
+    const driver = flow.createDriver(sleepBrokenTopic.threadId);
+    const repairClaude = breakClaude();
+    try {
+      const withText = await driver.sendAndAwaitReply('/schedule every morning at nine check the build', claudeNotStartedText);
+      assert.ok(withText.text.includes(notTakenByStartLine), `the reason and what became of the text come together: ${withText.text}`);
+      const bare = await driver.sendAndAwaitReply('/schedule', claudeNotStartedText);
+      assert.ok(!bare.text.includes(notTakenByStartLine), `nothing was typed, so nothing is lost: ${bare.text}`);
+    } finally {
+      repairClaude();
+    }
   });
 
   it('an album to a sleeping conversation whose Claude fails to start once: told once, and no photo reaches the agent the next photo could have started', async () => {

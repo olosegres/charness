@@ -740,8 +740,8 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   it('a person\'s message whose sleeping conversation does not come up is told as lost under the reason; a bot\'s prompt, a topic that is not served and a tapped answer, whose buttons come back, are not (TGC-99)', () => {
     const wake = getBody('async function wakeSleepingSessionForPrompt(', 'async function replayBufferedPrompts(');
     assert.match(wake, /isMessage = origin === 'person',/, 'every person\'s way in, unless its caller says otherwise');
-    assert.match(wake, /const isMessageLost = isMessage && !ensured\.ok && ensured\.reason === 'start-failed';/);
-    assert.match(wake, /const notice = \[ensured\.message, isMessageLost \? t\('agent\.queued_prompt_dropped', \{ label: getThreadAdapter\(key\)\.label \}\) : ''\]\.filter\(Boolean\)\.join\('\\n'\);\n\s*if \(notice\) await sendNotice\(notice\);/, 'one message: an album sends only its first');
+    // The notice itself, one message (an album sends only its first): covered in ensureNotice.test.ts.
+    assert.match(wake, /buildEnsureNotice\(ensured, \{ isMessageWaiting: isMessage, /);
     assert.match(botSource, /resumeSleepingSessionForPrompt: async \(key\) => \(await wakeSleepingSessionForPrompt\(key, undefined, 'person', false\)\)\.isAwake,/, 'the tap on a re-asked question');
     // A tap that reaches the wake later — on a set-aside question, or on a re-asked one whose session was stopped meanwhile — is none either:
     // the way down carries it, to the wake after an adopt replay too, since the buttons come back there as well.
