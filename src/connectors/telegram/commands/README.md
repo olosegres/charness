@@ -130,7 +130,8 @@ date. When `/esc` had a sign-in to cancel, only the menus already tapped go; one
 `auth.json` (`writeOpenCodeProfileApiKey`, `0600`, atomic) and its server reloads — never into OpenCode's store; a login removed since
 the key was asked gets nothing.
 
-**A typed Claude model name** is always taken and kept, in a topic and in General: a gateway names its models itself, and Claude Code adds aliases. For one
+**A typed Claude model name** is always taken and kept, in a topic and in General: a gateway names its models itself, and Claude Code adds aliases (one with a
+space is refused: a sentence, not a name). For one
 `checkIsClaudeModelName` (`utils/claudeModelPlan.ts`) does not know, the answer gets one more line (`model.unknownClaude`). The exception is General with an
 OpenCode account connected (`checkHasOpenCodeAccount`): `provider/model` there points to `/limits`, a Bedrock ARN excepted. The model page compares what the
 next start takes with the name the running agent was started with (`AgentAdapter.getLaunchedModel`): the id it reports does not contain `default` or `best`.

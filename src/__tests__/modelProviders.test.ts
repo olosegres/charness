@@ -318,7 +318,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     assert.ok(picker);
     await harness.asGeneral(() => harness.tapButton(picker, 'mdall_-'));
     assert.equal(harness.state.getTopicDefaults().claudeModel, undefined);
-    assert.equal(harness.replies.at(-1)?.text, '✅ Claude for all topics: not set. New conversations run its own default, started ones keep what they run.');
+    assert.equal(harness.replies.at(-1)?.text, '✅ Claude for all topics: Claude picks the model itself. New conversations run the one it picks, started ones keep theirs.');
     await harness.state.setClaudeModelChoice(harness.key, null);
   });
 
@@ -472,7 +472,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
 
   it('a name Claude Code or a cloud provider has for a model is taken without that line, in a topic and in General', async () => {
     const claudeModelNames = [
-      'default', 'best', 'Opus', 'sonnet[1m]', 'claude-opus-5-5', 'claude-sonnet-4-5@20250929', 'us.anthropic.claude-opus-4-8-v1:0', 'anthropic/claude-opus-5-5', bedrockArn,
+      'default', 'best', 'Opus', 'sonnet[1m]', 'claude-opus-5-5', 'claude-sonnet-4-5@20250929', 'us.anthropic.claude-opus-4-8-v1:0', 'claude-3-5-sonnet-20241022', 'claude-haiku-4-5', bedrockArn,
     ];
     const applied = await recordAppliedModels(async () => {
       for (const model of claudeModelNames) {
@@ -518,6 +518,41 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     const applied: string[] = [];
     const originalSetModel = adapter.setModel;
     adapter.setModel = async (_key, modelId) => {
+  it('a Claude name with a typo, or one a gateway writes with a slash, is taken with that line, in a topic and in General', async () => {
+    const unknownNames = ['claude-sonet', 'claude-opuss-5', 'claude-', 'anthropic/claude-opus-5-5'];
+    const applied = await recordAppliedModels(async () => {
+      for (const model of unknownNames) {
+        await harness.runCommand('model', model);
+        assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, model);
+        assert.ok(harness.replies.at(-1)?.text.endsWith(`\n${unknownModelLine}`), model);
+      }
+    });
+    assert.deepEqual(applied, unknownNames);
+    await harness.asGeneral(async () => {
+      for (const model of unknownNames) {
+        await harness.runCommand('model', model);
+        assert.equal(harness.state.getTopicDefaults().claudeModel, model);
+        assert.ok(harness.replies.at(-1)?.text.endsWith(`\n${unknownModelLine}`), model);
+      }
+    });
+    await harness.state.setClaudeModelForAllTopics(harness.generalKey, null);
+  });
+
+  it('a name with a space is no model name: refused in a topic on Claude and in General, nothing chosen', async () => {
+    const refusal = 'A model name has no spaces — nothing was changed. Pick one: /model.';
+    const applied = await recordAppliedModels(async () => {
+      await harness.runCommand('model', 'sonnet please');
+      assert.equal(harness.replies.at(-1)?.text, refusal);
+      assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, undefined);
+    });
+    assert.deepEqual(applied, []);
+    await harness.asGeneral(async () => {
+      await harness.runCommand('model', 'claude opus');
+      assert.equal(harness.replies.at(-1)?.text, refusal);
+      assert.equal(harness.state.getTopicDefaults().claudeModel, undefined);
+    });
+  });
+
       applied.push(modelId);
       return null;
     };
@@ -535,6 +570,10 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       adapter['sessions'].delete(generalKeyString);
       await harness.state.setClaudeModelForAllTopics(harness.generalKey, null);
     }
+      await harness.asGeneral(() => harness.runCommand('model', 'claude-sonet'));
+      assert.deepEqual(applied.splice(1), ['claude-sonet']);
+      assert.doesNotMatch(harness.replies.at(-1)?.text ?? '', /already runs on it/, 'nobody knows yet whether it can run');
+
   });
 
   it('/effort in a topic names the level in force and where it comes from; a pick is saved for the next session, answered, and the picker follows', async () => {

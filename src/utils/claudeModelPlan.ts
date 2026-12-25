@@ -5,8 +5,11 @@
 
 /** An alias Claude Code resolves, in any case, with or without its long-context suffix. */
 const claudeModelAliasRe = /^(?:default|best|fable|opus|sonnet|haiku|opusplan)(?:\[1m\])?$/i;
-/** A full model id: Anthropic's own (`claude-opus-5-5`), Vertex's (`…@20250929`), Bedrock's (`us.anthropic.claude-…`), a gateway's (`anthropic/claude-…`). */
-const claudeModelIdRe = /^[\w.:/-]*claude-[\w.:/@-]+(?:\[1m\])?$/i;
+/**
+ * A full model id, the family's name in it: Anthropic's own (`claude-opus-5-5`, `claude-3-5-sonnet-20241022`), Vertex's (`…@20250929`),
+ * Bedrock's (`us.anthropic.claude-…`). `claude-sonet` is a typo and `anthropic/claude-…` a gateway's own name: neither is known.
+ */
+const claudeModelIdRe = /^[\w.:-]*claude-(?:\d[\d-]*-)?(?:fable|opus|sonnet|haiku)(?:[-@][\w.:@-]+)?(?:\[1m\])?$/i;
 /** A Bedrock inference profile or custom model, whose name need not say `claude`. */
 const bedrockModelArnRe = /^arn:[\w-]+:bedrock:\S+$/i;
 

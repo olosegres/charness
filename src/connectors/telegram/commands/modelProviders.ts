@@ -571,13 +571,16 @@ export function createModelProviders(ports: ModelProvidersPorts) {
 
   /**
    * @description A model a person picked through `/model`: in a topic on Claude it is the topic's own from then on, so it is kept over
-   * `/new` and, with no agent running, for the next start; in General it is the model of every topic without one. Any name is taken.
+   * `/new` and, with no agent running, for the next start; in General it is the model of every topic without one. Any name is taken but
+   * one with a space in it, which is a sentence, not a name.
    */
   async function applyPersonModelPick(
     key: SessionKey,
     modelId: string,
   ): Promise<{ isOk: boolean; message: string; setModelError: string | null; displayLabel: string }> {
-    if (checkIsGeneral(key)) {
+    const isGeneral = checkIsGeneral(key);
+    if (/\s/.test(modelId) && (isGeneral || checkIsClaudeBackend(getThreadAdapter(key).name))) return buildRefusedPick(t('model.nameWithSpaces'), modelId);
+    if (isGeneral) {
       // `provider/model` is how OpenCode names a model, and how a gateway may.
       if (modelId.includes('/') && !checkIsBedrockModelArn(modelId) && await checkHasOpenCodeAccount()) {
         return buildRefusedPick(t('model.general.openCodeInLimits'), modelId);
@@ -598,9 +601,11 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   /** General's model for all topics (`null`: Claude decides), and the answer to the pick. */
   async function setClaudeModelForAll(key: SessionKey, model: string | null): Promise<string> {
     await getState().setClaudeModelForAllTopics(key, model);
-    if (model === null) return t('model.general.notSet', { program: t('fallback.backendClaude') });
+    if (model === null) return t('model.general.claudeDecidesSet');
     const answer = t('model.general.setConfirmation', { model });
-    return await applyModelToGeneralAgent(key, model) ? `${answer}\n${t('model.general.runsNow')}` : answer;
+    const isApplied = await applyModelToGeneralAgent(key, model);
+    // Whether a model runs under a name the bot does not know shows only with the agent's next answer.
+    return isApplied && checkIsClaudeModelName(model) ? `${answer}\n${t('model.general.runsNow')}` : answer;
   }
 
   /** General's own idle agent takes a new model at once, the person being there to see it; a working one is not cut short. */
