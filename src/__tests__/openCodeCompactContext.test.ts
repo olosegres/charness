@@ -730,13 +730,13 @@ describe('OpenCode context compaction', () => {
         }
 
         /** A resumed conversation whose first prompt was taken and waits for the server to answer the history read. */
-        async function createLookingPrompt(): Promise<LookingPrompt> {
+        async function createLookingPrompt(readHistory: () => JsonValue = () => []): Promise<LookingPrompt> {
           let answerRead: () => void = () => {};
           const readAnswered = new Promise<void>((resolve) => { answerRead = resolve; });
           const { adapter, key, calls } = createSlowServerAdapter({
             status: () => ({}),
             summarize: async () => true,
-            messages: async () => { await readAnswered; return []; },
+            messages: async () => { await readAnswered; return readHistory(); },
           });
           adapter['sessions'].clear();
           adapter['ensureServerForSession'] = async () => {};
@@ -824,6 +824,42 @@ describe('OpenCode context compaction', () => {
           assert.equal(adapter['sessions'].get(keyToString(key))?.awaitingTurnResponse, true);
         });
 
+        it('a hand-over to another agent carries what is not posted yet as the last thing said, whether the history can be read or not', async () => {
+          const answer: JsonValue = { info: { id: 'msg_1', sessionID: sessionId, role: 'assistant' }, parts: [{ type: 'text', text: 'Done.' }] };
+          const { adapter, key, endLook } = await createLookingPrompt(() => [answer]);
+          adapter.sendInput(key, 'second', { isPersonInput: true });
+          const waiting = [{ role: 'user', text: 'first' }, { role: 'user', text: 'second' }];
+          const otherTurns = adapter.getRecentTurns(key, workDir, 'ses_other', 5);
+          const turns = adapter.getRecentTurns(key, workDir, sessionId, 5);
+          const lastTurn = adapter.getRecentTurns(key, workDir, sessionId, 1);
+          await endLook();
+          assert.deepEqual(await turns, [{ role: 'assistant', text: 'Done.' }, ...waiting]);
+          assert.deepEqual(await lastTurn, waiting, 'every message still to be read goes along');
+          assert.deepEqual(await otherTurns, [], 'not a message of another conversation');
+        });
+
+        it('a hand-over whose history cannot be read still carries it', async () => {
+          const { adapter, key, endLook } = await createLookingPrompt(() => { throw new OpenCodeApiFailure(500, 'boom'); });
+          const turns = adapter.getRecentTurns(key, workDir, sessionId, 5);
+          await endLook();
+          assert.deepEqual(await turns, [{ role: 'user', text: 'first' }]);
+        });
+
+        it('one that is posted while the history is read is in the hand-over once', async () => {
+          const posted: JsonValue[] = [];
+          const { adapter, key, endLook } = await createLookingPrompt(() => posted);
+          const post = adapter['apiRequest'].bind(adapter);
+          adapter['apiRequest'] = (async (method: string, urlPath: string, body?: { messageID?: string }) => {
+            if (urlPath.includes('/prompt_async')) posted.push({ info: { id: body?.messageID ?? '', sessionID: sessionId, role: 'user' }, parts: [{ type: 'text', text: 'first' }] });
+            else if (method === 'GET' && urlPath.startsWith(messagesPath) && posted.length === 0) await wait(pollMs / 2);
+            return post(method, urlPath, body);
+          }) as OpenCodeAdapter['apiRequest'];
+          const turns = adapter.getRecentTurns(key, workDir, sessionId, 5);
+          await endLook();
+          assert.equal(posted.length, 1);
+          assert.deepEqual(await turns, [{ role: 'user', text: 'first' }]);
+        });
+
         it('a server restart that takes the conversation up again is no stop: it is posted', async () => {
           const { adapter, key, listPrompts, endLook } = await createLookingPrompt();
           injectSession(adapter, key, sessionOverrideModel);
@@ -845,7 +881,7 @@ describe('OpenCode context compaction', () => {
         const compaction = adapter.compactContext(key);
         await wait(1);
         adapter.sendEscape(key);
-        adapter.sendInput(key, 'for the old one');
+        adapter.sendInput(key, 'for the old one', { isPersonInput: true });
         injectSession(adapter, key, sessionOverrideModel);
         const newSession = adapter['sessions'].get(keyToString(key));
         assert.ok(newSession);
@@ -854,6 +890,10 @@ describe('OpenCode context compaction', () => {
         getError(await getResultInTime(compaction));
         await wait(pollMs);
         assert.deepEqual(listChanges(), [removal]);
+        const lostMessages: string[] = [];
+        adapter.on('messagesLost', (_key: SessionKey, texts: string[]) => lostMessages.push(...texts));
+        adapter.sendEscape(key);
+        assert.deepEqual(lostMessages, [], 'a later stop does not bring it up');
       });
 
       it('a server that said nothing of its end is not asked again before the failure is reported, only before the next prompt', async () => {

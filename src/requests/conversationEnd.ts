@@ -6,7 +6,8 @@
  *   ended        nobody reads them: a person's own is lost
  *   handed over  the bridge carries what waits to the next agent, so none is lost
  *   asleep       the conversation goes on: what waits goes with the next prompt, except the messages of the requests that close,
- *                which are taken back — told as lost, they must not run as well
+ *                which are taken back — told as lost, they must not run as well. A backend whose stop keeps nothing for the next
+ *                prompt (no `stopSessionForResume`) loses the rest with it: that is taken back and told too
  *   stuck        a blank conversation takes its place and the open requests go on there, except those whose message goes with it:
  *                not read yet, or read by a turn that is not over. A sleeping one that cannot be come back to ends the same way
  *   gone         the backend lost the conversation or another topic took it: it names the messages itself (`messagesLost`)
@@ -29,7 +30,7 @@ export interface ConversationEndReading {
 }
 
 /** The backend of the conversation, as far as it keeps messages no turn has read. */
-type MessageKeeper = Pick<AgentAdapter, 'checkHasUnreadMessage' | 'checkIsInputKept' | 'dropUnreadInputs' | 'dropKeptInputs'>;
+type MessageKeeper = Pick<AgentAdapter, 'checkHasUnreadMessage' | 'checkIsInputKept' | 'dropUnreadInputs' | 'dropKeptInputs' | 'stopSessionForResume'>;
 
 /** @description The conversation ends for good, or another takes its place. */
 export function getEndedConversationReading(key: SessionKey, adapter: MessageKeeper, promptsReachedOrHeld: ReadonlySet<string>): ConversationEndReading {
@@ -47,7 +48,7 @@ export function getHandedOverConversationReading(
   return { promptsReachedOrHeld: new Set([...promptsReachedOrHeld, ...carriedIds]), isMessageLost: false, isMessageCarried: adapter.checkHasUnreadMessage?.(key) === true };
 }
 
-/** @description `/sleep`: the open requests close, so their messages no turn has read are taken back from the backend. */
+/** @description `/sleep`: the open requests close, so their messages no turn has read are taken back from the backend — all of them when its stop keeps none. */
 export function takeBackSleepingRequestMessages(
   key: SessionKey,
   adapter: MessageKeeper,
@@ -55,6 +56,7 @@ export function takeBackSleepingRequestMessages(
   openRequestIds: readonly string[],
 ): ConversationEndReading {
   const takenBack = openRequestIds.map((requestId) => adapter.dropUnreadInputs?.(key, requestId));
+  if (adapter.stopSessionForResume === undefined) takenBack.push(adapter.dropUnreadInputs?.(key));
   return { promptsReachedOrHeld, isMessageLost: takenBack.some((isFromPerson) => isFromPerson === true), isMessageCarried: false };
 }
 

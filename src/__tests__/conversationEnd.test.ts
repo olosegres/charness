@@ -26,6 +26,7 @@ function createKeeper(messages: Array<{ text: string; isFromPerson: boolean; isR
     checkIsInputKept: (_key: unknown, fragment: string) => kept.some((message) => message.text.includes(fragment)),
     dropUnreadInputs: (_key: unknown, fragment = '') => drop(fragment, false),
     dropKeptInputs: (_key: unknown, fragment = '') => drop(fragment, true),
+    stopSessionForResume: async () => {},
   };
 }
 
@@ -51,6 +52,17 @@ describe('the messages no turn has read when a conversation ends', () => {
     const ofTheBot = createKeeper([{ text: '[request run1] a scheduled run', isFromPerson: false }]);
     assert.equal(takeBackSleepingRequestMessages(key, ofTheBot, reached, ['run1']).isMessageLost, false);
     assert.deepEqual(ofTheBot.kept, [], 'its request is closed: it must not run later');
+  });
+
+  test('put to sleep by a backend whose stop keeps no message, all of them are taken back, and a person\'s is told, with a request or without', () => {
+    const createForgetfulKeeper = (messages: Parameters<typeof createKeeper>[0]) => ({ ...createKeeper(messages), stopSessionForResume: undefined });
+    const keeper = createForgetfulKeeper([{ text: 'a message with no request', isFromPerson: true }]);
+    assert.equal(takeBackSleepingRequestMessages(key, keeper, reached, []).isMessageLost, true);
+    assert.deepEqual(keeper.kept, []);
+    assert.equal(takeBackSleepingRequestMessages(key, createForgetfulKeeper([{ text: '[request closing1] and this', isFromPerson: true }]), reached, ['closing1']).isMessageLost, true);
+    const ofTheBot = createForgetfulKeeper([{ text: 'a scheduled run', isFromPerson: false }]);
+    assert.equal(takeBackSleepingRequestMessages(key, ofTheBot, reached, []).isMessageLost, false);
+    assert.deepEqual(ofTheBot.kept, []);
   });
 
   test('stuck and replaced by a blank one, only the requests whose message goes with it are to be closed', () => {

@@ -143,7 +143,7 @@ const runInLeaveDelaySeconds = 15;
 /** How long past the run's due time the leave's toast is held: the run fires, and its post waits, inside the leave. */
 const leaveHoldPastFireMs = 4 * msPerSecond;
 /** What a person is told when a command that ends or replaces the conversation dropped their message (not «while it was starting»). */
-const endingCommandDropLine = 'this conversation was ended or switched before the agent read it';
+const endingCommandDropLine = 'the conversation was ended or switched, before the agent read it';
 /** A buffered message's way to its answer: the stop, the resume, the held turn, the stop again, the reminder's resume and turn. */
 const bufferedFlowTimeoutMs = 3 * 60 * msPerSecond;
 /** Past a job's own instant its fire's post has started (the engine's timer delivers at once): a post behind a running turn waits. */

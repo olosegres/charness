@@ -16,7 +16,10 @@
  *     under the question, which stays; the server's question is rejected) and aborts the turn — without waiting for
  *     Telegram's answer to that edit
  *   → a message to the sleeping topic, `/esc` while the bot still looks at the conversation's history before it posts it: the
- *     message never reaches the server and the topic says so, once; the next message is answered as usual (TGC-115).
+ *     message never reaches the server and the topic says so, once; the next message is answered as usual (TGC-115)
+ *   → the same moment met by `/quit` and `/new`, each in a topic of its own: said once, in either view
+ *   → and by a move to Claude: the hand-over carries the message and nothing is said; when Claude does not start, it is said once.
+ *     `/sleep` in that moment: `sleepCommandOpenCodeE2e.test.ts`.
  *
  * What the unit tests cover instead: the abort request and the wedged-turn watch (`openCodeInterrupt.test.ts`), the
  * menu entries (`modelPickerSurface.test.ts`).
@@ -31,7 +34,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
-import { FakeTelegram } from './telegramE2e/fakeTelegram';
+import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { FakeOpenCodeServer, writeFakeOpenCodeBinary } from './openCodeE2e/fakeOpenCodeServer';
 import {
@@ -48,7 +51,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { openLimitsBoard, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { listBridgePrompts, openLimitsBoard, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { enDict } from '../i18n/en';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
@@ -59,10 +62,23 @@ const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username
 const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
 
 const interruptTopic = { threadId: 171, folder: 'interrupt-turn' };
+/** One topic for each command that ends or moves the conversation while a message is on its way to the agent. */
+const endTopics = [
+  { command: '/quit', view: 'stream', threadId: 173, folder: 'end-quit-stream' },
+  { command: '/quit', view: 'answers', threadId: 175, folder: 'end-quit-answers' },
+  { command: '/new', view: 'stream', threadId: 177, folder: 'end-new-stream' },
+] as const;
+const moveTopics = [
+  { view: 'stream', threadId: 179, folder: 'move-stream' },
+  { view: 'answers', threadId: 181, folder: 'move-answers' },
+] as const;
+const brokenMoveTopic = { view: 'stream', threadId: 183, folder: 'move-broken' } as const;
 const fakeOpenCodeVersion = '1.17.11';
 const model = 'example/model-one';
 const openCodeModels = [model] as const;
 const replyTimeoutMs = 20 * 1000;
+const claudeStartTimeoutMs = 60 * 1000;
+const notReadLine = '⚠️ A message you sent did not reach the agent: it was stopped, or the conversation was ended or switched, before the agent read it. Send it again if you still need it.';
 
 /** What the bot logs for an «Aborted» error of the abort it issued itself, and for each idle it handles. */
 const abortSwallowedLogLine = '[OpenCode] Swallowed bot-issued abort';
@@ -106,8 +122,8 @@ function listSentLines(fromCall: number): string[] {
     .map((call) => (typeof call.payload.text === 'string' ? call.payload.text : ''));
 }
 
-function getTopicSessionId(): string {
-  const folderPath = path.join(getLayout().workRoot, interruptTopic.folder);
+function getTopicSessionId(folder: string = interruptTopic.folder): string {
+  const folderPath = path.join(getLayout().workRoot, folder);
   const session = [...fakeOpenCode.sessions.values()].find((candidate) => candidate.directory === folderPath);
   assert.ok(session, `a fake OpenCode session for ${folderPath}`);
   return session.id;
@@ -136,8 +152,8 @@ function assertCommandNotForwarded(command: string): void {
 }
 
 /** The operator types `text` and the prompt reaches the fake server (resolves the session's prompt count). */
-async function sendPrompt(text: string): Promise<void> {
-  fakeTelegram.pushOperatorMessage(interruptTopic.threadId, text);
+async function sendPrompt(text: string, threadId: number = interruptTopic.threadId): Promise<void> {
+  fakeTelegram.pushOperatorMessage(threadId, text);
   await getCharness().waitFor(`the prompt «${text}» to reach the server`, replyTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes(text)));
 }
 
@@ -155,10 +171,57 @@ async function interruptWith(command: string, sessionId: string): Promise<void> 
   assert.equal(countAborts(sessionId), abortsBefore + 1, `${command} aborts once`);
 }
 
+interface HeldMessage {
+  driver: TopicDriver;
+  text: string;
+  /** The history is answered: a message that is still wanted would be posted now. */
+  letPost: () => void;
+}
+
+/**
+ * A topic of its own whose OpenCode conversation answered one turn and sleeps, and a message to it that the bot has taken and not posted
+ * yet: the first prompt of a resumed conversation looks at its history first, and that look is held.
+ */
+async function holdMessageBeforePost({ threadId, folder, view }: { threadId: number; folder: string; view: 'stream' | 'answers' }): Promise<HeldMessage> {
+  const driver = new TopicDriver(fakeTelegram, getCharness, threadId, replyTimeoutMs);
+  await driver.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
+  await driver.sendAndAwaitReply('/opencode', 'ready in');
+  await sendPrompt(`${folder} first task`, threadId);
+  const sessionId = getTopicSessionId(folder);
+  fakeOpenCode.emitSessionBusy(sessionId);
+  fakeOpenCode.emitAssistantText(sessionId, `msg_${folder}`, `${folder} is done.`);
+  fakeOpenCode.emitSessionIdle(sessionId);
+  await driver.waitForMessage('the answer', (message) => message.text.includes(`${folder} is done.`));
+  await driver.sendAndAwaitReply('/sleep', enDict['sleep.resultTitleText']);
+  await driver.sendAndAwaitReply(`/verbosity ${view}`, 'This topic shows:');
+  let letPost = (): void => {};
+  fakeOpenCode.holdNextRequest('GET', /^\/session\/status$/, new Promise<null>((resolve) => { letPost = () => resolve(null); }));
+  const looksBefore = fakeOpenCode.listRequests('GET', '/session/status').length;
+  const text = `${folder} second task`;
+  fakeTelegram.pushOperatorMessage(threadId, text);
+  await getCharness().waitFor('the bot to look at the history', replyTimeoutMs, () => fakeOpenCode.listRequests('GET', '/session/status').length > looksBefore);
+  return { driver, text, letPost };
+}
+
+/** The message never reached the server, and the topic was told so `expected` times. */
+async function assertToldNotRead({ driver, text }: HeldMessage, expected: number): Promise<void> {
+  // The line waits its turn in the send pacer: a reply sent after it proves that no further one is on its way.
+  await driver.sendAndAwaitReply('/version', 'Charness');
+  assert.equal(driver.listMessages().filter((message) => message.text === notReadLine).length, expected);
+  assert.ok(!fakeOpenCode.prompts.some((prompt) => prompt.text.includes(text)), 'the message never reached the server');
+}
+
+/** The person moves the topic to Claude and confirms it; resolves with the question, which turns into the outcome. */
+async function moveToClaude(driver: TopicDriver): Promise<FakeTelegramMessage> {
+  const question = await driver.sendAndAwaitReply('/claude', 'Switch this topic from OpenCode to');
+  await driver.tapAndAwaitAnswer(question, driver.getButtonData(question, enDict['handover.continueButton']));
+  return question;
+}
+
 describe('/interrupt on an OpenCode topic end to end: built charness, fake Bot API, fake OpenCode', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
-    layout = createIsolatedInstanceLayout('charness-ocinterrupt-', [interruptTopic.folder], getFlowDeadlineMs());
+    layout = createIsolatedInstanceLayout('charness-ocinterrupt-', [interruptTopic, ...endTopics, ...moveTopics, brokenMoveTopic].map(({ folder }) => folder), getFlowDeadlineMs());
     defaultTmuxSessionsBefore = listTmuxSessions([]);
 
     process.on('exit', removeInstanceSync);
@@ -307,7 +370,7 @@ describe('/interrupt on an OpenCode topic end to end: built charness, fake Bot A
     await getCharness().waitFor('/esc to abort the session', replyTimeoutMs, () => countAborts(sessionId) > abortsBefore);
     answerHistory();
     await openLimitsBoard(fakeTelegram, topic, interruptTopic.threadId);
-    assert.deepEqual(listSentLines(callsBefore), [enDict['agent.queued_prompt_dropped_by_command']]);
+    assert.deepEqual(listSentLines(callsBefore), [notReadLine]);
 
     const callsBeforeNext = fakeTelegram.calls.length;
     await sendPrompt('STEER-7 and now?');
@@ -317,5 +380,41 @@ describe('/interrupt on an OpenCode topic end to end: built charness, fake Bot A
     await topic.waitForMessage('the answer', (message) => message.text.includes('Only the tests.'));
     fakeOpenCode.emitSessionIdle(sessionId);
     assert.deepEqual(listSentLines(callsBeforeNext), ['Only the tests.'], 'a message the agent got is not called lost');
+  });
+
+  for (const endTopic of endTopics) {
+    it(`${endTopic.command} over a message not posted yet, /verbosity ${endTopic.view}: the topic says once that it did not reach the agent`, async () => {
+      const held = await holdMessageBeforePost(endTopic);
+      await held.driver.sendAndAwaitReply(endTopic.command, endTopic.command === '/quit' ? 'stopped' : 'ready in');
+      held.letPost();
+      await assertToldNotRead(held, 1);
+    });
+  }
+
+  for (const moveTopic of moveTopics) {
+    it(`a move to Claude over a message not posted yet, /verbosity ${moveTopic.view}: the hand-over carries it once, and nobody is asked to send it again`, async () => {
+      const handOversBefore = listBridgePrompts(getLayout()).length;
+      const held = await holdMessageBeforePost(moveTopic);
+      const question = await moveToClaude(held.driver);
+      await getCharness().waitFor('the hand-over to reach Claude', claudeStartTimeoutMs, () => listBridgePrompts(getLayout()).length > handOversBefore);
+      const handOver = listBridgePrompts(getLayout())[handOversBefore];
+      assert.equal(handOver.text.split(held.text).length - 1, 1, handOver.text);
+      await held.driver.waitForMessageText('the move to be over', question, (text) => text.startsWith('🔁 Switched this topic to'));
+      held.letPost();
+      await assertToldNotRead(held, 0);
+    });
+  }
+
+  it('a move to a Claude that does not start, over a message not posted yet: the topic says once that it did not reach the agent', async () => {
+    const held = await holdMessageBeforePost(brokenMoveTopic);
+    fs.writeFileSync(path.join(getLayout().binDir, 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    try {
+      const question = await moveToClaude(held.driver);
+      await getCharness().waitFor('the move to be told as failed', claudeStartTimeoutMs, () => (held.driver.listMessages().find((message) => message.message_id === question.message_id)?.text ?? '').includes(enDict['backendSwitch.agentNotStarted']));
+      held.letPost();
+      await assertToldNotRead(held, 1);
+    } finally {
+      writeFakeClaudeLauncher(getLayout(), null);
+    }
   });
 });

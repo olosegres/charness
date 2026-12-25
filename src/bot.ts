@@ -463,7 +463,7 @@ import { RunLedger } from './scheduler/runLedger';
 import { removeScheduleCompletely, type ScheduleRemovalPorts } from './scheduler/scheduleRemoval';
 import { createScheduleDelivery, ScheduledRunTargetClosedError, unboundDeliveryError, type ScheduleDeliveryDeps } from './scheduler/delivery';
 import { readWorkerProcesses, stopWorkerProcess } from './scheduler/workerStop';
-import { buildSleepNote, getSleepJob, getSleepNoteWorker, getSleepSchedulePlan, getSleepWorker, getSleepWorkerPids, mergeSleepNotes, type SleepAttempt, type SleepSchedulePlan, type SleepOutcome, type SleepJob, type SleepTopicAgent, type SleepTopicReading, type SleepWorker } from './utils/sleepPlan';
+import { buildSleepNote, getSleepJob, getSleepNoteWorker, getSleepSchedulePlan, getSleepWorker, getSleepWorkerPids, mergeSleepNotes, type SleepAttempt, type SleepNoteRecord, type SleepSchedulePlan, type SleepOutcome, type SleepJob, type SleepTopicAgent, type SleepTopicReading, type SleepWorker } from './utils/sleepPlan';
 import { createSleep } from './connectors/telegram/commands/sleep';
 import type { RiddenRequest } from './scheduler/scheduledRunTarget';
 import { runCheckCommand } from './scheduler/checkRun';
@@ -7381,6 +7381,7 @@ async function forwardPromptToLiveAgent(
     releaseLostWorkNote?.();
     throw error;
   }
+  if (wakeNote !== null) lastWakeNotes.set(keyToString(key), { text: wakeNote, sleepNote, lostWork: lostWorkRecord });
   // Told only once the prompt carrying the note reached a live session: a forward that failed keeps it for the next.
   const noteToldIfDelivered = (): void => {
     if (lostWorkRecord && adapter.checkIsActive(key)) void state.clearLostWork(key).finally(() => releaseLostWorkNote?.());
@@ -7404,6 +7405,32 @@ async function forwardPromptToLiveAgent(
   }
   await written;
   noteToldIfDelivered();
+}
+
+/** What a prompt told the agent ahead of its own words: what `/sleep` did, the loss of its process. */
+interface CarriedWakeNote {
+  text: string;
+  sleepNote: SleepNoteRecord | undefined;
+  lostWork: LostWorkRecord | undefined;
+}
+
+/** The last such note each conversation's prompt carried: told once it was handed over, though the agent may not have read it yet. */
+const lastWakeNotes = new Map<string, CarriedWakeNote>();
+
+/** @description The note that rides a message the backend has and no finished turn has read (`AgentAdapter.checkIsInputKept`), or `null`. */
+function getWakeNoteStillKept(key: SessionKey): CarriedWakeNote | null {
+  const note = lastWakeNotes.get(keyToString(key));
+  return note !== undefined && getThreadAdapter(key).checkIsInputKept?.(key, note.text) === true ? note : null;
+}
+
+/**
+ * @description The message that carried `note` was taken back by another `/sleep`: the note is untold again, for the next prompt. Its live
+ * workers are left out — their watches wake the agent since, and this sleep's own sweep names those still running.
+ */
+async function restoreWakeNote(key: SessionKey, note: CarriedWakeNote): Promise<void> {
+  lastWakeNotes.delete(keyToString(key));
+  if (note.sleepNote !== undefined) await state.setSleepNote(key, { ...note.sleepNote, quietWorkers: [] });
+  if (note.lostWork !== undefined) await foldLostWorkIntoNextPrompt(key, note.lostWork);
 }
 
 /** @description A topic's prompt whose write into the agent failed (the forward did not wait for it): one line says so. */
@@ -13137,7 +13164,9 @@ async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Prom
   for (const messageId of limitWaitNotice?.messageIds ?? []) await editThreadMessage(key, messageId, limitWaitNotice?.cancelledText ?? '');
   // Read now, while the process is still the one that took the requests' words in or not.
   requestIdsClosedBySleep.set(kStr, listOpenRequestIds(key));
+  const keptWakeNote = getWakeNoteStillKept(key);
   cancelEndingConversationRequests(key, takeBackRequestMessagesForSleep(key));
+  if (keptWakeNote !== null && getWakeNoteStillKept(key) === null) await restoreWakeNote(key, keptWakeNote);
   const firstSweep = await sweepSchedulesForSleep(key);
   // Noted at once, before anything else can fail: the removed jobs' prompts survive a later step that throws. Nothing takes the note
   // before the sleep is over: every prompt that comes meanwhile is held (`putTopicToSleep`).
@@ -15729,7 +15758,7 @@ function deliverPersonPromptAtWrite(
  * started after a failed resume, its replay's write threw, a command that ends or replaces the conversation waits behind it — never
  * reached the agent, and nothing else will post it: the request it opened closes (`cancelled`, like a prompt that found no session; its
  * watch goes with it) and the person, who was told it is queued, is told why: that the agent was starting, or — read at the drop, while
- * the command holds the conversation — that the conversation was being ended or switched (review 24 nit 5). Fire and forget: a failure
+ * the command holds the conversation — that it was stopped, or the conversation ended or switched, before the agent read it (review 24 nit 5). Fire and forget: a failure
  * is logged.
  */
 function createPersonBufferedSettle(key: SessionKey, requestId: string | null): BufferedPromptSettled {

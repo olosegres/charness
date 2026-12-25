@@ -10,7 +10,8 @@
  *   → asleep again, `/opencode <text>` resumes the SAME session too, and the text reaches it once (TGC-55: it was dropped)
  *   → while that turn still runs, `/opencode <text>` sends its text into the session like any message
  *   → a message to the sleeping topic, `/sleep` again before the bot posted it: the topic says once that it did not reach the agent, in
- *     the default view and in a topic whose messages are requests (`/verbosity answers`)
+ *     the default view and in a topic whose messages are requests (`/verbosity answers`); the note of the first sleep, which rode on the
+ *     lost message, goes with the next one
  *
  * The json-stream backend, the confirmation and what is removed or stopped: `sleepCommandE2e.test.ts`.
  *
@@ -26,6 +27,7 @@ import * as path from 'path';
 import { FakeTelegram } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { enDict } from '../i18n/en';
+import { schedulerMcpServerName } from '../scheduler/injection';
 import { FakeOpenCodeServer, writeFakeOpenCodeBinary } from './openCodeE2e/fakeOpenCodeServer';
 import {
   builtCliPath,
@@ -56,6 +58,7 @@ const model = 'example/model-one';
 const openCodeModels = [model] as const;
 const replyTimeoutMs = 20 * 1000;
 const asleepTitle = '💤 Asleep. Your next message wakes the agent.';
+const removedJobName = 'nightly build';
 const sleepNoteStart = '[charness] The operator put this topic to sleep with /sleep at ';
 
 let layout: IsolatedInstanceLayout | null = null;
@@ -202,7 +205,10 @@ describe('/sleep on an OpenCode topic end to end: built charness, fake Bot API, 
     assert.ok(!topic.listMessages().slice(sentAfter).some((message) => message.text.includes('is already running here')), 'nothing says «already running»');
   });
 
-  it('/sleep over a message not posted yet: the topic says once that it did not reach the agent, in either view', async () => {
+  it('/sleep over a message not posted yet: the topic says once that it did not reach the agent, in either view, and the note it carried goes with the next message', async () => {
+    // The first sleep removes a job of the agent: only the note tells the agent so.
+    const created = await fakeOpenCode.callMcpTool(sessionId, schedulerMcpServerName, 'schedule_create', { name: removedJobName, cron: '0 9 * * *', prompt: 'Look at the nightly build.' });
+    assert.ok(created.includes(removedJobName), created);
     await sleepOverRunningTurn();
     for (const { view, taskLabel } of [{ view: 'stream', taskLabel: 'TASK-5' }, { view: 'answers', taskLabel: 'TASK-6' }]) {
       await topic.sendAndAwaitReply(`/verbosity ${view}`, 'This topic shows:');
@@ -221,5 +227,8 @@ describe('/sleep on an OpenCode topic end to end: built charness, fake Bot API, 
       assert.equal(notReadLines.length, 1, `/verbosity ${view}`);
       assert.ok(!fakeOpenCode.prompts.some((prompt) => prompt.text.includes(taskLabel)), 'the message never reached the server');
     }
+    const woken = await sendPrompt('TASK-7 and the changelog');
+    assert.ok(woken.text.includes(sleepNoteStart), woken.text);
+    assert.equal(woken.text.split(`- "${removedJobName}"`).length - 1, 1, 'the removed job is told, once');
   });
 });

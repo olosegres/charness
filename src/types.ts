@@ -1000,7 +1000,8 @@ export interface AgentAdapter extends EventEmitter {
   /**
    * @description {@link stopSessionAndWait} for a conversation that goes on later (`/sleep`, a move to another account): a message no
    * turn has read is kept, starts nothing, and goes with the first prompt after the next resume. The plain stop ends the conversation
-   * and drops it. Never an automatic stop, unlike {@link suspendSession}. Optional: only OpenCode 2 keeps such a message.
+   * and drops it. Never an automatic stop, unlike {@link suspendSession}. Optional: only OpenCode 2 keeps such a message; without it
+   * `/sleep` takes back whatever is unread and tells the person.
    */
   stopSessionForResume?(key: SessionKey): Promise<void>;
   /**
@@ -1424,7 +1425,8 @@ export interface AgentAdapter extends EventEmitter {
 
   /**
    * Whether a message that holds `fragment` is with the backend and its turn has not ended: the next prompt takes it along,
-   * so it is never posted again beside that prompt. Optional: only OpenCode 2 keeps a message no turn has read.
+   * so it is never posted again beside that prompt. Optional: OpenCode 2 keeps a message no turn has read; the OpenCode 1 adapter
+   * holds one it has taken and not posted yet, which ends with its conversation.
    */
   checkIsInputKept?(key: SessionKey, fragment: string): boolean;
 
@@ -1443,7 +1445,7 @@ export interface AgentAdapter extends EventEmitter {
 
   /**
    * {@link dropUnreadInputs} also of what a turn has read and not finished with ({@link checkIsInputKept}): for a conversation a blank
-   * one is about to replace, where nobody answers it any more.
+   * one is about to replace, where nobody answers it any more. Optional: only OpenCode 2.
    */
   dropKeptInputs?(key: SessionKey, fragment?: string): boolean;
 

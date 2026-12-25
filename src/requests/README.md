@@ -353,8 +353,8 @@ a start's or a resume's replay of its window — drops them instead, and the per
 started for them. So a release and a stop under way have ONE outcome: the stop ends the process, drops what it held, starts nothing, and
 the release then runs (review 23 #1; before, a release outside the queue cleared the ids during the stop, the stop found no id and
 dropped them — decision 54 (b); in the queue and unmarked, the stop resumed the conversation for them and the release killed that turn).
-The person's line says why: the conversation was ended or switched before the agent read the message
-(`agent.queued_prompt_dropped_by_command`, read at the drop), not that the agent was starting (review 24 nit 5).
+The person's line says why: the message was stopped, or the conversation was ended or switched, before the agent read it
+(`agent.queued_prompt_dropped_by_command`, read at the drop; `/esc` says the same line), not that the agent was starting (review 24 nit 5).
 
 **The mark is taken the moment the bot knows the command ends the conversation** — before anything the command awaits after that moment
 (`ConversationEndings.hold`, `utils/conversationEnding.ts`; released when the command's own transition begins, or when it stops short).
@@ -466,8 +466,8 @@ that timer resumes it at that rung's reset; a kick that went on would move the c
 waiting in it. A prompt goes into the buffer only while a window is open at its WRITE (`addPrompt` refuses a closed one, and every caller
 routes at the write: rows 2 and 4 of the path table). A person's prompt that waits there carries a settle of its own
 (`createPersonBufferedSettle`): `dropped` closes its request (`cancelled`, like a prompt that found no session) and tells the person to
-send it again — or, dropped while a command ends or replaces the conversation (read at the drop), that it did not reach the agent because
-the conversation was being ended or switched, to send again only if still needed (review 24 nit 5). The message that itself woke a
+send it again — or, dropped while a command ends or replaces the conversation (read at the drop), that it did not reach the agent
+because the conversation was ended or switched before the agent read it, to send again only if still needed (review 24 nit 5). The message that itself woke a
 sleeping conversation waits in no buffer: when nothing comes up, the wake's own notice says that it did not reach the agent
 (`wakeSleepingSessionForPrompt`). A bot-made one is settled by its caller, each in its own way (the callers table after this one). A watch
 tracked while its prompt waited names no process; only a write during the replay names it (settle-list item 1).

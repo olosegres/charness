@@ -42,6 +42,7 @@ import { AgentBackendUnavailableError } from '../adapters/backendUnavailableErro
 import { defaultLocale, runWithLocale, t } from '../i18n';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { takeBackSleepingRequestMessages } from '../requests/conversationEnd';
 import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
 
 const key: SessionKey = makeTelegramKey(-100777, 7);
@@ -323,7 +324,7 @@ describe('OpenCode crash-resume in restartServer', () => {
 
   for (const { name, stop, reportedLost } of [
     { name: '`/esc`', stop: (adapter: OpenCodeAdapter): void => adapter.sendEscape(key), reportedLost: ['stopped'] },
-    // `/quit` tells of it itself.
+    // `/quit` tells of it itself: it reads `checkHasUnreadMessage` ahead of the stop.
     { name: '`/quit`, and the conversation taken up again', stop: (adapter: OpenCodeAdapter): void => adapter.stopSession(key), reportedLost: [] },
   ]) {
     it(`${name} while the restart runs stops the prompt it holds, not one sent after it`, async () => {
@@ -353,6 +354,33 @@ describe('OpenCode crash-resume in restartServer', () => {
       assert.deepEqual(lostMessages, reportedLost);
     });
   }
+
+  it('a person\'s message held while the restart runs is known as unread, and `/sleep`, with no turn running, takes it back for good', async () => {
+    const { adapter, promptPosts } = createAdapter(true);
+    let releaseStart: () => void = () => {};
+    scriptServerRestart(adapter, { startGate: new Promise<void>((resolve) => { releaseStart = resolve; }) });
+    const lostMessages: string[] = [];
+    adapter.on('messagesLost', (_key: SessionKey, texts: string[]) => lostMessages.push(...texts));
+
+    const restart = adapter['restartServer']();
+    adapter.sendInput(key, 'a reminder of the bot');
+    assert.equal(adapter.checkHasUnreadMessage(key), false, 'nobody waits for the bot\'s own prompt');
+    adapter.sendInput(key, '[request r1] what is left?', { isPersonInput: true });
+    assert.equal(adapter.checkIsBusy(key), false);
+    assert.equal(adapter.checkHasUnreadMessage(key), true);
+    assert.equal(adapter.checkIsInputKept(key, 'request r1'), true);
+    assert.equal(adapter.checkIsInputKept(key, 'request r2'), false);
+
+    const reading = takeBackSleepingRequestMessages(key, adapter, new Set(), []);
+    assert.equal(reading.isMessageLost, true, 'the person is told');
+    assert.equal(adapter.checkHasUnreadMessage(key), false);
+    await adapter.stopSessionAndWait(key);
+    releaseStart();
+    assert.equal(await restart, true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(promptPosts, []);
+    assert.deepEqual(lostMessages, [], 'not a second time');
+  });
 
   it('a session start or resume brings a down server up through the same retries, telling the topic in its language', async () => {
     const { adapter, outputs } = createAdapter(true);
