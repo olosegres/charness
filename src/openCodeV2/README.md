@@ -109,6 +109,12 @@ Built, on an instance with the activation file:
   the account stops its server; the store stays on disk. The logins OpenCode 1 keeps in `opencode-profiles/` are not read.
 - A topic with a conversation refuses a change of account: moving a conversation from one store into another is not built yet.
 - With an external server a named account is refused with one line: that server has one store.
+- The person's own OpenCode config works on every account: `AGENTS.md`, instruction files, agents, commands, skills, modes,
+  providers, tool servers, a `{file:…}` key, the file `OPENCODE_CONFIG` names. OpenCode 1 plugins, custom tools and themes are
+  not handed over. A change takes effect at the next server start.
+- A tool server of the person's sees their own `XDG_*` folders and `TMPDIR`, and no server password.
+- A named account never runs on a key lying around for its provider: not one in the bot's environment, not one in the person's
+  config. The default login takes keys as on OpenCode 1, except for the providers `ACTIVE.json` lists as `signInFirst`.
 - A tool server's request and the web search question belong to the server of the topic's account. Each account's server asks
   its web search question once.
 - The pinned binary is not at its managed path: the «server unavailable» line, the path in the log.
@@ -193,6 +199,7 @@ Built, on an instance with the activation file:
 | `history.ts` | The stored messages → recent turns, the recap of what a topic missed, the last answer's figures, the compaction summary. |
 | `contextTokens.ts` | The context figures, from a step and from the history; the sums are `../utils/openCodeTokens.ts`. |
 | `openCodeV2Server.ts` | One server on one store: binary, environment and life: start, adopt, replace, crash restart, `externalUrl` (checked, never started). Its file header has the paths. |
+| `userConfig.ts` | The person's own config in a store: links, rewritten copies (paths made whole, tool servers given the person's folders, a withheld provider's `apiKey` dropped) and the provider key variables a server keeps. Its fingerprint is part of the server's settings, so a change replaces an idle server. |
 | `storePaths.ts` | Where the stores lie (`DATA_DIR/opencode2/stores/<name>`: `default` and one per named account), and which data dir a sign-in folder belongs to. `../utils/openCodeProfiles.ts` lists the accounts there. |
 | `client.ts` | The `/api/*` client. |
 

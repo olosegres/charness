@@ -45,8 +45,13 @@ describe('the activation of a data dir', () => {
   const committed = { gen: 'g1', pin: pinnedOpenCodeV2Version, committedAt: '2026-01-01T00:00:00Z' };
 
   test('naming the pin it is OpenCode 2, with the operator\'s own server when one is named', () => {
-    assert.deepEqual(read(JSON.stringify(committed)), {});
-    assert.deepEqual(read(JSON.stringify({ ...committed, externalUrl: 'http://127.0.0.1:5000' })), { externalUrl: 'http://127.0.0.1:5000' });
+    assert.deepEqual(read(JSON.stringify(committed)), { signInFirst: [] });
+    assert.deepEqual(read(JSON.stringify({ ...committed, externalUrl: 'http://127.0.0.1:5000' })), { externalUrl: 'http://127.0.0.1:5000', signInFirst: [] });
+  });
+
+  test('it names the providers the default store must sign in to itself', () => {
+    assert.deepEqual(read(JSON.stringify({ ...committed, signInFirst: ['openai', 7, 'anthropic'] })), { signInFirst: ['openai', 'anthropic'] });
+    assert.deepEqual(read(JSON.stringify({ ...committed, signInFirst: 'openai' })), { signInFirst: [] });
   });
 
   test('absent, unreadable or for another version it is OpenCode 1', () => {
@@ -116,13 +121,13 @@ describe('an instance moved to OpenCode 2', () => {
     await fake?.close();
   });
 
-  test('the store login is the OpenCode 2 backend; a named login is refused', async () => {
+  test('the store login and a named one are the OpenCode 2 backend; on an external server the named one is refused', async () => {
     assert.ok(getAdapter(openCodeAdapterName) instanceof OpenCodeV2Adapter);
     const named = getOpenCodeProfileAdapter({ id: 'second', provider: 'openai', label: 'Second', dataHome: path.join(root, 'second') });
     assert.ok(named instanceof OpenCodeV2Adapter);
     await assert.rejects(named.startSession(harness.key, folder), (error: unknown) => {
       assert.ok(error instanceof AgentBackendNoticeError);
-      assert.equal(error.notice, 'OpenCode: the account «Second» is not built for OpenCode 2 yet, only the default one');
+      assert.equal(error.notice, 'OpenCode: the account «Second» needs the bot\'s own OpenCode 2 server, and this instance uses an external one');
       return true;
     });
   });

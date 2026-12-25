@@ -15,12 +15,14 @@ import { pinnedOpenCodeV2Version } from './pin';
 export interface OpenCodeV2Activation {
   /** An operator's own server; absent: the bot runs its own. */
   externalUrl?: string;
+  /** The providers the default store must sign in to itself: no key of the bot's environment or config stands in for it. */
+  signInFirst: readonly string[];
 }
 
 /** @description The activation of `dataDirectory`; `null` (OpenCode 1) when the file is absent, unreadable or for another version. */
 export function readOpenCodeV2Activation(dataDirectory: string): OpenCodeV2Activation | null {
   const file = path.join(dataDirectory, 'opencode2', 'ACTIVE.json');
-  let content: { pin?: unknown; externalUrl?: unknown } | null;
+  let content: { pin?: unknown; externalUrl?: unknown; signInFirst?: unknown } | null;
   try {
     content = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (error) {
@@ -33,7 +35,8 @@ export function readOpenCodeV2Activation(dataDirectory: string): OpenCodeV2Activ
     console.warn(`[OpenCode 2] ${file} does not name OpenCode ${pinnedOpenCodeV2Version}, OpenCode 1 is used`);
     return null;
   }
-  return typeof content.externalUrl === 'string' && content.externalUrl ? { externalUrl: content.externalUrl } : {};
+  const signInFirst = Array.isArray(content.signInFirst) ? content.signInFirst.filter((provider): provider is string => typeof provider === 'string') : [];
+  return typeof content.externalUrl === 'string' && content.externalUrl ? { externalUrl: content.externalUrl, signInFirst } : { signInFirst };
 }
 
 const startActivations = new Map<string, OpenCodeV2Activation | null>();

@@ -100,6 +100,7 @@ import { getOpenCodeServerCheckLine } from './serverCheck';
 import { OpenCodeV2SessionInputs, type OpenCodeV2SessionInput } from './sessionInputs';
 import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
+import { listOpenCodeV2WithheldProviders } from './userConfig';
 
 const openCodeV2Label = 'OpenCode';
 /** A topic is not told again this long that a tool server's request could not be shown. */
@@ -158,6 +159,8 @@ export interface OpenCodeV2AdapterOptions {
   env?: NodeJS.ProcessEnv;
   /** A named account: the adapter runs its conversations on a server of its own store. Absent: the default store. */
   profile?: OpenCodeProfile;
+  /** The providers the default store must sign in to itself (`ACTIVE.json`). */
+  signInFirst?: readonly string[];
   /** How long a prompt waits for the bot's tool server; a test seam. */
   toolServerWaitMs?: number;
   /** How long the server has to name a new conversation before the bot does; a test seam. */
@@ -363,6 +366,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     this.server = (options.createServer ?? createOpenCodeV2Server)({
       dataDirectory: resolveDataDir(),
       storeName: options.profile?.id,
+      withheldProviders: listOpenCodeV2WithheldProviders(options.profile, options.signInFirst ?? []),
       externalUrl: options.externalUrl,
       env: options.env,
       onCrash: () => this.handleServerCrash(),

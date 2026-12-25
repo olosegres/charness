@@ -25,7 +25,7 @@ type AdapterFactory = () => AgentAdapter;
 function createOpenCodeBackend(profile?: OpenCodeProfile): AgentAdapter {
   const activation = getOpenCodeV2Activation();
   if (!activation) return new OpenCodeAdapter(profile);
-  return new OpenCodeV2Adapter({ externalUrl: activation.externalUrl, profile });
+  return new OpenCodeV2Adapter({ externalUrl: activation.externalUrl, signInFirst: activation.signInFirst, profile });
 }
 
 const adapterFactories: Record<string, AdapterFactory> = {

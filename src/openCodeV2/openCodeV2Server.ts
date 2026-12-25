@@ -7,6 +7,8 @@
  *           `storePaths.ts`), its four `XDG_*_HOME` and `TMPDIR`, the database named by `OPENCODE_DB` — with only a password OpenCode 2 opens OpenCode 1's `opencode.db`, so a store path
  *           equal to or inside an OpenCode 1 folder refuses the start
  *   record  `<store>/server.json` {pid, startToken, port, pin, configHash}; the password alone in `<store>/server-password`
+ *   config  the person's own, linked and copied into `<store>/config` before every start (`userConfig.ts`); of the bot's provider
+ *           key variables the server keeps those of no withheld provider
  *   plugin  `DATA_DIR/opencode2/plugin`, the bot's copy of the Charness plugin (`opencodePlugin/`), written before every start
  *           and adoption; one that cannot be written leaves the server without it, and only what calls it fails
  *
@@ -50,6 +52,7 @@ import { getOpenCodeV2Authorization, OpenCodeV2Client } from './client';
 import { pinnedOpenCodeV2Version } from './pin';
 import { checkOpenCodeServer, type OpenCodeServerCheck } from './serverCheck';
 import { getOpenCodeV2Store, type OpenCodeV2Store } from './storePaths';
+import { installOpenCodeV2UserConfig, planOpenCodeV2UserConfig, type OpenCodeV2UserConfig } from './userConfig';
 
 const storeDirectoryMode = 0o700;
 const secretFileMode = 0o600;
@@ -164,13 +167,15 @@ export function buildOpenCodeV2ConfigContent(pluginDirectory: string, botSkillsD
 
 /**
  * @description The server's environment: what every OpenCode child of the bot gets, without any `OPENCODE_*`, `XDG_*_HOME` or
- * provider key variable of the bot's own, plus the store's folders, the password and the bot's settings.
+ * provider key variable of the bot's own, plus what `userConfig` hands over (the keys kept, the extra config copy), the store's
+ * folders, the password and the bot's settings.
  */
 export function buildOpenCodeV2ServerEnvironment(
   baseEnv: NodeJS.ProcessEnv,
   store: OpenCodeV2Store,
   password: string,
   configContent: string,
+  userConfig: Pick<OpenCodeV2UserConfig, 'keyVariables' | 'environment'>,
 ): NodeJS.ProcessEnv {
   const environment = getOpenCodeChildEnv(baseEnv);
   const providerKeys = new Set(listAllOpenCodeProviderKeyVariables(baseEnv));
@@ -179,6 +184,8 @@ export function buildOpenCodeV2ServerEnvironment(
   }
   return {
     ...environment,
+    ...userConfig.keyVariables,
+    ...userConfig.environment,
     XDG_DATA_HOME: store.data,
     XDG_STATE_HOME: store.state,
     XDG_CONFIG_HOME: store.config,
@@ -195,6 +202,8 @@ export interface OpenCodeV2ServerOptions {
   dataDirectory: string;
   /** The store the server runs on: a named account's id; absent: the default one. */
   storeName?: string;
+  /** The providers whose login must come from the store (`listOpenCodeV2WithheldProviders`). */
+  withheldProviders?: readonly string[];
   /** An operator's own server: nothing is started. */
   externalUrl?: string;
   /** The bot's environment (default `process.env`). */
@@ -258,7 +267,7 @@ async function stopServerProcess(identity: ExternalProcessIdentity, stopGraceMs:
 /** @description One OpenCode 2 server on one store, owned by this instance (see the file's header). */
 export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   const env = options.env ?? process.env;
-  const { dataDirectory, externalUrl } = options;
+  const { dataDirectory, externalUrl, withheldProviders = [] } = options;
   const { readyTimeoutMs, stopGraceMs, recheckDelayMs, crashCheckIntervalMs } = { ...defaultTimings, ...options.timings };
   const store = getOpenCodeV2Store(dataDirectory, options.storeName);
   const pluginDirectory = getOpenCodePluginDirectory(path.resolve(dataDirectory));
@@ -287,8 +296,12 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     }
   }
 
-  function getConfigHash(configContent: string): string {
-    return createHash('sha256').update(configContent).digest('hex');
+  /** What a server must have been started with: the bot's settings and the person's. */
+  function readSettings(): { configContent: string; userConfig: OpenCodeV2UserConfig; configHash: string } {
+    const configContent = buildConfigContent();
+    const userConfig = planOpenCodeV2UserConfig(store, env, withheldProviders);
+    const configHash = createHash('sha256').update(configContent).update(userConfig.fingerprint).digest('hex');
+    return { configContent, userConfig, configHash };
   }
 
   function assertMayManage(): void {
@@ -380,7 +393,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     return null;
   }
 
-  async function launch(configContent: string): Promise<OpenCodeV2Connection> {
+  async function launch({ configContent, userConfig, configHash }: ReturnType<typeof readSettings>): Promise<OpenCodeV2Connection> {
     const binaryPath = getOpenCodeV2BinaryPath(dataDirectory);
     try {
       fs.accessSync(binaryPath, fs.constants.X_OK);
@@ -392,14 +405,14 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
       // Also a folder that was there before: the store holds logins and conversations.
       dataDirFs.chmodSync(directory, storeDirectoryMode);
     }
+    installOpenCodeV2UserConfig(store, userConfig);
     const password = randomBytes(passwordByteCount).toString('base64url');
     writeTextFileAtomically(store.passwordFile, password, secretFileMode);
     const port = await reserveLoopbackPort();
-    const configHash = getConfigHash(configContent);
     const identity = await startExternallyParentedProcess(
       binaryPath,
       ['serve', '--hostname', '127.0.0.1', '--port', port.toString()],
-      buildOpenCodeV2ServerEnvironment(env, store, password, configContent),
+      buildOpenCodeV2ServerEnvironment(env, store, password, configContent, userConfig),
       {
         // Recorded before the host lets the process go: one that never answers is still found, and stopped, by the next start.
         prepareProcessIdentity: (processIdentity) => {
@@ -437,9 +450,9 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     assertMayManage();
     assertStoreOutsideOpenCodeV1Homes(store, env, dataDirectory);
     installPlugin();
-    const configContent = buildConfigContent();
-    const adopted = await adopt(getConfigHash(configContent));
-    return adopted ?? launch(configContent);
+    const settings = readSettings();
+    const adopted = await adopt(settings.configHash);
+    return adopted ?? launch(settings);
   }
 
   async function connectWithRetries(): Promise<OpenCodeV2Connection> {
@@ -497,7 +510,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     try {
       if (startup) await startup;
       const current = running;
-      if (!current?.record || current.record.configHash === getConfigHash(buildConfigContent())) return;
+      if (!current?.record || current.record.configHash === readSettings().configHash) return;
       const isIdle = await checkIsServerIdle(current.connection);
       if (!isIdle) {
         scheduleRecheck();

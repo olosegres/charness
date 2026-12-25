@@ -131,7 +131,8 @@ describe('the bot\'s OpenCode 2 server on the real binary', { skip: binary.skipR
       TMPDIR: path.join(home, 'tmp'),
     };
     model = await startScriptedModel();
-    writeConfig(getOpenCodeV2Store(dataDirectory).config, model.baseUrl);
+    // The person's own config, which the bot hands to its store.
+    writeConfig(path.join(home, '.config'), model.baseUrl);
     const managedBinary = getOpenCodeV2BinaryPath(dataDirectory);
     fs.mkdirSync(path.dirname(managedBinary), { recursive: true });
     const offlineExports = Object.entries(offlineEnvironment).map(([name, value]) => `export ${name}='${value}'`).join('\n');

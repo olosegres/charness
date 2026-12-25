@@ -30,6 +30,7 @@ import {
 } from '../openCodeV2/openCodeV2Server';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { getOpenCodeV2Store } from '../openCodeV2/storePaths';
+import { planOpenCodeV2UserConfig } from '../openCodeV2/userConfig';
 import { getOpenCodePluginDirectory } from '../utils/installOpenCodePlugin';
 import { reserveLoopbackPort } from '../utils/reserveLoopbackPort';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
@@ -59,16 +60,21 @@ describe('the environment of the server', () => {
     ANTHROPIC_API_KEY: 'key',
     GEMINI_API_KEY: 'key',
     TELEGRAM_BOT_TOKEN: 'secret',
-  }, store, 'pw', '{"update":"disable"}');
+  }, store, 'pw', '{"update":"disable"}', {
+    keyVariables: { ANTHROPIC_API_KEY: 'key' },
+    environment: { OPENCODE_CONFIG: '/data/config-copy.json' },
+  });
 
-  test('keeps what the agent\'s tools need; every OpenCode, XDG home and provider key of the bot is gone', () => {
+  test('keeps what the agent\'s tools need; every OpenCode and XDG home of the bot is gone, of its provider keys all but those handed over', () => {
     assert.equal(environment.PATH, '/usr/bin');
     assert.equal(environment.HOME, '/home/user');
     assert.equal(environment.GH_TOKEN, 'kept');
     assert.equal(environment.XDG_RUNTIME_DIR, '/run/user/1');
-    for (const name of ['OPENCODE_CONFIG_DIR', 'OPENCODE_SERVER_PASSWORD', 'OPENCODE_URL', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'TELEGRAM_BOT_TOKEN']) {
+    for (const name of ['OPENCODE_CONFIG_DIR', 'OPENCODE_SERVER_PASSWORD', 'OPENCODE_URL', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'TELEGRAM_BOT_TOKEN']) {
       assert.equal(environment[name], undefined, name);
     }
+    assert.equal(environment.ANTHROPIC_API_KEY, 'key');
+    assert.equal(environment.OPENCODE_CONFIG, '/data/config-copy.json');
   });
 
   test('the store\'s four folders, its temporary folder and database, the password and the bot\'s settings', () => {
@@ -240,9 +246,11 @@ process.send({ path: 'started' });
 describe('the server an earlier bot left', () => {
   const pollMs = 20;
   const waitTimeoutMs = 20_000;
-  /** The settings of a bot with its skills off, for the data dir it is started on. */
+  /** The settings of a bot with its skills off and a person with no config of their own, for the data dir it is started on. */
   const getCurrentConfigHash = (dataDirectory: string) => createHash('sha256')
-    .update(buildOpenCodeV2ConfigContent(getOpenCodePluginDirectory(dataDirectory), null)).digest('hex');
+    .update(buildOpenCodeV2ConfigContent(getOpenCodePluginDirectory(dataDirectory), null))
+    .update(planOpenCodeV2UserConfig(getOpenCodeV2Store(dataDirectory), { HOME: makeFolder() }, []).fingerprint)
+    .digest('hex');
   const cleanups: Array<() => void> = [];
   after(() => {
     for (const cleanup of cleanups) cleanup();

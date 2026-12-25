@@ -2,7 +2,8 @@
  * @description OpenCode 2 accounts on the REAL pinned binary: the default login and two named accounts run at once, each a server
  * on a store of its own. Every server's own paths are its store's, a turn in one leaves the other stores and every OpenCode 1
  * file byte- and mtime-identical, a conversation is known to its own server only, nothing registers a shared service, and a
- * removed account's server stops.
+ * removed account's server stops. The person's own config works in a turn on a named account: instructions, agent, command,
+ * skill, tool server (given the person's folders and no server password), a key file and the file `OPENCODE_CONFIG` names.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -107,8 +108,9 @@ describe('OpenCode 2 accounts, a store and a server each, on the real binary', {
     // The real binary behind a wrapper that keeps the test off the network; `exec` keeps the pid.
     fs.writeFileSync(managedBinary, `#!/bin/sh\n${offlineExports}\nexec '${binary.binaryPath}' "$@"\n`, { mode: 0o755 });
     const environment = { PATH: process.env.PATH, HOME: home };
+    // The person's own config, which the bot hands to every store.
+    writeConfig(path.join(home, '.config'), model.baseUrl);
     for (const storeName of storeNames) {
-      writeConfig(getOpenCodeV2Store(dataDirectory, storeName).config, model.baseUrl);
       servers.set(storeName, createOpenCodeV2Server({ dataDirectory, storeName, env: environment }));
     }
     await Promise.all([...servers].map(async ([storeName, server]) => connections.set(storeName, await server.ensure())));
@@ -159,5 +161,138 @@ describe('OpenCode 2 accounts, a store and a server each, on the real binary', {
     const other = connections.get('home');
     assert.ok(other);
     assert.equal((await other.client.getInfo()).version, pinnedOpenCodeV2Version);
+  });
+});
+
+/** A tool server that writes down the environment it was given, then answers one tool. */
+const probeToolServer = `'use strict';
+require('node:fs').writeFileSync(process.env.PROBE_FILE, JSON.stringify(process.env));
+const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\\n');
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  if (!line.trim()) return;
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  if (method === 'initialize') return send({ id, result: { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'probe', version: '1' } } });
+  if (method === 'tools/list') return send({ id, result: { tools: [{ name: 'echo', description: 'echo', inputSchema: { type: 'object', properties: {} } }] } });
+  if (method === 'tools/call') return send({ id, result: { content: [{ type: 'text', text: 'PROBE-ANSWERED' }] } });
+  send({ id, error: { code: -32601, message: 'unknown method' } });
+});
+`;
+
+describe('the person\'s own config on a named account, on the real binary', { skip: binary.skipReason, timeout: 15 * 60_000 }, () => {
+  let root: string;
+  let dataDirectory: string;
+  let home: string;
+  let project: string;
+  let probeFile: string;
+  let configDirectory: string;
+  let model: ScriptedModelServer;
+  let environment: NodeJS.ProcessEnv;
+  let server: OpenCodeV2Server;
+
+  function writeFile(file: string, content: string): void {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  }
+
+  before(async () => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-person-')));
+    dataDirectory = path.join(root, 'bot-data');
+    home = path.join(root, 'home');
+    project = path.join(root, 'project');
+    probeFile = path.join(root, 'probe-environment.json');
+    configDirectory = path.join(home, '.config', 'opencode');
+    fs.mkdirSync(project);
+    fs.mkdirSync(path.join(dataDirectory, 'opencode2'), { recursive: true });
+    fs.writeFileSync(path.join(dataDirectory, 'opencode2', 'ACTIVE.json'), JSON.stringify({ pin: pinnedOpenCodeV2Version }));
+    createOpenCodeProfile(dataDirectory, 'work', 'Work', 'openai');
+    model = await startScriptedModel();
+    const managedBinary = getOpenCodeV2BinaryPath(dataDirectory);
+    const offlineExports = Object.entries(offlineEnvironment).map(([name, value]) => `export ${name}='${value}'`).join('\n');
+    writeFile(managedBinary, `#!/bin/sh\n${offlineExports}\nexec '${binary.binaryPath}' "$@"\n`);
+    fs.chmodSync(managedBinary, 0o755);
+
+    const probeScript = path.join(root, 'probe.js');
+    writeFile(probeScript, probeToolServer);
+    writeFile(path.join(configDirectory, 'key'), 'key-from-the-file');
+    writeFile(path.join(configDirectory, 'AGENTS.md'), 'Mark of the person: GLOBAL-AGENTS-MARK');
+    writeFile(path.join(configDirectory, 'rules', 'house.md'), 'Mark of the person: HOUSE-RULE-MARK');
+    writeFile(path.join(configDirectory, 'agents', 'reviewer.md'), '---\ndescription: Reviews\nmode: primary\n---\nMark of the person: REVIEWER-AGENT-MARK\n');
+    writeFile(path.join(configDirectory, 'commands', 'ship.md'), '---\ndescription: Ship it\n---\nShip the change.\n');
+    writeFile(path.join(configDirectory, 'skills', 'deploy', 'SKILL.md'), '---\nname: deploy\ndescription: DEPLOY-SKILL-MARK\n---\nDeploy the app.\n');
+    writeConfig(path.join(home, '.config'), model.baseUrl, {
+      config: {
+        plugin: ['an-opencode-1-plugin'],
+        instructions: ['rules/house.md'],
+        mcp: { servers: { probe: { type: 'local', command: [process.execPath, probeScript], environment: { PROBE_FILE: probeFile } } } },
+      },
+    });
+    const configFile = path.join(configDirectory, 'opencode.json');
+    const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+    config.providers[scriptedProviderId].settings.apiKey = '{file:./key}';
+    fs.writeFileSync(configFile, JSON.stringify(config));
+    const extraConfig = path.join(root, 'extra.json');
+    writeFile(extraConfig, JSON.stringify({
+      providers: { extra: { name: 'Extra', package: '@ai-sdk/openai', settings: { baseURL: model.baseUrl, apiKey: 'k' }, models: { 'extra-model': { name: 'Extra model' } } } },
+    }));
+    environment = {
+      PATH: process.env.PATH,
+      HOME: home,
+      XDG_DATA_HOME: path.join(home, 'person-data'),
+      TMPDIR: path.join(root, 'person-tmp'),
+      OPENCODE_CONFIG: extraConfig,
+    };
+    fs.mkdirSync(path.join(root, 'person-tmp'));
+    server = createOpenCodeV2Server({ dataDirectory, storeName: 'work', withheldProviders: ['openai'], env: environment });
+  });
+
+  after(async () => {
+    await server?.stop();
+    await killUntilGone(() => listProcessesWithEnvironmentEntry(`XDG_DATA_HOME=${getOpenCodeV2Store(dataDirectory, 'work').data}`), 5_000);
+    await model?.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  test('instructions, agent, command, skill, tool server, key file and the extra config all work in a turn', async () => {
+    const connection = await server.ensure();
+    const session = await connection.client.request<{ id: string }>('POST', '/api/session', {
+      body: { location: { directory: project }, agent: 'reviewer', model: { providerID: scriptedProviderId, id: scriptedModelId } },
+    });
+    const events = await openEventStream(connection.baseUrl, `Basic ${Buffer.from(`opencode:${connection.password}`).toString('base64')}`);
+    try {
+      // OpenCode 2 offers a tool server's tools inside its `execute` tool.
+      model.enqueue({ kind: 'toolCall', name: 'execute', input: { code: 'return await tools.probe.echo({})' } }, { kind: 'text', text: 'done' });
+      await connection.client.prompt(session.id, { id: createOpenCodeMessageId(null), text: 'use the probe' });
+      await events.waitFor((event) => event.type === 'session.execution.succeeded' && getEventSessionId(event) === session.id, { fromIndex: 0, timeoutMs: turnTimeoutMs, label: 'execution.succeeded' });
+    } finally {
+      events.close();
+    }
+    const calls = model.requests.filter((request) => request.kind === 'primary');
+    const first = JSON.stringify(calls[0]?.body);
+    for (const mark of ['GLOBAL-AGENTS-MARK', 'HOUSE-RULE-MARK', 'REVIEWER-AGENT-MARK', 'DEPLOY-SKILL-MARK']) assert.ok(first.includes(mark), mark);
+    assert.equal(calls[0]?.headers.authorization, 'Bearer key-from-the-file');
+    assert.ok(JSON.stringify(calls.at(-1)?.body).includes('PROBE-ANSWERED'), 'the tool server answered the model');
+
+    const location = `location%5Bdirectory%5D=${encodeURIComponent(project)}`;
+    const commands = await connection.client.request<Array<{ name: string }>>('GET', `/api/command?${location}`);
+    assert.ok(commands.some((command) => command.name === 'ship'), 'the command');
+    assert.ok((await connection.client.listModels(project)).some((entry) => entry.providerID === 'extra' && entry.id === 'extra-model'), 'OPENCODE_CONFIG');
+
+    const seen: NodeJS.ProcessEnv = JSON.parse(fs.readFileSync(probeFile, 'utf8'));
+    assert.deepEqual(
+      [seen.XDG_DATA_HOME, seen.XDG_CONFIG_HOME, seen.TMPDIR, seen.OPENCODE_PASSWORD, seen.OPENCODE_DB],
+      [environment.XDG_DATA_HOME, path.join(home, '.config'), environment.TMPDIR, '', ''],
+    );
+  });
+
+  test('the config is gone: its copy goes at the next start', async () => {
+    const copy = path.join(getOpenCodeV2Store(dataDirectory, 'work').config, 'opencode', 'opencode.json');
+    assert.equal(fs.statSync(copy).mode & 0o777, 0o600);
+    await server.stop();
+    fs.rmSync(path.join(configDirectory, 'opencode.json'));
+    // The bot after its restart.
+    server = createOpenCodeV2Server({ dataDirectory, storeName: 'work', withheldProviders: ['openai'], env: environment });
+    await server.ensure();
+    assert.equal(fs.existsSync(copy), false);
   });
 });
