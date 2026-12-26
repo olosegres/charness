@@ -15844,8 +15844,11 @@ async function tellInputsLostByStop(): Promise<void> {
   if (lostInputTeller.getLeftCount() === 0) return;
   const tally = createLostInputTally();
   const timeUp = new AbortController();
+  const telling = lostInputTeller.tellAll(tally, { signal: timeUp.signal });
+  // The lines that go out now are counted, but not on the disk: a bot ended before the save below would have the next one send a line too many.
+  state.flush().catch((error) => console.error('[shutdown] saving which lines went out failed:', error));
   await Promise.race([
-    lostInputTeller.tellAll(tally, { signal: timeUp.signal }),
+    telling,
     new Promise<void>((resolve) => { setTimeout(resolve, inputLostNoticeMaxMs).unref(); }),
   ]);
   // What has not gone out is taken back: sent after the save below, the next bot would send it once more. It settles ahead of that save, so

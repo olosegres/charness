@@ -95,7 +95,14 @@ describe('the stop of the bot', () => {
   it('saves who is to be told before it tells, and tells within its time; the list is saved again whatever the time brought', () => {
     assert.match(botSource, /noteLostInput: \(\) => noteInputsLostByStop\(\),\n\s*tellLostInput: \(\) => tellInputsLostByStop\(\),/);
     const tellLost = getOwnBody('tellInputsLostByStop');
-    assert.match(tellLost, /await Promise\.race\(\[\s*lostInputTeller\.tellAll\(tally, \{ signal: timeUp\.signal \}\),[^]*inputLostNoticeMaxMs[^]*\]\);[^]*timeUp\.abort\(\);[^]*await state\.flush\(\);\n\}$/);
+    assert.match(tellLost, /= lostInputTeller\.tellAll\(tally, \{ signal: timeUp\.signal \}\);[^]*await Promise\.race\(\[\s*telling,[^]*inputLostNoticeMaxMs[^]*\]\);[^]*timeUp\.abort\(\);[^]*await state\.flush\(\);\n\}$/);
+  });
+
+  it('saves that a line went out while its answer is awaited: a bot ended before the answer would have the next one send a third line', () => {
+    const tellLost = getOwnBody('tellInputsLostByStop');
+    const [counted, saved, awaited] = ['lostInputTeller.tellAll(', 'state.flush().catch(', 'await '].map((call) => tellLost.indexOf(call));
+    assert.ok(counted !== -1 && saved !== -1 && awaited !== -1);
+    assert.ok(counted < saved && saved < awaited, 'the count is there once the telling has begun; nothing holds the save up');
   });
 
   it('tells of a waiting message only a sender the bot listens to in that topic: the rule of the gate every message goes through', () => {
