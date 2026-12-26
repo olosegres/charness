@@ -776,8 +776,10 @@ describe('the bot wires the kick and the restore, and keeps the saved record mea
     // One place talks to the store.
     assert.ok(getFunction('function clearSavedApiRetry(').includes('state.clearApiRetry(key)'));
     assert.equal(botSource.match(/state\.clearApiRetry\(/g)?.length, 1, 'the only clear of the saved record');
-    // Two writers: the arm, and the re-target of a wait onto the rung that resets first (which keeps the target in the record).
-    assert.equal(botSource.match(/state\s*\.setApiRetry\(/g)?.length, 2, 'the saves of the saved record');
+    // Three writers: the arm, the re-target of a wait onto the rung that resets first (which keeps the target in the record), and the
+    // removal of an OpenCode account, for the work it cuts: only a bot that dies during the removal reads that one.
+    assert.equal(botSource.match(/state\s*\.setApiRetry\(/g)?.length, 3, 'the saves of the saved record');
+    assert.ok(botSource.includes('setApiRetry: (key, retry) => state.setApiRetry(key, retry),'), 'the removal saves through its port');
     assert.ok(/function retargetLimitWait\([\s\S]*?\.setApiRetry\(key, \{[^}]*resumeOn: earliest\.entry/.test(botSource), 'the re-target persists the target rung');
   });
 

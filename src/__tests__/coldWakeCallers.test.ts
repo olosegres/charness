@@ -211,7 +211,7 @@ test('S3: a person\'s start or cold wake chooses its account with places INSIDE 
   assert.ok(start.indexOf('await applyPersonStartAccountChoice(key);') < start.indexOf('const message = await startAgentSession(key, freshStartText, claimText);'), '`/claude` on a topic with nothing to resume chooses too');
   const pick = getFunctionBody('resumePickedSession');
   assert.ok(pick.indexOf('if (!workDirDecision.ok) return workDirDecision.message;') < pick.indexOf('await applyPersonStartAccountChoice(key, { pickedSessionId: sessionId });')
-    && pick.indexOf('await applyPersonStartAccountChoice(key, { pickedSessionId: sessionId });') < pick.indexOf('await adapter.resumeSession('), '`/resume`\'s pick chooses after the binding check, before the resume');
+    && pick.indexOf('await applyPersonStartAccountChoice(key, { pickedSessionId: sessionId });') < pick.indexOf('adapter.resumeSession('), '`/resume`\'s pick chooses after the binding check, before the resume');
   // The pick is judged by the PICKED conversation: the topic's own as today, another off its own transcript, never off the left one's tracking.
   const choice = getFunctionBody('applyPersonStartAccountChoice');
   assert.match(choice, /pickedLastCallAtMs: options\.pickedSessionId === ownSessionId \? null : readSleepingTranscriptLastCallAt\(key, options\.pickedSessionId\),/);
