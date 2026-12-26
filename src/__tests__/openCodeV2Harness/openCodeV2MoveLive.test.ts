@@ -668,7 +668,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     assert.equal(entry?.usedAt, before[1].updatedAt.getTime(), 'as its server tells it');
   });
 
-  test('a removed account: every conversation goes on on the default login, also one no topic holds and one whose command still ran; no login and no server is left', async () => {
+  test('a removed account: every conversation goes on on the default login, also one no topic holds and one whose command still ran; no login and no server is left, and a long output is still read where the history says it is', async () => {
     const [awakeKey, leftKey, lateKey] = [createKey('51'), createKey('52'), createKey('53')];
     const adapter = getAdapter(removedStoreName);
     for (const accountKey of ['sk-made-up-first-key', getAccountKey(removedStoreName)]) {
@@ -676,6 +676,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     }
     const leftId = await start(removedStoreName, leftKey);
     await ask(removedStoreName, leftKey, 'LEFT-1 hello', { kind: 'text', text: 'ANSWER-LEFT-1' });
+    await ask(removedStoreName, leftKey, 'LEFT-2 count', { kind: 'toolCall', name: 'shell', input: { command: 'seq 1 60000', description: 'much' } }, { kind: 'text', text: 'ANSWER-LEFT-2' });
     const commandMs = 6_000;
     const { endFile } = await startCommand(removedStoreName, leftKey, commandMs / 1_000);
     await adapter.stopSessionAndWait(leftKey);
@@ -693,9 +694,11 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     await adapter.stopProfileServer();
     const aside = moveOpenCodeV2StoreAside(getTestDataDir(), removedStoreName);
     assert.ok(aside);
-    await deleteOpenCodeV2StoreAside(aside);
+    await deleteOpenCodeV2StoreAside(getTestDataDir(), aside);
     adapters.delete(removedStoreName);
-    assert.deepEqual([fs.existsSync(storeRoot), fs.existsSync(aside), listProcessesWithEnvironmentEntry(`XDG_DATA_HOME=${data}`).length], [false, false, 0]);
+    const listFolder = (...names: string[]) => fs.readdirSync(path.join(storeRoot, ...names), { withFileTypes: true }).map((entry) => `${entry.name}${entry.isSymbolicLink() ? ' (a link)' : ''}`);
+    assert.deepEqual([listFolder(), listFolder('data'), listFolder('data', 'opencode')], [['data'], ['opencode'], ['shell (a link)']], 'only the way to the outputs is left');
+    assert.deepEqual([fs.existsSync(aside), listProcessesWithEnvironmentEntry(`XDG_DATA_HOME=${data}`).length], [false, 0]);
     await sleep(commandMs);
     assert.deepEqual([model.requests.length - askedBefore, fs.existsSync(endFile)], [0, false], 'nothing of the account runs on');
     respond = undefined;
@@ -706,6 +709,11 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
       const next = await ask(defaultOpenCodeV2StoreName, key, `NEXT of ${words}`, { kind: 'text', text: 'ok' });
       for (const text of [`${words} hello`, `ANSWER-${words}`]) assert.equal(getInput(next).split(text).length - 1, 1, `${text}: once`);
     }
+    const [askedLast] = getPrimaryRequests().slice(-1);
+    const outputPath = getInput(askedLast).split(storeRoot)[1]?.match(/^[\w./-]+/)?.[0];
+    assert.ok(outputPath, 'the history names the file');
+    const read = await ask(defaultOpenCodeV2StoreName, leftKey, 'READ it', { kind: 'toolCall', name: 'read', input: { path: `${storeRoot}${outputPath}`, offset: 59_990, limit: 5, intent: 'read the rest' } }, { kind: 'text', text: 'ok' });
+    assert.match(getInput(read), /59992/, 'the agent reads the end of it');
   });
 
   test('OpenCode\'s own automations are off: none can be made, and the agent is offered none', async () => {

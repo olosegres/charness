@@ -545,7 +545,7 @@ async function removeOpenCodeV2Account(profile: OpenCodeProfile, adapter: OpenCo
   await adapter.stopProfileServer().catch(logFailure('the server could not be stopped'));
   try {
     const aside = moveOpenCodeV2StoreAside(dataDirectory, profile.id);
-    if (aside !== null) await deleteOpenCodeV2StoreAside(aside).catch(logFailure('the store could not be deleted'));
+    if (aside !== null) await deleteOpenCodeV2StoreAside(dataDirectory, aside).catch(logFailure('the store could not be deleted'));
   } catch (error) {
     logFailure('the store could not be moved aside')(error);
     removeOpenCodeProfile(profile);

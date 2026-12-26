@@ -131,8 +131,8 @@ Built, on an instance with the activation file:
   default login. The question before it says where the topics go. A turn or a background command is cut, and the topic goes on by itself with the «continue» prompt, as does one that waited
   for a usage limit. A message sent meanwhile waits and is answered on the new account, also in a topic
   that was just waking up or starting at the tap; a pick of the account is refused («is being removed»). A conversation that cannot be moved, or a store that cannot be read: the account stays, with the reason, and its topics go on
-  there. Afterwards nothing of it is left on the disk, and nothing saved names it: a
-  new account of the name starts afresh, outside the auto-switch list too. A topic on another account whose usage-limit wait would have ended on
+  there. Afterwards its logins, conversations and settings are off the disk, and nothing saved names it: a
+  new account of the name starts afresh, outside the auto-switch list too. A long output the history only points to is still read at its old path. A topic on another account whose usage-limit wait would have ended on
   the removed one waits for its own account and is told the new time. Killed in the middle, «Remove» again finishes it.
 - The account cannot take the conversation (its server does not start, a full disk): the topic stays on the old one and says so with
   the reason. A sleeping topic whose conversation cannot be brought gets that line instead of a fresh one; its next message tries again.
@@ -267,7 +267,7 @@ Built, on an instance with the activation file:
 | `signIn.ts` | The ways to sign in, one attempt (`/api/integration/:id/connect/*`), the API key, deleting a provider's logins and the provider catalog. Every call names the store's `config/opencode` folder: an attempt is found only there. |
 | `storePaths.ts` | Where the stores lie (`DATA_DIR/opencode2/stores/<name>`: `default` and one per named account), and which data dir a sign-in folder belongs to. `../utils/openCodeProfiles.ts` lists the accounts there. Their sign-ins are read by `../utils/openCodeStoreCredentials.ts`: the `credential` table of the store's database, read only. |
 | `moveConversation.ts` | Where a conversation lives, and its way from one account's store to another's. Its file header has the steps and why no broken-off move needs a repair. |
-| `removeStore.ts` | The end of a removed account's store: moved aside to `DATA_DIR/opencode2/removed/` in one step, then deleted with its server; what is left there goes at the next start. The steps ahead of it: `../openCodeAccountRemoval.ts`. |
+| `removeStore.ts` | The end of a removed account's store: moved aside to `DATA_DIR/opencode2/removed/` in one step, then deleted with its server; what is left there goes at the next start. Full outputs its history names by path (`tool-output/`, `shell/`) go to the default store and are cleared by OpenCode after 7 days; `stores/<id>/data/opencode/` keeps a link to them, so the id is not given again. The steps ahead of it: `../openCodeAccountRemoval.ts`. |
 | `failureReason.ts` | A failure in the few words a chat gets: no credentials, no paths. |
 | `storeDatabase.ts` | Read-only looks into a store's database, with its server up or down. |
 | `client.ts` | The `/api/*` client. |

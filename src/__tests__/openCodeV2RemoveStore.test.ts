@@ -13,8 +13,10 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { getProcessIdentity } from '../installManager';
+import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { deleteOpenCodeV2StoreAside, deleteOpenCodeV2StoresLeftAside, moveOpenCodeV2StoreAside } from '../openCodeV2/removeStore';
 import { getOpenCodeV2Store, getOpenCodeV2StoreRecordFile } from '../openCodeV2/storePaths';
+import { createOpenCodeProfile, deriveOpenCodeProfileId, listOpenCodeProfiles } from '../utils/openCodeProfiles';
 
 describe('the store of a removed OpenCode 2 account', () => {
   let dataDirectory: string;
@@ -55,7 +57,7 @@ describe('the store of a removed OpenCode 2 account', () => {
     assert.equal(fs.existsSync(store.root), false);
     assert.equal(moveOpenCodeV2StoreAside(dataDirectory, 'work'), null, 'one that was never made');
     fs.mkdirSync(store.data, { recursive: true });
-    await deleteOpenCodeV2StoreAside(aside);
+    await deleteOpenCodeV2StoreAside(dataDirectory, aside);
     assert.deepEqual(fs.readdirSync(getRemovedRoot()), []);
     assert.equal(fs.existsSync(store.data), true, 'an account made again under the name');
     assert.equal(fs.readFileSync(path.join(mine, 'SKILL.md'), 'utf8'), 'mine');
@@ -65,9 +67,75 @@ describe('the store of a removed OpenCode 2 account', () => {
     const server = startServer();
     const aside = moveOpenCodeV2StoreAside(dataDirectory, 'work');
     assert.ok(aside);
-    await deleteOpenCodeV2StoreAside(aside);
+    await deleteOpenCodeV2StoreAside(dataDirectory, aside);
     assert.equal(isGone(server), true);
     assert.equal(fs.existsSync(aside), false);
+  });
+
+  describe('the full outputs its history points to', () => {
+    const [toolOutput, shellOutput] = [path.join('tool-output', 'tool_1'), path.join('shell', 'project-1', 'sh_1.out')];
+    const getOutputPath = (root: string, file: string) => path.join(root, 'data', 'opencode', file);
+
+    function saveOutput(file: string, text: string): string {
+      const filePath = getOutputPath(store.root, file);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, text);
+      return filePath;
+    }
+
+    beforeEach(() => {
+      fs.writeFileSync(path.join(dataDirectory, 'opencode2', 'ACTIVE.json'), JSON.stringify({ pin: pinnedOpenCodeV2Version }));
+    });
+
+    async function remove(): Promise<void> {
+      const aside = moveOpenCodeV2StoreAside(dataDirectory, 'work');
+      assert.ok(aside);
+      await deleteOpenCodeV2StoreAside(dataDirectory, aside);
+      assert.equal(fs.existsSync(aside), false);
+    }
+
+    it('are read at their old paths, lie where OpenCode clears its old outputs away, and are no account', async () => {
+      const longAgo = new Date('2026-12-01T00:00:00.000Z');
+      const paths = [saveOutput(toolOutput, 'all of it'), saveOutput(shellOutput, 'all it printed')];
+      fs.utimesSync(paths[0], longAgo, longAgo);
+      const defaultRoot = getOpenCodeV2Store(dataDirectory).root;
+      const kept = getOutputPath(defaultRoot, path.join('tool-output', 'tool_0'));
+      fs.mkdirSync(path.dirname(kept), { recursive: true });
+      fs.writeFileSync(kept, 'its own');
+      await remove();
+      assert.deepEqual(paths.map((file) => fs.readFileSync(file, 'utf8')), ['all of it', 'all it printed']);
+      assert.deepEqual([toolOutput, shellOutput].map((file) => fs.lstatSync(getOutputPath(defaultRoot, file)).isFile()), [true, true]);
+      assert.equal(fs.statSync(paths[0]).mtimeMs, longAgo.getTime(), 'its age is kept');
+      assert.equal(fs.readFileSync(kept, 'utf8'), 'its own');
+      assert.deepEqual(listOpenCodeProfiles(dataDirectory), []);
+      assert.equal(deriveOpenCodeProfileId(dataDirectory, 'Work'), 'work-2', 'a new account writes nothing through the links');
+    });
+
+    it('are kept by a removal that the next start finishes, whatever it had done', async () => {
+      const paths = [saveOutput(toolOutput, 'all of it')];
+      moveOpenCodeV2StoreAside(dataDirectory, 'work');
+      await deleteOpenCodeV2StoresLeftAside(dataDirectory);
+      paths.push(saveOutput(path.join('tool-output', 'tool_2'), 'the rest'));
+      assert.equal(fs.lstatSync(path.dirname(paths[0])).isSymbolicLink(), true);
+      const aside = path.join(getRemovedRoot(), 'work-0123456789ab');
+      const leftOver = path.join(aside, 'data', 'opencode');
+      fs.mkdirSync(path.join(leftOver, 'tool-output'), { recursive: true });
+      fs.writeFileSync(path.join(leftOver, 'tool-output', 'tool_3'), 'half way');
+      await deleteOpenCodeV2StoresLeftAside(dataDirectory);
+      paths.push(path.join(path.dirname(paths[0]), 'tool_3'));
+      assert.deepEqual(paths.map((file) => fs.readFileSync(file, 'utf8')), ['all of it', 'the rest', 'half way']);
+      assert.deepEqual(fs.readdirSync(getRemovedRoot()), []);
+    });
+
+    it('go into the folder of an account that was made again under the id', async () => {
+      const output = saveOutput(toolOutput, 'all of it');
+      moveOpenCodeV2StoreAside(dataDirectory, 'work');
+      createOpenCodeProfile(dataDirectory, 'work', 'Work', 'openai');
+      await deleteOpenCodeV2StoresLeftAside(dataDirectory);
+      assert.equal(fs.readFileSync(output, 'utf8'), 'all of it');
+      assert.equal(fs.lstatSync(path.dirname(output)).isDirectory(), true, 'and are no link');
+      assert.equal(listOpenCodeProfiles(dataDirectory).length, 1);
+    });
   });
 
   it('what is left goes at the next start, its server too; one that cannot be deleted stops neither the start nor the others', async () => {
