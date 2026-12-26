@@ -1233,6 +1233,7 @@ export const ptDict: Record<string, string> = {
   'openCodeServer.formNotShownNotice': '{server} pediu dados que o bot não consegue mostrar aqui, por isso o pedido foi cancelado.',
   'openCodeServer.conversationMovingNotice': '⏳ A mover a conversa para «{name}»…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ Não foi possível mover a conversa para «{name}» ({reason}). Não se perdeu: a tua próxima mensagem tenta de novo.',
+  'openCodeServer.stopFailedReason': 'não foi possível parar o que ainda está em execução',
   'openCodeServer.pickNotMovedNotice': '⚠️ Não foi possível mover a conversa para «{name}» ({reason}). Não se perdeu: escolhe-a de novo em /sessions.',
   'toolRequest.header': '{server} pergunta: {title}',
   'toolRequest.linkHeader': '{server} pede que você conclua isto em um navegador:',

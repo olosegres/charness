@@ -1235,6 +1235,7 @@ export const ruDict: Record<string, string> = {
   'openCodeServer.formNotShownNotice': '{server} запросил ввод, который бот не может показать здесь, поэтому запрос отменён.',
   'openCodeServer.conversationMovingNotice': '⏳ Переношу разговор на «{name}»…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ Не удалось перенести разговор на «{name}» ({reason}). Он не потерян: следующее сообщение попробует ещё раз.',
+  'openCodeServer.stopFailedReason': 'не удалось остановить то, что ещё работает',
   'openCodeServer.pickNotMovedNotice': '⚠️ Не удалось перенести разговор на «{name}» ({reason}). Он не потерян: выбери его ещё раз в /sessions.',
   'toolRequest.header': '{server} спрашивает: {title}',
   'toolRequest.linkHeader': '{server} просит завершить это в браузере:',

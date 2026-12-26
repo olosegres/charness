@@ -543,9 +543,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       for (const session of stopped) await this.tellWorkStopped(session, normalizedProviderId);
       return { kind };
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      console.warn(`[OpenCode 2] ${normalizedProviderId} could not be disconnected:`, reason);
-      return { kind: 'failed', reason };
+      console.warn(`[OpenCode 2] ${normalizedProviderId} could not be disconnected:`, error instanceof Error ? error.message : error);
+      return { kind: 'failed', reason: getOpenCodeV2FailureReason(error) };
     }
   }
 
@@ -849,7 +848,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.warn(`[OpenCode 2] ${sessionId} of ${keyToString(key)} could not be brought to ${this.storeName}:`, message);
-      const reason = getOpenCodeV2FailureReason(error);
+      const reason = this.translate(key, () => getOpenCodeV2FailureReason(error));
       const line = isPicked ? 'openCodeServer.pickNotMovedNotice' : 'openCodeServer.conversationNotMovedNotice';
       throw new ConversationNotMovedError(this.label, this.translate(key, () => t(line, { name: getAccountName(), reason })), reason, error);
     } finally {

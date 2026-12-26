@@ -1232,6 +1232,7 @@ export const uzDict: Record<string, string> = {
   'openCodeServer.formNotShownNotice': '{server} bot bu yerda koʻrsata olmaydigan maʼlumot soʻradi, shuning uchun soʻrovi bekor qilindi.',
   'openCodeServer.conversationMovingNotice': '⏳ Suhbat «{name}» hisobiga ko‘chirilmoqda…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ Suhbatni «{name}» hisobiga ko‘chirib bo‘lmadi ({reason}). U yo‘qolmagan: keyingi xabaringiz yana urinib ko‘radi.',
+  'openCodeServer.stopFailedReason': 'hali ishlayotgan narsani to‘xtatib bo‘lmadi',
   'openCodeServer.pickNotMovedNotice': '⚠️ Suhbatni «{name}» hisobiga ko‘chirib bo‘lmadi ({reason}). U yo‘qolmagan: uni /sessions ichida qayta tanlang.',
   'toolRequest.header': '{server} soʻraydi: {title}',
   'toolRequest.linkHeader': '{server} buni brauzerda tugatishingizni soʻraydi:',

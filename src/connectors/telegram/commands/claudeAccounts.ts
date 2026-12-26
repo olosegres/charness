@@ -211,6 +211,8 @@ export interface ClaudeAccountsPorts
   showOpenCodeSignInMethods: (key: SessionKey, profile: OpenCodeProfile) => Promise<void>;
   /** Whether a sign-in of `provider`'s login in OpenCode's own store is under way (its OAuth flow, or its API key awaited) in any topic. */
   checkIsOpenCodeStoreSignInRunning: (provider: string) => boolean;
+  /** Whether the removal of the named OpenCode login is not over: a new one cannot have its id yet. */
+  checkIsOpenCodeAccountBeingRemoved: (accountId: string) => boolean;
   /**
    * A named login this «➕ Add» just created: removed again when its first sign-in is cancelled, refused or fails, or never starts
    * (`utils/openCodeNewLogins.ts`), so its name is free again. Returns what to call once its sign-in started (its method menu posted).
@@ -303,7 +305,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     getDataDir, getInstanceTimezone, refreshClaudeUsage, syncClaudeProfiles, readClaudeAuthStatus, readClaudeMachineSignIn, startClaudeProfileLogin, applyClaudeProfile,
     applyClaudeProfileEverywhere, noteLimitWaitsBeforeAccountChange, switchTopicByOperator, readOpenCodeAccounts, listOpenCodeModelsOfAccount, getOpenCodeAccountUsage, removeOpenCodeLogin, checkHasOpenCodeOwnStore,
-    getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, showOpenCodeSignInMethods, pickOpenCodeProfile, checkIsOpenCodeStoreSignInRunning, noteNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, applyAutoSwitch, followGeneralOpenCode, getHomeClaudeDir,
+    getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, showOpenCodeSignInMethods, pickOpenCodeProfile, checkIsOpenCodeStoreSignInRunning, checkIsOpenCodeAccountBeingRemoved, noteNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, applyAutoSwitch, followGeneralOpenCode, getHomeClaudeDir,
     verifyAnthropicApiKey, getProfileUsageView, checkIsProfileMissingFromLimitsList, noteClaudeAccountsChanged,
   } = ports;
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
@@ -995,7 +997,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     }
     let profile: OpenCodeProfile;
     try {
-      profile = createOpenCodeProfile(getDataDir(), deriveOpenCodeProfileId(getDataDir(), label), label, provider);
+      profile = createOpenCodeProfile(getDataDir(), deriveOpenCodeProfileId(getDataDir(), label, checkIsOpenCodeAccountBeingRemoved), label, provider);
     } catch (error) {
       console.warn('[accounts] Could not create OpenCode account:', error instanceof Error ? error.message : error);
       await replyToThread(key, t('account.createFailed', { name: label }));

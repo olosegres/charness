@@ -14164,6 +14164,7 @@ const {
       return getBrokenOffPickNotice(key, { backend: 'opencode', modelLabel: null, model: null, account: profile?.id ?? null }, e);
     }
   },
+  checkIsOpenCodeAccountBeingRemoved: (accountId) => openCodeAccountRemovals.checkIsBeingRemoved(accountId),
   checkIsOpenCodeStoreSignInRunning: (provider) => checkIsOpenCodeSignInUnderWay({ provider }),
   noteNewOpenCodeLogin: (profile) => newOpenCodeLogins.note(profile),
   releaseAbandonedOpenCodeLogins: async () => { await newOpenCodeLogins.releaseAbandoned(); },

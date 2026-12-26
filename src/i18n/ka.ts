@@ -1232,6 +1232,7 @@ export const kaDict: Record<string, string> = {
   'openCodeServer.formNotShownNotice': '{server} ითხოვდა ისეთი მონაცემების შეყვანას, რომლის ჩვენებაც ბოტს აქ არ შეუძლია, ამიტომ მისი მოთხოვნა გაუქმდა.',
   'openCodeServer.conversationMovingNotice': '⏳ საუბარი გადადის «{name}»-ზე…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ საუბრის გადატანა «{name}»-ზე ვერ მოხერხდა ({reason}). ის არ დაკარგულა: თქვენი შემდეგი შეტყობინება ხელახლა სცდის.',
+  'openCodeServer.stopFailedReason': 'რაც ჯერ კიდევ მუშაობს, ვერ შეჩერდა',
   'openCodeServer.pickNotMovedNotice': '⚠️ საუბრის გადატანა «{name}»-ზე ვერ მოხერხდა ({reason}). ის არ დაკარგულა: ხელახლა აირჩიეთ /sessions-ში.',
   'toolRequest.header': '{server} გეკითხებათ: {title}',
   'toolRequest.linkHeader': '{server} ითხოვს, რომ ეს ბრაუზერში დაასრულოთ:',

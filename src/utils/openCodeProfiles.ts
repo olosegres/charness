@@ -153,10 +153,11 @@ export function createOpenCodeProfile(dataDir: string, id: string, label: string
 /**
  * @description The folder id a new named login with the name `label` gets: the Claude id rules ({@link deriveClaudeProfileId}),
  * against every folder on disk. A removed login's folder of OpenCode 1 stays (its workers' transcripts), so its id is never given again;
- * an OpenCode 2 account's id is free once it is removed: nothing saved may name it then (`openCodeAccountRemoval.ts`).
+ * an OpenCode 2 account's id is free once it is removed: nothing saved may name it then (`openCodeAccountRemoval.ts`). Until its
+ * removal is over (`checkIsBeingRemoved`) everything asked of the id is refused, though its folder is gone already.
  */
-export function deriveOpenCodeProfileId(dataDir: string, label: string): string {
-  return deriveClaudeProfileId(label, (id) => fs.existsSync(path.join(getProfilesRoot(dataDir), id)));
+export function deriveOpenCodeProfileId(dataDir: string, label: string, checkIsBeingRemoved: (id: string) => boolean = () => false): string {
+  return deriveClaudeProfileId(label, (id) => checkIsBeingRemoved(id) || fs.existsSync(path.join(getProfilesRoot(dataDir), id)));
 }
 
 /**

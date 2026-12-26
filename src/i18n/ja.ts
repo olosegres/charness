@@ -1226,6 +1226,7 @@ export const jaDict: Record<string, string> = {
   'openCodeServer.formNotShownNotice': '{server} がここでは表示できない入力を求めたため、そのリクエストはキャンセルされました。',
   'openCodeServer.conversationMovingNotice': '⏳ 会話を «{name}» に移動しています…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ 会話を «{name}» に移動できませんでした（{reason}）。会話は失われていません。次のメッセージでもう一度試します。',
+  'openCodeServer.stopFailedReason': 'まだ実行中の処理を停止できませんでした',
   'openCodeServer.pickNotMovedNotice': '⚠️ 会話を «{name}» に移動できませんでした（{reason}）。会話は失われていません。/sessions でもう一度選んでください。',
   'toolRequest.header': '{server} からの質問: {title}',
   'toolRequest.linkHeader': '{server} がブラウザでこの操作を完了するよう求めています:',

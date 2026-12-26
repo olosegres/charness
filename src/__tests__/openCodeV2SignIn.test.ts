@@ -15,6 +15,8 @@ import * as path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { OpenCodeV2Adapter, type OpenCodeV2AdapterOptions } from '../openCodeV2/openCodeV2Adapter';
 import { OpenCodeV2Client } from '../openCodeV2/client';
+import { getOpenCodeV2FailureReason } from '../openCodeV2/failureReason';
+import { runWithLocale } from '../i18n';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { getOpenCodeV2SignInAnswer, listOpenCodeV2SignInWays, saveOpenCodeV2ApiKey } from '../openCodeV2/signIn';
@@ -821,7 +823,11 @@ describe('the sign-in of an OpenCode 2 account', () => {
       const restarting = setInterval(() => fake.activeSessionIds.add(restless), 5);
       try {
         const client = new OpenCodeV2Client({ baseUrl: fake.url, password });
-        await assert.rejects(stopOpenCodeV2Conversations(client, () => true, { waitMs: settleMs }), /ses_restless could not be stopped/);
+        await assert.rejects(stopOpenCodeV2Conversations(client, () => true, { waitMs: settleMs }), (error: unknown) => {
+          assert.match(String(error), /ses_restless/, 'the log names it');
+          assert.equal(runWithLocale('ru', () => getOpenCodeV2FailureReason(error)), 'не удалось остановить то, что ещё работает');
+          return true;
+        });
       } finally {
         clearInterval(restarting);
       }

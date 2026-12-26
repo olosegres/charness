@@ -72,6 +72,26 @@ describe('the store of a removed OpenCode 2 account', () => {
     assert.equal(fs.existsSync(aside), false);
   });
 
+  it('a large one goes while the bot does other things', async () => {
+    const folder = path.join(store.data, 'many');
+    fs.mkdirSync(folder);
+    const fileCount = 400;
+    for (let index = 0; index < fileCount; index += 1) fs.writeFileSync(path.join(folder, `${index}`), '');
+    const aside = moveOpenCodeV2StoreAside(dataDirectory, 'work');
+    assert.ok(aside);
+    const movedFolder = path.join(aside, path.relative(store.root, folder));
+    const countLeft = () => (fs.existsSync(movedFolder) ? fs.readdirSync(movedFolder).length : 0);
+    const seen = new Set<number>();
+    const deletion = deleteOpenCodeV2StoreAside(dataDirectory, aside);
+    while (countLeft() > 0) {
+      seen.add(countLeft());
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    await deletion;
+    assert.equal(fs.existsSync(aside), false);
+    assert.ok([...seen].some((left) => left < fileCount), 'it was seen half deleted');
+  });
+
   describe('the full outputs its history points to', () => {
     const [toolOutput, shellOutput] = [path.join('tool-output', 'tool_1'), path.join('shell', 'project-1', 'sh_1.out')];
     const getOutputPath = (root: string, file: string) => path.join(root, 'data', 'opencode', file);

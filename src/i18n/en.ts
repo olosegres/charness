@@ -1274,6 +1274,7 @@ export const enDict: Record<string, string> = {
   'openCodeServer.formNotShownNotice': '{server} asked for input the bot cannot show here, so its request was cancelled.',
   'openCodeServer.conversationMovingNotice': '⏳ Moving the conversation to «{name}»…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ The conversation could not be moved to «{name}» ({reason}). It is not lost: your next message will try again.',
+  'openCodeServer.stopFailedReason': 'what still runs could not be stopped',
   'openCodeServer.pickNotMovedNotice': '⚠️ The conversation could not be moved to «{name}» ({reason}). It is not lost: pick it again in /sessions.',
   'toolRequest.header': '{server} asks: {title}',
   'toolRequest.linkHeader': '{server} asks you to finish this in a browser:',

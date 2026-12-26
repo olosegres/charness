@@ -74,10 +74,10 @@ async function keepOutputs(dataDirectory: string, aside: string): Promise<void> 
 export async function deleteOpenCodeV2StoreAside(dataDirectory: string, aside: string): Promise<void> {
   await stopRecordedOpenCodeV2Server(getOpenCodeV2StoreRecordFile(aside));
   await keepOutputs(dataDirectory, aside);
-  dataDirFs.rmSync(aside, { recursive: true, force: true });
+  await dataDirFs.promises.rm(aside, { recursive: true, force: true });
 }
 
-/** @description At a start of the bot: delete the stores a removal has left. Never throws. */
+/** @description At a start of the bot: delete the stores a removal has left; one that cannot be deleted stays for the next start. Throws when their folder cannot be read. */
 export async function deleteOpenCodeV2StoresLeftAside(dataDirectory: string): Promise<void> {
   const removedRoot = getRemovedStoresRoot(dataDirectory);
   const names = fs.existsSync(removedRoot) ? fs.readdirSync(removedRoot) : [];

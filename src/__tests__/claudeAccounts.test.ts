@@ -83,6 +83,7 @@ let screenDuringRemoval: string | undefined;
 /** The providers whose store-login sign-in the stand-in bot says is under way. */
 const storeSignInsRunning = new Set<string>();
 const openCodeSignIns: Array<{ key: SessionKey; profileId: string }> = [];
+const idsBeingRemoved = new Set<string>();
 /** The named logins the stand-in tracker was told «➕ Add» created, and how often it was asked to release abandoned ones. */
 const notedNewLogins: string[] = [];
 /** The new logins whose sign-in the screen said had started (their method menu shown). */
@@ -213,6 +214,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
         openCodeSignIns.push({ key, profileId: profile.id });
       },
       checkHasOpenCodeOwnStore: () => hasOpenCodeOwnStore,
+      checkIsOpenCodeAccountBeingRemoved: (id) => idsBeingRemoved.has(id),
       checkIsOpenCodeStoreSignInRunning: (provider) => storeSignInsRunning.has(provider),
       noteNewOpenCodeLogin: (profile) => {
         notedNewLogins.push(profile.id);
@@ -1120,12 +1122,15 @@ describe('claudeAccounts: /accounts over its ports', () => {
       assert.ok(!harness.replies.some((reply) => (reply.text ?? '').includes(googleKey)), 'never echoed');
       assert.equal(fs.existsSync(path.join(dataDir, 'opencode-profiles', googleKey.toLowerCase().slice(0, 32))), false, 'never a folder');
       const releasesBefore = abandonedReleases;
+      // An account «Team Router» whose removal is not over: its id is not given yet.
+      idsBeingRemoved.add('team-router');
       await accounts.submitProfileName(harness.key, 'Team Router');
-      assert.deepEqual(openCodeSignIns.at(-1), { key: harness.key, profileId: 'team-router' });
+      idsBeingRemoved.clear();
+      assert.deepEqual(openCodeSignIns.at(-1), { key: harness.key, profileId: 'team-router-2' });
       assert.equal(abandonedReleases, releasesBefore + 2, 'a login an earlier ➕ left unsigned gives its name back before the name is checked, and once the menu step is over the new one is looked at (a sign-in that ended inside it)');
-      assert.equal(notedNewLogins.at(-1), 'team-router', 'the new named login is remembered until its first sign-in signs it in');
-      assert.equal(startedNewLogins.at(-1), 'team-router', 'and told once its method menu is shown: until then it counts as under way');
-      assert.equal(fs.readFileSync(path.join(dataDir, 'opencode-profiles', 'team-router', 'provider'), 'utf8'), 'openrouter');
+      assert.equal(notedNewLogins.at(-1), 'team-router-2', 'the new named login is remembered until its first sign-in signs it in');
+      assert.equal(startedNewLogins.at(-1), 'team-router-2', 'and told once its method menu is shown: until then it counts as under way');
+      assert.equal(fs.readFileSync(path.join(dataDir, 'opencode-profiles', 'team-router-2', 'provider'), 'utf8'), 'openrouter');
       assert.equal(accounts.checkIsAwaitingProfileName(harness.key), false);
     } finally {
       openCodeCatalog = null;

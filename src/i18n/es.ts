@@ -1232,6 +1232,7 @@ export const esDict: Record<string, string> = {
   'openCodeServer.formNotShownNotice': '{server} pidió datos que el bot no puede mostrar aquí, así que su solicitud se canceló.',
   'openCodeServer.conversationMovingNotice': '⏳ Moviendo la conversación a «{name}»…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ No se pudo mover la conversación a «{name}» ({reason}). No se ha perdido: tu próximo mensaje lo intentará de nuevo.',
+  'openCodeServer.stopFailedReason': 'no se pudo detener lo que sigue en marcha',
   'openCodeServer.pickNotMovedNotice': '⚠️ No se pudo mover la conversación a «{name}» ({reason}). No se ha perdido: elígela otra vez en /sessions.',
   'toolRequest.header': '{server} pregunta: {title}',
   'toolRequest.linkHeader': '{server} te pide que termines esto en un navegador:',

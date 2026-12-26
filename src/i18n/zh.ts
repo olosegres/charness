@@ -1226,6 +1226,7 @@ export const zhDict: Record<string, string> = {
   'openCodeServer.formNotShownNotice': '{server} 请求了机器人无法在此显示的输入，因此该请求已取消。',
   'openCodeServer.conversationMovingNotice': '⏳ 正在将对话迁移到 «{name}»…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ 无法将对话迁移到 «{name}»（{reason}）。对话没有丢失：你的下一条消息会再试一次。',
+  'openCodeServer.stopFailedReason': '仍在运行的内容无法停止',
   'openCodeServer.pickNotMovedNotice': '⚠️ 无法将对话迁移到 «{name}»（{reason}）。对话没有丢失：请在 /sessions 中重新选择它。',
   'toolRequest.header': '{server} 询问：{title}',
   'toolRequest.linkHeader': '{server} 请你在浏览器中完成此操作：',

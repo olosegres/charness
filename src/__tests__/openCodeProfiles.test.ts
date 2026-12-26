@@ -262,6 +262,7 @@ test('rename, API-key sign-in and removal of a named login; a removed folder kee
   assert.equal(getOpenCodeProfile(directory, 'team'), undefined);
   assert.deepEqual(listOpenCodeProfiles(directory), []);
   assert.equal(deriveOpenCodeProfileId(directory, 'Team'), 'team-2', 'the removed login\'s folder id is never reused');
+  assert.equal(deriveOpenCodeProfileId(directory, 'Work', (id) => id === 'work'), 'work-2', 'nor the id of one whose removal is not over');
 });
 
 test('OpenCode profile env isolates auth, drops the inherited database override and keeps the config path', (context) => {

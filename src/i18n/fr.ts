@@ -1232,6 +1232,7 @@ export const frDict: Record<string, string> = {
   'openCodeServer.formNotShownNotice': '{server} a demandé une saisie que le bot ne peut pas afficher ici : sa demande a été annulée.',
   'openCodeServer.conversationMovingNotice': '⏳ Déplacement de la conversation vers «{name}»…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ La conversation n’a pas pu être déplacée vers «{name}» ({reason}). Elle n’est pas perdue : votre prochain message réessaiera.',
+  'openCodeServer.stopFailedReason': 'ce qui tourne encore n’a pas pu être arrêté',
   'openCodeServer.pickNotMovedNotice': '⚠️ La conversation n’a pas pu être déplacée vers «{name}» ({reason}). Elle n’est pas perdue : choisissez-la à nouveau dans /sessions.',
   'toolRequest.header': '{server} demande : {title}',
   'toolRequest.linkHeader': '{server} vous demande de terminer ceci dans un navigateur :',

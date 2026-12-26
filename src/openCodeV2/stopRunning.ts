@@ -21,6 +21,14 @@ const stopWaitMs = 10_000;
 const reportArrivalMs = 150;
 const stopPollMs = 50;
 
+/** What runs in the conversations goes on for all the calls to end it. */
+export class OpenCodeV2StopFailedError extends Error {
+  constructor(sessionIds: readonly string[]) {
+    super(`what runs in ${sessionIds.join(', ')} could not be stopped`);
+    this.name = 'OpenCodeV2StopFailedError';
+  }
+}
+
 export interface OpenCodeV2RunningConversation {
   /** The session of the topic, the one with no parent. */
   rootId: string;
@@ -119,7 +127,7 @@ export async function stopOpenCodeV2Conversations(
       quietLooks += 1;
       if (quietLooks < 2) await sleep(reportArrivalMs);
     } else {
-      if (isLate) throw new Error(`what runs in ${running.map(({ rootId }) => rootId).join(', ')} could not be stopped`);
+      if (isLate) throw new OpenCodeV2StopFailedError(running.map(({ rootId }) => rootId));
       quietLooks = 0;
       for (const { rootId } of running) stoppedIds?.add(rootId);
       // To the end of all of them: who asked has to know what is stopped once it failed.

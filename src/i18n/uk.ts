@@ -1237,6 +1237,7 @@ export const ukDict: Record<string, string> = {
   'openCodeServer.formNotShownNotice': '{server} попросив увести дані, які бот не може показати тут, тому запит скасовано.',
   'openCodeServer.conversationMovingNotice': '⏳ Переношу розмову на «{name}»…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ Не вдалося перенести розмову на «{name}» ({reason}). Вона не втрачена: наступне повідомлення спробує ще раз.',
+  'openCodeServer.stopFailedReason': 'не вдалося зупинити те, що ще працює',
   'openCodeServer.pickNotMovedNotice': '⚠️ Не вдалося перенести розмову на «{name}» ({reason}). Вона не втрачена: вибери її ще раз у /sessions.',
   'toolRequest.header': '{server} запитує: {title}',
   'toolRequest.linkHeader': '{server} просить завершити це в браузері:',
