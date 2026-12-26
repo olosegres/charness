@@ -14,7 +14,7 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { ClaudeJsonStreamAdapter, type StreamSession } from '../adapters/claudeJsonStreamAdapter';
-import { clearEffortPref } from '../adapters/claudeCliAdapter';
+import { clearEffortPref, saveEffortPref } from '../adapters/claudeCliAdapter';
 import { defaultEffortLevel, setInstanceDefaultEffortReader } from '../effortLevels';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -105,6 +105,25 @@ describe('claude-json-stream effort: the launch chain and «as in General»', ()
     await adapter.clearEffort(key);
     assert.deepEqual(respawns, []);
     assert.equal(adapter['getLaunchOptions'](key).effort, 'low');
+  });
+
+  it('a pick whose re-spawn fails is taken back, so the next start runs the level from before; a newer pick made meanwhile stays', async () => {
+    setInstanceDefaultEffortReader(() => 'low');
+    const { adapter } = createAdapterWithSession('max');
+    await adapter.setEffort(key, 'max');
+    adapter['respawnWithChange'] = async () => { throw new Error('no claude'); };
+
+    await assert.rejects(adapter.setEffort(key, 'high'), /no claude/);
+    assert.equal(adapter.getOwnEffort(key), 'max');
+    await assert.rejects(adapter.clearEffort(key), /no claude/);
+    assert.equal(adapter.getOwnEffort(key), 'max', '«as in General» did not go through either');
+
+    adapter['respawnWithChange'] = async () => {
+      saveEffortPref(key, 'medium'); // a person picks again while the process is being replaced
+      throw new Error('no claude');
+    };
+    await assert.rejects(adapter.setEffort(key, 'high'), /no claude/);
+    assert.equal(adapter.getOwnEffort(key), 'medium');
   });
 
   it('getEffortState: the live process runs the level it was spawned with while the default moves on; the next start resolves the chain afresh', () => {

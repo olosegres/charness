@@ -16,6 +16,7 @@
  *   → a hand edit of `settings.json` applies to the next start with no restart; an invalid one is one named log
  *     error and the code fallback applies; a General tap over it replaces it
  *   → after a bot restart an adopted session still names the level it runs, and a re-spawn of it keeps its model
+ *   → a pick for which Claude does not start again says so and is not kept; the next message starts the agent as it was
  *
  * Nothing leaves the machine: the Bot API is on loopback and the agent is a fake. Everything the test starts is
  * stopped in `after`.
@@ -31,6 +32,7 @@ import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { fakeClaudeLogFileNames, getFlagValues, getLaunchSessionId, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
 import {
+  breakFakeClaude,
   builtAgentPluginDir,
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -368,6 +370,25 @@ describe('The instance default effort end to end: built charness, fake Bot API',
     assert.notEqual(respawned.pid, picked.pid, 'the adopted process was replaced');
     assert.deepEqual(getFlagValues(respawned.argv, '--effort'), ['max']);
     assert.deepEqual(getFlagValues(respawned.argv, '--model'), ['sonnet'], 'the model the adopted process ran rides the re-spawn');
+  });
+
+  it('a pick for which Claude does not start again is answered with the reason and not kept; the next message starts the agent as it was', async () => {
+    for (const [command, headline] of [
+      ['/effort low', 'The effort was not changed to low: '],
+      ['/model haiku', 'The model was not changed to haiku: '],
+    ] as const) {
+      breakFakeClaude(getLayout());
+      try {
+        const answer = await picker.sendAndAwaitReply(command, headline);
+        assert.match(answer.text, /\nThe agent is stopped now\. Your next message starts it again with the settings from before\.$/);
+      } finally {
+        writeFakeClaudeLauncher(getLayout(), null);
+      }
+      assert.equal(readEffortPicks()[pickerKeyString], 'max', `${command}: the topic's own effort is as it was`);
+      const woken = await askAgentAndReadLaunch(pickerThreadId);
+      assert.deepEqual(getFlagValues(woken.argv, '--effort'), ['max'], command);
+      assert.deepEqual(getFlagValues(woken.argv, '--model'), ['sonnet'], command);
+    }
   });
 
   it('a pick while no agent runs is stored and answered with the notice whole, and the pinned banner follows it — tapped or typed', async () => {

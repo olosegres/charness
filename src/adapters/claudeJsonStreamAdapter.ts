@@ -3026,11 +3026,29 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     if (!checkIsClaudeEffortLevel(level)) {
       return { status: 'refused', reason: t('effort.invalid_level', { level, valid: getClaudeAvailableLevels().join(', ') }) };
     }
+    const levelBefore = this.getEffort(key);
     saveEffortPref(key, level);
     const session = this.sessions.get(keyToString(key));
     if (!session || !this.checkIsLiveForRespawn(session)) return { status: 'stored', notice: t('effort.start_agent_first') };
-    await this.respawnWithChange(session, { model: session.model, effort: level });
+    await this.respawnWithEffortPick(session, level, { picked: level, before: levelBefore });
     return { status: 'applied' };
+  }
+
+  /**
+   * @description Re-spawn for an effort pick that is already on disk. A process that does not come up again ends the pick: the level from
+   * before is put back, so the next start runs what the topic was told it keeps — unless a newer pick has replaced this one meanwhile.
+   */
+  private async respawnWithEffortPick(session: StreamSession, effort: string | null, pick: { picked: string | null; before: string | null }): Promise<void> {
+    const { key } = session;
+    try {
+      await this.respawnWithChange(session, { model: session.model, effort });
+    } catch (e) {
+      if (this.getEffort(key) === pick.picked) {
+        if (pick.before === null) clearEffortPref(key);
+        else saveEffortPref(key, pick.before);
+      }
+      throw e;
+    }
   }
 
   getEffort(key: SessionKey): string | null {
@@ -3054,11 +3072,12 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    * already runs it is left alone, and a stopped conversation reads the default at its next start.
    */
   async clearEffort(key: SessionKey): Promise<void> {
+    const levelBefore = this.getEffort(key);
     clearEffortPref(key);
     const session = this.sessions.get(keyToString(key));
     if (!session || !this.checkIsLiveForRespawn(session)) return;
     const { effort } = this.getLaunchOptions(key);
-    if (session.effort !== effort) await this.respawnWithChange(session, { model: session.model, effort });
+    if (session.effort !== effort) await this.respawnWithEffortPick(session, effort, { picked: null, before: levelBefore });
   }
 
   async getAvailableEffortLevels(_key: SessionKey): Promise<string[]> {

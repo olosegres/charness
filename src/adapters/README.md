@@ -1000,7 +1000,8 @@ Flows: `midTurnAnswerReminderE2e.test.ts` (json-stream, the fake `claude`'s `[mi
   `defaultEffort`, else `medium`) — the same level the json-stream backends launch with (`--effort`, after the
   platform default). `getOwnEffort` is the thread's own pick only (the instance default is never stored as one);
   `clearEffort` drops it and brings a live session to the default (tmux: the `/effort` keystroke; json-stream: a
-  `--resume` re-spawn, only when it runs another level). `getEffortState` says what the display shows: `running` — the
+  `--resume` re-spawn, only when it runs another level). A re-spawn for an effort pick that fails puts the old pick back
+  (`respawnWithEffortPick`) and throws, so what the topic is told and what the next start runs agree. `getEffortState` says what the display shows: `running` — the
   json-stream session's `--effort` or the level the bot last typed into a tmux TUI (`runningEffort`; unknown after an
   adopt) — and `nextStart`. A json-stream adopt reads the surviving process's `--model` and `--effort` back from its
   `wrapper.sh` (`readWrapperScriptLaunchFlags`): the display survives a reload, and a later re-spawn (effort, model,

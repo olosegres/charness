@@ -108,7 +108,7 @@ a phone would cut off the button and returns it as a line for the message (`appe
 
 ## `modelProviders.ts`
 
-`/model` (the provider → models picker), `/effort`, `/connect`, `/disconnect` and the thirteen buttons behind them. The
+`/model` (the provider → models picker), `/effort`, `/connect`, `/disconnect` and the sixteen buttons behind them. The
 module registers in THREE places: `registerProviderCommands` (where `/connect` and `/disconnect` sat),
 `registerModelCommands` (`/model`, `/effort`) and `registerModelCallbacks`; the neighbouring `/claude_mode`
 (`claudeMode.ts`) registers between the first two. On an OpenCode topic the provider level opens with a "Recently used"
@@ -123,6 +123,12 @@ pick only while `awaitingModelSelection` holds the thread, and every numbered pi
 it. A pasted provider key is deleted from the topic as a secret only when it can be a real key; an implausible
 one stays visible and the connect stays armed. The OAuth buttons reach the sign-in driver
 (`../../../agentLogin/`) through the `startOpenCodeOAuthLogin` port.
+
+**A change that breaks off.** A live json-stream Claude starts again for another model or effort, and `setModel` / `setEffort` / `clearEffort`
+throw when it does not come up. Every way to pick (typed, a number, a button, «As in General», General's own agent) answers that with
+`reportBrokenOffChange`: what was not changed, why, and that the next message starts the agent again. A tap gets it as the toast and in the
+topic. The pick is not kept: the model choice is written only after the change, and the adapter puts the old effort back.
+`applyModelSelection` itself still throws: a pick on `/limits` and `/accounts` is answered by `switchTopicByOperator`.
 
 **The sign-in method menu** (`showConnectMethodPicker(key, provider, profile?)`) serves every OpenCode account: `/connect <provider>`
 and the store rows (no `profile`), and a named login (`profile`). Its methods come from the default server's `/provider/auth` (the same

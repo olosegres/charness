@@ -735,6 +735,144 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     }
   });
 
+  describe('a change Claude has to start again for, and it does not start', () => {
+    const startError = 'Failed to start Claude stream session: claude never wrote its pid file';
+    const stoppedNote = 'The agent is stopped now. Your next message starts it again with the settings from before.';
+    const modelNotice = (model: string) => `⚠️ The model was not changed to ${model}: ${startError}\n${stoppedNote}`;
+    const effortNotice = (level: string) => `⚠️ The effort was not changed to ${level}: ${startError}\n${stoppedNote}`;
+
+    /** Run `act` with a live agent in the topic whose process does not come up again, as `replaceSessionProcess` leaves it. */
+    async function withFailingRestart(key: SessionKey, act: () => Promise<void>): Promise<void> {
+      const adapter = getThreadAdapter(key);
+      assert.ok(adapter instanceof ClaudeJsonStreamAdapter);
+      const originalReplace = adapter['replaceSessionProcess'];
+      adapter['sessions'].set(keyToString(key), createStreamSessionFixture({ key, model: 'sonnet', effort: 'xhigh' }));
+      adapter['checkIsLiveForRespawn'] = (session) => session.isActive;
+      adapter['replaceSessionProcess'] = async (session) => {
+        session.isActive = false;
+        throw new Error(startError);
+      };
+      try {
+        await act();
+      } finally {
+        adapter['replaceSessionProcess'] = originalReplace;
+        Reflect.deleteProperty(adapter, 'checkIsLiveForRespawn');
+        adapter['sessions'].delete(keyToString(key));
+      }
+    }
+
+    it('a typed model, a typed number and `/model <n>` are answered with the reason; the topic keeps the model it had', async () => {
+      await harness.state.setClaudeModelChoice(harness.key, 'sonnet');
+      const picks: Array<() => Promise<void>> = [
+        () => harness.runCommand('model', 'opus'),
+        () => harness.runCommand('model', '1'),
+        () => modelProviders.applyNumberedModelPick(harness.key, 1),
+      ];
+      try {
+        for (const pick of picks) {
+          threadModelLists.set(keyString, ['opus']);
+          const bannerUpdatesBefore = harness.pinnedStatusUpdateKeys.length;
+          await withFailingRestart(harness.key, pick);
+          assert.equal(harness.replies.at(-1)?.text, modelNotice('opus'));
+          assert.equal(harness.state.getClaudeModel(harness.key), 'sonnet', 'what did not go through is not kept');
+          assert.equal(modelPicks.at(-1), 'refused', 'a move under way does not count it');
+          assert.ok(harness.pinnedStatusUpdateKeys.length > bannerUpdatesBefore, 'the banner follows: the agent is stopped');
+        }
+      } finally {
+        await harness.state.setClaudeModelChoice(harness.key, null);
+      }
+    });
+
+    it('a tap on a model is answered, and the topic is told: on the picker\'s button and on the older one', async () => {
+      const picker = harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'model picker');
+      for (const callbackData of ['mdl_0_1', 'model_opus']) {
+        const repliesBefore = harness.replies.length;
+        await withFailingRestart(harness.key, () => harness.tapButton(picker, callbackData));
+        assert.match(harness.fakeTelegram.callbackAnswers.at(-1) ?? '', /^⚠️ The model was not changed to opus: /, `${callbackData}: the toast`);
+        assert.deepEqual(harness.replies.slice(repliesBefore).map((reply) => reply.text), [modelNotice('opus')], `${callbackData}: the topic`);
+        assert.equal(harness.state.getClaudeModel(harness.key), null);
+      }
+    });
+
+    it('«As in General» of the model: the topic is told and keeps its own model', async () => {
+      await harness.state.setClaudeModelForAllTopics(harness.generalKey, 'haiku');
+      await harness.state.setClaudeModelChoice(harness.key, 'sonnet');
+      const picker = harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'model picker');
+      try {
+        await withFailingRestart(harness.key, () => harness.tapButton(picker, 'mdsame'));
+        assert.equal(harness.replies.at(-1)?.text, modelNotice('haiku'));
+        assert.equal(harness.state.getClaudeModel(harness.key), 'sonnet');
+      } finally {
+        await harness.state.setClaudeModelChoice(harness.key, null);
+        await harness.state.setClaudeModelForAllTopics(harness.generalKey, null);
+      }
+    });
+
+    it('General\'s own agent: the model for all topics is set, and the answer says that the agent there did not start', async () => {
+      try {
+        await withFailingRestart(harness.generalKey, () => harness.asGeneral(() => harness.runCommand('model', 'opus')));
+        const answer = harness.replies.at(-1)?.text ?? '';
+        assert.match(answer, /^✅ Claude model for all topics: opus\n/);
+        assert.ok(answer.endsWith(`\n⚠️ The agent in General did not start again: ${startError}\nThe next message there starts it on this model.`), answer);
+        assert.equal(harness.state.getTopicDefaults().claudeModel, 'opus');
+      } finally {
+        await harness.state.setClaudeModelForAllTopics(harness.generalKey, null);
+      }
+    });
+
+    it('a typed effort and a tapped one are answered with the reason; the topic keeps the effort it had', async () => {
+      const picker = harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'effort picker');
+      for (const ownLevel of ['xhigh', null]) {
+        if (ownLevel === null) clearEffortPref(harness.key);
+        else saveEffortPref(harness.key, ownLevel);
+        try {
+          await withFailingRestart(harness.key, () => harness.runCommand('effort', 'low'));
+          assert.equal(harness.replies.at(-1)?.text, effortNotice('low'));
+          assert.equal(getThreadAdapter(harness.key).getOwnEffort?.(harness.key), ownLevel, 'what did not go through is not kept');
+
+          const repliesBefore = harness.replies.length;
+          await withFailingRestart(harness.key, () => harness.tapButton(picker, 'effort_low'));
+          assert.match(harness.fakeTelegram.callbackAnswers.at(-1) ?? '', /^⚠️ The effort was not changed to low: /);
+          assert.deepEqual(harness.replies.slice(repliesBefore).map((reply) => reply.text), [effortNotice('low')]);
+          assert.equal(getThreadAdapter(harness.key).getOwnEffort?.(harness.key), ownLevel);
+        } finally {
+          clearEffortPref(harness.key);
+        }
+      }
+    });
+
+    it('«As in General» of the effort: the topic is told and keeps its own effort', async () => {
+      writeSettingsByHand(JSON.stringify({ defaultEffort: 'low' }));
+      saveEffortPref(harness.key, 'xhigh');
+      const picker = harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'effort picker');
+      const repliesBefore = harness.replies.length;
+      try {
+        await withFailingRestart(harness.key, () => harness.tapButton(picker, effortSameCallback));
+        assert.match(harness.fakeTelegram.callbackAnswers.at(-1) ?? '', /^⚠️ The effort was not changed to low: /);
+        assert.deepEqual(harness.replies.slice(repliesBefore).map((reply) => reply.text), [effortNotice('low')]);
+        assert.equal(getThreadAdapter(harness.key).getOwnEffort?.(harness.key), 'xhigh');
+      } finally {
+        clearEffortPref(harness.key);
+        fs.rmSync(settingsPath, { force: true });
+      }
+    });
+
+    it('a change that breaks off with the agent still running does not call it stopped', async () => {
+      const adapter = getThreadAdapter(harness.key);
+      assert.ok(adapter instanceof ClaudeJsonStreamAdapter);
+      adapter['sessions'].set(keyString, createStreamSessionFixture({ key: harness.key, model: 'sonnet' }));
+      const originalSetModel = adapter.setModel;
+      adapter.setModel = async () => { throw new Error('no answer'); };
+      try {
+        await harness.runCommand('model', 'opus');
+        assert.equal(harness.replies.at(-1)?.text, '⚠️ The model was not changed to opus: no answer');
+      } finally {
+        adapter.setModel = originalSetModel;
+        adapter['sessions'].delete(keyString);
+      }
+    });
+  });
+
   it('/effort in a topic names the level in force and where it comes from; a pick is saved for the next session, answered, and the picker follows', async () => {
     clearEffortPref(harness.key);
     await harness.runCommand('effort');

@@ -66,7 +66,7 @@ import { appendLimitsListNote, formatOpenCodeAccountTitle, type OpenCodeAccountT
 import { appendGeneralValueLine, buildSameAsGeneralButton } from '../../../utils/sameAsGeneralButton';
 import { buildButtonKeyboard, buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import { buildModelPageButtons, modelPageSize } from './modelPage';
-import { answerCallbackQuerySafely, createWholeTextAnswerer } from './callbackToast';
+import { answerCallbackQuerySafely, answerCallbackWithFittedText, createWholeTextAnswerer } from './callbackToast';
 import type { BotCore } from './botCore';
 
 export interface PendingProviderConnect {
@@ -501,14 +501,21 @@ interface ModelPickerSource {
   catalog: ModelCatalog;
 }
 
-/** How a model pick ended. `isDeferred`: it is made once the agent's turn is over. */
+/**
+ * How a model pick ended. `isDeferred`: it is made once the agent's turn is over. `isBrokenOff`: it was not made, an error of its own
+ * ended it (Claude did not start again for it), and `message` says so.
+ */
 export interface ModelPickResult {
   isOk: boolean;
   isDeferred: boolean;
+  isBrokenOff?: boolean;
   message: string;
   setModelError: string | null;
   displayLabel: string;
 }
+
+/** How an effort pick ended: what the adapter did with it, or the notice of one an error of its own ended (Claude did not start again for it). */
+type EffortPickOutcome = EffortSetOutcome | { status: 'brokenOff'; notice: string };
 
 /**
  * @description Build the model, effort and provider-credential flows over their ports. It returns what the bot's
@@ -524,18 +531,50 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   const numberedListLogins = new Map<string, string | undefined>();
 
   /**
+   * @description What the topic is told of a change that an internal error ended: `buildHeadline` names what was not changed and why, and
+   * a line more says how the agent runs again when the change left it stopped (a Claude process is started again for a model or an effort).
+   */
+  async function reportBrokenOffChange(key: SessionKey, error: unknown, buildHeadline: (reason: string) => string): Promise<string> {
+    const headline = buildHeadline(error instanceof Error ? error.message : 'unknown error');
+    console.error(`[modelProviders] ${keyToString(key)}: ${headline}`);
+    await updatePinnedStatus(key).catch(() => {});
+    return getThreadAdapter(key).checkIsActive(key) ? headline : `${headline}\n${t('agent.stoppedByChangeNote')}`;
+  }
+
+  /** A tap whose change broke off: the toast is gone in seconds, and the topic keeps why its agent stands still. */
+  async function answerBrokenOffTap(ctx: Context, key: SessionKey, notice: string): Promise<void> {
+    await answerCallbackWithFittedText(ctx, notice);
+    await replyToThread(key, notice);
+  }
+
+  /** The answer to a tap on a model that was not taken. */
+  async function answerRefusedPick(ctx: Context, key: SessionKey, pick: ModelPickResult): Promise<void> {
+    if (pick.isBrokenOff) await answerBrokenOffTap(ctx, key, pick.message);
+    else await answerWithWholeText(ctx, key, t('cb.model_error', { error: pick.setModelError ?? pick.message }));
+  }
+
+  /**
    * @description Wake a sleeping conversation first (L-D4), then set `level` on the agent the topic runs once it is up — read after the
    * wake, which waited in the conversation's queue: a move across backends queued ahead has the topic on the other adapter now (review 24
    * nit 2). An adapter with no effort contract there refuses it.
    */
-  function setEffortOnWokenAgent(key: SessionKey, level: string): Promise<EffortSetOutcome> {
+  function setEffortOnWokenAgent(key: SessionKey, level: string): Promise<EffortPickOutcome> {
     return runPersonPick(key, async () => {
       const wakeNotice = await wakeSleepingSession(key);
       if (wakeNotice) await replyToThread(key, wakeNotice);
       const adapter = getThreadAdapter(key);
       if (!adapter.setEffort) return { status: 'refused', reason: t('effort.unsupported_backend', { label: adapter.label }) };
-      return adapter.setEffort(key, level);
+      try {
+        return await adapter.setEffort(key, level);
+      } catch (e) {
+        const notice = await reportBrokenOffEffort(key, level, e);
+        return { status: 'brokenOff', notice };
+      }
     });
+  }
+
+  function reportBrokenOffEffort(key: SessionKey, level: string, error: unknown): Promise<string> {
+    return reportBrokenOffChange(key, error, (reason) => t('effort.changeFailedNotice', { level, error: reason }));
   }
 
   /**
@@ -604,6 +643,16 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     return { ...decision, isDeferred: false, setModelError, displayLabel };
   }
 
+  /** {@link applyModelSelection} for `/model`: a change that an error of its own ends is an answer too, like one the adapter refuses. */
+  async function applyModelOrReport(key: SessionKey, modelId: string, shown?: { loginId: string | undefined }): Promise<ModelPickResult> {
+    try {
+      return await applyModelSelection(key, modelId, shown);
+    } catch (e) {
+      const message = await reportBrokenOffChange(key, e, (reason) => t('model.changeFailedNotice', { model: modelId, error: reason }));
+      return { ...buildRefusedPick(message, modelId), isBrokenOff: true };
+    }
+  }
+
   // ── the Claude model: a topic's own choice, or General's for all topics ──
 
   function buildRefusedPick(message: string, modelId: string): ModelPickResult {
@@ -635,7 +684,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       const message = appendUnknownClaudeModelLine(await setClaudeModelForAll(key, modelId), modelId);
       return { isOk: true, isDeferred: false, message, setModelError: null, displayLabel: modelId };
     }
-    const result = await applyModelSelection(key, modelId, shown);
+    const result = await applyModelOrReport(key, modelId, shown);
     if (result.isOk && checkIsClaudeBackend(getThreadAdapter(key).name)) {
       await getState().setClaudeModelChoice(key, modelId);
       await updatePinnedStatus(key).catch(() => {});
@@ -652,24 +701,34 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     await getState().setClaudeModelForAllTopics(key, model);
     if (model === null) return t('model.general.claudeDecidesSet');
     const answer = t('model.general.setConfirmation', { model });
-    const isApplied = await applyModelToGeneralAgent(key, model);
-    // Whether a model runs under a name the bot does not know shows only with the agent's next answer.
-    return isApplied && checkIsClaudeModelName(model) ? `${answer}\n${t('model.general.runsNow')}` : answer;
+    const agentLine = await applyModelToGeneralAgent(key, model);
+    return agentLine === null ? answer : `${answer}\n${agentLine}`;
   }
 
-  /** General's own idle agent takes a new model at once, the person being there to see it; a working one is not cut short. */
-  async function applyModelToGeneralAgent(key: SessionKey, model: string): Promise<boolean> {
+  /**
+   * General's own idle agent takes a new model at once, the person being there to see it; a working one is not cut short. The line the
+   * answer says of that agent; `null` when there is nothing to say.
+   */
+  async function applyModelToGeneralAgent(key: SessionKey, model: string): Promise<string | null> {
     const adapter = getThreadAdapter(key);
     // The tmux backend takes it at its next start, as every topic there does.
-    if (!checkIsClaudeBackend(adapter.name) || adapter.name === claudeTmuxAdapterName || !adapter.setModel || !adapter.checkIsActive(key)) return false;
-    if (adapter.checkIsWorking?.(key) ?? adapter.checkIsBusy?.(key) ?? false) return false;
-    const error = await adapter.setModel(key, model);
-    if (error !== null) {
-      console.warn(`[model] ${keyToString(key)}: General's agent did not take ${model}:`, error);
-      return false;
+    if (!checkIsClaudeBackend(adapter.name) || adapter.name === claudeTmuxAdapterName || !adapter.setModel || !adapter.checkIsActive(key)) return null;
+    if (adapter.checkIsWorking?.(key) ?? adapter.checkIsBusy?.(key) ?? false) return null;
+    try {
+      const error = await adapter.setModel(key, model);
+      if (error !== null) {
+        console.warn(`[model] ${keyToString(key)}: General's agent did not take ${model}:`, error);
+        return null;
+      }
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : 'unknown error';
+      console.error(`[model] ${keyToString(key)}: General's agent did not start again on ${model}: ${reason}`);
+      await updatePinnedStatus(key).catch(() => {});
+      return t('model.general.notRestartedNotice', { error: reason });
     }
     await updatePinnedStatus(key).catch(() => {});
-    return true;
+    // Whether a model runs under a name the bot does not know shows only with the agent's next answer.
+    return checkIsClaudeModelName(model) ? t('model.general.runsNow') : null;
   }
 
   /** General's `/model`: the model of all topics, a button per alias and «Claude decides». */
@@ -1419,10 +1478,10 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       // user-facing notice string on any non-success.
       if (args) {
         const outcome = await setEffortOnWokenAgent(key, args);
-        await replyToThread(key, outcome.status === 'applied' ? t('effort.set_success', { level: args }) : outcome.status === 'stored' ? outcome.notice : outcome.reason);
+        await replyToThread(key, outcome.status === 'applied' ? t('effort.set_success', { level: args }) : outcome.status === 'refused' ? outcome.reason : outcome.notice);
         // A pick the adapter stored but could not apply yet (no agent running) is a pick all the same: the banner
-        // follows it. Only a refusal leaves the banner as it was.
-        if (outcome.status !== 'refused') await updatePinnedStatus(key).catch(() => {});
+        // follows it. A refusal leaves the banner as it was, and one that broke off has refreshed it.
+        if (outcome.status === 'applied' || outcome.status === 'stored') await updatePinnedStatus(key).catch(() => {});
         return;
       }
 
@@ -1483,7 +1542,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
 
       const pick = await applyPersonModelPick(key, modelId, source);
       if (!pick.isOk) {
-        await answerWithWholeText(ctx, key, t('cb.model_error', { error: pick.setModelError ?? pick.message }));
+        await answerRefusedPick(ctx, key, pick);
         return;
       }
       await answerTakenPick(ctx, pick);
@@ -1523,11 +1582,22 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
       await answerCallbackQuerySafely(ctx, t('cb.topic_setting_same'));
       const { message } = await runModelPick(key, async () => {
-        await getState().setClaudeModelChoice(key, null);
-        const model = checkIsClaudeBackend(getThreadAdapter(key).name) ? getState().getClaudeModel(key) : null;
-        if (model === null) return { isOk: true, message: null };
+        const model = checkIsClaudeBackend(getThreadAdapter(key).name) ? getState().getTopicDefaults().claudeModel ?? null : null;
+        if (model === null) {
+          await getState().setClaudeModelChoice(key, null);
+          return { isOk: true, message: null };
+        }
         const isRunning = getThreadAdapter(key).checkIsActive(key);
-        return { isOk: true, message: isRunning ? (await applyModelSelection(key, model)).message : t('model.saved_for_next_start', { model }) };
+        let appliedMessage: string | null = null;
+        if (isRunning) {
+          const applied = await applyModelOrReport(key, model);
+          // The topic keeps its own model when the agent did not take General's.
+          if (!applied.isOk) return applied;
+          appliedMessage = applied.message;
+        }
+        await getState().setClaudeModelChoice(key, null);
+        await updatePinnedStatus(key).catch(() => {});
+        return { isOk: true, message: isRunning ? appliedMessage : t('model.saved_for_next_start', { model }) };
       });
       if (message !== null) await replyToThread(key, message);
       const adapter = getThreadAdapter(key);
@@ -1589,7 +1659,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
 
       const pick = await applyPersonModelPick(key, modelId, source);
       if (!pick.isOk) {
-        await answerWithWholeText(ctx, key, t('cb.model_error', { error: pick.setModelError ?? pick.message }));
+        await answerRefusedPick(ctx, key, pick);
         return;
       }
       await answerTakenPick(ctx, pick);
@@ -1670,7 +1740,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       }
       const pick = await applyPersonModelPick(key, modelId);
       if (!pick.isOk) {
-        await answerWithWholeText(ctx, key, t('cb.model_error', { error: pick.setModelError ?? pick.message }));
+        await answerRefusedPick(ctx, key, pick);
         return;
       }
       await answerTakenPick(ctx, pick);
@@ -1714,6 +1784,10 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         await answerWithWholeText(ctx, key, t('cb.effort_error', { error: outcome.reason }));
         return;
       }
+      if (outcome.status === 'brokenOff') {
+        await answerBrokenOffTap(ctx, key, outcome.notice);
+        return;
+      }
       if (outcome.status === 'stored') {
         // Made, but no agent is running to apply it: what follows a pick follows this one too — only the toast carries
         // the notice (whole) instead of "set".
@@ -1736,7 +1810,14 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         await ctx.answerCbQuery(t('cb.not_supported', { label: adapter.label }));
         return;
       }
-      await adapter.clearEffort(key);
+      try {
+        await adapter.clearEffort(key);
+      } catch (e) {
+        const levels = await listTopicEffortLevels(key, adapter);
+        const notice = await reportBrokenOffEffort(key, getTopicEffortAmongLevels(key, adapter, levels).instanceDefault, e);
+        await answerBrokenOffTap(ctx, key, notice);
+        return;
+      }
       const { inForce: level } = getTopicEffortAmongLevels(key, adapter, await listTopicEffortLevels(key, adapter));
       await answerCallbackQuerySafely(ctx, t('cb.effort_same', { level }));
       await replyToThread(key, t('effort.sameAsGeneralConfirmation', { level }));
