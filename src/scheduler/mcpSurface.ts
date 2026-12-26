@@ -11,6 +11,7 @@ import {
   type RequestId,
 } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { longestShutdownMs } from '../shutdown';
 import type { StateStore } from '../state';
 import { openCodeAdapterName } from '../adapters/adapterNames';
 import { appendLimitNote } from '../limitNotes/noteText';
@@ -147,11 +148,11 @@ export const legacySchedulerMcpClientIdHeader = 'x-telegramcode-mcp-client-id';
  * launched before (it keeps the MCP address of its launch), and the holder may
  * let go soon: the previous process still exiting, or a short connection of
  * another process that was handed the port as its local one while the bot was
- * down. Together they span the shutdown watchdog's bound (`DEFAULT_WATCHDOG_MS`),
- * the longest the previous generation can take to exit.
+ * down. Together they span the longest stop of the previous process
+ * ({@link longestShutdownMs}).
  */
-export const schedulerMcpBindRetryCount = 20;
 export const schedulerMcpBindRetryDelayMs = 500;
+export const schedulerMcpBindRetryCount = Math.ceil(longestShutdownMs / schedulerMcpBindRetryDelayMs);
 /**
  * How long a bot shutdown lets the agents' tool calls already running finish before it cuts them. The shutdown's output flush,
  * which runs alongside, first puts the send gate into its drain mode (`enterShutdownDrain`: every send granted at once), so an

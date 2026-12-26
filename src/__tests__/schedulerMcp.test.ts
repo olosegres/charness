@@ -36,6 +36,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { CallToolResultSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { StateStore } from '../state';
 import { keyToString } from '../sessionKey';
+import { DEFAULT_WATCHDOG_MS, watchdogSaveMaxMs } from '../shutdown';
 import { getAbortError } from '../utils';
 import {
   buildSchedulerMcpToken,
@@ -54,6 +55,8 @@ import {
   defaultSchedulerMcpPort,
   createSchedulerMcpCancellationLifecycle,
   legacySchedulerMcpClientIdHeader,
+  schedulerMcpBindRetryCount,
+  schedulerMcpBindRetryDelayMs,
   schedulerMcpClientIdHeader,
   schedulerMcpPendingCancellationMax,
   schedulerMcpPendingCancellationTtlMs,
@@ -425,6 +428,11 @@ describe('createSchedulerMcpServer port binding', () => {
       portBindRetry,
     };
   }
+
+  it('waits for a port as long as the longest stop of the bot before, which may still hold it', () => {
+    const waitMs = schedulerMcpBindRetryCount * schedulerMcpBindRetryDelayMs;
+    assert.ok(waitMs >= DEFAULT_WATCHDOG_MS + watchdogSaveMaxMs, `waits ${waitMs} ms`);
+  });
 
   it('retries a port that is in use a bounded number of times, then falls back to an ephemeral one and says what that costs', { timeout: testTimeoutMs }, async () => {
     const holder = await holdPort(0);

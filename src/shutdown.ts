@@ -48,9 +48,12 @@ export const DEFAULT_WATCHDOG_MS = 10000;
 
 /**
  * @description Upper bound (ms) on the one save a fired watchdog still makes: what {@link ShutdownDeps.noteLostInput} takes down is in this
- * process only, and the steps ahead of it may take the whole window. The lock wait of the next process counts it in.
+ * process only, and the steps ahead of it may take the whole window.
  */
 export const watchdogSaveMaxMs = 1000;
+
+/** @description The longest a stop of the bot takes, lock and ports held: the next process waits it out. */
+export const longestShutdownMs = DEFAULT_WATCHDOG_MS + watchdogSaveMaxMs;
 
 export interface ShutdownDeps {
   /** Name of the triggering signal (`SIGINT` / `SIGTERM` / etc.), for logs. */

@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import * as crypto from 'crypto';
-import { DEFAULT_WATCHDOG_MS, watchdogSaveMaxMs } from './shutdown';
+import { longestShutdownMs } from './shutdown';
 import { hotSupervisorPidEnvName, resolveDefaultDataDir } from './legacyNames';
 import { getConfigDirectory } from './configDirectory';
 import { checkIsStampOfThisBoot, getProcessStartStamp } from './processIdentity';
@@ -535,15 +535,14 @@ export function tryAcquireLock(): AcquireResult {
 
 /**
  * @description Default same-token handoff wait: the predecessor's graceful
- * shutdown is bounded by its watchdog ({@link DEFAULT_WATCHDOG_MS} — which now
- * covers the bounded output flush — and the last save a fired one makes,
- * {@link watchdogSaveMaxMs}), so the incoming process must out-wait that
- * WHOLE window plus margin. Undersizing this re-creates the live 2026-07-05
+ * shutdown is bounded by its watchdog, the bounded output flush included, and
+ * the last save a fired one makes ({@link longestShutdownMs}), so the incoming
+ * process must out-wait that WHOLE window plus margin. Undersizing this re-creates the live 2026-07-05
  * outage: nodemon spawns the replacement while the old process is still
  * flushing, the lock wait expires, the replacement exits "already running",
  * and nodemon then idles until the next file change — bot down.
  */
-export const lockHandoffMaxWaitMs = DEFAULT_WATCHDOG_MS + watchdogSaveMaxMs + 2000;
+export const lockHandoffMaxWaitMs = longestShutdownMs + 2000;
 
 /** How often a wait for a holder to release reads the lock again. */
 const lockRetryIntervalMs = 100;

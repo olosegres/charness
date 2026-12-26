@@ -127,7 +127,7 @@ the scheduler's would owe an answer nobody asked for.
 - Stateless streamable HTTP on loopback. The port is OS-ephemeral but PERSISTED in `state.json`
   (`schedulerMcpPort`) and reused so injected URLs stay valid across restarts; `SCHEDULER_MCP_PORT` pins it
   and wins. A port in use at a start is retried (`schedulerMcpBindRetryCount` × `schedulerMcpBindRetryDelayMs`,
-  the shutdown watchdog's bound: the previous process may still be exiting) before the ONE fallback to an
+  together the longest stop of the bot, `longestShutdownMs`: the previous process may still be exiting) before the ONE fallback to an
   ephemeral port. The fallback is logged as an error because a Claude session launched earlier keeps the
   address of its launch and loses the bot's tools until it is restarted (the heal reconnects to that same
   address, it cannot move a session). If the bind fails the bot still boots with injection inert — sessions
