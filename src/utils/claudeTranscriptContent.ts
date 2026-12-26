@@ -9,6 +9,7 @@
 import * as fs from 'fs';
 import * as readline from 'readline';
 import { dataDirFs } from '../dataDirFs';
+import { walkFileLinesBackwards } from './fileLines';
 
 /**
  * The entry types that make a transcript a conversation. Measured against CLI 2.1.302: `--resume` runs on a transcript
@@ -90,27 +91,20 @@ function readCostStateTotalUsd(line: string, sessionId: string): number | null {
   }
 }
 
+const costStateKey = Buffer.from('"cost-state"');
+
 /**
  * @description The running cost a `--resume` of `sessionId` starts from: the CLI keeps a conversation's
  * `total_cost_usd` in a `cost-state` entry it writes into the transcript when its process EXITS (CLI 2.1.304, last one
  * wins) and restores it on resume — `0` when the transcript holds none (the CLI then counts from zero). A process that
  * died without its exit flush leaves the older entry, which is what the next one restores. `null` when the file cannot
- * be read: the start is unknown. Streams the file; only the lines that name the entry are parsed.
+ * be read: the start is unknown. Reads the file from its end up to that entry; only the lines that name one are parsed.
  */
 export async function readClaudeTranscriptRestoredCostUsd(transcriptPath: string, sessionId: string): Promise<number | null> {
-  const stream = fs.createReadStream(transcriptPath, { encoding: 'utf8' });
-  const lines = readline.createInterface({ input: stream, crlfDelay: Infinity });
-  let restoredUsd = 0;
-  try {
-    for await (const line of lines) {
-      if (!line.includes('"cost-state"')) continue;
-      restoredUsd = readCostStateTotalUsd(line, sessionId) ?? restoredUsd;
-    }
-    return restoredUsd;
-  } catch {
-    return null;
-  } finally {
-    lines.close();
-    stream.destroy();
-  }
+  let restoredUsd: number | null = null;
+  const size = await walkFileLinesBackwards(transcriptPath, (lineBytes) => {
+    if (lineBytes.indexOf(costStateKey) >= 0) restoredUsd = readCostStateTotalUsd(lineBytes.toString('utf8'), sessionId);
+    return restoredUsd !== null;
+  });
+  return size === null ? null : restoredUsd ?? 0;
 }

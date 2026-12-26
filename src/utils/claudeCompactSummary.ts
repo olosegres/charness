@@ -4,49 +4,40 @@
  * `getSessionCompactionSummary` (the context bridge), so it lives apart from the adapters, one of which imports the other.
  */
 
-import * as fs from 'fs';
 import { checkIsRecord } from './checkIsRecord';
+import { walkFileLinesBackwardsSync } from './fileLines';
 
 /**
  * The key a line must carry to be a compaction summary. Checked on the raw line BEFORE `JSON.parse`: a transcript can be
  * a hundred megabytes, almost none of it a summary, and parsing every line blocks the bot's event loop for seconds.
  */
-const compactSummaryKey = '"isCompactSummary"';
+const compactSummaryKey = Buffer.from('"isCompactSummary"');
+
+/** The summary a transcript line holds, or `null` when it is no summary, an empty one, or torn. */
+function getCompactSummary(line: string): string | null {
+  let entry: unknown;
+  try { entry = JSON.parse(line.trim()); } catch { return null; }
+  if (!checkIsRecord(entry) || entry.isCompactSummary !== true) return null;
+  const content = checkIsRecord(entry.message) ? entry.message.content : null;
+  if (typeof content === 'string') return content.trim() ? content : null;
+  if (!Array.isArray(content)) return null;
+  const text = content.map((block) => (checkIsRecord(block) && block.type === 'text' && typeof block.text === 'string' ? block.text : '')).join('');
+  return text.trim() ? text : null;
+}
 
 /**
  * @description Extract the newest compaction summary from a Claude on-disk
  * transcript: the last JSONL line with `isCompactSummary === true`, whose
  * `message.content` (a string, or `{type:'text'}` blocks) holds the summary the
  * `/compact` turn produced. Returns `null` for an unreadable file or when no
- * summary line is present. Reads the whole file, but parses only the lines that
- * carry the summary flag's key.
+ * summary line is present. Reads the file from its end, so only as far back as
+ * the last compaction, and parses only the lines that carry the summary flag's key.
  */
 export function readLatestCompactSummaryFromTranscript(filePath: string): string | null {
-  let raw: string;
-  try {
-    raw = fs.readFileSync(filePath, 'utf8');
-  } catch {
-    return null;
-  }
   let summary: string | null = null;
-  for (const line of raw.split('\n')) {
-    if (!line.includes(compactSummaryKey)) continue;
-    let obj: unknown;
-    try { obj = JSON.parse(line.trim()); } catch { continue; }
-    if (!checkIsRecord(obj) || obj.isCompactSummary !== true) continue;
-    const message = checkIsRecord(obj.message) ? obj.message : null;
-    const content = message?.content;
-    if (typeof content === 'string' && content.trim()) {
-      summary = content;
-    } else if (Array.isArray(content)) {
-      const chunks: string[] = [];
-      for (const block of content) {
-        if (checkIsRecord(block) && block.type === 'text' && typeof block.text === 'string') {
-          chunks.push(block.text);
-        }
-      }
-      if (chunks.join('').trim()) summary = chunks.join('');
-    }
-  }
+  walkFileLinesBackwardsSync(filePath, (lineBytes) => {
+    if (lineBytes.indexOf(compactSummaryKey) >= 0) summary = getCompactSummary(lineBytes.toString('utf8'));
+    return summary !== null;
+  });
   return summary;
 }

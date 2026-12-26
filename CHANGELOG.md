@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**A very long Claude conversation again gets its reminder of what was said last after a bot restart.** Once a conversation's file had grown past half a gigabyte the bot could not read it at all: no reminder at any restart, no last messages when you resumed it, no summary for the agent that took over from it, and it was missing from `/sessions`. Now the bot reads only as much of the file as it needs, from its end, so all of these work at any size, and waking up a long conversation is quicker.
+
 **The key of an account you signed out of or removed no longer stays on the disk in a forgotten copy.** When the bot was killed while it saved an API key, a server's password or its own settings, the half-finished copy stayed in the account's folder for good, and signing out did not touch it. Now the bot removes such copies when it starts, also those older versions left: from the folders of the Claude and OpenCode accounts, from its config folder, from the folder of the paired machines and, for its own one file there, from `~/.claude`.
 
 **The Claude Code mode you pick with `/claude_mode` in General is now the mode of every topic.** Before, each topic had to be switched one by one. Now every topic without a mode of its own takes General's from its next start or wake-up, with the same conversation; a running agent is not restarted. A mode you picked in a topic stays, and «As in General» gives the topic back. `/claude_mode` in General used to change General only.

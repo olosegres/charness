@@ -47,6 +47,7 @@ import { threadContextPreambleHeader } from '../threadContextPreamble';
 import { getSessionTitleCandidate } from '../utils/claudeSessionTitle';
 import { checkIsCliWrittenUserEntry, getClaudeUserEntryDisplayText } from '../utils/claudeUserEntry';
 import { readLatestCompactSummaryFromTranscript } from '../utils/claudeCompactSummary';
+import { walkFileLinesBackwardsSync, walkFileLinesSync } from '../utils/fileLines';
 import { getClaudeBinary } from '../utils/resolveBinary';
 import { claudeLoginPastePromptRe } from '../utils/claudeAuthLogin';
 import { claudeConfigDirVariableName, parseClaudeConfigDirFromCommand } from '../utils/claudeProfiles';
@@ -2140,16 +2141,45 @@ interface ParsedTranscript {
   firstTimestamp: string | null;
 }
 
+const summaryKeys = [Buffer.from('"summary"'), Buffer.from('"leafUuid"')];
+const uuidKey = Buffer.from('"uuid"');
+
+/** One transcript line as a record; `null` for a torn line or anything else. */
+function parseTranscriptEntry(lineBytes: Buffer): Record<string, unknown> | null {
+  try {
+    const entry: unknown = JSON.parse(lineBytes.toString('utf8').trim());
+    return checkIsRecord(entry) ? entry : null;
+  } catch {
+    return null; // tolerate a half-written trailing line
+  }
+}
+
+/** The first of `summaryByLeaf` whose message is in the file. */
+function findTranscriptSummaryTitle(filePath: string, summaryByLeaf: ReadonlyMap<string, string>): string | null {
+  const [firstLeaf] = summaryByLeaf.keys();
+  const leavesInFile = new Set<string>();
+  walkFileLinesSync(filePath, (lineBytes) => {
+    const uuid = lineBytes.indexOf(uuidKey) < 0 ? null : parseTranscriptEntry(lineBytes)?.uuid;
+    if (typeof uuid === 'string' && summaryByLeaf.has(uuid)) leavesInFile.add(uuid);
+    return leavesInFile.has(firstLeaf);
+  });
+  for (const [leafUuid, summary] of summaryByLeaf) if (leavesInFile.has(leafUuid)) return summary;
+  return null;
+}
+
 /**
- * @description Stream-parse a single Claude `.jsonl` transcript, pulling out
- * just the fields we need to render and gate a resumable session. Reads the
- * whole file synchronously (the caller already bounded the count to
- * {@link sessionsParseLimit}) and tolerates malformed lines.
+ * @description Parse a single Claude `.jsonl` transcript, pulling out just the
+ * fields we need to render and gate a resumable session. Walks the file
+ * synchronously (the caller already bounded the count to
+ * {@link sessionsParseLimit}) and tolerates malformed lines. The fields are in
+ * the first lines; the rest of the file is only searched for the key of a
+ * `summary` entry, nothing of it is decoded.
  *
  * A `.jsonl` can carry many `summary` entries (one per branch ever summarised
  * in this project file). The one describing THIS conversation is the summary
  * whose `leafUuid` points at a message `uuid` that lives in this file, so we
- * collect message uuids + all (leafUuid → summary) pairs, then match.
+ * collect all (leafUuid → summary) pairs, then look for those messages — only
+ * an older Claude's file has any.
  */
 function parseClaudeTranscript(filePath: string): ParsedTranscript {
   const result: ParsedTranscript = {
@@ -2158,29 +2188,12 @@ function parseClaudeTranscript(filePath: string): ParsedTranscript {
     firstMeaningfulPrompt: null,
     firstTimestamp: null,
   };
-  let raw: string;
-  try {
-    raw = fs.readFileSync(filePath, 'utf-8');
-  } catch (e) {
-    console.warn(`[Claude] failed to read transcript ${filePath}:`, e instanceof Error ? e.message : e);
-    return result;
-  }
-
-  const messageUuids = new Set<string>();
   const summaryByLeaf = new Map<string, string>();
-
-  for (const line of raw.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    let entry: unknown;
-    try {
-      entry = JSON.parse(trimmed);
-    } catch {
-      continue; // tolerate a half-written trailing line
-    }
-    if (!checkIsRecord(entry)) continue;
-
-    if (typeof entry.uuid === 'string') messageUuids.add(entry.uuid);
+  const size = walkFileLinesSync(filePath, (lineBytes) => {
+    const isStartKnown = result.recordedCwd !== null && result.firstTimestamp !== null && result.firstMeaningfulPrompt !== null;
+    if (isStartKnown && !summaryKeys.every((summaryKey) => lineBytes.indexOf(summaryKey) >= 0)) return false;
+    const entry = parseTranscriptEntry(lineBytes);
+    if (entry === null) return false;
 
     if (entry.type === 'summary' && typeof entry.summary === 'string' && typeof entry.leafUuid === 'string') {
       summaryByLeaf.set(entry.leafUuid, entry.summary);
@@ -2198,14 +2211,10 @@ function parseClaudeTranscript(filePath: string): ParsedTranscript {
         if (candidate) result.firstMeaningfulPrompt = candidate;
       }
     }
-  }
-
-  for (const [leafUuid, summary] of summaryByLeaf) {
-    if (messageUuids.has(leafUuid)) {
-      result.summaryTitle = summary;
-      break;
-    }
-  }
+    return false;
+  });
+  if (size === null) console.warn(`[Claude] failed to read transcript ${filePath}`);
+  if (summaryByLeaf.size > 0) result.summaryTitle = findTranscriptSummaryTitle(filePath, summaryByLeaf);
   return result;
 }
 
@@ -2271,16 +2280,9 @@ function extractAssistantText(message: unknown): string | null {
  * throws — a torn / half-written line (offset landing mid-record) fails
  * `JSON.parse` and yields `null`.
  */
-function parseClaudeTurnLine(line: string): RecentTurn | null {
-  const trimmed = line.trim();
-  if (!trimmed) return null;
-  let entry: unknown;
-  try {
-    entry = JSON.parse(trimmed);
-  } catch {
-    return null; // tolerate a half-written / torn line
-  }
-  if (!checkIsRecord(entry)) return null;
+function parseClaudeTurnLine(lineBytes: Buffer): RecentTurn | null {
+  const entry = parseTranscriptEntry(lineBytes);
+  if (entry === null) return null;
   if (entry.type === 'user') {
     if (checkIsCliWrittenUserEntry(entry)) return null;
     const rawText = extractUserText(entry.message);
@@ -2300,81 +2302,57 @@ function parseClaudeTurnLine(line: string): RecentTurn | null {
  * transcript, for the resume context block.
  *
  * Exported and pure (filesystem-only) so it is unit-testable against a temp
- * `.jsonl`. Streams the whole file via {@link parseClaudeTurnLine}, keeping only
- * the last `limit` in a rolling window so a huge transcript stays cheap.
+ * `.jsonl`. Reads the file from its end via {@link parseClaudeTurnLine}, only as
+ * far back as those turns, so a huge transcript costs no more than a small one.
  * Tolerates a half-written trailing line; a missing/unreadable file → `[]`.
  */
 export function readRecentClaudeTurns(filePath: string, limit: number): RecentTurn[] {
-  let raw: string;
-  try {
-    raw = fs.readFileSync(filePath, 'utf-8');
-  } catch {
-    return []; // transcript not on disk (unknown UUID / pruned) → no context
-  }
-
-  const turns: RecentTurn[] = [];
-  for (const line of raw.split('\n')) {
-    const turn = parseClaudeTurnLine(line);
-    if (turn) turns.push(turn);
-    // Bound the window: drop the oldest once we exceed `limit` so a long
-    // transcript never accumulates more than `limit` turns in memory.
-    if (turns.length > limit) turns.shift();
-  }
-  return turns;
+  return readClaudeReattachTranscript(filePath, null, limit).turns;
 }
 
+/** What an entry the agent wrote names itself: checked on the raw line, so that a tool's output is not decoded for nothing. */
+const assistantKey = Buffer.from('"assistant"');
+
 /**
- * @description Combined transcript read for the silent-reattach recap: ONE
- * `fs.readFileSync` yields BOTH the missed-message count and the recap turn
- * body, so the transcript is not read twice.
+ * @description Combined transcript read for the silent-reattach recap: ONE walk
+ * from the end of the file yields BOTH the missed-message count and the recap
+ * turn body. It goes back to the watermark or to the oldest turn of the body,
+ * whichever is older, and holds one line at a time: the file has no size limit.
  *
  * - `missedCount` — renderable `type:'assistant'` turns appended AFTER byte
- *   `offset` (the seen-watermark = transcript size at the last turn end), counted
- *   over the `[offset, EOF)` byte tail. A torn leading line (offset mid-record)
- *   fails to parse and is skipped. `offset >= size` → `0` (nothing appended /
- *   transcript truncated or rewritten smaller).
+ *   `offset` (the seen-watermark = transcript size at the last turn end): the
+ *   lines that start in `[offset, EOF)`; one the offset cuts was seen. `offset >= size` → `0`
+ *   (nothing appended / transcript truncated or rewritten smaller), as with
+ *   `null`: the watermark is not known.
  * - `turns` — the last `limit` renderable turns of the WHOLE session (NOT just
  *   the missed region), identical to {@link readRecentClaudeTurns}.
- * - `headOffset` — the transcript's CURRENT byte size (`buffer.length`), i.e.
+ * - `headOffset` — the transcript's CURRENT byte size, i.e.
  *   the watermark value meaning "everything currently on disk is accounted for".
  *   The reattach recap advances the persisted watermark to it for idempotency.
  *   Absent on an unreadable file (head unknown → the caller omits the watermark).
  *
- * Exported and pure (filesystem-only) so it is unit-testable. `fs.readFileSync`
- * reads the whole file in one call (it handles short reads internally), so a
- * large `[offset, EOF)` tail never loses its last lines to a partial `read` —
- * the silent undercount a manual `Buffer.alloc` + `fs.readSync` would hit on
- * exactly the long-downtime case this feature targets. A missing/unreadable
+ * Exported and pure (filesystem-only) so it is unit-testable. A missing/unreadable
  * file → `{ missedCount: 0, turns: [] }` (no `headOffset`).
  */
 export function readClaudeReattachTranscript(
   filePath: string,
-  offset: number,
+  offset: number | null,
   limit: number,
 ): { missedCount: number; turns: RecentTurn[]; headOffset?: number } {
-  let buffer: Buffer;
-  try {
-    buffer = fs.readFileSync(filePath);
-  } catch {
-    return { missedCount: 0, turns: [] }; // transcript not on disk → nothing to recap
-  }
-
-  // Recap body: last `limit` renderable turns of the WHOLE session.
-  const turns: RecentTurn[] = [];
-  for (const line of buffer.toString('utf-8').split('\n')) {
-    const turn = parseClaudeTurnLine(line);
-    if (turn) turns.push(turn);
-    if (turns.length > limit) turns.shift();
-  }
-
-  // Missed count: renderable assistant turns in the [offset, EOF) byte tail.
-  const start = Math.min(Math.max(0, offset), buffer.length);
+  const newestFirst: RecentTurn[] = [];
   let missedCount = 0;
-  for (const line of buffer.subarray(start).toString('utf-8').split('\n')) {
-    const turn = parseClaudeTurnLine(line);
-    if (turn?.role === 'assistant') missedCount += 1;
-  }
-  return { missedCount, turns, headOffset: buffer.length };
+  const size = walkFileLinesBackwardsSync(filePath, (lineBytes, lineStart) => {
+    const isMissedRegion = offset !== null && lineStart >= offset;
+    const isTurnWanted = newestFirst.length < limit;
+    if (!isMissedRegion && !isTurnWanted) return true;
+    if (!isTurnWanted && lineBytes.indexOf(assistantKey) < 0) return false;
+    const turn = parseClaudeTurnLine(lineBytes);
+    if (turn && isTurnWanted) newestFirst.push(turn);
+    if (turn?.role === 'assistant' && isMissedRegion) missedCount += 1;
+    return false;
+  });
+  if (size === null) return { missedCount: 0, turns: [] }; // transcript not on disk → nothing to recap
+  return { missedCount, turns: newestFirst.reverse(), headOffset: size };
 }
 
 /**
@@ -4108,14 +4086,14 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
     const offset = watermark?.claudeTranscriptOffset;
     const isWatermarkKnown = typeof offset === 'number' && watermark?.sessionId === sessionId;
     // ONE read serves both the count and the body. When the watermark is unknown
-    // we still want the turn body, so read from 0 and drop the count below.
-    const { missedCount, turns, headOffset } = readClaudeReattachTranscript(filePath, offset ?? 0, resumeContextTurnLimit);
+    // we still want the turn body.
+    const { missedCount, turns, headOffset } = readClaudeReattachTranscript(filePath, isWatermarkKnown ? offset : null, resumeContextTurnLimit);
     const isActive = this.checkIsBusy(key);
     // Head watermark = the transcript's current size, scoped to THIS session.
     // Omitted when the file was unreadable (head unknown → no idempotent advance).
     const headWatermark: SeenWatermark | undefined =
       headOffset === undefined ? undefined : { sessionId, claudeTranscriptOffset: headOffset };
-    return { missedCount: isWatermarkKnown ? missedCount : 0, turns, isWatermarkKnown, isActive, headWatermark };
+    return { missedCount, turns, isWatermarkKnown, isActive, headWatermark };
   }
 
   /**

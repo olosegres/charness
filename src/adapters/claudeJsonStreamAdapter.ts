@@ -2949,10 +2949,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     const filePath = getClaudeTranscriptPath(workDir, sessionId);
     const offset = watermark?.claudeTranscriptOffset;
     const isWatermarkKnown = typeof offset === 'number' && watermark?.sessionId === sessionId;
-    const { missedCount, turns, headOffset } = readClaudeReattachTranscript(filePath, offset ?? 0, resumeContextTurnLimit);
+    const { missedCount, turns, headOffset } = readClaudeReattachTranscript(filePath, isWatermarkKnown ? offset : null, resumeContextTurnLimit);
     const headWatermark: SeenWatermark | undefined =
       headOffset === undefined ? undefined : { sessionId, claudeTranscriptOffset: headOffset };
-    return { missedCount: isWatermarkKnown ? missedCount : 0, turns, isWatermarkKnown, isActive: this.checkIsBusy(key), headWatermark };
+    return { missedCount, turns, isWatermarkKnown, isActive: this.checkIsBusy(key), headWatermark };
   }
 
   // ─────────────────────────────────────────────────────────────────────────
