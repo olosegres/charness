@@ -8,7 +8,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkIsTelegramFailureRetryable, getFailedSendOutcome } from '../connectors/telegram/telegramFailureRetry';
+import { checkIsTelegramFailureRetryable, getFailedEditOutcome, getFailedSendOutcome } from '../connectors/telegram/telegramFailureRetry';
 import { RateLimitedError } from '../rateLimiter';
 
 function createBotApiError(code: number, description: string): unknown {
@@ -35,6 +35,17 @@ describe('getFailedSendOutcome', () => {
   it('a connection that broke once the request could be on its way says that the message may have landed', () => {
     const reset = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
     assert.deepEqual(getFailedSendOutcome(reset), { kind: 'failed', isRetryable: true, isPossiblyLanded: true, reason: 'read ECONNRESET' });
+  });
+});
+
+describe('getFailedEditOutcome', () => {
+  it('Telegram asks to wait, or cannot be reached: the edit may pass later; a message that is gone or cannot be edited never takes it (TGC-146)', () => {
+    assert.equal(getFailedEditOutcome(new RateLimitedError(-1001111111111, 5_000)), 'failedForNow');
+    assert.equal(getFailedEditOutcome(createBotApiError(502, 'Bad Gateway')), 'failedForNow');
+    assert.equal(getFailedEditOutcome(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })), 'failedForNow');
+    assert.equal(getFailedEditOutcome(createBotApiError(400, 'Bad Request: message to edit not found')), 'gone');
+    assert.equal(getFailedEditOutcome(createBotApiError(400, "Bad Request: message can't be edited")), 'failed');
+    assert.equal(getFailedEditOutcome(new TypeError('x is not a function')), 'failed');
   });
 });
 

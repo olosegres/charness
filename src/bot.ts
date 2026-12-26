@@ -319,7 +319,7 @@ import { addPendingOutput, addWholeOutput, checkHasPendingOutput, getNewestPendi
 import { createShownAnswers, type LandedText } from './utils/shownAnswers';
 import { listShownAnswerTopics, loadShownAnswer, saveShownAnswer, type BotVersions } from './utils/shownAnswerMarks';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
-import { checkIsTelegramFailureRetryable, getFailedSendOutcome, getSendFailureReason } from './connectors/telegram/telegramFailureRetry';
+import { checkIsTelegramFailureRetryable, getFailedEditOutcome, getFailedSendOutcome, getSendFailureReason } from './connectors/telegram/telegramFailureRetry';
 import { callTelegramAtBoot, type BootTelegramCallDeps } from './connectors/telegram/bootTelegramCall';
 import { releasePinnedNoticeSlot, surfacePinnedNotice, type PinnedNoticePorts, type PinnedNoticeSlots } from './connectors/telegram/pinnedNoticeSlot';
 import { glueBacklogFrames } from './connectors/telegram/outputBacklogGlue';
@@ -5282,7 +5282,8 @@ async function editThreadMessageDetailed(
 
 /**
  * @description {@link editThreadMessageDetailed}, plus `unknown`: the Bot API did not answer within the send queue's deadline, the
- * edit may or may not be applied. The output flush reads it through `sendOutputChunks`, which counts it as made.
+ * edit may or may not be applied; and `failedForNow`: it may be applied later. The output flush reads it through `sendOutputChunks`, which
+ * counts the first as made and leaves the words of the second for later.
  */
 async function editThreadMessageWithOutcome(
   key: SessionKey,
@@ -5308,7 +5309,7 @@ async function editThreadMessageWithOutcome(
     return 'edited';
   } catch (e) {
     if (signal?.aborted && checkIsAbortError(e)) return 'failed';
-    if (checkIsSendNotStartedError(e)) return 'failed';
+    if (checkIsSendNotStartedError(e)) return 'failedForNow';
     if (checkIsSendOutcomeUnknownError(e)) return reportUnknownEdit(key, messageId);
     const desc = checkIsApiError(e) ? getErrorDescription(e) : '';
     if (/message is not modified/i.test(desc)) return 'edited'; // benign
@@ -5334,16 +5335,16 @@ async function editThreadMessageWithOutcome(
         return 'edited';
       } catch (e2) {
         if (signal?.aborted && checkIsAbortError(e2)) return 'failed';
-        if (checkIsSendNotStartedError(e2)) return 'failed';
+        if (checkIsSendNotStartedError(e2)) return 'failedForNow';
         if (checkIsSendOutcomeUnknownError(e2)) return reportUnknownEdit(key, messageId);
         const desc2 = checkIsApiError(e2) ? getErrorDescription(e2) : '';
         if (/message is not modified/i.test(desc2)) return 'edited';
         console.error(`[edit] ${keyToString(key)}#${messageId} retry failed:`, desc2 || e2);
-        return checkIsMessageNotFoundError(e2) ? 'gone' : 'failed';
+        return getFailedEditOutcome(e2);
       }
     }
     console.error(`[edit] ${keyToString(key)}#${messageId}:`, desc || e);
-    return checkIsMessageNotFoundError(e) ? 'gone' : 'failed';
+    return getFailedEditOutcome(e);
   }
 }
 
@@ -5751,10 +5752,10 @@ async function finalizeGroupOutput(key: SessionKey): Promise<void> {
  * boundary would have spent the mark.
  *
  * On Markdown rejection by Telegram we fall back to plain text (`parse_mode`
- * unset) — the message lands either way. If the in-place edit fails (message
- * deleted / API hiccup) we send every chunk fresh so the full combined text
- * still reaches the user ({@link sendOutputChunks}, which also keeps a call of
- * unknown outcome from being made twice).
+ * unset) — the message lands either way. If the in-place edit fails for good
+ * (message deleted) we send every chunk fresh so the full combined text
+ * still reaches the user ({@link sendOutputChunks}, which also leaves an edit
+ * that may pass later for later, and keeps a call of unknown outcome from being made twice).
  */
 async function sendOutputImmediate(
   key: SessionKey,

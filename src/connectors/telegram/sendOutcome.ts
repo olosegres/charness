@@ -43,8 +43,11 @@ export function getMessageChunkOutcome(outcome: ThreadSendOutcome): MessageChunk
   return { kind: 'failed', isRetryable: outcome.isRetryable, reason };
 }
 
-/** @description How an edit of a topic message ended, with `unknown` as for a send: it may or may not be applied. */
-export type ThreadEditOutcome = ThreadMessageEdit | 'unknown';
+/**
+ * @description How an edit of a topic message ended, with `unknown` as for a send: it may or may not be applied. `failedForNow`: Telegram
+ * asked to wait or could not be reached, or a stop does not begin it any more; the message stands as it did, and may take the edit later.
+ */
+export type ThreadEditOutcome = ThreadMessageEdit | 'failedForNow' | 'unknown';
 
 /**
  * @description What an edit whose outcome is unknown means to the bot's callers: made. A caller answers a FAILED edit by posting
@@ -53,7 +56,8 @@ export type ThreadEditOutcome = ThreadMessageEdit | 'unknown';
  * the same message rewrites it whole.
  */
 export function getCallerEditResult(outcome: ThreadEditOutcome): ThreadMessageEdit {
-  return outcome === 'unknown' ? 'edited' : outcome;
+  if (outcome === 'unknown') return 'edited';
+  return outcome === 'failedForNow' ? 'failed' : outcome;
 }
 
 /** @description The message the topic's output continues: what the next continuation edits, and the text it appends to. */
@@ -78,7 +82,8 @@ export interface OutputChunkPorts {
 /**
  * @description Land the chunks of one output flush (`getOutputFlushPlan`), in order, updating `cursor`. When `isFirstChunkAnEdit`
  * the first chunk grows the last message in place; an edit that failed sends every chunk fresh instead (the message was deleted,
- * say), but an edit whose outcome is UNKNOWN counts as made — sent fresh, the text could appear twice. A chunk that FAILS stops
+ * say), but an edit whose outcome is UNKNOWN counts as made — sent fresh, the text could appear twice. One that failed FOR NOW is made
+ * once more; then the new words are the remainder, still words of that message: sent fresh, what it shows would stand there twice. A chunk that FAILS stops
  * the run (the cooldown would drop the rest too) and the rest is the remainder, a code block it was cut in opened again, with whether
  * trying it again may help (the backlog puts it back, or drops it when Telegram refused it for good). A chunk whose outcome is UNKNOWN counts as sent
  * and is never sent again; the next text opens a message of its own, since the message it would continue is not known.
@@ -104,7 +109,10 @@ export async function sendOutputChunks(
     ports.onLanded?.(landed);
   };
   if (isFirstChunkAnEdit && cursor.lastMessageId !== null) {
-    const editOutcome = chunks[0] === cursor.lastMessageText ? 'edited' : await ports.editLastMessage(cursor.lastMessageId, chunks[0]);
+    let editOutcome = chunks[0] === cursor.lastMessageText ? 'edited' : await ports.editLastMessage(cursor.lastMessageId, chunks[0]);
+    // A new message is tried twice as well (`replyChunkDetailed`): a stop's only attempt has no retry behind it.
+    if (editOutcome === 'failedForNow') editOutcome = await ports.editLastMessage(cursor.lastMessageId, chunks[0]);
+    if (editOutcome === 'failedForNow') return { unsentRemainder: ports.newText, isRetryable: true, isContinuation: true };
     if (editOutcome === 'edited' || editOutcome === 'unknown') {
       cursor.lastMessageText = getCursorText(0);
       startIndex = 1;

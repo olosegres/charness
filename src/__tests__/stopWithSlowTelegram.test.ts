@@ -139,7 +139,7 @@ async function stopInTheMiddle({ backend, chat, confirmMs, isSlowInBurst, texts,
       await enqueueSend(key, async () => { if (!isProcessOver) inTopic[messageId - 1] = chunk; }, undefined, { answerLength });
       return 'edited';
     } catch {
-      return 'failed';
+      return 'failedForNow';
     }
   };
   const noteLanded = (landed: ReturnType<typeof countLandedText>): void => shownAnswers.noteLanded(key, landed, null);
@@ -505,7 +505,7 @@ describe('the bot\'s half', () => {
     const send = getFunctionBody('replyToThreadDetailed');
     assert.match(send, /enqueueSend\(key, send, options\.signal, \{ answerLength: options\.answerLength \}\)/);
     assert.equal(send.match(/if \(checkIsSendNotStartedError\(\w+\)\) return \{ kind: 'failed', isRetryable: true, isCancelled: true \};/g)?.length, 2);
-    assert.equal(getFunctionBody('editThreadMessageWithOutcome').match(/if \(checkIsSendNotStartedError\(\w+\)\) return 'failed';/g)?.length, 2);
+    assert.equal(getFunctionBody('editThreadMessageWithOutcome').match(/if \(checkIsSendNotStartedError\(\w+\)\) return 'failedForNow';/g)?.length, 2);
   });
 
   it('what is written while the bot goes away and cannot be sent is not tried again', () => {

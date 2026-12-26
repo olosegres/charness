@@ -51,6 +51,20 @@ test('a failed send says whether trying again may help, by the one rule the unpi
   ], 'not a Telegram topic, aborted by the caller or not begun late in a stop (at the first send, at the plain twin), then the Bot API failures — by the one helper that also says whether Telegram refused for good (403)');
 });
 
+test('a failed edit says whether trying again may help, by the same rule: only one that will not pass has its text sent as a message of its own (TGC-146)', () => {
+  const failures = getFunctionBody('editThreadMessageWithOutcome').match(/return (?:'failed'|'failedForNow'|getFailedEditOutcome\(\w+\));/g) ?? [];
+  assert.deepEqual(failures, [
+    "return 'failed';",
+    "return 'failed';",
+    "return 'failedForNow';",
+    "return 'failed';",
+    "return 'failed';",
+    "return 'failedForNow';",
+    'return getFailedEditOutcome(e2);',
+    'return getFailedEditOutcome(e);',
+  ], 'not a Telegram topic, aborted by the caller, not begun late in a stop, a topic that is gone or closed; the same two at the plain twin; then the Bot API failures');
+});
+
 test('a chunk of unknown outcome is not sent again as plain text', () => {
   assert.match(getFunctionBody('replyChunkDetailed'), /if \(outcome\.kind !== 'failed'\) return outcome;/);
 });

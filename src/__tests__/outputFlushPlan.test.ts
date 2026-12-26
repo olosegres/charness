@@ -319,4 +319,14 @@ describe('addPendingOutput / takePendingOutput (the new-message mark belongs to 
       { output: 'newer', isContinuation: true, startsNewMessage: true },
     ]);
   });
+
+  it('words an edit could not add for now go back as what they were: more of the message they belong to (TGC-146)', () => {
+    const buffer = createEmptyBuffer();
+    addPendingOutput(buffer, { needsNewMessage: false }, { output: ' more words', ...midReplyBatch });
+    takePendingOutput(buffer);
+
+    requeueUnsentRemainder(buffer, ' more words', true);
+
+    assert.deepEqual(buffer.pendingSegments, [{ output: ' more words', isContinuation: true, startsNewMessage: false }]);
+  });
 });

@@ -3,7 +3,7 @@
  * UNKNOWN outcome of a call the Bot API did not answer within the send queue's deadline, which may or may not have landed and
  * so is never made twice. The output flush's chunk loop (`sendOutputChunks`) is driven with fake ports that record every call.
  * A code block cut into messages stays a code block over several flushes, also when Telegram asked the bot to wait (429) in the middle
- * of it; after a restart: `shownAnswers.test.ts`.
+ * of it; after a restart: `shownAnswers.test.ts`. An edit Telegram refuses for a while is made later: nothing it showed comes again (TGC-146).
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -76,6 +76,10 @@ describe('getCallerEditResult', () => {
     assert.equal(getCallerEditResult('unknown'), 'edited');
   });
 
+  it('one that may pass later is a failed one to them: they post what they show anew, not add words to it', () => {
+    assert.equal(getCallerEditResult('failedForNow'), 'failed');
+  });
+
   it('every other outcome is passed on as it is', () => {
     assert.deepEqual((['edited', 'gone', 'failed'] as const).map(getCallerEditResult), ['edited', 'gone', 'failed']);
   });
@@ -111,6 +115,19 @@ describe('sendOutputChunks', () => {
     await sendOutputChunks(['Hello world'], true, cursor, ports);
 
     assert.deepEqual(calls, ['edit #7: Hello world', 'send: Hello world']);
+  });
+
+  it('an edit Telegram refuses for a while is made once more, then its new words are left for later: what the message shows is not sent again (TGC-146)', async () => {
+    const cursor: OutputMessageCursor = { lastMessageId: 7, lastMessageText: 'Hello' };
+    const passed = createPorts(['failedForNow', 'edited'], []);
+    assert.deepEqual(await sendOutputChunks(['Hello world'], true, cursor, { ...passed.ports, newText: ' world' }), { unsentRemainder: null });
+    assert.deepEqual([passed.calls, cursor], [['edit #7: Hello world', 'edit #7: Hello world'], { lastMessageId: 7, lastMessageText: 'Hello world' }]);
+
+    const refused = createPorts(['failedForNow', 'failedForNow'], []);
+    const result = await sendOutputChunks(['Hello world, and', 'more'], true, cursor, { ...refused.ports, newText: ', and more' });
+    assert.deepEqual(refused.calls, ['edit #7: Hello world, and', 'edit #7: Hello world, and'], 'nothing is sent as a message of its own');
+    assert.deepEqual(result, { unsentRemainder: ', and more', isRetryable: true, isContinuation: true });
+    assert.deepEqual(cursor, { lastMessageId: 7, lastMessageText: 'Hello world' }, 'the message the words go into later');
   });
 
   it('a chunk whose outcome is UNKNOWN counts as sent: never sent again, nothing left over, and the next text opens a new message', async () => {
@@ -224,18 +241,21 @@ describe('sendOutputChunks: a code block over several flushes', () => {
 describe('a code block stays one when Telegram asks the bot to wait in the middle of it', () => {
   /**
    * The messages a topic shows once the agent wrote `texts`, one after the other, sent as the bot sends them. Telegram answers the sends
-   * numbered in `refusedSends` with a 429: what they carried is put back and tried again.
+   * numbered in `refusedSends`, and the edits in `refusedEdits`, with a 429: what they carried is put back and tried again.
    */
-  async function showInTopic(texts: readonly string[], refusedSends: readonly number[]): Promise<string[]> {
+  async function showInTopic(texts: readonly string[], refusedSends: readonly number[], refusedEdits: readonly number[] = []): Promise<string[]> {
     const cursor: OutputMessageCursor = { lastMessageId: null, lastMessageText: null };
     const messages = new Map<number, string>();
     let sendCount = 0;
+    let editCount = 0;
     const backlog = createGroupOutputBacklog();
     const deps: GroupOutputDrainDeps = {
       sendSegment: async ({ output, isContinuation, startsNewMessage }) => {
         const plan = getOutputFlushPlan({ output, isContinuation, needsNewMessage: startsNewMessage, ...cursor });
         return sendOutputChunks(plan.chunks, plan.shouldEditFirstChunk, cursor, {
           editLastMessage: async (messageId, chunk) => {
+            editCount += 1;
+            if (refusedEdits.includes(editCount)) return 'failedForNow';
             messages.set(messageId, chunk);
             return 'edited';
           },
@@ -266,6 +286,17 @@ describe('a code block stays one when Telegram asks the bot to wait in the middl
     const expected = ['Look:', 'code: lines 0-269', 'After it.'];
     assert.deepEqual(readShownLines(await showInTopic(texts, [])), expected, 'without a pause');
     assert.deepEqual(readShownLines(await showInTopic(texts, [2])), expected);
+  });
+
+  it('it asks so while words are added to a message that stands there already: they come into it later, each once (TGC-146)', async () => {
+    const texts = ['Look:\n```js\nrunFirst();', '\nrunNext();\n```', '\n\nAfter it.'];
+    for (const refusedEdits of [[1], [1, 2], [1, 2, 3, 4], [2, 3]]) {
+      assert.deepEqual(await showInTopic(texts, [], refusedEdits), [texts.join('')], `refused: ${refusedEdits.join(', ')}`);
+    }
+    // Grown over the limit by the refused edit: the rest of the block opens the next message.
+    const codeLines = createCodeLines(270);
+    const long = [`Look:\n\`\`\`js\n${codeLines.slice(0, 150).join('\n')}`, `\n${codeLines.slice(150).join('\n')}\n\`\`\`\n\nAfter it.`];
+    assert.deepEqual(readShownLines(await showInTopic(long, [], [1, 2])), ['Look:', 'code: lines 0-269', 'After it.']);
   });
 
   it('the limit cuts right before the fence that closes the block: what the agent writes behind it stands outside, on a line of its own', async () => {

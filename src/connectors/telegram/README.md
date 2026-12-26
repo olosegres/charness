@@ -93,7 +93,8 @@ longer answer, or with more after it, is posted untouched. Sub-agent chunks and 
   FULL accumulated text is re-rendered (so `**` / `` ` `` pairs split across flushes re-pair) and edited in
   place, spilling into a new message past the cap (`outputFlushPlan.ts`). A topic's unsent text is ONE ordered,
   numbered backlog sent by ONE loop from its head (`utils/groupOutputBacklog.ts`, whose header lists what it
-  keeps): a leftover that failed for now (a 429, the network) goes back to the head, one Telegram refused for good
+  keeps): a leftover that failed for now (a 429, the network) goes back to the head — words an edit could not add stay
+  words of that message, so what it shows is not sent again —, one Telegram refused for good
   (a closed topic, another 4xx) is dropped with a log line, a send whose outcome is unknown is never sent again, and
   nothing captures a slice of it. `finalizeInFlight` is a landing: it seals the newest segment and waits until every
   segment up to it has settled, so a question, a tool call's status frame, an `answer_request` answer and the

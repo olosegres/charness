@@ -1,7 +1,7 @@
 import { checkIsRateLimitedError } from '../../rateLimiter';
 import { checkIsApiError, checkIsForbiddenError, getErrorCode, getErrorDescription } from '../../sendErrorClassifier';
-import { checkIsDeliveryAmbiguousError, checkIsNetworkError, checkIsRetryableTelegramError } from '../../utils/telegramError';
-import type { ThreadSendOutcome } from './sendOutcome';
+import { checkIsDeliveryAmbiguousError, checkIsMessageNotFoundError, checkIsNetworkError, checkIsRetryableTelegramError } from '../../utils/telegramError';
+import type { ThreadEditOutcome, ThreadSendOutcome } from './sendOutcome';
 
 /**
  * @description Whether a Bot API call that failed with `error` may succeed if made again later. A Bot API answer is judged by its
@@ -39,4 +39,10 @@ export function getFailedSendOutcome(error: unknown): Extract<ThreadSendOutcome,
     ...(checkIsDeliveryAmbiguousError(error) ? { isPossiblyLanded: true } : {}),
     reason: getSendFailureReason(error),
   };
+}
+
+/** @description The outcome of an edit that FAILED with `error`: the message is gone, will not take it, or may take it later ({@link checkIsTelegramFailureRetryable}). */
+export function getFailedEditOutcome(error: unknown): Extract<ThreadEditOutcome, 'gone' | 'failed' | 'failedForNow'> {
+  if (checkIsMessageNotFoundError(error)) return 'gone';
+  return checkIsTelegramFailureRetryable(error) ? 'failedForNow' : 'failed';
 }

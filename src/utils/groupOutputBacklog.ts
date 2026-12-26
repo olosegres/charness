@@ -48,9 +48,10 @@ interface GroupOutputSettleWaiter {
 
 /**
  * @description What one send of a segment left: nothing (all of it landed, or its outcome is unknown), or the text it could not
- * land and whether trying it again may help — a 429 or a network failure, as opposed to a refusal for good.
+ * land and whether trying it again may help — a 429 or a network failure, as opposed to a refusal for good. `isContinuation` (set only
+ * when true): it still belongs to the message it was to be added to.
  */
-export type GroupOutputSendResult = { unsentRemainder: null } | { unsentRemainder: string; isRetryable: boolean };
+export type GroupOutputSendResult = { unsentRemainder: null } | { unsentRemainder: string; isRetryable: boolean; isContinuation?: boolean };
 
 /** Why the send loop dropped text: a stop's final attempt failed, or Telegram refused it for good. */
 export type GroupOutputDropReason = 'finalAttempt' | 'refused';
@@ -137,7 +138,7 @@ async function runDrainLoop(backlog: GroupOutputBacklog, deps: GroupOutputDrainD
         if (!result.isRetryable) {
           deps.onDropped(taken.segment, result.unsentRemainder, 'refused');
         } else if (taken.seq > backlog.finalAttemptThroughSeq) {
-          requeueUnsentRemainder(backlog, result.unsentRemainder);
+          requeueUnsentRemainder(backlog, result.unsentRemainder, result.isContinuation);
           deps.onStalled();
           return;
         } else {

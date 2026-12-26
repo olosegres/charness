@@ -229,9 +229,10 @@ export function takePendingOutput(buffer: PendingOutputBuffer): { segment: Pendi
  * @description Put the text a send could not land (`sendOutcome.ts` `sendOutputChunks`) back at the HEAD of the backlog, under the
  * number of the segment it came from: it is older than everything still pending, and nothing was taken out since that segment
  * (one send at a time). It restarts a fresh message (its predecessors landed or were edited in place already), so it is not a
- * continuation, and it stays a segment of its own — never mixed with the newer text behind it.
+ * continuation — `isContinuation`: unless the edit that would have added it to its message failed for now —, and it stays a segment
+ * of its own, never mixed with the newer text behind it.
  */
-export function requeueUnsentRemainder(buffer: PendingOutputBuffer, unsentRemainder: string): void {
-  buffer.pendingSegments.unshift({ output: unsentRemainder, isContinuation: false, startsNewMessage: false });
+export function requeueUnsentRemainder(buffer: PendingOutputBuffer, unsentRemainder: string, isContinuation = false): void {
+  buffer.pendingSegments.unshift({ output: unsentRemainder, isContinuation, startsNewMessage: false });
   buffer.firstSeq -= 1;
 }
