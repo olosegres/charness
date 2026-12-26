@@ -6,22 +6,19 @@
  *
  * What a person or the agent can read stays. A thought loses all of its data: with a part of it left the server would still send it,
  * incomplete; without any, a model that needs the encrypted form gets no thought at all.
+ *
+ * Another login of the same account is the plugin's to notice, which does the same to each request: `../opencodePlugin/formerLoginData.ts`.
  */
 
 import { checkIsRecord } from '../utils/checkIsRecord';
+import { lastingProviderFields } from '../opencodePlugin/formerLoginData';
 import type { OpenCodeV2Message } from './client';
-
-/**
- * What the next request needs, under any login: whether a text was the answer or said on the way, how a tool call was written, and
- * the result of a search the provider ran, whose request is refused without it.
- */
-const lastingFields: ReadonlySet<string> = new Set(['phase', 'custom', 'header', 'blockType', 'result']);
 
 function getPartWithoutProviderData(part: unknown): unknown {
   if (!checkIsRecord(part)) return part;
   const { native, ...rest } = part;
   if (part.type === 'reasoning' || !checkIsRecord(native)) return rest;
-  const lasting = Object.entries(native).filter(([field]) => lastingFields.has(field));
+  const lasting = Object.entries(native).filter(([field]) => lastingProviderFields.has(field));
   return lasting.length === 0 ? rest : { ...rest, native: Object.fromEntries(lasting) };
 }
 

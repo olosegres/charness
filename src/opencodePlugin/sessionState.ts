@@ -34,6 +34,11 @@ export function getGivenTwiceKey(sessionId: string): string {
   return `${getSessionPrefix(sessionId)}givenTwice`;
 }
 
+/** What the conversation last asked its providers with (`formerLoginData.ts`). */
+export function getLoginKey(sessionId: string): string {
+  return `${getSessionPrefix(sessionId)}login`;
+}
+
 export function getFlagsKey(sessionId: string): string {
   return `${getSessionPrefix(sessionId)}flags`;
 }

@@ -32,6 +32,7 @@ What Charness adds inside an OpenCode 2 server. It takes the place of patches of
 - A release ships a plugin whose start-up fails: its features are off until the next release; a restart would load the same.
 - A conversation nobody picked a model for runs on the one the server chooses, with the topic's effort from the first answer on; its
   sub-agents take both from it.
+- Another person signs in to an account: its conversations go on, without the thoughts only the former login's provider could read.
 - The web search choice made after the server stopped waiting for it becomes the default provider of every folder, after
   restarts too; «no web search» takes the tool away from the agents. A `websearch` in the OpenCode config wins over it.
 
@@ -102,6 +103,20 @@ that was given `effortLevels` and has no model, the hook makes the chosen model 
 offers, before the first call. A session with a model is left alone, whatever it was given before. When that fails, the call goes out
 as the server has it, and the log says so.
 
+## The answers of a former login
+
+`formerLoginData.ts`, from the `context` AND the `compaction` hook. OpenCode sends the provider's own data back with every answer of
+the history; a provider refuses a request with a thought encrypted for another login (`invalid_encrypted_content`), so every further
+message and compaction of the conversation failed after another person had signed in (measured on 2.5.1 with a provider that refuses it).
+
+- `<session>/login` holds the login (its id in the store, or the variable's name) the conversation last asked each provider with, and
+  the ids of the answers former ones paid for. Those go out as a moved conversation has them (`openCodeV2/providerData.ts`): a thought
+  with its readable text alone, the rest without the ids of the provider's items. The stored history stays as it is.
+- A renewed token keeps its id. A new sign-in of the same person has a new one: the thoughts so far are left out then too.
+- A fork has new ids for its answers: until it was asked itself, it goes by the record of its source.
+- Not mended: a compaction the provider made itself (`compaction: native` in the operator's own config), whose encrypted item stands
+  for the history before it.
+
 ## Restore of loaded skills
 
 `restoreSkills.ts`, from the `context` AND the `compaction` hook: without the second, the compaction request would lose the
@@ -147,5 +162,6 @@ The live tests run the pinned binary on the BUILT plugin: `yarn build`, then `ya
 `src/__tests__/openCodeV2Harness/`). `openCodePluginLoadingLive.test.ts`: loading, updates while busy, broken builds.
 `openCodePluginCompactionLive.test.ts`: what reaches the model, which compaction an instruction reaches, the self-review
 switch. `openCodePluginRestoreLive.test.ts`: the restore. `openCodePluginSummarizerLive.test.ts`: the summarizer.
+`openCodeV2Harness/openCodeV2MoveLive.test.ts`: another person's sign-in.
 `openCodePluginCompaction.test.ts`, `openCodePluginSummarizer.test.ts`: storage, the model picker and the cases a real
 server cannot be made to show.

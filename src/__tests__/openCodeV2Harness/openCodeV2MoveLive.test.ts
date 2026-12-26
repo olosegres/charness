@@ -53,7 +53,9 @@ const signedOutStoreName = 'signed-out';
 const stoppedStoreName = 'stopped';
 /** An account that is removed. */
 const removedStoreName = 'removed';
-const allStoreNames = [...storeNames, signedOutStoreName, stoppedStoreName, removedStoreName];
+/** An account another person signs in to. */
+const sharedStoreName = 'shared';
+const allStoreNames = [...storeNames, signedOutStoreName, stoppedStoreName, removedStoreName, sharedStoreName];
 const otherProviderId = 'anthropic';
 const otherModelId = 'claude-made-up';
 /** The bot's own environment has it, as an operator may. */
@@ -347,6 +349,50 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     model.enqueueCompaction({ kind: 'text', text: defaultCompactionSummary });
     const compacted = await getAdapter('second').compactContext(key);
     assert.equal(compacted.ok, true, JSON.stringify(compacted));
+  });
+
+  test('another person signs in to the same account: the conversation, its compaction and a fork go on without what only the former login could read', async () => {
+    const key = createKey('61');
+    const adapter = getAdapter(sharedStoreName);
+    const [formerThought, ownThought] = ['ENCRYPTED-FOR-THE-FORMER', 'ENCRYPTED-FOR-THE-NEXT'];
+    const nextKey = 'sk-made-up-key-of-another-person';
+    assert.deepEqual(await adapter.connectProvider(key, providerId, getAccountKey(sharedStoreName)), { kind: 'connected' });
+    await start(sharedStoreName, key);
+    await ask(sharedStoreName, key, 'PERSON-1', { kind: 'text', text: 'ANSWER-PERSON-1', reasoning: 'THE-FORMER-SUMMARY', encryptedReasoning: formerThought });
+    const before = await ask(sharedStoreName, key, 'PERSON-2', { kind: 'text', text: 'ANSWER-PERSON-2' });
+    assert.ok(getInput(before).includes(formerThought), 'precondition: the login gets its own thought back');
+    const forkedId = adapter.getOpenCodeSessionId(key);
+    assert.ok(forkedId);
+    const forkId = await adapter.forkSession(key);
+    assert.ok(forkId);
+    await adapter.resumeSession(key, project, forkedId);
+
+    assert.deepEqual(await adapter.connectProvider(key, providerId, nextKey), { kind: 'connected' });
+    respond = (request) => (getInput(request).includes(formerThought)
+      ? { kind: 'error', status: 400, body: { error: { message: 'The encrypted content could not be verified', type: 'invalid_request_error', code: 'invalid_encrypted_content' } } }
+      : undefined);
+    async function askAsNext(text: string, turn: ScriptedTurn): Promise<string> {
+      const from = getPrimaryRequests().length;
+      model.enqueue(turn);
+      adapter.sendInput(key, text);
+      await waitUntil(() => getPrimaryRequests().length > from && !adapter.checkIsWorking(key), `the turn of «${text}» ends`);
+      const request = getPrimaryRequests().at(-1);
+      assert.ok(request);
+      assert.equal(request.headers.authorization, `Bearer ${nextKey}`);
+      return getInput(request);
+    }
+    const first = await askAsNext('PERSON-3', { kind: 'text', text: 'ANSWER-PERSON-3', reasoning: 'THE-NEXT-SUMMARY', encryptedReasoning: ownThought });
+    assert.ok(!first.includes(formerThought), 'the former login\'s thought is not sent');
+    for (const text of ['ANSWER-PERSON-1', 'ANSWER-PERSON-2']) assert.ok(first.includes(text), text);
+    const second = await askAsNext('PERSON-4', { kind: 'text', text: 'ANSWER-PERSON-4' });
+    assert.ok(second.includes(ownThought) && !second.includes(formerThought), 'its own thoughts it gets back');
+    model.enqueueCompaction({ kind: 'text', text: defaultCompactionSummary });
+    const compacted = await adapter.compactContext(key);
+    assert.equal(compacted.ok, true, JSON.stringify(compacted));
+
+    await adapter.resumeSession(key, project, forkId);
+    const inFork = await askAsNext('PERSON-5 in the fork', { kind: 'text', text: 'ANSWER-PERSON-5' });
+    assert.ok(inFork.includes('ANSWER-PERSON-2') && !inFork.includes(formerThought), 'the fork of before goes on too');
   });
 
   test('/esc leaves a background command running; /quit ends it, and nothing asks the model afterwards', async () => {

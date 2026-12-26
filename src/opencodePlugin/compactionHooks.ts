@@ -11,6 +11,7 @@
 
 import * as zlib from 'node:zlib';
 import { getCompactionPrompts, type CompactionPrompt } from './compactionPrompts';
+import { removeFormerLoginData } from './formerLoginData';
 import { logPluginError } from './logPluginError';
 import type { HttpRequestEvent, LanguageEvent, LanguageModel, LanguageModelCall, ModelRequestEvent, PluginContext, SessionMessage } from './openCodeApi';
 import { createWithReplacedPrompt } from './replaceCompactionPrompt';
@@ -70,6 +71,7 @@ export async function handleCompaction(context: PluginContext, event: ModelReque
   // Before anything that can fail: a prompt never reaches a later compaction.
   getCompactionPrompts().set(event.sessionID, entry);
   const isUpdate = findCheckpoint(event.messages) !== undefined;
+  await removeFormerLoginData(context, event);
   // First, so that the record below is made from the request as the server built it, plus the restore.
   await restoreSkills(context, event);
   const messages = await readMessages(context, event.sessionID);
@@ -184,7 +186,10 @@ export function wrapClaudeAgentModel(event: LanguageEvent): void {
 
 /** @description Register the hooks that put our prompt into every compaction. */
 export async function registerCompactionHooks(context: PluginContext): Promise<void> {
-  await context.session.hook('context', (event) => restoreSkills(context, event));
+  await context.session.hook('context', async (event) => {
+    await removeFormerLoginData(context, event);
+    await restoreSkills(context, event);
+  });
   await context.session.hook('compaction', (event) => handleCompaction(context, event));
   await context.session.hook('http.request', handleCompactionHttpRequest);
   await context.aisdk.hook('language', wrapClaudeAgentModel, { providerID: claudeAgentProviderId });

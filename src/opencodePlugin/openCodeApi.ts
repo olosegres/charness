@@ -35,6 +35,8 @@ export interface SessionInfo {
   parentID?: string;
   /** Absent until one was set: the server then chooses one for each turn. */
   model?: ModelRef;
+  /** The session it was forked from. */
+  fork?: { sessionID: string };
   location: { directory: string };
 }
 
@@ -44,6 +46,8 @@ export interface RequestContentPart {
   text?: string;
   /** A tool result's: the text itself (`text`, `error`), content parts (`content`), or data (`json`). */
   result?: { type: string; value: JsonValue };
+  /** What the provider keeps with its part of an answer, by provider: ids of its items, a thought encrypted for the login. */
+  providerMetadata?: { [provider: string]: { [field: string]: JsonValue } };
 }
 
 export interface RequestMessage {
@@ -184,6 +188,7 @@ export interface SkillInfo {
 /** The request of one model call, as the `context` and `compaction` hooks see it and may change it. */
 export interface ModelRequestEvent {
   sessionID: string;
+  model: ModelRef;
   messages: RequestMessage[];
 }
 
@@ -219,6 +224,13 @@ export interface LanguageEvent {
   language?: LanguageModel;
 }
 
+/** What pays for a provider's calls: a login of the store by its id, or a variable of the environment by its name. */
+export interface ActiveConnection {
+  type: 'credential' | 'env';
+  id?: string;
+  name?: string;
+}
+
 export interface StorageEntry {
   key: string;
   value: JsonValue;
@@ -246,6 +258,12 @@ export interface PluginContext {
     hook(name: 'context' | 'compaction', callback: (event: ModelRequestEvent) => Promise<void>): Promise<object>;
     hook(name: 'http.request', callback: (event: HttpRequestEvent) => Promise<void>): Promise<object>;
     hook(name: 'experimental.model.resolve', callback: (event: ModelResolveEvent) => Promise<void>): Promise<object>;
+  };
+  integration: {
+    connection: {
+      /** By the provider's id; `undefined`: nothing of the store or the environment pays. */
+      active(integrationId: string): Promise<ActiveConnection | undefined>;
+    };
   };
   skill: {
     list(): Promise<{ data: SkillInfo[] }>;

@@ -1,8 +1,10 @@
 /**
  * @description What the Charness plugin keeps and changes around a compaction, on a fake server: which text is replaced, a
  * request that must not be touched, what stays in storage after an instruction is refused or left over, the self-review setting a
- * sub-agent takes from its parent, and the model the server chooses for a session with none of its own. What the pinned binary does
- * with it: `openCodePluginCompactionLive.test.ts`, `openCodeV2Harness/openCodeV2ReloadLive.test.ts`.
+ * sub-agent takes from its parent, the model the server chooses for a session with none of its own, and what a request keeps of the
+ * answers a former login paid for. What the pinned binary does
+ * with it: `openCodePluginCompactionLive.test.ts`, `openCodeV2Harness/openCodeV2ReloadLive.test.ts`,
+ * `openCodeV2Harness/openCodeV2MoveLive.test.ts` › "another person signs in to the same account".
  * Test case: N/A — Charness has no Jira tracker.
  */
 
@@ -10,6 +12,7 @@ import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { handleCompaction, handleCompactionHttpRequest, wrapClaudeAgentModel } from '../opencodePlugin/compactionHooks';
 import { createCompactHandler, createSetSessionFlagsHandler, createTakeSkillsGivenTwiceNoteHandler } from '../opencodePlugin/compactionRpc';
+import { removeFormerLoginData } from '../opencodePlugin/formerLoginData';
 import { handleModelResolve } from '../opencodePlugin/keepChosenModel';
 import type { HttpRequestEvent, JsonValue, LanguageEvent, LanguageModelCall, ModelRequestEvent, ModelResolveEvent, ModelRef, PluginContext, RequestMessage, RpcCallContext, SessionMessage } from '../opencodePlugin/openCodeApi';
 import plugin from '../opencodePlugin/plugin';
@@ -20,6 +23,7 @@ import { checkIsSelfReviewOn, getFlagsKey, getGivenTwiceKey, getInstructionKey, 
 import { summaryPromptOpening } from '../opencodePlugin/summaryPrompt';
 
 const folder = '/projects/one';
+const defaultModel: ModelRef = { providerID: 'openai', id: 'main' };
 const [firstOpening, updateOpening] = openCodeSummaryOpenings;
 
 interface FakeServer {
@@ -28,6 +32,10 @@ interface FakeServer {
   /** The session's messages as `session.context` answers them; `null` makes it fail. */
   messages: SessionMessage[] | null;
   parents: Map<string, string>;
+  /** The session each fork was made from. */
+  forkSources: Map<string, string>;
+  /** What pays for each provider's calls; `null` makes asking fail. */
+  logins: Map<string, string> | null;
   /** The models of the sessions that have one of their own. */
   models: Map<string, ModelRef>;
   /** What `session.get` throws, when it does. */
@@ -42,6 +50,8 @@ function createFakeServer(): FakeServer {
     storage,
     messages: [],
     parents: new Map(),
+    forkSources: new Map(),
+    logins: new Map(),
     models: new Map(),
     compaction: {},
     context: {
@@ -60,7 +70,8 @@ function createFakeServer(): FakeServer {
       session: {
         get: async ({ sessionID }) => {
           if (server.sessionError) throw server.sessionError;
-          return { id: sessionID, parentID: server.parents.get(sessionID), model: server.models.get(sessionID), location: { directory: folder } };
+          const forkSource = server.forkSources.get(sessionID);
+          return { id: sessionID, ...(forkSource === undefined ? {} : { fork: { sessionID: forkSource } }), parentID: server.parents.get(sessionID), model: server.models.get(sessionID), location: { directory: folder } };
         },
         switchModel: async ({ sessionID, model }) => { server.models.set(sessionID, model); },
         context: async () => {
@@ -72,6 +83,15 @@ function createFakeServer(): FakeServer {
           return { id: server.compaction.admittedId ?? id };
         },
         hook: async () => ({}),
+      },
+      integration: {
+        connection: {
+          active: async (id) => {
+            if (server.logins === null) throw new Error('the logins cannot be read');
+            const login = server.logins.get(id);
+            return login === undefined ? undefined : { type: 'credential', id: login };
+          },
+        },
       },
       skill: { list: async () => ({ data: [] }) },
       websearch: { transform: async () => ({}), reload: async () => {} },
@@ -114,7 +134,7 @@ describe('the compaction hooks', () => {
   test('a request signed for AWS keeps its body: the signature covers it', async () => {
     const server = createFakeServer();
     server.messages = [createRunningCompaction('msg_1', 'manual')];
-    await handleCompaction(server.context, { sessionID: 'ses_aws', messages: [] });
+    await handleCompaction(server.context, { sessionID: 'ses_aws', model: defaultModel, messages: [] });
     const event = createCompactionRequestEvent('ses_aws', { authorization: 'AWS4-HMAC-SHA256 Credential=example' });
     const { request } = event;
     await handleCompactionHttpRequest(event);
@@ -125,7 +145,7 @@ describe('the compaction hooks', () => {
     const server = createFakeServer();
     server.messages = [createRunningCompaction('msg_1', 'manual')];
     server.storage.set(getInstructionKey('ses_a', 'msg_1'), 'INSTRUCTION-ONE');
-    await handleCompaction(server.context, { sessionID: 'ses_a', messages: [] });
+    await handleCompaction(server.context, { sessionID: 'ses_a', model: defaultModel, messages: [] });
     const manual = createCompactionRequestEvent('ses_a');
     await handleCompactionHttpRequest(manual);
     const manualBody = await manual.request.text();
@@ -134,7 +154,7 @@ describe('the compaction hooks', () => {
 
     // The automatic one cannot read the session.
     server.messages = null;
-    await handleCompaction(server.context, { sessionID: 'ses_a', messages: [] });
+    await handleCompaction(server.context, { sessionID: 'ses_a', model: defaultModel, messages: [] });
     const automatic = createCompactionRequestEvent('ses_a');
     const sent = automatic.request;
     await handleCompactionHttpRequest(automatic);
@@ -148,10 +168,10 @@ describe('the compaction hooks', () => {
     server.storage.set(getInstructionKey('ses_a', 'msg_3'), 'waiting');
     server.messages = [createRunningCompaction('msg_9', 'auto')];
     const getInstructionKeys = () => [...server.storage.keys()].filter((key) => key.includes('/instruction/'));
-    await handleCompaction(server.context, { sessionID: 'ses_a', messages: [] });
+    await handleCompaction(server.context, { sessionID: 'ses_a', model: defaultModel, messages: [] });
     assert.equal(getInstructionKeys().length, 3);
     server.messages = [createRunningCompaction('msg_3', 'manual')];
-    await handleCompaction(server.context, { sessionID: 'ses_a', messages: [] });
+    await handleCompaction(server.context, { sessionID: 'ses_a', model: defaultModel, messages: [] });
     assert.deepEqual(getInstructionKeys(), []);
     const request = createCompactionRequestEvent('ses_a');
     await handleCompactionHttpRequest(request);
@@ -163,9 +183,9 @@ describe('the compaction hooks', () => {
     const server = createFakeServer();
     server.messages = null;
     server.storage.set(getInstructionKey('ses_other', 'msg_1'), 'of another session');
-    await handleCompaction(server.context, { sessionID: 'ses_a', messages: [] });
+    await handleCompaction(server.context, { sessionID: 'ses_a', model: defaultModel, messages: [] });
     server.storage.set(getInstructionKey('ses_a', 'msg_1'), 'waiting');
-    await assert.rejects(handleCompaction(server.context, { sessionID: 'ses_a', messages: [] }), /Charness could not read the conversation to add the instruction given for its compaction/);
+    await assert.rejects(handleCompaction(server.context, { sessionID: 'ses_a', model: defaultModel, messages: [] }), /Charness could not read the conversation to add the instruction given for its compaction/);
     assert.equal(server.storage.get(getInstructionKey('ses_a', 'msg_1')), 'waiting');
   });
 });
@@ -193,7 +213,7 @@ describe('a claude-agent compaction call that holds no prompt of OpenCode', () =
   const callModel = async (reason: 'manual' | 'auto', sessionId: string) => {
     const server = createFakeServer();
     server.messages = [createRunningCompaction('msg_1', reason)];
-    await handleCompaction(server.context, { sessionID: sessionId, messages: [] });
+    await handleCompaction(server.context, { sessionID: sessionId, model: defaultModel, messages: [] });
     const calls: LanguageModelCall[] = [];
     const model = { doStream: async (call: LanguageModelCall) => { calls.push(call); return {}; } };
     const event: LanguageEvent = { model: { id: 'opus' }, sdk: { languageModel: () => model } };
@@ -362,6 +382,7 @@ describe('the record of loaded skills', () => {
   /** A request of a conversation whose checkpoint `compactionId` wrote a summary naming `names`. */
   const createRequest = (sessionId: string, compactionId: string, names: string[]): ModelRequestEvent => ({
     sessionID: sessionId,
+    model: defaultModel,
     messages: [{
       id: compactionId,
       role: 'user',
@@ -489,5 +510,70 @@ describe('the state of a session', () => {
     for (const key of [getFlagsKey('ses_a'), getInstructionKey('ses_a', 'msg_1'), getInstructionKey('ses_a', 'msg_2'), getFlagsKey('ses_ab')]) server.storage.set(key, 'x');
     await removeSessionState(server.context, 'ses_a');
     assert.deepEqual([...server.storage.keys()], [getFlagsKey('ses_ab')]);
+  });
+});
+
+describe('the answers a former login paid for', () => {
+  const thought = { type: 'reasoning', text: 'READABLE', providerMetadata: { openai: { itemId: 'rs_1', reasoningEncryptedContent: 'SECRET', blockType: 'thinking' } } };
+  const createAnswer = (id: string): RequestMessage[] => [
+    { id: `${id}_asked`, role: 'user', content: [{ type: 'text', text: 'ask' }] },
+    {
+      id,
+      role: 'assistant',
+      content: [thought, { type: 'text', text: 'said', providerMetadata: { openai: { itemId: 'msg_1', phase: 'final_answer' } } }, { type: 'tool-call', providerMetadata: { openai: { itemId: 'fc_1' } } }],
+    },
+    { role: 'tool', content: [{ type: 'tool-result', result: { type: 'text', value: 'done' }, providerMetadata: { openai: { itemId: 'out_1' } } }] },
+  ];
+  const bareAnswer = (id: string): RequestMessage[] => [
+    { id: `${id}_asked`, role: 'user', content: [{ type: 'text', text: 'ask' }] },
+    { id, role: 'assistant', content: [{ type: 'reasoning', text: 'READABLE' }, { type: 'text', text: 'said', providerMetadata: { openai: { phase: 'final_answer' } } }, { type: 'tool-call' }] },
+    { role: 'tool', content: [{ type: 'tool-result', result: { type: 'text', value: 'done' } }] },
+  ];
+  /** The messages of one request as they go out. */
+  async function send(server: FakeServer, sessionID: string, answerIds: string[], asked = defaultModel): Promise<RequestMessage[]> {
+    const event: ModelRequestEvent = { sessionID, model: asked, messages: answerIds.flatMap(createAnswer) };
+    await removeFormerLoginData(server.context, event);
+    return event.messages;
+  }
+
+  test('go out without what only that login can use, from then on; the next login keeps its own', async () => {
+    const server = createFakeServer();
+    server.logins?.set('openai', 'crd_first');
+    assert.deepEqual(await send(server, 'ses_1', ['msg_1']), createAnswer('msg_1'));
+    server.logins?.set('openai', 'crd_second');
+    assert.deepEqual(await send(server, 'ses_1', ['msg_1', 'msg_2']), [...bareAnswer('msg_1'), ...bareAnswer('msg_2')]);
+    assert.deepEqual(await send(server, 'ses_1', ['msg_1', 'msg_2', 'msg_3']), [...bareAnswer('msg_1'), ...bareAnswer('msg_2'), ...createAnswer('msg_3')]);
+    await removeSessionState(server.context, 'ses_1');
+    assert.deepEqual([...server.storage.keys()], [], 'a deleted session leaves nothing');
+  });
+
+  test('a turn on another provider in between is no other login, and hides none', async () => {
+    const server = createFakeServer();
+    server.logins?.set('openai', 'crd_first').set('anthropic', 'crd_other');
+    await send(server, 'ses_1', ['msg_1']);
+    await send(server, 'ses_1', ['msg_1'], { providerID: 'anthropic', id: 'other' });
+    assert.deepEqual(await send(server, 'ses_1', ['msg_1', 'msg_2']), [...createAnswer('msg_1'), ...createAnswer('msg_2')]);
+    await send(server, 'ses_1', ['msg_1', 'msg_2'], { providerID: 'anthropic', id: 'other' });
+    server.logins?.set('openai', 'crd_second');
+    assert.deepEqual(await send(server, 'ses_1', ['msg_1']), bareAnswer('msg_1'));
+  });
+
+  test('a fork that was not asked before goes by its source, whose own answers have other ids', async () => {
+    const server = createFakeServer();
+    server.forkSources.set('ses_fork', 'ses_1').set('ses_late_fork', 'ses_1');
+    server.logins?.set('openai', 'crd_first');
+    await send(server, 'ses_1', ['msg_1']);
+    server.logins?.set('openai', 'crd_second');
+    assert.deepEqual(await send(server, 'ses_fork', ['msg_f1']), bareAnswer('msg_f1'), 'the source was not asked on the new login yet');
+    await send(server, 'ses_1', ['msg_1']);
+    assert.deepEqual(await send(server, 'ses_late_fork', ['msg_l1']), bareAnswer('msg_l1'), 'the source was');
+  });
+
+  test('a login that cannot be read changes nothing in the request', async () => {
+    const server = createFakeServer();
+    server.logins?.set('openai', 'crd_first');
+    await send(server, 'ses_1', ['msg_1']);
+    server.logins = null;
+    assert.deepEqual(await send(server, 'ses_1', ['msg_1']), createAnswer('msg_1'));
   });
 });
