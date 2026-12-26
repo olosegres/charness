@@ -1442,7 +1442,8 @@ Output-trace recorder (`on`/`off`, `on all`/`off all`; bare = status).
 - **Console tee** — the bot's stdout/stderr is mirrored to
   `DATA_DIR/bot-console-*.log` (same hourly buckets, same 6h prune), so
   boot logs stay readable post-incident without the operator's terminal.
-  What you type or say is not written there, only how long it was.
+  A service's journal and the Docker log hold the same lines, for as long as they
+  keep them. What you type or say is not written there, only how long it was.
 
 ### `/timestamps`
 
