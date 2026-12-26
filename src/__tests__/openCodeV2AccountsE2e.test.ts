@@ -139,6 +139,9 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     assert.equal(listNotices(onWork).length, 1);
     assert.equal(countPrompts('HELD-'), 0, 'no request left');
     assert.equal(countModelSwitches(), switchesBefore);
+    // Asked for by the person, so it is answered although the notice is up: the same sentence, not pinned.
+    await onWork.sendAndAwaitReply('/compact', 'needs signing in again');
+    assert.deepEqual([listNotices(onWork).length, listNotices(onWork).filter((message) => listPinnedIds('pinChatMessage').includes(message.message_id)).length], [2, 1]);
   });
 
   it('the kept messages survive a restart of the bot', async () => {

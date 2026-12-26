@@ -64,7 +64,7 @@ describe('the skills-given-twice dev warning: its switch and its line, through t
       setQuestionAsideAtIdle: async () => false,
       idleWindowMs: 55 * 60 * 1000,
       checkIsLimitWaitArmed: () => false,
-      surfaceOpenCodeSignInNeeded: async () => {},
+      surfaceOpenCodeSignInNeeded: async () => ({ isPosted: true, text: '' }),
       suspendThreadSession: async () => {},
       readSleepingContext: async () => null,
       checkIsPutToSleep: () => false,

@@ -220,7 +220,7 @@ describe('the question the idle compaction asked again, through the compaction m
       idleWindowMs,
       checkIsLimitWaitArmed: () => false,
       // The last step of the idle fire (after the compaction and the re-ask): the stop of the conversation.
-      surfaceOpenCodeSignInNeeded: async () => {},
+      surfaceOpenCodeSignInNeeded: async () => ({ isPosted: true, text: '' }),
       suspendThreadSession: async () => { suspendCalls += 1; idleFireFinished.resolve(); },
       readSleepingContext: async () => null,
       checkIsPutToSleep: () => false,

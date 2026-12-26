@@ -17,6 +17,7 @@ import { EventEmitter } from 'node:events';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCompaction } from '../connectors/telegram/commands/compaction';
+import { surfacePinnedNotice, type PinnedNoticeSlots } from '../connectors/telegram/pinnedNoticeSlot';
 import { enDict } from '../i18n/en';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
@@ -52,7 +53,10 @@ describe('a compaction the backend put off', () => {
   let compaction: ReturnType<typeof createCompaction>;
   const adapter = new StubAdapter();
   const pendingQuestions = new Map<string, PendingQuestionState>();
+  /** The bot's own pinned notice, on its real slot. */
+  const noticeSlots: PinnedNoticeSlots = new Map();
   const signInNotices: string[] = [];
+  const signInText = 'openai needs signing in again: /login';
   const getReplyTexts = () => harness.replies.map((reply) => reply.text);
 
   before(async () => {
@@ -69,7 +73,16 @@ describe('a compaction the backend put off', () => {
       setQuestionAsideAtIdle: async () => false,
       idleWindowMs: 60_000,
       checkIsLimitWaitArmed: () => false,
-      surfaceOpenCodeSignInNeeded: async (_key, provider) => { signInNotices.push(provider); },
+      surfaceOpenCodeSignInNeeded: async (noticeKey, provider) => {
+        const isPosted = await surfacePinnedNotice(noticeSlots, keyToString(noticeKey), {
+          send: async () => {
+            signInNotices.push(provider);
+            return { kind: 'sent', messageId: 1 };
+          },
+          pin: async () => {},
+        });
+        return { isPosted, text: signInText };
+      },
       suspendThreadSession: async () => {},
       readSleepingContext: async () => null,
       checkIsPutToSleep: () => false,
@@ -92,6 +105,7 @@ describe('a compaction the backend put off', () => {
   beforeEach(() => {
     harness.replies.length = 0;
     signInNotices.length = 0;
+    noticeSlots.clear();
   });
 
   it('`/compact` on a signed-out account ends with the sign-in notice in place of a reason, also one taken up after a restart', async () => {
@@ -99,9 +113,18 @@ describe('a compaction the backend put off', () => {
     await harness.runCommand('compact');
     assert.deepEqual(getReplyTexts(), [enDict['compact.started']]);
     assert.deepEqual(signInNotices, ['openai']);
+    noticeSlots.clear();
     await compaction.narrateRecoveredCompaction(key, Promise.resolve(signedOut));
     assert.equal(getReplyTexts().length, 1);
     assert.deepEqual(signInNotices, ['openai', 'openai']);
+  });
+
+  it('with the notice pinned already, as by a message sent before, `/compact` is answered with the same sentence, unpinned', async () => {
+    noticeSlots.set(keyToString(key), 7);
+    adapter.result = signedOut;
+    await harness.runCommand('compact');
+    assert.deepEqual(getReplyTexts(), [enDict['compact.started'], signInText]);
+    assert.deepEqual(signInNotices, [], 'no second pin');
   });
 
   it('one the bot starts by itself on a signed-out account says nothing', async () => {

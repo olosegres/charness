@@ -189,7 +189,7 @@ describe('the self-review section of a compaction summary, through the compactio
       openCodeCompactHoldMs,
       checkIsLimitWaitArmed: () => false,
       // The last step of the idle fire (after the compaction and the posts): the stop of the conversation.
-      surfaceOpenCodeSignInNeeded: async () => {},
+      surfaceOpenCodeSignInNeeded: async () => ({ isPosted: true, text: '' }),
       suspendThreadSession: async () => { idleFireFinished.resolve(); },
       readSleepingContext: async () => null,
       checkIsPutToSleep: () => false,

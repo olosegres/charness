@@ -125,8 +125,8 @@ Built, on an instance with the activation file:
   `signInFirst` or with no login, key or model) reaches no model and no other model is chosen: the topic gets one pinned
   «📌 «Work» (OpenAI) needs signing in again: /login» per outage, and the message is kept, over bot restarts too, to be read once
   with the first message after the sign-in. A store that cannot be read and cannot be asked holds nothing back.
-- Nor is such an account's conversation compacted: `/compact` (and the agent's own request) ends with the same pinned notice; a
-  compaction the bot starts by itself says nothing and is due again after the sign-in.
+- Nor is such an account's conversation compacted: `/compact` (and the agent's own request) ends with the same pinned notice, or, with
+  the notice up already, with its sentence as an ordinary line; a compaction the bot starts by itself says nothing and is due again after the sign-in.
 - A named account with no model picked, or whose model is gone, takes the model of its own provider the person's config names, else
   that provider's newest general one (not one for a field of work, as `gpt-6.2-sol-healthcare`); never another provider's, whatever
   another topic of the account ran last. An account whose provider offers no model gets the sign-in notice.

@@ -64,6 +64,7 @@ import { waitForAdoptedReplay } from '../../../utils/adoptReplayGate';
 import { getCallbackMessageId, getCallbackMessageText } from './callbackMessage';
 import { getSkillsGivenTwiceTokens, type SkillGivenTwice } from '../../../utils/skillsGivenTwice';
 import { answerCallbackWithFittedText } from './callbackToast';
+import type { SignInNoticeOutcome } from '../pinnedNoticeSlot';
 
 /** The literal slash command forwarded to backends whose own CLI parses it. */
 const compactCommandText = '/compact';
@@ -341,8 +342,8 @@ export interface CompactionPorts
    * one transition per key, a prompt arriving meanwhile buffered and the session resumed for it.
    */
   suspendThreadSession: (key: SessionKey, options?: { isForced?: boolean }) => Promise<void>;
-  /** Post the pinned notice that an OpenCode account needs a sign-in, once per outage, for a compaction the topic was told of. */
-  surfaceOpenCodeSignInNeeded: (key: SessionKey, provider: string) => Promise<void>;
+  /** Post the pinned notice that an OpenCode account needs a sign-in, once per outage: whether this call did, and its sentence. */
+  surfaceOpenCodeSignInNeeded: (key: SessionKey, provider: string) => Promise<SignInNoticeOutcome>;
   /** Wake a SLEEPING per-turn session for its idle compaction (L-D7): a resume only; `true` when it is live. */
   resumeSleepingSessionForCompaction: (key: SessionKey) => Promise<boolean>;
   /**
@@ -636,7 +637,10 @@ export function createCompaction(ports: CompactionPorts) {
     }
     if (result.signedOutProvider !== undefined) {
       console.log(`[${logTag}] ${keyToString(key)} not compacted: ${result.error}`);
-      if (checkIsTelegramKey(key)) await surfaceOpenCodeSignInNeeded(key, result.signedOutProvider);
+      if (!checkIsTelegramKey(key)) return;
+      const notice = await surfaceOpenCodeSignInNeeded(key, result.signedOutProvider);
+      // Pinned already, as by a message sent before: the topic was told that a compaction started, so it hears how it ended.
+      if (!notice.isPosted) await replyToThread(key, notice.text);
       return;
     }
     if (!result.ok) {

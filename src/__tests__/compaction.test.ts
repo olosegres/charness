@@ -78,7 +78,7 @@ describe('compaction: the compaction flow over its ports', () => {
       setQuestionAsideAtIdle: async () => false,
       idleWindowMs: 55 * 60 * 1000,
       checkIsLimitWaitArmed: () => false,
-      surfaceOpenCodeSignInNeeded: async () => {},
+      surfaceOpenCodeSignInNeeded: async () => ({ isPosted: true, text: '' }),
       suspendThreadSession: async () => {},
       readSleepingContext: async () => null,
       checkIsPutToSleep: () => false,

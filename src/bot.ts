@@ -321,7 +321,7 @@ import { listShownAnswerTopics, loadShownAnswer, saveShownAnswer, type BotVersio
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
 import { checkIsTelegramFailureRetryable, getFailedEditOutcome, getFailedSendOutcome, getSendFailureReason } from './connectors/telegram/telegramFailureRetry';
 import { callTelegramAtBoot, type BootTelegramCallDeps } from './connectors/telegram/bootTelegramCall';
-import { releasePinnedNoticeSlot, surfacePinnedNotice, type PinnedNoticePorts, type PinnedNoticeSlots } from './connectors/telegram/pinnedNoticeSlot';
+import { releasePinnedNoticeSlot, surfacePinnedNotice, type PinnedNoticePorts, type PinnedNoticeSlots, type SignInNoticeOutcome } from './connectors/telegram/pinnedNoticeSlot';
 import { glueBacklogFrames } from './connectors/telegram/outputBacklogGlue';
 import { checkShouldKeepTyping as checkShouldKeepTypingDecision } from './utils/typingActive';
 import { checkIsTypingStuckByLeak } from './utils/typingLoopBackstop';
@@ -2752,7 +2752,7 @@ const wedgeRecoveriesInFlight = new Set<string>();
 const apiErrorsInHandling = new KeyedInFlight();
 
 /** Hold `key`'s turn end ({@link apiErrorsInHandling}) until `handling` — an API error's stop, move or wait — has settled. */
-function holdTurnEndWhileHandlingApiError(key: SessionKey, handling: Promise<void>): void {
+function holdTurnEndWhileHandlingApiError(key: SessionKey, handling: Promise<void | boolean | SignInNoticeOutcome>): void {
   void handling.finally(apiErrorsInHandling.begin(keyToString(key)));
 }
 
@@ -3667,23 +3667,26 @@ function handleMessagesLost(key: SessionKey, lostTexts: readonly string[]): void
  * {@link handleAgentOutput}) — and at the session-end / teardown sites (NOT the
  * user-takeover {@link cancelApiRetry} sites; see its NOTE).
  */
-async function surfaceLoggedOutNotice(key: SessionKey, firstLine?: string): Promise<void> {
+async function surfaceLoggedOutNotice(key: SessionKey, firstLine?: string): Promise<boolean> {
   const messageKey =
     getThreadAdapterNameRaw(key) === openCodeAdapterName ? 'apiRetry.loggedOutOpenCode' : 'apiRetry.loggedOutClaude';
-  await surfacePinnedNotice(authNoticePinnedMessageId, keyToString(key), getPinnedNoticePorts(key, firstLine ?? t(messageKey)));
+  const isPosted = await surfacePinnedNotice(authNoticePinnedMessageId, keyToString(key), getPinnedNoticePorts(key, firstLine ?? t(messageKey)));
   topicIndicator.requestRefresh(key);
+  return isPosted;
 }
 
 /** The provider each topic's OpenCode 2 sign-in notice is about, so that signing in to it takes the notice down. */
 const openCodeSignInNoticeProviders = new Map<string, string>();
 
 /** @description The sign-in notice of an OpenCode 2 topic whose prompt was kept back: the account and its provider by name. */
-async function surfaceOpenCodeSignInNeeded(key: SessionKey, provider: string): Promise<void> {
+async function surfaceOpenCodeSignInNeeded(key: SessionKey, provider: string): Promise<SignInNoticeOutcome> {
   const accountId = state.getAgent(key)?.openCodeProfileId;
   const profile = accountId === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), accountId);
   const account = await getOpenCodeAccountTitle(provider, profile);
   openCodeSignInNoticeProviders.set(keyToString(key), provider);
-  await surfaceLoggedOutNotice(key, t('apiRetry.signInNeededOpenCode', { account: formatOpenCodeAccountTitle(account) }));
+  const text = t('apiRetry.signInNeededOpenCode', { account: formatOpenCodeAccountTitle(account) });
+  const isPosted = await surfaceLoggedOutNotice(key, text);
+  return { isPosted, text };
 }
 
 /**

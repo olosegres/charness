@@ -109,7 +109,7 @@ describe('the idle mark of a held process: told once, compacted never later', ()
       checkIsLimitWaitArmed: () => false,
       // As `bot.ts` does it: the stop finds a process that works (a turn blocked on a question is busy) and does nothing, then re-arms
       // the countdown from the saved instants.
-      surfaceOpenCodeSignInNeeded: async () => {},
+      surfaceOpenCodeSignInNeeded: async () => ({ isPosted: true, text: '' }),
       suspendThreadSession: async (suspendedKey) => {
         steps.push('stop');
         if (adapter.isBusy) module.rearmThreadIdleTimer(suspendedKey);

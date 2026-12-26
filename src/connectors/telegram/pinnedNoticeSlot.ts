@@ -13,6 +13,12 @@ export type PinnedNoticeSlots = Map<string, number>;
  */
 export const pinnedNoticePendingSentinel = -1;
 
+/** @description What became of a sign-in notice asked for: whether it was posted now, and its text, for one who waits for an answer. */
+export interface SignInNoticeOutcome {
+  isPosted: boolean;
+  text: string;
+}
+
 /** @description The two Bot API moves of a pinned notice, bound to its topic and text by the bot. */
 export interface PinnedNoticePorts {
   send: () => Promise<ThreadSendOutcome>;
@@ -25,18 +31,21 @@ export interface PinnedNoticePorts {
  * posts one notice. A post that FAILED releases it — a later event of the episode tries again. A post whose outcome is unknown
  * keeps it: the notice may be in the topic, and a second one would be posted under it; its id is not known, so it is not pinned.
  * A slot released while the post was under way (a teardown) is not taken back, and the notice is left unpinned.
+ *
+ * Returns whether this call posted it: a person who waits for an answer hears nothing from one that did not.
  */
-export async function surfacePinnedNotice(slots: PinnedNoticeSlots, topic: string, ports: PinnedNoticePorts): Promise<void> {
-  if (slots.has(topic)) return;
+export async function surfacePinnedNotice(slots: PinnedNoticeSlots, topic: string, ports: PinnedNoticePorts): Promise<boolean> {
+  if (slots.has(topic)) return false;
   slots.set(topic, pinnedNoticePendingSentinel);
   const outcome = await ports.send();
   if (outcome.kind === 'failed') {
     if (slots.get(topic) === pinnedNoticePendingSentinel) slots.delete(topic);
-    return;
+    return false;
   }
-  if (outcome.kind === 'unknown' || !slots.has(topic)) return;
+  if (outcome.kind === 'unknown' || !slots.has(topic)) return true;
   slots.set(topic, outcome.messageId);
   await ports.pin(outcome.messageId);
+  return true;
 }
 
 /**

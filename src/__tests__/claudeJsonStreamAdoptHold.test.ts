@@ -234,7 +234,7 @@ describe('a json-stream session adopted at a restart is read only from the boot\
       getThreadAdapter: () => adapter, idleWindowMs: distantFirstReadMs, pendingQuestions: new Map(),
       startTypingLoader: () => {}, forwardPromptToAgent: async () => {}, clearPendingQuestion: () => {},
       closeQuestionMessage: async () => true, setQuestionAsideAtIdle: async () => false, checkIsLimitWaitArmed: () => false,
-      surfaceOpenCodeSignInNeeded: async () => {},
+      surfaceOpenCodeSignInNeeded: async () => ({ isPosted: true, text: '' }),
       suspendThreadSession: async () => {}, readSleepingContext: async () => null, checkIsPutToSleep: () => false,
       resumeSleepingSessionForCompaction: async () => false, deliverLabel: async () => null, resumeSleepingSessionForPrompt: async () => false,
       checkIsStarting: () => false, closeOrphanQuestionMessage: async () => true, notePersonActivity: () => {},

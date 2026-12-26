@@ -38,8 +38,8 @@ describe('surfacePinnedNotice', () => {
     const slots: PinnedNoticeSlots = new Map();
     const { events, ports } = createRecordingPorts([{ kind: 'sent', messageId: 501 }]);
 
-    await surfacePinnedNotice(slots, topic, ports);
-    await surfacePinnedNotice(slots, topic, ports);
+    assert.equal(await surfacePinnedNotice(slots, topic, ports), true);
+    assert.equal(await surfacePinnedNotice(slots, topic, ports), false, 'the caller learns that nothing was posted');
 
     assert.deepEqual(events, ['post → sent', 'pin 501']);
     assert.equal(slots.get(topic), 501);
@@ -58,7 +58,7 @@ describe('surfacePinnedNotice', () => {
     const slots: PinnedNoticeSlots = new Map();
     const { events, ports } = createRecordingPorts([{ kind: 'failed', isRetryable: true }, { kind: 'sent', messageId: 502 }]);
 
-    await surfacePinnedNotice(slots, topic, ports);
+    assert.equal(await surfacePinnedNotice(slots, topic, ports), false);
     assert.equal(slots.has(topic), false, 'the slot is free after the failure');
     await surfacePinnedNotice(slots, topic, ports);
 
