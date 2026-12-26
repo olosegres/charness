@@ -117,9 +117,13 @@ album; nothing the bot adds for an agent is typed. A forwarded voice message or
 caption is not run, it may be somebody else's words: the topic says so, and you
 can send the words as text. Where the files were saved, forwarded ones too, is
 said in the topic, to use in a command of yours. A message goes only to what the
-topic was when it came: one that was on its way to an agent when you opened the
-terminal, or to the terminal when you started an agent, is not handed over, and
-the topic asks you to send it again. There is no agent here, so
+topic was when it came. If you switch between an agent and the terminal while a
+voice message is still being recognized or an album is still coming in, it is not
+handed over, and the topic asks you to send it again. A text or a single file is
+handed over before the switch, which then stops the agent or closes the terminal:
+sent right before `/terminal`, `/claude` or `/opencode`, it can stay unanswered, or
+its caption not run, and the topic usually does not tell you. Send it again after
+switching back. There is no agent here, so
 `/schedule` answers that the topic has none; a schedule set while the topic had
 an agent is not typed into the shell either (`/reminders` works, the bot posts
 those itself). Raw keys reuse the TUI commands:
