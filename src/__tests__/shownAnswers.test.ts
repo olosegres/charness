@@ -1,7 +1,8 @@
 /**
  * @description How far a topic has been shown its agent's answer (`utils/shownAnswers.ts`), what a restarted bot goes on by (TGC-126):
  * pieces queued for a topic are counted off as messages land — joined, split with code fences added, put back, dropped, hidden — and the
- * place reached is saved with every message. And its file (`utils/shownAnswerMarks.ts`).
+ * place reached is saved with every message. And its file (`utils/shownAnswerMarks.ts`). A kept text that was cut in a code block is still
+ * code for the next bot; the same without a restart: `sendOutcome.test.ts`.
  *
  * The whole way, with a real bot: `openCodeRestartE2e.test.ts`.
  */
@@ -19,6 +20,7 @@ import { addPendingOutput } from '../connectors/telegram/outputFlushPlan';
 import { splitMessage } from '../connectors/telegram/messageSplit';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { botSource, getFunctionBody } from './botSource';
+import { createCodeLines, readShownLines } from './shownCodeBlocks';
 import { getTestDataDir } from './testOwnedDirectory';
 
 const topic = 'topic';
@@ -241,6 +243,45 @@ describe('what is shown of an answer', () => {
     shown.closeMessage(topic);
     shown.forget(topic);
     assert.deepEqual(saves, [{ mark: { ...saved, message: null }, unsentTexts: ['left'] }, { mark: null, unsentTexts: [] }], 'nothing is written twice');
+  });
+});
+
+describe('a text of no history (Claude\'s) that was cut in a code block, shown by the next bot', () => {
+  const block = `Look:\n\`\`\`js\n${createCodeLines(250).join('\n')}\n\`\`\`\n\nAfter it.`;
+  const [firstMessage] = splitMessage(block);
+  const nextText = 'Another answer:\n```js\nrunNext();\n```';
+
+  /** What is kept of `texts`, each a message of its own, when the bot went away once `landedMessage` was in the topic. */
+  function keepUnsent(texts: readonly string[], landedMessage: string): string[] {
+    const { shown, saves } = createLedger();
+    for (const text of texts) {
+      shown.closeMessage(topic);
+      shown.noteQueued(topic, text, undefined);
+    }
+    shown.noteGoingAway();
+    shown.noteLanded(topic, countLandedText(landedMessage), null);
+    return saves.at(-1)?.unsentTexts ?? [];
+  }
+
+  it('its rest is still code, and the words after the block are not', () => {
+    const kept = keepUnsent([block], firstMessage);
+    assert.equal(kept.length, 1);
+    const shownMessages = [firstMessage, ...kept.flatMap((text) => splitMessage(text))];
+    assert.deepEqual(readShownLines(shownMessages), ['Look:', 'code: lines 0-249', 'After it.']);
+  });
+
+  // A private chat gets the kept texts as one: `tellUnsentTexts` of the bot joins them like this.
+  it('in a private chat the text after it is not taken for code either', () => {
+    const kept = keepUnsent([block, nextText], firstMessage);
+    assert.equal(kept.length, 2);
+    const shownMessages = [firstMessage, ...splitMessage(kept.join('\n\n'))];
+    assert.deepEqual(readShownLines(shownMessages), ['Look:', 'code: lines 0-249', 'After it.', 'Another answer:', 'code: runNext();']);
+  });
+
+  it('nor when the agent never came to the end of the block', () => {
+    const kept = keepUnsent(['Sent.', 'Look:\n```js\nrunFirst();', nextText], 'Sent.');
+    assert.equal(kept.length, 2);
+    assert.deepEqual(readShownLines([kept.join('\n\n')]), ['Look:', 'code: runFirst();', 'Another answer:', 'code: runNext();']);
   });
 });
 

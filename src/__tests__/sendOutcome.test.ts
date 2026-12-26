@@ -2,14 +2,18 @@
  * @description `connectors/telegram/sendOutcome.ts`: what the bot does with each way a send or an edit ends — above all the
  * UNKNOWN outcome of a call the Bot API did not answer within the send queue's deadline, which may or may not have landed and
  * so is never made twice. The output flush's chunk loop (`sendOutputChunks`) is driven with fake ports that record every call.
+ * A code block cut into messages stays a code block over several flushes, also when Telegram asked the bot to wait (429) in the middle
+ * of it; after a restart: `shownAnswers.test.ts`.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { getOutputFlushPlan } from '../connectors/telegram/outputFlushPlan';
+import { addPendingOutput, getOutputFlushPlan } from '../connectors/telegram/outputFlushPlan';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type OutputMessageCursor, type ThreadEditOutcome, type ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
+import { createGroupOutputBacklog, landGroupOutput, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
+import { countShownBlocks, createCodeLines, readShownLines } from './shownCodeBlocks';
 
 /** Ports that answer each call with the next scripted outcome and record it, in order. */
 function createPorts(edits: ThreadEditOutcome[], sends: ThreadSendOutcome[]) {
@@ -202,5 +206,62 @@ describe('sendOutputChunks: a code block over several flushes', () => {
     const { ports } = createPorts([], []);
     await sendOutputChunks(['```\nabc\n```', '```\nde\n```'], false, cursor, { ...ports, newText: '```\nabc\nde\n```' });
     assert.equal(cursor.lastMessageText, '```\nde\n```');
+  });
+});
+
+describe('a code block stays one when Telegram asks the bot to wait in the middle of it', () => {
+  /**
+   * The messages a topic shows once the agent wrote `texts`, one after the other, sent as the bot sends them. Telegram answers the sends
+   * numbered in `refusedSends` with a 429: what they carried is put back and tried again.
+   */
+  async function showInTopic(texts: readonly string[], refusedSends: readonly number[]): Promise<string[]> {
+    const cursor: OutputMessageCursor = { lastMessageId: null, lastMessageText: null };
+    const messages = new Map<number, string>();
+    let sendCount = 0;
+    const backlog = createGroupOutputBacklog();
+    const deps: GroupOutputDrainDeps = {
+      sendSegment: async ({ output, isContinuation, startsNewMessage }) => {
+        const plan = getOutputFlushPlan({ output, isContinuation, needsNewMessage: startsNewMessage, ...cursor });
+        return sendOutputChunks(plan.chunks, plan.shouldEditFirstChunk, cursor, {
+          editLastMessage: async (messageId, chunk) => {
+            messages.set(messageId, chunk);
+            return 'edited';
+          },
+          sendChunk: async (chunk) => {
+            sendCount += 1;
+            if (refusedSends.includes(sendCount)) return { kind: 'failed', isRetryable: true };
+            messages.set(sendCount, chunk);
+            return { kind: 'sent', messageId: sendCount };
+          },
+          newText: output,
+        });
+      },
+      onStalled: () => { setImmediate(() => { void landGroupOutput(backlog, deps); }); },
+      onDropped: () => assert.fail('nothing is dropped'),
+      onSendError: (error) => assert.fail(error),
+    };
+    for (const output of texts) {
+      addPendingOutput(backlog, { needsNewMessage: false }, { output, isContinuation: true, startsNewParagraph: false });
+      await landGroupOutput(backlog, deps);
+    }
+    return [...messages.values()];
+  }
+
+  it('the agent still writes the block: the rest of it comes inside, the words after it outside', async () => {
+    const codeLines = createCodeLines(270);
+    const texts = [`Look:\n\`\`\`js\n${codeLines.slice(0, 250).join('\n')}`, `\n${codeLines.slice(250).join('\n')}\n\`\`\`\n\nAfter it.`];
+    const expected = ['Look:', 'code: lines 0-269', 'After it.'];
+    assert.deepEqual(readShownLines(await showInTopic(texts, [])), expected, 'without a pause');
+    assert.deepEqual(readShownLines(await showInTopic(texts, [2])), expected);
+  });
+
+  it('several messages of the block wait: they come as they would have, with no other block among them', async () => {
+    const codeLines = createCodeLines(450);
+    const texts = [`Look:\n\`\`\`js\n${codeLines.join('\n')}\n\`\`\`\n\nAfter it.`];
+    const withoutPause = await showInTopic(texts, []);
+    const withPause = await showInTopic(texts, [2]);
+    const expected = ['Look:', 'code: lines 0-449', 'After it.'];
+    assert.deepEqual([readShownLines(withoutPause), countShownBlocks(withoutPause)], [expected, 3], 'without a pause');
+    assert.deepEqual([readShownLines(withPause), countShownBlocks(withPause)], [expected, 3]);
   });
 });
