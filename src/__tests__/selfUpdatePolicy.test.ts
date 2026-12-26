@@ -189,7 +189,7 @@ describe('the idle verdict', () => {
   });
 
   test('the bot counts a topic it is moving to another account, model or backend: the wait it ended is gone, and what carries the work on is not sent yet', () => {
-    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isTopicMoving: topicMoves\.checkIsAnyExpected\(\),/);
+    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isTopicMoving: topicMoves\.checkIsAnyExpected\(\) \|\| openCodeAccountRemovals\.checkIsAnyExpected\(updateWaitLimitMs\),/);
     // What the limit does: topicMoves.test.ts › "a move that hangs holds an update for a limited time…".
     assert.match(botSource, /const updateWaitLimitMs = 15 \* 60 \* 1000;/);
     assert.match(botSource, /new TopicMoves<SharedMoveState>\([^\n]*, \{ updateWaitLimitMs \}\);/);

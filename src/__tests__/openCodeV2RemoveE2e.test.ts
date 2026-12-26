@@ -266,8 +266,11 @@ describe('OpenCode 2: the conversations of all accounts, and removing an account
     const nudgesBefore = flow.listArrivals(continueNudge).length;
     const importsBefore = countImports();
     const letImportsGo = flow.fake.holdCalls(importRoute);
-    await tapRemove(flow.createDriver(secondTopic.threadId), 'Second');
+    await tapRemove(flow.createDriver(defaultTopic.threadId), 'Second');
     await flow.waitFor('the conversation to be on its way', () => countImports() > importsBefore);
+    // It ends any other retry of the topic, but not the one that keeps the turn the removal cut.
+    const meanwhile = flow.fakeTelegram.pushOperatorMessage(secondTopic.threadId, 'KILLED-MEANWHILE and this');
+    await assertOnceSaved(() => assert.ok(flow.readState().messages?.[getTopicKey(secondTopic)]?.includes(meanwhile), 'the bot has read it'));
     await flow.getCharness().kill();
     letImportsGo();
     flow.setCharness(await startCharnessOnInstance(flow.getLayout(), flow.fakeTelegram));

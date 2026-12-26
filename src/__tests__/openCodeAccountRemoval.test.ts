@@ -240,6 +240,36 @@ describe('removing an OpenCode 2 account', () => {
     assert.ok(fireAt <= Date.now(), 'it is due at once');
   });
 
+  it('cut work is kept until the conversations have moved, whatever a person writes meanwhile; a topic that is ended meanwhile does not go on', async () => {
+    for (const key of [plain, other]) cut.add(keyToString(key));
+    const letGo = holdMove();
+    const { removals, remove } = createBot();
+    const allStopped = new Promise<void>((resolve) => {
+      onStop = () => { if (events.filter((event) => event.startsWith('stopped')).length === 3) resolve(); };
+    });
+    const removal = remove();
+    await allStopped;
+    assert.deepEqual([plain, other, waiting].map(removals.checkIsCutWorkKept), [true, true, false]);
+    removals.forgetCutWork(other);
+    assert.deepEqual([plain, other].map(removals.checkIsCutWorkKept), [true, false]);
+    letGo();
+    await removal;
+    assert.equal(removals.checkIsCutWorkKept(plain), false, 'it is on its way: the saved record goes with it');
+    assert.deepEqual(events.filter((event) => /^(told|goes on)/.test(event)), ['told 1: Work → openai', 'goes on 1']);
+  });
+
+  it('an update of the bot waits for a removal, but not for one that hangs', async () => {
+    const letGo = holdMove();
+    const { removals, remove } = createBot();
+    assert.equal(removals.checkIsAnyExpected(60_000), false);
+    const removal = remove();
+    await settle();
+    assert.deepEqual([removals.checkIsAnyExpected(60_000), removals.checkIsAnyExpected(0)], [true, false]);
+    letGo();
+    await removal;
+    assert.equal(removals.checkIsAnyExpected(60_000), false);
+  });
+
   it('a start of a topic on the account, or on its way there, waits until the conversations have moved; any other goes ahead', async () => {
     await state.setOpenCodeForAllTopics(general, { account: 'work', model: 'openai/gpt-5.5' }, [onSecond]);
     const letGo = holdMove();

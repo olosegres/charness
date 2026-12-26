@@ -69,6 +69,13 @@ export interface OpenCodeAccountRemovalPorts {
 
 export type OpenCodeAccountRemovals = ReturnType<typeof createOpenCodeAccountRemovals>;
 
+/** A removal from the tap to its end. */
+interface RemovalUnderWay {
+  sinceMs: number;
+  /** The topics whose work it cut, until that work goes on. */
+  cut: Map<string, SessionKey>;
+}
+
 /** A start or a wake of a topic that is on its way ({@link OpenCodeAccountRemovals.startUncut}). */
 interface StartUnderWay {
   key: SessionKey;
@@ -82,6 +89,7 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
   /** Those whose conversations are still on their way: settles once the topics are on another account, or the removal has failed. */
   const conversationMoves = new Map<string, Promise<void>>();
   const startsUnderWay = new Set<StartUnderWay>();
+  const removalsUnderWay = new Set<RemovalUnderWay>();
 
   function checkIsBeingRemoved(accountId: string | undefined): boolean {
     return accountId !== undefined && removedIds.has(accountId);
@@ -156,6 +164,25 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
     for (let awake = store.listTopicsAwake(); awake.length > 0; awake = store.listTopicsAwake()) await stopAll(awake);
   }
 
+  /**
+   * @description Whether a removal cut the topic's work and has not let it go on yet: the saved retry that keeps it for a killed bot stays
+   * then, also when a person's message ends every other retry of the topic.
+   */
+  function checkIsCutWorkKept(key: SessionKey): boolean {
+    return [...removalsUnderWay].some(({ cut }) => cut.has(keyToString(key)));
+  }
+
+  /** @description A person ended the topic's work (`/quit`, `/new`, `/sleep`): the end of a removal does not bring it back. */
+  function forgetCutWork(key: SessionKey): void {
+    for (const { cut } of removalsUnderWay) cut.delete(keyToString(key));
+  }
+
+  /** @description Whether an update of the bot has a removal to wait for; not for one longer than `waitLimitMs`, which may never end. */
+  function checkIsAnyExpected(waitLimitMs: number): boolean {
+    const nowMs = Date.now();
+    return [...removalsUnderWay].some(({ sinceMs }) => nowMs - sinceMs < waitLimitMs);
+  }
+
   /** Step 3; rejects with everything put back. A topic that takes the setting left for it loses its recorded model once that is saved. */
   async function forgetAccount(accountId: string): Promise<void> {
     const records = ports.state.removeOpenCodeAccountRecords(accountId);
@@ -205,7 +232,15 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
       conversationMoves.delete(profile.id);
       openGate();
     };
-    const cut = new Map<string, SessionKey>();
+    const removal: RemovalUnderWay = { sinceMs: Date.now(), cut: new Map() };
+    const { cut } = removal;
+    removalsUnderWay.add(removal);
+    /** What was cut goes on now: from here on its saved record is the topic's own again. */
+    const takeCutTopics = (): SessionKey[] => {
+      const cutTopics = [...cut.values()];
+      cut.clear();
+      return cutTopics;
+    };
     try {
       const topics = ports.listConversationKeys().filter((key) => ports.checkRunsOpenCode(key) && ports.getAccountId(key) === profile.id);
       try {
@@ -219,7 +254,7 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
         store.setBeingRemoved(false);
         removedIds.delete(profile.id);
         letTopicsGoOn();
-        carryWorkOn([...cut.values()]);
+        carryWorkOn(takeCutTopics());
         return { kind: 'failed', text: getFailureText(name, error) };
       }
       const counts = new Map<string, number>();
@@ -231,7 +266,8 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
       letTopicsGoOn();
       const topicKeys = new Set(topics.map(keyToString));
       const aimedElsewhere = ports.listWaitsAimedAt(profile.id).filter((key) => !topicKeys.has(keyToString(key)));
-      const goingOn = [...cut.values(), ...topics.filter((key) => !cut.has(keyToString(key)) && ports.checkIsWaitingForLimit(key))];
+      const limitedTopics = topics.filter((key) => !cut.has(keyToString(key)) && ports.checkIsWaitingForLimit(key));
+      const goingOn = [...takeCutTopics(), ...limitedTopics];
       for (const key of goingOn) tellWorkGoesOn(key, name, profile.provider);
       carryWorkOn(goingOn);
       for (const key of aimedElsewhere) {
@@ -244,8 +280,9 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
       return { kind: 'removed', movedTo: [...counts].map(([destination, count]) => ({ name: destination, count })), stayed: 0 };
     } finally {
       removedIds.delete(profile.id);
+      removalsUnderWay.delete(removal);
     }
   }
 
-  return { checkIsBeingRemoved, remove, startUncut, waitForEnd };
+  return { checkIsAnyExpected, checkIsBeingRemoved, checkIsCutWorkKept, forgetCutWork, remove, startUncut, waitForEnd };
 }

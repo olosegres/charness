@@ -3497,7 +3497,8 @@ function getLimitWaitTexts(key: SessionKey, wait: UsageLimitWait, attempt: numbe
  * @description Cancel a thread's armed retry SILENTLY — the user took over, so
  * there is nothing to resume and no give-up notice to post (cancel and give-up
  * must never share a code path). Clears the timer, the in-memory entry, and the
- * persisted record. Wired at the session-end sites (`handleAgentClosed` /
+ * persisted record — but for the one that keeps the work a removal of the
+ * topic's account has cut (`openCodeAccountRemoval.ts`). Wired at the session-end sites (`handleAgentClosed` /
  * `handleAgentStopped`); the remaining user-takeover call-sites are S6.
  */
 function cancelApiRetry(key: SessionKey): void {
@@ -3510,7 +3511,7 @@ function cancelApiRetry(key: SessionKey): void {
   // prompt forwarded to the session — the operator's message that cancelled the
   // wait — or go to the next session on their own (`limitHeldPrompts`).
   apiRetryTimers.delete(k);
-  clearSavedApiRetry(key);
+  if (!openCodeAccountRemovals.checkIsCutWorkKept(key)) clearSavedApiRetry(key);
   clearSavedFiredLimitProbe(key);
   // A kick waiting for its account's slot resumes nothing now (a person took over, the conversation was released).
   wakeQueue.cancel(key);
@@ -4631,6 +4632,7 @@ function clearInMemoryThreadState(key: SessionKey): void {
   clearPendingQuestion(key);
   // The thread is going away (/unbind, topic deleted) → cancel any pending
   // API-error retry silently; there's nothing left to resume into.
+  openCodeAccountRemovals.forgetCutWork(key);
   cancelApiRetry(key);
   cancelClaudeAuthLogin(key); // teardown → kill any in-flight /login pty
   cancelOpenCodeOAuthLogin(key); // teardown → kill any in-flight /connect oauth pty
@@ -6452,6 +6454,7 @@ async function releaseThreadSession(key: SessionKey): Promise<ReturnType<typeof 
   // User took over (/new) → cancel any pending API-error retry silently
   // before the session is released, so the kick never lands in a torn-down
   // session.
+  openCodeAccountRemovals.forgetCutWork(key);
   cancelApiRetry(key);
   cancelClaudeAuthLogin(key); // session released → kill any in-flight /login pty
   cancelOpenCodeOAuthLogin(key); // session released → kill any in-flight /connect oauth pty
@@ -13340,7 +13343,11 @@ const openCodeAccountRemovals = createOpenCodeAccountRemovals({
   tellWorkGoesOn: (key, names) => withThreadLocale(key, async () => {
     await replyToThread(key, t('accounts.openCodeRemovedGoesOn', names));
   }),
-  carryWorkOn: (key) => withThreadLocale(key, () => runAsPick(key, (move) => carryInterruptedWorkOn(key, move))),
+  carryWorkOn: async (key) => {
+    // Another agent was started there meanwhile: the work is that agent's no more.
+    if (getTopicBackendFamily(key) !== 'opencode') return;
+    await withThreadLocale(key, () => runAsPick(key, (move) => carryInterruptedWorkOn(key, move)));
+  },
   deleteAccount: removeOpenCodeAccount,
 });
 
@@ -14489,6 +14496,7 @@ command(['quit', 'q'], async (_ctx, key) => {
   // User took over (/quit) → cancel any pending API-error retry silently. /quit
   // does NOT go through releaseThreadSession (it stops adapters + clears ids
   // inline), so the cancel is wired here explicitly.
+  openCodeAccountRemovals.forgetCutWork(key);
   cancelApiRetry(key);
   pendingOpenCodeMoves.forget(key);
   // /quit ends the work: its open requests close, a person whose words the agent never read told (review 26 #2) — read now, while the
@@ -14774,6 +14782,7 @@ async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Prom
   // Read before the cancel drops it with the saved wait.
   const limitWaitNotice = isLimitWaitCancelled ? state.getLimitWaitNotice(key) : undefined;
   if (isLimitWaitCancelled) limitWaitsCancelledBySleep.add(kStr);
+  openCodeAccountRemovals.forgetCutWork(key);
   cancelApiRetry(key);
   // What told of the wait no longer promises a resume: the plain notice (its switch buttons go with the edit) and a request's answer.
   for (const messageId of limitWaitNotice?.messageIds ?? []) await editThreadMessage(key, messageId, limitWaitNotice?.cancelledText ?? '');
@@ -21521,7 +21530,7 @@ function getUpdateIdleVerdict(isUserRequested: boolean): IdleVerdict {
       pendingProviderConnects.size > 0 ||
       checkIsAnySttInputAwaited(),
     isInputArriving: albumCollector.size > 0 || arrivingInputs.checkIsAnyExpected(),
-    isTopicMoving: topicMoves.checkIsAnyExpected(),
+    isTopicMoving: topicMoves.checkIsAnyExpected() || openCodeAccountRemovals.checkIsAnyExpected(updateWaitLimitMs),
     lastHumanMessageAt: lastHumanInboundAt,
     now: Date.now(),
     quietMs: quietPeriodMs,

@@ -770,7 +770,7 @@ describe('the bot wires the kick and the restore, and keeps the saved record mea
     // Give up: the saved record and the entry go together.
     assert.ok(handle.includes('clearSavedApiRetry(key);\n    apiRetryTimers.delete(k);'), 'give up');
     // Cancel (a user message, a teardown).
-    assert.ok(getFunction('function cancelApiRetry(').includes('apiRetryTimers.delete(k);\n  clearSavedApiRetry(key);'), 'cancel');
+    assert.ok(getFunction('function cancelApiRetry(').includes('apiRetryTimers.delete(k);\n  if (!openCodeAccountRemovals.checkIsCutWorkKept(key)) clearSavedApiRetry(key);'), 'cancel: all but the work a removal has cut');
     // The kick that ran its course.
     assert.ok(kickPorts.includes('clearSavedRetry: clearSavedApiRetry,'), 'a kick that ran its course');
     // One place talks to the store.

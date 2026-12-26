@@ -134,7 +134,8 @@ Built, on an instance with the activation file:
   there. Afterwards its logins, conversations and settings are off the disk, and nothing saved names it: a
   new account of the name starts afresh, outside the auto-switch list too. A long output the history only points to is still read at its old path. A topic on another account whose usage-limit wait would have ended on
   the removed one waits for its own account and is told the new time. Killed in the middle, the
-  work that was cut goes on after the restart, wherever the topic is then, and «Remove» again finishes it.
+  work that was cut goes on after the restart, wherever the topic is then, also when a person has written there meanwhile, and «Remove» again finishes
+  it. `/quit`, `/new` or `/sleep` meanwhile ends that work for good. An update of the bot waits for a removal, 15 minutes at most.
 - The account cannot take the conversation (its server does not start, a full disk): the topic stays on the old one and says so with
   the reason. A sleeping topic whose conversation cannot be brought gets that line instead of a fresh one; its next message tries again.
 - A person, or General, picks an account nobody is signed in to: the topic goes there, and its next message is kept for the sign-in. At a usage

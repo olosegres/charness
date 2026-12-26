@@ -59,6 +59,8 @@ export interface PersistedState {
   claudeAccountWaits?: Array<ClaudeAccountWaitRecord | string>;
   /** The scheduled jobs, by id (a job names the conversation it belongs to in `threadKey`). */
   schedules?: Record<string, ScheduleRecord>;
+  /** The ids of the messages each topic holds, a person's from the moment the bot has read them. */
+  messages?: Record<string, number[]>;
   /** The requests that wait for an answer, by the topic and who asked. */
   openRequests?: Record<string, OpenRequestState>;
   fallbackChain?: FallbackChainEntry[];
