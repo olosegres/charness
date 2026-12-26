@@ -60,7 +60,9 @@ the message without a word when the bot stops during that check. `false` — its
 topic, kind, message id, no words), in one save with the requests it closes, and only then sends the lines, for 1.5 s at most; also a stop
 whose time ran out before that step saves the list. A message is struck off once its line is in the topic, or Telegram refuses it for good (a
 deleted topic). The next bot tells the rest, one after another, once it knows which updates Telegram hands over again: one of those is struck
-off, it reaches the agent after all. A line without an answer from Telegram stays on the list and may come twice.
+off, it reaches the agent after all. A line that surely did not get into the topic is tried again each minute. One without an answer from
+Telegram may be there already: it is sent once more and then struck off (`unansweredSendCount`, counted ahead of the answer, which a stop
+may not live to see).
 
 A tap on a message Telegram no longer hands over (`InaccessibleMessage`: `date` 0, chat and message id only) does not name its topic
 (`updateLocation.ts`, `messageOfUnknownTopic`). A missing thread id means General everywhere else, so such a tap never reaches a handler:

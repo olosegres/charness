@@ -21,6 +21,7 @@ import type { ClaudeAccountAlertState } from '../../utils/claudeAccountAlert';
 import type { FallbackChainEntry } from '../../utils/fallbackChain';
 import type { ClaudeCostBaseline } from '../../utils/claudeApiSpend';
 import type { LimitNoteRecord } from '../../limitNotes/plan';
+import type { LostInputRecord } from '../../utils/lostInputs';
 import type { LimitReminderChoice } from '../../limitNotes/reminderChoices';
 import type { PendingQuestionState, ReAskedQuestionRecord, SetAsideQuestionRecord, ToolRequestRecord } from '../../types';
 import type { TopicChoices, TopicDefaults } from '../../topicChoices';
@@ -90,6 +91,8 @@ export interface PersistedState {
   limitNotes?: Record<string, LimitNoteRecord>;
   /** The limit-reminder interval each topic chose for itself with `/limits_reminders` (minutes; `0` = Off), keyed by the topic. */
   limitRemindersOverrides?: Record<string, LimitReminderChoice>;
+  /** The messages a stop lost whose senders are still to be told. */
+  lostInputs?: LostInputRecord[];
   [field: string]: unknown;
 }
 

@@ -47,34 +47,75 @@ describe('the messages a stop lost', () => {
     const telling = teller.tellAll(tally);
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(harness.told, [text, voice]);
-    assert.deepEqual(harness.saved, [text, voice], 'sent, not answered yet');
+    const [textOnItsWay, voiceOnItsWay] = [text, voice].map((record) => ({ ...record, unansweredSendCount: 1 }));
+    assert.deepEqual(harness.saved, [textOnItsWay, voiceOnItsWay], 'sent, not answered yet');
     answers[1]();
     await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(harness.saved, [text]);
-    assert.deepEqual(tally, { toldCount: 1, refusedCount: 0 }, 'counted when it is told, not when it is tried');
+    assert.deepEqual(harness.saved, [textOnItsWay]);
+    assert.deepEqual(tally, { toldCount: 1, refusedCount: 0, unansweredCount: 0 }, 'counted when it is told, not when it is tried');
     answers[0]();
     await telling;
     assert.deepEqual(harness.saved, []);
-    assert.deepEqual(tally, { toldCount: 2, refusedCount: 0 });
+    assert.deepEqual(tally, { toldCount: 2, refusedCount: 0, unansweredCount: 0 });
   });
 
-  it('stay on the list while their line may not be in the topic: no answer, a broken connection, a refusal that passes, a send that threw', async () => {
-    const passing: Array<() => Promise<ThreadSendOutcome>> = [
+  it('stay on the list while their line is surely not in the topic, however often that is tried: a broken connection, a refusal that passes, one taken back', async () => {
+    const notLanded: ThreadSendOutcome[] = [
+      { kind: 'failed', isRetryable: true },
+      { kind: 'failed', isRetryable: false, isCancelled: true },
+    ];
+    for (const outcome of notLanded) {
+      const { harness, teller } = createHarness();
+      harness.getOutcome = async () => outcome;
+      teller.add([text]);
+      const tally = createLostInputTally();
+      for (let round = 0; round < 4; round += 1) await teller.tellAll(tally);
+      assert.equal(harness.told.length, 4);
+      assert.deepEqual(harness.saved, [text]);
+      assert.deepEqual(tally, { toldCount: 0, refusedCount: 0, unansweredCount: 0 });
+    }
+  });
+
+  it('a line that may be in the topic already is sent once more and no more: no answer, a connection that broke behind it, a send that threw', async () => {
+    const possiblyLanded: Array<() => Promise<ThreadSendOutcome>> = [
       async () => ({ kind: 'unknown' }),
-      async () => ({ kind: 'failed', isRetryable: true }),
-      async () => ({ kind: 'failed', isRetryable: false, isPossiblyLanded: true }),
-      async () => ({ kind: 'failed', isRetryable: false, isCancelled: true }),
+      async () => ({ kind: 'failed', isRetryable: true, isPossiblyLanded: true }),
       async () => { throw new Error('no connection'); },
     ];
-    for (const getOutcome of passing) {
+    for (const getOutcome of possiblyLanded) {
       const { harness, teller } = createHarness();
       harness.getOutcome = getOutcome;
       teller.add([text]);
       const tally = createLostInputTally();
       await teller.tellAll(tally);
-      assert.deepEqual(harness.saved, [text]);
-      assert.deepEqual(tally, { toldCount: 0, refusedCount: 0 });
+      assert.equal(harness.saved.length, 1, 'it may not be there either');
+      assert.deepEqual(tally, { toldCount: 0, refusedCount: 0, unansweredCount: 0 });
+      for (let round = 0; round < 4; round += 1) await teller.tellAll(tally);
+      assert.equal(harness.told.length, 2);
+      assert.deepEqual(harness.saved, []);
+      assert.deepEqual(tally, { toldCount: 0, refusedCount: 0, unansweredCount: 1 });
     }
+  });
+
+  it('a line still without its answer when the bot ends counts for the next bot; one taken back in time does not', async () => {
+    const { harness, teller } = createHarness();
+    const timeUp = new AbortController();
+    harness.getOutcome = (record, signal) => new Promise((resolve) => {
+      if (record.messageId === voice.messageId) signal?.addEventListener('abort', () => resolve({ kind: 'failed', isRetryable: false, isCancelled: true }));
+    });
+    teller.add([text, voice]);
+    void teller.tellAll(createLostInputTally(), { signal: timeUp.signal });
+    await new Promise((resolve) => setImmediate(resolve));
+    timeUp.abort();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const next = createHarness();
+    next.harness.saved = harness.saved;
+    next.harness.getOutcome = async () => ({ kind: 'unknown' });
+    const tally = createLostInputTally();
+    for (let round = 0; round < 4; round += 1) await next.teller.tellAll(tally);
+    assert.deepEqual(next.harness.told.map(({ messageId }) => messageId), [text.messageId, voice.messageId, voice.messageId]);
+    assert.deepEqual(next.harness.saved, []);
   });
 
   it('what has not gone out when the time is up stays on the list and is taken back: sent all the same, the next bot would send it again', async () => {
@@ -91,7 +132,7 @@ describe('the messages a stop lost', () => {
     await teller.tellAll(tally, { signal: timeUp.signal });
     assert.deepEqual(harness.told, [text], 'the check of the other one\'s sender ended too late');
     assert.deepEqual(harness.saved, [text, beforeCheck]);
-    assert.deepEqual(tally, { toldCount: 0, refusedCount: 0 });
+    assert.deepEqual(tally, { toldCount: 0, refusedCount: 0, unansweredCount: 0 });
   });
 
   it('one Telegram refuses for good, its topic deleted, is not tried for ever', async () => {
@@ -101,7 +142,7 @@ describe('the messages a stop lost', () => {
     const tally = createLostInputTally();
     await teller.tellAll(tally);
     assert.deepEqual(harness.saved, []);
-    assert.deepEqual(tally, { toldCount: 0, refusedCount: 1 });
+    assert.deepEqual(tally, { toldCount: 0, refusedCount: 1, unansweredCount: 0 });
   });
 
   it('a sender the bot does not listen to is told nothing; while it cannot know, the message stays on the list', async () => {
@@ -113,7 +154,7 @@ describe('the messages a stop lost', () => {
     await teller.tellAll(tally);
     assert.deepEqual(harness.told, [ofSpeaker]);
     assert.deepEqual(harness.saved, [ofUnknown]);
-    assert.deepEqual(tally, { toldCount: 1, refusedCount: 0 });
+    assert.deepEqual(tally, { toldCount: 1, refusedCount: 0, unansweredCount: 0 });
   });
 
   it('an album is on the list once, whichever of its photos brought it; the same number in another topic is another message', () => {
@@ -144,7 +185,7 @@ describe('the messages a stop lost', () => {
     answer();
     await Promise.all([ofStart, ofStop]);
     assert.deepEqual(harness.told, [text]);
-    assert.deepEqual(tallyOfStop, { toldCount: 1, refusedCount: 0 });
+    assert.deepEqual(tallyOfStop, { toldCount: 1, refusedCount: 0, unansweredCount: 0 });
   });
 });
 
@@ -201,9 +242,23 @@ describe('the next bot', () => {
     assert.deepEqual(parts.timers, []);
   });
 
+  it('stops trying when Telegram takes the line and never answers', async () => {
+    const { parts, start, runTimer } = createStart();
+    parts.isReady = true;
+    parts.teller.add([text, voice]);
+    parts.harness.getOutcome = async () => ({ kind: 'unknown' });
+    start();
+    for (let look = 0; look < 10 && parts.timers.length > 0; look += 1) await runTimer();
+    assert.deepEqual(parts.harness.told.map(({ messageId }) => messageId), [text.messageId, voice.messageId, text.messageId, voice.messageId]);
+    assert.deepEqual(parts.harness.saved, []);
+    assert.deepEqual(parts.timers, []);
+    assert.deepEqual(parts.logged, ['2 message(s) did not reach the agent: 0 told, 2 sent twice without an answer from Telegram']);
+  });
+
   it('the log says what is known to be told, what is refused and what is left', () => {
-    assert.equal(formatLostInputTally({ toldCount: 1, refusedCount: 0 }, 4, 'the next start'), '5 message(s) did not reach the agent: 1 told, 4 left for the next start');
-    assert.equal(formatLostInputTally({ toldCount: 0, refusedCount: 2 }, 0, 'the next start'), '2 message(s) did not reach the agent: 0 told, 2 refused by Telegram for good');
+    assert.equal(formatLostInputTally({ toldCount: 1, refusedCount: 0, unansweredCount: 0 }, 4, 'the next start'), '5 message(s) did not reach the agent: 1 told, 4 left for the next start');
+    assert.equal(formatLostInputTally({ toldCount: 0, refusedCount: 2, unansweredCount: 0 }, 0, 'the next start'), '2 message(s) did not reach the agent: 0 told, 2 refused by Telegram for good');
+    assert.equal(formatLostInputTally({ toldCount: 1, refusedCount: 0, unansweredCount: 1 }, 1, 'later'), '3 message(s) did not reach the agent: 1 told, 1 sent twice without an answer from Telegram, 1 left for later');
   });
 
   it('has nothing to do when nobody is left to tell', () => {

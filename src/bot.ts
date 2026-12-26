@@ -460,7 +460,7 @@ import { getWaitingInputs, type WaitingInput } from './connectors/telegram/waiti
 import { createAlbumIntakeGate } from './utils/albumIntakeGate';
 import { createMediaGroupCollector } from './utils/mediaGroupCollector';
 import { createArrivingInputs, type ArrivingInput, type ArrivingInputKind, type ArrivingInputTicket } from './utils/arrivingInputs';
-import { createLostInputTally, createLostInputTeller, formatLostInputTally, startTellingLostInputs, type LostInputRecord } from './utils/lostInputs';
+import { createLostInputTally, createLostInputTeller, formatLostInputTally, getSettledCount, startTellingLostInputs, type LostInputRecord } from './utils/lostInputs';
 import { createRepliedImageFetcher } from './connectors/telegram/repliedImageFetch';
 import { sessionTitleSnippetMaxLength } from './openCodeSessionTitle';
 import {
@@ -15811,11 +15811,13 @@ async function tellInputsLostByStop(): Promise<void> {
     lostInputTeller.tellAll(tally, { signal: timeUp.signal }),
     new Promise<void>((resolve) => { setTimeout(resolve, inputLostNoticeMaxMs).unref(); }),
   ]);
-  // What has not gone out is taken back: sent after the save below, the next bot would send it once more.
+  // What has not gone out is taken back: sent after the save below, the next bot would send it once more. It settles ahead of that save, so
+  // that a line is counted as sent only when it was.
   timeUp.abort();
+  await new Promise<void>((resolve) => { setImmediate(resolve); });
   const leftCount = lostInputTeller.getLeftCount();
   // None of either: they were a stranger's.
-  if (tally.toldCount + tally.refusedCount + leftCount > 0) console.log(`[shutdown] ${formatLostInputTally(tally, leftCount, 'the next start')}`);
+  if (getSettledCount(tally) + leftCount > 0) console.log(`[shutdown] ${formatLostInputTally(tally, leftCount, 'the next start')}`);
   // The state was saved already: once more without those who were told, and with the ids of these lines, which `/clear_messages` deletes by.
   await state.flush();
 }

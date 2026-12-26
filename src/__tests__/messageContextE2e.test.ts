@@ -73,7 +73,7 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { makeSolidPng } from './e2e/solidPng';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
@@ -589,6 +589,8 @@ describe('message context end to end: built charness, fake Bot API, fake speech 
     const expectedNotices = await stopWhileOnTheirWay(kind, messages, 1);
     assert.deepEqual(listNotices(expectedNotices), expectedNotices.slice(0, 1), 'the precondition: one line was sent');
     assert.match(getCharness().output.slice(outputLengthBefore), /5 message\(s\) did not reach the agent: 0 told, 5 left for the next start/, 'the log counts only what is known to be told');
+    const wentOut = readPersistedState(getLayout()).lostInputs?.filter((record) => record.unansweredSendCount !== undefined);
+    assert.deepEqual(wentOut?.map(({ messageId, unansweredSendCount }) => ({ messageId, unansweredSendCount })), [{ messageId: expectedNotices[0].replyToMessageId, unansweredSendCount: 1 }], 'only the one that went out counts as sent: it goes out once more at most');
 
     charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
     await getCharness().waitFor('a line under every message', replyTimeoutMs, () => expectedNotices.every(({ replyToMessageId }) => listNotices(expectedNotices).some((notice) => notice.replyToMessageId === replyToMessageId)));
