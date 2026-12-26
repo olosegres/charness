@@ -191,6 +191,17 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     if (root) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
+  /** The agent starts a command that runs on after its turn; the file it makes at its end tells that it was not stopped. */
+  async function startCommand(storeName: string, key: SessionKey, seconds: number): Promise<{ endFile: string }> {
+    const endFile = path.join(root, `command-of-${key.thread}`);
+    const adapter = getAdapter(storeName);
+    const from = getPrimaryRequests().length;
+    model.enqueue({ kind: 'toolCall', name: 'shell', input: { command: `sleep ${seconds}; touch ${endFile}; echo COMMAND-IS-DONE`, background: true, description: 'a long one' } }, { kind: 'text', text: 'STARTED' });
+    adapter.sendInput(key, 'start the command');
+    await waitUntil(() => getPrimaryRequests().length >= from + 2 && !adapter.checkIsBusy(key), 'the turn that started the command ends');
+    return { endFile };
+  }
+
   const wholeKey = createKey('11');
   let wholeId = '';
 
@@ -282,6 +293,49 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     const restores = texts.filter((text) => text.startsWith(skillsRestoreHeader));
     assert.equal(restores.length, 1);
     assert.ok(restores[0].includes(skillBody), 'the whole text of the skill');
+  });
+
+  test('a background command counts as work; the move ends it, and nothing runs on for the conversation where it was', async () => {
+    const key = createKey('17');
+    const sessionId = await start('work', key);
+    const commandMs = 5_000;
+    const { endFile } = await startCommand('work', key, commandMs / 1_000);
+    await waitUntil(() => getAdapter('work').getBackgroundWorkSignals(key).some((signal) => signal.kind === 'backgroundTasks'), 'the command is work');
+    // Whatever turn the report of the ended command starts gets an answer: none may come once the conversation has moved.
+    respond = (request) => (request.kind === 'primary' ? { kind: 'text', text: 'ANSWER-TO-THE-REPORT' } : undefined);
+    await move(key, sessionId, 'work', 'second');
+    const askedBefore = model.requests.length;
+    await sleep(commandMs + 1_500);
+    assert.deepEqual(model.requests.slice(askedBefore).map((request) => request.headers.authorization), [], 'the model is asked nothing more');
+    assert.equal(fs.existsSync(endFile), false, 'the command did not run to its end');
+    const source = await getAdapter('work').connectClient();
+    await assert.rejects(source.getSession(sessionId), /SessionNotFoundError/, 'no copy is left there');
+    respond = undefined;
+    const next = await ask('second', key, 'COMMAND-2 go on', { kind: 'text', text: 'ANSWER-COMMAND-2' });
+    assert.match(getInput(next), /background-result[^>]*cancelled/, 'the agent reads what became of its command');
+  });
+
+  test('a command that ends by itself is work until its report was read', async () => {
+    const key = createKey('18');
+    await start('work', key);
+    const { endFile } = await startCommand('work', key, 2);
+    assert.equal(getAdapter('work').checkIsWorking(key), true);
+    model.enqueue({ kind: 'text', text: 'ANSWER-TO-THE-RESULT' });
+    await waitUntil(() => outputs.some((output) => output.text.includes('ANSWER-TO-THE-RESULT')), 'the report is read');
+    assert.equal(fs.existsSync(endFile), true);
+    await waitUntil(() => !getAdapter('work').checkIsWorking(key), 'then it is no work any more');
+  });
+
+  test('OpenCode\'s own automations are off: none can be made, and the agent is offered none', async () => {
+    const key = createKey('19');
+    const sessionId = await start('work', key);
+    const client = await getAdapter('work').connectClient();
+    const automation = { sessionID: sessionId, name: 'later', trigger: { type: 'at', at: new Date(Date.now() + 60_000).toISOString() }, action: { type: 'prompt', prompt: 'AUTOMATION' } };
+    await assert.rejects(client.request('POST', '/api/experimental/automation', { body: automation }), / 403 /);
+    const asked = await ask('work', key, 'AUTOMATION-1', { kind: 'text', text: 'ANSWER-AUTOMATION' });
+    const offered = (asked.body.tools ?? []).map((tool) => String(Reflect.get(Object(tool), 'name')));
+    assert.ok(offered.includes('shell'), offered.join(' '));
+    assert.deepEqual(offered.filter((name) => /automation|schedule_?(create|wakeup)/i.test(name)), []);
   });
 
   test('taken up elsewhere in the middle of a turn: the turn ends and the part of the answer written so far arrives', async () => {

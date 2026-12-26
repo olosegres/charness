@@ -102,6 +102,18 @@ export interface OpenCodeV2InboxUser {
   time: { created: number };
 }
 
+/** What a session's agent left running in the background: a command, a sub-agent, … */
+export interface OpenCodeV2Job {
+  id: string;
+  /** The session that started it, whose turn its report starts. */
+  sessionID: string;
+  kind: string;
+  status: 'running' | 'completed' | 'error' | 'cancelled';
+  title?: string;
+  /** Of a command. */
+  command?: string;
+}
+
 /** A permission the session waits for (a tool that asks before it acts). */
 export interface OpenCodeV2PermissionRequest {
   id: string;
@@ -386,6 +398,19 @@ export class OpenCodeV2Client {
   /** @description The sessions that run an execution now, by id. */
   getActiveSessions(): Promise<Record<string, { type: string }>> {
     return this.request<Record<string, { type: string }>>('GET', '/api/session/active');
+  }
+
+  /**
+   * @description The background jobs of the session and of its sub-agents, or of the whole server: those that run, and those that
+   * ended and whose report has not arrived yet.
+   */
+  listJobs(sessionId?: string): Promise<OpenCodeV2Job[]> {
+    return this.request<OpenCodeV2Job[]>('GET', '/api/experimental/job', { query: { sessionID: sessionId, descendants: sessionId === undefined ? undefined : true } });
+  }
+
+  /** @description End a background job; its session hears of it as of any other end. One that is over is no failure. */
+  async cancelJob(jobId: string): Promise<void> {
+    await this.request<undefined>('POST', `/api/experimental/job/${encodeURIComponent(jobId)}/cancel`, { isUnwrapped: true, isRepeatSafe: true });
   }
 
   /** @description One message of the session's history; `null` when the history does not hold it. */

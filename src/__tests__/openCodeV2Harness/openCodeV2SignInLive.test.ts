@@ -372,6 +372,31 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
     });
   }
 
+  test('/disconnect ends a background command of a conversation at rest: its report starts no turn on the project\'s key', async () => {
+    const onOutside = createAccountAdapter(outside);
+    assert.deepEqual(await onOutside.connectProvider(accountKey, 'openai', 'sk-made-up-key-of-the-account'), { kind: 'connected' });
+    const endFile = path.join(root, 'command-ended');
+    respond = ({ kind, body }) => {
+      if (kind !== 'primary') return undefined;
+      if (!body.model || JSON.stringify(body.input ?? '').includes('function_call_output')) return { kind: 'text', text: 'went on' };
+      return { kind: 'toolCall', name: 'shell', input: { command: `sleep ${commandMs / 1_000}; touch ${endFile}`, background: true, description: 'work a while' } };
+    };
+    try {
+      await onOutside.startSession(accountKey, project);
+      const from = model.requests.length;
+      onOutside.sendInput(accountKey, 'start it');
+      await waitFor(() => model.requests.slice(from).some((request) => JSON.stringify(request.body.input ?? '').includes('function_call_output') && request.closedAt !== undefined) && !onOutside.checkIsBusy(accountKey), 'the turn that started it ends');
+      assert.deepEqual(await onOutside.disconnectProvider(accountKey, 'openai'), { kind: 'removed' });
+      const askedBefore = model.requests.length;
+      await sleep(commandMs + quietMs);
+      assert.deepEqual(model.requests.slice(askedBefore).map((request) => [request.kind, request.headers.authorization]), []);
+      assert.equal(fs.existsSync(endFile), false, 'it did not run to its end');
+    } finally {
+      respond = undefined;
+      await onOutside.stopSessionAndWait(accountKey);
+    }
+  });
+
   test('a conversation of an account signed out since is not compacted on the key of the project: the model is asked nothing', async () => {
     const onOutside = createAccountAdapter(outside);
     assert.deepEqual(await onOutside.connectProvider(accountKey, 'openai', 'sk-made-up-key-of-the-account'), { kind: 'connected' });

@@ -113,6 +113,11 @@ Built, on an instance with the activation file:
 - A topic changes its account (`/accounts`, `/limits`, General's choice, the switch at a usage limit): its conversation comes along,
   with every turn, tool result, title, model, effort and its sub-agents' sessions. An idle topic takes it at once, a sleeping one with
   its next message, a working one when the turn ends. Messages nobody has read come along and are answered once, on the new account.
+  On the old one nothing is left of it.
+- A command the agent left running in the background is work of the conversation: a change of the account by hand waits for it as for
+  a sub-agent, at most 6 h after the last turn (a dev server never ends). It does not come along: a move that does not wait (a usage
+  limit, another topic that wakes) ends it, and the agent reads that on the new account.
+- The automations of OpenCode 2 itself are off on the bot's own servers: the bot has its schedules.
 - The account cannot take the conversation (its server does not start, a full disk): the topic stays on the old one and says so with
   the reason. A sleeping topic whose conversation cannot be brought gets that line instead of a fresh one; its next message tries again.
 - A person, or General, picks an account nobody is signed in to: the topic goes there, and its next message is kept for the sign-in. At a usage
@@ -129,8 +134,8 @@ Built, on an instance with the activation file:
   an attempt left for 10 minutes and a server that stops end the sign-in with its line; a server silent for a moment does not. A sign-in works from the next message
   with no restart and clears the pinned notice. Signing in as another person keeps the login before it in the store, inactive;
   `/disconnect` and removing the account delete every login of the provider.
-- `/disconnect` while something runs on that provider's login: the work is stopped first, sub-agents included, also in a
-  conversation no topic has awake. Its topics get the sign-in notice, or go on by themselves where a key from elsewhere still pays.
+- `/disconnect` while something runs on that provider's login: the work is stopped first, sub-agents and background commands included,
+  also in a conversation no topic has awake or one where only such a command runs. Its topics get the sign-in notice, or go on by themselves where a key from elsewhere still pays.
   What cannot be stopped within 10 s keeps the login: «Failed to remove …», with the reason; so does a folder of the account that is
   slow to load for as long. The topics whose work was stopped by then go on by themselves all the same.
   On an operator's own server (`externalUrl`) this also stops conversations of its other clients: those on that provider, and those
@@ -298,6 +303,11 @@ Built, on an instance with the activation file:
 - **Sub-agents** are not the conversation's turn: `checkIsBusy` is its own turn, `checkIsWorking` also a running sub-agent. A turn
   with no input of the bot's read in it or on its way is the agent's own (`checkIsCliOwnTurn`). Those that run are saved with the
   records; after a gap one that is not running and has no `idle` message is lost, announced by `started`.
+- **A background command** (`backgroundJobs.ts`) is followed by its events and counts as work until the turn its report starts. Whoever
+  lets nothing run on (`stopRunning.ts`: a move, a sign-out, a removed account) ends the commands first and waits until each has reported:
+  the report starts a turn, in an archived conversation too, on the login the conversation was to leave. `/esc`, `/quit` and `/new` leave them.
+- **The copy left behind is deleted** once the new store holds the conversation: an archived one runs a turn whenever something of it
+  wakes it. A deletion that fails is only logged, and the next move there replaces the copy.
 - **Stopping a conversation** with sub-agents interrupts them first, deepest first, waits until the reports of its own ones are
   in its inbox (3 s at most), then interrupts it, and once more if a report started it meanwhile. The other order would let a
   report start it again.
@@ -448,6 +458,10 @@ Built, on an instance with the activation file:
   exhausted quota (`insufficient_quota`) is not retried: `step.failed` and `execution.failed` with `provider.quota`.
 - A sub-agent runs in the background: the `subagent` tool returns at once, the parent's execution ends, and the child's end puts its
   result into the parent's inbox, which starts another execution. The child is a session with `parentID`.
+- A background job (a command, a sub-agent): `GET /api/experimental/job?sessionID=` lists it, with `experimental.job.updated` at its
+  start and end; `POST …/job/:id/cancel` ends it (204). Its end goes to its session as a report and starts a turn, an archived session's
+  too. A cancelled one stays listed until that report has arrived. A deleted session's jobs end without a report.
+- `automations: false` in the config: the agent has no tools for them, and creating one over the API is refused.
 - A sub-agent's report is a `synthetic` inbox item, later a `synthetic` message, naming it in `metadata.childID`; an interrupted
   sub-agent reports too. A server that dies takes its sub-agents: their parent never hears of them.
 - `POST …/interrupt?resume=false` ends the execution and answers `{interrupted}`: `false` when none ran, and then no end follows. A

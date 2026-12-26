@@ -3,12 +3,13 @@
  *
  * The STORES say where it lives; a topic's record says only which account it shall run on, and every resume brings the
  * conversation there. So a move that broke off anywhere needs no repair: {@link OpenCodeV2Conversations.locate} names the whole
- * copy, and the next resume brings it again. A moved conversation leaves its copy behind, archived.
+ * copy, and the next resume brings it again.
  *
- *   on `from`   what runs is stopped → the topic that has it awake lets go → what waits in the inbox is kept with the bot and
- *               deleted there → archived → exported, with its sub-agents'
+ *   on `from`   what runs is stopped, background commands too → the topic that has it awake lets go → what waits in the inbox is
+ *               kept with the bot and deleted there → archived → exported, with its sub-agents'
  *   on `to`     the older copy is deleted → imported, the parent first and archived with the stamp 1 → brought back, and from
  *               here on `to` holds the conversation
+ *   on `from`   the copy is deleted; one that could not be stays archived, and the next move there replaces it
  *
  * The stamp 1 keeps a copy that has not arrived whole from being the one archived last. Its update time could not tell: an import
  * renews it (measured).
@@ -149,6 +150,9 @@ export class OpenCodeV2Conversations {
       if (stoppedIds.has(sessionId) && otherTopics.length > 0) await from.resumeStoppedWork(sessionId, otherTopics);
       throw error;
     }
+    // An archived conversation still runs a turn when something of it wakes it, on the account it has left.
+    await from.runSessionCall(sessionId, (source) => source.deleteSession(sessionId))
+      .catch((error: unknown) => console.warn(`[OpenCode 2] the copy of ${sessionId} left in ${from.storeName} could not be deleted:`, error instanceof Error ? error.message : error));
   }
 
   /**

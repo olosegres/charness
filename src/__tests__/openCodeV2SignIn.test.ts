@@ -655,6 +655,24 @@ describe('the sign-in of an OpenCode 2 account', () => {
       assert.deepEqual(told, [], 'nothing of the topic was stopped');
     });
 
+    test('a background command goes too, also of a conversation that does nothing else; one on another provider runs on', async () => {
+      const { adapter, sessionId } = await startSignedInConversation();
+      const asleep = addRunning('ses_asleep_job', 'openai/gpt-5.4');
+      const other = addRunning('ses_other_job', 'local/qwen');
+      fake.activeSessionIds.clear();
+      for (const owner of [sessionId, asleep, other]) fake.jobs.push({ id: `job_${owner}`, sessionID: owner, kind: 'shell', status: 'running', command: 'yarn test' });
+      const from = fake.requests.length;
+      assert.deepEqual(await adapter.disconnectProvider(key, 'openai'), { kind: 'removed' });
+      const calls = fake.requests.slice(from).map(({ method, path: called }) => `${method} ${called}`);
+      const isLoginGone = calls.findIndex((call) => call.startsWith('DELETE /api/credential/'));
+      for (const owner of [sessionId, asleep]) {
+        const cancelledAt = calls.indexOf(`POST /api/experimental/job/job_${owner}/cancel`);
+        assert.ok(cancelledAt >= 0 && cancelledAt < isLoginGone, `${owner}: ended ahead of the login`);
+      }
+      assert.deepEqual(fake.jobs.splice(0).map((job) => job.sessionID), [other]);
+      assert.deepEqual([...fake.activeSessionIds], [], 'the turns their reports started are over');
+    });
+
     test('a sub-agent on another provider goes with the conversation its report would start again', async () => {
       const { adapter, sessionId } = await startSignedInConversation();
       const child = addRunning('ses_child_elsewhere', 'local/qwen', sessionId);
@@ -807,6 +825,17 @@ describe('the sign-in of an OpenCode 2 account', () => {
       } finally {
         clearInterval(restarting);
       }
+    });
+
+    test('an ended command whose report never comes holds nobody up for ever', async () => {
+      const silent = addRunning('ses_silent', 'openai/gpt-5.4');
+      fake.jobs.push({ id: 'job_unreported', sessionID: silent, kind: 'shell', status: 'completed' });
+      const client = new OpenCodeV2Client({ baseUrl: fake.url, password });
+      const startedAt = Date.now();
+      await stopOpenCodeV2Conversations(client, () => true, { waitMs: settleMs });
+      assert.ok(Date.now() - startedAt >= settleMs, 'its report is waited for');
+      assert.deepEqual([...fake.activeSessionIds], [], 'the turn is stopped');
+      fake.jobs.length = 0;
     });
 
     test('removing the account stops its work as well', async () => {

@@ -19,6 +19,7 @@ import { classifyAgentApiError } from '../apiErrorRetry';
 import type { AgentApiErrorClass } from '../types';
 import { checkIsRecord } from '../utils/checkIsRecord';
 import type { FormField } from '../utils/openCodeFormFlow';
+import type { OpenCodeV2Job } from './client';
 
 /** A raw frame of `/api/event`. */
 export interface OpenCodeV2RawEvent {
@@ -83,6 +84,8 @@ export type OpenCodeV2BotEvent =
   | { kind: 'formCancelled'; sessionId: string; formId: string }
   | { kind: 'permissionAsked'; sessionId: string; requestId: string; action: string; resources: string[] }
   | { kind: 'permissionReplied'; sessionId: string; requestId: string }
+  /** A background job started or ended; `sessionId` is the session that started it. */
+  | { kind: 'jobUpdated'; sessionId: string; job: OpenCodeV2Job }
   | { kind: 'usageUpdated'; sessionId: string; tokens: OpenCodeV2Tokens | null; cost: number | null }
   | { kind: 'renamed'; sessionId: string; title: string };
 
@@ -93,12 +96,13 @@ export interface OpenCodeV2Tokens {
   cache: { read: number; write: number };
 }
 
-/** @description The session an event belongs to: `data.sessionID`, else `data.form.sessionID`. */
+/** @description The session an event belongs to: `data.sessionID`, else `data.form.sessionID`, else a job's `data.info.sessionID`. */
 export function getOpenCodeV2EventSessionId(event: OpenCodeV2RawEvent): string | null {
   const data = event.data ?? {};
   if (typeof data.sessionID === 'string') return data.sessionID;
   const form = data.form;
   if (checkIsRecord(form) && typeof form.sessionID === 'string') return form.sessionID;
+  if (event.type === 'experimental.job.updated' && checkIsRecord(data.info)) return getString(data.info.sessionID);
   return null;
 }
 
@@ -200,6 +204,10 @@ export function classifyOpenCodeV2Event(raw: unknown): OpenCodeV2BotEvent | null
       const requestId = getString(data.requestID) ?? getString(data.id);
       return requestId === null ? null : { kind: 'permissionReplied', sessionId, requestId };
     }
+    case 'experimental.job.updated': {
+      const { info } = data;
+      return checkIsJob(info) ? { kind: 'jobUpdated', sessionId, job: info } : null;
+    }
     case 'session.usage.updated':
       return { kind: 'usageUpdated', sessionId, tokens: readTokens(data.tokens), cost: getNumber(data.cost) };
     case 'session.renamed': {
@@ -283,6 +291,13 @@ function readTokens(value: unknown): OpenCodeV2Tokens | null {
     reasoning: getNumber(value.reasoning) ?? 0,
     cache: { read: getNumber(cache.read) ?? 0, write: getNumber(cache.write) ?? 0 },
   };
+}
+
+const jobStatuses: ReadonlySet<unknown> = new Set<OpenCodeV2Job['status']>(['running', 'completed', 'error', 'cancelled']);
+
+function checkIsJob(value: unknown): value is OpenCodeV2Job {
+  return checkIsRecord(value) && typeof value.id === 'string' && typeof value.sessionID === 'string' && typeof value.kind === 'string' && jobStatuses.has(value.status)
+    && (value.title === undefined || typeof value.title === 'string') && (value.command === undefined || typeof value.command === 'string');
 }
 
 /** @description The structured error of a frame, `null` when absent or of another shape. */

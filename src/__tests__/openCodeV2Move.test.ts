@@ -146,11 +146,11 @@ describe('moving a conversation between the stores of accounts', () => {
     getStore(store).inbox.push({ id: messageId, sessionID: root, text, resume: true, ...(type ? { type } : {}), payload: { text, metadata: {} } });
   };
 
-  test('the whole conversation arrives: sub-agents at any depth, titles, folder, history; the copy left behind is put away', async () => {
+  test('the whole conversation arrives: sub-agents at any depth, titles, folder, history; the copy left behind is deleted', async () => {
     createConversation();
     await bring('second');
     assert.equal(await locate(), 'second');
-    assert.deepEqual(getLiveStores(), ['second']);
+    assert.deepEqual([getLiveStores(), getStore('work').sessions], [['second'], []]);
     const arrived = getStore('second').sessions;
     assert.deepEqual(arrived.map(({ id, parentID, title, directory, archived }) => ({ id, parentID, title, directory, archived })), [
       { id: root, parentID: undefined, title: `title of ${root}`, directory: os.tmpdir(), archived: undefined },
@@ -279,9 +279,39 @@ describe('moving a conversation between the stores of accounts', () => {
     await bring('second');
     assert.deepEqual([...getStore('work').activeSessionIds], []);
     assert.equal(await locate(), 'second');
-    const stopped = getStore('work').messages.get(root)?.some((message) => message.type === 'synthetic');
     const arrived = getStore('second').messages.get(root)?.some((message) => message.type === 'synthetic');
-    assert.deepEqual([stopped, arrived], [true, true], 'the report of the stopped sub-agent arrives too');
+    assert.equal(arrived, true, 'the report of the stopped sub-agent arrives too');
+  });
+
+  const runJob = (store: string, id: string, sessionID: string) => getStore(store).jobs.push({ id, sessionID, kind: 'shell', status: 'running', command: 'yarn test' });
+
+  test('background commands of the conversation and of its sub-agent are ended first; those of another conversation run on', async () => {
+    createConversation();
+    addSession('work', 'ses_other');
+    runJob('work', 'job_own', root);
+    runJob('work', 'job_of_child', child);
+    runJob('work', 'job_other', 'ses_other');
+    const from = fake.requests.length;
+    await bring('second');
+    const calls = fake.requests.slice(from).map(({ method, path: called }) => `${method} ${called}`);
+    const lastCancel = calls.lastIndexOf('POST /api/experimental/job/job_own/cancel');
+    assert.ok(lastCancel >= 0 && calls.includes('POST /api/experimental/job/job_of_child/cancel'), 'both are ended');
+    assert.ok(lastCancel < calls.indexOf(`PATCH /api/session/${root}`), 'before the conversation is put away');
+    assert.deepEqual(getStore('work').jobs.map((job) => job.id), ['job_other']);
+    assert.deepEqual([...getStore('work').activeSessionIds], [], 'the turns their reports started are over');
+    const checkIsReported = (id: string, jobID: string) => JSON.stringify(getStore('second').messages.get(id)).includes(`"jobID":"${jobID}"`);
+    assert.deepEqual([checkIsReported(root, 'job_own'), checkIsReported(child, 'job_of_child')], [true, true], 'what they said last arrives');
+  });
+
+  test('a copy left behind that cannot be deleted stays put away and harms nothing', async () => {
+    createConversation();
+    const release = fake.failCalls(/^DELETE \/api\/session\/ses_root$/, 500, { after: 1 });
+    await bring('second');
+    release();
+    assert.deepEqual([await locate(), getLiveStores(), getStore('work').sessions.length], ['second', ['second'], 3]);
+    addTurn('second', 'msg_on_second');
+    await bring('work');
+    assert.deepEqual([await locate(), readHistory('work')], ['work', [`msg_${root}_1`, 'msg_on_second']]);
   });
 
   test('two takers at once: one after the other, one live copy with every turn', async () => {
@@ -340,7 +370,8 @@ describe('moving a conversation between the stores of accounts', () => {
             fault = { at, kind };
             const label = `${kind} at call ${at} of ${total}`;
             const isBrokenOff = await bring('second').then(() => false, () => true);
-            if (kind !== 'answerLost') assert.equal(isBrokenOff, true, label);
+            // The last call deletes the copy left behind: the conversation is there by then.
+            if (kind !== 'answerLost') assert.equal(isBrokenOff, at < total - 1, label);
             fault = null;
             assert.ok(getLiveStores().length <= 1, `${label}: never two live copies`);
             const place = await startBot().conversations.locate(root);

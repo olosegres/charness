@@ -110,6 +110,7 @@ import { checkHasOpenCodeStepAfter, getOpenCodePromptAction, type OpenCodePrompt
 import { getOpenCodeServerCheckLine } from './serverCheck';
 import { OpenCodeV2SessionInputs, type OpenCodeV2SessionInput } from './sessionInputs';
 import { stopOpenCodeV2Conversations } from './stopRunning';
+import { OpenCodeV2BackgroundJobs } from './backgroundJobs';
 import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
 import { deleteOpenCodeV2Logins, listOpenCodeV2LoginIds, listOpenCodeV2SignInWays, readOpenCodeV2ProviderCatalog, saveOpenCodeV2ApiKey, startOpenCodeV2SignIn } from './signIn';
@@ -246,6 +247,7 @@ interface OpenCodeV2Session {
   /** What was written while the bot was away is told: no recap of it too. */
   isMissedTextTold: boolean;
   subagents: OpenCodeV2Subagents;
+  jobs: OpenCodeV2BackgroundJobs;
   /** While the server is asked what runs: the sessions (its own, its sub-agents') whose execution started or ended meanwhile. */
   changedDuringResync: Set<string> | null;
   midTurnWatch: OpenCodeV2MidTurnWatch;
@@ -1123,7 +1125,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     const session = this.sessions.get(keyToString(key));
     if (!session) return [];
     const signals: BackgroundWorkSignal[] = [];
-    if (session.subagents.count > 0) signals.push({ kind: 'backgroundTasks', count: session.subagents.count });
+    const taskCount = session.subagents.count + session.jobs.count;
+    if (taskCount > 0) signals.push({ kind: 'backgroundTasks', count: taskCount });
     if (this.checkIsTurnOnItsWay(key)) signals.push({ kind: 'taskTurnOnItsWay' });
     const unreadCount = session.inputs.getUnreadCount();
     if (unreadCount > 0) signals.push({ kind: 'unconsumedInput', count: unreadCount });
@@ -1132,10 +1135,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   checkIsTurnOnItsWay(key: SessionKey): boolean {
     const session = this.sessions.get(keyToString(key));
-    return session !== undefined && !session.isExecutionRunning && session.subagents.checkIsReportOnItsWay();
+    return session !== undefined && !session.isExecutionRunning && (session.subagents.checkIsReportOnItsWay() || session.jobs.checkIsReportOnItsWay());
   }
 
-  /** A turn a sub-agent's report started: none of the bot's inputs is read in it or on its way to it. */
+  /** A turn the report of a sub-agent or a background command started: none of the bot's inputs is read in it or on its way to it. */
   checkIsCliOwnTurn(key: SessionKey): boolean {
     const session = this.sessions.get(keyToString(key));
     if (!session || !(session.isExecutionRunning || this.checkIsTurnOnItsWay(key))) return false;
@@ -1147,7 +1150,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   }
 
   getPendingWork(key: SessionKey): LostWork | null {
-    return this.sessions.get(keyToString(key))?.subagents.getPendingWork() ?? null;
+    const session = this.sessions.get(keyToString(key));
+    if (!session) return null;
+    const jobs = session.jobs.list();
+    const work = session.subagents.getPendingWork();
+    if (jobs.length === 0) return work;
+    return { scheduledJobCount: 0, hasUnreadTaskResult: false, wasTurnInFlight: false, ...work, backgroundTasks: [...(work?.backgroundTasks ?? []), ...jobs] };
   }
 
   /** The session's own turn runs, or a prompt is on its way to one. */
@@ -2152,6 +2160,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       shownPosition: null,
       isMissedTextTold: false,
       subagents: new OpenCodeV2Subagents(save),
+      jobs: new OpenCodeV2BackgroundJobs(),
       changedDuringResync: null,
       midTurnWatch: new OpenCodeV2MidTurnWatch(),
       compaction: new OpenCodeV2Compaction(this.createCompactionPorts(() => session), this.compactionDeadlineMs),
@@ -2280,6 +2289,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
         session.compaction.noteTurnProgress();
         session.stepModel = null;
         session.subagents.noteParentTurnStarted();
+        session.jobs.noteTurnStarted();
+        return;
+      case 'jobUpdated':
+        session.changedDuringResync?.add(event.job.id);
+        session.jobs.note(event.job);
         return;
       case 'retryScheduled':
         if (!isChild) this.handleRetryScheduled(session, event);
@@ -2406,6 +2420,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   private handleTurnEnd(session: OpenCodeV2Session, event: Extract<OpenCodeV2BotEvent, { kind: 'executionSucceeded' | 'executionInterrupted' | 'executionFailed' }>): void {
     console.log(`[OpenCode 2] turn ended: ${session.sessionId} (${event.kind})`);
     session.isExecutionRunning = false;
+    session.jobs.noteTurnEnded();
     session.turnEndCount += 1;
     const isLimitReported = session.retry.isEscalated;
     session.retry = createProviderRetry();
@@ -2645,7 +2660,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       const running = await client.getActiveSessions();
       const messages = await client.listMessages(session.sessionId, { limit: historyPageSize }, historyPageSize);
       const forms = await client.listForms(session.workDir);
+      const jobs = await client.listJobs(session.sessionId).catch((error: unknown) => {
+        console.warn('[OpenCode 2] the background commands could not be read:', error instanceof Error ? error.message : error);
+        return null;
+      });
       if (!session.isActive) return null;
+      if (jobs) session.jobs.resync(jobs, changed);
       this.showMissedMessages(session, messages);
       await this.resyncSubagents(client, session, children.map((child) => child.id), running, changed);
       const isRunning = session.sessionId in running;

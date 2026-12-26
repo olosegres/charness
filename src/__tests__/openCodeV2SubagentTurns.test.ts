@@ -7,6 +7,7 @@
 
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import { pendingWorkHoldDefaultMs } from '../utils/jsonStreamPendingWork';
 import {
   adapter,
   countInterruptCalls,
@@ -120,6 +121,57 @@ describe('sub-agents on OpenCode 2', () => {
     assert.equal(adapter.checkIsCliOwnTurn(key), false);
     assert.equal(failures.noResponses, 0);
   });
+
+  // — Background commands —
+
+  const job = (id: string, sessionID: string, status = 'running') => ({ id, sessionID, kind: 'shell', status, command: 'yarn test', title: 'the long suite', time: { started: Date.now() } });
+  const emitJob = (id: string, sessionID: string, status?: string) => fake.emit('experimental.job.updated', { info: job(id, sessionID, status) });
+
+  test('a background command is work until its report has started a turn, a sub-agent\'s too; a sub-agent counts once', async () => {
+    createAdapter();
+    const sessionId = await startSubagents('ses_job_child');
+    emitJob('job_1', sessionId);
+    emitJob('job_2', 'ses_job_child');
+    fake.emit('experimental.job.updated', { info: { ...job('ses_job_child', sessionId), kind: 'subagent' } });
+    await waitUntil(() => countSubagents() === 3, 'both commands and the sub-agent');
+    assert.deepEqual(adapter.getPendingWork(key)?.backgroundTasks.map((task) => task.description), ['ses_job_child', 'the long suite', 'the long suite']);
+    emitJob('job_2', 'ses_job_child', 'completed');
+    endSubagent('ses_job_child');
+    await waitUntil(() => countSubagents() === 1, 'the command is left');
+    assert.equal(adapter.checkIsWorking(key), true);
+    emit('session.execution.started', sessionId);
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'a turn in between');
+    emitJob('job_1', sessionId, 'completed');
+    await waitUntil(() => countSubagents() === 0, 'it ends');
+    assert.deepEqual([adapter.checkIsTurnOnItsWay(key), adapter.checkIsWorking(key)], [true, true], 'its report is on its way');
+  });
+
+  test('background commands are read from the server where the events were missed', async () => {
+    createAdapter();
+    const sessionId = await start();
+    emitJob('job_over', sessionId);
+    await waitUntil(() => countSubagents() === 1, 'one runs');
+    fake.jobs.push({ id: 'job_missed', sessionID: sessionId, kind: 'shell', status: 'running', command: 'yarn build' });
+    await reconnect(sessionId);
+    await waitUntil(() => adapter.getPendingWork(key)?.backgroundTasks[0]?.taskId === 'job_missed', 'the other one');
+    assert.equal(countSubagents(), 1);
+    fake.jobs.length = 0;
+  });
+
+  test('a command nobody heard of for hours, as a server left running, is no work any more', async (context) => {
+    createAdapter();
+    const sessionId = await startWork();
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    emitJob('job_forever', sessionId);
+    await waitUntil(() => countSubagents() === 1, 'it runs');
+    const now = Date.now();
+    context.mock.method(Date, 'now', () => now + pendingWorkHoldDefaultMs + 1_000);
+    assert.deepEqual([countSubagents(), adapter.checkIsWorking(key)], [0, false]);
+  });
+
+  // — Stopping —
 
   test('/esc stops the sub-agents, deepest first, and the conversation only once their reports are with it', async () => {
     createAdapter();

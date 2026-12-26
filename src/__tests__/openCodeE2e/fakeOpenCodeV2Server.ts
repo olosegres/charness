@@ -13,6 +13,8 @@
  *     `DELETE /api/session/:id` (with its sub-agents'), `GET /api/experimental/session/:id/export` and
  *     `POST /api/experimental/session/import` (an id or a message id that is taken: 409; a missing parent: 404; without a
  *     `location` it lands in the server's own folder; the update time is renewed, the archive time kept), `POST …/fork`, `POST …/model`, `GET …/message`, `GET …/message/:id`, `GET …/context/usage`;
+ *   • `GET /api/experimental/job` (`sessionID`, `descendants`, `status`) and `POST …/job/:id/cancel`: a cancelled job is listed until its
+ *     report has arrived, which then starts a turn; a deleted session takes its jobs along;
  *   • `GET /api/mcp`, `PUT /api/experimental/mcp/:server` — the tool servers added to a folder at runtime;
  *   • `GET /api/form` — the forms of a folder that wait; `POST /api/session/:id/form/:f/reply`, `DELETE …/form/:f` (`:id` is
  *     `global` for a tool server's own), each answered once, with the event the server sends for it; `GET …/form/:f` — how it ended;
@@ -77,6 +79,15 @@ export interface FakeOpenCodeV2InboxItem {
   /** Of a sub-agent's report, which a test puts into its parent's inbox, or of a compaction the plugin was asked for. */
   type?: 'synthetic' | 'compaction';
   payload?: { text?: string; metadata?: Record<string, unknown> };
+}
+
+/** A background job, by default a command of the session's agent. */
+export interface FakeOpenCodeV2Job {
+  id: string;
+  sessionID: string;
+  kind: 'shell' | 'subagent' | 'image' | 'video' | 'codemode';
+  status: 'running' | 'completed' | 'error' | 'cancelled';
+  command?: string;
 }
 
 export interface FakeOpenCodeV2ToolServer {
@@ -153,6 +164,8 @@ export interface FakeOpenCodeV2StoreData {
   readonly environments: Map<string, Record<string, unknown>>;
   /** A session's stored messages, oldest first, by session id. */
   readonly messages: Map<string, Array<Record<string, unknown>>>;
+  /** The jobs that run in the background, and those that ended and have not reported yet. */
+  readonly jobs: FakeOpenCodeV2Job[];
   /** Send one event to every open stream of the store's server. */
   emit(type: string, data: Record<string, unknown>, directory?: string): void;
 }
@@ -300,7 +313,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   function getStoreData(dataHome: string): FakeStoreState {
     let data = stores.get(dataHome);
     if (!data) {
-      data = { sessions: [], inbox: [], activeSessionIds: new Set(), permissions: new Map(), environments: new Map(), messages: new Map(), streams: new Set(), admitted: new Map(), writtenRows: '[]', emit: (...event) => emitTo(getStoreData(dataHome), ...event) };
+      data = { sessions: [], inbox: [], activeSessionIds: new Set(), permissions: new Map(), environments: new Map(), messages: new Map(), jobs: [], streams: new Set(), admitted: new Map(), writtenRows: '[]', emit: (...event) => emitTo(getStoreData(dataHome), ...event) };
       stores.set(dataHome, data);
     }
     return data;
@@ -433,6 +446,36 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     for (const [id, item] of data.admitted) if (item.sessionID === sessionId) data.admitted.delete(id);
     data.messages.delete(sessionId);
     data.activeSessionIds.delete(sessionId);
+    data.jobs.splice(0, Infinity, ...data.jobs.filter((job) => job.sessionID !== sessionId));
+  }
+
+  const getJobInfo = (job: FakeOpenCodeV2Job) => ({ ...job, time: { started: Date.now() } });
+
+  function handleJobs(response: http.ServerResponse, { jobs, sessions }: FakeStoreState, { sessionID, descendants, status }: Record<string, string>): void {
+    if (sessionID !== undefined && !sessions.some((session) => session.id === sessionID)) return answerError(response, 404, 'SessionNotFoundError', `Session not found: ${sessionID}`);
+    const checkIsOf = (id: string | undefined): boolean => id === sessionID || (descendants === 'true' && id !== undefined && checkIsOf(sessions.find((session) => session.id === id)?.parentID));
+    const data = jobs.filter((job) => (sessionID === undefined || checkIsOf(job.sessionID)) && (status === undefined || job.status === status));
+    answerJson(response, 200, { data: data.map(getJobInfo) });
+  }
+
+  /** The job ends at once and its session hears of it a moment later, which starts a turn. */
+  function handleJobCancel(response: http.ServerResponse, data: FakeStoreState, jobId: string): void {
+    const job = data.jobs.find((entry) => entry.id === jobId);
+    if (job?.status === 'running') {
+      job.status = 'cancelled';
+      data.emit('experimental.job.updated', { info: getJobInfo(job) });
+      setTimeout(() => {
+        const index = data.jobs.indexOf(job);
+        if (index < 0) return;
+        data.jobs.splice(index, 1);
+        const report = { id: createId('msg'), type: 'synthetic', text: '<background-result state="cancelled">', metadata: { source: job.kind, jobID: job.id, state: 'cancelled' }, time: { created: Date.now() } };
+        data.messages.set(job.sessionID, [...(data.messages.get(job.sessionID) ?? []), report]);
+        data.activeSessionIds.add(job.sessionID);
+      }, reportDelayMs);
+    }
+    if (unanswered.has(response)) return void response.destroy();
+    response.writeHead(204);
+    response.end();
   }
 
   function handleImport(response: http.ServerResponse, { sessions, messages }: FakeStoreState, body: unknown): void {
@@ -743,6 +786,9 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       if (!session) return answerError(response, 404, 'SessionNotFoundError', `Session not found: ${exportRoute[1]}`);
       return answerJson(response, 200, { data: { info: getSessionInfo(session), messages: getStoreData(store).messages.get(session.id) ?? [] } });
     }
+    if (route === 'GET /api/experimental/job') return handleJobs(response, getStoreData(store), query);
+    const jobCancel = /^POST \/api\/experimental\/job\/([^/]+)\/cancel$/.exec(route);
+    if (jobCancel) return handleJobCancel(response, getStoreData(store), jobCancel[1]);
     const changeRoute = /^(PATCH|DELETE) \/api\/session\/(ses_[^/]+)$/.exec(route);
     if (changeRoute) {
       const session = sessions.find((entry) => entry.id === changeRoute[2]);

@@ -154,12 +154,14 @@ export function assertStoreOutsideOpenCodeV1Homes(store: OpenCodeV2Store, env: N
 /**
  * @description The settings the bot puts over the store's own config (`OPENCODE_CONFIG_CONTENT`); `plugins` and `skills` are
  * added to the user's. A background compaction is off: the plugin's prompt does not reach a summary written before its
- * compaction exists.
+ * compaction exists. OpenCode's own automations are off: the bot has its schedules, and an automation neither goes along with a
+ * conversation to another account nor asks the bot before it starts a turn.
  */
 export function buildOpenCodeV2ConfigContent(pluginDirectory: string, botSkillsDirectory: string | null): string {
   return JSON.stringify({
     update: 'disable',
     compaction: { background: false },
+    automations: false,
     plugins: [pluginDirectory],
     ...(botSkillsDirectory === null ? {} : { skills: [botSkillsDirectory] }),
   });
