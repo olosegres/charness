@@ -25,7 +25,7 @@ import { checkIsOpenCodeV2Error, type OpenCodeV2Client, type OpenCodeV2SessionIn
 import type { OpenCodeV2PromptStore } from './promptStore';
 import { getMessagesWithoutProviderData } from './providerData';
 import { stopOpenCodeV2Conversations } from './stopRunning';
-import { readOpenCodeV2ConversationCopy } from './storeDatabase';
+import { readOpenCodeV2ConversationCopy, type OpenCodeV2ConversationCopy } from './storeDatabase';
 import { getOpenCodeV2Store } from './storePaths';
 
 /** The archive time of a copy that is arriving: older than any the server writes. */
@@ -76,15 +76,19 @@ export class OpenCodeV2Conversations {
 
   /**
    * @description The store the conversation lives in: the one whose copy is not archived, else the one archived last; `null` when no
-   * store has it. Throws while that cannot be told.
+   * store has it. Throws while that cannot be told. A store whose tables the bot does not know is asked through its server, started
+   * for it only when no other store has the live copy.
    */
   async locate(sessionId: string): Promise<OpenCodeV2ConversationPlace | null> {
     const { storeNames, isComplete } = this.ports.listStores();
     let isUnknown = !isComplete;
     let last: { storeName: string; archivedAt: number } | null = null;
-    for (const storeName of storeNames) {
-      const copy = await this.readCopy(storeName, sessionId);
+    const searches: Array<{ storeName: string; isStarting: boolean }> = storeNames.map((storeName) => ({ storeName, isStarting: false }));
+    // Goes on over the stores put at its end meanwhile.
+    for (const { storeName, isStarting } of searches) {
+      const copy = await this.readCopy(storeName, sessionId, isStarting);
       if (copy === 'unknown') isUnknown = true;
+      else if (copy === 'serverNeeded') searches.push({ storeName, isStarting: true });
       else if (copy !== null && copy.archivedAt === null) return { home: this.ports.getHome(storeName), isArchived: false };
       else if (copy !== null && copy.archivedAt !== null && (last === null || copy.archivedAt > last.archivedAt)) last = { storeName, archivedAt: copy.archivedAt };
     }
@@ -92,15 +96,17 @@ export class OpenCodeV2Conversations {
     return last === null ? null : { home: this.ports.getHome(last.storeName), isArchived: true };
   }
 
-  private async readCopy(storeName: string, sessionId: string): Promise<{ archivedAt: number | null } | null | 'unknown'> {
+  /** `serverNeeded`: only the store's server can tell, and it does not run; with `isStarting` it is started. */
+  private async readCopy(storeName: string, sessionId: string, isStarting: boolean): Promise<OpenCodeV2ConversationCopy | null | 'unknown' | 'serverNeeded'> {
     const { databasePath } = getOpenCodeV2Store(this.ports.dataDirectory, storeName);
     const read = readOpenCodeV2ConversationCopy(databasePath, sessionId);
     if (read.kind === 'missing') return null;
     if (read.kind === 'read') return read.value;
     console.warn(`[OpenCode 2] the conversations in ${databasePath} cannot be read:`, read.error instanceof Error ? read.error.message : read.error);
     try {
-      const client = await this.ports.getHome(storeName).findRunningClient();
-      if (client === null) return 'unknown';
+      const home = this.ports.getHome(storeName);
+      const client = isStarting ? await home.connectClient() : await home.findRunningClient();
+      if (client === null) return read.isUnknownFormat ? 'serverNeeded' : 'unknown';
       const { time } = await client.getSession(sessionId);
       return { archivedAt: time.archived ?? null };
     } catch (error) {

@@ -13,6 +13,7 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { OpenCodeV2Client } from '../openCodeV2/client';
 import { OpenCodeV2Conversations, type OpenCodeV2ConversationHome } from '../openCodeV2/moveConversation';
 import type { OpenCodePromptRecord } from '../openCodeV2/promptTracking';
@@ -40,6 +41,8 @@ describe('moving a conversation between the stores of accounts', () => {
   const directories: string[] = [];
   /** The stores whose server is down and may not be started. */
   const downStores = new Set<string>();
+  /** Those of them that were started all the same. */
+  const startedStores: string[] = [];
   const letGo: string[] = [];
   let isListComplete = true;
   /** The calls of the servers so far, and what befalls the one at `at`. */
@@ -60,6 +63,7 @@ describe('moving a conversation between the stores of accounts', () => {
     directories.push(dataDirectory);
     promptStore = new OpenCodeV2PromptStore(dataDirectory);
     downStores.clear();
+    startedStores.length = 0;
     letGo.length = 0;
     isListComplete = true;
     callCount = 0;
@@ -95,7 +99,10 @@ describe('moving a conversation between the stores of accounts', () => {
       const calls = new KeyedTransitionQueue();
       const home: OpenCodeV2ConversationHome = {
         storeName,
-        connectClient: async () => client,
+        connectClient: async () => {
+          if (downStores.delete(storeName)) startedStores.push(storeName);
+          return client;
+        },
         findRunningClient: async () => (downStores.has(storeName) ? null : client),
         runSessionCall: (sessionId, call) => calls.run(sessionId, () => call(client)),
         letGoOfConversation: (_topic, sessionId) => letGo.push(`${storeName} ${sessionId}`),
@@ -274,6 +281,47 @@ describe('moving a conversation between the stores of accounts', () => {
 
       addSession('second', root);
       assert.equal(await locate(), 'second', 'a live copy is the conversation, whatever the other store holds');
+    });
+
+    /** As another version of OpenCode may leave it. */
+    const renameTable = (name: string) => {
+      const database = new DatabaseSync(getOpenCodeV2Store(dataDirectory, name).databasePath);
+      database.exec('ALTER TABLE session_v2 RENAME TO session_v3');
+      database.close();
+    };
+
+    test('with tables the bot does not know: the server is started and asked, unless another store has the live copy', async () => {
+      createConversation();
+      addSession('second', 'ses_other');
+      renameTable('work');
+      renameTable('second');
+      for (const name of ['work', 'second']) downStores.add(name);
+      assert.equal(await locate(), 'work');
+      assert.deepEqual(startedStores, ['work'], 'the first that has it ends the search');
+      downStores.add('work');
+      await bring('second');
+      assert.deepEqual([await locate(), readHistory('second')], ['second', [`msg_${root}_1`]]);
+
+      startedStores.length = 0;
+      addSession('default', 'ses_on_default');
+      downStores.add('work');
+      const place = await startBot().conversations.locate('ses_on_default');
+      assert.deepEqual([place?.home.storeName, startedStores], ['default', []]);
+    });
+
+    test('locked for a moment: no server is started, nothing is guessed', async () => {
+      createConversation();
+      downStores.add('work');
+      const database = new DatabaseSync(getOpenCodeV2Store(dataDirectory, 'work').databasePath);
+      database.exec('PRAGMA journal_mode = DELETE; BEGIN EXCLUSIVE');
+      try {
+        await assert.rejects(startBot().conversations.locate(root), /cannot be read now/);
+      } finally {
+        database.exec('ROLLBACK');
+        database.close();
+      }
+      assert.deepEqual(startedStores, []);
+      assert.equal(await locate(), 'work');
     });
 
     test('its server says that it has none, or does not answer', async () => {

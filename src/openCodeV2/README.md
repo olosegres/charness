@@ -290,6 +290,9 @@ Built, on an instance with the activation file:
   conversation or deleted from its inbox goes to the store `locate` names: asked of another server, a 404 would count as done, and a
   given-up message would run later. A move that failed gives back the work it had stopped (`resumeStoppedWork`): to the topics that had the
   conversation awake, unless it still runs or a message of theirs that waits starts it anyway.
+- **Where a conversation lives** is read in the stores' databases (`locate`), as most servers are down. The table is OpenCode's own: a live
+  test reads it with the pinned binary. For one the bot does not know, the store's server is asked, started when it is down and no other
+  store has the live copy; a locked database is no reason to start one. A bot start asks twice, the second time within the hold.
 - **Two stops.** `stopSessionForResume` (`/sleep`, the move to another login) parks what waits and keeps it, saved and in the
   server's inbox. `stopSessionAndWait` (`/quit`, `/new`, a move to Claude) ends the conversation: every saved message is dropped ahead
   of the interrupt and taken out of the inbox after it, whatever became of the interrupt or of the others. Another conversation from

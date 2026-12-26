@@ -6,6 +6,7 @@
 
 import * as fs from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
+import { checkIsRecord } from '../utils/checkIsRecord';
 import { getCaughtErrnoCode } from '../utils/errnoCode';
 
 /** `node:sqlite` blocks the whole bot while it waits for a lock. */
@@ -15,14 +16,23 @@ export type OpenCodeV2DatabaseRead<TValue> =
   | { kind: 'read'; value: TValue }
   /** An account that was only created: its server never started, its store holds nothing. */
   | { kind: 'missing' }
-  | { kind: 'failed'; error: unknown };
+  /** `isUnknownFormat`: no later try reads it either, only its server does; anything else may pass, as a lock does. */
+  | { kind: 'failed'; error: unknown; isUnknownFormat: boolean };
+
+/** SQLite's `SQLITE_ERROR`: the query names a table or a column the database does not have. A lock has codes of its own. */
+const unknownNameCode = 1;
+
+/** Another version of OpenCode may name its tables otherwise, and an older Node has no SQLite. */
+function checkIsUnknownFormat(error: unknown): boolean {
+  return getCaughtErrnoCode(error) === 'ERR_UNKNOWN_BUILTIN_MODULE' || (checkIsRecord(error) && error.errcode === unknownNameCode);
+}
 
 /** @description What `read` finds in the database. Never throws. */
 export function readOpenCodeV2Database<TValue>(databasePath: string, read: (database: DatabaseSync) => TValue): OpenCodeV2DatabaseRead<TValue> {
   try {
     fs.statSync(databasePath);
   } catch (error) {
-    return getCaughtErrnoCode(error) === 'ENOENT' ? { kind: 'missing' } : { kind: 'failed', error };
+    return getCaughtErrnoCode(error) === 'ENOENT' ? { kind: 'missing' } : { kind: 'failed', error, isUnknownFormat: false };
   }
   try {
     // Lazy: an instance on OpenCode 1 never needs SQLite, and Node below 22.13 has it behind a flag.
@@ -35,7 +45,7 @@ export function readOpenCodeV2Database<TValue>(databasePath: string, read: (data
       database.close();
     }
   } catch (error) {
-    return { kind: 'failed', error };
+    return { kind: 'failed', error, isUnknownFormat: checkIsUnknownFormat(error) };
   }
 }
 

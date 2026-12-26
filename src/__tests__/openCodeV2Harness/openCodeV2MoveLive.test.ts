@@ -23,6 +23,7 @@ import { OpenCodeV2Conversations } from '../../openCodeV2/moveConversation';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
 import { createOpenCodeV2Server } from '../../openCodeV2/openCodeV2Server';
 import { OpenCodeV2PromptStore } from '../../openCodeV2/promptStore';
+import { readOpenCodeV2ConversationCopy } from '../../openCodeV2/storeDatabase';
 import { defaultOpenCodeV2StoreName, getOpenCodeV2Store } from '../../openCodeV2/storePaths';
 import { compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../../opencodePlugin/compactionGuidance';
 import { skillsRestoreHeader } from '../../opencodePlugin/skillsRestoreText';
@@ -355,6 +356,24 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     await waitUntil(() => outputs.some((output) => output.text.includes('ANSWER-TO-THE-RESULT')), 'the report is read');
     assert.equal(fs.existsSync(endFile), true);
     await waitUntil(() => !getAdapter('work').checkIsWorking(key), 'then it is no work any more');
+  });
+
+  // A move does without this read as long as every server runs, so nothing else here fails when a new version names its table otherwise.
+  test('the bot reads in the database itself which account has a conversation, with the server up and stopped', async () => {
+    const key = createKey('21');
+    const sessionId = await start('second', key);
+    const read = (id = sessionId) => readOpenCodeV2ConversationCopy(getOpenCodeV2Store(getTestDataDir(), 'second').databasePath, id);
+    assert.deepEqual(read(), { kind: 'read', value: { archivedAt: null } });
+    assert.deepEqual(read('ses_nobody_has'), { kind: 'read', value: null });
+    const client = await getAdapter('second').connectClient();
+    await client.setSessionArchived(sessionId, true);
+    const { time } = await client.getSession(sessionId);
+    assert.ok(time.archived);
+    assert.deepEqual(read(), { kind: 'read', value: { archivedAt: time.archived } });
+    await client.setSessionArchived(sessionId, false);
+    await getAdapter('second').stopSessionForResume(key);
+    await getAdapter('second').stopProfileServer();
+    assert.deepEqual(read(), { kind: 'read', value: { archivedAt: null } });
   });
 
   test('OpenCode\'s own automations are off: none can be made, and the agent is offered none', async () => {
