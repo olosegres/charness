@@ -11,6 +11,7 @@ import { checkIsClaudeUsabilityMendedBySignIn, getClaudeProfileUsability } from 
 import { formatTokenCount } from './compactOnIdle';
 import type { OpenCodeAccount } from './openCodeProfiles';
 import { chatGptProviderId } from './openCodeUsage';
+import { formatOpenCodeMoveWait } from './openCodeMoveWait';
 
 /** The account a Claude topic runs on, as `/status` shows it. */
 export interface ThreadStatusClaudeAccount {
@@ -50,8 +51,10 @@ export interface ThreadStatusOpenCodeAccount {
   usage?: ClaudeUsageSnapshot;
   /** The limit mark of the account and model the topic runs on; `null`: none. */
   limitedUntil: string | null;
-  /** The name of the login a move waits for the current turn's end to go to; `null`: none. */
+  /** The name of the login a move waits to go to; `null`: none. */
   pendingName: string | null;
+  /** The work left running it waits for (`formatRunningWork`); `null`: the current turn. */
+  pendingWork: string | null;
 }
 
 /** An OpenCode topic whose model is not known yet (OpenCode runs its default model): which account it runs on cannot be told. */
@@ -192,11 +195,11 @@ function formatOpenCodeUsageLines({ usageReader, usage, limitedUntil }: ThreadSt
   return usageReader === 'notRead' ? [t('status.usageNotRead'), ...limitLines] : limitLines;
 }
 
-/** The OpenCode account's lines: `👤 Account: <name> — <detail>`, its usage lines, a move waiting for the turn's end, the way out of a problem. */
+/** The OpenCode account's lines: `👤 Account: <name> — <detail>`, its usage lines, a move that waits, the way out of a problem. */
 function formatOpenCodeAccountLines(account: ThreadStatusOpenCodeAccount, timezone: string, nowMs: number): string[] {
-  const { name, detail, pendingName } = account;
+  const { name, detail, pendingName, pendingWork } = account;
   const head = detail === null ? t('status.accountNameOnly', { name }) : t('status.accountLine', { name, detail });
-  const pending = pendingName === null ? [] : [t('status.openCodeMovePending', { move: t('accounts.openCodeMoveDeferred', { name: pendingName }) })];
+  const pending = pendingName === null ? [] : [t('status.openCodeMovePending', { move: formatOpenCodeMoveWait(pendingName, pendingWork) })];
   if (!account.isSignedIn) return [head, ...pending, t('status.signInOrSwitchHint')];
   const hint = checkIsLimitMarkHolding(account.limitedUntil, nowMs) ? [t('status.switchHint')] : [];
   return [head, ...formatOpenCodeUsageLines(account, timezone, nowMs), ...pending, ...hint];

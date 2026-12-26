@@ -121,7 +121,8 @@ Built, on an instance with the activation file:
   On the old one nothing is left of it. The agent's earlier thoughts stay readable in the history, but an OpenAI model does not get
   them again: their encrypted form belongs to the old login.
 - A command the agent left running in the background is work of the conversation: a change of the account by hand waits for it as for
-  a sub-agent, at most 6 h after the last turn (a dev server never ends). It does not come along: a move that does not wait (a usage
+  a sub-agent, at most 6 h after the last turn (a dev server never ends). With no turn under way the topic is told what it waits for
+  («Switches to «Work» when this ends: «npm run dev».», `/status` too) and offered «Switch now», which stops it and moves at once. It does not come along: a move that does not wait (a usage
   limit, another topic that wakes) ends it, and the agent reads that on the new account.
 - The automations of OpenCode 2 itself are off on the bot's own servers: the bot has its schedules.
 - A move that takes longer than 5 s says so with one line («⏳ Moving the conversation to «Work»…»); a usual one is silent.

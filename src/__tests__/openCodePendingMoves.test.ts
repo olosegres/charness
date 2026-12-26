@@ -2,6 +2,8 @@
  * `utils/openCodePendingMoves.ts` — the OpenCode login move that waits for the end of the agent's turn: made once the turn is over,
  * replaced by a newer pick, dropped (silently or with the operator told), cancelled with a word when the topic left OpenCode, and
  * waiting again when a new turn started just before the move, told as failed when it broke off, and claimed by the usage-limit planner.
+ * Behind work the agent left running (a command, a sub-agent) with no turn under way, the topic is offered to switch now, once per
+ * waiting move; the offer goes with the move it is of, and a tap makes the move without waiting for that work.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -20,6 +22,10 @@ function createHarness() {
   let turn: OpenCodeTurnState = 'working';
   const applyOutcomes: Array<'done' | 'busy'> = [];
   const applied: OpenCodeAccountTarget[] = [];
+  const workIgnored: boolean[] = [];
+  const offers: Array<{ to: OpenCodeAccountTarget; token: number }> = [];
+  const withdrawn: number[] = [];
+  let isOfferSent = true;
   const cancelled: OpenCodeAccountTarget[] = [];
   const failed: Array<{ to: OpenCodeAccountTarget; reason: string }> = [];
   const sleepers: Array<() => void> = [];
@@ -30,11 +36,18 @@ function createHarness() {
       onRead?.();
       return turn;
     },
-    apply: async (_key, to) => {
+    apply: async (_key, to, { isWorkIgnored }) => {
       applied.push(to);
+      workIgnored.push(isWorkIgnored);
       onApply?.();
       return applyOutcomes.shift() ?? 'done';
     },
+    // The offer's message id is its place in the list.
+    offerNow: async (_key, to, token) => {
+      if (!isOfferSent) return null;
+      return offers.push({ to, token }) - 1;
+    },
+    withdrawOffer: async (_key, messageId) => { withdrawn.push(messageId); },
     announceCancelled: async (_key, to) => { cancelled.push(to); },
     announceFailed: async (_key, to, error) => { failed.push({ to, reason: error instanceof Error ? error.message : '' }); },
     sleep: () => new Promise<void>((resolve) => { sleepers.push(resolve); }),
@@ -49,9 +62,13 @@ function createHarness() {
   return {
     moves,
     applied,
+    workIgnored,
+    offers,
+    withdrawn,
     cancelled,
     failed,
     applyOutcomes,
+    setOfferSent: (next: boolean) => { isOfferSent = next; },
     tick,
     setTurn: (next: OpenCodeTurnState) => { turn = next; },
     setOnApply: (callback: () => void) => { onApply = callback; },
@@ -186,4 +203,119 @@ test('an account nobody is signed in to, with no model yet, waits like any other
   harness.setTurn('over');
   await harness.tick();
   assert.deepEqual(harness.applied, [signedOut]);
+});
+
+test('no turn runs but a command does: the switch is offered at once, one time however long it waits, and is made when the command ends', async () => {
+  const harness = createHarness();
+  harness.setTurn('workLeft');
+  assert.equal(await harness.moves.defer(key, second), true, 'the topic was told by the offer');
+  await harness.tick();
+  await harness.tick();
+  assert.deepEqual(harness.offers.map((offer) => offer.to), [second]);
+  assert.deepEqual([harness.applied, harness.withdrawn], [[], []]);
+  harness.setTurn('over');
+  await harness.tick();
+  assert.deepEqual([harness.applied, harness.workIgnored], [[second], [false]]);
+  assert.deepEqual(harness.withdrawn, [0], 'the button goes with the move');
+});
+
+test('while a turn runs nothing is offered; the turn ends and leaves a command running: offered then', async () => {
+  const harness = createHarness();
+  assert.equal(await harness.moves.defer(key, second), false, 'the caller tells the topic that it waits for the turn');
+  await harness.tick();
+  assert.deepEqual(harness.offers, []);
+  harness.setTurn('workLeft');
+  await harness.tick();
+  harness.setTurn('working');
+  await harness.tick();
+  harness.setTurn('workLeft');
+  await harness.tick();
+  assert.equal(harness.offers.length, 1, 'not again after every turn');
+});
+
+test('an offer that could not be sent leaves the word to the caller', async () => {
+  const harness = createHarness();
+  harness.setOfferSent(false);
+  harness.setTurn('workLeft');
+  assert.equal(await harness.moves.defer(key, second), false);
+  harness.setTurn('over');
+  await harness.tick();
+  assert.deepEqual([harness.applied, harness.withdrawn], [[second], []]);
+});
+
+test('«Switch now» makes the move without waiting for the command, once', async () => {
+  const harness = createHarness();
+  harness.setTurn('workLeft');
+  await harness.moves.defer(key, second);
+  const { token } = harness.offers[0];
+  assert.equal(harness.moves.switchNow(key, token), 'made');
+  assert.equal(harness.moves.switchNow(key, token), 'stale', 'a second tap');
+  await harness.tick();
+  assert.deepEqual([harness.applied, harness.workIgnored], [[second], [true]]);
+  assert.deepEqual(harness.withdrawn, [], 'the tapped message is the button\'s to change');
+});
+
+test('«Switch now» while a turn runs again: the move waits for that turn alone, not for the command', async () => {
+  const harness = createHarness();
+  harness.setTurn('workLeft');
+  await harness.moves.defer(key, second);
+  harness.setTurn('working');
+  assert.equal(harness.moves.switchNow(key, harness.offers[0].token), 'waitsForTurn');
+  await harness.tick();
+  assert.deepEqual(harness.applied, []);
+  harness.setTurn('workLeft');
+  await harness.tick();
+  assert.deepEqual([harness.applied, harness.workIgnored, harness.offers.length], [[second], [true], 1]);
+});
+
+test('«Switch now» met by a turn that started just before the move: it waits for that turn, still not for the command', async () => {
+  const harness = createHarness();
+  harness.applyOutcomes.push('busy');
+  harness.setTurn('workLeft');
+  await harness.moves.defer(key, second);
+  harness.moves.switchNow(key, harness.offers[0].token);
+  await harness.tick();
+  await harness.tick();
+  assert.deepEqual([harness.applied, harness.workIgnored, harness.offers.length], [[second, second], [true, true], 1]);
+});
+
+test('«Switch now» that breaks off is told as failed', async () => {
+  const harness = createHarness();
+  harness.setTurn('workLeft');
+  await harness.moves.defer(key, second);
+  harness.setOnApply(() => { throw new Error('the disk is full'); });
+  harness.moves.switchNow(key, harness.offers[0].token);
+  await harness.tick();
+  assert.deepEqual(harness.failed, [{ to: second, reason: 'the disk is full' }]);
+});
+
+test('however a waiting move ends, its offer is withdrawn and its button does nothing any more', async () => {
+  const ends: Array<[string, (harness: ReturnType<typeof createHarness>) => unknown]> = [
+    ['a newer pick', (harness) => harness.moves.defer(key, third)],
+    ['taken', (harness) => harness.moves.take(key)],
+    ['forgotten', (harness) => harness.moves.forget(key)],
+    ['dropped', (harness) => harness.moves.drop(key)],
+    ['the topic left', (harness) => harness.setTurn('left')],
+  ];
+  for (const [label, end] of ends) {
+    const harness = createHarness();
+    harness.setTurn('workLeft');
+    await harness.moves.defer(key, second);
+    await end(harness);
+    await harness.tick();
+    assert.deepEqual(harness.withdrawn, [0], label);
+    assert.equal(harness.moves.switchNow(key, harness.offers[0].token), 'stale', label);
+    assert.deepEqual(harness.applied, [], label);
+  }
+});
+
+test('a button from before a restart of the bot never makes a move of after it', async () => {
+  const before = createHarness();
+  before.setTurn('workLeft');
+  await before.moves.defer(key, second);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const after = createHarness();
+  after.setTurn('workLeft');
+  await after.moves.defer(key, third);
+  assert.equal(after.moves.switchNow(key, before.offers[0].token), 'stale');
 });

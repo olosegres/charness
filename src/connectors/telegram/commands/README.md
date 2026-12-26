@@ -574,6 +574,15 @@ same agent too (another account, another OpenCode login), and a move that waited
 the «Switching…» edit and hands the hold to the switch, so a stop under way drops what it held instead of resuming the backend being left
 (`requests/README.md` § Turn starts). Ports: `getCurrentFamily`, `holdConversationEnding`, `performBackendSwitch`.
 
+## `openCodeMoveOffer.ts`
+
+The message of a picked OpenCode 2 account that waits, with no turn under way, for work the agent left running: it names the work
+(`utils/openCodeMoveWait.ts`, the wording `/status` shares) and carries «Switch now» (`ocmv_<token>`). `utils/openCodePendingMoves.ts`
+decides when it is posted (at the pick, or when the turn ends and leaves a command running; once per waiting move) and what the tap does:
+the move is made and stops that work, or waits only for a turn that runs again (the message then says so). The button goes when the move is
+made, cancelled or replaced; the token starts at the clock, so a button from before a restart is out of date. OpenCode 1 does not tell what
+its agent left running, so nothing is offered there. Ports: `switchNow`, `getWaitingName`.
+
 ## `claudeAccounts.ts`
 
 `/accounts` (hidden alias `/account`; `/connect` and `/disconnect` are hidden aliases of its OpenCode half, still

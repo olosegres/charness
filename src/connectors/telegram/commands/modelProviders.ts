@@ -473,8 +473,8 @@ export interface ModelProvidersPorts
   adoptInheritedOpenCode: (key: SessionKey) => Promise<void>;
   /** The named login the topic runs OpenCode on, General's while nothing is recorded for it; `undefined` on OpenCode's own store login. */
   getTopicOpenCodeLoginId: (key: SessionKey) => string | undefined;
-  /** Move the topic's OpenCode conversation onto `modelId` of a named login (`undefined`: OpenCode's own store login), as a pick in `/accounts` does. */
-  moveOpenCodeAccount: (key: SessionKey, loginId: string | undefined, modelId: string) => Promise<{ status: 'moved' | 'deferred' | 'refused'; text: string }>;
+  /** Move the topic's OpenCode conversation onto `modelId` of a named login (`undefined`: OpenCode's own store login), as a pick in `/accounts` does; `asked`: the topic was told, `text` is empty. */
+  moveOpenCodeAccount: (key: SessionKey, loginId: string | undefined, modelId: string) => Promise<{ status: 'moved' | 'deferred' | 'asked' | 'refused'; text: string }>;
   /** Make a person's pick with General's pending OpenCode move held back (`openCodeForAllTopics.ts` `runPersonPick`). */
   runPersonPick: <TResult>(key: SessionKey, pick: () => Promise<TResult>) => Promise<TResult>;
   /** Make a person's pick of a model, known from its start to a move of the topic under way: the model that move brings gives way to it. */
@@ -502,8 +502,8 @@ interface ModelPickerSource {
 }
 
 /**
- * How a model pick ended. `isDeferred`: it is made once the agent's turn is over. `isBrokenOff`: it was not made, an error of its own
- * ended it (Claude did not start again for it), and `message` says so.
+ * How a model pick ended. `isDeferred`: it is made once the agent's turn is over; its `message` is empty when the topic was told
+ * already. `isBrokenOff`: it was not made, an error of its own ended it (Claude did not start again for it), and `message` says so.
  */
 export interface ModelPickResult {
   isOk: boolean;
@@ -609,7 +609,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       const move = await moveOpenCodeAccount(key, shownLogin.loginId, modelId);
       const isOk = move.status !== 'refused';
       if (move.status === 'moved') await getState().addRecentModel(modelId);
-      return { isOk, isDeferred: move.status === 'deferred', message: move.text, setModelError: isOk ? null : move.text, displayLabel: modelId };
+      return { isOk, isDeferred: move.status === 'deferred' || move.status === 'asked', message: move.text, setModelError: isOk ? null : move.text, displayLabel: modelId };
     }
     const setModelError = adapter.setModel ? await adapter.setModel(key, modelId) : null;
     // With no live process a Claude adapter names the model of the one before: the pick is what the next start runs.
@@ -1136,6 +1136,11 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     await editModelPickerMessage(ctx, render);
   }
 
+  /** The answer to a model pick in the topic; one that waits behind a running command was told by the offer to switch now. */
+  async function sayPick(key: SessionKey, { message }: ModelPickResult): Promise<void> {
+    if (message !== '') await replyToThread(key, message);
+  }
+
   /** The toast of a model pick that was taken; one that waits for the turn's end is told by its message alone. */
   async function answerTakenPick(ctx: Context, pick: ModelPickResult): Promise<void> {
     if (pick.isDeferred) await answerCallbackQuerySafely(ctx);
@@ -1207,8 +1212,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     }
     const kStr = keyToString(key);
     const shown = numberedListLogins.has(kStr) ? { loginId: numberedListLogins.get(kStr) } : undefined;
-    const { message } = await applyPersonModelPick(key, selected, shown);
-    await replyToThread(key, message);
+    await sayPick(key, await applyPersonModelPick(key, selected, shown));
   }
 
   /**
@@ -1457,8 +1461,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       // filters the picker only and must never break an explicit pick or a saved
       // model pref.
       if (args) {
-        const { message } = await applyPersonModelPick(key, args);
-        await replyToThread(key, message);
+        await sayPick(key, await applyPersonModelPick(key, args));
         return;
       }
 
@@ -1578,7 +1581,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       } else {
         clearModelPagePick(key);
       }
-      await replyToThread(key, pick.message);
+      await sayPick(key, pick);
     });
 
     bot.action(claudeModelForAllRe, async (ctx) => {
@@ -1684,7 +1687,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await answerTakenPick(ctx, pick);
       // Re-render the SAME level: the pick just moved to the head and takes the ✓.
       await refreshRecentModelsLevel(ctx, key);
-      await replyToThread(key, pick.message);
+      await sayPick(key, pick);
     });
 
     // 🙈 / 👁 — the bot-side provider filter. GLOBAL for the instance and the only
@@ -1763,7 +1766,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         return;
       }
       await answerTakenPick(ctx, pick);
-      await replyToThread(key, pick.message);
+      await sayPick(key, pick);
     });
 
     bot.action(/^connm_(\d+)$/, async (ctx) => {

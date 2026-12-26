@@ -111,7 +111,7 @@ const openCodeCalls: string[] = [];
 /** The named OpenCode login the topic runs on, as `bot.ts` tells it. */
 let topicOpenCodeLogin: string | undefined;
 /** How a move onto another login ends, and how many of a person's picks hold General's pending move back right now. */
-let openCodeMoveStatus: 'moved' | 'deferred' | 'refused' = 'moved';
+let openCodeMoveStatus: 'moved' | 'deferred' | 'asked' | 'refused' = 'moved';
 let openCodePicksUnderWay = 0;
 /** What the moves of a topic under way hear of a person's model pick, in order. */
 const modelPicks: string[] = [];
@@ -150,7 +150,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       moveOpenCodeAccount: async (_key, loginId, modelId) => {
         openCodeCalls.push(`move ${loginId ?? 'store'} ${modelId}`);
         topicOpenCodeLogin = openCodeMoveStatus === 'moved' ? loginId : topicOpenCodeLogin;
-        return { status: openCodeMoveStatus, text: `the move is ${openCodeMoveStatus}` };
+        return { status: openCodeMoveStatus, text: openCodeMoveStatus === 'asked' ? '' : `the move is ${openCodeMoveStatus}` };
       },
       runPersonPick: async (_key, pick) => {
         openCodePicksUnderWay += 1;
@@ -504,6 +504,25 @@ describe('modelProviders: the model, effort and provider flows over their ports'
         const said = status === 'refused' ? harness.fakeTelegram.callbackAnswers.at(-1) : harness.replies.at(-1)?.text;
         assert.equal(said, status === 'refused' ? 'Error: the move is refused' : 'the move is deferred');
       }
+    });
+  });
+
+  it('a pick that waits behind a running command says nothing after the offer to switch now, typed or tapped, and is not kept yet', async () => {
+    await runInOpenCodeTopic(async () => {
+      topicOpenCodeLogin = 'research';
+      await harness.runCommand('model');
+      const drawn = harness.replies.at(-1)!.messageId!;
+      const repliesBefore = harness.replies.length;
+      openCodeCalls.length = 0;
+      openCodeMoveStatus = 'asked';
+      topicOpenCodeLogin = 'general';
+      await harness.tapButton(drawn, 'mdl_0_1');
+      assert.deepEqual(openCodeCalls, ['adopt', 'move research openai/o3']);
+      wakeBeforePick = async () => { topicOpenCodeLogin = 'general'; return null; };
+      topicOpenCodeLogin = 'research';
+      await harness.runCommand('model', 'openai/o3');
+      assert.equal(openCodeCalls.length, 4);
+      assert.equal(harness.replies.length, repliesBefore);
     });
   });
 

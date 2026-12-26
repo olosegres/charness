@@ -573,6 +573,7 @@ import {
   parseOAuthCallbackFromReply,
 } from './utils/openCodeAuthLogin';
 import { createAgentLogin, formatOpenCodeAccountTitle, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
+import { formatOpenCodeMoveWait, formatRunningWork } from './utils/openCodeMoveWait';
 import { createPendingOpenCodeMoves, getRungOfAccountTarget, type OpenCodeAccountTarget, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
 import { clearModelPref, loadRecordedModel, registerInheritedOpenCodeModelReader, saveModelPref } from './utils/openCodePrefs';
 import { createOpenCodeAccountRemovals, type OpenCodeLoginRemoval } from './openCodeAccountRemoval';
@@ -694,6 +695,7 @@ import { createLimitsBoard } from './connectors/telegram/commands/limitsBoard';
 import { createLimitReminders } from './connectors/telegram/commands/limitReminders';
 import { createTodo } from './connectors/telegram/commands/todo';
 import { createBackendSwitch } from './connectors/telegram/commands/backendSwitch';
+import { createOpenCodeMoveOffer } from './connectors/telegram/commands/openCodeMoveOffer';
 import { decideOperatorSwitch, type OperatorSwitchOutcome } from './utils/operatorSwitchPlan';
 import { buildBackendSwitchNotStartedNotice, checkNeedsBackendSwitchConfirmation, getBackendFamily, getBackendSwitchModelToPin, formatBackendFamily, formatBackendSwitchBridgeLabel, formatBackendSwitchTarget, type BackendFamily, type BackendSwitchOutcome, type BackendSwitchTarget } from './utils/backendSwitchPlan';
 import { createSelfUpdate } from './connectors/telegram/commands/selfUpdate';
@@ -8564,6 +8566,7 @@ function readStatusOpenCodeAccount(key: SessionKey, position: OpenCodeMoveTarget
     ...(usage === undefined ? {} : { usage }),
     limitedUntil: state.getOpenCodeModelLimitedUntil(buildOpenCodeLimitKey(position)) ?? null,
     pendingName: pending === undefined ? null : formatOpenCodeMoveTargetName(pending),
+    pendingWork: pending === undefined ? null : getOpenCodeRunningWork(key),
   };
 }
 
@@ -13321,9 +13324,12 @@ const pendingOpenCodeMoves = createPendingOpenCodeMoves({
     if (getTopicBackendFamily(key) !== 'opencode') return 'left';
     // A turn that ended on an API error is not over until its handling (the limit plan, which claims the pick) has landed.
     if (apiErrorsInHandling.has(keyToString(key))) return 'working';
-    return checkIsTurnOrWorkRunning(getThreadAdapter(key), key) ? 'working' : 'over';
+    const adapter = getThreadAdapter(key);
+    if (!checkIsTurnOrWorkRunning(adapter, key)) return 'over';
+    // Else a turn runs, or the report of what just ended is about to start one.
+    return adapter.checkIsBusy?.(key) !== true && getOpenCodeRunningWork(key) !== null ? 'workLeft' : 'working';
   },
-  apply: (key, to) => openCodeForAllTopics.runPersonPick(key, () => withThreadLocale(key, async () => {
+  apply: (key, to, { isWorkIgnored }) => openCodeForAllTopics.runPersonPick(key, () => withThreadLocale(key, async () => {
     const isWaitingForLimit = getArmedApiRetry(key)?.kind === 'usageLimit';
     const rung = getRungOfAccountTarget(to);
     // The turn ended in a usage limit: the pick is the limit move, which continues the work (`decideOperatorSwitch`).
@@ -13334,7 +13340,7 @@ const pendingOpenCodeMoves = createPendingOpenCodeMoves({
     }
     const result = await runAsPick(key, async (move) => {
       if (isWaitingForLimit) return await moveWaitingOntoSignedOutAccount(key, to, move);
-      const applied = await applyOpenCodeAccountMove(key, to, {});
+      const applied = await applyOpenCodeAccountMove(key, to, { isWorkIgnored });
       if (applied.status === 'moved') move.notePlacePicked();
       return applied;
     });
@@ -13345,6 +13351,12 @@ const pendingOpenCodeMoves = createPendingOpenCodeMoves({
     await replyToThread(key, result.text);
     return 'done';
   })),
+  offerNow: (key, to, token) => withThreadLocale(key, async () => {
+    const work = getOpenCodeRunningWork(key);
+    // It ended meanwhile: the move is about to be made.
+    return work === null ? null : postOffer(key, { name: formatOpenCodeMoveTargetName(to), work, token });
+  }),
+  withdrawOffer: (key, messageId) => withdrawOffer(key, messageId),
   announceCancelled: announceOpenCodeMoveCancelled,
   announceFailed: (key, to, error) => withThreadLocale(key, async () => {
     await replyToThread(key, getBrokenOffPickNotice(key, buildBackendSwitchTargetOfAccount(to), error));
@@ -13353,6 +13365,22 @@ const pendingOpenCodeMoves = createPendingOpenCodeMoves({
   pollMs: 1000,
   log: (line) => console.log(line),
 });
+
+const { postOffer, withdrawOffer, registerOpenCodeMoveOfferCallbacks } = createOpenCodeMoveOffer({
+  ...botCore,
+  switchNow: (key, token) => pendingOpenCodeMoves.switchNow(key, token),
+  getWaitingName: (key) => {
+    const waiting = pendingOpenCodeMoves.peek(key);
+    return waiting === undefined ? null : formatOpenCodeMoveTargetName(waiting);
+  },
+});
+
+/** What the agent of an OpenCode topic left running, by name, while no turn runs; `null` with a turn under way, or nothing left. */
+function getOpenCodeRunningWork(key: SessionKey): string | null {
+  const adapter = getThreadAdapter(key);
+  if (adapter.checkIsBusy?.(key) === true || adapter.checkIsWorking?.(key) !== true) return null;
+  return formatRunningWork(adapter.getPendingWork?.(key)?.backgroundTasks ?? []);
+}
 
 /** Whether `adapter` runs a turn for the topic or work of its own: a login move waits for both to end. */
 function checkIsTurnOrWorkRunning(adapter: AgentAdapter, key: SessionKey): boolean {
@@ -13366,7 +13394,8 @@ function getOpenCodeAccountUnavailableText(account: string | undefined): string 
     : t('accounts.openCodeProfileUnavailable');
 }
 
-type OpenCodeAccountMoveResult = { status: 'moved' | 'deferred' | 'refused'; text: string };
+/** `asked`: the move waits, and the topic was told by the offer to make it now; there is nothing more to say (`text` is empty). */
+type OpenCodeAccountMoveResult = { status: 'moved' | 'deferred' | 'asked' | 'refused'; text: string };
 
 /**
  * @description Move the topic's OpenCode conversation onto another login — a named one (`account`, its id) or the provider's login in
@@ -13374,8 +13403,8 @@ type OpenCodeAccountMoveResult = { status: 'moved' | 'deferred' | 'refused'; tex
  * each has its own, and the resume on the new account brings the conversation there. The model: `model` when
  * given (the login must offer it), else the one the topic runs when that login offers it, else the provider's default there (D17,
  * `pickOpenCodeAccountModel`). An OpenCode 2 account nobody is signed in to is taken too, unless `isSignInRequired`: the topic's next
- * message asks for the sign-in ({@link resolveOpenCodeMoveTarget}). While the agent works the move waits for the turn's end (D18) — except after a usage limit
- * (`isAfterLimit`), when the turn is over whatever the flags say. Every call replaces a move still waiting.
+ * message asks for the sign-in ({@link resolveOpenCodeMoveTarget}). While the agent works the move waits for the turn's end (D18), or for work it left
+ * running, which the topic is offered to stop — except after a usage limit (`isAfterLimit`), when the turn is over whatever the flags say. Every call replaces a move still waiting.
  */
 async function moveOpenCodeAccount(key: SessionKey, account: string | undefined, model: string | null, options: OpenCodeAccountMoveOptions = {}): Promise<OpenCodeAccountMoveResult> {
   await pendingOpenCodeMoves.drop(key);
@@ -13385,8 +13414,8 @@ async function moveOpenCodeAccount(key: SessionKey, account: string | undefined,
   if (to === null) return { status: 'refused', text: getOpenCodeAccountUnavailableText(account) };
   const result = await applyOpenCodeAccountMove(key, to, options);
   if (result.status !== 'busy') return { status: result.status, text: result.text };
-  pendingOpenCodeMoves.defer(key, to);
-  return { status: 'deferred', text: t('accounts.openCodeMoveDeferred', { name: formatOpenCodeMoveTargetName(to) }) };
+  if (await pendingOpenCodeMoves.defer(key, to)) return { status: 'asked', text: '' };
+  return { status: 'deferred', text: formatOpenCodeMoveWait(formatOpenCodeMoveTargetName(to), getOpenCodeRunningWork(key)) };
 }
 
 /**
@@ -13591,12 +13620,14 @@ async function resolveOpenCodeMoveTarget(
 /**
  * How a login move treats the topic's state: `isAfterLimit` — the limit move itself (it ignores a working turn and leaves the wait it is
  * part of to its caller); `isBusyIgnored` — a move that cannot wait for the turn's end (the login it leaves is being removed): it ignores
- * a working turn and keeps an armed retry, which then fires under the new login; `isSignInRequired` — an account nobody is signed in to
+ * a working turn and keeps an armed retry, which then fires under the new login; `isWorkIgnored` — the
+ * person asked to switch now: only a turn holds the move up, work the agent left running is stopped; `isSignInRequired` — an account nobody is signed in to
  * is refused.
  */
 interface OpenCodeAccountMoveOptions {
   isAfterLimit?: boolean;
   isBusyIgnored?: boolean;
+  isWorkIgnored?: boolean;
   isSignInRequired?: boolean;
 }
 
@@ -13637,7 +13668,8 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeAcco
   // Ahead of anything the move stops: a refused topic goes on where it is.
   if (options.isBusyIgnored !== true && !await checkIsOpenCodeTargetOffered(key, to, options)) return refused(t('accounts.openCodeProfileUnavailable'));
   const current = getThreadAdapter(key);
-  if (options.isAfterLimit !== true && options.isBusyIgnored !== true && checkIsTurnOrWorkRunning(current, key)) return { status: 'busy', text: '' };
+  const isHeldUp = options.isWorkIgnored === true ? current.checkIsBusy?.(key) === true : checkIsTurnOrWorkRunning(current, key);
+  if (options.isAfterLimit !== true && options.isBusyIgnored !== true && isHeldUp) return { status: 'busy', text: '' };
   const profile = to.account === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), to.account);
   if (to.account !== undefined && !profile) return refused(getOpenCodeAccountUnavailableText(to.account));
   const previous = state.getAgent(key)?.openCodeProfileId;
@@ -13761,10 +13793,12 @@ async function decideAndMakeOperatorSwitch(key: SessionKey, to: FallbackChainEnt
         if (to.account !== state.getAgent(key)?.openCodeProfileId) {
           const moved = await moveOpenCodeAccount(key, to.account, buildOpenCodeModelLabel(to), { isBusyIgnored: isLoginRemoved });
           if (moved.status === 'moved') move.notePlacePicked();
+          if (moved.status === 'asked') return { kind: 'asked' };
           return moved.status === 'refused' ? { kind: 'refused', text: moved.text } : { kind: moved.status === 'moved' ? 'switched' : 'deferred', text: moved.text, label };
         }
         const { isOk, isDeferred, message, setModelError } = await applyModelSelection(key, buildOpenCodeModelLabel(to), { loginId: to.account });
         if (isOk) move.notePlacePicked();
+        if (isDeferred && message === '') return { kind: 'asked' };
         return isOk ? { kind: isDeferred ? 'deferred' : 'switched', text: message, label } : { kind: 'refused', text: t('cb.model_error', { error: setModelError ?? message }) };
       }
       const runningModel = readRunningModelBeforeMove(key, from, to);
@@ -17044,6 +17078,7 @@ registerTopicAccessCallbacks();
 registerTaskAgentsCallbacks();
 registerRunnersCallbacks();
 registerBackendSwitchCallbacks();
+registerOpenCodeMoveOfferCallbacks();
 registerSleepCallbacks();
 registerClaudeAccountCallbacks();
 registerFallbackChainCallbacks();

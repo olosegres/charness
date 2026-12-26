@@ -78,7 +78,7 @@ function buildOpenCodeAccount(overrides: Partial<ThreadStatusOpenCodeAccount> = 
       { kind: 'session', percent: 8, resetsAt: inHours(4), scopeModel: null },
       { kind: 'weekly_all', percent: 44, resetsAt: inHours(5 * 24), scopeModel: null },
     ] },
-    limitedUntil: null, pendingName: null, ...overrides,
+    limitedUntil: null, pendingName: null, pendingWork: null, ...overrides,
   };
 }
 
@@ -350,6 +350,7 @@ test('OpenCode accounts: ChatGPT at its limit with a move waiting, another subsc
     '    ↪ Switches to «Third» when the current turn ends.',
     '    Switch: /limits',
   ]);
+  assert.equal(renderAccount('en', { ...limited, pendingWork: '«npm run dev»' }).at(-2), '    ↪ Switches to «Third» when this ends: «npm run dev».');
   assert.deepEqual(renderAccount('ru', limited).slice(2), ['    ⛔ на лимите до 21:30', '    ↪ Переключится на «Third», когда закончится текущий ход.', '    Переключить: /limits']);
   assert.deepEqual(renderAccount('en', buildOpenCodeAccount({ usage: undefined })).slice(1), ['    ⏱ no usage figures yet']);
 
