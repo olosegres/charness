@@ -1,24 +1,41 @@
 /**
- * @description The moves and picks of one topic that run at the same time: the bot's own move after a usage limit or a refused account
- * takes seconds, and a person can pick another account, backend or model meanwhile. The NEWEST one that carries the interrupted work on
- * does it alone — its notice, its prompt —, and every older one gives way to it (TGC-143).
+ * @description The moves of one topic that run at the same time: the bot takes seconds to decide where a topic goes on after a usage
+ * limit, a used-up credit or a refused sign-in, and to take it there; a person can pick another account, backend or model meanwhile.
+ * ONE of them carries the interrupted work on — its notice, its prompt —, and the others give way to it (TGC-143).
  *
- * Every move begins here ahead of its first await. An older one asks {@link TopicMove.checkIsLeading} before each step the topic would
- * see: it waits for the newer ones to end, and goes on only when none of them took the work over ({@link TopicMove.takeOver}) — a pick that
- * was refused, or that only changed the model, leaves the work to it. A newer one never waits for an older one, except while that one is
- * inside {@link TopicMove.runSwitch}: past that point the topic is on the other backend, and the newer move reads where the topic is after it.
+ * Which one: a person's pick outranks every move of the bot, whichever began first; of two picks, and of two moves of the bot, the
+ * newer one outranks the older.
+ *
+ * Every move begins here ahead of its first await — the bot's before it DECIDES, or a pick made meanwhile would be written over. A move
+ * asks {@link TopicMove.checkIsLeading} before each step the topic would see: it waits for the moves that outrank it to end, and goes on
+ * only when none of them took the work over ({@link TopicMove.takeOver}) — a pick that was refused, or that only changed the model,
+ * leaves the work to it. So a move of the bot waits for the picks, and a pick waits only for a newer pick. Neither may ask from inside
+ * {@link TopicMove.runSwitch}: past that point the topic is on the other backend, and every other move waits the switch out
+ * ({@link TopicMove.waitForSwitch}) and reads where the topic is after it.
+ *
+ * The price of the order: ONE step without a time limit holds every move it outranks, with whatever that one holds — a switch across
+ * backends refuses the topic's messages until it ends. So a move lets go of that as soon as it is overtaken
+ * ({@link TopicMove.onOvertaken}), and a step that may hang gets a time limit of its own.
  *
  * Pure bookkeeping, in memory: a restart ends every move.
  */
 
 interface MoveRecord {
+  isPick: boolean;
   isEnded: boolean;
   isOvertaken: boolean;
   isModelPicked: boolean;
+  isPlacePicked: boolean;
+  handleOvertaken: Array<() => void>;
   /** The switch the move is making now, settled when it is over. */
   switchUnderWay: Promise<void> | null;
   end: () => void;
   ended: Promise<void>;
+}
+
+export interface TopicMoveOptions {
+  /** A person's pick; false: a move the bot makes by itself. */
+  isPick: boolean;
 }
 
 /** One move or pick of a topic ({@link TopicMoves.begin}). */
@@ -27,50 +44,71 @@ export interface TopicMove<TShared extends object> {
   readonly shared: TShared;
   /** Whether a person picked a model since this move began: the model the move brings gives way to it. */
   readonly isModelPicked: boolean;
-  /** Whether nothing newer is under way and none took the work over; read again after every await. */
+  /** Whether a pick that outranks this one brought the topic to another place of the same backend ({@link notePlacePicked}). */
+  readonly isPlacePicked: boolean;
+  /** Whether nothing that outranks this move is under way and none took the work over; read again after every await. */
   checkIsAlone(): boolean;
-  /** Resolves once every newer move ended — at once with none —: whether the work is still this move's to carry on. */
+  /** Resolves once every move that outranks this one ended — at once with none —: whether the work is still this move's to carry on. */
   checkIsLeading(): Promise<boolean>;
-  /** From here on the work is this move's: every older one gives way. */
+  /** From here on the work is this move's: every one it outranks gives way. */
   takeOver(): void;
-  /** Make the step that ends the conversation the topic leaves; a newer move waits it out ({@link waitForSwitch}). */
+  /** Run `callback` once the move is overtaken, at once when it is already: it lets go of what would hold up the move that took over. */
+  onOvertaken(callback: () => void): void;
+  /** Make the step that ends the conversation the topic leaves; every other move waits it out ({@link waitForSwitch}). */
   runSwitch<TResult>(step: () => Promise<TResult>): Promise<TResult>;
-  /** Wait out a switch an older move is making; whether there was one, so what was read of the topic before it is out of date. */
+  /** Wait out a switch another move is making; whether there was one, so what was read of the topic before it is out of date. */
   waitForSwitch(): Promise<boolean>;
-  /** A person picked a model in this pick: every older move keeps it. */
+  /** A person picked a model in this pick: every move it outranks keeps it. */
   noteModelPicked(): void;
+  /**
+   * This pick brought the topic to another place without taking the work over: with no wait armed there may be work the bot still has to
+   * carry on, there. A move of the bot reads the new place itself; an older pick must not take the topic away from it.
+   */
+  notePlacePicked(): void;
   /** The move is over, whatever became of it. Idempotent. */
   end(): void;
 }
 
 export class TopicMoves<TShared extends object> {
+  /** Each topic's moves under way, in the order they began. */
   private readonly movesByTopic = new Map<string, { records: MoveRecord[]; shared: TShared }>();
 
   constructor(private readonly createShared: () => TShared) {}
 
   /** Begin a move or a pick of the topic, ahead of anything it awaits. The caller ends it in a `finally`. */
-  begin(topicKey: string): TopicMove<TShared> {
+  begin(topicKey: string, { isPick }: TopicMoveOptions): TopicMove<TShared> {
     const topic = this.movesByTopic.get(topicKey) ?? { records: [], shared: this.createShared() };
     this.movesByTopic.set(topicKey, topic);
     let handleEnd = (): void => {};
     const ended = new Promise<void>((resolve) => { handleEnd = resolve; });
-    const record: MoveRecord = { isEnded: false, isOvertaken: false, isModelPicked: false, switchUnderWay: null, end: handleEnd, ended };
-    const older = [...topic.records];
+    const record: MoveRecord = {
+      isPick, isEnded: false, isOvertaken: false, isModelPicked: false, isPlacePicked: false, handleOvertaken: [], switchUnderWay: null, end: handleEnd, ended,
+    };
     topic.records.push(record);
 
-    const findNewer = (): MoveRecord | undefined => topic.records.find((other) => other !== record && !older.includes(other));
-    const checkIsAlone = (): boolean => !record.isOvertaken && findNewer() === undefined;
+    const checkOutranks = (one: MoveRecord, other: MoveRecord): boolean =>
+      one.isPick === other.isPick ? topic.records.indexOf(one) > topic.records.indexOf(other) : one.isPick;
+    const findOutranking = (): MoveRecord | undefined => topic.records.find((other) => other !== record && checkOutranks(other, record));
+    const listOutranked = (): MoveRecord[] => (record.isEnded ? [] : topic.records.filter((other) => other !== record && checkOutranks(record, other)));
 
     return {
       shared: topic.shared,
       get isModelPicked() { return record.isModelPicked; },
-      checkIsAlone,
+      get isPlacePicked() { return record.isPlacePicked; },
+      checkIsAlone: () => !record.isOvertaken && findOutranking() === undefined,
       checkIsLeading: async () => {
-        for (let newer = findNewer(); newer !== undefined; newer = findNewer()) await newer.ended;
+        for (let outranking = findOutranking(); outranking !== undefined; outranking = findOutranking()) await outranking.ended;
         return !record.isOvertaken;
       },
       takeOver: () => {
-        for (const other of older) other.isOvertaken = true;
+        for (const other of listOutranked()) {
+          other.isOvertaken = true;
+          for (const callback of other.handleOvertaken.splice(0)) callback();
+        }
+      },
+      onOvertaken: (callback) => {
+        if (record.isOvertaken) callback();
+        else record.handleOvertaken.push(callback);
       },
       runSwitch: async (step) => {
         const running = step();
@@ -82,12 +120,15 @@ export class TopicMoves<TShared extends object> {
         }
       },
       waitForSwitch: async () => {
-        const switching = older.flatMap(({ switchUnderWay }) => switchUnderWay ?? []);
+        const switching = topic.records.flatMap((other) => (other === record ? [] : other.switchUnderWay ?? []));
         await Promise.all(switching);
         return switching.length > 0;
       },
       noteModelPicked: () => {
-        for (const other of older) other.isModelPicked = true;
+        for (const other of listOutranked()) other.isModelPicked = true;
+      },
+      notePlacePicked: () => {
+        for (const other of listOutranked()) other.isPlacePicked = true;
       },
       end: () => {
         if (record.isEnded) return;
@@ -106,4 +147,25 @@ export class TopicMoves<TShared extends object> {
       for (const record of records) record.isModelPicked = true;
     }
   }
+}
+
+/**
+ * @description A pick's last look before it ends the conversation the topic leaves (`ending`, its hold on it): a newer pick made while this
+ * one was prepared is over first, and nothing holds the conversation meanwhile, as that pick may stay in it. The hold to make the switch
+ * under; `null` when the newer pick took the topic — also only to another account of the backend it runs — and this one is off.
+ */
+export async function holdForLastPick<TEnding extends { release(): void }>(
+  move: Pick<TopicMove<object>, 'checkIsAlone' | 'checkIsLeading' | 'isPlacePicked'>,
+  ending: TEnding,
+  holdAgain: () => TEnding,
+): Promise<TEnding | null> {
+  let held = ending;
+  while (!move.checkIsAlone()) {
+    held.release();
+    if (!await move.checkIsLeading()) return null;
+    held = holdAgain();
+  }
+  if (!move.isPlacePicked) return held;
+  held.release();
+  return null;
 }

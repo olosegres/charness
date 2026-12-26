@@ -32,6 +32,12 @@ export type BackendSwitchTarget =
   | { backend: 'claude'; profile: string; isProfilePicked: boolean; model: string | null }
   | { backend: 'opencode'; modelLabel: string | null; model: { providerId: string; modelId: string } | null; account?: string | null };
 
+/**
+ * What became of a manual switch: `agentDown` — its agent did not come up, said in the topic already; `overtaken` — a newer pick of the
+ * topic was made while the switch was prepared, so nothing was switched.
+ */
+export type BackendSwitchOutcome = 'switched' | 'agentDown' | 'overtaken';
+
 /** The family an adapter name belongs to; `null` for a shell or an unknown name (nothing to hand over from or to). */
 export function getBackendFamily(adapterName: string | undefined): BackendFamily | null {
   if (adapterName === undefined) return null;

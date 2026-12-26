@@ -1,0 +1,529 @@
+/**
+ * @description Another account, backend or model picked while the bot decides where a topic goes on after a usage limit, at PROCESS level:
+ * the built charness, a loopback fake Bot API, the fake `claude` and a loopback fake OpenCode server. The decision reads the models of the
+ * OpenCode account its fallback list names (`opencode models`); the flow's `opencode` holds that answer, so every pick below lands inside it.
+ *
+ * Each topic follows one wish: it ends where the person picked last, the agent is told to go on ONCE, and the notice names what hit the
+ * limit and where the topic goes on (TGC-143).
+ *   - a Claude account with «wait for reset» on (the pick carries the work on) and off (the bot does, on the picked account);
+ *   - an OpenCode model on a Claude topic, and on an OpenCode topic whose model hit the limit;
+ *   - General's Claude account, General's OpenCode model, and «As in General»;
+ *   - an account picked during the turn that then ends in the limit;
+ *   - `/claude <text>` and `/opencode <text>` once the topic is on OpenCode and its first prompt is still to come: the text arrives, once.
+ *
+ * A pick made after the decision, while the account the bot chose is starting: `fallbackSwitchE2e.test.ts` and
+ * `fallbackSwitchOpenCodeE2e.test.ts`; a used-up API credit: `apiBilledAccountE2e.test.ts`. Which of two moves gives way: `topicMoves.test.ts`.
+ */
+
+/** Test case: N/A — Charness has no Jira tracker. */
+
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as path from 'path';
+import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
+import { TopicDriver } from './telegramE2e/topicDriver';
+import { FakeOpenCodeServer, writeFakeOpenCodeBinary } from './openCodeE2e/fakeOpenCodeServer';
+import {
+  builtCliPath,
+  createIsolatedInstanceLayout,
+  exitOnSignal,
+  getFlowDeadlineMs,
+  getFreeFixedPort,
+  getFreePort,
+  IsolatedCharness,
+  listTmuxSessions,
+  readJsonLines,
+  removeIsolatedInstanceSync,
+  writeFakeClaudeLauncher,
+  writeInstanceEnvFile,
+  type IsolatedInstanceLayout,
+} from './e2e/isolatedCharness';
+import {
+  computeResetsAtIso,
+  getAccountConfigDir,
+  getResetClock,
+  getSessionLaunches,
+  listBridgePrompts,
+  listContinuePrompts,
+  listSwitchNotices,
+  openLimitsBoard,
+  readPersistedState,
+  restartCharnessWithState,
+  startCharnessOnInstance,
+  type PersistedState,
+} from './e2e/fallbackFlowKit';
+import { createClaudeProfileLayout } from '../utils/claudeProfiles';
+import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
+import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
+import { fakeClaudeHoldReleaseFileName, fakeClaudeLogFileNames, getLaunchSessionId, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
+import { claudeJsonStreamAdapterName, openCodeAdapterName } from '../adapters/adapterNames';
+
+const group = { id: -1001111111111, title: 'ExampleGroup' };
+const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
+const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username: 'fake_charness_bot' };
+/** Not a Telegram token: the fake Bot API accepts any `/bot<token>/` path, and the real host is never contacted. */
+const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
+
+/** A topic per pick, each with a folder of its own. */
+const topics = {
+  waitOn: { threadId: 131, folder: 'pick-wait-on' },
+  waitOff: { threadId: 132, folder: 'pick-wait-off' },
+  openCodeRow: { threadId: 133, folder: 'pick-opencode-row' },
+  openCodeModel: { threadId: 134, folder: 'pick-opencode-model' },
+  general: { threadId: 135, folder: 'pick-general' },
+  asInGeneral: { threadId: 136, folder: 'pick-as-general' },
+  lastTurn: { threadId: 137, folder: 'pick-last-turn' },
+  claudeText: { threadId: 138, folder: 'pick-claude-text' },
+  openCodeText: { threadId: 139, folder: 'pick-opencode-text' },
+  generalOpenCode: { threadId: 140, folder: 'pick-general-opencode' },
+} as const;
+type PickTopic = (typeof topics)[keyof typeof topics];
+
+/** `~/.claude` (id `default`) is «Main» until it is renamed. */
+const mainName = 'Main';
+/** The account the fallback list names first: where the bot goes by itself. */
+const listAccount = 'work';
+/** The account the person picks: in no list. */
+const pickedAccount = 'spare';
+const fakeOpenCodeVersion = '1.17.11';
+const defaultOpenCodeModel = 'anthropic/claude-sonnet-4-6';
+const listOpenCodeModel = 'openai/gpt-5';
+const pickedOpenCodeModel = 'openai/gpt-5-mini';
+const openCodeModels = [defaultOpenCodeModel, listOpenCodeModel, pickedOpenCodeModel, 'google/gemini-2.5-pro'] as const;
+const notReadMessage = 'did not reach';
+
+const replyTimeoutMs = 20 * 1000;
+const agentStartTimeoutMs = 60 * 1000;
+/** Whatever a move that lost still had to send would come within it: a session's start and two sends. */
+const settleMs = 6 * 1000;
+const modelListAgeMs = 2500;
+/** A tap reaches the bot over the loopback long poll within milliseconds. */
+const pickBeginMs = 1000;
+const takeoverDaysAhead = 2;
+
+let layout: IsolatedInstanceLayout | null = null;
+let charness: IsolatedCharness | null = null;
+let fakeTelegram: FakeTelegram;
+let fakeOpenCode: FakeOpenCodeServer;
+let general: TopicDriver;
+let defaultTmuxSessionsBefore: string[] = [];
+let resetsAtIso = '';
+let resetClock = '';
+
+function getLayout(): IsolatedInstanceLayout {
+  if (!layout) throw new Error('the instance layout is not created yet');
+  return layout;
+}
+
+function getCharness(): IsolatedCharness {
+  if (!charness) throw new Error('charness is not started yet');
+  return charness;
+}
+
+function removeInstanceSync(): void {
+  removeIsolatedInstanceSync(layout, charness);
+}
+
+async function restartWithState(edit: (state: PersistedState) => void): Promise<void> {
+  charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), edit);
+}
+
+function getTopicKey(threadId: number): string {
+  return `${group.id}:${threadId}`;
+}
+
+function getFolderPath(topic: PickTopic): string {
+  return path.join(getLayout().workRoot, topic.folder);
+}
+
+function createDriver(topic: PickTopic): TopicDriver {
+  return new TopicDriver(fakeTelegram, getCharness, topic.threadId, replyTimeoutMs);
+}
+
+/** While this file exists, `opencode models` does not answer: the bot's decision waits for it. */
+function getModelsHoldPath(): string {
+  return path.join(getLayout().fakeStateDir, 'hold-opencode-models');
+}
+
+/** Each `opencode models` that found the hold adds a line. */
+function getHeldModelsPath(): string {
+  return path.join(getLayout().fakeLogDir, 'held-opencode-models');
+}
+
+function countHeldModelCalls(): number {
+  return fs.existsSync(getHeldModelsPath()) ? fs.readFileSync(getHeldModelsPath(), 'utf8').split('\n').length - 1 : 0;
+}
+
+/** The `opencode` on the instance's PATH: the fake one, whose model list can be held. */
+function writeHoldableOpenCode(target: IsolatedInstanceLayout): void {
+  const binary = writeFakeOpenCodeBinary(target.binDir, { version: fakeOpenCodeVersion, models: openCodeModels });
+  const answering = `${binary}-answering`;
+  fs.renameSync(binary, answering);
+  const hold = path.join(target.fakeStateDir, 'hold-opencode-models');
+  fs.writeFileSync(binary, `#!/bin/sh
+if [ "$1" = models ] && [ -e '${hold}' ]; then
+  echo held >> '${path.join(target.fakeLogDir, 'held-opencode-models')}'
+  while [ -e '${hold}' ]; do sleep 0.1; done
+fi
+exec '${answering}' "$@"
+`, { mode: 0o755 });
+}
+
+/** The state every topic starts from: no limit left over, the bot's own list, «wait for reset» as asked. */
+function resetLimits(persisted: PersistedState, options: { isWaitOn: boolean; list?: PersistedState['fallbackChain'] }): void {
+  for (const profile of Object.values(persisted.claudeProfiles ?? {})) delete profile.limitedUntil;
+  delete persisted.openCodeModelLimits;
+  delete persisted.claudeProfileDefault;
+  persisted.claudeAutoSwitchOnLimitEnabled = true;
+  persisted.autoContinueOnLimitEnabled = options.isWaitOn;
+  // The Claude account is first; the OpenCode one behind it is why the decision reads `opencode models`.
+  persisted.fallbackChain = options.list ?? [{ backend: 'claude', profile: listAccount, model: null }, { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }];
+}
+
+/** Bind the topic and start `command` in it. */
+async function openTopic(topic: PickTopic, command: '/claude' | '/opencode'): Promise<TopicDriver> {
+  const driver = createDriver(topic);
+  await driver.sendAndAwaitReply(`/bind ${topic.folder}`, `Bound to \`${topic.folder}\``);
+  await driver.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
+  await driver.sendAndAwaitReply(command, 'ready in');
+  return driver;
+}
+
+/** The models of the OpenCode account, opened from the limits board. */
+async function openModelPage(driver: TopicDriver, topic: { threadId: number }, title = 'OpenCode · openai — pick the model'): Promise<FakeTelegramMessage> {
+  const board = await openLimitsBoard(fakeTelegram, driver, topic.threadId);
+  await driver.tapAndAwaitAnswer(board.message, board.rowData('OpenCode · openai'));
+  await driver.waitForMessageText('the openai model page', board.message, (text) => text.startsWith(title));
+  return board.message;
+}
+
+/** The page above has just read the model list, and a decision reads it again only once it is older than two seconds. */
+async function letModelListAge(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, modelListAgeMs));
+}
+
+/**
+ * Make the agent hit the limit and run `pick` while the bot decides where the topic goes on. `isListRead`: the pick reads the held model
+ * list too, so it is only begun inside the decision, and answered once the list is.
+ */
+async function pickDuringDecision(hitLimit: () => void, pick: () => Promise<unknown>, options: { isListRead?: boolean } = {}): Promise<void> {
+  const heldBefore = countHeldModelCalls();
+  fs.writeFileSync(getModelsHoldPath(), '');
+  let picking: Promise<unknown> = Promise.resolve();
+  try {
+    hitLimit();
+    await getCharness().waitFor('the bot to be deciding', replyTimeoutMs, () => countHeldModelCalls() > heldBefore);
+    picking = pick();
+    await (options.isListRead === true ? new Promise((resolve) => setTimeout(resolve, pickBeginMs)) : picking);
+  } finally {
+    fs.rmSync(getModelsHoldPath(), { force: true });
+  }
+  await picking;
+}
+
+function hitClaudeLimit(topic: PickTopic, label: string): void {
+  fakeTelegram.pushOperatorMessage(topic.threadId, `${label} [fake:usage-limit-once] [limit-resets:${resetsAtIso}] please carry on`);
+}
+
+/** The accounts the topic's «go on» prompts were read under since `promptsBefore`, by the process that read them. */
+function listContinueAccounts(promptsBefore: number): Array<string | null> {
+  return listContinuePrompts(getLayout()).slice(promptsBefore).map((prompt) => {
+    const launch = getSessionLaunches(getLayout()).filter((candidate) => candidate.pid === prompt.pid).at(-1);
+    if (!launch) throw new Error(`no launch recorded for the process ${prompt.pid}`);
+    return launch.claudeConfigDir;
+  });
+}
+
+/** The work went on once, on the picked Claude account, and the one notice names both accounts. */
+async function assertGoesOnOnPickedAccount(driver: TopicDriver, promptsBefore: number, noticesBefore = 0): Promise<void> {
+  await getCharness().waitFor('the interrupted work to go on', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > promptsBefore);
+  await new Promise((resolve) => setTimeout(resolve, settleMs));
+  assert.deepEqual(listContinueAccounts(promptsBefore), [getAccountConfigDir(getLayout(), pickedAccount)], 'told to go on once, on the picked account');
+  assert.deepEqual(listSwitchNotices(driver).slice(noticesBefore).map((message) => message.text), [
+    `🔁 Account «${mainName}» hit its usage limit — this topic continues on «${pickedAccount}». The limit resets ${resetClock}. Switch: /limits`,
+  ]);
+}
+
+/** Every prompt the topic's folder got in OpenCode. */
+function listOpenCodePrompts(topic: PickTopic): string[] {
+  return fakeOpenCode.prompts.filter((prompt) => prompt.directory === getFolderPath(topic)).map((prompt) => prompt.text);
+}
+
+function listClaudePrompts(): FakeClaudePrompt[] {
+  return readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts));
+}
+
+function listNotReadNotices(driver: TopicDriver): string[] {
+  return driver.listMessages().map((message) => message.text).filter((text) => text.includes(notReadMessage));
+}
+
+/** Hold the topic's next «🔁» notice: a move onto OpenCode then stands there with its first prompt still to be sent. */
+function holdSwitchNotice(topic: PickTopic): () => void {
+  let release = (): void => {};
+  fakeTelegram.holdNextResponse('sendMessage', new Promise<void>((resolve) => { release = resolve; }), (payload) => payload.message_thread_id === topic.threadId && String(payload.text).startsWith('🔁'));
+  return () => { release(); };
+}
+
+describe('A pick made while the bot decides where a limited topic goes on: built charness, fake Bot API, fake claude, fake OpenCode', () => {
+  before(async () => {
+    if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
+    layout = createIsolatedInstanceLayout('charness-pickdecide-', Object.values(topics).map((topic) => topic.folder), getFlowDeadlineMs());
+    defaultTmuxSessionsBefore = listTmuxSessions([]);
+    resetsAtIso = computeResetsAtIso(takeoverDaysAhead);
+    resetClock = getResetClock(resetsAtIso);
+
+    process.on('exit', removeInstanceSync);
+    process.once('SIGINT', exitOnSignal);
+    process.once('SIGTERM', exitOnSignal);
+
+    fakeTelegram = new FakeTelegram({ botUser, operator, group });
+    general = new TopicDriver(fakeTelegram, getCharness, generalTopicThreadId, replyTimeoutMs);
+    const apiRoot = await fakeTelegram.start();
+    fakeOpenCode = new FakeOpenCodeServer({ version: fakeOpenCodeVersion, models: openCodeModels, defaultModel: defaultOpenCodeModel });
+    const openCodeUrl = await fakeOpenCode.start(await getFreePort());
+    writeHoldableOpenCode(layout);
+    writeInstanceEnvFile(layout, {
+      TELEGRAM_BOT_TOKEN: fakeBotToken,
+      TELEGRAM_API_ROOT: apiRoot,
+      ALLOWED_GROUP_ID: group.id.toString(),
+      CHAT_MODE: 'group',
+      DATA_DIR: layout.dataDir,
+      WORK_ROOT: layout.workRoot,
+      TMUX_TMPDIR: layout.tmuxTmpDir,
+      CLAUDE_BIN: writeFakeClaudeLauncher(layout, null),
+      OPENCODE_URL: openCodeUrl,
+      SCHEDULER_MCP_PORT: (await getFreeFixedPort()).toString(),
+      ...getTelegramFlowTestTimingsEnv(),
+    });
+  });
+
+  after(async () => {
+    if (layout) fs.rmSync(getModelsHoldPath(), { force: true });
+    await charness?.stop();
+    removeInstanceSync();
+    await fakeTelegram?.stop();
+    await fakeOpenCode?.stop();
+    process.off('exit', removeInstanceSync);
+    process.off('SIGINT', exitOnSignal);
+    process.off('SIGTERM', exitOnSignal);
+    assert.deepEqual(listTmuxSessions([]), defaultTmuxSessionsBefore, 'the default tmux server was not touched');
+  });
+
+  it('boots with three Claude accounts, the zone UTC', async () => {
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    await general.sendAndAwaitReply('/timezone UTC', 'Timezone: UTC');
+    for (const name of [listAccount, pickedAccount]) {
+      writeIntoRunningInstance(getLayout(), () => createClaudeProfileLayout({ dataDir: getLayout().dataDir, name, homeClaudeDir: path.join(getLayout().instanceHome, '.claude') }));
+    }
+    await restartWithState((persisted) => {
+      for (const name of [listAccount, pickedAccount]) {
+        persisted.claudeProfiles = { ...persisted.claudeProfiles, [name]: { createdAt: new Date().toISOString(), loggedIn: true, email: `${name}@example.com`, subscriptionType: 'max' } };
+      }
+      resetLimits(persisted, { isWaitOn: true });
+    });
+  });
+
+  it('a Claude account, «wait for reset» on: the topic goes on there, not on the one from the list', async () => {
+    const driver = await openTopic(topics.waitOn, '/claude');
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    await pickDuringDecision(
+      () => { hitClaudeLimit(topics.waitOn, 'LIM-1'); },
+      () => driver.sendAndAwaitReply(`/accounts use ${pickedAccount}`, `Claude account for this topic: ${pickedAccount}`),
+    );
+    await assertGoesOnOnPickedAccount(driver, promptsBefore);
+  });
+
+  it('a Claude account, «wait for reset» off: the pick itself carries nothing on, so the bot does, on the picked account', async () => {
+    await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: false }); });
+    const driver = await openTopic(topics.waitOff, '/claude');
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    await pickDuringDecision(
+      () => { hitClaudeLimit(topics.waitOff, 'LIM-2'); },
+      () => driver.sendAndAwaitReply(`/accounts use ${pickedAccount}`, `Claude account for this topic: ${pickedAccount}`),
+    );
+    await assertGoesOnOnPickedAccount(driver, promptsBefore);
+  });
+
+  it("General's account for all topics, «wait for reset» off: a topic that follows General goes on there", async () => {
+    const driver = await openTopic(topics.general, '/claude');
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    await pickDuringDecision(
+      () => { hitClaudeLimit(topics.general, 'LIM-3'); },
+      () => general.sendAndAwaitReply(`/accounts use ${pickedAccount}`, `Claude account for all topics: ${pickedAccount}`),
+    );
+    await assertGoesOnOnPickedAccount(driver, promptsBefore);
+  });
+
+  it('«As in General»: a topic with an account of its own goes on with General\'s', async () => {
+    await restartWithState((persisted) => {
+      resetLimits(persisted, { isWaitOn: false });
+      persisted.claudeProfileDefault = pickedAccount;
+    });
+    const driver = await openTopic(topics.asInGeneral, '/claude');
+    await driver.sendAndAwaitReply('/accounts use default', `Claude account for this topic: ${mainName}`);
+    const screen = await driver.openAccounts((message) => driver.getKeyboardData(message).flat().includes('acct_follow'));
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    await pickDuringDecision(
+      () => { hitClaudeLimit(topics.asInGeneral, 'LIM-4'); },
+      () => driver.tapAndAwaitAnswer(screen, 'acct_follow'),
+    );
+    await assertGoesOnOnPickedAccount(driver, promptsBefore);
+  });
+
+  it('an account picked during the turn that then ends in the limit: the topic goes on there, not on the one from the list', async () => {
+    await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: false }); });
+    const driver = await openTopic(topics.lastTurn, '/claude');
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    fakeTelegram.pushOperatorMessage(topics.lastTurn.threadId, `LIM-5 [fake:usage-limit-once] [limit-resets:${resetsAtIso}] [tool-hold] please carry on`);
+    await getCharness().waitFor('the turn to be under way', agentStartTimeoutMs, () => listClaudePrompts().some((prompt) => prompt.text.includes('LIM-5')));
+    await driver.sendAndAwaitReply(`/accounts use ${pickedAccount}`, `Claude account for this topic: ${pickedAccount}`);
+    assert.equal(listSwitchNotices(driver).length, 0, 'the turn still runs');
+    fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeHoldReleaseFileName), '');
+    await assertGoesOnOnPickedAccount(driver, promptsBefore);
+  });
+
+  it('an OpenCode model on a Claude topic: the topic goes on in OpenCode with the bridge, and no Claude account is told to go on', async () => {
+    await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: true }); });
+    const driver = await openTopic(topics.openCodeRow, '/claude');
+    const page = await openModelPage(driver, topics.openCodeRow);
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    const pickData = driver.getButtonData(page, 'gpt-5-mini');
+    await letModelListAge();
+    await pickDuringDecision(
+      () => { hitClaudeLimit(topics.openCodeRow, 'LIM-6'); },
+      () => driver.tapAndAwaitAnswer(page, pickData),
+      { isListRead: true },
+    );
+    await getCharness().waitFor('the bridge', agentStartTimeoutMs, () => listOpenCodePrompts(topics.openCodeRow).length > 0);
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+    const prompts = listOpenCodePrompts(topics.openCodeRow);
+    assert.equal(prompts.length, 1, prompts.map((text) => text.slice(0, 80)).join(' | '));
+    assert.ok(prompts[0].includes('[Backend switch]'));
+    assert.equal(listContinuePrompts(getLayout()).length, promptsBefore);
+    assert.deepEqual(listSwitchNotices(driver).map((message) => message.text), [
+      `🔁 Account «${mainName}» hit its usage limit — this topic continues on OpenCode ${pickedOpenCodeModel}. The limit resets ${resetClock}. Switch: /limits`,
+    ]);
+    assert.equal(readPersistedState(getLayout()).agents?.[getTopicKey(topics.openCodeRow.threadId)]?.name, openCodeAdapterName);
+  });
+
+  it('another model on an OpenCode topic, «wait for reset» off: the same conversation goes on with it once, not with the list\'s account', async () => {
+    await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: false }); });
+    const topic = topics.openCodeModel;
+    const driver = await openTopic(topic, '/opencode');
+    const firstPage = await openModelPage(driver, topic);
+    await driver.tapAndAwaitAnswer(firstPage, driver.getButtonData(firstPage, 'gpt-5'));
+    fakeTelegram.pushOperatorMessage(topic.threadId, 'LIM-7 please carry on');
+    await getCharness().waitFor('the prompt to reach OpenCode', agentStartTimeoutMs, () => listOpenCodePrompts(topic).some((text) => text.includes('LIM-7')));
+    const session = [...fakeOpenCode.sessions.values()].find((candidate) => candidate.directory === getFolderPath(topic));
+    assert.ok(session);
+    const page = await openModelPage(driver, topic);
+    const pickData = driver.getButtonData(page, 'gpt-5-mini');
+    await letModelListAge();
+    const promptsBefore = listOpenCodePrompts(topic).length;
+    const claudeLaunchesBefore = getSessionLaunches(getLayout()).length;
+    await pickDuringDecision(
+      () => {
+        fakeOpenCode.emitUsageLimit(session.id, resetsAtIso);
+        fakeOpenCode.emitSessionIdle(session.id);
+      },
+      () => driver.tapAndAwaitAnswer(page, pickData),
+      { isListRead: true },
+    );
+    await getCharness().waitFor('the conversation to go on', agentStartTimeoutMs, () => listOpenCodePrompts(topic).length > promptsBefore);
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+    const prompts = fakeOpenCode.prompts.filter((prompt) => prompt.directory === getFolderPath(topic)).slice(promptsBefore);
+    assert.deepEqual(prompts.map((prompt) => [prompt.sessionId, prompt.model]), [[session.id, pickedOpenCodeModel]]);
+    assert.equal(getSessionLaunches(getLayout()).length, claudeLaunchesBefore, 'no Claude account was started');
+    assert.deepEqual(listSwitchNotices(driver).map((message) => message.text), [
+      `🔁 Model ${listOpenCodeModel} hit its usage limit — this topic continues on OpenCode ${pickedOpenCodeModel}. The limit resets ${resetClock}. Switch: /limits`,
+    ]);
+    fakeOpenCode.emitSessionIdle(session.id);
+  });
+
+  it('/claude with a text while the bot takes the topic to OpenCode: the Claude conversation is back and gets the text, once', async () => {
+    await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: true, list: [{ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }] }); });
+    const topic = topics.claudeText;
+    const driver = await openTopic(topic, '/claude');
+    const sessionId = getLaunchSessionId(getSessionLaunches(getLayout()).at(-1)?.argv ?? []);
+    const bridgesBefore = listBridgePrompts(getLayout()).length;
+    const releaseNotice = holdSwitchNotice(topic);
+    const launchesBefore = getSessionLaunches(getLayout()).length;
+    const words = 'BACK-TEXT look at the login first';
+    const countText = (): number => listClaudePrompts().filter((prompt) => prompt.text.includes(words)).length;
+    try {
+      hitClaudeLimit(topic, 'LIM-8');
+      await driver.waitForMessage('the switch notice', (message: FakeTelegramMessage) => message.text.startsWith('🔁'));
+      fakeTelegram.pushOperatorMessage(topic.threadId, `/claude ${words}`);
+      await getCharness().waitFor('the Claude conversation to be back', agentStartTimeoutMs, () =>
+        getSessionLaunches(getLayout()).slice(launchesBefore).some((launch) => getLaunchSessionId(launch.argv) === sessionId));
+      await getCharness().waitFor('the text or the notice that it was lost', agentStartTimeoutMs, () => countText() > 0 || listNotReadNotices(driver).length > 0);
+    } finally {
+      releaseNotice();
+    }
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+    assert.deepEqual(listNotReadNotices(driver), []);
+    assert.equal(countText(), 1);
+    assert.equal(listBridgePrompts(getLayout()).length, bridgesBefore, 'the bridge written for OpenCode does not reach Claude');
+    assert.deepEqual(listOpenCodePrompts(topic), [], 'nor OpenCode');
+    assert.equal(readPersistedState(getLayout()).agents?.[getTopicKey(topic.threadId)]?.name, claudeJsonStreamAdapterName);
+  });
+
+  it('/opencode with a text while the bot takes the topic to OpenCode: the agent there reads the bridge first, then the text, each once', async () => {
+    await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: true, list: [{ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }] }); });
+    const topic = topics.openCodeText;
+    const driver = await openTopic(topic, '/claude');
+    const releaseNotice = holdSwitchNotice(topic);
+    const words = 'STAY-TEXT look at the login first';
+    try {
+      hitClaudeLimit(topic, 'LIM-9');
+      await driver.waitForMessage('the switch notice', (message: FakeTelegramMessage) => message.text.startsWith('🔁'));
+      fakeTelegram.pushOperatorMessage(topic.threadId, `/opencode ${words}`);
+      await new Promise((resolve) => setTimeout(resolve, settleMs));
+    } finally {
+      releaseNotice();
+    }
+    await getCharness().waitFor('the text or the notice that it was lost', agentStartTimeoutMs, () => listOpenCodePrompts(topic).some((text) => text.includes(words)) || listNotReadNotices(driver).length > 0);
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+    assert.deepEqual(listNotReadNotices(driver), []);
+    const prompts = listOpenCodePrompts(topic);
+    assert.equal(prompts.length, 2, prompts.map((text) => text.slice(0, 80)).join(' | '));
+    assert.ok(prompts[0].includes('[Backend switch]') && !prompts[0].includes(words));
+    assert.ok(prompts[1].includes(words));
+  });
+
+  it("General's OpenCode model for all topics, «wait for reset» off: a topic that follows General goes on with it once, not with the list's", async () => {
+    await restartWithState((persisted) => {
+      resetLimits(persisted, { isWaitOn: false, list: [{ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }, { backend: 'opencode', providerId: 'google', modelId: 'gemini-2.5-pro' }] });
+    });
+    const firstPage = await openModelPage(general, { threadId: generalTopicThreadId }, 'OpenCode · openai — pick the model for all topics');
+    await general.tapAndAwaitAnswer(firstPage, general.getButtonData(firstPage, 'gpt-5'));
+    const topic = topics.generalOpenCode;
+    const driver = await openTopic(topic, '/opencode');
+    fakeTelegram.pushOperatorMessage(topic.threadId, 'LIM-10 please carry on');
+    const listTopicPrompts = () => fakeOpenCode.prompts.filter((prompt) => prompt.directory === getFolderPath(topic));
+    await getCharness().waitFor('the prompt to reach OpenCode', agentStartTimeoutMs, () => listTopicPrompts().some((prompt) => prompt.text.includes('LIM-10')));
+    assert.equal(listTopicPrompts().at(-1)?.model, listOpenCodeModel, 'the topic runs what General chose');
+    const session = [...fakeOpenCode.sessions.values()].find((candidate) => candidate.directory === getFolderPath(topic));
+    assert.ok(session);
+    const page = await openModelPage(general, { threadId: generalTopicThreadId }, 'OpenCode · openai — pick the model for all topics');
+    const pickData = general.getButtonData(page, 'gpt-5-mini');
+    await letModelListAge();
+    const promptsBefore = listTopicPrompts().length;
+    await pickDuringDecision(
+      () => {
+        fakeOpenCode.emitUsageLimit(session.id, resetsAtIso);
+        fakeOpenCode.emitSessionIdle(session.id);
+      },
+      () => general.tapAndAwaitAnswer(page, pickData),
+      { isListRead: true },
+    );
+    await getCharness().waitFor('the conversation to go on', agentStartTimeoutMs, () => listTopicPrompts().length > promptsBefore);
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+    assert.deepEqual(listTopicPrompts().slice(promptsBefore).map((prompt) => [prompt.sessionId, prompt.model]), [[session.id, pickedOpenCodeModel]]);
+    assert.deepEqual(listSwitchNotices(driver).map((message) => message.text), [
+      `🔁 Model ${listOpenCodeModel} hit its usage limit — this topic continues on OpenCode ${pickedOpenCodeModel}. The limit resets ${resetClock}. Switch: /limits`,
+    ]);
+    fakeOpenCode.emitSessionIdle(session.id);
+  });
+});

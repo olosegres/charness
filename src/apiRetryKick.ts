@@ -10,6 +10,7 @@ import { normaliseFallbackChain, type FallbackChainEntry } from './utils/fallbac
 import { checkIsLimitSwitchPossible, type LimitWaitTarget } from './utils/limitSwitchPlan';
 import type { WakeSlotOutcome } from './accountLoad/wakeQueue';
 import { unservedTopicRecheckMs } from './utils/topicIsolation';
+import type { TopicMove } from './utils/topicMoves';
 
 /**
  * The retry kick and the boot restore of the API-error auto-retry (plan S4–S6),
@@ -79,17 +80,25 @@ export type ApiRetryTopicNotice =
   | { kind: 'noSession'; message: string }
   | { kind: 'resuming'; retryKind: AgentApiErrorClass['kind'] };
 
+/** The resume as the topic's other moves know it (`utils/topicMoves.ts` `TopicMove`): a person's pick made meanwhile outranks it. */
+export type ApiRetryKickMove = Pick<TopicMove<object>, 'checkIsLeading' | 'takeOver' | 'end' | 'isPlacePicked'>;
+
 /**
  * @name ApiRetryKickDeps
  * @description The ports of {@link runApiRetryKick}: `entries` and `kicksInFlight`
  * are the bot's own retry map and in-flight set (the wake-up probe reads the set);
  * everything else acts on the world — the session, the topic, the request ledger.
  */
-export interface ApiRetryKickDeps {
+export interface ApiRetryKickDeps<TMove extends ApiRetryKickMove = ApiRetryKickMove> {
   entries: Map<string, ApiRetryTimerEntry>;
   /** Threads whose timer fired and whose "continue" nudge is not handed over yet. */
   kicksInFlight: Set<string>;
   now: () => number;
+  /**
+   * Begin the resume as a move of the bot's own, in the tick the wait stops being armed: from there a pick no longer finds a wait to end,
+   * and would be written over. `undefined`: a retry that resumes no work a pick would carry on. Absent: no picks to know of.
+   */
+  beginMove?: (key: SessionKey, retryKind: AgentApiErrorClass['kind']) => TMove | undefined;
   /** A session to nudge: the conversation's own, resumed when it sleeps (R26 for every platform, L-D4). */
   ensureSession: (key: SessionKey) => Promise<ApiRetryEnsureOutcome>;
   postTopicNotice: (key: SessionKey, notice: ApiRetryTopicNotice) => void;
@@ -97,16 +106,17 @@ export interface ApiRetryKickDeps {
   getResumeMessage: (key: SessionKey, retryKind: AgentApiErrorClass['kind']) => { text: string; carriedRequestIds: readonly string[] };
   /** Through the startup buffer when another caller's start is still under way; a `buffered` nudge
    *  tells `onBufferedSettled` how its wait ended. */
-  deliverNudge: (key: SessionKey, text: string, onBufferedSettled: BufferedPromptSettled) => Promise<PromptDelivery>;
+  deliverNudge: (key: SessionKey, text: string, onBufferedSettled: BufferedPromptSettled, move: TMove | undefined) => Promise<PromptDelivery>;
   /** `carriedRequestIds`: the requests whose prompts the nudge carries, as named when it was built (`getResumeMessage`). */
   trackContinuation: (key: SessionKey, options: { isCountersReset: boolean; carriedRequestIds: readonly string[] }) => Promise<void>;
   /**
    * Move the conversation onto `rung` and continue its work there (`switchTopicToFallbackEntry`: it delivers its own
    * continue prompt and ends the retry) — {@link ResumeOnRungOutcome}. `moved` and `waitingAgain` end the kick; `notMoved`
    * (already on that account, the switch deferred or failed) leaves the plain resume on the conversation's current rung. A
-   * rung whose reset turned out wrong takes the move all the same: its refusal is a new limit, planned afresh.
+   * rung whose reset turned out wrong takes the move all the same: its refusal is a new limit, planned afresh. `move`: the resume it is
+   * part of.
    */
-  resumeOnRung?: (key: SessionKey, rung: FallbackChainEntry) => Promise<ResumeOnRungOutcome>;
+  resumeOnRung?: (key: SessionKey, rung: FallbackChainEntry, move: TMove | undefined) => Promise<ResumeOnRungOutcome>;
   /**
    * Resolves once the switch decision about the limit wait `wait` has ended ({@link LimitWaitDecisions.whenDecided}): the kick of a usage
    * limit waits for it before it resumes anything. Absent: no decision to wait for.
@@ -135,7 +145,7 @@ export interface ApiRetryKickDeps {
 }
 
 /** Keep the due retry of a topic this instance does not serve armed, to be looked at again; `false` when the topic is served. */
-function holdRetryOfUnservedTopic(deps: ApiRetryKickDeps, key: SessionKey, entry: ApiRetryTimerEntry): boolean {
+function holdRetryOfUnservedTopic(deps: Pick<ApiRetryKickDeps, 'unservedTopicHold'>, key: SessionKey, entry: ApiRetryTimerEntry): boolean {
   const hold = deps.unservedTopicHold;
   if (!hold || hold.checkIsServed(key)) return false;
   entry.timer = setTimeout(() => { hold.fire(key); }, unservedTopicRecheckMs);
@@ -174,6 +184,9 @@ function holdRetryOfUnservedTopic(deps: ApiRetryKickDeps, key: SessionKey, entry
  * before, so nothing resumes here. The account the queue admits is the one it resumes on: a wait aimed at a Claude rung resumes there
  * with the rung's model, a plain one has the move recorded before its ensure. An OpenCode rung needs no slot.
  *
+ * A person may pick another account, backend or model from the moment the wait stops being armed ({@link ApiRetryKickDeps.beginMove}):
+ * the resume waits for that pick, sends nothing when the pick carries the work on, and goes on from where it left the topic otherwise.
+ *
  * It goes only if `entries` still holds THIS entry: a recurrence armed meanwhile (a
  * newer entry and its own saved record) or a cancel / give-up (entry gone, record
  * already cleared) must not be undone by an older kick. The in-memory entry itself is
@@ -181,7 +194,7 @@ function holdRetryOfUnservedTopic(deps: ApiRetryKickDeps, key: SessionKey, entry
  * within the grace window re-arms at attempt+1 — that memory is not persisted, except
  * for a limit probe's, which decides whether its limit is confirmed.
  */
-export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): Promise<void> {
+export async function runApiRetryKick<TMove extends ApiRetryKickMove = ApiRetryKickMove>(deps: ApiRetryKickDeps<TMove>, key: SessionKey): Promise<void> {
   const k = keyToString(key);
   const entry = deps.entries.get(k);
   if (!entry) return;
@@ -231,6 +244,12 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
   deps.kicksInFlight.add(k);
   entry.timer = null;
   entry.firedAt = deps.now();
+  const move = deps.beginMove?.(key, entry.kind);
+  const checkIsGivingWay = async (): Promise<boolean> => {
+    if (move === undefined || await move.checkIsLeading()) return false;
+    console.log(`[apiRetry] ${k}: a person's pick carries the work on — nothing is resumed here`);
+    return true;
+  };
   // The same error on the probe's resume confirms the limit — across a restart too (`restoreFiredLimitProbes`).
   if (entry.isLimitProbe) deps.saveFiredLimitProbe(key, entry.firedAt);
 
@@ -246,13 +265,15 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
     // (R6), and only onto a Claude account: the answer itself is what its requester waits for.
     if (entry.resumeOn && entry.kind === 'usageLimit' && deps.resumeOnRung && checkIsLimitSwitchPossible(isTelegram, entry.resumeOn)) {
       const rung = entry.resumeOn.backend === 'claude' && admittedAccount !== null ? { ...entry.resumeOn, profile: admittedAccount } : entry.resumeOn;
-      const outcome = await deps.resumeOnRung(key, rung);
+      const outcome = await deps.resumeOnRung(key, rung, move);
       if (outcome === 'moved' && isTelegram) deps.postTopicNotice(key, { kind: 'resuming', retryKind: entry.kind });
       // Waiting again, a new record replaced this one: nothing resumes now, and the `finally` below leaves that record alone.
       if (outcome !== 'notMoved') return;
     }
-    // The plain resume runs on the account the queue admitted it on: the move is recorded before the session is ensured.
-    if (admittedAccount !== null) await deps.recordAdmittedAccount?.(key, admittedAccount);
+    if (await checkIsGivingWay()) return;
+    // The plain resume runs on the account the queue admitted it on: the move is recorded before the session is ensured. One a person
+    // picked meanwhile stands.
+    if (admittedAccount !== null && move?.isPlacePicked !== true) await deps.recordAdmittedAccount?.(key, admittedAccount);
     // R26: the conversation the limit interrupted is the one resumed — the ensure brings a sleeping
     // session back by its id, for a topic as for a tracker issue (a fresh session would not know the work).
     const ensured = await deps.ensureSession(key);
@@ -265,6 +286,8 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
       if (isTelegram) deps.postTopicNotice(key, { kind: 'noSession', message: ensured.message });
       return;
     }
+    if (await checkIsGivingWay()) return;
+    move?.takeOver();
     // The nudge is NOT a request: the open request (if any) continues under it. A
     // request whose prompt never reached the agent — the wait held it (R23) — gets
     // that prompt instead (R21). Prompts held during the wait ride whichever it is.
@@ -282,7 +305,7 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
         console.warn(`[apiRetry] nudge for ${k} dropped: the session did not come up; the retry is spent and an open request is left to the wake-up engine`);
       }
       clearSavedRetryIfLive();
-    });
+    }, move);
     if (delivery === 'noSession') {
       // The nudge waited for a bot restart's replay and found no session left (the person was told): no turn started to watch,
       // and no "resuming" notice either — it would read as work under way right above the "no session" line.
@@ -300,6 +323,7 @@ export async function runApiRetryKick(deps: ApiRetryKickDeps, key: SessionKey): 
   } catch (e) {
     console.error('[apiRetry] kick failed:', e instanceof Error ? e.message : e);
   } finally {
+    move?.end();
     deps.kicksInFlight.delete(k);
     // A buffered nudge keeps the record: the buffer's settle callback clears it.
     if (!isNudgeBuffered) clearSavedRetryIfLive();

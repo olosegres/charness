@@ -91,11 +91,12 @@ describe('the start command in bot.ts', () => {
     assert.doesNotMatch(start, /agent\.already_active/, 'no place answers it past the text');
   });
 
-  it('that text is delivered as a typed message, once the start no longer refuses messages (it would refuse its own)', () => {
+  it('that text is delivered as a typed message, once the start itself no longer refuses messages (it would refuse its own)', () => {
     const start = getFunctionBody('startAgentByCommand');
-    const refusalEnd = start.indexOf('stopRefusingMessages?.();');
-    const delivery = start.lastIndexOf('await finishAgentStart(key, started, startText);');
-    assert.ok(refusalEnd > 0 && delivery > refusalEnd, 'delivered after the refusal is over');
+    // The command's OWN refusal, by the source: its `finally` closes first. That no refusal of a move the bot has under way meets the text
+    // either is seen only in a run: `pickDuringLimitDecisionE2e.test.ts`, its `/claude` and `/opencode` steps with a text.
+    assert.match(start, /\} finally \{\n\s*stopRefusingMessages\?\.\(\);\n {2}\}\n(?:\s*\/\/[^\n]*\n)* {2}await finishAgentStart\(key, started, startText\);/, 'delivered after the command\'s own refusal is over');
+    assert.equal(start.match(/stopRefusingMessages\?\.\(\);/g)?.length, 1);
     assert.match(getFunctionBody('finishAgentStart'), /if \(startText !== undefined && outcome\.untakenText !== null\) await deliverStartText\(key, \{ \.\.\.startText, text: outcome\.untakenText \}\);/);
     const deliver = getFunctionBody('deliverStartText');
     assert.match(deliver, /if \(getThreadAdapter\(key\)\.isLoginPastePending\?\.\(key\)\) \{\n\s*await replyToThread\(key, t\('access\.loginPendingForTalkerNotice'\)\);\n\s*return;\n\s*\}/, 'an open sign-in box of the tmux Claude is not ended by a prompt: the person is told');
@@ -136,7 +137,8 @@ describe('the start command in bot.ts', () => {
   it('a start that breaks off with an exception tells the lost text too, under the name of the agent that was to start, and the exception goes on to the log (TGC-99)', () => {
     const start = getFunctionBody('startAgentByCommand');
     assert.match(start, /\} catch \(e\) \{\n(?:\s*\/\/[^\n]*\n)*\s*await tellStartTextLost\(key, adapterName, text\);\n\s*throw e;\n\s*\} finally \{\n\s*stopRefusingMessages\?\.\(\);/);
-    const caught = start.indexOf('await tellStartTextLost(');
+    const caught = start.search(/\} catch \(e\) \{\n(?:\s*\/\/[^\n]*\n)*\s*await tellStartTextLost\(/);
+    assert.match(start, /if \(lastPickEnding === null\) \{\n[^\n]*\n\s*await tellStartTextLost\(key, adapterName, text\);\n\s*return;/, 'nor is it lost in silence when a later pick replaced the start');
     for (const step of ['.run(switchAdapter)', 'runCommandSessionTransition(key, switchAdapter)', 'await ensureAgentSession(', 'await applyPersonStartAccountChoice(key);', 'await startAgentSession(']) {
       assert.ok(start.indexOf(step) > start.indexOf('  try {') && start.indexOf(step) < caught, `covers ${step}`);
     }

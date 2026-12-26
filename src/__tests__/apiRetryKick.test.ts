@@ -50,6 +50,7 @@ import type { FallbackChainEntry } from '../utils/fallbackChain';
 import { maxTimeoutMs } from '../scheduler/engine';
 import { resetBufferMs } from '../apiErrorRetry';
 import { unservedTopicRecheckMs } from '../utils/topicIsolation';
+import { TopicMoves, type TopicMove } from '../utils/topicMoves';
 
 const topicKey: SessionKey = makeTelegramKey(-1001234567890, 42);
 const issueKey: SessionKey = makeJiraKey('PROJ-7');
@@ -678,7 +679,7 @@ describe('the bot wires the kick and the restore, and keeps the saved record mea
     return botSource.slice(start, botSource.indexOf('\n}\n', start));
   };
   const kickPorts = ((): string => {
-    const start = botSource.indexOf('const apiRetryKickDeps: ApiRetryKickDeps = {');
+    const start = botSource.indexOf('const apiRetryKickDeps: ApiRetryKickDeps<TopicMove<SharedMoveState>> = {');
     assert.ok(start >= 0);
     return botSource.slice(start, botSource.indexOf('\n};\n', start));
   })();
@@ -731,7 +732,7 @@ describe('the bot wires the kick and the restore, and keeps the saved record mea
   });
 
   it('it reaches a session another start has under way through the startup buffer, never straight to the adapter', () => {
-    assert.ok(kickPorts.includes('deliverNudge: (key, text, onBufferedSettled) => deliverPromptOrBuffer(key, text, onBufferedSettled),'), 'routed at its write: no window read before an await');
+    assert.match(kickPorts, /deliverNudge: \(key, text, onBufferedSettled, move\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(move !== undefined\) move\.shared\.interruption = undefined;\n\s*return deliverPromptOrBuffer\(key, text, onBufferedSettled\);\n\s*\},/, 'routed at its write: no window read before an await');
     assert.doesNotMatch(kickPorts, /forwardPromptToAgent\(/, 'a direct forward hits an adapter that is not there yet');
     // The buffer-or-forward unit the whole bot shares: buffered text replays in order once the start finishes.
     assert.ok(getFunction('function deliverPromptOrBuffer(').includes('return deliverPromptWithDeps(promptDeliveryDeps, key, promptText, onBufferedSettled, options);'));
@@ -1189,5 +1190,106 @@ describe('a kick of a sleeping conversation waits for its account\'s slot (the w
     await kick;
     assert.deepEqual(slotAsks, []);
     assert.deepEqual(world.nudges, [{ key: keyToString(topicKey), text: continueNudge }]);
+  });
+});
+
+describe("a person's pick while the bot resumes the work after a wait", () => {
+  const topic = keyToString(topicKey);
+  let moves: TopicMoves<object>;
+  let rungMoves: Array<TopicMove<object> | undefined>;
+  let recorded: string[];
+
+  beforeEach(() => {
+    moves = new TopicMoves<object>(() => ({}));
+    rungMoves = [];
+    recorded = [];
+  });
+
+  /** Fire the saved retry through a kick the topic's picks know of. */
+  function startKick(options: { admittedAccount?: string } = {}): Promise<void> {
+    const deps = createKickDeps();
+    return runApiRetryKick<TopicMove<object>>({
+      ...deps,
+      beginMove: (key) => moves.begin(keyToString(key), { isPick: false }),
+      resumeOnRung: async (key, rung, move) => {
+        rungMoves.push(move);
+        return deps.resumeOnRung?.(key, rung, move) ?? 'notMoved';
+      },
+      ...(options.admittedAccount === undefined ? {} : {
+        awaitWakeSlot: async () => ({ kind: 'admitted' as const, account: options.admittedAccount ?? '' }),
+        recordAdmittedAccount: async (_key: SessionKey, account: string) => { recorded.push(account); },
+      }),
+    }, topicKey);
+  }
+
+  function arm(record: Partial<ApiRetryState> = {}): void {
+    saveRetry(topicKey, record);
+    boot();
+  }
+
+  it('one that takes the work over leaves the resume nothing to do: no session, no prompt, no notice', async () => {
+    arm();
+    const pick = moves.begin(topic, { isPick: true });
+    const kick = startKick();
+    await letPendingWorkRun();
+    assert.deepEqual([world.sessionSteps, world.nudges], [[], []], 'it waits for the pick');
+    pick.takeOver();
+    pick.end();
+    await kick;
+    assert.deepEqual([world.sessionSteps, world.nudges, world.notices], [[], [], []]);
+    assert.deepEqual(world.saved, {}, 'the wait is over all the same');
+  });
+
+  it('one that leaves the work to the bot is waited out, and the work goes on once', async () => {
+    arm();
+    const pick = moves.begin(topic, { isPick: true });
+    const kick = startKick();
+    await letPendingWorkRun();
+    assert.deepEqual(world.nudges, []);
+    pick.end();
+    await kick;
+    assert.deepEqual(world.nudges, [{ key: topic, text: continueNudge }]);
+    assert.equal(moves.begin(topic, { isPick: false }).checkIsAlone(), true, 'the resume is no move under way any more');
+  });
+
+  it('one made while the session starts keeps the prompt from being sent beside its own', async () => {
+    arm();
+    let endStart = (): void => {};
+    const deps = createKickDeps();
+    const kick = runApiRetryKick<TopicMove<object>>({
+      ...deps,
+      beginMove: (key) => moves.begin(keyToString(key), { isPick: false }),
+      ensureSession: async () => {
+        await new Promise<void>((resolve) => { endStart = resolve; });
+        return { ok: true };
+      },
+    }, topicKey);
+    await letPendingWorkRun();
+    const pick = moves.begin(topic, { isPick: true });
+    pick.takeOver();
+    endStart();
+    pick.end();
+    await kick;
+    assert.deepEqual(world.nudges, []);
+  });
+
+  it('the move onto the rung the wait was aimed at is the resume the picks know of', async () => {
+    arm({ resumeOn: { backend: 'claude', profile: 'work', model: null } });
+    await startKick();
+    assert.equal(world.resumes.length, 1);
+    assert.equal(rungMoves.length, 1);
+    assert.notEqual(rungMoves[0], undefined);
+  });
+
+  it('an account picked meanwhile is not written over by the one the wake was admitted on', async () => {
+    arm();
+    const pick = moves.begin(topic, { isPick: true });
+    const kick = startKick({ admittedAccount: 'second' });
+    await letPendingWorkRun();
+    pick.notePlacePicked();
+    pick.end();
+    await kick;
+    assert.deepEqual(recorded, []);
+    assert.deepEqual(world.nudges, [{ key: topic, text: continueNudge }]);
   });
 });

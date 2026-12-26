@@ -88,17 +88,19 @@ test('a VOICE reply to a set-aside question is a late answer: its transcript goe
 test('a backend switch closes the set-aside questions only when the operator chose it: an AUTOMATIC usage-limit fallback keeps the conversation, parked and bridged', () => {
   assert.match(getFunctionBody('switchThreadAdapter'), /if\s*\(options\.isConversationKept\s*!==\s*true\)\s*closeSetAsideQuestionsInBackground\(key\)/);
   assert.match(getFunctionBody('moveTopicToOtherBackend'), /switchThreadAdapter\([^;]*,\s*options\)/, 'the flag is handed on');
-  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /moveTopicToOtherBackend\([^;]*\{\s*isConversationKept:\s*options\.isAutomatic\s*===\s*true,\s*endReading,\s*openCodeAccount:[^}]*\}\)/);
+  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /moveTopicToOtherBackend\([^;]*\{\s*isConversationKept:\s*isAutomatic,\s*endReading,\s*openCodeAccount:[^}]*\}\)/);
+  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /const isAutomatic = options\.isAutomatic === true;/);
   // The automatic callers say so …
   // The retry kick's port, from its key to the next port (it decides first whether the wait's end moves the conversation at all).
-  const resumeOnRungStart = botSource.indexOf('resumeOnRung: async (key, rung) => {');
+  const resumeOnRungStart = botSource.indexOf('resumeOnRung: async (key, rung, move) => {');
   const resumeOnRungEnd = botSource.indexOf('clearSavedRetry: clearSavedApiRetry,', resumeOnRungStart);
   assert.ok(resumeOnRungStart >= 0 && resumeOnRungEnd > resumeOnRungStart, 'the retry kick\'s resumeOnRung port');
-  assert.match(botSource.slice(resumeOnRungStart, resumeOnRungEnd), /switchTopicToFallbackEntry\(key,\s*from,\s*rung,\s*\{\s*isAnnounced:\s*true,\s*isAutomatic:\s*true\s*\}\)/, 'the wait that ends on another rung');
-  assert.equal(botSource.match(/switchTopicToFallbackEntry\(key,\s*plan\.from,\s*to,\s*\{\s*isAnnounced:\s*true,\s*isAutomatic:\s*true(?:,\s*ending)?\s*\}\)/g)?.length, 2, 'the two auto-switch paths (a used-up balance\'s hands its hold on the conversation along)');
-  assert.match(getFunctionBody('handleClaudeAuthRefusal'), /switchTopicToFallbackEntry\(key,\s*from,\s*to,\s*\{\s*isAnnounced:\s*true,\s*isAutomatic:\s*true,\s*reason:\s*'signIn'\s*\}\)/, 'the move off an account the CLI refused');
+  assert.match(botSource.slice(resumeOnRungStart, resumeOnRungEnd), /switchTopicToFallbackEntry\(key,\s*from,\s*rung,\s*\{\s*isAnnounced:\s*true,\s*isAutomatic:\s*true,\s*move\s*\}\)/, 'the wait that ends on another rung');
+  assert.match(getFunctionBody('announceUsageLimitOrSwitch'), /switchTopicToFallbackEntry\(key, [^\n]*, to, \{ isAnnounced: true, isAutomatic: true, move, picked \}\)/, 'a usage limit');
+  assert.match(getFunctionBody('decideAfterUsedUpBalance'), /switchTopicToFallbackEntry\(key, from, to, \{ isAnnounced: true, isAutomatic: true, ending, move, picked \}\)/, 'a used-up balance, which hands its hold on the conversation along');
+  assert.match(getFunctionBody('moveOffRefusedClaudeAccount'), /switchTopicToFallbackEntry\(key, [^\n]*, to, \{ isAnnounced: true, isAutomatic: true, reason: 'signIn', move, picked: [^\n]* \}\)/, 'the move off an account the CLI refused');
   // … and an operator's own move (a pick, a tapped offer, `/claude` · `/opencode`) does not.
-  assert.equal(botSource.match(/await switchTopicToFallbackEntry\([^)]*isAutomatic/g)?.length, 4, 'four automatic callers, no more');
+  assert.equal(botSource.match(/await switchTopicToFallbackEntry\([^\n]*\bisAutomatic\b/g)?.length, 4, 'four automatic callers, no more');
   assert.doesNotMatch(getFunctionBody('executeBackendSwitch'), /isConversationKept/, 'the operator\'s manual switch ends the conversation it leaves');
 });
 

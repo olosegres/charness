@@ -24,6 +24,7 @@
  *   → its credits run out («Credit balance is too low») with switching ON and a subscription in the chain: one
  *     notice says the credits are used up, the topic moves to the subscription at once, the account is marked out of
  *     credits (💸 in `/limits_autoswitch`), and NO wait for a reset is armed
+ *   → out of credits again, and the operator picks a third account while the bot is posting that notice: the work goes on there, once
  *   → the operator picks the account again (that ends the mark) and its credits run out with nothing to switch to and
  *     nothing that comes back at a known time: the notice alone — no wait, no hourly retry; `/status` says 💸
  *   → with the subscription limited until a known instant, the credits run out again: the topic waits for THAT reset
@@ -71,6 +72,7 @@ import {
   getAllLaunches,
   getSessionLaunches,
   getStatePath,
+  listContinuePrompts,
   readPersistedState,
   restartCharnessWithState,
   startCharnessOnInstance,
@@ -397,6 +399,45 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
 
     const chain = await topic.sendAndAwaitReply('/limits_autoswitch', 'Fallback models, top first');
     assert.ok(topic.getKeyboardLabels(chain).flat().some((label) => label === `1. Claude · ${keyAccount} 💸`), 'the rung says its credits are used up');
+  });
+
+  it('an account picked while the bot is still posting that the credits are used up: the work goes on there, once, not on the subscription from the list', async () => {
+    await restartWithState((persisted) => {
+      persisted.fallbackChain = [{ backend: 'claude', profile: keyAccount, model: null }, { backend: 'claude', profile: 'default', model: null }];
+      persisted.claudeAutoSwitchOnLimitEnabled = true;
+    });
+    let launchesBefore = getSessionLaunches(getLayout()).length;
+    await topic.sendAndAwaitReply(`/accounts use ${keyAccount}`, `Claude account for this topic: ${keyAccount}`);
+    await waitForSessionRespawn(getCharness(), getLayout(), 'the session back on the API account', getAccountConfigDir(getLayout(), keyAccount), sessionId, launchesBefore);
+    const listSwitchNotices = (): string[] => topic.listMessages().map((message) => message.text).filter((text) => text.startsWith('🔁'));
+    const switchNoticesBefore = listSwitchNotices().length;
+    const balanceNoticesBefore = listBalanceNotices().length;
+    const continuePromptsBefore = listContinuePrompts(getLayout()).length;
+    launchesBefore = getSessionLaunches(getLayout()).length;
+    let releaseNotice = (): void => {};
+    fakeTelegram.holdNextResponse('sendMessage', new Promise<void>((resolve) => { releaseNotice = resolve; }), (payload) => String(payload.text).startsWith('💸'));
+    try {
+      runOutOfCredits('BAL-PICK');
+      await getCharness().waitFor('the credits notice', replyTimeoutMs, () => listBalanceNotices().length === balanceNoticesBefore + 1);
+      fakeTelegram.pushOperatorMessage(topicThreadId, `/accounts use ${consoleAccount}`);
+      await waitForSessionRespawn(getCharness(), getLayout(), 'the session on the picked account', getAccountConfigDir(getLayout(), consoleAccount), sessionId, launchesBefore);
+    } finally {
+      releaseNotice();
+    }
+    await getCharness().waitFor('the interrupted turn to go on', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > continuePromptsBefore);
+    // Settle: a second «go on», or a re-spawn onto the list's account, would come within the paced sends.
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    const consoleDir = getAccountConfigDir(getLayout(), consoleAccount);
+    const launches = getSessionLaunches(getLayout());
+    assert.deepEqual(
+      listContinuePrompts(getLayout()).slice(continuePromptsBefore).map((prompt) => launches.find((launch) => launch.pid === prompt.pid)?.claudeConfigDir),
+      [consoleDir],
+      'told to go on once, on the picked account',
+    );
+    assert.equal(launches.at(-1)?.claudeConfigDir, consoleDir, 'and it stays there');
+    assert.equal(readPersistedState(getLayout()).claudeProfileOverrides?.[topicKey], consoleAccount);
+    const notices = listSwitchNotices().slice(switchNoticesBefore);
+    assert.ok(notices.every((text) => !text.includes('continues on «Main»')), notices.join('\n---\n'));
   });
 
   it('picked again (the mark ends) and out of credits with nothing to switch to and nothing that comes back at a known time: the notice alone — no wait, no retry', async () => {

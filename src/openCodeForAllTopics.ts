@@ -71,7 +71,8 @@ export interface OpenCodeForAllTopicsPorts {
   tellNotMoved: (key: SessionKey, choice: OpenCodeChoice, reason: string) => Promise<void>;
 }
 
-function checkIsSameChoice(left: OpenCodeChoice | undefined, right: OpenCodeChoice | null): boolean {
+/** Whether two choices name the same account and model; no choice is the same as no choice. */
+export function checkIsSameOpenCodeChoice(left: OpenCodeChoice | null | undefined, right: OpenCodeChoice | null | undefined): boolean {
   return left?.account === right?.account && left?.model === right?.model;
 }
 
@@ -152,7 +153,7 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
     if (choice === null) return;
     for (const key of waiting) {
       // A later pick in General works these topics off itself.
-      if (!checkIsSameChoice(state.getTopicDefaults().openCode, choice)) return;
+      if (!checkIsSameOpenCodeChoice(state.getTopicDefaults().openCode, choice)) return;
       // Its wait ended meanwhile by a message, which moved it, or by a command.
       if (!state.checkIsOpenCodeOwed(key)) continue;
       state.deleteOpenCodeOwed(key);
@@ -168,7 +169,7 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
   async function moveWaitingTopic(key: SessionKey, choice: OpenCodeChoice): Promise<void> {
     const signInCount = generalSignInCount;
     const move = await ports.moveWaiting(key, choice);
-    if (move.status === 'moved' || !checkIsSameChoice(state.getTopicDefaults().openCode, choice)) return;
+    if (move.status === 'moved' || !checkIsSameOpenCodeChoice(state.getTopicDefaults().openCode, choice)) return;
     if (state.getTopicChoices(key).openCode !== undefined) return;
     if (signInCount !== generalSignInCount) {
       state.addOpenCodeOwed(key);
@@ -215,7 +216,7 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
       const signInCount = generalSignInCount;
       const move = await ports.moveSession(key, choice);
       if (move.status === 'busy') return;
-      if (!checkIsSameChoice(state.getTopicDefaults().openCode, choice)) continue;
+      if (!checkIsSameOpenCodeChoice(state.getTopicDefaults().openCode, choice)) continue;
       if (move.status === 'refused' && signInCount !== generalSignInCount) continue;
       state.deleteOpenCodeOwed(key);
       if (move.status === 'refused') {
@@ -266,9 +267,14 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
       await moveWaitingTopic(key, choice);
       return;
     }
+    await takeGeneral(key);
+  }
+
+  /** Take the topic, which is on OpenCode, to General's choice: now, or a working one with its next message. */
+  async function takeGeneral(key: SessionKey): Promise<void> {
     state.addOpenCodeOwed(key);
     await ports.runInTransition(key, () => moveOwedTopic(key));
   }
 
-  return { adoptInherited, checkIsMoveDue, followGeneral, getAccountId, getInheritedModel, moveOwedTopic, pickForAllTopics, releaseOwedTopic, retryAfterSignIn, runPersonPick };
+  return { adoptInherited, checkIsMoveDue, followGeneral, getAccountId, getInheritedModel, moveOwedTopic, pickForAllTopics, releaseOwedTopic, retryAfterSignIn, runPersonPick, takeGeneral };
 }

@@ -22,6 +22,7 @@ import {
   formatBackendFamily,
   formatBackendSwitchTarget,
   type BackendFamily,
+  type BackendSwitchOutcome,
   type BackendSwitchTarget,
 } from '../../../utils/backendSwitchPlan';
 import type { ConversationEnding } from '../../../utils/conversationEnding';
@@ -44,10 +45,10 @@ export interface BackendSwitchPorts
   /**
    * Make the switch the operator confirmed: move the topic to `target` and hand the conversation over (the context
    * bridge is the new agent's first prompt). `userMessage` is the text typed with the command (`/opencode do X`);
-   * `ending` is the tap's hold, which the move's own transition ends. Resolves whether the target agent came up; `false` was already
-   * explained in the topic, and the question must not end in «switched».
+   * `ending` is the tap's hold, which the move's own transition ends. The question ends in «switched» only for that
+   * outcome: an agent that did not come up was already explained in the topic, and a switch a newer pick overtook left the topic to it.
    */
-  performBackendSwitch: (key: SessionKey, target: BackendSwitchTarget, options: { userMessage?: string; ending: ConversationEnding }) => Promise<boolean>;
+  performBackendSwitch: (key: SessionKey, target: BackendSwitchTarget, options: { userMessage?: string; ending: ConversationEnding }) => Promise<BackendSwitchOutcome>;
 }
 
 /** What a question remembers, per MESSAGE: where the topic was asked to go from, and what the tap should do. */
@@ -136,8 +137,13 @@ export function createBackendSwitch(ports: BackendSwitchPorts) {
         await ctx.answerCbQuery();
         await editThreadMessage(key, messageId, t('backendSwitch.switching', { to }));
         try {
-          const isAgentUp = await performBackendSwitch(key, pending.target, { userMessage: pending.userMessage, ending });
-          await editThreadMessage(key, messageId, isAgentUp ? t('backendSwitch.switched', { to }) : buildBackendSwitchNotStartedNotice(pending.target));
+          const outcome = await performBackendSwitch(key, pending.target, { userMessage: pending.userMessage, ending });
+          const outcomeTexts: Record<BackendSwitchOutcome, string> = {
+            switched: t('backendSwitch.switched', { to }),
+            agentDown: buildBackendSwitchNotStartedNotice(pending.target),
+            overtaken: buildBackendSwitchStaleText(ctx.match[0]),
+          };
+          await editThreadMessage(key, messageId, outcomeTexts[outcome]);
         } catch (e) {
           console.error(`[backendSwitch] ${keyToString(key)}: the switch to ${to} failed:`, e instanceof Error ? e.message : e);
           await editThreadMessage(key, messageId, t('backendSwitch.failed', { to, error: e instanceof Error ? e.message : 'unknown error' }));

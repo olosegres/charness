@@ -67,7 +67,7 @@ test('every caller that brings a session up is named: a bot wake passes the wake
 });
 
 test('the gated callers really pass the gate before their ensure', () => {
-  assert.match(getSourceSlice('const apiRetryKickDeps: ApiRetryKickDeps = {', '\n};'), /awaitWakeSlot: async \(key, options\) => \{[^]*?return await awaitColdWakeSlot\(key, \{ \.\.\.options, isMoveLeftToCaller: true \}\);/);
+  assert.match(getSourceSlice('const apiRetryKickDeps: ApiRetryKickDeps<TopicMove<SharedMoveState>> = {', '\n};'), /awaitWakeSlot: async \(key, options\) => \{[^]*?return await awaitColdWakeSlot\(key, \{ \.\.\.options, isMoveLeftToCaller: true \}\);/);
   const release = getFunctionBody('releaseAccountWait');
   assert.ok(release.indexOf('await awaitColdWakeSlot(key, { heldSinceMs: sinceMs })') < release.indexOf('await resumeTopicOnNewSession(key, {'), 'the slot before the resume');
   assert.match(getFunctionBody('createSessionPostDeps'), /\.\.\.\(wakeOrigin === 'bot' \? \{ awaitWakeSlot: async \(conversationKey: string\) => \{ await awaitColdWakeSlot\(keyFromString\(conversationKey\)\); \} \} : \{\}\),/);
@@ -98,11 +98,11 @@ test('a pass runs on what may let a wake go: a usage poll (and every 30 minutes 
 
 test('an account pick keeps who made it: only the operator\'s pins', () => {
   assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /const automaticSource: ClaudeProfileOverrideSource = options\.reason === 'signIn' \? 'signIn' : 'limit';/);
-  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /const accountSource = options\.accountSource !== undefined \? options\.accountSource : options\.isAutomatic === true \? automaticSource : 'operator';/);
+  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /const accountSourceOfMove = picked !== undefined \? null : isAutomatic \? automaticSource : 'operator';\n\s*const accountSource = options\.accountSource !== undefined \? options\.accountSource : accountSourceOfMove;/, 'an account a person picked meanwhile is recorded by their pick, or the topic follows General onto it');
   assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /state\.setClaudeProfileOverride\(key, to\.profile, accountSource\)/);
   // A limit notice's button in General moves only its agent, and «↩» records nothing: neither is a person's choice of an account.
   assert.match(getFunctionBody('takeFallbackSwitchOffer'), /checkIsGeneral\(key\) \? \{ accountSource: 'limit' \} : \{\}/);
-  assert.match(getFunctionBody('moveThreadToClaudePick'), /switchTopicToFallbackEntry\(key, from, to, \{ isAnnounced: true, accountSource: null \}\)/);
+  assert.match(getFunctionBody('moveThreadToClaudePickNow'), /switchTopicToFallbackEntry\(key, from, to, \{ isAnnounced: true, accountSource: null, move \}\)/);
   assert.match(getFunctionBody('decideAndMakeOperatorSwitch'), /state\.setClaudeProfileOverride\(key, to\.profile, 'operator'\)/);
   assert.match(getFunctionBody('executeBackendSwitch'), /\{ name: target\.profile, source: 'operator' \}/);
   assert.match(getFunctionBody('recordWakeAdmissionMove'), /const source = getWakeMoveSource\(getClaudeProfileUsageView\(own\), Date\.now\(\)\);[^]*?state\.setClaudeProfileOverride\(key, account, source\)/);

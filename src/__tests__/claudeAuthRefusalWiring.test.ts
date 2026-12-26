@@ -41,15 +41,21 @@ test('every spawn reads its account through the launch pick, which records a mov
 test('an `auth` error of a json-stream conversation is the move; every other backend keeps the pinned notice', () => {
   // The turn end stays held until the move, the wait or the notice has landed (review 16 #1: `forwardPromptWiring.test.ts`).
   assert.match(getFunctionBody('handleApiError'), /if \(action\.action === 'surface'\) \{\s*holdTurnEndWhileHandlingApiError\(key, getThreadAdapter\(key\) instanceof ClaudeJsonStreamAdapter \? handleClaudeAuthRefusal\(key, cls\) : surfaceLoggedOutNotice\(key\)\);/);
-  const move = getFunctionBody('handleClaudeAuthRefusal');
-  assert.match(move, /planClaudeAuthRefusalMove\(/);
+  const decision = getFunctionBody('handleClaudeAuthRefusal');
+  assert.match(decision, /planClaudeAuthRefusalMove\(/);
+  const move = getFunctionBody('moveOffRefusedClaudeAccount');
+  assert.match(decision, /await moveOffRefusedClaudeAccount\(key, \{ from, reason, refusal, planned: plan\.to, move \}\);/);
   assertOrder(move, 'state.setClaudeProfileAuthRefusal(from.profile, refusal)', 'switchTopicToFallbackEntry(', 'the account is marked before the move reads the accounts');
-  assert.equal(move.match(/surfaceLoggedOutNotice\(key\)/g)?.length, 3, 'no Claude account, nothing to mark, a move that failed');
+  // A person's pick made while the accounts were written says where the work goes on, before the plan does.
+  assertOrder(move, 'state.setClaudeProfileAuthRefusal(from.profile, refusal)', 'const picked = await findPickedPlace(key, move);', 'the pick is looked for after the write it may have come during');
+  assert.match(move, /const instead = picked\?\.to\.backend === 'claude' \? picked\.to\.profile : planned;/);
+  assert.equal(decision.match(/surfaceLoggedOutNotice\(key\)/g)?.length, 2, 'no Claude account, nothing to mark');
+  assert.equal(move.match(/surfaceLoggedOutNotice\(key\)/g)?.length, 1, 'a move that failed');
   assert.match(move, /if \(instead === null\) \{[^]*?await waitForClaudeAccount\(key\);\s*return;/, 'nowhere to go: the conversation waits for an account');
 });
 
 test('a tracker issue hears the move in plain words before it happens; a topic hears the move\'s own notice', () => {
-  const move = getFunctionBody('handleClaudeAuthRefusal');
+  const move = getFunctionBody('moveOffRefusedClaudeAccount');
   const notice = move.indexOf("t('requests.account.movedAnswer'");
   assert.ok(notice > 0 && notice < move.indexOf('switchTopicToFallbackEntry('));
   assert.match(move, /if \(!checkIsTelegramKey\(key\) && requestLimitWaitAnswerDeps\) \{\s*await answerOpenRequestsWithBotNotice\(/);
@@ -84,7 +90,7 @@ test('every round of the accounts\' states tells the operator and resumes the wa
   const resume = getFunctionBody('releaseAccountWait');
   // The wait record is kept until the wake queue admits it (a restart finds it still waiting); a person who wrote meanwhile, or a
   // release, ends it: no continue prompt.
-  assert.match(resume, /const slot = await awaitColdWakeSlot\(key, \{ heldSinceMs: sinceMs \}\);[^]*?if \(slot\.kind === 'cancelled' \|\| !state\.checkIsWaitingForClaudeAccount\(key\)\) return;\s*const move = topicMoves\.begin\(keyToString\(key\)\);\s*try \{\s*move\.shared\.interruption \?\?= \{ from: getTopicFallbackPosition\(key\), reason: 'signIn' \};\s*await state\.setWaitingForClaudeAccount\(key, false\);\s*await applyClaudeProfileToThread\(key, \{ isAfterLimit: true \}\);/);
+  assert.match(resume, /const slot = await awaitColdWakeSlot\(key, \{ heldSinceMs: sinceMs \}\);[^]*?if \(slot\.kind === 'cancelled' \|\| !state\.checkIsWaitingForClaudeAccount\(key\)\) return;\s*const move = topicMoves\.begin\(keyToString\(key\), \{ isPick: false \}\);\s*try \{\s*move\.shared\.interruption \?\?= readInterruption\(key, getTopicFallbackPosition\(key\), 'signIn'\);\s*await state\.setWaitingForClaudeAccount\(key, false\);\s*if \(!await move\.checkIsLeading\(\)\) return;\s*await applyClaudeProfileToThread\(key, \{ isAfterLimit: true \}\);/);
   assertOrder(resume, 'applyClaudeProfileToThread(key, { isAfterLimit: true })', 'resumeTopicOnNewSession(key,', 'moved onto an account that works before the continue prompt');
   assert.match(resume, /if \(!checkNeedsColdWakeSlot\(key\) && getWakeCandidatesOf\(key, null\)\.length === 0\) return;/, 'a live one with no account to go to keeps waiting');
 });
