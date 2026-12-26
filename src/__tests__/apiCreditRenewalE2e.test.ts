@@ -42,6 +42,7 @@ import { TopicDriver } from './telegramE2e/topicDriver';
 import { fakeClaudeApiErrorOnceFileName, fakeTurnCostUsd, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
+  countJsonStreamTurnEnds,
   createIsolatedInstanceLayout,
   exitOnSignal,
   getFlowDeadlineMs,
@@ -59,6 +60,7 @@ import {
   getAccountConfigDir,
   getAgentTurns,
   getSessionLaunches,
+  listContinuePrompts,
   openLimitsBoard,
   readPersistedState,
   restartCharnessWithState,
@@ -177,6 +179,7 @@ async function restartWithState(edit: (state: PersistedState) => void): Promise<
 }
 
 const readAccountRowLines = (): Promise<string[]> => readAccountRowLinesOf(topic, apiAccount);
+const countTurnEnds = (): number => countJsonStreamTurnEnds(getCharness().output, `${group.id}:${topicThreadId}`);
 const getApiRecord = () => readPersistedState(getLayout()).claudeProfiles?.[apiAccount];
 
 /** The fake `claude` ends the NEXT turn on «Credit balance is too low»; the labelled message starts that turn. */
@@ -372,8 +375,13 @@ describe('A used-up API credit that comes back, end to end: built charness, fake
     const renewedBefore = getApiRecord()?.creditRenewedAt ?? '';
     assert.ok((getApiRecord()?.creditSpend?.usd ?? 0) > 0, 'the period before the refusal has spend that must NOT be carried over');
     let launchesBefore = getSessionLaunches(getLayout()).length;
+    const turnEndsBefore = countTurnEnds();
     runOutOfCredits('RENEW-6');
     await waitForSessionRespawn(getCharness(), getLayout(), 'the topic to move to the subscription', null, sessionId, launchesBefore);
+    // The refused turn, then the one that carries the work on. A pick ahead of that one takes it along: it would run on the picked
+    // account and renew the credit before the row is read.
+    await getCharness().waitFor('the work to go on on the subscription', agentStartTimeoutMs, () => countTurnEnds() >= turnEndsBefore + 2);
+    assert.equal(listContinuePrompts(getLayout()).at(-1)?.pid, getSessionLaunches(getLayout()).at(-1)?.pid);
     await getCharness().waitFor('the account to be marked out of credits again', replyTimeoutMs, () => getApiRecord()?.creditExhaustedAt !== undefined);
 
     // The topic is on the subscription now, so the API account's row on the board is a PICK (the current account's row opens its model page).

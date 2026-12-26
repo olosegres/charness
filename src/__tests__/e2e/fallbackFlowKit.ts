@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fakeClaudeLogFileNames, getFlagValues, getLaunchSessionId, type FakeClaudePrompt, type FakeClaudeTurn } from '../jiraE2e/fakeClaudeContract';
+import { enDict } from '../../i18n/en';
 import { IsolatedCharness, readJsonLines, type IsolatedCharnessOptions, type IsolatedInstanceLayout } from './isolatedCharness';
 import type { FakeTelegram, FakeTelegramMessage } from '../telegramE2e/fakeTelegram';
 import type { TopicDriver } from '../telegramE2e/topicDriver';
@@ -255,6 +256,11 @@ export function getResetClock(resetsAtIso: string): string {
  */
 export function listSwitchNotices(driver: TopicDriver): FakeTelegramMessage[] {
   return driver.listMessages().filter((message) => message.text.startsWith('🔁') && message.text.includes('usage limit'));
+}
+
+/** The «continue» prompts the bot sent the fake `claude` by itself (a turn a limit cut off, moved or waited out), oldest first. */
+export function listContinuePrompts(layout: IsolatedInstanceLayout): FakeClaudePrompt[] {
+  return readJsonLines<FakeClaudePrompt>(path.join(layout.fakeLogDir, fakeClaudeLogFileNames.prompts)).filter((prompt) => prompt.text.includes(enDict['apiRetry.continueNudge']));
 }
 
 /** The context bridges (`[Backend switch] …`) the fake `claude` was sent, oldest first. */
