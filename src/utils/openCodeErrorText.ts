@@ -67,22 +67,39 @@ export function redactOpenCodeCredentials(message: string): string {
 const openCodePluginDiagnosticsMarker = '\n\n[Debug Info]';
 /**
  * OpenCode reports some failures a second time as the exception of its own code: `<Name>Error: <the same reason>` with the stack
- * under it. Neither helps the person in the topic, and without them both reports read the same. A stack line names a position
- * (`:101:7`), its first ones may not (`at <anonymous>`): a provider's own indented words that begin with "at" are kept.
+ * under it. Neither helps the person in the topic, and without them both reports read the same. A stack is told by a line that names
+ * a position (`:101:7`): a provider's own indented words that begin with "at" are kept.
  */
 const openCodeExceptionNameRe = /^[A-Z]\w*Error: /;
-const openCodeStackRe = /(?:\n[ \t]+at \S[^\n]*)*?\n[ \t]+at \S[^\n]*[^\d\n]:\d+:\d+\)?[ \t]*(?=\n|$)[\s\S]*$/;
+const openCodeStackLineRe = /\n[ \t]+at \S[^\n]*[^\d\n]:\d+:\d+\)?[ \t\r]*(?=\n|$)/;
+/** The lines of a stack that name no position: `at <anonymous>`, `at new Session`, `at native`, `at Array.map (native)`, `at async Promise.all (index 0)`. */
+const openCodeStackLineWithoutPositionRe = /^\n[ \t]+at (?:(?:async )?<anonymous>|new [\w$.]+|native|[^\n]*\((?:<anonymous>|native|index \d+)\))[ \t\r]*$/;
+
+/**
+ * @description The text above an exception's stack; `null` when it carries none. The first line with a position is searched for, then
+ * the stack's lines directly above it: one regex over all of them took seconds on a long foreign trace, and the bot waits meanwhile.
+ */
+function getTextAboveOpenCodeStack(text: string): string | null {
+  const stackLine = openCodeStackLineRe.exec(text);
+  if (stackLine === null) return null;
+  let stackStart = stackLine.index;
+  while (stackStart > 0) {
+    const lineStart = text.lastIndexOf('\n', stackStart - 1);
+    if (lineStart < 0 || !openCodeStackLineWithoutPositionRe.test(text.slice(lineStart, stackStart))) break;
+    stackStart = lineStart;
+  }
+  return text.slice(0, stackStart);
+}
 
 /**
  * @description The surfaced form of an error string: the plugin diagnostics cut ({@link openCodePluginDiagnosticsMarker}), the name
- * and stack of an exception cut ({@link openCodeStackRe}), the credentials redacted, the length capped. Redaction runs BEFORE the cap: capping first could cut a secret
+ * and stack of an exception cut ({@link getTextAboveOpenCodeStack}), the credentials redacted, the length capped. Redaction runs BEFORE the cap: capping first could cut a secret
  * assignment in half and leave the head of the credential visible.
  */
 function redactOpenCodeErrorMessage(message: string): string {
   const diagnosticsStart = message.indexOf(openCodePluginDiagnosticsMarker);
   const reason = diagnosticsStart >= 0 ? message.slice(0, diagnosticsStart) : message;
-  const isException = openCodeStackRe.test(reason);
-  const words = isException ? reason.replace(openCodeStackRe, '').replace(openCodeExceptionNameRe, '') : reason;
+  const words = getTextAboveOpenCodeStack(reason)?.replace(openCodeExceptionNameRe, '') ?? reason;
   return redactOpenCodeCredentials(words).slice(0, openCodeErrorMessageMaxLength);
 }
 
