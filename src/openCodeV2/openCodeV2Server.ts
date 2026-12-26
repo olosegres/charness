@@ -35,6 +35,7 @@ import {
   type ExternalProcessIdentity,
 } from '../installManager';
 import { getOtherInstanceLockHolder } from '../instanceLock';
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import { sleep } from '../utils';
 import { agentPluginSkillsDirName, resolveAgentPluginDir } from '../utils/agentPlugin';
 import { checkIsBotSkillsEnabled } from '../utils/botSkills';
@@ -48,6 +49,7 @@ import {
   openCodeServerRestartRetryDelaysMs,
 } from '../utils/openCodeServerRestartRetry';
 import { reserveLoopbackPort } from '../utils/reserveLoopbackPort';
+import { installClaudeAgentLauncher, openCodeClaudePathVariableName, planClaudeAgentLaunch, type ClaudeAgentLaunch, type ClaudeAgentTarget } from './claudeAgentLaunch';
 import { getOpenCodeV2Authorization, OpenCodeV2Client } from './client';
 import { pinnedOpenCodeV2Version } from './pin';
 import { checkOpenCodeServer, type OpenCodeServerCheck } from './serverCheck';
@@ -155,22 +157,25 @@ export function assertStoreOutsideOpenCodeV1Homes(store: OpenCodeV2Store, env: N
  * @description The settings the bot puts over the store's own config (`OPENCODE_CONFIG_CONTENT`); `plugins` and `skills` are
  * added to the user's. A background compaction is off: the plugin's prompt does not reach a summary written before its
  * compaction exists. OpenCode's own automations are off: the bot has its schedules, and an automation neither goes along with a
- * conversation to another account nor asks the bot before it starts a turn.
+ * conversation to another account nor asks the bot before it starts a turn. `claudeConfigDir` is the one folder a Claude Agent account
+ * runs Claude Code on: with two OpenCode would switch between them by itself.
  */
-export function buildOpenCodeV2ConfigContent(pluginDirectory: string, botSkillsDirectory: string | null): string {
+export function buildOpenCodeV2ConfigContent(pluginDirectory: string, botSkillsDirectory: string | null, claudeConfigDir?: string): string {
   return JSON.stringify({
     update: 'disable',
     compaction: { background: false },
     automations: false,
     plugins: [pluginDirectory],
     ...(botSkillsDirectory === null ? {} : { skills: [botSkillsDirectory] }),
+    ...(claudeConfigDir === undefined ? {} : { providers: { [claudeAgentProviderId]: { settings: { configDir: claudeConfigDir } } } }),
   });
 }
 
 /**
  * @description The server's environment: what every OpenCode child of the bot gets, without any `OPENCODE_*`, `XDG_*_HOME` or
  * provider key variable of the bot's own, plus what `userConfig` hands over (the keys kept, the extra config copy), the store's
- * folders, the password and the bot's settings.
+ * folders, the password and the bot's settings. The server of a Claude Agent account starts without everything that could pay in
+ * place of its subscription (`claudeAgentLaunch.ts`).
  */
 export function buildOpenCodeV2ServerEnvironment(
   baseEnv: NodeJS.ProcessEnv,
@@ -178,15 +183,17 @@ export function buildOpenCodeV2ServerEnvironment(
   password: string,
   configContent: string,
   userConfig: Pick<OpenCodeV2UserConfig, 'keyVariables' | 'environment'>,
+  claudeAgentLaunch?: Pick<ClaudeAgentLaunch, 'launcherPath' | 'unsetNames'>,
 ): NodeJS.ProcessEnv {
   const environment = getOpenCodeChildEnv(baseEnv);
   const providerKeys = new Set(listAllOpenCodeProviderKeyVariables(baseEnv));
   for (const name of Object.keys(environment)) {
     if (name.startsWith('OPENCODE_') || /^XDG_.+_HOME$/.test(name) || providerKeys.has(name)) delete environment[name];
   }
+  Object.assign(environment, userConfig.keyVariables);
+  for (const name of claudeAgentLaunch?.unsetNames ?? []) delete environment[name];
   return {
     ...environment,
-    ...userConfig.keyVariables,
     ...userConfig.environment,
     XDG_DATA_HOME: store.data,
     XDG_STATE_HOME: store.state,
@@ -197,6 +204,7 @@ export function buildOpenCodeV2ServerEnvironment(
     OPENCODE_PASSWORD: password,
     OPENCODE_DISABLE_AUTOUPDATE: '1',
     OPENCODE_CONFIG_CONTENT: configContent,
+    ...(claudeAgentLaunch === undefined ? {} : { [openCodeClaudePathVariableName]: claudeAgentLaunch.launcherPath }),
   };
 }
 
@@ -206,6 +214,8 @@ export interface OpenCodeV2ServerOptions {
   storeName?: string;
   /** The providers whose login must come from the store (`listOpenCodeV2WithheldProviders`). */
   withheldProviders?: readonly string[];
+  /** A Claude Agent account only: the Claude account it runs on now (`readClaudeAgentTarget`). */
+  readClaudeAgentTarget?: () => ClaudeAgentTarget | null;
   /** An operator's own server: nothing is started. */
   externalUrl?: string;
   /** The bot's environment (default `process.env`). */
@@ -289,9 +299,9 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   let recheckTimer: NodeJS.Timeout | null = null;
   let isClosed = false;
 
-  function buildConfigContent(): string {
+  function buildConfigContent(claudeConfigDir: string | undefined): string {
     const agentPluginDirectory = checkAreBotSkillsEnabled() ? resolveAgentPluginDir() : null;
-    return buildOpenCodeV2ConfigContent(pluginDirectory, agentPluginDirectory === null ? null : path.join(agentPluginDirectory, agentPluginSkillsDirName));
+    return buildOpenCodeV2ConfigContent(pluginDirectory, agentPluginDirectory === null ? null : path.join(agentPluginDirectory, agentPluginSkillsDirName), claudeConfigDir);
   }
 
   /** A server that runs picks a changed copy up by itself. Never throws: conversations go on without the plugin. */
@@ -305,11 +315,12 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   }
 
   /** What a server must have been started with: the bot's settings and the person's. */
-  function readSettings(): { configContent: string; userConfig: OpenCodeV2UserConfig; configHash: string } {
-    const configContent = buildConfigContent();
+  function readSettings(): { configContent: string; userConfig: OpenCodeV2UserConfig; claudeAgentLaunch?: ClaudeAgentLaunch; configHash: string } {
+    const claudeAgentLaunch = options.readClaudeAgentTarget && planClaudeAgentLaunch(store, options.readClaudeAgentTarget(), env);
+    const configContent = buildConfigContent(claudeAgentLaunch?.configDir);
     const userConfig = planOpenCodeV2UserConfig(store, env, withheldProviders);
-    const configHash = createHash('sha256').update(configContent).update(userConfig.fingerprint).digest('hex');
-    return { configContent, userConfig, configHash };
+    const configHash = createHash('sha256').update(configContent).update(userConfig.fingerprint).update(claudeAgentLaunch?.launcher ?? '').digest('hex');
+    return { configContent, userConfig, claudeAgentLaunch, configHash };
   }
 
   function assertMayManage(): void {
@@ -401,7 +412,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     return null;
   }
 
-  async function launch({ configContent, userConfig, configHash }: ReturnType<typeof readSettings>): Promise<OpenCodeV2Connection> {
+  async function launch({ configContent, userConfig, claudeAgentLaunch, configHash }: ReturnType<typeof readSettings>): Promise<OpenCodeV2Connection> {
     const binaryPath = getOpenCodeV2BinaryPath(dataDirectory);
     try {
       fs.accessSync(binaryPath, fs.constants.X_OK);
@@ -420,7 +431,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     const identity = await startExternallyParentedProcess(
       binaryPath,
       ['serve', '--hostname', '127.0.0.1', '--port', port.toString()],
-      buildOpenCodeV2ServerEnvironment(env, store, password, configContent, userConfig),
+      buildOpenCodeV2ServerEnvironment(env, store, password, configContent, userConfig, claudeAgentLaunch),
       {
         // Recorded before the host lets the process go: one that never answers is still found, and stopped, by the next start.
         prepareProcessIdentity: (processIdentity) => {
@@ -459,6 +470,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     assertStoreOutsideOpenCodeV1Homes(store, env, dataDirectory);
     installPlugin();
     const settings = readSettings();
+    if (settings.claudeAgentLaunch) installClaudeAgentLauncher(settings.claudeAgentLaunch);
     const adopted = await adopt(settings.configHash);
     return adopted ?? launch(settings);
   }
@@ -518,7 +530,11 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     try {
       if (startup) await startup;
       const current = running;
-      if (!current?.record || current.record.configHash === readSettings().configHash) return;
+      if (!current?.record) return;
+      const { configHash, claudeAgentLaunch } = readSettings();
+      if (current.record.configHash === configHash) return;
+      // A server that is still in use starts its next Claude Code on the account chosen now.
+      if (claudeAgentLaunch) installClaudeAgentLauncher(claudeAgentLaunch);
       const isIdle = await checkIsServerIdle(current.connection);
       if (!isIdle) {
         scheduleRecheck();

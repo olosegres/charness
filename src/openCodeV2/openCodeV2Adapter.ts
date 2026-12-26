@@ -65,6 +65,7 @@ import { getShownPositionAtRestart, missedTextsMax, noteConversationFollowed, ty
 import { getSubagentPartAction } from '../utils/subagentRender';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { defaultToolServerWaitMs, OpenCodeV2BotToolServer } from './botToolServer';
+import { readClaudeAgentTarget } from './claudeAgentLaunch';
 import { OpenCodeV2Compaction, openCodeV2CompactionDeadlineMs, type OpenCodeV2CompactionOutcome, type OpenCodeV2CompactionPorts, type OpenCodeV2CompactionView } from './compaction';
 import { getOpenCodeV2FailureReason } from './failureReason';
 import { checkIsOpenCodeV2Error, checkIsOpenCodeV2Refusal, checkIsSettledForm, OpenCodeV2HttpError, type OpenCodeV2Client, type OpenCodeV2Message, type OpenCodeV2ModelInfo, type OpenCodeV2ModelRef, type OpenCodeV2SessionInfo } from './client';
@@ -411,10 +412,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     this.compactionDeadlineMs = options.compactionDeadlineMs;
     this.botToolServer = new OpenCodeV2BotToolServer(options.toolServerWaitMs ?? defaultToolServerWaitMs);
     this.withheldProviders = listOpenCodeV2WithheldProviders(options.profile, options.signInFirst ?? []);
+    const { profile } = options;
     this.server = (options.createServer ?? createOpenCodeV2Server)({
       dataDirectory: resolveDataDir(),
-      storeName: options.profile?.id,
+      storeName: profile?.id,
       withheldProviders: this.withheldProviders,
+      ...(profile?.provider === claudeAgentProviderId ? { readClaudeAgentTarget: () => readClaudeAgentTarget(resolveDataDir(), profile.dataHome) } : {}),
       externalUrl: options.externalUrl,
       env: options.env,
       onCrash: () => this.handleServerCrash(),
