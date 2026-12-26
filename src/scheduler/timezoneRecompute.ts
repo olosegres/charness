@@ -1,6 +1,6 @@
 import type { StateStore } from '../state';
 import { getRebindResumeAction } from './rebindResume';
-import { getNextRunAt } from './recurrence';
+import { checkIsAtMostDaily, getNextRunAt } from './recurrence';
 import type { SchedulerEngine } from './engine';
 import type { ScheduleRecord } from './types';
 
@@ -113,8 +113,9 @@ function getSameWallTimeMs(utcMs: number): number {
 
 /**
  * @description At a boot whose clock is not the one its `TZ` gave an older version (`checkIsLaunchClockCorrected`: that one ran on UTC),
- * before the engine arms the jobs: a run still to come keeps its day and hour, on the clock the bot runs on now. When that hour is past
- * already, it is stored as it is: a run that was missed, which the boot replay makes up once; a paused job goes to its next one.
+ * before the engine arms the jobs: the run still to come of a job that runs at most once a day keeps its day and hour, on the clock the bot
+ * runs on now. When that hour is past already, it is stored as it is: a run that was missed, which the boot replay makes up once; a paused
+ * job goes to its next one, and so does a job that runs several times a day: its next run from now is never far.
  *
  * It happens at every such boot, so a run that is one of the job's on this clock (moved before, a one-shot) is left alone; so is one
  * already due, which the boot replay makes up.
@@ -125,7 +126,7 @@ export async function moveFutureRunsToCurrentClock(store: Pick<StateStore, 'getS
     const checkIsRunOfJob = (runAtMs: number): boolean => getNextRunAt(record.spec, runAtMs - 1) === runAtMs;
     if (checkIsRunOfJob(record.nextRunAt)) continue;
     const sameWallTimeMs = getSameWallTimeMs(record.nextRunAt);
-    const isKept = checkIsRunOfJob(sameWallTimeMs) && (sameWallTimeMs > nowMs || record.isPaused !== true);
+    const isKept = checkIsAtMostDaily(record.spec) && checkIsRunOfJob(sameWallTimeMs) && (sameWallTimeMs > nowMs || record.isPaused !== true);
     const nextRunAt = isKept ? sameWallTimeMs : getNextRunAt(record.spec, nowMs);
     if (nextRunAt === null) continue;
     await store.upsertSchedule({ ...record, nextRunAt, updatedAt: new Date(nowMs).toISOString() });

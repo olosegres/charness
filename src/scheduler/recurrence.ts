@@ -122,6 +122,13 @@ export function getNextRunAt(spec: ScheduleSpec, fromMs: number): number | null 
   return next ? next.getTime() : null;
 }
 
+/** @description Whether the job runs at most once a day: one minute of one hour, on whichever days. */
+export function checkIsAtMostDaily(spec: ScheduleSpec): boolean {
+  if (spec.kind === 'once') return true;
+  const [minute, hour] = spec.cronExpr.trim().split(/\s+/).slice(-5);
+  return [minute, hour].every((field) => /^\d+$/.test(field));
+}
+
 /**
  * @description Whether the run that is firing NOW is the last the job will ever make: a one-shot, or an N-times cron on its final
  * run. `remainingRuns` counts the runs still to come INCLUDING the current one — the engine decrements it only after the

@@ -248,6 +248,24 @@ describe('the schedules when the zone changes', () => {
     assert.equal(nextRunAt, Date.UTC(2026, 8, 15, 14, 0, 0), '09:00 at UTC-5 of the next day');
   });
 
+  it('a job that runs several times a day goes on with its next run from now, with none left out and none made up', async () => {
+    const store = await newStore();
+    const cases = [
+      { cronExpr: '0 */2 * * *', timezone: 'Etc/GMT+5', bootMs: Date.UTC(2026, 8, 14, 10, 30, 0), nextRunAt: Date.UTC(2026, 8, 14, 11, 0, 0) }, // 05:30 there → 06:00
+      { cronExpr: '0 * * * *', timezone: 'Asia/Kolkata', bootMs: Date.UTC(2026, 8, 14, 11, 10, 0), nextRunAt: Date.UTC(2026, 8, 14, 11, 30, 0) }, // 16:40 there → 17:00
+      { cronExpr: '0 9,18 * * *', timezone: 'Asia/Dubai', bootMs: Date.UTC(2026, 8, 14, 8, 0, 0), nextRunAt: Date.UTC(2026, 8, 14, 14, 0, 0) }, // 12:00 there → 18:00
+    ];
+    for (const { cronExpr, timezone, bootMs, nextRunAt } of cases) {
+      applyProcessTimezone('UTC');
+      const created = await createScheduleForThread(store, { threadKey: thread, name: cronExpr, spec: { kind: 'cron', cronExpr }, prompt: 'look', createdBy: 'user', nowMs: bootMs });
+      assert.ok(created.ok);
+      applyProcessTimezone(timezone);
+      await moveFutureRunsToCurrentClock(store, bootMs);
+      assert.equal(store.getSchedules()[created.record.id].nextRunAt, nextRunAt, `${cronExpr} in ${timezone}`);
+      await store.removeSchedule(created.record.id);
+    }
+  });
+
   it('preserves wall clock: a 09:00 cron stays 09:00 in the new zone', async () => {
     const store = await newStore();
     const nowMs = Date.UTC(2026, 8, 14, 12, 0, 0);
