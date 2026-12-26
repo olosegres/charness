@@ -17,6 +17,7 @@
  *      `/accounts`, from a login's model page on `/limits`, and one that waited for the turn's end — is told as failed, with the reason;
  *   7. a waiting move whose turn ends in a usage limit with auto switch ON and another rung in the list: ONE move, onto the operator's
  *      pick, ONE notice, and the pick is the topic's own choice;
+ *      picked instead while the bot still decides after the limit, «wait for reset» off, another login takes the work the same way;
  *   8. `/limits`: a named login's row → its model page → a pick moves the topic onto it (same session); a signed-out login's 🔑 row starts
  *      its sign-in (📟 device code); a tap from an older drawing of the board, and one of the old format, are refused; the ChatGPT
  *      usage entries of the named logins, one blank line apart — also of a login whose models cannot be read;
@@ -133,6 +134,7 @@ const replyTimeoutMs = 20 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
 /** One send pacer interval and a margin: a line already on its way is in the topic after it. */
 const pacerSettleMs = 5000;
+const modelListAgeMs = 2500;
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -667,6 +669,51 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     assert.equal(driverA.listMessages().filter((message) => message.text === cancelLine).length, cancelLinesBefore, 'the pick is not called off');
     endTurn(sessionA, 'LIMIT-1');
     await assertOnceSaved(() => assert.deepEqual(readChoices(topicA.threadId)?.openCode, { account: 'second', model: `openai/${gptMini}` }, 'the pick is the topic\'s own choice: General no longer moves it'));
+  });
+
+  it('another login picked while the bot decides after a usage limit, «wait for reset» off: the same conversation goes on there once, not on the list\'s login (TGC-143)', async () => {
+    await restartWithState((persisted) => {
+      delete persisted.openCodeModelLimits;
+      persisted.autoContinueOnLimitEnabled = false;
+    });
+    await startWorkingTurn(topicA.threadId, topicA.folder, 'LIMIT-2');
+    const screen = await openAccounts(driverA);
+    // The screen has just read the model lists, and a decision reads them again only once they are older than two seconds.
+    await new Promise((resolve) => setTimeout(resolve, modelListAgeMs));
+    const researchFolder = path.dirname(getLoginAuthFile('research'));
+    const holdFile = path.join(researchFolder, fakeModelsHoldFileName);
+    const heldFile = path.join(researchFolder, fakeModelsHeldFileName);
+    fs.rmSync(heldFile, { force: true });
+    const noticesBefore = listSwitchNotices(driverA).length;
+    const routesBefore = listRoutes().length;
+    const promptsBefore = fakeOpenCode.prompts.length;
+    fs.writeFileSync(holdFile, '');
+    try {
+      fakeOpenCode.emitUsageLimit(sessionA, computeResetsAtIso(2));
+      fakeOpenCode.emitSessionIdle(sessionA);
+      await getCharness().waitFor('the bot to be deciding', replyTimeoutMs, () => fs.existsSync(heldFile));
+      await tapButton(driverA, screen, 'OpenCode · openai');
+    } finally {
+      fs.rmSync(holdFile, { force: true });
+      fs.rmSync(heldFile, { force: true });
+    }
+    await getCharness().waitFor('the conversation to go on', agentStartTimeoutMs, () => fakeOpenCode.prompts.length > promptsBefore);
+    await new Promise((resolve) => setTimeout(resolve, pacerSettleMs));
+    assert.deepEqual(fakeOpenCode.prompts.slice(promptsBefore).map((prompt) => [prompt.sessionId, prompt.model]), [[sessionA, `openai/${gptMini}`]], 'told to go on once');
+    assert.equal(listRoutes().length, routesBefore, 'through the store login: no named login\'s server relayed it');
+    assert.equal(readAgent(topicA.threadId)?.openCodeProfileId, undefined);
+    const notices = listSwitchNotices(driverA).slice(noticesBefore).map((message) => message.text);
+    assert.equal(notices.length, 1, notices.join(' | '));
+    assert.ok(notices[0].startsWith(`🔁 Account «Second» hit its usage limit — this topic continues on OpenCode openai/${gptMini}. The limit resets `), notices[0]);
+    endTurn(sessionA, 'LIMIT-2');
+
+    // Back on Second for the steps below.
+    await restartWithState((persisted) => {
+      delete persisted.openCodeModelLimits;
+      delete persisted.autoContinueOnLimitEnabled;
+    });
+    await tapButton(driverA, await openAccounts(driverA), 'OpenCode · Second · openai');
+    await waitForLogin(topicA.threadId, 'second', 'the move back onto Second');
   });
 
   it('/limits: a named login\'s row → its model page → a pick moves the topic onto it (same session); a signed-out login\'s 🔑 row starts its sign-in (📟 device code); a tap from an older drawing is refused', async () => {

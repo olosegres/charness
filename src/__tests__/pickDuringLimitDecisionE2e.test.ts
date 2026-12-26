@@ -7,12 +7,13 @@
  * limit and where the topic goes on (TGC-143).
  *   - a Claude account with «wait for reset» on (the pick carries the work on) and off (the bot does, on the picked account);
  *   - an OpenCode model on a Claude topic, and on an OpenCode topic whose model hit the limit;
- *   - General's Claude account, General's OpenCode model, and «As in General»;
+ *   - General's Claude account and General's OpenCode model, each with «wait for reset» on and off, and «As in General»;
  *   - an account picked during the turn that then ends in the limit;
+ *   - an account picked around a refused sign-in: during the turn the CLI refuses, and while the account the bot chose is starting;
  *   - `/claude <text>` and `/opencode <text>` once the topic is on OpenCode and its first prompt is still to come: the text arrives, once.
  *
  * A pick made after the decision, while the account the bot chose is starting: `fallbackSwitchE2e.test.ts` and
- * `fallbackSwitchOpenCodeE2e.test.ts`; a used-up API credit: `apiBilledAccountE2e.test.ts`. Which of two moves gives way: `topicMoves.test.ts`.
+ * `fallbackSwitchOpenCodeE2e.test.ts`; another OpenCode account of the topic: `openCodeAccountsE2e.test.ts`; a used-up API credit: `apiBilledAccountE2e.test.ts`. Which of two moves gives way: `topicMoves.test.ts`.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -56,7 +57,15 @@ import {
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
-import { fakeClaudeHoldReleaseFileName, fakeClaudeLogFileNames, getLaunchSessionId, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
+import {
+  fakeClaudeApiErrorDelayFileName,
+  fakeClaudeApiErrorOnceFileName,
+  fakeClaudeHoldReleaseFileName,
+  fakeClaudeLogFileNames,
+  fakeClaudeSlowStartOnceFileName,
+  getLaunchSessionId,
+  type FakeClaudePrompt,
+} from './jiraE2e/fakeClaudeContract';
 import { claudeJsonStreamAdapterName, openCodeAdapterName } from '../adapters/adapterNames';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -77,6 +86,10 @@ const topics = {
   claudeText: { threadId: 138, folder: 'pick-claude-text' },
   openCodeText: { threadId: 139, folder: 'pick-opencode-text' },
   generalOpenCode: { threadId: 140, folder: 'pick-general-opencode' },
+  generalWaitOn: { threadId: 141, folder: 'pick-general-wait-on' },
+  generalOpenCodeWaitOn: { threadId: 142, folder: 'pick-general-opencode-wait-on' },
+  refusedTurn: { threadId: 143, folder: 'pick-refused-turn' },
+  refusedStart: { threadId: 144, folder: 'pick-refused-start' },
 } as const;
 type PickTopic = (typeof topics)[keyof typeof topics];
 
@@ -91,7 +104,10 @@ const defaultOpenCodeModel = 'anthropic/claude-sonnet-4-6';
 const listOpenCodeModel = 'openai/gpt-5';
 const pickedOpenCodeModel = 'openai/gpt-5-mini';
 const openCodeModels = [defaultOpenCodeModel, listOpenCodeModel, pickedOpenCodeModel, 'google/gemini-2.5-pro'] as const;
+const limitOverMessage = 'The limit window has reset';
 const notReadMessage = 'did not reach';
+/** The CLI's words for a login it refuses. */
+const refusalText = 'Failed to authenticate: this login reached its time limit and cannot be renewed';
 
 const replyTimeoutMs = 20 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
@@ -101,6 +117,10 @@ const modelListAgeMs = 2500;
 /** A tap reaches the bot over the loopback long poll within milliseconds. */
 const pickBeginMs = 1000;
 const takeoverDaysAhead = 2;
+/** How long the turn that ends in a refusal works: enough for a pick inside it. */
+const refusedTurnMs = 5 * 1000;
+/** How long the account the bot chose takes to start: a pick lands inside it. */
+const slowStartMs = 6 * 1000;
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -170,9 +190,12 @@ exec '${answering}' "$@"
 `, { mode: 0o755 });
 }
 
-/** The state every topic starts from: no limit left over, the bot's own list, «wait for reset» as asked. */
+/** The state every topic starts from: no limit and no refused sign-in left over, the bot's own list, «wait for reset» as asked. */
 function resetLimits(persisted: PersistedState, options: { isWaitOn: boolean; list?: PersistedState['fallbackChain'] }): void {
-  for (const profile of Object.values(persisted.claudeProfiles ?? {})) delete profile.limitedUntil;
+  for (const profile of Object.values(persisted.claudeProfiles ?? {})) {
+    delete profile.limitedUntil;
+    delete profile.authRefusal;
+  }
   delete persisted.openCodeModelLimits;
   delete persisted.claudeProfileDefault;
   persisted.claudeAutoSwitchOnLimitEnabled = true;
@@ -265,6 +288,62 @@ function holdSwitchNotice(topic: PickTopic): () => void {
   return () => { release(); };
 }
 
+/** General picks another model for all topics while the bot decides where `topic`, which follows General, goes on after its model's limit. */
+async function assertGoesOnOnGeneralModel(topic: PickTopic, label: string, { isWaitOn }: { isWaitOn: boolean }): Promise<void> {
+  await restartWithState((persisted) => {
+    resetLimits(persisted, { isWaitOn, list: [{ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }, { backend: 'opencode', providerId: 'google', modelId: 'gemini-2.5-pro' }] });
+  });
+  const firstPage = await openModelPage(general, { threadId: generalTopicThreadId }, 'OpenCode · openai — pick the model for all topics');
+  await general.tapAndAwaitAnswer(firstPage, general.getButtonData(firstPage, 'gpt-5'));
+  const driver = await openTopic(topic, '/opencode');
+  fakeTelegram.pushOperatorMessage(topic.threadId, `${label} please carry on`);
+  const listTopicPrompts = () => fakeOpenCode.prompts.filter((prompt) => prompt.directory === getFolderPath(topic));
+  await getCharness().waitFor('the prompt to reach OpenCode', agentStartTimeoutMs, () => listTopicPrompts().some((prompt) => prompt.text.includes(label)));
+  assert.equal(listTopicPrompts().at(-1)?.model, listOpenCodeModel, 'the topic runs what General chose');
+  const session = [...fakeOpenCode.sessions.values()].find((candidate) => candidate.directory === getFolderPath(topic));
+  assert.ok(session);
+  const page = await openModelPage(general, { threadId: generalTopicThreadId }, 'OpenCode · openai — pick the model for all topics');
+  const pickData = general.getButtonData(page, 'gpt-5-mini');
+  await letModelListAge();
+  const promptsBefore = listTopicPrompts().length;
+  await pickDuringDecision(
+    () => {
+      fakeOpenCode.emitUsageLimit(session.id, resetsAtIso);
+      fakeOpenCode.emitSessionIdle(session.id);
+    },
+    () => general.tapAndAwaitAnswer(page, pickData),
+    { isListRead: true },
+  );
+  await getCharness().waitFor('the conversation to go on', agentStartTimeoutMs, () => listTopicPrompts().length > promptsBefore);
+  await new Promise((resolve) => setTimeout(resolve, settleMs));
+  assert.deepEqual(listTopicPrompts().slice(promptsBefore).map((prompt) => [prompt.sessionId, prompt.model]), [[session.id, pickedOpenCodeModel]]);
+  assert.deepEqual(listSwitchNotices(driver).map((message) => message.text), [
+    `🔁 Model ${listOpenCodeModel} hit its usage limit — this topic continues on OpenCode ${pickedOpenCodeModel}. The limit resets ${resetClock}. Switch: /limits`,
+  ]);
+  fakeOpenCode.emitSessionIdle(session.id);
+}
+
+/** The CLI refuses the sign-in of the topic's account in the turn of the next message, after `workMs` of work. */
+function refuseNextTurn(topic: PickTopic, label: string, workMs: number): void {
+  if (workMs > 0) fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeApiErrorDelayFileName), workMs.toString());
+  fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeApiErrorOnceFileName), refusalText);
+  fakeTelegram.pushOperatorMessage(topic.threadId, `${label} please carry on`);
+}
+
+/** Every «🔁» line of the topic: `listSwitchNotices` knows only those about a usage limit. */
+function listMoveNotices(driver: TopicDriver): string[] {
+  return driver.listMessages().map((message) => message.text).filter((text) => text.startsWith('🔁'));
+}
+
+function getRefusalNotice(account: string): string {
+  return `🔁 Account «${mainName}» is signed out or its sign-in was refused — this topic continues on «${account}». Switch: /limits`;
+}
+
+/** The accounts marked as refused by the CLI, by id. */
+function listRefusedAccounts(): string[] {
+  return Object.entries(readPersistedState(getLayout()).claudeProfiles ?? {}).filter(([, profile]) => profile.authRefusal !== undefined).map(([name]) => name);
+}
+
 describe('A pick made while the bot decides where a limited topic goes on: built charness, fake Bot API, fake claude, fake OpenCode', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
@@ -353,6 +432,20 @@ describe('A pick made while the bot decides where a limited topic goes on: built
       () => general.sendAndAwaitReply(`/accounts use ${pickedAccount}`, `Claude account for all topics: ${pickedAccount}`),
     );
     await assertGoesOnOnPickedAccount(driver, promptsBefore);
+  });
+
+  it("General's account for all topics, «wait for reset» on: the topic goes on there once and hears which account hit the limit, not that the limit is over", async () => {
+    // The pick re-aims the topic's wait and fires it at once, beside the decision still under way: `apiRetryKick.test.ts` has the two orders.
+    await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: true }); });
+    const driver = await openTopic(topics.generalWaitOn, '/claude');
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    const textsBefore = driver.listMessages().length;
+    await pickDuringDecision(
+      () => { hitClaudeLimit(topics.generalWaitOn, 'LIM-11'); },
+      () => general.sendAndAwaitReply(`/accounts use ${pickedAccount}`, `Claude account for all topics: ${pickedAccount}`),
+    );
+    await assertGoesOnOnPickedAccount(driver, promptsBefore);
+    assert.deepEqual(driver.listMessages().slice(textsBefore).map((message) => message.text).filter((text) => text.includes(limitOverMessage)), []);
   });
 
   it('«As in General»: a topic with an account of its own goes on with General\'s', async () => {
@@ -493,37 +586,44 @@ describe('A pick made while the bot decides where a limited topic goes on: built
   });
 
   it("General's OpenCode model for all topics, «wait for reset» off: a topic that follows General goes on with it once, not with the list's", async () => {
-    await restartWithState((persisted) => {
-      resetLimits(persisted, { isWaitOn: false, list: [{ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }, { backend: 'opencode', providerId: 'google', modelId: 'gemini-2.5-pro' }] });
-    });
-    const firstPage = await openModelPage(general, { threadId: generalTopicThreadId }, 'OpenCode · openai — pick the model for all topics');
-    await general.tapAndAwaitAnswer(firstPage, general.getButtonData(firstPage, 'gpt-5'));
-    const topic = topics.generalOpenCode;
-    const driver = await openTopic(topic, '/opencode');
-    fakeTelegram.pushOperatorMessage(topic.threadId, 'LIM-10 please carry on');
-    const listTopicPrompts = () => fakeOpenCode.prompts.filter((prompt) => prompt.directory === getFolderPath(topic));
-    await getCharness().waitFor('the prompt to reach OpenCode', agentStartTimeoutMs, () => listTopicPrompts().some((prompt) => prompt.text.includes('LIM-10')));
-    assert.equal(listTopicPrompts().at(-1)?.model, listOpenCodeModel, 'the topic runs what General chose');
-    const session = [...fakeOpenCode.sessions.values()].find((candidate) => candidate.directory === getFolderPath(topic));
-    assert.ok(session);
-    const page = await openModelPage(general, { threadId: generalTopicThreadId }, 'OpenCode · openai — pick the model for all topics');
-    const pickData = general.getButtonData(page, 'gpt-5-mini');
-    await letModelListAge();
-    const promptsBefore = listTopicPrompts().length;
-    await pickDuringDecision(
-      () => {
-        fakeOpenCode.emitUsageLimit(session.id, resetsAtIso);
-        fakeOpenCode.emitSessionIdle(session.id);
-      },
-      () => general.tapAndAwaitAnswer(page, pickData),
-      { isListRead: true },
-    );
-    await getCharness().waitFor('the conversation to go on', agentStartTimeoutMs, () => listTopicPrompts().length > promptsBefore);
+    await assertGoesOnOnGeneralModel(topics.generalOpenCode, 'LIM-10', { isWaitOn: false });
+  });
+
+  it("General's OpenCode model for all topics, «wait for reset» on: the same, and the wait resumes nothing beside it", async () => {
+    await assertGoesOnOnGeneralModel(topics.generalOpenCodeWaitOn, 'LIM-12', { isWaitOn: true });
+  });
+
+  it("an account picked during the turn whose sign-in the CLI then refuses: the topic goes on there once, not on the bot's choice", async () => {
+    await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: false }); });
+    const topic = topics.refusedTurn;
+    const driver = await openTopic(topic, '/claude');
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    refuseNextTurn(topic, 'REF-1', refusedTurnMs);
+    await getCharness().waitFor('the turn to be under way', agentStartTimeoutMs, () => listClaudePrompts().some((prompt) => prompt.text.includes('REF-1')));
+    await driver.sendAndAwaitReply(`/accounts use ${pickedAccount}`, `Claude account for this topic: ${pickedAccount}`);
+    assert.deepEqual(listMoveNotices(driver), [], 'the turn still runs');
+    await getCharness().waitFor('the interrupted work to go on', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > promptsBefore);
     await new Promise((resolve) => setTimeout(resolve, settleMs));
-    assert.deepEqual(listTopicPrompts().slice(promptsBefore).map((prompt) => [prompt.sessionId, prompt.model]), [[session.id, pickedOpenCodeModel]]);
-    assert.deepEqual(listSwitchNotices(driver).map((message) => message.text), [
-      `🔁 Model ${listOpenCodeModel} hit its usage limit — this topic continues on OpenCode ${pickedOpenCodeModel}. The limit resets ${resetClock}. Switch: /limits`,
-    ]);
-    fakeOpenCode.emitSessionIdle(session.id);
+    assert.deepEqual(listContinueAccounts(promptsBefore), [getAccountConfigDir(getLayout(), pickedAccount)], 'told to go on once, on the picked account');
+    assert.deepEqual(listMoveNotices(driver), [getRefusalNotice(pickedAccount)]);
+    assert.deepEqual(listRefusedAccounts(), ['default'], 'the account the turn ran on is the refused one, not the picked one');
+  });
+
+  it('an account picked after a refused sign-in, while the account the bot chose is starting: the work goes on on the picked one, once', async () => {
+    await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: false }); });
+    const topic = topics.refusedStart;
+    const driver = await openTopic(topic, '/claude');
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    const launchesBefore = getSessionLaunches(getLayout()).length;
+    fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeSlowStartOnceFileName), slowStartMs.toString());
+    refuseNextTurn(topic, 'REF-2', 0);
+    const listAccountDir = getAccountConfigDir(getLayout(), listAccount);
+    await getCharness().waitFor("the bot's account to be starting", agentStartTimeoutMs, () => getSessionLaunches(getLayout()).slice(launchesBefore).some((launch) => launch.claudeConfigDir === listAccountDir));
+    await driver.sendAndAwaitReply(`/accounts use ${pickedAccount}`, `Claude account for this topic: ${pickedAccount}`);
+    await getCharness().waitFor('the interrupted work to go on', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > promptsBefore);
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+    assert.deepEqual(listContinueAccounts(promptsBefore), [getAccountConfigDir(getLayout(), pickedAccount)], 'told to go on once, on the picked account');
+    assert.deepEqual(listMoveNotices(driver), []);
+    assert.deepEqual(listRefusedAccounts(), ['default']);
   });
 });

@@ -3042,8 +3042,8 @@ const apiRetryKickDeps: ApiRetryKickDeps<TopicMove<SharedMoveState>> = {
     const outcome = await switchTopicToFallbackEntry(key, from, rung, { isAnnounced: true, isAutomatic: true, move });
     return outcome.isSwitched ? 'moved' : 'notMoved';
   },
-  waitForLimitDecision: async (key, wait) => {
-    const outcome = await limitWaitDecisions.whenDecided(keyToString(key), wait, limitDecisionWaitCapMs);
+  waitForLimitDecision: async (key) => {
+    const outcome = await limitWaitDecisions.whenDecided(keyToString(key), limitDecisionWaitCapMs);
     if (outcome === 'capped') console.warn(`[apiRetry] ${keyToString(key)}: the limit's switch decision still runs after ${limitDecisionWaitCapMs} ms — resuming anyway`);
   },
   // The kick of a sleeping conversation waits for its account's slot; the wait stays armed meanwhile, and the 30-minute re-check does
@@ -12870,12 +12870,13 @@ const openCodeForAllTopics = createOpenCodeForAllTopics({
     const limitedUntil = state.getOpenCodeModelLimitedUntil(buildOpenCodeLimitKey(to));
     return limitedUntil === undefined || Date.parse(limitedUntil) <= Date.now();
   },
-  moveWaiting: (key, choice) => withThreadLocale(key, async (): Promise<OpenCodeWaitingMove> => {
+  // A pick from the start: the topic is not marked as waiting for General's choice any more, so the bot's own move sees it only by this.
+  moveWaiting: (key, choice) => runAsPick(key, (move) => withThreadLocale(key, async (): Promise<OpenCodeWaitingMove> => {
     const to = await resolveOpenCodeMoveTarget(key, choice.account, choice.model ?? null);
     if (to === null) return { status: 'refused', reason: t('accounts.openCodeProfileUnavailable') };
-    const { isFailed } = await switchTopicToFallbackEntry(key, getTopicFallbackPosition(key), to, { isAnnounced: true });
+    const { isFailed } = await switchTopicToFallbackEntry(key, getTopicFallbackPosition(key), to, { isAnnounced: true, move });
     return isFailed === true ? { status: 'refused', reason: null } : { status: 'moved' };
-  }),
+  })),
   checkIsPickWaiting: (key) => pendingOpenCodeMoves.peek(key) !== undefined,
   moveSession: async (key, choice) => {
     // Also made on the way to a message's delivery: a move that breaks off ends its own window and only says why.

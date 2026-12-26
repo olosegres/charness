@@ -16,7 +16,7 @@ import { getLimitWaitForNewRequest, getUsageLimitWaitIdentity, type LimitEpisode
  *   older decision still running (a move finishing) does not keep the hook quiet.
  */
 /**
- * The longest a limit's retry kick waits for the switch decision about its wait ({@link LimitWaitDecisions.whenDecided}): a decision reads
+ * The longest a limit's retry kick waits for the conversation's switch decision ({@link LimitWaitDecisions.whenDecided}): a decision reads
  * the usage and may move the conversation, re-spawning its agent — seconds, a minute on a loaded box; one that never ends must not hold
  * the resume for ever.
  */
@@ -24,6 +24,8 @@ export const limitDecisionWaitCapMs = 2 * 60 * 1000;
 
 export class LimitWaitDecisions {
   private readonly underDecision = new KeyedInFlight();
+  /** The conversations with a decision under way, whichever wait it is about ({@link whenDecided}). */
+  private readonly decidingConversations = new KeyedInFlight();
   /** The episode of each conversation's newest auto-resume-off decision, until that decision ended ({@link begin}). */
   private readonly newestOffEpisodes = new Map<string, number>();
 
@@ -33,6 +35,15 @@ export class LimitWaitDecisions {
    * decision is made; it ends once, however often it is called.
    */
   begin(conversationKey: string, wait: UsageLimitWait, episodeId: number): () => void {
+    const endWait = this.beginWait(conversationKey, wait, episodeId);
+    const endConversation = this.decidingConversations.begin(conversationKey);
+    return () => {
+      endWait();
+      endConversation();
+    };
+  }
+
+  private beginWait(conversationKey: string, wait: UsageLimitWait, episodeId: number): () => void {
     if (wait.kind !== 'autoResumeOff') return this.underDecision.begin(buildArmedDecisionKey(conversationKey, wait));
     this.newestOffEpisodes.set(conversationKey, episodeId);
     return this.underDecision.begin(buildOffDecisionKey(conversationKey, episodeId), () => {
@@ -51,14 +62,14 @@ export class LimitWaitDecisions {
   }
 
   /**
-   * Resolves once the decision about the armed `wait` of `conversationKey` has ended — at once when none runs —, or after `capMs` at the
-   * latest (a decision that never ends must not hold the resume for ever). The retry kick of a wait waits for it: a resume that ran while
-   * the decision still read the usage or moved the conversation would end the wait before the decision could tell it, and race the move.
-   * An auto-resume-off wait has no kick: it resolves at once.
+   * Resolves once no decision of `conversationKey` is under way — at once when none is —, or after `capMs` at the latest (a decision that
+   * never ends must not hold the resume for ever). A retry kick waits for it: a resume that ran while the decision still read the usage or
+   * moved the conversation would end the wait before the decision could tell it, and race the move. ANY decision counts, not only the one
+   * about the wait that fired: General's account picked meanwhile re-aims the wait, a new one by its instant, and fires it at once, while
+   * the decision about the old one is still to find that account and to tell the topic which one hit the limit.
    */
-  async whenDecided(conversationKey: string, wait: UsageLimitWait, capMs: number): Promise<'decided' | 'capped'> {
-    if (wait.kind === 'autoResumeOff') return 'decided';
-    const outcome = await this.underDecision.whenCleared(buildArmedDecisionKey(conversationKey, wait), capMs);
+  async whenDecided(conversationKey: string, capMs: number): Promise<'decided' | 'capped'> {
+    const outcome = await this.decidingConversations.whenCleared(conversationKey, capMs);
     return outcome === 'cleared' ? 'decided' : 'capped';
   }
 

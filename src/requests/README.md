@@ -448,7 +448,9 @@ reset is already past fires within seconds, and a resume that ran while the plan
 could tell it — the live limit error went unannounced on a loaded box — and raced the move. The wait stays armed meanwhile, so the
 decision tells it; a wait the decision ended (a move, a cancel, a newer limit's record) resumes nothing in the kick, and neither does a
 wait it RE-AIMED in place at the rung that comes back first (`retargetArmedLimitWait`: the same retry, a new wait and its own timer) —
-that timer resumes it at that rung's reset; a kick that went on would move the conversation at once onto a rung still limited.
+that timer resumes it at that rung's reset; a kick that went on would move the conversation at once onto a rung still limited. The kick
+waits for ANY decision of the conversation, not only the one about its own wait: General's account picked meanwhile re-aims the wait and
+fires it at once, and the decision still under way is the one that finds that account and tells the topic which one hit the limit.
 
 | Transition | Where | In the queue | Waits for a re-spawn | Its window, and what it releases |
 |---|---|---|---|---|

@@ -118,10 +118,10 @@ export interface ApiRetryKickDeps<TMove extends ApiRetryKickMove = ApiRetryKickM
    */
   resumeOnRung?: (key: SessionKey, rung: FallbackChainEntry, move: TMove | undefined) => Promise<ResumeOnRungOutcome>;
   /**
-   * Resolves once the switch decision about the limit wait `wait` has ended ({@link LimitWaitDecisions.whenDecided}): the kick of a usage
-   * limit waits for it before it resumes anything. Absent: no decision to wait for.
+   * Resolves once the conversation has no switch decision under way ({@link LimitWaitDecisions.whenDecided}): the kick of a usage limit
+   * waits for it before it resumes anything. Absent: no decision to wait for.
    */
-  waitForLimitDecision?: (key: SessionKey, wait: UsageLimitWait) => Promise<void>;
+  waitForLimitDecision?: (key: SessionKey) => Promise<void>;
   /** Resolves once the conversation is not paused (`trackers/taskPause.ts`); absent: no pauses. */
   awaitPauseLifted?: (key: SessionKey) => Promise<void>;
   /**
@@ -214,7 +214,7 @@ export async function runApiRetryKick<TMove extends ApiRetryKickMove = ApiRetryK
   // either: its timer resumes it at the new rung's reset.
   if (entry.kind === 'usageLimit' && entry.limitWait && deps.waitForLimitDecision) {
     const firedWait = entry.limitWait;
-    await deps.waitForLimitDecision(key, firedWait);
+    await deps.waitForLimitDecision(key);
     if (deps.entries.get(k) !== entry || entry.timer === null) return;
     if (entry.limitWait !== firedWait) {
       console.log(`[apiRetry] ${k}: the switch decision re-aimed the wait that fired — its own timer resumes it`);

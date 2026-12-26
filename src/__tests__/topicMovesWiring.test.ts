@@ -24,6 +24,7 @@ function getCodeBefore(name: string, marker: string): string {
 
 /** The picks that are ports of a module, not functions. */
 const pickThatWaited = getSourceSlice('const pendingOpenCodeMoves = createPendingOpenCodeMoves({', '\n});');
+const generalPickOfWaitingTopic = getSourceSlice('moveWaiting: ', '\n  })),');
 const openCodeAccountPick = getSourceSlice('pickOpenCodeProfile: async (key, profile) => {', '\n  },');
 
 describe('the moves of one topic in bot.ts (TGC-143)', () => {
@@ -105,6 +106,9 @@ describe('the moves of one topic in bot.ts (TGC-143)', () => {
     }
     assert.match(pickThatWaited, /runAsPick\(key, /, 'the pick that waited for the turn\'s end');
     assert.match(openCodeAccountPick, /runAsPick\(key, /, 'an OpenCode account');
+    // The mark that General's choice is still to come goes in the same tick: looking the account up first, neither the mark nor the pick was
+    // there for a decision under way to see.
+    assert.match(generalPickOfWaitingTopic, /^moveWaiting: \(key, choice\) => runAsPick\(key, /, "General's OpenCode choice in a topic that waits for a limit");
     assert.match(botSource, /runModelPick: \(key, pick\) => runAsPick\(key, /, 'a model');
     assert.equal(botSource.match(/topicMoves\.begin\(/g)?.length, botSource.match(/topicMoves\.begin\([^\n]*\{ isPick: /g)?.length, 'every begin says whose move it is');
   });

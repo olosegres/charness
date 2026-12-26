@@ -956,16 +956,16 @@ describe('a usage limit\'s kick waits for the switch decision about its wait', (
   const wait: UsageLimitWait = { kind: 'afterReset', resetAt: fireAtInThePast, fireAt: fireAtInThePast };
 
   /** An armed entry of that wait (its timer set), and a kick whose decision port is a real {@link LimitWaitDecisions}. */
-  function startKick(decisions: LimitWaitDecisions): { entry: ApiRetryTimerEntry; kick: Promise<void> } {
+  function startKick(decisions: LimitWaitDecisions): { entry: ApiRetryTimerEntry; deps: ApiRetryKickDeps; kick: Promise<void> } {
     const entry: ApiRetryTimerEntry = {
       timer: setTimeout(() => {}, maxTimeoutMs), attempt: 1, attemptsByKind: { usageLimit: 1 }, kind: 'usageLimit', firedAt: null, fireAt: fireAtInThePast, limitWait: wait,
     };
     world.entries.set(keyToString(topicKey), entry);
     const deps: ApiRetryKickDeps = {
       ...createKickDeps(),
-      waitForLimitDecision: async (key, limitWait) => { await decisions.whenDecided(keyToString(key), limitWait, limitDecisionWaitCapMs); },
+      waitForLimitDecision: async (key) => { await decisions.whenDecided(keyToString(key), limitDecisionWaitCapMs); },
     };
-    return { entry, kick: runApiRetryKick(deps, topicKey) };
+    return { entry, deps, kick: runApiRetryKick(deps, topicKey) };
   }
 
   it('resumes nothing while the decision runs — the wait stays armed, so the decision can still tell it — and resumes once it ended', async () => {
@@ -1030,6 +1030,52 @@ describe('a usage limit\'s kick waits for the switch decision about its wait', (
     assert.deepEqual(world.resumes, [{ key: keyToString(topicKey), rung: otherRung }]);
     assert.deepEqual(world.nudges.map((nudge) => nudge.text), ['bridge-or-continue-on-the-new-rung'], 'one prompt only');
     assert.deepEqual(world.notices, [{ key: keyToString(topicKey), notice: { kind: 'resuming', retryKind: 'usageLimit' } }], 'one «resuming»');
+  });
+
+  it("General's account picked while the decision runs re-aims the wait and fires it at once: the decision still goes first, so its move is the one that is told", async () => {
+    // The re-aimed wait is another one than the decision was made about. A kick that did not wait resumed ahead of the decision, whose
+    // move then gave way in silence: the topic never heard which account had hit the limit. In a running bot:
+    // src/__tests__/pickDuringLimitDecisionE2e.test.ts › the step about General's account with «wait for reset» on.
+    const generalAccount: FallbackChainEntry = { backend: 'claude', profile: 'spare', model: null };
+    const topic = keyToString(topicKey);
+    const decisions = new LimitWaitDecisions();
+    const moves = new TopicMoves<object>(() => ({}));
+    const endDecision = decisions.begin(topic, wait, 1);
+    const moveOfDecision = moves.begin(topic, { isPick: false });
+    const { entry, deps, kick } = startKick(decisions);
+    const fire = (key: SessionKey): void => {
+      world.kicks.push(runApiRetryKick<TopicMove<object>>({ ...deps, beginMove: (moved) => moves.begin(keyToString(moved), { isPick: false }) }, key));
+    };
+    assert.ok(retargetArmedLimitWait(world.entries, topicKey, fireAtInThePast, { entry: generalAccount, untilMs: clockMs - resetBufferMs }, { nowMs: clockMs, fire }));
+    mock.timers.tick(1);
+    await letPendingWorkRun();
+    assert.equal(world.kicks.length, 1, 'the re-aimed wait fired');
+    assert.deepEqual(world.resumes, [], 'nothing resumes while the decision runs');
+    assert.notEqual(entry.timer, null, 'still armed');
+    assert.equal(moveOfDecision.checkIsAlone(), true, "the decision's move is not outranked by the resume");
+
+    world.entries.delete(topic); // the decision found the picked account and moved there: `switchTopicToFallbackEntry` → `cancelApiRetry`
+    moveOfDecision.end();
+    endDecision();
+    await Promise.all([kick, ...world.kicks]);
+    assert.deepEqual([world.resumes, world.sessionSteps, world.nudges, world.notices], [[], [], [], []], 'one move, one prompt, one notice: the decision\'s');
+  });
+
+  it("a wait re-aimed at General's account resumes there itself when the decision moved nothing", async () => {
+    const generalAccount: FallbackChainEntry = { backend: 'claude', profile: 'spare', model: null };
+    const decisions = new LimitWaitDecisions();
+    const endDecision = decisions.begin(keyToString(topicKey), wait, 1);
+    const { deps, kick } = startKick(decisions);
+    retargetArmedLimitWait(world.entries, topicKey, fireAtInThePast, { entry: generalAccount, untilMs: clockMs - resetBufferMs }, {
+      nowMs: clockMs,
+      fire: (key) => { world.kicks.push(runApiRetryKick(deps, key)); },
+    });
+    mock.timers.tick(1);
+    await letPendingWorkRun();
+    assert.deepEqual(world.resumes, []);
+    endDecision();
+    await Promise.all([kick, ...world.kicks]);
+    assert.deepEqual(world.resumes, [{ key: keyToString(topicKey), rung: generalAccount }]);
   });
 
   it('no decision running: the kick resumes at once', async () => {
