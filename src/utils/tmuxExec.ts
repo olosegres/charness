@@ -104,14 +104,16 @@ export function parseTmuxEnvironment(listing: string): Record<string, string> {
 }
 
 /**
- * Why a tmux call failed, in tmux's own words or by its exit code. Never node's own error: it quotes the whole command line, and the one
+ * Why a tmux call failed, in tmux's own words or by how it ended. Never node's own error: it quotes the whole command line, and the one
  * that starts an agent holds the first message to it.
  */
 function getTmuxFailureReason(error: unknown): string {
   if (!error || typeof error !== 'object') return 'unknown failure';
   if ('stderr' in error && typeof error.stderr === 'string' && error.stderr.trim() !== '') return error.stderr.trim();
   if ('killed' in error && error.killed === true) return `no answer in ${tmuxCallTimeoutMs} ms`;
-  return 'code' in error ? `code ${error.code}` : 'unknown failure';
+  if ('signal' in error && error.signal) return `tmux was ended by ${error.signal}`;
+  if (!('code' in error)) return 'unknown failure';
+  return error.code === 'ENOENT' ? 'tmux was not found' : `code ${error.code}`;
 }
 
 /**

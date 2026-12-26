@@ -17,6 +17,7 @@ import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
 import { TerminalAdapter } from '../adapters/terminalAdapter';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { keyToString } from '../sessionKey';
+import { tmuxOrThrowAsync } from '../utils/tmuxExec';
 import { createBotFunctions } from './botSource';
 import { OpenCodeApiFailure, useStubbedOpenCodeServer } from './openCodeServerStub';
 import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
@@ -88,6 +89,20 @@ describe('the log keeps no words of a person (TGC-162)', () => {
       assert.match(getLog(), new RegExp(`Starting tmux session .* with a first message of ${typedLength}`));
       assert.match(getLog(), /Failed to create tmux session: .*no space for a session/);
     });
+  });
+
+  it('tmux is not on the machine, or was killed: the error says so', async () => {
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-notmux-'));
+    const originalPath = process.env.PATH;
+    process.env.PATH = binDir;
+    try {
+      await assert.rejects(tmuxOrThrowAsync('new-session', typed), { message: 'tmux new-session failed: tmux was not found' });
+      fs.writeFileSync(path.join(binDir, 'tmux'), '#!/bin/sh\nkill -9 $$\n', { mode: 0o755 });
+      await assert.rejects(tmuxOrThrowAsync('new-session', typed), { message: 'tmux new-session failed: tmux was ended by SIGKILL' });
+    } finally {
+      process.env.PATH = originalPath;
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
   });
 
   describe('sent to OpenCode', () => {
