@@ -1,5 +1,6 @@
 /**
- * @description The Bot API calls the bot makes while it starts, before polling: `getMe`, the command menu, the webhook reset.
+ * @description The Bot API calls the bot makes while it starts: `getMe` and the webhook reset, which the polling waits for, and the command
+ * menus, which nothing waits for (`setCommandMenus` in `bot.ts`).
  *
  * One dropped connection there used to stop the whole process (TGC-95: right after an update the first `getMe` met ECONNRESET, the
  * bot exited and was offline until systemd started it again). Now a failure that may pass later — the network, a 429, a 5xx, the same

@@ -22,7 +22,7 @@ import './modelPickerSurface.testSetup';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { Markup } from 'telegraf';
-import { COMMANDS_MENU, setLocalizedCommandMenus } from '../bot';
+import { COMMANDS_MENU, setCommandMenus } from '../bot';
 import { defaultLocale, getKeyInLang, localeCodes } from '../i18n';
 import {
   buildModelPageRender,
@@ -434,25 +434,52 @@ describe('/disconnect adapter resolution', () => {
 });
 
 describe('Telegram command menu', () => {
-  it('continues registering translated menus after one language is refused', async ({ mock }) => {
-    const warning = mock.method(console, 'warn', () => {});
+  /** A Bot API that takes the menus, except where `refuse` throws; the descriptions of `/compact_on_idle` it took, by language (`''`: the default menu). */
+  function createMenuTaker(refuse: (languageCode: string) => void) {
     const descriptions = new Map<string, string>();
-    await setLocalizedCommandMenus({
-      setMyCommands: async (commands, options) => {
-        if (options?.language_code === 'de') throw new Error('registration refused');
-        descriptions.set(options?.language_code ?? '', commands.find(({ command }) => command === 'compact_on_idle')?.description ?? '');
-        return true as const;
-      },
+    const setMyCommands: Parameters<typeof setCommandMenus>[0]['setMyCommands'] = async (commands, options) => {
+      const languageCode = options?.language_code ?? '';
+      refuse(languageCode);
+      descriptions.set(languageCode, commands.find(({ command }) => command === 'compact_on_idle')?.description ?? '');
+      return true as const;
+    };
+    return { descriptions, telegram: { setMyCommands } };
+  }
+
+  const getMenuDescription = (locale: (typeof localeCodes)[number]): string => `🧹 ${getKeyInLang(locale, 'compactOnIdle.commandDescription')}`;
+  const allMenus = new Map(localeCodes.map((locale) => [locale === defaultLocale ? '' : locale, getMenuDescription(locale)]));
+
+  for (const [refusedLanguage, namedLocale] of [['de', 'de'], ['', defaultLocale]]) {
+    it(`registers the other menus after the one for ${namedLocale} is refused for good, and the boot goes on`, async ({ mock }) => {
+      const warning = mock.method(console, 'warn', () => {});
+      mock.method(console, 'log', () => {});
+      const { descriptions, telegram } = createMenuTaker((languageCode) => {
+        if (languageCode === refusedLanguage) throw new Error('registration refused');
+      });
+      await setCommandMenus(telegram);
+      assert.equal(warning.mock.callCount(), 1);
+      assert.match(String(warning.mock.calls[0].arguments[0]), new RegExp(`\\b${namedLocale}\\b.*registration refused`));
+      assert.match(getMenuDescription(defaultLocale), /timer.*Claude context window/i);
+      const otherMenus = [...allMenus].filter(([languageCode]) => languageCode !== refusedLanguage);
+      assert.deepEqual(descriptions, new Map(otherMenus));
     });
-    assert.equal(warning.mock.callCount(), 1);
-    assert.match(String(warning.mock.calls[0].arguments[0]), /de\b/);
-    const english = COMMANDS_MENU.find(({ command }) => command === 'compact_on_idle')?.description ?? '';
-    assert.match(english, /timer.*Claude context window/i);
-    for (const locale of localeCodes) {
-      if (locale === defaultLocale || locale === 'de') continue;
-      assert.equal(descriptions.get(locale), `🧹 ${getKeyInLang(locale, 'compactOnIdle.commandDescription')}`, locale);
-    }
-    assert.equal(descriptions.size, localeCodes.length - 2);
+  }
+
+  it('TGC-129: tries every menu again, the translated ones too, while Telegram asks to come back later', async ({ mock }) => {
+    mock.method(console, 'log', () => {});
+    const refusals = new Map<string, number>();
+    const { descriptions, telegram } = createMenuTaker((languageCode) => {
+      const count = refusals.get(languageCode) ?? 0;
+      refusals.set(languageCode, count + 1);
+      if (count < 2) {
+        const response = { error_code: 429, description: 'Too Many Requests: retry after 40', parameters: { retry_after: 40 } };
+        throw Object.assign(new Error('429: Too Many Requests: retry after 40'), { response });
+      }
+    });
+    const pauses: number[] = [];
+    await setCommandMenus(telegram, { sleep: async (ms) => { pauses.push(ms); }, log: () => {} });
+    assert.deepEqual(descriptions, allMenus);
+    assert.deepEqual(pauses, localeCodes.flatMap(() => [40_000, 40_000]), 'never sooner than Telegram said');
   });
 
   it('lists /accounts and hides its three aliases (/account, /connect, /disconnect) — they still work', () => {

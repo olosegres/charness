@@ -314,7 +314,7 @@ import { countLandedText, createShownAnswers, type LandedText } from './utils/sh
 import { loadShownAnswer, saveShownAnswer, type BotVersions } from './utils/shownAnswerMarks';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
 import { checkIsTelegramFailureRetryable, getFailedSendOutcome, getSendFailureReason } from './connectors/telegram/telegramFailureRetry';
-import { callTelegramAtBoot } from './connectors/telegram/bootTelegramCall';
+import { callTelegramAtBoot, type BootTelegramCallDeps } from './connectors/telegram/bootTelegramCall';
 import { releasePinnedNoticeSlot, surfacePinnedNotice, type PinnedNoticePorts, type PinnedNoticeSlots } from './connectors/telegram/pinnedNoticeSlot';
 import { glueBacklogFrames } from './connectors/telegram/outputBacklogGlue';
 import { checkShouldKeepTyping as checkShouldKeepTypingDecision } from './utils/typingActive';
@@ -18761,18 +18761,27 @@ export const COMMANDS_MENU = [
   { command: 'clear_messages', description: '🗑 Delete this thread\'s messages' },
 ];
 
-/** Telegram replaces the entire menu for a language, even when only one description differs. */
-export async function setLocalizedCommandMenus(telegram: Pick<typeof bot.telegram, 'setMyCommands'>): Promise<void> {
-  for (const locale of localeCodes) {
-    if (locale === defaultLocale) continue;
+/**
+ * @description Give Telegram the command menu, then its translations (it replaces the entire menu for a language, even when only one
+ * description differs). The menu is a convenience: the boot does not wait for it, and one Telegram refuses for good is left out. While
+ * Telegram only asks to come back later (a 429 after a few restarts in a row, a dropped connection), each is tried again as any boot call.
+ */
+export async function setCommandMenus(telegram: Pick<typeof bot.telegram, 'setMyCommands'>, deps?: BootTelegramCallDeps): Promise<void> {
+  for (const locale of [defaultLocale, ...localeCodes.filter((code) => code !== defaultLocale)]) {
+    const isDefault = locale === defaultLocale;
     const description = runWithLocale(locale, () => `🧹 ${t('compactOnIdle.commandDescription')}`);
     const commands = COMMANDS_MENU.map((entry) => entry.command === 'compact_on_idle' ? { ...entry, description } : entry);
     try {
-      await telegram.setMyCommands(commands, { language_code: locale });
-    } catch {
-      console.warn(`Could not register the Telegram command menu for ${locale}`);
+      await callTelegramAtBoot(
+        isDefault ? 'setMyCommands' : `setMyCommands (${locale})`,
+        () => telegram.setMyCommands(commands, isDefault ? {} : { language_code: locale }),
+        deps,
+      );
+    } catch (error) {
+      console.warn(`Could not register the Telegram command menu for ${locale}: ${error instanceof Error ? error.message : error}`);
     }
   }
+  console.log('Bot commands menu set');
 }
 
 /**
@@ -21445,10 +21454,8 @@ export async function startBot(): Promise<void> {
     // Telegraf's `launch` asks for it only when it is not known yet: handed over, that one call is never made outside the retry.
     bot.botInfo = botInfo;
     console.log(`Bot info: @${botInfo.username} (${botInfo.id})`);
-    await callTelegramAtBoot('setMyCommands', () => bot.telegram.setMyCommands(COMMANDS_MENU));
-    console.log('Bot commands menu set');
-    // The default is already usable. Do not delay polling or fail boot on an optional translated menu.
-    void setLocalizedCommandMenus(bot.telegram);
+    // Never waited for: Telegram may ask to come back with the menu in an hour, and the bot would not listen until then (TGC-129).
+    void setCommandMenus(bot.telegram);
   } else {
     console.log('[boot] telegram connector off: no Telegram connection, commands, banners, status or polling');
   }

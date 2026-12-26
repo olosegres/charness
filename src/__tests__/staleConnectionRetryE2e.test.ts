@@ -7,7 +7,7 @@
  * processed, and the message it carried used to be lost — a send is not retried when its outcome is unknown, but here it is
  * known: nothing was applied. One flow, in order:
  *
- *   boot, with the first try of each call made before polling (`getMe`, the command menu, the webhook reset) answered 502 → the
+ *   boot, with the first try of each call made at start (`getMe`, the command menu, the webhook reset) answered 502 → the
  *     bot says it tries again and comes up, instead of exiting (which failures are retried, and how: `bootTelegramCall.test.ts`)
  *   → a topic bound
  *   → a command is answered; its reply leaves a pooled connection behind
@@ -17,8 +17,8 @@
  *   → a command after it is answered as usual, so the bot did not stall on the failure and no second copy of the reply came
  *   → the same for a reply made through the client Telegraf builds for ONE update (`ctx.*`: the `/language` picker's
  *     confirmation edit): the fake hangs up on it, and the picker still loses its keyboard, once
- *   → a restart while Telegram refuses the command menu again and again (429): the menu is a convenience, so the bot listens and answers
- *     all the same, and sends the menu once Telegram takes it.
+ *   → a restart while Telegram refuses the command menus again and again (429): a menu is a convenience, so the bot listens and answers
+ *     all the same, and sends them, in every language, once Telegram takes them.
  *
  * Closing a connection under a client that is NOT starved is harmless — it sees the close at once and drops the connection
  * from its pool —, so the real idle close (`keepAliveTimeoutMs`) with a stalled client is `botApiConnectionStall.test.ts`'s.
@@ -49,6 +49,7 @@ import {
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
+import { defaultLocale, localeCodes } from '../i18n';
 import { reusedConnectionRetryLogPrefix } from '../connectors/telegram/botApiConnection';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -67,9 +68,7 @@ const languagePickerCommand = '/language';
 const languagePickerMark = '🌐 Language:';
 const languageAutoButtonLabel = '✓ 🌐 Auto';
 
-/** The command menu everyone without a menu in their own language sees: the localized ones are calls of their own. */
-const checkIsDefaultMenu = (payload: Record<string, unknown>): boolean => payload.commands !== undefined && payload.language_code === undefined;
-/** The Bot API calls the bot makes before it polls, each of which must survive a failed first try. */
+/** The Bot API calls the bot makes while it starts, each of which must survive a failed first try. */
 const bootCallMethods = ['getMe', 'setMyCommands', 'deleteWebhook'];
 const badGatewayCode = 502;
 const badGatewayDescription = 'Bad Gateway';
@@ -136,9 +135,9 @@ describe('A Bot API that fails at start, and a pooled connection closed under a 
     assert.deepEqual(listTmuxSessions([]), defaultTmuxSessionsBefore, 'the default tmux server was not touched');
   });
 
-  it('boots although Telegram fails the first try of every call made before polling: each is tried again, and the bot polls', async () => {
+  it('boots although Telegram fails the first try of every call made at start: each is tried again, and the bot polls', async () => {
     for (const method of bootCallMethods) {
-      // The localized command menus are optional calls of their own, made outside the retry: only the default menu's call is failed.
+      // Of the command menus, a call per language, only the default one's is failed.
       fakeTelegram.failNextCall(method, badGatewayDescription, (payload) => payload.language_code === undefined, badGatewayCode);
     }
     charness = new IsolatedCharness(getLayout());
@@ -193,21 +192,26 @@ describe('A Bot API that fails at start, and a pooled connection closed under a 
     assert.ok(getCharness().output.includes(`${reusedConnectionRetryLogPrefix} (editMessageText)`), 'the bot logged the retry of the edit');
   });
 
-  it('works at once although Telegram keeps refusing the command menu, and sends the menu when it is taken', async () => {
-    const countDefaultMenuCalls = (): number => fakeTelegram.listCalls('setMyCommands').filter(({ payload }) => checkIsDefaultMenu(payload)).length;
+  it('works at once although Telegram keeps refusing the command menus, and sends them in every language when they are taken', async () => {
+    const listMenuLanguages = (): unknown[] => fakeTelegram.listCalls('setMyCommands').map(({ payload }) => payload.language_code ?? defaultLocale);
     const countLongPolls = (): number => fakeTelegram.listCalls('getUpdates').filter(({ payload }) => payload.timeout !== 0).length;
     await getCharness().stop();
-    const menuCallsBefore = countDefaultMenuCalls();
+    const menuCallsBefore = listMenuLanguages().length;
     const longPollsBefore = countLongPolls();
-    fakeTelegram.tooManyRequests = { retryAfterSec: 1, isMatch: checkIsDefaultMenu };
+    let refusedLanguage: string = defaultLocale;
+    fakeTelegram.tooManyRequests = { retryAfterSec: 1, isMatch: (payload) => payload.commands !== undefined && (payload.language_code ?? defaultLocale) === refusedLanguage };
 
     charness = new IsolatedCharness(getLayout());
-    await charness.start(bootTimeoutMs, () => countDefaultMenuCalls() > menuCallsBefore);
+    await charness.start(bootTimeoutMs, () => listMenuLanguages().length > menuCallsBefore);
     await getCharness().waitFor('the bot to listen while its command menu is refused', replyTimeoutMs, () => countLongPolls() > longPollsBefore);
     await topic.sendAndAwaitReply(voiceScreenCommand, voiceScreenMark);
+    assert.deepEqual([...new Set(listMenuLanguages().slice(menuCallsBefore))], [defaultLocale], 'the menu is still refused');
 
-    const refusedMenuCalls = countDefaultMenuCalls();
+    refusedLanguage = 'de';
+    await getCharness().waitFor('a translated menu to be refused', bootTimeoutMs, () => listMenuLanguages().slice(menuCallsBefore).includes(refusedLanguage));
     fakeTelegram.tooManyRequests = null;
-    await getCharness().waitFor('the command menu to be sent again', bootTimeoutMs, () => countDefaultMenuCalls() > refusedMenuCalls);
+    const refusedMenuCalls = listMenuLanguages().length;
+    await getCharness().waitFor('the menus to be sent again', bootTimeoutMs, () => new Set(listMenuLanguages().slice(menuCallsBefore)).size === localeCodes.length);
+    assert.ok(listMenuLanguages().slice(refusedMenuCalls).includes('de'), 'the refused one too');
   });
 });
