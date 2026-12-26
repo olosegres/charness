@@ -119,6 +119,7 @@ describe('a code block of an answer stays one block', () => {
         });
       },
       onStalled: () => assert.fail('nothing is refused'),
+      leaveMessage: () => assert.fail('nothing is refused'),
       onDropped: () => assert.fail('nothing is dropped'),
       onSendError: (error) => assert.fail(error),
     };

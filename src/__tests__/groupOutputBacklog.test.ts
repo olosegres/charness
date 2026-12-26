@@ -74,6 +74,7 @@ function createRecorder(options: { remainders?: Record<string, string>; gates?: 
       stallCount += 1;
       events.push('stalled');
     },
+    leaveMessage: () => assert.fail('no word was to be added to a message'),
     onDropped: (_segment, unsentRemainder, reason) => { events.push(reason === 'refused' ? `dropped as refused ${unsentRemainder}` : `dropped ${unsentRemainder}`); },
     onSendError: (error) => { events.push(`error ${error.message}`); },
   };

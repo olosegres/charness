@@ -58,6 +58,7 @@ async function sendBeforeGoingAway(shown: ShownAnswers<string>, backlog: GroupOu
       return { unsentRemainder: null };
     },
     onStalled: () => assert.fail('nothing is tried again by a bot that goes away'),
+    leaveMessage: () => false,
     onDropped: (_segment, unsentRemainder, reason) => {
       shown.noteDropped(topic, unsentRemainder, reason === 'refused');
       if (!shown.checkIsCutOff(topic)) shown.closeMessage(topic);

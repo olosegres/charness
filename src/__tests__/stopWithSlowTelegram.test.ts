@@ -164,6 +164,10 @@ async function stopInTheMiddle({ backend, chat, confirmMs, isSlowInBurst, texts,
     },
     // The bot arms no retry in a stop.
     onStalled: () => { if (!isStopping) sendBacklogLater(); },
+    leaveMessage: () => {
+      assert.ok(isStopping, 'only the stop of the bot is a final attempt here');
+      return false;
+    },
     onDropped: (_segment, unsentRemainder, reason) => shownAnswers.noteDropped(key, unsentRemainder, reason === 'refused'),
     onAllSettled: () => { if (!transport.checkIsStreaming(key)) shownAnswers.noteAllSettled(key); },
     onSendError: (error) => assert.fail(error),

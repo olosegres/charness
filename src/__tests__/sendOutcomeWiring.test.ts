@@ -65,6 +65,10 @@ test('a failed edit says whether trying again may help, by the same rule: only o
   ], 'not a Telegram topic, aborted by the caller, not begun late in a stop, a topic that is gone or closed; the same two at the plain twin; then the Bot API failures');
 });
 
+test('words refused right before a conversation ends leave their message; before the bot itself ends they stay with it for the next one (TGC-146)', () => {
+  assert.match(getFunctionBody('getGroupOutputDrainDeps'), /leaveMessage: \(\) => \{\n +if \(checkIsShutdownDrain\(\)\) return false;\n +const msgState = getThreadMessageState\(key\);\n +msgState\.lastMessageId = null;\n +msgState\.lastMessageText = null;\n +return true;/);
+});
+
 test('a chunk of unknown outcome is not sent again as plain text', () => {
   assert.match(getFunctionBody('replyChunkDetailed'), /if \(outcome\.kind !== 'failed'\) return outcome;/);
 });

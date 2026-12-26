@@ -13,7 +13,8 @@ import assert from 'node:assert/strict';
 import { MAX_MESSAGE_LEN, RENDERED_CHUNK_CAP } from '../connectors/telegram/messageSplit';
 import { addPendingOutput, getOutputFlushPlan } from '../connectors/telegram/outputFlushPlan';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type OutputMessageCursor, type ThreadEditOutcome, type ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
-import { createGroupOutputBacklog, landGroupOutput, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
+import { getCodeBlockState, getOpenCodeBlockField } from '../utils/codeBlocks';
+import { createGroupOutputBacklog, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
 import type { LandedText } from '../utils/shownAnswers';
 import { countShownBlocks, createCodeLines, readShownLines, readShownWords } from './shownCodeBlocks';
 
@@ -238,20 +239,22 @@ describe('sendOutputChunks: a code block over several flushes', () => {
   });
 });
 
-describe('a code block stays one when Telegram asks the bot to wait in the middle of it', () => {
+describe('Telegram asks the bot to wait in the middle of an answer', () => {
   /**
    * The messages a topic shows once the agent wrote `texts`, one after the other, sent as the bot sends them. Telegram answers the sends
-   * numbered in `refusedSends`, and the edits in `refusedEdits`, with a 429: what they carried is put back and tried again.
+   * numbered in `refusedSends`, and the edits in `refusedEdits`, with a 429: what they carried is put back and tried again. With `end` the
+   * last text has one attempt only: the `conversation` ends right behind it (`/quit`, its process is put to sleep), or the `bot` goes away.
    */
-  async function showInTopic(texts: readonly string[], refusedSends: readonly number[], refusedEdits: readonly number[] = []): Promise<string[]> {
+  async function showInTopic(texts: readonly string[], refusedSends: readonly number[], refusedEdits: readonly number[] = [], end?: 'conversation' | 'bot'): Promise<string[]> {
     const cursor: OutputMessageCursor = { lastMessageId: null, lastMessageText: null };
     const messages = new Map<number, string>();
     let sendCount = 0;
     let editCount = 0;
+    let landedText = '';
     const backlog = createGroupOutputBacklog();
     const deps: GroupOutputDrainDeps = {
       sendSegment: async ({ output, isContinuation, startsNewMessage }) => {
-        const plan = getOutputFlushPlan({ output, isContinuation, needsNewMessage: startsNewMessage, ...cursor });
+        const plan = getOutputFlushPlan({ output, isContinuation, needsNewMessage: startsNewMessage, ...getOpenCodeBlockField(getCodeBlockState(landedText)), ...cursor });
         return sendOutputChunks(plan.chunks, plan.shouldEditFirstChunk, cursor, {
           editLastMessage: async (messageId, chunk) => {
             editCount += 1;
@@ -266,16 +269,28 @@ describe('a code block stays one when Telegram asks the bot to wait in the middl
             messages.set(sendCount, chunk);
             return { kind: 'sent', messageId: sendCount };
           },
-          newText: output,
+          newText: plan.newText,
         });
       },
       onStalled: () => { setImmediate(() => { void landGroupOutput(backlog, deps); }); },
-      onDropped: (_segment, unsentRemainder) => assert.fail(`dropped: ${JSON.stringify(unsentRemainder)}`),
+      // As in the bot: the next one tells what this one leaves.
+      leaveMessage: () => {
+        if (end === 'bot') return false;
+        cursor.lastMessageId = null;
+        cursor.lastMessageText = null;
+        return true;
+      },
+      onDropped: (_segment, unsentRemainder) => {
+        assert.ok(end, `dropped: ${JSON.stringify(unsentRemainder)}`);
+        messages.set(Infinity, `dropped: ${unsentRemainder}`);
+      },
       onSendError: (error) => assert.fail(error),
     };
-    for (const output of texts) {
+    for (const [index, output] of texts.entries()) {
       addPendingOutput(backlog, { needsNewMessage: false }, { output, isContinuation: true, startsNewParagraph: false });
-      await landGroupOutput(backlog, deps);
+      const land = end && index === texts.length - 1 ? startFinalGroupOutputAttempt : landGroupOutput;
+      await land(backlog, deps);
+      landedText += output;
     }
     return [...messages.values()];
   }
@@ -297,6 +312,18 @@ describe('a code block stays one when Telegram asks the bot to wait in the middl
     const codeLines = createCodeLines(270);
     const long = [`Look:\n\`\`\`js\n${codeLines.slice(0, 150).join('\n')}`, `\n${codeLines.slice(150).join('\n')}\n\`\`\`\n\nAfter it.`];
     assert.deepEqual(readShownLines(await showInTopic(long, [], [1, 2])), ['Look:', 'code: lines 0-269', 'After it.']);
+  });
+
+  it('it asks so right before the conversation ends: the words the message cannot take now are a message of their own, a code block opened again (TGC-146)', async () => {
+    assert.deepEqual(await showInTopic(['Hello', ' world'], [], [1], 'conversation'), ['Hello world'], 'the second try of the change still counts');
+    assert.deepEqual(await showInTopic(['Hello', ' world'], [], [1, 2], 'conversation'), ['Hello', ' world']);
+    const texts = ['Look:\n```js\nrunFirst();', '\nrunNext();\n```\n\nAfter it.'];
+    assert.deepEqual(readShownLines(await showInTopic(texts, [], [1, 2], 'conversation')), ['Look:', 'code: runFirst();', 'code: runNext();', 'After it.']);
+    assert.deepEqual(await showInTopic(['Hello', ' world'], [2], [1, 2], 'conversation'), ['Hello', 'dropped:  world'], 'that message is refused too: nothing is left to try');
+  });
+
+  it('it asks so right before the bot goes away: the words are left to the next one, which knows their message', async () => {
+    assert.deepEqual(await showInTopic(['Hello', ' world'], [], [1, 2], 'bot'), ['Hello', 'dropped:  world']);
   });
 
   it('the limit cuts right before the fence that closes the block: what the agent writes behind it stands outside, on a line of its own', async () => {

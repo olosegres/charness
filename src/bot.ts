@@ -5691,6 +5691,13 @@ function getGroupOutputDrainDeps(key: SessionKey, q: OutputQueueState): GroupOut
       console.warn(`[send] ${keyToString(key)} output remainder failed for now (a 429 or the network) and was put back at the head for a retry`);
       armOutputRetry(key, q);
     },
+    leaveMessage: () => {
+      if (checkIsShutdownDrain()) return false;
+      const msgState = getThreadMessageState(key);
+      msgState.lastMessageId = null;
+      msgState.lastMessageText = null;
+      return true;
+    },
     onDropped: (segment, unsentRemainder, reason) => {
       // What the bot could not send any more before it goes away is told by the next one; what Telegram refuses it would refuse again.
       shownAnswers.noteDropped(key, unsentRemainder, reason === 'refused');

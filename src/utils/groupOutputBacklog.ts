@@ -15,7 +15,8 @@
  *     ({@link landGroupOutput}). It does not capture text: it marks a number and waits for it, so two landings, a 429 leftover
  *     and a stop never hold separate slices that could be sent out of order.
  *  4. A stop gives every piece queued so far ONE final attempt: a 429 then drops the rest of that piece, logged
- *     ({@link startFinalGroupOutputAttempt}). Nothing is dropped up front. When the bot itself goes away the pieces behind a dropped one
+ *     ({@link startFinalGroupOutputAttempt}). Nothing is dropped up front; words their message cannot take now go out once more as a
+ *     message of their own. When the bot itself goes away the pieces behind a dropped one
  *     are not sent any more — nor is a piece the stop does not begin any more (`rateLimiter.ts` `beginAnswer`) —, and the next bot tells them all in their order (`shownAnswers.ts` `checkIsCutOff`, asked by the bot's send).
  *  5. Nothing waits for ever: every send is bounded by its Bot API deadline, and the callers bound their waits
  *     (`streamedOutputLanding.ts`).
@@ -61,6 +62,11 @@ export interface GroupOutputDrainDeps {
   sendSegment: (segment: PendingOutputSegment) => Promise<GroupOutputSendResult>;
   /** A retryable failure put text back at the head and the loop stopped: arm the retry. */
   onStalled: () => void;
+  /**
+   * Words could not be added to their message in a stop's final attempt. `true`: the send knows that message no more, so they are sent once
+   * again, as a message of their own. `false`: the bot itself goes away, and the next one adds them.
+   */
+  leaveMessage: () => boolean;
   /** `unsentRemainder` of `segment` is dropped, for `reason`. */
   onDropped: (segment: PendingOutputSegment, unsentRemainder: string, reason: GroupOutputDropReason) => void;
   /** A send threw instead of resolving: the segment counts as sent (never sent again) and the loop goes on. */
@@ -133,7 +139,10 @@ async function runDrainLoop(backlog: GroupOutputBacklog, deps: GroupOutputDrainD
     while (backlog.pendingSegments.length > 0 && backlog.firstSeq <= backlog.sealedThroughSeq) {
       const taken = takePendingOutput(backlog);
       if (!taken) return;
-      const result = await sendSegmentOnce(taken.segment, deps);
+      let result = await sendSegmentOnce(taken.segment, deps);
+      if (result.unsentRemainder !== null && result.isContinuation && taken.seq <= backlog.finalAttemptThroughSeq && deps.leaveMessage()) {
+        result = await sendSegmentOnce({ ...taken.segment, output: result.unsentRemainder }, deps);
+      }
       if (result.unsentRemainder !== null) {
         if (!result.isRetryable) {
           deps.onDropped(taken.segment, result.unsentRemainder, 'refused');

@@ -4,7 +4,7 @@
 
 **After a stop that ran out of time nobody is asked twice to send a message again.** The bot asks under a message it could not hand over. When Telegram left one such line without an answer until the very end, the bot was gone before it noted which of the others had arrived, and the next start sent them once more. Now that is noted while the bot still waits.
 
-**A message of an answer no longer comes a second time when Telegram asks the bot to slow down.** An answer grows inside its message as the agent writes. When Telegram refused that change for a moment, or could not be reached, the bot sent the whole message again, longer, below the first one. Now the new words wait and go into the message where they belong.
+**A message of an answer no longer comes a second time when Telegram asks the bot to slow down.** An answer grows inside its message as the agent writes. When Telegram refused that change for a moment, or could not be reached, the bot sent the whole message again, longer, below the first one. Now the new words wait and go into the message where they belong. When the conversation ends at that very moment, they come as a message of their own.
 
 **A command the bot does not have is answered.** The old `/unbind`, `/where`, `/stop` and `/cancel` got no answer at all, as if the bot did not hear you. Now it says that it has no such command and where all of them are listed, and for `/unbind` that you leave the folder with `/bind` → «Leave current dir». In a topic without an agent any unknown command is named so too, above the hint how to start one. A command of the agent's own still goes to the agent.
 
