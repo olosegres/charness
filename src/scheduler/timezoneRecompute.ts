@@ -1,5 +1,6 @@
 import type { StateStore } from '../state';
 import { getRebindResumeAction } from './rebindResume';
+import { getNextRunAt } from './recurrence';
 import type { SchedulerEngine } from './engine';
 import type { ScheduleRecord } from './types';
 
@@ -102,4 +103,19 @@ export async function recomputeSchedulesForTimezoneChange(
 
   if (records.length > 0) await store.flush();
   return { recomputed, removed };
+}
+
+/**
+ * @description At a boot whose clock is not the one its `TZ` gave an older version (`checkIsLaunchClockCorrected`), before the engine arms
+ * the jobs: every run still to come is derived anew on the clock the bot runs on now, or the first one would still come at the old hour. A
+ * run already due is left alone: it was missed, and the boot replay makes it up. It runs at every such boot: once the schedules are moved,
+ * the derived run is the stored one and nothing is written.
+ */
+export async function moveFutureRunsToCurrentClock(store: Pick<StateStore, 'getSchedules' | 'upsertSchedule'>, nowMs: number): Promise<void> {
+  for (const record of Object.values(store.getSchedules())) {
+    if (record.nextRunAt === null || record.nextRunAt <= nowMs) continue;
+    const nextRunAt = getNextRunAt(record.spec, nowMs);
+    if (nextRunAt === null || nextRunAt === record.nextRunAt) continue;
+    await store.upsertSchedule({ ...record, nextRunAt, updatedAt: new Date(nowMs).toISOString() });
+  }
 }

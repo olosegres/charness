@@ -167,6 +167,7 @@ import { buildLanguagePicker, languageAutoCallback } from './connectors/telegram
 import {
   applyProcessTimezone,
   checkIsApplicableTimezone,
+  checkIsLaunchClockCorrected,
   checkIsFixedOffsetZone,
   formatZoneNow,
   formatZoneNowWithDate,
@@ -184,7 +185,7 @@ import {
   timezonePickerBackCallback,
   zonePickCallbackRe,
 } from './connectors/telegram/timezonePicker';
-import { recomputeSchedulesForTimezoneChange } from './scheduler/timezoneRecompute';
+import { moveFutureRunsToCurrentClock, recomputeSchedulesForTimezoneChange } from './scheduler/timezoneRecompute';
 import { validateSubdir, resolveBoundWorkDir, BindError, findAutobindSubdir, rootSubdir } from './validation';
 import { formatFolderLabel, formatRootLabel, getRootFolderName } from './utils/folderLabel';
 import { BIND_PAGE_SIZE, bindCreateFolderCallback, bindLeaveCurrentCallback, bindPageNoopCallback, buildBindKeyboard, checkIsBindPickerExtra } from './connectors/telegram/bindPicker';
@@ -21479,6 +21480,7 @@ export async function startBot(): Promise<void> {
   console.log(`Timezone:         ${getEffectiveTimezone(state.getTimezone())} (host: ${getHostTimezone()})`);
   const ignoredTimezoneEnv = getIgnoredLaunchTimezone();
   if (ignoredTimezoneEnv !== null) console.warn(`[startup] TZ=${JSON.stringify(ignoredTimezoneEnv)} names no time zone: it counts as not set`);
+  if (state.getTimezone() === null && checkIsLaunchClockCorrected()) await moveFutureRunsToCurrentClock(state, Date.now());
 
   // 1a''. The voice settings (`stt.json`): the old env keys move into it once,
   //     before the first voice note or the readiness check reads the chain.

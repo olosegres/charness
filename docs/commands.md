@@ -1469,8 +1469,10 @@ declares yours ONCE, instance-wide, and every clock the bot touches follows:
 The current zone and its wall clock also show in `/status`. Nothing is stored
 until you set one, so an install that never runs `/timezone` behaves exactly as
 it did before: it follows the `TZ` variable the bot was started with, else the
-machine's own zone. A `TZ` that is empty or names no zone counts as not set, and
-the bot's log says so at the start.
+machine's own zone. The path of a zone's file and a name in another case are
+understood in `TZ`; one that is empty or names no zone counts as not set, and
+the bot's log says so at the start. Your schedules then keep their wall-clock
+time on the machine's clock.
 
 ### `/pair`
 

@@ -176,6 +176,19 @@ test('launched with an empty or unknown TZ, the bot runs in the machine\'s own z
       assert.equal(new Date(referenceInstantMs).getHours(), timezone.getZonedWallClock(zone, referenceInstantMs).hour, `${label}: the clock the schedules run on is the zone the screens name`);
       assert.match(timezone.formatZoneNow(zone, referenceInstantMs), /^\d{2}:\d{2} \([+-]\d{2}:\d{2}\)$/, label);
       assert.equal(timezone.getIgnoredLaunchTimezone(), launchTimezoneEnv, `${label} is told in the log`);
+      assert.equal(timezone.checkIsLaunchClockCorrected(), true, `${label}: the runs still to come were worked out on another clock`);
+    });
+  }
+});
+
+test('a TZ that names a zone in another spelling is taken for that zone: a zone file\'s path, another case, spaces around it', () => {
+  for (const launchTimezoneEnv of ['/usr/share/zoneinfo/Europe/Berlin', ':/usr/share/zoneinfo/Europe/Berlin', '/usr/share/zoneinfo/posix/Europe/Berlin', 'europe/berlin', ' Europe/Berlin ', ': europe/berlin']) {
+    runLaunchedWith(launchTimezoneEnv, null, (timezone) => {
+      const label = JSON.stringify(launchTimezoneEnv);
+      assert.equal(timezone.getHostTimezone(), 'Europe/Berlin', label);
+      assert.equal(new Date(referenceInstantMs).getHours(), 17, `${label}: the clock`);
+      assert.equal(timezone.getIgnoredLaunchTimezone(), null, label);
+      assert.equal(timezone.checkIsLaunchClockCorrected(), true, label);
     });
   }
 });
@@ -202,6 +215,7 @@ test('a TZ that Node understands keeps its clock: a zone\'s name, and a bare POS
       assert.equal(new Date(referenceInstantMs).getHours(), hour, launchTimezoneEnv);
       assert.equal(process.env.TZ, launchTimezoneEnv, 'as the operator set it');
       assert.equal(timezone.getIgnoredLaunchTimezone(), null);
+      assert.equal(timezone.checkIsLaunchClockCorrected(), false);
     });
   }
 });

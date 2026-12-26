@@ -44,6 +44,9 @@ const minEtcGmtOffsetHours = -12;
  */
 const posixOffsetZoneRe = /^[A-Za-z]{3,}[+-]?\d{1,2}(?::\d{2}){0,2}$/;
 
+/** What a `TZ` may carry ahead of a zone's name: a colon, the path to the zone's file. */
+const zoneNamePrefixRe = /^:?\s*(?:\/.*\/zoneinfo\/(?:posix\/|right\/)?)?/;
+
 /** What the clock runs on when neither `TZ` nor the machine names a zone. */
 const utcTimezone = 'UTC';
 
@@ -104,7 +107,8 @@ interface LaunchTimezone {
  * @description The zone the process was launched in. A `TZ` that names no zone — empty (`TZ=` in an env file), a typo — counts as not set:
  * Node calls the zone of an empty one «Etc/Unknown», a name `Intl` refuses, so every screen that formats a time in it broke off, and runs
  * the clock on UTC (TGC-137). A bare POSIX offset keeps its clock and is called by it. The machine's own zone is read with `TZ` taken out
- * for that moment; the process is left as it was.
+ * for that moment; the process is left as it was. A zone's name in a spelling Node does not know (the path of its file, another case,
+ * spaces around it) is that zone.
  */
 function readLaunchTimezone(): LaunchTimezone {
   const envValue = process.env.TZ;
@@ -112,6 +116,9 @@ function readLaunchTimezone(): LaunchTimezone {
   if (named !== null) return { timezone: named, envValue, ignoredEnvValue: null };
   const offset = envValue !== undefined && posixOffsetZoneRe.test(envValue) ? getCanonicalTimezone(formatProcessOffset()) : null;
   if (offset !== null) return { timezone: offset, envValue, ignoredEnvValue: null };
+  const respelled = getCanonicalTimezone((envValue ?? '').trim().replace(zoneNamePrefixRe, ''));
+  const respelledEnvValue = respelled === null ? null : getProcessTimezoneValue(respelled);
+  if (respelled !== null && respelledEnvValue !== null) return { timezone: respelled, envValue: respelledEnvValue, ignoredEnvValue: null };
   delete process.env.TZ;
   const machineTimezone = readProcessTimezone();
   if (envValue !== undefined) process.env.TZ = envValue;
@@ -127,6 +134,12 @@ function readLaunchTimezone(): LaunchTimezone {
  * verbatim on a reset, so it keeps its effect when no bot setting is stored.
  */
 const launchTimezone = readLaunchTimezone();
+const isLaunchClockCorrected = launchTimezone.envValue !== process.env.TZ;
+
+/** @description Whether the bot, with no zone stored, runs on another `TZ` than it was launched with: one that names no zone, or in a spelling Node does not know. */
+export function checkIsLaunchClockCorrected(): boolean {
+  return isLaunchClockCorrected;
+}
 
 /** @description The `TZ` the bot was launched with when it names no zone and counts as not set, for the log; `null` for none. */
 export function getIgnoredLaunchTimezone(): string | null {

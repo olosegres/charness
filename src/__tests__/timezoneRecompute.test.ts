@@ -17,6 +17,8 @@
  *   new zone rather than drifting by the offset delta.
  * - an expired one-shot is DROPPED (it has no future instant, so it cannot be
  *   armed and must not linger as a husk) — the same rule the rebind path uses.
+ * - at a boot whose clock is not the one its `TZ` once gave (TGC-137) a job still to come moves to that clock before its first run, while a
+ *   run missed in the downtime stays owed; it happens at every such boot, so on the moved schedules nothing is written.
  * - PAUSED jobs are recomputed too but stay disarmed: skipping them would leave
  *   a stale pre-change instant that a later resume would arm.
  *
@@ -32,7 +34,7 @@ import { StateStore } from '../state';
 import type { SessionKey } from '../sessionKey';
 import { createSchedulerEngine } from '../scheduler/engine';
 import { createScheduleForThread } from '../scheduler/store';
-import { recomputeSchedulesForTimezoneChange } from '../scheduler/timezoneRecompute';
+import { moveFutureRunsToCurrentClock, recomputeSchedulesForTimezoneChange } from '../scheduler/timezoneRecompute';
 import type { DeliveryOutcome, FireContext, ScheduleRecord, ScheduleSpec } from '../scheduler/types';
 import type { ScheduleRunRecord } from '../scheduler/runLedger';
 import { applyProcessTimezone } from '../utils/timezone';
@@ -81,7 +83,7 @@ function createCaptures() {
   };
 }
 
-describe('recomputeSchedulesForTimezoneChange', () => {
+describe('the schedules when the zone changes', () => {
   let dataDir: string;
   let fakeHome: string;
   let originalHome: string | undefined;
@@ -175,6 +177,30 @@ describe('recomputeSchedulesForTimezoneChange', () => {
     assert.ok(fresh.nextRunAt > nowMs, 'nextRunAt moved strictly into the future');
     assert.notEqual(fresh.nextRunAt, stale.nextRunAt, 'the stale instant was replaced');
     assert.equal(clock.pendingCount, 1, 'the job is armed again');
+  });
+
+  it('a boot on another clock: the FIRST run is at 09:00 of that clock already, a run missed in the downtime is still made up, and the next boot changes nothing', async () => {
+    const store = await newStore();
+    const nowMs = Date.UTC(2026, 8, 14, 3, 0, 0);
+    applyProcessTimezone('UTC');
+    const missed = await seedStaleJob(store, nowMs);
+    const missedOnce = await seedStaleJob(store, nowMs, { spec: { kind: 'once', onceAtIso: new Date(nowMs - staleRunOffsetMs).toISOString() } });
+    const created = await createScheduleForThread(store, { threadKey: thread, name: 'daily', spec: everyMorningAtNine, prompt: 'digest', createdBy: 'user', nowMs });
+    const appointment = await createScheduleForThread(store, { threadKey: thread, name: 'call', spec: { kind: 'once', onceAtIso: '2026-09-14T12:00:00Z' }, prompt: 'call', createdBy: 'user', nowMs });
+    assert.ok(created.ok && appointment.ok);
+    assert.equal(created.record.nextRunAt, Date.UTC(2026, 8, 14, 9, 0, 0), 'baseline: 09:00 on the old clock');
+
+    applyProcessTimezone('Asia/Dubai');
+    await moveFutureRunsToCurrentClock(store, nowMs);
+
+    const moved = store.getSchedules();
+    assert.equal(moved[created.record.id].nextRunAt, Date.UTC(2026, 8, 14, 5, 0, 0), '09:00 at UTC+4, today');
+    assert.deepEqual(moved[appointment.record.id], appointment.record, 'an instant is the same on every clock');
+    assert.deepEqual(moved[missed.id], missed, 'the boot replay makes this one up');
+    assert.deepEqual(moved[missedOnce.id], missedOnce, 'and this one, which a recompute would drop');
+
+    await moveFutureRunsToCurrentClock(store, nowMs + 1000);
+    assert.equal(store.getSchedules()[created.record.id], moved[created.record.id], 'the same clock: nothing written');
   });
 
   it('preserves wall clock: a 09:00 cron stays 09:00 in the new zone', async () => {

@@ -119,6 +119,8 @@ the scheduler's would owe an answer nobody asked for.
   `getRebindResumeAction`), persists, and only then arms; paused jobs are recomputed too but stay disarmed. A job that owes a run
   (`checkIsRunOwed`: held, waiting for its turn among the topic's late runs, or in delivery) is left as it is — recomputed, a
   one-shot would be removed and its prompt never reach the agent; the next run is booked in the new zone when the owed one ends.
+  A boot that corrects the clock its `TZ` gave (`checkIsLaunchClockCorrected`) derives every run still to come anew before it arms it
+  (`moveFutureRunsToCurrentClock`); a run missed in the downtime stays for the boot replay.
   No `timezone` option is passed to croner on purpose: with `process.env.TZ` applied its default already is
   the operator's zone, and a per-job zone would be a second source of truth.
 
