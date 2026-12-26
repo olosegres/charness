@@ -21,6 +21,7 @@ import { checkIsOpenCodeV2Error, OpenCodeV2Client } from '../../openCodeV2/clien
 import { checkOpenCodeServer } from '../../openCodeV2/serverCheck';
 import { createOpenCodeMessageId } from '../../utils/openCodeMessageId';
 import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
+import { getTurnClearance } from '../turnClearance';
 
 const binary = resolveOpenCodeV2Binary();
 const turnTimeoutMs = 180_000;
@@ -78,7 +79,7 @@ describe('the OpenCode 2 client on the real binary', { skip: binary.skipReason, 
     for (const text of ['first prompt', 'second prompt']) {
       server.model.enqueue({ kind: 'text', text: `answer to ${text}` });
       const start = server.events.events.length;
-      await client.prompt(session.id, { id: createOpenCodeMessageId(null), text });
+      await client.prompt(session.id, { id: createOpenCodeMessageId(null), text, clearance: await getTurnClearance() });
       await server.events.waitFor((event) => event.type === 'session.execution.succeeded' && getEventSessionId(event) === session.id, { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.succeeded' });
     }
     const messages = await client.listMessages(session.id, { limit: 2 });
@@ -93,24 +94,24 @@ describe('the OpenCode 2 client on the real binary', { skip: binary.skipReason, 
     server.model.enqueue({ kind: 'text', text: 'only once' });
     const id = createOpenCodeMessageId(null);
     const start = server.events.events.length;
-    const admitted = await client.prompt(session.id, { id, text: 'once please' });
+    const admitted = await client.prompt(session.id, { id, text: 'once please', clearance: await getTurnClearance() });
     assert.equal(admitted.id, id, 'the server keeps the bot\'s id');
     // Measured on 2.5.1 (2026-12-23): a same-id retry in the same session answers 200 with the item admitted first, not
     // 409; 409 is the answer when the id is reused in ANOTHER session (below): the id belongs to something else.
-    const again = await client.prompt(session.id, { id, text: 'once please' });
+    const again = await client.prompt(session.id, { id, text: 'once please', clearance: await getTurnClearance() });
     assert.equal(again.id, id, 'the retry answers the first item');
     await server.events.waitFor((event) => event.type === 'session.execution.succeeded' && getEventSessionId(event) === session.id, { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.succeeded' });
     const users = (await client.listMessages(session.id)).filter((message) => message.type === 'user');
     assert.equal(users.length, 1, 'one user message');
     assert.equal(server.model.requests.filter((request) => request.kind === 'primary' && JSON.stringify(request.body.input).includes('once please')).length, 1, 'one model call carried it');
-    const reused = await client.prompt((await client.createSession({ directory: server.projects[0] })).id, { id, text: 'elsewhere' }).catch((error: unknown) => error);
+    const reused = await client.prompt((await client.createSession({ directory: server.projects[0] })).id, { id, text: 'elsewhere', clearance: await getTurnClearance() }).catch((error: unknown) => error);
     assert.ok(checkIsOpenCodeV2Error(reused, 409), `the id reused in another session is refused with 409: ${String(reused)}`);
   });
 
   test('a prompt that does not resume waits in the inbox, outside the history, and can be deleted', async () => {
     const session = await client.createSession({ directory: server.projects[0] });
     const id = createOpenCodeMessageId(null);
-    await client.prompt(session.id, { id, text: 'wait here', isResumed: false });
+    await client.prompt(session.id, { id, text: 'wait here', clearance: null });
     assert.deepEqual((await client.listInbox(session.id)).map((item) => [item.id, item.payload?.text]), [[id, 'wait here']]);
     assert.equal(await client.getMessage(session.id, id), null, 'not in the history while it waits');
     await client.deleteInboxItem(session.id, id);
@@ -120,7 +121,7 @@ describe('the OpenCode 2 client on the real binary', { skip: binary.skipReason, 
     server.model.enqueue({ kind: 'text', text: 'ran' });
     const ran = createOpenCodeMessageId(null);
     const start = server.events.events.length;
-    await client.prompt(session.id, { id: ran, text: 'run now' });
+    await client.prompt(session.id, { id: ran, text: 'run now', clearance: await getTurnClearance() });
     await server.events.waitFor((event) => event.type === 'session.execution.succeeded' && getEventSessionId(event) === session.id, { fromIndex: start, timeoutMs: turnTimeoutMs, label: 'execution.succeeded' });
     assert.equal((await client.getMessage(session.id, ran))?.text, 'run now');
   });

@@ -11,6 +11,7 @@ import { charnessRpcId, type CompactInput, type PingResult, type SetSessionFlags
 import { checkIsRecord } from '../utils/checkIsRecord';
 import { readOpenCodeSkillsGivenTwiceNote, type OpenCodeSkillsGivenTwiceNote } from '../utils/openCodeSkillsGivenTwiceNote';
 import { OpenCodeV2HttpError, type OpenCodeV2Client } from './client';
+import type { OpenCodeV2TurnClearance } from './turnGuard';
 
 /** How long a call waits for the folder's plugin, and how often it looks. */
 export interface OpenCodeV2PluginRetry {
@@ -57,7 +58,12 @@ export function pingOpenCodeV2Plugin(client: OpenCodeV2Client, directory: string
 }
 
 /** @description Ask for a compaction under `input.id`; the same id sent again is the same compaction, and starts one that waits. */
-export async function requestOpenCodeV2Compaction(client: OpenCodeV2Client, directory: string, input: CompactInput): Promise<OpenCodeV2CompactAnswer> {
+export async function requestOpenCodeV2Compaction(
+  client: OpenCodeV2Client,
+  directory: string,
+  input: CompactInput,
+  _clearance: OpenCodeV2TurnClearance,
+): Promise<OpenCodeV2CompactAnswer> {
   try {
     await client.callRpc(charnessRpcId, 'compact', directory, input, { isRepeatSafe: true });
     return { kind: 'admitted' };

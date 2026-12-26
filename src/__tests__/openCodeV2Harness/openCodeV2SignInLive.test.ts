@@ -5,8 +5,8 @@
  * error line, the bot retries, and the next "continue" goes through on the same sign-in.
  *
  * And the sign-in calls of a named account on the bot's own server: the ways, a pasted code refused and accepted, a cancelled
- * attempt, an API key, every login deleted, and a signed-out account whose message leaves for no model although a key for its
- * provider lies in the bot's environment.
+ * attempt, an API key, every login deleted, and a signed-out account whose message, and whose compaction, leave for no model
+ * although a key for its provider lies in the bot's environment and in the project.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -182,7 +182,7 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
     await new Promise<void>((resolve) => tokenServer.listen(0, '127.0.0.1', resolve));
     model = await startScriptedModel();
     // A key for the signed-out account's provider wherever a person may keep one, each pointing at the scripted model.
-    const openai = { settings: { apiKey: 'sk-made-up-key-of-a-config', baseURL: model.baseUrl } };
+    const openai = { package: '@ai-sdk/openai', settings: { apiKey: 'sk-made-up-key-of-a-config', baseURL: model.baseUrl } };
     fs.writeFileSync(path.join(project, 'opencode.json'), JSON.stringify({ providers: { openai } }));
     writeConfig(path.join(home, '.config'), model.baseUrl, {
       plugins: [path.join(__dirname, 'fakeAccountPlugin')],
@@ -271,5 +271,31 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
     assert.deepEqual(await onOutside.disconnectProvider(accountKey, 'openai'), { kind: 'removed' }, 'although a key of the environment is around');
     assert.equal(getLogin(), undefined);
     assert.equal(await countLogins(), 0);
+  });
+
+  test('a conversation of an account signed out since is not compacted on the key of the project: the model is asked nothing', async () => {
+    const onOutside = createAccountAdapter(outside);
+    assert.deepEqual(await onOutside.connectProvider(accountKey, 'openai', 'sk-made-up-key-of-the-account'), { kind: 'connected' });
+    await onOutside.startSession(accountKey, project);
+    let answered = '';
+    onOutside.on('output', (_of: SessionKey, text: string) => {
+      answered += text;
+    });
+    // The server's OpenAI provider makes a call with no body ahead of the turn's own (measured): it takes an answer too.
+    model.enqueue({ kind: 'text', text: 'Counted: seven.' });
+    model.enqueue({ kind: 'text', text: 'Counted: seven.' });
+    onOutside.sendInput(accountKey, 'count the files');
+    await waitFor(() => answered.includes('Counted: seven.') && !onOutside.checkIsBusy(accountKey), 'the answer');
+    assert.equal(model.requests.filter((request) => request.kind === 'primary').at(-1)?.headers.authorization, 'Bearer sk-made-up-key-of-the-account');
+
+    assert.deepEqual(await onOutside.disconnectProvider(accountKey, 'openai'), { kind: 'removed' });
+    const askedBefore = model.requests.length;
+    assert.deepEqual(await onOutside.compactContext(accountKey), { ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' });
+    await sleep(quietMs);
+    assert.equal(model.requests.length, askedBefore);
+
+    assert.deepEqual(await onOutside.connectProvider(accountKey, 'openai', 'sk-made-up-key-of-the-account'), { kind: 'connected' });
+    assert.deepEqual(await onOutside.compactContext(accountKey), { ok: true, preTokens: null, postTokens: null });
+    assert.equal(model.requests.filter((request) => request.kind === 'compaction').at(-1)?.headers.authorization, 'Bearer sk-made-up-key-of-the-account');
   });
 });

@@ -28,6 +28,7 @@ import { offlineEnvironment, resolveOpenCodeV2Binary } from './binary';
 import { getEventSessionId, openEventStream } from './eventStream';
 import { startScriptedModel, type ScriptedModelServer } from './scriptedModel';
 import { killUntilGone, listProcessesWithEnvironmentEntry, scriptedModelId, scriptedProviderId, writeConfig } from './server';
+import { getTurnClearance } from '../turnClearance';
 
 const binary = resolveOpenCodeV2Binary();
 const turnTimeoutMs = 180_000;
@@ -92,7 +93,7 @@ describe('the bot\'s OpenCode 2 server on the real binary', { skip: binary.skipR
     const events = await openEventStream(connection.baseUrl, `Basic ${Buffer.from(`opencode:${connection.password}`).toString('base64')}`);
     try {
       model.enqueue({ kind: 'text', text: `answer to ${text}` });
-      await connection.client.prompt(sessionId, { id: createOpenCodeMessageId(null), text });
+      await connection.client.prompt(sessionId, { id: createOpenCodeMessageId(null), text, clearance: await getTurnClearance() });
       await events.waitFor((event) => event.type === 'session.execution.succeeded' && getEventSessionId(event) === sessionId, { fromIndex: 0, timeoutMs: turnTimeoutMs, label: 'execution.succeeded' });
     } finally {
       events.close();
@@ -213,7 +214,7 @@ describe('the bot\'s OpenCode 2 server on the real binary', { skip: binary.skipR
     const running = await connectAfterRestart(false);
     const session = await running.connection.client.createSession({ directory: project });
     model.enqueue({ kind: 'hang' });
-    await running.connection.client.prompt(session.id, { id: createOpenCodeMessageId(null), text: 'work on it' });
+    await running.connection.client.prompt(session.id, { id: createOpenCodeMessageId(null), text: 'work on it', clearance: await getTurnClearance() });
     await waitFor(() => model.requests.some((request) => request.kind === 'primary' && JSON.stringify(request.body.input).includes('work on it')), 'the turn runs');
 
     const next = await connectAfterRestart(true);

@@ -109,7 +109,7 @@ import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
 import { deleteOpenCodeV2Logins, listOpenCodeV2SignInWays, readOpenCodeV2ProviderCatalog, saveOpenCodeV2ApiKey, startOpenCodeV2SignIn } from './signIn';
 import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from './storePaths';
-import { clearOpenCodeV2Turn, type OpenCodeV2TurnVerdict } from './turnGuard';
+import { OpenCodeV2TurnClearance, type OpenCodeV2TurnVerdict } from './turnGuard';
 import { listOpenCodeV2WithheldProviders } from './userConfig';
 
 const openCodeV2Label = 'OpenCode';
@@ -1055,6 +1055,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   }
 
   private async postInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput, isStarting: boolean): Promise<void> {
+    let clearance: OpenCodeV2TurnClearance | null = null;
     // A note joins the turn that runs, as it runs.
     if (session.isActive && !input.isNote) {
       // Ahead of any choice of a model: a signed-out provider lists none, and the choice would fall on another one's.
@@ -1071,6 +1072,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         if (isAtServer) await this.takeHeldOffServer(client, session, input);
         return;
       }
+      clearance = verdict.clearance;
       if (verdict.isFolderLoaded) await this.prepareModel(client, session, true);
       else {
         if (!session.isModelOpen) await this.prepareModel(client, session);
@@ -1085,13 +1087,13 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       }
       await this.prepareTurn(client, session);
     }
-    const isHandedOver = await this.handOverInput(client, session, input, isStarting);
+    const isHandedOver = await this.handOverInput(client, session, input, isStarting ? clearance : null);
     if (isHandedOver) session.delays.settle(input);
   }
 
   /** May a turn of the conversation run now? `waitForFolder` is asked only where the folder's list of models has to tell. */
   private clearTurn(session: OpenCodeV2Session, waitForFolder: () => Promise<boolean>): Promise<OpenCodeV2TurnVerdict> {
-    return clearOpenCodeV2Turn({
+    return OpenCodeV2TurnClearance.ask({
       findSignedOutProvider: () => this.findSignedOutProvider(session.key, session.model?.providerID ?? null, session.workDir),
       checkIsWithheld: (providerId) => this.withheldProviders.includes(providerId),
       waitForFolder,
@@ -1108,7 +1110,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (session.sessionId in running) throw new Error(`whether ${session.workDir} is loaded cannot be told while a turn runs`);
     const messageId = createOpenCodeMessageId(null);
     this.promptStore.addLeftBehind(session.sessionId, messageId);
-    await client.prompt(session.sessionId, { id: messageId, text: folderCheckText, isResumed: false });
+    await client.prompt(session.sessionId, { id: messageId, text: folderCheckText, clearance: null });
     await client.deleteInboxItem(session.sessionId, messageId);
     this.promptStore.deleteLeftBehind(session.sessionId, messageId);
   }
@@ -1152,12 +1154,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private async admitNewInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput): Promise<'new' | 'known' | 'givenUp'> {
     const isKnown = await this.checkIsKnownToServer(client, session, input);
     if (isKnown) return 'known';
-    const isHandedOver = await this.handOverInput(client, session, input, false);
+    const isHandedOver = await this.handOverInput(client, session, input, null);
     return isHandedOver ? 'new' : 'givenUp';
   }
 
-  /** `false`: it was not sent. */
-  private async handOverInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput, isStarting: boolean): Promise<boolean> {
+  /** With a `clearance` it starts a turn. `false`: it was not sent. */
+  private async handOverInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput, clearance: OpenCodeV2TurnClearance | null): Promise<boolean> {
     await this.deleteLeftBehind(client, session.sessionId);
     // Given up meanwhile, or its conversation is.
     if (!session.isActive || session.inputs.get(input.messageId) !== input) return false;
@@ -1168,7 +1170,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
     input.isPosted = true;
     // One that waits for the next prompt starts no turn.
-    const post = () => client.prompt(session.sessionId, { id: input.messageId, text: input.text, isResumed: input.isParked || !isStarting ? false : undefined });
+    const post = () => client.prompt(session.sessionId, { id: input.messageId, text: input.text, clearance: input.isParked ? null : clearance });
     try {
       await post();
     } catch (error) {
@@ -1301,6 +1303,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       if (outcome.summary && session.isActive) session.renderer.showWholeSummary(outcome.summary, true);
       return { ok: true, preTokens: null, postTokens: null };
     }
+    if (outcome.kind === 'signedOut') return { ok: false, error: `${outcome.provider} is not signed in`, signedOutProvider: outcome.provider };
     const error = this.translate(session.key, () => {
       switch (outcome.kind) {
         case 'failed':
@@ -1398,16 +1401,23 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       send: (id, instruction) => {
         const session = getSession();
         return retryOpenCodeV2PluginCall(() => this.queueCall(session, async (client) => {
-          // The summary is made by the topic's model, and a restarted server has forgotten the rest.
-          if (session.isActive) {
-            await this.prepareModel(client, session);
-            await this.prepareTurn(client, session);
-          }
-          await this.deleteLeftBehind(client, session.sessionId);
           // Given up meanwhile: nothing is asked for any more.
-          if (!session.isActive || !session.compaction.checkIsPending()) return { kind: 'admitted' as const };
+          const checkIsGivenUp = () => !session.isActive || !session.compaction.checkIsPending();
+          if (checkIsGivenUp()) return { kind: 'admitted' as const };
+          // The whole conversation goes to the model, and often with nobody at the topic.
+          const verdict = await this.clearTurn(session, async () => {
+            await this.waitForLoadedFolder(client, session);
+            return !checkIsGivenUp();
+          });
+          if (verdict.kind === 'givenUp') return { kind: 'admitted' as const };
+          if (verdict.kind === 'signedOut') return verdict;
+          // The summary is made by the topic's model, and a restarted server has forgotten the rest.
+          await this.prepareModel(client, session, verdict.isFolderLoaded);
+          await this.prepareTurn(client, session);
+          await this.deleteLeftBehind(client, session.sessionId);
+          if (checkIsGivenUp()) return { kind: 'admitted' as const };
           await this.takeParkedOut(client, session);
-          return requestOpenCodeV2Compaction(client, session.workDir, { sessionID: session.sessionId, id, ...(instruction === undefined ? {} : { instruction }) });
+          return requestOpenCodeV2Compaction(client, session.workDir, { sessionID: session.sessionId, id, ...(instruction === undefined ? {} : { instruction }) }, verdict.clearance);
         }), this.pluginRetry);
       },
       read: (id) => {

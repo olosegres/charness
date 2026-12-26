@@ -146,6 +146,8 @@ describe('the sign-in of an OpenCode 2 account', () => {
     fake.setReloading(null);
     for (const adapter of startedAdapters.splice(0)) await adapter.stopSessionAndWait(key);
     fake.inbox.length = 0;
+    fake.activeSessionIds.clear();
+    fake.plugin.calls.length = 0;
   });
 
   function createWatchedAdapter(): { adapter: OpenCodeV2Adapter; told: unknown[] } {
@@ -240,7 +242,7 @@ describe('the sign-in of an OpenCode 2 account', () => {
     assert.ok(sessionId);
     former.stopSession(key);
     const text = 'sent while signed out';
-    await new OpenCodeV2Client({ baseUrl: fake.url, password }).prompt(sessionId, { id: 'msg_posted', text, isResumed: false });
+    await new OpenCodeV2Client({ baseUrl: fake.url, password }).prompt(sessionId, { id: 'msg_posted', text, clearance: null });
     new OpenCodeV2PromptStore(getTestDataDir()).save(key, { records: [{ sessionId, messageId: 'msg_posted', text, isParked: false, isNote: false, isFromPerson: true }], runningChildren: [] });
     const { adapter, told } = createWatchedAdapter();
     await adapter.resumeSession(key, folder, sessionId, { isBotRestart: true });
@@ -266,6 +268,76 @@ describe('the sign-in of an OpenCode 2 account', () => {
     assert.deepEqual(listInboxTexts(), [['already at the server', true]]);
     assert.deepEqual(told, []);
     stopFailing();
+  });
+
+  const getCompactCalls = () => fake.plugin.calls.filter((call) => call.method === 'compact');
+
+  test('a signed-out account is not compacted: nothing is asked of the server, and the bot is told which provider needs a sign-in', async () => {
+    const { adapter, told } = await startSignedOutConversation();
+    const result = await adapter.compactContext(key);
+    assert.deepEqual(result, { ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' });
+    assert.deepEqual(getCompactCalls(), []);
+    assert.deepEqual(told, [], 'who asked for it decides whether the topic hears of it');
+    assert.deepEqual(fake.inbox, []);
+    fake.signIns.addLogin('', 'openai');
+    void adapter.compactContext(key);
+    await waitUntil(() => getCompactCalls().length === 1, 'the compaction after the sign-in');
+  });
+
+  test('a signed-out named account is not compacted on a key its server found elsewhere', async () => {
+    fake.signIns.addLogin('', 'openai');
+    const adapter = createNamedAdapter();
+    startedAdapters.push(adapter);
+    await adapter.startSession(key, folder);
+    assert.deepEqual(await adapter.compactContext(key), { ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' });
+    assert.deepEqual(getCompactCalls(), []);
+  });
+
+  test('a compaction asked for while the folder is loaded anew waits for it, then runs', async () => {
+    const { adapter } = await startConversation('local/qwen');
+    fake.setReloading([{ providerID: 'opencode', id: 'free' }]);
+    void adapter.compactContext(key);
+    await sleep(settleMs);
+    assert.deepEqual(getCompactCalls(), []);
+    fake.setReloading(null);
+    await waitUntil(() => getCompactCalls().length === 1, 'the compaction');
+    assert.deepEqual(fake.inbox.map((item) => item.type), ['compaction'], 'nothing else is left waiting');
+  });
+
+  test('a running turn is given nothing to read while the bot cannot tell whether a compaction may run', async () => {
+    const { adapter } = await startConversation('local/qwen');
+    const sessionId = adapter.getOpenCodeSessionId(key);
+    assert.ok(sessionId);
+    fake.activeSessionIds.add(sessionId);
+    fake.setReloading([{ providerID: 'opencode', id: 'free' }]);
+    const before = fake.requests.length;
+    void adapter.compactContext(key);
+    await sleep(settleMs);
+    assert.deepEqual(fake.requests.slice(before).filter((request) => request.path.endsWith('/prompt')), []);
+    assert.deepEqual(getCompactCalls(), []);
+    fake.setReloading(null);
+    await waitUntil(() => getCompactCalls().length === 1, 'the compaction');
+  });
+
+  test('a compaction still waiting at the server when the account is signed out is taken off it by a restarted bot', async () => {
+    fake.signIns.addLogin('', 'openai');
+    const { adapter: former } = await startConversation('openai/gpt-5.4');
+    const sessionId = former.getOpenCodeSessionId(key);
+    assert.ok(sessionId);
+    void former.compactContext(key);
+    await waitUntil(() => fake.inbox.length === 1, 'the compaction to wait');
+    const saved = new OpenCodeV2PromptStore(getTestDataDir()).loadCompaction(key);
+    assert.ok(saved);
+    const { adapter, told } = createWatchedAdapter();
+    const ends: unknown[] = [];
+    adapter.on('compactionRecovered', (_key, result: Promise<unknown>) => void result.then((end) => ends.push(end)));
+    fake.signIns.removeLogins('', 'openai');
+    await adapter.resumeSession(key, folder, sessionId, { isBotRestart: true });
+    await waitUntil(() => ends.length === 1 && fake.inbox.length === 0, 'the compaction to be given up');
+    assert.deepEqual(ends, [{ ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' }]);
+    assert.equal(getCompactCalls().length, 1);
+    assert.deepEqual(told, []);
+    startedAdapters.push(former);
   });
 
   test('a named account is never put on another provider\'s default: not on the screens, not in place of a model that is gone', async () => {

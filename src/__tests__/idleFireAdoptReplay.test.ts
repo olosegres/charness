@@ -115,6 +115,7 @@ describe('the idle fire of an adopted session waits for its replay', () => {
       setQuestionAsideAtIdle: async () => false,
       idleWindowMs,
       checkIsLimitWaitArmed: () => false,
+      surfaceOpenCodeSignInNeeded: async () => {},
       suspendThreadSession: async () => { steps.push('stop'); },
       readSleepingContext: async () => null,
       checkIsPutToSleep: () => false,

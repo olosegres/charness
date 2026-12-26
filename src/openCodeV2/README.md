@@ -122,6 +122,8 @@ Built, on an instance with the activation file:
   `signInFirst` or with no login, key or model) reaches no model and no other model is chosen: the topic gets one pinned
   «📌 «Work» (OpenAI) needs signing in again: /login» per outage, and the message is kept, over bot restarts too, to be read once
   with the first message after the sign-in. A store that cannot be read and cannot be asked holds nothing back.
+- Nor is such an account's conversation compacted: `/compact` (and the agent's own request) ends with the same pinned notice; a
+  compaction the bot starts by itself says nothing and is due again after the sign-in.
 - A named account with no model picked, or whose model is gone, takes its own provider's first model, never another provider's
   default.
 - The person's own OpenCode config works on every account: `AGENTS.md`, instruction files, agents, commands, skills, modes,
@@ -208,7 +210,7 @@ Built, on an instance with the activation file:
 | `promptStore.ts` | Those records on disk (`DATA_DIR/opencode2/prompts/`, one file per topic, mode 0600), the compaction under way (`compactions/`), and the given-up messages the server has not taken back yet (`left-behind.json`, ids by session). |
 | `promptDelays.ts` | When a topic is told that a prompt does not get through: 30 s after it was sent, or, a call still unanswered then, when that one gives up. |
 | `promptTracking.ts` | What the server's answers say to do with one saved record. |
-| `turnGuard.ts` | May a turn run on the login its provider has now? |
+| `turnGuard.ts` | May a turn run on the login its provider has now? Its «yes» is what every call that starts one takes. |
 | `midTurnWatch.ts` | Whether a message that joined a running turn was answered with a send tool. |
 | `subagents.ts` | The sub-agents of one conversation: which run, which report is on its way, which were lost; stopping them. |
 | `modelChoice.ts` | Which model and effort (variant) a session runs; picks are `../utils/openCodePrefs.ts`, shared with OpenCode 1. |
@@ -336,7 +338,8 @@ Built, on an instance with the activation file:
   stored model that is gone is replaced by the default as read right then: the server cannot unset one. A pick is never dropped
   from the saved ones, so the one the topic was told is gone is noted in `DATA_DIR/opencode2/told-missing-models.json` until the
   next `/model` pick, or until an answer on it has been named.
-- **The check before a prompt** (`turnGuard.ts`, `clearTurn`). The store alone answers for a withheld provider. Any other one is also
+- **The check before a turn** (`turnGuard.ts`, `clearTurn`). The calls that can start one, a prompt that is not only left in the
+  inbox and a compaction, take a clearance only this check gives: a new path that forgets it does not compile. The store alone answers for a withheld provider. Any other one is also
   missing from the list of a folder that is being loaded, so it is taken for signed out only if it is still missing once a prompt
   new to the server, posted with `resume: false`, was answered. A message the server does not have yet is that prompt itself. For one
   it has (a post with no answer, a bot restart) the bot posts a prompt of its own and takes it back; while a turn runs, which would

@@ -110,6 +110,7 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
       idleWindowMs: isRealWindow ? 55 * 60_000 : idleMarkWindowMs,
       checkIsLimitWaitArmed: () => false,
       checkIsTopicServed: () => isServed,
+      surfaceOpenCodeSignInNeeded: async () => {},
       suspendThreadSession: async () => {
         steps.push('stop');
         adapter.isActive = false;

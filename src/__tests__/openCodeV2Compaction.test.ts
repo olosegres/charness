@@ -11,11 +11,11 @@ import {
   OpenCodeV2Compaction,
   type OpenCodeV2CompactionOutcome,
   type OpenCodeV2CompactionPorts,
+  type OpenCodeV2CompactionSendAnswer,
   type OpenCodeV2CompactionView,
   type OpenCodeV2SavedCompaction,
 } from '../openCodeV2/compaction';
 import { OpenCodeV2HttpError } from '../openCodeV2/client';
-import type { OpenCodeV2CompactAnswer } from '../openCodeV2/pluginRpc';
 
 const nowhere: OpenCodeV2CompactionView = { message: null, isInInbox: false, isSessionActive: false };
 /** What the server writes for every interrupt, its own shutdown included. */
@@ -30,7 +30,7 @@ function createFake(deadlineMs?: number) {
   const fake = {
     sent: [] as Array<{ id: string; instruction: string | undefined }>,
     /** What the next calls answer, in order; an `Error` is thrown; with none left a call is admitted. */
-    answers: [] as Array<OpenCodeV2CompactAnswer | Error>,
+    answers: [] as Array<OpenCodeV2CompactionSendAnswer | Error>,
     views: new Map<string, OpenCodeV2CompactionView>(),
     saved: null as OpenCodeV2SavedCompaction | null,
     abandoned: [] as string[],
@@ -95,6 +95,28 @@ describe('OpenCode 2 compaction: the request', () => {
     compaction.noteEnded();
     await settle();
     assert.deepEqual(fake.outcomes, [{ kind: 'done' }]);
+  });
+
+  it('of a signed-out account ends at once, is asked for no more and leaves nothing at the server', async () => {
+    const { fake, compaction, follow, getSentIds } = createFake();
+    fake.answers.push({ kind: 'signedOut', provider: 'openai' });
+    follow(compaction.request('ses_1', undefined));
+    await settle();
+    assert.deepEqual(fake.outcomes, [{ kind: 'signedOut', provider: 'openai' }]);
+    assert.deepEqual(getSentIds(), ['msg_1']);
+    assert.deepEqual(fake.abandoned, ['msg_1']);
+    assert.equal(fake.saved, null);
+  });
+
+  it('ends too when the account is found signed out as the one it waits behind is to be started', async () => {
+    const { fake, compaction, follow, getSentIds } = createFake();
+    fake.answers.push({ kind: 'anotherPending', id: 'msg_other' }, { kind: 'signedOut', provider: 'openai' });
+    fake.views.set('msg_other', waiting);
+    follow(compaction.request('ses_1', undefined));
+    await settle();
+    assert.deepEqual(getSentIds(), ['msg_1', 'msg_other']);
+    assert.deepEqual(fake.outcomes, [{ kind: 'signedOut', provider: 'openai' }]);
+    assert.deepEqual(fake.abandoned, ['msg_1']);
   });
 
   it('awaits another pending compaction, then sends ours', async () => {

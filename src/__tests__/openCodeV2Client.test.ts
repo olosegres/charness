@@ -18,6 +18,7 @@ import { buildOpenCodeV2Query, checkIsOpenCodeV2Error, getOpenCodeV2Authorizatio
 import { checkOpenCodeServer, getOpenCodeServerCheckLine } from '../openCodeV2/serverCheck';
 import { parseOpenCodeVersionOutput, pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { openCodeV2BinaryVariable } from './openCodeV2Harness/binary';
+import { getTurnClearance } from './turnClearance';
 
 interface RecordedRequest {
   url: string;
@@ -139,7 +140,7 @@ describe('the client', () => {
     });
     const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch });
     await client.setModel('ses_1', { providerID: 'openai', id: 'gpt', variant: 'high' });
-    const conflict = await client.prompt('ses_1', { id: 'msg_1', text: 'hi' }).catch((error: unknown) => error);
+    const conflict = await client.prompt('ses_1', { id: 'msg_1', text: 'hi', clearance: await getTurnClearance() }).catch((error: unknown) => error);
     assert.ok(checkIsOpenCodeV2Error(conflict, 409, 'ConflictError'));
     assert.equal((conflict as OpenCodeV2HttpError).serverMessage, 'used elsewhere');
     const missing = await client.getSession('ses_x').catch((error: unknown) => error);
@@ -156,9 +157,9 @@ describe('the client', () => {
   test('a prompt is sent with the bot\'s id, its text and steer delivery; resume only when given', async () => {
     const { fetch, requests } = createFetch(() => json({ data: { id: 'msg_1', sessionID: 'ses_1', type: 'user', delivery: 'steer', time: { created: 1 } } }));
     const client = new OpenCodeV2Client({ baseUrl: 'http://h', password: 'p', fetch });
-    await client.prompt('ses_1', { id: 'msg_1', text: 'hi' });
+    await client.prompt('ses_1', { id: 'msg_1', text: 'hi', clearance: await getTurnClearance() });
     assert.deepEqual(requests[0].body, { id: 'msg_1', text: 'hi', delivery: 'steer' });
-    await client.prompt('ses_1', { id: 'msg_1', text: 'note', isResumed: false });
+    await client.prompt('ses_1', { id: 'msg_1', text: 'note', clearance: null });
     assert.deepEqual(requests[1].body, { id: 'msg_1', text: 'note', delivery: 'steer', resume: false });
   });
 
@@ -205,7 +206,7 @@ describe('a connection error before any answer', () => {
   test('a GET and a POST with the bot\'s own id are tried three times in all', async () => {
     for (const call of [
       (client: OpenCodeV2Client) => client.getSession('ses_1'),
-      (client: OpenCodeV2Client) => client.prompt('ses_1', { id: 'msg_1', text: 'hi' }),
+      async (client: OpenCodeV2Client) => client.prompt('ses_1', { id: 'msg_1', text: 'hi', clearance: await getTurnClearance() }),
       (client: OpenCodeV2Client) => client.createSession({ directory: '/w', id: 'ses_1' }),
     ]) {
       const twice = createDroppingFetch(2);

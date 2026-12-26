@@ -811,10 +811,13 @@ export interface AgentRuntimeInfo {
  *
  * `isPostponed`: the backend's server is gone and the topic was told so. The compaction is kept, and its end comes as
  * `compactionRecovered` once the conversation is taken up again (only OpenCode 2 puts one off), so the bot posts nothing of it now.
+ *
+ * `signedOutProvider`: nothing was compacted, for the provider that would do it has no login (OpenCode 2). Who waits for the
+ * compaction gets the sign-in notice in place of `error`, which is for the log then.
  */
 export type CompactionResult =
   | { ok: true; preTokens: number | null; postTokens: number | null }
-  | { ok: false; error: string; isPostponed?: true };
+  | { ok: false; error: string; isPostponed?: true; signedOutProvider?: string };
 
 /**
  * @name EffortSetOutcome

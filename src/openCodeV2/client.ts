@@ -19,6 +19,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { sleep } from '../utils';
 import type { FormValue } from '../utils/openCodeFormFlow';
+import type { OpenCodeV2TurnClearance } from './turnGuard';
 
 /** A folder a session lives in, as the server returns it. */
 export interface OpenCodeV2Location {
@@ -362,12 +363,12 @@ export class OpenCodeV2Client {
   }
 
   /**
-   * @description Admit a prompt with the bot's own message id (a retry with the same id returns the same item). With
-   * `isResumed: false` it waits in the inbox and starts no turn.
+   * @description Admit a prompt with the bot's own message id (a retry with the same id returns the same item). It starts a turn only
+   * with a `clearance`; without one it waits in the inbox.
    */
-  prompt(sessionId: string, input: { id: string; text: string; delivery?: 'steer' | 'queue'; isResumed?: boolean }): Promise<OpenCodeV2InboxUser> {
+  prompt(sessionId: string, input: { id: string; text: string; delivery?: 'steer' | 'queue'; clearance: OpenCodeV2TurnClearance | null }): Promise<OpenCodeV2InboxUser> {
     return this.request<OpenCodeV2InboxUser>('POST', `/api/session/${encodeURIComponent(sessionId)}/prompt`, {
-      body: { id: input.id, text: input.text, delivery: input.delivery ?? 'steer', resume: input.isResumed },
+      body: { id: input.id, text: input.text, delivery: input.delivery ?? 'steer', resume: input.clearance === null ? false : undefined },
       isRepeatSafe: true,
     });
   }

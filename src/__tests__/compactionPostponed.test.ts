@@ -1,9 +1,14 @@
 /**
- * @description A compaction the backend put off because its server is gone (`CompactionResult.isPostponed`), through the REAL
- * compaction module on ports (`commandModuleHarness.ts`): the topic was told that the server is unavailable, and gets the
- * compaction's one reply when it is taken up again, so nothing is said of it now, whoever asked for it.
+ * @description The compactions OpenCode 2 did not make, through the REAL compaction module on ports (`commandModuleHarness.ts`).
  *
- * What the backend does: `openCodeV2CompactionAdapter.test.ts` › «a server that stays down puts the compaction off …».
+ * One put off because the server is gone (`CompactionResult.isPostponed`): the topic was told that the server is unavailable, and
+ * gets the compaction's one reply when it is taken up again, so nothing is said of it now, whoever asked for it.
+ *
+ * One refused because the account is signed out (`signedOutProvider`): the topic that was told of it gets the sign-in notice; one the
+ * bot started by itself says nothing and is due again.
+ *
+ * What the backend does: `openCodeV2CompactionAdapter.test.ts` › «a server that stays down puts the compaction off …»,
+ * `openCodeV2SignIn.test.ts` › «a signed-out account is not compacted …».
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -20,12 +25,14 @@ import { createCommandHarness, type CommandHarness } from './commandModuleHarnes
 
 const key: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '111' };
 const postponed: CompactionResult = { ok: false, error: 'the server is gone', isPostponed: true };
+const signedOut: CompactionResult = { ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' };
 const done: CompactionResult = { ok: true, preTokens: null, postTokens: null };
 
 class StubAdapter extends EventEmitter implements AgentAdapter {
   readonly name = 'stub-opencode';
   readonly label = 'Stub';
   result: CompactionResult = done;
+  compactions = 0;
 
   async startSession(): Promise<void> {}
   async resumeSession(): Promise<void> {}
@@ -34,7 +41,10 @@ class StubAdapter extends EventEmitter implements AgentAdapter {
   sendInput(): void {}
   sendSignal(): void {}
   async getSessions(): Promise<AgentSession[]> { return []; }
-  async compactContext(): Promise<CompactionResult> { return this.result; }
+  async compactContext(): Promise<CompactionResult> {
+    this.compactions += 1;
+    return this.result;
+  }
 }
 
 describe('a compaction the backend put off', () => {
@@ -42,6 +52,7 @@ describe('a compaction the backend put off', () => {
   let compaction: ReturnType<typeof createCompaction>;
   const adapter = new StubAdapter();
   const pendingQuestions = new Map<string, PendingQuestionState>();
+  const signInNotices: string[] = [];
   const getReplyTexts = () => harness.replies.map((reply) => reply.text);
 
   before(async () => {
@@ -58,6 +69,7 @@ describe('a compaction the backend put off', () => {
       setQuestionAsideAtIdle: async () => false,
       idleWindowMs: 60_000,
       checkIsLimitWaitArmed: () => false,
+      surfaceOpenCodeSignInNeeded: async (_key, provider) => { signInNotices.push(provider); },
       suspendThreadSession: async () => {},
       readSleepingContext: async () => null,
       checkIsPutToSleep: () => false,
@@ -79,6 +91,26 @@ describe('a compaction the backend put off', () => {
 
   beforeEach(() => {
     harness.replies.length = 0;
+    signInNotices.length = 0;
+  });
+
+  it('`/compact` on a signed-out account ends with the sign-in notice in place of a reason, also one taken up after a restart', async () => {
+    adapter.result = signedOut;
+    await harness.runCommand('compact');
+    assert.deepEqual(getReplyTexts(), [enDict['compact.started']]);
+    assert.deepEqual(signInNotices, ['openai']);
+    await compaction.narrateRecoveredCompaction(key, Promise.resolve(signedOut));
+    assert.equal(getReplyTexts().length, 1);
+    assert.deepEqual(signInNotices, ['openai', 'openai']);
+  });
+
+  it('one the bot starts by itself on a signed-out account says nothing', async () => {
+    adapter.result = signedOut;
+    const asked = adapter.compactions;
+    await compaction.compactAndStopForPause(key, { contextThresholdTokens: -1 });
+    assert.equal(adapter.compactions, asked + 1);
+    assert.deepEqual(getReplyTexts(), []);
+    assert.deepEqual(signInNotices, []);
   });
 
   it('`/compact` says no more than that it started', async () => {

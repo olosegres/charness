@@ -115,6 +115,8 @@ interface ThreadCompactionResult {
   error?: string;
   /** The backend put the compaction off and told the topic why: its one reply comes when it is taken up ({@link CompactionResult}). */
   isPostponed?: boolean;
+  /** Nothing was compacted, for this provider has no login ({@link CompactionResult}): who waits gets the sign-in notice. */
+  signedOutProvider?: string;
   /** The conversation ended before the compaction did: there is nothing to report, the topic may hold another conversation by now. */
   isConversationOver?: boolean;
   /**
@@ -339,6 +341,8 @@ export interface CompactionPorts
    * one transition per key, a prompt arriving meanwhile buffered and the session resumed for it.
    */
   suspendThreadSession: (key: SessionKey, options?: { isForced?: boolean }) => Promise<void>;
+  /** Post the pinned notice that an OpenCode account needs a sign-in, once per outage, for a compaction the topic was told of. */
+  surfaceOpenCodeSignInNeeded: (key: SessionKey, provider: string) => Promise<void>;
   /** Wake a SLEEPING per-turn session for its idle compaction (L-D7): a resume only; `true` when it is live. */
   resumeSleepingSessionForCompaction: (key: SessionKey) => Promise<boolean>;
   /**
@@ -391,7 +395,7 @@ export interface CompactionPorts
  * state the typing loop and the request probe read, and the `register…()` calls.
  */
 export function createCompaction(ports: CompactionPorts) {
-  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, checkIsTopicServed = () => true, suspendThreadSession, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, openCodeCompactHoldMs = defaultOpenCodeCompactHoldMs, bot, command, getState, replyToThread, editThreadMessage, editThreadMessageDetailed, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
+  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, checkIsTopicServed = () => true, suspendThreadSession, surfaceOpenCodeSignInNeeded, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, openCodeCompactHoldMs = defaultOpenCodeCompactHoldMs, bot, command, getState, replyToThread, editThreadMessage, editThreadMessageDetailed, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
 
   /**
    * @description Resolve the `/compact` route for a thread's current backend — the
@@ -535,6 +539,7 @@ export function createCompaction(ports: CompactionPorts) {
   ): Promise<ThreadCompactionResult> {
     if (!compaction.ok && compaction.isPostponed) return { ok: false, error: compaction.error, isPostponed: true };
     if (checkIsConversationOver()) return conversationOverResult;
+    if (!compaction.ok && compaction.signedOutProvider !== undefined) return { ok: false, error: compaction.error, signedOutProvider: compaction.signedOutProvider };
     if (!compaction.ok) return { ok: false, error: threadsWithStoppedCompaction.has(keyToString(key)) ? t('compact.stopped') : compaction.error };
     const adapter = getThreadAdapter(key);
     const route = getThreadCompactRoute(key);
@@ -627,6 +632,11 @@ export function createCompaction(ports: CompactionPorts) {
     }
     if (result.isPostponed) {
       console.log(`[${logTag}] ${keyToString(key)} compaction put off: ${result.error}`);
+      return;
+    }
+    if (result.signedOutProvider !== undefined) {
+      console.log(`[${logTag}] ${keyToString(key)} not compacted: ${result.error}`);
+      if (checkIsTelegramKey(key)) await surfaceOpenCodeSignInNeeded(key, result.signedOutProvider);
       return;
     }
     if (!result.ok) {

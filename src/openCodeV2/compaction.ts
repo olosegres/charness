@@ -16,6 +16,8 @@
  * A server that is gone for good puts the compaction off: it stays saved, its caller is let go without an end, and the session's
  * next resume takes it up with its full time.
  *
+ * One whose provider has no login is not asked for, and ends at once.
+ *
  * It waits while another compaction runs or is pending: an instruction reaches only the compaction it was sent with.
  */
 
@@ -46,11 +48,21 @@ export interface OpenCodeV2SavedCompaction {
   isStopAsked?: boolean;
 }
 
+/** What asking for a compaction came to. */
+export type OpenCodeV2CompactionSendAnswer = OpenCodeV2CompactAnswer | OpenCodeV2SignedOut;
+
+/** The provider that would write the summary has no login: nothing was asked for. */
+interface OpenCodeV2SignedOut {
+  kind: 'signedOut';
+  provider: string;
+}
+
 export type OpenCodeV2CompactionOutcome =
   /** `summary`: what the server holds of one whose end it was asked for, as the events may not have brought it. */
   | { kind: 'done'; summary?: string }
   | { kind: 'failed'; reason: string }
   | { kind: 'pluginMissing' }
+  | OpenCodeV2SignedOut
   | { kind: 'stopped' }
   /** The server is gone: how it ends is told once the session is taken up again. */
   | { kind: 'postponed' }
@@ -66,7 +78,7 @@ export interface OpenCodeV2CompactionView {
 
 export interface OpenCodeV2CompactionPorts {
   /** Ask for the compaction; throws when nothing is known of the call's outcome, and when no plugin answers. */
-  send(id: string, instruction: string | undefined): Promise<OpenCodeV2CompactAnswer>;
+  send(id: string, instruction: string | undefined): Promise<OpenCodeV2CompactionSendAnswer>;
   /** Throws when the server does not answer. */
   read(id: string): Promise<OpenCodeV2CompactionView>;
   save(saved: OpenCodeV2SavedCompaction | null): void;
@@ -270,7 +282,7 @@ export class OpenCodeV2Compaction {
       delete saved.isStopAsked;
       this.ports.save(saved);
     }
-    let answer: OpenCodeV2CompactAnswer;
+    let answer: OpenCodeV2CompactionSendAnswer;
     try {
       answer = await this.ports.send(id, instruction);
     } catch (error) {
@@ -297,7 +309,15 @@ export class OpenCodeV2Compaction {
         return null;
       case 'refused':
         return { kind: 'failed', reason: answer.reason };
+      case 'signedOut':
+        return this.takeSignedOut(saved, answer);
     }
+  }
+
+  /** An earlier request of the same compaction may wait at the server, where the next turn would run it. */
+  private takeSignedOut(saved: OpenCodeV2SavedCompaction, signedOut: OpenCodeV2SignedOut): OpenCodeV2CompactionOutcome {
+    this.ports.abandon(saved.id);
+    return signedOut;
   }
 
   private async handle(signal: CompactionSignal): Promise<OpenCodeV2CompactionOutcome | null> {
@@ -319,7 +339,7 @@ export class OpenCodeV2Compaction {
         if (signal.id === saved.id) this.isToSend = true;
         return null;
       case 'check':
-        return this.blockingId === null ? this.checkOwn(saved) : this.checkBlocking(this.blockingId);
+        return this.blockingId === null ? this.checkOwn(saved) : this.checkBlocking(saved, this.blockingId);
       case 'deadline': {
         const view = await this.ports.read(saved.id).catch(() => null);
         if (this.saved !== saved) return null;
@@ -380,7 +400,7 @@ export class OpenCodeV2Compaction {
     return isConfirmed ? this.askAgain(saved, 'the server stopped while it ran') : this.checkOwn(saved, true);
   }
 
-  private async checkBlocking(blockingId: string): Promise<OpenCodeV2CompactionOutcome | null> {
+  private async checkBlocking(saved: OpenCodeV2SavedCompaction, blockingId: string): Promise<OpenCodeV2CompactionOutcome | null> {
     const view = await this.readView(blockingId);
     if (!view || this.blockingId !== blockingId) return null;
     if (view.message?.status === 'running' && view.isSessionActive) return null;
@@ -389,8 +409,12 @@ export class OpenCodeV2Compaction {
       return null;
     }
     // It waits with nothing to start it: asked for again it starts, with the instruction it was given.
-    if (!view.isSessionActive) {
-      await this.ports.send(blockingId, undefined).catch((error: unknown) => console.warn(`[OpenCode 2] the compaction ${blockingId} could not be started:`, error instanceof Error ? error.message : error));
+    if (view.isSessionActive) return null;
+    try {
+      const answer = await this.ports.send(blockingId, undefined);
+      if (answer.kind === 'signedOut' && this.saved === saved) return this.takeSignedOut(saved, answer);
+    } catch (error) {
+      console.warn(`[OpenCode 2] the compaction ${blockingId} could not be started:`, error instanceof Error ? error.message : error);
     }
     return null;
   }

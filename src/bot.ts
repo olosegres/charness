@@ -8216,6 +8216,7 @@ const {
   checkIsLimitWaitArmed: (key) => getArmedApiRetry(key)?.kind === 'usageLimit',
   checkIsTopicServed,
   suspendThreadSession,
+  surfaceOpenCodeSignInNeeded,
   // L-D7: a sleeping per-turn session is woken for its idle compaction — a resume only, never a fresh start.
   resumeSleepingSessionForCompaction: async (key) => (await ensureAgentSession(key, { isResumeOnly: true })).ok && getThreadAdapter(key).checkIsActive(key),
   checkIsPutToSleep: (key) => state.getSleepNote(key) !== undefined,

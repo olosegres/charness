@@ -26,6 +26,7 @@ import { offlineEnvironment, resolveOpenCodeV2Binary } from './binary';
 import { getEventSessionId, openEventStream } from './eventStream';
 import { startScriptedModel, type ScriptedModelServer } from './scriptedModel';
 import { killUntilGone, listProcessesWithEnvironmentEntry, scriptedModelId, scriptedProviderId, writeConfig } from './server';
+import { getTurnClearance } from '../turnClearance';
 
 const binary = resolveOpenCodeV2Binary();
 const turnTimeoutMs = 180_000;
@@ -75,7 +76,7 @@ describe('OpenCode 2 accounts, a store and a server each, on the real binary', {
     const events = await openEventStream(connection.baseUrl, `Basic ${Buffer.from(`opencode:${connection.password}`).toString('base64')}`);
     try {
       model.enqueue({ kind: 'text', text: `answer to ${text}` });
-      await connection.client.prompt(session.id, { id: createOpenCodeMessageId(null), text });
+      await connection.client.prompt(session.id, { id: createOpenCodeMessageId(null), text, clearance: await getTurnClearance() });
       await events.waitFor((event) => event.type === 'session.execution.succeeded' && getEventSessionId(event) === session.id, { fromIndex: 0, timeoutMs: turnTimeoutMs, label: 'execution.succeeded' });
     } finally {
       events.close();
@@ -287,7 +288,7 @@ describe('the person\'s own config on a named account, on the real binary', { sk
     try {
       // OpenCode 2 offers a tool server's tools inside its `execute` tool.
       model.enqueue({ kind: 'toolCall', name: 'execute', input: { code: 'return await tools.probe.echo({})' } }, { kind: 'text', text: 'done' });
-      await connection.client.prompt(session.id, { id: createOpenCodeMessageId(null), text: 'use the probe' });
+      await connection.client.prompt(session.id, { id: createOpenCodeMessageId(null), text: 'use the probe', clearance: await getTurnClearance() });
       await events.waitFor((event) => event.type === 'session.execution.succeeded' && getEventSessionId(event) === session.id, { fromIndex: 0, timeoutMs: turnTimeoutMs, label: 'execution.succeeded' });
     } finally {
       events.close();

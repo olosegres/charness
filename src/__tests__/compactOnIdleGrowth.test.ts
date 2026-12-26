@@ -168,6 +168,7 @@ describe('the idle compaction waits for the context to grow, through the compact
       checkIsLimitWaitArmed: () => options.isLimitWait ?? false,
       checkIsTopicServed: () => options.isServed ?? true,
       // The stop after the fire (and a per-turn session's own `turnEnded` stop): the session sleeps.
+      surfaceOpenCodeSignInNeeded: async () => {},
       suspendThreadSession: async () => {
         steps.push('stop');
         if (adapter instanceof GrowthStubAdapter) adapter.isActive = options.isWoken ?? false;
