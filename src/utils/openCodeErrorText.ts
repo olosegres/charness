@@ -45,8 +45,11 @@ const openCodeErrorCredentialValueRe = /\bsk-[A-Za-z0-9_-]+|\bghp_[A-Za-z0-9]+|\
 /**
  * URL userinfo (`https://user:password@host`). The password half is not
  * required: a bare `https://<token>@host` is just as much a credential.
+ *
+ * Searched from the `://` on, with one look back for the scheme's last letter: a search that began with the whole scheme (`\w+:`) read
+ * the rest of a long unbroken text again from each of its letters, 2.5 s for 40 KB, and the bot waits meanwhile.
  */
-const openCodeErrorUrlUserInfoRe = /(\w+:\/\/)[^\s/@]+@/g;
+const openCodeErrorUrlUserInfoRe = /(?<=\w:\/\/)[^\s/@]+@/g;
 
 /** @description Redact the credentials a string is known to carry (see the rules above): an error, a tool's command. */
 export function redactOpenCodeCredentials(message: string): string {
@@ -54,7 +57,7 @@ export function redactOpenCodeCredentials(message: string): string {
     .replace(openCodeErrorSecretAssignmentRe, `$1$2${openCodeErrorRedactedMarker}`)
     .replace(openCodeErrorAuthSchemeRe, `$1 ${openCodeErrorRedactedMarker}`)
     .replace(openCodeErrorCredentialValueRe, openCodeErrorRedactedMarker)
-    .replace(openCodeErrorUrlUserInfoRe, `$1${openCodeErrorRedactedMarker}@`);
+    .replace(openCodeErrorUrlUserInfoRe, `${openCodeErrorRedactedMarker}@`);
 }
 
 /**
