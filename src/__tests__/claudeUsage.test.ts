@@ -24,7 +24,6 @@ import {
   claudeResumeWarmWindowMs,
   describeClaudeChainExclusions,
   describeClaudeLaunchOutcome,
-  describeClaudeProfileLaunch,
   describeClaudeResumeHandOver,
   fetchClaudeUsage,
   getClaudeProfileRecordsFromState,
@@ -48,6 +47,7 @@ import {
   type ClaudeProfileUsageView,
   type ClaudeUsageSnapshot,
 } from '../utils/claudeUsage';
+import { describeClaudeProfileLaunch } from '../utils/claudeProfilesAnswer';
 
 const measuredResponse = {
   five_hour: { utilization: 81.0, resets_at: '2026-10-12T13:00:00.132600+00:00' },

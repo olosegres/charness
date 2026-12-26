@@ -1115,14 +1115,6 @@ export function formatClaudeUnsetEnv({ claudeUnsetEnv }: Pick<ClaudeProfilesRepo
 /** The words for an account the asking agent's workers could not sign in on ({@link ClaudeProfileReportEntry.isSignInOutOfReach}). */
 export const claudeSignInOutOfReachWords = 'signs in only through the machine\'s environment, which your workers do not get';
 
-/** How to start a process on the account `name`, the picked one: what it leaves out of its environment and its `CLAUDE_CONFIG_DIR`; for the default profile the first alone, or «set nothing». */
-export function describeClaudeProfileLaunch(report: Pick<ClaudeProfilesReport, 'profiles' | 'claudeUnsetEnv'>, name: string): string {
-  const configDir = report.profiles.find((profile) => profile.name === name)?.configDir ?? null;
-  const unsetEnv = formatClaudeUnsetEnv(report);
-  if (configDir !== null) return `${unsetEnv === null ? '' : `${unsetEnv} `}CLAUDE_CONFIG_DIR=${configDir}`;
-  return unsetEnv === null ? 'default profile, set no CLAUDE_CONFIG_DIR' : `default profile, start it with ${unsetEnv}`;
-}
-
 /**
  * @description The hand-over in words, for the first line of the `claude_profiles` answer and the CLI: why the old worker is not resumed
  * on another account, that the NEW worker is asked for again (its own ask names its account and reserves its place: this answer reserved

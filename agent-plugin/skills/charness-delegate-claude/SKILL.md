@@ -57,7 +57,7 @@ echo $! > "<run-dir>/pid"
 printf '%s\n' "<uuid>" > "<run-dir>/session"
 ```
 
-- `<account>` is unquoted, as the first line gives it; it names no variable → leave it out. No `--settings` line in the answer →
+- `<account>` goes in as the first line gives it, no quotes added or taken away; it names no variable → leave it out. No `--settings` line in the answer →
   leave out the flag. `CHARNESS_CONVERSATION_ID` is the answer's `workerEnvironment`: it
   counts the worker as this conversation's (leave it out when the answer carries none).
 - `setsid nohup` detaches the worker from your process, so the bot stopping your idle process never ends it.

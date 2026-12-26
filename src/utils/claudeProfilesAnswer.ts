@@ -18,7 +18,6 @@ import {
   claudeUsageNoWindowStep,
   describeClaudeChainExclusions,
   describeClaudeLaunchOutcome,
-  describeClaudeProfileLaunch,
   formatClaudeUnsetEnv,
   describeClaudeResumeHandOver,
   formatClaudeUsageBucket,
@@ -29,6 +28,7 @@ import {
   type ClaudeUsageBucket,
   type ClaudeUsageBucketKind,
 } from './claudeUsage';
+import { quoteShellWord } from '../remoteRun/ssh';
 import type { OpenCodeWorkerAccount } from './openCodeProfiles';
 import { chatGptProviderId } from './openCodeUsage';
 import { shellSingleQuote } from './tmuxExec';
@@ -36,6 +36,17 @@ import { describeWorkerRoleVerdict } from './workerRoles';
 import { parseOpenCodeModelLabel } from './fallbackChain';
 
 // ── the verdict ──
+
+/**
+ * How to start a process on the account `name`, the picked one: what it leaves out of its environment and its `CLAUDE_CONFIG_DIR`, to be
+ * pasted as it is (a folder with a space in its path is quoted); for the default profile the first alone, or «set nothing».
+ */
+export function describeClaudeProfileLaunch(report: Pick<ClaudeProfilesReport, 'profiles' | 'claudeUnsetEnv'>, name: string): string {
+  const configDir = report.profiles.find((profile) => profile.name === name)?.configDir ?? null;
+  const unsetEnv = formatClaudeUnsetEnv(report);
+  if (configDir !== null) return `${unsetEnv === null ? '' : `${unsetEnv} `}CLAUDE_CONFIG_DIR=${quoteShellWord(configDir)}`;
+  return unsetEnv === null ? 'default profile, set no CLAUDE_CONFIG_DIR' : `default profile, start it with ${unsetEnv}`;
+}
 
 /** The account part of the first line: the pick with how to launch it and why, a hand-over, or that nothing is usable and when something is. */
 function buildClaudeAccountVerdict(report: ClaudeProfilesReport, currentProfile: string | null): string {
