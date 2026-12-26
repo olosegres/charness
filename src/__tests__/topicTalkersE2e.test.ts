@@ -32,6 +32,8 @@
  *   → the operator says one by voice, the first in that topic, whose name is a `$(…)`: the shell gets the words alone — none of the
  *     bot's context lines runs, the name neither — and they stand in no log; a file's caption is typed and its path told; `/schedule`
  *     finds no agent there
+ *   → the operator forwards a captioned photo and a voice message there: neither is run, the topic says so and where the photo is; a
+ *     forwarded text runs; a text that begins with a dash and ends with a semicolon is read by the shell as typed
  *   → a talker who leaves the group is dropped from every list and ignored from then on.
  *
  * The second half is `/access`, which makes the lists (the first half only seeds them): in the «api» topic an admin adds a person
@@ -128,7 +130,7 @@ const attachmentFileBytes = 1024;
 const replyTimeoutMs = 20 * 1000;
 
 /** What the fake speech engine «recognises», in the order the flow sends its voice notes. */
-const spokenTranscripts = ['Please summarise the readme', 'claude', 'a member speaks while the reminder step waits', 'hunter3 as a password'];
+const spokenTranscripts = ['Please summarise the readme', 'claude', 'a member speaks while the reminder step waits', 'hunter3 as a password', 'touch forwarded-voice-wrote-this'];
 
 const adminOnlyCommandRefusal = 'Only group admins can use this command.';
 const adminOnlyButtonToast = 'Only group admins can do this.';
@@ -649,6 +651,28 @@ describe('topic talkers end to end: built charness, fake Bot API, fake speech en
     assert.deepEqual(fs.readdirSync(shellDir).sort(), ['caption-wrote-this', 'operator-wrote-this', 'the-end']);
     assert.deepEqual(listBotTextsAfter(shellTopic(), askedAt).filter((text) => /command not found|syntax error|thread context/.test(text)), []);
     assert.ok(!getCharness().output.includes(said) && !readLogs().includes(said), 'a password that is said stands nowhere either');
+  });
+
+  it('the caption and the voice message the operator forwards are not run and the topic says so, a forwarded text is, and a dash or a semicolon arrives as typed (TGC-167)', async () => {
+    const shellDir = path.join(getLayout().workRoot, shellFolder);
+    const forwardedFrom = { forwardOrigin: { type: 'channel' as const, chat: { id: -1005550000002, type: 'channel' as const, title: 'Ops Alerts' }, message_id: 11, date: 1_800_000_000 } };
+    const notRun = enDict['terminal.forwardedNotRun'];
+    const captionedAt = fakeTelegram.pushOperatorFile(shellThreadId, 'photo', talkerFileId, { ...forwardedFrom, caption: 'touch forwarded-caption-wrote-this' });
+    const savedNotice = await waitForBotText(shellTopic(), captionedAt, notRun);
+    assert.ok(savedNotice.text.startsWith('📎 Saved:'), `the forwarded file is saved all the same: ${savedNotice.text}`);
+    const spokenAt = fakeTelegram.pushOperatorVoice(shellThreadId, voiceFileId, voiceDurationSeconds, forwardedFrom);
+    await waitForBotText(shellTopic(), spokenAt, notRun);
+    fakeTelegram.pushOperatorMessage(shellThreadId, 'touch forwarded-text-wrote-this', forwardedFrom);
+    await getCharness().waitFor('the forwarded text to run in the shell', replyTimeoutMs, () => fs.existsSync(path.join(shellDir, 'forwarded-text-wrote-this')));
+
+    const typedText = '- fix the login;';
+    const askedAt = fakeTelegram.pushOperatorMessage(shellThreadId, 'printf "Type it: "; read -r typed; printf %s "$typed" > typed-text');
+    await waitForBotText(shellTopic(), askedAt, 'Type it:');
+    fakeTelegram.pushOperatorMessage(shellThreadId, typedText);
+    await getCharness().waitFor('the shell to have read it', replyTimeoutMs, () => fs.existsSync(path.join(shellDir, 'typed-text')));
+    // `>` makes the file before `printf` fills it.
+    await getCharness().waitFor(`the text as typed, «${typedText}»`, replyTimeoutMs, () => fs.readFileSync(path.join(shellDir, 'typed-text'), 'utf-8') === typedText);
+    assert.deepEqual(fs.readdirSync(shellDir).filter((name) => name.startsWith('forwarded-')), ['forwarded-text-wrote-this']);
   });
 
   it('/access in a topic whose only talkers come from General: an empty list, General\'s talkers in one read-only line, Add', async () => {
