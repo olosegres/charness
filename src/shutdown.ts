@@ -35,6 +35,8 @@
  * worker keeps it running for the next worker to adopt).
  */
 
+import type { ShutdownDrainVerdict } from './rateLimiter';
+
 /**
  * @description Upper bound (ms) on the whole graceful-shutdown sequence — the
  * watchdog forces `releaseLock(); exit(0)` when it elapses first. Raised from
@@ -52,6 +54,25 @@ export const DEFAULT_WATCHDOG_MS = 10000;
  * the whole window.
  */
 export const watchdogSaveMaxMs = 1000;
+
+/** @description The most a stop waits for the lines that began to go out late in it ({@link waitAndSaveLastSends}). */
+export const lastSendsWaitMaxMs = 1000;
+
+/** So long before the end of that wait what became of the lines is saved: a fired watchdog leaves no time behind it. */
+const lastSaveReserveMs = 200;
+
+/**
+ * @description Wait for the last sends of a stop (`drain`, up to {@link lastSendsWaitMaxMs}) and save what became of them. One that hangs all
+ * the time does not cost the save of the others: a person whose line landed would be asked again by the next bot (TGC-155).
+ */
+export async function waitAndSaveLastSends({ drain, save }: { drain: (maxWaitMs: number) => Promise<ShutdownDrainVerdict>; save: () => Promise<void> }): Promise<ShutdownDrainVerdict> {
+  const verdict = await drain(lastSendsWaitMaxMs - lastSaveReserveMs);
+  await save();
+  if (verdict === 'drained') return verdict;
+  const lateVerdict = await drain(lastSaveReserveMs);
+  await save();
+  return lateVerdict;
+}
 
 /** @description The longest a stop of the bot takes, lock and ports held: the next process waits it out. */
 export const longestShutdownMs = DEFAULT_WATCHDOG_MS + watchdogSaveMaxMs;
@@ -109,7 +130,8 @@ export interface ShutdownDeps {
   /**
    * Optional: let the messages that began to go out after {@link finalizePendingOutput} land, whether or not anybody was left for
    * {@link tellLostInput}: a voice note that fails late in the stop is on no list any more, so its line is all its sender hears. Runs last
-   * of all that talks to Telegram; when the watchdog fires ahead of it, beside the save it still makes. MUST self-bound; the outer
+   * of all that talks to Telegram; when the watchdog fires ahead of it, beside the save it still makes. MUST self-bound
+   * ({@link waitAndSaveLastSends}); the outer
    * watchdog is the backstop.
    */
   waitForLastSends?: () => Promise<void>;

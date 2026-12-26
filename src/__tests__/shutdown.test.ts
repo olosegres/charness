@@ -26,8 +26,8 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
-import { drainPendingSends, enqueueSend } from '../rateLimiter';
-import { gracefulShutdown, type ShutdownDeps } from '../shutdown';
+import { __setGlobalPacerForTest, drainPendingSends, enqueueSend, GlobalSendPacer } from '../rateLimiter';
+import { gracefulShutdown, waitAndSaveLastSends, type ShutdownDeps } from '../shutdown';
 import { createArrivingInputs } from '../utils/arrivingInputs';
 
 /**
@@ -653,4 +653,25 @@ test('the watchdog fires during the wait for the last sends: it waits on with it
   };
   await returns(gracefulShutdown(deps), heldSends.release);
   assert.deepEqual(events, ['cleanupTimers', 'bot.stop(SIGTERM)', 'state.flush:start', 'state.flush:resolved', 'waitForLastSends', 'sent', 'releaseLock', 'exit(0)']);
+});
+
+test('the watchdog fires and one message gets no answer for the whole time that is left: what became of the others is saved before the process ends (TGC-155)', async () => {
+  const held = createHeldStep();
+  const hungSend = createHeldStep();
+  // As in a stop, no send waits for the one before it.
+  __setGlobalPacerForTest(new GlobalSendPacer(1));
+  // A save takes a moment.
+  const { deps, events } = makeDeps({ watchdogMs: 40, flushDelayMs: 50, finalizePendingOutput: () => held.wait() });
+  const landedSend = enqueueSend(makeTelegramKey(-1001111111111, 8), async () => { events.push('a line landed'); });
+  const hung = enqueueSend(makeTelegramKey(-1001111111111, 9), () => hungSend.wait());
+  // As the bot does (pinned in `waitingInputs.test.ts`).
+  deps.waitForLastSends = async () => { await waitAndSaveLastSends({ drain: drainPendingSends, save: deps.state.flush }); };
+  const releaseHeldSteps = (): void => { held.release(); hungSend.release(); };
+  try {
+    await returns(gracefulShutdown(deps), releaseHeldSteps);
+    assert.deepEqual(events, ['cleanupTimers', 'a line landed', 'state.flush:start', 'state.flush:resolved', 'releaseLock', 'exit(0)']);
+  } finally {
+    releaseHeldSteps();
+    await Promise.all([landedSend, hung]);
+  }
 });

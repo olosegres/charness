@@ -154,7 +154,7 @@ import {
 import { getStateStore, KeyLock, resolveDataDir, type BindingData, type ParkedSession, type StateStore } from './state';
 import { appendDiagLog } from './diagLog';
 import { releaseLock } from './instanceLock';
-import { gracefulShutdown } from './shutdown';
+import { gracefulShutdown, lastSendsWaitMaxMs, waitAndSaveLastSends } from './shutdown';
 import {
   createUpdateDispatcher,
   installUpdateDispatcher,
@@ -15948,18 +15948,14 @@ async function tellInputsLostByStop(): Promise<void> {
   await state.flush();
 }
 
-/** The most a stop waits for the lines that began to go out late in it ({@link waitForLastSendsOnShutdown}). */
-const lastSendsWaitMaxMs = 1000;
-
 /**
  * @description Let the messages still going out land before the process ends: whoever says late in a stop that a message is not taken has
  * claimed it ({@link arrivingInputs}), so neither {@link tellInputsLostByStop} nor the next bot tells its sender.
  */
 async function waitForLastSendsOnShutdown(): Promise<void> {
-  const verdict = await drainPendingSends(lastSendsWaitMaxMs);
+  // Saved are the ids of these messages, and the lost inputs without those whose line was answered only now.
+  const verdict = await waitAndSaveLastSends({ drain: drainPendingSends, save: () => state.flush() });
   if (verdict === 'timeout') console.warn(`[shutdown] some of the last messages got no answer from Telegram within ${lastSendsWaitMaxMs} ms`);
-  // With the ids of these messages, and without the lost inputs whose line was answered only now.
-  await state.flush();
 }
 
 /** The gate's answer per album ({@link checkFileIntakeGatePassed}), given by its first item. */

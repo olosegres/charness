@@ -21,14 +21,13 @@ import { addPendingOutput, addWholeOutput, getNewestPendingSeq, getOutputFlushPl
 import { sendOutputChunks, type OutputMessageCursor, type ThreadEditOutcome, type ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
 import { __setGlobalPacerForTest, checkIsSendNotStartedError, checkIsSendOutcomeUnknownError, drainPendingSends, enqueueSend, enterShutdownDrain, GlobalSendPacer, globalSendIntervalMs } from '../rateLimiter';
 import type { SessionKey } from '../sessionKey';
-import { gracefulShutdown } from '../shutdown';
+import { gracefulShutdown, lastSendsWaitMaxMs, waitAndSaveLastSends } from '../shutdown';
 import { createGroupOutputBacklog, drainGroupOutput, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
 import { countLandedText, createShownAnswers, missedTextsMax, noteConversationFollowed, type AgentTextPosition, type SavedShownAnswer } from '../utils/shownAnswers';
 import { botSource, getFunctionBody } from './botSource';
 
-/** As in the bot: the output step of a stop, and the wait for the last sends at its end. */
+/** As in the bot: the output step of a stop. */
 const outputStepMs = 7000;
-const lastSendsWaitMs = 1000;
 const tickMs = 50;
 /** As in the bot: text that may still grow, and what failed for now, waits this long. */
 const debounceMs = 3000;
@@ -254,7 +253,7 @@ async function stopInTheMiddle({ backend, chat, confirmMs, isSlowInBurst, texts,
       })();
       await Promise.race([flushWork, new Promise((resolve) => setTimeout(resolve, outputStepMs))]);
     },
-    waitForLastSends: async () => { await drainPendingSends(lastSendsWaitMs); },
+    waitForLastSends: async () => { await waitAndSaveLastSends({ drain: drainPendingSends, save: async () => {} }); },
     releaseLock: () => { left = shownAnswers.noteGone().map(({ length }) => `${length} characters`); },
     exit: () => {
       isProcessOver = true;
@@ -339,7 +338,7 @@ describe('a stop while Telegram confirms messages late', () => {
       }
       const tooLate = await stopInTheMiddle({ backend: 'Claude', chat, confirmMs: [1900, 20_000], texts: pieces });
       assert.deepEqual(tooLate.shown, [...pieces.slice(0, 2), ...pieces.slice(1)]);
-      assert.ok(tooLate.stopMs <= outputStepMs + lastSendsWaitMs + tickMs, `the stop takes no longer for it: ${tooLate.stopMs} ms`);
+      assert.ok(tooLate.stopMs <= outputStepMs + lastSendsWaitMaxMs + tickMs, `the stop takes no longer for it: ${tooLate.stopMs} ms`);
     });
   }
 
@@ -515,6 +514,5 @@ describe('the bot\'s half', () => {
   it('the output step waits its whole time for what is on its way, and the times are the ones used above', () => {
     assert.match(getFunctionBody('finalizePendingOutputOnShutdown'), /const drainDeadlineMs = Date\.now\(\) \+ shutdownOutputFlushMaxMs;/);
     assert.match(botSource, /const shutdownOutputFlushMaxMs = shutdownDrainMaxMs \+ 1000;/);
-    assert.match(botSource, /const lastSendsWaitMaxMs = 1000;/);
   });
 });
