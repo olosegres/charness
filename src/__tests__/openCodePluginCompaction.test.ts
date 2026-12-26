@@ -34,6 +34,8 @@ interface FakeServer {
   parents: Map<string, string>;
   /** The session each fork was made from. */
   forkSources: Map<string, string>;
+  /** Sessions that are not in this store any more. */
+  goneSessions: Set<string>;
   /** What pays for each provider's calls; `null` makes asking fail. */
   logins: Map<string, string> | null;
   /** The models of the sessions that have one of their own. */
@@ -51,6 +53,7 @@ function createFakeServer(): FakeServer {
     messages: [],
     parents: new Map(),
     forkSources: new Map(),
+    goneSessions: new Set(),
     logins: new Map(),
     models: new Map(),
     compaction: {},
@@ -70,6 +73,7 @@ function createFakeServer(): FakeServer {
       session: {
         get: async ({ sessionID }) => {
           if (server.sessionError) throw server.sessionError;
+          if (server.goneSessions.has(sessionID)) throw new Error(`Session not found: ${sessionID}`);
           const forkSource = server.forkSources.get(sessionID);
           return { id: sessionID, ...(forkSource === undefined ? {} : { fork: { sessionID: forkSource } }), parentID: server.parents.get(sessionID), model: server.models.get(sessionID), location: { directory: folder } };
         },
@@ -536,9 +540,13 @@ describe('the answers a former login paid for', () => {
     return event.messages;
   }
 
+  /** A conversation that begins on this login. */
+  const begin = (server: FakeServer, sessionID: string) => send(server, sessionID, []);
+
   test('go out without what only that login can use, from then on; the next login keeps its own', async () => {
     const server = createFakeServer();
     server.logins?.set('openai', 'crd_first');
+    await begin(server, 'ses_1');
     assert.deepEqual(await send(server, 'ses_1', ['msg_1']), createAnswer('msg_1'));
     server.logins?.set('openai', 'crd_second');
     assert.deepEqual(await send(server, 'ses_1', ['msg_1', 'msg_2']), [...bareAnswer('msg_1'), ...bareAnswer('msg_2')]);
@@ -563,7 +571,7 @@ describe('the answers a former login paid for', () => {
   test('a turn on another provider in between is no other login, and hides none', async () => {
     const server = createFakeServer();
     server.logins?.set('openai', 'crd_first').set('anthropic', 'crd_other');
-    await send(server, 'ses_1', ['msg_1']);
+    await begin(server, 'ses_1');
     await send(server, 'ses_1', ['msg_1'], { providerID: 'anthropic', id: 'other' });
     assert.deepEqual(await send(server, 'ses_1', ['msg_1', 'msg_2']), [...createAnswer('msg_1'), ...createAnswer('msg_2')]);
     await send(server, 'ses_1', ['msg_1', 'msg_2'], { providerID: 'anthropic', id: 'other' });
@@ -573,19 +581,32 @@ describe('the answers a former login paid for', () => {
 
   test('a fork that was not asked before goes by its source, whose own answers have other ids', async () => {
     const server = createFakeServer();
-    server.forkSources.set('ses_fork', 'ses_1').set('ses_late_fork', 'ses_1');
+    server.forkSources.set('ses_early_fork', 'ses_1').set('ses_fork', 'ses_1').set('ses_late_fork', 'ses_1');
     server.logins?.set('openai', 'crd_first');
-    await send(server, 'ses_1', ['msg_1']);
+    await begin(server, 'ses_1');
+    assert.deepEqual(await send(server, 'ses_early_fork', ['msg_e1']), createAnswer('msg_e1'), 'the login is the one of its source');
     server.logins?.set('openai', 'crd_second');
     assert.deepEqual(await send(server, 'ses_fork', ['msg_f1']), bareAnswer('msg_f1'), 'the source was not asked on the new login yet');
     await send(server, 'ses_1', ['msg_1']);
     assert.deepEqual(await send(server, 'ses_late_fork', ['msg_l1']), bareAnswer('msg_l1'), 'the source was');
   });
 
+  test('with nothing known of who asked, a fork whose source is gone among them, all answers up to now count as a former login\'s; the ones that follow do not', async () => {
+    const server = createFakeServer();
+    server.forkSources.set('ses_fork', 'ses_gone').set('ses_fork_of_fork', 'ses_unasked_fork').set('ses_unasked_fork', 'ses_1');
+    server.goneSessions.add('ses_gone');
+    server.logins?.set('openai', 'crd_first');
+    await begin(server, 'ses_1');
+    for (const sessionID of ['ses_fork', 'ses_fork_of_fork', 'ses_of_before']) {
+      assert.deepEqual(await send(server, sessionID, ['msg_1']), bareAnswer('msg_1'), sessionID);
+      assert.deepEqual(await send(server, sessionID, ['msg_1', 'msg_2']), [...bareAnswer('msg_1'), ...createAnswer('msg_2')], sessionID);
+    }
+  });
+
   test('a login that cannot be read changes nothing in the request', async () => {
     const server = createFakeServer();
     server.logins?.set('openai', 'crd_first');
-    await send(server, 'ses_1', ['msg_1']);
+    await begin(server, 'ses_1');
     server.logins = null;
     assert.deepEqual(await send(server, 'ses_1', ['msg_1']), createAnswer('msg_1'));
   });

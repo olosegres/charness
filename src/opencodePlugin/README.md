@@ -114,6 +114,8 @@ message and compaction of the conversation failed after another person had signe
   with its readable text and the name of the field its provider sends it in, the rest without the ids of the provider's items. The stored history stays as it is.
 - A renewed token keeps its id. A new sign-in of the same person has a new one: the thoughts so far are left out then too.
 - A fork has new ids for its answers: until it was asked itself, it goes by the record of its source.
+- No record of either (the source went to another account or was deleted, a fork of a fork nobody asked): all answers up to now count as
+  a former login's. They lose their thoughts once; sent as they are, they could be refused at every message.
 - Not mended: a compaction the provider made itself (`compaction: native` in the operator's own config), whose encrypted item stands
   for the history before it.
 

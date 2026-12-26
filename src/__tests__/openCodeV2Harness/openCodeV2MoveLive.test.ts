@@ -494,6 +494,34 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     assert.ok(inFork.includes('ANSWER-PERSON-2') && !inFork.includes(formerThought), 'the fork of before goes on too');
   });
 
+  test('a fork whose source went to another account before the fork was asked: it goes on, also after another person signs in', async () => {
+    const [key, otherKey] = [createKey('64'), createKey('65')];
+    const adapter = getAdapter(sharedStoreName);
+    const [formerThought, ownThought] = ['ENCRYPTED-BEFORE-THE-FORK', 'ENCRYPTED-IN-THE-FORK'];
+    const signIn = async (accountKey: string) => assert.deepEqual(await adapter.connectProvider(key, providerId, accountKey), { kind: 'connected' });
+    await signIn(getAccountKey(sharedStoreName));
+    const sourceId = await start(sharedStoreName, key);
+    await ask(sharedStoreName, key, 'SOURCE-1', { kind: 'text', text: 'ANSWER-SOURCE-1', reasoning: 'A-SUMMARY', encryptedReasoning: formerThought });
+    const forkId = await adapter.forkSession(key);
+    assert.ok(forkId);
+    usedKeys.add(otherKey);
+    await getAdapter(defaultOpenCodeV2StoreName).resumeSession(otherKey, project, sourceId);
+    const inFork = await ask(sharedStoreName, key, 'FORK-1', { kind: 'text', text: 'ANSWER-FORK-1', reasoning: 'A-SUMMARY', encryptedReasoning: ownThought });
+    assert.ok(getInput(inFork).includes('ANSWER-SOURCE-1'), 'the words of the source');
+    assert.ok(getInput(await ask(sharedStoreName, key, 'FORK-2', { kind: 'text', text: 'ANSWER-FORK-2' })).includes(ownThought), 'its own thoughts it gets back');
+
+    await signIn('sk-made-up-key-of-a-third-person');
+    const from = getPrimaryRequests().length;
+    for (const text of ['FORK-3', 'FORK-4']) {
+      model.enqueue({ kind: 'text', text: `ANSWER-${text}` });
+      adapter.sendInput(key, text);
+      await waitUntil(() => outputs.some((output) => output.text.includes(`ANSWER-${text}`)) && !adapter.checkIsWorking(key), `«${text}» is answered`);
+    }
+    const requests = getPrimaryRequests().slice(from).map(getInput);
+    assert.equal(requests.length, 2);
+    for (const input of requests) assert.ok(input.includes('ANSWER-FORK-1') && !input.includes(formerThought) && !input.includes(ownThought), input);
+  });
+
   test('/esc leaves a background command running; /quit ends it, and nothing asks the model afterwards', async () => {
     const key = createKey('63');
     await start('work', key);

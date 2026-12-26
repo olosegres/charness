@@ -33,9 +33,6 @@ export function getLastingFields<TValue>(partType: unknown, fields: { [field: st
   return kept.length === 0 ? null : Object.fromEntries(kept);
 }
 
-/** How far back the forks a conversation came from are asked for their login. */
-const maxForkSources = 8;
-
 interface LoginRecord {
   /** The login the conversation last asked each provider with. */
   logins: { [providerId: string]: string };
@@ -55,16 +52,15 @@ function readRecord(value: JsonValue | undefined): LoginRecord | null {
 
 const listAnswerIds = (messages: readonly RequestMessage[]): string[] => messages.flatMap(({ role, id }) => (role === 'assistant' && id !== undefined ? [id] : []));
 
-/** The record of the conversation this one was forked from, or of an earlier one: a fork's answers have new ids, so all or none of them count. */
-async function findSourceRecord(context: PluginContext, sessionId: string, answerIds: string[]): Promise<LoginRecord> {
-  let session = await context.session.get({ sessionID: sessionId });
-  for (let depth = 0; session.fork !== undefined && depth < maxForkSources; depth += 1) {
-    const stored = await context.storage.get(getLoginKey(session.fork.sessionID));
-    const record = readRecord(stored);
-    if (record) return { logins: record.logins, formerIds: record.formerIds.length > 0 ? answerIds : [] };
-    session = await context.session.get({ sessionID: session.fork.sessionID });
-  }
-  return { logins: {}, formerIds: [] };
+/**
+ * What is known of a conversation that was not asked here yet: for a fork, whose answers have new ids, all or none of them count, as in
+ * its source. With nothing known all of them do: that costs a fork whose source is gone its thoughts so far, and is never refused.
+ */
+async function createRecord(context: PluginContext, sessionId: string, answerIds: string[]): Promise<LoginRecord> {
+  const { fork } = await context.session.get({ sessionID: sessionId });
+  const stored = fork === undefined ? undefined : await context.storage.get(getLoginKey(fork.sessionID));
+  const source = readRecord(stored);
+  return { logins: source?.logins ?? {}, formerIds: source?.formerIds.length === 0 ? [] : answerIds };
 }
 
 /** The answers of the request that a former login paid for; what the conversation asks with now is noted. */
@@ -74,7 +70,7 @@ async function updateFormerIds(context: PluginContext, { sessionID, model, messa
   const answerIds = listAnswerIds(messages);
   const stored = await context.storage.get(getLoginKey(sessionID));
   const own = readRecord(stored);
-  const record = own ?? await findSourceRecord(context, sessionID, answerIds);
+  const record = own ?? await createRecord(context, sessionID, answerIds);
   const lastLogin = record.logins[model.providerID];
   const isAnother = lastLogin !== undefined && lastLogin !== login;
   const formerIds = isAnother ? answerIds : record.formerIds;
