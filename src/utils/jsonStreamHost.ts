@@ -620,14 +620,14 @@ export function decodeStdoutTailChunk(state: StdoutTailState, chunk: Buffer): st
 }
 
 /**
- * @description The byte offset up to which every COMPLETE line has been
- * processed — the value persisted across bot restarts. `pendingLineText` is the
- * line reader's buffered partial line (`ClaudeStreamLineReader.pending`): those
- * bytes were consumed but not yet processed, so the persisted offset excludes
- * them and a restarted tail re-reads exactly the unprocessed remainder.
+ * @description The byte offset up to which every line has been processed — the
+ * value persisted across bot restarts. `pendingByteCount` is what the line
+ * reader still holds (`ClaudeStreamLineReader.pendingByteCount`): those bytes
+ * were consumed but not yet processed, so the persisted offset excludes them
+ * and a restarted tail re-reads exactly the unprocessed remainder.
  */
-export function getStdoutLineBoundaryOffset(state: StdoutTailState, pendingLineText: string): number {
-  return state.consumedBytes - state.decoderRetainedBytes - Buffer.byteLength(pendingLineText, 'utf8');
+export function getStdoutLineBoundaryOffset(state: StdoutTailState, pendingByteCount: number): number {
+  return state.consumedBytes - state.decoderRetainedBytes - pendingByteCount;
 }
 
 /**

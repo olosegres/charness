@@ -94,6 +94,8 @@ export interface AnsweredPhraseFilter<K> {
   settle: (key: K) => void;
   /** A graceful shutdown: every held text of every conversation is settled now, so it joins the shutdown's final send attempt. */
   settleAll: () => void;
+  /** The text of the conversation that is held: the agent's backend gave it out, and it is not on its way to the topic yet. */
+  getHeldText: (key: K) => string | null;
 }
 
 interface HeldText<K> {
@@ -181,5 +183,5 @@ export function createAnsweredPhraseFilter<K>(ports: AnsweredPhraseFilterPorts<K
     midTextKeyIds.clear();
   }
 
-  return { accept, settle, settleAll };
+  return { accept, settle, settleAll, getHeldText: (key) => heldTexts.get(ports.getKeyId(key))?.text ?? null };
 }

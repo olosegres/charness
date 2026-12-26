@@ -78,7 +78,7 @@ per-backend controls are optional methods the bot checks before calling.
 - **Restart-safe.** State lives in `state.json` (+ per-thread JSON in `DATA_DIR`). A bot restart — hot mode
   restarts on every code change — must not kill agents: tmux sessions and the json-stream process are
   EXTERNAL and re-adopted at boot (json-stream replays the downtime tail from a persisted offset, and shows first the
-  text the bot before had read but could not send, `utils/shownAnswers.ts`; a json-stream
+  text the bot before had read but could not send — saved in one write with that offset: apart, a kill between the two told it twice or never —, `utils/shownAnswers.ts`; a json-stream
   process that is gone is NOT re-spawned — the conversation sleeps and its next trigger resumes it; an adopted
   process with a stale bot-MCP tool list is NOT stopped early: it follows the idle lifecycle — compaction at the idle
   mark, then the stop — and resumes with the current tools); OpenCode

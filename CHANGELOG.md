@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**The end of Claude's answer is no longer lost when the bot is killed.** When the bot crashed or was killed while Telegram was asking it to slow down, the parts of the answer that still waited were gone for good; a part you had already seen could also come a second time. Now they are kept from the moment the bot reads them and shown first after the restart, in order; only a message Telegram had not confirmed yet when the bot went down can come twice.
+
 **A very long Claude conversation again gets its reminder of what was said last after a bot restart.** Once a conversation's file had grown past half a gigabyte the bot could not read it at all: no reminder at any restart, no last messages when you resumed it, no summary for the agent that took over from it, and it was missing from `/sessions`. Now the bot reads only as much of the file as it needs, from its end, so all of these work at any size, and waking up a long conversation is quicker.
 
 **The key of an account you signed out of or removed no longer stays on the disk in a forgotten copy.** When the bot was killed while it saved an API key, a server's password or its own settings, the half-finished copy stayed in the account's folder for good, and signing out did not touch it. Now the bot removes such copies when it starts, also those older versions left: from the folders of the Claude and OpenCode accounts, from its config folder, from the folder of the paired machines and, for its own one file there, from `~/.claude`.

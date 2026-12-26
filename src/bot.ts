@@ -46,7 +46,7 @@ import {
 import { ClaudeJsonStreamAdapter } from './adapters/claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, checkIsJsonStreamBackend, openCodeAdapterName, terminalAdapterName } from './adapters/adapterNames';
 import { checkShouldPostReattachRecap, formatReattachRecap } from './resumeContext';
-import type { AgentAdapter, AgentSession, DisplayVerbosityMode, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent, TurnModelAnswer } from './types';
+import type { AgentAdapter, AgentSession, DisplayVerbosityMode, JsonStreamTailOffset, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent, TurnModelAnswer } from './types';
 import { checkIsMidTurnAnswerWatched, midTurnAnswerReminderPrompt } from './utils/midTurnAnswerWatch';
 import type { PlatformId, SessionKey } from './sessionKey';
 import { createOutputTransport } from './connectors/telegram/output/createOutputTransport';
@@ -2214,7 +2214,25 @@ const shownAnswers = createShownAnswers<SessionKey>({
   getKeyId: keyToString,
   load: (key) => loadShownAnswer(key, shownAnswerVersions),
   save: (key, saved) => saveShownAnswer(key, saved, { ...shownAnswerVersions, lastRun: state.getLastRunVersion()?.version }),
+  getHeldText: (key) => answeredPhraseFilter.getHeldText(key),
 });
+
+/**
+ * @description Save how far the log of the conversation's Claude process is read. In a Telegram topic also with the words that still wait
+ * to be sent, in one write: `state.json` is saved later, and a bot killed in between would tell a text twice or never.
+ */
+function saveJsonStreamTail(key: SessionKey, tail: JsonStreamTailOffset): void {
+  void state.setJsonStreamTail(key, tail);
+  if (checkIsTelegramKey(key)) shownAnswers.noteLogRead(key, tail);
+}
+
+/** @description At the boot, before the log is read on: the place saved with the waiting words is the newer one after a kill. */
+async function takeLogTailSavedWithAnswer(key: SessionKey): Promise<void> {
+  if (!checkIsTelegramKey(key)) return;
+  const logTail = shownAnswers.getLogTail(key);
+  if (logTail === null || state.getAgent(key)?.jsonStreamTail?.sessionId !== logTail.sessionId) return;
+  await state.setJsonStreamTail(key, logTail);
+}
 
 /** @description What the bot before this one still had to send to the topic when it went away: shown first, before the agent is heard again. */
 function tellUnsentTexts(key: SessionKey): void {
@@ -19064,6 +19082,7 @@ async function reattachExistingSessions(
   let jsonAdopted = 0;
   let jsonKilled = 0;
   let jsonSleeping = 0;
+  for (const { key } of getServedBindings()) await takeLogTailSavedWithAnswer(key);
   if (claudeJsonAdapter instanceof ClaudeJsonStreamAdapter) {
     try {
       const found = getServedConversations(await claudeJsonAdapter.listExistingTmuxSessions(), ENV.servedPlatforms);
@@ -19116,7 +19135,7 @@ async function reattachExistingSessions(
             if (lostWork) {
               lostWorkFoundAtBoot.set(keyToString(key), { key, lostWork });
               // Told once: the record it came from drops it (the pass over the sleeping conversations below reads it too).
-              if (agent.jsonStreamTail) void state.setJsonStreamTail(key, getTailRecordWithoutPendingWork(agent.jsonStreamTail));
+              if (agent.jsonStreamTail) saveJsonStreamTail(key, getTailRecordWithoutPendingWork(agent.jsonStreamTail));
             }
           }
         } catch (e) {
@@ -19140,7 +19159,7 @@ async function reattachExistingSessions(
     const goneProcessLostWork = getLostWorkFromTailRecord(agent.jsonStreamTail ?? null, agent.claudeSessionId);
     if (agent.jsonStreamTail && checkHasLostWork(goneProcessLostWork) && !lostWorkFoundAtBoot.has(keyToString(key))) {
       lostWorkFoundAtBoot.set(keyToString(key), { key, lostWork: goneProcessLostWork });
-      void state.setJsonStreamTail(key, getTailRecordWithoutPendingWork(agent.jsonStreamTail));
+      saveJsonStreamTail(key, getTailRecordWithoutPendingWork(agent.jsonStreamTail));
     }
     // A sleeping per-turn session with a compaction due gets its idle timer from the persisted stamps (L-D7).
     if (agent.name === claudePerTurnAdapterName) rearmThreadIdleTimer(key);
@@ -21383,11 +21402,9 @@ export async function startBot(): Promise<void> {
     void state.setSeenWatermark(key, watermark);
   });
   // The json-stream tail poller persists its line-boundary stdout offset through
-  // this writer (debounced save; the shutdown flush seals it) so the next boot
-  // adopts the surviving external process and replays exactly the downtime gap.
-  registerJsonStreamTailWriter((key, tail) => {
-    void state.setJsonStreamTail(key, tail);
-  });
+  // this writer so the next boot adopts the surviving external process and
+  // replays exactly the downtime gap.
+  registerJsonStreamTailWriter(saveJsonStreamTail);
   // The output path is selected ONCE here from CHAT_MODE (mirrors the adapter /
   // display-prefs wiring above) instead of a per-call surface branch at each
   // output site. Group is thin (queueOutput); DM owns the draft-cursor manager;

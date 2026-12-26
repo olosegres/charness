@@ -30,25 +30,31 @@ import { interruptMarkerPrefix } from './claudeUserEntry';
  */
 export class ClaudeStreamLineReader {
   private buffer = '';
+  private bufferedByteCount = 0;
 
-  /** Feed a stdout chunk; return every complete (newline-terminated) line it
-   *  completed, retaining any trailing partial for the next call. Blank lines
-   *  are dropped. */
-  push(chunk: string): string[] {
+  /** Feed a stdout chunk. */
+  push(chunk: string): void {
     this.buffer += chunk;
-    const lines: string[] = [];
-    let nl: number;
-    while ((nl = this.buffer.indexOf('\n')) >= 0) {
-      const line = this.buffer.slice(0, nl);
-      this.buffer = this.buffer.slice(nl + 1);
-      if (line.trim()) lines.push(line);
-    }
-    return lines;
+    this.bufferedByteCount += Buffer.byteLength(chunk, 'utf8');
   }
 
-  /** Any buffered, not-yet-terminated content (diagnostic only). */
-  get pending(): string {
-    return this.buffer;
+  /** The next complete (newline-terminated) line, taken off the buffer; `null` when only a partial one, or nothing, is left.
+   *  Blank lines are dropped. */
+  takeLine(): string | null {
+    let line = '';
+    let newLineIndex = this.buffer.indexOf('\n');
+    while (newLineIndex >= 0 && !line.trim()) {
+      line = this.buffer.slice(0, newLineIndex);
+      this.buffer = this.buffer.slice(newLineIndex + 1);
+      this.bufferedByteCount -= Buffer.byteLength(line, 'utf8') + 1;
+      newLineIndex = this.buffer.indexOf('\n');
+    }
+    return line.trim() ? line : null;
+  }
+
+  /** The bytes fed and not taken yet: the lines after the last one taken, and the partial one. */
+  get pendingByteCount(): number {
+    return this.bufferedByteCount;
   }
 }
 

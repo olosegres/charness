@@ -11,6 +11,13 @@ export function getShownAnswerPath(layout: IsolatedInstanceLayout, key: SessionK
   return path.join(layout.dataDir, 'shown-answers', `${encodeURIComponent(keyToString(key))}.json`);
 }
 
+/** @description The texts kept in the file at `filePath` until the topic is shown them; a topic with nothing to keep has no file. */
+export function readKeptTexts(filePath: string): string[] {
+  if (!fs.existsSync(filePath)) return [];
+  const { unsentTexts }: SavedShownAnswer = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  return unsentTexts;
+}
+
 /**
  * @description Wait until the bot has noted that the topic was shown `text`, the beginning of the agent's message `messageId`.
  *

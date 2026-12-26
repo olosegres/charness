@@ -586,7 +586,7 @@ describe('stdout tail state', () => {
     // The caller's line reader would hold everything after the last newline.
     const pending = text.slice(text.indexOf('\n') + 1);
     assert.equal(
-      getStdoutLineBoundaryOffset(state, pending),
+      getStdoutLineBoundaryOffset(state, Buffer.byteLength(pending, 'utf8')),
       Buffer.byteLength(line, 'utf8'),
       'persisted offset lands exactly on the line boundary',
     );

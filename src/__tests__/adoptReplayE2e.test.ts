@@ -69,7 +69,7 @@ import {
 } from './e2e/isolatedCharness';
 import { getAllAgentTurns, getStatePath, readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { backdateTranscriptApiError, formatUtcResetClock } from './e2e/limitFlowKit';
-import { getShownAnswerPath } from './e2e/shownAnswerFile';
+import { getShownAnswerPath, readKeptTexts } from './e2e/shownAnswerFile';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { keyToString } from '../sessionKey';
 import { buildJsonStreamTmuxSessionName, getJsonStreamSessionPaths, resolveJsonStreamSessionDir } from '../utils/jsonStreamHost';
@@ -435,7 +435,7 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
     const listShownLines = (): string[] => driver.listMessages().flatMap(({ text }) => text.split('\n')).filter((line) => line.includes('PRIVATE'));
     await getCharness().waitFor('all of it shown', agentStartTimeoutMs, () => listShownLines().length > longLines.length).catch(() => {});
     assert.deepEqual(listShownLines(), [...longLines, lastText]);
-    await getCharness().waitFor('nothing kept any more', agentStartTimeoutMs, () => !fs.existsSync(savedPath));
+    await getCharness().waitFor('nothing kept any more', agentStartTimeoutMs, () => readKeptTexts(savedPath).length === 0);
   });
 
   it('a turn that ran to a usage limit while the bot was down is replayed once, and the resume prompt waits for it: two turns, two messages', async () => {

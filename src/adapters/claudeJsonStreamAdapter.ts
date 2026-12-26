@@ -532,13 +532,10 @@ export interface StreamSession {
    *  auto-stop gate (L-D10) reads it. `null` until the first init / on an adopt. */
   claudeCodeVersion: string | null;
   /**
-   * Set while `onStdout` applies the lines of one chunk. The line reader hands
-   * the WHOLE chunk's lines over at once, so the line-boundary offset already
-   * sits at the chunk's end while later lines are still unapplied: a persist
-   * requested mid-chunk (a `result`'s flush) would record state the unapplied
-   * lines then change (a `background_tasks_changed` after the result) — and the
-   * monotonic guard would refuse the correct write. The persist is deferred to
-   * the end of the chunk instead.
+   * Set while `onStdout` applies the lines of one chunk. A persist requested in
+   * the middle of a line (a `result`'s flush) would name the line's end with a
+   * state the rest of the line still changes: it waits for the end of the line,
+   * and is written once the chunk is through (see `onStdout`).
    */
   applyingChunk: { isPersistDeferred: boolean } | null;
   /**
@@ -1094,10 +1091,13 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       session.applyingChunk.isPersistDeferred = true;
       return;
     }
-    const boundary = getStdoutLineBoundaryOffset(session.tail, session.reader.pending);
-    if (boundary <= session.lastPersistedTailOffset) return;
-    session.lastPersistedTailOffset = boundary;
-    this.jsonStreamTailWriter?.(session.key, buildTailRecord(session, boundary));
+    this.writeTailRecord(session, createCurrentTailRecord(session));
+  }
+
+  private writeTailRecord(session: StreamSession, record: JsonStreamTailOffset): void {
+    if (record.offsetBytes <= session.lastPersistedTailOffset) return;
+    session.lastPersistedTailOffset = record.offsetBytes;
+    this.jsonStreamTailWriter?.(session.key, record);
   }
 
   /**
@@ -2032,39 +2032,46 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
 
   private onStdout(session: StreamSession, chunk: string): void {
     const applyingChunk = { isPersistDeferred: false };
+    // The last place in the chunk with everything before it emitted. The text behind it may stay in its batch when the chunk is
+    // through; without this place the text already emitted would be read again after a kill in that window, and told twice.
+    let caughtUpRecord: JsonStreamTailOffset | null = null;
     session.applyingChunk = applyingChunk;
     try {
-      this.applyStdoutLines(session, session.reader.push(chunk));
+      session.reader.push(chunk);
+      for (let line = session.reader.takeLine(); line !== null; line = session.reader.takeLine()) {
+        this.applyStdoutLine(session, line);
+        if (!applyingChunk.isPersistDeferred || !checkIsEmitCaughtUp(session)) continue;
+        applyingChunk.isPersistDeferred = false;
+        caughtUpRecord = createCurrentTailRecord(session);
+      }
     } finally {
       session.applyingChunk = null;
     }
-    // A persist a handler asked for mid-chunk (see `applyingChunk`) runs now,
-    // under the same emit-caught-up gate the drain applies.
-    if (applyingChunk.isPersistDeferred && checkIsEmitCaughtUp(session)) this.persistTailOffset(session);
+    if (caughtUpRecord === null) return;
+    if (checkIsEmitCaughtUp(session)) this.persistTailOffset(session);
+    else this.writeTailRecord(session, caughtUpRecord);
   }
 
-  private applyStdoutLines(session: StreamSession, lines: string[]): void {
-    for (const line of lines) {
-      const msg = parseStreamJsonLine(line);
-      if (!msg) continue;
-      // Any output: the CLI is up, and a user turn held for it may be written.
-      session.isReadingInput = true;
-      for (const action of classifyClaudeStreamMessage(msg)) {
-        this.applyAction(session, action);
-      }
-      // S7: advance the seen-watermark as each PARENT assistant message settles
-      // (is relayed), not only at turn end. The external process normally
-      // SURVIVES a bot restart now (adopt replays the stdout tail — no recap),
-      // but when the process itself DIES mid-turn the dead-process `--resume`
-      // fallback recaps from this watermark: without the per-message advance
-      // the aborted turn's already-relayed assistant messages would re-count
-      // as a false "missed N" (same shared recap reader as the tmux backend,
-      // the 2026-07-04 bug). A settled `assistant` message is on disk here, so
-      // the transcript EOF includes it. A CHILD (sub-agent) message
-      // (`parent_tool_use_id` set) must never advance the watermark.
-      if (msg.type === 'assistant' && msg.parent_tool_use_id == null) {
-        this.advanceWatermarkFromTranscript(session);
-      }
+  private applyStdoutLine(session: StreamSession, line: string): void {
+    const msg = parseStreamJsonLine(line);
+    if (!msg) return;
+    // Any output: the CLI is up, and a user turn held for it may be written.
+    session.isReadingInput = true;
+    for (const action of classifyClaudeStreamMessage(msg)) {
+      this.applyAction(session, action);
+    }
+    // S7: advance the seen-watermark as each PARENT assistant message settles
+    // (is relayed), not only at turn end. The external process normally
+    // SURVIVES a bot restart now (adopt replays the stdout tail — no recap),
+    // but when the process itself DIES mid-turn the dead-process `--resume`
+    // fallback recaps from this watermark: without the per-message advance
+    // the aborted turn's already-relayed assistant messages would re-count
+    // as a false "missed N" (same shared recap reader as the tmux backend,
+    // the 2026-07-04 bug). A settled `assistant` message is on disk here, so
+    // the transcript EOF includes it. A CHILD (sub-agent) message
+    // (`parent_tool_use_id` set) must never advance the watermark.
+    if (msg.type === 'assistant' && msg.parent_tool_use_id == null) {
+      this.advanceWatermarkFromTranscript(session);
     }
   }
 
@@ -2413,6 +2420,15 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   }
 
   private flushAnswer(session: StreamSession, isFinal: boolean): void {
+    this.emitAnswer(session, isFinal);
+    // With it: one of the two alone would leave the saved place before a text already emitted for as long as both keep streaming.
+    this.emitSubagentText(session);
+    // Both batchers are drained — the held-back consumption boundary is now
+    // safe to persist (see `drainStdoutTail`).
+    if (checkIsEmitCaughtUp(session)) this.persistTailOffset(session);
+  }
+
+  private emitAnswer(session: StreamSession, isFinal: boolean): void {
     if (session.outputTimer) { clearTimeout(session.outputTimer); session.outputTimer = null; }
     const tail = session.currentResponseText.slice(session.emittedLength);
     if (tail) {
@@ -2424,9 +2440,6 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       // NO isContinuation: `outputsDeltas` adapters let the transports synthesise it.
       this.emit('output', session.key, tail, meta);
     }
-    // The answer batcher is drained — the held-back consumption boundary is now
-    // safe to persist (see `drainStdoutTail`).
-    if (checkIsEmitCaughtUp(session)) this.persistTailOffset(session);
   }
 
   // — reasoning / thinking —
@@ -2537,14 +2550,16 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     if (session.childOutputTimer) return;
     session.childOutputTimer = setTimeout(() => {
       session.childOutputTimer = null;
-      const tail = session.childResponseText.slice(session.childEmittedLength);
-      if (!tail.trim()) return;
-      session.childEmittedLength = session.childResponseText.length;
-      this.emit('output', session.key, tail, { isSubagent: true } satisfies OutboundHints);
-      // Child batcher drained — release the held-back tail offset (see
-      // `drainStdoutTail`).
-      if (checkIsEmitCaughtUp(session)) this.persistTailOffset(session);
+      this.flushAnswer(session, false);
     }, streamOutputBatchMs);
+  }
+
+  private emitSubagentText(session: StreamSession): void {
+    if (session.childOutputTimer) { clearTimeout(session.childOutputTimer); session.childOutputTimer = null; }
+    const tail = getUnemittedSubagentText(session);
+    if (!tail) return;
+    session.childEmittedLength = session.childResponseText.length;
+    this.emit('output', session.key, tail, { isSubagent: true } satisfies OutboundHints);
   }
 
   /** The turn is over: the sub-agents it waited for are too; those in the background work on and keep the line, and a text of theirs still goes out. */
@@ -3331,8 +3346,18 @@ function buildTailRecord(session: StreamSession, offsetBytes: number): JsonStrea
  * it at a reload seam costs nothing permanent.
  */
 function checkIsEmitCaughtUp(session: StreamSession): boolean {
-  return session.currentResponseText.length === session.emittedLength
-    && session.childResponseText.length === session.childEmittedLength;
+  return session.currentResponseText.length === session.emittedLength && !getUnemittedSubagentText(session);
+}
+
+/** The sub-agent's text still in its batch, less white space alone: that waits for the words after it, and nothing waits for it. */
+function getUnemittedSubagentText(session: StreamSession): string {
+  const text = session.childResponseText.slice(session.childEmittedLength);
+  return text.trim() ? text : '';
+}
+
+/** The tail record as of the last line applied. */
+function createCurrentTailRecord(session: StreamSession): JsonStreamTailOffset {
+  return buildTailRecord(session, getStdoutLineBoundaryOffset(session.tail, session.reader.pendingByteCount));
 }
 
 /** Whether the sub-agent works in the background, so the turn that started it may end before it. */

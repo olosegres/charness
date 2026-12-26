@@ -32,24 +32,40 @@ function classify(obj: unknown): ClaudeStreamAction[] {
 }
 
 describe('ClaudeStreamLineReader — partial-line buffering', () => {
-  it('returns complete lines and retains a mid-line-truncated tail', () => {
+  it('gives the complete lines one by one and retains a mid-line-truncated tail', () => {
     const reader = new ClaudeStreamLineReader();
     // First chunk cuts the SECOND line mid-object.
-    const first = reader.push('{"type":"a"}\n{"type":"b","x":' );
-    assert.deepEqual(first, ['{"type":"a"}']);
-    assert.equal(reader.pending, '{"type":"b","x":');
+    reader.push('{"type":"a"}\n{"type":"b","x":' );
+    assert.equal(reader.takeLine(), '{"type":"a"}');
+    assert.equal(reader.takeLine(), null);
+    assert.equal(reader.pendingByteCount, '{"type":"b","x":'.length);
     // Next chunk completes line 2 and starts line 3.
-    const second = reader.push('42}\n{"type":"c"');
-    assert.deepEqual(second, ['{"type":"b","x":42}']);
-    assert.equal(reader.pending, '{"type":"c"');
+    reader.push('42}\n{"type":"c"');
+    assert.equal(reader.takeLine(), '{"type":"b","x":42}');
+    assert.equal(reader.takeLine(), null);
+    assert.equal(reader.pendingByteCount, '{"type":"c"'.length);
     // Final newline flushes line 3.
-    assert.deepEqual(reader.push('}\n'), ['{"type":"c"}']);
-    assert.equal(reader.pending, '');
+    reader.push('}\n');
+    assert.equal(reader.takeLine(), '{"type":"c"}');
+    assert.equal(reader.pendingByteCount, 0);
+  });
+
+  it('after each line it counts the bytes of the ones not taken yet', () => {
+    const reader = new ClaudeStreamLineReader();
+    reader.push('{"a":"д"}\n{"b":2}\n{"c"');
+    reader.takeLine();
+    assert.equal(reader.pendingByteCount, Buffer.byteLength('{"b":2}\n{"c"'));
+    reader.takeLine();
+    assert.equal(reader.pendingByteCount, Buffer.byteLength('{"c"'));
   });
 
   it('drops blank lines', () => {
     const reader = new ClaudeStreamLineReader();
-    assert.deepEqual(reader.push('\n\n{"type":"x"}\n\n'), ['{"type":"x"}']);
+    reader.push('\n\n{"type":"x"}\n\n');
+    assert.equal(reader.takeLine(), '{"type":"x"}');
+    assert.equal(reader.pendingByteCount, 1);
+    assert.equal(reader.takeLine(), null);
+    assert.equal(reader.pendingByteCount, 0);
   });
 });
 

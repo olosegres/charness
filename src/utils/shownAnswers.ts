@@ -12,12 +12,16 @@
  * white space and backticks — the only things joining and splitting add or drop. The position reached is saved at once.
  *
  * Text of no history (all of Claude's, whose log is read on from where the bot stopped reading; an error line) can be told by nobody but
- * the bot that holds it. From the moment the bot goes away, what a topic still waits for of it is saved with the position, up to date
- * with every message that lands, and the next bot shows it before anything else. It leaves the file only as it lands: that bot may be
- * killed before it could send it.
+ * the bot that holds it, so what a topic still waits for of it is saved, up to date with every message that lands, and the next bot shows
+ * it before anything else. It leaves the file only as it lands: that bot may be killed before it could send it.
+ * - Text read from a log is saved in ONE write with the place the log is read up to ({@link SavedShownAnswer.logTail}): the next bot tells
+ *   the waiting text and reads on behind it. Saved apart, a kill between the two told a text twice or never.
+ * - Any other is saved from the moment the bot goes away.
  *
  * Pure apart from its ports; the file is `shownAnswerMarks.ts`.
  */
+
+import type { JsonStreamTailOffset } from '../types';
 
 /** @description A place in a conversation's history: behind the first `length` characters of a text part. */
 export interface AgentTextPosition {
@@ -46,6 +50,8 @@ export interface SavedShownAnswer {
   mark: ShownAnswerMark | null;
   /** What the bot before could not send any more and no history tells, oldest first, each a message of its own. */
   unsentTexts: string[];
+  /** The place Claude's log is read up to: all of the answer before it was shown, or is in `unsentTexts`. Absent where no log is read. */
+  logTail?: JsonStreamTailOffset;
 }
 
 /** @description A message (or an edit that grew one) that reached the topic, measured by {@link countLandedText}. */
@@ -63,8 +69,8 @@ interface QueuedText {
   position: AgentTextPosition | null;
   /** What stands between it and the text queued before it; `null`: it opens a message of its own. */
   joint: string | null;
-  /** Left by the bot before: saved until it lands, whether this one goes away or not. */
-  isLeftByBotBefore: boolean;
+  /** Saved until it lands, whether the bot goes away or not: the bot before left it, or the log is read on behind it. */
+  isKept: boolean;
 }
 
 interface TopicState<K> {
@@ -73,6 +79,9 @@ interface TopicState<K> {
   /** From the bot before, until {@link ShownAnswers.tellUnsentTexts}. */
   unsentTexts: string[];
   isTellingUnsentTexts: boolean;
+  logTail: JsonStreamTailOffset | undefined;
+  /** The log is read up to `logTail`, past a text that is still held on its way here: saved once `heldText` is queued. */
+  heldLogTail: { logTail: JsonStreamTailOffset; heldText: string } | null;
   queued: QueuedText[];
   /** The next text queued opens a message of its own. */
   isMessageClosed: boolean;
@@ -87,6 +96,8 @@ export interface ShownAnswersPorts<K> {
   load: (key: K) => SavedShownAnswer;
   /** Never throws. */
   save: (key: K, saved: SavedShownAnswer) => void;
+  /** The text the adapter gave out that is held back before it is queued (`answeredPhraseFilter.ts`), if any. */
+  getHeldText: (key: K) => string | null;
 }
 
 export interface ShownAnswers<K> {
@@ -110,6 +121,10 @@ export interface ShownAnswers<K> {
   noteAllSettled: (key: K) => void;
   /** The next text opens a message of its own. */
   closeMessage: (key: K) => void;
+  /** The agent's log is read up to `logTail`, and all of its answer before that place has been given out. */
+  noteLogRead: (key: K, logTail: JsonStreamTailOffset) => void;
+  /** The place the log is read on from, as saved with the texts that wait; `null` when none is known. */
+  getLogTail: (key: K) => JsonStreamTailOffset | null;
   forget: (key: K) => void;
 }
 
@@ -263,7 +278,10 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
     const known = topics.get(keyId);
     if (known) return known;
     const loaded = ports.load(key);
-    const topic: TopicState<K> = { key, ...loaded, queued: [], isTellingUnsentTexts: false, isMessageClosed: false, isCutOff: false, saved: JSON.stringify(loaded) };
+    const topic: TopicState<K> = {
+      key, mark: loaded.mark, unsentTexts: loaded.unsentTexts, logTail: loaded.logTail, heldLogTail: null,
+      queued: [], isTellingUnsentTexts: false, isMessageClosed: false, isCutOff: false, saved: JSON.stringify(loaded),
+    };
     topics.set(keyId, topic);
     return topic;
   }
@@ -271,8 +289,12 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
   function save(topic: TopicState<K>): void {
     // Half of them queued, half not: what is saved holds them all.
     if (topic.isTellingUnsentTexts) return;
-    const toKeep = isGoingAway ? topic.queued : topic.queued.filter(({ isLeftByBotBefore }) => isLeftByBotBefore);
-    const next: SavedShownAnswer = { mark: topic.mark, unsentTexts: [...topic.unsentTexts, ...getUnsentTexts(toKeep)] };
+    const toKeep = isGoingAway ? topic.queued : topic.queued.filter(({ isKept }) => isKept);
+    const next: SavedShownAnswer = {
+      mark: topic.mark,
+      unsentTexts: [...topic.unsentTexts, ...getUnsentTexts(toKeep)],
+      ...(topic.logTail ? { logTail: topic.logTail } : {}),
+    };
     const serialised = JSON.stringify(next);
     if (serialised === topic.saved) return;
     topic.saved = serialised;
@@ -284,7 +306,7 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
   }
 
   function queue(topic: TopicState<K>, text: string, position: AgentTextPosition | null, joint: string | null): void {
-    topic.queued.push({ text, offset: 0, position, joint, isLeftByBotBefore: topic.isTellingUnsentTexts });
+    topic.queued.push({ text, offset: 0, position, joint, isKept: topic.isTellingUnsentTexts });
     if (topic.queued.length > queuedTextsMax) topic.queued.shift();
   }
 
@@ -299,6 +321,14 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
 
   function closeMarkMessage(topic: TopicState<K>): void {
     if (topic.mark?.message) setMark(topic, { ...topic.mark, message: null });
+  }
+
+  function setLogTail(topic: TopicState<K>, logTail: JsonStreamTailOffset): void {
+    // The same place is told again when only the agent's working state changed: a text queued since lies behind it, and is read again.
+    const isReadFurther = topic.logTail?.sessionId !== logTail.sessionId || topic.logTail.offsetBytes !== logTail.offsetBytes;
+    if (isReadFurther) for (const queued of topic.queued) queued.isKept = true;
+    topic.logTail = logTail;
+    save(topic);
   }
 
   return {
@@ -320,6 +350,10 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
       queue(topic, text, position ?? null, topic.isMessageClosed ? null : joint);
       topic.isMessageClosed = false;
       if (isGoingAway) save(topic);
+      const { heldLogTail } = topic;
+      topic.heldLogTail = null;
+      // With more words joined to it, it ends behind that place: the one behind those is told next.
+      if (heldLogTail?.heldText === text) setLogTail(topic, heldLogTail.logTail);
     },
     notePassedOver: (key, position) => {
       const topic = getTopic(key);
@@ -357,9 +391,16 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
       closeMarkMessage(topic);
       save(topic);
     },
+    noteLogRead: (key, logTail) => {
+      const topic = getTopic(key);
+      const heldText = ports.getHeldText(key);
+      topic.heldLogTail = heldText === null ? null : { logTail, heldText };
+      if (heldText === null) setLogTail(topic, logTail);
+    },
+    getLogTail: (key) => getTopic(key).logTail ?? null,
     forget: (key) => {
       const topic = getTopic(key);
-      Object.assign(topic, { mark: null, unsentTexts: [], queued: [], isCutOff: false });
+      Object.assign(topic, { mark: null, unsentTexts: [], logTail: undefined, heldLogTail: null, queued: [], isCutOff: false });
       save(topic);
     },
   };

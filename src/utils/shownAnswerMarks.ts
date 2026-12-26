@@ -1,7 +1,7 @@
 /**
  * @description The file of `shownAnswers.ts`: how far each topic has been shown its agent's answer, and what it still waited for when the bot
  * went away, `DATA_DIR/shown-answers/<topic>.json`.
- * Written at once with every message that lands, never debounced: a crash leaves no time for it.
+ * Written at once with every message that lands and every step the agent's log is read on, never debounced: a crash leaves no time for it.
  */
 
 import * as fs from 'node:fs';
@@ -11,6 +11,7 @@ import { checkMayWriteAt, dataDirFs } from '../dataDirFs';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { compareVersionTexts } from '../selfUpdate/semver';
 import { resolveDataDir } from '../state';
+import type { JsonStreamTailOffset } from '../types';
 import { checkIsRecord } from './checkIsRecord';
 import type { AgentTextPosition, SavedShownAnswer, ShownAnswerMark, ShownAnswerMessage } from './shownAnswers';
 
@@ -47,6 +48,10 @@ function checkIsMessage(value: unknown): value is ShownAnswerMessage {
   return checkIsRecord(value) && typeof value.id === 'number' && typeof value.text === 'string';
 }
 
+function checkIsLogTail(value: unknown): value is JsonStreamTailOffset {
+  return checkIsRecord(value) && typeof value.sessionId === 'string' && typeof value.offsetBytes === 'number';
+}
+
 function getMark(value: unknown): ShownAnswerMark | null {
   if (!checkIsRecord(value) || !checkIsPosition(value.position)) return null;
   return { position: value.position, message: checkIsMessage(value.message) ? value.message : null };
@@ -64,7 +69,7 @@ export function loadShownAnswer(key: SessionKey, versions: BotVersions): SavedSh
       return nothing;
     }
     const unsentTexts = Array.isArray(saved.unsentTexts) ? saved.unsentTexts.filter((text): text is string => typeof text === 'string') : [];
-    return { mark: getMark(saved.mark), unsentTexts };
+    return { mark: getMark(saved.mark), unsentTexts, ...(checkIsLogTail(saved.logTail) ? { logTail: saved.logTail } : {}) };
   } catch (error) {
     console.error(`[shown] how far ${keyToString(key)} was shown its answer could not be read:`, error instanceof Error ? error.message : error);
     return nothing;
@@ -80,7 +85,7 @@ export function saveShownAnswer(key: SessionKey, saved: SavedShownAnswer, { runn
   const filePath = getMarkPath(key);
   try {
     if (!checkMayWriteAt(filePath)) return;
-    if (saved.mark === null && saved.unsentTexts.length === 0) dataDirFs.rmSync(filePath, { force: true });
+    if (saved.mark === null && saved.unsentTexts.length === 0 && !saved.logTail) dataDirFs.rmSync(filePath, { force: true });
     else writeJsonFileAtomically(filePath, { version: lastRun ?? running, ...saved }, markFileMode);
   } catch (error) {
     console.error(`[shown] how far ${keyToString(key)} was shown its answer could not be saved:`, error instanceof Error ? error.message : error);

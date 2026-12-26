@@ -31,7 +31,7 @@ function getPosition(length: number, partId = 'prt_1', messageId = 'msg_1'): Age
 
 function createLedger(mark: ShownAnswerMark | null = null, unsentTexts: string[] = []) {
   const saves: SavedShownAnswer[] = [];
-  const shown = createShownAnswers<string>({ getKeyId: (key) => key, load: () => ({ mark, unsentTexts }), save: (_key, saved) => saves.push(saved) });
+  const shown = createShownAnswers<string>({ getKeyId: (key) => key, load: () => ({ mark, unsentTexts }), save: (_key, saved) => saves.push(saved), getHeldText: () => null });
   return { shown, saves };
 }
 
@@ -334,6 +334,18 @@ describe('the file of a topic', () => {
     write({ mark: null, unsentTexts: ['left'] });
     assert.deepEqual(read().unsentTexts, ['left'], 'a topic without a place in a history has one too');
     write(nothing);
+    assert.deepEqual(fs.readdirSync(folder), []);
+  });
+
+  it('holds the place Claude\'s log is read on from, also when nothing waits to be sent; one that says something else is not gone by', () => {
+    const saved: SavedShownAnswer = { mark: null, unsentTexts: [], logTail: { sessionId: 'ses_1', offsetBytes: 42, isTurnInFlight: true } };
+    write(saved);
+    assert.deepEqual(read(), saved);
+    const folder = path.join(getTestDataDir(), 'shown-answers');
+    const [fileName] = fs.readdirSync(folder);
+    fs.writeFileSync(path.join(folder, fileName), '{"mark":null,"unsentTexts":["left"],"logTail":{"sessionId":"ses_1"}}');
+    assert.deepEqual(read(), { mark: null, unsentTexts: ['left'] });
+    write({ mark: null, unsentTexts: [] });
     assert.deepEqual(fs.readdirSync(folder), []);
   });
 });

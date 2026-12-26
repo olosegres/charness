@@ -231,7 +231,7 @@ describe('json-stream adapter — a user turn waits for a CLI that reads (a resu
     const sent = adapter.sendInputAndWait(key, 'please handle PROJ-1');
     await new Promise((resolve) => setTimeout(resolve, 250));
     assert.deepEqual(written, [], 'nothing is written into a FIFO nobody reads');
-    adapter['applyStdoutLines'](session, [JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'init_1' } })]);
+    adapter['onStdout'](session, `${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'init_1' } })}\n`);
     await sent;
     assert.equal(written.length, 1);
     assert.equal(session.isReadingInput, true);
@@ -243,7 +243,7 @@ describe('json-stream adapter — a user turn waits for a CLI that reads (a resu
     const sent = adapter.sendInputAndWait(key, 'hello');
     await new Promise((resolve) => setTimeout(resolve, 150));
     assert.deepEqual(written, []);
-    adapter['applyStdoutLines'](session, [JSON.stringify({ type: 'system', subtype: 'status', status: 'requesting', session_id: 'sess-fixture' })]);
+    adapter['onStdout'](session, `${JSON.stringify({ type: 'system', subtype: 'status', status: 'requesting', session_id: 'sess-fixture' })}\n`);
     await sent;
     assert.equal(written.length, 1);
   });
