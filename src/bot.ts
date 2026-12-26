@@ -15862,6 +15862,20 @@ async function tellInputsLostByStop(): Promise<void> {
   await state.flush();
 }
 
+/** The most a stop waits for the lines that began to go out late in it ({@link waitForLastSendsOnShutdown}). */
+const lastSendsWaitMaxMs = 1000;
+
+/**
+ * @description Let the messages still going out land before the process ends: whoever says late in a stop that a message is not taken has
+ * claimed it ({@link arrivingInputs}), so neither {@link tellInputsLostByStop} nor the next bot tells its sender.
+ */
+async function waitForLastSendsOnShutdown(): Promise<void> {
+  const verdict = await drainPendingSends(lastSendsWaitMaxMs);
+  if (verdict === 'timeout') console.warn(`[shutdown] some of the last messages got no answer from Telegram within ${lastSendsWaitMaxMs} ms`);
+  // With the ids of these messages, and without the lost inputs whose line was answered only now.
+  await state.flush();
+}
+
 /** The gate's answer per album ({@link checkFileIntakeGatePassed}), given by its first item. */
 const albumIntakeGate = createAlbumIntakeGate({ keepMs: albumGateAnswerKeepMs });
 
@@ -22113,6 +22127,7 @@ export async function startBot(): Promise<void> {
       drainPendingUpdates: () => updateDispatcher.drainIdle(updateDrainTimeoutMs),
       noteLostInput: () => noteInputsLostByStop(),
       tellLostInput: () => tellInputsLostByStop(),
+      waitForLastSends: () => waitForLastSendsOnShutdown(),
       finalizePendingOutput: () => finalizePendingOutputOnShutdown(),
       // The agents' tool calls already running (an answer being posted and pinned) finish before the server goes: cut, the agent
       // would be told the call failed although the requester already sees its answer.

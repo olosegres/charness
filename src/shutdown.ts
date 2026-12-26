@@ -47,8 +47,9 @@
 export const DEFAULT_WATCHDOG_MS = 10000;
 
 /**
- * @description Upper bound (ms) on the one save a fired watchdog still makes: what {@link ShutdownDeps.noteLostInput} takes down is in this
- * process only, and the steps ahead of it may take the whole window.
+ * @description Upper bound (ms) on what a fired watchdog still does: the save of what {@link ShutdownDeps.noteLostInput} takes down, which is
+ * in this process only, and beside it the wait for the last sends ({@link ShutdownDeps.waitForLastSends}). The steps ahead of both may take
+ * the whole window.
  */
 export const watchdogSaveMaxMs = 1000;
 
@@ -105,6 +106,13 @@ export interface ShutdownDeps {
    * watchdog is the backstop.
    */
   tellLostInput?: () => Promise<void>;
+  /**
+   * Optional: let the messages that began to go out after {@link finalizePendingOutput} land, whether or not anybody was left for
+   * {@link tellLostInput}: a voice note that fails late in the stop is on no list any more, so its line is all its sender hears. Runs last
+   * of all that talks to Telegram; when the watchdog fires ahead of it, beside the save it still makes. MUST self-bound; the outer
+   * watchdog is the backstop.
+   */
+  waitForLastSends?: () => Promise<void>;
   /** Release the single-instance lockfile (idempotent — owner-checked inside). */
   releaseLock: () => void;
   /** Terminate the process. Real prod value: `(code) => process.exit(code)`. */
@@ -161,7 +169,9 @@ export interface ShutdownDeps {
  *      we wait for the on-disk rename to land here.
  *   3a. `await tellLostInput()` — tell their senders. Self-bounded: the next bot
  *      tells the rest.
- *   3b. `await stopSidecars()` — stop the helper processes this bot owns
+ *   3b. `await waitForLastSends()` — let the lines that started since 1a land.
+ *      Self-bounded.
+ *   3c. `await stopSidecars()` — stop the helper processes this bot owns
  *      (the local speech engine), after the state is safely on disk.
  *   4. `releaseLock()` — drop the lockfile so the incoming nodemon
  *      respawn can claim it. Idempotent and owner-checked, so the
@@ -172,7 +182,8 @@ export interface ShutdownDeps {
  * The watchdog races the whole sequence (steps 2-4): if it fires first,
  * we still call `releaseLock(); exit(0)` so the operator's terminal
  * unblocks and nodemon's next iteration finds a free lock. Fired ahead of
- * step 2c, it takes that step and the save itself, within {@link watchdogSaveMaxMs}.
+ * step 2c, it takes that step and the save itself, and it waits for the last sends
+ * where the sequence has not done so: both side by side, within {@link watchdogSaveMaxMs}.
  */
 export async function gracefulShutdown(deps: ShutdownDeps): Promise<void> {
   const watchdogMs = deps.watchdogMs ?? DEFAULT_WATCHDOG_MS;
@@ -200,6 +211,18 @@ export async function gracefulShutdown(deps: ShutdownDeps): Promise<void> {
     } catch (e) {
       console.error('[shutdown] noteLostInput failed:', e);
     }
+  };
+  let lastSends: Promise<void> | null = null;
+  /** One wait, whoever asks: the watchdog may fire while the sequence is in it. */
+  const waitForLastSends = (): Promise<void> => {
+    lastSends ??= (async () => {
+      try {
+        await deps.waitForLastSends?.();
+      } catch (e) {
+        console.error('[shutdown] waitForLastSends failed:', e);
+      }
+    })();
+    return lastSends;
   };
   const flushState = async (): Promise<void> => {
     try {
@@ -268,6 +291,7 @@ export async function gracefulShutdown(deps: ShutdownDeps): Promise<void> {
         console.error('[shutdown] tellLostInput failed:', e);
       }
     }
+    await waitForLastSends();
     if (deps.stopSidecars) {
       try {
         await deps.stopSidecars();
@@ -295,10 +319,11 @@ export async function gracefulShutdown(deps: ShutdownDeps): Promise<void> {
       `[shutdown] watchdog fired after ${watchdogMs}ms — forcing exit ` +
         `(the steps before it did not end in time)`,
     );
-    if (deps.noteLostInput && !isLostInputNoted) {
-      const lateSave = noteLostInput().then(flushState);
-      await Promise.race([lateSave, new Promise<void>((resolve) => { setTimeout(resolve, watchdogSaveMaxMs).unref(); })]);
-    }
+    const lateSave = deps.noteLostInput && !isLostInputNoted ? noteLostInput().then(flushState) : Promise.resolve();
+    await Promise.race([
+      Promise.all([lateSave, waitForLastSends()]),
+      new Promise<void>((resolve) => { setTimeout(resolve, watchdogSaveMaxMs).unref(); }),
+    ]);
   }
   finishExit(0);
 }

@@ -25,7 +25,10 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { drainPendingSends, enqueueSend } from '../rateLimiter';
 import { gracefulShutdown, type ShutdownDeps } from '../shutdown';
+import { createArrivingInputs } from '../utils/arrivingInputs';
 
 /**
  * A step that never finishes until the test lets it. `gracefulShutdown` returning while one is held can only be its watchdog: the tests read that off the ORDER of events, not off how long it took — a bound on
@@ -582,4 +585,72 @@ test('the watchdog does not wait for a save that hangs, nor note twice what was 
   assert.deepEqual(events, ['cleanupTimers', 'bot.stop(SIGTERM)', 'noteLostInput', 'state.flush:start', 'releaseLock', 'exit(0)']);
   held.release();
   await drained();
+});
+
+test('a line that starts late in the stop lands before the process ends, also when nobody is left to tell (TGC-145)', async () => {
+  // A voice note fails while the stop waits for the agents' tool calls: its line is claimed, so it is all its sender hears.
+  const key = makeTelegramKey(-1001111111111, 7);
+  const inputs = createArrivingInputs<string>({ waitLimitMs: 60_000 });
+  let failVoice: () => void = () => {};
+  const voiceFailed = new Promise<void>((resolve) => { failVoice = resolve; });
+  const { deps, events } = makeDeps({
+    stopBotMcp: async () => { failVoice(); await new Promise((resolve) => { setImmediate(resolve); }); },
+    waitForLastSends: async () => { await drainPendingSends(returnBoundMs); },
+  });
+  deps.noteLostInput = async () => { events.push(`noteLostInput: ${inputs.close().length} left to tell`); };
+  const voiceJob = inputs.track({ key: 'topic', kind: 'voice', messageId: 7 }, async (arrival) => {
+    await voiceFailed;
+    if (!arrival.claimHandOver()) return;
+    await enqueueSend(key, async () => {
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+      events.push('the line landed');
+    });
+  });
+  await returns(gracefulShutdown(deps));
+  await voiceJob;
+  assert.deepEqual(events, [
+    'cleanupTimers', 'bot.stop(SIGTERM)', 'noteLostInput: 0 left to tell', 'state.flush:start', 'state.flush:resolved', 'the line landed', 'releaseLock', 'exit(0)',
+  ]);
+});
+
+test('the last sends are waited for once, after the lost messages are told and before the helpers stop; a failing wait does not skip the exit', async () => {
+  const { deps, events } = makeDeps({ stopSidecars: async () => { events.push('stopSidecars'); } });
+  deps.tellLostInput = async () => { events.push('tellLostInput'); };
+  deps.waitForLastSends = async () => { events.push('waitForLastSends'); throw new Error('the disk is full'); };
+  await returns(gracefulShutdown(deps));
+  assert.deepEqual(events, [
+    'cleanupTimers', 'bot.stop(SIGTERM)', 'state.flush:start', 'state.flush:resolved', 'tellLostInput', 'waitForLastSends', 'stopSidecars', 'releaseLock', 'exit(0)',
+  ]);
+});
+
+test('the watchdog cuts a step ahead of the last sends: they are waited for beside its save, within the same bound', async () => {
+  const held = createHeldStep();
+  const heldSends = createHeldStep();
+  const { deps, events } = makeDeps({ watchdogMs: 40, finalizePendingOutput: () => held.wait() });
+  deps.noteLostInput = async () => { events.push('noteLostInput'); };
+  deps.waitForLastSends = async () => { events.push('waitForLastSends'); await heldSends.wait(); events.push('sent'); };
+  // Held for good: the shutdown returning at all is the bound. Its timer is unref'd, so the loop is held open here.
+  const keepAlive = setInterval(() => {}, 20);
+  try {
+    await returns(gracefulShutdown(deps), () => { held.release(); heldSends.release(); });
+  } finally {
+    clearInterval(keepAlive);
+  }
+  assert.deepEqual([...events].sort(), ['cleanupTimers', 'exit(0)', 'noteLostInput', 'releaseLock', 'state.flush:resolved', 'state.flush:start', 'waitForLastSends']);
+  assert.deepEqual(events.slice(-2), ['releaseLock', 'exit(0)']);
+  held.release();
+  heldSends.release();
+});
+
+test('the watchdog fires during the wait for the last sends: it waits on with it, not for a second one', async () => {
+  const heldSends = createHeldStep();
+  const { deps, events } = makeDeps({ watchdogMs: 40 });
+  deps.waitForLastSends = async () => {
+    events.push('waitForLastSends');
+    setTimeout(heldSends.release, 200);
+    await heldSends.wait();
+    events.push('sent');
+  };
+  await returns(gracefulShutdown(deps), heldSends.release);
+  assert.deepEqual(events, ['cleanupTimers', 'bot.stop(SIGTERM)', 'state.flush:start', 'state.flush:resolved', 'waitForLastSends', 'sent', 'releaseLock', 'exit(0)']);
 });

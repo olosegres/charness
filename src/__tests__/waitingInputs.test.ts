@@ -105,6 +105,12 @@ describe('the stop of the bot', () => {
     assert.ok(counted < saved && saved < awaited, 'the count is there once the telling has begun; nothing holds the save up');
   });
 
+  it('waits for the lines that started last, whoever is left to tell, and saves what became of them', () => {
+    // What the wait is for, in a stop: shutdown.test.ts › "a line that starts late in the stop lands…".
+    assert.match(botSource, /waitForLastSends: \(\) => waitForLastSendsOnShutdown\(\),/);
+    assert.match(getOwnBody('waitForLastSendsOnShutdown'), /await drainPendingSends\(lastSendsWaitMaxMs\);[^]*await state\.flush\(\);\n\}$/);
+  });
+
   it('tells of a waiting message only a sender the bot listens to in that topic: the rule of the gate every message goes through', () => {
     const record = getOwnBody('getWaitingInputRecord');
     assert.match(record, /!topicIsolationGate\.checkIsUpdateActive\(update\)\) return null;/);
