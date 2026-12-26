@@ -17,8 +17,12 @@
  *   → `/disconnect openai` deletes every login of the default store: A's next message is kept until a sign-in by key, which
  *     takes the pinned notice down (a notice pinned before a bot restart stays pinned: the bot keeps it in memory only)
  *   → «Paste», signed in twice, is removed: no login is left in its store, its server stops
+ *   → ➕ an account that runs Claude Code: its name, then which of the bot's Claude accounts pays; B's conversation goes on there
+ *   → Claude Code says in the middle that this Claude account is signed out: one pinned notice, down once it is signed in again
+ *   → that account is removed: B's conversation is kept, its next message waits until a model is picked again
  *
- * The same sign-in calls on the real binary: `openCodeV2Harness/openCodeV2SignInLive.test.ts`. Nothing leaves the machine.
+ * The same calls on the real binary: `openCodeV2Harness/openCodeV2SignInLive.test.ts`, `openCodeV2Harness/openCodeV2ClaudeAgentLive.test.ts`.
+ * Nothing leaves the machine.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -29,8 +33,12 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { enDict } from '../i18n/en';
 import { getOpenCodeV2StoreDataHome } from '../openCodeV2/storePaths';
-import { createOpenCodeProfile } from '../utils/openCodeProfiles';
-import { openLimitsBoard, restartCharnessWithState } from './e2e/fallbackFlowKit';
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
+import { readLinkedClaudeAccount } from '../utils/claudeAgentAccounts';
+import { createClaudeProfileLayout } from '../utils/claudeProfiles';
+import { createOpenCodeProfile, listOpenCodeProfiles } from '../utils/openCodeProfiles';
+import { getAccountConfigDir, openLimitsBoard, restartCharnessWithState } from './e2e/fallbackFlowKit';
+import { fakeClaudeLoginFileName } from './jiraE2e/fakeClaudeContract';
 import { fakeDeviceCode, fakeSignInCode, type FakeSignInAttempt } from './openCodeE2e/fakeOpenCodeV2SignIns';
 import { OpenCodeV2Flow } from './openCodeE2e/openCodeV2FlowKit';
 import type { FakeTelegramMessage } from './telegramE2e/fakeTelegram';
@@ -40,11 +48,22 @@ const defaultThreadId = 241;
 const workThreadId = 242;
 const defaultFolder = 'ocv2-accounts-default';
 const workFolder = 'ocv2-accounts-work';
-const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2acc-', folders: [defaultFolder, workFolder], isServerOwned: true, isSigningIn: true });
+const flow = new OpenCodeV2Flow({
+  prefix: 'charness-ocv2acc-',
+  folders: [defaultFolder, workFolder],
+  isServerOwned: true,
+  isSigningIn: true,
+  models: [{ providerID: 'openai', id: 'gpt-5.4', name: 'GPT-5.4' }, { providerID: claudeAgentProviderId, id: 'haiku', name: 'Haiku' }, { providerID: claudeAgentProviderId, id: 'opus', name: 'Opus' }],
+});
+/** One of the bot's Claude accounts, signed in with a subscription. */
+const claudeAccount = 'subscription';
+const claudeAgentLabel = 'Claude here';
 const fakeKey = 'sk-fake-key-of-the-flow-0123456789';
 let onDefault: TopicDriver;
 let onWork: TopicDriver;
 let workSessionId = '';
+/** The id of the account that runs Claude Code. */
+let claudeAgentStore = '';
 let noticeMessageId = 0;
 /** The answer to `/compact`, the last line of that outage about the sign-in. */
 let lastSignInLineId = 0;
@@ -87,6 +106,34 @@ async function waitForNewMessage(topic: TopicDriver, fragment: string, act: () =
   return topic.waitForMessage(`«${fragment}»`, (message) => message.message_id > newest && message.text.includes(fragment));
 }
 
+/** `claude auth login` of the Claude account: `auth status` answers by the one file, whether it is a new sign-in is told by the other. */
+function signInClaudeAccount(refreshToken: string): void {
+  const configDir = getAccountConfigDir(flow.getLayout(), claudeAccount);
+  fs.writeFileSync(path.join(configDir, fakeClaudeLoginFileName), JSON.stringify({ method: 'claudeai' }));
+  fs.writeFileSync(path.join(configDir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { refreshToken } }), { mode: 0o600 });
+}
+
+/** The `/accounts` screen, tapped through by its buttons' names. */
+async function openAccountsScreen() {
+  const screen = await onWork.openAccounts((message) => onWork.getKeyboardData(message).flat().includes('acct_mgl'));
+  const getScreen = () => flow.fakeTelegram.getMessage(screen.message_id) ?? screen;
+  const tap = async (label: string) => {
+    await flow.waitFor(`the button «${label}»`, () => onWork.getKeyboardLabels(getScreen()).flat().includes(label));
+    await onWork.tapAndAwaitAnswer(screen, onWork.getButtonData(getScreen(), label));
+  };
+  return { screen, tap };
+}
+
+async function removeAccount(title: string, label: string): Promise<void> {
+  const { screen, tap } = await openAccountsScreen();
+  await onWork.tapAndAwaitAnswer(screen, 'acct_mgl');
+  // The main screen has a button of the same name, which switches: the ⚙️ one has to be drawn first.
+  await onWork.waitForMessageText('⚙️', screen, (text) => text.startsWith(enDict['accounts.manageTitle']));
+  await tap(title);
+  await tap('🗑 Remove');
+  await tap(`🗑 Yes, remove «${label}»`);
+}
+
 const typeOnWork = (text: string) => flow.fakeTelegram.pushOperatorMessage(workThreadId, text);
 
 /** Play the answer of a turn that took `texts` in. */
@@ -101,6 +148,8 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
   before(async () => {
     await flow.setUp();
     const { dataDir } = flow.getLayout();
+    createClaudeProfileLayout({ dataDir, name: claudeAccount, homeClaudeDir: path.join(flow.getLayout().instanceHome, '.claude') });
+    signInClaudeAccount('fake-refresh-token-of-the-first-sign-in');
     createOpenCodeProfile(dataDir, 'work', 'Work', 'openai');
     createOpenCodeProfile(dataDir, 'paste', 'Paste', 'fakeai');
     flow.fake.signIns.addLogin(getStore(), 'openai');
@@ -259,19 +308,62 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
   it('removing an account signs every login of its provider out of its store and stops its server', async () => {
     assert.equal(flow.fake.signIns.listLogins(getStore('paste')).length, 2, 'precondition: signed in twice');
     assert.ok(flow.findServerPid('paste'), 'precondition: its server runs');
-    const screen = await onWork.openAccounts((message) => onWork.getKeyboardData(message).flat().includes('acct_mgl'));
-    const getScreen = () => flow.fakeTelegram.getMessage(screen.message_id) ?? screen;
-    const tap = async (label: string) => {
-      await flow.waitFor(`the button «${label}»`, () => onWork.getKeyboardLabels(getScreen()).flat().includes(label));
-      await onWork.tapAndAwaitAnswer(screen, onWork.getButtonData(getScreen(), label));
-    };
-    await onWork.tapAndAwaitAnswer(screen, 'acct_mgl');
-    // The main screen has a button of the same name, which switches: the ⚙️ one has to be drawn first.
-    await onWork.waitForMessageText('⚙️', screen, (text) => text.startsWith(enDict['accounts.manageTitle']));
-    await tap('OpenCode · Paste · fakeai');
-    await tap('🗑 Remove');
-    await tap('🗑 Yes, remove «Paste»');
+    await removeAccount('OpenCode · Paste · fakeai', 'Paste');
     await flow.waitFor('every login to be deleted', () => flow.fake.signIns.listLogins(getStore('paste')).length === 0);
     await flow.waitFor('its server to be stopped', () => flow.findServerPid('paste') === null);
+  });
+
+  it('➕ an account that runs Claude Code: its name, then which Claude account pays; the conversation goes on there', async () => {
+    const { screen, tap } = await openAccountsScreen();
+    await onWork.tapAndAwaitAnswer(screen, 'acct_addmenu');
+    await tap('OpenCode · Claude Agent');
+    await onWork.waitForMessage('the name prompt', (message) => message.message_id > screen.message_id && message.text.startsWith('➕ Name for the new Claude Agent account'));
+    const question = await waitForNewMessage(onWork, `Which Claude account should «${claudeAgentLabel}» use?`, () => typeOnWork(claudeAgentLabel));
+    const row = onWork.getKeyboardLabels(question).flat().find((label) => label.startsWith(claudeAccount));
+    assert.match(row ?? '', / · Max$/);
+    const ready = await waitForNewMessage(onWork, `«${claudeAgentLabel}» is ready`, () => void onWork.tapAndAwaitAnswer(question, onWork.getButtonData(question, row ?? '')));
+    assert.ok(ready.text.includes(`Claude account «${claudeAccount}» (Max)`), ready.text);
+    claudeAgentStore = listOpenCodeProfiles(flow.getLayout().dataDir).find(({ label }) => label === claudeAgentLabel)?.id ?? '';
+    assert.equal(readLinkedClaudeAccount(getStore(claudeAgentStore)), claudeAccount);
+
+    await onWork.sendAndAwaitReply(`/accounts use ${claudeAgentLabel}`, claudeAgentLabel);
+    const sessionId = await flow.sendPrompt(workThreadId, 'CLAUDE-1 go on');
+    assert.equal(sessionId, workSessionId, 'the same conversation');
+    const session = flow.fake.getStoreData(getStore(claudeAgentStore)).sessions.find(({ id }) => id === sessionId);
+    assert.deepEqual([session?.model?.providerID, session?.model?.id], [claudeAgentProviderId, 'opus']);
+    await answerTurn(onWork, sessionId, ['CLAUDE-1'], 'msg_c1', 'On Claude now.');
+  });
+
+  it('Claude Code says that the Claude account is signed out: one pinned notice, down once it is signed in again', async () => {
+    const sessionId = await flow.beginTurn(workThreadId, 'CLAUDE-2 and more');
+    const notice = await waitForNewMessage(onWork, 'needs signing in again', () => void flow.endTurn(sessionId, 'failed', {
+      type: 'provider.unknown', message: 'Claude Code is not logged in. Run `CLAUDE_CONFIG_DIR="/srv/claude/work" claude auth login` in a terminal.',
+    }));
+    await flow.waitFor('the notice to be pinned', () => listPinnedIds('pinChatMessage').includes(notice.message_id));
+    assert.ok(!onWork.listMessages().some((message) => message.text.includes('claude auth login')), 'no command for a terminal');
+    typeOnWork('CLAUDE-3 meanwhile');
+    await flow.waitFor('the message to be kept', () => checkIsKept('CLAUDE-3'));
+    signInClaudeAccount('fake-refresh-token-of-a-new-sign-in');
+    // The screen asks every Claude account whether it is signed in.
+    await openAccountsScreen();
+    await flow.waitFor('the notice to be unpinned', () => listPinnedIds('unpinChatMessage').includes(notice.message_id));
+    await flow.sendPrompt(workThreadId, 'CLAUDE-4 again');
+    assert.deepEqual(['CLAUDE-3', 'CLAUDE-4'].map(countPrompts), [1, 1]);
+    await answerTurn(onWork, sessionId, ['CLAUDE-3', 'CLAUDE-4'], 'msg_c2', 'Back.');
+  });
+
+  it('that account is removed: the conversation is kept, and its next message waits until a model is picked again', async () => {
+    await removeAccount(`OpenCode · ${claudeAgentLabel} · ${claudeAgentProviderId}`, claudeAgentLabel);
+    await flow.waitFor('its server to be stopped', () => flow.findServerPid(claudeAgentStore) === null);
+    const notice = await waitForNewMessage(onWork, 'pick a model again', () => typeOnWork('CLAUDE-5 who answers'));
+    assert.equal(notice.text, '⚠️ Your model claude-agent/opus is not available any more — pick a model again: /model');
+    await flow.waitFor('the notice to be pinned', () => listPinnedIds('pinChatMessage').includes(notice.message_id));
+    assert.deepEqual(listTurnAsks('CLAUDE-5'), []);
+    await onWork.sendAndAwaitReply('/model openai/gpt-5.4', 'gpt-5.4');
+    const sessionId = await flow.sendPrompt(workThreadId, 'CLAUDE-6 now');
+    assert.equal(sessionId, workSessionId, 'the same conversation');
+    assert.deepEqual(['CLAUDE-5', 'CLAUDE-6'].map(countPrompts), [1, 1]);
+    await answerTurn(onWork, sessionId, ['CLAUDE-5', 'CLAUDE-6'], 'msg_c3', 'Here I am.');
+    await flow.waitFor('the notice to be unpinned', () => listPinnedIds('unpinChatMessage').includes(notice.message_id));
   });
 });
