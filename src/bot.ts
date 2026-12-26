@@ -13984,6 +13984,7 @@ const { registerLimitsBoardCommands, registerLimitsBoardCallbacks } = createLimi
   refreshUsage: (options) => claudeUsageRefresher.refreshAll(options),
   detectFallbackOptions,
   getTopicPosition: getTopicFallbackPosition,
+  getTopicOpenCodeLogin: (key) => (getTopicBackendFamily(key) === 'opencode' ? getTopicOpenCodeLoginId(key) : undefined),
   pickClaudeAccount: (key, isGeneral, name) => pickClaudeAccount(key, isGeneral, name),
   switchTopicByOperator,
   listClaudeModels: async (key) => (await getThreadAdapter(key).getAvailableModels?.()) ?? [],

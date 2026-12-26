@@ -10,11 +10,13 @@
  *     topic runs now; in General one per program: the Claude and the OpenCode account for all topics. An account that CANNOT WORK and that a sign-in mends (signed out, its
  *     login expired, refused by the API) stays on the board as a row that is no switch target — `🔑 <program> · <account>`: a tap
  *     signs it in again (the 🔑 of `/accounts`), it never moves a topic; one its organization turned off has no row (a sign-in does not mend it).
- *     A named OpenCode login without its sign-in is such a row too (`🔑 OpenCode · <name> · <provider>`).
+ *     A named OpenCode login without its sign-in is such a row too (`🔑 OpenCode · <name> · <provider>`); a topic may run on one, whose ✓
+ *     stands ahead of the 🔑.
  *   - the USAGE BLOCK of the message above them — `Usage (% used)` and one entry per signed-in Claude account that has
  *     a figure or a limit (an account billed to API credits always: `console — 💳 API · pay per use`), a line by WHY for one that cannot
  *     work — `<name> — 🔑 not signed in`, `🔑 sign-in expired`, `🔑 refused by the API (401/403)`, `🚫 its organization turned it off` —, then per
- *     OpenCode account that reports usage (every ChatGPT login: `Second (ChatGPT) — ⏱ 5h …`), each
+ *     OpenCode account that reports usage (every ChatGPT login: `Second (ChatGPT) — ⏱ 5h …`) or is a named login nobody is signed in to
+ *     (`Second — 🔑 not signed in`), each
  *     `<name> — <first usage line>` in exactly the wording `/accounts` prints under a row
  *     (`formatClaudeProfileUsageLines`, the one renderer both screens share); the heading and the entries one blank line apart.
  *
@@ -96,6 +98,8 @@ export interface LimitsBoardInput {
   current: FallbackChainEntry | null;
   /** In General, the OpenCode account and model for all topics, which carries a ✓ of its own; absent in a topic. */
   generalOpenCode?: FallbackChainEntry | null;
+  /** The named OpenCode login the topic runs on (in General: the one for all topics), also when no model of it is known. */
+  openCodeLogin?: string;
   /** The localised program names (`Claude` / `OpenCode`). */
   words: { claude: string; openCode: string };
   getOpenCodeAccountLabel: OpenCodeAccountLabelReader;
@@ -127,10 +131,11 @@ export function listLimitsBoardOpenCodeAccounts(
 /** The mark after an account billed to API credits: every request on it costs money. */
 const meteredMark = ' 💳';
 
-/** A row: its label is `[✓ |🔑 ]<program> · <name>[ 💳]`, an account's name cut to fit a phone (the message above shows it whole). */
+/** A row: its label is `[✓ ][🔑 ]<program> · <name>[ 💳]`, an account's name cut to fit a phone (the message above shows it whole). */
 function buildRow(row: Omit<LimitsBoardRow, 'label'> & { program: string; isMetered?: boolean }): LimitsBoardRow {
   const { program, isMetered, ...rest } = row;
-  const mark = row.kind === 'claudeSignIn' || row.kind === 'openCodeSignIn' ? signInMark : row.isActive ? activeMark : '';
+  const isSignInRow = row.kind === 'claudeSignIn' || row.kind === 'openCodeSignIn';
+  const mark = `${row.isActive ? activeMark : ''}${isSignInRow ? signInMark : ''}`;
   const name = row.kind === 'opencode' || row.kind === 'openCodeSignIn'
     ? formatOpenCodeAccountButtonName({ label: row.name, provider: row.id })
     : shortenClaudeProfileLabel(row.name);
@@ -170,7 +175,9 @@ export function buildLimitsBoardRows(input: LimitsBoardInput): LimitsBoardRow[] 
       ...(account.account === undefined ? {} : { account: account.account }),
       name: account.label,
       program: input.words.openCode,
-      isActive: account.isSignedIn && getRunningModelOfAccount(input.generalOpenCode ?? current, account.provider, account.account) !== null,
+      isActive: account.isSignedIn
+        ? getRunningModelOfAccount(input.generalOpenCode ?? current, account.provider, account.account) !== null
+        : account.account !== undefined && account.account === input.openCodeLogin,
     }));
   }
   return rows;
@@ -218,7 +225,7 @@ function formatUsageAccountName(account: LimitsBoardOpenCodeAccount, plans: Fall
 /**
  * @description The usage block of the `/limits` message: the heading and the entries, one blank line apart — Claude accounts in
  * `/accounts` order (one that cannot work says why, `<name> — 🔑 sign-in expired`, whatever it was last polled at), then the OpenCode
- * accounts with a recorded usage in the board's order (every ChatGPT login its own entry). A signed-in account never polled
+ * accounts with a recorded usage in the board's order (every ChatGPT login its own entry), and the named logins nobody is signed in to. A signed-in account never polled
  * and not limited, and an account without usage, have no entry; with no entry at all there is no block (`''`, no heading).
  */
 export function formatLimitsUsageBlock(input: LimitsUsageBlockInput): string {
@@ -237,7 +244,11 @@ export function formatLimitsUsageBlock(input: LimitsUsageBlockInput): string {
     if (entry !== null) entries.push(entry);
   }
   for (const account of listLimitsBoardOpenCodeAccounts(input.detection, input.getOpenCodeAccountLabel, input.getOpenCodeProviderName)) {
-    const usage = account.isSignedIn ? input.getOpenCodeAccountUsage(account) : undefined;
+    if (!account.isSignedIn) {
+      entries.push(`${account.label} — ${formatUnusableMark('notSignedIn')}`);
+      continue;
+    }
+    const usage = input.getOpenCodeAccountUsage(account);
     if (usage === undefined) continue;
     const entry = formatUsageEntry(formatUsageAccountName(account, input.detection.openCodePlans), formatClaudeProfileUsageLines({ usage }, input.timezone, input.nowMs));
     if (entry !== null) entries.push(entry);

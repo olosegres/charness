@@ -190,6 +190,8 @@
 
 **On a full disk the bot no longer fills it further.** Every try to save its state left a part-written copy behind until the next start, one after another. Now a failed try removes its copy.
 
+**`/limits` now shows when the OpenCode account a topic runs on is not signed in.** Before, no account on the board had the ✓ then, and the message did not name the reason. Now the ✓ stays on that account, and the message says «Second — 🔑 not signed in».
+
 **Removing an OpenCode account shows that it is under way and ends with a message in the topic.** Before, the button stayed without an answer until every topic had been moved, and the result was a pop-up that is easy to miss. Now the screen says so at once, and the topic gets the result, with one line for each account its topics went to.
 
 ## 4.16.0 — 2026-12-24

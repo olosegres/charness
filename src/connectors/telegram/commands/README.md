@@ -731,7 +731,7 @@ line apart — `<name> — <first usage line>` per signed-in Claude account that
 («Choose the active model:»; General `limits.boardCaptionGeneral`, «Accounts for all topics, Claude and OpenCode separately:»). Every Claude account (in `/accounts` order)
 and every OpenCode account (`listLimitsBoardOpenCodeAccounts`: each provider the store serves models of and every named login of the detection, in
 OpenCode's provider order, store login first — the `/accounts` order) is one full-width button labelled by `buildLimitsBoardRows` as `[✓ ]<program> · <account>` (an
-OpenCode account as `/accounts` names it, `formatOpenCodeAccountButtonName`; a named login without its sign-in is `🔑 OpenCode · <name> · <provider>`, kind
+OpenCode account as `/accounts` names it, `formatOpenCodeAccountButtonName`; a named login without its sign-in is `[✓ ]🔑 OpenCode · <name> · <provider>`, kind
 `openCodeSignIn`, whose `lim_o_` tap calls the `startOpenCodeAccountSignIn` port) (an account by its view's display name, cut with `…` past 24 characters; the usage block names it whole; a Claude row's model page names it too, `providerName`) — the ✓ on
 the active row only, no model, no usage, no ⛔; an account that cannot work and that a sign-in mends (`checkIsClaudeUsabilityMendedBySignIn`: not an organization's switch) is the row `🔑 <program> · <account>` (kind `claudeSignIn`) whose button is NOT an indexed `lim_c_` one but
 `/accounts`' sign-in callback `acct_signin_<name>` (name baked in, handled by `claudeAccounts.ts`: it starts the same sign-in as 🔑 and leaves the message as it is) — never a switch target. «⏭ Skip once» (the shared `buildSkipArmedRetryCallbackData`) ends the board while a limit wait is armed.

@@ -35,6 +35,8 @@ let isGeneralTopic = false;
 /** Why General's OpenCode pick is refused; `null`: it is taken. */
 let openCodeForAllRefusal: string | null = null;
 let position: FallbackChainEntry | null = null;
+/** The named OpenCode login the topic runs on. */
+let topicOpenCodeLogin: string | undefined;
 let armedFireAt: number | null = null;
 const usageRefreshes: Array<{ maxAgeMs?: number }> = [];
 const claudePicks: Array<{ key: SessionKey; isGeneral: boolean; name: string }> = [];
@@ -122,6 +124,7 @@ describe('limitsBoard: /limits over its ports', () => {
       refreshUsage: async (options) => { usageRefreshes.push(options); },
       detectFallbackOptions: async () => detection,
       getTopicPosition: () => position,
+      getTopicOpenCodeLogin: () => topicOpenCodeLogin,
       pickClaudeAccount: async (key, isGeneral, name) => {
         claudePicks.push({ key, isGeneral, name });
         if (followPicks && !isGeneral) position = { backend: 'claude', profile: name, model: null };
@@ -571,9 +574,20 @@ describe('limitsBoard: /limits over its ports', () => {
       assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This screen is out of date — it is re-rendered.');
       assert.equal(harness.state.getTopicDefaults().openCode, undefined);
       assert.ok(lastEdit().labels.flat().includes('🔑 OpenCode · second · openai'), 'it is redrawn as a sign-in');
+      await harness.state.setOpenCodeForAllTopics(harness.key, { account: 'second' }, []);
+      const generalBoard = await openBoard();
+      assert.ok(generalBoard.labels.includes('✓ 🔑 OpenCode · second · openai'), 'the account for all topics, no model chosen there yet');
+      await harness.state.setOpenCodeForAllTopics(harness.key, null, []);
+      isGeneralTopic = false;
+      position = null;
+      topicOpenCodeLogin = 'second';
+      const topicBoard = await openBoard();
+      assert.ok(topicBoard.labels.includes('✓ 🔑 OpenCode · second · openai'), 'the account the topic was moved to');
+      assert.match(topicBoard.text, /second — 🔑 not signed in/);
     } finally {
       resetDetection();
       isGeneralTopic = false;
+      topicOpenCodeLogin = undefined;
     }
   });
 

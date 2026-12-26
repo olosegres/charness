@@ -107,6 +107,8 @@ export interface LimitsBoardPorts
   detectFallbackOptions: () => Promise<FallbackDetection>;
   /** The rung the topic runs on now; `null` for no agent, a shell, or an OpenCode on the server's default model. */
   getTopicPosition: (key: SessionKey) => FallbackChainEntry | null;
+  /** The named OpenCode login the topic runs on, by its id: also one nobody is signed in to, where no model is known. */
+  getTopicOpenCodeLogin: (key: SessionKey) => string | undefined;
   /**
    * A Claude account picked the `/accounts` way (`claudeAccounts.ts`): refused when it is not signed in; in General it
    * becomes the instance default, in a topic it goes through the switch path. The line to show, or `null` when the
@@ -147,7 +149,7 @@ type BoardSnapshot =
 export function createLimitsBoard(ports: LimitsBoardPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
-    getInstanceTimezone, refreshUsage, detectFallbackOptions, getTopicPosition, pickClaudeAccount, switchTopicByOperator,
+    getInstanceTimezone, refreshUsage, detectFallbackOptions, getTopicPosition, getTopicOpenCodeLogin, pickClaudeAccount, switchTopicByOperator,
     listClaudeModels, runAutoSwitchCommand, getArmedLimitRetryFireAt, openRemindersPicker, getOpenCodeAccountUsage, startOpenCodeAccountSignIn, peekOpenCodeProviderCatalog,
     getAccountPlaces, setOpenCodeForAllTopics,
   } = ports;
@@ -222,6 +224,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
       detection,
       current: getCurrentRung(key, isGeneral),
       ...(isGeneral ? { generalOpenCode: getOpenCodeChoiceRung(getState().getTopicDefaults().openCode) } : {}),
+      openCodeLogin: isGeneral ? getState().getTopicDefaults().openCode?.account : getTopicOpenCodeLogin(key),
       words: getProgramWords(),
       getOpenCodeAccountLabel: readOpenCodeAccountLabel,
       getOpenCodeProviderName: getOpenCodeProviderNameOf,

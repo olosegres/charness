@@ -112,6 +112,20 @@ describe('buildLimitsBoardRows', () => {
     assert.equal(rows.filter((row) => row.isActive).length, 1, 'only the login the topic runs on, never the store login of the same provider');
   });
 
+  it('a topic on an OpenCode login nobody is signed in to: the ✓ stands on its 🔑 row, with a model known there or none', () => {
+    for (const current of [null, { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 'off' }] as const) {
+      const rows = buildRows({
+        current,
+        openCodeLogin: 'off',
+        detection: { ...detectionOf([], ['openai/gpt-5']), openCodeAccounts: [{ id: 'off', provider: 'openai', isSignedIn: false, models: [] }] },
+      });
+      assert.deepEqual(rows.map((row) => [row.kind, row.label, row.isActive]), [
+        ['opencode', 'OpenCode · openai', false],
+        ['openCodeSignIn', '✓ 🔑 OpenCode · Off · openai', true],
+      ]);
+    }
+  });
+
   it('providers outside OpenCode\'s featured ones are ordered by their display name, as /accounts orders them — not by their id', () => {
     const names: Record<string, string> = { zzz: 'Alpha Cloud', aaa: 'Zeta AI' };
     const rows = buildRows({
@@ -335,7 +349,7 @@ describe('formatLimitsUsageBlock', () => {
     ].join('\n\n'));
   });
 
-  it('an account without usage (an API key), a signed-out named login and a stale one that kept no windows have no entry; another provider with usage is named by its account\'s name', () => {
+  it('an account without usage (an API key) and a stale one that kept no windows have no entry; a signed-out named login says so, whatever it was last polled at; another provider with usage is named by its account\'s name', () => {
     const block = buildBlock({
       detection: {
         ...detectionOf([], ['openai/gpt-5', 'openrouter/gpt-5-mini', 'google/gemini-2.5-pro']),
@@ -347,7 +361,7 @@ describe('formatLimitsUsageBlock', () => {
         'default/google': snapshot([bucket('session', 3)], true),
       },
     });
-    assert.deepEqual(readBlockLines(block), ['Usage (% used)', 'google — ⏱ 5h 3% 🔄 in 3h · week — (stale)']);
+    assert.deepEqual(readBlockLines(block), ['Usage (% used)', 'Off — 🔑 not signed in', 'google — ⏱ 5h 3% 🔄 in 3h · week — (stale)']);
   });
 
   it('a signed-in ChatGPT login whose models cannot be read (its server did not start) keeps its usage entry; only its row goes', () => {
