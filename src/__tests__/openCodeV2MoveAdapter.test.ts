@@ -26,6 +26,7 @@ import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { getOpenCodeV2Store } from '../openCodeV2/storePaths';
 import { resetSchedulerMcpInjection } from '../scheduler/injection';
 import type { SessionKey } from '../sessionKey';
+import type { OutboundHints } from '../platform/outbound';
 import type { AgentApiErrorClass } from '../types';
 import { loadSavedModel } from '../utils/openCodePrefs';
 import { createOpenCodeProfile, getOpenCodeProfile, setOpenCodeAccountLabelReader } from '../utils/openCodeProfiles';
@@ -38,6 +39,8 @@ const waitLimitMs = 5_000;
 const waitStepMs = 10;
 /** Longer than a message that must not come needs to come. */
 const quietMs = 400;
+/** A move that takes longer is told of: longer than any here that no test holds up. */
+const slowMoveMs = 1_500;
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-move-adapter-'));
 const labels: Record<string, string> = { work: 'Work', second: 'Second' };
 const storeNames = ['default', 'work', 'second'];
@@ -63,6 +66,7 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
   const downStores = new Set<string>();
   const stopped: string[] = [];
   const lost: string[] = [];
+  const notices: string[] = [];
   /** What a topic was told of its work: `account topic kind`. */
   const failures: string[] = [];
   let threadCount = 100;
@@ -90,6 +94,7 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
         env: {},
         toolServerWaitMs: 50,
         modelListRetryMs: 10,
+        slowMoveMs,
         createServer: () => ({
           ensure: async () => {
             connected.push(name);
@@ -108,6 +113,9 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
       });
       adapter.on('stopped', (topic: SessionKey) => stopped.push(`${name} ${topic.thread}`));
       adapter.on('messagesLost', (topic: SessionKey, texts: string[]) => lost.push(`${topic.thread}: ${texts.join(', ')}`));
+      adapter.on('output', (topic: SessionKey, text: string, hints?: OutboundHints) => {
+        if (hints?.isBackendNotice) notices.push(`${topic.thread}: ${text}`);
+      });
       adapter.on('apiError', (topic: SessionKey, { kind }: AgentApiErrorClass) => failures.push(`${name} ${topic.thread} ${kind}`));
       adapters.set(name, adapter);
       startedAdapters.push(adapter);
@@ -144,7 +152,7 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
 
   beforeEach(() => {
     startBot();
-    for (const list of [connected, stopped, lost, failures]) list.length = 0;
+    for (const list of [connected, stopped, lost, failures, notices]) list.length = 0;
     downStores.clear();
   });
 
@@ -264,6 +272,20 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
     assert.equal(live.length, 1);
     const awake = [getAdapter('second').checkIsActive(key), getAdapter('default').checkIsActive(otherKey)];
     assert.deepEqual(awake, live[0] === 'second' ? [true, false] : [false, true], 'only the topic whose account has it is awake');
+  });
+
+  test('a move that takes long says so once, in the topic that waits for it; a quick one says nothing', async () => {
+    const sessionId = await startOn('work');
+    await getAdapter('second').resumeSession(key, folder, sessionId);
+    const release = fake.holdCalls(/^POST \/api\/experimental\/session\/import$/);
+    const moved = getAdapter('work').resumeSession(key, folder, sessionId);
+    await sleep(quietMs);
+    assert.deepEqual(notices, [], 'neither the quick one nor this one yet');
+    await sleep(slowMoveMs * 2);
+    release();
+    await moved;
+    await sleep(slowMoveMs);
+    assert.deepEqual(notices, [`7: ${t('openCodeServer.conversationMovingNotice', { name: 'Work' })}`]);
   });
 
   describe('a bot start', () => {

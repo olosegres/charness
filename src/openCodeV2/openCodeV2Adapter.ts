@@ -145,6 +145,8 @@ const defaultLostConfirmDelayMs = 1_000;
 const defaultResyncRetryDelayMs = 1_000;
 /** A folder is loaded anew in some 100 ms, 234 ms at most on two busy cores (measured). */
 const defaultModelListRetryMs = 1_000;
+/** Long enough that a usual move is over by then. */
+const defaultSlowMoveMs = 5_000;
 /** How long a disconnect waits for the server to drop the provider's models, and how often it looks. */
 const signedOutListWaitMs = 2_000;
 const signedOutListPollMs = 200;
@@ -196,6 +198,8 @@ export interface OpenCodeV2AdapterOptions {
   resyncRetryDelayMs?: number;
   /** The wait before a model list that lacks something is read once more; a test seam. */
   modelListRetryMs?: number;
+  /** How long a conversation may take to come from another account before its topic is told that it is on its way; a test seam. */
+  slowMoveMs?: number;
   /** How long a prompt may not get through before the topic is told; a test seam. */
   promptDelayNoticeMs?: number;
   /** How long a sign-out waits for the calls under way before it gives up; a test seam. */
@@ -379,6 +383,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   private readonly lostConfirmDelayMs: number;
   private readonly resyncRetryDelayMs: number;
   private readonly modelListRetryMs: number;
+  private readonly slowMoveMs: number;
   private readonly promptDelayNoticeMs: number;
   private readonly signOutWaitMs: number;
   private readonly promptStore: OpenCodeV2PromptStore;
@@ -398,6 +403,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     this.lostConfirmDelayMs = options.lostConfirmDelayMs ?? defaultLostConfirmDelayMs;
     this.resyncRetryDelayMs = options.resyncRetryDelayMs ?? defaultResyncRetryDelayMs;
     this.modelListRetryMs = options.modelListRetryMs ?? defaultModelListRetryMs;
+    this.slowMoveMs = options.slowMoveMs ?? defaultSlowMoveMs;
     this.promptDelayNoticeMs = options.promptDelayNoticeMs ?? defaultPromptDelayNoticeMs;
     this.signOutWaitMs = options.signOutWaitMs ?? defaultSignOutWaitMs;
     this.promptStore = new OpenCodeV2PromptStore(resolveDataDir());
@@ -809,15 +815,22 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   /** The conversation comes to this account's store. One that does not is not lost, which the topic is told: a plain error would start a fresh one. */
   private async bringConversation(key: SessionKey, sessionId: string, isPicked: boolean): Promise<void> {
+    const getAccountName = () => (this.profile ? getOpenCodeAccountLabel(this.profile.id) : getOpenCodeStoreAccountName(loadSavedModel(key)?.providerID ?? this.label));
+    let slowNotice: NodeJS.Timeout | undefined;
     try {
-      await this.conversations?.bring(sessionId, this, key);
+      await this.conversations?.bring(sessionId, this, key, () => {
+        slowNotice = setTimeout(() => {
+          this.emitNotice(key, this.translate(key, () => t('openCodeServer.conversationMovingNotice', { name: getAccountName() })), { isComplete: true });
+        }, this.slowMoveMs);
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.warn(`[OpenCode 2] ${sessionId} of ${keyToString(key)} could not be brought to ${this.storeName}:`, message);
       const reason = redactOpenCodeCredentials(error instanceof OpenCodeV2HttpError ? error.serverMessage : message).replace(filePathPattern, '…');
-      const name = this.profile ? getOpenCodeAccountLabel(this.profile.id) : getOpenCodeStoreAccountName(loadSavedModel(key)?.providerID ?? this.label);
       const line = isPicked ? 'openCodeServer.pickNotMovedNotice' : 'openCodeServer.conversationNotMovedNotice';
-      throw new ConversationNotMovedError(this.label, this.translate(key, () => t(line, { name, reason })), reason, error);
+      throw new ConversationNotMovedError(this.label, this.translate(key, () => t(line, { name: getAccountName(), reason })), reason, error);
+    } finally {
+      clearTimeout(slowNotice);
     }
   }
 

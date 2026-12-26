@@ -1229,6 +1229,7 @@ export const kaDict: Record<string, string> = {
   'openCodeServer.wrongVersionNotice': 'OpenCode სერვერის ვერსია არ არის {version} (ნაპოვნია: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'არ არის OpenCode API',
   'openCodeServer.formNotShownNotice': '{server} ითხოვდა ისეთი მონაცემების შეყვანას, რომლის ჩვენებაც ბოტს აქ არ შეუძლია, ამიტომ მისი მოთხოვნა გაუქმდა.',
+  'openCodeServer.conversationMovingNotice': '⏳ საუბარი გადადის «{name}»-ზე…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ საუბრის გადატანა «{name}»-ზე ვერ მოხერხდა ({reason}). ის არ დაკარგულა: თქვენი შემდეგი შეტყობინება ხელახლა სცდის.',
   'openCodeServer.pickNotMovedNotice': '⚠️ საუბრის გადატანა «{name}»-ზე ვერ მოხერხდა ({reason}). ის არ დაკარგულა: ხელახლა აირჩიეთ /sessions-ში.',
   'toolRequest.header': '{server} გეკითხებათ: {title}',

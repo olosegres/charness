@@ -1229,6 +1229,7 @@ export const deDict: Record<string, string> = {
   'openCodeServer.wrongVersionNotice': 'Der OpenCode-Server hat nicht Version {version} (gefunden: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'keine OpenCode-API',
   'openCodeServer.formNotShownNotice': '{server} hat um eine Eingabe gebeten, die der Bot hier nicht anzeigen kann. Die Anfrage wurde deshalb abgebrochen.',
+  'openCodeServer.conversationMovingNotice': '⏳ Die Unterhaltung wird zu «{name}» verschoben…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ Die Unterhaltung konnte nicht zu «{name}» verschoben werden ({reason}). Sie ist nicht verloren: Deine nächste Nachricht versucht es erneut.',
   'openCodeServer.pickNotMovedNotice': '⚠️ Die Unterhaltung konnte nicht zu «{name}» verschoben werden ({reason}). Sie ist nicht verloren: Wähle sie in /sessions noch einmal aus.',
   'toolRequest.header': '{server} fragt: {title}',

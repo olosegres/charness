@@ -1234,6 +1234,7 @@ export const ukDict: Record<string, string> = {
   'openCodeServer.wrongVersionNotice': 'Версія сервера OpenCode — не {version} (виявлено: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'це не API OpenCode',
   'openCodeServer.formNotShownNotice': '{server} попросив увести дані, які бот не може показати тут, тому запит скасовано.',
+  'openCodeServer.conversationMovingNotice': '⏳ Переношу розмову на «{name}»…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ Не вдалося перенести розмову на «{name}» ({reason}). Вона не втрачена: наступне повідомлення спробує ще раз.',
   'openCodeServer.pickNotMovedNotice': '⚠️ Не вдалося перенести розмову на «{name}» ({reason}). Вона не втрачена: вибери її ще раз у /sessions.',
   'toolRequest.header': '{server} запитує: {title}',

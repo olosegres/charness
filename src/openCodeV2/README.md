@@ -119,6 +119,7 @@ Built, on an instance with the activation file:
   a sub-agent, at most 6 h after the last turn (a dev server never ends). It does not come along: a move that does not wait (a usage
   limit, another topic that wakes) ends it, and the agent reads that on the new account.
 - The automations of OpenCode 2 itself are off on the bot's own servers: the bot has its schedules.
+- A move that takes longer than 5 s says so with one line («⏳ Moving the conversation to «Work»…»); a usual one is silent.
 - The account cannot take the conversation (its server does not start, a full disk): the topic stays on the old one and says so with
   the reason. A sleeping topic whose conversation cannot be brought gets that line instead of a fresh one; its next message tries again.
 - A person, or General, picks an account nobody is signed in to: the topic goes there, and its next message is kept for the sign-in. At a usage

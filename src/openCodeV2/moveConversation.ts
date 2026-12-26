@@ -119,9 +119,9 @@ export class OpenCodeV2Conversations {
   /**
    * @description Bring the conversation to `to`, for `topic` to take it up; within {@link hold}. One no store has is left to the
    * caller, whose server refuses it. Throws when it could not be brought: it goes on where it was, and so does the work of another
-   * topic that was stopped for it; `topic` hears of the failure from the caller.
+   * topic that was stopped for it; `topic` hears of the failure from the caller. `onMoving` is called once it is on its way.
    */
-  async bring(sessionId: string, to: OpenCodeV2ConversationHome, topic: SessionKey): Promise<void> {
+  async bring(sessionId: string, to: OpenCodeV2ConversationHome, topic: SessionKey, onMoving?: () => void): Promise<void> {
     const place = await this.locate(sessionId);
     if (place === null) return;
     const { home: from, isArchived } = place;
@@ -132,6 +132,7 @@ export class OpenCodeV2Conversations {
       return;
     }
     console.log(`[OpenCode 2] bringing ${sessionId} from the store ${from.storeName} to ${to.storeName}`);
+    onMoving?.();
     const destination = await to.connectClient();
     let isArchiveAsked = false;
     let isImportAsked = false;

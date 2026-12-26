@@ -1228,6 +1228,7 @@ export const hiDict: Record<string, string> = {
   'openCodeServer.wrongVersionNotice': 'OpenCode सर्वर का संस्करण {version} नहीं है (मिला: {found})। /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'OpenCode API नहीं',
   'openCodeServer.formNotShownNotice': '{server} ने ऐसा इनपुट माँगा जिसे बॉट यहाँ दिखा नहीं सकता, इसलिए उसका अनुरोध रद्द कर दिया गया।',
+  'openCodeServer.conversationMovingNotice': '⏳ बातचीत को «{name}» पर ले जाया जा रहा है…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ बातचीत को «{name}» पर नहीं ले जाया जा सका ({reason})। वह खोई नहीं है: आपका अगला संदेश फिर कोशिश करेगा।',
   'openCodeServer.pickNotMovedNotice': '⚠️ बातचीत को «{name}» पर नहीं ले जाया जा सका ({reason})। वह खोई नहीं है: उसे /sessions में फिर से चुनें।',
   'toolRequest.header': '{server} पूछता है: {title}',

@@ -1232,6 +1232,7 @@ export const ruDict: Record<string, string> = {
   'openCodeServer.wrongVersionNotice': 'Версия сервера OpenCode — не {version} (обнаружено: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'это не API OpenCode',
   'openCodeServer.formNotShownNotice': '{server} запросил ввод, который бот не может показать здесь, поэтому запрос отменён.',
+  'openCodeServer.conversationMovingNotice': '⏳ Переношу разговор на «{name}»…',
   'openCodeServer.conversationNotMovedNotice': '⚠️ Не удалось перенести разговор на «{name}» ({reason}). Он не потерян: следующее сообщение попробует ещё раз.',
   'openCodeServer.pickNotMovedNotice': '⚠️ Не удалось перенести разговор на «{name}» ({reason}). Он не потерян: выбери его ещё раз в /sessions.',
   'toolRequest.header': '{server} спрашивает: {title}',
