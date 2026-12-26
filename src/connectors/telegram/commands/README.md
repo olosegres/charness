@@ -557,7 +557,8 @@ bridge; when the target does not start, or the switch breaks off, the topic is t
 both, of a message the bridge carried because the old agent had not read it, once that agent is stopped (`checkIsCarriedMessageLost`). The module keeps one snapshot per question MESSAGE (newest 20, one open
 question per topic): a tap with no snapshot, on another topic, or after the topic changed backend only answers «out of
 date». The typed text is in that snapshot only, so the data of ✅ Continue names the agent a text was typed for (`bsw_ok_claude`, `bsw_ok_opencode`;
-plain `bsw_ok` without a text): once out of date, after a restart too, the tap adds that the text did not reach that agent. A second tap on an
+plain `bsw_ok` without a text): once out of date, after a restart too, the tap adds that the text did not reach that agent. A question that could not be sent keeps
+no text, and the topic is told so at once. A second tap on an
 answered question gets the toast alone, so it never writes over the outcome. Continue edits the question into «Switching…» then the outcome (or the failure), Cancel into a line naming where
 the topic stays; both drop the keyboard. An agent that did not come up is a failure too (`performBackendSwitch` resolves `false`;
 `buildBackendSwitchNotStartedNotice`, also the answer to an operator's pick and to the limit notice's button), never «switched»; a pick or that

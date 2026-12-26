@@ -10,7 +10,8 @@
  *   • one-shot: a second tap, a question replaced by a newer one, one left in the history after the topic changed
  *     backend, or one the bot knows nothing about (a restart) only says it is out of date;
  *   • a question that carried a text typed with the command says, once out of date, that the text did not reach the agent — after a restart
- *     too; a cancelled one, one without a text and one already answered say nothing of the kind (TGC-112);
+ *     too; a cancelled one, one without a text and one already answered say nothing of the kind (TGC-112); a question that could not be
+ *     sent says the same of its text at once (TGC-145);
  *   • a switch that fails is reported in the same message, and so is one whose agent did not start (TGC-118);
  *   • ✅ Continue holds the conversation as ending ahead of its toast and its «switching» edit, and hands the hold to the switch;
  *     ✖️ Cancel holds nothing (review 24, own pass).
@@ -229,6 +230,18 @@ describe('backendSwitch: the question over its ports', () => {
       await harness.tapButton(newer, getButtons()[0]);
       assert.equal(getLastEdit(newer), getLostText('Claude'));
       assert.equal(switches.length, 0);
+    });
+
+    it('a question Telegram does not take keeps no text: the topic is told that it did not reach the agent; without a text nothing is said', async () => {
+      currentFamily = 'opencode';
+      const sentBefore = harness.replies.length;
+      harness.nextSendFailures.push({ kind: 'failed', isRetryable: false, reason: 'Bad Request' });
+      await feature.askBackendSwitch(harness.key, { from: 'opencode', target: toClaude, userMessage: 'fix the flaky test' });
+      const listLanded = () => harness.replies.slice(sentBefore).filter((reply) => reply.messageId !== null).map((reply) => reply.text);
+      assert.deepEqual(listLanded(), ['⚠️ A message you sent while Claude was starting did not reach it. Send it again.']);
+      harness.nextSendFailures.push({ kind: 'failed', isRetryable: false, reason: 'Bad Request' });
+      await feature.askBackendSwitch(harness.key, { from: 'opencode', target: toClaude });
+      assert.equal(listLanded().length, 1);
     });
 
     it('a second tap on a question already answered leaves its outcome as it is: the text did go along', async () => {

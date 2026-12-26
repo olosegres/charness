@@ -78,7 +78,8 @@ export function createBackendSwitch(ports: BackendSwitchPorts) {
 
   /**
    * @description Ask whether to switch `key` from `from` to `target`. Posts the question with its keyboard and
-   * remembers it; the switch waits for the answer. A send that failed leaves nothing to remember.
+   * remembers it; the switch waits for the answer. A send that failed leaves nothing to remember: the topic is told that the text typed
+   * with the command is lost, since the bot's stop, which would tell it otherwise, leaves it to this question from here on.
    */
   async function askBackendSwitch(key: SessionKey, request: { from: BackendFamily; target: BackendSwitchTarget; userMessage?: string }): Promise<void> {
     const keyboard = Markup.inlineKeyboard([[
@@ -86,7 +87,10 @@ export function createBackendSwitch(ports: BackendSwitchPorts) {
       Markup.button.callback(t('handover.cancelButton'), backendSwitchCancelCallback),
     ]]);
     const messageId = await replyToThread(key, buildBackendSwitchQuestion(request), keyboard);
-    if (messageId === null) return;
+    if (messageId === null) {
+      if (request.userMessage !== undefined) await replyToThread(key, t('agent.queued_prompt_dropped', { label: formatBackendFamily(request.target.backend) }));
+      return;
+    }
     const topicKey = keyToString(key);
     const snapshotKey = buildMessageSnapshotKey(key, messageId);
     const older = snapshotKeyByTopic.get(topicKey);
