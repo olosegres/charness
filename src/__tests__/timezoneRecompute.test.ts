@@ -17,8 +17,9 @@
  *   new zone rather than drifting by the offset delta.
  * - an expired one-shot is DROPPED (it has no future instant, so it cannot be
  *   armed and must not linger as a husk) — the same rule the rebind path uses.
- * - at a boot whose clock is not the one its `TZ` once gave (TGC-137) a job still to come moves to that clock before its first run, while a
- *   run missed in the downtime stays owed; it happens at every such boot, so on the moved schedules nothing is written.
+ * - at a boot whose clock is not the one its `TZ` once gave (TGC-137) a job still to come keeps its day and hour on that clock before its
+ *   first run (an hour already past is made up once, a day already done does not come twice), while a run missed in the downtime stays
+ *   owed; it happens at every such boot, so on the moved schedules nothing is written.
  * - PAUSED jobs are recomputed too but stay disarmed: skipping them would leave
  *   a stale pre-change instant that a later resume would arm.
  *
@@ -201,6 +202,50 @@ describe('the schedules when the zone changes', () => {
 
     await moveFutureRunsToCurrentClock(store, nowMs + 1000);
     assert.equal(store.getSchedules()[created.record.id], moved[created.record.id], 'the same clock: nothing written');
+  });
+
+  /** A daily 09:00 job stored on the UTC clock at `storedAtMs`, then a boot at `bootMs` on the clock of `timezone`: its next run after the boot, and the runs it made. */
+  async function bootOnCorrectedClock(timezone: string, storedAtMs: number, bootMs: number) {
+    const store = await newStore();
+    applyProcessTimezone('UTC');
+    const created = await createScheduleForThread(store, { threadKey: thread, name: 'daily', spec: everyMorningAtNine, prompt: 'digest', createdBy: 'user', nowMs: storedAtMs });
+    assert.ok(created.ok);
+    applyProcessTimezone(timezone);
+    const caps = createCaptures();
+    for (const nowMs of [bootMs, bootMs + 60_000]) {
+      const clock = createFakeClock(nowMs);
+      const engine = createSchedulerEngine({
+        store, ledger: caps.ledger, deliver: caps.deliver,
+        now: clock.now, setTimeoutFn: clock.setTimeoutFn, clearTimeoutFn: clock.clearTimeoutFn,
+      });
+      await moveFutureRunsToCurrentClock(store, nowMs);
+      engine.rearmAll();
+      await engine.whenIdle();
+    }
+    return { nextRunAt: store.getSchedules()[created.record.id].nextRunAt, fires: caps.deliverCalls.map(({ fireContext }) => fireContext) };
+  }
+
+  it('ahead of UTC, a boot between the day\'s hour and the old clock\'s: the day\'s run is made up once, not skipped, and the next boot does not repeat it', async () => {
+    const { nextRunAt, fires } = await bootOnCorrectedClock('Asia/Dubai', Date.UTC(2026, 8, 13, 12, 0, 0), Date.UTC(2026, 8, 14, 8, 0, 0));
+    assert.deepEqual(fires, [{ kind: 'catch-up', missedAtMs: Date.UTC(2026, 8, 14, 5, 0, 0) }], '09:00 at UTC+4, three hours before the boot');
+    assert.equal(nextRunAt, Date.UTC(2026, 8, 15, 5, 0, 0));
+  });
+
+  it('a PAUSED job whose hour is past already on the new clock goes to its next run: resumed later, it makes nothing up', async () => {
+    const store = await newStore();
+    applyProcessTimezone('UTC');
+    const created = await createScheduleForThread(store, { threadKey: thread, name: 'daily', spec: everyMorningAtNine, prompt: 'digest', createdBy: 'user', nowMs: Date.UTC(2026, 8, 13, 12, 0, 0) });
+    assert.ok(created.ok);
+    await store.upsertSchedule({ ...created.record, isPaused: true });
+    applyProcessTimezone('Asia/Dubai');
+    await moveFutureRunsToCurrentClock(store, Date.UTC(2026, 8, 14, 8, 0, 0));
+    assert.equal(store.getSchedules()[created.record.id].nextRunAt, Date.UTC(2026, 8, 15, 5, 0, 0));
+  });
+
+  it('behind UTC, a boot after the day\'s run came at the old hour: it does not come a second time that day', async () => {
+    const { nextRunAt, fires } = await bootOnCorrectedClock('Etc/GMT+5', Date.UTC(2026, 8, 14, 9, 0, 1), Date.UTC(2026, 8, 14, 12, 0, 0));
+    assert.deepEqual(fires, []);
+    assert.equal(nextRunAt, Date.UTC(2026, 8, 15, 14, 0, 0), '09:00 at UTC-5 of the next day');
   });
 
   it('preserves wall clock: a 09:00 cron stays 09:00 in the new zone', async () => {

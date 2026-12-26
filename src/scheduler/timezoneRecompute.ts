@@ -105,17 +105,29 @@ export async function recomputeSchedulesForTimezoneChange(
   return { recomputed, removed };
 }
 
+/** The instant when this process's clock shows what the UTC clock shows at `utcMs`. */
+function getSameWallTimeMs(utcMs: number): number {
+  const utc = new Date(utcMs);
+  return new Date(utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate(), utc.getUTCHours(), utc.getUTCMinutes(), utc.getUTCSeconds()).getTime();
+}
+
 /**
- * @description At a boot whose clock is not the one its `TZ` gave an older version (`checkIsLaunchClockCorrected`), before the engine arms
- * the jobs: every run still to come is derived anew on the clock the bot runs on now, or the first one would still come at the old hour. A
- * run already due is left alone: it was missed, and the boot replay makes it up. It runs at every such boot: once the schedules are moved,
- * the derived run is the stored one and nothing is written.
+ * @description At a boot whose clock is not the one its `TZ` gave an older version (`checkIsLaunchClockCorrected`: that one ran on UTC),
+ * before the engine arms the jobs: a run still to come keeps its day and hour, on the clock the bot runs on now. When that hour is past
+ * already, it is stored as it is: a run that was missed, which the boot replay makes up once; a paused job goes to its next one.
+ *
+ * It happens at every such boot, so a run that is one of the job's on this clock (moved before, a one-shot) is left alone; so is one
+ * already due, which the boot replay makes up.
  */
 export async function moveFutureRunsToCurrentClock(store: Pick<StateStore, 'getSchedules' | 'upsertSchedule'>, nowMs: number): Promise<void> {
   for (const record of Object.values(store.getSchedules())) {
     if (record.nextRunAt === null || record.nextRunAt <= nowMs) continue;
-    const nextRunAt = getNextRunAt(record.spec, nowMs);
-    if (nextRunAt === null || nextRunAt === record.nextRunAt) continue;
+    const checkIsRunOfJob = (runAtMs: number): boolean => getNextRunAt(record.spec, runAtMs - 1) === runAtMs;
+    if (checkIsRunOfJob(record.nextRunAt)) continue;
+    const sameWallTimeMs = getSameWallTimeMs(record.nextRunAt);
+    const isKept = checkIsRunOfJob(sameWallTimeMs) && (sameWallTimeMs > nowMs || record.isPaused !== true);
+    const nextRunAt = isKept ? sameWallTimeMs : getNextRunAt(record.spec, nowMs);
+    if (nextRunAt === null) continue;
     await store.upsertSchedule({ ...record, nextRunAt, updatedAt: new Date(nowMs).toISOString() });
   }
 }
