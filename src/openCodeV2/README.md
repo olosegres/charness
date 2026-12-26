@@ -445,7 +445,8 @@ Built, on an instance with the activation file:
 - A conversation in another store: `GET /api/experimental/session/:id/export` hands over the record and the history, the import keeps ids, title,
   model and variant, cost, tool results and the provider's own data, and renews only the update time. That data (`native` of a message
   and of each part: `itemId`, `reasoningEncryptedContent`, …) goes out again with the next turn, and a 400 `invalid_encrypted_content`
-  fails that turn, every later one and a compaction. A move leaves it behind (`providerData.ts`); a thought without any is not sent. An id that is there already: 409; a
+  fails that turn, every later one and a compaction. A move leaves it behind (`providerData.ts`); a thought without any is not sent. A provider behind the chat API sends its thoughts in a field
+  of its choice (`reasoning`, `reasoning_content`), which `reasoningField` names for the way back: that one goes along. An id that is there already: 409; a
   sub-agent's session before its parent: 404; no `location`: it lands in the server's own folder. A `DELETE` takes the sub-agents' sessions
   along; forks are conversations of their own. An archived one is still listed, takes prompts and answers them. An export right after an
   interrupt lacks the answer: only once the conversation has left `GET /api/session/active` is it whole.

@@ -19,7 +19,19 @@ import { getLoginKey } from './sessionState';
  * What of the provider's data the next request needs under any login: whether a text was the answer or said on the way, how a tool
  * call was written, and the result of a search the provider ran, whose request is refused without it.
  */
-export const lastingProviderFields: ReadonlySet<string> = new Set(['phase', 'custom', 'header', 'blockType', 'result']);
+const lastingFields: ReadonlySet<string> = new Set(['phase', 'custom', 'header', 'blockType', 'result']);
+/**
+ * Of a thought only the name of the field its provider sends it in: without it the next request sends the thought in another one. With
+ * more of its data left the server would still send the encrypted form, incomplete.
+ */
+const lastingThoughtFields: ReadonlySet<string> = new Set(['reasoningField']);
+
+/** @description Of the provider's data of one part of an answer what the next request needs under any login; `null`: nothing of it. */
+export function getLastingFields<TValue>(partType: unknown, fields: { [field: string]: TValue }): { [field: string]: TValue } | null {
+  const lasting = partType === 'reasoning' ? lastingThoughtFields : lastingFields;
+  const kept = Object.entries(fields).filter(([field]) => lasting.has(field));
+  return kept.length === 0 ? null : Object.fromEntries(kept);
+}
 
 /** How far back the forks a conversation came from are asked for their login. */
 const maxForkSources = 8;
@@ -70,10 +82,10 @@ async function updateFormerIds(context: PluginContext, { sessionID, model, messa
   return new Set(formerIds);
 }
 
-function getLastingData(providerMetadata: RequestContentPart['providerMetadata']): RequestContentPart['providerMetadata'] {
+function getLastingData({ type, providerMetadata }: RequestContentPart): RequestContentPart['providerMetadata'] {
   const lasting = Object.entries(providerMetadata ?? {}).flatMap(([provider, fields]) => {
-    const kept = Object.entries(fields).filter(([field]) => lastingProviderFields.has(field));
-    return kept.length === 0 ? [] : [[provider, Object.fromEntries(kept)] as const];
+    const kept = getLastingFields(type, fields);
+    return kept === null ? [] : [[provider, kept] as const];
   });
   return lasting.length === 0 ? undefined : Object.fromEntries(lasting);
 }
@@ -83,8 +95,8 @@ function getWithoutLoginData(message: RequestMessage): RequestMessage {
   return {
     ...message,
     content: message.content.map((part) => {
-      const { providerMetadata, ...rest } = part;
-      const lasting = part.type === 'reasoning' ? undefined : getLastingData(providerMetadata);
+      const { providerMetadata: _providerMetadata, ...rest } = part;
+      const lasting = getLastingData(part);
       return lasting === undefined ? rest : { ...rest, providerMetadata: lasting };
     }),
   };

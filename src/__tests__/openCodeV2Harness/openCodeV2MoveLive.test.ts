@@ -15,7 +15,9 @@
 
 import { after, afterEach, before, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import { once } from 'node:events';
 import * as fs from 'node:fs';
+import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { OpenCodeV2SessionInfo, OpenCodeV2SessionTransfer } from '../../openCodeV2/client';
@@ -61,10 +63,49 @@ const otherModelId = 'claude-made-up';
 /** The bot's own environment has it, as an operator may. */
 const otherProviderKey = 'sk-made-up-key-of-the-environment';
 
+/** A provider behind the chat API, which sends its thoughts in a field of its own choice. */
+const chatProviderId = 'made-up-chat';
+const chatModelId = 'thinks-aloud';
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const getVariant = (id: string) => ({ id, headers: { [variantHeader]: id } });
 const createKey = (thread: string): SessionKey => ({ platform: 'telegram', space: '-1001111111111', thread });
 const getAccountKey = (storeName: string) => `sk-made-up-key-of-${storeName}`;
+
+interface ChatModelServer {
+  baseUrl: string;
+  /** The bodies of the requests, oldest first. */
+  requests: string[];
+  close(): void;
+}
+
+/** Answers every request with a thought in the field `reasoning` and a text. */
+async function startChatModel(): Promise<ChatModelServer> {
+  const requests: string[] = [];
+  const server = http.createServer(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    requests.push(Buffer.concat(chunks).toString('utf8'));
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    const send = (choice: object) => response.write(`data: ${JSON.stringify({ id: 'chat_1', object: 'chat.completion.chunk', created: 1, model: chatModelId, choices: [{ index: 0, ...choice }] })}\n\n`);
+    send({ delta: { role: 'assistant', reasoning: 'THOUGHT-ALOUD' }, finish_reason: null });
+    send({ delta: { content: 'ANSWER-ALOUD' }, finish_reason: null });
+    send({ delta: {}, finish_reason: 'stop' });
+    response.end('data: [DONE]\n\n');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}/v1`,
+    requests,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
 
 /** What must be the same on both accounts: all of the record but the times a move sets and the server's own id of the folder. */
 function getLastingInfo({ time, projectID: _projectID, ...info }: OpenCodeV2SessionInfo): object {
@@ -80,6 +121,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
   let root: string;
   let project: string;
   let model: ScriptedModelServer;
+  let chatModel: ChatModelServer;
   /** What a test answers ahead of the scripted queue. */
   let respond: ScriptedModelOptions['respond'];
   const adapters = new Map<string, OpenCodeV2Adapter>();
@@ -163,6 +205,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     activateOpenCodeV2(dataDirectory);
     installBotServerBinary(dataDirectory, binary.binaryPath);
     model = await startScriptedModel({ respond: (request) => respond?.(request) });
+    chatModel = await startChatModel();
     writeConfig(path.join(home, '.config'), model.baseUrl, {
       config: {
         model: null,
@@ -176,6 +219,11 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
             package: '@ai-sdk/openai',
             settings: { baseURL: model.baseUrl },
             models: { [otherModelId]: { name: 'Other', limit: { context: 200_000, output: 32_000 } } },
+          },
+          [chatProviderId]: {
+            package: '@ai-sdk/openai-compatible',
+            settings: { baseURL: chatModel.baseUrl, apiKey: 'sk-made-up-key-of-the-chat-model' },
+            models: { [chatModelId]: { name: 'Chat', limit: { context: 200_000, output: 32_000 } } },
           },
         },
       },
@@ -219,6 +267,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
       await killUntilGone(() => listProcessesWithEnvironmentEntry(`XDG_DATA_HOME=${getOpenCodeV2Store(getTestDataDir(), storeName).data}`), 5_000);
     }
     await model?.close();
+    chatModel?.close();
     if (root) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
@@ -349,6 +398,34 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     model.enqueueCompaction({ kind: 'text', text: defaultCompactionSummary });
     const compacted = await getAdapter('second').compactContext(key);
     assert.equal(compacted.ok, true, JSON.stringify(compacted));
+  });
+
+  test('a thought goes out in the field its provider sends it in, after a move too', async () => {
+    const key = createKey('21');
+    usedKeys.add(key);
+    const askChat = async (storeName: string, text: string): Promise<string> => {
+      const from = chatModel.requests.length;
+      const adapter = getAdapter(storeName);
+      adapter.sendInput(key, text);
+      // The title of the conversation may be asked of the same model.
+      await waitUntil(() => chatModel.requests.slice(from).some((body) => body.includes(text)) && !adapter.checkIsWorking(key), `the turn of «${text}» ends on ${storeName}`);
+      const body = chatModel.requests.slice(from).findLast((request) => request.includes(text));
+      assert.ok(body);
+      return body;
+    };
+    assert.equal(await getAdapter('work').setModel(key, `${chatProviderId}/${chatModelId}`), null);
+    await getAdapter('work').startSession(key, project);
+    const sessionId = getAdapter('work').getOpenCodeSessionId(key);
+    assert.ok(sessionId);
+    await askChat('work', 'ALOUD-1');
+    const thought = '"reasoning":"THOUGHT-ALOUD"';
+    const onTheOld = await askChat('work', 'ALOUD-2');
+    assert.ok(onTheOld.includes(thought), 'precondition: the server sends it back that way');
+    await move(key, sessionId, 'work', 'second');
+    assert.equal(await getAdapter('second').setModel(key, `${chatProviderId}/${chatModelId}`), null);
+    const onTheNew = await askChat('second', 'ALOUD-3');
+    assert.equal(onTheNew.split(thought).length - 1, 2, onTheNew);
+    assert.ok(!onTheNew.includes('reasoning_content'));
   });
 
   test('another person signs in to the same account: the conversation, its compaction and a fork go on without what only the former login could read', async () => {

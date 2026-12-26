@@ -547,6 +547,19 @@ describe('the answers a former login paid for', () => {
     assert.deepEqual([...server.storage.keys()], [], 'a deleted session leaves nothing');
   });
 
+  test('a thought still names the field its provider sends it in', async () => {
+    const server = createFakeServer();
+    const createThoughts = (providerMetadata: Record<string, Record<string, string>>): RequestMessage[] => [
+      { id: 'msg_1', role: 'assistant', content: [{ type: 'reasoning', text: 'READABLE', providerMetadata }] },
+    ];
+    server.logins?.set('openai', 'crd_first');
+    await send(server, 'ses_1', ['msg_1']);
+    server.logins?.set('openai', 'crd_second');
+    const event: ModelRequestEvent = { sessionID: 'ses_1', model: defaultModel, messages: createThoughts({ compatible: { reasoningField: 'reasoning', reasoningOpaque: 'SECRET' } }) };
+    await removeFormerLoginData(server.context, event);
+    assert.deepEqual(event.messages, createThoughts({ compatible: { reasoningField: 'reasoning' } }));
+  });
+
   test('a turn on another provider in between is no other login, and hides none', async () => {
     const server = createFakeServer();
     server.logins?.set('openai', 'crd_first').set('anthropic', 'crd_other');

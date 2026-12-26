@@ -4,22 +4,21 @@
  * that asked, the ids of the provider's items. Under another login they are worth nothing, and a provider that refuses the encrypted
  * thought refuses every further message and compaction of the conversation (`invalid_encrypted_content`).
  *
- * What a person or the agent can read stays. A thought loses all of its data: with a part of it left the server would still send it,
- * incomplete; without any, a model that needs the encrypted form gets no thought at all.
+ * What a person or the agent can read stays. A thought keeps only the name of the field it is sent in: with the ids left the server would
+ * still send the encrypted form, incomplete; without them a model that needs that form gets no thought at all.
  *
  * Another login of the same account is the plugin's to notice, which does the same to each request: `../opencodePlugin/formerLoginData.ts`.
  */
 
 import { checkIsRecord } from '../utils/checkIsRecord';
-import { lastingProviderFields } from '../opencodePlugin/formerLoginData';
+import { getLastingFields } from '../opencodePlugin/formerLoginData';
 import type { OpenCodeV2Message } from './client';
 
 function getPartWithoutProviderData(part: unknown): unknown {
   if (!checkIsRecord(part)) return part;
   const { native, ...rest } = part;
-  if (part.type === 'reasoning' || !checkIsRecord(native)) return rest;
-  const lasting = Object.entries(native).filter(([field]) => lastingProviderFields.has(field));
-  return lasting.length === 0 ? rest : { ...rest, native: Object.fromEntries(lasting) };
+  const lasting = checkIsRecord(native) ? getLastingFields(part.type, native) : null;
+  return lasting === null ? rest : { ...rest, native: lasting };
 }
 
 /** A compaction the provider made: its summary is empty, and what stands for the history before it is encrypted. */

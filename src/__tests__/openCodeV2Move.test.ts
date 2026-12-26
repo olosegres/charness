@@ -201,6 +201,13 @@ describe('moving a conversation between the stores of accounts', () => {
       });
     }
 
+    test('a thought keeps the name of the field its provider sends it in: the next request would send it in another', async () => {
+      const thought = { type: 'reasoning', text: 'a thought' };
+      const sealed = { reasoningOpaque: 'c2VhbGVk', reasoningDetails: [{ type: 'reasoning.encrypted', data: 'gAAAA' }] };
+      const arrived = await bringMessages([answer('msg_a', [{ ...thought, native: { reasoningField: 'reasoning', ...sealed } }, { ...thought, native: sealed }])]);
+      assert.deepEqual(arrived, [answer('msg_a', [{ ...thought, native: { reasoningField: 'reasoning' } }, thought])]);
+    });
+
     test('a search the provider ran keeps its result: without it the request would be refused', async () => {
       const native = { blockType: 'web_search_tool_result', result: [{ type: 'web_search_result', url: 'https://example.com' }] };
       const search = answer('msg_a', [{ type: 'tool', id: 'srvtoolu_1', name: 'web_search', executed: true, native, state: { status: 'completed', input: {}, content: [] } }]);
