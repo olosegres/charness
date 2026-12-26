@@ -21,6 +21,7 @@
 import { checkIsRunningClaudeModel } from './claudeModelPlan';
 import { checkIsValidClaudeProfileName, defaultClaudeProfileName } from './claudeProfiles';
 import { buildClaudeProfilesReport, formatClaudeUsageResetAt, getClaudeChainExclusion, getClaudeUsageBucket, getClaudeUsageBucketAsOf, getRelevantClaudeUsageKinds, type ClaudeLaunchChainScope, type ClaudeProfileUsageView } from './claudeUsage';
+import { pickDefaultOpenCodeModel } from './pickDefaultOpenCodeModel';
 
 /**
  * One rung of the chain. A Claude entry with `model: null` keeps the topic's own model. An OpenCode entry's `account` is the id of a
@@ -140,14 +141,15 @@ export function getRunningModelOfAccount(rung: FallbackChainEntry | null, provid
 /**
  * @description The model a topic runs once it moves onto another OpenCode login of `providerId` (`models`: that login's catalog,
  * `provider/model` labels): the `requested` one when the login offers it (a pick names it), else — with nothing requested — the one
- * the topic runs now when the login offers it, else the provider's first model there. `null` when the login offers no model of the
+ * the topic runs now when the login offers it, else the provider's default there ({@link pickDefaultOpenCodeModel}). `null` when the login offers no model of the
  * provider, or not the requested one.
  */
 export function pickOpenCodeAccountModel(input: { models: readonly string[]; providerId: string; requested: string | null; running: string | null }): string | null {
   const offered = input.models.filter((label) => parseOpenCodeModelLabel(label)?.providerId === input.providerId);
   if (input.requested !== null) return offered.includes(input.requested) ? input.requested : null;
   if (input.running !== null && offered.includes(input.running)) return input.running;
-  return offered[0] ?? null;
+  const modelId = pickDefaultOpenCodeModel(listOpenCodeModelsOfProvider(offered, input.providerId));
+  return modelId === null ? null : buildOpenCodeModelLabel({ providerId: input.providerId, modelId });
 }
 
 /** `claude:work:fable` / `opencode:openai/gpt-5` / `opencode:second:openai/gpt-5` — the entry as one token (logs, tests, the revision hash). */

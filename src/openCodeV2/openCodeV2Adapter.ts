@@ -57,6 +57,7 @@ import type { LostWork } from '../utils/lostWork';
 import { getOpenCodeErrorLogText, getOpenCodeErrorMessage } from '../utils/openCodeErrorText';
 import { createOpenCodeMessageId } from '../utils/openCodeMessageId';
 import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveModelPref } from '../utils/openCodePrefs';
+import { checkIsSpecialOpenCodeModel, pickDefaultOpenCodeModel } from '../utils/pickDefaultOpenCodeModel';
 import { getShownPositionAtRestart, missedTextsMax, noteConversationFollowed, type AgentTextPosition, type ShownAnswersOfTopic } from '../utils/shownAnswers';
 import { getSubagentPartAction } from '../utils/subagentRender';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
@@ -2760,12 +2761,21 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   }
 
   /**
-   * A named account is never put on another provider's default: its own provider's first model then. `undefined`: the server's
-   * default stands.
+   * A named account runs its own provider's default (`pickDefaultOpenCodeModel`), never another provider's. `undefined`: the server's
+   * default stands. With no model named by the config the server takes the newest one, which may be made for one field of work.
    */
-  private findOwnProviderModel(models: readonly OpenCodeV2ModelInfo[], serverDefault: OpenCodeV2ModelInfo | null): OpenCodeV2ModelInfo | undefined {
-    if (serverDefault?.providerID === this.profile?.provider) return undefined;
-    return models.find((model) => model.providerID === this.profile?.provider);
+  private async findOwnProviderModel(directory: string | undefined, models: readonly OpenCodeV2ModelInfo[], serverDefault: OpenCodeV2ModelInfo | null): Promise<OpenCodeV2ModelInfo | undefined> {
+    const provider = this.profile?.provider;
+    if (provider === undefined) return undefined;
+    const own = models.filter((model) => model.providerID === provider);
+    const ids = own.map((model) => model.id);
+    if (serverDefault?.providerID === provider) {
+      if (!checkIsSpecialOpenCodeModel(serverDefault.id, ids)) return undefined;
+      const { client } = await this.connect();
+      if (await client.checkIsConfigModelOf(provider, directory)) return undefined;
+    }
+    const chosen = pickDefaultOpenCodeModel(ids);
+    return own.find((model) => model.id === chosen);
   }
 
   /** What a new session of the folder would run for the topic, for the screens: its `/model` pick, else the server's default. */
@@ -2776,7 +2786,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (picked) return picked;
     const { client } = await this.connect();
     const serverDefault = await client.getDefaultModel(directory);
-    return this.findOwnProviderModel(models, serverDefault) ?? serverDefault;
+    const ownModel = await this.findOwnProviderModel(directory, models, serverDefault);
+    return ownModel ?? serverDefault;
   }
 
   /**
@@ -2805,7 +2816,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       if (wanted.length > 0 && !isFolderLoaded) return open;
       const { client } = await this.connect();
       const serverDefault = await client.getDefaultModel(directory);
-      const ownModel = this.findOwnProviderModel(models, serverDefault);
+      const ownModel = await this.findOwnProviderModel(directory, models, serverDefault);
       const next = ownModel ?? serverDefault;
       return {
         // The server has no way to unset a session's model: one that is gone can only be replaced.

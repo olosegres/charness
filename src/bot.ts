@@ -13242,7 +13242,7 @@ type OpenCodeAccountMoveResult = { status: 'moved' | 'deferred' | 'refused'; tex
 /**
  * @description Move the topic's OpenCode conversation onto another login — a named one (`account`, its id) or the provider's login in
  * OpenCode's own store (`undefined`) — keeping its session id (every login's server shares one session store). The model: `model` when
- * given (the login must offer it), else the one the topic runs when that login offers it, else the provider's first model there (D17,
+ * given (the login must offer it), else the one the topic runs when that login offers it, else the provider's default there (D17,
  * `pickOpenCodeAccountModel`). While the agent works the move waits for the turn's end (D18) — except after a usage limit
  * (`isAfterLimit`), when the turn is over whatever the flags say. Every call replaces a move still waiting.
  */

@@ -124,8 +124,8 @@ Built, on an instance with the activation file:
   with the first message after the sign-in. A store that cannot be read and cannot be asked holds nothing back.
 - Nor is such an account's conversation compacted: `/compact` (and the agent's own request) ends with the same pinned notice; a
   compaction the bot starts by itself says nothing and is due again after the sign-in.
-- A named account with no model picked, or whose model is gone, takes its own provider's first model, never another provider's
-  default.
+- A named account with no model picked, or whose model is gone, takes its own provider's newest general model (not one for a
+  field of work, as `gpt-6.2-sol-healthcare`), or the one of that provider the person's config names; never another provider's.
 - The person's own OpenCode config works on every account: `AGENTS.md`, instruction files, agents, commands, skills, modes,
   providers, tool servers, a `{file:…}` key, the file `OPENCODE_CONFIG` names. OpenCode 1 plugins, custom tools and themes are
   not handed over. A change takes effect at the next server start.
@@ -433,7 +433,9 @@ Built, on an instance with the activation file:
 - A session keeps one model and variant: given at create, changed by `POST …/model`, used from its next model call, kept over a
   restart. The server takes any name. A choice without a variant is stored as `default`.
 - A model with no efforts configured gets the server's own list (`none` … `xhigh` for an OpenAI-shaped provider).
-- `GET /api/model/default` (of a folder) is what a session without a model runs.
+- `GET /api/model/default` (of a folder) is what a session without a model runs: the config's `model`, else the one the store's last
+  conversation ran, else the first listed. The list is ordered by release, newest first; no provider names a default of its own.
+- `GET /api/config` answers its documents with no envelope; `info.model` is `{ providerID, model }`.
 - `GET /api/experimental/session/:id/context/usage` → the model's window (`window.limit`).
 - A plugin's method: `POST /api/rpc/<id>/<method>?location[directory]=` with `{ input }` → `{ output }`; a refusal is HTTP 400
   `{ _tag: "RpcError", type, message, data? }`, `rpc.unavailable` while the folder's plugins are not loaded (its first request).

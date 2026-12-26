@@ -78,6 +78,11 @@ export interface OpenCodeV2ModelInfo {
   limit: { context?: number; input?: number; output?: number };
 }
 
+/** One source of the config the server runs a folder with (`GET /api/config`). */
+interface OpenCodeV2ConfigDocument {
+  info?: { model?: { providerID: string } };
+}
+
 /** A user item the server admitted into a session's inbox (the answer of a prompt). */
 export interface OpenCodeV2InboxUser {
   id: string;
@@ -488,6 +493,12 @@ export class OpenCodeV2Client {
    */
   getDefaultModel(directory: string | undefined): Promise<OpenCodeV2ModelInfo | null> {
     return this.request<OpenCodeV2ModelInfo | null>('GET', '/api/model/default', { locationDirectory: directory });
+  }
+
+  /** @description Whether the person's config, of the folder or for all of them, names a model of the provider as the one to run. */
+  async checkIsConfigModelOf(providerId: string, directory: string | undefined): Promise<boolean> {
+    const documents = await this.request<OpenCodeV2ConfigDocument[]>('GET', '/api/config', { locationDirectory: directory, isUnwrapped: true });
+    return documents.some((document) => document.info?.model?.providerID === providerId);
   }
 
   getContextUsage(sessionId: string): Promise<OpenCodeV2ContextUsage> {

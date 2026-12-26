@@ -20,6 +20,7 @@ import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { getOpenCodeV2SignInAnswer, listOpenCodeV2SignInWays, saveOpenCodeV2ApiKey } from '../openCodeV2/signIn';
 import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from '../openCodeV2/storePaths';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
+import { openAiModelIds } from './openCodeE2e/openAiModelIds';
 import { getTestDataDir } from './testOwnedDirectory';
 
 const password = 'pw';
@@ -29,6 +30,8 @@ const resyncRetryDelayMs = 30;
 /** Longer than several such waits. */
 const settleMs = 500;
 const key = { platform: 'telegram', space: '-1001111111111', thread: '9' } as const;
+
+const models = [{ providerID: 'openai', id: 'gpt-5.4' }, { providerID: 'local', id: 'qwen' }];
 
 interface Check {
   /** The provider the topic is told to sign in to; `null`: the prompt goes on. */
@@ -85,7 +88,7 @@ describe('the sign-in of an OpenCode 2 account', () => {
     fs.mkdirSync(activation, { recursive: true });
     fs.writeFileSync(path.join(activation, 'ACTIVE.json'), JSON.stringify({ gen: 'g1', pin: pinnedOpenCodeV2Version }));
     // The fake's own store (`''`) is what an asked server answers from; a store's database is written by hand below.
-    fake = await startFakeOpenCodeV2Server({ password, isSigningIn: true, models: [{ providerID: 'openai', id: 'gpt-5.4' }, { providerID: 'local', id: 'qwen' }] });
+    fake = await startFakeOpenCodeV2Server({ password, isSigningIn: true, models });
   });
 
   beforeEach(() => {
@@ -350,6 +353,31 @@ describe('the sign-in of an OpenCode 2 account', () => {
     assert.deepEqual([choice.model?.providerID, choice.model?.id], ['openai', 'gpt-5.4']);
     assert.equal(await createAdapter().getProspectiveModelLabel(unpicked), 'local/qwen', 'the default login takes the server\'s');
     fake.setDefaultModel(null);
+  });
+
+  test('a named account nobody picked a model for starts on a general one, unless the person\'s config names the other', async () => {
+    fake.signIns.addLogin('', 'openai');
+    fake.setModels([...openAiModelIds.map((id) => ({ providerID: 'openai', id })), { providerID: 'local', id: 'qwen' }]);
+    const adapter = createNamedAdapter();
+    const unpicked = { ...key, thread: '11' };
+    const readChoice = async () => {
+      const { model, expectedModel } = await adapter['chooseModel'](unpicked, folder, null, true);
+      return { model: model?.id ?? null, expected: expectedModel, onScreens: await adapter.getProspectiveModelLabel(unpicked) };
+    };
+    const general = { model: 'gpt-6.2-astra', expected: 'openai/gpt-6.2-astra', onScreens: 'openai/gpt-6.2-astra' };
+    try {
+      assert.deepEqual(await readChoice(), general, 'the server takes the first of its list');
+      fake.setDefaultModel({ providerID: 'local', id: 'qwen' });
+      assert.deepEqual(await readChoice(), general, 'the server takes a model of another provider');
+      const special = { providerID: 'openai', id: openAiModelIds[0] };
+      fake.setDefaultModel(special);
+      fake.setConfigModel(special);
+      assert.deepEqual(await readChoice(), { model: null, expected: `openai/${special.id}`, onScreens: `openai/${special.id}` }, 'the server runs what the config names');
+    } finally {
+      fake.setConfigModel(null);
+      fake.setDefaultModel(undefined);
+      fake.setModels(models);
+    }
   });
 
   test('a way\'s questions are answered with the default, else the first choice; a required one with neither makes the way unusable', () => {

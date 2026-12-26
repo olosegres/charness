@@ -15,6 +15,7 @@
  *     `global` for a tool server's own), each answered once, with the event the server sends for it; `GET …/form/:f` — how it ended;
  *   • `GET /api/websearch/provider` — the web search providers;
  *   • `GET /api/model` and `…/default` — the catalog, for the folder of `location[directory]` or the server's own;
+ *   • `GET /api/config` — one document of the person's config, with the model a test gives it;
  *   • `GET /api/plugin` — the plugins of a folder, none while a test says the folder is still being loaded; while it is loaded or
  *     reloaded ({@link FakeOpenCodeV2Server.setReloading}), a new prompt gets its answer only once that is over;
  *   • `/api/integration*`, `/api/credential*` — with `isSigningIn`, the accounts of `fakeOpenCodeV2SignIns.ts`: a provider
@@ -163,8 +164,10 @@ export interface FakeOpenCodeV2Server {
    * listed, only `builtInModels` are, the first of them as the default, and no plugin answers a call. `null`: it is over.
    */
   setReloading(builtInModels: FakeOpenCodeV2Model[] | null): void;
-  /** What `/api/model/default` answers (`null`: none); until then the first enabled model. */
-  setDefaultModel(model: FakeOpenCodeV2ModelRef | null): void;
+  /** What `/api/model/default` answers (`null`: none); until then, and with `undefined`, the first enabled model. */
+  setDefaultModel(model: FakeOpenCodeV2ModelRef | null | undefined): void;
+  /** The model the person's config names (`null`: none, as at the start). It changes no default: {@link setDefaultModel} does. */
+  setConfigModel(model: FakeOpenCodeV2ModelRef | null): void;
   /**
    * Fail every call whose `METHOD /path` matches from now on: answered with the HTTP status and not done, or the connection
    * closed without an answer, the call done (`noAnswer`) or not (`unreachable`); with `body`, only a call whose body matches it, with `count` only the first so many, and with `after` only those behind the first so many. The returned function ends it.
@@ -235,6 +238,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   let url = '';
   /** `undefined`: the first enabled model. */
   let defaultModel: FakeOpenCodeV2ModelRef | null | undefined;
+  let configModel: FakeOpenCodeV2ModelRef | null = null;
   /** Every prompt taken in, by its id: what a repeated post and a delivery are answered from. */
   const admitted = new Map<string, FakeOpenCodeV2InboxItem>();
   const messages = new Map<string, Array<Record<string, unknown>>>();
@@ -544,6 +548,10 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     if (route === 'GET /api/model') return handleModels(response, query, false, getStore(request));
     if (route === 'GET /api/model/default') return handleModels(response, query, true, getStore(request));
     if (options.isSigningIn && signIns.handle(response, method, target.pathname, getStore(request), body)) return;
+    if (route === 'GET /api/config') {
+      const model = configModel === null ? {} : { model: { providerID: configModel.providerID, model: configModel.id } };
+      return answerJson(response, 200, [{ type: 'document', path: '/fake/opencode.json', info: model }]);
+    }
     if (route === 'GET /api/plugin') return handlePlugins(response, query);
     if (route === 'GET /api/mcp') {
       const listed = [...(toolServers.get(query['location[directory]'] ?? '') ?? [])].map(([name, server]) => ({ name, status: { status: server.status } }));
@@ -677,6 +685,9 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     },
     setDefaultModel: (next) => {
       defaultModel = next;
+    },
+    setConfigModel: (next) => {
+      configModel = next;
     },
     plugin,
     signIns,

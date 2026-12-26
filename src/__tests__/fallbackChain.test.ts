@@ -64,6 +64,7 @@ import {
 } from '../utils/fallbackChain';
 import type { ClaudeProfileUsageView, ClaudeUsageSnapshot } from '../utils/claudeUsage';
 import { checkIsCallbackDataWithinLimit } from '../utils/modelPickerPlan';
+import { openAiModelIds } from './openCodeE2e/openAiModelIds';
 
 const nowMs = Date.parse('2026-10-12T10:00:00.000Z');
 const words = { claude: 'Claude', openCode: 'OpenCode', topicModel: "topic's model" };
@@ -721,7 +722,7 @@ test('draft: an OpenCode account billed per use (an API key, OpenRouter included
   ]);
 });
 
-test('named login: the model a move keeps — the requested one if the login offers it, else the running one, else the provider\'s first', () => {
+test('named login: the model a move keeps — the requested one if the login offers it, else the running one, else the provider\'s newest general one', () => {
   const models = ['openai/gpt-5', 'openai/gpt-5-mini', 'google/gemini-2.5-pro'];
   assert.equal(pickOpenCodeAccountModel({ models, providerId: 'openai', requested: 'openai/gpt-5-mini', running: 'openai/gpt-5' }), 'openai/gpt-5-mini');
   assert.equal(pickOpenCodeAccountModel({ models, providerId: 'openai', requested: 'openai/o3', running: 'openai/gpt-5' }), null, 'a requested model the login lacks is refused, not swapped');
@@ -729,4 +730,7 @@ test('named login: the model a move keeps — the requested one if the login off
   assert.equal(pickOpenCodeAccountModel({ models, providerId: 'openai', requested: null, running: 'openai/o3' }), 'openai/gpt-5');
   assert.equal(pickOpenCodeAccountModel({ models, providerId: 'openai', requested: null, running: 'google/gemini-2.5-pro' }), 'openai/gpt-5', 'a model of another provider is not kept');
   assert.equal(pickOpenCodeAccountModel({ models, providerId: 'anthropic', requested: null, running: null }), null);
+  const real = openAiModelIds.map((id) => `openai/${id}`);
+  assert.equal(pickOpenCodeAccountModel({ models: real, providerId: 'openai', requested: null, running: null }), 'openai/gpt-6.2-astra', 'the real list opens with models for one field of work');
+  assert.equal(pickOpenCodeAccountModel({ models: real, providerId: 'openai', requested: null, running: real[0] }), real[0], 'one the topic runs is kept');
 });

@@ -186,6 +186,8 @@
 
 **An installed Charness now comes with the security fixes of the packages it is built on.** `cross-spawn` and `proxy-addr`, each with a critical advisory, are updated, and so are the MCP SDK, the web server packages under it, `form-data` and `zod`. A tool call of an agent with an absurd number of values is now refused before it is checked, so it cannot stall the bot.
 
+**A topic moved to another OpenCode account no longer starts on a model made for one field of work.** When the new account did not have the topic's model, the bot took the first one listed, which could be a healthcare or a security edition. Now it takes the first general model.
+
 ## 4.16.0 — 2026-12-24
 
 **Charness can now balance task agents across Jira projects, so one project no longer takes every slot.** Turn it on with «⚖️ Balance projects» in `/task_agents` in General (or `taskAgents.projectBalance` in `settings.json`). A project with nothing running then goes first within its priority. Its first waiting issue gets one comment from the AI that offers its requester a slot now, by pausing the most recently started issue of a project that runs several. «take the slot» does it; «not urgent» or no reply keeps the queue order. `/task_agents` also shows the running issues by project.
