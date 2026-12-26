@@ -19,7 +19,8 @@ import { openCodeSummaryOpenings } from '../opencodePlugin/replaceCompactionProm
 import { resolveOpenCodeV2Binary } from './openCodeV2Harness/binary';
 import { createPluginFolder, waitForPing, type PluginFolder } from './openCodeV2Harness/charnessPlugin';
 import { getEventSessionId } from './openCodeV2Harness/eventStream';
-import { claudeAgentProviderId, connectFakeClaude, createFakeClaude, type FakeClaude } from './openCodeV2Harness/fakeClaudeSetup';
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
+import { connectFakeClaude, createFakeClaude, type FakeClaude } from './openCodeV2Harness/fakeClaudeSetup';
 import { createAscendingId, createPluginSessions } from './openCodeV2Harness/pluginSessions';
 import { contextOverflowError, getInputTexts, startScriptedModel, type CapturedModelRequest, type ScriptedModelServer } from './openCodeV2Harness/scriptedModel';
 import { startOpenCodeV2Server, type OpenCodeV2Server } from './openCodeV2Harness/server';

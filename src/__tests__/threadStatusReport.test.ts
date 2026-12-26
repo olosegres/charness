@@ -73,7 +73,7 @@ function buildView(overrides: Partial<ClaudeProfileUsageView> = {}): ClaudeProfi
 
 function buildOpenCodeAccount(overrides: Partial<ThreadStatusOpenCodeAccount> = {}): ThreadStatusOpenCodeAccount {
   return {
-    kind: 'opencode', name: 'Second', detail: 'OpenAI · ChatGPT plus, second@example.com', isSignedIn: true, usageReader: 'chatGpt',
+    kind: 'opencode', name: 'Second', detail: 'OpenAI · ChatGPT plus, second@example.com', isSignedIn: true, usageReader: 'polled',
     usage: { fetchedAt: inHours(-0.1), source: 'api', buckets: [
       { kind: 'session', percent: 8, resetsAt: inHours(4), scopeModel: null },
       { kind: 'weekly_all', percent: 44, resetsAt: inHours(5 * 24), scopeModel: null },
@@ -373,7 +373,7 @@ test('OpenCode accounts: ChatGPT at its limit with a move waiting, another subsc
 });
 
 test('only a ChatGPT subscription has its windows read; another subscription is «not read»; keys and free providers have none', () => {
-  assert.equal(getOpenCodeUsageReader({ provider: 'openai', authKind: 'subscription' }), 'chatGpt');
+  assert.equal(getOpenCodeUsageReader({ provider: 'openai', authKind: 'subscription' }), 'polled');
   assert.equal(getOpenCodeUsageReader({ provider: 'github-copilot', authKind: 'subscription' }), 'notRead');
   assert.equal(getOpenCodeUsageReader({ provider: 'openai', authKind: 'apiKey' }), 'none');
   assert.equal(getOpenCodeUsageReader({ provider: 'opencode', authKind: null }), 'none');

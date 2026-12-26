@@ -7,10 +7,8 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { claudeAgentProviderId } from '../../opencodePlugin/claudeAgentProvider';
 import { getLocationQuery, type OpenCodeV2Server } from './server';
-
-/** The provider OpenCode 2 runs Claude Code under. */
-export const claudeAgentProviderId = 'claude-agent';
 
 const signInRetryMs = 200;
 const signInTimeoutMs = 30_000;

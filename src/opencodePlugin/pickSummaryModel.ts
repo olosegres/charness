@@ -1,3 +1,4 @@
+import { claudeAgentProviderId } from './claudeAgentProvider';
 import type { ModelInfo, ModelRef } from './openCodeApi';
 
 /** The provider's family of cheap models. A provider that is not listed has no summary model. */
@@ -5,7 +6,7 @@ const summaryFamilies: { [providerID: string]: string } = {
   openai: 'gpt-luna',
   google: 'gemini-flash',
   anthropic: 'claude-haiku',
-  'claude-agent': 'claude-haiku',
+  [claudeAgentProviderId]: 'claude-haiku',
 };
 
 /** Asked for when the model offers it: a summary needs little reasoning. */

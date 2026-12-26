@@ -52,6 +52,7 @@ import { resolveDataDir } from '../state';
 import { checkIsSameClaudeConfigDir, repairClaudeProfileFolderForLaunch } from '../utils/claudeProfiles';
 import { readStateFileObject } from '../stateFile';
 import { checkIsRecord } from '../utils/checkIsRecord';
+import { setClaudeAccountRecordReader } from '../utils/claudeAgentAccounts';
 import { createOpenCodeWorkerAccounts, getOpenCodeDefaultDataHome, type OpenCodeAccountUsageRecord, type OpenCodeWorkerAccount } from '../utils/openCodeProfiles';
 import type { OpenCodeProviderUsageRecord } from '../utils/openCodeUsage';
 import { getClaudeLaunchChainScope, normaliseFallbackChain } from '../utils/fallbackChain';
@@ -209,6 +210,8 @@ function readOpenCodeWorkerAccounts(dataDir: string, stateFile: Readonly<Record<
     const read = readUsageRecord(record);
     if (read !== undefined && checkIsRecord(record) && typeof record.loginKey === 'string') accountUsage[id] = { ...read, loginKey: record.loginKey };
   }
+  const claudeRecords = getClaudeProfileRecordsFromState(stateFile);
+  setClaudeAccountRecordReader((name) => claudeRecords[name]);
   return createOpenCodeWorkerAccounts({
     getWorkerRoot: readOpenCodeWorkerRoot,
     getDataDir: () => dataDir,

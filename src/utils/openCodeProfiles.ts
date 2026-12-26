@@ -24,7 +24,9 @@ import { dataDirFs } from '../dataDirFs';
 import { t } from '../i18n';
 import { getOpenCodeV2ActivationOf } from '../openCodeV2/selectOpenCodeVersion';
 import { getOpenCodeV2StoreDataHome, getOpenCodeV2StoresRoot } from '../openCodeV2/storePaths';
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import { getXdgCacheHome } from './xdgCacheHome';
+import { getLinkedClaudeAccountState, readLinkedClaudeAccount } from './claudeAgentAccounts';
 import { deriveClaudeProfileId, type ClaudeProfileNameEntry } from './claudeProfileLabels';
 import { checkIsValidClaudeProfileName } from './claudeProfiles';
 import type { ClaudeUsageSnapshot } from './claudeUsage';
@@ -74,9 +76,11 @@ export interface OpenCodeAccount {
   authKind: OpenCodeAuthKind | null;
   /** The variable the key comes from (`source: 'env'`), when it is known. */
   envVar?: string;
-  /** A ChatGPT sign-in's email and plan, off its token's claims. */
+  /** A ChatGPT sign-in's email and plan, off its token's claims; a Claude Agent account's are those of {@link claudeAccount}. */
   email?: string;
   plan?: string;
+  /** A Claude Agent account only: the id of the Claude account it runs on. */
+  claudeAccount?: string;
   /** The `XDG_DATA_HOME` its sign-in lives under. */
   dataHome: string;
 }
@@ -108,9 +112,11 @@ export interface OpenCodeWorkerAccount {
   loggedIn: boolean;
   /** `apiKey` also for a store login whose key OpenCode reads from the environment. */
   authKind: OpenCodeAuthKind | null;
-  /** A ChatGPT sign-in's email and plan. */
+  /** A ChatGPT sign-in's email and plan, or those of {@link claudeAccount}. */
   email?: string;
   plan?: string;
+  /** A Claude Agent account only: the id of the Claude account it runs on (`name` of the report's Claude accounts). */
+  claudeAccount?: string;
   /** Absent on OpenCode 2: there is no command to launch a detached worker on a store yet. */
   env?: { XDG_DATA_HOME: string };
   /**
@@ -309,13 +315,18 @@ export function readOpenCodeStoreUsageCredentials(storeDataHome: string, workerR
   return credentials;
 }
 
+/** Whether `logins`, what the folder of `profile` holds, are a sign-in the account can work on. */
+function checkIsSignedInWith(profile: OpenCodeProfile, logins: OpenCodeLoginsRead): boolean {
+  if (!logins.isUnknown && logins.credentials?.[profile.provider] === undefined) return false;
+  return profile.provider !== claudeAgentProviderId || getLinkedClaudeAccountState(profile.dataHome).isSignedIn !== false;
+}
+
 /**
- * @description Whether a named login holds a sign-in of its provider (a subscription, an API key or any other record). A
- * store that cannot be asked is never a no.
+ * @description Whether a named login holds a sign-in of its provider (a subscription, an API key or any other record); a Claude Agent
+ * account also needs its Claude account signed in (`claudeAgentAccounts.ts`). What cannot be asked is never a no.
  */
 export function checkIsOpenCodeProfileSignedIn(profile: OpenCodeProfile): boolean {
-  const logins = readOpenCodeLogins(profile.dataHome);
-  return logins.isUnknown || logins.credentials?.[profile.provider] !== undefined;
+  return checkIsSignedInWith(profile, readOpenCodeLogins(profile.dataHome));
 }
 
 /**
@@ -398,6 +409,18 @@ export function getOpenCodeProfileEnv(env: NodeJS.ProcessEnv, profile: OpenCodeP
   };
   for (const name of listOpenCodeAccountUnsetEnv(profile.provider, null, false, env)) delete profileEnv[name];
   return profileEnv;
+}
+
+/** The sign-in of a Claude Agent account as the screens show it: always a subscription, its person and plan those of the Claude account. */
+function getClaudeAgentSignIn(profile: OpenCodeProfile): Pick<OpenCodeAccount, 'authKind' | 'email' | 'plan' | 'claudeAccount'> {
+  const { email, plan } = getLinkedClaudeAccountState(profile.dataHome);
+  const claudeAccount = readLinkedClaudeAccount(profile.dataHome);
+  return {
+    authKind: 'subscription',
+    ...(email === undefined ? {} : { email }),
+    ...(plan === undefined ? {} : { plan }),
+    ...(claudeAccount === null ? {} : { claudeAccount }),
+  };
 }
 
 /** A ChatGPT subscription's email and plan, read off its token; nothing for any other sign-in. */
@@ -537,9 +560,10 @@ export function readOpenCodeAccounts(input: ListOpenCodeAccountsInput): { accoun
       providerName: getOpenCodeProviderName(catalog, profile.provider),
       label: profile.label,
       source: 'named',
-      isSignedIn: logins.isUnknown || credential !== undefined,
-      authKind: credential?.kind ?? null,
-      ...getAccountIdentity(profile.provider, credential),
+      isSignedIn: checkIsSignedInWith(profile, logins),
+      ...(profile.provider === claudeAgentProviderId
+        ? getClaudeAgentSignIn(profile)
+        : { authKind: credential?.kind ?? null, ...getAccountIdentity(profile.provider, credential) }),
       dataHome: profile.dataHome,
     };
   });
@@ -660,6 +684,12 @@ export function createOpenCodeWorkerAccounts(options: {
     })]);
   }
 
+  /** The usage of a named login: polled for its own sign-in; a Claude Agent account's is its Claude account's. */
+  function getNamedUsage({ profile, record }: ReturnType<typeof getNamedLogins>[number]): ClaudeUsageSnapshot | null {
+    const usage = profile.provider === claudeAgentProviderId ? getLinkedClaudeAccountState(profile.dataHome).usage : record?.usage;
+    return usage ?? null;
+  }
+
   /**
    * Every account; `catalog` (`GET /provider`, `null` when not known) adds the providers OpenCode enables without a stored sign-in and
    * each provider's own key variables.
@@ -673,6 +703,7 @@ export function createOpenCodeWorkerAccounts(options: {
     const toWorkerAccount = (account: OpenCodeAccount): OpenCodeWorkerAccount => {
       const isStore = account.source !== 'named';
       const authKind = account.authKind ?? (account.source === 'env' ? 'apiKey' : null);
+      const namedLogin = isStore ? undefined : named.get(account.id);
       const storeUsage = isStore && account.authKind === 'subscription' ? options.getStoreUsage(account.provider)?.usage : undefined;
       return {
         id: account.id,
@@ -683,9 +714,10 @@ export function createOpenCodeWorkerAccounts(options: {
         authKind,
         ...(account.email === undefined ? {} : { email: account.email }),
         ...(account.plan === undefined ? {} : { plan: account.plan }),
+        ...(account.claudeAccount === undefined ? {} : { claudeAccount: account.claudeAccount }),
         ...(isOpenCodeV2 ? {} : { env: { XDG_DATA_HOME: account.dataHome } }),
         unsetEnv: listOpenCodeAccountUnsetEnv(account.provider, catalog, isStore && account.source === 'env', env),
-        usage: (isStore ? storeUsage : named.get(account.id)?.record?.usage) ?? null,
+        usage: (namedLogin === undefined ? storeUsage : getNamedUsage(namedLogin)) ?? null,
       };
     };
     const store = accounts.filter((account) => account.source !== 'named');
@@ -699,12 +731,12 @@ export function createOpenCodeWorkerAccounts(options: {
   }
 
   /**
-   * The usage recorded for ONE named login, read for the sign-in it holds now (`null`: none, or no such login) — what a screen row
+   * The usage of ONE named login, read for the sign-in it holds now (`null`: none, or no such login) — what a screen row
    * needs, without reading every login's folder for each row.
    */
   function getNamedLoginUsage(id: string): ClaudeUsageSnapshot | null {
     const profile = getOpenCodeProfile(options.getDataDir(), id);
-    return profile === undefined ? null : getNamedLogins([profile])[0]?.record?.usage ?? null;
+    return profile === undefined ? null : getNamedUsage(getNamedLogins([profile])[0]);
   }
 
   return {

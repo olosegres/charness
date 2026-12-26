@@ -201,8 +201,12 @@ export function formatClaudeAccountLine(entry: ClaudeProfileReportEntry, pickedN
   return `${marker} ${entry.name}${label}: ${block === null ? '' : `${block} · `}${figures}${places}`;
 }
 
-/** @description A subscription sign-in of an OpenCode account: `ChatGPT team` for OpenAI's (with its plan when known), else `subscription`. */
-export function describeOpenCodeSubscription(account: Pick<OpenCodeWorkerAccount, 'provider' | 'plan'>): string {
+/**
+ * @description A subscription sign-in of an OpenCode account: `ChatGPT team` for OpenAI's (with its plan when known), `Claude account
+ * work, max` for a Claude Agent account (the same limits as that Claude account's), else `subscription`.
+ */
+export function describeOpenCodeSubscription(account: Pick<OpenCodeWorkerAccount, 'provider' | 'plan' | 'claudeAccount'>): string {
+  if (account.claudeAccount !== undefined) return `Claude account ${[account.claudeAccount, account.plan].filter(Boolean).join(', ')}`;
   return account.provider === chatGptProviderId ? `ChatGPT ${account.plan ?? 'subscription'}` : 'subscription';
 }
 

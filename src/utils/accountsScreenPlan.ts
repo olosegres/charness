@@ -19,7 +19,8 @@
  */
 
 import { t } from '../i18n';
-import { shortenClaudeProfileLabel } from './claudeProfileLabels';
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
+import { getClaudeProfileLabel, shortenClaudeProfileLabel } from './claudeProfileLabels';
 import { getClaudeAccountKind } from './claudeProfiles';
 import type { ClaudeMachineSignIn } from './claudeAccountSettings';
 import { describeHomePath } from './describeHomePath';
@@ -189,14 +190,22 @@ export function formatClaudeMachineSignInLines(machineSignIn: ClaudeMachineSignI
   return machineSignIn == null ? [] : [`${underAccountIndent}${formatClaudeMachineSignIn(machineSignIn)}`];
 }
 
+/** The Claude account a Claude Agent account runs on: `Main, me@example.com, personal max`; its name alone while nothing more is known. */
+function formatClaudeAgentSignIn({ claudeAccount, email, plan }: OpenCodeAccount): string {
+  const name = claudeAccount === undefined ? [] : [getClaudeProfileLabel(claudeAccount)];
+  if (email === undefined) return name[0] ?? t('accounts.oc.subscription');
+  return [...name, formatClaudeAccountDetail({ loggedIn: true, email, billing: 'subscription', subscriptionType: plan ?? null })].join(', ');
+}
+
 /**
  * @description How an OpenCode account is signed in, after its provider's name: a ChatGPT subscription's plan and email
- * (`ChatGPT plus, second@example.com`), `subscription`, `API key`, `key from OPENROUTER_API_KEY`, `set in opencode.json`, `no sign-in
+ * (`ChatGPT plus, second@example.com`), a Claude Agent account's Claude account (`Main, me@example.com, personal max`), `subscription`, `API key`, `key from OPENROUTER_API_KEY`, `set in opencode.json`, `no sign-in
  * needed`; a named login without its sign-in `🔑 not signed in`; nothing for a kind there is no word for.
  */
 export function formatOpenCodeAccountSignIn(account: OpenCodeAccount): string {
   if (!account.isSignedIn) return t('accounts.oc.notSignedIn');
   if (account.authKind === 'subscription') {
+    if (account.provider === claudeAgentProviderId) return formatClaudeAgentSignIn(account);
     if (account.provider !== chatGptProviderId) return t('accounts.oc.subscription');
     return formatChatGptIdentity(account, t('accounts.providerSubscription'));
   }

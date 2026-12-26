@@ -702,6 +702,7 @@ import { buildBackendSwitchNotStartedNotice, checkNeedsBackendSwitchConfirmation
 import { createSelfUpdate } from './connectors/telegram/commands/selfUpdate';
 import { createStt } from './connectors/telegram/commands/stt';
 import type { ClaudeRateLimitEvent, ClaudeTurnCostReport } from './adapters/claudeConfigDir';
+import { setClaudeAccountRecordReader } from './utils/claudeAgentAccounts';
 import { addClaudeApiSpend, computeClaudeTurnCostUsd, formatUsd, getClaudeTurnCostOutcome } from './utils/claudeApiSpend';
 import {
   buildClaudeProfilesCreditReport,
@@ -8575,7 +8576,7 @@ function readStatusOpenCodeAccount(key: SessionKey, position: OpenCodeMoveTarget
     detail: account === undefined ? null : formatOpenCodeAccountDetail(account),
     isSignedIn: account?.isSignedIn ?? true,
     // With the accounts unreadable, recorded figures still tell it is a subscription whose windows are read.
-    usageReader: account === undefined ? (usage === undefined ? 'none' : 'chatGpt') : getOpenCodeUsageReader(account),
+    usageReader: account === undefined ? (usage === undefined ? 'none' : 'polled') : getOpenCodeUsageReader(account),
     ...(usage === undefined ? {} : { usage }),
     limitedUntil: state.getOpenCodeModelLimitedUntil(buildOpenCodeLimitKey(position)) ?? null,
     pendingName: pending === undefined ? null : formatOpenCodeMoveTargetName(pending),
@@ -21993,6 +21994,8 @@ export async function startBot(): Promise<void> {
   registerInheritedOpenCodeModelReader((key) => openCodeForAllTopics.getInheritedModel(key));
   setOpenCodeAccountLabelReader((id) => getOpenCodeProfile(resolveDataDir(), id)?.label);
   setOpenCodeStoreLabelsReader(() => state.getOpenCodeDefaultLabels());
+  // A Claude Agent account of OpenCode is signed in, and pays, as its Claude account does.
+  setClaudeAccountRecordReader((name) => state.getClaudeProfileInfo(name));
   // The «Bot skills» switch (`/bot_skills`): every agent start, the OpenCode server's start and the bot MCP's instructions read it.
   setBotSkillsReader(botSkillsReader);
   // A Claude launch of a conversation the bot compacts on idle holds back the CLI's own early compaction (`/compact_on_idle`).

@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import type { AgentRuntimeInfo } from '../types';
 import { getCheckShownName, getCheckStatusElapsedText } from '../scheduler/checkStatus';
 import type { TopicWorkers } from '../scheduler/workerWatch';
@@ -25,16 +26,19 @@ export interface ThreadStatusClaudeAccount {
 }
 
 /**
- * How the bot knows an OpenCode account's limits: `chatGpt` — a ChatGPT subscription, its windows polled; `notRead` — another
+ * How the bot knows an OpenCode account's limits: `polled` — a ChatGPT subscription or a Claude Agent account (its Claude account's), the windows polled; `notRead` — another
  * subscription, whose limits the bot does not read; `none` — an API key, an environment key, `opencode.json` or a free provider
  * (paid per use or free: no windows).
  */
-export type OpenCodeUsageReader = 'chatGpt' | 'notRead' | 'none';
+export type OpenCodeUsageReader = 'polled' | 'notRead' | 'none';
 
-/** How the bot knows the limits of an OpenCode account: a ChatGPT subscription's are polled; another subscription's are not read; the rest have none. */
+/** The providers whose subscription's windows the bot knows. */
+const polledProviderIds: ReadonlySet<string> = new Set([chatGptProviderId, claudeAgentProviderId]);
+
+/** How the bot knows the limits of an OpenCode account: a ChatGPT subscription's and a Claude account's are polled; another subscription's are not read; the rest have none. */
 export function getOpenCodeUsageReader(account: Pick<OpenCodeAccount, 'provider' | 'authKind'>): OpenCodeUsageReader {
   if (account.authKind !== 'subscription') return 'none';
-  return account.provider === chatGptProviderId ? 'chatGpt' : 'notRead';
+  return polledProviderIds.has(account.provider) ? 'polled' : 'notRead';
 }
 
 /** The account an OpenCode topic runs on, as `/status` shows it. */
@@ -47,7 +51,7 @@ export interface ThreadStatusOpenCodeAccount {
   /** A named login without its provider's sign-in cannot work. */
   isSignedIn: boolean;
   usageReader: OpenCodeUsageReader;
-  /** What the poller recorded for it (a ChatGPT subscription's windows); absent: nothing yet. */
+  /** What the poller recorded for it (a subscription's windows); absent: nothing yet. */
   usage?: ClaudeUsageSnapshot;
   /** The limit mark of the account and model the topic runs on; `null`: none. */
   limitedUntil: string | null;
@@ -190,7 +194,7 @@ function formatClaudeAccountLines({ view, machineSignIn, pendingName }: ThreadSt
 
 /** An OpenCode account's usage lines by how the bot knows its limits; the limit mark with them while it holds. */
 function formatOpenCodeUsageLines({ usageReader, usage, limitedUntil }: ThreadStatusOpenCodeAccount, timezone: string, nowMs: number): string[] {
-  if (usageReader === 'chatGpt') return getFiguresOrNoneYet(formatClaudeProfileUsageLines({ usage, limitedUntil }, timezone, nowMs));
+  if (usageReader === 'polled') return getFiguresOrNoneYet(formatClaudeProfileUsageLines({ usage, limitedUntil }, timezone, nowMs));
   const limitLines = formatClaudeProfileUsageLines({ limitedUntil }, timezone, nowMs);
   return usageReader === 'notRead' ? [t('status.usageNotRead'), ...limitLines] : limitLines;
 }

@@ -1,0 +1,84 @@
+/**
+ * @description The Claude Agent accounts of OpenCode 2: OpenCode runs Claude Code itself, on the sign-in of one of the bot's Claude
+ * accounts. Such an account is a named OpenCode login of the provider `claude-agent` with one more file beside its `label` and
+ * `provider`: `claude-account`, the id of that Claude account (`default` = `~/.claude`). The file goes with the account's folder.
+ *
+ * Who is signed in, the email, the plan and the usage are the Claude account's, as the bot's registry knows them: OpenCode keeps only
+ * a mark that Claude Code may be used, which says nothing about a login that has ended since.
+ */
+
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { writeTextFileAtomically } from '../configDirFile';
+import type { ClaudeProfileRecord } from '../state';
+import { getClaudeProfileSignedIn } from './claudeAuthRefusal';
+import { checkIsValidClaudeProfileName, defaultClaudeProfileName } from './claudeProfiles';
+import type { ClaudeUsageSnapshot } from './claudeUsage';
+import { getCaughtErrnoCode } from './errnoCode';
+
+const claudeAccountFileName = 'claude-account';
+const privateFileMode = 0o600;
+
+/** What a Claude account gives the OpenCode account that runs on it. */
+export interface LinkedClaudeAccountState {
+  /** `false`: signed out, refused, gone, or paying per use. `null`: the bot cannot tell — never taken as a no. */
+  isSignedIn: boolean | null;
+  email?: string;
+  plan?: string;
+  usage?: ClaudeUsageSnapshot;
+}
+
+/** Reads the bot's record of a Claude account by its id; `undefined` when it has none. */
+export type ClaudeAccountRecordReader = (name: string) => ClaudeProfileRecord | undefined;
+
+let claudeAccountRecordReader: ClaudeAccountRecordReader | null = null;
+
+/** @description Register where {@link getLinkedClaudeAccountState} reads the bot's Claude accounts (once per process). `null`: nowhere, nothing is known. */
+export function setClaudeAccountRecordReader(reader: ClaudeAccountRecordReader | null): void {
+  claudeAccountRecordReader = reader;
+}
+
+/** @description The Claude account the OpenCode login at `dataHome` runs on; `null` when none was chosen or the file cannot be used. */
+export function readLinkedClaudeAccount(dataHome: string): string | null {
+  try {
+    const name = fs.readFileSync(path.join(dataHome, claudeAccountFileName), 'utf8').trim();
+    return name === defaultClaudeProfileName || checkIsValidClaudeProfileName(name) ? name : null;
+  } catch (error) {
+    if (getCaughtErrnoCode(error) !== 'ENOENT') console.warn('[accounts] the Claude account of an OpenCode account cannot be read:', getCaughtErrnoCode(error));
+    return null;
+  }
+}
+
+/** @description Makes the OpenCode login at `dataHome` run on the Claude account `name`. */
+export function writeLinkedClaudeAccount(dataHome: string, name: string): void {
+  if (name !== defaultClaudeProfileName && !checkIsValidClaudeProfileName(name)) throw new Error('Invalid Claude account id');
+  writeTextFileAtomically(path.join(dataHome, claudeAccountFileName), name, privateFileMode);
+}
+
+/** @description Whether an account may pay for Claude Agent: signed in with a subscription. `null` when that is not known. */
+function checkIsSubscriptionSignedIn(name: string, record: ClaudeProfileRecord | undefined): boolean | null {
+  // Every account but `~/.claude` has a record from the moment it is added.
+  if (record === undefined) return name === defaultClaudeProfileName ? null : false;
+  if (record.isRemoved === true || record.billing === 'api') return false;
+  return getClaudeProfileSignedIn(record) ?? null;
+}
+
+/** @description The Claude account `name` as an OpenCode account shows it, off the bot's `record` of it. */
+export function buildLinkedClaudeAccountState(name: string, record: ClaudeProfileRecord | undefined): LinkedClaudeAccountState {
+  const isSignedIn = checkIsSubscriptionSignedIn(name, record);
+  if (isSignedIn === false || record === undefined) return { isSignedIn };
+  return {
+    isSignedIn,
+    ...(record.email === undefined ? {} : { email: record.email }),
+    ...(record.subscriptionType === undefined ? {} : { plan: record.subscriptionType }),
+    ...(record.usage === undefined ? {} : { usage: record.usage }),
+  };
+}
+
+/** @description The state of the Claude account behind the Claude Agent login at `dataHome`. A login no Claude account was chosen for is not signed in. */
+export function getLinkedClaudeAccountState(dataHome: string): LinkedClaudeAccountState {
+  const name = readLinkedClaudeAccount(dataHome);
+  if (name === null) return { isSignedIn: false };
+  if (claudeAccountRecordReader === null) return { isSignedIn: null };
+  return buildLinkedClaudeAccountState(name, claudeAccountRecordReader(name));
+}

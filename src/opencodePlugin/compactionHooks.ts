@@ -10,6 +10,7 @@
  */
 
 import * as zlib from 'node:zlib';
+import { claudeAgentProviderId } from './claudeAgentProvider';
 import { getCompactionPrompts, type CompactionPrompt } from './compactionPrompts';
 import { removeFormerLoginData } from './formerLoginData';
 import { logPluginError } from './logPluginError';
@@ -19,7 +20,6 @@ import { findCheckpoint, recordLoadedSkills, restoreSkills } from './restoreSkil
 import { checkIsSelfReviewOn, getInstructionKey, getInstructionPrefix, getStorageKeys } from './sessionState';
 import { buildSummaryPrompt } from './summaryPrompt';
 
-const claudeAgentProviderId = 'claude-agent';
 /** The headers of a `claude-agent` model call that say what it is for and whose it is. */
 const claudeAgentKindHeader = 'x-opencode-claude-agent-kind';
 const sessionIdHeader = 'x-opencode-session-id';

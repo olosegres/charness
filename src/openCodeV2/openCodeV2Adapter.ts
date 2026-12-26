@@ -40,7 +40,9 @@ import { checkIsValidProviderId, normalizeProviderId, type OpenCodeProviderCatal
 import type { ProviderConnectResult } from '../utils/providerConnectPlan';
 import type { ProviderDisconnectResult } from '../utils/providerDisconnectPlan';
 import { checkIsShortStatedReset, usageLimitDefaultMs } from '../apiErrorRetry';
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import type { SetSessionFlagsInput } from '../opencodePlugin/rpc';
+import { getLinkedClaudeAccountState } from '../utils/claudeAgentAccounts';
 import { getToolServerName } from '../utils/toolRequestScreen';
 import { summarizeProviderRetryReason } from '../utils/openCodeRenderRules';
 import { checkIsMeaningfulPrompt, buildSessionTitleSnippet, checkIsPlaceholderTitle } from '../openCodeSessionTitle';
@@ -671,9 +673,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   /**
    * A withheld provider's login comes from its store alone; any other may also come from the environment or the config, or need none,
    * and the server lists its models then — once the folder is loaded. What cannot be read is never taken for a «no».
+   * A Claude Agent account needs its Claude account signed in as well: the store does not know when that login ends.
    */
   private async checkIsSignedOut(providerId: string, directory: string | undefined): Promise<boolean> {
     try {
+      const isOnClaudeAccount = this.profile?.provider === claudeAgentProviderId && providerId === claudeAgentProviderId;
+      if (isOnClaudeAccount && getLinkedClaudeAccountState(this.profile.dataHome).isSignedIn === false) return true;
       const logins = readOpenCodeLogins(this.profile?.dataHome ?? getOpenCodeV2StoreDataHome(resolveDataDir()));
       if (this.externalUrl === undefined && logins.credentials?.[providerId] !== undefined) return false;
       if (this.externalUrl !== undefined || logins.isUnknown) {

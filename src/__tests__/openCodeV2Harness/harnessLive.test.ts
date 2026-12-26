@@ -18,7 +18,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { offlineEnvironment, pinnedOpenCodeV2Version, resolveOpenCodeV2Binary } from './binary';
 import { getEventSessionId, type OpenCodeV2Event } from './eventStream';
-import { claudeAgentProviderId, connectFakeClaude, createFakeClaude, type FakeClaude } from './fakeClaudeSetup';
+import { claudeAgentProviderId } from '../../opencodePlugin/claudeAgentProvider';
+import { connectFakeClaude, createFakeClaude, type FakeClaude } from './fakeClaudeSetup';
 import { listProcessesWithEnvironmentEntry, getLocationQuery, scriptedModelId, startOpenCodeV2Server, type OpenCodeV2Server } from './server';
 
 const binary = resolveOpenCodeV2Binary();
