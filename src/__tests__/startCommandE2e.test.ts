@@ -13,6 +13,7 @@
  *   → `/claude` starts the default backend: a json-stream process, the topic's agent is json-stream, and the pinned status line
  *     says it runs — also at the topic's very first start; after `/quit` it says idle
  *   → after `/quit` (which releases the conversation) the word `claude` still starts nothing
+ *   → `/claude` alone on a conversation that `/sleep` stopped resumes the SAME conversation and the topic says so, with what it runs on
  *   → a topic that picked the per-turn backend: `/claude` starts per-turn, not json-stream and not tmux.
  *
  * What the unit tests cover instead: what a start choice resolves to (`claudeBackendResolve.test.ts`). The tmux backend itself
@@ -33,6 +34,7 @@ import { FakeTelegram } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import {
   builtCliPath,
+  countJsonStreamTurnEnds,
   createIsolatedInstanceLayout,
   exitOnSignal,
   getFlowDeadlineMs,
@@ -45,9 +47,11 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { getSessionLaunches, readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { getAllAgentTurns, getSessionLaunches, readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName } from '../adapters/adapterNames';
 import { t } from '../i18n';
+import { enDict } from '../i18n/en';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -70,6 +74,9 @@ const formerStartPhrases = ['claude', 'клод', 'запусти клода', '
 const noAgentLine = new RegExp(`^📁 ${projectFolder} · no agent · ⚪ idle$`);
 const claudeRunningLine = new RegExp(`^📁 ${projectFolder} · Claude Code.* · 🟢 running$`);
 const claudeIdleLine = new RegExp(`^📁 ${projectFolder} · Claude Code.* · ⚪ idle$`);
+
+/** The label of the turn that gives the topic a conversation to keep. */
+const keptTurnLabel = 'KEPT-1';
 
 const replyTimeoutMs = 20 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
@@ -237,6 +244,25 @@ describe('the start command end to end, and the former start phrases: built char
     // By now a late second edit of the first start would have come too.
     assertStatusLineCalls([claudeRunningLine, claudeIdleLine]);
     await assertStartsAgent(() => topic.sendAndAwaitReply('/claude', 'ready in'), claudeJsonStreamAdapterName);
+  });
+
+  it('`/claude` alone on a sleeping conversation resumes the same one, and the topic says that it goes on: no answer of the agent would show it', async () => {
+    const turnEndsBefore = countJsonStreamTurnEnds(getCharness().output, threadKeyString);
+    fakeTelegram.pushOperatorMessage(topicThreadId, `${keptTurnLabel} [fake:answer] hello`);
+    await getCharness().waitFor('the turn to end', agentStartTimeoutMs, () => countJsonStreamTurnEnds(getCharness().output, threadKeyString) > turnEndsBefore);
+    const keptSessionId = readPersistedState(getLayout()).agents?.[threadKeyString]?.claudeSessionId;
+    assert.ok(keptSessionId, 'a conversation to keep');
+    await topic.sendAndAwaitReply('/sleep', enDict['sleep.resultTitleText']);
+
+    const turnsBefore = getAllAgentTurns(getLayout()).length;
+    let notice = '';
+    await assertStartsAgent(async () => {
+      const reply = await topic.sendAndAwaitReply('/claude', 'ready in');
+      notice = reply.text;
+    }, claudeJsonStreamAdapterName);
+    assert.match(notice, new RegExp(`^Claude Code.* ready in ${projectFolder} — your conversation goes on\n🧠 Model: .+\n[^]*\nSend a message:$`));
+    assert.equal(getLaunchSessionId(getSessionLaunches(getLayout()).at(-1)?.argv ?? []), keptSessionId, 'the same conversation');
+    assert.equal(getAllAgentTurns(getLayout()).length, turnsBefore, 'the agent was sent nothing');
   });
 
   it('a topic that picked the per-turn backend: `/claude` starts per-turn, as it always did', async () => {

@@ -290,6 +290,7 @@ export const esDict: Record<string, string> = {
   'timezone.picker_expired': 'Esa lista está desactualizada: envía /timezone de nuevo.',
 
   'agent.ready': '{label} listo en {subdir}{argsSuffix}\n{infoBlock}Envía un mensaje:',
+  'agent.ready_resumed': '{label} listo en {subdir} — tu conversación continúa\n{infoBlock}Envía un mensaje:',
   'agent.ready_model': '🧠 Modelo: {model}',
   'agent.no_session': 'No hay agente en ejecución. /claude o /opencode para iniciar.',
   'agent.prompt_not_delivered': '⚠️ El agente no recibió tu último mensaje: no se pudo escribir en su entrada ({error}). Envíalo de nuevo.',

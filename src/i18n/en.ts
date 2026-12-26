@@ -294,6 +294,7 @@ export const enDict: Record<string, string> = {
   'timezone.picker_expired': 'That list is out of date — send /timezone again.',
 
   'agent.ready': '{label} ready in {subdir}{argsSuffix}\n{infoBlock}Send a message:',
+  'agent.ready_resumed': '{label} ready in {subdir} — your conversation goes on\n{infoBlock}Send a message:',
   'agent.ready_model': '🧠 Model: {model}',
   'agent.no_session': 'No agent running. /claude or /opencode to start.',
   'agent.prompt_not_delivered': '⚠️ The agent did not get your last message: writing it into the agent\'s input failed ({error}). Send it again.',

@@ -290,6 +290,7 @@ export const jaDict: Record<string, string> = {
   'timezone.picker_expired': 'この一覧は古くなっています — もう一度 /timezone を送ってください。',
 
   'agent.ready': '{label} が {subdir}{argsSuffix} で準備完了\n{infoBlock}メッセージを送信:',
+  'agent.ready_resumed': '{label} が {subdir} で準備完了 — 会話は続きから再開します\n{infoBlock}メッセージを送信:',
   'agent.ready_model': '🧠 モデル: {model}',
   'agent.no_session': 'エージェントが実行中ではありません。/claude または /opencode で起動。',
   'agent.prompt_not_delivered': '⚠️ エージェントは最後のメッセージを受け取っていません: エージェントの入力への書き込みに失敗しました（{error}）。もう一度送ってください。',

@@ -343,7 +343,7 @@ import { clearStatusCoalescer } from './utils/clearStatusCoalescer';
 import { createGroupOutputBacklog, drainGroupOutput, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputBacklog, type GroupOutputDrainDeps, type GroupOutputSendResult } from './utils/groupOutputBacklog';
 import { landStreamedOutputWithinLimit } from './utils/streamedOutputLanding';
 import { runStatusFrameSend, takeBackStatusFrameSend, type StatusFrameSend, type StatusFrameSendSlot } from './utils/statusFrameSend';
-import { checkIsStartTextLost, getFreshStartText, getUntakenStartText } from './utils/startText';
+import { checkIsStartTextLost, checkIsWakeAnnounced, getFreshStartText, getUntakenStartText } from './utils/startText';
 import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
 import { buildEnsureNotice, tellEnsureOutcome } from './utils/ensureNotice';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
@@ -6555,7 +6555,7 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
  * the block: a shell has neither a model nor an effort level.
  *
  * Both values arrive ALREADY RESOLVED so this stays pure (no adapter/state reads
- * here — see the caller in {@link startAgentSession}).
+ * here — see {@link getReadyNoticeDetails}).
  *
  * @param model Resolved model label, or `null` when no source knows one — then
  * the row still renders, carrying the `model.current_default` text that `/status`
@@ -6592,6 +6592,40 @@ export function getStartReadyMessage(
   };
   if (isTerminal) return t('terminal.ready', vars);
   return t('agent.ready', { ...vars, infoBlock: getStartReadyInfoBlock(model, effort) });
+}
+
+/**
+ * @description The notice for a kept conversation a start command alone brought back: {@link getStartReadyMessage} plus that the
+ * conversation goes on. For every agent: a resume prints no banner of its own, the tmux Claude's included.
+ */
+export function getAwakeReadyMessage(adapter: Pick<AgentAdapter, 'label'>, subdir: string, model: string | null, effort: string | null): string {
+  return t('agent.ready_resumed', { label: adapter.label, subdir, infoBlock: getStartReadyInfoBlock(model, effort) });
+}
+
+/**
+ * @description What the ready notice says the topic's agent runs with. Effort follows the `/status` rule: a backend without `getEffort` has
+ * no effort concept (null → no effort line), otherwise an unset pref means the default the agent really applies. The model resolution
+ * DELIBERATELY skips the runtime self-report `/status` consults — that is an async transcript/HTTP read and must not be added to the start
+ * path. Read it once the session is up: its agent row was just written (`persistAdapterSessionIds`), so the persisted fallback is populated.
+ */
+function getReadyNoticeDetails(key: SessionKey, adapter: AgentAdapter): { subdir: string; model: string | null; effort: string | null } {
+  const boundSubdir = state.getBinding(key)?.subdir;
+  return {
+    subdir: boundSubdir === undefined ? path.basename(ENV.workRoot) : getFolderLabel(boundSubdir),
+    effort: getThreadEffortView(adapter, key)?.level ?? null,
+    model: getThreadStatusModel({
+      adapterModel: adapter.getCurrentModel?.(key) ?? null,
+      runtimeModel: null,
+      persistedModel: state.getAgent(key)?.model ?? null,
+    }),
+  };
+}
+
+/** {@link getAwakeReadyMessage} for the conversation `key` as it runs now. */
+function getAwakeNotice(key: SessionKey): string {
+  const adapter = getThreadAdapter(key);
+  const { subdir, model, effort } = getReadyNoticeDetails(key, adapter);
+  return getAwakeReadyMessage(adapter, subdir, model, effort);
 }
 
 /**
@@ -6762,22 +6796,7 @@ async function startAgentSession(key: SessionKey, args?: string, claimArgs?: () 
     // return — no message can slip into a second buffer.
     void replayBufferedPrompts(key);
 
-    const boundSubdir = state.getBinding(key)?.subdir;
-    const subdir = boundSubdir === undefined ? path.basename(ENV.workRoot) : getFolderLabel(boundSubdir);
-    // Resolve what the fresh session will actually run with, for the ready
-    // notice. Effort follows the `/status` rule: a backend without `getEffort`
-    // has no effort concept (null → no effort line), otherwise an unset pref
-    // means the default the agent really applies. The model resolution
-    // DELIBERATELY skips the runtime self-report `/status` consults — that is an
-    // async transcript/HTTP read and must not be added to the start path. The
-    // agent row was just written by `persistAdapterSessionIds`, so the persisted
-    // fallback is populated by now.
-    const effort = getThreadEffortView(adapter, key)?.level ?? null;
-    const model = getThreadStatusModel({
-      adapterModel: adapter.getCurrentModel?.(key) ?? null,
-      runtimeModel: null,
-      persistedModel: state.getAgent(key)?.model ?? null,
-    });
+    const { subdir, model, effort } = getReadyNoticeDetails(key, adapter);
     return getStartReadyMessage(adapter, subdir, args, model, effort);
   } catch (e) {
     // Start failed — the buffered prompts have nowhere to go, so drop them
@@ -9919,8 +9938,9 @@ async function startAgentByCommand(
       started = getRunningAgentStartOutcome(key, text);
     } else if (getResumableSessionId(key) !== null) {
       const ensured = await ensureAgentSession(key, { args: freshStartText, claimArgs: claimText, accountChoice: 'person' });
+      const isWakeAnnounced = checkIsWakeAnnounced({ text, isSessionUp: ensured.ok, isFresh: ensured.ok && ensured.isFresh });
       started = {
-        message: ensured.message,
+        message: isWakeAnnounced ? getAwakeNotice(key) : ensured.message,
         untakenText: getUntakenStartText({ text, adapter: getThreadAdapter(key), isSessionUp: ensured.ok, freshStartText: ensured.ok && ensured.isFresh ? freshStartText : undefined }),
         isTextLost: checkIsStartTextLost({ text, adapter: getThreadAdapter(key), isSessionUp: ensured.ok }),
       };

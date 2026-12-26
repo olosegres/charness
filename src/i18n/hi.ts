@@ -290,6 +290,7 @@ export const hiDict: Record<string, string> = {
   'timezone.picker_expired': 'यह सूची पुरानी है — /timezone दोबारा भेजें।',
 
   'agent.ready': '{label} «{subdir}»{argsSuffix} में तैयार\n{infoBlock}एक संदेश भेजें:',
+  'agent.ready_resumed': '{label} «{subdir}» में तैयार — आपकी बातचीत जारी है\n{infoBlock}एक संदेश भेजें:',
   'agent.ready_model': '🧠 मॉडल: {model}',
   'agent.no_session': 'कोई एजेंट नहीं चल रहा। /claude या /opencode से शुरू करें।',
   'agent.prompt_not_delivered': '⚠️ एजेंट को आपका पिछला संदेश नहीं मिला: उसे एजेंट के इनपुट में लिखना विफल रहा ({error})। इसे फिर से भेजें।',

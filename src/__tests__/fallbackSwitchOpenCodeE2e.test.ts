@@ -658,7 +658,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     await getCharness().waitFor('the backend to be Claude in state.json', replyTimeoutMs, () => readAgent(freshSwitch.threadId)?.name === claudeJsonStreamAdapterName);
     assert.equal(readPersistedState(getLayout()).claudeProfileOverrides?.[getTopicKey(freshSwitch.threadId)], takeoverAccount);
 
-    fakeTelegram.pushOperatorMessage(freshSwitch.threadId, '/opencode');
+    await freshTopic.sendAndAwaitReply('/opencode', `OpenCode ready in ${freshSwitch.folder} — your conversation goes on`);
     await getCharness().waitFor('the backend to be OpenCode again in state.json', agentStartTimeoutMs, () => readAgent(freshSwitch.threadId)?.name === openCodeAdapterName);
     assert.equal(readAgent(freshSwitch.threadId)?.opencodeSessionId, freshSession.id, 'the parked OpenCode session is back');
 

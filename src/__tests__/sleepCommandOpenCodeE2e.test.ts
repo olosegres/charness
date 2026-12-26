@@ -7,7 +7,8 @@
  *   boot → a topic bound to a folder runs an OpenCode session that answered one turn
  *   → `/sleep`: nothing runs, so it sleeps at once — the session's generation is aborted on the server, `/status` says it sleeps
  *   → the next message resumes the SAME session (no new one is created) and its prompt carries the sleep's note
- *   → asleep again, `/opencode <text>` resumes the SAME session too, and the text reaches it once (TGC-55: it was dropped)
+ *   → asleep again, `/opencode` alone resumes the SAME session and the topic says that the conversation goes on (TGC-128: it said nothing)
+ *   → asleep once more, `/opencode <text>` resumes the SAME session too, and the text reaches it once (TGC-55: it was dropped)
  *   → while that turn still runs, `/opencode <text>` sends its text into the session like any message
  *   → a message to the sleeping topic, `/sleep` again before the bot posted it: the topic says once that it did not reach the agent, in
  *     the default view and in a topic whose messages are requests (`/verbosity answers`); the note of the first sleep, which rode on the
@@ -176,11 +177,22 @@ describe('/sleep on an OpenCode topic end to end: built charness, fake Bot API, 
     assert.ok(woken.text.includes(sleepNoteStart), 'the prompt carries the note of the sleep');
   });
 
-  it('asleep again: `/opencode <text>` resumes the SAME session, and the text reaches it once', async () => {
+  it('asleep again: `/opencode` alone resumes the SAME session, and the topic says that the conversation goes on', async () => {
     fakeOpenCode.emitSessionBusy(sessionId);
     fakeOpenCode.emitAssistantText(sessionId, 'msg_a2', 'The lexer is written.');
     fakeOpenCode.emitSessionIdle(sessionId);
     await topic.waitForMessage('the answer', (message) => message.text.includes('The lexer is written.'));
+    await topic.sendAndAwaitReply('/sleep', asleepTitle);
+
+    const sessionsBefore = getTopicSessionIds();
+    const promptsBefore = fakeOpenCode.prompts.length;
+    const notice = await topic.sendAndAwaitReply('/opencode', 'ready in');
+    assert.ok(notice.text.startsWith(`OpenCode ready in ${sleepTopic.folder} — your conversation goes on\n🧠 Model: `), notice.text);
+    assert.deepEqual(getTopicSessionIds(), sessionsBefore, 'no new session was created');
+    assert.equal(fakeOpenCode.prompts.length, promptsBefore, 'the agent was sent nothing');
+  });
+
+  it('asleep once more: `/opencode <text>` resumes the SAME session, and the text reaches it once', async () => {
     await topic.sendAndAwaitReply('/sleep', asleepTitle);
 
     const sessionsBefore = getTopicSessionIds();

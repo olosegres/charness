@@ -290,6 +290,7 @@ export const uzDict: Record<string, string> = {
   'timezone.picker_expired': 'Bu ro‘yxat eskirgan — /timezone ni qayta yuboring.',
 
   'agent.ready': '{label} «{subdir}»{argsSuffix} da tayyor\n{infoBlock}Xabar yuboring:',
+  'agent.ready_resumed': '{label} «{subdir}» da tayyor — suhbat davom etadi\n{infoBlock}Xabar yuboring:',
   'agent.ready_model': '🧠 Model: {model}',
   'agent.no_session': 'Agent ishlamayapti. /claude yoki /opencode bilan boshlang.',
   'agent.prompt_not_delivered': '⚠️ Agent oxirgi xabaringizni olmadi: uni agent kirishiga yozib bo\'lmadi ({error}). Qaytadan yuboring.',

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**`/claude` or `/opencode` alone on a conversation that was kept now says that it is back.** When the agent slept, or the topic had moved to the other agent meanwhile, the command brought the old conversation back but the topic said nothing, and only the pinned status changed, so it looked as if the command did not work. Now the bot answers as after an ordinary start: the agent, the folder, the model and effort, and that your conversation goes on. The start buttons do the same.
+
 **When Claude does not start again for another model or effort, the topic now says so and why.** A running Claude has to start again for such a change. When that start failed, you got no answer at all, whether you typed the change, answered with a number, or tapped a button or «As in General», and the agent stood still. Now the bot names the change that did not go through and the reason, the topic keeps the model and effort it had, and your next message starts the agent again.
 
 **A Claude account you added with `/accounts` now always runs on its own sign-in.** When the machine had a Claude credential of its own, such as `ANTHROPIC_AUTH_TOKEN` for a gateway, `CLAUDE_CODE_OAUTH_TOKEN` or the switch for Bedrock, Vertex or Foundry, Claude Code used that one for every account: you picked another account and the work still went through the first, and a new account looked signed in before it was. Now an added account starts without them. The main account keeps them, so a gateway you set up on purpose still works, and `/accounts`, `/status` and the answer to your pick say when a setting of the machine is used instead of the account's sign-in. Agents that start workers on an added account are told what to leave out.

@@ -290,6 +290,7 @@ export const zhDict: Record<string, string> = {
   'timezone.picker_expired': '该列表已过期——请重新发送 /timezone。',
 
   'agent.ready': '{label} 已就绪，在 {subdir}{argsSuffix}\n{infoBlock}发送消息：',
+  'agent.ready_resumed': '{label} 已就绪，在 {subdir} — 对话继续\n{infoBlock}发送消息：',
   'agent.ready_model': '🧠 模型：{model}',
   'agent.no_session': '没有运行中的代理。运行 /claude 或 /opencode 启动。',
   'agent.prompt_not_delivered': '⚠️ 代理没有收到你的上一条消息：写入代理输入失败（{error}）。请再发送一次。',

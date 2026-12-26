@@ -290,6 +290,7 @@ export const deDict: Record<string, string> = {
   'timezone.picker_expired': 'Diese Liste ist veraltet — sende /timezone erneut.',
 
   'agent.ready': '{label} bereit in {subdir}{argsSuffix}\n{infoBlock}Sende eine Nachricht:',
+  'agent.ready_resumed': '{label} bereit in {subdir} — dein Gespräch geht weiter\n{infoBlock}Sende eine Nachricht:',
   'agent.ready_model': '🧠 Modell: {model}',
   'agent.no_session': 'Kein Agent läuft. /claude oder /opencode zum Starten.',
   'agent.prompt_not_delivered': '⚠️ Der Agent hat deine letzte Nachricht nicht erhalten: Sie ließ sich nicht in seine Eingabe schreiben ({error}). Sende sie noch einmal.',

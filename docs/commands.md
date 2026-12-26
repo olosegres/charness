@@ -89,7 +89,8 @@ agent with the notice quoted. The main thread of the owner's private chat with t
 Start agent in this topic's bound folder. Text typed after the command (`/claude fix the failing test`) goes to the
 agent like any message you send: as the first message of a new conversation, to a sleeping conversation the command
 wakes, and to an agent that is already running, even in the middle of its work. Without a text, a running agent only
-answers that it is already running. When the topic runs the other agent and has a conversation, the bot asks before
+answers that it is already running. Without a text the command also wakes a sleeping conversation, or one kept from before a
+switch of agents, and the topic says that it goes on, in which folder and on which model and effort. When the topic runs the other agent and has a conversation, the bot asks before
 switching, and the text, with the message it replies to, goes along with the handed-over context. When the agent does not
 start, the topic says why and that your text did not reach it: send it again. The same goes for an ordinary message, a voice
 note or a file that was to wake a sleeping conversation.

@@ -290,6 +290,7 @@ export const ptDict: Record<string, string> = {
   'timezone.picker_expired': 'Essa lista está desatualizada — envia /timezone outra vez.',
 
   'agent.ready': '{label} pronto em {subdir}{argsSuffix}\n{infoBlock}Envia uma mensagem:',
+  'agent.ready_resumed': '{label} pronto em {subdir} — a tua conversa continua\n{infoBlock}Envia uma mensagem:',
   'agent.ready_model': '🧠 Modelo: {model}',
   'agent.no_session': 'Sem agente em execução. /claude ou /opencode para iniciar.',
   'agent.prompt_not_delivered': '⚠️ O agente não recebeu a tua última mensagem: a escrita na entrada do agente falhou ({error}). Envia-a de novo.',

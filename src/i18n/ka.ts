@@ -290,6 +290,7 @@ export const kaDict: Record<string, string> = {
   'timezone.picker_expired': 'ეს სია მოძველდა — გამოაგზავნეთ /timezone ხელახლა.',
 
   'agent.ready': '{label} მზადაა {subdir}{argsSuffix}-ში\n{infoBlock}გამოგვიგზავნეთ შეტყობინება:',
+  'agent.ready_resumed': '{label} მზადაა {subdir}-ში — საუბარი გრძელდება\n{infoBlock}გამოგვიგზავნეთ შეტყობინება:',
   'agent.ready_model': '🧠 მოდელი: {model}',
   'agent.no_session': 'აგენტი არ არის გაშვებული. /claude ან /opencode გასაშვებად.',
   'agent.prompt_not_delivered': '⚠️ აგენტმა თქვენი ბოლო შეტყობინება ვერ მიიღო: მისი აგენტის შესასვლელში ჩაწერა ვერ მოხერხდა ({error}). გაგზავნეთ ხელახლა.',

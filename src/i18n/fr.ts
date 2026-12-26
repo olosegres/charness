@@ -290,6 +290,7 @@ export const frDict: Record<string, string> = {
   'timezone.picker_expired': 'Cette liste est obsolète — renvoie /timezone.',
 
   'agent.ready': '{label} prêt dans {subdir}{argsSuffix}\n{infoBlock}Envoyez un message :',
+  'agent.ready_resumed': '{label} prêt dans {subdir} — votre conversation continue\n{infoBlock}Envoyez un message :',
   'agent.ready_model': '🧠 Modèle : {model}',
   'agent.no_session': 'Aucun agent en cours. /claude ou /opencode pour démarrer.',
   'agent.prompt_not_delivered': '⚠️ L\'agent n\'a pas reçu votre dernier message : son écriture dans l\'entrée de l\'agent a échoué ({error}). Renvoyez-le.',

@@ -293,6 +293,7 @@ export const ruDict: Record<string, string> = {
   'timezone.picker_expired': 'Этот список устарел — отправь /timezone ещё раз.',
 
   'agent.ready': '{label} готов в {subdir}{argsSuffix}\n{infoBlock}Отправь сообщение:',
+  'agent.ready_resumed': '{label} готов в {subdir} — разговор продолжается\n{infoBlock}Отправь сообщение:',
   'agent.ready_model': '🧠 Модель: {model}',
   'agent.no_session': 'Агент не запущен. /claude или /opencode — старт.',
   'agent.prompt_not_delivered': '⚠️ Агент не получил ваше последнее сообщение: не удалось записать его во ввод агента ({error}). Отправьте его ещё раз.',

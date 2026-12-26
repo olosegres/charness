@@ -295,6 +295,7 @@ export const ukDict: Record<string, string> = {
   'timezone.picker_expired': 'Цей список застарів — надішли /timezone ще раз.',
 
   'agent.ready': '{label} готовий у {subdir}{argsSuffix}\n{infoBlock}Надішли повідомлення:',
+  'agent.ready_resumed': '{label} готовий у {subdir} — розмова триває\n{infoBlock}Надішли повідомлення:',
   'agent.ready_model': '🧠 Модель: {model}',
   'agent.no_session': 'Агент не запущений. /claude або /opencode — щоб запустити.',
   'agent.prompt_not_delivered': '⚠️ Агент не отримав ваше останнє повідомлення: не вдалося записати його у ввід агента ({error}). Надішліть його ще раз.',

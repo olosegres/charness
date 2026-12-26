@@ -229,12 +229,14 @@ test('agent.ready carries the {infoBlock} placeholder in every locale', () => {
   // The block is what makes the notice name the model + effort. A locale that
   // lost the placeholder would silently drop both rows for its users.
   for (const locale of localeCodes) {
-    const template = getKeyInLang(locale, 'agent.ready');
-    assert.ok(template, `agent.ready missing in ${locale}`);
-    assert.ok(
-      template?.includes('{infoBlock}'),
-      `agent.ready in ${locale} lost the {infoBlock} placeholder: "${template}"`,
-    );
+    for (const code of ['agent.ready', 'agent.ready_resumed']) {
+      const template = getKeyInLang(locale, code);
+      assert.ok(template, `${code} missing in ${locale}`);
+      assert.ok(
+        template?.includes('{infoBlock}'),
+        `${code} in ${locale} lost the {infoBlock} placeholder: "${template}"`,
+      );
+    }
   }
 });
 

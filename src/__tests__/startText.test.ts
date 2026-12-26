@@ -18,7 +18,7 @@ import { ClaudeCliAdapter } from '../adapters/claudeCliAdapter';
 import { ClaudeJsonStreamAdapter } from '../adapters/claudeJsonStreamAdapter';
 import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
 import { TerminalAdapter } from '../adapters/terminalAdapter';
-import { checkIsStartTextLost, getFreshStartText, getUntakenStartText } from '../utils/startText';
+import { checkIsStartTextLost, checkIsWakeAnnounced, getFreshStartText, getUntakenStartText } from '../utils/startText';
 import { getFunctionBody } from './botSource';
 
 const text = 'fix the failing test';
@@ -59,6 +59,18 @@ describe('checkIsStartTextLost', () => {
   });
 });
 
+describe('checkIsWakeAnnounced', () => {
+  it('a kept conversation brought back by the command alone is announced: no answer of the agent follows that would show it (TGC-128)', () => {
+    assert.equal(checkIsWakeAnnounced({ text: undefined, isSessionUp: true, isFresh: false }), true);
+  });
+
+  it('nothing is announced with a text (the agent answers it), for a fresh start (it has its own notice) or a conversation that did not come up', () => {
+    assert.equal(checkIsWakeAnnounced({ text, isSessionUp: true, isFresh: false }), false);
+    assert.equal(checkIsWakeAnnounced({ text: undefined, isSessionUp: true, isFresh: true }), false);
+    assert.equal(checkIsWakeAnnounced({ text: undefined, isSessionUp: false, isFresh: false }), false);
+  });
+});
+
 describe('getFreshStartText', () => {
   it('a fresh start is handed the bare text only when that is all there is to send: a quoted message or a request goes with the message the command sends, which a start knows nothing of', () => {
     assert.equal(getFreshStartText({ text, hasMessageContext: false, isOpeningRequest: false }), text);
@@ -78,7 +90,7 @@ describe('getFreshStartText', () => {
 describe('the start command in bot.ts', () => {
   it('the wake of a sleeping conversation and a first start both say what text they left', () => {
     const start = getFunctionBody('startAgentByCommand');
-    assert.match(start, /const ensured = await ensureAgentSession\(key, \{ args: freshStartText, claimArgs: claimText, accountChoice: 'person' \}\);\n\s+started = \{\n\s+message: ensured\.message,\n\s+untakenText: getUntakenStartText\(\{ text, adapter: getThreadAdapter\(key\), isSessionUp: ensured\.ok, freshStartText: ensured\.ok && ensured\.isFresh \? freshStartText : undefined \}\),\n\s+isTextLost: checkIsStartTextLost\(\{ text, adapter: getThreadAdapter\(key\), isSessionUp: ensured\.ok \}\),/);
+    assert.match(start, /const ensured = await ensureAgentSession\(key, \{ args: freshStartText, claimArgs: claimText, accountChoice: 'person' \}\);\n\s+const isWakeAnnounced = checkIsWakeAnnounced\(\{ text, isSessionUp: ensured\.ok, isFresh: ensured\.ok && ensured\.isFresh \}\);\n\s+started = \{\n\s+message: isWakeAnnounced \? getAwakeNotice\(key\) : ensured\.message,\n\s+untakenText: getUntakenStartText\(\{ text, adapter: getThreadAdapter\(key\), isSessionUp: ensured\.ok, freshStartText: ensured\.ok && ensured\.isFresh \? freshStartText : undefined \}\),\n\s+isTextLost: checkIsStartTextLost\(\{ text, adapter: getThreadAdapter\(key\), isSessionUp: ensured\.ok \}\),/);
     assert.match(start, /const message = await startAgentSession\(key, freshStartText, claimText\);\n\s+const adapter = getThreadAdapter\(key\);\n\s+const isSessionUp = adapter\.checkIsActive\(key\);\n\s+return \{ message, untakenText: getUntakenStartText\(\{ text, adapter, isSessionUp, freshStartText \}\), isTextLost: checkIsStartTextLost\(\{ text, adapter, isSessionUp \}\) \};/);
   });
 

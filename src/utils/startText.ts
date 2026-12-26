@@ -35,3 +35,12 @@ export function getUntakenStartText(input: {
 export function checkIsStartTextLost(input: { text: string | undefined; adapter: Pick<AgentAdapter, 'name'>; isSessionUp: boolean }): boolean {
   return Boolean(input.text) && !input.isSessionUp && getBackendFamily(input.adapter.name) !== null;
 }
+
+/**
+ * @description Does the topic have to be told that a start command brought its kept conversation back? A wake is silent because the agent
+ * answers the message that caused it; a command typed alone gets no such answer, and the topic heard nothing (TGC-128). A fresh start has
+ * its own notice.
+ */
+export function checkIsWakeAnnounced(input: { text: string | undefined; isSessionUp: boolean; isFresh: boolean }): boolean {
+  return !input.text && input.isSessionUp && !input.isFresh;
+}

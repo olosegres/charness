@@ -25,6 +25,11 @@
  *   • BOTH null → the block collapses to empty and the notice is byte-identical
  *     to its pre-block text — the regression anchor against a stray blank line.
  *
+ * And the twin for a kept conversation a start command alone brought back
+ * (`getAwakeReadyMessage`, TGC-128): the same facts plus that the conversation
+ * goes on, on every agent — a resume prints no banner, the tmux Claude's
+ * included, so the self-greeting gate does not apply to it.
+ *
  * Comparing against the real `t(...)` output (not a hardcoded string) keeps the
  * test locale-independent: it asserts the SAME key+vars the helper resolves.
  *
@@ -34,8 +39,9 @@
 import './startReadyMessage.testSetup';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { getStartReadyMessage } from '../bot';
+import { getAwakeReadyMessage, getStartReadyMessage } from '../bot';
 import { ClaudeCliAdapter } from '../adapters/claudeCliAdapter';
+import { ClaudeJsonStreamAdapter } from '../adapters/claudeJsonStreamAdapter';
 import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
 import { TerminalAdapter } from '../adapters/terminalAdapter';
 import { t } from '../i18n';
@@ -179,5 +185,21 @@ describe('getStartReadyMessage — model + effort info block', () => {
         );
       }
     }
+  });
+});
+
+describe('getAwakeReadyMessage — a kept conversation is back', () => {
+  it('every agent names itself, the folder, that the conversation goes on, the model and the effort', () => {
+    for (const adapter of [new ClaudeJsonStreamAdapter(), new ClaudeCliAdapter(), new OpenCodeAdapter()]) {
+      assert.equal(
+        getAwakeReadyMessage(adapter, subdir, model, effort),
+        `${adapter.label} ready in ${subdir} — your conversation goes on\n${t('agent.ready_model', { model })}\n${t('effort.current_hint', { effort })}\nSend a message:`,
+      );
+    }
+  });
+
+  it('nothing known about the model and the effort → no info block and no stray blank line', () => {
+    const adapter = new OpenCodeAdapter();
+    assert.equal(getAwakeReadyMessage(adapter, subdir, null, null), `${adapter.label} ready in ${subdir} — your conversation goes on\nSend a message:`);
   });
 });
