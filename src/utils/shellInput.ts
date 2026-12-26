@@ -9,8 +9,10 @@ import type { TopicRequestIntake } from './topicRequest';
 
 /** What a person gave, apart from the prompt made of it. */
 export interface ShellInput {
-  /** What they typed or said, or a file's caption; absent for a file without one. */
+  /** What they typed or said, or a file's caption; absent for a file without one, and for {@link areForwardedWordsLeftOut}. */
   words?: string;
+  /** There were words, of somebody else: what a forwarded voice message says and a forwarded file's caption are not typed, and the topic is told. */
+  areForwardedWordsLeftOut?: boolean;
   /** Where the files they sent were saved: told in the topic, never typed. */
   savedPaths?: readonly string[];
 }
@@ -19,9 +21,16 @@ export interface ShellInput {
  * @description The {@link ShellInput} of a person's prompt; `undefined` when a shell gets nothing of it: the bot made the prompt
  * (`/schedule` wraps its words, an answer to the agent's question is worded for the agent), or its sender is a topic member, who may talk
  * to an agent only.
+ *
+ * A text the operator forwards is typed like one they typed: they saw it and sent it on as it stands. What a forwarded voice message says
+ * nobody has read, and a forwarded file is sent on for the file, so neither its caption nor those words are typed.
  */
 export function getShellInput(text: string, intake: TopicRequestIntake | null, messageContext: MessageContext | undefined): ShellInput | undefined {
   if (intake === null || messageContext?.nonOperatorSender !== undefined) return undefined;
-  if (intake.source === 'text' || intake.source === 'voice') return { words: text };
-  return intake.files === undefined ? undefined : { words: intake.files.caption?.trim() || undefined, savedPaths: intake.files.savedPaths };
+  if (intake.source === 'text') return { words: text };
+  if (intake.source !== 'voice' && intake.files === undefined) return undefined;
+  const words = (intake.source === 'voice' ? text : intake.files?.caption)?.trim() || undefined;
+  const savedPaths = intake.files?.savedPaths;
+  if (words !== undefined && messageContext?.isForwarded === true) return { areForwardedWordsLeftOut: true, savedPaths };
+  return { words, savedPaths };
 }

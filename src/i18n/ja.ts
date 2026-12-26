@@ -344,6 +344,7 @@ export const jaDict: Record<string, string> = {
   'login.replaced': '✖ ここで待機していたログインをキャンセルしました。新しいログインを開始しました。',
   'agent.workingIndicator': '{glyph} 作業中…',
   'terminal.ready': '🖥 {subdir}{argsSuffix} でターミナル準備完了\n各メッセージはコマンドとして実行されます。/c — Ctrl+C、/up /down — 履歴、/tab — 補完、/quit — 閉じる。',
+  'terminal.forwardedNotRun': '↩️ 転送された言葉は実行していません。ほかの人のものかもしれないからです。実行するにはテキストで送ってください。',
 
   'effort.choose': '⚙️ このトピックの推論の強度: {current} — {source}',
   'effort.chooseNextStart': '⚙️ このトピックの推論の強度: {next} — {source}（次回の起動から。今はまだ {current}）',

@@ -344,6 +344,7 @@ export const kaDict: Record<string, string> = {
   'login.replaced': '✖ შესვლა, რომელიც აქ ელოდა, გაუქმდა: დაიწყო ახალი.',
   'agent.workingIndicator': '{glyph} ვმუშაობ…',
   'terminal.ready': '🖥 ტერმინალი მზადაა {subdir}{argsSuffix}-ში\nთითოეული შეტყობინება შესრულდება როგორც ბრძანება. /c — Ctrl+C, /up /down — ისტორია, /tab — შევსება, /quit — დახურვა.',
+  'terminal.forwardedNotRun': '↩️ გადმოგზავნილი სიტყვები არ შესრულდა: ისინი შეიძლება სხვისი იყოს. შესასრულებლად გაგზავნეთ ისინი ტექსტად.',
 
   'effort.choose': '⚙️ ძალისხმევა ამ თემაში: {current} — {source}',
   'effort.chooseNextStart': '⚙️ ძალისხმევა ამ თემაში: {next} — {source} (შემდეგი გაშვებიდან; ახლა ჯერ კიდევ {current})',

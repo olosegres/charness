@@ -7645,8 +7645,8 @@ interface PromptForwardOptions {
 
 /**
  * @description The one write into a terminal topic's shell: what a person typed, said or captioned, as it is — never the prompt an agent
- * would get, whose context lines a shell runs (`utils/shellInput.ts`). Where their files were saved is told in the topic. A prompt that
- * carries nothing of a person's is not typed: the bot made it for an agent, and there is none here.
+ * would get, whose context lines a shell runs (`utils/shellInput.ts`). Where their files were saved is told in the topic, and so is that
+ * forwarded words were left out. A prompt that carries nothing of a person's is not typed: the bot made it for an agent, and there is none here.
  */
 function typeIntoShell(key: SessionKey, adapter: AgentAdapter, { shellInput, isPersonInput, arrival }: Pick<PromptForwardOptions, 'shellInput' | 'isPersonInput' | 'arrival'>): 'forwarded' | 'noSession' {
   if (arrival?.claimHandOver() === false) return 'noSession';
@@ -7655,8 +7655,12 @@ function typeIntoShell(key: SessionKey, adapter: AgentAdapter, { shellInput, isP
     if (isPersonInput === true) void replyToThread(key, t('agent.no_session'));
     return 'noSession';
   }
-  const { words, savedPaths = [] } = shellInput;
-  if (savedPaths.length > 0) void replyToThread(key, t('file.savedForTerminal', { paths: savedPaths.map((savedPath) => `\`${savedPath}\``).join('\n') }), { parse_mode: 'Markdown' });
+  const { words, savedPaths = [], areForwardedWordsLeftOut = false } = shellInput;
+  const lines = [
+    ...(savedPaths.length > 0 ? [t('file.savedForTerminal', { paths: savedPaths.map((savedPath) => `\`${savedPath}\``).join('\n') })] : []),
+    ...(areForwardedWordsLeftOut ? [t('terminal.forwardedNotRun')] : []),
+  ];
+  if (lines.length > 0) void replyToThread(key, lines.join('\n\n'), { parse_mode: 'Markdown' });
   if (words !== undefined) {
     noteInputReachesAgent(key);
     adapter.sendInput(key, words);

@@ -344,6 +344,7 @@ export const uzDict: Record<string, string> = {
   'login.replaced': '✖ Shu yerda kutib turgan kirish bekor qilindi: yangisi boshlandi.',
   'agent.workingIndicator': '{glyph} ishlamoqda…',
   'terminal.ready': '🖥 {subdir}{argsSuffix} da terminal tayyor\nHar bir xabar buyruq sifatida bajariladi. /c — Ctrl+C, /up /down — tarix, /tab — to‘ldirish, /quit — yopish.',
+  'terminal.forwardedNotRun': '↩️ Uzatilgan so‘zlar bajarilmadi: ular boshqa odamniki bo‘lishi mumkin. Bajarish uchun ularni matn qilib yuboring.',
 
   'effort.choose': '⚙️ Shu mavzudagi kuch: {current} — {source}',
   'effort.chooseNextStart': '⚙️ Shu mavzudagi kuch: {next} — {source} (keyingi ishga tushishdan; hozircha {current})',

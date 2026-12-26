@@ -344,6 +344,7 @@ export const ptDict: Record<string, string> = {
   'login.replaced': '✖ O login que estava à espera aqui foi cancelado: começou um novo.',
   'agent.workingIndicator': '{glyph} a trabalhar…',
   'terminal.ready': '🖥 Terminal pronto em {subdir}{argsSuffix}\nCada mensagem executa como um comando. /c — Ctrl+C, /up /down — histórico, /tab — autocompletar, /quit — fechar.',
+  'terminal.forwardedNotRun': '↩️ As palavras reencaminhadas não foram executadas: podem ser de outra pessoa. Para as executar, envia-as como texto.',
 
   'effort.choose': '⚙️ Esforço neste tópico: {current} — {source}',
   'effort.chooseNextStart': '⚙️ Esforço neste tópico: {next} — {source} (a partir do próximo início; agora ainda {current})',

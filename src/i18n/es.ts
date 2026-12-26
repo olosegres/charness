@@ -344,6 +344,7 @@ export const esDict: Record<string, string> = {
   'login.replaced': '✖ El inicio de sesión que esperaba aquí se canceló: ha empezado uno nuevo.',
   'agent.workingIndicator': '{glyph} trabajando…',
   'terminal.ready': '🖥 Terminal listo en {subdir}{argsSuffix}\nCada mensaje se ejecuta como un comando. /c — Ctrl+C, /up /down — historial, /tab — autocompletar, /quit — cerrar.',
+  'terminal.forwardedNotRun': '↩️ Las palabras reenviadas no se ejecutaron: pueden ser de otra persona. Para ejecutarlas, envíalas como texto.',
 
   'effort.choose': '⚙️ Esfuerzo en este tema: {current} — {source}',
   'effort.chooseNextStart': '⚙️ Esfuerzo en este tema: {next} — {source} (desde el próximo inicio; ahora todavía {current})',

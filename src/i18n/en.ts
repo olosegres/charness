@@ -348,6 +348,7 @@ export const enDict: Record<string, string> = {
   'login.replaced': '✖ The sign-in that was waiting here was cancelled: a new one has started.',
   'agent.workingIndicator': '{glyph} working…',
   'terminal.ready': '🖥 Terminal ready in {subdir}{argsSuffix}\nEvery message runs as a command. /c — Ctrl+C, /up /down — history, /tab — completion, /quit — close.',
+  'terminal.forwardedNotRun': '↩️ The forwarded words were not run: they may be somebody else\'s. To run them, send them as text.',
 
   'effort.choose': '⚙️ Effort in this topic: {current} — {source}',
   'effort.chooseNextStart': '⚙️ Effort in this topic: {next} — {source} (from the next start; still {current} now)',

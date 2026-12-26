@@ -344,6 +344,7 @@ export const hiDict: Record<string, string> = {
   'login.replaced': '✖ यहाँ प्रतीक्षा कर रहा लॉगिन रद्द किया गया: नया लॉगिन शुरू हो गया है।',
   'agent.workingIndicator': '{glyph} काम कर रहा है…',
   'terminal.ready': '🖥 {subdir}{argsSuffix} में टर्मिनल तैयार\nहर संदेश एक कमांड के रूप में चलता है। /c — Ctrl+C, /up /down — इतिहास, /tab — पूर्णता, /quit — बंद।',
+  'terminal.forwardedNotRun': '↩️ फ़ॉरवर्ड किए गए शब्द नहीं चलाए गए: वे किसी और के हो सकते हैं। उन्हें चलाने के लिए टेक्स्ट के रूप में भेजें।',
 
   'effort.choose': '⚙️ इस टॉपिक का प्रयास: {current} — {source}',
   'effort.chooseNextStart': '⚙️ इस टॉपिक का प्रयास: {next} — {source} (अगले स्टार्ट से; अभी {current})',
