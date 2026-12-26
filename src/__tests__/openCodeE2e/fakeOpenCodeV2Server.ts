@@ -177,7 +177,7 @@ export interface FakeOpenCodeV2Server extends FakeOpenCodeV2StoreData {
   readonly unhandled: string[];
   /** The conversations of the store with this data home. */
   getStoreData(dataHome: string): FakeOpenCodeV2StoreData;
-  /** Those of the store that has the session, the default one first and when none has it. For an id in two stores name the store. */
+  /** Those of the store that has the session (of two copies the one not archived), the default one first and when none has it. */
   findStoreOf(sessionId: string): FakeOpenCodeV2StoreData;
   /** Bring the stores' databases up to what a test put into `sessions` itself; the server's own changes and every call do it anyway. */
   syncStores(): void;
@@ -306,7 +306,11 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     return data;
   }
   const defaultData = getStoreData(options.defaultStore ?? '');
-  const findStoreOf = (sessionId: string): FakeStoreState => [...stores.values()].find((data) => data.sessions.some((session) => session.id === sessionId)) ?? defaultData;
+  const findStoreOf = (sessionId: string): FakeStoreState => {
+    const holders = [...stores.values()].filter((data) => data.sessions.some((session) => session.id === sessionId));
+    const live = holders.find((data) => data.sessions.some((session) => session.id === sessionId && session.archived === undefined));
+    return live ?? holders[0] ?? defaultData;
+  };
 
   function syncStores(): void {
     for (const [dataHome, data] of stores) {

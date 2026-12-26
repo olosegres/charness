@@ -66,6 +66,8 @@ export interface OpenCodeV2FlowOptions {
   isServerOwned?: boolean;
   /** The stores have logins of their own (`fakeOpenCodeV2SignIns.ts`). */
   isSigningIn?: boolean;
+  /** An interrupted session stops by itself, as on the real server. */
+  isEndingInterrupted?: boolean;
   /** Files the instance's folders need before it boots. */
   prepare?: (layout: IsolatedInstanceLayout) => void;
 }
@@ -185,7 +187,7 @@ export class OpenCodeV2Flow {
 
     this.telegram = new FakeTelegram({ botUser, operator: flowOperator, group: flowGroup });
     const apiRoot = await this.telegram.start();
-    this.server = await startFakeOpenCodeV2Server({ password: serverPassword, models: this.options.models, isSigningIn: this.options.isSigningIn, ...(this.options.isServerOwned ? { defaultStore: getOpenCodeV2StoreDataHome(layout.dataDir) } : {}) });
+    this.server = await startFakeOpenCodeV2Server({ password: serverPassword, models: this.options.models, isSigningIn: this.options.isSigningIn, isEndingInterrupted: this.options.isEndingInterrupted, ...(this.options.isServerOwned ? { defaultStore: getOpenCodeV2StoreDataHome(layout.dataDir) } : {}) });
     writeFakeOpenCodeBinary(layout.binDir, { version: fakeOpenCodeV1Version, models: ['openai/gpt-5.4'] });
     const activationDirectory = path.join(layout.dataDir, 'opencode2');
     fs.mkdirSync(activationDirectory, { recursive: true });

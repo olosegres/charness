@@ -399,7 +399,7 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     // was forwarded to a session that was gone — dropped. The behaviour is `deliverLatePrompt`'s (below) and the e2e's.
     const atWrite = getBody('function deliverPersonPromptAtWrite(', 'function createPersonBufferedSettle(');
     assert.ok(atWrite.includes('return deliverLatePrompt({'));
-    assert.ok(atWrite.includes('checkIsWindowOpen: () => startupPromptBuffer.checkIsStarting(keyToString(key)),'));
+    assert.ok(atWrite.includes('checkIsWindowOpen: () => startupPromptBuffer.checkIsStarting(keyToString(key)) && !openCodeForAllTopics.checkIsMoving(key),'));
     assert.ok(atWrite.includes('checkIsSessionActive: () => checkIsTakingPrompts(key),'), 'the adapter the topic runs NOW (`checkIsAcceptingInput` reads it at the call)');
     assert.ok(atWrite.includes('const bufferedText = `${requestHeader}${getPromptWithMessageContext(text, messageContext)}`;'), 'buffered with its header and context folded in');
     assert.ok(atWrite.includes('await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, requestId, arrival), { isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, shellInput, arrival });'), 'a dropped one is told about and closes its request');

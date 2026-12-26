@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SessionKey } from '../sessionKey';
-import { createPendingOpenCodeMoves, type OpenCodeMoveTarget, type OpenCodeTurnState } from '../utils/openCodePendingMoves';
+import { createPendingOpenCodeMoves, getRungOfAccountTarget, type OpenCodeAccountTarget, type OpenCodeMoveTarget, type OpenCodeTurnState } from '../utils/openCodePendingMoves';
 
 const key: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '7' };
 const second: OpenCodeMoveTarget = { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 'second' };
@@ -19,9 +19,9 @@ const third: OpenCodeMoveTarget = { backend: 'opencode', providerId: 'openai', m
 function createHarness() {
   let turn: OpenCodeTurnState = 'working';
   const applyOutcomes: Array<'done' | 'busy'> = [];
-  const applied: OpenCodeMoveTarget[] = [];
-  const cancelled: OpenCodeMoveTarget[] = [];
-  const failed: Array<{ to: OpenCodeMoveTarget; reason: string }> = [];
+  const applied: OpenCodeAccountTarget[] = [];
+  const cancelled: OpenCodeAccountTarget[] = [];
+  const failed: Array<{ to: OpenCodeAccountTarget; reason: string }> = [];
   const sleepers: Array<() => void> = [];
   let onApply: (() => void) | null = null;
   let onRead: (() => void) | null = null;
@@ -175,4 +175,15 @@ test('a look at the turn that breaks off is told too, and the move is not left w
   await harness.tick();
   assert.deepEqual(harness.failed, [{ to: second, reason: 'no state' }]);
   assert.equal(harness.moves.peek(key), undefined);
+});
+
+test('an account nobody is signed in to, with no model yet, waits like any other, and is no rung for the limit move', async () => {
+  const harness = createHarness();
+  const signedOut: OpenCodeAccountTarget = { backend: 'opencode', providerId: 'openai', account: 'second', modelId: null };
+  harness.moves.defer(key, signedOut);
+  assert.equal(getRungOfAccountTarget(harness.moves.peek(key)), undefined);
+  assert.equal(getRungOfAccountTarget(second), second);
+  harness.setTurn('over');
+  await harness.tick();
+  assert.deepEqual(harness.applied, [signedOut]);
 });

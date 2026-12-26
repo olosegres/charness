@@ -1571,7 +1571,7 @@ export const esDict: Record<string, string> = {
   'accounts.openCodeMoveCancelled': 'El cambio a «{name}» se ha cancelado.',
   'accounts.openCodeProfileUnavailable': 'La cuenta de OpenCode no responde o no ofrece este modelo; comprueba su inicio de sesión: /accounts',
   'accounts.openCodeProfilePicked': 'Cuenta de OpenCode para este tema: {name}.',
-  'accounts.openCodeConversationStays': 'La conversación de OpenCode de este tema sigue en su cuenta: moverla todavía no está disponible en OpenCode 2.',
+  'accounts.openCodeConversationNotMoved': '⚠️ No se pudo mover la conversación a «{name}» ({reason}). Sigue en la cuenta en la que estaba.',
   'accounts.askProvider': '➕ ¿Qué provider de OpenCode? Envía su id en el siguiente mensaje (por ejemplo openai u openrouter).',
   'accounts.stale': 'Esta pantalla está desactualizada — se vuelve a mostrar.',
   'accounts.header': '👤 Este tema funciona con: {current}',

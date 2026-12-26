@@ -1561,6 +1561,12 @@ export interface AgentAdapter extends EventEmitter {
   reloadProviderAuth?(): Promise<boolean>;
 
   /**
+   * Whether nobody is signed in to `providerId` where this adapter keeps its logins, so that it lists none of its models and the
+   * topic's messages would wait for a sign-in. What cannot be told is `false`. Optional (OpenCode 2 only).
+   */
+  checkIsProviderSignedOut?(key: SessionKey, providerId: string): Promise<boolean>;
+
+  /**
    * Set model override. Returns error message on failure, `null` on
    * success. Audit S10 / #39: unified to `Promise<string | null>` —
    * callers used to branch on `void` vs `Promise<string | null>`.

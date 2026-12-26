@@ -1,0 +1,191 @@
+/**
+ * @description An OpenCode 2 conversation goes along to another account, at PROCESS level (`openCodeE2e/openCodeV2MoveKit.ts`: a
+ * stand-in server and a store per account): what a person picks in the topic itself, and the bot's own move off a usage limit. What
+ * comes from General, a signed-out account and two topics on one conversation are `openCodeV2MoveFollowE2e.test.ts`; a move broken off
+ * at each of its steps is `openCodeV2Move.test.ts`; the real binary is `openCodeV2Harness/openCodeV2MoveLive.test.ts`. One flow, in order:
+ *
+ *   boot → `/accounts use Work`: the conversation goes on there, with its history
+ *   → `/limits`, «Second» and a model; then the default login again: every turn of all three is there, one copy is live
+ *   → an account picked while a turn runs: the turn ends on the old account, then the conversation goes
+ *   → a usage limit with two messages waiting: the topic goes to «Work» by itself, each message is answered there once
+ *   → the person picks «Second» while the bot's own move off a limit is under way: the topic ends there, and goes on once
+ *   → a message left waiting by `/sleep`, the account changed while asleep, `/new`: the message never runs
+ *   → a topic on Claude with an OpenCode conversation set aside: OpenCode on «Work» picked → that conversation, on «Work»
+ *   → the bot stops during a turn and starts with another account recorded for the topic: the start moves nothing, the turn runs on;
+ *     the next message moves the conversation, with what the turn had written
+ *
+ * Nothing leaves the machine.
+ */
+
+/** Test case: N/A — Charness has no Jira tracker. */
+
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { enDict } from '../i18n/en';
+import { assertOnceSaved, listSwitchNotices } from './e2e/fallbackFlowKit';
+import { getRung, getTopicKey, mainModel, miniModel, OpenCodeV2MoveFlow, type MoveTopic } from './openCodeE2e/openCodeV2MoveKit';
+
+const pickTopic: MoveTopic = { threadId: 311, folder: 'ocv2-move-pick' };
+const limitTopic: MoveTopic = { threadId: 312, folder: 'ocv2-move-limit' };
+const meetTopic: MoveTopic = { threadId: 313, folder: 'ocv2-move-meet' };
+const newTopic: MoveTopic = { threadId: 314, folder: 'ocv2-move-new' };
+const claudeTopic: MoveTopic = { threadId: 315, folder: 'ocv2-move-claude' };
+const downTopic: MoveTopic = { threadId: 316, folder: 'ocv2-move-down' };
+const continueNudge = enDict['apiRetry.continueNudge'];
+const claudeStartTimeoutMs = 60 * 1000;
+const flow = new OpenCodeV2MoveFlow('charness-ocv2move-', [pickTopic, limitTopic, meetTopic, newTopic, claudeTopic, downTopic]);
+let pickSessionId = '';
+
+describe('OpenCode 2 conversations between accounts end to end: built charness, fake Bot API, a stand-in server per store', () => {
+  before(async () => {
+    await flow.setUpAccounts();
+    await flow.boot();
+  });
+
+  after(() => flow.tearDown());
+
+  it('`/accounts use` in an idle topic: the conversation goes on there with its history, and one copy of it is live', async () => {
+    const driver = await flow.openTopic(pickTopic);
+    pickSessionId = await flow.ask(pickTopic, 'PICK-1 hello', 'default');
+    await driver.sendAndAwaitReply('/accounts use Work', 'OpenCode account for this topic: Work');
+    flow.assertLivesIn(pickSessionId, 'work', ['PICK-1 hello"', 'Answer to PICK-1']);
+    assert.equal(await flow.ask(pickTopic, 'PICK-2 go on', 'work'), pickSessionId, 'the same conversation');
+    flow.assertLivesIn(pickSessionId, 'work', ['PICK-1 hello"', 'Answer to PICK-1', 'PICK-2 go on"', 'Answer to PICK-2']);
+  });
+
+  it('a pick on /limits, then the first account again: the turns of every account are there', async () => {
+    const driver = flow.createDriver(pickTopic.threadId);
+    await flow.pickOnBoard(driver, pickTopic.threadId, 'OpenCode · Second', miniModel);
+    await flow.waitFor('the conversation to be on «Second»', () => flow.listHomes(pickSessionId)[0] === 'second');
+    assert.equal(await flow.ask(pickTopic, 'PICK-3 and on', 'second'), pickSessionId);
+    assert.equal(flow.getModel(pickSessionId), `openai/${miniModel}`);
+
+    await flow.pickOnBoard(driver, pickTopic.threadId, 'OpenCode · openai', mainModel);
+    await flow.waitFor('the conversation to be back', () => flow.listHomes(pickSessionId)[0] === 'default');
+    assert.equal(await flow.ask(pickTopic, 'PICK-4 back', 'default'), pickSessionId);
+    flow.assertLivesIn(pickSessionId, 'default', ['PICK-1 hello"', 'PICK-2 go on"', 'PICK-3 and on"', 'PICK-4 back"', 'Answer to PICK-4']);
+  });
+
+  it('an account picked while a turn runs: the turn ends where it is, then the conversation goes', async () => {
+    const driver = flow.createDriver(pickTopic.threadId);
+    const interruptsBefore = flow.countInterrupts(pickSessionId);
+    await flow.beginTurn(pickTopic.threadId, 'PICK-5 a long one');
+    await driver.sendAndAwaitReply('/accounts use Work', 'when the current turn ends');
+    assert.deepEqual(flow.listHomes(pickSessionId), ['default']);
+    assert.equal(flow.countInterrupts(pickSessionId), interruptsBefore, 'the turn is not cut');
+    await flow.finishTurn(pickTopic, pickSessionId, 'The long one is done.');
+    await flow.waitFor('the conversation to go', () => flow.listHomes(pickSessionId)[0] === 'work');
+    await flow.ask(pickTopic, 'PICK-6 next', 'work');
+    flow.assertLivesIn(pickSessionId, 'work', ['PICK-5 a long one"', 'The long one is done.', 'PICK-6 next"']);
+  });
+
+  it('a usage limit with two messages waiting: the topic goes on on the next account, and each message is answered there once', async () => {
+    await flow.restart((state) => {
+      state.fallbackChain = [getRung('default'), getRung('work')];
+    });
+    const driver = await flow.openTopic(limitTopic);
+    const sessionId = await flow.beginTurn(limitTopic.threadId, 'LIMIT-1 write the parser');
+    await flow.sendPrompt(limitTopic.threadId, 'LIMIT-2 and its tests');
+    await flow.sendPrompt(limitTopic.threadId, 'LIMIT-3 and the docs');
+    await flow.useUpQuota(sessionId);
+    await flow.waitFor('the "continue" on the next account', () => flow.listArrivals(continueNudge).some((arrival) => arrival.sessionId === sessionId));
+    assert.deepEqual(flow.listArrivals(continueNudge), [{ store: 'work', sessionId }]);
+    assert.deepEqual(flow.listHomes(sessionId), ['work']);
+    await flow.waitFor('the waiting messages on the next account', () => ['LIMIT-2', 'LIMIT-3'].every((text) => flow.getStore('work').inbox.some((item) => item.text.includes(text))));
+    const waiting = flow.getStore('work').inbox.filter((item) => item.sessionID === sessionId).map((item) => item.text);
+    assert.deepEqual(['LIMIT-2', 'LIMIT-3', continueNudge].map((text) => waiting.filter((entry) => entry.includes(text)).length), [1, 1, 1], waiting.join(' | '));
+    await flow.answer(limitTopic, sessionId, ['LIMIT-2', 'LIMIT-3', continueNudge]);
+    flow.assertLivesIn(sessionId, 'work', ['LIMIT-1', 'LIMIT-2 and its tests"', 'LIMIT-3 and the docs"', 'Answer to LIMIT-2']);
+    assert.deepEqual(flow.getStore('default').inbox.filter((item) => item.sessionID === sessionId), [], 'nothing is left to run on the old account');
+    assert.equal(listSwitchNotices(driver).length, 1);
+    await assertOnceSaved(() => assert.ok(!flow.readState().apiRetries, 'no wait is left'));
+  });
+
+  it('the person picks another account while the bot\'s own move is under way: the topic ends there and goes on once', async () => {
+    await flow.restart((state) => {
+      delete state.openCodeModelLimits;
+    });
+    const driver = await flow.openTopic(meetTopic);
+    const sessionId = await flow.beginTurn(meetTopic.threadId, 'MEET-1 write the parser');
+    const nudgesBefore = flow.listArrivals(continueNudge).length;
+    const exportRoute = /^GET \/api\/experimental\/session\/[^/]+\/export$/;
+    const letExportsGo = flow.fake.holdCalls(exportRoute);
+    const countExports = () => flow.fake.requests.filter((request) => exportRoute.test(`${request.method} ${request.path}`)).length;
+    const exportsBefore = countExports();
+    await flow.useUpQuota(sessionId);
+    await flow.waitFor('the bot\'s move to be under way', () => countExports() > exportsBefore);
+    flow.fakeTelegram.pushOperatorMessage(meetTopic.threadId, '/accounts use Second');
+    // The pick waits for the move it met; the barrier shows it was taken in before that move goes on.
+    await flow.createDriver(pickTopic.threadId).sendAndAwaitReply('/version', 'Charness');
+    letExportsGo();
+    await flow.waitFor('the conversation to be on the person\'s account', () => flow.listHomes(sessionId)[0] === 'second');
+    await flow.waitFor('the "continue"', () => flow.listArrivals(continueNudge).length > nudgesBefore);
+    await driver.sendAndAwaitReply('/version', 'Charness');
+    const nudges = flow.listArrivals(continueNudge).slice(nudgesBefore);
+    assert.deepEqual(nudges, [{ store: 'second', sessionId }], 'the work goes on once, on the account the person picked');
+    const notices = listSwitchNotices(driver).map((message) => message.text);
+    assert.equal(notices.length, 1, notices.join(' | '));
+    assert.match(notices[0], /Second/, 'the bot names the account the topic is on, not the one its own move went to');
+    assert.doesNotMatch(notices[0], /Work/);
+    await flow.answer(meetTopic, sessionId, [continueNudge]);
+    await flow.ask(meetTopic, 'MEET-2 next', 'second');
+    flow.assertLivesIn(sessionId, 'second', ['MEET-1', 'MEET-2 next"']);
+    await assertOnceSaved(() => assert.equal(flow.readState().agents?.[getTopicKey(meetTopic)]?.openCodeProfileId, 'second'));
+  });
+
+  it('a message left waiting, the account changed while the topic sleeps, then /new: the message never runs', async () => {
+    const driver = await flow.openTopic(newTopic);
+    const sessionId = await flow.beginTurn(newTopic.threadId, 'NEW-1 write the parser');
+    await flow.sendPrompt(newTopic.threadId, 'NEW-2 and its tests');
+    const question = await driver.sendAndAwaitReply('/sleep', enDict['sleep.confirmTurnText']);
+    await driver.tapAndAwaitAnswer(question, driver.getButtonData(question, enDict['sleep.sleepButtonLabel']));
+    await driver.waitForMessageText('the topic to sleep', question, (text) => text.startsWith('💤 Asleep'));
+    await driver.sendAndAwaitReply('/accounts use Work', 'OpenCode account for this topic: Work');
+    await driver.sendAndAwaitReply('/new', 'ready in');
+    const freshId = await flow.ask(newTopic, 'NEW-3 something else', 'work');
+    assert.notEqual(freshId, sessionId);
+    const isWaiting = (['default', 'work', 'second', 'idle'] as const).some((name) => flow.getStore(name).inbox.some((item) => item.text.includes('NEW-2')));
+    assert.equal(isWaiting, false, 'it waits in no store');
+    assert.equal(flow.listArrivals('NEW-2').filter((arrival) => arrival.sessionId === freshId).length, 0);
+  });
+
+  it('a topic on Claude with its OpenCode conversation set aside: OpenCode on another account goes on with that conversation', async () => {
+    const driver = await flow.openTopic(claudeTopic);
+    const sessionId = await flow.ask(claudeTopic, 'CLAUDE-1 hello', 'default');
+    const question = await driver.sendAndAwaitReply('/claude', 'Switch this topic from OpenCode to');
+    await driver.tapAndAwaitAnswer(question, driver.getButtonData(question, enDict['handover.continueButton']));
+    await driver.waitForMessage('the topic to be on Claude', () => countSwitched(driver) === 1, claudeStartTimeoutMs);
+    assert.deepEqual(flow.listHomes(sessionId), ['default'], 'set aside where it was');
+
+    const board = await flow.pickOnBoard(driver, claudeTopic.threadId, 'OpenCode · Work', mainModel);
+    const back = await driver.waitForMessage('the question of the move back', (message) => message.message_id >= board.message_id && message.text.includes('Switch this topic from Claude'));
+    await driver.tapAndAwaitAnswer(back, driver.getButtonData(back, enDict['handover.continueButton']));
+    await driver.waitForMessage('the topic to be on OpenCode again', () => countSwitched(driver) === 2, claudeStartTimeoutMs);
+    await flow.waitFor('the conversation to be on «Work»', () => flow.listHomes(sessionId)[0] === 'work');
+    assert.equal(await flow.sendPrompt(claudeTopic.threadId, 'CLAUDE-2 go on'), sessionId);
+    flow.assertLivesIn(sessionId, 'work', ['CLAUDE-1 hello"', 'Answer to CLAUDE-1']);
+  });
+
+  it('a turn runs on over a restart that finds another account recorded: nothing moves until the next message, which takes along what it wrote', async () => {
+    const driver = await flow.openTopic(downTopic);
+    const sessionId = await flow.beginTurn(downTopic.threadId, 'DOWN-1 a long one');
+    const interruptsBefore = flow.countInterrupts(sessionId);
+    await flow.restart((state) => {
+      const agent = state.agents?.[getTopicKey(downTopic)];
+      assert.ok(agent);
+      agent.openCodeProfileId = 'work';
+    });
+    await driver.sendAndAwaitReply('/version', 'Charness');
+    assert.deepEqual([flow.listHomes(sessionId), flow.countInterrupts(sessionId)], [['default'], interruptsBefore], 'the start leaves it alone');
+    assert.ok(flow.getStore('default').activeSessionIds.has(sessionId), 'precondition: its turn still runs');
+    flow.store(sessionId, { id: 'msg_down', type: 'assistant', content: [{ type: 'text', text: 'Half of the long one.' }] });
+    assert.equal(await flow.ask(downTopic, 'DOWN-2 how far are you', 'work'), sessionId);
+    assert.equal(flow.countInterrupts(sessionId), interruptsBefore + 1);
+    flow.assertLivesIn(sessionId, 'work', ['DOWN-1 a long one"', 'Half of the long one.', 'DOWN-2 how far are you"']);
+  });
+});
+
+/** How many of the person's own switches between Claude and OpenCode are over in the topic. */
+function countSwitched(driver: ReturnType<OpenCodeV2MoveFlow['createDriver']>): number {
+  return driver.listMessages().filter((message) => message.text.startsWith('🔁 Switched this topic to')).length;
+}

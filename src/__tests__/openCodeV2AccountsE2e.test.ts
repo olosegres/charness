@@ -3,8 +3,8 @@
  * accounts of `openCodeE2e/fakeOpenCodeV2SignIns.ts`); the OpenCode 1 run is `openCodeAccountsE2e.test.ts`. Two named accounts
  * exist: «Work» (OpenAI) and «Paste» (a provider that takes a pasted code). One flow, in order:
  *
- *   boot → topic A's conversation on the default login refuses a move to «Work»
- *   → topic B, with no conversation, moves to «Work»: a server of its own starts for it
+ *   boot → topic A answers on the default login; topic B, with no conversation, moves to «Work»: a server of its own starts for it
+ *     (a conversation that goes along to another account: `openCodeV2MoveE2e.test.ts`)
  *   → «Work» is signed out: B's messages are not sent anywhere, no other model is chosen, one pinned notice;
  *     `/compact` is answered with the same sentence, not pinned
  *   → the bot restarts: the messages are still kept
@@ -112,12 +112,11 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
 
   after(() => flow.tearDown());
 
-  it('a conversation stays on its account; a topic without one moves, and the account runs a server of its own', async () => {
+  it('a topic with no conversation moves to an account, which runs a server of its own', async () => {
     await onDefault.sendAndAwaitReply(`/bind ${defaultFolder}`, `Bound to \`${defaultFolder}\``);
     await onDefault.sendAndAwaitReply('/opencode', 'ready in');
     // One turn: the conversation has a model, which the check before a prompt goes by on the default login.
     await answerTurn(onDefault, await flow.sendPrompt(defaultThreadId, 'FIRST-0 hello'), ['FIRST-0'], 'msg_d0', 'Hello.');
-    await onDefault.sendAndAwaitReply('/accounts use Work', enDict['accounts.openCodeConversationStays']);
 
     await onWork.sendAndAwaitReply(`/bind ${workFolder}`, `Bound to \`${workFolder}\``);
     await onWork.sendAndAwaitReply('/opencode', 'ready in');

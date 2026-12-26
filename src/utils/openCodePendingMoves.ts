@@ -13,17 +13,25 @@ import type { FallbackChainEntry } from './fallbackChain';
 /** The rung a waiting move goes to: an OpenCode login (`account` absent = the store login) and the model it will run. */
 export type OpenCodeMoveTarget = Extract<FallbackChainEntry, { backend: 'opencode' }>;
 
+/** Where an account move goes: a rung, or a named account nobody is signed in to, whose model is chosen after its sign-in. */
+export type OpenCodeAccountTarget = OpenCodeMoveTarget | { backend: 'opencode'; providerId: string; account: string; modelId: null };
+
+/** The rung a move goes to; `undefined` with no move, and for an account whose model is still to be chosen. */
+export function getRungOfAccountTarget(to: OpenCodeAccountTarget | null | undefined): OpenCodeMoveTarget | undefined {
+  return to === undefined || to === null || to.modelId === null ? undefined : to;
+}
+
 /** Where the topic's turn stands: still `working`, `over` (the move can be made), or the topic `left` OpenCode (the move is moot). */
 export type OpenCodeTurnState = 'working' | 'over' | 'left';
 
 export interface PendingOpenCodeMovesPorts {
   readTurnState: (key: SessionKey) => OpenCodeTurnState;
   /** Make the move now; `busy` when a turn started meanwhile (the move waits for that one too). */
-  apply: (key: SessionKey, to: OpenCodeMoveTarget) => Promise<'done' | 'busy'>;
+  apply: (key: SessionKey, to: OpenCodeAccountTarget) => Promise<'done' | 'busy'>;
   /** Tell the operator a move they were promised will not happen. */
-  announceCancelled: (key: SessionKey, to: OpenCodeMoveTarget) => Promise<void>;
+  announceCancelled: (key: SessionKey, to: OpenCodeAccountTarget) => Promise<void>;
   /** Tell the operator, and the log, that a move they were promised broke off with `error`. */
-  announceFailed: (key: SessionKey, to: OpenCodeMoveTarget, error: unknown) => Promise<void>;
+  announceFailed: (key: SessionKey, to: OpenCodeAccountTarget, error: unknown) => Promise<void>;
   sleep: (ms: number) => Promise<void>;
   pollMs: number;
   log: (line: string) => void;
@@ -31,14 +39,14 @@ export interface PendingOpenCodeMovesPorts {
 
 export interface PendingOpenCodeMoves {
   /** Wait for the turn's end, then move to `to`; replaces a move already waiting for the topic. */
-  defer: (key: SessionKey, to: OpenCodeMoveTarget) => void;
+  defer: (key: SessionKey, to: OpenCodeAccountTarget) => void;
   /** The move waiting for the topic, if any. */
-  peek: (key: SessionKey) => OpenCodeMoveTarget | undefined;
+  peek: (key: SessionKey) => OpenCodeAccountTarget | undefined;
   /**
    * Claim the waiting move: it is forgotten and returned in one step, unannounced — the caller (the usage-limit planner) decides
    * the move itself, and the poll can never make it a second time.
    */
-  take: (key: SessionKey) => OpenCodeMoveTarget | undefined;
+  take: (key: SessionKey) => OpenCodeAccountTarget | undefined;
   /**
    * Forget the waiting move without a word, synchronously — so a command that must mark its conversation before its first `await`
    * (`/quit`) can drop it there. Whether one was waiting.
@@ -49,7 +57,7 @@ export interface PendingOpenCodeMoves {
 }
 
 export function createPendingOpenCodeMoves(ports: PendingOpenCodeMovesPorts): PendingOpenCodeMoves {
-  const moves = new Map<string, { to: OpenCodeMoveTarget; token: number }>();
+  const moves = new Map<string, { to: OpenCodeAccountTarget; token: number }>();
   let lastToken = 0;
 
   async function waitAndMove(key: SessionKey, token: number): Promise<void> {
@@ -74,7 +82,7 @@ export function createPendingOpenCodeMoves(ports: PendingOpenCodeMovesPorts): Pe
     }
   }
 
-  function defer(key: SessionKey, to: OpenCodeMoveTarget): void {
+  function defer(key: SessionKey, to: OpenCodeAccountTarget): void {
     const k = keyToString(key);
     lastToken += 1;
     const token = lastToken;

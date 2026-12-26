@@ -24,6 +24,17 @@ export class AgentBackendNoticeError extends AgentBackendUnavailableError {
   }
 }
 
+/**
+ * @description The conversation could not be brought from the store of another OpenCode 2 account. It is whole where it was, and
+ * `reason` is told by a caller that has a line of its own (a move the person picked, which goes back to the account before).
+ */
+export class ConversationNotMovedError extends AgentBackendNoticeError {
+  constructor(backendLabel: string, notice: string, readonly reason: string, cause: unknown) {
+    super(backendLabel, notice, cause);
+    this.name = 'ConversationNotMovedError';
+  }
+}
+
 /** @description The topic's line for a backend that cannot serve it. */
 export function getAgentBackendUnavailableText(backendLabel: string, error: AgentBackendUnavailableError): string {
   return error instanceof AgentBackendNoticeError ? error.notice : t('agent.serverUnavailableNotice', { label: backendLabel });

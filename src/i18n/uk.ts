@@ -1576,7 +1576,7 @@ export const ukDict: Record<string, string> = {
   'accounts.openCodeMoveCancelled': 'Перемикання на «{name}» скасовано.',
   'accounts.openCodeProfileUnavailable': 'Акаунт OpenCode не відповідає або не дає цю модель — перевір вхід у нього: /accounts',
   'accounts.openCodeProfilePicked': 'Обліковий запис OpenCode для цієї теми: {name}.',
-  'accounts.openCodeConversationStays': 'Розмова OpenCode у цій темі лишається на своєму обліковому записі: перенесення для OpenCode 2 ще не зроблене.',
+  'accounts.openCodeConversationNotMoved': '⚠️ Не вдалося перенести розмову на «{name}» ({reason}). Вона триває на попередньому обліковому записі.',
   'accounts.askProvider': '➕ Який провайдер OpenCode? Надішли його id наступним повідомленням (наприклад, openai або openrouter).',
   'accounts.stale': 'Цей екран застарів — його оновлено.',
   'accounts.header': '👤 Цей топік працює на: {current}',

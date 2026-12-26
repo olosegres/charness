@@ -563,4 +563,20 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
     assert.equal(store.getTopicChoices(own).openCode, undefined);
     assert.deepEqual(store.getTopicChoices(idle).openCode, secondPick);
   });
+
+  it('a topic is moving from the first step of its owed move to the last, however it ends: what is written meanwhile waits behind it', async () => {
+    const module = createModule();
+    await addOpenCodeTopic(idle, 'openai/gpt-5.4');
+    await module.pickForAllTopics(generalTopic, firstPick);
+    assert.equal(module.checkIsMoving(idle), false, 'owed is not moving');
+    const seen: boolean[] = [];
+    world.duringLookup = async () => { seen.push(module.checkIsMoving(idle), module.checkIsMoving(working)); };
+    await module.moveOwedTopic(idle);
+    assert.deepEqual([seen, module.checkIsMoving(idle)], [[true, false], false]);
+
+    await module.pickForAllTopics(generalTopic, secondPick);
+    world.duringLookup = async () => { throw new Error('the lookup broke off'); };
+    await assert.rejects(module.moveOwedTopic(idle), /broke off/);
+    assert.equal(module.checkIsMoving(idle), false);
+  });
 });

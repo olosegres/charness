@@ -152,6 +152,16 @@ export function pickOpenCodeAccountModel(input: { models: readonly string[]; pro
   return modelId === null ? null : buildOpenCodeModelLabel({ providerId: input.providerId, modelId });
 }
 
+/**
+ * @description The model a move onto an account nobody is signed in to names: such an account lists none, so the wanted one — the
+ * `requested`, else the `running` — is taken as it is, and looked at once somebody signed in. `null`: it is another provider's, which
+ * would send the topic's messages there, so the account chooses a model of its own after the sign-in.
+ */
+export function pickModelOfSignedOutAccount(input: { providerId: string; requested: string | null; running: string | null }): string | null {
+  const wanted = input.requested ?? input.running;
+  return wanted !== null && parseOpenCodeModelLabel(wanted)?.providerId === input.providerId ? wanted : null;
+}
+
 /** `claude:work:fable` / `opencode:openai/gpt-5` / `opencode:second:openai/gpt-5` — the entry as one token (logs, tests, the revision hash). */
 export function formatFallbackEntryKey(entry: FallbackChainEntry): string {
   return entry.backend === 'claude'

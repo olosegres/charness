@@ -1571,7 +1571,7 @@ export const frDict: Record<string, string> = {
   'accounts.openCodeMoveCancelled': 'Le passage à «{name}» est annulé.',
   'accounts.openCodeProfileUnavailable': 'Le compte OpenCode ne répond pas ou ne propose pas ce modèle — vérifiez sa connexion : /accounts',
   'accounts.openCodeProfilePicked': 'Compte OpenCode pour ce sujet : {name}.',
-  'accounts.openCodeConversationStays': 'La conversation OpenCode de ce sujet reste sur son compte : la déplacer n’est pas encore possible avec OpenCode 2.',
+  'accounts.openCodeConversationNotMoved': '⚠️ La conversation n’a pas pu être déplacée vers «{name}» ({reason}). Elle continue sur le compte où elle était.',
   'accounts.askProvider': '➕ Quel provider OpenCode ? Envoyez son identifiant dans le message suivant (par exemple openai ou openrouter).',
   'accounts.stale': 'Cet écran est périmé — il est réaffiché.',
   'accounts.header': '👤 Ce sujet tourne sur : {current}',

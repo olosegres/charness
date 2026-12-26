@@ -80,6 +80,8 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
   const { state } = ports;
   /** The topics a person is picking an account, a model or an effort in right now, with how many such picks. */
   const personPicks = new Map<string, number>();
+  /** The topics whose owed move is being made. */
+  const movingTopics = new Set<string>();
   /** How often General's account was signed in: a refusal asked for before the last sign-in says nothing about the account now. */
   let generalSignInCount = 0;
 
@@ -212,18 +214,31 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
    * the move, the topic goes on to the last pick.
    */
   async function moveOwedTopic(key: SessionKey): Promise<void> {
-    for (let choice = state.getTopicDefaults().openCode; choice !== undefined && checkIsMoveDue(key); choice = state.getTopicDefaults().openCode) {
-      const signInCount = generalSignInCount;
-      const move = await ports.moveSession(key, choice);
-      if (move.status === 'busy') return;
-      if (!checkIsSameOpenCodeChoice(state.getTopicDefaults().openCode, choice)) continue;
-      if (move.status === 'refused' && signInCount !== generalSignInCount) continue;
-      state.deleteOpenCodeOwed(key);
-      if (move.status === 'refused') {
-        state.addOpenCodeRefused(key);
-        await ports.tellNotMoved(key, choice, move.reason);
+    movingTopics.add(keyToString(key));
+    try {
+      for (let choice = state.getTopicDefaults().openCode; choice !== undefined && checkIsMoveDue(key); choice = state.getTopicDefaults().openCode) {
+        const signInCount = generalSignInCount;
+        const move = await ports.moveSession(key, choice);
+        if (move.status === 'busy') return;
+        if (!checkIsSameOpenCodeChoice(state.getTopicDefaults().openCode, choice)) continue;
+        if (move.status === 'refused' && signInCount !== generalSignInCount) continue;
+        state.deleteOpenCodeOwed(key);
+        if (move.status === 'refused') {
+          state.addOpenCodeRefused(key);
+          await ports.tellNotMoved(key, choice, move.reason);
+        }
       }
+    } finally {
+      movingTopics.delete(keyToString(key));
     }
+  }
+
+  /**
+   * Whether the topic's owed move is being made now. The message that brought the move about is sent after it, so another one written
+   * meanwhile has to wait behind both, not in the window of the start the move makes: that is emptied as the move ends.
+   */
+  function checkIsMoving(key: SessionKey): boolean {
+    return movingTopics.has(keyToString(key));
   }
 
   /**
@@ -276,5 +291,5 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
     await ports.runInTransition(key, () => moveOwedTopic(key));
   }
 
-  return { adoptInherited, checkIsMoveDue, followGeneral, getAccountId, getInheritedModel, moveOwedTopic, pickForAllTopics, releaseOwedTopic, retryAfterSignIn, runPersonPick, takeGeneral };
+  return { adoptInherited, checkIsMoveDue, checkIsMoving, followGeneral, getAccountId, getInheritedModel, moveOwedTopic, pickForAllTopics, releaseOwedTopic, retryAfterSignIn, runPersonPick, takeGeneral };
 }

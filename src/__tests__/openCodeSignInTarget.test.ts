@@ -29,6 +29,11 @@ describe('the sign-in /login opens in an OpenCode topic', () => {
     assert.deepEqual(getOpenCodeSignInTarget({ modelLabel: 'google/gemini-3.1-pro', login: workLogin }), { providerId: 'openai', profile: workLogin });
   });
 
+  test('a pinned sign-in notice names the provider, also another one than the named login\'s own', () => {
+    assert.deepEqual(getOpenCodeSignInTarget({ modelLabel: 'anthropic/claude-opus', login: workLogin, noticeProviderId: 'anthropic' }), { providerId: 'anthropic', profile: workLogin });
+    assert.deepEqual(getOpenCodeSignInTarget({ modelLabel: 'openai/gpt-5.5', login: undefined, noticeProviderId: 'anthropic' }), { providerId: 'anthropic' });
+  });
+
   test('no model known and no named login: the account cannot be told (what a bare /connect shows)', () => {
     assert.equal(getOpenCodeSignInTarget({ modelLabel: null, login: undefined }), null);
   });

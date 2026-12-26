@@ -23,7 +23,7 @@ import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { openCodeAdapterName } from '../adapters/adapterNames';
-import { AgentBackendNoticeError, AgentBackendUnavailableError } from '../adapters/backendUnavailableError';
+import { AgentBackendNoticeError, AgentBackendUnavailableError, ConversationNotMovedError } from '../adapters/backendUnavailableError';
 import { appendDiagLog } from '../diagLog';
 import { clampEffortToAvailable, getInstanceDefaultEffort } from '../effortLevels';
 import { defaultLocale, runWithLocale, t } from '../i18n';
@@ -595,6 +595,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     return isSignedOut ? providerId : null;
   }
 
+  checkIsProviderSignedOut(key: SessionKey, providerId: string): Promise<boolean> {
+    return this.checkIsSignedOut(providerId, this.getTopicFolder(key));
+  }
+
   private async checkIsSignedOut(providerId: string, directory: string | undefined): Promise<boolean> {
     try {
       const logins = readOpenCodeLogins(this.profile?.dataHome ?? getOpenCodeV2StoreDataHome(resolveDataDir()));
@@ -751,7 +755,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       const reason = redactOpenCodeCredentials(error instanceof OpenCodeV2HttpError ? error.serverMessage : message).replace(filePathPattern, '…');
       const name = this.profile ? getOpenCodeAccountLabel(this.profile.id) : getOpenCodeStoreAccountName(loadSavedModel(key)?.providerID ?? this.label);
       const line = isPicked ? 'openCodeServer.pickNotMovedNotice' : 'openCodeServer.conversationNotMovedNotice';
-      throw new AgentBackendNoticeError(this.label, this.translate(key, () => t(line, { name, reason })), error);
+      throw new ConversationNotMovedError(this.label, this.translate(key, () => t(line, { name, reason })), reason, error);
     }
   }
 

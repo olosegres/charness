@@ -836,8 +836,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   }
 
   /** Where the login's server keeps the logins (OpenCode 2), the key goes to it; else into the login's own sign-in file. */
-  async function writeNamedLoginApiKey(key: SessionKey, adapter: AgentAdapter, profile: OpenCodeProfile, apiKey: string): Promise<boolean> {
-    if (adapter.startProviderSignIn && adapter.connectProvider) return (await adapter.connectProvider(key, profile.provider, apiKey)).kind === 'connected';
+  async function writeNamedLoginApiKey(key: SessionKey, adapter: AgentAdapter, profile: OpenCodeProfile, providerId: string, apiKey: string): Promise<boolean> {
+    if (adapter.startProviderSignIn && adapter.connectProvider) return (await adapter.connectProvider(key, providerId, apiKey)).kind === 'connected';
     try {
       writeOpenCodeProfileApiKey(profile, apiKey);
     } catch (e) {
@@ -850,26 +850,27 @@ export function createModelProviders(ports: ModelProvidersPorts) {
 
   /**
    * @description A key pasted for a named login (its message already deleted): written into that login's own sign-in file
-   * and its server told to reload — never OpenCode's store. A login removed (or re-created for another provider) since the
+   * and its server told to reload — never OpenCode's store. `providerId` is the login's own provider, or on OpenCode 2 the one the
+   * topic's sign-in notice named. A login removed (or re-created for another provider) since the
    * key was asked gets nothing. The key is never logged or echoed.
    */
-  async function saveNamedLoginApiKey(key: SessionKey, asked: OpenCodeProfile, apiKey: string): Promise<void> {
+  async function saveNamedLoginApiKey(key: SessionKey, asked: OpenCodeProfile, providerId: string, apiKey: string): Promise<void> {
     // The name first (it may wait for the shared server); the login is re-read right before the write, with no await between, so a
     // removal that lands meanwhile from another topic is never written into.
-    const account = await getOpenCodeAccountTitle(asked.provider, asked);
+    const account = await getOpenCodeAccountTitle(providerId, asked);
     const profile = rereadOpenCodeProfile(asked);
     if (profile === undefined) {
       await replyToThread(key, t('connect.accountGone', { name: asked.label }));
       return;
     }
     const adapter = getOpenCodeProfileAdapter(profile);
-    if (!(await writeNamedLoginApiKey(key, adapter, profile, apiKey))) {
+    if (!(await writeNamedLoginApiKey(key, adapter, profile, providerId, apiKey))) {
       const isNewLogin = checkIsNewOpenCodeLogin?.(profile.id) === true;
       await replyToThread(key, t(isNewLogin ? 'connect.oauth_failedNewAccount' : 'connect.oauth_failed', { account: formatOpenCodeAccountTitle(account), reason: t('connect.keyNotSaved') }));
       return;
     }
     console.log(`[connect] an API key was stored for the OpenCode login ${profile.id}`);
-    await onOpenCodeAccountSignedIn({ provider: profile.provider, account: profile.id });
+    await onOpenCodeAccountSignedIn({ provider: providerId, account: profile.id });
     const confirmation = t('connect.apiKey_success_account', { name: account.name, provider: account.providerName });
     await replyToThread(key, appendLimitsListNote(confirmation, account.name, checkIsOpenCodeAccountMissingFromLimitsList(profile.provider, profile.id)));
   }
@@ -902,7 +903,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await deleteThreadMessage(key, secretMessageId);
     }
     if (profile !== undefined) {
-      await saveNamedLoginApiKey(key, profile, trimmedApiKey);
+      await saveNamedLoginApiKey(key, profile, providerId, trimmedApiKey);
       return;
     }
 

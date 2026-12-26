@@ -54,6 +54,7 @@ import {
   parseOpenCodeModelLabel,
   pickEarliestResetRung,
   pickFallbackCandidates,
+  pickModelOfSignedOutAccount,
   pickOpenCodeAccountModel,
   pickPreferredOpenCodeModel,
   proposeFallbackChain,
@@ -742,4 +743,12 @@ test('named login: the model a move keeps — the requested one if the login off
   const real = openAiModelIds.map((id) => `openai/${id}`);
   assert.equal(pickOpenCodeAccountModel({ models: real, providerId: 'openai', requested: null, running: null }), 'openai/gpt-6.2-sol', 'the real list opens with models for one field of work');
   assert.equal(pickOpenCodeAccountModel({ models: real, providerId: 'openai', requested: null, running: real[0] }), real[0], 'one the topic runs is kept');
+});
+
+test('an account nobody is signed in to: the wanted model is taken as it is, never one of another provider', () => {
+  assert.equal(pickModelOfSignedOutAccount({ providerId: 'openai', requested: 'openai/o3', running: 'openai/gpt-5' }), 'openai/o3');
+  assert.equal(pickModelOfSignedOutAccount({ providerId: 'openai', requested: null, running: 'openai/gpt-5' }), 'openai/gpt-5');
+  assert.equal(pickModelOfSignedOutAccount({ providerId: 'openai', requested: null, running: 'anthropic/claude-opus' }), null);
+  assert.equal(pickModelOfSignedOutAccount({ providerId: 'openai', requested: 'anthropic/claude-opus', running: 'openai/gpt-5' }), null, 'the running one is not what was asked for');
+  assert.equal(pickModelOfSignedOutAccount({ providerId: 'openai', requested: null, running: null }), null);
 });

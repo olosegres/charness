@@ -110,7 +110,17 @@ Built, on an instance with the activation file:
 - `/accounts`, `/limits`, `/status` and `claude_profiles` show who each store is signed in as, with the server up or stopped;
   usage figures are kept over restarts and renewed tokens. A store that cannot be read is never shown as signed out. With an
   external server there are no sign-ins or figures to read. Agents get no command to launch a detached worker on these accounts yet.
-- A topic with a conversation refuses a change of account: moving a conversation from one store into another is not built yet.
+- A topic changes its account (`/accounts`, `/limits`, General's choice, the switch at a usage limit): its conversation comes along,
+  with every turn, tool result, title, model, effort and its sub-agents' sessions. An idle topic takes it at once, a sleeping one with
+  its next message, a working one when the turn ends. Messages nobody has read come along and are answered once, on the new account.
+- The account cannot take the conversation (its server does not start, a full disk): the topic stays on the old one and says so with
+  the reason. A sleeping topic whose conversation cannot be brought gets that line instead of a fresh one; its next message tries again.
+- A person, or General, picks an account nobody is signed in to: the topic goes there, and its next message is kept for the sign-in. At a usage
+  limit the bot passes such an account by. A model of another provider does not come along to a named account: that one chooses its own after
+  the sign-in. A model picked with `/model` on the account itself stays, another provider's too, and `/login` opens the ways of the
+  provider the pinned notice names.
+- Two topics on one conversation: it goes to the account of the one that wakes, and the other finds it there.
+- A turn runs on over a bot restart and the topic's account is another one by now: nothing moves until the next message.
 - With an external server a named account is refused with one line: that server has one store.
 - `/connect`, `/disconnect` and an account's «sign in» work on the account's own store: the ChatGPT ways (browser, the legacy
   Codex browser, device code) and an API key, in the words used on OpenCode 1; other providers' ways by the server's own names.
@@ -225,6 +235,8 @@ Built, on an instance with the activation file:
 | `userConfig.ts` | The person's own config in a store: links, rewritten copies (paths made whole, tool servers given the person's folders, a withheld provider's `apiKey` dropped) and the provider key variables a server keeps. Its fingerprint is part of the server's settings, so a change replaces an idle server. |
 | `signIn.ts` | The ways to sign in, one attempt (`/api/integration/:id/connect/*`), the API key, deleting a provider's logins and the provider catalog. Every call names the store's `config/opencode` folder: an attempt is found only there. |
 | `storePaths.ts` | Where the stores lie (`DATA_DIR/opencode2/stores/<name>`: `default` and one per named account), and which data dir a sign-in folder belongs to. `../utils/openCodeProfiles.ts` lists the accounts there. Their sign-ins are read by `../utils/openCodeStoreCredentials.ts`: the `credential` table of the store's database, read only. |
+| `moveConversation.ts` | Where a conversation lives, and its way from one account's store to another's. Its file header has the steps and why no broken-off move needs a repair. |
+| `storeDatabase.ts` | Read-only looks into a store's database, with its server up or down. |
 | `client.ts` | The `/api/*` client. |
 
 - **V1 is left as it is** (`../adapters/openCodeAdapter.ts`, its profile server, plugin, fake and flows) until it is deleted. The V2
@@ -260,6 +272,12 @@ Built, on an instance with the activation file:
   a cut between two deletions leaves only older ones there. The next prompt posts them ahead of itself with `resume: false`:
   its turn reads them all. The mark is not saved: a restarted bot sees that the server does not have a parked record. While a
   compaction of the bot's is pending no note is queued: nothing but a turn of its own would read it.
+- **A conversation goes where its topic runs.** A topic's record names the account only; no caller moves anything. `resumeSession` on the account's
+  adapter brings the conversation (`OpenCodeV2Conversations.bring`) before it takes it up, all of it in one `hold` per conversation over every
+  account. A resume at the bot's start brings nothing: a turn may still run where the conversation is. What cannot be brought throws
+  `ConversationNotMovedError`: any other error of a resume would be read as a lost conversation and start a fresh one. What is read of a sleeping
+  conversation or deleted from its inbox goes to the store `locate` names: asked of another server, a 404 would count as done, and a
+  given-up message would run later.
 - **Two stops.** `stopSessionForResume` (`/sleep`, the move to another login) parks what waits and keeps it, saved and in the
   server's inbox. `stopSessionAndWait` (`/quit`, `/new`, a move to Claude) ends the conversation: every saved message is dropped ahead
   of the interrupt and taken out of the inbox after it, whatever became of the interrupt or of the others. Another conversation from
