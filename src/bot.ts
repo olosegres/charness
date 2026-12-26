@@ -12149,11 +12149,18 @@ interface SharedMoveState {
 }
 
 /**
+ * The most an update waits for one message on its way to the agent ({@link arrivingInputs}) or for one move of a topic
+ * ({@link topicMoves}): enough for a slow download, or for a long voice note behind others in the topic's line, while a step that hangs
+ * does not hold every update back.
+ */
+const updateWaitLimitMs = 15 * 60 * 1000;
+
+/**
  * The moves and picks of each topic under way (`utils/topicMoves.ts`): the bot's own, from the moment it begins to decide where stopped work
  * goes on, and a person's pick of an account, a backend or a model. One of them tells the topic and sends the one prompt: a pick ahead of
  * the bot, the last pick ahead of the ones before it.
  */
-const topicMoves = new TopicMoves<SharedMoveState>(() => ({ isBackgroundStopUntold: false, isProcessLost: false }));
+const topicMoves = new TopicMoves<SharedMoveState>(() => ({ isBackgroundStopUntold: false, isProcessLost: false }), { updateWaitLimitMs });
 
 /** What stops the topic's work now ({@link MoveInterruption}). */
 function readInterruption(key: SessionKey, from: FallbackChainEntry | null, reason: FallbackSwitchReason, options: { isCreditUsedUp?: boolean } = {}): MoveInterruption {
@@ -15739,14 +15746,8 @@ const albumCollector = createMediaGroupCollector<AlbumItem>({
   },
 });
 
-/**
- * The most an automatic update waits for one message on its way: enough for a slow download, or for a long voice note behind others in
- * the topic's line, while a handler that hangs does not hold every update back.
- */
-const arrivingInputWaitLimitMs = 15 * 60 * 1000;
-
 /** The messages on their way to the agent: an update waits for them, a stop puts them on the list of the lost ({@link noteInputsLostByStop}). */
-const arrivingInputs = createArrivingInputs<SessionKey>({ waitLimitMs: arrivingInputWaitLimitMs });
+const arrivingInputs = createArrivingInputs<SessionKey>({ waitLimitMs: updateWaitLimitMs });
 
 /**
  * @description Handle a message that is on its way to the agent ({@link arrivingInputs}). It leaves the list of its topic's line in the tick
@@ -20972,7 +20973,7 @@ function getUpdateIdleVerdict(isUserRequested: boolean): IdleVerdict {
       pendingProviderConnects.size > 0 ||
       checkIsAnySttInputAwaited(),
     isInputArriving: albumCollector.size > 0 || arrivingInputs.checkIsAnyExpected(),
-    isTopicMoving: topicMoves.checkIsAnyUnderWay(),
+    isTopicMoving: topicMoves.checkIsAnyExpected(),
     lastHumanMessageAt: lastHumanInboundAt,
     now: Date.now(),
     quietMs: quietPeriodMs,

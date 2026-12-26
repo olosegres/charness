@@ -1039,7 +1039,7 @@ describe('a usage limit\'s kick waits for the switch decision about its wait', (
     const generalAccount: FallbackChainEntry = { backend: 'claude', profile: 'spare', model: null };
     const topic = keyToString(topicKey);
     const decisions = new LimitWaitDecisions();
-    const moves = new TopicMoves<object>(() => ({}));
+    const moves = new TopicMoves<object>(() => ({}), { updateWaitLimitMs: 60_000 });
     const endDecision = decisions.begin(topic, wait, 1);
     const moveOfDecision = moves.begin(topic, { isPick: false });
     const { entry, deps, kick } = startKick(decisions);
@@ -1246,7 +1246,7 @@ describe("a person's pick while the bot resumes the work after a wait", () => {
   let recorded: string[];
 
   beforeEach(() => {
-    moves = new TopicMoves<object>(() => ({}));
+    moves = new TopicMoves<object>(() => ({}), { updateWaitLimitMs: 60_000 });
     rungMoves = [];
     recorded = [];
   });

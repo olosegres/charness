@@ -17,11 +17,13 @@
  * backends refuses the topic's messages until it ends. So a move lets go of that as soon as it is overtaken
  * ({@link TopicMove.onOvertaken}), and a step that may hang gets a time limit of its own.
  *
- * Pure bookkeeping, in memory: a restart ends every move.
+ * Pure bookkeeping, in memory: a restart ends every move, so an update of the bot waits for them ({@link TopicMoves.checkIsAnyExpected}).
  */
 
 interface MoveRecord {
   isPick: boolean;
+  /** When it began, on the clock of {@link TopicMovesOptions.getNowMs}. */
+  sinceMs: number;
   isEnded: boolean;
   isOvertaken: boolean;
   isModelPicked: boolean;
@@ -69,11 +71,24 @@ export interface TopicMove<TShared extends object> {
   end(): void;
 }
 
+export interface TopicMovesOptions {
+  /** The most an update waits for one of the moves. */
+  updateWaitLimitMs: number;
+  /** The clock; a test sets its own. */
+  getNowMs?: () => number;
+}
+
 export class TopicMoves<TShared extends object> {
   /** Each topic's moves under way, in the order they began. */
   private readonly movesByTopic = new Map<string, { records: MoveRecord[]; shared: TShared }>();
 
-  constructor(private readonly createShared: () => TShared) {}
+  private readonly updateWaitLimitMs: number;
+  private readonly getNowMs: () => number;
+
+  constructor(private readonly createShared: () => TShared, { updateWaitLimitMs, getNowMs = Date.now }: TopicMovesOptions) {
+    this.updateWaitLimitMs = updateWaitLimitMs;
+    this.getNowMs = getNowMs;
+  }
 
   /** Begin a move or a pick of the topic, ahead of anything it awaits. The caller ends it in a `finally`. */
   begin(topicKey: string, { isPick }: TopicMoveOptions): TopicMove<TShared> {
@@ -82,7 +97,7 @@ export class TopicMoves<TShared extends object> {
     let handleEnd = (): void => {};
     const ended = new Promise<void>((resolve) => { handleEnd = resolve; });
     const record: MoveRecord = {
-      isPick, isEnded: false, isOvertaken: false, isModelPicked: false, isPlacePicked: false, handleOvertaken: [], switchUnderWay: null, end: handleEnd, ended,
+      isPick, sinceMs: this.getNowMs(), isEnded: false, isOvertaken: false, isModelPicked: false, isPlacePicked: false, handleOvertaken: [], switchUnderWay: null, end: handleEnd, ended,
     };
     topic.records.push(record);
 
@@ -140,9 +155,13 @@ export class TopicMoves<TShared extends object> {
     };
   }
 
-  /** Whether any topic is being moved: an update of the bot waits for it, since a restart ends the move and nothing takes it up again. */
-  checkIsAnyUnderWay(): boolean {
-    return this.movesByTopic.size > 0;
+  /**
+   * Whether an update of the bot has a move to wait for: a restart ends it, and nothing takes it up again. Not for one under way longer than
+   * {@link TopicMovesOptions.updateWaitLimitMs}, which may never end; for the other moves of its topic it goes on as before.
+   */
+  checkIsAnyExpected(): boolean {
+    const nowMs = this.getNowMs();
+    return [...this.movesByTopic.values()].some(({ records }) => records.some(({ sinceMs }) => nowMs - sinceMs < this.updateWaitLimitMs));
   }
 
   /** A person picked a model for every topic `checkIsMeant` says it is for (General's): the moves under way there keep it. */

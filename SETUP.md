@@ -338,7 +338,7 @@ What it does depends on how this instance is installed — `/update` names the k
 | anything else — a read-only folder (a root-owned npm prefix), pnpm / yarn / bun, a project-local install, a Node without `process.execve` (needs 22.15+, not Windows), `npx` | Says that a new version is out and how to update by hand; `npx` gets nothing to update. |
 
 **When it installs.** Only when no agent is working, no input waits to be consumed, no topic is being moved to
-another account, model or agent, no sign-in or wizard is open and no person has written to the bot for 10 minutes. A tap on «Update to X now» skips the quiet period, never a running turn.
+another account, model or agent (one that hangs holds the update for 15 minutes at most), no sign-in or wizard is open and no person has written to the bot for 10 minutes. A tap on «Update to X now» skips the quiet period, never a running turn.
 **What it offers instead of installing:** a major version, a version that needs a newer Node than this one, and a
 checkout range that adds a [migration guide](MIGRATION_RENAME_TO_CHARNESS.md) — each is announced in General and waits
 for your tap. A deprecated version is skipped.

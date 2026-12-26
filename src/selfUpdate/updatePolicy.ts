@@ -122,7 +122,7 @@ export interface IdleInput {
   isWizardOpen: boolean;
   /** A text, a voice note, a file or an album is being downloaded, gathered, recognised or handed over: it waits in memory, a restart would lose it. */
   isInputArriving: boolean;
-  /** A topic is being moved to another account, model or backend (`utils/topicMoves.ts`): a restart would end the move, and the work with it. */
+  /** A topic is being moved to another account, model or backend (`utils/topicMoves.ts`), not for too long yet: a restart would end the move, and the work with it. */
   isTopicMoving: boolean;
   /** Epoch ms of the last human message, `null` when none since the start. */
   lastHumanMessageAt: number | null;

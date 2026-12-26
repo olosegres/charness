@@ -13,7 +13,9 @@ import { holdForLastPick, TopicMoves } from '../utils/topicMoves';
 const topic = '-1001111111111:7';
 const otherTopic = '-1001111111111:8';
 
-const createMoves = () => new TopicMoves<{ limitedAccount?: string }>(() => ({}));
+/** Far longer than any test takes; the clock stands still where a test sets its own. */
+const updateWaitLimitMs = 60_000;
+const createMoves = (getNowMs?: () => number) => new TopicMoves<{ limitedAccount?: string }>(() => ({}), { updateWaitLimitMs, getNowMs });
 
 /** Who begins a move: a person picks, the bot goes on by itself. */
 const byPerson = { isPick: true };
@@ -126,13 +128,35 @@ describe('TopicMoves: one of several overlapping moves of a topic carries the wo
 
   it('whether any topic is being moved, from the first begin to the last end of all topics', () => {
     const moves = createMoves();
-    assert.equal(moves.checkIsAnyUnderWay(), false);
+    assert.equal(moves.checkIsAnyExpected(), false);
     const first = moves.begin(topic, byBot);
     const second = moves.begin(otherTopic, byPerson);
     first.end();
-    assert.equal(moves.checkIsAnyUnderWay(), true);
+    assert.equal(moves.checkIsAnyExpected(), true);
     second.end();
-    assert.equal(moves.checkIsAnyUnderWay(), false);
+    assert.equal(moves.checkIsAnyExpected(), false);
+  });
+
+  it('a move that hangs holds an update for a limited time, each move by its own begin; the move itself goes on as before', async () => {
+    let nowMs = 1_000_000;
+    const moves = createMoves(() => nowMs);
+    const hanging = moves.begin(topic, byBot);
+    nowMs += updateWaitLimitMs - 1;
+    assert.equal(moves.checkIsAnyExpected(), true);
+    const later = moves.begin(otherTopic, byPerson);
+    nowMs += 1;
+    assert.equal(moves.checkIsAnyExpected(), true, 'the later move still holds it');
+    later.end();
+    assert.equal(moves.checkIsAnyExpected(), false, 'the one that hangs does not any more');
+
+    assert.equal(hanging.checkIsAlone(), true);
+    const next = moves.begin(topic, byBot);
+    assert.equal(moves.checkIsAnyExpected(), true, 'a new move of the same topic has its own time');
+    const isHangingLeading = hanging.checkIsLeading();
+    assert.equal(await peek(isHangingLeading), 'waiting', 'it still counts for the moves of its topic');
+    next.takeOver();
+    next.end();
+    assert.equal(await isHangingLeading, false);
   });
 
   it('a move after all of them ended starts from nothing', () => {

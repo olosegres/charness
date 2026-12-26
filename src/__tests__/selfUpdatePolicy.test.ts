@@ -9,7 +9,7 @@
 
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { getFunctionBody } from './botSource';
+import { botSource, getFunctionBody } from './botSource';
 import { npmHoldMs, quietPeriodMs } from '../selfUpdate/constants';
 import {
   decideGitUpdate,
@@ -189,7 +189,11 @@ describe('the idle verdict', () => {
   });
 
   test('the bot counts a topic it is moving to another account, model or backend: the wait it ended is gone, and what carries the work on is not sent yet', () => {
-    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isTopicMoving: topicMoves\.checkIsAnyUnderWay\(\),/);
+    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isTopicMoving: topicMoves\.checkIsAnyExpected\(\),/);
+    // What the limit does: topicMoves.test.ts › "a move that hangs holds an update for a limited time…".
+    assert.match(botSource, /const updateWaitLimitMs = 15 \* 60 \* 1000;/);
+    assert.match(botSource, /new TopicMoves<SharedMoveState>\([^\n]*, \{ updateWaitLimitMs \}\);/);
+    assert.match(botSource, /createArrivingInputs<SessionKey>\(\{ waitLimitMs: updateWaitLimitMs \}\)/, 'the same limit as the messages on their way');
   });
 
   test('«Update now» skips the quiet rule only: it still waits for work, sign-ins, a topic\'s move and an album, a file or a voice note on its way', () => {
