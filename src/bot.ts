@@ -3305,7 +3305,7 @@ function formatBalanceOwner(from: FallbackChainEntry | null): string {
 
 /**
  * @description A used-up API credit balance on `key` («Credit balance is too low», `isBalanceExhausted`): nothing resets
- * it, so no wait for a reset is armed and no hourly retry runs. The Claude account is marked out of credits
+ * it, so no wait for a reset is armed and no hourly retry runs. The Claude account, one behind an OpenCode account too, is marked out of credits
  * (`creditExhaustedAt`, until the operator picks it or signs it in again, or a billed turn on it goes through), the parked
  * episode is settled (a restart does not run this again), and the fallback chain decides as for a limit, with that
  * account out: switching ON moves the topic at once; OFF puts «switch to …» buttons on the notice. With no rung free
@@ -3319,7 +3319,8 @@ async function handleBalanceExhausted(key: SessionKey, cls: AgentApiErrorClass):
   const k = keyToString(key);
   markLimitEpisodeSettled(key);
   const position = getTopicFallbackPosition(key);
-  if (position?.backend === 'claude') state.setClaudeProfileCreditExhausted(position.profile, new Date().toISOString());
+  const claudeAccount = position?.backend === 'claude' ? position.profile : cls.limitedClaudeAccount;
+  if (claudeAccount !== undefined) state.setClaudeProfileCreditExhausted(claudeAccount, new Date().toISOString());
   const notice = `${t('apiRetry.balanceExhaustedNotice', { name: formatBalanceOwner(position) })}${getBalanceSpentLine(position)}`;
   // The used-up balance is no wait for a reset: nothing in it to take back.
   const texts: LimitWaitTexts = { plainNotice: notice, answerBody: t('requests.limit.answerBalanceExhaustedNotice'), cancelledNotice: null };

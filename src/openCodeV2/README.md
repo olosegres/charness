@@ -195,6 +195,7 @@ Built, on an instance with the activation file:
 - No model picked: Opus. A model is one of Claude Code's own names (`claude-agent/opus`, `/haiku`, …).
 - The subscription's limit is used up: as at any usage limit, with the time Claude names. The Claude account and the OpenCode accounts on it share that
   limit, whichever of them met it: the bot switches from one to another of them only for a model the used-up window does not cover, and the lists of models show ⛔ on each.
+  «Credit balance is too low» marks the Claude account too (💸, until a person picks it or signs it in again); the OpenCode accounts on it are tried again an hour later.
   A pause of Claude's servers, which OpenCode reports as a used-up limit too, is a short retry on the same account and marks nobody.
 - The Claude account is signed out in the middle of the work: the topic gets the pinned sign-in notice, not Claude Code's own advice to type a command in
   a terminal. From then on no conversation of the bot starts on that Claude account. The notice goes, and what waited is read with the next

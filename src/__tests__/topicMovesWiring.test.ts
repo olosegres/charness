@@ -9,7 +9,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { botSource, getFunctionBody, getSourceSlice } from './botSource';
+import { botSource, createBotFunctions, getFunctionBody, getSourceSlice } from './botSource';
 
 /** `source` without its comments: a word in one is no code. */
 const dropComments = (source: string): string => source.replace(/^\s*(?:\/\/|\/?\*).*$/gm, '');
@@ -46,6 +46,20 @@ describe('the moves of one topic in bot.ts (TGC-143)', () => {
     assert.equal(refusal.match(/\bawait\b/g)?.length, 2, 'a refused sign-in');
     assert.equal(refusal.match(/await surfaceLoggedOutNotice\(key\);\n\s*return;/g)?.length, 2);
     assert.match(getFunctionBody('beginMoveOfInterruptedWork'), /topicMoves\.begin\(keyToString\(key\), \{ isPick: false \}\)/);
+  });
+
+  it('a used-up credit marks the Claude account it was met on: the one the topic runs on, or the one behind its OpenCode account', async () => {
+    const marked: string[] = [];
+    const run = (position: object, cls: object) => createBotFunctions(['handleBalanceExhausted'], {
+      getTopicFallbackPosition: () => position,
+      state: { setClaudeProfileCreditExhausted: (name: string) => marked.push(name) },
+      t: () => '',
+      getBalanceSpentLine: () => '',
+    }).handleBalanceExhausted({ platform: 'telegram', space: '-1001111111111', thread: '7' }, { kind: 'usageLimit', isBalanceExhausted: true, ...cls });
+    await run({ backend: 'claude', profile: 'console', model: null }, {});
+    await run({ backend: 'opencode', providerId: 'claude-agent', modelId: 'opus', account: 'agent' }, { limitedClaudeAccount: 'work' });
+    await run({ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }, {});
+    assert.deepEqual(marked, ['console', 'work']);
   });
 
   it('after the decision the bot looks where a person picked before it takes a place of its own, also when it planned to stay', () => {

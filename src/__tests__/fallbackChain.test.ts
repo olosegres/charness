@@ -696,6 +696,21 @@ test('an OpenCode account on a Claude account shares its limits, both ways: neit
   assert.deepEqual(readAll(buildProfile('work')).statuses, [available, available, available]);
 });
 
+test('an OpenCode account on a Claude account whose credit is used up is held off for an hour, as any other OpenCode account is', () => {
+  const refusedAt = '2026-10-12T09:30:00.000Z';
+  const read = (work: Partial<ClaudeProfileUsageView>, atMs: number) => {
+    const claudeAccount = buildProfile('work', { creditExhaustedAt: refusedAt, ...work });
+    const openCodeAccounts = [{ id: 'agent', provider: 'claude-agent', isSignedIn: true, models: ['claude-agent/opus', 'claude-agent/opus[1m]'] }];
+    const detection = buildDetection({ claudeProfiles: [claudeAccount], openCodeAccounts, openCodeLimits: addClaudeAccountLimits({}, [{ id: 'agent', claudeAccount }], atMs) });
+    return ['opus', 'opus[1m]'].map((modelId) => getFallbackEntryAvailability(openCodeOn('agent', 'claude-agent', modelId), detection, atMs));
+  };
+  const hourLater = Date.parse('2026-10-12T10:30:00.000Z');
+  assert.deepEqual(read({}, hourLater - 1), Array(2).fill({ status: 'limited', until: '2026-10-12T10:30:00.000Z' }));
+  assert.deepEqual(read({}, hourLater), Array(2).fill({ status: 'available' }), 'then it is tried again');
+  const until = '2026-10-12T15:00:00.000Z';
+  assert.deepEqual(read({ limitedUntil: until }, hourLater), Array(2).fill({ status: 'limited', until }), 'a used-up window under it still holds');
+});
+
 test('named login: a limit on one login moves the topic to another login of the same model, never back onto itself', () => {
   const chain = [openCode('openai', 'gpt-5'), openCodeOn('second', 'openai', 'gpt-5')];
   const detection = buildDetection({ openCodeAccounts: namedAccounts, openCodeLimits: { 'openai/gpt-5': '2026-10-12T11:00:00.000Z' } });
