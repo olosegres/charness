@@ -949,8 +949,8 @@ export type ClaudeAccountConnectResult =
   | { kind: 'connected' }
   /** Work runs on the account: it changes by itself once that ends, and says so then (`claudeAccountChanged`). */
   | { kind: 'waiting' }
-  /** The account stays on the Claude account it was on. `isSignedOut`: the picked one is. `reason`: `null` = nothing was said. */
-  | { kind: 'failed'; reason: string | null; isSignedOut?: boolean };
+  /** The account stays on the Claude account it was on. `isSignedOut`, `isRemoved`: the picked one is. `reason`: `null` = nothing was said. */
+  | { kind: 'failed'; reason: string | null; isSignedOut?: boolean; isRemoved?: boolean };
 
 /** How the change of a Claude account that had to wait ended. */
 export interface ClaudeAccountChange {

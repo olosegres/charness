@@ -818,6 +818,7 @@ export const enDict: Record<string, string> = {
   'connect.claudeAccount_ready': '✅ «{name}» is ready: Claude account {claudeAccount}.',
   'connect.claudeAccount_waiting': '⏳ «{name}» moves to the Claude account {claudeAccount} once its current work ends. Until then the Claude account it is on now pays. You will be told here.',
   'connect.claudeAccount_signedOut': '❌ «{name}» was not connected: the Claude account {claudeAccount} is signed out.',
+  'connect.claudeAccount_targetRemoved': '❌ «{name}» was not connected: the Claude account {claudeAccount} was removed.',
   'connect.claudeAccount_staysOnFormer': 'It stays on the Claude account it is on now.',
   'connect.claudeAccount_notInstalled': 'Claude Code is not installed on this machine.',
   'connect.claudeAccount_signInAgain': '🔑 Sign in to «{name}» again',

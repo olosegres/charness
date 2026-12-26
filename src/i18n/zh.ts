@@ -808,6 +808,7 @@ export const zhDict: Record<string, string> = {
   'connect.claudeAccount_ready': '✅ «{name}» 已就绪：Claude 账号 {claudeAccount}。',
   'connect.claudeAccount_waiting': '⏳ 正在 «{name}» 上运行的工作结束后，它将切换到 Claude 账号 {claudeAccount}。在此之前仍由当前的 Claude 账号付费。完成后会在这里通知你。',
   'connect.claudeAccount_signedOut': '❌ «{name}» 未能连接：Claude 账号 {claudeAccount} 已退出登录。',
+  'connect.claudeAccount_targetRemoved': '❌ «{name}» 未能连接：Claude 账号 {claudeAccount} 已删除。',
   'connect.claudeAccount_staysOnFormer': '它仍使用当前的 Claude 账号。',
   'connect.claudeAccount_notInstalled': '这台机器上没有安装 Claude Code。',
   'connect.claudeAccount_signInAgain': '🔑 重新登录 «{name}»',

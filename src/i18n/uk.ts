@@ -813,6 +813,7 @@ export const ukDict: Record<string, string> = {
   'connect.claudeAccount_ready': '✅ «{name}» готовий: обліковий запис Claude {claudeAccount}.',
   'connect.claudeAccount_waiting': '⏳ «{name}» перейде на обліковий запис Claude {claudeAccount}, коли закінчиться його поточна робота. До того платить нинішній обліковий запис Claude. Я напишу сюди.',
   'connect.claudeAccount_signedOut': '❌ «{name}» не підключено: з облікового запису Claude {claudeAccount} виконано вихід.',
+  'connect.claudeAccount_targetRemoved': '❌ «{name}» не підключено: обліковий запис Claude {claudeAccount} видалено.',
   'connect.claudeAccount_staysOnFormer': 'Він залишається на нинішньому обліковому записі Claude.',
   'connect.claudeAccount_notInstalled': 'Claude Code не встановлено на цій машині.',
   'connect.claudeAccount_signInAgain': '🔑 Увійти знову в «{name}»',

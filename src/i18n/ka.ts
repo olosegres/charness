@@ -808,6 +808,7 @@ export const kaDict: Record<string, string> = {
   'connect.claudeAccount_ready': '✅ «{name}» მზადაა: Claude-ის ანგარიში {claudeAccount}.',
   'connect.claudeAccount_waiting': '⏳ «{name}» გადავა Claude-ის ანგარიშზე {claudeAccount}, როცა მისი მიმდინარე სამუშაო დასრულდება. მანამდე იხდის Claude-ის ახლანდელი ანგარიში. შეტყობინება აქ მოვა.',
   'connect.claudeAccount_signedOut': '❌ «{name}» არ დაკავშირდა: Claude-ის ანგარიშიდან {claudeAccount} გამოსულია.',
+  'connect.claudeAccount_targetRemoved': '❌ «{name}» არ დაკავშირდა: Claude-ის ანგარიში {claudeAccount} წაიშალა.',
   'connect.claudeAccount_staysOnFormer': 'ის Claude-ის ახლანდელ ანგარიშზე რჩება.',
   'connect.claudeAccount_notInstalled': 'ამ მანქანაზე Claude Code დაყენებული არ არის.',
   'connect.claudeAccount_signInAgain': '🔑 «{name}»-ში ხელახლა შესვლა',

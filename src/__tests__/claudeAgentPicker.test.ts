@@ -138,6 +138,16 @@ describe('the Claude account of an OpenCode account', () => {
     assert.equal(getLastText(), '❌ «Claude in OpenCode» (Claude Agent) was not signed in: the server does not start\nIt stays on the Claude account it is on now.');
   });
 
+  it('the Claude account a change waited for was removed: said by its name, with no button to sign it in', async () => {
+    writeLinkedClaudeAccount(profile.dataHome, 'work');
+    // Its record goes while the line is made ready.
+    const told = picker.tellClaudeAccountChange(harness.key, { openCodeAccount: 'agent', claudeAccount: 'second', result: { kind: 'failed', reason: null, isRemoved: true } });
+    accounts = [accounts[0]];
+    await told;
+    assert.equal(getLastText(), '❌ «Claude in OpenCode» was not connected: the Claude account «second» was removed.\nIt stays on the Claude account it is on now.');
+    assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)), []);
+  });
+
   it('any other failure says why, and a new account is not kept', async () => {
     connect = async () => ({ kind: 'failed', reason: 'the server does not start' });
     await harness.tapButton(await ask(), 'connca_1');

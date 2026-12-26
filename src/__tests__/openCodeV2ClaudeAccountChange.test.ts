@@ -197,6 +197,26 @@ describe('the Claude account of an OpenCode account is changed', () => {
     assert.deepEqual([server.starts, told], [[], []]);
   });
 
+  test('a change that waits outlives a newer pick that fails, and is made as it was told', async () => {
+    server.isIdle = false;
+    await adapter.connectClaudeAccount(key, 'second');
+    setFakeClaudeAccount(folders.third, { state: 'signedOut' });
+    assert.deepEqual(await adapter.connectClaudeAccount(createKey('32'), 'third'), { kind: 'failed', reason: null, isSignedOut: true });
+    assert.deepEqual(getState(), ['first', 'first', 'second']);
+    server.isIdle = true;
+    await waitUntil(() => told.length > 0, 'the topic is told');
+    assert.deepEqual(told, [{ thread: '31', change: { openCodeAccount: 'agent', claudeAccount: 'second', result: { kind: 'connected' } } }]);
+    assert.deepEqual(getState(), ['second', 'second', null]);
+  });
+
+  test('the Claude account a change waits for is removed: the topic it was picked in is told, and the work goes on where it is', async () => {
+    server.isIdle = false;
+    await adapter.connectClaudeAccount(key, 'second');
+    await adapter.leaveClaudeAccount('second');
+    assert.deepEqual(told, [{ thread: '31', change: { openCodeAccount: 'agent', claudeAccount: 'second', result: { kind: 'failed', reason: null, isRemoved: true } } }]);
+    assert.deepEqual([getState(), server.starts], [['first', 'first', null], []]);
+  });
+
   test('a message sent while it changes, in a conversation begun meanwhile too, reaches the server on the new one only', async () => {
     fake.signIns.addLogin(getOpenCodeV2StoreDataHome(getTestDataDir(), profile.id), claudeAgentProviderId);
     await adapter.startSession(key, root);
@@ -300,6 +320,6 @@ describe('the Claude account of an OpenCode account is changed', () => {
     await sleep(2_500);
     assert.deepEqual([getState(), server.starts, told], [['first', 'first', 'second'], [], []]);
     assert.deepEqual(await adapter.connectClaudeAccount(key, 'third'), { kind: 'failed', reason: null });
-    assert.deepEqual([getState(), server.starts], [['first', 'first', null], []]);
+    assert.deepEqual([getState(), server.starts], [['first', 'first', 'second'], []], 'what waits in the folder of a removed account is never made');
   });
 });

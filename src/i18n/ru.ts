@@ -811,6 +811,7 @@ export const ruDict: Record<string, string> = {
   'connect.claudeAccount_ready': '✅ «{name}» готов: аккаунт Claude {claudeAccount}.',
   'connect.claudeAccount_waiting': '⏳ «{name}» перейдёт на аккаунт Claude {claudeAccount}, когда закончится его текущая работа. До этого платит нынешний аккаунт Claude. Я напишу сюда.',
   'connect.claudeAccount_signedOut': '❌ «{name}» не подключён: из аккаунта Claude {claudeAccount} выполнен выход.',
+  'connect.claudeAccount_targetRemoved': '❌ «{name}» не подключён: аккаунт Claude {claudeAccount} удалён.',
   'connect.claudeAccount_staysOnFormer': 'Он остаётся на нынешнем аккаунте Claude.',
   'connect.claudeAccount_notInstalled': 'Claude Code не установлен на этой машине.',
   'connect.claudeAccount_signInAgain': '🔑 Войти заново в «{name}»',

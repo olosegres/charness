@@ -44,7 +44,7 @@ import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import type { SetSessionFlagsInput } from '../opencodePlugin/rpc';
 import {
   forgetClaudeAccount, getLinkedClaudeAccountState, readLinkedClaudeAccount, readWaitingClaudeAccount, removeLinkedClaudeAccount, removeWaitingClaudeAccount, writeLinkedClaudeAccount,
-  writeWaitingClaudeAccount,
+  writeWaitingClaudeAccount, type WaitingClaudeAccount,
 } from '../utils/claudeAgentAccounts';
 import { getToolServerName } from '../utils/toolRequestScreen';
 import { summarizeProviderRetryReason } from '../utils/openCodeRenderRules';
@@ -393,7 +393,6 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   private readonly picks = new KeyedTransitionQueue();
   /** The calls that change a session, by session id. */
   private readonly sessionCalls = new KeyedTransitionQueue();
-  /** One sign-out at a time: each holds the calls of all conversations. */
   /** The sign-outs and the changes of the Claude account, one at a time. */
   private readonly accountChanges = new KeyedTransitionQueue();
   private waitingAccountTimer: NodeJS.Timeout | null = null;
@@ -563,8 +562,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     const { profile } = this;
     if (profile === undefined) return { kind: 'failed', reason: null };
     return this.accountChanges.run(this.label, async () => {
-      removeWaitingClaudeAccount(profile.dataHome);
       const result = await this.changeClaudeAccount(profile, claudeAccount);
+      // The last choice counts; one that failed is none, and what waited before it still does.
+      if (result.kind !== 'failed') removeWaitingClaudeAccount(profile.dataHome);
       if (result.kind === 'waiting') {
         if (!this.checkIsAccountKept(profile)) return { kind: 'failed', reason: null };
         writeWaitingClaudeAccount(profile.dataHome, { claudeAccount, topic: keyToString(key) });
@@ -643,12 +643,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   async leaveClaudeAccount(claudeAccount: string): Promise<void> {
     const { profile } = this;
     if (profile === undefined) return;
-    forgetClaudeAccount(profile.dataHome, claudeAccount);
+    this.forgetRemovedClaudeAccount(profile, claudeAccount);
     const stoppedIds = new Set<string>();
     try {
       await this.accountChanges.run(this.label, async () => {
         // A change that was under way may have named it again.
-        forgetClaudeAccount(profile.dataHome, claudeAccount);
+        this.forgetRemovedClaudeAccount(profile, claudeAccount);
         if (!this.server.checkIsRunning()) return;
         const { client } = await this.connect();
         const runningAccount = this.server.getClaudeAccount();
@@ -671,6 +671,19 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       await this.applyWaitingClaudeAccount();
       for (const session of this.listSessionsOf(stoppedIds)) await this.tellWorkStopped(session, claudeAgentProviderId);
     }
+  }
+
+  private forgetRemovedClaudeAccount(profile: OpenCodeProfile, claudeAccount: string): void {
+    const waiting = readWaitingClaudeAccount(profile.dataHome);
+    forgetClaudeAccount(profile.dataHome, claudeAccount);
+    if (waiting?.claudeAccount === claudeAccount) this.tellWaitingAccountEnded(profile, waiting, { kind: 'failed', reason: null, isRemoved: true });
+  }
+
+  /** Tell the topic a change that waited was picked in how it ended. */
+  private tellWaitingAccountEnded(profile: OpenCodeProfile, { claudeAccount, topic }: WaitingClaudeAccount, result: ClaudeAccountConnectResult): void {
+    const key = tryKeyFromString(topic);
+    if (key === null) console.warn('[OpenCode 2] the topic a Claude account was picked in is not known any more');
+    else this.emit('claudeAccountChanged', key, { openCodeAccount: profile.id, claudeAccount, result } satisfies ClaudeAccountChange);
   }
 
   private scheduleWaitingClaudeAccount(): void {
@@ -697,9 +710,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
           return;
         }
         removeWaitingClaudeAccount(profile.dataHome);
-        const key = tryKeyFromString(waiting.topic);
-        if (key === null) console.warn('[OpenCode 2] the topic a Claude account was picked in is not known any more');
-        else this.emit('claudeAccountChanged', key, { openCodeAccount: profile.id, claudeAccount: waiting.claudeAccount, result } satisfies ClaudeAccountChange);
+        this.tellWaitingAccountEnded(profile, waiting, result);
       });
     } catch (error) {
       console.warn('[OpenCode 2] the Claude account could not be changed, looking again:', error instanceof Error ? error.message : error);

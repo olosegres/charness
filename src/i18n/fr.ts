@@ -808,6 +808,7 @@ export const frDict: Record<string, string> = {
   'connect.claudeAccount_ready': '✅ «{name}» est prêt : compte Claude {claudeAccount}.',
   'connect.claudeAccount_waiting': '⏳ «{name}» passera au compte Claude {claudeAccount} dès que son travail en cours sera terminé. D’ici là, c’est le compte Claude actuel qui paie. Un message arrivera ici à ce moment-là.',
   'connect.claudeAccount_signedOut': '❌ «{name}» n’a pas été connecté : le compte Claude {claudeAccount} est déconnecté.',
+  'connect.claudeAccount_targetRemoved': '❌ «{name}» n’a pas été connecté : le compte Claude {claudeAccount} a été retiré.',
   'connect.claudeAccount_staysOnFormer': 'Il reste sur le compte Claude actuel.',
   'connect.claudeAccount_notInstalled': 'Claude Code n’est pas installé sur cette machine.',
   'connect.claudeAccount_signInAgain': '🔑 Se reconnecter à «{name}»',

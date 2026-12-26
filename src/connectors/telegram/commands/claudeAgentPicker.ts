@@ -5,7 +5,7 @@
  *
  *  - A new account: name → this question → «is ready»; ⬅️ and `/esc` drop the account again.
  *  - Another Claude account for one that works: «is ready» once its messages are paid by that one. While work runs on it the topic is
- *    told that the change waits, and later how it ended.
+ *    told that the change waits, and later how it ended, also when the picked Claude account is removed meanwhile.
  *  - The change fails: the account stays as it was, and the line says so and why; a picked Claude account that is signed out can be signed in.
  *  - An account whose Claude account is signed out: that one can be signed in again from here, or another one picked.
  *  - Nothing to pick from, or no Claude Code on the machine: one line that says what to do.
@@ -139,7 +139,10 @@ export function createClaudeAgentPicker(ports: ClaudeAgentPickerPorts) {
       return;
     }
     if (result.kind === 'failed') {
-      if (result.isSignedOut === true) {
+      if (result.isRemoved === true) {
+        const line = t('connect.claudeAccount_targetRemoved', { name: profile.label, claudeAccount: title });
+        await replyEnding(key, profile, addWhereItStays(line, profile, claudeAccount));
+      } else if (result.isSignedOut === true) {
         const line = t('connect.claudeAccount_signedOut', { name: profile.label, claudeAccount: title });
         await replyEnding(key, profile, addWhereItStays(line, profile, claudeAccount), Markup.inlineKeyboard([[buildSignInAgainButton(claudeAccount)]]));
       } else {
@@ -159,6 +162,11 @@ export function createClaudeAgentPicker(ports: ClaudeAgentPickerPorts) {
   async function tellClaudeAccountChange(key: SessionKey, { openCodeAccount, claudeAccount, result }: ClaudeAccountChange): Promise<void> {
     const profile = getOpenCodeProfile(getDataDir(), openCodeAccount);
     if (profile === undefined) return;
+    if (result.kind === 'failed' && result.isRemoved === true) {
+      // Its name goes with its record, in a moment.
+      await tellResult(key, profile, claudeAccount, formatClaudeAccount(claudeAccount, null), result);
+      return;
+    }
     const accounts = await readClaudeAccounts({ isAskedAnew: false });
     await tellResult(key, profile, claudeAccount, formatClaudeAccount(claudeAccount, accounts.find(({ name }) => name === claudeAccount)?.subscriptionType), result);
   }

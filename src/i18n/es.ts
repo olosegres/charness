@@ -808,6 +808,7 @@ export const esDict: Record<string, string> = {
   'connect.claudeAccount_ready': '✅ «{name}» está lista: cuenta de Claude {claudeAccount}.',
   'connect.claudeAccount_waiting': '⏳ «{name}» pasará a la cuenta de Claude {claudeAccount} cuando termine su trabajo en curso. Hasta entonces paga la cuenta de Claude actual. Te avisaré aquí.',
   'connect.claudeAccount_signedOut': '❌ «{name}» no se conectó: la sesión de la cuenta de Claude {claudeAccount} está cerrada.',
+  'connect.claudeAccount_targetRemoved': '❌ «{name}» no se conectó: la cuenta de Claude {claudeAccount} se quitó.',
   'connect.claudeAccount_staysOnFormer': 'Se queda en la cuenta de Claude actual.',
   'connect.claudeAccount_notInstalled': 'Claude Code no está instalado en esta máquina.',
   'connect.claudeAccount_signInAgain': '🔑 Volver a iniciar sesión en «{name}»',

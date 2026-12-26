@@ -187,9 +187,11 @@ Built, on an instance with the activation file:
 - Another Claude account chosen for it («sign in» of the account): the next message runs there, and Claude reads the conversation so far. When
   that one cannot be connected, the account stays on the one before, and the topic hears so and why; signed out, it gets the button to sign it in.
 - Chosen while any topic of the account works: the answer says that the work ends on the account before, which pays until then. The change
-  comes when nothing of the account works, a background command included (at most 6 h), and the topic it was chosen in is told. The last choice counts.
+  comes when nothing of the account works, a background command included (at most 6 h), and the topic it was chosen in is told. The last choice counts; one
+  that fails leaves the choice before it waiting.
 - That Claude account is removed: the question before it names the OpenCode accounts on it. The work on them stops and their topics are asked for a
-  sign-in; one whose change to another Claude account was waiting goes on there at once. A new Claude account of the same name is not theirs until it is picked.
+  sign-in; one whose change to another Claude account was waiting goes on there at once. A change that waited for the removed one is off,
+  and the topic it was chosen in is told. A new Claude account of the same name is not theirs until it is picked.
 - No model picked: Opus. A model is one of Claude Code's own names (`claude-agent/opus`, `/haiku`, …).
 - The subscription's limit is used up: as at any usage limit, with the time Claude names. The Claude account and the OpenCode accounts on it share that
   limit, whichever of them met it: the bot switches from one to another of them only for a model the used-up window does not cover, and the lists of models show ⛔ on each.
