@@ -339,6 +339,8 @@ export interface StreamSession {
   isSuspending: boolean;
   /** True while re-spawning for a model/effort change → suppress closed/stopped. */
   isRespawning: boolean;
+  /** The re-spawn that replaces this process, once one began: a start still waiting for this process's handshake ends with it. */
+  replacement: Promise<void> | null;
   /**
    * Which process this is (`AgentAdapter.getProcessGeneration`): a new number for every spawn, re-spawn and adopt, unique across both
    * instances of the adapter, so a prompt written to one process is never read as taken in by the one that replaced it.
@@ -902,7 +904,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       pollTimer: null, pollDelayMs: basePollIntervalMs, unchangedStreak: 0,
       isOversizeWarned: false, lastPersistedTailOffset: 0,
       reader: new ClaudeStreamLineReader(),
-      isActive: true, isStopping: false, isSuspending: false, isRespawning: false, processGeneration: this.createProcessGeneration(), isBusy: false, unconsumedInputs: [],
+      isActive: true, isStopping: false, isSuspending: false, isRespawning: false, replacement: null, processGeneration: this.createProcessGeneration(), isBusy: false, unconsumedInputs: [],
       lastStdoutActivityAt: Date.now(), outstandingToolUseIds: new Set(),
       model: opts.model, reportedModel: null, effort: opts.effort,
       configDir: opts.configDir, launchedAtMs, isConfigDirSwitchPending: false, isConfigDirSwitchReleased: false, startCostUsd,
@@ -927,21 +929,35 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     this.jsonStreamTailWriter?.(key, buildTailRecord(session, 0));
     this.schedulePoll(session, basePollIntervalMs);
 
+    // The replacing process announces itself.
+    if (await this.finishStart(session) === 'replaced') return;
+    this.emit('started', key);
+    // A live re-spawn that found the conversation gone began a new one under the same id: the bot says so.
+    if (isConversationLost) this.emit('conversationLost', key);
+  }
+
+  /**
+   * @description The last step of a start: the process answers its handshake. `replaced`: a newer model, effort or account change replaced
+   * the process meanwhile, and its own process is up — the conversation started, so whoever waits for this start goes on with it; when that
+   * one does not come up, this start fails with it.
+   */
+  private async finishStart(session: StreamSession): Promise<'started' | 'replaced'> {
     // Initialize handshake: declares the interactive control channel (permission
     // prompts + AskUserQuestion route to stdio). Without it AskUserQuestion is not
     // even in the tool list (verified). Best-effort — proceed on timeout so a
     // handshake hiccup never blocks a plain-output session. The response arrives
-    // through the tail poller started above.
+    // through the tail poller started by the spawn.
     await this.performInitialize(session);
+    if (session.replacement !== null) {
+      await session.replacement;
+      return 'replaced';
+    }
     // A CLI that exited before its handshake never started: the start fails with the CLI's own words — reported as a
     // "ready" session that then "ended", the topic was told both, and a wake waited out a handshake nobody would send.
     if (!session.isActive && !session.isStopping) {
       throw new Error(`Failed to start Claude stream session: the CLI exited at start${session.startExitDetail ? `: ${session.startExitDetail}` : ''}`);
     }
-
-    this.emit('started', key);
-    // A live re-spawn that found the conversation gone began a new one under the same id: the bot says so.
-    if (isConversationLost) this.emit('conversationLost', key);
+    return 'started';
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -1257,7 +1273,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       // tool call leaves no frame after the tail offset to rebuild it from. The
       // replayed/live events then keep it right (deltas/toolUse set it, `result`
       // clears it) — see `applyAction`.
-      isActive: true, isStopping: false, isSuspending: false, isRespawning: false, processGeneration: this.createProcessGeneration(), isBusy: isTurnInFlight, unconsumedInputs: [],
+      isActive: true, isStopping: false, isSuspending: false, isRespawning: false, replacement: null, processGeneration: this.createProcessGeneration(), isBusy: isTurnInFlight, unconsumedInputs: [],
       // The outstanding tools come from the record too: they veto the busy-idle watchdog, which would
       // otherwise clear the restored turn after its silence window and let the stale-tool stop kill it.
       lastStdoutActivityAt: Date.now(), outstandingToolUseIds: new Set(outstandingToolUseIds),
@@ -3025,6 +3041,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    */
   private respawnWithChange(session: StreamSession, change: SessionRespawnChange): Promise<void> {
     const respawn = this.runRespawnWithChange(session, change);
+    session.replacement = respawn;
     noteRespawnInFlight(keyToString(session.key), respawn);
     return respawn;
   }
@@ -3056,6 +3073,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     await session.stdinWriteChain.catch(() => { /* already logged */ });
     this.clearTimers(session);
     session.isActive = false;
+    // Nothing answers this process's handshake any more: its start goes on with the replacement ({@link finishStart}).
+    session.pendingInitResolve?.();
     // The bot hears nothing of this exit, so the lines of the thought, the tool and the sub-agents that die here are closed here; after
     // the last poll, or a frame still read from the old process would open them again.
     this.endTurnThinking(session);

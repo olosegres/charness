@@ -15,6 +15,8 @@
  *   bot opens (seen: the state file, then a socket — the bot exited), so neither the stop that follows nor a late write may use it;
  * - the same re-spawn ends the old process once: its number, too, is given to somebody else's process one day, which the stop that follows
  *   would end — with SIGKILL when SIGTERM is not enough.
+ * - a start whose process a newer change replaces ahead of its handshake goes on with the replacement: it neither waits the handshake out nor
+ *   fails (seen: a limit move lost its «continue» when a person picked an account while the fallback's process was starting).
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -291,6 +293,27 @@ describe('an ensure waits for a re-spawn under way or about to start (review 21 
     finishReplace();
     await modelChange;
     assert.equal(await checkIsSettled(waiting), true, 'the re-spawned process is there');
+  });
+
+  it('a start whose process is replaced ahead of its handshake ends with the replacement — with its failure too — and does not wait the handshake out', async () => {
+    for (const replacementError of [null, new Error('the CLI did not come up')]) {
+      const adapter = new ClaudeJsonStreamAdapter();
+      const session = createStreamSessionFixture({ key, workDir: '/tmp/jsonstream-account-work', sessionId: 'sess-acct' });
+      adapter['sessions'].set(keyToString(key), session);
+      adapter['writeStdin'] = async () => {};
+      adapter['terminateSessionProcess'] = async () => {};
+      let settleReplacement: () => void = () => {};
+      adapter['spawnSession'] = () => new Promise<void>((resolve, reject) => { settleReplacement = () => (replacementError ? reject(replacementError) : resolve()); });
+      const started = adapter['finishStart'](session);
+      const settled = started.then((outcome) => outcome, (error: unknown) => error);
+      const replacement = adapter['respawnWithChange'](session, { model: null, effort: null, configDir: '/profiles/perf' }).catch(() => {});
+      await afterTimerTick();
+      assert.equal(await checkIsSettled(started.then(() => {}, () => {})), false, 'the replacing process is still starting');
+      settleReplacement();
+      await replacement;
+      await afterTimerTick();
+      assert.equal(await Promise.race([settled, Promise.resolve('still waiting')]), replacementError ?? 'replaced');
+    }
   });
 
   it('a re-spawn that fails releases it too', async () => {

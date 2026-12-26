@@ -199,6 +199,11 @@ export const fakeClaudeCompactionDelayFileName = 'compaction-delay-ms';
  */
 export const fakeClaudeApiErrorOnceFileName = 'api-error-once';
 /**
+ * A file in the fake's state dir whose content is how many milliseconds the NEXT session launch takes to answer its handshake and read
+ * its input, counted from its record in the launches log; removed by that launch. The real CLI needs seconds, the fake a moment.
+ */
+export const fakeClaudeSlowStartOnceFileName = 'slow-start-once';
+/**
  * A file in the fake's state dir that makes the fake's `mcp_status` control answer list MCP servers: `[{ "name": …, "status": … }]`, as
  * the real CLI's `mcpServers` do. No file: the answer lists none (a heal finds nothing to act on). An `mcp_reconnect` of a listed
  * server rewrites its status to `connected`, as a reconnect that lands does — and is logged in `mcp-reconnects.jsonl`.

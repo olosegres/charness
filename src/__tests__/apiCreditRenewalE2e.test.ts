@@ -20,6 +20,8 @@
  *   → used up once more and the operator PICKS the account on /limits, as the refusal notice asks: it works at once, the mark
  *     is lifted but the refusal stays «unconfirmed» (no «used up», no stale remainder), and the first turn that goes through
  *     still renews it — the counter at 0 from that turn, nothing carried over from before the refusal
+ *   → refused once more, and the operator picks the account while the subscription's process is still STARTING: the interrupted work
+ *     goes on on the picked account, once, and that turn is the renewal
  *   → through all of it the subscription account and the unmarked API account were never asked, and the API never twice within an interval
  *
  * What the unit tests cover instead: the probe's request and its reading, the due rule, a pass over the accounts
@@ -39,7 +41,7 @@ import * as http from 'http';
 import * as path from 'path';
 import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeClaudeApiErrorOnceFileName, fakeTurnCostUsd, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeApiErrorOnceFileName, fakeClaudeSlowStartOnceFileName, fakeTurnCostUsd, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   countJsonStreamTurnEnds,
@@ -61,6 +63,7 @@ import {
   getAgentTurns,
   getSessionLaunches,
   listContinuePrompts,
+  listSwitchNotices,
   openLimitsBoard,
   readPersistedState,
   restartCharnessWithState,
@@ -94,6 +97,8 @@ const expiresOn = '2099-12-31';
 /** The recheck day, shortened through the test-timing seam; the poll finds a due account within half a second. */
 const recheckIntervalMs = 10 * 1000;
 const recheckPollMs = 500;
+/** How long the subscription's process takes to start in the last pick: well over a board and a tap. */
+const slowStartMs = 6 * 1000;
 
 const replyTimeoutMs = 20 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
@@ -406,6 +411,31 @@ describe('A used-up API credit that comes back, end to end: built charness, fake
     const record = getApiRecord();
     assert.deepEqual(record?.creditSpend, { since: record?.creditRenewedAt, usd: fakeTurnCostUsd }, 'counted from 0: only the turn that proved it, nothing from before the refusal');
     assert.match((await readAccountRowLines())[1], /^ {4}🎁 API credit renewed ≈ \d{2}\.\d{2} · ≈ \$199\.75 of \$200\.00 · \$0\.25 spent via the bot · /);
+  });
+
+  it('refused again, and the operator picks the account while the subscription\'s process is still starting: the interrupted work goes on on the picked account, once — that turn renews the credit — and no notice says the topic runs elsewhere', async () => {
+    const renewedBefore = getApiRecord()?.creditRenewedAt ?? '';
+    const continuePromptsBefore = listContinuePrompts(getLayout()).length;
+    const switchNoticesBefore = listSwitchNotices(topic).length;
+    let launchesBefore = getSessionLaunches(getLayout()).length;
+    fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeSlowStartOnceFileName), slowStartMs.toString());
+    runOutOfCredits('RENEW-8');
+    await waitForSessionRespawn(getCharness(), getLayout(), 'the topic to move to the subscription', null, sessionId, launchesBefore);
+    const replacedPid = getSessionLaunches(getLayout()).at(-1)?.pid;
+    const board = await openLimitsBoard(fakeTelegram, topic, topicThreadId);
+    launchesBefore = getSessionLaunches(getLayout()).length;
+    await topic.tapAndAwaitAnswer(board.message, board.rowData(`Claude · ${apiAccount}`));
+    await waitForSessionRespawn(getCharness(), getLayout(), 'the session back under the API account', getAccountConfigDir(getLayout(), apiAccount), sessionId, launchesBefore);
+
+    await getCharness().waitFor('the interrupted work to go on on the picked account', replyTimeoutMs, () => listContinuePrompts(getLayout()).length > continuePromptsBefore);
+    await getCharness().waitFor('that turn to record the renewal', replyTimeoutMs, () => (getApiRecord()?.creditRenewedAt ?? '') > renewedBefore);
+    // A turn of the operator's own after it: whatever else the move had to send came before.
+    fakeTelegram.pushOperatorMessage(topicThreadId, 'RENEW-9 please carry on');
+    await getCharness().waitFor('the operator\'s next turn', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'RENEW-9').length === 1);
+    const continuePrompts = listContinuePrompts(getLayout()).slice(continuePromptsBefore);
+    assert.ok(!continuePrompts.some((prompt) => prompt.pid === replacedPid), 'precondition: the subscription\'s process was replaced before it read anything');
+    assert.deepEqual(continuePrompts.map((prompt) => prompt.pid), [getSessionLaunches(getLayout()).at(-1)?.pid], 'told to go on once, on the picked account');
+    assert.equal(listSwitchNotices(topic).length, switchNoticesBefore, 'the pick is the last word: no «continues on …» after it');
   });
 
   it('through all of it the API was asked only on the one account\'s key — never for the subscription account that was due all along, never for the API account that was not marked — and never twice within a day', () => {

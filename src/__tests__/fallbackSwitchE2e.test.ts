@@ -57,7 +57,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeClaudeUsageWindowsFileName, getFlagValues, getLaunchSessionId, type FakeClaudeUsageWindows } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeSlowStartOnceFileName, fakeClaudeUsageWindowsFileName, getFlagValues, getLaunchSessionId, type FakeClaudeUsageWindows } from './jiraE2e/fakeClaudeContract';
 import {
   breakFakeClaude,
   builtCliPath,
@@ -140,6 +140,8 @@ const claudeNotStartedText = enDict['agent.start_failed'].replace('{label}', 'Cl
 const replyTimeoutMs = 20 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
 const takeoverDaysAhead = 2;
+/** How long the account a limit moves a topic to takes to start in the last step: well over a board and a tap. */
+const slowStartMs = 6 * 1000;
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -808,5 +810,34 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     const board = await openBoard(eighthTopic, eighthTopicThreadId);
     const entry = board.message.text.split('\n\n').find((block) => block.startsWith(`${soonestResetAccount} — `));
     assert.equal(usageLine.trimStart(), entry?.slice(`${soonestResetAccount} — `.length), `the /limits entry: ${board.message.text}`);
+  });
+
+  it('a pick on /limits while the account the bot moved to is still starting: the interrupted turn goes on on the picked account, once, and the last notice names that account', async () => {
+    await restartWithState((persisted) => {
+      persisted.fallbackChain = [{ backend: 'claude', profile: takeoverAccount, model: null }];
+    });
+    const sparePath = getAccountConfigDir(getLayout(), soonestResetAccount);
+    fakeTelegram.pushOperatorMessage(sixthTopicThreadId, 'PICK-1 please carry on');
+    await getCharness().waitFor('a turn on the third account', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'PICK-1').length === 1);
+    const sessionId = getLaunchSessionId(getLaunchOfTurn(getLayout(), 'PICK-1', 0).argv) ?? '';
+    assert.equal(getLaunchOfTurn(getLayout(), 'PICK-1', 0).claudeConfigDir, sparePath);
+
+    let launchesBefore = getSessionLaunches(getLayout()).length;
+    fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeSlowStartOnceFileName), slowStartMs.toString());
+    askAgentToHitTheLimit(sixthTopicThreadId, 'LIM-11');
+    await waitForSessionRespawn(getCharness(), getLayout(), 'the bot to move the topic to the second account', getAccountConfigDir(getLayout(), takeoverAccount), sessionId, launchesBefore);
+    const replacedPid = getSessionLaunches(getLayout()).at(-1)?.pid;
+    const board = await openBoard(sixthTopic, sixthTopicThreadId);
+    launchesBefore = getSessionLaunches(getLayout()).length;
+    await sixthTopic.tapAndAwaitAnswer(board.message, board.rowData(soonestResetAccount));
+    await waitForSessionRespawn(getCharness(), getLayout(), 'the session back under the third account', sparePath, sessionId, launchesBefore);
+    await getCharness().waitFor('the interrupted turn to go on on the picked account', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'LIM-11').length > 1);
+    // A turn of the operator's own after it: whatever else the two moves had to send came before.
+    fakeTelegram.pushOperatorMessage(sixthTopicThreadId, 'PICK-2 please carry on');
+    await getCharness().waitFor('the operator\'s next turn', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'PICK-2').length === 1);
+    assert.ok(!getAgentTurns(getLayout(), 'LIM-11').some((turn) => turn.pid === replacedPid), 'precondition: the second account\'s process was replaced before it read anything');
+    assert.equal(getAgentTurns(getLayout(), 'LIM-11').length, 2, 'told to go on once');
+    for (const [label, turnIndex] of [['LIM-11', 1], ['PICK-2', 0]] as const) assert.equal(getLaunchOfTurn(getLayout(), label, turnIndex).claudeConfigDir, sparePath, label);
+    assert.match(listSwitchNotices(sixthTopic).at(-1)?.text ?? '', new RegExp(`continues on «${soonestResetAccount}»`));
   });
 });

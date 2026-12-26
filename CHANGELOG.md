@@ -26,6 +26,8 @@
 
 **`/effort` in a topic now names the level you will get first, and then the one still running.** «xhigh (medium from the next start) — as in General» read as if xhigh were General's. Now it says «medium — as in General (from the next start; still xhigh now)».
 
+**Work a limit had cut off no longer stops for good when you pick an account while the bot is still moving the topic.** When the bot had just moved a topic to another Claude account and you picked one with `/limits` or `/accounts` before that agent was up, the topic could take your pick and then stay silent: nobody told the agent to go on. Now the work goes on once, on the account you picked.
+
 **The Russian texts of `/login`, `/limits`, `/accounts` and the first setup now say «ты», and the German ones «Themen», like the rest of the bot.**
 
 **A message sent right after the server of an extra OpenCode account crashed is no longer lost.** For up to two seconds the bot did not notice the crash: the message went to the dead server, and the error named the address of another one. Now the message waits until the server is back, and an error names the right address.

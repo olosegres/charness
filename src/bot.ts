@@ -11914,6 +11914,11 @@ async function switchTopicToFallbackEntry(
   }
 }
 
+/**
+ * How many limit moves between Claude accounts each conversation began: a move that finds a newer one after its re-spawn leaves the rest to it.
+ */
+const claudeFallbackMoveNumbers = new Map<string, number>();
+
 /** @description {@link switchTopicToFallbackEntry} itself, under the refusal its caller took for a move onto the other backend. */
 async function switchTopicToFallbackEntryNow(
   key: SessionKey,
@@ -11941,6 +11946,7 @@ async function switchTopicToFallbackEntryNow(
   let firstPrompt: LimitResumeMessage | null = null;
   let isMessageCarried = false;
   let isStoppingBackground = false;
+  let isOvertakenByPick = false;
   // A person's tap that changed the model alone chose it; a model that comes with an account or a program, or with the bot's own move, did not.
   const isModelPick = options.isAutomatic !== true && !checkIsGeneral(key) && from?.backend === 'claude' && to.backend === 'claude' && from.profile === to.profile;
   if (from?.backend === 'claude' && to.backend === 'claude') {
@@ -11950,6 +11956,9 @@ async function switchTopicToFallbackEntryNow(
     if (accountSource !== null && isAccountMoved) await state.setClaudeProfileOverride(key, to.profile, accountSource);
     // The turn is dead after a limit: re-spawn now, even over background work (it is stopped; the notice says so).
     lostWorkFoldingKeys.add(k);
+    const moveNumber = (claudeFallbackMoveNumbers.get(k) ?? 0) + 1;
+    claudeFallbackMoveNumbers.set(k, moveNumber);
+    const profileOfMove = state.resolveClaudeProfileName(key);
     let outcome: ClaudeProfileApplyOutcome;
     try {
       outcome = await applyClaudeProfileToThread(key, { isAfterLimit: true });
@@ -11962,6 +11971,13 @@ async function switchTopicToFallbackEntryNow(
     } finally {
       lostWorkFoldingKeys.delete(k);
     }
+    if (claudeFallbackMoveNumbers.get(k) !== moveNumber) {
+      // A person picked another rung while this move's process was starting, and that pick is a limit move of its own: it tells the topic
+      // and sends the prompt that carries the work on. A second one from here would make the agent go on twice.
+      console.log(`[fallback] ${k}: the move to ${formatFallbackEntryById(to)} gave way to a newer one`);
+      return { isSwitched: true, notice: '' };
+    }
+    isOvertakenByPick = state.resolveClaudeProfileName(key) !== profileOfMove;
     if (outcome === 'deferred' || outcome === 'restartRequired') {
       await keepClaudeModelOfMove(key, to, isModelPick);
       fallbackSwitchOffers.delete(k);
@@ -12029,14 +12045,17 @@ async function switchTopicToFallbackEntryNow(
   const isHoldingTurnEnd = !apiRetryKicksInFlight.has(k);
   if (isHoldingTurnEnd) apiRetryKicksInFlight.add(k);
   try {
+    // An account picked while this move's process was starting stands, its model too; the pick said so itself, and sends no prompt: the
+    // work is carried on from here, on the picked account.
+    if (isOvertakenByPick) console.log(`[fallback] ${k}: another account was picked during the move to ${formatFallbackEntryById(to)}`);
     // Ahead of the resume: the session starts on it.
-    await keepClaudeModelOfMove(key, to, isModelPick);
+    else await keepClaudeModelOfMove(key, to, isModelPick);
     cancelApiRetry(key); // retires the offer too: the switch consumed it
     const notice = `${getFallbackSwitchedNotice(from, to, runningModel, reason)}${isStoppingBackground ? `\n${t('fallback.backgroundStopped')}` : ''}`;
-    console.log(`[fallback] ${k}: switched from ${from ? formatFallbackEntryById(from) : '?'} to ${formatFallbackEntryById(to)} after ${reason === 'signIn' ? 'its account was refused' : 'a usage limit'}${firstPrompt ? ' (cross-backend, bridged)' : ''}; resuming`);
-    await say(notice);
+    if (!isOvertakenByPick) console.log(`[fallback] ${k}: switched from ${from ? formatFallbackEntryById(from) : '?'} to ${formatFallbackEntryById(to)} after ${reason === 'signIn' ? 'its account was refused' : 'a usage limit'}${firstPrompt ? ' (cross-backend, bridged)' : ''}; resuming`);
+    if (!isOvertakenByPick) await say(notice);
     const isAgentUp = await resumeTopicOnNewSession(key, {
-      modelToPin: getFallbackModelToPin(to, runningModel),
+      modelToPin: isOvertakenByPick ? null : getFallbackModelToPin(to, runningModel),
       isMessageCarried,
       // Read after the session is up: the open requests may have changed while it started.
       getFirstPrompt: () => firstPrompt ?? getLimitResumeMessage({

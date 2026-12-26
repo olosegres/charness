@@ -658,7 +658,9 @@ adapter, outside the bot's session queue, with the process down for seconds. Eve
 re-spawn under way or about to start is recorded per conversation, across both
 instances (module-level, like `stopsInFlightByKey`), and `waitForRespawn` resolves once
 the last is over: the bot's ensure, its command transitions, its stop and its releases
-wait there first (`AgentAdapter.waitForRespawn`). The other way round, no change re-spawns
+wait there first (`AgentAdapter.waitForRespawn`). A start whose process is replaced ahead of its
+handshake ends with the replacement, its failure included (`finishStart`): the bot's own account move goes
+on on the account a person picked meanwhile. The other way round, no change re-spawns
 a process being stopped (`isStopping`: an account or effort pick waits for the next
 start, a model pick is refused), nor does a prompt reach it: `checkIsAcceptingInput` reads
 such a process as taking no input while `checkIsActive` still reads it live until its exit,

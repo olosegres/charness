@@ -35,6 +35,7 @@ import {
   fakeClaudeAlwaysUsageLimitFileName,
   fakeClaudeApiErrorDelayFileName,
   fakeClaudeApiErrorOnceFileName,
+  fakeClaudeSlowStartOnceFileName,
   fakeClaudeCompactionDelayFileName,
   fakeClaudeCompactionSummaryFileName,
   fakeClaudeNextOutputWhileAskedFileName,
@@ -2098,12 +2099,24 @@ function enqueuePromptTurn(argv: readonly string[], sessionId: string, prompts: 
     });
 }
 
+/** How long this launch takes to start (`fakeClaudeSlowStartOnceFileName`); 0 without the file, which it removes. */
+function takeSlowStartMs(): number {
+  const slowStartPath = path.join(getStateDir(), fakeClaudeSlowStartOnceFileName);
+  if (!fs.existsSync(slowStartPath)) return 0;
+  const slowStartMs = Number(fs.readFileSync(slowStartPath, 'utf8'));
+  fs.rmSync(slowStartPath, { force: true });
+  return slowStartMs;
+}
+
 /** @description Run a session launch (stream-json on stdin) — the entry `fakeClaude.ts` hands it over; every other call never loads this module. */
 export async function runFakeClaudeSession(argv: readonly string[]): Promise<void> {
   const overlapsPid = takeOverlappingProcessPid(getLaunchSessionId(argv));
   const apiKey = readLaunchApiKeySource(argv);
   launchApiKeySource = apiKey.source;
+  // Taken before the record: a flow acts on it, and a launch it causes must not find the file.
+  const slowStartMs = takeSlowStartMs();
   appendFakeClaudeLaunchRecord(argv, overlapsPid, apiKey);
+  if (slowStartMs > 0) await new Promise((resolve) => setTimeout(resolve, slowStartMs));
   if (process.env[fakeClaudePlatformEnvName] === 'jira') {
     const missingFlags = requiredJiraSessionFlags.filter((flag) => !checkHasFlag(argv, flag));
     if (missingFlags.length > 0) {

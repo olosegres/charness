@@ -49,6 +49,7 @@ export function createStreamSessionFixture(overrides: Partial<StreamSession> = {
     isStopping: false,
     isSuspending: false,
     isRespawning: false,
+    replacement: null,
     processGeneration: 1,
     isBusy: false,
     lastStdoutActivityAt: Date.now(),
