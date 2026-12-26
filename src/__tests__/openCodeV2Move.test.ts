@@ -325,6 +325,31 @@ describe('moving a conversation between the stores of accounts', () => {
       assert.deepEqual([place?.home.storeName, startedStores], ['default', []]);
     });
 
+    test('with none the bot can read (Node without SQLite): the server of the topic\'s own account is asked first, at a bot start it alone', async () => {
+      createConversation();
+      addSession('second', 'ses_other');
+      addSession('default', 'ses_on_default');
+      const takeDown = () => {
+        for (const name of storeNames) downStores.add(name);
+        startedStores.length = 0;
+      };
+      for (const name of storeNames) renameTable(name);
+      const { conversations } = startBot();
+
+      for (const isStartingOthers of [false, true]) {
+        takeDown();
+        const place = await conversations.locate(root, { firstStoreName: 'work', isStartingOthers });
+        assert.deepEqual([place?.home.storeName, startedStores], ['work', ['work']], 'the others stay down');
+      }
+      takeDown();
+      await assert.rejects(conversations.locate(root, { firstStoreName: 'second', isStartingOthers: false }), /cannot be read now/);
+      assert.deepEqual(startedStores, ['second'], 'where it is stays open until the topic\'s next message');
+      takeDown();
+      await bring('second');
+      assert.equal(startedStores[0], 'second');
+      assert.deepEqual(readHistory('second'), [`msg_${root}_1`]);
+    });
+
     test('locked for a moment: no server is started, nothing is guessed', async () => {
       createConversation();
       downStores.add('work');

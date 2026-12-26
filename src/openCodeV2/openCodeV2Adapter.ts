@@ -815,10 +815,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   /**
    * A bot start moves nothing: a turn may still run where the conversation is, and two topics may name it. The topic sleeps until its
-   * next message, which brings the conversation.
+   * next message, which brings the conversation. Nor does it start another account's server to look there.
    */
   private async locateHere(sessionId: string): Promise<OpenCodeV2ConversationPlace | null> {
-    const place = await this.conversations?.locate(sessionId).catch((error: unknown) => {
+    const place = await this.conversations?.locate(sessionId, { firstStoreName: this.storeName, isStartingOthers: false }).catch((error: unknown) => {
       throw new AgentBackendUnavailableError(this.label, error);
     });
     if (place && place.home.storeName !== this.storeName) {
@@ -916,7 +916,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   /** The adapter of the account whose store has the conversation; this one for a conversation awake here, or one no store has. */
   private async findHome(sessionId: string): Promise<OpenCodeV2ConversationHome> {
     if (this.checkIsAwakeHere(sessionId)) return this;
-    const place = await this.conversations?.locate(sessionId);
+    const place = await this.conversations?.locate(sessionId, { firstStoreName: this.storeName });
     return place?.home ?? this;
   }
 

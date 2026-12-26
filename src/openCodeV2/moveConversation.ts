@@ -73,6 +73,13 @@ export interface OpenCodeV2ConversationPlace {
   isArchived: boolean;
 }
 
+export interface OpenCodeV2LocateOptions {
+  /** Where it most likely is, looked at first: where no database can be read (Node without SQLite) the other servers stay down. */
+  firstStoreName?: string;
+  /** `false`: no server but that store's is started; where the conversation is then may stay unknown. */
+  isStartingOthers?: boolean;
+}
+
 /** A conversation of a list, once: the copy that goes on. */
 export interface OpenCodeV2ListedConversation extends OpenCodeV2ConversationEntry {
   storeName: string;
@@ -117,19 +124,23 @@ export class OpenCodeV2Conversations {
 
   /**
    * @description The store the conversation lives in: the one whose copy is not archived, else the one archived last; `null` when no
-   * store has it. Throws while that cannot be told. A store whose tables the bot does not know is asked through its server, started
-   * for it only when no other store has the live copy.
+   * store has it. Throws while that cannot be told. A store the bot cannot read is asked through its server, started for it only when no
+   * other store has the live copy.
    */
-  async locate(sessionId: string): Promise<OpenCodeV2ConversationPlace | null> {
+  async locate(sessionId: string, { firstStoreName, isStartingOthers = true }: OpenCodeV2LocateOptions = {}): Promise<OpenCodeV2ConversationPlace | null> {
     const { storeNames, unreadNames } = this.ports.listStores();
     let isUnknown = unreadNames.length > 0;
     let last: { storeName: string; archivedAt: number } | null = null;
-    const searches: Array<{ storeName: string; isStarting: boolean }> = storeNames.map((storeName) => ({ storeName, isStarting: false }));
+    const ordered = [...storeNames.filter((name) => name === firstStoreName), ...storeNames.filter((name) => name !== firstStoreName)];
+    const searches: Array<{ storeName: string; isStarting: boolean }> = ordered.map((storeName) => ({ storeName, isStarting: false }));
     // Goes on over the stores put at its end meanwhile.
     for (const { storeName, isStarting } of searches) {
       const answer = await this.readCopy(storeName, sessionId, isStarting);
       if (answer.kind === 'unknown') isUnknown = true;
-      else if (answer.kind === 'serverNeeded') searches.push({ storeName, isStarting: true });
+      else if (answer.kind === 'serverNeeded') {
+        if (isStartingOthers || storeName === firstStoreName) searches.push({ storeName, isStarting: true });
+        else isUnknown = true;
+      }
       else if (answer.value?.archivedAt === null) return { home: this.ports.getHome(storeName), isArchived: false };
       else if (answer.value && (last === null || answer.value.archivedAt > last.archivedAt)) last = { storeName, archivedAt: answer.value.archivedAt };
     }
@@ -191,7 +202,7 @@ export class OpenCodeV2Conversations {
         try {
           if (broughtIds.has(id)) throw new Error('it is still there after the move');
           await this.hold(id, async () => {
-            const place = await this.locate(id);
+            const place = await this.locate(id, { firstStoreName: from.storeName });
             // Meanwhile a topic may have taken it to an account of its own.
             if (place?.home.storeName === from.storeName) await this.move(id, place, to, null, { isAtRest: true });
           });
@@ -260,7 +271,7 @@ export class OpenCodeV2Conversations {
    * topic that was stopped for it; `topic` hears of the failure from the caller. `onMoving` is called once it is on its way.
    */
   async bring(sessionId: string, to: OpenCodeV2ConversationHome, topic: SessionKey, onMoving?: () => void): Promise<void> {
-    const place = await this.locate(sessionId);
+    const place = await this.locate(sessionId, { firstStoreName: to.storeName });
     if (place !== null) await this.move(sessionId, place, to, topic, { onMoving });
   }
 
