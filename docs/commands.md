@@ -506,8 +506,10 @@ so one account's usage limit does not stop every topic.
   resumed session leaves is not in it). The first line of the answer states why:
   it stays on the warm account, moved (the account stopped on a limit or can no
   longer run), API credit first, soonest weekly reset, or none usable. The agent then
-  starts the child with the `CLAUDE_CONFIG_DIR=<dir>` that line names (the default
-  profile: set nothing, or take the agent's own out when it runs on another account). Each account's line starts with its fixed id (`name` in the report:
+  starts the child with what that line names: the account's `CLAUDE_CONFIG_DIR=<dir>` (none for
+  the default profile) and, as `env -u …`, what the child must not inherit: an API key that would pay
+  for it, or the agent's own `CLAUDE_CONFIG_DIR`. The main account is not offered to an agent on an added
+  one when only this machine's environment signs it in: that agent's workers do not get it. Each account's line starts with its fixed id (`name` in the report:
   what an agent records and passes back as `currentProfile`), then, as `«label»`, what you call
   it in `/accounts` (its display name; «Main» for `~/.claude` until renamed; left out when it
   is the id) — the word an agent uses when it tells you about the account;
@@ -532,7 +534,7 @@ so one account's usage limit does not stop every topic.
   another account; pass `--last-run-ended-at` for a worker that is warm, which resumes (exit 0) where it ran. For a new worker
   `CLAUDE_CONFIG_DIR="$(charness claude-profiles --best --model fable)"`
   works as is, with what a `start it with:` line on stderr names (the settings that keep the worker on that
-  account; for the default account asked for by an agent on another one, `env -u CLAUDE_CONFIG_DIR`) on the launch too.
+  account, and `env -u …` for what it must not inherit) on the launch too.
   Run it in the folder the worker works in: the settings go by that folder. It reads the bot's cache off `DATA_DIR/state.json` and cannot
   re-read an account's usage, so `--stopped-by-limit` only leaves the account out.
 - **Places per account (`accountsBusy`).** With «Per account at once» set in General's

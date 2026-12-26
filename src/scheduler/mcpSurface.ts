@@ -2198,8 +2198,8 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
         'SOONEST — what burns soonest is spent first; an account whose five-hour window is at 90 % or more is skipped until it resets. ' +
         'With a per-account cap set, an account with every place in use (running turns, workers, picks held) is skipped too, and the ' +
         'fewest places in use go first. ' +
-        'The FIRST line is what you act on: `recommended: <id> → CLAUDE_CONFIG_DIR=<dir>` — start the child with that variable in its ' +
-        'environment (the default profile: set nothing, or start it with the `env -u CLAUDE_CONFIG_DIR` it names); without it the child inherits the account of this very session. A `start it ' +
+        'The FIRST line is what you act on: `recommended: <id> → env -u … CLAUDE_CONFIG_DIR=<dir>` — start the child with that in front ' +
+        '(the default profile: its `env -u …` alone, or nothing); without it the child inherits the account of this very session. A `start it ' +
         'with: --settings …` line goes on the launch line as it is: it keeps the child on that account\'s own sign-in. When the ' +
         'answer carries `workerEnvironment`, put it on the launch line too (`CHARNESS_CONVERSATION_ID=…`): it counts the worker as ' +
         'yours. Then one line ' +

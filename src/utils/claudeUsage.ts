@@ -405,6 +405,8 @@ export interface ClaudeProfileUsageView {
   limitedUntil: string | null;
   /** The CLI refused the account on a turn (`utils/claudeAuthRefusal.ts`); `loggedIn` is `false` while it stands. Absent = none. */
   authRefusal?: ClaudeAuthRefusal;
+  /** Its sign-in is one the asking agent's workers would not get (`getClaudeViewsForAsker`); `loggedIn` is `false` then. */
+  isSignInOutOfReach?: true;
   /** How the account pays; `null` when never recorded (a subscription account added before billing was). */
   billing: ClaudeProfileBilling | null;
   /** Until when agents are not pointed at it (a worker's stop report not proven by the API, `claudeApiAgentStop.ts`); absent = no hold. Read by the agent pick ONLY — topics read `limitedUntil`. */
@@ -444,6 +446,8 @@ export interface ClaudeProfileReportEntry {
   loggedIn: boolean | null;
   /** The CLI refused the account on a turn and it was not signed in again since (`utils/claudeAuthRefusal.ts`); `null` = no refusal. */
   authRefusal: ClaudeAuthRefusal | null;
+  /** It signs in only through the machine's environment, which the asking agent's workers do not get; `loggedIn` is `false` then. */
+  isSignInOutOfReach?: true;
   /** The windows as read, their used percent against the clock ({@link getClaudeUsagePercentAsOf}): one whose reset has passed since it was read is 0 % — its `resetsAt` stays the instant that passed, no next reset is estimated. */
   buckets: ClaudeUsageBucket[];
   usageFetchedAt: string | null;
@@ -511,7 +515,7 @@ export interface ClaudeProfilesReport {
    * asking agent runs on another one.
    */
   claudeAccountSettings?: ClaudeAccountSettings;
-  /** The variables that worker is started without: the asking agent's own `CLAUDE_CONFIG_DIR`, for the default account; absent when there is none. */
+  /** The variables that worker is started without: a metered key that must not pay for it, the asking agent's own `CLAUDE_CONFIG_DIR` for the default account; absent when there is none. */
   claudeUnsetEnv?: readonly string[];
   /** An OpenCode ask by `model` (`<provider>/<model>`): no Claude account is picked for it; its account comes from `openCodeAccounts`. */
   openCodeModel?: string;
@@ -1108,11 +1112,14 @@ export function formatClaudeUnsetEnv({ claudeUnsetEnv }: Pick<ClaudeProfilesRepo
   return claudeUnsetEnv === undefined ? null : `env ${claudeUnsetEnv.map((name) => `-u ${name}`).join(' ')}`;
 }
 
-/** How to start a process on the account `name`: its `CLAUDE_CONFIG_DIR`; for the default profile «set nothing», or what takes the asking agent's own out. */
+/** The words for an account the asking agent's workers could not sign in on ({@link ClaudeProfileReportEntry.isSignInOutOfReach}). */
+export const claudeSignInOutOfReachWords = 'signs in only through the machine\'s environment, which your workers do not get';
+
+/** How to start a process on the account `name`, the picked one: what it leaves out of its environment and its `CLAUDE_CONFIG_DIR`; for the default profile the first alone, or «set nothing». */
 export function describeClaudeProfileLaunch(report: Pick<ClaudeProfilesReport, 'profiles' | 'claudeUnsetEnv'>, name: string): string {
   const configDir = report.profiles.find((profile) => profile.name === name)?.configDir ?? null;
-  if (configDir !== null) return `CLAUDE_CONFIG_DIR=${configDir}`;
   const unsetEnv = formatClaudeUnsetEnv(report);
+  if (configDir !== null) return `${unsetEnv === null ? '' : `${unsetEnv} `}CLAUDE_CONFIG_DIR=${configDir}`;
   return unsetEnv === null ? 'default profile, set no CLAUDE_CONFIG_DIR' : `default profile, start it with ${unsetEnv}`;
 }
 
@@ -1199,6 +1206,7 @@ export function buildClaudeProfilesReport(profiles: readonly ClaudeProfileUsageV
       billing: profile.billing,
       loggedIn: profile.loggedIn ?? null,
       authRefusal: profile.authRefusal ?? null,
+      ...(profile.isSignInOutOfReach ? { isSignInOutOfReach: true } : {}),
       buckets: (profile.usage?.buckets ?? []).map((bucket) => ({ ...bucket, percent: getClaudeUsagePercentAsOf(bucket, nowMs) })),
       usageFetchedAt: profile.usage?.fetchedAt ?? null,
       isUsageStale: profile.usage?.isStale === true,

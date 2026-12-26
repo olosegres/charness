@@ -14,6 +14,7 @@ import {
   claudeChainExclusionWords,
   checkIsClaudeSessionPastLaunchCeiling,
   checkIsPlaceCountFull,
+  claudeSignInOutOfReachWords,
   claudeUsageNoWindowStep,
   describeClaudeChainExclusions,
   describeClaudeLaunchOutcome,
@@ -156,7 +157,7 @@ function checkIsEntryFull(entry: ClaudeProfileReportEntry, maxPerAccount: number
 /** Why an account cannot take a worker, in a few words; `null` when nothing but its figures (a full window) stops it, or it is usable. */
 function describeClaudeAccountBlock(entry: ClaudeProfileReportEntry, nowMs: number): string | null {
   if (entry.authRefusal !== null) return 'sign-in refused';
-  if (entry.loggedIn === false) return 'signed out';
+  if (entry.loggedIn === false) return entry.isSignInOutOfReach ? claudeSignInOutOfReachWords : 'signed out';
   if (entry.chainExclusion !== null) return claudeChainExclusionWords[entry.chainExclusion];
   if (entry.limitedUntil !== null && Date.parse(entry.limitedUntil) > nowMs) return `limited until ${entry.limitedUntil}`;
   if (entry.creditExhaustedAt !== null || entry.probablyUsedUp) return 'credit used up';

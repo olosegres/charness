@@ -241,7 +241,7 @@ describe('agent-plugin', () => {
     assert.doesNotMatch(flat, /`worker\.cli: opencode` → no account/, 'the OpenCode exemption is never keyed on the CLI alone');
     assert.doesNotMatch(flat, /`recommended`|resume\.profile|nextAvailable|openCodeAccounts|`worker\./, 'the short answer has no JSON fields: the skill reads its lines');
     // The account to start under is the one the first line names, with the conversation's mark beside it.
-    assert.match(flat, /Start the worker with the `CLAUDE_CONFIG_DIR=<dir>` the answer's first line names \(the default profile: nothing, or the `env -u CLAUDE_CONFIG_DIR` it names; without it the worker drains YOUR account\) and the answer's `workerEnvironment` \(`CHARNESS_CONVERSATION_ID=…`\) on the launch line\./);
+    assert.match(flat, /Start the worker with what the answer's first line names \(`env -u … CLAUDE_CONFIG_DIR=<dir>`; the default profile: its `env -u …` alone, or nothing\): without it the worker drains YOUR account or pays with an API key\. Never start `claude` on an account without its line: its sign-in could go to a gateway this machine sets; the user named an account the answer does not pick → tell them\. Put the answer's `workerEnvironment` \(`CHARNESS_CONVERSATION_ID=…`\) on the launch line too\./);
     assert.match(flat, /A `start it with: --settings …` line goes on the launch line as it is: without it a setting of this machine may replace the account's sign-in or send it elsewhere\. It covers the settings of YOUR folder: for a worker in another one, run `charness claude-profiles` there and launch from its answer\./);
     assert.match(flat, /Take it without asking: it follows the operator's \/limits auto-switch list — an API-credit account first, then the fewest places in use when a cap is set, then the soonest weekly reset, so what expires first is spent first\. Its pick is held for 3 minutes: launch from that answer\. Ask again at once only after a role the first line says cannot run here or a hand-over/);
     // The busy answers: workersBusy AHEAD of the OpenCode launch rule, accountsBusy ahead of the nothing-usable rule; one wording.
@@ -265,6 +265,8 @@ describe('agent-plugin', () => {
     for (const specific of ["claude --settings '…' auth status --text", 'The first `system`/`init` event must name the requested model', 'Never `--continue` or `--fork-session`', '`--resume "<uuid>"`']) {
       assert.ok(flat.includes(specific), `${specific} stays: it is about launching the CLI`);
     }
+    assert.doesNotMatch(flat, /ANTHROPIC_API_KEY/, 'the answer says when the key goes: a gateway\'s own one stays');
+    assert.ok(flat.includes('setsid nohup env <account> CHARNESS_CONVERSATION_ID="<mark>"') && flat.includes("`env <account> claude --settings '…' auth status --text`"), 'the launch and the check take the account\'s words from the answer');
     assert.doesNotMatch(flat, /nextAvailable|isStoppedByLimit|currentProfile|`recommended`|schedule_create/, 'the account rules live in the orchestration skill');
   });
 

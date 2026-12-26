@@ -14,11 +14,11 @@ wins on the launch, the account, detaching and the watch.
 ## Account, model, effort
 
 - The account is `charness-orchestration` § Accounts and usage limits: call `claude_profiles` first — never launch or resume a worker
-  without it — and start the worker with the `CLAUDE_CONFIG_DIR=<dir>` its first line names (the default profile: nothing, or the `env -u CLAUDE_CONFIG_DIR` it names)
-  and the answer's `workerEnvironment`; without it the worker drains YOUR account. A `start it with: --settings '…'` line → put
-  that flag on the launch line as it is, else a setting of the machine may replace the account's sign-in. Claude Code reads only the
-  LAST `--settings`: never add a second one.
-- Confirm the login under that directory, with the same flag: `env -u ANTHROPIC_API_KEY claude --settings '…' auth status --text`.
+  without it — and start the worker with what its first line names: that is `<account>` below, everything behind `env`
+  (`-u … CLAUDE_CONFIG_DIR=<dir>`; the default profile: its `-u …` alone, or nothing) — and the answer's `workerEnvironment`.
+  A `start it with: --settings '…'` line → put that flag on the launch line as it is, else a setting of the machine may replace the
+  account's sign-in. Claude Code reads only the LAST `--settings`: never add a second one.
+- Confirm the login under that directory, with the same flag: `env <account> claude --settings '…' auth status --text`.
 - The first `system`/`init` event must name the requested model; on a mismatch stop the worker and tell the user.
 
 ### Model and effort
@@ -46,7 +46,7 @@ effort (a change empties its prompt cache) — ask `claude_profiles` with that m
 2. Run it in the target checkout:
 
 ```bash
-setsid nohup env -u ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR="<dir>" CHARNESS_CONVERSATION_ID="<mark>" \
+setsid nohup env <account> CHARNESS_CONVERSATION_ID="<mark>" \
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 BASH_MAX_TIMEOUT_MS=7200000 \
   claude -p --session-id "<uuid>" --model "<model>" --effort "<effort>" \
   --settings '<json>' --dangerously-skip-permissions \
@@ -57,8 +57,8 @@ echo $! > "<run-dir>/pid"
 printf '%s\n' "<uuid>" > "<run-dir>/session"
 ```
 
-- For the default profile leave out `CLAUDE_CONFIG_DIR=…`, or put `-u CLAUDE_CONFIG_DIR` behind the first `env -u …` when the first
-  line says so; no `--settings` line in the answer → leave out the flag. `CHARNESS_CONVERSATION_ID` is the answer's `workerEnvironment`: it
+- `<account>` is unquoted, as the first line gives it; it names no variable → leave it out. No `--settings` line in the answer →
+  leave out the flag. `CHARNESS_CONVERSATION_ID` is the answer's `workerEnvironment`: it
   counts the worker as this conversation's (leave it out when the answer carries none).
 - `setsid nohup` detaches the worker from your process, so the bot stopping your idle process never ends it.
 - `--disallowedTools` takes several values, so an option must follow it, never the prompt.

@@ -136,6 +136,18 @@ describe('the short claude_profiles answer', () => {
     assert.match(second, /^start it with: --settings /);
   });
 
+  it('a key that must not pay for a worker is taken out in front of the account\'s folder', () => {
+    const [first] = formatClaudeProfilesAnswer({ ...createReport(), claudeUnsetEnv: ['ANTHROPIC_API_KEY'] }, null, nowMs).split('\n');
+    assert.match(first, /^recommended: console → env -u ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR=\/home\/user\/\.charness\/claude-profiles\/console \(/);
+  });
+
+  it('an account whose sign-in the asking agent\'s workers would not get says so, not «signed out»', () => {
+    const report = createReport();
+    const profiles = report.profiles.map((entry) => (entry.name === 'default' ? { ...entry, loggedIn: false, isEligible: false, isSignInOutOfReach: true as const } : entry));
+    const line = formatClaudeProfilesAnswer({ ...report, profiles }, null, nowMs).split('\n').find((text) => text.includes(' default')) ?? '';
+    assert.match(line, /^✗ default «Main»: signs in only through the machine's environment, which your workers do not get · /);
+  });
+
   it('a resume says so on its second line; a hand-over leads with the NEW worker\'s account, which gets the ✓', () => {
     const resumed = { ...createReport(), recommended: 'default', pickReason: 'warm' as const, resume: { verdict: 'resume' as const, profile: 'default', reason: 'warm' as const, pickReason: 'warm' as const } };
     const [first, second] = formatClaudeProfilesAnswer(resumed, 'default', nowMs).split('\n');

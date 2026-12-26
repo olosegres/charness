@@ -22,7 +22,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { buildConfigDirEnvPrefix } from '../adapters/claudeCliAdapter';
-import { buildClaudeAccountSettings, buildClaudeWorkerLaunch, findClaudeMachineSignIn, readClaudeSettingsAddress, readClaudeSettingsSources, type ClaudeSettingsSource } from '../utils/claudeAccountSettings';
+import { buildClaudeAccountSettings, buildClaudeWorkerLaunch, checkIsMainAccountOutOfReach, findClaudeMachineSignIn, readClaudeSettingsAddress, readClaudeSettingsSources, type ClaudeSettingsSource } from '../utils/claudeAccountSettings';
 import { buildClaudeApiKeyHelperCommand } from '../utils/claudeApiKeyHelper';
 import { prepareClaudeCompactHookFlags } from '../utils/claudeCompactHook';
 import { getClaudeAuthCommandEnvironment, writeClaudeProfileApiKey } from '../utils/claudeProfiles';
@@ -175,31 +175,53 @@ describe('a named account runs on its own sign-in: the settings files, outranked
 
 describe('a worker an agent starts itself: what it leaves out and the settings it gets', () => {
   /** A home folder of a throwaway user, where the main account and the project of the worker stand. */
-  function createHome(userSettings: SettingsText): { launch: (configDir: string | null, askerConfigDir: string | null) => ReturnType<typeof buildClaudeWorkerLaunch> } {
+  function createHome(userSettings: SettingsText) {
     const homeDir = fs.mkdtempSync(path.join(tempDir, 'home-'));
     fs.mkdirSync(path.join(homeDir, '.claude'));
     fs.writeFileSync(path.join(homeDir, '.claude', 'settings.json'), JSON.stringify(userSettings));
     return {
-      launch: (configDir, askerConfigDir) => buildClaudeWorkerLaunch({ configDir, askerConfigDir, workDir: null, environment: {} }, path.join(homeDir, '.claude')),
+      homeDir,
+      launch: (configDir: string | null, askerConfigDir: string | null, environment: Record<string, string> = {}) =>
+        buildClaudeWorkerLaunch({ configDir, askerConfigDir, workDir: null, environment }, path.join(homeDir, '.claude')),
     };
   }
 
   it('from an agent on an added account to the main one: its folder is taken out, and the main account\'s sign-in goes to Anthropic, for the gateway\'s token is gone from that environment', () => {
     const { launch } = createHome({ env: { ANTHROPIC_BASE_URL: foreignAddress } });
-    assert.deepEqual(launch(null, accountDir), { unsetEnv: ['CLAUDE_CONFIG_DIR'], settings: { env: { ANTHROPIC_BASE_URL: ownAddress } } });
+    assert.deepEqual(launch(null, accountDir), { unsetEnv: ['CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY'], settings: { env: { ANTHROPIC_BASE_URL: ownAddress } } });
     assert.deepEqual(createHome({}).launch(null, accountDir).settings, { env: { ANTHROPIC_BASE_URL: ownAddress } }, 'an address added later is read at once');
   });
 
   it('a main account that settings files sign in stays on that sign-in', () => {
-    for (const settings of [{ apiKeyHelper: 'echo made-up' }, { env: { ANTHROPIC_BASE_URL: foreignAddress, ANTHROPIC_AUTH_TOKEN: 'made-up' } }]) {
-      assert.deepEqual(createHome(settings).launch(null, accountDir), { unsetEnv: ['CLAUDE_CONFIG_DIR'], settings: null });
-    }
+    assert.deepEqual(createHome({ apiKeyHelper: 'echo made-up' }).launch(null, accountDir), { unsetEnv: ['CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY'], settings: null });
+    assert.deepEqual(createHome({ env: { ANTHROPIC_BASE_URL: foreignAddress, ANTHROPIC_AUTH_TOKEN: 'made-up' } }).launch(null, accountDir), { unsetEnv: ['CLAUDE_CONFIG_DIR'], settings: null });
   });
 
   it('from an agent on the main account to the main one: as the machine is set up; to an added account: its settings, whoever asks', () => {
     const { launch } = createHome({});
-    assert.deepEqual(launch(null, null), { unsetEnv: [], settings: null });
-    for (const askerConfigDir of [null, accountDir]) assert.deepEqual(launch(accountDir, askerConfigDir), { unsetEnv: [], settings: { env: { ANTHROPIC_BASE_URL: ownAddress } } });
+    assert.deepEqual(launch(null, null), { unsetEnv: ['ANTHROPIC_API_KEY'], settings: null });
+    for (const askerConfigDir of [null, accountDir]) assert.deepEqual(launch(accountDir, askerConfigDir), { unsetEnv: ['ANTHROPIC_API_KEY'], settings: { env: { ANTHROPIC_BASE_URL: ownAddress } } });
+  });
+
+  it('a gateway\'s own key stays for a worker on the main account; a key of Anthropic\'s own, or one with no gateway beside it, never pays for a worker', () => {
+    const inSettings = createHome({ env: { ANTHROPIC_BASE_URL: foreignAddress } }).launch;
+    const inEnvironment = (key: string) => createHome({}).launch(null, null, { ANTHROPIC_BASE_URL: foreignAddress, ANTHROPIC_API_KEY: key });
+    assert.deepEqual(inSettings(null, null, { ANTHROPIC_API_KEY: 'made-up' }).unsetEnv, []);
+    assert.deepEqual(inEnvironment('made-up').unsetEnv, []);
+    assert.deepEqual(inSettings(null, null, { ANTHROPIC_API_KEY: 'sk-ant-made-up' }).unsetEnv, ['ANTHROPIC_API_KEY']);
+    assert.deepEqual(inEnvironment('sk-ant-made-up').unsetEnv, ['ANTHROPIC_API_KEY']);
+    assert.deepEqual(createHome({}).launch(null, null, { ANTHROPIC_API_KEY: 'made-up' }).unsetEnv, ['ANTHROPIC_API_KEY']);
+    assert.deepEqual(inSettings(accountDir, null, { ANTHROPIC_API_KEY: 'made-up' }).unsetEnv, ['ANTHROPIC_API_KEY'], 'an added account pays with its own sign-in alone');
+  });
+
+  it('the main account is out of reach of an agent on an added one when it holds no sign-in of its own and no settings file gives it one', { skip: process.platform === 'darwin' }, () => {
+    const checkIsOutOfReach = (homeDir: string, askerConfigDir: string | null) => checkIsMainAccountOutOfReach({ askerConfigDir, workDir: null }, homeDir);
+    const { homeDir } = createHome({ env: { ANTHROPIC_BASE_URL: foreignAddress } });
+    assert.equal(checkIsOutOfReach(homeDir, accountDir), true, 'the machine\'s environment alone signs it in, and that agent\'s processes do not have it');
+    assert.equal(checkIsOutOfReach(homeDir, null), false, 'an agent on the main account has it');
+    assert.equal(checkIsOutOfReach(createHome({ apiKeyHelper: 'echo made-up' }).homeDir, accountDir), false);
+    fs.writeFileSync(path.join(homeDir, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'made-up' } }));
+    assert.equal(checkIsOutOfReach(homeDir, accountDir), false);
   });
 });
 

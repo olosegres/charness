@@ -104,9 +104,14 @@ cloud providers (`CLAUDE_CODE_USE_BEDROCK`, `…_VERTEX`, `…_FOUNDRY` and the 
   stands in the environment of its commands. A program of your project that takes its own `ANTHROPIC_BASE_URL` from a `.env` file
   usually does not override a variable that is set already, so it would send its key to Anthropic. Name the address in the command
   itself (`ANTHROPIC_BASE_URL=… npm test`), or run that topic on the main account.
+- **A `claude` that an agent or its script starts on an added account by itself**, without what `claude_profiles` or
+  `charness claude-profiles` names for that launch, is not covered: an `ANTHROPIC_BASE_URL` in a settings file is in force
+  there, and the account's sign-in goes to that address.
 - **The main account (`~/.claude`)** keeps them, so Claude Code goes through your gateway as you set it up, with the
   gateway's `ANTHROPIC_API_KEY` that stands beside its address too (never a key of Anthropic's own, `sk-ant-…`). `/accounts`, `/status` and the answer to picking the account
-  say which setting is used instead of its sign-in, and the file it stands in.
+  say which setting is used instead of its sign-in, and the file it stands in. Keep a gateway's address and its token in one place:
+  with the token in `settings.json` and the address only in the environment, a worker that an agent on an added account starts on the
+  main one gets the token without the address, sends it to Anthropic and fails.
 - **An organization's managed settings** win over everything the bot can pass, for an added account too. The same three places
   say so.
 

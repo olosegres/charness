@@ -9,6 +9,7 @@
  */
 
 import type { ClaudeProfileRecord } from '../state';
+import { checkIsMainAccountOutOfReach } from './claudeAccountSettings';
 import { checkIsClaudeProfileKnownUnusable, getClaudeProfileSignedIn, type ClaudeAuthRefusal } from './claudeAuthRefusal';
 import { resolveClaudeProfileDir } from './claudeProfiles';
 import { resolveClaudeProfileLabel } from './claudeProfileLabels';
@@ -71,6 +72,15 @@ export function buildClaudeProfileUsageViews(input: {
     .filter(([name]) => name !== 'default')
     .sort(([, a], [, b]) => a.createdAt.localeCompare(b.createdAt));
   return [...(isDefaultRemoved ? [] : [toView('default', input.records.default)]), ...added.map(([name, record]) => toView(name, record))];
+}
+
+/**
+ * @description The views an agent's ask is ranked on: the main account counts as signed out when the agent's workers would find no sign-in
+ * there ({@link checkIsMainAccountOutOfReach}). `asker` is the folder of the named account the agent runs on and the one it works in.
+ */
+export function getClaudeViewsForAsker(views: readonly ClaudeProfileUsageView[], asker: { askerConfigDir: string | null; workDir: string | null }): readonly ClaudeProfileUsageView[] {
+  if (!checkIsMainAccountOutOfReach(asker)) return views;
+  return views.map((view) => (view.configDir === null && view.loggedIn !== false ? { ...view, loggedIn: false, isSignInOutOfReach: true } : view));
 }
 
 /**

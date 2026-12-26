@@ -14,16 +14,19 @@
  */
 
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { isInside } from '../runnerUtility/homeFolders';
 import { checkIsRecord } from './checkIsRecord';
 import { buildClaudeApiKeyHelperSettings, claudeSettingsFlag } from './claudeApiKeyHelper';
+import { readClaudeLoginStamp } from './claudeAuthRefusal';
 import { getClaudeLocalSettingsRoot, getClaudeManagedSettingsDir, getClaudeSettingsFilePaths, getLocalSettingsRootProbe } from './claudeAutoCompactWindow';
 import { checkHasClaudeProfileApiKey, claudeConfigDirVariableName, getClaudeAuthCommandEnvironment, resolveHomeClaudeDir } from './claudeProfiles';
 import {
   checkIsClaudeSettingSet,
   checkIsClaudeThroughGateway,
   checkIsForeignClaudeAddress,
+  checkIsMeteredKeyLeftOut,
   claudeApiKeyHelperName,
   claudeBaseUrlVariableName,
   claudeGatewayModelNames,
@@ -31,6 +34,7 @@ import {
   claudeOwnAddress,
   findClaudeSignInOverride,
   getMainAccountEnvironment,
+  meteredKeyVariableName,
   type ClaudeSettingValues,
 } from './claudeSignInEnvironment';
 
@@ -176,6 +180,9 @@ export function findClaudeMachineSignIn(input: { configDir: string | null; sourc
  * the named account the agent itself runs on (`null`: the main one, or not on Claude), `workDir` its folder (`null`: not known),
  * `environment` what the worker inherits.
  *
+ * The metered key is named whenever it must not pay for the worker, also when `environment` holds none: the agent may have one the bot
+ * does not see. It stays for a main account that goes to the gateway the key belongs to ({@link checkIsMeteredKeyLeftOut}).
+ *
  * The main account from an agent on the main one: as the machine is set up. From an agent on a named account the worker inherits that
  * account's folder, which is taken out, and an environment without a gateway's token: the main account's own sign-in is used, and it goes
  * to Anthropic. Settings files that sign the main account in themselves stay in force.
@@ -187,11 +194,27 @@ export function buildClaudeWorkerLaunch(
   { configDir, askerConfigDir, workDir, environment }: { configDir: string | null; askerConfigDir: string | null; workDir: string | null; environment: ClaudeSettingValues },
   homeClaudeDir: string = resolveHomeClaudeDir(),
 ): ClaudeWorkerLaunch {
-  if (configDir === null && askerConfigDir === null) return { unsetEnv: [], settings: null };
   const sources = readClaudeSettingsSources({ userConfigDir: configDir ?? homeClaudeDir, workDir });
-  const unsetEnv = configDir === null ? [claudeConfigDirVariableName] : [];
-  if (configDir === null && findClaudeSignInOverride(mergeSettingValues(sources)) !== null) return { unsetEnv, settings: null };
-  return { unsetEnv, settings: buildClaudeAccountSettings({ configDir, sources, environment, isEnvironmentInherited: true }) };
+  const isAsMachineIsSetUp = configDir === null && (askerConfigDir === null || findClaudeSignInOverride(mergeSettingValues(sources)) !== null);
+  const isKeyLeftOut = !isAsMachineIsSetUp || checkIsMeteredKeyLeftOut(environment, readClaudeSettingsAddress(sources));
+  return {
+    unsetEnv: [
+      ...(configDir === null && askerConfigDir !== null ? [claudeConfigDirVariableName] : []),
+      ...(isKeyLeftOut ? [meteredKeyVariableName] : []),
+    ],
+    settings: isAsMachineIsSetUp ? null : buildClaudeAccountSettings({ configDir, sources, environment, isEnvironmentInherited: true }),
+  };
+}
+
+/**
+ * @description Whether a worker started on the main account by an agent on the named one in `askerConfigDir` (`null`: on the main one, or
+ * not on Claude) would find no sign-in: the main account holds none of its own and no settings file gives it one. The environment's, which
+ * signs in the main account's own sessions, is not in that agent's processes. macOS keeps a sign-in in the Keychain, where it is not seen
+ * from here: never said there.
+ */
+export function checkIsMainAccountOutOfReach({ askerConfigDir, workDir }: { askerConfigDir: string | null; workDir: string | null }, homeDir: string = os.homedir()): boolean {
+  if (askerConfigDir === null || process.platform === 'darwin' || readClaudeLoginStamp(null, homeDir) !== null) return false;
+  return findClaudeSignInOverride(mergeSettingValues(readClaudeSettingsSources({ userConfigDir: resolveHomeClaudeDir(homeDir), workDir }))) === null;
 }
 
 /**

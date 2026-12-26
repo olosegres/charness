@@ -28,7 +28,7 @@ const claudeCloudSwitchNames = [
 ] as const;
 
 /** The metered key: the one variable the main account may lose too. */
-const meteredKeyVariableName = 'ANTHROPIC_API_KEY';
+export const meteredKeyVariableName = 'ANTHROPIC_API_KEY';
 
 /** What every key of Anthropic's own begins with: beside a proxy's address it still pays by the request. */
 const ownKeyPrefix = 'sk-ant-';
@@ -134,13 +134,20 @@ export function checkIsForeignClaudeAddress(address: string | null | undefined):
 }
 
 /**
- * @description `environment` without the metered key the main account must not pay with. `settingsAddress` is the `ANTHROPIC_BASE_URL` of
- * Claude Code's settings files (`null`: none sets it), which outranks the environment's.
+ * @description Whether the main account starts without the metered key of `environment`: a key of Anthropic's own, or no foreign address the
+ * key could belong to. `settingsAddress` is the `ANTHROPIC_BASE_URL` of Claude Code's settings files (`null`: none sets it), which
+ * outranks the environment's.
  */
+export function checkIsMeteredKeyLeftOut(environment: ClaudeSettingValues, settingsAddress: string | null): boolean {
+  if ((environment[meteredKeyVariableName] ?? '').startsWith(ownKeyPrefix)) return true;
+  return !checkIsForeignClaudeAddress(settingsAddress ?? environment[claudeBaseUrlVariableName]);
+}
+
+/** @description `environment` without the metered key the main account must not pay with ({@link checkIsMeteredKeyLeftOut}). */
 export function getMainAccountEnvironment(environment: ClaudeSettingValues, settingsAddress: string | null): Record<string, string | undefined> {
-  const { [meteredKeyVariableName]: meteredKey, ...rest } = environment;
-  if (meteredKey === undefined || meteredKey.startsWith(ownKeyPrefix)) return rest;
-  return checkIsForeignClaudeAddress(settingsAddress ?? environment[claudeBaseUrlVariableName]) ? { ...rest, [meteredKeyVariableName]: meteredKey } : rest;
+  if (!checkIsMeteredKeyLeftOut(environment, settingsAddress)) return { ...environment };
+  const { [meteredKeyVariableName]: _meteredKey, ...rest } = environment;
+  return rest;
 }
 
 /**

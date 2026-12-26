@@ -63,7 +63,7 @@ import { composeClaudeProfilesAnswer, getClaudeProfilesAskKind, getClaudeProfile
 import { formatUsd } from '../utils/claudeApiSpend';
 import { readClaudeApiCreditAnchors } from '../utils/claudeApiCredit';
 import { claudeAuthRefusalWords } from '../utils/claudeAuthRefusal';
-import { buildClaudeProfilesCreditReport, buildClaudeProfileUsageViews } from '../utils/claudeProfileUsageViews';
+import { buildClaudeProfilesCreditReport, buildClaudeProfileUsageViews, getClaudeViewsForAsker } from '../utils/claudeProfileUsageViews';
 import { describeOpenCodeSubscription, formatClaudeLaunchLines, formatClaudeUsageWindows, getRecommendedClaudeConfigDir } from '../utils/claudeProfilesAnswer';
 import { buildClaudeWorkerLaunch } from '../utils/claudeAccountSettings';
 import { createWorkerRolesSettingsReader, getInstanceSettingsPath, readOpenCodeWorkerRoot } from '../instanceSettings';
@@ -79,6 +79,7 @@ import {
 import {
   claudeChainExclusionWords,
   describeClaudeChainExclusions,
+  claudeSignInOutOfReachWords,
   describeClaudeLaunchOutcome,
   describeClaudeResumeHandOver,
   getClaudeProfileRecordsFromState,
@@ -230,7 +231,7 @@ export function formatClaudeProfileCliLine(entry: ClaudeProfileReportEntry, nowM
   const account = entry.authRefusal !== null
     ? `sign-in refused at ${entry.authRefusal.at}: ${claudeAuthRefusalWords[entry.authRefusal.reason]}`
     : entry.loggedIn === false
-    ? 'not signed in'
+    ? entry.isSignInOutOfReach ? claudeSignInOutOfReachWords : 'not signed in'
     : isApi
       ? `${entry.email ?? 'API key'} API billing (pay per use; offered to agents only when the /limits list holds it)`
       : entry.loggedIn === null && entry.email === null
@@ -309,7 +310,11 @@ export async function runClaudeProfilesCli(
   const askKind = getClaudeProfilesAskKind(workerRoles, args.role, args.model);
   const pickModel = getWorkerRolePickModel(workerRoles, args.role, askKind.openCodeModel === null ? args.model : null);
   const load = readCliAccountLoad(dataDir, nowMs, { resumeSessionId: args.resumeSessionId, isOpenCodeAsk: askKind.isOpenCodeAsk }, (line) => stderr(`${line}\n`));
-  const accountReport = buildClaudeProfilesCreditReport(buildClaudeProfileUsageViews({ dataDir, records, creditAnchors: readClaudeApiCreditAnchors(dataDir) }), pickModel, nowMs, {
+  const views = buildClaudeProfileUsageViews({ dataDir, records, creditAnchors: readClaudeApiCreditAnchors(dataDir) });
+  const callerConfigDir = callerEnvironment.CLAUDE_CONFIG_DIR ?? null;
+  const caller = views.find(({ configDir }) => configDir !== null && checkIsSameClaudeConfigDir(configDir, callerConfigDir));
+  const callerPlace = { askerConfigDir: caller?.configDir ?? null, workDir: process.cwd() };
+  const accountReport = buildClaudeProfilesCreditReport(getClaudeViewsForAsker(views, callerPlace), pickModel, nowMs, {
     ...getClaudeResumeInputs(args, askKind),
     chainScope: getClaudeLaunchChainScope(normaliseFallbackChain(stateFile.fallbackChain)),
     places: load.places,
@@ -325,16 +330,13 @@ export async function runClaudeProfilesCli(
   }
   // No OpenCode catalog here (no connection): an OpenCode role is never called unavailable by the CLI.
   const worker = buildWorkerRoleReportForQuery(workerRoles, args.role, accountReport.profiles, null);
-  const callerConfigDir = callerEnvironment.CLAUDE_CONFIG_DIR ?? null;
-  const caller = accountReport.profiles.find(({ configDir }) => configDir !== null && checkIsSameClaudeConfigDir(configDir, callerConfigDir));
   const report = composeClaudeProfilesAnswer(accountReport, {
     ...askAnswer,
     worker,
     openCodeAccounts: readOpenCodeWorkerAccounts(dataDir, stateFile),
     claudeLaunch: buildClaudeWorkerLaunch({
       configDir: getRecommendedClaudeConfigDir(accountReport),
-      askerConfigDir: caller?.configDir ?? null,
-      workDir: process.cwd(),
+      ...callerPlace,
       environment: callerEnvironment,
     }),
   });

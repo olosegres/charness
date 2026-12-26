@@ -699,6 +699,7 @@ import {
   buildClaudeProfilesCreditReport,
   buildClaudeProfileUsageView,
   buildClaudeProfileUsageViews,
+  getClaudeViewsForAsker,
   listExpiredApiProfileNames,
   pickClaudeProfileInstead,
   planClaudeAuthRefusalMove,
@@ -13535,8 +13536,13 @@ async function listClaudeProfilesForAgent(query: ClaudeProfilesQuery): Promise<C
   if (query.askerThreadKey === null) console.log('[account-load] claude_profiles asked from a folder of several topics without threadKey: no mark, no cap');
   const asker = getClaudeProfilesAsker({ askerThreadKey: query.askerThreadKey, resumeSessionId: query.resumeSessionId, runningTurns: listRunningClaudeTurns() });
   const load = getClaudeProfilesAskLoad({ settings: accountLoad.getSettings(), occupancy: accountLoad.count(asker.exclusions), mark: asker.mark, isOpenCodeAsk: askKind.isOpenCodeAsk });
+  const askerKey = query.askerThreadKey === null ? null : keyFromString(query.askerThreadKey);
+  const askerPlace = {
+    askerConfigDir: getRunningClaudeConfigDir(askerKey),
+    workDir: (askerKey === null ? null : getBoundWorkDir(askerKey)) ?? query.askerDirectory,
+  };
   const report = buildClaudeProfilesCreditReport(
-    getClaudeProfileUsageViews(),
+    getClaudeViewsForAsker(getClaudeProfileUsageViews(), askerPlace),
     getWorkerRolePickModel(workerRoles, query.role, askKind.openCodeModel === null ? query.model : null),
     Date.now(),
     {
@@ -13556,11 +13562,9 @@ async function listClaudeProfilesForAgent(query: ClaudeProfilesQuery): Promise<C
   const accountsCatalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
   // The worker inherits the asking agent's environment: a Claude agent's is the tmux server's, an OpenCode one's the bot's own.
   const agentEnvironment = await readAgentLaunchEnvironment();
-  const askerKey = query.askerThreadKey === null ? null : keyFromString(query.askerThreadKey);
   const claudeLaunch = buildClaudeWorkerLaunch({
     configDir: getRecommendedClaudeConfigDir(report),
-    askerConfigDir: getRunningClaudeConfigDir(askerKey),
-    workDir: (askerKey === null ? null : getBoundWorkDir(askerKey)) ?? query.askerDirectory,
+    ...askerPlace,
     environment: { ...process.env, ...agentEnvironment },
   });
   const answer = composeClaudeProfilesAnswer(report, {

@@ -141,6 +141,9 @@ describe('runClaudeProfilesCli', () => {
     const stateFile = path.join(dataDir, 'state.json');
     fs.writeFileSync(stateFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(stateFile, 'utf8')), fallbackChain: [] }));
     const previousDir = process.env.CLAUDE_CONFIG_DIR;
+    const previousHome = process.env.HOME;
+    const homeDir = path.join(dataDir, 'home');
+    process.env.HOME = homeDir;
     const run = async (argv: string[], configDir: string | undefined) => {
       if (configDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
       else process.env.CLAUDE_CONFIG_DIR = configDir;
@@ -151,18 +154,28 @@ describe('runClaudeProfilesCli', () => {
     };
     try {
       const addedDir = path.join(dataDir, 'claude-profiles', 'work');
+      if (process.platform !== 'darwin') {
+        const withoutSignIn = await run([], addedDir);
+        assert.match(withoutSignIn.out, /^✗ default .*signs in only through the machine's environment, which your workers do not get/m);
+        assert.doesNotMatch(withoutSignIn.out, /^recommended.*: default/m);
+        assert.equal((await run(['--best'], undefined)).out, '\n', 'an agent on the main account is given it');
+      }
+      fs.mkdirSync(path.join(homeDir, '.claude'), { recursive: true });
+      fs.writeFileSync(path.join(homeDir, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'made-up' } }));
       const fromAdded = await run(['--best'], addedDir);
       assert.equal(fromAdded.out, '\n', 'the main account');
-      assert.match(fromAdded.errors, /^start it with: env -u CLAUDE_CONFIG_DIR$/m);
-      assert.match((await run([], addedDir)).out, /^start it with: env -u CLAUDE_CONFIG_DIR$/m);
-      assert.deepEqual((JSON.parse((await run(['--json'], addedDir)).out) as { claudeUnsetEnv?: string[] }).claudeUnsetEnv, ['CLAUDE_CONFIG_DIR']);
+      assert.match(fromAdded.errors, /^start it with: env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_API_KEY$/m);
+      assert.match((await run([], addedDir)).out, /^start it with: env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_API_KEY$/m);
+      assert.deepEqual((JSON.parse((await run(['--json'], addedDir)).out) as { claudeUnsetEnv?: string[] }).claudeUnsetEnv, ['CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY']);
       const handOver = await run(['--best', '--last-run-ended-at', new Date(Date.now() - 2 * hourMs).toISOString(), '--current', 'work'], addedDir);
       assert.match(handOver.errors, /hand over: /);
       assert.doesNotMatch(handOver.errors, /start it with/, 'nothing is launched off a hand-over');
-      assert.doesNotMatch((await run(['--best'], undefined)).errors, /start it with/, 'asked from the main account');
+      assert.match((await run(['--best'], undefined)).errors, /^start it with: env -u ANTHROPIC_API_KEY$/m, 'asked from the main account');
     } finally {
       if (previousDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
       else process.env.CLAUDE_CONFIG_DIR = previousDir;
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
     }
   });
 
@@ -347,7 +360,7 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
     fs.rmSync(path.join(dataDir, 'account-load.json'));
     const missing = await runProfiles(['--best']);
     assert.equal(missing.status, 0);
-    assert.equal(missing.stderr, 'no occupancy snapshot of the bot (account-load.json): ranked by limits only, no places or worker caps\n');
+    assert.equal(missing.stderr, 'no occupancy snapshot of the bot (account-load.json): ranked by limits only, no places or worker caps\nstart it with: env -u ANTHROPIC_API_KEY\n');
     writeFreshAccountLoadSnapshot(dataDir, { at: new Date(Date.now() - 61_000).toISOString(), maxPerAccount: 1, turns: [{ account: 'default' }, { account: 'work' }] });
     const stale = await runProfiles(['--best']);
     assert.equal(stale.status, 0, 'a stopped bot\'s places are not used');
@@ -444,7 +457,7 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
     const warm = await runProfiles(['--best', '--current', 'work', '--last-run-ended-at', justNow]);
     assert.equal(warm.status, 0, warm.stderr);
     assert.equal(warm.stdout, `${workDir}\n`, 'warm: the five-hour ceiling does not apply to the session already on «work»');
-    assert.match(warm.stderr, /^start it with: --settings '[^\n]+'\n\([^\n]+\)\n$/, 'a resume adds only what keeps it on the account\'s own sign-in');
+    assert.match(warm.stderr, /^start it with: env -u ANTHROPIC_API_KEY\nstart it with: --settings '[^\n]+'\n\([^\n]+\)\n$/, 'a resume adds only what keeps it on the account\'s own sign-in');
     // The same worker with no last-run time is cold: the soonest-reset rule names «default» for a NEW worker, so its work is handed over —
     // and `--best` says so with an exit code of its own, which `$(…)` under `set -e` cannot miss.
     const cold = await runProfiles(['--best', '--current', 'work']);
@@ -596,12 +609,12 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
     assert.ok(heading > 0, human.stdout);
     assert.match(lines[heading - 1], /^[✓•✗] work /, 'after the Claude accounts');
     assert.match(lines.at(-1) ?? '', /^recommended for any model: /, 'the verdict stays the last line');
-    assert.deepEqual(lines.slice(heading + 1, -1).map((line) => line.replace(/XDG_DATA_HOME=\S+/, 'XDG_DATA_HOME=…')), [
+    assert.deepEqual(lines.slice(heading + 1, -2).map((line) => line.replace(/XDG_DATA_HOME=\S+/, 'XDG_DATA_HOME=…')), [
       '• default/openai «openai»  XDG_DATA_HOME=…  ChatGPT subscription  5h — · week 40% 🔄 in 1d 6h  unset OPENAI_API_KEY OPENCODE_AUTH_CONTENT OPENCODE_DB',
       '• default/openrouter «Router»  XDG_DATA_HOME=…  API key (pay per use)  unset OPENROUTER_API_KEY OPENCODE_AUTH_CONTENT OPENCODE_DB',
       '• team/openrouter «Team»  XDG_DATA_HOME=…  API key (pay per use)  unset OPENROUTER_API_KEY OPENCODE_AUTH_CONTENT OPENCODE_DB',
     ]);
-    assert.ok(lines.at(-2)?.includes(`XDG_DATA_HOME=${teamHome}`), 'a named login runs under its own folder');
+    assert.ok(lines.at(-3)?.includes(`XDG_DATA_HOME=${teamHome}`), 'a named login runs under its own folder');
     assert.doesNotMatch(human.stdout, /secret/, 'no key is printed');
 
     const json = await runProfiles(['--json']);

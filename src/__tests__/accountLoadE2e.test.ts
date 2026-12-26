@@ -227,7 +227,9 @@ describe('Places per account and workers per conversation end to end: built char
     const persisted = readPersistedState(getLayout());
     assert.equal(persisted.claudeProfileOverrides?.[conversationKey], secondAccount, 'moved off the full default account before its start');
     assert.equal(persisted.claudeProfileOverrideSources?.[conversationKey], 'spread', 'as the bot\'s own move');
-    assert.match(getLastProfilesOutcome(spreadIssueKey), new RegExp(`^recommended: ${secondAccount} → CLAUDE_CONFIG_DIR=`), 'its own running turn is left out of its ask');
+    assert.match(getLastProfilesOutcome(spreadIssueKey), new RegExp(`^recommended: ${secondAccount} → env -u ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR=`), 'its own running turn is left out of its ask');
+    // This home holds no sign-in of the main account, so a worker of this agent would find none there.
+    assert.match(getLastProfilesOutcome(spreadIssueKey), /\n✗ default[^\n]*: signs in only through the machine's environment, which your workers do not get/);
 
     await commentAndHandOver(spreadIssueKey, `Start one worker ${fakeClaudeWorkerToken(workerSeconds)}`);
     const worker = readClaudeWorkers().find((record) => record.mark === getConversationMark(conversationKey));

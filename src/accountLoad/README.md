@@ -139,9 +139,12 @@ listed worker carries that id (in its account's places: while none runs on the s
 
 **One ask** (`claudeProfilesAsk.ts`, pure, wired by `bot.ts` `listClaudeProfilesForAgent` and shared with the CLI): its kind (an
 OpenCode ask, below), its asker (the mark; its own running turn), the load it ranks with, what the answer carries (`workerEnvironment`;
-`claudeAccountSettings`, the `--settings` that keep a worker on the account's own sign-in, and `claudeUnsetEnv`, the asking agent's own
-`CLAUDE_CONFIG_DIR` when the main account is picked for a worker of an added one, `utils/claudeAccountSettings.ts`; at
+`claudeAccountSettings`, the `--settings` that keep a worker on the account's own sign-in, and `claudeUnsetEnv`, the metered
+`ANTHROPIC_API_KEY` unless it is the key of the gateway the main account goes to, and the asking agent's own `CLAUDE_CONFIG_DIR` when the
+main account is picked for a worker of an added one, `utils/claudeAccountSettings.ts`; at
 the workers cap no `worker` and no OpenCode accounts) and the place it holds (`planClaudeProfilesReservation`, the rules above).
+The main account counts as signed out for an agent on an added one whose workers would find no sign-in there
+(`getClaudeViewsForAsker`: only the machine's environment signs it in).
 
 **One ask's exclusions**: the worker it resumes (`resumeSessionId` / `--resume-session`, any non-empty id, never UUID-checked) and a
 reservation that replaces it; the MCP asker's OWN running turn on its account (it ends right after the launch). At most one place over
