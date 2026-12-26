@@ -13,6 +13,8 @@ No second harness: a piece of work that needs more extends this one.
 - A test of the plugin loads it by path (`plugins`) and answers its own model calls (`startScriptedModel({ respond })`).
 - A test of anything that runs Claude Code inside OpenCode (`claude-agent`) passes `createFakeClaude(dir).environment`, calls
   `connectFakeClaude`, and reads what the stand-in was sent; nothing reaches Anthropic.
+- A test of the bot's own Claude accounts imports `fakeClaude/useAsClaude` first, makes each account's folder one of the stand-in's
+  (`setFakeClaudeAccount`: ready, signed out, limit used up) and changes it while the conversation runs.
 - The server does not start, or dies in the middle of a test: the start rejects, or the wait for an event fails, at once and with
   the reason; no process and no store is left, also when the test run itself is killed.
 - `CHARNESS_OPENCODE2_BIN` unset: the file fails with a message naming the variable; on CI (`CI` set) it is skipped.
@@ -31,7 +33,9 @@ No second harness: a piece of work that needs more extends this one.
 - `eventStream.ts` — one `GET /api/event` subscription: parsed events in order, `waitFor(predicate)`, `ofSession(id)` (routing by
   `data.sessionID`, `data.form.sessionID` for forms), `toJsonl()` for fixtures. A stream that ends (server gone, malformed
   frame, closed) fails every wait at once with the reason; a predicate that throws fails only its own wait.
-- `fakeClaude/claude`, `fakeClaudeSetup.ts` — the stand-in for Claude Code (the Agent SDK's stream-json protocol) and its setup.
+- `fakeClaude/claude`, `fakeClaudeSetup.ts` — the stand-in for Claude Code (the Agent SDK's stream-json protocol) and its setup: a turn,
+  a summary, a call of a tool of OpenCode's (a message ending in `CALL <tool> <JSON>`), a refused turn; `readStarts` and
+  `readSentMessages` tell how each process was started and what it was sent. `fakeClaude/useAsClaude.ts` puts it in place of `claude`.
 - `scriptedModel.test.ts` — the scripted model alone; part of `test:unit`, no pinned binary needed.
 - `httpRequest.ts` — the one way requests go out: once, on a connection of their own (no pooled sockets, no retries).
 - `server.ts` — `startOpenCodeV2Server`: `opencode serve` on `127.0.0.1` with a free port and a random password (Basic
@@ -65,6 +69,8 @@ No second harness: a piece of work that needs more extends this one.
 - Every server of the pinned binary runs with `offlineEnvironment` (`binary.ts`), one a test starts by itself too: the binary has
   remote models of its own (`opencode/…`) that need no sign-in, and a session that lands on one sends it the prompt and the
   project's files (it happened on a loaded machine, 2026-12-25).
+- The bot reads where `claude` is as its modules load: a `CLAUDE_BIN` set later starts the machine's own Claude Code (it happened,
+  2026-12-26). `fakeClaude/useAsClaude` is the first import, and the test checks `getClaudeBinary()` before it starts anything.
 - Assert on captured requests and real events, never on what the script answered.
 - Queue no reply for a turn the test stops: the next turn takes what is left in the queue.
 - One scripted model over several servers keeps every server's requests: read them from the test's own first one.

@@ -10,25 +10,58 @@ import * as path from 'node:path';
 import { claudeAgentProviderId } from '../../opencodePlugin/claudeAgentProvider';
 import { getLocationQuery, type OpenCodeV2Server } from './server';
 
+export const fakeClaudePath = path.join(__dirname, 'fakeClaude', 'claude');
 const signInRetryMs = 200;
 const signInTimeoutMs = 30_000;
 const modelsTimeoutMs = 60_000;
+
+/** What the stand-in was sent, and in the name of which Claude folder. */
+export interface FakeClaudeMessage {
+  texts: string[];
+  configDir: string;
+  /** Whether it belongs to a conversation Claude Code keeps; a title or a summary does not. */
+  isKept: boolean;
+}
+
+/** How a process of the stand-in was started. */
+export interface FakeClaudeStart {
+  configDir: string;
+  args: string[];
+  /** The conversation it goes on with. */
+  resumedId: string | null;
+  variables: Record<string, string>;
+}
 
 export interface FakeClaude {
   /** To merge into the server's `environment`. */
   environment: Record<string, string>;
   /** The texts of every user message the stand-in was sent, one entry per message, oldest first. */
   readMessages(): string[][];
+  readSentMessages(): FakeClaudeMessage[];
+  readStarts(): FakeClaudeStart[];
 }
+
+/** A Claude account of the stand-in's, as its folder says it. */
+export type FakeClaudeAccount = { state: 'ready' } | { state: 'signedOut' } | { state: 'limit'; resetsAt: number };
+
+/** @description Makes `configDir` a Claude account of the stand-in's, or changes it: a living process takes it at its next turn. */
+export function setFakeClaudeAccount(configDir: string, account: FakeClaudeAccount): void {
+  fs.writeFileSync(path.join(configDir, 'fake-claude.json'), JSON.stringify(account));
+}
+
+type LogEntry = FakeClaudeMessage | { start: FakeClaudeStart };
 
 /** @description The stand-in logging into `directory`, which must exist. */
 export function createFakeClaude(directory: string): FakeClaude {
   const logFile = path.join(directory, 'fake-claude.jsonl');
-  fs.writeFileSync(logFile, '');
+  fs.writeFileSync(logFile, '', { mode: 0o600 });
+  const readLog = () => fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((line): LogEntry => JSON.parse(line));
+  const readSentMessages = () => readLog().flatMap((entry) => ('texts' in entry ? [entry] : []));
   return {
-    environment: { OPENCODE_CLAUDE_PATH: path.join(__dirname, 'fakeClaude', 'claude'), FAKE_CLAUDE_LOG: logFile },
-    readMessages: () => fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean)
-      .map((line) => (JSON.parse(line) as { texts: string[] }).texts),
+    environment: { OPENCODE_CLAUDE_PATH: fakeClaudePath, FAKE_CLAUDE_LOG: logFile },
+    readMessages: () => readSentMessages().map((message) => message.texts),
+    readSentMessages,
+    readStarts: () => readLog().flatMap((entry) => ('start' in entry ? [entry.start] : [])),
   };
 }
 

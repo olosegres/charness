@@ -1,9 +1,15 @@
 #!/usr/bin/env node
 // A stand-in for Claude Code, for OpenCode 2's `claude-agent` provider (`OPENCODE_CLAUDE_PATH`): it speaks the Agent SDK's
-// stream-json protocol, writes what it is sent to FAKE_CLAUDE_LOG (one JSON object a line) and contacts nothing. A summary
-// prompt is answered with a summary OpenCode accepts, everything else with one fixed line.
+// stream-json protocol, writes how it was started and what it is sent to FAKE_CLAUDE_LOG (one JSON object a line) and contacts
+// nothing. A summary prompt is answered with a summary OpenCode accepts, a message ending in «CALL <tool> <JSON>» with a call of that
+// tool of OpenCode's and what it returned, everything else with one fixed line.
+//
+// A Claude folder is an account when it holds `fake-claude.json`, `{"state": "ready" | "signedOut" | "limit", "resetsAt": <epoch s>}`:
+// read at every turn, so an account changes under a living process as a real one does. Only there are conversations kept.
 'use strict';
 const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const readline = require('node:readline');
 const { randomUUID } = require('node:crypto');
 
@@ -16,50 +22,136 @@ if (args.includes('--version')) {
 
 const log = (entry) => fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify(entry)}\n`);
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
-const getFlagValue = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
-const sessionId = getFlagValue('--session-id') ?? getFlagValue('--resume') ?? '00000000-0000-4000-8000-000000000000';
+const getFlagValue = (flag) => {
+  const joined = args.find((argument) => argument.startsWith(`${flag}=`));
+  return joined ? joined.slice(flag.length + 1) : args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
+};
+const resumedId = getFlagValue('--resume');
+const sessionId = getFlagValue('--session-id') ?? resumedId ?? '00000000-0000-4000-8000-000000000000';
+const isKept = !args.includes('--no-session-persistence');
+const configDir = process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude');
+const stateFile = path.join(configDir, 'fake-claude.json');
 const model = 'claude-haiku-5-5';
 const models = [
   { value: 'haiku', displayName: 'Haiku', description: '', resolvedModel: 'claude-haiku-5-5' },
   { value: 'opus', displayName: 'Opus', description: '', resolvedModel: 'claude-opus-5-6' },
 ];
 const summaryPrompt = /You MUST summarize the conversation above|Update the existing checkpoint|Summarize the whole conversation above|The <conversation-checkpoint> above summarizes/;
-let turnCount = 0;
+const toolRequest = /CALL (\w+) (\{.*\})\s*$/;
+const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+let hooks = {};
+let messageCount = 0;
+let requestCount = 0;
+const waitingAnswers = new Map();
 
-const getControlResponse = (subtype) => {
-  if (subtype === 'initialize') {
-    return { commands: [], agents: [], output_style: 'default', available_output_styles: ['default'], models, account: { email: 'fake@example.invalid', tokenSource: 'fake', apiProvider: 'firstParty' }, claude_code_version: version };
+const checkIsAccount = () => fs.existsSync(stateFile);
+const readAccount = () => (checkIsAccount() ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { state: 'ready' });
+
+log({ start: { configDir, args, resumedId: resumedId ?? null, variables: process.env } });
+
+const getControlResponse = (request) => {
+  if (request.subtype === 'initialize') {
+    hooks = request.hooks ?? {};
+    const account = readAccount().state === 'signedOut' ? { tokenSource: 'none', apiProvider: 'firstParty' } : { email: 'fake@example.invalid', tokenSource: 'fake', apiProvider: 'firstParty' };
+    return { commands: [], agents: [], output_style: 'default', available_output_styles: ['default'], models, account, claude_code_version: version };
   }
-  if (subtype === 'get_context_usage') return { rawMaxTokens: 200000, maxTokens: 200000, totalTokens: 10, categories: [] };
+  if (request.subtype === 'get_context_usage') return { rawMaxTokens: 200000, maxTokens: 200000, totalTokens: 10, categories: [] };
   return {};
 };
 
-const answerTurn = (reply) => {
-  turnCount += 1;
-  const id = `msg_fake_${process.pid}_${turnCount}`;
-  const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-  const event = (body) => send({ type: 'stream_event', event: body, parent_tool_use_id: null, uuid: randomUUID(), session_id: sessionId });
-  send({ type: 'system', subtype: 'init', session_id: sessionId, uuid: randomUUID(), model, tools: [], mcp_servers: [{ name: 'opencode', status: 'connected' }], cwd: process.cwd(), permissionMode: 'dontAsk', apiKeySource: 'none', slash_commands: [], output_style: 'default', claude_code_version: version });
-  event({ type: 'message_start', message: { id, type: 'message', role: 'assistant', model, content: [], stop_reason: null, usage } });
-  event({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
-  event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply } });
-  event({ type: 'content_block_stop', index: 0 });
-  send({ type: 'assistant', message: { id, type: 'message', role: 'assistant', model, content: [{ type: 'text', text: reply }], stop_reason: 'end_turn', usage }, parent_tool_use_id: null, uuid: randomUUID(), session_id: sessionId });
-  event({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage });
-  event({ type: 'message_stop' });
-  send({ type: 'result', subtype: 'success', is_error: false, result: reply, duration_ms: 1, duration_api_ms: 1, num_turns: 1, stop_reason: 'end_turn', total_cost_usd: 0, usage, modelUsage: {}, permission_denials: [], session_id: sessionId, uuid: randomUUID() });
+const ask = (request) => {
+  requestCount += 1;
+  const id = `fake-request-${requestCount}`;
+  send({ type: 'control_request', request_id: id, request });
+  return new Promise((resolve) => waitingAnswers.set(id, resolve));
 };
 
+const callHook = async (event, input) => {
+  for (const { hookCallbackIds } of hooks[event] ?? []) {
+    for (const id of hookCallbackIds) {
+      await ask({ subtype: 'hook_callback', callback_id: id, tool_use_id: input.tool_use_id, input: { session_id: sessionId, transcript_path: '', cwd: process.cwd(), permission_mode: 'dontAsk', hook_event_name: event, ...input } });
+    }
+  }
+};
+
+const sendInSession = (message) => send({ ...message, session_id: sessionId, uuid: randomUUID() });
+
+/** One message of the model's: a text, or a call of a tool. Returns with the message over. */
+const sendModelMessage = async (block, beforeStop) => {
+  messageCount += 1;
+  const message = { id: `msg_fake_${process.pid}_${messageCount}`, type: 'message', role: 'assistant', model };
+  const event = (body) => sendInSession({ type: 'stream_event', event: body, parent_tool_use_id: null });
+  const stopReason = block.type === 'text' ? 'end_turn' : 'tool_use';
+  event({ type: 'message_start', message: { ...message, content: [], stop_reason: null, usage } });
+  event({ type: 'content_block_start', index: 0, content_block: block.type === 'text' ? { type: 'text', text: '' } : { ...block, input: {} } });
+  event({ type: 'content_block_delta', index: 0, delta: block.type === 'text' ? { type: 'text_delta', text: block.text } : { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } });
+  sendInSession({ type: 'assistant', message: { ...message, content: [block], stop_reason: stopReason, usage }, parent_tool_use_id: null });
+  await beforeStop?.();
+  event({ type: 'content_block_stop', index: 0 });
+  event({ type: 'message_delta', delta: { stop_reason: stopReason }, usage });
+  event({ type: 'message_stop' });
+};
+
+/** The tool of OpenCode's run as Claude Code runs it: over the SDK's own tool server, between the two hooks. */
+const callTool = async (name, input) => {
+  const id = `toolu_fake_${process.pid}_${messageCount + 1}`;
+  const tool = `mcp__opencode__${name}`;
+  await sendModelMessage({ type: 'tool_use', id, name: tool, input }, () => callHook('PreToolUse', { tool_name: tool, tool_input: input, tool_use_id: id }));
+  const called = await ask({ subtype: 'mcp_message', server_name: 'opencode', message: { jsonrpc: '2.0', id: requestCount, method: 'tools/call', params: { name, arguments: input, _meta: { 'claudecode/toolUseId': id, progressToken: requestCount } } } });
+  const content = called.mcp_response.result.content;
+  await callHook('PostToolUse', { tool_name: tool, tool_input: input, tool_response: content, tool_use_id: id });
+  sendInSession({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] }, parent_tool_use_id: null });
+  return content.map((part) => part.text ?? `[${part.type}]`).join('\n');
+};
+
+const sendResult = (result, failure) => sendInSession({ type: 'result', subtype: 'success', is_error: failure !== undefined, result, duration_ms: 1, duration_api_ms: 1, num_turns: 1, stop_reason: 'end_turn', total_cost_usd: 0, usage, modelUsage: {}, permission_denials: [], ...failure });
+
+/** The API's refusal, which Claude Code writes as a message of its own. */
+const refuseTurn = (error, text, status) => {
+  sendInSession({ type: 'assistant', message: { id: randomUUID(), type: 'message', role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }], stop_reason: 'stop_sequence', usage }, error, parent_tool_use_id: null });
+  sendResult(text, { api_error_status: status });
+};
+
+const keepMessage = (texts) => {
+  if (!isKept || !checkIsAccount()) return;
+  const folder = path.join(configDir, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(folder, { recursive: true });
+  const line = { type: 'user', uuid: randomUUID(), parentUuid: null, isSidechain: false, sessionId, cwd: process.cwd(), entrypoint: process.env.CLAUDE_CODE_ENTRYPOINT, version, timestamp: new Date().toISOString(), message: { role: 'user', content: texts.join('\n') } };
+  fs.appendFileSync(path.join(folder, `${sessionId}.jsonl`), `${JSON.stringify(line)}\n`);
+};
+
+const answerTurn = async (texts) => {
+  const account = readAccount();
+  sendInSession({ type: 'system', subtype: 'init', model, tools: [], mcp_servers: [{ name: 'opencode', status: 'connected' }], cwd: process.cwd(), permissionMode: 'dontAsk', apiKeySource: 'none', slash_commands: [], output_style: 'default', claude_code_version: version });
+  if (account.state === 'signedOut') return refuseTurn('authentication_failed', 'Not logged in · Please run /login', 401);
+  if (account.state === 'limit') {
+    sendInSession({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: account.resetsAt, rateLimitType: 'five_hour' } });
+    return refuseTurn('rate_limit', "You've hit your session limit", 429);
+  }
+  const request = toolRequest.exec(texts.at(-1) ?? '');
+  const isSummary = summaryPrompt.test(texts.join('\n'));
+  const reply = isSummary ? '## Objective\n- fake claude summary' : request ? `the tool said: ${await callTool(request[1], JSON.parse(request[2]))}` : 'fake claude says ok';
+  await sendModelMessage({ type: 'text', text: reply });
+  sendResult(reply);
+};
+
+let turns = Promise.resolve();
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (!line.trim()) return;
   const message = JSON.parse(line);
   if (message.type === 'control_request') {
-    send({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: getControlResponse(message.request.subtype) } });
+    send({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: getControlResponse(message.request) } });
+    return;
+  }
+  if (message.type === 'control_response') {
+    waitingAnswers.get(message.response.request_id)?.(message.response.response ?? {});
+    waitingAnswers.delete(message.response.request_id);
     return;
   }
   if (message.type !== 'user') return;
   const content = message.message.content;
   const texts = Array.isArray(content) ? content.map((part) => part.text ?? `[${part.type}]`) : [content];
-  log({ texts });
-  answerTurn(summaryPrompt.test(texts.join('\n')) ? '## Objective\n- fake claude summary' : 'fake claude says ok');
+  log({ texts, configDir, isKept });
+  keepMessage(texts);
+  turns = turns.then(() => answerTurn(texts));
 }).on('close', () => process.exit(0));
