@@ -90,7 +90,7 @@ import {
   type OpenCodeV2StoredText,
 } from './history';
 import { OpenCodeV2MidTurnWatch } from './midTurnWatch';
-import type { OpenCodeV2ConversationHome, OpenCodeV2Conversations } from './moveConversation';
+import type { OpenCodeV2ConversationHome, OpenCodeV2ConversationPlace, OpenCodeV2Conversations } from './moveConversation';
 import { buildOpenCodeV2ModelRef, findOpenCodeV2Model, getOpenCodeV2EffortLevels, getOpenCodeV2ModelLabel, getOpenCodeV2ModelStamp } from './modelChoice';
 import { createOpenCodeV2Server, OpenCodeV2ServerRefusedError, type OpenCodeV2Connection, type OpenCodeV2Server } from './openCodeV2Server';
 import {
@@ -709,14 +709,16 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   ): Promise<void> {
     const conversation = keyToString(key);
     await this.lifecycle.run(conversation, async () => {
-      if (options?.isBotRestart) await this.refuseConversationElsewhere(sessionId);
+      // Ahead of anything else: a bot start starts no server for a conversation it leaves where it is.
+      if (options?.isBotRestart) await this.locateHere(sessionId);
       await this.stopSessionInner(key);
       const { client } = await this.connect();
       this.startingCount += 1;
       let session: OpenCodeV2Session;
       let recovered: Promise<OpenCodeV2CompactionOutcome> | null = null;
       const register = async (): Promise<OpenCodeV2Session> => {
-        await this.bringConversation(key, sessionId, options?.isWithRecentContext === true);
+        if (options?.isBotRestart) await this.openConversationHere(client, sessionId);
+        else await this.bringConversation(key, sessionId, options?.isWithRecentContext === true);
         const info = await this.readSavedSession(client, sessionId);
         const saved = this.promptStore.load(key);
         this.promptStore.save(key, { ...saved, records: [...saved.records, ...listCarried()] });
@@ -786,13 +788,23 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
    * A bot start moves nothing: a turn may still run where the conversation is, and two topics may name it. The topic sleeps until its
    * next message, which brings the conversation.
    */
-  private async refuseConversationElsewhere(sessionId: string): Promise<void> {
+  private async locateHere(sessionId: string): Promise<OpenCodeV2ConversationPlace | null> {
     const place = await this.conversations?.locate(sessionId).catch((error: unknown) => {
       throw new AgentBackendUnavailableError(this.label, error);
     });
     if (place && place.home.storeName !== this.storeName) {
       throw new AgentBackendUnavailableError(this.label, new Error(`${sessionId} is in another account's store, the next message brings it`));
     }
+    return place ?? null;
+  }
+
+  /** At a bot start, within the hold: another topic may have taken the conversation to its account since it was looked for. */
+  private async openConversationHere(client: OpenCodeV2Client, sessionId: string): Promise<void> {
+    const place = await this.locateHere(sessionId);
+    if (!place?.isArchived) return;
+    await client.setSessionArchived(sessionId, false).catch((error: unknown) => {
+      throw new AgentBackendUnavailableError(this.label, error);
+    });
   }
 
   /** The conversation comes to this account's store. One that does not is not lost, which the topic is told: a plain error would start a fresh one. */

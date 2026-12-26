@@ -288,6 +288,37 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
       await getAdapter('work').resumeSession(key, folder, sessionId, { isBotRestart: true });
       assert.equal(getAdapter('work').checkIsActive(key), true);
     });
+
+    const checkIsUnavailable = (error: unknown) => error instanceof AgentBackendUnavailableError && !(error instanceof AgentBackendNoticeError);
+
+    test('does not pull a conversation back that another topic takes to its account just then', async () => {
+      const sessionId = await startOn('work');
+      startBot();
+      const release = fake.holdCalls(/^POST \/api\/experimental\/session\/import$/);
+      const taken = getAdapter('second').resumeSession(otherKey, folder, sessionId);
+      await waitUntil(() => fake.requests.some((request) => request.path === '/api/experimental/session/import'), 'the move is under way');
+      const cameBack = getAdapter('work').resumeSession(key, folder, sessionId, { isBotRestart: true }).then(() => null, (error: unknown) => error);
+      await sleep(quietMs);
+      release();
+      await taken;
+      const failure = await cameBack;
+      assert.deepEqual([getLiveStores(sessionId), getAdapter('second').checkIsActive(otherKey), getAdapter('work').checkIsActive(key)], [['second'], true, false]);
+      assert.ok(checkIsUnavailable(failure), 'the topic sleeps until its next message');
+      assert.deepEqual(stopped, []);
+    });
+
+    test('takes a conversation out again that a broken move left put away here; one that cannot be is not lost', async () => {
+      const sessionId = await startOn('work');
+      const session = getStore('work').sessions.find((entry) => entry.id === sessionId);
+      assert.ok(session);
+      session.archived = 2_000;
+      startBot();
+      const release = fake.failCalls(/^PATCH \/api\/session\//, 500);
+      await assert.rejects(getAdapter('work').resumeSession(key, folder, sessionId, { isBotRestart: true }), checkIsUnavailable);
+      release();
+      await getAdapter('work').resumeSession(key, folder, sessionId, { isBotRestart: true });
+      assert.deepEqual([getLiveStores(sessionId), getAdapter('work').checkIsActive(key)], [['work'], true]);
+    });
   });
 
   describe('a conversation that cannot be brought', () => {
