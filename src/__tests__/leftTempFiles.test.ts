@@ -18,9 +18,11 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { jiraContextDirName, JiraContextLedger } from '../connectors/jira/contextLedger';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { dataDirFs } from '../dataDirFs';
 import { openCodeServerCredentialFileName } from '../installManager';
 import { getOpenCodeV2Store } from '../openCodeV2/openCodeV2Server';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
+import { writeFileAtomic } from '../state';
 import { createEmptyTodoTopicFile, getTodosDir, TodoStore } from '../todos/store';
 import { removeClaudeProfileApiKey, resolveClaudeProfileApiKeyFile, resolveClaudeProfilesRoot, writeClaudeProfileApiKey } from '../utils/claudeProfiles';
 import { getRealEnvFilePath } from '../configDirectory';
@@ -143,6 +145,23 @@ describe('the copy a killed bot left is gone after the next start', () => {
       assert.deepEqual(fs.readdirSync(directory), [saved], folder);
     }
   });
+});
+
+it('a save of the state that fails half way, as on a full disk, leaves no copy and the state as it was', async () => {
+  const target = path.join(dataDir, 'state.json');
+  fs.writeFileSync(target, 'saved before');
+  const open = dataDirFs.promises.open;
+  mock.method(dataDirFs.promises, 'open', async (...openArguments: Parameters<typeof open>) => {
+    const file = await open(...openArguments);
+    mock.method(file, 'writeFile', async () => {
+      await file.write('wor');
+      throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+    });
+    return file;
+  });
+  await assert.rejects(writeFileAtomic(target, words), { code: 'ENOSPC' });
+  assert.equal(fs.readFileSync(target, 'utf8'), 'saved before');
+  assert.deepEqual(fs.readdirSync(dataDir).filter((name) => name.includes('state.json')), ['state.json']);
 });
 
 describe('what stays', () => {

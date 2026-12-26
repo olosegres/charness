@@ -1190,17 +1190,17 @@ export async function writeFileAtomic(
   // 1. write + fsync the tmp file
   const fh = await dataDirFs.promises.open(tmp, 'w', mode);
   try {
-    await fh.writeFile(content);
-    await fh.sync();
-  } finally {
-    await fh.close();
-  }
+    try {
+      await fh.writeFile(content);
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
 
-  // 2. atomic rename
-  try {
+    // 2. atomic rename
     await dataDirFs.promises.rename(tmp, finalPath);
   } catch (e) {
-    // Try to clean up the tmp if rename fails so we don't litter the dir.
+    // Try to clean up the tmp so we don't litter the dir: on a full disk every further save would add one.
     await dataDirFs.promises.unlink(tmp).catch(() => {});
     throw e;
   }

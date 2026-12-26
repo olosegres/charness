@@ -188,6 +188,8 @@
 
 **A topic moved to another OpenCode account no longer starts on a model made for one field of work.** When the new account did not have the topic's model, the bot took the first one listed, which could be a healthcare or a security edition. Now it takes `gpt-6.2-sol` on an OpenAI account that offers it, and the first general model otherwise. The list the bot drafts for automatic switching at a usage limit follows the same rule; a list you already have stays as it is.
 
+**On a full disk the bot no longer fills it further.** Every try to save its state left a part-written copy behind until the next start, one after another. Now a failed try removes its copy.
+
 ## 4.16.0 — 2026-12-24
 
 **Charness can now balance task agents across Jira projects, so one project no longer takes every slot.** Turn it on with «⚖️ Balance projects» in `/task_agents` in General (or `taskAgents.projectBalance` in `settings.json`). A project with nothing running then goes first within its priority. Its first waiting issue gets one comment from the AI that offers its requester a slot now, by pausing the most recently started issue of a project that runs several. «take the slot» does it; «not urgent» or no reply keeps the queue order. `/task_agents` also shows the running issues by project.
