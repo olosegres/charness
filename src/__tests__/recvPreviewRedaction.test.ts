@@ -15,7 +15,10 @@ import {
   redactedConnectCommandPreview,
   redactedConnectKeyPreview,
   redactedKeyShapedPreview,
+  redactedSignInCodePreview,
 } from '../utils/recvPreviewRedaction';
+import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { createBotFunctions, getSourceSlice } from './botSource';
 
 const pastedApiKey = 'sk-proj-AbCdEf0123456789';
 
@@ -63,6 +66,45 @@ test('every key-shaped token is redacted wherever it was typed: /accounts argume
   assert.equal(getRecvTracePreview(`/accounts use ${openRouterKey}`, false), `/accounts use ${redactedKeyShapedPreview}`);
   assert.equal(getRecvTracePreview(bareKey, false), redactedKeyShapedPreview);
   assert.equal(getRecvTracePreview(`here: key=${googleKey}.`, false), `here: key=${redactedKeyShapedPreview}.`);
+});
+
+test('what is typed into a terminal topic may be a password: its length only (TGC-162)', () => {
+  assert.equal(getRecvTracePreview('hunter2', false, null, 'terminal'), '[terminal input: 7 characters]');
+  assert.equal(getRecvTracePreview('/hunter2', false, null, 'terminal'), '[terminal input: 8 characters]', 'a slash does not make it a command of the bot');
+});
+
+test('a sign-in waits for its code: the next message is recorded as one, whatever it looks like; a command ends the wait (TGC-162)', () => {
+  assert.equal(getRecvTracePreview('ab12-cd34', false, null, 'signInCode'), redactedSignInCodePreview);
+  assert.equal(getRecvTracePreview('http://localhost:1455/auth/callback?code=ab12', false, null, 'signInCode'), redactedSignInCodePreview);
+  assert.equal(getRecvTracePreview('/quit', false, null, 'signInCode'), '/quit');
+});
+
+test('the trace asks what a message is typed into: a waiting sign-in of either agent, the terminal of the topic, else the agent', () => {
+  const key = makeTelegramKey(-1001111111111, 162);
+  const scope = {
+    botCommands: new Set(['status']),
+    bot: {},
+    getTelegramCommand: (message: { text: string }) => (message.text === '/status' ? { name: 'status' } : null),
+    checkIsAuthLoginAwaitingCode: () => false,
+    checkIsOpenCodeOAuthAwaitingReply: () => false,
+    getThreadAdapterNameRaw: () => 'terminal',
+    terminalAdapterName: 'terminal',
+  };
+  const seen: unknown[] = [];
+  const { getRecvTextTarget } = createBotFunctions<'getRecvTextTarget', [typeof key, { text: string }]>(['getRecvTextTarget'], scope);
+  const ask = (text: string): void => { seen.push(getRecvTextTarget(key, { text })); };
+  ask('hunter2');
+  ask('/status');
+  scope.checkIsAuthLoginAwaitingCode = () => true;
+  ask('ab12');
+  scope.checkIsAuthLoginAwaitingCode = () => false;
+  scope.checkIsOpenCodeOAuthAwaitingReply = () => true;
+  ask('ab12');
+  scope.checkIsOpenCodeOAuthAwaitingReply = () => false;
+  scope.getThreadAdapterNameRaw = () => 'claude-json-stream';
+  ask('fix the login bug');
+  assert.deepEqual(seen, ['terminal', null, 'signInCode', 'signInCode', null]);
+  assert.match(getSourceSlice('traceRecvUpdate({', '});'), /getRecvTracePreview\(messageText, isThreadPendingProviderConnect, awaitedSttStep, textTarget\)/, 'and the trace goes by it');
 });
 
 test('names, ids and words that only look long stay readable in the preview', () => {

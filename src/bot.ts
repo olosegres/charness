@@ -299,7 +299,7 @@ import {
 import { createDefaultSttInstallJobDeps, createSttInstallJobManager } from './stt/sttAutoInstall';
 import { noSpeechEngineError, transcribeWithEngines, warmUpFirstEngine, type WarmedEndpoint } from './stt/transcribeChain';
 import { checkIsAbortError, stripCommandBotMention } from './utils';
-import { checkIsConnectCommandText, getRecvTracePreview } from './utils/recvPreviewRedaction';
+import { checkIsConnectCommandText, getRecvTracePreview, type RecvTextTarget } from './utils/recvPreviewRedaction';
 import {
   classifySendError,
   checkIsApiError,
@@ -1208,6 +1208,14 @@ bot.use((ctx, next) => {
   return next();
 });
 
+/** Where the words of a message must not be kept: a sign-in that waits for its code, the terminal of the topic (what is typed may be a password). */
+function getRecvTextTarget(key: SessionKey, message: Message.TextMessage): RecvTextTarget | null {
+  if (checkIsAuthLoginAwaitingCode(key) || checkIsOpenCodeOAuthAwaitingReply(key)) return 'signInCode';
+  if (getThreadAdapterNameRaw(key) !== terminalAdapterName) return null;
+  const command = getTelegramCommand(message, { username: bot.botInfo?.username });
+  return command !== null && botCommands.has(command.name) ? null : 'terminal';
+}
+
 // Output-trace `recv` hook — must come before every middleware that can gate or drop an update, so every update is
 // recorded before any gating (access control, group routing) can drop it.
 // Security: while the thread awaits a `/connect` key paste (same
@@ -1224,6 +1232,7 @@ bot.use(async (ctx, next) => {
   const isThreadPendingProviderConnect =
     threadKey !== null && pendingProviderConnects.has(keyToString(threadKey));
   const awaitedSttStep = threadKey !== null ? getAwaitedSttStep(threadKey) : null;
+  const textTarget = threadKey !== null && message && 'text' in message ? getRecvTextTarget(threadKey, message) : null;
   traceRecvUpdate({
     updateType: ctx.updateType,
     updateId: ctx.update.update_id,
@@ -1233,7 +1242,7 @@ bot.use(async (ctx, next) => {
     preview:
       messageText === undefined
         ? callbackData
-        : getRecvTracePreview(messageText, isThreadPendingProviderConnect, awaitedSttStep),
+        : getRecvTracePreview(messageText, isThreadPendingProviderConnect, awaitedSttStep, textTarget),
     topicName: getForumTopicServiceName(message),
     tgDateSec: message?.date,
   });
@@ -15558,7 +15567,7 @@ async function processVoiceJob(
       return;
     }
     const transcript = result.text;
-    console.log(`[Bot] voice transcribed: "${transcript}"`);
+    console.log(`[Bot] voice transcribed: ${transcript.length} characters`);
     // Acknowledge the user's own input on the UNPACED path so the "🎤 …" echo
     // surfaces immediately instead of queuing behind the thread's streaming
     // agent output (which is what made it arrive minutes late under load).
@@ -17440,7 +17449,9 @@ function checkAdapterOutputsDeltas(key: SessionKey): boolean {
 }
 
 function handleAgentOutput(key: SessionKey, output: string, meta?: OutboundHints): void {
-  console.log(`[Bot] output ${keyToString(key)} (${output.length}): ${output.slice(0, 100)}...`);
+  // What a terminal prints begins with the command that was typed: its length only.
+  const outputStart = getThreadAdapterNameRaw(key) === terminalAdapterName ? '' : `: ${output.slice(0, 100)}...`;
+  console.log(`[Bot] output ${keyToString(key)} (${output.length})${outputStart}`);
   if (!output.trim()) return;
   traceAgentEmit('output', key, output);
 

@@ -28,6 +28,7 @@
  *     and the step still waits for the admin
  *   → a talker's message that holds forged bot headers reaches the agent with none of them left standing
  *   → the raw-shell topic refuses a talker — a text, a voice note, an album once — and the shell reads nothing of theirs
+ *   → the operator types a password into the shell: the bot's log and the output trace keep only its length
  *   → a talker who leaves the group is dropped from every list and ignored from then on.
  *
  * The second half is `/access`, which makes the lists (the first half only seeds them): in the «api» topic an admin adds a person
@@ -600,6 +601,22 @@ describe('topic talkers end to end: built charness, fake Bot API, fake speech en
     assert.ok(!fs.existsSync(path.join(getLayout().workRoot, shellFolder, 'gus-wrote-this')), 'the shell never read the talker\'s message');
     assert.ok(!fs.existsSync(path.join(getLayout().workRoot, shellFolder, 'voice-wrote-this')), 'nor the talker\'s voice note');
     assert.equal(listBotTextsAfter(shellTopic(), afterAlbum).filter((text) => text === terminalTopicRefusal).length, 1, 'three album items, one refusal');
+  });
+
+  it('a password the operator types into the shell stands in no log: the bot\'s own and the output trace keep its length (TGC-162)', async () => {
+    const password = 'hunter2-in-the-shell';
+    const readLogs = (): string => fs.readdirSync(getLayout().dataDir)
+      .filter((name) => /\.(?:log|jsonl)(?:\.1)?$/.test(name))
+      .map((name) => fs.readFileSync(path.join(getLayout().dataDir, name), 'utf8'))
+      .join('\n');
+    // As `sudo` asks: the shell shows nothing of what is typed.
+    fakeTelegram.pushOperatorMessage(shellThreadId, 'stty -echo; printf "Password: "; read -r secret; stty echo; echo "it has ${#secret}"');
+    await shellTopic().waitForMessage('the shell to ask', (message) => message.text.split('\n').some((line) => line.trim() === 'Password:'));
+    fakeTelegram.pushOperatorMessage(shellThreadId, password);
+    await shellTopic().waitForMessage('the shell to have read it', (message) => message.text.includes(`it has ${password.length}`));
+    await getCharness().waitFor('the trace of the message', replyTimeoutMs, () => readLogs().includes(`[terminal input: ${password.length} characters]`));
+    assert.ok(getCharness().output.includes(`[Terminal] sendInput: ${password.length} characters`), 'the bot\'s log says how long it was');
+    assert.ok(!getCharness().output.includes(password) && !readLogs().includes(password), 'and the password stands nowhere');
   });
 
   it('/access in a topic whose only talkers come from General: an empty list, General\'s talkers in one read-only line, Add', async () => {

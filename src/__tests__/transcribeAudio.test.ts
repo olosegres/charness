@@ -276,6 +276,14 @@ test('a 2xx with no text or a malformed body fails at once, without a retry', as
   });
   assert.equal(receivedRequests.length, 1);
   assert.deepEqual(malformed.retries, []);
+
+  // A server of the operator's own may answer the bare words: they are the person's, and the error goes to the log (TGC-162).
+  const spokenWords = 'the password is hunter2';
+  resetServer([respondWith(200, spokenWords)]);
+  assert.deepEqual(await runTranscription().resultPromise, {
+    ok: false,
+    error: `malformed response from Whisper API: ${spokenWords.length} characters that are no JSON`,
+  });
 });
 
 test('gives up after 3 attempts and reports the last error with the attempt count', async () => {

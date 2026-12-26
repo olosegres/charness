@@ -17,6 +17,12 @@ export const redactedSttAddressPreview = '[redacted: speech engine address]';
 /** What `/stt` waits for as plain text: the next non-command message of the topic IS that secret-bearing input. */
 export type SttAwaitedInputStep = 'url' | 'key';
 
+/** Recorded instead of the message a sign-in waits for: Claude's code, OpenCode's code or callback link. */
+export const redactedSignInCodePreview = '[redacted: sign-in code]';
+
+/** What a message goes into when its words must not be kept: a waiting sign-in, or the terminal of the topic. */
+export type RecvTextTarget = 'signInCode' | 'terminal';
+
 /**
  * Recorded in place of every Anthropic credential (`sk-ant-…`) a text carries, wherever it was typed: the key an API
  * account's sign-in takes is pasted as a plain message, and one pasted by mistake elsewhere is no less a secret.
@@ -56,18 +62,23 @@ export function checkIsConnectCommandText(rawText: string): boolean {
  * key or for a custom server's address (it may carry a login). Independently of the pending state, an inline `/connect <key>` carries
  * the key in its arguments → only a fixed command marker is recorded, and any Anthropic credential (`sk-ant-…`) in
  * the text is replaced by {@link redactedAnthropicSecretPreview}, and every other key-shaped token by {@link redactedKeyShapedPreview}.
+ * The answer to a waiting sign-in is recorded as {@link redactedSignInCodePreview}, and what is typed into a terminal — a password
+ * at a prompt too — by its length.
  * Everything else records unchanged.
  */
 export function getRecvTracePreview(
   messageText: string,
   isThreadPendingProviderConnect: boolean,
   awaitedSttStep: SttAwaitedInputStep | null = null,
+  textTarget: RecvTextTarget | null = null,
 ): string {
   if (checkIsConnectCommandText(messageText)) return redactedConnectCommandPreview;
   const isPlainText = !messageText.trim().startsWith('/');
   if (isThreadPendingProviderConnect && isPlainText) return redactedConnectKeyPreview;
   if (awaitedSttStep === 'key' && isPlainText) return redactedSttKeyPreview;
   if (awaitedSttStep === 'url' && isPlainText) return redactedSttAddressPreview;
+  if (textTarget === 'signInCode' && isPlainText) return redactedSignInCodePreview;
+  if (textTarget === 'terminal') return `[terminal input: ${messageText.length} characters]`;
   return messageText
     .replace(anthropicSecretInTextRe, redactedAnthropicSecretPreview)
     .replace(keyCharacterRunRe, (run) => (checkIsProviderKeyShaped(run) ? redactedKeyShapedPreview : run));

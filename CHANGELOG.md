@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**What you type or say no longer stands in the bot's log, a password in a terminal topic included.** Every line typed into a terminal topic, every message to OpenCode and every recognised voice message was written out there, in a file on the bot's machine that is kept for six hours. The log now says only how long it was. The record that `/trace` controls keeps only the length of what you type into a terminal topic too, and leaves out a pasted sign-in code; of other messages it still keeps the first 120 characters.
+
 **In a terminal topic a command you type twice shows its output twice.** The second time nothing came when the output was the same as before, and of a command that printed some lines an earlier one had printed too, those were missing. Now what a command prints is shown whether or not an earlier one printed the same, also under a prompt that rewrites itself when you press Enter. A program that keeps drawing its screen anew still shows only what changed, and so does a command that clears the screen first.
 
 **The end of an answer is no longer lost when Telegram cannot be reached just as the agent goes to sleep.** In the Claude mode that ends the agent after every answer this could hit any answer; otherwise it took `/sleep`, an idle hour or a move to another OpenCode account at that very moment. After two tries in a row the text was dropped without a word, and the agent went on as if you had read it. Now it waits and comes as soon as Telegram takes it, ahead of the next answer.

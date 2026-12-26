@@ -141,3 +141,23 @@ export function getOpenCodeErrorLogText(error: unknown): string {
   const errorString = readOpenCodeErrorString(error);
   return errorString === null ? genericOpenCodeErrorMessage : redactOpenCodeCredentials(errorString);
 }
+
+/** What OpenCode 1 was sent and refused, in its own words: `Expected string, got ["…"]`, then the place on a line of its own. The value is JSON, so it has no line break. */
+const openCodeRefusedValueRe = /, got [^\n]*/;
+
+/**
+ * @description The body of an OpenCode 1 HTTP error, without the value a refused request held: that is the person's message or key, and
+ * the error goes to the log. What was expected and where stays. Any other body comes back as it is.
+ */
+export function getOpenCodeRefusalWithoutSentValue(errorBody: string): string {
+  let refusal: unknown;
+  try {
+    refusal = JSON.parse(errorBody);
+  } catch {
+    return errorBody;
+  }
+  if (!refusal || typeof refusal !== 'object' || !('data' in refusal)) return errorBody;
+  const { data } = refusal;
+  if (!data || typeof data !== 'object' || !('kind' in data) || !('message' in data) || typeof data.message !== 'string') return errorBody;
+  return JSON.stringify({ ...refusal, data: { ...data, message: data.message.replace(openCodeRefusedValueRe, '') } });
+}

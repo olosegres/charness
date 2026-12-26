@@ -3430,7 +3430,7 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
     }
     console.log(
       `[Claude] Starting tmux session ${sessionName} in ${workDir} ` +
-      `(sessionId=${claudeSessionId})${args ? ` with args: ${args}` : ''}`,
+      `(sessionId=${claudeSessionId})${args ? ` with a first message of ${args.length} characters` : ''}`,
     );
 
     // Make sure no stale session with the same name is lingering.
@@ -3594,7 +3594,7 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
     }
 
     const appendEnter = options?.appendEnter ?? true;
-    console.log(`[Claude] sendInput: "${input}"${appendEnter ? '' : ' (no Enter)'}`);
+    console.log(`[Claude] sendInput: ${input.length} characters${appendEnter ? '' : ' (no Enter)'}`);
     // S1: remember what we just typed (every path — forward, `/c continue`,
     // buffered replay, control replies) so the content-based echo gate can
     // recognise Claude's pane echo of it, even when the echo carries no `❯`.

@@ -1433,9 +1433,13 @@ Output-trace recorder (`on`/`off`, `on all`/`off all`; bare = status).
   carries the name it stored — whole, not cut like a message preview: Telegram
   bounds a name at 128 characters and the status mark sits at its end — so what
   mark a topic was given, and when, is a lookup, not a guess from timing.
+  A message is recorded by its first 120 characters. Of what you type into a
+  terminal topic only the length is kept, as it may be a password, and a pasted
+  sign-in code or key is left out.
 - **Console tee** — the bot's stdout/stderr is mirrored to
   `DATA_DIR/bot-console-*.log` (same hourly buckets, same 6h prune), so
   boot logs stay readable post-incident without the operator's terminal.
+  What you type or say is not written there, only how long it was.
 
 ### `/timestamps`
 

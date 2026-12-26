@@ -202,7 +202,8 @@ export class TerminalAdapter extends EventEmitter implements AgentAdapter {
     }
 
     const appendEnter = options?.appendEnter ?? true;
-    console.log(`[Terminal] sendInput: "${input}"${appendEnter ? '' : ' (no Enter)'}`);
+    // Its length only: what is typed may be a password.
+    console.log(`[Terminal] sendInput: ${input.length} characters${appendEnter ? '' : ' (no Enter)'}`);
     this.resetPollCadence(key, session);
     session.linesAboveInput = getLinesAboveInput(session.lastContent);
     // A submitted command opens a fresh rolling message for its output.

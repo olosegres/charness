@@ -88,7 +88,7 @@ import {
   parseProviderAuthMethods,
   type OpenCodeAuthMethod,
 } from '../utils/openCodeAuthLogin';
-import { getOpenCodeErrorLogText, getOpenCodeErrorMessage } from '../utils/openCodeErrorText';
+import { getOpenCodeErrorLogText, getOpenCodeErrorMessage, getOpenCodeRefusalWithoutSentValue } from '../utils/openCodeErrorText';
 import { findModelByQuery } from '../utils/openCodeModelQuery';
 import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveModelPref } from '../utils/openCodePrefs';
 import { checkIsOpenCodePendingContextPlaceholder, checkIsOpenCodeTokenCount, getOpenCodeCallInputTokens, getOpenCodeContextUsedTokens } from '../utils/openCodeTokens';
@@ -2136,7 +2136,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => '');
-      throw new OpenCodeApiStatusError(response.status, `OpenCode API ${method} ${urlPath} failed: ${response.status} ${getOpenCodeErrorMessage(errorText)}`);
+      throw new OpenCodeApiStatusError(response.status, `OpenCode API ${method} ${urlPath} failed: ${response.status} ${getOpenCodeErrorMessage(getOpenCodeRefusalWithoutSentValue(errorText))}`);
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -2579,7 +2579,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       return;
     }
 
-    console.log(`[OpenCode] sendPromptAsync: "${input}"`);
+    console.log(`[OpenCode] sendPromptAsync: ${input.length} characters`);
     session.unconsumedInputCount += 1;
     const isReplacingProviderRetry = session.providerRetrySignature !== null || session.providerRetryAbortPromise !== null;
     // Every prompt the bot posts is named by the bot (`postedMessageId`), so its posts sort in the order it made them whatever order the
@@ -2899,7 +2899,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         // name is better than our snippet.
         if (!checkIsPlaceholderTitle(apiSession.title)) return;
         await this.apiRequest('PATCH', `/session/${sessionId}`, { title: snippet });
-        console.log(`[OpenCode] Fallback-renamed untitled session ${sessionId} to "${snippet}"`);
+        console.log(`[OpenCode] Fallback-renamed untitled session ${sessionId} after its first message`);
       } catch (e) {
         // Best-effort: a failed rename just leaves the placeholder title.
         console.warn(`[OpenCode] fallback session rename failed:`, e instanceof Error ? e.message : e);
@@ -3521,7 +3521,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         buildDirectoryScopedPath(`/session/${session.sessionId}`, session.workDir),
         { title },
       );
-      console.log(`[OpenCode] Renamed session ${session.sessionId} to "${title}"`);
+      console.log(`[OpenCode] Renamed session ${session.sessionId}`);
       return null;
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);

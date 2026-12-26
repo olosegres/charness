@@ -349,7 +349,7 @@ must guard against a foreign (Jira) key. Details: `src/platform/README.md`.
 - **Before a manual release:** run `yarn install --immutable` and `npm publish --dry-run` locally — a `package.json` change needs
   `yarn.lock` refreshed, and `bin` paths are written `dist/cli.js` without "./" (npm >= 11.10 silently drops a "./" entry).
   A dependency change also needs `yarn runner-lock` and `yarn shrinkwrap` (the locks the package ships; their tests fail until run).
-- **Secrets:** never log or echo a token/key; a pasted secret (`/login` code, `/connect` key) is deleted from
+- **Secrets:** never log or echo a token/key, nor what a person typed or said — its length at most (`logWithoutPersonWords.test.ts`); a pasted secret (`/login` code, `/connect` key) is deleted from
   the topic and redacted from the trace preview.
 
 ## Privacy gate — the repo is public

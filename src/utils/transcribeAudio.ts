@@ -267,7 +267,8 @@ async function transcribeAudioOnce(
         } catch {
           resolve({
             ok: false,
-            error: `malformed response from Whisper API: ${body.slice(0, errorBodyPreviewLength)}`,
+            // A page of a proxy is quoted; anything else may be the recognised words, and the error goes to the log.
+            error: `malformed response from Whisper API: ${body.trimStart().startsWith('<') ? body.slice(0, errorBodyPreviewLength) : `${body.length} characters that are no JSON`}`,
             failureKind: 'permanent',
           });
         }

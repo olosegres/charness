@@ -4,6 +4,8 @@ import { botOnlyEnvironmentNames, getAgentEnvironment, getChildProcessEnvironmen
 
 export const execFilePromise = promisify(execFile);
 
+const tmuxCallTimeoutMs = 5000;
+
 /**
  * @description `-t` target naming a tmux SESSION exactly (`kill-session`). A
  * bare name falls back to a PREFIX match when no session has exactly that name
@@ -64,7 +66,7 @@ export async function tmuxAsync(...args: string[]): Promise<string> {
   try {
     const { stdout } = await execFilePromise('tmux', [...getTmuxBaseArgs(), ...args], {
       encoding: 'utf-8',
-      timeout: 5000,
+      timeout: tmuxCallTimeoutMs,
       env: getTmuxExecEnv(),
     });
     return stdout.toString().trim();
@@ -102,19 +104,34 @@ export function parseTmuxEnvironment(listing: string): Record<string, string> {
 }
 
 /**
- * @description Strict tmux call: throws if tmux exits non-zero (or times out).
+ * Why a tmux call failed, in tmux's own words or by its exit code. Never node's own error: it quotes the whole command line, and the one
+ * that starts an agent holds the first message to it.
+ */
+function getTmuxFailureReason(error: unknown): string {
+  if (!error || typeof error !== 'object') return 'unknown failure';
+  if ('stderr' in error && typeof error.stderr === 'string' && error.stderr.trim() !== '') return error.stderr.trim();
+  if ('killed' in error && error.killed === true) return `no answer in ${tmuxCallTimeoutMs} ms`;
+  return 'code' in error ? `code ${error.code}` : 'unknown failure';
+}
+
+/**
+ * @description Strict tmux call: throws if tmux exits non-zero (or times out), naming the tmux command and the reason only.
  * Used on critical paths (`new-session`, `send-keys` of the agent command
  * line) where silent failure would leave the bot thinking a session
  * started when it didn't. Callers should wrap and translate to a friendly
  * error for the user.
  */
 export async function tmuxOrThrowAsync(...args: string[]): Promise<string> {
-  const { stdout } = await execFilePromise('tmux', [...getTmuxBaseArgs(), ...args], {
-    encoding: 'utf-8',
-    timeout: 5000,
-    env: getTmuxExecEnv(),
-  });
-  return stdout.toString().trim();
+  try {
+    const { stdout } = await execFilePromise('tmux', [...getTmuxBaseArgs(), ...args], {
+      encoding: 'utf-8',
+      timeout: tmuxCallTimeoutMs,
+      env: getTmuxExecEnv(),
+    });
+    return stdout.toString().trim();
+  } catch (e) {
+    throw new Error(`tmux ${args[0]} failed: ${getTmuxFailureReason(e)}`);
+  }
 }
 
 /**

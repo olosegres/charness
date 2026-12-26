@@ -43,6 +43,7 @@ import {
 import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { fakeClaudeTuiBanner, fakeUsageLimitRow, fakeUsageWarningRow } from './tmuxE2e/fakeClaudeTui';
 import { getFlagValues } from './jiraE2e/fakeClaudeContract';
+import { defaultEffortLevel } from '../effortLevels';
 import { checkIsPidAlive } from '../utils/jsonStreamHost';
 import { claudeCompactHookSettingsFileName } from '../utils/claudeCompactHook';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
@@ -163,7 +164,7 @@ describe('A usage warning on the tmux backend end to end: built charness, fake B
     assert.equal(launches.length, 1, 'one TUI session launch');
     assert.deepEqual(getFlagValues(launches[0].argv, '--plugin-dir'), [builtAgentPluginDir], 'the TUI session loads the bot\'s skills');
     assertNoSkillsRestoreHook(launches[0].argv);
-    await getCharness().waitFor('the stored effort typed into the fresh TUI', agentTimeoutMs, () => getCharness().output.includes('[Claude] sendInput: "/effort'));
+    await getCharness().waitFor('the stored effort typed into the fresh TUI', agentTimeoutMs, () => getCharness().output.includes(`[Claude] sendInput: ${`/effort ${defaultEffortLevel}`.length} characters`));
   });
 
   it('a turn with the usage WARNING: the answer reaches the topic and no limit notice is posted', async () => {
