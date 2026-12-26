@@ -2196,8 +2196,9 @@ const thinkingCoalescers = new Map<string, ThinkingCoalesceState>();
  * @description Per-thread backstop against a runaway flood of byte-identical
  * PERMANENT output (flood 2026-06-16: a Claude topic re-emitted one table ~500
  * times). Defense-in-depth behind the table-emit root-cause fix (S1) — caps ANY
- * emit path that re-sends the same large block. Reset on every session
- * stop/closed/unbind via `clearThreadQueues`. See `utils/identicalOutputGuard`.
+ * emit path that re-sends the same large block. Reset at every prompt
+ * (`forwardPromptToLiveAgent`) and on every session stop/closed/unbind via
+ * `clearThreadQueues`. See `utils/identicalOutputGuard`.
  */
 const identicalOutputGuard = createIdenticalOutputGuard();
 
@@ -7624,6 +7625,8 @@ async function forwardPromptToLiveAgent(
   noteThreadActivity(key);
   const isTechnicalPrompt = options.isTechnicalPrompt ?? false;
   markNeedsNewMessage(key);
+  // Its answer is shown also when it reads like the one before it, letter for letter.
+  identicalOutputGuard.reset(keyToString(key));
   // A new prompt is a new turn: lift the S2 idle-suppress latch and re-base the
   // working-status elapsed so the next busy period shows a fresh 0:00 counter
   // (the single prompt-forward choke point — covers user text, scheduled runs,
@@ -17539,8 +17542,12 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
   // OpenCode append chain (its tail is expected to repeat-then-extend), and
   // status/transient/question frames never reach here (separate events). Short
   // blocks pass (the helper's min-chars gate) so a legitimately-repeated short
-  // answer is never eaten. On a suppressed duplicate: do NOT deliver, log once.
-  if (!meta?.isContinuation && identicalOutputGuard.checkAndRecord(keyToString(key), output, Date.now())) {
+  // answer is never eaten. json-stream Claude is read from a log, each text once:
+  // the same words again are words said again, and every batch of a long answer
+  // comes this way, so a repeat inside of it would leave a hole.
+  // On a suppressed duplicate: do NOT deliver, log once.
+  const isToldOnce = meta?.isContinuation || checkIsJsonStreamBackend(getThreadAdapter(key).name);
+  if (!isToldOnce && identicalOutputGuard.checkAndRecord(keyToString(key), output, Date.now(), meta?.position)) {
     console.log(`[Bot] identical-output backstop suppressed a repeat ${keyToString(key)} (${output.length} chars)`);
     noteAgentTextPassedOver(key, meta);
     return;

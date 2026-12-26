@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**A long answer that reads exactly like the one before it is shown again.** When you asked the same thing twice within a minute and the agent answered with the same words, letter for letter, the second answer never came and nothing said so. It took 200 characters or more, on every agent; a short «yes» or «done» always came. A safeguard against one text being sent over and over took it for a repeat. Now the answer to a new message is always shown.
+
 **A long OpenCode error no longer makes the bot stand still.** Before the bot shows or logs an error it cuts out the passwords of web addresses. On a long text without spaces, such as an encoded file that a provider sent back, that took seconds (2.5 s for 40 KB, and four times as long for twice the text), and no topic got an answer meanwhile. It now takes a few milliseconds, and the passwords are still cut out.
 
 **The notice about lost background work names only what was really lost.** When you picked another model, effort or account while a sub-agent of Claude was still working in the background, the topic also named «the turn it was in the middle of» as lost, though Claude had finished its answer, and Claude was told the same. A sub-agent's steps counted as a running turn. For the same reason the topic could go on showing that Claude is typing after its answer, and `/compact` could be refused as busy. The other way round, a `/compact` sent just as a background task had finished swallowed Claude's answer about that task; now it says that the agent is busy, and you send it again after that answer. A compaction the agent itself asked for waits for that answer and then runs.

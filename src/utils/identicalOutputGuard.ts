@@ -11,6 +11,10 @@
  * permanent output is byte-identical to one recently sent to the SAME thread, it
  * is suppressed.
  *
+ * It stops the SAME text delivered again, never the same words said again (TGC-159: the same question asked twice, and the second
+ * answer, letter for letter the same, was not shown): the caller resets it at every message to the agent, a text that names its place in
+ * the conversation's history is compared together with that place, and one from an agent that tells each text once is not asked about.
+ *
  * Deliberately NARROW to avoid false positives:
  *  - only LARGE blocks ({@link identicalOutputMinChars}) are guarded — short
  *    answers ("done", "yes", a one-line confirmation) legitimately repeat and
@@ -23,10 +27,12 @@
  *    different text and always passes.
  *
  * The continuation / status / transient / question exclusions are the caller's
- * (`bot.ts` handleAgentOutput) — this guard only ever sees fresh permanent
+ * (`bot.ts` deliverAgentOutput) — this guard only ever sees fresh permanent
  * output text + the current time. State is reset at the same per-thread
  * teardown points as the other relay state (session stop / closed / unbind).
  */
+
+import type { AgentTextPosition } from './shownAnswers';
 
 /** Last N permanent outputs per thread kept for the identical-repeat check. */
 export const identicalOutputWindowSize = 5;
@@ -45,6 +51,12 @@ export const identicalOutputMinChars = 200;
 export interface RecentOutputRecord {
   text: string;
   sentAtMs: number;
+  /** Where it ends in the conversation's history, from an agent whose history tells. */
+  position?: AgentTextPosition;
+}
+
+function checkIsSamePosition(a: AgentTextPosition | undefined, b: AgentTextPosition | undefined): boolean {
+  return a?.sessionId === b?.sessionId && a?.messageId === b?.messageId && a?.partId === b?.partId && a?.length === b?.length;
 }
 
 /**
@@ -52,17 +64,18 @@ export interface RecentOutputRecord {
  * permanent output still inside the window? Short candidates (< {@link
  * identicalOutputMinChars}) always return false. Only records within {@link
  * identicalOutputWindowMs} of `nowMs` count — an older identical output has
- * already aged out and is not a flood.
+ * already aged out and is not a flood. The same words at another `position` are another text.
  */
 export function checkIsIdenticalOutputRepeat(
   candidate: string,
   recentOutputs: readonly RecentOutputRecord[],
   nowMs: number,
+  position?: AgentTextPosition,
 ): boolean {
   if (candidate.length < identicalOutputMinChars) return false;
   for (const record of recentOutputs) {
     if (nowMs - record.sentAtMs > identicalOutputWindowMs) continue;
-    if (record.text === candidate) return true;
+    if (record.text === candidate && checkIsSamePosition(record.position, position)) return true;
   }
   return false;
 }
@@ -78,9 +91,10 @@ export function recordRecentOutput(
   recentOutputs: readonly RecentOutputRecord[],
   text: string,
   sentAtMs: number,
+  position?: AgentTextPosition,
 ): RecentOutputRecord[] {
   if (text.length < identicalOutputMinChars) return [...recentOutputs];
-  const next = [...recentOutputs, { text, sentAtMs }];
+  const next = [...recentOutputs, { text, sentAtMs, position }];
   if (next.length > identicalOutputWindowSize) next.splice(0, next.length - identicalOutputWindowSize);
   return next;
 }
@@ -97,8 +111,8 @@ export interface IdenticalOutputGuard {
    * identical one is caught) and `false` is returned. When it IS a repeat,
    * nothing is recorded and `true` is returned — the caller suppresses the send.
    */
-  checkAndRecord(threadKey: string, text: string, nowMs: number): boolean;
-  /** Forget a thread's history (session stop / closed / unbind). */
+  checkAndRecord(threadKey: string, text: string, nowMs: number, position?: AgentTextPosition): boolean;
+  /** Forget a thread's history (a new message to the agent, session stop / closed / unbind). */
   reset(threadKey: string): void;
 }
 
@@ -111,10 +125,10 @@ export function createIdenticalOutputGuard(): IdenticalOutputGuard {
   const historyByThread = new Map<string, RecentOutputRecord[]>();
 
   return {
-    checkAndRecord(threadKey: string, text: string, nowMs: number): boolean {
+    checkAndRecord(threadKey: string, text: string, nowMs: number, position?: AgentTextPosition): boolean {
       const history = historyByThread.get(threadKey) ?? [];
-      if (checkIsIdenticalOutputRepeat(text, history, nowMs)) return true;
-      historyByThread.set(threadKey, recordRecentOutput(history, text, nowMs));
+      if (checkIsIdenticalOutputRepeat(text, history, nowMs, position)) return true;
+      historyByThread.set(threadKey, recordRecentOutput(history, text, nowMs, position));
       return false;
     },
     reset(threadKey: string): void {

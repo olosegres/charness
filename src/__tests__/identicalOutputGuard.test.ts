@@ -13,7 +13,8 @@
  *    minutes apart is not a flood);
  *  - per-thread isolation: an identical output in another thread does not
  *    suppress this thread's first send;
- *  - reset clears a thread's history (session boundary).
+ *  - reset clears a thread's history (session boundary, a new message);
+ *  - a text at another place of the conversation's history is another text, also with the same words (TGC-159).
  */
 
 import { test } from 'node:test';
@@ -26,6 +27,7 @@ import {
   identicalOutputWindowMs,
   identicalOutputWindowSize,
 } from '../utils/identicalOutputGuard';
+import { getFunctionBody } from './botSource';
 
 /** A LARGE block (≥ min chars) — the only kind the guard acts on. */
 const largeBlock = 'X'.repeat(identicalOutputMinChars + 50);
@@ -105,6 +107,29 @@ test('guard: only the last N outputs are remembered (window size eviction)', () 
     false,
     'the target evicted past the window size → a fresh send',
   );
+});
+
+test('guard: the same long answer to the next question is another text: it has a place of its own in the history (TGC-159)', () => {
+  const guard = createIdenticalOutputGuard();
+  const now = 1_000_000;
+  const first = { sessionId: 'ses_1', messageId: 'msg_2', partId: 'prt_1', length: largeBlock.length };
+  const second = { ...first, messageId: 'msg_4', partId: 'prt_2' };
+  assert.equal(guard.checkAndRecord(threadA, largeBlock, now, first), false);
+  assert.equal(guard.checkAndRecord(threadA, largeBlock, now + 5_000, second), false, 'the second answer is shown');
+  assert.equal(guard.checkAndRecord(threadA, largeBlock, now + 6_000, { ...second }), true, 'the same answer delivered twice is not');
+  assert.equal(guard.checkAndRecord(threadA, largeBlock, now + 7_000), false, 'a line outside the history is not that answer');
+});
+
+// ─── what `bot.ts` asks it (it cannot be imported) ───────────────────────────
+
+test('wiring: a new message forgets what was shown before it, whichever agent it goes to', () => {
+  assert.match(getFunctionBody('forwardPromptToLiveAgent'), /\n  markNeedsNewMessage\(key\);\n(?:  \/\/[^\n]*\n)*  identicalOutputGuard\.reset\(keyToString\(key\)\);/);
+});
+
+test('wiring: a text is asked about with its place, and one read from Claude\'s log, which tells each text once, is not asked about', () => {
+  const body = getFunctionBody('deliverAgentOutput');
+  assert.match(body, /const isToldOnce = meta\?\.isContinuation \|\| checkIsJsonStreamBackend\(getThreadAdapter\(key\)\.name\);/);
+  assert.match(body, /if \(!isToldOnce && identicalOutputGuard\.checkAndRecord\(keyToString\(key\), output, Date\.now\(\), meta\?\.position\)\) \{/);
 });
 
 // ─── pure helpers (used by the guard) ────────────────────────────────────────

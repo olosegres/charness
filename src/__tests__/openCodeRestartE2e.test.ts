@@ -4,6 +4,8 @@
  * and the fake OpenCode server (`openCodeE2e/fakeOpenCodeServer.ts`). One flow, in order:
  *
  *   boot → the topics bound, each with an OpenCode session
+ *   → two messages in a row get the same long answer, letter for letter: the topic shows both (TGC-159; every other case:
+ *     `identicalOutputGuard.test.ts`)
  *   → the bot goes away while an answer is written (TGC-126) — an ordinary stop and a hot reload with words not sent yet, a crash in the middle of a
  *     code block, an answer that ends (and a next one that comes whole) while it is away: the topic shows every word once
  *   → the bot stops while it has the server move a sub-agent to the background, so that a new message need not wait for it (TGC-121):
@@ -247,6 +249,23 @@ describe('An OpenCode server that goes down, end to end: built charness, fake Bo
       await driver.sendAndAwaitReply(`/bind ${topic.folder}`, `Bound to \`${topic.folder}\``);
       await driver.sendAndAwaitReply('/opencode', 'ready in');
     }
+  });
+
+  it('two messages in a row get the same long answer, letter for letter: the topic shows it under each (TGC-159)', async () => {
+    const answer = Array.from({ length: 12 }, (_, index) => `Step ${index + 1} of the same long answer.`).join('\n');
+    const { sessionId, askedMessageId } = await beginTurn(answerTopic, 'SAME-1');
+    // Both ask before the first is answered: nothing of the person's comes between the two answers.
+    await beginTurn(answerTopic, 'SAME-2');
+    const countShown = (words: string): number => listShownAfter(answerDriver, askedMessageId).join('\n').split(words).length - 1;
+    for (const [index, id] of ['same_1', 'same_2'].entries()) {
+      fakeOpenCode.beginText(sessionId, `msg_${id}`, `prt_${id}`);
+      fakeOpenCode.streamText(sessionId, `msg_${id}`, `prt_${id}`, answer);
+      fakeOpenCode.endText(sessionId, `msg_${id}`, `prt_${id}`, 'stop');
+      fakeOpenCode.emitSessionIdle(sessionId);
+      await getCharness().waitFor(`the answer ${id}`, replyTimeoutMs, () => countShown('Step 12 of') > index);
+    }
+    await settleTopic(answerDriver);
+    assert.deepEqual([countShown('Step 1 of'), countShown('Step 12 of')], [2, 2], 'the beginning and the end of each');
   });
 
   for (const { way, label, id, isSignalledTwice } of [
