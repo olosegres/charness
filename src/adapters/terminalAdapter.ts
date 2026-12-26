@@ -15,12 +15,13 @@ import {
 import { getBotOnlyUnsetArguments } from '../utils/agentEnvironment';
 import { cleanOutput } from '../utils/ansiClean';
 import { terminalAdapterName } from './adapterNames';
-import { getNewPaneContent } from '../utils/paneDiff';
 import {
   buildTmuxSessionName,
   parseTmuxSessionName,
 } from '../utils/tmuxSessionName';
 import {
+  getLinesAboveInput,
+  getNewTerminalContent,
   getTerminalEmitPlan,
   buildTerminalEmitText,
   buildTerminalNewSessionArgs,
@@ -42,8 +43,10 @@ interface TerminalSession {
   queue: SerialQueue;
   pollTimer: NodeJS.Timeout | null;
   isActive: boolean;
-  /** Cleaned pane content from the previous poll — the line-set diff baseline. */
+  /** Cleaned pane content from the previous poll — what the next one is compared with. */
   lastContent: string;
+  /** What stood above the last input (text or a key): its output is compared only with what is below. See {@link getNewTerminalContent}. */
+  linesAboveInput: string[];
   /**
    * Raw `capture-pane` text from the previous poll. A byte-identical capture
    * skips the `cleanOutput` pass entirely (idle pane = no work), exactly like
@@ -71,7 +74,7 @@ interface TerminalSession {
  * as keystrokes (`send-keys`) and streams the scraped pane back as ONE rolling
  * message per command. NO AI logic, NO Claude-TUI scrape (question / survey /
  * sub-agent / tool-result / effort / MCP / resume-seeding) — just the generic
- * capture → line-set-diff → clean → emit subset.
+ * capture → clean → diff → emit subset.
  *
  * It does NOT extend `ClaudeCliAdapter` and leaves `outputsDeltas` falsy, so the
  * bot's Claude-specific liveness loop never fires for a terminal.
@@ -96,6 +99,7 @@ export class TerminalAdapter extends EventEmitter implements AgentAdapter {
       pollTimer: null,
       isActive: true,
       lastContent: '',
+      linesAboveInput: [],
       lastRawCapture: '',
       isPolling: false,
       currentPollDelayMs: basePollIntervalMs,
@@ -200,6 +204,7 @@ export class TerminalAdapter extends EventEmitter implements AgentAdapter {
     const appendEnter = options?.appendEnter ?? true;
     console.log(`[Terminal] sendInput: "${input}"${appendEnter ? '' : ' (no Enter)'}`);
     this.resetPollCadence(key, session);
+    session.linesAboveInput = getLinesAboveInput(session.lastContent);
     // A submitted command opens a fresh rolling message for its output.
     session.nextOutputFresh = true;
 
@@ -251,6 +256,7 @@ export class TerminalAdapter extends EventEmitter implements AgentAdapter {
     const session = this.sessions.get(keyToString(key));
     if (!session?.isActive) return;
     this.resetPollCadence(key, session);
+    session.linesAboveInput = getLinesAboveInput(session.lastContent);
     console.log(`[Terminal] ${logLabel}`);
     this.enqueueTmuxBestEffort(session, async () => {
       if (!session.isActive) return '';
@@ -362,9 +368,8 @@ export class TerminalAdapter extends EventEmitter implements AgentAdapter {
 
     if (content === session.lastContent) return;
 
-    const diff = getNewPaneContent(session.lastContent, content);
+    const chunk = getNewTerminalContent(session.lastContent, content, session.linesAboveInput).trim();
     session.lastContent = content;
-    const chunk = diff.text.trim();
     if (!chunk) return;
 
     const { isContinuation } = getTerminalEmitPlan(session.nextOutputFresh);

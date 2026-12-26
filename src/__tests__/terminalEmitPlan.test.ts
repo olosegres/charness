@@ -2,13 +2,16 @@
  * @description Tests for the terminal adapter's pure streaming helpers: the
  * "one rolling message per command" emit plan and the `tmux new-session` argv
  * builder. These pin the contract the adapter's poll loop and start path depend
- * on without booting tmux.
+ * on without booting tmux. What of a screen is new to the topic (`getNewTerminalContent`) is checked here on screens as tmux gives them;
+ * the real shell on a real tmux: `terminalAdapterOutput.test.ts`.
  */
 
-import { test } from 'node:test';
+import { describe, it, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
   getTerminalEmitPlan,
+  getLinesAboveInput,
+  getNewTerminalContent,
   buildTerminalEmitText,
   buildTerminalNewSessionArgs,
   terminalPaneCols,
@@ -124,4 +127,78 @@ test('buildTerminalNewSessionArgs: includes the shell command, -c workDir and si
   assert.ok(!args.includes('--session-id'));
   assert.ok(!args.some(a => a.includes('--dangerously-skip-permissions')));
   assert.ok(!args.some(a => a.includes('--mcp-config')));
+});
+
+describe('getNewTerminalContent: what of the screen the topic is shown', () => {
+  /** A topic whose terminal shows `screen`: `type` — an input goes to the shell; `show` — the next screen read, and what of it is sent. */
+  function openTerminal(screen: string[]): { type: () => void; show: (next: string[]) => string[] } {
+    let content = screen.join('\n');
+    let linesAboveInput: string[] = [];
+    return {
+      type: () => { linesAboveInput = getLinesAboveInput(content); },
+      show: (next) => {
+        const text = getNewTerminalContent(content, next.join('\n'), linesAboveInput);
+        content = next.join('\n');
+        return text === '' ? [] : text.split('\n');
+      },
+    };
+  }
+
+  const createLines = (count: number, name = 'line'): string[] => Array.from({ length: count }, (_line, index) => `${name} ${index}`);
+  /** Rows of a program that fills the whole screen. */
+  const programRows = createLines(terminalPaneRows, 'row');
+
+  it('the same command typed again: its output is shown again, also when it is read in pieces (TGC-160)', () => {
+    const before = ['$ ls', 'a', 'b'];
+    const terminal = openTerminal([...before, '$']);
+    terminal.type();
+    assert.deepEqual(terminal.show([...before, '$ ls', 'a', 'b', '$']), ['$ ls', 'a', 'b']);
+    terminal.type();
+    const beforeThird = [...before, ...before];
+    assert.deepEqual(terminal.show([...beforeThird, '$ ls']), ['$ ls']);
+    assert.deepEqual(terminal.show([...beforeThird, '$ ls', 'a']), ['a']);
+    assert.deepEqual(terminal.show([...beforeThird, '$ ls', 'a', 'b', '$']), ['b', '$']);
+  });
+
+  it('another command prints lines an earlier one did: none of them is missing', () => {
+    const terminal = openTerminal(['$ seq 2', '1', '2', '$']);
+    terminal.type();
+    assert.deepEqual(terminal.show(['$ seq 2', '1', '2', '$ seq 4', '1', '2', '3', '4', '$']), ['$ seq 4', '1', '2', '3', '4']);
+  });
+
+  it('the scrollback is full and its oldest lines are gone: the same command is shown again all the same', () => {
+    const before = [...createLines(2000), '$ ls', 'a'];
+    const terminal = openTerminal([...before, '$']);
+    terminal.type();
+    assert.deepEqual(terminal.show([...before.slice(200), '$ ls', 'a', '$']), ['$ ls', 'a']);
+  });
+
+  it('a running program draws its screen again below the last one: only what changed is shown', () => {
+    const before = ['$ ls', 'same'];
+    const terminal = openTerminal([...before, '$']);
+    terminal.type();
+    const firstDrawn = [...before, '$ watch', 'same', 'tick 1'];
+    assert.deepEqual(terminal.show(firstDrawn), ['$ watch', 'same', 'tick 1']);
+    assert.deepEqual(terminal.show([...firstDrawn, 'same', 'tick 2']), ['tick 2']);
+  });
+
+  it('a program that fills the screen opens, is typed into and closes: the lines scrolled out before are not shown again', () => {
+    const screen = ['$ ls', 'a', ...createLines(60, 'other'), '$ ls', 'a'];
+    const scrolledOut = screen.slice(0, screen.length + 1 - terminalPaneRows);
+    const terminal = openTerminal([...screen, '$']);
+    terminal.type();
+    assert.deepEqual(terminal.show([...scrolledOut, ...programRows]), programRows);
+    terminal.type();
+    assert.deepEqual(terminal.show([...scrolledOut, ...programRows.slice(1), 'one more row']), ['one more row']);
+    terminal.type();
+    assert.ok(terminal.show([...screen, '$ less a', '$']).length <= terminalPaneRows, 'at most the screen that stands there again');
+  });
+
+  it('the screen is cleared: nothing is shown, and what comes on it is', () => {
+    const terminal = openTerminal(['$ ls', 'a', '$']);
+    terminal.type();
+    assert.deepEqual(terminal.show(['$']), []);
+    terminal.type();
+    assert.deepEqual(terminal.show(['$ ls', 'a', '$']), ['$ ls', 'a']);
+  });
 });

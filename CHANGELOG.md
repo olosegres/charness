@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**In a terminal topic a command you type twice shows its output twice.** The second time nothing came when the output was the same as before, and of a command that printed some lines an earlier one had printed too, those were missing. Now what a command prints is shown whether or not an earlier one printed the same. A program that keeps drawing its screen anew still shows only what changed, and so does a command that clears the screen first.
+
 **The end of an answer is no longer lost when Telegram cannot be reached just as the agent goes to sleep.** In the Claude mode that ends the agent after every answer this could hit any answer; otherwise it took `/sleep`, an idle hour or a move to another OpenCode account at that very moment. After two tries in a row the text was dropped without a word, and the agent went on as if you had read it. Now it waits and comes as soon as Telegram takes it, ahead of the next answer.
 
 **After a stop that ran out of time you are almost never asked twice to send a message again.** The bot asks under a message it could not hand over. When Telegram left one such line without an answer until the very end, the bot was gone before it noted which of the others had arrived, and the next start sent them once more. Now that is noted while the bot still waits; only a line that arrives in the last 0.2 seconds of such a stop can still come twice.
