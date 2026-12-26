@@ -42,6 +42,8 @@ describe('removing an OpenCode 2 account', () => {
   let cut: Set<string>;
   let limited: Set<string>;
   let awake: SessionKey[];
+  /** Topics that run another agent, or a shell. */
+  let elsewhere: Set<string>;
   /** Topics whose wait for a usage limit ends on the account. */
   let aimed: SessionKey[];
   let events: string[];
@@ -58,6 +60,7 @@ describe('removing an OpenCode 2 account', () => {
     models = new Map();
     cut = new Set();
     limited = new Set();
+    elsewhere = new Set();
     awake = [];
     aimed = [];
     events = [];
@@ -110,7 +113,7 @@ describe('removing an OpenCode 2 account', () => {
         getTopicDefaults: () => state.getTopicDefaults(),
       },
       listConversationKeys: () => topics,
-      checkRunsOpenCode: () => true,
+      checkRunsOpenCode: (key) => !elsewhere.has(keyToString(key)),
       getAccountId: forAll.getAccountId,
       getAccountName: (account, provider) => account ?? provider,
       cancelSignIns: async () => { events.push('sign-ins ended'); },
@@ -129,6 +132,7 @@ describe('removing an OpenCode 2 account', () => {
       clearSignInNotice: () => undefined,
       tellWorkGoesOn: async (key, names) => { events.push(`told ${name(key)}: ${names.name} → ${names.destination}`); },
       carryWorkOn: async (key) => { events.push(`goes on ${name(key)}`); },
+      dropSavedWork: (key) => { events.push(`dropped ${name(key)}`); },
       deleteAccount: async () => { events.push('deleted'); },
     };
     const removals = createOpenCodeAccountRemovals(ports);
@@ -257,6 +261,30 @@ describe('removing an OpenCode 2 account', () => {
     assert.equal(removals.checkIsCutWorkKept(plain), false, 'it is on its way: the saved record goes with it');
     assert.deepEqual(events.filter((event) => /^(told|goes on)/.test(event)), ['told 1: Work → openai', 'goes on 1']);
   });
+
+  for (const { title, end, kind } of [
+    { title: 'removed', end: async () => undefined, kind: 'removed' },
+    { title: 'not removed after all', end: () => Promise.reject(new Error('no space left')), kind: 'failed' },
+  ]) {
+    it(`a topic at work that became a terminal, or another agent's, meanwhile: nothing goes on there, nor after a restart (${title})`, async () => {
+      cut.add(keyToString(plain));
+      cut.add(keyToString(other));
+      bringAll = () => {
+        elsewhere.add(keyToString(plain));
+        // The agent there waits for a limit of its own.
+        elsewhere.add(keyToString(waiting));
+        limited.add(keyToString(waiting));
+        return end();
+      };
+      const { remove } = createBot();
+      assert.equal((await remove()).kind, kind);
+      assert.deepEqual(events.filter((event) => /^(told|goes on|dropped)/.test(event)), [
+        'dropped 1',
+        ...(kind === 'removed' ? ['told 2: Work → openai'] : []),
+        'goes on 2',
+      ]);
+    });
+  }
 
   it('an update of the bot waits for a removal, but not for one that hangs', async () => {
     const letGo = holdMove();

@@ -13378,10 +13378,9 @@ const openCodeAccountRemovals = createOpenCodeAccountRemovals({
   tellWorkGoesOn: (key, names) => withThreadLocale(key, async () => {
     await replyToThread(key, t('accounts.openCodeRemovedGoesOn', names));
   }),
-  carryWorkOn: async (key) => {
-    // Another agent was started there meanwhile: the work is that agent's no more.
-    if (getTopicBackendFamily(key) !== 'opencode') return;
-    await withThreadLocale(key, () => runAsPick(key, (move) => carryInterruptedWorkOn(key, move)));
+  carryWorkOn: (key) => withThreadLocale(key, () => runAsPick(key, (move) => carryInterruptedWorkOn(key, move))),
+  dropSavedWork: (key) => {
+    if (getArmedApiRetry(key) === null) clearSavedApiRetry(key);
   },
   deleteAccount: removeOpenCodeAccount,
 });

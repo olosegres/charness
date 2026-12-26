@@ -63,6 +63,8 @@ export interface OpenCodeAccountRemovalPorts {
   tellWorkGoesOn: (key: SessionKey, names: { name: string; destination: string }) => Promise<void>;
   /** Wake the topic and let its interrupted work go on; its saved retry is over with it. */
   carryWorkOn: (key: SessionKey) => Promise<void>;
+  /** Drop the saved retry that kept the cut work of a topic which left OpenCode meanwhile; one its new agent has armed stays. */
+  dropSavedWork: (key: SessionKey) => void;
   /** Delete the account's logins, server and store ({@link removeOpenCodeAccount}). */
   deleteAccount: (profile: OpenCodeProfile) => Promise<void>;
 }
@@ -235,11 +237,18 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
     const removal: RemovalUnderWay = { sinceMs: Date.now(), cut: new Map() };
     const { cut } = removal;
     removalsUnderWay.add(removal);
-    /** What was cut goes on now: from here on its saved record is the topic's own again. */
+    /**
+     * What was cut goes on now: from here on its saved record is the topic's own again. A topic that is a terminal or another agent's by
+     * now left the work behind: nothing goes on there, not after a restart either.
+     */
     const takeCutTopics = (): SessionKey[] => {
       const cutTopics = [...cut.values()];
       cut.clear();
-      return cutTopics;
+      return cutTopics.filter((key) => {
+        const isStillThere = ports.checkRunsOpenCode(key);
+        if (!isStillThere) ports.dropSavedWork(key);
+        return isStillThere;
+      });
     };
     try {
       const topics = ports.listConversationKeys().filter((key) => ports.checkRunsOpenCode(key) && ports.getAccountId(key) === profile.id);
@@ -266,7 +275,7 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
       letTopicsGoOn();
       const topicKeys = new Set(topics.map(keyToString));
       const aimedElsewhere = ports.listWaitsAimedAt(profile.id).filter((key) => !topicKeys.has(keyToString(key)));
-      const limitedTopics = topics.filter((key) => !cut.has(keyToString(key)) && ports.checkIsWaitingForLimit(key));
+      const limitedTopics = topics.filter((key) => !cut.has(keyToString(key)) && ports.checkRunsOpenCode(key) && ports.checkIsWaitingForLimit(key));
       const goingOn = [...takeCutTopics(), ...limitedTopics];
       for (const key of goingOn) tellWorkGoesOn(key, name, profile.provider);
       carryWorkOn(goingOn);
