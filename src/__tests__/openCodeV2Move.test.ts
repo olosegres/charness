@@ -241,6 +241,15 @@ describe('moving a conversation between the stores of accounts', () => {
     assert.equal(getStore('second').sessions.length, 3, 'its sub-agents once');
   });
 
+  test('a deletion cut in the middle left a sub-agent with no parent there: the conversation comes back all the same', async () => {
+    createConversation();
+    addSession('second', child, root);
+    addSession('second', grandchild, child);
+    await bring('second');
+    assert.deepEqual([await locate(), getLiveStores()], ['second', ['second']]);
+    assert.deepEqual(getStore('second').sessions.map(({ id, parentID }) => [id, parentID]), [[root, undefined], [child, root], [grandchild, child]]);
+  });
+
   test('a conversation that is there already is not touched; one put away there is taken out again; one no store has is left to the server', async () => {
     createConversation();
     await bring('work');

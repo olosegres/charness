@@ -331,7 +331,8 @@ Built, on an instance with the activation file:
   sleep) ends the commands first and waits until each has reported: the report starts a turn, in an archived conversation too, which
   nobody would see. `/esc` leaves them.
 - **The copy left behind is deleted** once the new store holds the conversation: an archived one runs a turn whenever something of it
-  wakes it. A deletion that fails is only logged, and the next move there replaces the copy.
+  wakes it. A deletion that fails is only logged, and the next move there replaces the copy: every session it brings is deleted there
+  by its own id first, as the server deletes the parent and then its sub-agents one by one, and one killed in between leaves these.
 - **Stopping a conversation** with sub-agents interrupts them first, deepest first, waits until the reports of its own ones are
   in its inbox (3 s at most), then interrupts it, and once more if a report started it meanwhile. The other order would let a
   report start it again.

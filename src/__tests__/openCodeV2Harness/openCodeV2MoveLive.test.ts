@@ -4,7 +4,8 @@
  * history, a tool result, a sub-agent's session, the title, the model, the effort and the folder arrive, and the next model request
  * carries them, paid by the new account; back and forth with new turns on each; a conversation and its fork; after a compaction the
  * summary and the skill it named; nothing that only the old login's provider can read; no background command that runs on; and from
- * the middle of a turn the part of the answer written so far. An account that is removed gives up every conversation the same way.
+ * the middle of a turn the part of the answer written so far. An account that is removed gives up every conversation the same way; a copy half
+ * deleted at the destination does not stand in the way.
  *
  * The same move broken off at every call, on a stand-in server: `../openCodeV2Move.test.ts`; its ways in through a topic:
  * `../openCodeV2MoveE2e.test.ts`, `../openCodeV2MoveFollowE2e.test.ts`.
@@ -20,6 +21,7 @@ import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { OpenCodeV2SessionInfo, OpenCodeV2SessionTransfer } from '../../openCodeV2/client';
 import { listOpenCodeV2ServerConversations, OpenCodeV2Conversations } from '../../openCodeV2/moveConversation';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
@@ -333,6 +335,26 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     const input = getInput(onDefault);
     for (const text of ['WHOLE-1 read', 'WHOLE-2 go on', 'WHOLE-3 back', 'ANSWER-WHOLE-3']) assert.equal(input.split(text).length - 1, 1, `${text}: once`);
     assert.deepEqual(await listLiveStores(wholeId), [defaultOpenCodeV2StoreName]);
+  });
+
+  test('a deletion cut in the middle left the sub-agent\'s session without its parent there: the conversation comes back all the same', async () => {
+    const source = await getAdapter(defaultOpenCodeV2StoreName).connectClient();
+    const destination = await getAdapter('second').connectClient();
+    const [child] = await source.listSessions({ parentID: wholeId });
+    assert.ok(child);
+    for (const id of [wholeId, child.id]) await destination.importSession(await source.exportSession(id));
+    // The server's own first step of a deletion: the row, and by its foreign keys the messages; the sub-agents follow one by one.
+    const database = new DatabaseSync(getOpenCodeV2Store(getTestDataDir(), 'second').databasePath);
+    database.prepare('DELETE FROM session_v2 WHERE id = ?').run(wholeId);
+    database.close();
+    const orphan = await destination.getSession(child.id);
+    assert.equal(orphan.parentID, wholeId, 'precondition: it is there, with no parent');
+    await assert.rejects(destination.getSession(wholeId));
+
+    await move(wholeKey, wholeId, defaultOpenCodeV2StoreName, 'second');
+    assert.deepEqual(await listLiveStores(wholeId), ['second']);
+    assert.deepEqual((await destination.listSessions({ parentID: wholeId })).map(({ id }) => id), [child.id]);
+    await move(wholeKey, wholeId, 'second', defaultOpenCodeV2StoreName);
   });
 
   test('a conversation and its fork go each by itself, and both arrive whole', async () => {

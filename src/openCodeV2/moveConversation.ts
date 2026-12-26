@@ -300,7 +300,8 @@ export class OpenCodeV2Conversations {
         return exportConversation(source, sessionId);
       });
       isImportAsked = true;
-      await destination.deleteSession(sessionId);
+      // Each by its own id: a deletion cut in the middle left a sub-agent's session there without its parent.
+      for (const { info } of transfers) await destination.deleteSession(info.id);
       for (const transfer of transfers) await destination.importSession(transfer);
       await destination.setSessionArchived(sessionId, false);
     } catch (error) {
