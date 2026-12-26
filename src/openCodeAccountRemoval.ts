@@ -7,13 +7,13 @@
  *   2  every conversation of its store is brought over, those no topic holds too
  *   3  nothing names the account any more, in one saved step; each topic is on the setting left for it (its own choice, General's), else
  *      on the default login
- *   4  the waiting starts go on, and so do the topics whose work was cut or waited for a usage limit; one elsewhere whose wait would have
- *      ended on the account waits for its own; the store, its logins and its
- *      server are deleted
+ *   4  the waiting starts go on, and so do the topics whose work was cut or waited for a usage limit; one
+ *      elsewhere whose wait would have ended on the account waits for its own; the store, its logins and its server are deleted
  *
  * Up to the save of 3 a failure removes nothing: the topics go on on the account, and what was brought over comes back with their next
  * wake. After it nothing fails any more, what cannot be deleted goes at the next start. A bot killed in the middle leaves the same two
- * states: the account with everything, or an empty one that «Remove» finishes.
+ * states: the account with everything, or an empty one that «Remove» finishes. The work it had cut is saved as a retry that is due, so it
+ * goes on after the restart.
  *
  * A waiting start holds its topic's queue, so the steps 1 to 3 ask the adapter and the state only, never a topic's queue. One that was
  * under way at the tap is let through by the adapter and stopped right after: it starts again behind the move
@@ -36,7 +36,7 @@ export type OpenCodeLoginRemoval =
   | { kind: 'failed'; text: string };
 
 export interface OpenCodeAccountRemovalPorts {
-  state: Pick<StateStore, 'removeOpenCodeAccountRecords' | 'flush' | 'deleteOpenCodeAccountUsage' | 'checkIsOpenCodeOwed' | 'getTopicDefaults'>;
+  state: Pick<StateStore, 'removeOpenCodeAccountRecords' | 'flush' | 'deleteOpenCodeAccountUsage' | 'checkIsOpenCodeOwed' | 'getTopicDefaults' | 'getApiRetries' | 'setApiRetry'>;
   /** Every conversation that may run OpenCode. */
   listConversationKeys: () => SessionKey[];
   checkRunsOpenCode: (key: SessionKey) => boolean;
@@ -56,12 +56,10 @@ export interface OpenCodeAccountRemovalPorts {
   waitForOwnReset: (key: SessionKey) => Promise<void>;
   /** Stop what the topic runs on the account; the conversation, what waits in it and an armed retry stay. */
   stopForMove: (key: SessionKey, profile: OpenCodeProfile) => Promise<void>;
-  loadRecordedModel: (key: SessionKey) => string | null;
-  saveRecordedModel: (key: SessionKey, label: string) => void;
   clearRecordedModel: (key: SessionKey) => void;
   /** Retire the notice that asks the topic to sign in to the account. */
   clearSignInNotice: (key: SessionKey) => void;
-  /** Wake the topic and let its interrupted work go on. */
+  /** Wake the topic and let its interrupted work go on; its saved retry is over with it. */
   carryWorkOn: (key: SessionKey) => Promise<void>;
   /** Delete the account's logins, server and store ({@link removeOpenCodeAccount}). */
   deleteAccount: (profile: OpenCodeProfile) => Promise<void>;
@@ -124,31 +122,48 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
     } while (isStartedAgain);
   }
 
-  /** Stop every topic on the account; resolves those whose work was cut. A start under way ends first and is stopped then. */
-  async function stopTopics(profile: OpenCodeProfile, store: OpenCodeV2AccountStore, topics: readonly SessionKey[]): Promise<SessionKey[]> {
-    const cut = new Map<string, SessionKey>();
-    const stop = async (key: SessionKey): Promise<void> => {
-      if (ports.checkIsCutByStop(key, profile)) cut.set(keyToString(key), key);
-      await ports.stopForMove(key, profile);
-    };
-    await Promise.all(topics.map(stop));
-    // Whoever came up meanwhile asked before the mark; after it nobody can.
-    for (let awake = store.listTopicsAwake(); awake.length > 0; awake = store.listTopicsAwake()) await Promise.all(awake.map(stop));
-    return [...cut.values()];
+  /** A bot killed before the work goes on finds a retry that is due at its next start, which carries it on wherever the topic is then. */
+  async function saveInterruptedWork(topics: readonly SessionKey[]): Promise<void> {
+    const saved = ports.state.getApiRetries();
+    const unsaved = topics.filter((key) => saved[keyToString(key)] === undefined);
+    if (unsaved.length === 0) return;
+    await Promise.all(unsaved.map((key) => ports.state.setApiRetry(key, { kind: 'transient', attempt: 1, fireAt: Date.now() })));
+    await ports.state.flush();
   }
 
-  /** Step 3; rejects with everything put back. */
+  /** Stop every topic on the account; `cut` gets those whose work is cut, as it goes. A start under way ends first and is stopped then. */
+  async function stopTopics(profile: OpenCodeProfile, store: OpenCodeV2AccountStore, topics: readonly SessionKey[], cut: Map<string, SessionKey>): Promise<void> {
+    const noteCut = (key: SessionKey): void => {
+      if (ports.checkIsCutByStop(key, profile)) cut.set(keyToString(key), key);
+    };
+    const stopAll = async (keys: readonly SessionKey[]): Promise<void> => {
+      keys.forEach(noteCut);
+      await saveInterruptedWork(keys.filter((key) => cut.has(keyToString(key)))).catch((error: unknown) => {
+        console.warn('[accounts] the work a removal cuts could not be saved:', error instanceof Error ? error.message : error);
+      });
+      // To the end of all of them: what was cut goes on after a failure.
+      const stops = await Promise.allSettled(keys.map(async (key) => {
+        noteCut(key);
+        await ports.stopForMove(key, profile);
+      }));
+      const failed = stops.find((stop) => stop.status === 'rejected');
+      if (failed) throw failed.reason;
+    };
+    await stopAll(topics);
+    // Whoever came up meanwhile asked before the mark; after it nobody can.
+    for (let awake = store.listTopicsAwake(); awake.length > 0; awake = store.listTopicsAwake()) await stopAll(awake);
+  }
+
+  /** Step 3; rejects with everything put back. A topic that takes the setting left for it loses its recorded model once that is saved. */
   async function forgetAccount(accountId: string): Promise<void> {
     const records = ports.state.removeOpenCodeAccountRecords(accountId);
-    const models = records.takingSetting.map((key) => ({ key, model: ports.loadRecordedModel(key) }));
-    for (const { key } of models) ports.clearRecordedModel(key);
     try {
       await ports.state.flush();
     } catch (error) {
       records.undo();
-      for (const { key, model } of models) if (model !== null && ports.loadRecordedModel(key) === null) ports.saveRecordedModel(key, model);
       throw error;
     }
+    for (const key of records.takingSetting) ports.clearRecordedModel(key);
   }
 
   function getFailureText(name: string, error: unknown): string {
@@ -181,13 +196,13 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
       conversationMoves.delete(profile.id);
       openGate();
     };
-    let cut: SessionKey[] = [];
+    const cut = new Map<string, SessionKey>();
     try {
       const topics = ports.listConversationKeys().filter((key) => ports.checkRunsOpenCode(key) && ports.getAccountId(key) === profile.id);
       try {
         await ports.cancelSignIns(profile.id);
         await ports.dropWaitingPicks(profile.id);
-        cut = await stopTopics(profile, store, topics);
+        await stopTopics(profile, store, topics, cut);
         await store.bringAllToDefault();
         await forgetAccount(profile.id);
       } catch (error) {
@@ -195,7 +210,7 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
         store.setBeingRemoved(false);
         removedIds.delete(profile.id);
         letTopicsGoOn();
-        carryWorkOn(cut);
+        carryWorkOn([...cut.values()]);
         return { kind: 'failed', text: getFailureText(name, error) };
       }
       const counts = new Map<string, number>();
@@ -205,10 +220,10 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
         ports.clearSignInNotice(key);
       }
       letTopicsGoOn();
-      const cutKeys = new Set(cut.map(keyToString));
       const topicKeys = new Set(topics.map(keyToString));
       const aimedElsewhere = ports.listWaitsAimedAt(profile.id).filter((key) => !topicKeys.has(keyToString(key)));
-      carryWorkOn([...cut, ...topics.filter((key) => !cutKeys.has(keyToString(key)) && ports.checkIsWaitingForLimit(key))]);
+      const goingOn = [...cut.values(), ...topics.filter((key) => !cut.has(keyToString(key)) && ports.checkIsWaitingForLimit(key))];
+      carryWorkOn(goingOn);
       for (const key of aimedElsewhere) {
         ports.waitForOwnReset(key).catch((error: unknown) => {
           console.error(`[accounts] ${keyToString(key)}: the new end of its wait was not told:`, error instanceof Error ? error.message : error);

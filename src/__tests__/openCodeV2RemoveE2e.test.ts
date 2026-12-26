@@ -13,7 +13,7 @@
  *     account is refused; afterwards every conversation is on the default login, what was cut goes on, each message is read once, and
  *     nothing of the account is left, after a restart neither
  *   → «Second» is removed and a conversation cannot be moved: the account stays, and the topic goes on there
- *   → the bot is killed during the removal: nothing is lost, and «Remove» again finishes it
+ *   → the bot is killed during the removal: nothing is lost, the cut turn goes on after the restart, and «Remove» again finishes it
  *
  * Nothing leaves the machine.
  */
@@ -257,7 +257,9 @@ describe('OpenCode 2: the conversations of all accounts, and removing an account
     flow.assertLivesIn(getSessionId(secondTopic), 'second', ['LIST-second hello"', 'STAY-1 go on"']);
   });
 
-  it('the bot is killed in the middle: nothing is lost, and the removal asked for again finishes', async () => {
+  it('the bot is killed in the middle: nothing is lost, the turn that was cut goes on, and the removal asked for again finishes', async () => {
+    await flow.beginTurn(secondTopic.threadId, 'KILLED-0 a long one');
+    const nudgesBefore = flow.listArrivals(continueNudge).length;
     const importsBefore = countImports();
     const letImportsGo = flow.fake.holdCalls(importRoute);
     await tapRemove(flow.createDriver(secondTopic.threadId), 'Second');
@@ -265,6 +267,10 @@ describe('OpenCode 2: the conversations of all accounts, and removing an account
     await flow.getCharness().kill();
     letImportsGo();
     flow.setCharness(await startCharnessOnInstance(flow.getLayout(), flow.fakeTelegram));
+    await flow.waitFor('the cut turn to go on', () => flow.listArrivals(continueNudge).length > nudgesBefore);
+    assert.deepEqual(flow.listArrivals(continueNudge).slice(nudgesBefore), [{ store: 'second', sessionId: getSessionId(secondTopic) }]);
+    await flow.answer(secondTopic, getSessionId(secondTopic), [continueNudge]);
+    await assertOnceSaved(() => assert.equal(flow.readState().apiRetries?.[getTopicKey(secondTopic)], undefined, 'the next restart sends nothing'));
     assert.equal(await flow.ask(secondTopic, 'KILLED-1 still here', 'second'), getSessionId(secondTopic));
     flow.assertLivesIn(getSessionId(secondTopic), 'second', ['LIST-second hello"', 'STAY-1 go on"', 'KILLED-1 still here"']);
 

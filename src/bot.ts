@@ -13301,6 +13301,8 @@ const openCodeAccountRemovals = createOpenCodeAccountRemovals({
     deleteOpenCodeAccountUsage: (accountId) => state.deleteOpenCodeAccountUsage(accountId),
     checkIsOpenCodeOwed: (key) => state.checkIsOpenCodeOwed(key),
     getTopicDefaults: () => state.getTopicDefaults(),
+    getApiRetries: () => state.getApiRetries(),
+    setApiRetry: (key, retry) => state.setApiRetry(key, retry),
   },
   listConversationKeys: listOpenCodeConversationKeys,
   checkRunsOpenCode: (key) => getTopicBackendFamily(key) === 'opencode',
@@ -13330,8 +13332,6 @@ const openCodeAccountRemovals = createOpenCodeAccountRemovals({
     await rearmLimitWaitForOwnReset(key, getFallbackResetAt(getTopicFallbackPosition(key)) ?? wait.fireAt - resetBufferMs, 'accountRemoved');
   }),
   stopForMove: (key, profile) => stopForOpenCodeAccountMove(key, getOpenCodeProfileAdapter(profile)),
-  loadRecordedModel,
-  saveRecordedModel: saveModelPref,
   clearRecordedModel: clearModelPref,
   clearSignInNotice: (key) => {
     if (openCodeSignInNotices.has(keyToString(key))) clearAuthNotice(key);

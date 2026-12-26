@@ -13,11 +13,14 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { openCodeAdapterName } from '../adapters/adapterNames';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { runWithLocale } from '../i18n';
 import { createOpenCodeAccountRemovals, type OpenCodeAccountRemovalPorts } from '../openCodeAccountRemoval';
 import { createOpenCodeForAllTopics } from '../openCodeForAllTopics';
+import { OpenCodeV2StopFailedError } from '../openCodeV2/stopRunning';
 import { OpenCodeV2ConversationStuckError, OpenCodeV2StoreUnreadError } from '../openCodeV2/moveConversation';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { StateStore } from '../state';
+import type { ApiRetryState } from '../types';
 import { checkIsOpenCodeAccountMissingFromChain, type FallbackChainEntry } from '../utils/fallbackChain';
 import type { OpenCodeProfile } from '../utils/openCodeProfiles';
 import { removeStoreFolder } from './stateStoreTestKit';
@@ -45,6 +48,8 @@ describe('removing an OpenCode 2 account', () => {
   let bringAll: () => Promise<void>;
   let flush: () => Promise<void>;
   let onStop: (key: SessionKey) => void;
+  /** A topic whose work cannot be stopped. */
+  let stuck: SessionKey | null;
 
   beforeEach(async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-removal-'));
@@ -59,6 +64,7 @@ describe('removing an OpenCode 2 account', () => {
     bringAll = async () => { events.push('brought'); };
     flush = () => state.flush();
     onStop = () => undefined;
+    stuck = null;
     for (const key of [plain, other, waiting]) {
       await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: 'work' });
       models.set(keyToString(key), 'openai/gpt-5.5');
@@ -99,6 +105,8 @@ describe('removing an OpenCode 2 account', () => {
         flush: () => flush(),
         deleteOpenCodeAccountUsage: (id) => state.deleteOpenCodeAccountUsage(id),
         checkIsOpenCodeOwed: (key) => state.checkIsOpenCodeOwed(key),
+        getApiRetries: () => state.getApiRetries(),
+        setApiRetry: (key, retry) => state.setApiRetry(key, retry),
         getTopicDefaults: () => state.getTopicDefaults(),
       },
       listConversationKeys: () => topics,
@@ -112,11 +120,12 @@ describe('removing an OpenCode 2 account', () => {
       listWaitsAimedAt: () => aimed,
       waitForOwnReset: async (key) => { events.push(`waits for its own reset ${name(key)}`); },
       stopForMove: async (key) => {
+        if (key === stuck) throw new OpenCodeV2StopFailedError(['ses_stuck']);
         events.push(`stopped ${name(key)}`);
         awake = awake.filter((one) => one !== key);
         onStop(key);
       },
-      loadRecordedModel, saveRecordedModel, clearRecordedModel,
+      clearRecordedModel,
       clearSignInNotice: () => undefined,
       carryWorkOn: async (key) => { events.push(`goes on ${name(key)}`); },
       deleteAccount: async () => { events.push('deleted'); },
@@ -213,6 +222,21 @@ describe('removing an OpenCode 2 account', () => {
     await createBot().remove();
     assert.deepEqual(events.filter((event) => event.startsWith('stopped')).length, 4);
     assert.deepEqual(events.slice(events.indexOf('brought')), ['brought', 'goes on 1', 'goes on 3', 'goes on 2', 'deleted']);
+  });
+
+  it('a bot killed once the work is cut finds it at its next start: saved ahead of the stop, but not over a retry the topic waits for', async () => {
+    const readSaved = () => (JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8')) as { apiRetries?: Record<string, ApiRetryState> }).apiRetries ?? {};
+    const own = { kind: 'transient', attempt: 3, fireAt: Date.now() + 60_000 } as const;
+    await state.setApiRetry(waiting, own);
+    for (const key of [plain, waiting]) cut.add(keyToString(key));
+    let atStop: Record<string, ApiRetryState> = {};
+    onStop = () => { atStop = readSaved(); };
+    await createBot().remove();
+    assert.deepEqual(Object.keys(atStop).sort(), [plain, waiting].map(keyToString).sort());
+    assert.deepEqual(atStop[keyToString(waiting)], own);
+    const { kind, attempt, fireAt, resumeOn } = atStop[keyToString(plain)];
+    assert.deepEqual([kind, attempt, resumeOn], ['transient', 1, undefined]);
+    assert.ok(fireAt <= Date.now(), 'it is due at once');
   });
 
   it('a start of a topic on the account, or on its way there, waits until the conversations have moved; any other goes ahead', async () => {
@@ -325,6 +349,16 @@ describe('removing an OpenCode 2 account', () => {
       });
     }
 
+    it('work of one topic cannot be stopped: told in the words of the chat, and what was cut in the others goes on', async () => {
+      cut.add(keyToString(plain));
+      cut.add(keyToString(other));
+      stuck = other;
+      const { remove } = createBot();
+      const removal = await runWithLocale('ru', remove);
+      assert.deepEqual(removal, { kind: 'failed', text: '⚠️ «Work» не удалён (не удалось остановить то, что ещё работает). Ничего не потеряно.' });
+      assert.deepEqual(events.slice(events.indexOf('unmarked')), ['unmarked', 'goes on 1', 'goes on 2']);
+    });
+
     it('at the save: what it took is put back, but not over what was set meanwhile', async () => {
       await state.setOpenCodeForAllTopics(general, { account: 'work', model: 'openai/gpt-5.5' }, []);
       await state.setOpenCodeChoice(plain, { account: 'work', model: 'openai/gpt-5.5' });
@@ -334,17 +368,20 @@ describe('removing an OpenCode 2 account', () => {
       await state.setFallbackChain(chain);
       const retry = { kind: 'usageLimit', attempt: 1, fireAt: Date.now() + 60_000, resumeOn: chain[0] } as const;
       await state.setApiRetry(onSecond, retry);
+      let modelsAtSave = new Map<string, string>();
       flush = async () => {
         assert.equal(state.getTopicDefaults().openCode, undefined, 'precondition: the records are gone');
+        modelsAtSave = new Map(models);
         await state.setOpenCodeChoice(plain, { model: 'openai/new' });
         throw new Error('no space left');
       };
+      const allModels = Array.from({ length: 3 }, () => 'openai/gpt-5.5');
       const { forAll, remove } = createBot();
       assert.equal((await remove()).kind, 'failed');
       assert.deepEqual(state.getTopicDefaults().openCode, { account: 'work', model: 'openai/gpt-5.5' });
       assert.deepEqual(state.getTopicChoices(plain).openCode, { model: 'openai/new' });
       assert.deepEqual([plain, other, waiting].map((key) => forAll.getAccountId(key)), ['work', 'work', 'work']);
-      assert.equal(models.get(keyToString(other)), 'openai/gpt-5.5');
+      assert.deepEqual([modelsAtSave, models].map((saved) => [plain, other, waiting].map((key) => saved.get(keyToString(key)))), [allModels, allModels], 'a bot killed before the save is done has them too');
       assert.equal(state.getOpenCodeModelLimitedUntil('work:openai/gpt-5.5'), '2026-12-30T00:00:00.000Z');
       assert.deepEqual(state.getFallbackChain(), chain);
       assert.deepEqual(state.getApiRetries()[keyToString(onSecond)], retry);
