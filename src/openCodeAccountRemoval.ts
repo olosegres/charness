@@ -7,7 +7,7 @@
  *   2  every conversation of its store is brought over, those no topic holds too
  *   3  nothing names the account any more, in one saved step; each topic is on the setting left for it (its own choice, General's), else
  *      on the default login
- *   4  the waiting starts go on, and so do the topics whose work was cut or waited for a usage limit; one
+ *   4  the waiting starts go on, and so do the topics whose work was cut or waited for a usage limit, each told so in one line; one
  *      elsewhere whose wait would have ended on the account waits for its own; the store, its logins and its server are deleted
  *
  * Up to the save of 3 a failure removes nothing: the topics go on on the account, and what was brought over comes back with their next
@@ -59,6 +59,8 @@ export interface OpenCodeAccountRemovalPorts {
   clearRecordedModel: (key: SessionKey) => void;
   /** Retire the notice that asks the topic to sign in to the account. */
   clearSignInNotice: (key: SessionKey) => void;
+  /** Tell the topic that the account `name` was removed and its work goes on on `destination`. */
+  tellWorkGoesOn: (key: SessionKey, names: { name: string; destination: string }) => Promise<void>;
   /** Wake the topic and let its interrupted work go on; its saved retry is over with it. */
   carryWorkOn: (key: SessionKey) => Promise<void>;
   /** Delete the account's logins, server and store ({@link removeOpenCodeAccount}). */
@@ -181,6 +183,13 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
     }
   }
 
+  /** The one line in a topic that goes on by itself, whose owner may pay for another account now. A sleeping one says it nowhere. */
+  function tellWorkGoesOn(key: SessionKey, name: string, providerId: string): void {
+    ports.tellWorkGoesOn(key, { name, destination: ports.getAccountName(ports.getAccountId(key), providerId) }).catch((error: unknown) => {
+      console.error(`[accounts] ${keyToString(key)}: it was not told that its work goes on on another account:`, error instanceof Error ? error.message : error);
+    });
+  }
+
   /** @description Remove the account whose store is `store`; at most one removal of an account runs at a time. */
   async function remove(profile: OpenCodeProfile, store: OpenCodeV2AccountStore): Promise<OpenCodeLoginRemoval> {
     const name = profile.label || profile.id;
@@ -223,6 +232,7 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
       const topicKeys = new Set(topics.map(keyToString));
       const aimedElsewhere = ports.listWaitsAimedAt(profile.id).filter((key) => !topicKeys.has(keyToString(key)));
       const goingOn = [...cut.values(), ...topics.filter((key) => !cut.has(keyToString(key)) && ports.checkIsWaitingForLimit(key))];
+      for (const key of goingOn) tellWorkGoesOn(key, name, profile.provider);
       carryWorkOn(goingOn);
       for (const key of aimedElsewhere) {
         ports.waitForOwnReset(key).catch((error: unknown) => {

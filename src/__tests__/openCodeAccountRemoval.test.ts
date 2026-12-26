@@ -127,6 +127,7 @@ describe('removing an OpenCode 2 account', () => {
       },
       clearRecordedModel,
       clearSignInNotice: () => undefined,
+      tellWorkGoesOn: async (key, names) => { events.push(`told ${name(key)}: ${names.name} → ${names.destination}`); },
       carryWorkOn: async (key) => { events.push(`goes on ${name(key)}`); },
       deleteAccount: async () => { events.push('deleted'); },
     };
@@ -198,7 +199,7 @@ describe('removing an OpenCode 2 account', () => {
     assert.equal(checkIsOpenCodeAccountMissingFromChain(state.getFallbackChain(), 'openai', 'work'), true, 'a new account of the name is told that it is not in the list');
     assert.deepEqual(state.getApiRetries(), { [keyToString(onSecond)]: wait, [keyToString(waiting)]: wait, [keyToString(general)]: { ...wait, resumeOn: second } });
     assert.doesNotMatch(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'), /work/i);
-    assert.deepEqual(events.slice(events.indexOf('brought')), ['brought', 'goes on 3', 'waits for its own reset 4', 'deleted'], 'the topic of the account goes on at once instead');
+    assert.deepEqual(events.slice(events.indexOf('brought')), ['brought', 'told 3: Work → openai', 'goes on 3', 'waits for its own reset 4', 'deleted'], 'the topic of the account goes on at once instead');
   });
 
   it('General\'s value naming the account goes with it, and a topic that followed it is on the default login', async () => {
@@ -221,7 +222,7 @@ describe('removing an OpenCode 2 account', () => {
     };
     await createBot().remove();
     assert.deepEqual(events.filter((event) => event.startsWith('stopped')).length, 4);
-    assert.deepEqual(events.slice(events.indexOf('brought')), ['brought', 'goes on 1', 'goes on 3', 'goes on 2', 'deleted']);
+    assert.deepEqual(events.slice(events.indexOf('brought')), ['brought', ...[1, 3, 2].map((topic) => `told ${topic}: Work → openai`), 'goes on 1', 'goes on 3', 'goes on 2', 'deleted']);
   });
 
   it('a bot killed once the work is cut finds it at its next start: saved ahead of the stop, but not over a retry the topic waits for', async () => {
@@ -356,7 +357,7 @@ describe('removing an OpenCode 2 account', () => {
       const { remove } = createBot();
       const removal = await runWithLocale('ru', remove);
       assert.deepEqual(removal, { kind: 'failed', text: '⚠️ «Work» не удалён (не удалось остановить то, что ещё работает). Ничего не потеряно.' });
-      assert.deepEqual(events.slice(events.indexOf('unmarked')), ['unmarked', 'goes on 1', 'goes on 2']);
+      assert.deepEqual(events.slice(events.indexOf('unmarked')), ['unmarked', 'goes on 1', 'goes on 2'], 'nobody is told of another account');
     });
 
     it('at the save: what it took is put back, but not over what was set meanwhile', async () => {

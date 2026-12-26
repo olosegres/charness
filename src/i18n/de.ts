@@ -1620,6 +1620,7 @@ export const deDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» wurde nicht entfernt: Seine Unterhaltungen konnten nicht gelesen werden. Nichts ist verloren. Versuche es später noch einmal.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» wurde nicht entfernt ({reason}). Nichts ist verloren.',
   'accounts.openCodeRemovedMoved': 'Themen zu «{store}» verschoben: {count}.',
+  'accounts.openCodeRemovedGoesOn': 'Das OpenCode-Konto «{name}» wurde entfernt. Dieses Thema läuft auf «{destination}» weiter.',
   'accounts.openCodeRemovedStayed': 'Themen, die nicht wechseln konnten: {count} — ihr nächster Prompt bekommt den Anmeldefehler von {provider}, bis du sie verschiebst.',
   'accounts.addMenuTitle': '➕ Ein Konto hinzufügen — welcher Dienst?\nClaude Code: ein Claude-Abo oder die API-Guthaben einer Claude-Console-Organisation (Zahlung nach Nutzung).\nOpenCode: die Anmeldung eines Anbieters. Ein Anbieter kann unter anderem Namen erneut hinzugefügt werden — ein zweites ChatGPT-Abo, ein weiterer OpenRouter-Key.',
   'accounts.addClaudeSubscription': 'Claude Code · Abo',

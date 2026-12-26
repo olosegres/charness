@@ -200,6 +200,10 @@ describe('OpenCode 2: the conversations of all accounts, and removing an account
     await flow.waitFor('the cut and the waiting work to go on', () => flow.listArrivals(continueNudge).length === 2);
     assert.deepEqual(flow.listArrivals(continueNudge).map(({ store }) => store), ['default', 'default']);
     await flow.waitFor('the messages written meanwhile', () => ['DURING-1', 'DURING-2'].every((text) => flow.checkIsTaken(text)));
+    const goesOnLine = 'OpenCode account «Work» was removed. This topic continues on «openai».';
+    const countGoesOnLines = (topic: MoveTopic) => flow.fakeTelegram.listBotMessages(topic.threadId).filter(({ text }) => text === goesOnLine).length;
+    await flow.waitFor('the topics to be told', () => [workingTopic, limitTopic].every((topic) => countGoesOnLines(topic) > 0));
+    assert.deepEqual([workingTopic, limitTopic, asleepTopic, leftTopic, followTopic, wakingTopic, secondTopic].map(countGoesOnLines), [1, 1, 0, 0, 0, 0, 0], 'only where work goes on by itself');
     await flow.answer(workingTopic, getSessionId(workingTopic), ['WORKING-2', continueNudge]);
     flow.assertLivesIn(getSessionId(workingTopic), 'default', [`BEFORE-${workingTopic.threadId} hello"`, 'WORKING-1 a long one"', 'WORKING-2 and this"', 'Answer to WORKING-2']);
     await flow.answer(limitTopic, getSessionId(limitTopic), [continueNudge]);

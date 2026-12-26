@@ -129,7 +129,7 @@ Built, on an instance with the activation file:
 - An account is removed (`/accounts` › ⚙️ Manage › 🗑): the screen says that it is under way, the topic gets the result. Every conversation
   goes on elsewhere, those no topic holds too: a topic with another setting (its own choice, General's) is on that account, any other on the
   default login. The question before it says where the topics go. A turn or a background command is cut, and the topic goes on by itself with the «continue» prompt, as does one that waited
-  for a usage limit. A message sent meanwhile waits and is answered on the new account, also in a topic
+  for a usage limit; each of these is told in one line that the account was removed and which one it continues on. A message sent meanwhile waits and is answered on the new account, also in a topic
   that was just waking up or starting at the tap; a pick of the account is refused («is being removed»). A conversation that cannot be moved, or a store that cannot be read: the account stays, with the reason, and its topics go on
   there. Afterwards its logins, conversations and settings are off the disk, and nothing saved names it: a
   new account of the name starts afresh, outside the auto-switch list too. A long output the history only points to is still read at its old path. A topic on another account whose usage-limit wait would have ended on

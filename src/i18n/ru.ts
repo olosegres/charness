@@ -1623,6 +1623,7 @@ export const ruDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» не удалён: не удалось прочитать его разговоры. Ничего не потеряно. Попробуй позже.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» не удалён ({reason}). Ничего не потеряно.',
   'accounts.openCodeRemovedMoved': 'Топиков перенесено на «{store}»: {count}.',
+  'accounts.openCodeRemovedGoesOn': 'Аккаунт OpenCode «{name}» удалён. Топик продолжает работу на «{destination}».',
   'accounts.openCodeRemovedStayed': 'Топиков не удалось перенести: {count} — их следующий запрос получит ошибку входа {provider}, пока ты их не перенесёшь.',
   'accounts.addMenuTitle': '➕ Добавить аккаунт — какой сервис?\nClaude Code: подписка Claude или API-кредиты организации Claude Console (оплата за использование).\nOpenCode: вход провайдера. Провайдера можно добавить ещё раз под другим именем — вторая подписка ChatGPT, другой ключ OpenRouter.',
   'accounts.addClaudeSubscription': 'Claude Code · подписка',

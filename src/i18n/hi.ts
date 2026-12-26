@@ -1619,6 +1619,7 @@ export const hiDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» हटाया नहीं गया: इसकी बातचीतें पढ़ी नहीं जा सकीं। कुछ भी खोया नहीं है। बाद में फिर कोशिश करें।',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» हटाया नहीं गया ({reason})। कुछ भी खोया नहीं है।',
   'accounts.openCodeRemovedMoved': '«{store}» पर ले जाए गए टॉपिक: {count}।',
+  'accounts.openCodeRemovedGoesOn': 'OpenCode खाता «{name}» हटा दिया गया। यह टॉपिक «{destination}» पर जारी है।',
   'accounts.openCodeRemovedStayed': 'जो टॉपिक नहीं जा सके: {count} — जब तक आप उन्हें नहीं ले जाते, उनका अगला संदेश {provider} की साइन-इन त्रुटि पाएगा।',
   'accounts.addMenuTitle': '➕ खाता जोड़ें — कौन-सी सेवा?\nClaude Code: Claude सदस्यता, या Claude Console संगठन के API क्रेडिट (उपयोग पर भुगतान)।\nOpenCode: किसी प्रदाता का साइन-इन। प्रदाता को दूसरे नाम से फिर जोड़ा जा सकता है — दूसरी ChatGPT सदस्यता, दूसरी OpenRouter key।',
   'accounts.addClaudeSubscription': 'Claude Code · सदस्यता',

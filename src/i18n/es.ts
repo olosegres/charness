@@ -1620,6 +1620,7 @@ export const esDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» no se eliminó: no se pudieron leer sus conversaciones. No se ha perdido nada. Inténtalo de nuevo más tarde.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» no se eliminó ({reason}). No se ha perdido nada.',
   'accounts.openCodeRemovedMoved': 'Temas pasados a «{store}»: {count}.',
+  'accounts.openCodeRemovedGoesOn': 'La cuenta de OpenCode «{name}» se eliminó. Este tema continúa en «{destination}».',
   'accounts.openCodeRemovedStayed': 'Temas que no pudieron moverse: {count} — su próximo mensaje recibe el error de inicio de sesión de {provider} hasta que los muevas.',
   'accounts.addMenuTitle': '➕ Añadir una cuenta — ¿qué servicio?\nClaude Code: una suscripción de Claude o los créditos de API de una organización de Claude Console (pago por uso).\nOpenCode: el inicio de sesión de un proveedor. Un proveedor puede añadirse otra vez con otro nombre: una segunda suscripción de ChatGPT, otra clave de OpenRouter.',
   'accounts.addClaudeSubscription': 'Claude Code · suscripción',

@@ -1625,6 +1625,7 @@ export const ukDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» не видалено: не вдалося прочитати його розмови. Нічого не втрачено. Спробуй пізніше.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» не видалено ({reason}). Нічого не втрачено.',
   'accounts.openCodeRemovedMoved': 'Топіків перенесено на «{store}»: {count}.',
+  'accounts.openCodeRemovedGoesOn': 'Обліковий запис OpenCode «{name}» видалено. Топік продовжує роботу на «{destination}».',
   'accounts.openCodeRemovedStayed': 'Топіків не вдалося перенести: {count} — їхній наступний запит отримає помилку входу {provider}, доки ти їх не перенесеш.',
   'accounts.addMenuTitle': '➕ Додати обліковий запис — який сервіс?\nClaude Code: підписка Claude або API-кредити організації Claude Console (оплата за використання).\nOpenCode: вхід провайдера. Провайдера можна додати ще раз під іншим іменем — друга підписка ChatGPT, інший ключ OpenRouter.',
   'accounts.addClaudeSubscription': 'Claude Code · підписка',

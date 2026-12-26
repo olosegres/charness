@@ -1663,6 +1663,7 @@ export const enDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» was not removed: its conversations could not be read. Nothing is lost. Try again later.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» was not removed ({reason}). Nothing is lost.',
   'accounts.openCodeRemovedMoved': 'Topics moved to «{store}»: {count}.',
+  'accounts.openCodeRemovedGoesOn': 'OpenCode account «{name}» was removed. This topic continues on «{destination}».',
   'accounts.openCodeRemovedStayed': 'Topics that could not move: {count} — their next prompt gets the {provider} sign-in error until you move them.',
   'accounts.addMenuTitle': '➕ Add an account — which service?\nClaude Code: a Claude subscription, or a Claude Console organization\'s API credits (pay per use).\nOpenCode: a provider\'s sign-in. A provider can be added again under another name — a second ChatGPT subscription, another OpenRouter key.',
   'accounts.addClaudeSubscription': 'Claude Code · subscription',

@@ -13336,6 +13336,9 @@ const openCodeAccountRemovals = createOpenCodeAccountRemovals({
   clearSignInNotice: (key) => {
     if (openCodeSignInNotices.has(keyToString(key))) clearAuthNotice(key);
   },
+  tellWorkGoesOn: (key, names) => withThreadLocale(key, async () => {
+    await replyToThread(key, t('accounts.openCodeRemovedGoesOn', names));
+  }),
   carryWorkOn: (key) => withThreadLocale(key, () => runAsPick(key, (move) => carryInterruptedWorkOn(key, move))),
   deleteAccount: removeOpenCodeAccount,
 });

@@ -1620,6 +1620,7 @@ export const uzDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» o‘chirilmadi: uning suhbatlarini o‘qib bo‘lmadi. Hech narsa yo‘qolmagan. Keyinroq qayta urinib ko‘ring.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» o‘chirilmadi ({reason}). Hech narsa yo‘qolmagan.',
   'accounts.openCodeRemovedMoved': '«{store}» ga o‘tkazilgan mavzular: {count}.',
+  'accounts.openCodeRemovedGoesOn': 'OpenCode hisobi «{name}» o‘chirildi. Bu mavzu «{destination}» hisobida davom etadi.',
   'accounts.openCodeRemovedStayed': 'Ko‘chmagan mavzular: {count} — ularni ko‘chirmaguningizcha keyingi so‘rov {provider} kirish xatosini oladi.',
   'accounts.addMenuTitle': '➕ Hisob qo‘shish — qaysi xizmat?\nClaude Code: Claude obunasi yoki Claude Console tashkilotining API kreditlari (foydalanishga qarab to‘lov).\nOpenCode: provayder kirishi. Provayderni boshqa nom bilan yana qo‘shish mumkin — ikkinchi ChatGPT obunasi, boshqa OpenRouter kaliti.',
   'accounts.addClaudeSubscription': 'Claude Code · obuna',

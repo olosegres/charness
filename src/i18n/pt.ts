@@ -1621,6 +1621,7 @@ export const ptDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» não foi removida: não foi possível ler as suas conversas. Nada se perdeu. Tenta de novo mais tarde.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» não foi removida ({reason}). Nada se perdeu.',
   'accounts.openCodeRemovedMoved': 'Tópicos passados para «{store}»: {count}.',
+  'accounts.openCodeRemovedGoesOn': 'A conta OpenCode «{name}» foi removida. Este tópico continua em «{destination}».',
   'accounts.openCodeRemovedStayed': 'Tópicos que não puderam passar: {count} — o próximo pedido recebe o erro de início de sessão de {provider} até os moveres.',
   'accounts.addMenuTitle': '➕ Adicionar uma conta — que serviço?\nClaude Code: uma subscrição Claude, ou os créditos de API de uma organização Claude Console (pagamento por uso).\nOpenCode: o início de sessão de um fornecedor. Um fornecedor pode ser adicionado de novo com outro nome — uma segunda subscrição ChatGPT, outra chave OpenRouter.',
   'accounts.addClaudeSubscription': 'Claude Code · subscrição',

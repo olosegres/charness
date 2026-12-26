@@ -1614,6 +1614,7 @@ export const zhDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» 未被删除：无法读取其对话。没有丢失任何内容。请稍后再试。',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» 未被删除（{reason}）。没有丢失任何内容。',
   'accounts.openCodeRemovedMoved': '移到 «{store}» 的话题：{count}。',
+  'accounts.openCodeRemovedGoesOn': 'OpenCode 账号 «{name}» 已删除。此话题在 «{destination}» 上继续。',
   'accounts.openCodeRemovedStayed': '无法移动的话题：{count} — 在你移动它们之前，下一条消息会收到 {provider} 的登录错误。',
   'accounts.addMenuTitle': '➕ 添加账号——哪个服务？\nClaude Code：Claude 订阅，或 Claude Console 组织的 API 额度（按用量付费）。\nOpenCode：提供商的登录。同一提供商可以换个名字再次添加——第二个 ChatGPT 订阅、另一个 OpenRouter 密钥。',
   'accounts.addClaudeSubscription': 'Claude Code · 订阅',

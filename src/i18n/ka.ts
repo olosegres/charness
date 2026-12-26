@@ -1620,6 +1620,7 @@ export const kaDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» არ წაიშალა: მისი საუბრების წაკითხვა ვერ მოხერხდა. არაფერი დაკარგულა. სცადეთ მოგვიანებით.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» არ წაიშალა ({reason}). არაფერი დაკარგულა.',
   'accounts.openCodeRemovedMoved': '«{store}»-ზე გადატანილი თემები: {count}.',
+  'accounts.openCodeRemovedGoesOn': 'OpenCode-ის ანგარიში «{name}» წაიშალა. ეს თემა «{destination}»-ზე გრძელდება.',
   'accounts.openCodeRemovedStayed': 'თემები, რომლებიც ვერ გადავიდა: {count} — სანამ არ გადაიტანთ, შემდეგი მოთხოვნა {provider}-ის შესვლის შეცდომას მიიღებს.',
   'accounts.addMenuTitle': '➕ ანგარიშის დამატება — რომელი სერვისი?\nClaude Code: Claude-ის გამოწერა, ან Claude Console-ის ორგანიზაციის API კრედიტები (გადახდა გამოყენებით).\nOpenCode: პროვაიდერის შესვლა. პროვაიდერი შეიძლება სხვა სახელით ხელახლა დაემატოს — მეორე ChatGPT გამოწერა, სხვა OpenRouter გასაღები.',
   'accounts.addClaudeSubscription': 'Claude Code · გამოწერა',
