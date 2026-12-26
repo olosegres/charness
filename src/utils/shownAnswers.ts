@@ -25,7 +25,7 @@
  */
 
 import type { JsonStreamTailOffset } from '../types';
-import { closeCodeBlock, getCodeBlockState, openCodeBlockAgain, outsideCodeBlocks, type CodeBlockState } from './codeBlocks';
+import { closeCodeBlock, getCodeBlockState, getOpenCodeBlockField, openCodeBlockAgain, outsideCodeBlocks, type CodeBlockState } from './codeBlocks';
 
 /** @description A place in a conversation's history: behind the first `length` characters of a text part. */
 export interface AgentTextPosition {
@@ -133,6 +133,8 @@ export interface ShownAnswers<K> {
   noteAllSettled: (key: K) => void;
   /** The next text opens a message of its own. */
   closeMessage: (key: K) => void;
+  /** The code block the text that is to be sent next goes on in, if any. */
+  getOpenCodeBlock: (key: K) => { openCodeBlock?: CodeBlockState };
   /** The agent's log is read up to `logTail`, and all of its answer before that place has been given out. */
   noteLogRead: (key: K, logTail: JsonStreamTailOffset) => void;
   /** The place the log is read on from, as saved with the texts that wait; `null` when none is known. */
@@ -271,16 +273,22 @@ function takeLanded(queue: QueuedText[], landed: LandedText): TakenText {
   return { position, isOpenEnded: !isPassedOver };
 }
 
+/** Where the part of a queued text that has not landed begins. */
+function getCodeBlockBehindOffset({ text, offset, codeBlockBefore }: QueuedText): CodeBlockState {
+  return getCodeBlockState(text.slice(0, offset), codeBlockBefore);
+}
+
 /** The queued text that is in no history, as the messages it would have made, each whole by itself. */
 function getUnsentTexts(queue: readonly QueuedText[]): string[] {
   const messages: { text: string; codeBlockBefore: CodeBlockState }[] = [];
   let isPreviousUnsent = false;
-  for (const { text, offset, position, joint, codeBlockBefore } of queue) {
+  for (const queued of queue) {
+    const { text, offset, position, joint } = queued;
     const messageGoingOn = isPreviousUnsent && joint !== null ? messages.at(-1) : undefined;
     isPreviousUnsent = position === null;
     if (position !== null) continue;
     if (messageGoingOn) messageGoingOn.text += `${joint}${text}`;
-    else messages.push({ text: text.slice(offset), codeBlockBefore: getCodeBlockState(text.slice(0, offset), codeBlockBefore) });
+    else messages.push({ text: text.slice(offset), codeBlockBefore: getCodeBlockBehindOffset(queued) });
   }
   return messages
     .map(({ text, codeBlockBefore }) => closeCodeBlock(openCodeBlockAgain(text, codeBlockBefore)))
@@ -409,6 +417,10 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
       topic.isMessageClosed = true;
       closeMarkMessage(topic);
       save(topic);
+    },
+    getOpenCodeBlock: (key) => {
+      const { queued: [next] } = getTopic(key);
+      return next ? getOpenCodeBlockField(getCodeBlockBehindOffset(next)) : {};
     },
     noteLogRead: (key, logTail) => {
       const topic = getTopic(key);

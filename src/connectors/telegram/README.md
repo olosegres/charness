@@ -95,9 +95,11 @@ longer answer, or with more after it, is posted untouched. Sub-agent chunks and 
   line of a tool that ended at once is never posted, and a send's is taken down before its messages go out.
   **A code block stays one block** in both modes (`utils/codeBlocks.ts` holds the rules). Cut over messages it is closed at the end of one and
   opened again in the next (`messageSplit.ts`); a fence the split added is not the text's own, so what Telegram refused is cut from the agent's own
-  text (`sendOutcome.ts`), not joined from the chunks. A piece that goes on inside of a block says so (`OutboundHints.openCodeBlock`), and
+  text (`sendOutcome.ts`), not joined from the chunks, and what the next piece is appended to ends as the agent's text does
+  (`getLastChunkAsWritten`: its line breaks too, which no message shows). A piece that goes on inside of a block says so (`OutboundHints.openCodeBlock`), and
   where it cannot join the message with the beginning — a restart, a person's message in between, a draft finished at a pause — the block is opened
-  again (`output/withShownAnswers.ts`). A block still being written is shown as a block (`renderAgentHtml.ts`).
+  again (`output/withShownAnswers.ts`); where Telegram gave no answer for that message, which only the send finds out, by the send
+  (`outputFlushPlan.ts`). A block still being written is shown as a block (`renderAgentHtml.ts`).
 - **dm** — a live "cursor": ONE accumulating native `sendMessageDraft` holds the whole current reply and is
   FINALIZED to a permanent `sendMessage` on boundaries (idle, 4096 overflow, `isFinal`, a new response, status,
   teardown). Claude's scrape adapter emits deltas with no continuation meta, so the transport synthesises it

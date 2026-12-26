@@ -53,7 +53,8 @@ const insideCodeBlock: CodeBlockState = { isInBlock: true, lineInProgress: '' };
  * closer, so `renderAgentHtml` renders literal ```` ``` ```` instead of a
  * `<pre>`. Closing an open fence at the cut and reopening it at the start of
  * the next chunk keeps every chunk independently valid. A block cut right
- * before its closing fence is not reopened to stay empty (`codeBlocks.ts`).
+ * before its closing fence is not reopened to stay empty (`codeBlocks.ts`), and
+ * a chunk of white space alone is no message ({@link getLastChunkAsWritten}).
  * No-op for text with balanced (or no) fences. Counts only line-start fences
  * (block fences).
  */
@@ -65,7 +66,7 @@ export function rebalanceFences(chunks: string[]): string[] {
     const text = isInBlock ? openCodeBlockAgain(chunk, before) : chunk;
     isInBlock = checkIsInCodeBlock(getCodeBlockState(chunk, before));
     // Nothing is left of a chunk that only closed the block: the chunk before is closed already.
-    if (text !== '') balanced.push(isInBlock ? `${text}${addedFenceClose}` : text);
+    if (text.trim() !== '') balanced.push(isInBlock ? `${text}${addedFenceClose}` : text);
   }
   return balanced;
 }
@@ -80,14 +81,18 @@ export function getOpenFenceLine(text: string): string | null {
 }
 
 /**
- * @description The last of the `chunks` the whole of `sourceText` was cut into, without the fence {@link rebalanceFences} closed it with. The
- * text goes on inside its code block: appended behind that fence, the rest of the block would stand outside of it. A fence is added only
- * where a text that was cut ends inside of a block; any other one at the end is the text's own.
+ * @description The last of the `chunks` the whole of `sourceText` was cut into, as the text has it: more text is appended to it.
+ * - Without the fence {@link rebalanceFences} closed it with: behind that fence, the rest of the block would stand outside of it. A fence is
+ *   added only where a text that was cut ends inside of a block; any other one at the end is the text's own.
+ * - With the line breaks the text ends with, which the cut may have left out: without them the next words would go on in the last line,
+ *   behind a closing fence even hidden, as a part of it.
  */
-export function getLastChunkWithoutAddedFence(chunks: string[], sourceText: string): string {
+export function getLastChunkAsWritten(chunks: string[], sourceText: string): string {
   const lastChunk = chunks[chunks.length - 1];
-  const isFenceAdded = chunks.length > 1 && getOpenFenceLine(sourceText) !== null && lastChunk.endsWith(addedFenceClose);
-  return isFenceAdded ? lastChunk.slice(0, -addedFenceClose.length) : lastChunk;
+  const isCut = lastChunk !== sourceText;
+  const isFenceAdded = isCut && getOpenFenceLine(sourceText) !== null && lastChunk.endsWith(addedFenceClose);
+  const writtenChunk = isFenceAdded ? lastChunk.slice(0, -addedFenceClose.length) : lastChunk;
+  return `${writtenChunk.trimEnd()}${sourceText.slice(sourceText.trimEnd().length)}`;
 }
 
 /**

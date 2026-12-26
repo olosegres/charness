@@ -10,11 +10,12 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { MAX_MESSAGE_LEN, RENDERED_CHUNK_CAP } from '../connectors/telegram/messageSplit';
 import { addPendingOutput, getOutputFlushPlan } from '../connectors/telegram/outputFlushPlan';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type OutputMessageCursor, type ThreadEditOutcome, type ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
 import { createGroupOutputBacklog, landGroupOutput, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
 import type { LandedText } from '../utils/shownAnswers';
-import { countShownBlocks, createCodeLines, readShownLines } from './shownCodeBlocks';
+import { countShownBlocks, createCodeLines, readShownLines, readShownWords } from './shownCodeBlocks';
 
 /** Ports that answer each call with the next scripted outcome and record it, in order. */
 function createPorts(edits: ThreadEditOutcome[], sends: ThreadSendOutcome[]) {
@@ -241,6 +242,7 @@ describe('a code block stays one when Telegram asks the bot to wait in the middl
           sendChunk: async (chunk) => {
             sendCount += 1;
             if (refusedSends.includes(sendCount)) return { kind: 'failed', isRetryable: true };
+            if (chunk.trim() === '') return { kind: 'failed', isRetryable: false, reason: 'message text is empty' };
             messages.set(sendCount, chunk);
             return { kind: 'sent', messageId: sendCount };
           },
@@ -248,7 +250,7 @@ describe('a code block stays one when Telegram asks the bot to wait in the middl
         });
       },
       onStalled: () => { setImmediate(() => { void landGroupOutput(backlog, deps); }); },
-      onDropped: () => assert.fail('nothing is dropped'),
+      onDropped: (_segment, unsentRemainder) => assert.fail(`dropped: ${JSON.stringify(unsentRemainder)}`),
       onSendError: (error) => assert.fail(error),
     };
     for (const output of texts) {
@@ -264,6 +266,35 @@ describe('a code block stays one when Telegram asks the bot to wait in the middl
     const expected = ['Look:', 'code: lines 0-269', 'After it.'];
     assert.deepEqual(readShownLines(await showInTopic(texts, [])), expected, 'without a pause');
     assert.deepEqual(readShownLines(await showInTopic(texts, [2])), expected);
+  });
+
+  it('the limit cuts right before the fence that closes the block: what the agent writes behind it stands outside, on a line of its own', async () => {
+    const maxBareLength = MAX_MESSAGE_LEN + 5;
+    for (const breaks of ['', '\n', '\n\n']) {
+      for (let length = MAX_MESSAGE_LEN - 15; length <= maxBareLength; length += 1) {
+        const block = 'Look:\n```js\n// '.padEnd(length, 'x');
+        const messages = await showInTopic([`${block}\n\`\`\`${breaks}`, `${'\n\n'.slice(breaks.length)}After it.`, '\nAnd the end.'], []);
+        const [, code] = block.split('js\n// ');
+        assert.deepEqual([readShownWords(messages), readShownLines(messages).slice(-2)], [['Look:', `code: //${code}`, 'Afterit.Andtheend.'], ['After it.', 'And the end.']], `the block ends at ${length}, the text with ${JSON.stringify(breaks)}`);
+      }
+    }
+  });
+
+  /** `<` takes four signs once it is rendered, so such a text is cut by its rendered length, long before the other limit. */
+  const angleBracketCounts = Array.from({ length: 60 }, (_count, index) => RENDERED_CHUNK_CAP / '&lt;'.length - index);
+
+  it('the limit cuts right before a line break of a block that goes on: the next line of code stays a line of its own', async () => {
+    for (const count of angleBracketCounts) {
+      const messages = await showInTopic([`Look:\n\`\`\`js\n${'<'.repeat(count)}\n`, 'runNext();\n```\n\nAfter it.'], []);
+      assert.deepEqual(readShownLines(messages), ['Look:', `code: ${'&lt;'.repeat(count)}`, 'code: runNext();', 'After it.'], `${count} signs`);
+    }
+  });
+
+  it('the limit cuts right before the empty line that ends a text: the next one stands on a line of its own', async () => {
+    const texts = [...angleBracketCounts.map((count) => '<'.repeat(count)), ...Array.from({ length: 10 }, (_text, index) => 'x'.repeat(MAX_MESSAGE_LEN + 5 - index))];
+    for (const text of texts) {
+      assert.deepEqual(readShownLines(await showInTopic([`${text}\n\n`, 'After it.'], [])).slice(-1), ['After it.'], `a text of ${text.length}`);
+    }
   });
 
   it('several messages of the block wait: they come as they would have, with no other block among them', async () => {

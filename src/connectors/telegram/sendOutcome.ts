@@ -2,7 +2,7 @@ import type { GroupOutputSendResult } from '../../utils/groupOutputBacklog';
 import type { ThreadMessageEdit } from './commands/botCore';
 import type { MessageChunkSendOutcome } from '../../utils/messageSendService';
 import { missingFailureReason } from './telegramFailureRetry';
-import { getLastChunkWithoutAddedFence } from './messageSplit';
+import { getLastChunkAsWritten } from './messageSplit';
 import { countLandedText, countLetters, getTextBehindLanded, type LandedText } from '../../utils/shownAnswers';
 
 /**
@@ -94,7 +94,7 @@ export async function sendOutputChunks(
   const wholeText = shownText + ports.newText;
   let shownLetterCount = countLetters(shownText);
   const getCursorText = (index: number): string =>
-    index === chunks.length - 1 ? getLastChunkWithoutAddedFence(chunks, wholeText) : chunks[index];
+    index === chunks.length - 1 ? getLastChunkAsWritten(chunks, wholeText) : chunks[index];
   const reportLanded = (index: number): void => {
     // The fence added to the last chunk is not the text's own: its own may still come.
     const text = getCursorText(index);

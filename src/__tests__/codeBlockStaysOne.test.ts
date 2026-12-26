@@ -100,17 +100,24 @@ describe('a code block of an answer stays one block', () => {
       return id;
     };
     const measure = (text: string): number => renderAgentHtml(text).length;
+    /** While set, Telegram takes the message and the bot gives up waiting for its answer once this resolves. */
+    let unansweredSend: Promise<void> | null = null;
     const drainDeps: GroupOutputDrainDeps = {
       sendSegment: ({ output, isContinuation, startsNewMessage }) => {
-        const plan = getOutputFlushPlan({ output, isContinuation, needsNewMessage: startsNewMessage, lastMessageId: msgState.lastMessageId, lastMessageText: msgState.lastMessageText });
+        const plan = getOutputFlushPlan({ output, isContinuation, needsNewMessage: startsNewMessage, lastMessageId: msgState.lastMessageId, lastMessageText: msgState.lastMessageText, ...ledger.getOpenCodeBlock(key) });
         return sendOutputChunks(plan.chunks, plan.shouldEditFirstChunk, msgState, {
           editLastMessage: async (id, chunk) => {
             topic.messages.set(id, chunk);
             return 'edited';
           },
-          sendChunk: async (chunk) => ({ kind: 'sent', messageId: postMessage(chunk) }),
+          sendChunk: async (chunk) => {
+            const messageId = postMessage(chunk);
+            if (!unansweredSend) return { kind: 'sent', messageId };
+            await unansweredSend;
+            return { kind: 'unknown' };
+          },
           onLanded: (landed) => ledger.noteLanded(key, landed, null),
-          newText: output,
+          newText: plan.newText,
         });
       },
       onStalled: () => assert.fail('nothing is refused'),
@@ -140,7 +147,7 @@ describe('a code block of an answer stays one block', () => {
     const shownTransport = withShownAnswers(transport, {
       shownAnswers: ledger,
       checkOutputsDeltas: () => true,
-      checkIsMessageOpen: () => !msgState.needsNewMessage && (isPrivateChat ? transport.checkIsStreaming(key) : msgState.lastMessageId !== null || checkHasPendingOutput(backlog)),
+      checkIsMessageOpen: () => !msgState.needsNewMessage && (isPrivateChat ? transport.checkIsStreaming(key) : msgState.lastMessageId !== null || backlog.isDraining || checkHasPendingOutput(backlog)),
     });
     adapter.setJsonStreamTailWriter((_key, tail) => ledger.noteLogRead(key, tail));
     adapter.on('output', (_key: SessionKey, text: string, meta?: OutboundHints) => {
@@ -164,6 +171,16 @@ describe('a code block of an answer stays one block', () => {
         mock.timers.tick(batchWindowWithMarginMs);
       },
       send: () => (isPrivateChat ? transport.finalizeInFlight(key) : landGroupOutput(backlog, drainDeps)),
+      /** Send what waits; Telegram's answer does not come, and `meanwhile` happens before the bot gives up. */
+      sendUnanswered: async (meanwhile: () => void) => {
+        let giveUp = (): void => {};
+        unansweredSend = new Promise((resolve) => { giveUp = resolve; });
+        const landing = landGroupOutput(backlog, drainDeps);
+        meanwhile();
+        giveUp();
+        await landing;
+        unansweredSend = null;
+      },
       kill: () => { isAlive = false; },
     };
   }
@@ -215,6 +232,27 @@ describe('a code block of an answer stays one block', () => {
       }
     });
   }
+
+  it('group: Telegram gives no answer to the message that ends after any piece, and the agent writes on during the wait or after it', async () => {
+    const pieces = getPieces(answer);
+    for (let sentAfter = 1; sentAfter < pieces.length; sentAfter += 1) {
+      for (const isReadDuringWait of [true, false]) {
+        const topic = createTopic();
+        const bot = startBot(topic, false);
+        write(pieces.slice(0, sentAfter));
+        bot.read();
+        const readRest = (): void => {
+          write(pieces.slice(sentAfter));
+          bot.read();
+        };
+        await bot.sendUnanswered(() => { if (isReadDuringWait) readRest(); });
+        if (!isReadDuringWait) readRest();
+        await bot.send();
+        const when = `no answer after ${JSON.stringify(pieces.slice(0, sentAfter).join('').slice(-20))}, the rest read ${isReadDuringWait ? 'during the wait' : 'after it'}`;
+        assert.deepEqual(readShownWords([...topic.messages.values()]), expectedWords, when);
+      }
+    }
+  });
 
   it('private chat: the agent pauses after any piece, and the draft is finished as a message', async () => {
     const pieces = getPieces(answer);
@@ -270,6 +308,8 @@ describe('a code block of an answer stays one block', () => {
     assert.match(botSource, /registerOutputTransport\(withShownAnswers\(transport, \{ shownAnswers, checkOutputsDeltas: checkAdapterOutputsDeltas, checkIsMessageOpen: checkIsOutputMessageOpen \}\)\);/);
     const body = getFunctionBody('checkIsOutputMessageOpen');
     assert.match(body, /if \(needsNewMessage\) return false;\s*if \(checkIsDmKey\(key\)\) return getOutputTransport\(\)\.checkIsStreaming\(key\);/);
+    // Whether that message is still there is asked when the text is sent.
+    assert.match(getFunctionBody('sendOutputImmediate'), /getOutputFlushPlan\(\{[^}]*\.\.\.shownAnswers\.getOpenCodeBlock\(key\),\s*\}\);[^]*newText,\s*\}\);/);
     assert.match(body, /lastMessageId !== null \|\| \(q !== undefined && \(q\.isDraining \|\| checkHasPendingOutput\(q\)\)\)/);
   });
 });

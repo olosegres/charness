@@ -2293,7 +2293,10 @@ function resumeShownText(key: SessionKey, rest: string, textShownBefore: string)
   return openCodeBlockAgain(rest, getCodeBlockState(textShownBefore), getOpenFenceLine(textShownBefore) ?? undefined);
 }
 
-/** @description Whether an agent text that goes on has a message to go on in: one in the topic, one on its way there, or a private chat's draft. */
+/**
+ * @description Whether an agent text that goes on has a message to go on in: one in the topic, one on its way there, or a private chat's draft.
+ * One on its way may get no answer from Telegram: the send of the text finds that out ({@link getOutputFlushPlan}).
+ */
 function checkIsOutputMessageOpen(key: SessionKey): boolean {
   const { needsNewMessage, lastMessageId } = getThreadMessageState(key);
   if (needsNewMessage) return false;
@@ -5710,12 +5713,13 @@ async function sendOutputImmediate(
   await deleteStatusMessage(key);
 
   const msgState = getThreadMessageState(key);
-  const { chunks: planChunks, shouldEditFirstChunk } = getOutputFlushPlan({
+  const { newText, chunks: planChunks, shouldEditFirstChunk } = getOutputFlushPlan({
     output,
     isContinuation,
     needsNewMessage: startsNewMessage,
     lastMessageId: msgState.lastMessageId,
     lastMessageText: msgState.lastMessageText,
+    ...shownAnswers.getOpenCodeBlock(key),
   });
   // S2b: when this flush starts FRESH (no in-place edit) and its backlog is ≥3
   // messages, glue them into the fewest \n\n-joined messages so a burst drains in
@@ -5734,7 +5738,7 @@ async function sendOutputImmediate(
     editLastMessage: (messageId, chunk) => editThreadMessageWithOutcome(key, messageId, renderAgentHtml(chunk), { parse_mode: 'HTML' }, chunk),
     sendChunk: (chunk) => replyChunkDetailed(key, renderAgentHtml(chunk), chunk),
     onLanded: (landed) => noteAgentTextLanded(key, landed),
-    newText: output,
+    newText,
   });
 
   // S3: output just landed below any pending question — bring the question back

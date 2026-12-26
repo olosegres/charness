@@ -12,6 +12,7 @@
  * two flushes), spilling into new messages when it outgrows the Telegram cap.
  */
 
+import { openCodeBlockAgain, type CodeBlockState } from '../../utils/codeBlocks';
 import { splitMessage } from './messageSplit';
 import { renderAgentHtml } from './renderAgentHtml';
 
@@ -31,9 +32,13 @@ export interface OutputFlushInput {
   lastMessageId: number | null;
   /** Source (pre-render) text currently shown in `lastMessageId`. */
   lastMessageText: string | null;
+  /** The code block `output` goes on in, if any (`ShownAnswers.getOpenCodeBlock`). */
+  openCodeBlock?: CodeBlockState;
 }
 
 export interface OutputFlushPlan {
+  /** `output` as it goes out: with its code block opened again where it opens a message of its own after all. */
+  newText: string;
   /** Telegram-sized chunks covering the full (possibly combined) text. */
   chunks: string[];
   /**
@@ -46,7 +51,10 @@ export interface OutputFlushPlan {
 /**
  * @description Decide how a flush lands in Telegram. Append-edit is possible
  * only when the batch is a continuation AND the last message is still
- * editable (id + source text known, no forced break since).
+ * editable (id + source text known, no forced break since). One that finds no
+ * message any more — Telegram gave no answer for the last one, after the batch
+ * was queued behind it — opens its own; no chunks when it only closed the
+ * block, which the message before shows closed.
  */
 export function getOutputFlushPlan(input: OutputFlushInput): OutputFlushPlan {
   const canAppend =
@@ -55,12 +63,16 @@ export function getOutputFlushPlan(input: OutputFlushInput): OutputFlushPlan {
     input.lastMessageId !== null &&
     input.lastMessageText !== null;
   if (!canAppend) {
+    const isLeftWithoutMessage = input.isContinuation && !input.needsNewMessage;
+    const newText = isLeftWithoutMessage && input.openCodeBlock ? openCodeBlockAgain(input.output, input.openCodeBlock) : input.output;
     return {
-      chunks: splitMessage(input.output, undefined, measureRenderedLength),
+      newText,
+      chunks: newText === '' ? [] : splitMessage(newText, undefined, measureRenderedLength),
       shouldEditFirstChunk: false,
     };
   }
   return {
+    newText: input.output,
     chunks: splitMessage(input.lastMessageText + input.output, undefined, measureRenderedLength),
     shouldEditFirstChunk: true,
   };
