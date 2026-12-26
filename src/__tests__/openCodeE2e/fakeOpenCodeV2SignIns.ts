@@ -8,10 +8,8 @@
  * Imported by the fake only; matches neither runner glob.
  */
 
-import * as fs from 'node:fs';
 import type * as http from 'node:http';
-import * as path from 'node:path';
-import { getOpenCodeV2DatabasePath } from '../../openCodeV2/storePaths';
+import { writeFakeStoreDatabase } from './fakeOpenCodeV2StoreDatabase';
 
 /** The header the server process of a store tells its data home by. */
 export const fakeStoreHeaderName = 'x-fake-data-home';
@@ -97,18 +95,11 @@ export interface FakeOpenCodeV2SignIns {
 }
 
 function writeStoreDatabase(store: string, logins: readonly FakeSignInLogin[]): void {
-  if (store === '') return;
-  const databasePath = getOpenCodeV2DatabasePath(store);
-  fs.mkdirSync(path.dirname(databasePath), { recursive: true });
-  const sqlite: typeof import('node:sqlite') = require('node:sqlite');
-  const database = new sqlite.DatabaseSync(databasePath);
-  try {
-    database.exec('CREATE TABLE IF NOT EXISTS credential (integration_id TEXT, label TEXT, active INTEGER, value TEXT); DELETE FROM credential;');
+  writeFakeStoreDatabase(store, (database) => {
+    database.exec('DELETE FROM credential');
     const insert = database.prepare('INSERT INTO credential (integration_id, label, active, value) VALUES (?, ?, ?, ?)');
     for (const login of logins) insert.run(login.provider, login.label, login.isActive ? 1 : 0, JSON.stringify(login.value));
-  } finally {
-    database.close();
-  }
+  });
 }
 
 function readString(body: unknown, field: string): string {

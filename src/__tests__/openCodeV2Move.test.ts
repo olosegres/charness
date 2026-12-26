@@ -1,0 +1,400 @@
+/**
+ * @description The way of an OpenCode 2 conversation from one account's store to another's (`openCodeV2/moveConversation.ts`):
+ * where it lives, what goes along, and that a move broken off at any call — the bot killed there, the call refused, or done with
+ * its answer lost — leaves one copy that goes on with every turn. Over the fake server with a database per store. How the adapter
+ * takes a brought conversation up: `openCodeV2MoveAdapter.test.ts`; the same moves on the real binary:
+ * `openCodeV2Harness/openCodeV2MoveLive.test.ts`.
+ *
+ * Test case: N/A — Charness has no Jira tracker.
+ */
+
+import { after, before, beforeEach, describe, test } from 'node:test';
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { OpenCodeV2Client } from '../openCodeV2/client';
+import { OpenCodeV2Conversations, type OpenCodeV2ConversationHome } from '../openCodeV2/moveConversation';
+import type { OpenCodePromptRecord } from '../openCodeV2/promptTracking';
+import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
+import { getOpenCodeV2Store } from '../openCodeV2/storePaths';
+import { KeyedTransitionQueue } from '../utils/keyedTransitionQueue';
+import { fakeStoreHeaderName } from './openCodeE2e/fakeOpenCodeV2SignIns';
+import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server, type FakeOpenCodeV2StoreData } from './openCodeE2e/fakeOpenCodeV2Server';
+
+const password = 'pw';
+const topic = { platform: 'telegram', space: '-1001111111111', thread: '7' } as const;
+const otherTopic = { platform: 'telegram', space: '-1001111111111', thread: '8' } as const;
+const root = 'ses_root';
+const child = 'ses_child';
+const grandchild = 'ses_grandchild';
+const storeNames = ['default', 'work', 'second'];
+
+/** What befalls one call of a move, and all after it when the bot is killed there. */
+type Fault = 'killed' | 'refused' | 'answerLost';
+
+describe('moving a conversation between the stores of accounts', () => {
+  let fake: FakeOpenCodeV2Server;
+  let dataDirectory: string;
+  let promptStore: OpenCodeV2PromptStore;
+  const directories: string[] = [];
+  /** The stores whose server is down and may not be started. */
+  const downStores = new Set<string>();
+  const letGo: string[] = [];
+  let isListComplete = true;
+  /** The calls of the servers so far, and what befalls the one at `at`. */
+  let callCount = 0;
+  let fault: { at: number; kind: Fault } | null = null;
+
+  before(async () => {
+    fake = await startFakeOpenCodeV2Server({ password, isEndingInterrupted: true });
+  });
+
+  after(async () => {
+    await fake?.close();
+    for (const directory of directories) fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-move-'));
+    directories.push(dataDirectory);
+    promptStore = new OpenCodeV2PromptStore(dataDirectory);
+    downStores.clear();
+    letGo.length = 0;
+    isListComplete = true;
+    callCount = 0;
+    fault = null;
+  });
+
+  const getStore = (name: string): FakeOpenCodeV2StoreData => fake.getStoreData(getOpenCodeV2Store(dataDirectory, name).data);
+
+  function createClient(name: string): OpenCodeV2Client {
+    return new OpenCodeV2Client({
+      baseUrl: fake.url,
+      password,
+      fetch: async (input, init) => {
+        const place = callCount;
+        callCount += 1;
+        const isHit = fault !== null && (fault.kind === 'killed' ? place >= fault.at : place === fault.at);
+        if (isHit && fault?.kind === 'killed') throw new Error('the bot is gone');
+        if (isHit && fault?.kind === 'refused') return new Response(JSON.stringify({ _tag: 'UnknownError', message: 'database or disk is full' }), { status: 500 });
+        const response = await fetch(input, { ...init, headers: { ...init?.headers, [fakeStoreHeaderName]: getOpenCodeV2Store(dataDirectory, name).data } });
+        if (isHit) throw new Error('no answer');
+        return response;
+      },
+    });
+  }
+
+  /** The bot's side as one run of it has it: a new one is a bot that was started again. */
+  function startBot(): { conversations: OpenCodeV2Conversations; getHome: (name: string) => OpenCodeV2ConversationHome } {
+    const homes = new Map<string, OpenCodeV2ConversationHome>();
+    const getHome = (storeName: string): OpenCodeV2ConversationHome => {
+      const known = homes.get(storeName);
+      if (known) return known;
+      const client = createClient(storeName);
+      const calls = new KeyedTransitionQueue();
+      const home: OpenCodeV2ConversationHome = {
+        storeName,
+        connectClient: async () => client,
+        findRunningClient: async () => (downStores.has(storeName) ? null : client),
+        runSessionCall: (sessionId, call) => calls.run(sessionId, () => call(client)),
+        letGoOfConversation: (_topic, sessionId) => letGo.push(`${storeName} ${sessionId}`),
+      };
+      homes.set(storeName, home);
+      return home;
+    };
+    const conversations = new OpenCodeV2Conversations({ dataDirectory, listStores: () => ({ storeNames, isComplete: isListComplete }), getHome, promptStore });
+    return { conversations, getHome };
+  }
+
+  const bring = async (to: string, bot = startBot()): Promise<void> => {
+    await bot.conversations.hold(root, () => bot.conversations.bring(root, bot.getHome(to), topic));
+  };
+
+  const locate = async (): Promise<string | null> => {
+    const place = await startBot().conversations.locate(root);
+    return place && `${place.home.storeName}${place.isArchived ? ' archived' : ''}`;
+  };
+
+  const addSession = (store: string, id: string, parentID?: string) => {
+    getStore(store).sessions.push({ id, directory: os.tmpdir(), created: 1_000, title: `title of ${id}`, ...(parentID === undefined ? {} : { parentID }) });
+    getStore(store).messages.set(id, [{ id: `msg_${id}_1`, type: 'user', text: `first of ${id}` }]);
+    fake.syncStores();
+  };
+
+  /** A conversation with a sub-agent that had one of its own. */
+  const createConversation = (store = 'work') => {
+    addSession(store, root);
+    addSession(store, child, root);
+    addSession(store, grandchild, child);
+  };
+
+  const addTurn = (store: string, messageId: string, sessionId = root) => getStore(store).messages.get(sessionId)?.push({ id: messageId, type: 'user', text: messageId });
+
+  const readHistory = (store: string, sessionId = root) => (getStore(store).messages.get(sessionId) ?? []).map((message) => message.id);
+
+  const getLiveStores = () => storeNames.filter((name) => getStore(name).sessions.some((session) => session.id === root && session.archived === undefined));
+
+  const record = (messageId: string, overrides: Partial<OpenCodePromptRecord> = {}): OpenCodePromptRecord =>
+    ({ sessionId: root, messageId, text: messageId, isParked: false, isNote: false, isFromPerson: true, ...overrides });
+
+  const wait = (store: string, messageId: string, overrides: { type?: 'synthetic' | 'compaction'; text?: string } = {}) => {
+    const { text = messageId, type } = overrides;
+    getStore(store).inbox.push({ id: messageId, sessionID: root, text, resume: true, ...(type ? { type } : {}), payload: { text, metadata: {} } });
+  };
+
+  test('the whole conversation arrives: sub-agents at any depth, titles, folder, history; the copy left behind is put away', async () => {
+    createConversation();
+    await bring('second');
+    assert.equal(await locate(), 'second');
+    assert.deepEqual(getLiveStores(), ['second']);
+    const arrived = getStore('second').sessions;
+    assert.deepEqual(arrived.map(({ id, parentID, title, directory, archived }) => ({ id, parentID, title, directory, archived })), [
+      { id: root, parentID: undefined, title: `title of ${root}`, directory: os.tmpdir(), archived: undefined },
+      { id: child, parentID: root, title: `title of ${child}`, directory: os.tmpdir(), archived: undefined },
+      { id: grandchild, parentID: child, title: `title of ${grandchild}`, directory: os.tmpdir(), archived: undefined },
+    ]);
+    for (const id of [root, child, grandchild]) assert.deepEqual(readHistory('second', id), [`msg_${id}_1`]);
+    assert.deepEqual(letGo, [`work ${root}`]);
+    assert.deepEqual(fake.unhandled, []);
+  });
+
+  test('there and back with a turn on each: the older copy is replaced, every turn is there', async () => {
+    createConversation();
+    await bring('second');
+    addTurn('second', 'msg_on_second');
+    await bring('work');
+    assert.deepEqual([await locate(), getLiveStores()], ['work', ['work']]);
+    addTurn('work', 'msg_on_work');
+    await bring('default');
+    await bring('second');
+    assert.deepEqual([await locate(), getLiveStores()], ['second', ['second']]);
+    assert.deepEqual(readHistory('second'), [`msg_${root}_1`, 'msg_on_second', 'msg_on_work']);
+    assert.equal(getStore('second').sessions.length, 3, 'its sub-agents once');
+  });
+
+  test('a conversation that is there already is not touched; one put away there is taken out again; one no store has is left to the server', async () => {
+    createConversation();
+    await bring('work');
+    assert.deepEqual([callCount, letGo], [0, []]);
+    getStore('work').sessions[0].archived = 77;
+    fake.syncStores();
+    assert.equal(await locate(), 'work archived');
+    await bring('work');
+    assert.deepEqual([await locate(), letGo], ['work', []]);
+
+    const { conversations, getHome } = startBot();
+    assert.equal(await conversations.locate('ses_unknown'), null);
+    await conversations.bring('ses_unknown', getHome('second'), topic);
+    assert.deepEqual(getStore('second').sessions, []);
+  });
+
+  test('all copies put away: the one put away last is the conversation, never one that was still arriving', async () => {
+    addSession('work', root);
+    addSession('second', root);
+    addSession('default', root);
+    getStore('work').sessions[0].archived = 500;
+    getStore('second').sessions[0].archived = 1;
+    getStore('default').sessions[0].archived = 900;
+    fake.syncStores();
+    assert.equal(await locate(), 'default archived');
+  });
+
+  describe('a store that cannot be read', () => {
+    const breakDatabase = (name: string) => {
+      const { databasePath } = getOpenCodeV2Store(dataDirectory, name);
+      fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+      for (const suffix of ['-wal', '-shm']) fs.rmSync(`${databasePath}${suffix}`, { force: true });
+      fs.writeFileSync(databasePath, 'not a database at all, not a database at all');
+    };
+
+    test('its server is asked when it runs; a live copy elsewhere settles it; otherwise nothing is guessed', async () => {
+      createConversation();
+      breakDatabase('work');
+      downStores.add('second');
+      assert.equal(await locate(), 'work', 'the running server knows');
+      downStores.add('work');
+      await assert.rejects(startBot().conversations.locate(root), /cannot be read now/);
+      await assert.rejects(bring('second'), /cannot be read now/);
+      assert.deepEqual(getStore('second').sessions, []);
+
+      addSession('second', root);
+      assert.equal(await locate(), 'second', 'a live copy is the conversation, whatever the other store holds');
+    });
+
+    test('its server says that it has none, or does not answer', async () => {
+      addSession('second', child);
+      breakDatabase('work');
+      assert.equal(await locate(), null);
+      const release = fake.failCalls(new RegExp(`^GET /api/session/${root}$`), 500);
+      await assert.rejects(startBot().conversations.locate(root), /cannot be read now/);
+      release();
+    });
+
+    test('an account whose files cannot be told may have it', async () => {
+      isListComplete = false;
+      await assert.rejects(startBot().conversations.locate(root), /cannot be read now/);
+      createConversation();
+      assert.equal(await locate(), 'work');
+    });
+  });
+
+  test('what waits goes along with the bot: its messages wait for the next prompt under their ids, a report becomes a note, what was given up is gone', async () => {
+    createConversation();
+    promptStore.save(topic, { records: [record('msg_mine'), record('msg_elsewhere', { sessionId: 'ses_other' })], runningChildren: [] });
+    promptStore.save(otherTopic, { records: [record('msg_of_other_topic')], runningChildren: [] });
+    promptStore.addLeftBehind(root, 'msg_given_up');
+    for (const id of ['msg_mine', 'msg_of_other_topic', 'msg_given_up']) wait('work', id);
+    wait('work', 'msg_report', { type: 'synthetic', text: 'the sub-agent is done' });
+    wait('work', 'msg_compaction', { type: 'compaction', text: '' });
+    await bring('second');
+    assert.deepEqual(getStore('work').inbox, []);
+    assert.deepEqual(promptStore.load(topic).records, [
+      record('msg_mine', { isParked: true }),
+      record('msg_elsewhere', { sessionId: 'ses_other' }),
+      record('msg_report', { text: 'the sub-agent is done', isParked: true, isNote: true, isFromPerson: false }),
+    ]);
+    assert.deepEqual(promptStore.load(otherTopic).records, [record('msg_of_other_topic', { isParked: true })]);
+  });
+
+  test('a report that cannot be saved stays in the inbox, and the conversation where it is', async () => {
+    createConversation();
+    wait('work', 'msg_report', { type: 'synthetic', text: 'the sub-agent is done' });
+    const promptsFolder = path.join(dataDirectory, 'opencode2', 'prompts');
+    fs.mkdirSync(path.dirname(promptsFolder), { recursive: true });
+    fs.writeFileSync(promptsFolder, 'a file where the folder should be');
+    await assert.rejects(bring('second'), /could not be saved/);
+    assert.deepEqual([await locate(), getStore('work').inbox.map((item) => item.id)], ['work', ['msg_report']]);
+    fs.rmSync(promptsFolder);
+    await bring('second');
+    assert.deepEqual([await locate(), promptStore.load(topic).records.map((entry) => entry.messageId)], ['second', ['msg_report']]);
+  });
+
+  test('a turn and a sub-agent that no topic follows are stopped first', async () => {
+    createConversation();
+    getStore('work').activeSessionIds.add(root).add(child);
+    await bring('second');
+    assert.deepEqual([...getStore('work').activeSessionIds], []);
+    assert.equal(await locate(), 'second');
+    const stopped = getStore('work').messages.get(root)?.some((message) => message.type === 'synthetic');
+    const arrived = getStore('second').messages.get(root)?.some((message) => message.type === 'synthetic');
+    assert.deepEqual([stopped, arrived], [true, true], 'the report of the stopped sub-agent arrives too');
+  });
+
+  test('two takers at once: one after the other, one live copy with every turn', async () => {
+    createConversation();
+    const bot = startBot();
+    const takeUp = (name: string) => bot.conversations.hold(root, async () => {
+      await bot.conversations.bring(root, bot.getHome(name), topic);
+      addTurn(name, `msg_on_${name}`);
+    });
+    await Promise.all([takeUp('second'), takeUp('default')]);
+    assert.deepEqual(getLiveStores(), ['default']);
+    assert.deepEqual(readHistory('default'), [`msg_${root}_1`, 'msg_on_second', 'msg_on_default']);
+  });
+
+  describe('broken off', () => {
+    /** An older copy is there to be deleted, a sub-agent has one of its own, a message waits: every step has something to do. */
+    function prepare(): void {
+      createConversation('second');
+      getStore('second').sessions[0].archived = 2_000;
+      createConversation('work');
+      addTurn('work', 'msg_newest');
+      promptStore.save(topic, { records: [record('msg_waiting')], runningChildren: [] });
+      wait('work', 'msg_waiting');
+      callCount = 0;
+    }
+
+    async function countCalls(): Promise<number> {
+      prepare();
+      await bring('second');
+      return callCount;
+    }
+
+    function reset(): void {
+      for (const name of storeNames) {
+        const { sessions, messages, inbox } = getStore(name);
+        sessions.length = 0;
+        messages.clear();
+        inbox.length = 0;
+      }
+      fake.syncStores();
+      fault = null;
+    }
+
+    const newest = [`msg_${root}_1`, 'msg_newest'];
+
+    // Killed, the bot repairs nothing itself, so that one is taken up on every account.
+    const nextStores = { killed: ['second', 'work', 'default'], refused: ['second'], answerLost: ['second', 'work'] };
+    for (const kind of ['killed', 'refused', 'answerLost'] as const) {
+      for (const next of nextStores[kind]) {
+        test(`at any call (${kind}), then taken up on ${next}: one copy goes on, with every turn and the waiting message`, async () => {
+          const total = await countCalls();
+          assert.ok(total > 10, `a move has its calls: ${total}`);
+          for (let at = 0; at < total; at += 1) {
+            reset();
+            prepare();
+            fault = { at, kind };
+            const label = `${kind} at call ${at} of ${total}`;
+            const isBrokenOff = await bring('second').then(() => false, () => true);
+            if (kind !== 'answerLost') assert.equal(isBrokenOff, true, label);
+            fault = null;
+            assert.ok(getLiveStores().length <= 1, `${label}: never two live copies`);
+            const place = await startBot().conversations.locate(root);
+            const { storeName = '' } = place?.home ?? {};
+            assert.deepEqual(readHistory(storeName), newest, `${label}: ${storeName} is named, and has it whole`);
+            for (const id of [child, grandchild]) assert.deepEqual(readHistory(storeName, id), [`msg_${id}_1`], `${label}: with its sub-agents`);
+            await bring(next);
+            assert.deepEqual(getLiveStores(), [next], label);
+            assert.equal(await locate(), next, label);
+            assert.deepEqual(readHistory(next), newest, label);
+            for (const id of [child, grandchild]) assert.deepEqual(readHistory(next, id), [`msg_${id}_1`], label);
+            assert.deepEqual(promptStore.load(topic).records.map((entry) => entry.messageId), ['msg_waiting'], label);
+          }
+        });
+      }
+    }
+
+    test('the conversation goes on where it was, and what is said there arrives with the next move', async () => {
+      prepare();
+      const release = fake.failCalls(/^POST \/api\/experimental\/session\/import$/, 500, { after: 1, count: 1 });
+      await assert.rejects(bring('second'));
+      release();
+      assert.deepEqual([await locate(), getStore('second').sessions], ['work', []], 'no part of a copy is left');
+      addTurn('work', 'msg_said_since');
+      await bring('second');
+      assert.deepEqual(readHistory('second'), [...newest, 'msg_said_since']);
+    });
+
+    test('what the new account took in cannot be deleted: never two live copies, the old one is the conversation', async () => {
+      prepare();
+      const releases = [
+        fake.failCalls(/^POST \/api\/experimental\/session\/import$/, 500, { after: 1, count: 1 }),
+        fake.failCalls(/^DELETE \/api\/session\/ses_root$/, 500, { after: 1 }),
+      ];
+      await assert.rejects(bring('second'));
+      for (const release of releases) release();
+      assert.deepEqual([getLiveStores(), await locate()], [[], 'work archived']);
+      await bring('work');
+      assert.deepEqual([getLiveStores(), readHistory('work')], [['work'], newest]);
+    });
+
+    test('a turn that cannot be stopped: nothing is moved', async () => {
+      prepare();
+      getStore('work').activeSessionIds.add(root);
+      const release = fake.failCalls(/^POST \/api\/session\/ses_root\/interrupt$/, 500);
+      await assert.rejects(bring('second'), /its work could not be stopped/);
+      release();
+      assert.deepEqual([await locate(), letGo], ['work', []], 'the topic that has it awake keeps it');
+      getStore('work').activeSessionIds.clear();
+    });
+
+    test('a message that cannot be taken off the inbox: nothing is moved', async () => {
+      prepare();
+      const release = fake.failCalls(/^DELETE \/api\/session\/ses_root\/inbox\//, 500);
+      await assert.rejects(bring('second'));
+      release();
+      assert.deepEqual([await locate(), getStore('work').inbox.map((item) => item.id)], ['work', ['msg_waiting']]);
+    });
+  });
+});

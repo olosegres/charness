@@ -9,7 +9,10 @@
  *     puts it into the session's history; an id posted again keeps its first item, one of another session is a 409),
  *     `GET …/inbox`, `DELETE …/inbox/:id`,
  *     `POST …/interrupt`, `GET …/permission`, `POST …/permission/:r/reply`, `PUT …/environment`;
- *   • `PATCH /api/session/:id` (the title), `POST …/fork`, `POST …/model`, `GET …/message`, `GET …/message/:id`, `GET …/context/usage`;
+ *   • `PATCH /api/session/:id` (the title, `archived`: an archived conversation is listed and takes prompts all the same),
+ *     `DELETE /api/session/:id` (with its sub-agents'), `GET /api/experimental/session/:id/export` and
+ *     `POST /api/experimental/session/import` (an id or a message id that is taken: 409; a missing parent: 404; without a
+ *     `location` it lands in the server's own folder; the update time is renewed, the archive time kept), `POST …/fork`, `POST …/model`, `GET …/message`, `GET …/message/:id`, `GET …/context/usage`;
  *   • `GET /api/mcp`, `PUT /api/experimental/mcp/:server` — the tool servers added to a folder at runtime;
  *   • `GET /api/form` — the forms of a folder that wait; `POST /api/session/:id/form/:f/reply`, `DELETE …/form/:f` (`:id` is
  *     `global` for a tool server's own), each answered once, with the event the server sends for it; `GET …/form/:f` — how it ended;
@@ -26,7 +29,8 @@
  *     in the inbox until a test starts it), `setSessionFlags`, `takeSkillsGivenTwiceNote`, `setWebSearchDefault`.
  *
  * One fake stands for the servers of every store (`x-fake-data-home` tells them apart, `fakeOpenCodeV2SignIns.ts`): each has its
- * own conversations and event streams ({@link FakeOpenCodeV2StoreData}), so one started on an account is unknown to the others.
+ * own conversations and event streams ({@link FakeOpenCodeV2StoreData}), so one started on an account is unknown to the others, and
+ * a database that lists them (`fakeOpenCodeV2StoreDatabase.ts`).
  * The catalog, the plugins and the tool servers are the same for all of them.
  *
  * It refuses what the real server would silently ignore: a folder given any other way than the API's (`location` in the body,
@@ -39,6 +43,7 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
+import { writeFakeStoreDatabase } from './fakeOpenCodeV2StoreDatabase';
 import { createFakeOpenCodeV2SignIns, fakeStoreHeaderName, type FakeOpenCodeV2SignIns } from './fakeOpenCodeV2SignIns';
 
 export interface FakeOpenCodeV2Model {
@@ -56,6 +61,10 @@ export interface FakeOpenCodeV2Session {
   parentID?: string;
   title?: string;
   created: number;
+  /** As the creation time unless named. */
+  updated?: number;
+  /** Since when it is put away. */
+  archived?: number;
   /** The model it was created on or switched to. */
   model?: FakeOpenCodeV2ModelRef;
 }
@@ -67,7 +76,7 @@ export interface FakeOpenCodeV2InboxItem {
   resume: boolean;
   /** Of a sub-agent's report, which a test puts into its parent's inbox, or of a compaction the plugin was asked for. */
   type?: 'synthetic' | 'compaction';
-  payload?: { metadata: Record<string, unknown> };
+  payload?: { text?: string; metadata?: Record<string, unknown> };
 }
 
 export interface FakeOpenCodeV2ToolServer {
@@ -153,6 +162,8 @@ interface FakeStoreState extends FakeOpenCodeV2StoreData {
   readonly streams: Set<http.ServerResponse>;
   /** Every prompt taken in, by its id: what a repeated post and a delivery are answered from. */
   readonly admitted: Map<string, FakeOpenCodeV2InboxItem>;
+  /** The conversations its database lists, as they were written last. */
+  writtenRows: string;
 }
 
 /** How a call fails ({@link FakeOpenCodeV2Server.failCalls}). */
@@ -168,6 +179,8 @@ export interface FakeOpenCodeV2Server extends FakeOpenCodeV2StoreData {
   getStoreData(dataHome: string): FakeOpenCodeV2StoreData;
   /** Those of the store that has the session, the default one first and when none has it. For an id in two stores name the store. */
   findStoreOf(sessionId: string): FakeOpenCodeV2StoreData;
+  /** Bring the stores' databases up to what a test put into `sessions` itself; the server's own changes and every call do it anyway. */
+  syncStores(): void;
   /** The tool servers added at runtime: folder → name → server. */
   readonly toolServers: Map<string, Map<string, FakeOpenCodeV2ToolServer>>;
   /** What a tool server added from now on reports (`connected` unless a test says otherwise). */
@@ -287,7 +300,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   function getStoreData(dataHome: string): FakeStoreState {
     let data = stores.get(dataHome);
     if (!data) {
-      data = { sessions: [], inbox: [], activeSessionIds: new Set(), permissions: new Map(), environments: new Map(), messages: new Map(), streams: new Set(), admitted: new Map(), emit: (...event) => emitTo(getStoreData(dataHome), ...event) };
+      data = { sessions: [], inbox: [], activeSessionIds: new Set(), permissions: new Map(), environments: new Map(), messages: new Map(), streams: new Set(), admitted: new Map(), writtenRows: '[]', emit: (...event) => emitTo(getStoreData(dataHome), ...event) };
       stores.set(dataHome, data);
     }
     return data;
@@ -295,13 +308,27 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   const defaultData = getStoreData(options.defaultStore ?? '');
   const findStoreOf = (sessionId: string): FakeStoreState => [...stores.values()].find((data) => data.sessions.some((session) => session.id === sessionId)) ?? defaultData;
 
+  function syncStores(): void {
+    for (const [dataHome, data] of stores) {
+      const rows = data.sessions.map((session) => [session.id, session.directory, session.parentID ?? null, session.created, session.updated ?? session.created, session.archived ?? null]);
+      const written = JSON.stringify(rows);
+      if (written === data.writtenRows) continue;
+      writeFakeStoreDatabase(dataHome, (database) => {
+        database.exec('DELETE FROM session_v2');
+        const insert = database.prepare('INSERT INTO session_v2 (id, directory, parent_id, time_created, time_updated, time_archived) VALUES (?, ?, ?, ?, ?, ?)');
+        for (const row of rows) insert.run(...row);
+      });
+      data.writtenRows = written;
+    }
+  }
+
   const sendFrame = (response: http.ServerResponse, event: Record<string, unknown>) => response.write(`data: ${JSON.stringify(event)}\n\n`);
   const getSessionInfo = (session: FakeOpenCodeV2Session) => ({
     id: session.id,
     projectID: 'fake-project',
     cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-    time: { created: session.created, updated: session.created },
+    time: { created: session.created, updated: session.updated ?? session.created, ...(session.archived === undefined ? {} : { archived: session.archived }) },
     ...(session.title === undefined ? {} : { title: session.title }),
     ...(session.parentID === undefined ? {} : { parentID: session.parentID }),
     ...(session.model === undefined ? {} : { model: session.model }),
@@ -379,6 +406,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       const model = readModelRef(body);
       session = { id: typeof id === 'string' ? id : createId('ses'), directory, created: Date.now(), ...(typeof title === 'string' ? { title } : {}), ...(model ? { model } : {}) };
       sessions.push(session);
+      syncStores();
     }
     answerJson(response, 200, { data: getSessionInfo(session) });
   }
@@ -388,7 +416,48 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     const fork: FakeOpenCodeV2Session = { ...source, id: createId('ses'), created: Date.now(), title: `${source.title ?? 'Session'} (fork #1)` };
     sessions.push(fork);
     messages.set(fork.id, (messages.get(source.id) ?? []).map((message) => ({ ...message, id: createId('msg') })));
+    syncStores();
     answerJson(response, 200, { data: getSessionInfo(fork) });
+  }
+
+  /** The session goes with its sub-agents', and with all that was theirs. */
+  function deleteSession(data: FakeStoreState, sessionId: string): void {
+    const children = data.sessions.filter((session) => session.parentID === sessionId);
+    for (const child of children) deleteSession(data, child.id);
+    data.sessions.splice(data.sessions.findIndex((session) => session.id === sessionId), 1);
+    data.inbox.splice(0, Infinity, ...data.inbox.filter((item) => item.sessionID !== sessionId));
+    for (const [id, item] of data.admitted) if (item.sessionID === sessionId) data.admitted.delete(id);
+    data.messages.delete(sessionId);
+    data.activeSessionIds.delete(sessionId);
+  }
+
+  function handleImport(response: http.ServerResponse, { sessions, messages }: FakeStoreState, body: unknown): void {
+    const { info, messages: history, location } = body as {
+      info: { id: string; parentID?: string; title?: string; model?: FakeOpenCodeV2ModelRef; time: { created: number; archived?: number } };
+      messages: Array<Record<string, unknown>>;
+      location?: { directory: string };
+    };
+    if (sessions.some((session) => session.id === info.id)) return answerError(response, 409, 'ConflictError', `Session already exists: ${info.id}`);
+    if (info.parentID !== undefined && !sessions.some((session) => session.id === info.parentID)) {
+      return answerError(response, 404, 'SessionNotFoundError', `Session not found: ${info.parentID}`);
+    }
+    const takenIds = new Set([...messages.values()].flat().map((message) => message.id));
+    if (history.some((message) => takenIds.has(message.id))) return answerError(response, 409, 'ConflictError', 'Session messages already exist');
+    const { id, parentID, title, model, time } = info;
+    const session: FakeOpenCodeV2Session = {
+      id,
+      directory: location?.directory ?? process.cwd(),
+      created: time.created,
+      updated: Date.now(),
+      ...(parentID === undefined ? {} : { parentID }),
+      ...(title === undefined ? {} : { title }),
+      ...(model === undefined ? {} : { model }),
+      ...(time.archived === undefined ? {} : { archived: time.archived }),
+    };
+    sessions.push(session);
+    messages.set(id, history);
+    syncStores();
+    answerJson(response, 200, { data: getSessionInfo(session) });
   }
 
   function emitTo(store: FakeStoreState, type: string, data: Record<string, unknown>, directory?: string): void {
@@ -578,6 +647,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     const store = getStore(request);
     const { sessions, streams, activeSessionIds } = getStoreData(store);
     requests.push({ method, path: target.pathname, query, body, store });
+    syncStores();
     if (options.isSigningIn && signIns.handleCallback(response, target)) return;
     if (request.headers.authorization !== authorization) return answerError(response, 401, 'UnauthorizedError', 'Authentication required');
     if (!target.pathname.startsWith('/api/')) {
@@ -662,12 +732,25 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       const session = sessions.find((entry) => entry.id === sessionRoute[1]);
       return session ? answerJson(response, 200, { data: getSessionInfo(session) }) : answerError(response, 404, 'SessionNotFoundError', `Session not found: ${sessionRoute[1]}`);
     }
-    const renameRoute = /^PATCH \/api\/session\/(ses_[^/]+)$/.exec(route);
-    if (renameRoute) {
-      const session = sessions.find((entry) => entry.id === renameRoute[1]);
-      if (!session) return answerError(response, 404, 'SessionNotFoundError', `Session not found: ${renameRoute[1]}`);
+    if (route === 'POST /api/experimental/session/import') return handleImport(response, getStoreData(store), body);
+    const exportRoute = /^GET \/api\/experimental\/session\/(ses_[^/]+)\/export$/.exec(route);
+    if (exportRoute) {
+      const session = sessions.find((entry) => entry.id === exportRoute[1]);
+      if (!session) return answerError(response, 404, 'SessionNotFoundError', `Session not found: ${exportRoute[1]}`);
+      return answerJson(response, 200, { data: { info: getSessionInfo(session), messages: getStoreData(store).messages.get(session.id) ?? [] } });
+    }
+    const changeRoute = /^(PATCH|DELETE) \/api\/session\/(ses_[^/]+)$/.exec(route);
+    if (changeRoute) {
+      const session = sessions.find((entry) => entry.id === changeRoute[2]);
+      if (!session) return answerError(response, 404, 'SessionNotFoundError', `Session not found: ${changeRoute[2]}`);
+      if (changeRoute[1] === 'DELETE') deleteSession(getStoreData(store), session.id);
+      const archived: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, 'archived') : undefined;
+      if (archived === true) session.archived = Date.now();
+      if (archived === false) delete session.archived;
       const title: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, 'title') : undefined;
       if (typeof title === 'string') session.title = title;
+      syncStores();
+      if (unanswered.has(response)) return void response.destroy();
       response.writeHead(204);
       response.end();
       return;
@@ -706,6 +789,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     ...defaultData,
     getStoreData,
     findStoreOf,
+    syncStores,
     url,
     requests,
     unhandled,

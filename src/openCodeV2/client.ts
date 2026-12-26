@@ -47,8 +47,15 @@ export interface OpenCodeV2SessionInfo {
   agent?: string | null;
   model?: OpenCodeV2ModelRef | null;
   location: OpenCodeV2Location;
-  time: { created: number; updated: number };
+  /** `archived`: since when the conversation is put away; it takes prompts all the same (measured). */
+  time: { created: number; updated: number; archived?: number };
   tokens?: { input: number; output: number; reasoning: number; cache: { read: number; write: number } };
+}
+
+/** A whole session as one server hands it to another: its record and its history. */
+export interface OpenCodeV2SessionTransfer {
+  info: OpenCodeV2SessionInfo;
+  messages: OpenCodeV2Message[];
 }
 
 /** One stored message of a session (`type` tells user / assistant / compaction / idle / …); fields beyond these stay as sent. */
@@ -193,12 +200,16 @@ export interface OpenCodeV2RequestOptions {
   body?: unknown;
   /** Answers with no `data` envelope (204, or a body that is not wrapped) are returned as `undefined` / as sent. */
   isUnwrapped?: boolean;
+  /** Deadline of this call, where the client's own is too short. */
+  timeoutMs?: number;
   /** A repeat cannot do the work twice, so a connection error before the answer is retried. A GET always is. */
   isRepeatSafe?: boolean;
 }
 
 const serverUsername = 'opencode';
 const defaultTimeoutMs = 30_000;
+/** Of a whole session at once. Measured on 2.5.1: 81 MB take 0.5 s each way; a small machine is many times slower. */
+const transferTimeoutMs = 5 * 60_000;
 /** Tries of a call a connection error may repeat: after a server restart the first one can meet the old process's socket. */
 const connectionTries = 3;
 /** Measured on 2.5.1: a folder is loaded in 0.1-0.4 s, the first one of a server on two busy cores in 3.3 s. */
@@ -257,7 +268,7 @@ export class OpenCodeV2Client {
       method,
       headers: { authorization: this.authorization, ...(options.body === undefined ? {} : { 'content-type': 'application/json' }) },
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: AbortSignal.timeout(options.timeoutMs ?? this.timeoutMs),
     });
     const response = await fetchWithConnectionRetry(this.fetchImpl, url, createInit, method === 'GET' || options.isRepeatSafe ? connectionTries : 1);
     const text = await response.text();
@@ -325,6 +336,36 @@ export class OpenCodeV2Client {
   /** @description Name a session. */
   async renameSession(sessionId: string, title: string): Promise<void> {
     await this.request<undefined>('PATCH', `/api/session/${encodeURIComponent(sessionId)}`, { body: { title }, isUnwrapped: true });
+  }
+
+  /** @description Put a session away, or bring it back; doing it twice changes nothing. */
+  async setSessionArchived(sessionId: string, archived: boolean): Promise<void> {
+    await this.request<undefined>('PATCH', `/api/session/${encodeURIComponent(sessionId)}`, { body: { archived }, isUnwrapped: true, isRepeatSafe: true });
+  }
+
+  /** @description Delete a session with its sub-agents'; one that is not there is no failure. */
+  async deleteSession(sessionId: string): Promise<void> {
+    try {
+      await this.request<undefined>('DELETE', `/api/session/${encodeURIComponent(sessionId)}`, { isUnwrapped: true, isRepeatSafe: true });
+    } catch (error) {
+      if (!checkIsOpenCodeV2Error(error, 404, 'SessionNotFoundError')) throw error;
+    }
+  }
+
+  /** @description The session with its whole history, without its sub-agents' and without what waits in its inbox. */
+  exportSession(sessionId: string): Promise<OpenCodeV2SessionTransfer> {
+    return this.request<OpenCodeV2SessionTransfer>('GET', `/api/experimental/session/${encodeURIComponent(sessionId)}/export`, { timeoutMs: transferTimeoutMs });
+  }
+
+  /**
+   * @description Take in a session another server exported, under its own ids and in its own folder (without the location it would
+   * land in the server's). Refused where the id is taken (409) or its parent is missing (404).
+   */
+  async importSession(transfer: OpenCodeV2SessionTransfer): Promise<void> {
+    await this.request<OpenCodeV2SessionInfo>('POST', '/api/experimental/session/import', {
+      body: { ...transfer, location: { directory: transfer.info.location.directory } },
+      timeoutMs: transferTimeoutMs,
+    });
   }
 
   /** @description A new session that carries the whole conversation of this one. */

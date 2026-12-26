@@ -5,11 +5,10 @@
  * returned credentials and are never logged.
  */
 
-import * as fs from 'node:fs';
 import { getOpenCodeV2ActivationOf } from '../openCodeV2/selectOpenCodeVersion';
+import { readOpenCodeV2Database } from '../openCodeV2/storeDatabase';
 import { findOpenCodeV2DataDirectory, getOpenCodeV2DatabasePath } from '../openCodeV2/storePaths';
 import { checkIsRecord } from './checkIsRecord';
-import { getCaughtErrnoCode } from './errnoCode';
 import { getOpenCodeAuthFilePath } from './openCodeAuthLogin';
 import { readOpenCodeCredentialsFile, type OpenCodeAuthKind, type OpenCodeProviderCredential } from './openCodeUsage';
 
@@ -55,34 +54,22 @@ export function parseOpenCodeStoreCredential(json: string): OpenCodeProviderCred
 }
 
 function readOpenCodeStoreDatabase(databasePath: string): OpenCodeLoginsRead {
-  try {
-    try {
-      fs.statSync(databasePath);
-    } catch (error) {
-      // An account that was only created: its server never started, nobody is signed in.
-      if (getCaughtErrnoCode(error) === 'ENOENT') return { credentials: {}, isComplete: true, isUnknown: false };
-      throw error;
-    }
-    // Lazy: an instance on OpenCode 1 never needs SQLite, and Node below 22.13 has it behind a flag.
-    const sqlite: typeof import('node:sqlite') = require('node:sqlite');
-    const database = new sqlite.DatabaseSync(databasePath, { readOnly: true });
-    try {
-      const rows = database.prepare('SELECT integration_id, value FROM credential WHERE active = 1').all();
-      const credentials = Object.fromEntries(rows.flatMap((row) => typeof row.integration_id === 'string' && typeof row.value === 'string'
-        ? [[row.integration_id, parseOpenCodeStoreCredential(row.value)] as const]
-        : []));
-      unreadableDatabases.delete(databasePath);
-      return { credentials, isComplete: true, isUnknown: false };
-    } finally {
-      database.close();
-    }
-  } catch (error) {
+  const read = readOpenCodeV2Database(databasePath, (database) => {
+    const rows = database.prepare('SELECT integration_id, value FROM credential WHERE active = 1').all();
+    return Object.fromEntries(rows.flatMap((row) => typeof row.integration_id === 'string' && typeof row.value === 'string'
+      ? [[row.integration_id, parseOpenCodeStoreCredential(row.value)] as const]
+      : []));
+  });
+  if (read.kind === 'failed') {
     if (!unreadableDatabases.has(databasePath)) {
       unreadableDatabases.add(databasePath);
-      console.warn(`[accounts] the logins in ${databasePath} cannot be read:`, error instanceof Error ? error.message : error);
+      console.warn(`[accounts] the logins in ${databasePath} cannot be read:`, read.error instanceof Error ? read.error.message : read.error);
     }
     return { credentials: null, isComplete: false, isUnknown: true };
   }
+  unreadableDatabases.delete(databasePath);
+  // An account that was only created: nobody is signed in.
+  return { credentials: read.kind === 'missing' ? {} : read.value, isComplete: true, isUnknown: false };
 }
 
 /**
