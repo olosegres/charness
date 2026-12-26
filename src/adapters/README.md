@@ -659,8 +659,10 @@ re-spawn under way or about to start is recorded per conversation, across both
 instances (module-level, like `stopsInFlightByKey`), and `waitForRespawn` resolves once
 the last is over: the bot's ensure, its command transitions, its stop and its releases
 wait there first (`AgentAdapter.waitForRespawn`). A start whose process is replaced ahead of its
-handshake ends with the replacement, its failure included (`finishStart`): the bot's own account move goes
-on on the account a person picked meanwhile. What an earlier
+handshake ends with the replacement, its failure included (`finishStart`). An account picked while a re-spawn
+is under way is never left for the next start: the re-spawn reads the account again once the old process has
+ended, and every `applyClaudeConfigDir` waits the re-spawn out and looks at the process that came up, so none
+of them ends with the conversation live on another account than the one it resolves to. What an earlier
 re-spawn stopped and the bot has not taken yet is kept through a later one (`takeLostWork`). The other way round, no change re-spawns
 a process being stopped (`isStopping`: an account or effort pick waits for the next
 start, a model pick is refused), nor does a prompt reach it: `checkIsAcceptingInput` reads

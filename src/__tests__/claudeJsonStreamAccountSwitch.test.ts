@@ -500,6 +500,78 @@ describe('a process being stopped takes no input (review 24 nit 3)', () => {
 });
 
 describe('an account picked while a re-spawn for another one is under way (TGC-143)', () => {
+  /** A live process on `/profiles/a`; the test ends the old process (`exit`) and brings each new one up (`launch`) by hand. */
+  function setupHeldRespawn(): {
+    adapter: ClaudeJsonStreamAdapter;
+    pick: (configDir: string) => void;
+    exit: () => void;
+    launch: () => void;
+    launches: Array<string | null>;
+  } {
+    const adapter = new ClaudeJsonStreamAdapter();
+    let picked = '/profiles/b';
+    adapter.setClaudeConfigDirReader(() => picked);
+    const createSession = (configDir: string | null) => createStreamSessionFixture({ key, workDir: '/tmp/jsonstream-account-work', sessionId: 'sess-acct', configDir });
+    adapter['sessions'].set(keyToString(key), createSession('/profiles/a'));
+    const launches: Array<string | null> = [];
+    let exit: () => void = () => {};
+    let launch: () => void = () => {};
+    adapter['terminateSessionProcess'] = () => new Promise<void>((resolve) => { exit = resolve; });
+    adapter['spawnSession'] = async (_key, _workDir, _sessionId, options) => {
+      const configDir = options.configDir ?? null;
+      launches.push(configDir);
+      await new Promise<void>((resolve) => { launch = resolve; });
+      adapter['sessions'].set(keyToString(key), createSession(configDir));
+    };
+    return { adapter, pick: (configDir) => { picked = configDir; }, exit: () => exit(), launch: () => launch(), launches };
+  }
+
+  it('while the old process is still ending: the new one starts on the picked account, the other account starts none, and the pick is answered as applied', async () => {
+    const { adapter, pick, exit, launch, launches } = setupHeldRespawn();
+    const move = adapter.applyClaudeConfigDir(key, { isAfterLimit: true });
+    await afterTimerTick();
+    pick('/profiles/c');
+    const applied = adapter.applyClaudeConfigDir(key);
+    exit();
+    await afterTimerTick();
+    launch();
+    assert.deepEqual(await Promise.all([move, applied]), ['respawned', 'respawned']);
+    assert.equal(adapter.getSessionClaudeConfigDir(key), '/profiles/c');
+    assert.deepEqual(launches, ['/profiles/c']);
+  });
+
+  it('while the new process is being launched: it is replaced once, and neither the move nor the pick ends before the picked account runs', async () => {
+    const { adapter, pick, exit, launch, launches } = setupHeldRespawn();
+    const ends: string[] = [];
+    const move = adapter.applyClaudeConfigDir(key, { isAfterLimit: true }).finally(() => ends.push('move'));
+    await afterTimerTick();
+    exit();
+    await afterTimerTick();
+    pick('/profiles/c');
+    const applied = adapter.applyClaudeConfigDir(key).finally(() => ends.push('pick'));
+    launch();
+    await afterTimerTick();
+    assert.deepEqual(ends, [], 'the process on the other account is not the end of it');
+    exit();
+    await afterTimerTick();
+    launch();
+    assert.deepEqual(await Promise.all([move, applied]), ['respawned', 'respawned']);
+    assert.equal(adapter.getSessionClaudeConfigDir(key), '/profiles/c');
+    assert.deepEqual(launches, ['/profiles/b', '/profiles/c']);
+  });
+
+  it('a re-spawn that fails is the failure of the one who began it: the pick applies at the next start', async () => {
+    const { adapter, pick, exit } = setupHeldRespawn();
+    adapter['spawnSession'] = async () => { throw new Error('the CLI did not come up'); };
+    const move = assert.rejects(adapter.applyClaudeConfigDir(key, { isAfterLimit: true }), /did not come up/);
+    await afterTimerTick();
+    pick('/profiles/c');
+    const applied = adapter.applyClaudeConfigDir(key);
+    exit();
+    await move;
+    assert.equal(await applied, 'inactive');
+  });
+
   it('background work the first re-spawn ended is still told after a second one: the process between them had none', async () => {
     const adapter = new ClaudeJsonStreamAdapter();
     const createSession = () => createStreamSessionFixture({ key, workDir: '/tmp/jsonstream-account-work', sessionId: 'sess-acct' });

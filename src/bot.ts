@@ -648,7 +648,7 @@ import { resolveClaudeLimitedUntil } from './utils/claudeLimitSwitch';
 import { checkIsLimitSwitchPossible, decideAimedWaitEnd, decideLimitSwitch, listOpenCodeLoginsOfLimitSwitch, type LimitWaitTarget } from './utils/limitSwitchPlan';
 import { verifyAnthropicApiKey } from './utils/anthropicApiKeyCheck';
 import { buildClaudeAuthProbeSettingsArgs } from './utils/claudeApiKeyHelper';
-import { buildFallbackDeferredNotice, buildFallbackSwitchedNotice, type FallbackSwitchReason } from './utils/fallbackSwitchNotice';
+import { buildFallbackDeferredNotice, buildFallbackSwitchedNotice, getFallbackEntryRunning, type FallbackSwitchReason } from './utils/fallbackSwitchNotice';
 import { getAdapterSwitchSessionIds } from './utils/adapterSwitchSessionIds';
 import {
   buildFallbackSwitchCallbackData,
@@ -11855,13 +11855,15 @@ function formatThreadBackend(key: SessionKey): string {
 /**
  * What became of a move onto another rung: whether the work continues now, and the notice that says so. `isFailed`: nothing moved, the
  * notice says why. `isAgentDown`: the topic is on the rung — another account of the same agent, or the other agent —, but the agent did not
- * start there: the notice, posted ahead of the start, must not be shown as the outcome.
+ * start there: the notice, posted ahead of the start, must not be shown as the outcome. `runsOn`: another account was picked while the
+ * move was under way, and the topic is on that one; the notice names it.
  */
 interface FallbackMoveOutcome {
   isSwitched: boolean;
   notice: string;
   isFailed?: boolean;
   isAgentDown?: boolean;
+  runsOn?: FallbackChainEntry;
 }
 
 /** How a move onto another rung is made (`switchTopicToFallbackEntry`). */
@@ -11946,7 +11948,8 @@ async function switchTopicToFallbackEntryNow(
   let firstPrompt: LimitResumeMessage | null = null;
   let isMessageCarried = false;
   let isStoppingBackground = false;
-  let isOvertakenByPick = false;
+  // Where the move ended: another rung than `to` when a different account was picked while its process was being replaced.
+  let end: { from: FallbackChainEntry | null; to: FallbackChainEntry; isOvertaken: boolean } = { from, to, isOvertaken: false };
   // A person's tap that changed the model alone chose it; a model that comes with an account or a program, or with the bot's own move, did not.
   const isModelPick = options.isAutomatic !== true && !checkIsGeneral(key) && from?.backend === 'claude' && to.backend === 'claude' && from.profile === to.profile;
   if (from?.backend === 'claude' && to.backend === 'claude') {
@@ -11971,13 +11974,16 @@ async function switchTopicToFallbackEntryNow(
     } finally {
       lostWorkFoldingKeys.delete(k);
     }
+    // By the account the process runs on, not the one the topic resolves to: the notice and the prompt are about that process.
+    end = getFallbackEntryRunning({ from, to, movedTo: profileOfMove, running: resolveLiveClaudeProfileName(key) });
     if (claudeFallbackMoveNumbers.get(k) !== moveNumber) {
-      // A person picked another rung while this move's process was starting, and that pick is a limit move of its own: it tells the topic
-      // and sends the prompt that carries the work on. A second one from here would make the agent go on twice.
+      // A person picked another rung during this move, and that pick is a limit move of its own: it tells the topic, of stopped background
+      // work too, and sends the prompt that carries the work on. A second one from here would make the agent go on twice. The notice is for
+      // a tapped button's message; its model may be another by now.
       console.log(`[fallback] ${k}: the move to ${formatFallbackEntryById(to)} gave way to a newer one`);
-      return { isSwitched: true, notice: '' };
+      const runsOn: FallbackChainEntry = end.to.backend === 'claude' ? { ...end.to, model: null } : end.to;
+      return { isSwitched: true, notice: getFallbackSwitchedNotice(end.from, runsOn, runningModel, reason), runsOn };
     }
-    isOvertakenByPick = state.resolveClaudeProfileName(key) !== profileOfMove;
     if (outcome === 'deferred' || outcome === 'restartRequired') {
       await keepClaudeModelOfMove(key, to, isModelPick);
       fallbackSwitchOffers.delete(k);
@@ -12045,17 +12051,18 @@ async function switchTopicToFallbackEntryNow(
   const isHoldingTurnEnd = !apiRetryKicksInFlight.has(k);
   if (isHoldingTurnEnd) apiRetryKicksInFlight.add(k);
   try {
-    // An account picked while this move's process was starting stands, its model too; the pick said so itself, and sends no prompt: the
-    // work is carried on from here, on the picked account.
-    if (isOvertakenByPick) console.log(`[fallback] ${k}: another account was picked during the move to ${formatFallbackEntryById(to)}`);
+    // An account picked during this move stands, its model too. The pick sends no prompt: the work is carried on from here, on that account.
+    if (end.isOvertaken) console.log(`[fallback] ${k}: another account was picked during the move to ${formatFallbackEntryById(to)}`);
     // Ahead of the resume: the session starts on it.
     else await keepClaudeModelOfMove(key, to, isModelPick);
     cancelApiRetry(key); // retires the offer too: the switch consumed it
-    const notice = `${getFallbackSwitchedNotice(from, to, runningModel, reason)}${isStoppingBackground ? `\n${t('fallback.backgroundStopped')}` : ''}`;
-    if (!isOvertakenByPick) console.log(`[fallback] ${k}: switched from ${from ? formatFallbackEntryById(from) : '?'} to ${formatFallbackEntryById(to)} after ${reason === 'signIn' ? 'its account was refused' : 'a usage limit'}${firstPrompt ? ' (cross-backend, bridged)' : ''}; resuming`);
-    if (!isOvertakenByPick) await say(notice);
+    const notice = `${getFallbackSwitchedNotice(end.from, end.to, runningModel, reason)}${isStoppingBackground ? `\n${t('fallback.backgroundStopped')}` : ''}`;
+    console.log(`[fallback] ${k}: switched from ${from ? formatFallbackEntryById(from) : '?'} to ${formatFallbackEntryById(end.to)} after ${reason === 'signIn' ? 'its account was refused' : 'a usage limit'}${firstPrompt ? ' (cross-backend, bridged)' : ''}; resuming`);
+    // A pick made in the topic was answered there, but not that background work was stopped; one made in General was not told here.
+    if (!end.isOvertaken || state.getClaudeAccountSource(key) !== 'operator') await say(notice);
+    else if (isStoppingBackground) await say(t('fallback.backgroundStopped'));
     const isAgentUp = await resumeTopicOnNewSession(key, {
-      modelToPin: isOvertakenByPick ? null : getFallbackModelToPin(to, runningModel),
+      modelToPin: end.isOvertaken ? null : getFallbackModelToPin(to, runningModel),
       isMessageCarried,
       // Read after the session is up: the open requests may have changed while it started.
       getFirstPrompt: () => firstPrompt ?? getLimitResumeMessage({
@@ -12063,7 +12070,7 @@ async function switchTopicToFallbackEntryNow(
         untakenRequestPrompts: getRequestPromptsToPostAgain(key),
       }),
     });
-    return { isSwitched: true, notice, isAgentDown: !isAgentUp };
+    return { isSwitched: true, notice, isAgentDown: !isAgentUp, ...(end.isOvertaken ? { runsOn: end.to } : {}) };
   } finally {
     if (isHoldingTurnEnd) apiRetryKicksInFlight.delete(k);
   }
@@ -12760,9 +12767,10 @@ async function makeOperatorSwitch(key: SessionKey, to: FallbackChainEntry, { isL
     case 'limitMove': {
       const moved = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true, isLoginRemoved });
       if (moved.isFailed) return { kind: 'refused', text: moved.notice };
-      if (moved.isAgentDown) return { kind: 'refused', text: buildBackendSwitchNotStartedNotice(target) };
+      const endTarget = moved.runsOn ? buildBackendSwitchTargetOfRung(moved.runsOn) : target;
+      if (moved.isAgentDown) return { kind: 'refused', text: buildBackendSwitchNotStartedNotice(endTarget) };
       if (to.backend === 'opencode') return { kind: 'switched', text: t('backendSwitch.switched', { to: label }), label };
-      return { kind: 'switched', text: t('account.setThisTopic', { name: getClaudeProfileLabel(to.profile), apply: t(`account.applied.${moved.isSwitched ? 'respawned' : 'deferred'}`) }), label };
+      return { kind: 'switched', text: t('account.setThisTopic', { name: getClaudeProfileLabel(state.resolveClaudeProfileName(key)), apply: t(`account.applied.${moved.isSwitched ? 'respawned' : 'deferred'}`) }), label: formatBackendSwitchTarget(endTarget) };
     }
     case 'sameFamily': {
       if (to.backend === 'opencode') {
@@ -12781,7 +12789,8 @@ async function makeOperatorSwitch(key: SessionKey, to: FallbackChainEntry, { isL
       if (!isModelChangeOnly) {
         await state.setClaudeProfileOverride(key, to.profile, 'operator');
         const outcome = await applyClaudeProfileToThread(key);
-        switchedText = t('account.setThisTopic', { name: getClaudeProfileLabel(to.profile), apply: t(`account.applied.${outcome}`) });
+        // The name is read after it: a newer pick may have taken the topic to another account meanwhile.
+        switchedText = t('account.setThisTopic', { name: getClaudeProfileLabel(state.resolveClaudeProfileName(key)), apply: t(`account.applied.${outcome}`) });
       }
       // The account the row names is the one its agent runs; one that waits for the turn's end (General's, or an earlier pick) is off.
       if (isModelChangeOnly && state.resolveClaudeProfileName(key) !== to.profile) {
@@ -12832,9 +12841,9 @@ async function takeFallbackSwitchOffer(key: SessionKey, episodeId: number, index
   try {
     return await openCodeForAllTopics.runPersonPick(key, async () => {
       // General has no choice of its own: a button of its limit notice moves only its agent, like the bot's own move.
-      const { notice, isAgentDown, isFailed } = await switchTopicToFallbackEntry(key, offer.from, decision.to, { isAnnounced: false, ...(checkIsGeneral(key) ? { accountSource: 'limit' } : {}) });
+      const { notice, isAgentDown, isFailed, runsOn } = await switchTopicToFallbackEntry(key, offer.from, decision.to, { isAnnounced: false, ...(checkIsGeneral(key) ? { accountSource: 'limit' } : {}) });
       if (decision.to.backend === 'opencode' && !isFailed && !isAgentDown) await keepOpenCodeChoice(key);
-      return isAgentDown ? buildBackendSwitchNotStartedNotice(target) : notice;
+      return isAgentDown ? buildBackendSwitchNotStartedNotice(runsOn ? buildBackendSwitchTargetOfRung(runsOn) : target) : notice;
     });
   } catch (e) {
     return getBrokenOffPickNotice(key, target, e);

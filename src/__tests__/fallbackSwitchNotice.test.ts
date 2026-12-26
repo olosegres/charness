@@ -22,6 +22,7 @@ import { localeCodes, runWithLocale, type Locale } from '../i18n';
 import {
   buildFallbackDeferredNotice,
   buildFallbackSwitchedNotice,
+  getFallbackEntryRunning,
 } from '../utils/fallbackSwitchNotice';
 import { getFallbackModelToPin, type FallbackChainEntry } from '../utils/fallbackChain';
 import { setClaudeProfileLabelReader } from '../utils/claudeProfileLabels';
@@ -236,3 +237,24 @@ for (const locale of localeCodes) {
     });
   });
 }
+
+describe('getFallbackEntryRunning: the rung a move ended on, when another account was picked meanwhile (TGC-143)', () => {
+  it('the account the move was made to: that rung, its model included', () => {
+    assert.deepEqual(getFallbackEntryRunning({ from: claude('personal'), to: claude('work', 'opus'), movedTo: 'work', running: 'work' }), { from: claude('personal'), to: claude('work', 'opus'), isOvertaken: false });
+  });
+
+  it('an account General names, not the rung\'s: still the move\'s own', () => {
+    assert.equal(getFallbackEntryRunning({ from: claude('personal'), to: claude('work'), movedTo: 'spare', running: 'spare' }).isOvertaken, false);
+  });
+
+  it('another account: that one is named, without the rung\'s model', () => {
+    const running = getFallbackEntryRunning({ from: claude('personal'), to: claude('work', 'opus'), movedTo: 'work', running: 'spare' });
+    assert.deepEqual(running, { from: claude('personal'), to: claude('spare'), isOvertaken: true });
+    assert.match(buildFallbackSwitchedNotice({ ...running, resetTime: null, runningModel: null }), /«personal» hit its usage limit — this topic continues on «spare»\./);
+  });
+
+  it('back on the account the topic left: named once, as the one the topic continues on', () => {
+    const running = getFallbackEntryRunning({ from: claude('personal'), to: claude('work'), movedTo: 'work', running: 'personal' });
+    assert.equal(buildFallbackSwitchedNotice({ ...running, resetTime: null, runningModel: null }), '🔁 A usage limit was reached — this topic continues on Claude «personal». Switch: /limits');
+  });
+});

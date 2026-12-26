@@ -22,6 +22,8 @@
  *     still renews it — the counter at 0 from that turn, nothing carried over from before the refusal
  *   → refused once more, and the operator picks the account while the subscription's process is still STARTING: the interrupted work
  *     goes on on the picked account, once, and that turn is the renewal
+ *   → the same with the pick a moment earlier, while the API account's own process is still ENDING, and with a background task it takes along:
+ *     the work never runs on the subscription, the agent and the topic are told of the task
  *   → through all of it the subscription account and the unmarked API account were never asked, and the API never twice within an interval
  *
  * What the unit tests cover instead: the probe's request and its reading, the due rule, a pass over the accounts
@@ -39,9 +41,10 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
+import { enDict } from '../i18n/en';
 import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeClaudeApiErrorOnceFileName, fakeClaudeSlowStartOnceFileName, fakeTurnCostUsd, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeApiErrorOnceFileName, fakeClaudeExitFlushDelayFileName, fakeClaudeLogFileNames, fakeClaudeSlowStartOnceFileName, fakeTurnCostUsd, getFakeBackgroundTaskDescription, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   countJsonStreamTurnEnds,
@@ -52,6 +55,7 @@ import {
   getUnservedPort,
   IsolatedCharness,
   listTmuxSessions,
+  readJsonLines,
   removeIsolatedInstanceSync,
   writeFakeClaudeLauncher,
   writeInstanceEnvFile,
@@ -99,6 +103,8 @@ const recheckIntervalMs = 10 * 1000;
 const recheckPollMs = 500;
 /** How long the subscription's process takes to start in the last pick: well over a board and a tap. */
 const slowStartMs = 6 * 1000;
+/** How long the stopped process takes to end in the pick after it: well over a typed command, below the 5 s after which the bot kills it. */
+const slowExitMs = 3 * 1000;
 
 const replyTimeoutMs = 20 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
@@ -436,6 +442,35 @@ describe('A used-up API credit that comes back, end to end: built charness, fake
     assert.ok(!continuePrompts.some((prompt) => prompt.pid === replacedPid), 'precondition: the subscription\'s process was replaced before it read anything');
     assert.deepEqual(continuePrompts.map((prompt) => prompt.pid), [getSessionLaunches(getLayout()).at(-1)?.pid], 'told to go on once, on the picked account');
     assert.equal(listSwitchNotices(topic).length, switchNoticesBefore, 'the pick is the last word: no «continues on …» after it');
+  });
+
+  it('refused again with a background task running, and the operator picks the account while its own old process is still ending: nothing runs on the subscription, the work goes on once on the picked account, and the agent and the topic hear of the task', async () => {
+    fakeTelegram.pushOperatorMessage(topicThreadId, 'RENEW-10 [fake:background-notify] please carry on');
+    await getCharness().waitFor('the bot to see the task the turn left running', agentStartTimeoutMs, () =>
+      readPersistedState(getLayout()).agents?.[`${group.id}:${topicThreadId}`]?.jsonStreamTail?.backgroundTasks?.some((task) => task.description === getFakeBackgroundTaskDescription('RENEW-10')) === true);
+    const continuePromptsBefore = listContinuePrompts(getLayout()).length;
+    const launchesBefore = getSessionLaunches(getLayout()).length;
+    const messagesBefore = topic.listMessages().length;
+    const oldPid = getSessionLaunches(getLayout()).at(-1)?.pid;
+    const exitDelayPath = path.join(getLayout().fakeStateDir, fakeClaudeExitFlushDelayFileName);
+    fs.writeFileSync(exitDelayPath, slowExitMs.toString());
+    runOutOfCredits('RENEW-11');
+    await getCharness().waitFor('the bot to stop the process for the move', agentStartTimeoutMs, () =>
+      readJsonLines<{ pid: number }>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.stopSignals)).some((record) => record.pid === oldPid));
+    fs.rmSync(exitDelayPath);
+    await topic.sendAndAwaitReply(`/accounts use ${apiAccount}`, `Claude account for this topic: ${apiAccount}. The running session was restarted under it`);
+    await getCharness().waitFor('the interrupted work to go on', replyTimeoutMs, () => listContinuePrompts(getLayout()).length > continuePromptsBefore);
+    fakeTelegram.pushOperatorMessage(topicThreadId, 'RENEW-12 please carry on');
+    await getCharness().waitFor('the operator\'s next turn', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'RENEW-12').length === 1);
+
+    const launches = getSessionLaunches(getLayout()).slice(launchesBefore);
+    assert.deepEqual(launches.map((launch) => launch.claudeConfigDir), [getAccountConfigDir(getLayout(), apiAccount)], 'one new process, on the picked account');
+    const continuePrompts = listContinuePrompts(getLayout()).slice(continuePromptsBefore);
+    assert.deepEqual(continuePrompts.map((prompt) => prompt.pid), [launches[0].pid], 'told to go on once, on the picked account');
+    assert.ok(continuePrompts[0].text.includes(`«${getFakeBackgroundTaskDescription('RENEW-10')}»`), `the agent hears of the task that was stopped:\n${continuePrompts[0].text}`);
+    const texts = topic.listMessages().slice(messagesBefore).map((message) => message.text);
+    assert.equal(texts.filter((text) => text.includes(enDict['fallback.backgroundStopped'])).length, 1, `and so does the topic:\n${texts.join('\n---\n')}`);
+    assert.ok(!texts.some((text) => text.includes('this topic continues on')), 'the pick is the last word');
   });
 
   it('through all of it the API was asked only on the one account\'s key — never for the subscription account that was due all along, never for the API account that was not marked — and never twice within a day', () => {

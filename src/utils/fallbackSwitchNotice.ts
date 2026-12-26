@@ -88,6 +88,27 @@ export function buildFallbackSwitchedNotice(input: {
 }
 
 /**
+ * @description What a move between two Claude accounts ended on, for its notice: the rung it was made to, or — when another account was
+ * picked while the move was under way (`isOvertaken`) — the account the conversation runs on now (`running`), without the rung's model.
+ * `movedTo`: the account the move itself was bringing the conversation to. `from` is `null` when the topic is back on the account it was
+ * leaving: the notice names it once, as the one the topic continues on.
+ */
+export function getFallbackEntryRunning<From extends FallbackChainEntry>(input: {
+  from: From;
+  to: FallbackChainEntry;
+  movedTo: string;
+  running: string;
+}): { from: From | null; to: FallbackChainEntry; isOvertaken: boolean } {
+  const { from, to, movedTo, running } = input;
+  if (running === movedTo) return { from, to, isOvertaken: false };
+  return {
+    from: from.backend === 'claude' && from.profile === running ? null : from,
+    to: { backend: 'claude', profile: running, model: null },
+    isOvertaken: true,
+  };
+}
+
+/**
  * @description The «deferred» notice: a Claude session that cannot be moved yet is moved to another account when
  * its answer ends, so both sides are Claude accounts. The rung's model is not named — a deferred move does not pin it.
  */

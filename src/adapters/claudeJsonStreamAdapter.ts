@@ -3066,7 +3066,6 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     change: SessionRespawnChange,
   ): Promise<void> {
     const { key, workDir, sessionId } = session;
-    const configDir = change.configDir === undefined ? session.configDir : change.configDir;
     // The re-spawned process starts with none of the old one's background tasks or jobs, and the turn it cuts off is
     // re-prompted by nothing else. What an earlier re-spawn ended and nobody took yet stays: this process may never have worked.
     const pendingWork = this.describePendingWork(session, { isTurnCutOff: true });
@@ -3084,6 +3083,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     this.dropSubagents(session, () => true);
     this.closeFifo(session);
     await this.terminateSessionProcess(session);
+    // Read again: the old process took up to seconds to end, and a person may have picked another account meanwhile.
+    const configDir = change.configDir === undefined ? session.configDir : this.resolveConfigDir(key);
     // spawnSession lays the host dir out fresh and replaces the map entry.
     await this.spawnSession(key, workDir, sessionId, { effort: change.effort, model: change.model, conversation: 'resumeOrRestart', configDir });
   }
@@ -3109,11 +3110,32 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    * when the session looks working (busy flag, unconsumed input). Live background tasks (background Bash,
    * sub-agents) are stopped by it too — a deliberate choice: the user chose to move, and a process on a limited
    * account cannot make progress; the caller says so when `getBackgroundWorkSignals` listed any.
+   *
+   * Another account may be picked while a re-spawn is under way, by this call or an earlier one: every call waits it out and looks at the
+   * process that came up, so none ends with the conversation live on another account than the one it resolves to.
    */
   async applyClaudeConfigDir(key: SessionKey, options: { isAfterLimit?: boolean } = {}): Promise<ClaudeConfigDirApplyResult> {
-    const session = this.sessions.get(keyToString(key));
+    const conversationKey = keyToString(key);
+    let isRespawned = false;
+    for (;;) {
+      const session = this.sessions.get(conversationKey);
+      if (session?.isRespawning && session.replacement !== null) {
+        // Its failure is told by the call that began it; here it leaves no live process.
+        isRespawned = await session.replacement.then(() => true, () => false);
+        if (this.sessions.get(conversationKey) !== session) continue;
+      }
+      const result = await this.applyClaudeConfigDirToProcess(session, options);
+      if (result === 'unchanged') return isRespawned ? 'respawned' : 'unchanged';
+      if (result !== 'respawned' || this.sessions.get(conversationKey) === session) return result;
+      isRespawned = true;
+    }
+  }
+
+  /** {@link applyClaudeConfigDir} for the process there is now, looked at once. */
+  private async applyClaudeConfigDirToProcess(session: StreamSession | undefined, options: { isAfterLimit?: boolean }): Promise<ClaudeConfigDirApplyResult> {
     // A process being stopped is as good as gone: its next resume reads the account the conversation resolves to then.
     if (!session || !this.checkIsLiveForRespawn(session)) return 'inactive';
+    const { key } = session;
     const wanted = this.resolveConfigDir(key);
     if (checkIsSameClaudeConfigDir(wanted, session.configDir)) {
       session.isConfigDirSwitchPending = false;
