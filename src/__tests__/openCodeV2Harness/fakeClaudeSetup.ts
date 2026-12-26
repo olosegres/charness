@@ -42,7 +42,7 @@ export interface FakeClaude {
 }
 
 /** A Claude account of the stand-in's, as its folder says it. */
-export type FakeClaudeAccount = { state: 'ready' } | { state: 'signedOut' } | { state: 'limit'; resetsAt: number };
+export type FakeClaudeAccount = { state: 'ready' } | { state: 'signedOut' } | { state: 'pause' } | { state: 'limit'; resetsAt: number };
 
 /** @description Makes `configDir` a Claude account of the stand-in's, or changes it: a living process takes it at its next turn. */
 export function setFakeClaudeAccount(configDir: string, account: FakeClaudeAccount): void {

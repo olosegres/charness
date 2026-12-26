@@ -4,7 +4,7 @@
 // nothing. A summary prompt is answered with a summary OpenCode accepts, a message ending in «CALL <tool> <JSON>» with a call of that
 // tool of OpenCode's and what it returned, everything else with one fixed line.
 //
-// A Claude folder is an account when it holds `fake-claude.json`, `{"state": "ready" | "signedOut" | "limit", "resetsAt": <epoch s>}`:
+// A Claude folder is an account when it holds `fake-claude.json`, `{"state": "ready" | "signedOut" | "pause" | "limit", "resetsAt": <epoch s>}`:
 // read at every turn, so an account changes under a living process as a real one does. Only there are conversations kept. «auth status»
 // answers from it as well.
 'use strict';
@@ -132,6 +132,7 @@ const answerTurn = async (texts) => {
   const account = readAccount();
   sendInSession({ type: 'system', subtype: 'init', model, tools: [], mcp_servers: [{ name: 'opencode', status: 'connected' }], cwd: process.cwd(), permissionMode: 'dontAsk', apiKeySource: 'none', slash_commands: [], output_style: 'default', claude_code_version: version });
   if (account.state === 'signedOut') return refuseTurn('authentication_failed', 'Not logged in · Please run /login', 401);
+  if (account.state === 'pause') return refuseTurn('rate_limit', 'API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited', 429);
   if (account.state === 'limit') {
     sendInSession({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: account.resetsAt, rateLimitType: 'five_hour' } });
     return refuseTurn('rate_limit', "You've hit your session limit", 429);

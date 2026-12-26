@@ -310,6 +310,16 @@ describe('OpenCode 2 accounts on Claude accounts, on the real binary', { skip: b
     assert.match(getOutput(key), new RegExp(`${okText}$`));
   });
 
+  test('a pause of Claude\'s servers is no limit of the Claude account: the turn is a short retry', async () => {
+    const key = createKey('17');
+    await start(workAgent, key);
+    setFakeClaudeAccount(workFolder, { state: 'pause' });
+    await ask(workAgent, key, 'PAUSE-1 hello');
+    await waitUntil(() => getFailures(key).length > 0, 'the pause is told');
+    setFakeClaudeAccount(workFolder, { state: 'ready' });
+    assert.deepEqual(getFailures(key), [{ kind: 'transient' }]);
+  });
+
   for (const { title, thread, isServerNew } of [
     { title: 'while its process lives', thread: '14', isServerNew: false },
     { title: 'and the process is a new one', thread: '15', isServerNew: true },

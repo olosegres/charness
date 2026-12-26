@@ -39,7 +39,7 @@ import { getOpenCodeAccountLabel, getOpenCodeStoreAccountName, rereadOpenCodePro
 import { checkIsValidProviderId, normalizeProviderId, type OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 import type { ProviderConnectResult } from '../utils/providerConnectPlan';
 import type { ProviderDisconnectResult } from '../utils/providerDisconnectPlan';
-import { checkIsShortStatedReset, getAuthErrorReason, usageLimitDefaultMs } from '../apiErrorRetry';
+import { checkIsShortStatedReset, classifyAgentApiError, getAuthErrorReason, usageLimitDefaultMs } from '../apiErrorRetry';
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import type { SetSessionFlagsInput } from '../opencodePlugin/rpc';
 import {
@@ -323,6 +323,11 @@ function getModelNotFoundNotice(model: string): string {
 function getStatedReset(error: OpenCodeV2StructuredError, resetAt: number | undefined, now: number): number | undefined {
   const isShortPause = error.retryAfterMs !== undefined && resetAt !== undefined && checkIsShortStatedReset(resetAt, now);
   return isShortPause ? undefined : resetAt;
+}
+
+/** Whether a failed call was, or may have been, one of a Claude Agent model; `null`: the model is not known. */
+function checkIsOfClaudeAgent(failedModel: string | null): boolean {
+  return failedModel === null || failedModel.startsWith(`${claudeAgentProviderId}/`);
 }
 
 /** What tells one failure from another; `''` for one of an unknown shape. */
@@ -2759,7 +2764,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     retry.isWaiting = true;
     const now = Date.now();
     const { error, at } = event;
-    const errorClass = error ? classifyOpenCodeV2Error(error, now) : null;
+    const errorClass = error ? this.classifyFailure(session, error, session.stepModel, now) : null;
     console.warn(`[OpenCode 2] ${keyToString(session.key)}: provider retry attempt=${event.attempt ?? '?'} (${error?.type ?? 'an error of an unknown shape'})`);
     if (error && errorClass && (errorClass.kind === 'usageLimit' || errorClass.kind === 'auth')) {
       retry.isEscalated = true;
@@ -2793,12 +2798,29 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     const logged = error ? getOpenCodeErrorLogText(error.message) : `an error of an unknown shape, its fields: ${errorFields.join(', ') || 'none'}`;
     console.error(`[OpenCode 2] ${keyToString(session.key)}: the turn failed:`, logged);
     const now = Date.now();
-    const errorClass = error ? classifyOpenCodeV2Error(error, now) : null;
+    const errorClass = error ? this.classifyFailure(session, error, failedModel, now) : null;
     const reported = error && errorClass ? this.getReportedClass(session, { error, errorClass, failedModel, now }) : null;
     // Of a refused Claude account the sign-in notice says it all: the error names a command for a terminal, and a folder.
     const isToldByBot = reported?.kind === 'conversationTail' || reported?.refusedClaudeAccount !== undefined;
     if (!isToldByBot) this.emitNotice(session.key, getFailureNotice(error));
     if (reported) this.reportApiError(session, reported, failedModel);
+  }
+
+  /** The Claude account the server ran on, when the failure is Claude Code's own: one with an HTTP status is of another package a project put in its place. */
+  private getClaudeCodeAccount(session: OpenCodeV2Session, error: OpenCodeV2StructuredError, failedModel: string | null): string | null {
+    return checkIsOfClaudeAgent(failedModel) && error.status === undefined ? session.turnClaudeAccount ?? this.server.getClaudeAccount() : null;
+  }
+
+  /**
+   * {@link classifyOpenCodeV2Error}; but a pause of Claude's servers comes from Claude Code as a used-up quota too. So one that names no
+   * reset is judged by its words: a limit marks the Claude account for every topic, a pause is a short retry.
+   */
+  private classifyFailure(session: OpenCodeV2Session, error: OpenCodeV2StructuredError, failedModel: string | null, now: number): AgentApiErrorClass | null {
+    const errorClass = classifyOpenCodeV2Error(error, now);
+    if (errorClass?.kind !== 'usageLimit' || getStatedReset(error, errorClass.resetAt, now) !== undefined) return errorClass;
+    if (this.getClaudeCodeAccount(session, error, failedModel) === null) return errorClass;
+    const spoken = classifyAgentApiError(error.message, now);
+    return spoken?.kind === 'usageLimit' ? spoken : { kind: 'transient' };
   }
 
   /**
@@ -2812,17 +2834,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     failure: { error: OpenCodeV2StructuredError; errorClass: AgentApiErrorClass; failedModel: string | null; now: number; retryAt?: number },
   ): AgentApiErrorClass | null {
     const { error, errorClass, failedModel, now, retryAt } = failure;
-    const isOfClaudeAgent = failedModel === null || failedModel.startsWith(`${claudeAgentProviderId}/`);
-    const runningAccount = session.turnClaudeAccount ?? this.server.getClaudeAccount();
     if (errorClass.kind === 'usageLimit') {
-      // One with an HTTP status is of another package a project put in the place of Claude Code.
-      const isOfClaudeAccount = isOfClaudeAgent && runningAccount !== null && error.status === undefined;
-      return { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) ?? retryAt, ...(isOfClaudeAccount ? { limitedClaudeAccount: runningAccount } : {}) };
+      const limitedClaudeAccount = this.getClaudeCodeAccount(session, error, failedModel);
+      return { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) ?? retryAt, ...(limitedClaudeAccount === null ? {} : { limitedClaudeAccount }) };
     }
     const account = this.getClaudeAccount();
-    if (errorClass.kind !== 'auth' || account === null || !isOfClaudeAgent) return errorClass;
+    if (errorClass.kind !== 'auth' || account === null || !checkIsOfClaudeAgent(failedModel)) return errorClass;
     if (!checkIsRefusedByClaudeCode(error)) return null;
-    if (runningAccount !== account) return { kind: 'transient' };
+    if (this.getClaudeCodeAccount(session, error, failedModel) !== account) return { kind: 'transient' };
     return { kind: 'auth', signedOutProvider: claudeAgentProviderId, refusedClaudeAccount: account, authReason: getAuthErrorReason(error.message), authDetail: error.message };
   }
 

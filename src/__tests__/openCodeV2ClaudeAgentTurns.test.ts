@@ -21,6 +21,7 @@ import { setClaudeAccountRecordReader, writeLinkedClaudeAccount } from '../utils
 import { createOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import {
   adapter,
+  countInterruptCalls,
   createAdapter,
   deliver,
   endTurn,
@@ -30,6 +31,7 @@ import {
   password,
   quietMs,
   quota,
+  retry,
   seen,
   sleep,
   start,
@@ -185,6 +187,30 @@ describe('a turn of an account on a Claude subscription', () => {
     assert.deepEqual(limit, { kind: 'usageLimit', limitedClaudeAccount: 'work' });
     assert.ok(resetAt >= from + waitMs && resetAt <= Date.now() + waitMs);
     assert.equal(seen.outputs.length, 1);
+  });
+
+  const pause = 'API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited';
+  for (const { title, error, expected } of [
+    { title: 'a pause of Claude\'s servers, which comes as a used-up quota too, is a short retry', error: { message: pause }, expected: { kind: 'transient' } },
+    { title: 'a pause that says how long is one as well', error: { message: pause, retryAfterMs: 40_000 }, expected: { kind: 'transient' } },
+    { title: 'a limit with no reset that names its window is of the Claude account', error: { message: 'Claude Code subscription limit reached (five hour).' }, expected: { kind: 'usageLimit', resetAt: undefined, limitedClaudeAccount: 'work' } },
+  ]) {
+    test(title, async () => {
+      const sessionId = await startWork();
+      const failures = watchFailures();
+      endTurn(sessionId, 'failed', { error: { type: quota.type, ...error } });
+      await waitUntil(() => failures.apiErrors.length === 1, 'the failure');
+      assert.deepEqual(failures.apiErrors, [expected]);
+    });
+  }
+
+  test('a pause OpenCode waits out by itself ends no turn', async () => {
+    const sessionId = await startWork();
+    const failures = watchFailures();
+    retry(sessionId, 2, { type: quota.type, message: pause });
+    await waitUntil(() => getTexts().length === 1, 'the retry notice');
+    await sleep(quietMs);
+    assert.deepEqual([failures.apiErrors, countInterruptCalls(sessionId)], [[], 0]);
   });
 
   test('a limit of another address a project put in the place of Claude Code is none of the Claude account', async () => {
