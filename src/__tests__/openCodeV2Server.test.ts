@@ -26,8 +26,10 @@ import {
   createOpenCodeV2Server,
   OpenCodeV2ServerRefusedError,
   type OpenCodeV2Server,
+  type OpenCodeV2ServerOptions,
   type OpenCodeV2ServerRecord,
 } from '../openCodeV2/openCodeV2Server';
+import { planClaudeAgentLaunch } from '../openCodeV2/claudeAgentLaunch';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { getOpenCodeV2Store } from '../openCodeV2/storePaths';
 import { planOpenCodeV2UserConfig } from '../openCodeV2/userConfig';
@@ -301,8 +303,8 @@ describe('the server an earlier bot left', () => {
   }
 
   /** The bot after its restart: no binary to start another server with, so a replacement ends as «not installed». */
-  function createBot(dataDirectory: string, timings: NonNullable<Parameters<typeof createOpenCodeV2Server>[0]['timings']> = {}): OpenCodeV2Server {
-    const bot = createOpenCodeV2Server({ dataDirectory, env: { HOME: makeFolder() }, checkAreBotSkillsEnabled: () => false, timings });
+  function createBot(dataDirectory: string, timings: OpenCodeV2ServerOptions['timings'] = {}, options: Partial<OpenCodeV2ServerOptions> = {}): OpenCodeV2Server {
+    const bot = createOpenCodeV2Server({ dataDirectory, env: { HOME: makeFolder() }, checkAreBotSkillsEnabled: () => false, timings, ...options });
     cleanups.push(() => bot.close());
     return bot;
   }
@@ -391,6 +393,18 @@ describe('the server an earlier bot left', () => {
 
     await decoy.setState(answering);
     await waitFor(() => !decoy.checkIsAlive(), 'replaced once it is idle');
+  });
+
+  test('other settings of a Claude Agent account while work runs: the server and the launcher it uses stay on the Claude account it was started on', async () => {
+    const decoy = await startDecoy({ ...answering, activeSessions: 1 }, { record: { configHash: 'other-settings', claudeAccount: 'former' } });
+    const chosen = { name: 'chosen', configDir: '/chosen', claudePath: '/bin/false' };
+    const bot = createBot(decoy.dataDirectory, {}, { readClaudeAgentTarget: () => chosen });
+    const { launcherPath } = planClaudeAgentLaunch(getOpenCodeV2Store(decoy.dataDirectory), chosen, {});
+    fs.writeFileSync(launcherPath, 'of the former one');
+    await bot.ensure();
+    await bot.replaceMislaunched();
+    assert.deepEqual([bot.getClaudeAccount(), await bot.checkIsIdle(), decoy.checkIsAlive()], ['former', false, true]);
+    assert.equal(fs.readFileSync(launcherPath, 'utf8'), 'of the former one');
   });
 
   test('one that cannot be stopped: the boot step still ends, and a call made meanwhile is told the server is unavailable', async () => {

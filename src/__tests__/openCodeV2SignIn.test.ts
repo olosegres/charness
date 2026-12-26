@@ -25,6 +25,7 @@ import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from '../openCodeV2/st
 import { keyToString } from '../sessionKey';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 import { openAiModelIds } from './openCodeE2e/openAiModelIds';
+import { createServerStub } from './openCodeV2ServerStub';
 import { getTestDataDir } from './testOwnedDirectory';
 
 const password = 'pw';
@@ -67,17 +68,13 @@ describe('the sign-in of an OpenCode 2 account', () => {
 
   function createAdapter(options: OpenCodeV2AdapterOptions = {}): OpenCodeV2Adapter {
     return new OpenCodeV2Adapter({
-      createServer: () => ({
+      createServer: () => createServerStub({
         ensure: async () => {
           serverAsks += 1;
           if (isServerDown) throw new Error('the server does not start');
           return { baseUrl: fake.url, password, client: new OpenCodeV2Client({ baseUrl: fake.url, password, fetch: fetchFromServer }) };
         },
-        replaceMislaunched: async () => {},
-        stop: async () => {},
-        close: () => {},
         checkIsRunning: () => false,
-        setRestartRetryBudgetMs: () => {},
       }),
       ...options,
     });
@@ -599,61 +596,17 @@ describe('the sign-in of an OpenCode 2 account', () => {
     assert.equal((await attempt.readState()).status, 'failed');
   });
 
-  describe('an account that runs Claude Code', () => {
-    const agentModels = [{ providerID: 'claude-agent', id: 'opus' }];
-    let agent: FakeOpenCodeV2Server;
-    let replacements = 0;
-
-    before(async () => {
-      agent = await startFakeOpenCodeV2Server({ password, isSigningIn: true, models: agentModels });
-      makeSignInFolder();
-    });
-    beforeEach(() => {
-      replacements = 0;
-      agent.signIns.setClaudeProblem(null);
-      agent.signIns.removeLogins('', 'claude-agent');
-    });
-    after(() => agent.close());
-
-    const createAgentAdapter = () => createAdapter({
-      createServer: () => ({
-        ensure: async () => ({ baseUrl: agent.url, password, client: new OpenCodeV2Client({ baseUrl: agent.url, password }) }),
-        replaceMislaunched: async () => { replacements += 1; },
-        stop: async () => {},
-        close: () => {},
-        checkIsRunning: () => true,
-        setRestartRetryBudgetMs: () => {},
-      }),
-    });
-
-    test('is connected anew each time, with one login left and the server put on the chosen Claude account', async () => {
-      assert.deepEqual(await createAgentAdapter().connectClaudeAccount(), { kind: 'connected' });
-      const [first] = agent.signIns.listLogins('');
-      assert.equal(first.value.type, 'external');
-      assert.deepEqual(await createAgentAdapter().connectClaudeAccount(), { kind: 'connected' });
-      const logins = agent.signIns.listLogins('');
-      assert.equal(logins.length, 1);
-      assert.notEqual(logins[0].id, first.id, 'OpenCode asks Claude Code who is signed in only at a new login');
-      assert.equal(replacements, 2);
-    });
-
-    test('Claude Code that is not signed in is a failure in OpenCode\'s words, though its models are listed', async () => {
-      agent.signIns.setClaudeProblem('Claude Code is not logged in. Run `claude auth login`.');
-      assert.deepEqual(await createAgentAdapter().connectClaudeAccount(), { kind: 'failed', reason: 'Claude Code is not logged in. Run `claude auth login`.' });
-    });
-
-    test('a Claude Code that lists no models is given up on, and one OpenCode does not know is not asked for', async () => {
-      const waits = { wayMs: 300, modelsMs: 300 };
-      const silent = await startFakeOpenCodeV2Server({ password, isSigningIn: true, models: [{ providerID: 'local', id: 'qwen' }] });
-      try {
-        assert.equal(await connectOpenCodeV2ClaudeAgent(new OpenCodeV2Client({ baseUrl: silent.url, password }), undefined, 'Agent', waits), '');
-      } finally {
-        await silent.close();
-      }
-      const posts: string[] = [];
-      assert.equal(await connectOpenCodeV2ClaudeAgent(createWaysClient([[]], posts), folder, 'Agent', waits), '');
-      assert.deepEqual(posts, []);
-    });
+  test('a Claude Code that lists no models is given up on, and one OpenCode does not know is not asked for', async () => {
+    const waits = { wayMs: 300, modelsMs: 300 };
+    const silent = await startFakeOpenCodeV2Server({ password, isSigningIn: true, models: [{ providerID: 'local', id: 'qwen' }] });
+    try {
+      assert.equal(await connectOpenCodeV2ClaudeAgent(new OpenCodeV2Client({ baseUrl: silent.url, password }), undefined, 'Agent', waits), '');
+    } finally {
+      await silent.close();
+    }
+    const posts: string[] = [];
+    assert.equal(await connectOpenCodeV2ClaudeAgent(createWaysClient([[]], posts), folder, 'Agent', waits), '');
+    assert.deepEqual(posts, []);
   });
 
   test('after a disconnect a model still listed means a key from elsewhere, except where only the store\'s login counts', async () => {

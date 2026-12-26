@@ -38,6 +38,7 @@ import {
   waitUntil,
   watchFailures,
 } from './openCodeE2e/openCodeV2TurnKit';
+import { createServerStub } from './openCodeV2ServerStub';
 import { getTestDataDir } from './testOwnedDirectory';
 
 const notLoggedIn = { type: 'provider.unknown', message: 'Claude Code is not logged in. Run `CLAUDE_CONFIG_DIR="/srv/claude/work" claude auth login` in a terminal.' };
@@ -48,6 +49,8 @@ describe('a turn of an account on a Claude subscription', () => {
 
   let profile: OpenCodeProfile;
   let records: Record<string, ClaudeProfileRecord>;
+  /** The Claude account the server was started on, as far as its record tells. */
+  let runningAccount: string | null;
 
   beforeEach(() => {
     const activation = path.join(getTestDataDir(), 'opencode2');
@@ -56,6 +59,7 @@ describe('a turn of an account on a Claude subscription', () => {
     profile = createOpenCodeProfile(getTestDataDir(), 'agent', 'Claude in OpenCode', claudeAgentProviderId);
     const signedIn: ClaudeProfileRecord = { createdAt: '2026-12-01T00:00:00.000Z', loggedIn: true, billing: 'subscription' };
     records = { work: signedIn, home: signedIn };
+    runningAccount = 'work';
     setClaudeAccountRecordReader((name) => records[name]);
     writeLinkedClaudeAccount(profile.dataHome, 'work');
     // The store the bot reads, and the one the fake lists its models by.
@@ -68,13 +72,9 @@ describe('a turn of an account on a Claude subscription', () => {
   });
 
   /** The account's own server, played by the fake. */
-  const createServer: OpenCodeV2AdapterOptions['createServer'] = () => ({
+  const createServer: OpenCodeV2AdapterOptions['createServer'] = () => createServerStub({
     ensure: async () => ({ baseUrl: fake.url, password, client: new OpenCodeV2Client({ baseUrl: fake.url, password }) }),
-    replaceMislaunched: async () => {},
-    stop: async () => {},
-    close: () => {},
-    checkIsRunning: () => true,
-    setRestartRetryBudgetMs: () => {},
+    getClaudeAccount: () => runningAccount,
   });
 
   async function startWork(): Promise<string> {
@@ -113,14 +113,20 @@ describe('a turn of an account on a Claude subscription', () => {
     assert.equal(Reflect.get(Object(failures.apiErrors[0]), 'authReason'), 'orgDisabled');
   });
 
-  test('refused on the account it had when the turn started: the one chosen since is not blamed, and the work goes on there', async () => {
-    const sessionId = await startWork();
-    const failures = watchFailures();
-    writeLinkedClaudeAccount(profile.dataHome, 'home');
-    endTurn(sessionId, 'failed', { error: notLoggedIn });
-    await waitUntil(() => failures.apiErrors.length === 1, 'the failure');
-    assert.deepEqual(failures.apiErrors, [{ kind: 'transient' }]);
-  });
+  for (const { title, change } of [
+    { title: 'on one that is not the account\'s any more', change: () => writeLinkedClaudeAccount(profile.dataHome, 'home') },
+    { title: 'by a server whose Claude account is not known', change: () => { runningAccount = null; } },
+  ]) {
+    test(`refused ${title}: nobody is blamed, and the work goes on`, async () => {
+      if (title.startsWith('by')) change();
+      const sessionId = await startWork();
+      const failures = watchFailures();
+      change();
+      endTurn(sessionId, 'failed', { error: notLoggedIn });
+      await waitUntil(() => failures.apiErrors.length === 1, 'the failure');
+      assert.deepEqual(failures.apiErrors, [{ kind: 'transient' }]);
+    });
+  }
 
   test('a Claude account signed out since: the message starts no turn, is kept, and is read with the next one after the sign-in', async () => {
     const sessionId = await startWork();

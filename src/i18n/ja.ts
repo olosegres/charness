@@ -806,6 +806,8 @@ export const jaDict: Record<string, string> = {
   'connect.claudeAccount_none': 'ここにはサインイン済みの Claude サブスクリプションアカウントがありません。追加してください: /accounts → ➕ → Claude Code。',
   'connect.claudeAccount_connecting': '⏳ «{name}» を Claude アカウント {claudeAccount} に接続しています…',
   'connect.claudeAccount_ready': '✅ «{name}» の準備ができました: Claude アカウント {claudeAccount}。',
+  'connect.claudeAccount_waiting': '⏳ «{name}» は、実行中の作業が終わりしだい Claude アカウント {claudeAccount} に切り替わります。それまでは現在の Claude アカウントが支払います。終わったらここでお知らせします。',
+  'connect.claudeAccount_signedOut': '❌ «{name}» は接続されませんでした: Claude アカウント {claudeAccount} はサインアウトしています。',
   'connect.claudeAccount_notInstalled': 'このマシンには Claude Code がインストールされていません。',
   'connect.claudeAccount_signInAgain': '🔑 «{name}» に再サインイン',
   'connect.claudeAccount_noAnswer': 'Claude Code が応答しませんでした',

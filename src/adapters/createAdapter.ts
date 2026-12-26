@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentApiErrorClass, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, JsonStreamTailWriter, SeenWatermarkWriter, SubagentStatusEvent, ThinkingEvent, ThreadLocaleReader, ToolResultEvent, ToolServerRequest, TopicFolderReader, TurnEndedEvent, WebSearchConsentRequest } from '../types';
+import type { AgentAdapter, AgentApiErrorClass, ClaudeAccountChange, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, JsonStreamTailWriter, SeenWatermarkWriter, SubagentStatusEvent, ThinkingEvent, ThreadLocaleReader, ToolResultEvent, ToolServerRequest, TopicFolderReader, TurnEndedEvent, WebSearchConsentRequest } from '../types';
 import type { ShownAnswersOfTopic } from '../utils/shownAnswers';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
@@ -150,6 +150,7 @@ type ErrorHandler = (key: SessionKey, error: Error) => void;
 type ContextCompactedHandler = (key: SessionKey, trigger: string | null) => void;
 type TurnEndedHandler = (key: SessionKey, event: TurnEndedEvent) => void;
 type MessagesLostHandler = (key: SessionKey, texts: string[]) => void;
+type ClaudeAccountChangedHandler = (key: SessionKey, change: ClaudeAccountChange) => void;
 type SkillsGivenTwiceHandler = (key: SessionKey, skills: SkillGivenTwice[]) => void;
 type CompactionRecoveredHandler = (key: SessionKey, outcome: Promise<CompactionResult>) => void;
 
@@ -178,6 +179,7 @@ let onSkillsGivenTwice: SkillsGivenTwiceHandler | null = null;
 let onCompactionRecovered: CompactionRecoveredHandler | null = null;
 let onConversationLost: SessionKeyHandler | null = null;
 let onMessagesLost: MessagesLostHandler | null = null;
+let onClaudeAccountChanged: ClaudeAccountChangedHandler | null = null;
 let onError: ErrorHandler | null = null;
 
 /** Per-thread display-prefs reader for BOTH adapters — same late-wiring idiom
@@ -423,6 +425,7 @@ function wireAdapterEvents(adapter: AgentAdapter): void {
   if (onSkillsGivenTwice) adapter.on('skillsGivenTwice', onSkillsGivenTwice);
   if (onConversationLost) adapter.on('conversationLost', onConversationLost);
   if (onMessagesLost) adapter.on('messagesLost', onMessagesLost);
+  if (onClaudeAccountChanged) adapter.on('claudeAccountChanged', onClaudeAccountChanged);
   // Always register error handler to prevent ERR_UNHANDLED_ERROR crash.
   adapter.on('error', (key: SessionKey, error: Error) => {
     if (onError) {
@@ -463,6 +466,7 @@ export function registerAdapterEventHandlers(handlers: {
   onCompactionRecovered?: CompactionRecoveredHandler;
   onConversationLost?: SessionKeyHandler;
   onMessagesLost?: MessagesLostHandler;
+  onClaudeAccountChanged?: ClaudeAccountChangedHandler;
   onError?: ErrorHandler;
 }): void {
   onOutput = handlers.onOutput;
@@ -490,6 +494,7 @@ export function registerAdapterEventHandlers(handlers: {
   onCompactionRecovered = handlers.onCompactionRecovered ?? null;
   onConversationLost = handlers.onConversationLost ?? null;
   onMessagesLost = handlers.onMessagesLost ?? null;
+  onClaudeAccountChanged = handlers.onClaudeAccountChanged ?? null;
   onError = handlers.onError ?? null;
 
   // Wire to already-created instances

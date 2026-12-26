@@ -4,6 +4,9 @@
  * `/login`, `/accounts` ➕ and 🔑, the limits screens), through `showConnectMethodPicker` of `modelProviders.ts`.
  *
  *  - A new account: name → this question → «is ready»; ⬅️ and `/esc` drop the account again.
+ *  - Another Claude account for one that works: «is ready» once its messages are paid by that one. While work runs on it the topic is
+ *    told that the change waits, and later how it ended.
+ *  - The change fails: the account stays as it was, and the line says why; a picked Claude account that is signed out can be signed in.
  *  - An account whose Claude account is signed out: that one can be signed in again from here, or another one picked.
  *  - Nothing to pick from, or no Claude Code on the machine: one line that says what to do.
  */
@@ -14,18 +17,19 @@ import { getOpenCodeProfileAdapter } from '../../../adapters/createAdapter';
 import { t } from '../../../i18n';
 import { claudeAgentProviderId } from '../../../opencodePlugin/claudeAgentProvider';
 import { keyToString, type SessionKey } from '../../../sessionKey';
-import type { ClaudeAccountConnectResult } from '../../../types';
+import type { ClaudeAccountChange, ClaudeAccountConnectResult } from '../../../types';
 import { buildAccountSignInCallback } from '../../../utils/claudeAccountPickerPlan';
-import { listClaudeAgentChoices, readLinkedClaudeAccount, removeLinkedClaudeAccount, writeLinkedClaudeAccount } from '../../../utils/claudeAgentAccounts';
+import { listClaudeAgentChoices, readLinkedClaudeAccount } from '../../../utils/claudeAgentAccounts';
 import { getClaudeProfileLabel, shortenClaudeProfileLabel } from '../../../utils/claudeProfileLabels';
 import type { ClaudeProfileUsageView } from '../../../utils/claudeUsage';
-import { rereadOpenCodeProfile, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
+import { getOpenCodeProfile, rereadOpenCodeProfile, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
 import type { BotCore } from './botCore';
 import { buildMessageSnapshotKey, getCallbackMessageId, rememberBoundedSnapshot } from './callbackMessage';
 import { answerCallbackQuerySafely } from './callbackToast';
 import { connectMethodSnapshotLimit, type ConnectMethodSnapshot } from './modelProviders';
 
 export interface ClaudeAgentPickerPorts extends Pick<BotCore, 'bot' | 'replyToThread' | 'editThreadMessage' | 'deleteThreadMessage' | 'authoriseContext'> {
+  getDataDir: () => string;
   /** The sign-in menus of every account, this one's too: they hold a new account and `/esc` ends them (`modelProviders.ts`). */
   connectMethodLists: Map<string, ConnectMethodSnapshot>;
   /** The bot's Claude accounts; `isAskedAnew`: every one is asked first whether it is signed in. */
@@ -55,20 +59,24 @@ function formatPlan(plan: string): string {
 
 /** @description Build the pick of the Claude account behind an OpenCode account, over its ports. */
 export function createClaudeAgentPicker(ports: ClaudeAgentPickerPorts) {
-  const { bot, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, connectMethodLists, readClaudeAccounts, checkIsClaudeInstalled, askOpenCodeAccountName } = ports;
+  const { getDataDir, bot, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, connectMethodLists, readClaudeAccounts, checkIsClaudeInstalled, askOpenCodeAccountName } = ports;
   const { getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, onOpenCodeAccountSignedIn, checkIsOpenCodeAccountMissingFromLimitsList } = ports;
 
   /** A line that ends the sign-in; an account a ➕ just created goes with it, which the line says. */
-  async function replyEnding(key: SessionKey, profile: OpenCodeProfile, line: string): Promise<void> {
-    await replyToThread(key, checkIsNewOpenCodeLogin(profile.id) ? `${line}\n${t('connect.newAccountNotKept')}` : line);
+  async function replyEnding(key: SessionKey, profile: OpenCodeProfile, line: string, keyboard?: ReturnType<typeof Markup.inlineKeyboard>): Promise<void> {
+    await replyToThread(key, checkIsNewOpenCodeLogin(profile.id) ? `${line}\n${t('connect.newAccountNotKept')}` : line, keyboard);
+  }
+
+  /** The button that signs the Claude account `name` in again. */
+  function buildSignInAgainButton(name: string) {
+    return Markup.button.callback(t('connect.claudeAccount_signInAgain', { name: shortenClaudeProfileLabel(getClaudeProfileLabel(name)) }), buildAccountSignInCallback(name));
   }
 
   /** The row that signs the account's Claude account in again, while that one is signed out. */
   function buildSignInAgainRow(profile: OpenCodeProfile, accounts: readonly ClaudeProfileUsageView[]) {
     const linked = accounts.find(({ name }) => name === readLinkedClaudeAccount(profile.dataHome));
     if (linked === undefined || linked.loggedIn !== false || linked.billing === 'api') return [];
-    const label = shortenClaudeProfileLabel(getClaudeProfileLabel(linked.name));
-    return [[Markup.button.callback(t('connect.claudeAccount_signInAgain', { name: label }), buildAccountSignInCallback(linked.name))]];
+    return [[buildSignInAgainButton(linked.name)]];
   }
 
   /**
@@ -110,19 +118,42 @@ export function createClaudeAgentPicker(ports: ClaudeAgentPickerPorts) {
     rememberBoundedSnapshot(connectMethodLists, buildMessageSnapshotKey(key, messageId), menu, connectMethodSnapshotLimit);
   }
 
-  /** Put the account on `claudeAccount`; what it ran on before stays when that fails. `null`: the account is gone. */
-  async function connectClaudeAccount(asked: OpenCodeProfile, claudeAccount: string): Promise<ClaudeAccountConnectResult | null> {
+  /** Put the account on `claudeAccount`. `null`: the account is gone. */
+  async function connectClaudeAccount(key: SessionKey, asked: OpenCodeProfile, claudeAccount: string): Promise<ClaudeAccountConnectResult | null> {
     const profile = rereadOpenCodeProfile(asked);
     if (profile === undefined) return null;
-    const former = readLinkedClaudeAccount(profile.dataHome);
-    writeLinkedClaudeAccount(profile.dataHome, claudeAccount);
-    const result = (await getOpenCodeProfileAdapter(profile).connectClaudeAccount?.()) ?? { kind: 'failed', reason: null };
-    if (rereadOpenCodeProfile(asked) === undefined) return null;
-    if (result.kind === 'failed') {
-      if (former === null) removeLinkedClaudeAccount(profile.dataHome);
-      else writeLinkedClaudeAccount(profile.dataHome, former);
+    const result = (await getOpenCodeProfileAdapter(profile).connectClaudeAccount?.(key, claudeAccount)) ?? { kind: 'failed', reason: null };
+    return rereadOpenCodeProfile(asked) === undefined ? null : result;
+  }
+
+  /** Say how the change to `claudeAccount` ended, or that it waits. `title`: how the lines name that Claude account. */
+  async function tellResult(key: SessionKey, profile: OpenCodeProfile, claudeAccount: string, title: string, result: ClaudeAccountConnectResult): Promise<void> {
+    if (result.kind === 'waiting') {
+      await replyToThread(key, t('connect.claudeAccount_waiting', { name: profile.label, claudeAccount: title }));
+      return;
     }
-    return result;
+    if (result.kind === 'failed') {
+      if (result.isSignedOut === true) {
+        await replyEnding(key, profile, t('connect.claudeAccount_signedOut', { name: profile.label, claudeAccount: title }), Markup.inlineKeyboard([[buildSignInAgainButton(claudeAccount)]]));
+      } else {
+        const account = formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(claudeAgentProviderId, profile));
+        await replyEnding(key, profile, t('connect.failed', { account, reason: result.reason ?? t('connect.claudeAccount_noAnswer') }));
+      }
+      await releaseAbandonedOpenCodeLogins();
+      return;
+    }
+    console.log(`[connect] the OpenCode account ${profile.id} runs on the Claude account ${claudeAccount}`);
+    await onOpenCodeAccountSignedIn({ provider: claudeAgentProviderId, account: profile.id });
+    const confirmation = t('connect.claudeAccount_ready', { name: profile.label, claudeAccount: title });
+    await replyToThread(key, appendLimitsListNote(confirmation, profile.label, checkIsOpenCodeAccountMissingFromLimitsList(claudeAgentProviderId, profile.id)));
+  }
+
+  /** @description A change that waited for the work on the account to end is over, however long ago it was picked. */
+  async function tellClaudeAccountChange(key: SessionKey, { openCodeAccount, claudeAccount, result }: ClaudeAccountChange): Promise<void> {
+    const profile = getOpenCodeProfile(getDataDir(), openCodeAccount);
+    if (profile === undefined) return;
+    const accounts = await readClaudeAccounts({ isAskedAnew: false });
+    await tellResult(key, profile, claudeAccount, formatClaudeAccount(claudeAccount, accounts.find(({ name }) => name === claudeAccount)?.subscriptionType), result);
   }
 
   async function handleClaudeAccountPick(key: SessionKey, menu: ConnectMethodSnapshot, profile: OpenCodeProfile, claudeAccount: string, messageId: number): Promise<void> {
@@ -136,7 +167,7 @@ export function createClaudeAgentPicker(ports: ClaudeAgentPickerPorts) {
     }
     const claudeAccountTitle = formatClaudeAccount(choice.name, choice.subscriptionType);
     await editThreadMessage(key, messageId, t('connect.claudeAccount_connecting', { name: profile.label, claudeAccount: claudeAccountTitle }));
-    const result = await connectClaudeAccount(profile, claudeAccount);
+    const result = await connectClaudeAccount(key, profile, claudeAccount);
     // `/esc` ended this sign-in of a new account and said so.
     const isEnded = menu.shownAtMs === undefined;
     delete menu.shownAtMs;
@@ -145,16 +176,7 @@ export function createClaudeAgentPicker(ports: ClaudeAgentPickerPorts) {
       if (!isEnded) await replyToThread(key, t('connect.accountGone', { name: profile.label }));
       return;
     }
-    if (result.kind === 'failed') {
-      const account = formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(claudeAgentProviderId, profile));
-      await replyEnding(key, profile, t('connect.failed', { account, reason: result.reason ?? t('connect.claudeAccount_noAnswer') }));
-      await releaseAbandonedOpenCodeLogins();
-      return;
-    }
-    console.log(`[connect] the OpenCode account ${profile.id} runs on the Claude account ${claudeAccount}`);
-    await onOpenCodeAccountSignedIn({ provider: claudeAgentProviderId, account: profile.id });
-    const confirmation = t('connect.claudeAccount_ready', { name: profile.label, claudeAccount: claudeAccountTitle });
-    await replyToThread(key, appendLimitsListNote(confirmation, profile.label, checkIsOpenCodeAccountMissingFromLimitsList(claudeAgentProviderId, profile.id)));
+    await tellResult(key, profile, claudeAccount, claudeAccountTitle, result);
   }
 
   function registerClaudeAgentCallbacks(): void {
@@ -187,5 +209,5 @@ export function createClaudeAgentPicker(ports: ClaudeAgentPickerPorts) {
     });
   }
 
-  return { showClaudeAccountPicker, registerClaudeAgentCallbacks };
+  return { showClaudeAccountPicker, tellClaudeAccountChange, registerClaudeAgentCallbacks };
 }

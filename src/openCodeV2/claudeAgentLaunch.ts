@@ -3,8 +3,10 @@
  * (`OPENCODE_CLAUDE_PATH`), which puts the process on that account's Claude folder and on nothing else.
  *
  * OpenCode hands its own environment on to Claude Code and adds what any config names, a project's `opencode.json` included: another
- * address, a key, another folder. The launcher runs last, so none of that can put another payer in front of the subscription. It is
- * read at every start of a process, so another Claude account chosen while the server works holds from the next process on.
+ * address, a key, another folder. The launcher runs last, so none of that can put another payer in front of the subscription.
+ *
+ * It is written with a start of the server and never under one that runs: a server is on one Claude account for its whole life, which its
+ * record names. Another account is asked first ({@link askClaudeAgentTarget}) and gets a server started anew.
  */
 
 import * as os from 'node:os';
@@ -13,6 +15,7 @@ import { writeTextFileAtomically } from '../configDirFile';
 import { readLinkedClaudeAccount } from '../utils/claudeAgentAccounts';
 import { checkClaudeProfileDirExists, claudeConfigDirVariableName, defaultClaudeProfileName, repairClaudeProfileFolderForLaunch, resolveClaudeProfileDir } from '../utils/claudeProfiles';
 import { checkIsClaudeThroughGateway, claudeGatewayModelNames, claudeNamedAccountUnsetNames } from '../utils/claudeSignInEnvironment';
+import { runClaudeAuthStatus } from '../utils/runClaudeAuthStatus';
 import { getClaudeBinary } from '../utils/resolveBinary';
 import { shellSingleQuote } from '../utils/tmuxExec';
 import type { OpenCodeV2Store } from './storePaths';
@@ -24,6 +27,8 @@ const launcherFileMode = 0o700;
 
 /** The Claude account a Claude Agent account runs on, as a process is started on it. */
 export interface ClaudeAgentTarget {
+  /** The Claude account's id. */
+  name: string;
   /** Its folder; `null` = the main account, `~/.claude`. */
   configDir: string | null;
   claudePath: string;
@@ -38,18 +43,19 @@ export interface ClaudeAgentLaunch {
   unsetNames: readonly string[];
 }
 
-/**
- * @description The Claude account behind the Claude Agent login at `dataHome`, its folder put in order as before every launch under it;
- * `null` when none was chosen or it is gone.
- */
-export function readClaudeAgentTarget(dataDirectory: string, dataHome: string): ClaudeAgentTarget | null {
-  const name = readLinkedClaudeAccount(dataHome);
-  if (name === null) return null;
-  if (name === defaultClaudeProfileName) return { configDir: null, claudePath: getClaudeBinary() };
+/** @description The Claude account `name`, its folder put in order as before every launch under it; `null` when it is gone. */
+export function getClaudeAgentTarget(dataDirectory: string, name: string): ClaudeAgentTarget | null {
+  if (name === defaultClaudeProfileName) return { name, configDir: null, claudePath: getClaudeBinary() };
   const configDir = resolveClaudeProfileDir(dataDirectory, name);
   if (configDir === null || !checkClaudeProfileDirExists(dataDirectory, name)) return null;
   repairClaudeProfileFolderForLaunch({ dataDir: dataDirectory, configDir });
-  return { configDir, claudePath: getClaudeBinary() };
+  return { name, configDir, claudePath: getClaudeBinary() };
+}
+
+/** @description The Claude account behind the Claude Agent login at `dataHome`; `null` when none was chosen or it is gone. */
+export function readClaudeAgentTarget(dataDirectory: string, dataHome: string): ClaudeAgentTarget | null {
+  const name = readLinkedClaudeAccount(dataHome);
+  return name === null ? null : getClaudeAgentTarget(dataDirectory, name);
 }
 
 /**
@@ -86,7 +92,20 @@ export function planClaudeAgentLaunch(store: Pick<OpenCodeV2Store, 'root'>, targ
   };
 }
 
-/** @description Writes the launcher; the next process OpenCode starts goes through it. */
+/**
+ * @description Asks Claude Code itself whether `target` is signed in, started as the launcher starts it, with no server and no model
+ * involved. `null`: it gave no answer.
+ */
+export async function askClaudeAgentTarget(target: ClaudeAgentTarget, env: NodeJS.ProcessEnv): Promise<boolean | null> {
+  const environment = { ...env };
+  for (const name of listUnsetNames(env)) delete environment[name];
+  if (target.configDir !== null) environment[claudeConfigDirVariableName] = target.configDir;
+  const { status, failureReason } = await runClaudeAuthStatus(target.claudePath, { args: ['auth', 'status', '--json'], environment });
+  if (status === null) console.warn(`[OpenCode 2] Claude Code did not say whether the Claude account ${target.name} is signed in: ${failureReason}`);
+  return status?.loggedIn ?? null;
+}
+
+/** @description Writes the launcher, for a server that is about to be started. */
 export function installClaudeAgentLauncher({ launcherPath, launcher }: ClaudeAgentLaunch): void {
   writeTextFileAtomically(launcherPath, launcher, launcherFileMode);
 }

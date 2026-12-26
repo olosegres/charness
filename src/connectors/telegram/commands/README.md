@@ -680,9 +680,9 @@ The sign-in of an OpenCode account that runs Claude Code, whoever starts it: whi
 Listed are those signed in, or not known to be signed out, with a subscription; one that pays per use never. Without an account of its own
 (`/connect claude-agent`, `/login` in a topic on another provider) ➕'s name step comes first, and such an account is never the store login.
 The question is one of the `connectMethodLists` with no methods and `claudeAccounts` in their place, so it holds a new account, and `/esc` ends it, as the
-method menu does. A pick is taken once; the menu stays in the list until the connecting is over (up to a minute and a half). The choice is written before the server starts,
-and the one before is put back when connecting fails, so a failure never changes who pays. A Claude account signed out since it was chosen
-gets a row of its own (`acct_signin_<name>`).
+method menu does. A pick is taken once; the menu stays in the list until the connecting is over (up to a minute and a half). The picker writes nothing itself: the adapter's
+`connectClaudeAccount` answers connected, waiting (work is under way; `tellClaudeAccountChange` tells the topic when it is done) or failed, and a failure never changes who pays.
+A Claude account signed out since it was chosen gets a row of its own (`acct_signin_<name>`), and so does one found signed out when it is picked.
 
 ## `fallbackChain.ts`
 

@@ -6,7 +6,7 @@
  *   store   `DATA_DIR/opencode2/stores/<name>/{data,state,config,cache,tmp}` (0700; `default` or a named account's id,
  *           `storePaths.ts`), its four `XDG_*_HOME` and `TMPDIR`, the database named by `OPENCODE_DB` — with only a password OpenCode 2 opens OpenCode 1's `opencode.db`, so a store path
  *           equal to or inside an OpenCode 1 folder refuses the start
- *   record  `<store>/server.json` {pid, startToken, port, pin, configHash}; the password alone in `<store>/server-password`
+ *   record  `<store>/server.json` {pid, startToken, port, pin, configHash, claudeAccount?}; the password alone in `<store>/server-password`
  *   config  the person's own, linked and copied into `<store>/config` before every start (`userConfig.ts`); of the bot's provider
  *           key variables the server keeps those of no withheld provider
  *   plugin  `DATA_DIR/opencode2/plugin`, the bot's copy of the Charness plugin (`opencodePlugin/`), written before every start
@@ -86,6 +86,8 @@ export interface OpenCodeV2ServerRecord extends ExternalProcessIdentity {
   port: number;
   pin: string;
   configHash: string;
+  /** Of a Claude Agent account: the Claude account every Claude Code of this server runs on. */
+  claudeAccount?: string;
 }
 
 /** A server that answered the version check: how to call it. */
@@ -233,11 +235,11 @@ export interface OpenCodeV2ServerOptions {
 function readServerRecord(recordFile: string): OpenCodeV2ServerRecord | null {
   try {
     const record: Partial<OpenCodeV2ServerRecord> = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
-    const { pid, startToken, port, pin, configHash } = record ?? {};
+    const { pid, startToken, port, pin, configHash, claudeAccount } = record ?? {};
     if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 1 || typeof startToken !== 'string' ||
         typeof port !== 'number' || !Number.isInteger(port) || port <= 0 || port > 65535 ||
         typeof pin !== 'string' || typeof configHash !== 'string') return null;
-    return { pid, startToken, port, pin, configHash };
+    return { pid, startToken, port, pin, configHash, ...(typeof claudeAccount === 'string' ? { claudeAccount } : {}) };
   } catch (error) {
     if (error instanceof SyntaxError || (error instanceof Error && 'code' in error && error.code === 'ENOENT')) return null;
     throw error;
@@ -315,12 +317,13 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   }
 
   /** What a server must have been started with: the bot's settings and the person's. */
-  function readSettings(): { configContent: string; userConfig: OpenCodeV2UserConfig; claudeAgentLaunch?: ClaudeAgentLaunch; configHash: string } {
-    const claudeAgentLaunch = options.readClaudeAgentTarget && planClaudeAgentLaunch(store, options.readClaudeAgentTarget(), env);
+  function readSettings(): { configContent: string; userConfig: OpenCodeV2UserConfig; claudeAgentLaunch?: ClaudeAgentLaunch; claudeAccount?: string; configHash: string } {
+    const claudeAgentTarget = options.readClaudeAgentTarget?.();
+    const claudeAgentLaunch = claudeAgentTarget === undefined ? undefined : planClaudeAgentLaunch(store, claudeAgentTarget, env);
     const configContent = buildConfigContent(claudeAgentLaunch?.configDir);
     const userConfig = planOpenCodeV2UserConfig(store, env, withheldProviders);
     const configHash = createHash('sha256').update(configContent).update(userConfig.fingerprint).update(claudeAgentLaunch?.launcher ?? '').digest('hex');
-    return { configContent, userConfig, claudeAgentLaunch, configHash };
+    return { configContent, userConfig, claudeAgentLaunch, claudeAccount: claudeAgentTarget?.name, configHash };
   }
 
   function assertMayManage(): void {
@@ -412,7 +415,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     return null;
   }
 
-  async function launch({ configContent, userConfig, claudeAgentLaunch, configHash }: ReturnType<typeof readSettings>): Promise<OpenCodeV2Connection> {
+  async function launch({ configContent, userConfig, claudeAgentLaunch, claudeAccount, configHash }: ReturnType<typeof readSettings>): Promise<OpenCodeV2Connection> {
     const binaryPath = getOpenCodeV2BinaryPath(dataDirectory);
     try {
       fs.accessSync(binaryPath, fs.constants.X_OK);
@@ -425,6 +428,8 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
       dataDirFs.chmodSync(directory, storeDirectoryMode);
     }
     installOpenCodeV2UserConfig(store, userConfig);
+    if (claudeAgentLaunch) installClaudeAgentLauncher(claudeAgentLaunch);
+    const startedWith = { pin: pinnedOpenCodeV2Version, configHash, ...(claudeAccount === undefined ? {} : { claudeAccount }) };
     const password = randomBytes(passwordByteCount).toString('base64url');
     writeTextFileAtomically(store.passwordFile, password, secretFileMode);
     const port = await reserveLoopbackPort();
@@ -435,11 +440,11 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
       {
         // Recorded before the host lets the process go: one that never answers is still found, and stopped, by the next start.
         prepareProcessIdentity: (processIdentity) => {
-          writeJsonFileAtomically(store.recordFile, { ...processIdentity, port, pin: pinnedOpenCodeV2Version, configHash }, secretFileMode);
+          writeJsonFileAtomically(store.recordFile, { ...processIdentity, port, ...startedWith }, secretFileMode);
         },
       },
     );
-    const record = { ...identity, port, pin: pinnedOpenCodeV2Version, configHash };
+    const record: OpenCodeV2ServerRecord = { ...identity, port, ...startedWith };
     try {
       const connection = await waitUntilReady(record, password);
       running = { connection, record };
@@ -470,7 +475,6 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     assertStoreOutsideOpenCodeV1Homes(store, env, dataDirectory);
     installPlugin();
     const settings = readSettings();
-    if (settings.claudeAgentLaunch) installClaudeAgentLauncher(settings.claudeAgentLaunch);
     const adopted = await adopt(settings.configHash);
     return adopted ?? launch(settings);
   }
@@ -531,10 +535,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
       if (startup) await startup;
       const current = running;
       if (!current?.record) return;
-      const { configHash, claudeAgentLaunch } = readSettings();
-      if (current.record.configHash === configHash) return;
-      // A server that is still in use starts its next Claude Code on the account chosen now.
-      if (claudeAgentLaunch) installClaudeAgentLauncher(claudeAgentLaunch);
+      if (current.record.configHash === readSettings().configHash) return;
       const isIdle = await checkIsServerIdle(current.connection);
       if (!isIdle) {
         scheduleRecheck();
@@ -546,6 +547,18 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
       console.warn('[OpenCode 2] the server could not be replaced, looking again later:', error instanceof Error ? error.message : error);
       scheduleRecheck();
     }
+  }
+
+  /**
+   * @description The server on the settings of now, started again for them when it runs on others. For a caller that keeps every
+   * conversation at rest meanwhile: what runs in the server is not asked. Fails as {@link ensure} does.
+   */
+  async function startOnCurrentSettings(): Promise<OpenCodeV2Connection> {
+    const connection = await ensure();
+    const record = running?.record;
+    if (!record || record.configHash === readSettings().configHash) return connection;
+    running = null;
+    return trackStartup(restart(record));
   }
 
   /** Stop the process and bring a server up again; fails as {@link ensure} does, whose callers wait for this too. */
@@ -585,7 +598,17 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   return {
     ensure,
     replaceMislaunched,
+    startOnCurrentSettings,
     close,
+    /** @description No session runs in the server, one that is not up included. */
+    async checkIsIdle(): Promise<boolean> {
+      if (startup) await startup.catch(() => undefined);
+      return running === null || checkIsServerIdle(running.connection);
+    },
+    /** @description The Claude account the running server was started on; `null`: none, or it is not known. */
+    getClaudeAccount(): string | null {
+      return running?.record?.claudeAccount ?? null;
+    },
     /** @description Is a server up to be asked, with none started for it? An external one is taken to be. */
     checkIsRunning(): boolean {
       if (externalUrl !== undefined) return true;

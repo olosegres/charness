@@ -1,7 +1,9 @@
 /**
  * @description The Claude Agent accounts of OpenCode 2: OpenCode runs Claude Code itself, on the sign-in of one of the bot's Claude
  * accounts. Such an account is a named OpenCode login of the provider `claude-agent` with one more file beside its `label` and
- * `provider`: `claude-account`, the id of that Claude account (`default` = `~/.claude`). The file goes with the account's folder.
+ * `provider`: `claude-account`, the id of that Claude account (`default` = `~/.claude`). The file goes with the account's folder. It names
+ * the account that pays now; one that was picked while work ran waits in `claude-account-next` until that work ends. Only the account's
+ * adapter writes the two (`openCodeV2/openCodeV2Adapter.ts`), as its server changes.
  *
  * Who is signed in, the email, the plan and the usage are the Claude account's, as the bot's registry knows them: OpenCode keeps only
  * a mark that Claude Code may be used, which says nothing about a login that has ended since.
@@ -9,7 +11,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { writeTextFileAtomically } from '../configDirFile';
+import { writeJsonFileAtomically, writeTextFileAtomically } from '../configDirFile';
 import { dataDirFs } from '../dataDirFs';
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import type { ClaudeProfileRecord } from '../state';
@@ -19,6 +21,7 @@ import type { ClaudeProfileUsageView, ClaudeUsageSnapshot } from './claudeUsage'
 import { getCaughtErrnoCode } from './errnoCode';
 
 const claudeAccountFileName = 'claude-account';
+const waitingClaudeAccountFileName = 'claude-account-next';
 const privateFileMode = 0o600;
 
 /** What a Claude account gives the OpenCode account that runs on it. */
@@ -60,6 +63,36 @@ export function writeLinkedClaudeAccount(dataHome: string, name: string): void {
 /** @description The OpenCode login at `dataHome` runs on no Claude account, as before the first was chosen. */
 export function removeLinkedClaudeAccount(dataHome: string): void {
   dataDirFs.rmSync(path.join(dataHome, claudeAccountFileName), { force: true });
+}
+
+/** A Claude account picked for an OpenCode account while work ran on it. */
+export interface WaitingClaudeAccount {
+  claudeAccount: string;
+  /** The topic it was picked in, by `keyToString`: told how the change ended. */
+  topic: string;
+}
+
+/** @description The change that waits for the work on the OpenCode login at `dataHome` to end; `null`: none does. */
+export function readWaitingClaudeAccount(dataHome: string): WaitingClaudeAccount | null {
+  try {
+    const waiting: Partial<WaitingClaudeAccount> | null = JSON.parse(fs.readFileSync(path.join(dataHome, waitingClaudeAccountFileName), 'utf8'));
+    const { claudeAccount, topic } = waiting ?? {};
+    if (typeof claudeAccount !== 'string' || typeof topic !== 'string') return null;
+    return claudeAccount === defaultClaudeProfileName || checkIsValidClaudeProfileName(claudeAccount) ? { claudeAccount, topic } : null;
+  } catch (error) {
+    if (getCaughtErrnoCode(error) !== 'ENOENT') console.warn('[accounts] the Claude account that waits for an OpenCode account cannot be read:', getCaughtErrnoCode(error) ?? 'not JSON');
+    return null;
+  }
+}
+
+/** @description Keeps the change of the OpenCode login at `dataHome` for when its work ends, in place of one that waits already. */
+export function writeWaitingClaudeAccount(dataHome: string, waiting: WaitingClaudeAccount): void {
+  writeJsonFileAtomically(path.join(dataHome, waitingClaudeAccountFileName), waiting, privateFileMode);
+}
+
+/** @description No change waits for the OpenCode login at `dataHome` any more. */
+export function removeWaitingClaudeAccount(dataHome: string): void {
+  dataDirFs.rmSync(path.join(dataHome, waitingClaudeAccountFileName), { force: true });
 }
 
 /**

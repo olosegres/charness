@@ -806,6 +806,8 @@ export const deDict: Record<string, string> = {
   'connect.claudeAccount_none': 'Hier ist kein Claude-Konto mit Abo angemeldet. Füge eins hinzu: /accounts → ➕ → Claude Code.',
   'connect.claudeAccount_connecting': '⏳ «{name}» wird mit dem Claude-Konto {claudeAccount} verbunden…',
   'connect.claudeAccount_ready': '✅ «{name}» ist bereit: Claude-Konto {claudeAccount}.',
+  'connect.claudeAccount_waiting': '⏳ «{name}» wechselt zum Claude-Konto {claudeAccount}, sobald die laufende Arbeit darauf endet. Bis dahin zahlt das bisherige Claude-Konto. Du erfährst es hier.',
+  'connect.claudeAccount_signedOut': '❌ «{name}» wurde nicht verbunden: Das Claude-Konto {claudeAccount} ist abgemeldet.',
   'connect.claudeAccount_notInstalled': 'Claude Code ist auf diesem Rechner nicht installiert.',
   'connect.claudeAccount_signInAgain': '🔑 Bei «{name}» neu anmelden',
   'connect.claudeAccount_noAnswer': 'Claude Code hat nicht geantwortet',

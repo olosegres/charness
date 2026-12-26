@@ -806,6 +806,8 @@ export const hiDict: Record<string, string> = {
   'connect.claudeAccount_none': 'यहाँ सदस्यता वाला कोई Claude खाता साइन-इन नहीं है। एक जोड़ें: /accounts → ➕ → Claude Code।',
   'connect.claudeAccount_connecting': '⏳ «{name}» को Claude खाते {claudeAccount} से जोड़ा जा रहा है…',
   'connect.claudeAccount_ready': '✅ «{name}» तैयार है: Claude खाता {claudeAccount}।',
+  'connect.claudeAccount_waiting': '⏳ «{name}» पर चल रहा काम खत्म होते ही वह Claude खाते {claudeAccount} पर चला जाएगा। तब तक भुगतान मौजूदा Claude खाते से होता है। इसकी सूचना यहीं मिलेगी।',
+  'connect.claudeAccount_signedOut': '❌ «{name}» नहीं जुड़ा: Claude खाता {claudeAccount} साइन-आउट है।',
   'connect.claudeAccount_notInstalled': 'इस मशीन पर Claude Code इंस्टॉल नहीं है।',
   'connect.claudeAccount_signInAgain': '🔑 «{name}» में फिर से साइन-इन',
   'connect.claudeAccount_noAnswer': 'Claude Code ने जवाब नहीं दिया',

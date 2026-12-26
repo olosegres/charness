@@ -943,7 +943,20 @@ export interface WebSearchConsentRecord {
 }
 
 /** How connecting an OpenCode account to a Claude account ended; `reason`: OpenCode's own words, `null` when it said none. */
-export type ClaudeAccountConnectResult = { kind: 'connected' } | { kind: 'failed'; reason: string | null };
+export type ClaudeAccountConnectResult =
+  | { kind: 'connected' }
+  /** Work runs on the account: it changes by itself once that ends, and says so then (`claudeAccountChanged`). */
+  | { kind: 'waiting' }
+  /** The account stays on the Claude account it was on. `isSignedOut`: the picked one is. `reason`: `null` = nothing was said. */
+  | { kind: 'failed'; reason: string | null; isSignedOut?: boolean };
+
+/** How the change of a Claude account that had to wait ended. */
+export interface ClaudeAccountChange {
+  /** The OpenCode account and the Claude account picked for it, by their ids. */
+  openCodeAccount: string;
+  claudeAccount: string;
+  result: ClaudeAccountConnectResult;
+}
 
 /**
  * @description Unified interface for AI agent backends (Claude CLI, OpenCode, etc.).
@@ -973,6 +986,7 @@ export type ClaudeAccountConnectResult = { kind: 'connected' } | { kind: 'failed
  * - 'skillsGivenTwice' (key: SessionKey, skills: SkillGivenTwice[]) — a compaction gave the agent the full text of these skills twice (the backend's own copy beside the bot's restore; `utils/skillsGivenTwice.ts`): json-stream reads it from the transcript a moment after the compaction, OpenCode from the bot plugin's note at the turn's end; told once per compaction
  * - 'conversationLost' (key: SessionKey)          — a live re-spawn (an account, model or effort change; json-stream) found the conversation's transcript gone and began a NEW conversation under the same id; the bot tells the topic and resets what the conversation was told
  * - 'messagesLost' (key: SessionKey, texts: string[]) — the conversation left the topic with these messages of a person unread, as they were sent: the server no longer has it, or another topic picked it (OpenCode 2); or an interrupt stopped them before they were posted (OpenCode 1); the bot closes their requests and tells the topic
+ * - 'claudeAccountChanged' (key: SessionKey, change: ClaudeAccountChange) — the Claude account picked in this topic for an OpenCode account while work ran on it was changed, or could not be (OpenCode 2)
  * - 'closed'   (key: SessionKey)                  — session died on its own (process exit, SSE giveup, server crash)
  * - 'error'    (key: SessionKey, error: Error)    — asynchronous failure AFTER successful startSession resolution
  *
@@ -1560,10 +1574,11 @@ export interface AgentAdapter extends EventEmitter {
   startProviderSignIn?(providerId: string, methodId: string): Promise<ProviderSignInAttempt>;
 
   /**
-   * Put this account on the Claude account chosen for it (`utils/claudeAgentAccounts.ts`): its server runs Claude Code on that one from
-   * now on, and Claude Code's models are listed. An account of the provider `claude-agent` only, on OpenCode 2 only.
+   * Put this account on the Claude account `claudeAccount`, picked in the topic `key`. «Connected» is answered with its server running
+   * Claude Code on that one; in every other case the one it was on goes on paying. An account of the provider `claude-agent` only, on
+   * OpenCode 2 only.
    */
-  connectClaudeAccount?(): Promise<ClaudeAccountConnectResult>;
+  connectClaudeAccount?(key: SessionKey, claudeAccount: string): Promise<ClaudeAccountConnectResult>;
 
   /** Delete every login of a provider with nothing told: an account that is removed. OpenCode 2 only. */
   deleteProviderLogins?(providerId: string): Promise<void>;

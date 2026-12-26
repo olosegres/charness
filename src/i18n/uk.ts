@@ -811,6 +811,8 @@ export const ukDict: Record<string, string> = {
   'connect.claudeAccount_none': 'Тут немає облікового запису Claude з підпискою, у який виконано вхід. Додай його: /accounts → ➕ → Claude Code.',
   'connect.claudeAccount_connecting': '⏳ Підключаю «{name}» до облікового запису Claude {claudeAccount}…',
   'connect.claudeAccount_ready': '✅ «{name}» готовий: обліковий запис Claude {claudeAccount}.',
+  'connect.claudeAccount_waiting': '⏳ «{name}» перейде на обліковий запис Claude {claudeAccount}, коли закінчиться робота, яка на ньому триває. До того платить нинішній обліковий запис Claude. Я напишу сюди.',
+  'connect.claudeAccount_signedOut': '❌ «{name}» не підключено: з облікового запису Claude {claudeAccount} виконано вихід.',
   'connect.claudeAccount_notInstalled': 'Claude Code не встановлено на цій машині.',
   'connect.claudeAccount_signInAgain': '🔑 Увійти знову в «{name}»',
   'connect.claudeAccount_noAnswer': 'Claude Code не відповів',

@@ -29,27 +29,30 @@ import { clampEffortToAvailable, getInstanceDefaultEffort } from '../effortLevel
 import { defaultLocale, runWithLocale, t } from '../i18n';
 import { getOpenCodeChildEnv } from '../installManager';
 import type { OutboundHints } from '../platform/outbound';
-import { keyToString, type SessionKey } from '../sessionKey';
+import { keyToString, tryKeyFromString, type SessionKey } from '../sessionKey';
 import { resolveDataDir } from '../state';
 import { sleep } from '../utils';
 import type { OpenCodeAuthMethod, ProviderSignInAttempt } from '../utils/openCodeAuthLogin';
 import { readOpenCodeLogins } from '../utils/openCodeStoreCredentials';
 import { parseOpenCodeModelLabel } from '../utils/fallbackChain';
-import { getOpenCodeAccountLabel, getOpenCodeStoreAccountName, type OpenCodeProfile } from '../utils/openCodeProfiles';
+import { getOpenCodeAccountLabel, getOpenCodeStoreAccountName, rereadOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import { checkIsValidProviderId, normalizeProviderId, type OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 import type { ProviderConnectResult } from '../utils/providerConnectPlan';
 import type { ProviderDisconnectResult } from '../utils/providerDisconnectPlan';
 import { checkIsShortStatedReset, getAuthErrorReason, usageLimitDefaultMs } from '../apiErrorRetry';
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import type { SetSessionFlagsInput } from '../opencodePlugin/rpc';
-import { getLinkedClaudeAccountState, readLinkedClaudeAccount } from '../utils/claudeAgentAccounts';
+import {
+  getLinkedClaudeAccountState, readLinkedClaudeAccount, readWaitingClaudeAccount, removeLinkedClaudeAccount, removeWaitingClaudeAccount, writeLinkedClaudeAccount,
+  writeWaitingClaudeAccount,
+} from '../utils/claudeAgentAccounts';
 import { getToolServerName } from '../utils/toolRequestScreen';
 import { summarizeProviderRetryReason } from '../utils/openCodeRenderRules';
 import { checkIsMeaningfulPrompt, buildSessionTitleSnippet, checkIsPlaceholderTitle } from '../openCodeSessionTitle';
 import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type {
-  ClaudeAccountConnectResult,
+  ClaudeAccountChange, ClaudeAccountConnectResult,
   AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, AgentSessionList, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
   RecentTurn, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, TopicFolderReader,
   FormRequestAnswerOutcome, ToolServerRequest, WebSearchConsentRequest, WebSearchFormField,
@@ -66,7 +69,7 @@ import { getShownPositionAtRestart, missedTextsMax, noteConversationFollowed, ty
 import { getSubagentPartAction } from '../utils/subagentRender';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { defaultToolServerWaitMs, OpenCodeV2BotToolServer } from './botToolServer';
-import { readClaudeAgentTarget } from './claudeAgentLaunch';
+import { askClaudeAgentTarget, getClaudeAgentTarget, readClaudeAgentTarget } from './claudeAgentLaunch';
 import { OpenCodeV2Compaction, openCodeV2CompactionDeadlineMs, type OpenCodeV2CompactionOutcome, type OpenCodeV2CompactionPorts, type OpenCodeV2CompactionView } from './compaction';
 import { getOpenCodeV2FailureReason } from './failureReason';
 import { checkIsOpenCodeV2Error, checkIsOpenCodeV2Refusal, checkIsSettledForm, OpenCodeV2HttpError, type OpenCodeV2Client, type OpenCodeV2Message, type OpenCodeV2ModelInfo, type OpenCodeV2ModelRef, type OpenCodeV2SessionInfo } from './client';
@@ -156,6 +159,8 @@ const signedOutListWaitMs = 2_000;
 const signedOutListPollMs = 200;
 /** How long a sign-out waits for the calls under way, while those of every topic of the account are held. */
 const defaultSignOutWaitMs = 10_000;
+/** How often a change of the Claude account that waits looks whether the work has ended, besides every end of a turn. */
+const waitingAccountPollMs = 2_000;
 const maxResyncRetryDelayMs = 60_000;
 /** The topic is told that its prompt does not get through after this long. */
 const defaultPromptDelayNoticeMs = 30_000;
@@ -283,7 +288,7 @@ interface OpenCodeV2Session {
   turnEndCount: number;
   /** The model the running turn's latest call was made on; the topic may have changed its model since. */
   stepModel: string | null;
-  /** The Claude account a Claude Agent account ran on when the turn started: another one may have been chosen since. `null`: none, or not heard. */
+  /** The Claude account the server ran on when the turn started. `null`: none, or not heard. */
   turnClaudeAccount: string | null;
   contextUsedTokens: number | null;
   /** A new conversation no prompt has named yet. */
@@ -323,6 +328,14 @@ function getStatedReset(error: OpenCodeV2StructuredError, resetAt: number | unde
 /** What tells one failure from another; `''` for one of an unknown shape. */
 function getFailureMessage(error: OpenCodeV2StructuredError | null): string {
   return error?.message ?? '';
+}
+
+/** A call of a conversation takes too long to wait for. */
+class CallsNotHeldError extends Error {
+  constructor() {
+    super('a call to the server takes too long');
+    this.name = 'CallsNotHeldError';
+  }
 }
 
 export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, OpenCodeV2ConversationHome {
@@ -371,7 +384,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   /** The calls that change a session, by session id. */
   private readonly sessionCalls = new KeyedTransitionQueue();
   /** One sign-out at a time: each holds the calls of all conversations. */
-  private readonly signOuts = new KeyedTransitionQueue();
+  /** The sign-outs and the changes of the Claude account, one at a time. */
+  private readonly accountChanges = new KeyedTransitionQueue();
+  private waitingAccountTimer: NodeJS.Timeout | null = null;
+  /** While the calls of the conversations are held: holds those of one that comes up. */
+  private holdNewConversation: ((sessionId: string) => void) | null = null;
   /** Open while any topic has a session or is starting one. */
   private eventStream: OpenCodeV2EventStream | null = null;
   private startingCount = 0;
@@ -449,6 +466,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   /** @description Stop the server of a removed account's store; `close` also when none runs, so nothing watches for one. */
   async stopProfileServer(): Promise<void> {
+    if (this.waitingAccountTimer !== null) clearTimeout(this.waitingAccountTimer);
+    this.waitingAccountTimer = null;
     await this.server.stop();
     this.server.close();
   }
@@ -529,19 +548,117 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     }
   }
 
-  async connectClaudeAccount(): Promise<ClaudeAccountConnectResult> {
+  async connectClaudeAccount(key: SessionKey, claudeAccount: string): Promise<ClaudeAccountConnectResult> {
+    const { profile } = this;
+    if (profile === undefined) return { kind: 'failed', reason: null };
+    return this.accountChanges.run(this.label, async () => {
+      removeWaitingClaudeAccount(profile.dataHome);
+      const result = await this.changeClaudeAccount(profile, claudeAccount);
+      if (result.kind === 'waiting') {
+        if (!this.checkIsAccountKept(profile)) return { kind: 'failed', reason: null };
+        writeWaitingClaudeAccount(profile.dataHome, { claudeAccount, topic: keyToString(key) });
+        this.scheduleWaitingClaudeAccount();
+      }
+      return result;
+    });
+  }
+
+  /**
+   * Put the account on `claudeAccount`, or leave it as it was: the account's file and its server change together, with no call of any
+   * conversation under way, and go back together. So the file always names who pays. Claude Code is asked on the new account first, with
+   * nothing touched yet. Never rejects.
+   */
+  private async changeClaudeAccount(profile: OpenCodeProfile, claudeAccount: string): Promise<ClaudeAccountConnectResult> {
     try {
-      await this.connect();
-      // Started on another Claude account, or on none: a server at rest is started again for the one chosen now.
-      await this.server.replaceMislaunched();
-      const { client } = await this.connect();
+      const target = getClaudeAgentTarget(resolveDataDir(), claudeAccount);
+      const isSignedIn = target === null ? false : await askClaudeAgentTarget(target, this.env);
+      if (isSignedIn !== true) return { kind: 'failed', reason: null, isSignedOut: isSignedIn === false };
+      if (this.server.checkIsRunning()) await this.connect();
+      const former = readLinkedClaudeAccount(profile.dataHome);
+      if (former === claudeAccount && this.server.getClaudeAccount() === claudeAccount) return await this.connectClaudeCode();
+      const isIdle = await this.server.checkIsIdle();
+      if (!isIdle) return { kind: 'waiting' };
+      return await this.withCallsHeld(async () => {
+        const isStillIdle = await this.server.checkIsIdle();
+        if (!isStillIdle) return { kind: 'waiting' };
+        if (!this.checkIsAccountKept(profile)) return { kind: 'failed', reason: null };
+        writeLinkedClaudeAccount(profile.dataHome, claudeAccount);
+        const result = await this.connectClaudeCode();
+        if (result.kind !== 'connected') await this.putClaudeAccountBack(profile, former);
+        return result;
+      });
+    } catch (error) {
+      if (error instanceof CallsNotHeldError) return { kind: 'waiting' };
+      return this.getClaudeConnectFailure(error);
+    }
+  }
+
+  /** The account was not removed while its change was under way: nothing is written for one that was. */
+  private checkIsAccountKept(profile: OpenCodeProfile): boolean {
+    return !this.isBeingRemoved && rereadOpenCodeProfile(profile) !== undefined;
+  }
+
+  /** The server on the account's Claude account, and Claude Code's models listed by it. Never rejects. */
+  private async connectClaudeCode(): Promise<ClaudeAccountConnectResult> {
+    try {
+      const { client } = await this.server.startOnCurrentSettings();
       const problem = await connectOpenCodeV2ClaudeAgent(client, this.getSignInDirectory(), this.profile?.label ?? claudeAgentProviderId);
       if (problem === null) return { kind: 'connected' };
       console.warn('[OpenCode 2] Claude Code could not be connected:', problem || 'it listed no models');
-      return { kind: 'failed', reason: problem || null };
+      if (getAuthErrorReason(problem) === 'signedOut') return { kind: 'failed', reason: null, isSignedOut: true };
+      return { kind: 'failed', reason: problem === '' ? null : getOpenCodeV2FailureReason(problem) };
     } catch (error) {
-      console.warn('[OpenCode 2] Claude Code could not be connected:', error instanceof Error ? error.message : error);
-      return { kind: 'failed', reason: getOpenCodeV2FailureReason(error) };
+      return this.getClaudeConnectFailure(error);
+    }
+  }
+
+  private getClaudeConnectFailure(error: unknown): ClaudeAccountConnectResult {
+    console.warn('[OpenCode 2] Claude Code could not be connected:', error instanceof Error ? error.message : error);
+    return { kind: 'failed', reason: getOpenCodeV2FailureReason(error) };
+  }
+
+  /** A server that does not come up now is started on `former` by the next call. */
+  private async putClaudeAccountBack(profile: OpenCodeProfile, former: string | null): Promise<void> {
+    if (former === null) removeLinkedClaudeAccount(profile.dataHome);
+    else writeLinkedClaudeAccount(profile.dataHome, former);
+    try {
+      await this.server.startOnCurrentSettings();
+    } catch (error) {
+      console.warn('[OpenCode 2] the server is not back on the former Claude account yet:', error instanceof Error ? error.message : error);
+    }
+  }
+
+  private scheduleWaitingClaudeAccount(): void {
+    if (this.waitingAccountTimer !== null) return;
+    this.waitingAccountTimer = setTimeout(() => void this.applyWaitingClaudeAccount(), waitingAccountPollMs);
+    this.waitingAccountTimer.unref();
+  }
+
+  /** Make the change that waits for the work to end, if it has, and tell the topic it was picked in. Never rejects. */
+  private async applyWaitingClaudeAccount(): Promise<void> {
+    if (this.waitingAccountTimer !== null) clearTimeout(this.waitingAccountTimer);
+    this.waitingAccountTimer = null;
+    const { profile } = this;
+    if (profile === undefined || !this.checkIsAccountKept(profile) || readWaitingClaudeAccount(profile.dataHome) === null) return;
+    try {
+      await this.accountChanges.run(this.label, async () => {
+        const waiting = readWaitingClaudeAccount(profile.dataHome);
+        if (waiting === null) return;
+        if (this.server.checkIsRunning()) await this.connect();
+        const isIdle = await this.server.checkIsIdle();
+        const result: ClaudeAccountConnectResult = isIdle ? await this.changeClaudeAccount(profile, waiting.claudeAccount) : { kind: 'waiting' };
+        if (result.kind === 'waiting') {
+          this.scheduleWaitingClaudeAccount();
+          return;
+        }
+        removeWaitingClaudeAccount(profile.dataHome);
+        const key = tryKeyFromString(waiting.topic);
+        if (key === null) console.warn('[OpenCode 2] the topic a Claude account was picked in is not known any more');
+        else this.emit('claudeAccountChanged', key, { openCodeAccount: profile.id, claudeAccount: waiting.claudeAccount, result } satisfies ClaudeAccountChange);
+      });
+    } catch (error) {
+      console.warn('[OpenCode 2] the Claude account could not be changed, looking again:', error instanceof Error ? error.message : error);
+      this.scheduleWaitingClaudeAccount();
     }
   }
 
@@ -584,10 +701,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
    * nobody else at them would hear why their answer does not come.
    */
   private async signOut(client: OpenCodeV2Client, providerId: string): Promise<OpenCodeV2Session[]> {
+    // Signed out by the person: no change that still waited may sign it in again.
+    if (this.profile !== undefined && providerId === claudeAgentProviderId) removeWaitingClaudeAccount(this.profile.dataHome);
     const stoppedIds = new Set<string>();
     const listStopped = () => [...this.sessions.values()].filter(({ sessionId }) => stoppedIds.has(sessionId));
     try {
-      await this.signOuts.run(this.label, () => this.deleteLoginsAtRest(client, providerId, stoppedIds));
+      await this.accountChanges.run(this.label, () => this.deleteLoginsAtRest(client, providerId, stoppedIds));
     } catch (error) {
       const stopped = listStopped();
       const runningIds = stopped.length > 0 ? await this.readRunningIds(client) : new Set<string>();
@@ -619,34 +738,41 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     if (loginIds.length === 0 && !this.withheldProviders.includes(providerId)) return;
     // One whose model is not known counts: it may run on this login.
     const stopWork = () => stopOpenCodeV2Conversations(client, ({ sessions }) => sessions.some(({ model }) => !model || model.providerID === providerId), { stoppedIds });
-    const heldIds = new Set<string>();
+    await this.withCallsHeld(async () => {
+      await stopWork();
+      await deleteOpenCodeV2Logins(client, this.getSignInDirectory(), providerId);
+      // A turn may have been started by what is no conversation of a topic's.
+      await stopWork();
+    });
+  }
+
+  /**
+   * Run `work` with no call of any awake conversation under way: those asked from now on wait for its end, those of a conversation that
+   * comes up meanwhile too. Throws {@link CallsNotHeldError}, `work` not begun, when a call takes too long: better to give up than to
+   * hold up every topic for one whose folder is slow to load.
+   */
+  private async withCallsHeld<TResult>(work: () => Promise<TResult>): Promise<TResult> {
     let release = () => {};
     const released = new Promise<void>((resolve) => {
       release = resolve;
     });
-    /** Resolves once the calls under way have ended; those asked from now on wait for the release. */
-    const holdCalls = () => Promise.all([...this.sessions.values()].filter(({ sessionId }) => !heldIds.has(sessionId)).map(({ sessionId }) => {
-      heldIds.add(sessionId);
-      return new Promise<void>((resolve) => {
-        void this.sessionCalls.run(sessionId, () => {
-          resolve();
-          return released;
-        });
+    /** Resolves once the calls under way have ended. */
+    const holdCallsOf = (sessionId: string) => new Promise<void>((resolve) => {
+      void this.sessionCalls.run(sessionId, () => {
+        resolve();
+        return released;
       });
-    }));
+    });
+    this.holdNewConversation = (sessionId) => void holdCallsOf(sessionId);
     try {
-      // Nothing is stopped yet: better to give up than to hold up every topic for one whose folder is slow to load.
       const isLate = new Promise<true>((resolve) => {
         setTimeout(() => resolve(true), this.signOutWaitMs).unref();
       });
-      const isSlow = await Promise.race([holdCalls().then(() => false), isLate]);
-      if (isSlow) throw new Error('a call to the server takes too long');
-      await stopWork();
-      await deleteOpenCodeV2Logins(client, this.getSignInDirectory(), providerId);
-      // A topic that came up meanwhile may have been let through on the login.
-      await holdCalls();
-      await stopWork();
+      const isSlow = await Promise.race([Promise.all([...this.sessions.values()].map(({ sessionId }) => holdCallsOf(sessionId))).then(() => false), isLate]);
+      if (isSlow) throw new CallsNotHeldError();
+      return await work();
     } finally {
+      this.holdNewConversation = null;
       release();
     }
   }
@@ -2309,6 +2435,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       isAutoNamePending: false,
       ...overrides,
     };
+    this.holdNewConversation?.(sessionId);
     return session;
   }
 
@@ -2417,7 +2544,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
         session.isExecutionRunning = true;
         session.compaction.noteTurnProgress();
         session.stepModel = null;
-        session.turnClaudeAccount = this.getClaudeAccount();
+        session.turnClaudeAccount = this.server.getClaudeAccount();
         session.subagents.noteParentTurnStarted();
         session.jobs.noteTurnStarted();
         return;
@@ -2568,6 +2695,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     if (event.kind === 'executionSucceeded' && delivered.some((input) => !input.isNote && !input.hasStep)) this.reportNoResponse(session);
     this.startWaitingPrompts(session);
     session.compaction.noteTurnEnded();
+    if (this.waitingAccountTimer !== null) void this.applyWaitingClaudeAccount();
     // The note is written by a model request after the compaction: at the compaction's end there is none yet.
     retryOpenCodeV2PluginCall(() => this.queueCall(session, (client) => this.takeSkillsNote(client, session)), this.pluginRetry)
       .catch((error: unknown) => this.warnPluginCall(session, 'the skills note', error));
@@ -2636,7 +2764,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   /**
    * The class with what the bot needs to act on it: when a limit ends (`retryAt`: when the server would try again), and the Claude
-   * account a Claude Agent turn was refused for. Refused on one that was changed since, the work goes on, on the one chosen now.
+   * account a Claude Agent turn was refused for: the one its process was started on, and nobody while that is not known or is not the
+   * account's own any more: the work goes on, on the one chosen now.
    */
   private getReportedClass(
     session: OpenCodeV2Session,
@@ -2647,7 +2776,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     const account = this.getClaudeAccount();
     const isOfClaudeAgent = failedModel === null || failedModel.startsWith(`${claudeAgentProviderId}/`);
     if (errorClass.kind !== 'auth' || account === null || !isOfClaudeAgent) return errorClass;
-    if (session.turnClaudeAccount !== null && session.turnClaudeAccount !== account) return { kind: 'transient' };
+    const runningAccount = session.turnClaudeAccount ?? this.server.getClaudeAccount();
+    if (runningAccount !== account) return { kind: 'transient' };
     return { kind: 'auth', signedOutProvider: claudeAgentProviderId, refusedClaudeAccount: account, authReason: getAuthErrorReason(error.message), authDetail: error.message };
   }
 
@@ -3547,6 +3677,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   }
 
   async replaceMislaunchedServer(): Promise<void> {
+    await this.applyWaitingClaudeAccount();
     await this.server.replaceMislaunched();
   }
 

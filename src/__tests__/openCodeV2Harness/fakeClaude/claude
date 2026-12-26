@@ -5,7 +5,8 @@
 // tool of OpenCode's and what it returned, everything else with one fixed line.
 //
 // A Claude folder is an account when it holds `fake-claude.json`, `{"state": "ready" | "signedOut" | "limit", "resetsAt": <epoch s>}`:
-// read at every turn, so an account changes under a living process as a real one does. Only there are conversations kept.
+// read at every turn, so an account changes under a living process as a real one does. Only there are conversations kept. «auth status»
+// answers from it as well.
 'use strict';
 const fs = require('node:fs');
 const os = require('node:os');
@@ -18,6 +19,13 @@ const args = process.argv.slice(2);
 if (args.includes('--version')) {
   console.log(`${version} (Claude Code)`);
   process.exit(0);
+}
+
+if (args.includes('auth') && args.includes('status')) {
+  const stateFile = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'), 'fake-claude.json');
+  const isSignedIn = fs.existsSync(stateFile) && JSON.parse(fs.readFileSync(stateFile, 'utf8')).state !== 'signedOut';
+  console.log(JSON.stringify({ loggedIn: isSignedIn, authMethod: isSignedIn ? 'claude.ai' : 'none', apiProvider: 'firstParty' }));
+  process.exit(isSignedIn ? 0 : 1);
 }
 
 const log = (entry) => fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify(entry)}\n`);

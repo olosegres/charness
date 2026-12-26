@@ -18,6 +18,7 @@ import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { keyToString } from '../sessionKey';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
+import { createServerStub } from './openCodeV2ServerStub';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-adapter-'));
 const key = { platform: 'telegram', space: '-1001111111111', thread: '7' } as const;
@@ -84,14 +85,12 @@ describe('the OpenCode 2 backend of a topic', () => {
       profile: { id: 'work', provider: 'openai', label: 'Work', dataHome: path.join(folder, 'work') },
       createServer: (options) => {
         calls.push(`store ${options.storeName}`);
-        return {
+        return createServerStub({
           ensure: () => assert.fail('nothing asked for the server'),
-          replaceMislaunched: async () => {},
           stop: async () => { calls.push('stop'); },
           close: () => { calls.push('close'); },
           checkIsRunning: () => false,
-          setRestartRetryBudgetMs: () => {},
-        };
+        });
       },
     });
     await adapter.stopProfileServer();

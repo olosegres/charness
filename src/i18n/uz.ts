@@ -806,6 +806,8 @@ export const uzDict: Record<string, string> = {
   'connect.claudeAccount_none': 'Bu yerda obunali Claude hisobiga kirilmagan. Bittasini qo‘shing: /accounts → ➕ → Claude Code.',
   'connect.claudeAccount_connecting': '⏳ «{name}» Claude hisobiga ulanmoqda: {claudeAccount}…',
   'connect.claudeAccount_ready': '✅ «{name}» tayyor: Claude hisobi {claudeAccount}.',
+  'connect.claudeAccount_waiting': '⏳ «{name}» undagi ish tugagach Claude hisobiga o‘tadi: {claudeAccount}. Ungacha hozirgi Claude hisobi to‘laydi. Shu yerda xabar beriladi.',
+  'connect.claudeAccount_signedOut': '❌ «{name}» ulanmadi: Claude hisobidan chiqilgan: {claudeAccount}.',
   'connect.claudeAccount_notInstalled': 'Bu mashinada Claude Code o‘rnatilmagan.',
   'connect.claudeAccount_signInAgain': '🔑 «{name}» hisobiga qayta kirish',
   'connect.claudeAccount_noAnswer': 'Claude Code javob bermadi',

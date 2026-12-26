@@ -61,6 +61,8 @@ const expectedJiraRoutes: Record<AdapterEventName, 'telegramHandler' | 'requestS
   conversationLost: 'requestSideHandler',
   // A message gone with its conversation is told in a topic: an issue's request stays open, and its wake-ups end in an answer or the give-up.
   messagesLost: 'nothing',
+  // Picked with buttons in a topic, so told in one.
+  claudeAccountChanged: 'nothing',
   error: 'requestSideHandler',
 };
 

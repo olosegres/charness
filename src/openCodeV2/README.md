@@ -185,7 +185,9 @@ Built, on an instance with the activation file:
 - Only that subscription pays, whatever the machine, the person's config or the project's names: a key, a token, another address, another folder.
 - Such an account shows its Claude account's email, plan and usage, and is signed out when that one is. Several may run on one Claude account.
 - Another Claude account chosen for it («sign in» of the account): the next message runs there, and Claude reads the conversation so far. When
-  that one cannot be connected, the account stays on the one before.
+  that one cannot be connected, the account stays on the one before, and the topic hears why; signed out, it gets the button to sign it in.
+- Chosen while any topic of the account works: the answer says that the work ends on the account before, which pays until then. The change
+  comes when nothing of the account works, and the topic it was chosen in is told. The last choice counts.
 - No model picked: Opus. A model is one of Claude Code's own names (`claude-agent/opus`, `/haiku`, …).
 - The subscription's limit is used up: as at any usage limit, with the time Claude names.
 - The Claude account is signed out in the middle of the work: the topic gets the pinned sign-in notice, not Claude Code's own advice to type a command in
@@ -453,10 +455,15 @@ Built, on an instance with the activation file:
   - Claude Code is started through a launcher (`OPENCODE_CLAUDE_PATH`), as OpenCode hands on its whole environment and whatever a config adds to it. It
     drops `claudeNamedAccountUnsetNames` (`../utils/claudeSignInEnvironment.ts`, the one list, shared with the Claude backends), for `~/.claude` too, sets the
     account's folder and runs last, so nothing comes after it. The server's config names the folder as well, `~/.claude` included: OpenCode finds
-    the conversation's file there, and a project's config cannot name another. The launcher is part of the server's settings: a change replaces an idle server, and a working one uses it from its next process on.
+    the conversation's file there, and a project's config cannot name another. It is written only when a server
+    is started, and `server.json` names the Claude account it was started for, so the file, the launcher and the server never name different ones.
+  - Who pays changes in one place, `connectClaudeAccount`: Claude Code is asked first whether the picked account is signed in (`askClaudeAgentTarget`, nothing is
+    touched when not); then, with nothing at work and every call of the account held, the file, the server and OpenCode's own sign-in change together, or
+    all go back. With work under way the pick waits in `claude-account-next`: looked at at every turn's end, every 2 s and at the bot's start. While the account's topics work
+    without any pause between them, it goes on waiting: work is never cut short for it.
   - OpenCode keeps one Claude conversation per Claude folder: on another Claude account it starts a new one there and sends the history it has not seen along.
-  - A refusal marks the Claude account the turn started on (`turnClaudeAccount`) as `../utils/claudeAuthRefusal.ts` does for the Claude backends. Refused on one that was changed
-    since, the turn goes on on the one chosen now. The account's topics are told of a new sign-in by the bot's round over its Claude accounts (`noteClaudeAccountsBack`).
+  - A refusal marks the Claude account the server of the turn was started for (`turnClaudeAccount`) as `../utils/claudeAuthRefusal.ts` does for the Claude backends, and nobody
+    when that is not known. Refused on one that was changed since, the turn goes on on the one chosen now. The account's topics are told of a new sign-in by the bot's round over its Claude accounts (`noteClaudeAccountsBack`).
     A refusal Claude Code gave wrongly holds the account until a new sign-in, or until a turn of the Claude backend ends well on it: a turn in OpenCode does not clear it.
   - `claude-agent` never belongs to the default login, whose server therefore needs no launcher, and a topic with such a model on any other account is asked for a
     model instead of a sign-in (`checkIsModelLeftBehind`).

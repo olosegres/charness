@@ -15,7 +15,7 @@ import { getOpenCodeProfileAdapter } from '../adapters/createAdapter';
 import { createClaudeAgentPicker } from '../connectors/telegram/commands/claudeAgentPicker';
 import { checkIsConnectMenuWaiting, endWaitingConnectMenus, type ConnectMethodSnapshot } from '../connectors/telegram/commands/modelProviders';
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
-import { keyToString } from '../sessionKey';
+import { keyToString, type SessionKey } from '../sessionKey';
 import type { ClaudeAccountConnectResult } from '../types';
 import { readLinkedClaudeAccount, writeLinkedClaudeAccount } from '../utils/claudeAgentAccounts';
 import type { ClaudeProfileUsageView } from '../utils/claudeUsage';
@@ -34,7 +34,7 @@ describe('the Claude account of an OpenCode account', () => {
   let accounts: ClaudeProfileUsageView[];
   let isClaudeInstalled: boolean;
   /** What connecting ends in; it runs what a person does meanwhile first. */
-  let connect: () => Promise<ClaudeAccountConnectResult>;
+  let connect: (key: SessionKey, claudeAccount: string) => Promise<ClaudeAccountConnectResult>;
   const menus = new Map<string, ConnectMethodSnapshot>();
   const newAccounts = new Set<string>();
   const calls: string[] = [];
@@ -43,6 +43,7 @@ describe('the Claude account of an OpenCode account', () => {
     harness = await createCommandHarness();
     picker = createClaudeAgentPicker({
       ...harness.core,
+      getDataDir: () => dataDir,
       connectMethodLists: menus,
       readClaudeAccounts: async () => accounts,
       checkIsClaudeInstalled: () => isClaudeInstalled,
@@ -59,7 +60,7 @@ describe('the Claude account of an OpenCode account', () => {
   beforeEach(() => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-agent-picker-'));
     profile = createOpenCodeProfile(dataDir, 'agent', 'Claude in OpenCode', claudeAgentProviderId);
-    getOpenCodeProfileAdapter(profile).connectClaudeAccount = () => connect();
+    getOpenCodeProfileAdapter(profile).connectClaudeAccount = (key, claudeAccount) => connect(key, claudeAccount);
     connect = async () => ({ kind: 'connected' });
     accounts = [getView('work'), getView('second', { subscriptionType: 'pro' })];
     isClaudeInstalled = true;
@@ -87,14 +88,13 @@ describe('the Claude account of an OpenCode account', () => {
   });
 
   it('a pick puts the account on that Claude account, says so and tells the topics; the question goes', async () => {
-    let linkedAtConnect: string | null = null;
-    connect = async () => {
-      linkedAtConnect = readLinkedClaudeAccount(profile.dataHome);
+    const picks: Array<[string, string]> = [];
+    connect = async (key, claudeAccount) => {
+      picks.push([keyToString(key), claudeAccount]);
       return { kind: 'connected' };
     };
     const messageId = await ask();
     await harness.tapButton(messageId, 'connca_1');
-    assert.equal(linkedAtConnect, 'second', 'the server starts on the account, so it is written first');
     assert.equal(harness.edits.at(-1)?.text, '⏳ Connecting «Claude in OpenCode» to the Claude account «second» (Pro)…');
     assert.equal(getLastText(), '✅ «Claude in OpenCode» is ready: Claude account «second» (Pro).');
     assert.deepEqual(calls, ['signed in claude-agent agent']);
@@ -102,23 +102,40 @@ describe('the Claude account of an OpenCode account', () => {
     const repliesBefore = harness.replies.length;
     await harness.tapButton(messageId, 'connca_0');
     assert.equal(harness.replies.length, repliesBefore, 'a question is answered once');
-    assert.equal(readLinkedClaudeAccount(profile.dataHome), 'second');
+    assert.deepEqual(picks, [[keyToString(harness.key), 'second']]);
   });
 
-  it('a failure leaves the account on the Claude account it had, a new one on none, and says why', async () => {
-    connect = async () => ({ kind: 'failed', reason: 'Claude Code is not logged in' });
-    writeLinkedClaudeAccount(profile.dataHome, 'work');
+  it('work runs on it: the topic is told that the change waits, and when it is made is told that too', async () => {
+    connect = async () => ({ kind: 'waiting' });
     await harness.tapButton(await ask(), 'connca_1');
-    assert.equal(getLastText(), '❌ «Claude in OpenCode» (Claude Agent) was not signed in: Claude Code is not logged in');
-    assert.equal(readLinkedClaudeAccount(profile.dataHome), 'work');
+    assert.equal(getLastText(), '⏳ «Claude in OpenCode» moves to the Claude account «second» (Pro) once the work running on it ends. Until then the Claude account it is on now pays. You will be told here.');
+    assert.deepEqual(calls, [], 'nothing has changed yet');
+    await picker.tellClaudeAccountChange(harness.key, { openCodeAccount: 'agent', claudeAccount: 'second', result: { kind: 'connected' } });
+    assert.equal(getLastText(), '✅ «Claude in OpenCode» is ready: Claude account «second» (Pro).');
+    assert.deepEqual(calls, ['signed in claude-agent agent']);
+    const repliesBefore = harness.replies.length;
+    removeOpenCodeProfile(profile);
+    await picker.tellClaudeAccountChange(harness.key, { openCodeAccount: 'agent', claudeAccount: 'second', result: { kind: 'connected' } });
+    assert.equal(harness.replies.length, repliesBefore, 'an account removed meanwhile is not spoken of');
+  });
 
-    fs.rmSync(path.join(profile.dataHome, 'claude-account'));
+  it('the picked Claude account is signed out: said in the bot\'s own words, with the button that signs it in again', async () => {
+    connect = async () => ({ kind: 'failed', reason: null, isSignedOut: true });
+    await harness.tapButton(await ask(), 'connca_1');
+    assert.equal(getLastText(), '❌ «Claude in OpenCode» was not connected: the Claude account «second» (Pro) is signed out.');
+    assert.deepEqual([harness.getKeyboardLabels(harness.replies.at(-1)), harness.getKeyboardData(harness.replies.at(-1))], [[['🔑 Sign in to «second» again']], [['acct_signin_second']]]);
+  });
+
+  it('any other failure says why, and a new account is not kept', async () => {
+    connect = async () => ({ kind: 'failed', reason: 'the server does not start' });
+    await harness.tapButton(await ask(), 'connca_1');
+    assert.equal(getLastText(), '❌ «Claude in OpenCode» (Claude Agent) was not signed in: the server does not start');
+
     newAccounts.add(profile.id);
     connect = async () => ({ kind: 'failed', reason: null });
     calls.length = 0;
     await harness.tapButton(await ask(), 'connca_1');
     assert.equal(getLastText(), '❌ «Claude in OpenCode» (Claude Agent) was not signed in: Claude Code did not answer\nThe new account was not kept — add it again with ➕ in /accounts.');
-    assert.equal(readLinkedClaudeAccount(profile.dataHome), null);
     assert.deepEqual(calls, ['released']);
     assert.equal(checkIsConnectMenuWaiting(menus.values(), { provider: claudeAgentProviderId, profileId: profile.id }, Date.now()), false, 'nothing holds the account any more');
   });

@@ -809,6 +809,8 @@ export const ruDict: Record<string, string> = {
   'connect.claudeAccount_none': 'Здесь нет аккаунта Claude с подпиской, в который выполнен вход. Добавь его: /accounts → ➕ → Claude Code.',
   'connect.claudeAccount_connecting': '⏳ Подключаю «{name}» к аккаунту Claude {claudeAccount}…',
   'connect.claudeAccount_ready': '✅ «{name}» готов: аккаунт Claude {claudeAccount}.',
+  'connect.claudeAccount_waiting': '⏳ «{name}» перейдёт на аккаунт Claude {claudeAccount}, когда закончится работа, которая на нём идёт. До этого платит нынешний аккаунт Claude. Я напишу сюда.',
+  'connect.claudeAccount_signedOut': '❌ «{name}» не подключён: из аккаунта Claude {claudeAccount} выполнен выход.',
   'connect.claudeAccount_notInstalled': 'Claude Code не установлен на этой машине.',
   'connect.claudeAccount_signInAgain': '🔑 Войти заново в «{name}»',
   'connect.claudeAccount_noAnswer': 'Claude Code не ответил',

@@ -612,7 +612,7 @@ import { probeRunnersOverview, readRunnersOverview } from './runners/runnersOver
 import { createClaudeAccounts, type ClaudeProfileApplyOutcome } from './connectors/telegram/commands/claudeAccounts';
 import { buildClaudeWorkerLaunch, findClaudeMachineSignIn, getClaudeAuthStatusCommand, getClaudeUserSettingsDir, readClaudeSettingsSources, type ClaudeMachineSignIn } from './utils/claudeAccountSettings';
 import { readAgentLaunchEnvironment } from './utils/tmuxExec';
-import { checkIsSameClaudeConfigDir, claudeAuthStatusProbeTimeoutMs, createClaudeProfileLayout, defaultClaudeProfileName, getProcessFailureReason, parseClaudeAuthStatus, readClaudeProfileApiKey, readDefaultClaudeProfileApiKey, readProcessErrorStdout, repairClaudeProfileFolderForLaunch, resolveClaudeProfileDir, resolveClaudeProfilesRoot, resolveHomeClaudeDir, type ClaudeAuthStatus } from './utils/claudeProfiles';
+import { checkIsSameClaudeConfigDir, createClaudeProfileLayout, defaultClaudeProfileName, readClaudeProfileApiKey, readDefaultClaudeProfileApiKey, repairClaudeProfileFolderForLaunch, resolveClaudeProfileDir, resolveClaudeProfilesRoot, resolveHomeClaudeDir, type ClaudeAuthStatus } from './utils/claudeProfiles';
 import { createClaudeProfilesAnswerMemo, getRecommendedClaudeConfigDir } from './utils/claudeProfilesAnswer';
 import { checkIsClaudeAccountFull, checkIsClaudeModelClearOfLimit, checkIsClaudeUsageExhausted, fetchClaudeUsage, getClaudeUsageBucket, getClaudeUsagePercentAsOf, readClaudeOAuthToken, type ClaudeLaunchChainScope, type ClaudeLaunchPlaces, type ClaudeProfilesReport, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './utils/claudeUsage';
 import { createWakeQueue, type WakeQueueConversation, type WakeSlotOutcome } from './accountLoad/wakeQueue';
@@ -704,7 +704,7 @@ import { createSelfUpdate } from './connectors/telegram/commands/selfUpdate';
 import { createStt } from './connectors/telegram/commands/stt';
 import type { ClaudeRateLimitEvent, ClaudeTurnCostReport } from './adapters/claudeConfigDir';
 import { claudeAgentProviderId } from './opencodePlugin/claudeAgentProvider';
-import { checkIsModelLeftBehind, listClaudeAccountsBack, readLinkedClaudeAccount, setClaudeAccountRecordReader } from './utils/claudeAgentAccounts';
+import { checkIsModelLeftBehind, listClaudeAccountsBack, readLinkedClaudeAccount, readWaitingClaudeAccount, setClaudeAccountRecordReader } from './utils/claudeAgentAccounts';
 import { addClaudeApiSpend, computeClaudeTurnCostUsd, formatUsd, getClaudeTurnCostOutcome } from './utils/claudeApiSpend';
 import {
   buildClaudeProfilesCreditReport,
@@ -721,6 +721,7 @@ import { addClaudeApiCreditSpend, getClaudeApiCreditPeriod, listProfilesWithSupe
 import { claudeApiCreditRecheckIntervalMs, claudeApiCreditRecheckPollMs, probeClaudeApiCredit, startClaudeApiCreditRechecks, type ClaudeApiCreditRecheckPorts } from './utils/claudeApiCreditRecheck';
 import { formatClaudeApiSpendWords } from './utils/claudeProfileUsageLines';
 import { getClaudeBinary } from './utils/resolveBinary';
+import { runClaudeAuthStatus } from './utils/runClaudeAuthStatus';
 import { getClaudeCodeVersionDisplay, readClaudeCodeVersion, refreshClaudeCodeVersion, type ClaudeCodeVersionDisplay } from './utils/agentPlugin';
 import { getRunnerSummaryLines } from './remoteRun/runnerSummary';
 import { dataDirFs } from './dataDirFs';
@@ -11605,20 +11606,11 @@ async function waitForClaudeAccount(key: SessionKey): Promise<void> {
 async function readClaudeAuthStatusUnder(configDir: string | null): Promise<ClaudeAuthStatus | null> {
   // The probe loads the folder's settings (an `apiKeyHelper` there is a command): the layout is put right first.
   repairClaudeProfileFolder(configDir);
-  const { args, environment: env } = getClaudeAuthStatusCommand(configDir);
-  try {
-    const { stdout } = await execFileAsync(getClaudeBinary(), args, { timeout: claudeAuthStatusProbeTimeoutMs, env });
-    return parseClaudeAuthStatus(stdout);
-  } catch (e) {
-    // A logged-out directory makes the CLI exit non-zero WITH its JSON on stdout: that is the answer.
-    const status = parseClaudeAuthStatus(readProcessErrorStdout(e));
-    // No answer at all (a probe killed by its timeout on a loaded host, a CLI that did not start): one line, so a
-    // missing status can be told from a signed-out one.
-    if (status === null) {
-      console.log(`[accounts] the auth status probe under ${configDir ?? 'the default directory'} gave no status: ${getProcessFailureReason(e, claudeAuthStatusProbeTimeoutMs)}`);
-    }
-    return status;
-  }
+  const { status, failureReason } = await runClaudeAuthStatus(getClaudeBinary(), getClaudeAuthStatusCommand(configDir));
+  // No answer at all (a probe killed by its timeout on a loaded host, a CLI that did not start): one line, so a
+  // missing status can be told from a signed-out one.
+  if (status === null) console.log(`[accounts] the auth status probe under ${configDir ?? 'the default directory'} gave no status: ${failureReason}`);
+  return status;
 }
 
 /** The setting that wins over the profile's own sign-in in a session of the conversation, in the folder it works in; `null` when that sign-in is used. */
@@ -13610,6 +13602,8 @@ function listOpenCodeAdaptersWithTopics(): AgentAdapter[] {
     const agent = state.getAgent(key);
     if (agent?.name === openCodeAdapterName && agent.openCodeProfileId !== undefined) accounts.add(agent.openCodeProfileId);
   }
+  // Its topics may have left it while its change of the Claude account waited.
+  for (const profile of listOpenCodeProfiles(resolveDataDir())) if (readWaitingClaudeAccount(profile.dataHome) !== null) accounts.add(profile.id);
   const profiles = [...accounts].flatMap((id) => {
     const profile = getOpenCodeProfile(resolveDataDir(), id);
     return profile === undefined ? [] : [profile];
@@ -14144,8 +14138,9 @@ const newOpenCodeLogins = createNewOpenCodeLogins({
 });
 
 /** Which Claude account an OpenCode account that runs Claude Code is on (`connectors/telegram/commands/claudeAgentPicker.ts`). */
-const { showClaudeAccountPicker, registerClaudeAgentCallbacks } = createClaudeAgentPicker({
+const { showClaudeAccountPicker, tellClaudeAccountChange, registerClaudeAgentCallbacks } = createClaudeAgentPicker({
   ...botCore,
+  getDataDir: resolveDataDir,
   connectMethodLists,
   readClaudeAccounts: async ({ isAskedAnew }) => {
     if (isAskedAnew) await syncClaudeProfilesAndRefusals({ isForced: true });
@@ -22346,6 +22341,9 @@ export async function startBot(): Promise<void> {
     onSkillsGivenTwice: (key, skills) => dispatchAdapterEvent(key, 'skillsGivenTwice', () => noteSkillsGivenTwiceOf(key, skills), () => noteSkillsGivenTwiceOf(key, skills)),
     onConversationLost: (key) => dispatchAdapterEvent(key, 'conversationLost', () => withThreadLocale(key, () => handleConversationLost(key)), () => { dropLostConversationWatermark(key); noteConversationContextReset(key, 'its transcript was lost'); }),
     onMessagesLost: (key, texts) => dispatchAdapterEvent(key, 'messagesLost', () => handleMessagesLost(key, texts)),
+    onClaudeAccountChanged: (key, change) => dispatchAdapterEvent(key, 'claudeAccountChanged', () => {
+      tellClaudeAccountChange(key, change).catch((e) => console.warn('[connect] the topic was not told of the changed Claude account:', e instanceof Error ? e.message : e));
+    }),
     onError: (key, error) => dispatchAdapterEvent(key, 'error', () => withThreadLocale(key, () => handleAgentError(key, error)), () => {
       console.error(`[Bot] adapter error ${keyToString(key)}:`, error.message);
     }),

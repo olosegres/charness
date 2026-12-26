@@ -38,6 +38,7 @@ export const adapterEventNames = [
   'skillsGivenTwice',
   'conversationLost',
   'messagesLost',
+  'claudeAccountChanged',
   'error',
 ] as const;
 
@@ -91,6 +92,8 @@ export const foreignKeyEventRoutes = {
   conversationLost: 'requestSide',
   // The topic is told. An issue's request stays open instead: its wake-ups go on and end in an answer or in the give-up.
   messagesLost: 'none',
+  // The account is picked with buttons in a topic, which is told how the change ended.
+  claudeAccountChanged: 'none',
   // A started or adopted process arms its idle countdown (compaction, then the stop) whatever the platform; the banner is a topic's.
   started: 'requestSide',
   // Logged; there is no topic to post it to.

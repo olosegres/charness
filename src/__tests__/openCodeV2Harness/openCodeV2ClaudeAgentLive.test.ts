@@ -27,8 +27,8 @@ import { defaultOpenCodeV2StoreName, getOpenCodeV2Store } from '../../openCodeV2
 import { claudeAgentProviderId } from '../../opencodePlugin/claudeAgentProvider';
 import type { SessionKey } from '../../sessionKey';
 import type { ClaudeProfileRecord } from '../../state';
-import type { AgentApiErrorClass } from '../../types';
-import { setClaudeAccountRecordReader, writeLinkedClaudeAccount } from '../../utils/claudeAgentAccounts';
+import type { AgentApiErrorClass, ClaudeAccountChange } from '../../types';
+import { readLinkedClaudeAccount, setClaudeAccountRecordReader } from '../../utils/claudeAgentAccounts';
 import { createClaudeProfileLayout, defaultClaudeProfileName, resolveClaudeProfileDir } from '../../utils/claudeProfiles';
 import { claudeGatewayModelNames, claudeNamedAccountUnsetNames } from '../../utils/claudeSignInEnvironment';
 import { createOpenCodeProfile, getOpenCodeProfile } from '../../utils/openCodeProfiles';
@@ -66,6 +66,7 @@ describe('OpenCode 2 accounts on Claude accounts, on the real binary', { skip: b
   const adapters = new Map<string, OpenCodeV2Adapter>();
   const outputs: Array<{ thread: string; text: string }> = [];
   const failures: Array<{ thread: string; error: AgentApiErrorClass }> = [];
+  const changes: Array<{ thread: string; change: ClaudeAccountChange }> = [];
   const usedKeys = new Set<SessionKey>();
 
   const getAdapter = (storeName: string): OpenCodeV2Adapter => {
@@ -112,6 +113,9 @@ describe('OpenCode 2 accounts on Claude accounts, on the real binary', { skip: b
     assert.ok(sessionId);
     return sessionId;
   }
+
+  const pickKey = createKey('10');
+  const changeAccount = (storeName: string, claudeAccount: string) => getAdapter(storeName).connectClaudeAccount(pickKey, claudeAccount);
 
   const getOutput = (key: SessionKey) => outputs.filter((output) => output.thread === key.thread).map((output) => output.text).join('');
   const getFailures = (key: SessionKey) => failures.filter((failure) => failure.thread === key.thread).map((failure) => failure.error);
@@ -166,10 +170,9 @@ describe('OpenCode 2 accounts on Claude accounts, on the real binary', { skip: b
       });
       adapter.on('output', (key: SessionKey, text: string) => outputs.push({ thread: key.thread ?? '', text }));
       adapter.on('apiError', (key: SessionKey, error: AgentApiErrorClass) => failures.push({ thread: key.thread ?? '', error }));
+      adapter.on('claudeAccountChanged', (key: SessionKey, change: ClaudeAccountChange) => changes.push({ thread: key.thread ?? '', change }));
       adapters.set(storeName, adapter);
     }
-    writeLinkedClaudeAccount(getDataHome(mainAgent), defaultClaudeProfileName);
-    writeLinkedClaudeAccount(getDataHome(workAgent), workAccount);
   });
 
   after(async () => {
@@ -192,7 +195,9 @@ describe('OpenCode 2 accounts on Claude accounts, on the real binary', { skip: b
   let workId = '';
 
   test('two accounts, each on its own Claude account: its folder and its sign-in alone, whatever the machine and the project name', async () => {
-    for (const storeName of [mainAgent, workAgent]) assert.deepEqual(await getAdapter(storeName).connectClaudeAccount(), { kind: 'connected' }, storeName);
+    for (const [storeName, claudeAccount] of [[mainAgent, defaultClaudeProfileName], [workAgent, workAccount]]) {
+      assert.deepEqual(await changeAccount(storeName, claudeAccount), { kind: 'connected' }, storeName);
+    }
     workId = await start(workAgent, workKey);
     const mainKey = createKey('12');
     await start(mainAgent, mainKey);
@@ -228,13 +233,11 @@ describe('OpenCode 2 accounts on Claude accounts, on the real binary', { skip: b
   });
 
   test('another Claude account chosen for the same OpenCode account: the next message runs there, and its history goes along', async () => {
-    writeLinkedClaudeAccount(getDataHome(workAgent), defaultClaudeProfileName);
-    assert.deepEqual(await getAdapter(workAgent).connectClaudeAccount(), { kind: 'connected' });
+    assert.deepEqual(await changeAccount(workAgent, defaultClaudeProfileName), { kind: 'connected' });
     const sent = await ask(workAgent, workKey, 'WORK-4 on the main one');
     assert.deepEqual([sent.configDir, getLastKeptStart(mainFolder).resumedId], [mainFolder, null]);
     for (const text of ['WORK-1 hello', 'WORDS-OF-THE-FILE', 'WORK-3 after the crash']) assert.ok(getJoined(sent).includes(text), text);
-    writeLinkedClaudeAccount(getDataHome(workAgent), workAccount);
-    assert.deepEqual(await getAdapter(workAgent).connectClaudeAccount(), { kind: 'connected' });
+    assert.deepEqual(await changeAccount(workAgent, workAccount), { kind: 'connected' });
     const back = await ask(workAgent, workKey, 'WORK-5 back');
     assert.equal(back.configDir, workFolder);
     assert.ok(getJoined(back).includes('WORK-4 on the main one'), 'what was said meanwhile goes along');
@@ -246,6 +249,47 @@ describe('OpenCode 2 accounts on Claude accounts, on the real binary', { skip: b
     const sent = await ask(mainAgent, workKey, 'WORK-6 on the other account');
     assert.equal(sent.configDir, mainFolder);
     for (const text of ['WORK-1 hello', 'WORDS-OF-THE-FILE', 'WORK-5 back']) assert.ok(getJoined(sent).includes(text), text);
+  });
+
+  test('another Claude account chosen while a topic works: said to be on it only once it is, and until then the former one pays and is the one named', async () => {
+    const working = createKey('21');
+    const other = createKey('22');
+    for (const key of [working, other]) await start(workAgent, key);
+    await ask(workAgent, other, 'BUSY-1 hello');
+    getAdapter(workAgent).sendInput(working, 'BUSY-2 CALL shell {"command":"sleep 12"}');
+    await waitUntil(() => getKept().some((message) => getJoined(message).includes('BUSY-2')), 'the work starts');
+    const result = await changeAccount(workAgent, defaultClaudeProfileName);
+    const meanwhile = await ask(workAgent, other, 'BUSY-3 meanwhile');
+    setFakeClaudeAccount(workFolder, { state: 'signedOut' });
+    getAdapter(workAgent).sendInput(other, 'BUSY-4 refused');
+    await waitUntil(() => getFailures(other).length > 0, 'the refusal is told');
+    setFakeClaudeAccount(workFolder, { state: 'ready' });
+    const [failure] = getFailures(other);
+    assert.ok(getAdapter(workAgent).checkIsBusy(working), 'the work still runs');
+    assert.deepEqual(
+      { result: result.kind, meanwhile: meanwhile.configDir, blamed: failure.kind === 'auth' ? failure.refusedClaudeAccount : null, changes },
+      { result: 'waiting', meanwhile: workFolder, blamed: workAccount, changes: [] },
+    );
+
+    await waitUntil(() => changes.length > 0, 'the change is told once the work has ended');
+    assert.match(getOutput(working), /the tool said:/, 'the work was not cut off');
+    assert.deepEqual(changes, [{ thread: pickKey.thread, change: { openCodeAccount: workAgent, claudeAccount: defaultClaudeProfileName, result: { kind: 'connected' } } }]);
+    for (const key of [working, other]) assert.equal((await ask(workAgent, key, 'BUSY-5 after it')).configDir, mainFolder);
+    assert.deepEqual(await changeAccount(workAgent, workAccount), { kind: 'connected' });
+  });
+
+  test('a change that fails leaves the account on the Claude account it was on: the next message runs there, and nobody is blamed', async () => {
+    const key = createKey('23');
+    assert.equal((await changeAccount(mainAgent, defaultClaudeProfileName)).kind, 'connected');
+    await start(mainAgent, key);
+    assert.equal((await ask(mainAgent, key, 'FAILED-1 hello')).configDir, mainFolder);
+    setFakeClaudeAccount(workFolder, { state: 'signedOut' });
+    assert.equal((await changeAccount(mainAgent, workAccount)).kind, 'failed');
+    assert.equal(readLinkedClaudeAccount(getDataHome(mainAgent)), defaultClaudeProfileName);
+    const next = await ask(mainAgent, key, 'FAILED-2 go on');
+    setFakeClaudeAccount(workFolder, { state: 'ready' });
+    assert.deepEqual({ ranOn: next.configDir, failures: getFailures(key) }, { ranOn: mainFolder, failures: [] });
+    assert.equal((await ask(mainAgent, key, 'FAILED-3 the picked one works again')).configDir, mainFolder);
   });
 
   test('a used-up subscription is told as a limit with its reset, and the conversation goes on after it', async () => {

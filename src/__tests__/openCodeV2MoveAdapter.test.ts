@@ -32,6 +32,7 @@ import { loadSavedModel } from '../utils/openCodePrefs';
 import { createOpenCodeProfile, getOpenCodeProfile, setOpenCodeAccountLabelReader } from '../utils/openCodeProfiles';
 import { startFakeStoreServer } from './openCodeE2e/fakeOpenCodeV2Serve';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server, type FakeOpenCodeV2StoreData } from './openCodeE2e/fakeOpenCodeV2Server';
+import { createServerStub } from './openCodeV2ServerStub';
 import { getTestDataDir } from './testOwnedDirectory';
 
 const password = 'pw';
@@ -98,7 +99,7 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
         modelListRetryMs: 10,
         slowMoveMs,
         fallbackRenameGraceMs: renameGraceMs,
-        createServer: () => ({
+        createServer: () => createServerStub({
           ensure: async () => {
             connected.push(name);
             if (downStores.has(name)) throw new Error("ENOENT: no such file or directory, open '/home/user/.charness/opencode2/stores/work/server.json'");
@@ -107,11 +108,7 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
             const baseUrl = `http://127.0.0.1:${address.port}`;
             return { baseUrl, password, client: new OpenCodeV2Client({ baseUrl, password }) };
           },
-          replaceMislaunched: async () => {},
-          stop: async () => {},
-          close: () => {},
           checkIsRunning: () => !downStores.has(name),
-          setRestartRetryBudgetMs: () => {},
         }),
       });
       adapter.on('stopped', (topic: SessionKey) => stopped.push(`${name} ${topic.thread}`));
