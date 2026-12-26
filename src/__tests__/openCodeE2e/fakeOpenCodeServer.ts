@@ -13,6 +13,7 @@
  *   • `POST /session?directory=`, `GET /session/:id`, `GET /session?directory=`, `GET /session/:id/message` (the prompts it received, as stored user messages),
  *     `GET /session/status`, `GET /question?directory=` (the open questions: none, unless a flow serves some — {@link FakeOpenCodeServer.setServedQuestions}), `PATCH /session/:id`,
  *     `POST /session/:id/abort`, `POST /session/:id/prompt_async`, `POST /session/:id/summarize`,
+ *     `POST /experimental/session/:id/background` (the running sub-agents go on in the background; the fake only says yes),
  *     `POST /question/:id/reply` and `POST /question/:id/reject` (accepted and recorded);
  *   • `GET /permission?directory=` (the permission requests a flow serves — {@link FakeOpenCodeServer.setServedPermissions}) and
  *     `POST /permission/:id/reply` (accepted and recorded);
@@ -786,6 +787,11 @@ export class FakeOpenCodeServer {
     this.broadcast({ type: 'message.part.delta', properties: { sessionID: childSessionId, messageID: `msg_${childSessionId}`, partID: `prt_${childSessionId}`, field: 'text', delta: text } }, directory);
   }
 
+  /** @description The sub-agent of `childSessionId` starts to work, or is done ({@link addChildSession}): the turn that called it waits for it meanwhile. */
+  emitChildStatus(childSessionId: string, directory: string, type: 'busy' | 'idle'): void {
+    this.broadcast({ type: 'session.status', properties: { sessionID: childSessionId, status: { type } } }, directory);
+  }
+
   /**
    * @description A turn ended by `POST /session/:id/abort` the way the real server ends it: the `session.error` whose
    * message is the bare "Aborted", then the idle — with {@link FakeOpenCodeOptions.isAbortedStepAnnounced}, first the aborted step's
@@ -875,6 +881,7 @@ export class FakeOpenCodeServer {
     if (method === 'GET' && record.path === '/session') return reply([...this.sessions.values()].filter((session) => session.directory === record.directory).map(toApiSession));
     if (method === 'POST' && record.path === '/session') return reply(toApiSession(this.createSession(record)));
     if (method === 'POST' && record.path === '/instance/dispose') return reply(true);
+    if (method === 'POST' && /^\/experimental\/session\/[^/]+\/background$/.test(record.path)) return reply(true);
     if (method === 'POST' && /^\/question\/[^/]+\/(reply|reject)$/.test(record.path)) return reply(true);
     if (sessionMatch) {
       const session = this.sessions.get(sessionMatch[1]);

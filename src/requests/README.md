@@ -420,7 +420,8 @@ reached its write after the command was written into what followed under the clo
 (`personDropsBeingTold`). An interrupt (`/esc`, `/c`) is no ending command: the conversation goes on, and it closes the requests in
 silence. A known limitation: on OpenCode a prompt routed `forward` awaits the detach of a running sub-agent before its write
 (`detachRunningSubagents`); an ending command in that gap closes its request without telling it (in delivery), and the prompt is written
-into the process the command stops — neither told nor carried.
+into the process the command stops — neither told nor carried. A stop of the bot in that gap is told: the message's ticket is claimed
+right before the write, and the request it opened is closed with it.
 
 **A bot-made post waits while such a command runs** (`postToSession`'s `waitForConversationChange`, `ConversationEndings.waitForMessagesAccepted`):
 a fire, a check's wake, a tracker post or the lost-work post that comes while a command refuses messages waits — before its first ensure,

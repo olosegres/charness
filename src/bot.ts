@@ -7535,7 +7535,7 @@ async function forwardPromptToLiveAgent(
   sentAtMs?: number,
   options: PromptForwardOptions = {},
 ): Promise<'forwarded' | 'noSession'> {
-  if (options.arrival?.claimHandOver() === false) return 'noSession';
+  if (options.arrival?.checkIsLost() === true) return 'noSession';
   // A new prompt starts or joins a turn: the watches whose turn already ENDED are settled first, synchronously and before the write
   // (no await may precede it), so the new turn never runs under the watch of the turn before it (`requests/README.md` § Turn starts).
   // Their reminders are delivered once persisted — after this write, which runs in this tick, or, while a post is on its way to its
@@ -7550,6 +7550,35 @@ async function forwardPromptToLiveAgent(
   // A forwarded prompt is thread activity — reset the compact-on-idle watchdog (F2).
   noteThreadActivity(key);
   const isTechnicalPrompt = options.isTechnicalPrompt ?? false;
+  markNeedsNewMessage(key);
+  // A new prompt is a new turn: lift the S2 idle-suppress latch and re-base the
+  // working-status elapsed so the next busy period shows a fresh 0:00 counter
+  // (the single prompt-forward choke point — covers user text, scheduled runs,
+  // and the auto-retry "continue" nudge). Harmless for OpenCode threads (they
+  // never arm the Claude liveness loop, so these fields stay unread).
+  const msgState = getThreadMessageState(key);
+  msgState.statusIdleSuppressed = false;
+  msgState.workingSince = Date.now();
+  // The native typing indicator is the loader: it shows immediately, can't be
+  // delayed behind a chat-wide 429 cooldown (unlike a sent message), and (S3)
+  // persists while output is streaming OR the agent is busy — self-stopping only
+  // when the topic drains + idles.
+  getOutboundFor(key).setActivity(key, 'working');
+  // A technical prompt is posted only into an idle session: there is no turn to interrupt or sub-agent to detach.
+  if (adapter.interruptAndWaitIdle && !isTechnicalPrompt) {
+    await adapter.interruptAndWaitIdle(key);
+  }
+  // OpenCode: if a sub-agent is synchronously blocking this session, detach it to
+  // the background so this prompt is answered promptly instead of queuing behind
+  // the whole (possibly long) sub-agent run — the sub-agent keeps working and its
+  // result is injected back when it finishes. No-op for other adapters and when
+  // no sub-agent is running. Best-effort; never blocks the forward on failure.
+  if (adapter.detachRunningSubagents && !isTechnicalPrompt) {
+    await adapter.detachRunningSubagents(key);
+  }
+  // Claimed after everything that is waited for, and written in the same tick (no await may come in between): a stop of the bot during
+  // those waits tells the person, and what the prompt would have carried below is still there for the next one.
+  if (options.arrival?.claimHandOver() === false) return 'noSession';
   // A slash command typed by the operator is a control token; the same words FORWARDED from elsewhere are
   // content (the mark ahead of them says so) and are decorated and replayed like any prompt.
   const isSlashCommand = checkIsSlashCommandPrompt(text, options.messageContext);
@@ -7637,38 +7666,11 @@ async function forwardPromptToLiveAgent(
     ? getLimitNotes().takeTurnStartNote(key, getAccountsNoteQuietMs({ lastTurnEndAt: state.getCompactIdleTracking(key).lastTurnEndAt, isBusy: adapter.checkIsBusy?.(key), nowMs: Date.now() }))
     : null;
   if (accountsNote !== null) promptText = appendLimitNote(promptText, accountsNote.text);
-  markNeedsNewMessage(key);
-  // A new prompt is a new turn: lift the S2 idle-suppress latch and re-base the
-  // working-status elapsed so the next busy period shows a fresh 0:00 counter
-  // (the single prompt-forward choke point — covers user text, scheduled runs,
-  // and the auto-retry "continue" nudge). Harmless for OpenCode threads (they
-  // never arm the Claude liveness loop, so these fields stay unread).
-  const msgState = getThreadMessageState(key);
-  msgState.statusIdleSuppressed = false;
-  msgState.workingSince = Date.now();
-  // The native typing indicator is the loader: it shows immediately, can't be
-  // delayed behind a chat-wide 429 cooldown (unlike a sent message), and (S3)
-  // persists while output is streaming OR the agent is busy — self-stopping only
-  // when the topic drains + idles.
-  getOutboundFor(key).setActivity(key, 'working');
-  // The note is in flight from here — the first await, before which no queued lost-work post can run — until the record is cleared or
-  // the write failed: such a post writes nothing meanwhile. A throw before the write's outcome is attached gives it back (the record
-  // stays for the next prompt).
+  // The note is in flight from here, the tick it was read in, until the record is cleared or the write failed: a queued lost-work post
+  // writes nothing meanwhile. A throw before the write's outcome is attached gives it back (the record stays for the next prompt).
   const releaseLostWorkNote = lostWorkRecord ? markLostWorkNoteInFlight(key) : null;
   let written: Promise<void>;
   try {
-    // A technical prompt is posted only into an idle session: there is no turn to interrupt or sub-agent to detach.
-    if (adapter.interruptAndWaitIdle && !isTechnicalPrompt) {
-      await adapter.interruptAndWaitIdle(key);
-    }
-    // OpenCode: if a sub-agent is synchronously blocking this session, detach it to
-    // the background so this prompt is answered promptly instead of queuing behind
-    // the whole (possibly long) sub-agent run — the sub-agent keeps working and its
-    // result is injected back when it finishes. No-op for other adapters and when
-    // no sub-agent is running. Best-effort; never blocks the forward on failure.
-    if (adapter.detachRunningSubagents && !isTechnicalPrompt) {
-      await adapter.detachRunningSubagents(key);
-    }
     // A backend that can tell whether the prompt reached the agent (the json-stream host's stdin write) is asked to: a
     // write that failed rejects this forward, so its caller — a tracker post, a wake-up — knows the prompt never arrived
     // and retries, instead of believing it delivered. The input is handed over synchronously either way; only its outcome is awaited.

@@ -6,6 +6,8 @@
  *   boot → the topics bound, each with an OpenCode session
  *   → the bot goes away while an answer is written (TGC-126) — an ordinary stop and a hot reload with words not sent yet, a crash in the middle of a
  *     code block, an answer that ends (and a next one that comes whole) while it is away: the topic shows every word once
+ *   → the bot stops while it has the server move a sub-agent to the background, so that a new message need not wait for it (TGC-121):
+ *     the message is not written any more, and its sender is told to send it again
  *   → the bot comes back to two topics of ONE folder, one after the other (TGC-127): what the later one's sub-agent writes, asks and
  *     needs a permission for meanwhile is not shown in the first; the question and the permission reach the later one once it is back
  *   → topic B sends a prompt the "model" never answers, so its turn is in flight; topic A is idle. The `opencode` binary
@@ -326,6 +328,37 @@ describe('An OpenCode server that goes down, end to end: built charness, fake Bo
     await settleTopic(answerDriver);
 
     assert.deepEqual(listShownAfter(answerDriver, askedMessageId).slice(0, -1), ['Reading the parser and the lexer.', 'Both are fine.']);
+  });
+
+  it('the bot stops while it frees a conversation, blocked by its sub-agent, for a new message: its sender is told to send it again, and it is not written (TGC-121)', async () => {
+    const { sessionId } = await beginTurn(answerTopic, 'ANSWER-4');
+    const folderPath = path.join(getLayout().workRoot, answerTopic.folder);
+    const childSessionId = fakeOpenCode.addChildSession(sessionId);
+    fakeOpenCode.emitChildSession(sessionId, childSessionId);
+    fakeOpenCode.emitChildStatus(childSessionId, folderPath, 'busy');
+    // Heard before the message comes.
+    await sleep(200);
+    const backgroundPath = `/experimental/session/${sessionId}/background`;
+    let letDetach = (): void => {};
+    fakeOpenCode.holdNextRequest('POST', new RegExp(`^${backgroundPath}$`), new Promise<null>((resolve) => { letDetach = () => resolve(null); }));
+    const askedMessageId = fakeTelegram.pushOperatorMessage(answerTopic.threadId, 'ANSWER-5 one more thing');
+    try {
+      await getCharness().waitFor('the bot to ask for the sub-agent to be moved to the background', replyTimeoutMs, () => fakeOpenCode.listRequests('POST', backgroundPath).length === 1);
+      await getCharness().stop();
+    } finally {
+      letDetach();
+    }
+    const toldByTheStop = listShownAfter(answerDriver, askedMessageId);
+    await comeBack();
+    assert.deepEqual(toldByTheStop, [runWithLocale(defaultLocale, () => t('message.lostByStop'))]);
+
+    fakeOpenCode.emitChildStatus(childSessionId, folderPath, 'idle');
+    fakeOpenCode.emitSessionIdle(sessionId);
+    await beginTurn(answerTopic, 'ANSWER-6');
+    fakeOpenCode.emitSessionIdle(sessionId);
+    await settleTopic(answerDriver);
+    assert.ok(!fakeOpenCode.prompts.some((prompt) => prompt.text.includes('ANSWER-5')), 'it never reached the server');
+    assert.equal(answerDriver.listMessages().filter((message) => message.text === toldByTheStop[0]).length, 1, 'said once');
   });
 
   it('two topics of one folder come back one after the other: the later one\'s sub-agent, question and permission never show in the first (TGC-127)', async () => {

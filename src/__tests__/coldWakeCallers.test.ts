@@ -164,11 +164,15 @@ test('the forward marks the lost-work note in flight right before its try, which
   const tryAt = forward.indexOf('  try {\n', markAt);
   const catchAt = forward.indexOf('  } catch (error) {\n', tryAt);
   assert.ok(markAt > 0 && tryAt > markAt && catchAt > tryAt, 'the mark, its try, its catch');
-  assert.ok(forward.indexOf("getOutboundFor(key).setActivity(key, 'working');") < markAt, 'every sync step that builds the prompt runs before the mark');
+  const builtAt = forward.indexOf('promptText = appendLimitNote(promptText, accountsNote.text);');
+  assert.ok(builtAt > 0 && builtAt < markAt, 'every sync step that builds the prompt runs before the mark');
+  const readAt = forward.indexOf('state.getLostWork(key)');
+  assert.ok(readAt > 0);
+  assert.doesNotMatch(forward.slice(readAt, markAt).replace(/^\s*\/\/.*$/gm, ''), /await /, 'marked in the tick the note was read in: no queued lost-work post tells it meanwhile');
   const between = forward.slice(markAt, tryAt).split('\n').slice(1).map((line) => line.trim()).filter((line) => line !== '' && !line.startsWith('//'));
   assert.deepEqual(between, ['let written: Promise<void>;'], 'nothing that may throw between the mark and the try');
   const tried = forward.slice(tryAt, catchAt);
-  for (const step of ['await adapter.interruptAndWaitIdle(key);', 'getLimitNotes().noteTurnStart(', 'written = adapter.sendInputAndWait ? ', 'if (releaseLostWorkNote !== null) void written.catch(() => releaseLostWorkNote());', "startClaudeLiveness(key, 'busyOnset');"]) {
+  for (const step of ['getLimitNotes().noteTurnStart(', 'written = adapter.sendInputAndWait ? ', 'if (releaseLostWorkNote !== null) void written.catch(() => releaseLostWorkNote());', "startClaudeLiveness(key, 'busyOnset');"]) {
     assert.ok(tried.includes(step), `inside the try: ${step}`);
   }
   assert.ok(tried.indexOf('void written.catch(() => releaseLostWorkNote())') > tried.indexOf('written = adapter.sendInputAndWait'), 'the write\'s failure is attached at once');

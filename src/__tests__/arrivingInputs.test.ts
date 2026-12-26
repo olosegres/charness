@@ -136,11 +136,40 @@ describe('the bot\'s list of what is on its way', () => {
     assert.match(getFunctionBody('getUpdateIdleVerdict'), /isInputArriving: albumCollector\.size > 0 \|\| arrivingInputs\.checkIsAnyExpected\(\),/);
   });
 
-  it('a prompt is claimed in the tick of its write, ahead of everything the write does, whichever route brought it there', () => {
+  it('a prompt is asked at the top whether it is lost, and claimed only in the tick of its write, after everything that is waited for', () => {
+    const write = getFunctionBody('forwardPromptToLiveAgent');
+    const lostAt = write.indexOf("if (options.arrival?.checkIsLost() === true) return 'noSession';");
+    assert.ok(lostAt !== -1 && lostAt < write.indexOf('settleEndedTurnsAndHandOver(key)'));
+    assert.doesNotMatch(write.slice(0, lostAt), /await /);
+    const claimAt = write.indexOf("if (options.arrival?.claimHandOver() === false) return 'noSession';");
+    for (const wait of ['await adapter.interruptAndWaitIdle(key);', 'await adapter.detachRunningSubagents(key);']) {
+      const waitAt = write.indexOf(wait);
+      assert.ok(waitAt > lostAt && waitAt < claimAt, `a stop of the bot during «${wait}» still tells the person`);
+    }
+    const writtenAt = write.indexOf('written = adapter.sendInputAndWait');
+    assert.ok(claimAt < writtenAt);
+    assert.doesNotMatch(write.slice(claimAt, writtenAt).replace(/^\s*\/\/.*$/gm, ''), /await /);
+  });
+
+  it('what a prompt carries besides its own words is taken only once the prompt is claimed: one that is lost leaves it for the next', () => {
     const write = getFunctionBody('forwardPromptToLiveAgent');
     const claimAt = write.indexOf("if (options.arrival?.claimHandOver() === false) return 'noSession';");
-    assert.ok(claimAt !== -1 && claimAt < write.indexOf('settleEndedTurnsAndHandOver(key)'));
-    assert.doesNotMatch(write.slice(0, claimAt), /await /);
+    for (const step of [
+      'limitHeldPrompts.releaseWithForward(key, ownBody)',
+      'state.getLostWork(key)',
+      'state.getSleepNote(key)',
+      'lastForwardedPrompt.set(keyToString(key), body)',
+      'getPromptWithThreadContext(key, body)',
+      'withdrawAccountsInbox(key)',
+      'discardTodoInbox(key)',
+      'takeTodoPromptBoard(key)',
+      'takeTodoPromptReminder(key)',
+      'getLimitNotes().takeTurnStartNote(key',
+      'markLostWorkNoteInFlight(key)',
+    ]) assert.ok(claimAt !== -1 && write.indexOf(step) > claimAt, step);
+  });
+
+  it('every route hands the ticket on to the write', () => {
     assert.match(getFunctionBody('deliverPromptByState'), /deliverPersonPromptAtWrite\(key, text, \{[^\n]*\barrival \}\)/);
     const atWrite = getFunctionBody('deliverPersonPromptAtWrite');
     assert.match(atWrite, /forward: \(\) => forwardPromptToAgent\([^\n]*\barrival \}\),/);

@@ -844,7 +844,8 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   sub-agent run, so a new message queues behind it and the topic looks hung (abort does not free it). The server
   is spawned with `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=true` and `forwardPromptToAgent` calls
   `detachRunningSubagents` before `sendInput`, which detaches a blocking sub-agent (best effort, only while a
-  child session is busy); OpenCode injects its result back when it finishes.
+  child session is busy); OpenCode injects its result back when it finishes. The person's message counts as handed over only after
+  that call: a stop of the bot during it tells them to send it again (`utils/arrivingInputs.ts`), and nothing is written.
 - **The bot's skills.** The server is started with `OPENCODE_CONFIG_DIR=<DATA_DIR>/opencode-config`, whose `skills`
   links to `agent-plugin/skills` (`utils/agentPlugin.ts`; an operator's own variable is kept). OpenCode reads it once,
   at start, so the boot step `replaceMislaunchedServer` replaces a server started without it (the controlled
