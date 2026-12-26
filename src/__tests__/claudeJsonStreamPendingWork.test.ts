@@ -16,7 +16,8 @@
  * - a sub-agent in the background works on after the turn's end: its steps are pending work, never a turn of the agent's
  *   (the frame order read off a real run's log, 2.1.358: `result`, then the sub-agent's `assistant` / `user` frames);
  * - all of it rides the persisted tail record, so an adopt restores it;
- * - `refreshWorkingState` reads what the process wrote since the last poll, so a stop decides on current state.
+ * - `refreshWorkingState` reads what the process wrote since the last poll, so a stop decides on current state;
+ * - a `/compact` sent in that gap is refused as busy: the CLI runs the task's turn first, and its end would pass for the compaction's.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -31,6 +32,7 @@ import { ClaudeJsonStreamAdapter, type StreamSession } from '../adapters/claudeJ
 import { getJsonStreamSessionPaths, resolveAdoptedTail } from '../utils/jsonStreamHost';
 import { notificationTurnGraceMs } from '../utils/jsonStreamPendingWork';
 import { createIdleMidTurnAnswerWatch } from '../utils/midTurnAnswerWatch';
+import { t } from '../i18n';
 import { type JsonStreamTailOffset } from '../types';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -115,6 +117,22 @@ describe('json-stream pending work — the agent\'s own background tasks and sch
     assert.equal(adapter.checkIsBusy(key), false);
     assert.equal(adapter.checkIsWorking(key), false, 'the turn ended and nothing else is pending');
   });
+
+  for (const [moment, unreadLines] of Object.entries({
+    'the task has ended': backgroundFinishedLines,
+    'its turn has started': backgroundFinishedLines + sessionRunningLine + initLine,
+  })) {
+    it(`/compact as ${moment}, not read by the bot yet, waits for the task's turn: that turn's end is not the compaction's`, async () => {
+      const { adapter, session, append } = createAdapterWithSession();
+      append(resultLine + backgroundStartedLines);
+      fs.appendFileSync(session.paths.stdoutFile, unreadLines);
+
+      const compaction = adapter.compactContext(key);
+      assert.equal(session.pendingCompaction, null, 'nothing was sent to the CLI');
+      const result = await compaction;
+      assert.deepEqual(result, { ok: false, error: t('compact.busy') });
+    });
+  }
 
   it('a notification whose turn never shows holds only for the grace', () => {
     const { adapter, session, append } = createAdapterWithSession();

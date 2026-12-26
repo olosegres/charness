@@ -1790,7 +1790,11 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     if (session.pendingCompaction) {
       return { ok: false, error: t('compact.failed', { reason: 'a compaction is already running' }) };
     }
-    if (session.isBusy) return { ok: false, error: t('compact.busy') };
+    // A background task that has just ended gets its own turn first, ahead of a `/compact` written now: the end of that turn would be
+    // taken for the compaction's and its answer dropped. What says so may not have been polled yet.
+    this.refreshWorkingState(key);
+    const isTaskTurnOnItsWay = this.getBackgroundWorkSignals(key).some((signal) => signal.kind === 'taskTurnOnItsWay');
+    if (session.isBusy || isTaskTurnOnItsWay) return { ok: false, error: t('compact.busy') };
 
     const trimmed = instruction?.trim();
     const text = trimmed ? `/compact ${trimmed}` : '/compact';
