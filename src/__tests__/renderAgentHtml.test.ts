@@ -29,6 +29,12 @@ test('fenced block without a language tag → bare <pre><code>', () => {
   assert.equal(out, '<pre><code>plain</code></pre>');
 });
 
+test('a block whose end is not there yet is a block all the same, never literal backticks', () => {
+  assert.equal(renderAgentHtml('Run:\n```bash\nls -la'), 'Run:\n<pre><code class="language-bash">ls -la</code></pre>');
+  assert.equal(renderAgentHtml('Run:\n```bash'), 'Run:', 'only opened: nothing to show of it yet');
+  assert.equal(renderAgentHtml('```bash'), '```bash', 'a message is never left empty');
+});
+
 test('inline code → <code>', () => {
   assert.equal(renderAgentHtml('run `yarn test` now'), 'run <code>yarn test</code> now');
 });

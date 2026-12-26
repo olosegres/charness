@@ -8,6 +8,7 @@ import { keyToString } from '../sessionKey';
 import { checkIsShortStatedReset, classifyAgentApiError, usageLimitDefaultMs } from '../apiErrorRetry';
 import { checkIsInstalled, defaultOpenCodeUrl, installTool, checkIsOpenCodeServerRunning, ensureOpenCodeServer, getOpenCodeChildEnv, getOpenCodeServerAuthHeaders, getOpenCodeServerHealth, getToolCommand, getToolLaunch, onOpenCodeServerExit, readOpenCodeServerExposure, readOpenCodeServerLaunch, restartOpenCodeServer, type OpenCodeServerExposure } from '../installManager';
 import { createOpenCodeProfileServer } from './openCodeProfileServer';
+import { getCodeBlockState, getOpenCodeBlockField } from '../utils/codeBlocks';
 import { getOpenCodeProfileEnv, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import { checkIsValidProviderId, normalizeProviderId, parseOpenCodeProviderCatalog, type OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 import { resolveDataDir } from '../state';
@@ -5645,7 +5646,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const isContinuation = session.lastEmittedLength > 0;
     // `isFinal` rides only the idle-triggered flush so the bot can skip the
     // possibly-429-stretched debounce for the turn's last frame.
-    const meta: OutboundHints = { isContinuation, isFinal };
+    const meta: OutboundHints = { isContinuation, isFinal, ...getOpenCodeBlockField(getCodeBlockState(session.currentResponseText.slice(0, session.lastEmittedLength))) };
     if (session.isResponseCompactionSummary && session.responseMessageId !== null) {
       meta.isCompactionSummary = true;
       meta.compactionSummaryMessageId = session.responseMessageId;

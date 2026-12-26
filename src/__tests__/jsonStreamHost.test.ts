@@ -21,6 +21,7 @@
 
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { outsideCodeBlocks } from '../utils/codeBlocks';
 import { execFileSync, spawn, type ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -503,13 +504,13 @@ describe('resolveAdoptedTail — where an adopt resumes, and the background task
   it('a trusted record (same session) restores its offset AND its background-task list', () => {
     assert.deepEqual(
       resolveAdoptedTail({ sessionId: 'sess-1', offsetBytes: 120, backgroundTaskIds: ['b1', 'a2'] }, 'sess-1', 500),
-      { startOffset: 120, backgroundTasks: [{ taskId: 'b1', description: '' }, { taskId: 'a2', description: '' }], isTurnInFlight: false, outstandingToolUseIds: [], claudeCodeVersion: null, reportedModel: null, notificationTurnPendingSinceMs: null, lastTurnEndedAtMs: null, scheduledJobs: [], isConfigDirSwitchPending: false, isAnswerEmittedInTurn: false },
+      { startOffset: 120, backgroundTasks: [{ taskId: 'b1', description: '' }, { taskId: 'a2', description: '' }], isTurnInFlight: false, outstandingToolUseIds: [], claudeCodeVersion: null, reportedModel: null, notificationTurnPendingSinceMs: null, lastTurnEndedAtMs: null, scheduledJobs: [], isConfigDirSwitchPending: false, isAnswerEmittedInTurn: false, answerCodeBlock: outsideCodeBlocks },
     );
   });
 
   it('a record of another session (or none) seeds to EOF with no tasks — no backlog flood, no inherited list', () => {
-    assert.deepEqual(resolveAdoptedTail({ sessionId: 'other', offsetBytes: 120, backgroundTaskIds: ['b1'] }, 'sess-1', 500), { startOffset: 500, backgroundTasks: [], isTurnInFlight: false, outstandingToolUseIds: [], claudeCodeVersion: null, reportedModel: null, notificationTurnPendingSinceMs: null, lastTurnEndedAtMs: null, scheduledJobs: [], isConfigDirSwitchPending: false, isAnswerEmittedInTurn: false });
-    assert.deepEqual(resolveAdoptedTail(null, 'sess-1', 500), { startOffset: 500, backgroundTasks: [], isTurnInFlight: false, outstandingToolUseIds: [], claudeCodeVersion: null, reportedModel: null, notificationTurnPendingSinceMs: null, lastTurnEndedAtMs: null, scheduledJobs: [], isConfigDirSwitchPending: false, isAnswerEmittedInTurn: false });
+    assert.deepEqual(resolveAdoptedTail({ sessionId: 'other', offsetBytes: 120, backgroundTaskIds: ['b1'] }, 'sess-1', 500), { startOffset: 500, backgroundTasks: [], isTurnInFlight: false, outstandingToolUseIds: [], claudeCodeVersion: null, reportedModel: null, notificationTurnPendingSinceMs: null, lastTurnEndedAtMs: null, scheduledJobs: [], isConfigDirSwitchPending: false, isAnswerEmittedInTurn: false, answerCodeBlock: outsideCodeBlocks });
+    assert.deepEqual(resolveAdoptedTail(null, 'sess-1', 500), { startOffset: 500, backgroundTasks: [], isTurnInFlight: false, outstandingToolUseIds: [], claudeCodeVersion: null, reportedModel: null, notificationTurnPendingSinceMs: null, lastTurnEndedAtMs: null, scheduledJobs: [], isConfigDirSwitchPending: false, isAnswerEmittedInTurn: false, answerCodeBlock: outsideCodeBlocks });
   });
 
   it('restores the CLI version of a trusted record (the auto-stop gate, L-D10); a foreign or older record has none', () => {
@@ -542,8 +543,14 @@ describe('resolveAdoptedTail — where an adopt resumes, and the background task
     assert.equal(resolve({ sessionId: 'other', offsetBytes: 1, isTurnInFlight: true, isAnswerEmittedInTurn: true }), false, 'a foreign record implies nothing');
   });
 
+  it('restores the code block the answer goes on in from a trusted record; a foreign record or one without it stands outside of any', () => {
+    const openCodeBlock = { isInBlock: true, lineInProgress: '' };
+    assert.deepEqual(resolveAdoptedTail({ sessionId: 'sess-1', offsetBytes: 1, openCodeBlock }, 'sess-1', 5).answerCodeBlock, openCodeBlock);
+    assert.deepEqual(resolveAdoptedTail({ sessionId: 'other', offsetBytes: 1, openCodeBlock }, 'sess-1', 5).answerCodeBlock, outsideCodeBlocks);
+  });
+
   it('clamps the offset to the file size; a record written before the list was tracked reads as no tasks', () => {
-    assert.deepEqual(resolveAdoptedTail({ sessionId: 'sess-1', offsetBytes: 900 }, 'sess-1', 500), { startOffset: 500, backgroundTasks: [], isTurnInFlight: false, outstandingToolUseIds: [], claudeCodeVersion: null, reportedModel: null, notificationTurnPendingSinceMs: null, lastTurnEndedAtMs: null, scheduledJobs: [], isConfigDirSwitchPending: false, isAnswerEmittedInTurn: false });
+    assert.deepEqual(resolveAdoptedTail({ sessionId: 'sess-1', offsetBytes: 900 }, 'sess-1', 500), { startOffset: 500, backgroundTasks: [], isTurnInFlight: false, outstandingToolUseIds: [], claudeCodeVersion: null, reportedModel: null, notificationTurnPendingSinceMs: null, lastTurnEndedAtMs: null, scheduledJobs: [], isConfigDirSwitchPending: false, isAnswerEmittedInTurn: false, answerCodeBlock: outsideCodeBlocks });
   });
 });
 

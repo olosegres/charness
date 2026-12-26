@@ -173,6 +173,13 @@ test('splitMessage: render-aware split of a long fenced block stays valid and un
   }
 });
 
+test('a block cut right before its closing fence: no message of its own for that fence, and none that opens an empty block', () => {
+  const code = `\`\`\`js\n${'x'.repeat(194)}`;
+  assert.deepEqual(splitMessage(`${code}\n\`\`\``, 200), [`${code}\n\`\`\``]);
+  const wordsAfter = 'After it.'.repeat(10);
+  assert.deepEqual(splitMessage(`${code}\n\`\`\`\n\n${wordsAfter}`, 200), [`${code}\n\`\`\``, wordsAfter]);
+});
+
 test('getOpenFenceLine: the line that opened the block a text ends inside of', () => {
   assert.equal(getOpenFenceLine('The code:\n```js\nconst first = 1;\n'), '```js');
   assert.equal(getOpenFenceLine('```\na\n```\nand\n  ```diff\n+b'), '```diff');

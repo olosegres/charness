@@ -163,12 +163,13 @@ describe('claude-json-stream flushPendingOutput', () => {
       assert.deepEqual(outputs, [{ text: 'Before.', meta: {} }, { text: 'After.', meta: { startsNewMessage: true } }]);
     });
 
-    it('a blank text after the call does not use the mark up: the bot drops a blank output, so the words after it carry it', () => {
+    it('a blank text after the call is no output of its own and does not use the mark up: it waits for the words after it, which carry it', () => {
       const { adapter, session, outputs } = createAdapterWithSession(dir);
       streamLines(adapter, session, toolUseLine('Read', 'toolu_1'), toolResultLine('toolu_1'), buildTextDeltaLine('\n\n'));
+      assert.deepEqual(outputs, []);
       streamLines(adapter, session, buildTextDeltaLine('After.'));
 
-      assert.deepEqual(outputs.at(-1), { text: 'After.', meta: { startsNewMessage: true } });
+      assert.deepEqual(outputs, [{ text: '\n\nAfter.', meta: { startsNewMessage: true } }]);
     });
 
     it('a text in two parts with no call in between, and a text around a sub-agent\'s own call: no mark', () => {

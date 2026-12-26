@@ -50,6 +50,7 @@ import type { AgentAdapter, AgentSession, DisplayVerbosityMode, JsonStreamTailOf
 import { checkIsMidTurnAnswerWatched, midTurnAnswerReminderPrompt } from './utils/midTurnAnswerWatch';
 import type { PlatformId, SessionKey } from './sessionKey';
 import { createOutputTransport } from './connectors/telegram/output/createOutputTransport';
+import { withShownAnswers } from './connectors/telegram/output/withShownAnswers';
 import { keyToString, keyFromString, tryKeyFromString } from './sessionKey';
 import {
   checkIsTelegramKey,
@@ -308,7 +309,7 @@ import { renderAgentEmphasisHtml, renderAgentFrame, renderAgentHtml, type AgentF
 import { getOpenFenceLine, splitMessage, MAX_MESSAGE_LEN } from './connectors/telegram/messageSplit';
 import { buildFoldedMessage } from './connectors/telegram/foldedMessage';
 import { unpinMessagesReportingRetryable } from './connectors/telegram/unpinMessages';
-import { addPendingOutput, checkHasPendingOutput, getGroupDeltaContinuation, getNewestPendingSeq, getOutputFlushPlan, getOutputJoint } from './connectors/telegram/outputFlushPlan';
+import { addPendingOutput, checkHasPendingOutput, getNewestPendingSeq, getOutputFlushPlan } from './connectors/telegram/outputFlushPlan';
 import { countLandedText, createShownAnswers, type LandedText } from './utils/shownAnswers';
 import { loadShownAnswer, saveShownAnswer, type BotVersions } from './utils/shownAnswerMarks';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
@@ -333,6 +334,7 @@ import {
 } from './outputTrace';
 import { installLinkPreviewSuppression } from './utils/linkPreviewSuppression';
 import { pruneExpiredBuckets, retentionMs as logBucketRetentionMs } from './utils/rotatingLogFile';
+import { getCodeBlockState, openCodeBlockAgain } from './utils/codeBlocks';
 import { consoleFileBase, consoleFileExt } from './utils/consoleFileTap';
 import { clearStatusCoalescer } from './utils/clearStatusCoalescer';
 import { createGroupOutputBacklog, drainGroupOutput, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputBacklog, type GroupOutputDrainDeps, type GroupOutputSendResult } from './utils/groupOutputBacklog';
@@ -2274,8 +2276,16 @@ function resumeShownText(key: SessionKey, rest: string, textShownBefore: string)
     return rest;
   }
   markNeedsNewMessage(key);
-  const openFenceLine = getOpenFenceLine(textShownBefore);
-  return openFenceLine === null ? rest : `${openFenceLine}\n${rest.replace(/^\n/, '')}`;
+  return openCodeBlockAgain(rest, getCodeBlockState(textShownBefore), getOpenFenceLine(textShownBefore) ?? undefined);
+}
+
+/** @description Whether an agent text that goes on has a message to go on in: one in the topic, one on its way there, or a private chat's draft. */
+function checkIsOutputMessageOpen(key: SessionKey): boolean {
+  const { needsNewMessage, lastMessageId } = getThreadMessageState(key);
+  if (needsNewMessage) return false;
+  if (checkIsDmKey(key)) return getOutputTransport().checkIsStreaming(key);
+  const q = outputQueues.get(keyToString(key));
+  return lastMessageId !== null || (q !== undefined && (q.isDraining || checkHasPendingOutput(q)));
 }
 
 /**
@@ -21423,15 +21433,7 @@ export async function startBot(): Promise<void> {
     maxMessageLength: MAX_MESSAGE_LEN,
     finalizeGroupOutput,
   });
-  registerOutputTransport({
-    ...transport,
-    deliverOutput(key, output, meta) {
-      const startsNewParagraph = meta?.startsNewParagraph === true;
-      const isContinuation = getGroupDeltaContinuation(meta?.isContinuation === true, checkAdapterOutputsDeltas(key), startsNewParagraph);
-      shownAnswers.noteQueued(key, output, meta?.position, getOutputJoint(isContinuation, startsNewParagraph));
-      transport.deliverOutput(key, output, meta);
-    },
-  });
+  registerOutputTransport(withShownAnswers(transport, { shownAnswers, checkOutputsDeltas: checkAdapterOutputsDeltas, checkIsMessageOpen: checkIsOutputMessageOpen }));
 
   // 3. Connect to Telegram and register commands menu before starting local
   // daemons. If getMe fails, we should not leave an orphan opencode server.

@@ -19,6 +19,7 @@
 import * as path from 'node:path';
 import type { OutboundHints } from '../platform/outbound';
 import type { DisplayVerbosityMode, ThinkingEvent, ToolResultEvent } from '../types';
+import { getCodeBlockState, getOpenCodeBlockField } from '../utils/codeBlocks';
 import { checkIsAnswerTool } from '../utils/midTurnAnswerWatch';
 import { getOpenCodeErrorMessage, redactOpenCodeCredentials } from '../utils/openCodeErrorText';
 import { buildOpenCodeToolStatusText, reasoningLiveEmitMs, sseOutputBatchMs, statusDebounceMs } from '../utils/openCodeRenderRules';
@@ -500,7 +501,9 @@ export class OpenCodeV2TurnRenderer {
     buffer.timer = null;
     const tail = buffer.text.slice(buffer.sentLength);
     if (!tail.trim()) return;
-    const meta: OutboundHints = isChild ? { isSubagent: true } : { ...buffer.hints, isContinuation: buffer.sentLength > 0, isFinal };
+    const meta: OutboundHints = isChild ? { isSubagent: true } : {
+      ...buffer.hints, isContinuation: buffer.sentLength > 0, isFinal, ...getOpenCodeBlockField(getCodeBlockState(buffer.text.slice(0, buffer.sentLength))),
+    };
     if (buffer.end) meta.position = this.getPosition(buffer.messageId, buffer.end);
     buffer.sentLength = buffer.text.length;
     this.options.emitOutput(tail, meta);

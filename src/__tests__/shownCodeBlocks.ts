@@ -38,6 +38,29 @@ export function readShownLines(messages: readonly string[]): string[] {
   return shown;
 }
 
+/**
+ * @description Read `messages` as {@link readShownLines} does, wherever they are cut: the words that follow each other in or outside of code,
+ * without white space, code marked `code: `. A block with nothing in it is `empty block`.
+ */
+export function readShownWords(messages: readonly string[]): string[] {
+  const shown: string[] = [];
+  for (const message of messages) {
+    renderAgentHtml(message).split(renderedBlockRe).forEach((part, index) => {
+      const isCode = index % 2 === 1;
+      const words = part.replace(/\s+/g, '');
+      if (words === '') {
+        if (isCode) shown.push('empty block');
+        return;
+      }
+      const mark = isCode ? 'code: ' : '';
+      const last = shown.at(-1);
+      if (last !== undefined && last.startsWith('code: ') === isCode) shown[shown.length - 1] = `${last}${words}`;
+      else shown.push(`${mark}${words}`);
+    });
+  }
+  return shown;
+}
+
 /** @description How many code blocks `messages` show; one that is cut counts once per message. */
 export function countShownBlocks(messages: readonly string[]): number {
   return messages.reduce((count, message) => count + (renderAgentHtml(message).split(renderedBlockRe).length - 1) / 2, 0);

@@ -2,11 +2,13 @@
  * @description Split agent output into Telegram-sized chunks, keeping
  * ```` ``` ```` code fences valid across chunk boundaries.
  *
- * Pure + dependency-free so it stays unit-testable without booting Telegraf
+ * Pure, with one pure helper, so it stays unit-testable without booting Telegraf
  * (importing `bot.ts` constructs a `Telegraf` instance at module load, which
  * needs a real token). Both the durable-output and status paths in `bot.ts`
  * route through {@link splitMessage}.
  */
+
+import { checkIsInCodeBlock, getCodeBlockState, openCodeBlockAgain, outsideCodeBlocks, type CodeBlockState } from '../../utils/codeBlocks';
 
 /** Telegram caps a message at 4096 chars; we leave headroom for markdown noise. */
 export const MAX_MESSAGE_LEN = 4000;
@@ -39,36 +41,43 @@ export const RENDERED_CHUNK_CAP = TELEGRAM_HARD_LIMIT - RENDERED_REBALANCE_MARGI
  */
 export const MIN_RENDER_AWARE_CHUNK_LEN = 1;
 
+const addedFenceClose = '\n```';
+
+/** Behind a cut: the line break it was made at is gone. */
+const insideCodeBlock: CodeBlockState = { isInBlock: true, lineInProgress: '' };
+
 /**
  * @description Re-balance ```` ``` ```` fences across chunk boundaries. A tool
  * diff / output (fenced by the Claude adapter) can exceed the chunk size; cut
  * mid-fence, the first chunk has an unclosed fence and the next an orphan
  * closer, so `renderAgentHtml` renders literal ```` ``` ```` instead of a
  * `<pre>`. Closing an open fence at the cut and reopening it at the start of
- * the next chunk keeps every chunk independently valid. No-op for text with
- * balanced (or no) fences. Counts only line-start fences (block fences).
+ * the next chunk keeps every chunk independently valid. A block cut right
+ * before its closing fence is not reopened to stay empty (`codeBlocks.ts`).
+ * No-op for text with balanced (or no) fences. Counts only line-start fences
+ * (block fences).
  */
 export function rebalanceFences(chunks: string[]): string[] {
-  let carryOpen = false;
-  return chunks.map(chunk => {
-    let text = carryOpen ? '```\n' + chunk : chunk;
-    const fenceCount = (text.match(/^\s*```/gm) ?? []).length;
-    const endsOpen = fenceCount % 2 === 1;
-    if (endsOpen) text = text + '\n```';
-    carryOpen = endsOpen;
-    return text;
-  });
+  let isInBlock = false;
+  const balanced: string[] = [];
+  for (const chunk of chunks) {
+    const before = isInBlock ? insideCodeBlock : outsideCodeBlocks;
+    const text = isInBlock ? openCodeBlockAgain(chunk, before) : chunk;
+    isInBlock = checkIsInCodeBlock(getCodeBlockState(chunk, before));
+    // Nothing is left of a chunk that only closed the block: the chunk before is closed already.
+    if (text !== '') balanced.push(isInBlock ? `${text}${addedFenceClose}` : text);
+  }
+  return balanced;
 }
 
-const blockFenceLineRe = /^\s*```[^\n`]*/gm;
+/** The same lines as `codeBlocks.ts` takes for a fence. */
+const blockFenceLineRe = /^[^\S\n]*`{3,}[^`\n]*$/gm;
 
 /** @description The line that opened the code block `text` ends inside of (`` ```js ``), `null` when it ends outside of one. */
 export function getOpenFenceLine(text: string): string | null {
   const fences = text.match(blockFenceLineRe) ?? [];
   return fences.length % 2 === 1 ? fences[fences.length - 1].trim() : null;
 }
-
-const addedFenceClose = '\n```';
 
 /**
  * @description The last of the `chunks` the whole of `sourceText` was cut into, without the fence {@link rebalanceFences} closed it with. The

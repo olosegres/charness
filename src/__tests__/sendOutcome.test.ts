@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { addPendingOutput, getOutputFlushPlan } from '../connectors/telegram/outputFlushPlan';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type OutputMessageCursor, type ThreadEditOutcome, type ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
 import { createGroupOutputBacklog, landGroupOutput, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
+import type { LandedText } from '../utils/shownAnswers';
 import { countShownBlocks, createCodeLines, readShownLines } from './shownCodeBlocks';
 
 /** Ports that answer each call with the next scripted outcome and record it, in order. */
@@ -131,15 +132,15 @@ describe('sendOutputChunks', () => {
     assert.deepEqual(cursor, { lastMessageId: null, lastMessageText: null });
   });
 
-  it('a chunk that FAILED stops the run: it and the rest are the remainder, retryable as the failure says', async () => {
+  it('a chunk that FAILED stops the run: it and the rest, as the agent wrote them, are the remainder, retryable as the failure says', async () => {
     const cursor: OutputMessageCursor = { lastMessageId: null, lastMessageText: null };
     const retryable = createPorts([], [{ kind: 'sent', messageId: 1 }, { kind: 'failed', isRetryable: true }]);
 
-    assert.deepEqual(await sendOutputChunks(['a', 'b', 'c'], false, cursor, retryable.ports), { unsentRemainder: 'b\n\nc', isRetryable: true });
+    assert.deepEqual(await sendOutputChunks(['a', 'b', 'c'], false, cursor, { ...retryable.ports, newText: 'a\nb\nc' }), { unsentRemainder: 'b\nc', isRetryable: true });
     assert.deepEqual(retryable.calls, ['send: a', 'send: b'], 'c is not tried after b failed');
 
     const refused = createPorts([], [{ kind: 'failed', isRetryable: false }]);
-    assert.deepEqual(await sendOutputChunks(['x'], false, { lastMessageId: null, lastMessageText: null }, refused.ports), { unsentRemainder: 'x', isRetryable: false });
+    assert.deepEqual(await sendOutputChunks(['x'], false, { lastMessageId: null, lastMessageText: null }, { ...refused.ports, newText: 'x' }), { unsentRemainder: 'x', isRetryable: false });
   });
 });
 
@@ -151,6 +152,16 @@ describe('sendOutputChunks: what it tells of the text that landed', () => {
     await sendOutputChunks(['abc', '```\nde\n```'], true, cursor, { ...ports, onLanded: ({ letterCount }) => landed.push(letterCount), newText: 'c\n```\nde' });
     assert.deepEqual(landed, [1, 2]);
     assert.equal(cursor.lastMessageText, '```\nde');
+  });
+
+  it('a fence the split added is not told as the text\'s own: its own is still to come', async () => {
+    const endingTickCounts: number[] = [];
+    const { ports } = createPorts([], []);
+    const onLanded = ({ endingTickCount }: LandedText): void => { endingTickCounts.push(endingTickCount); };
+    const chunks = ['```\nabc\n```', '```\nde\n```'];
+    await sendOutputChunks(chunks, false, { lastMessageId: null, lastMessageText: null }, { ...ports, onLanded, newText: '```\nabc\nde' });
+    await sendOutputChunks(chunks, false, { lastMessageId: null, lastMessageText: null }, { ...ports, onLanded, newText: '```\nabc\nde\n```' });
+    assert.deepEqual([endingTickCounts[1], endingTickCounts[3]], [0, 3], 'the last message of a block still open, then of one that has ended');
   });
 
   it('an edit the message could not take: its text is sent, and only the new words count', async () => {

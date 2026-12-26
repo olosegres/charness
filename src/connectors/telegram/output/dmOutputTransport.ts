@@ -7,6 +7,7 @@ import {
   getTelegramThreadId,
 } from '../sessionKeyCodec';
 import { nextDraftId } from '../../../utils/draftId';
+import { getLastChunkWithoutAddedFence } from '../messageSplit';
 import { appendPendingOutput } from '../outputFlushPlan';
 import {
   getDraftPaceAction,
@@ -398,7 +399,8 @@ export function createDmOutputTransport(deps: DmOutputTransportDeps): OutputTran
     // re-spill the same leading chunk (duplicate send) or be wiped (lost text).
     // Same invariant as feedDraft: no draft-state mutation AFTER the await.
     const leadingChunks = chunks.slice(0, -1);
-    const remainder = chunks[chunks.length - 1];
+    // The text goes on inside its code block: behind a fence the cut added, the rest of the block would stand outside of it.
+    const remainder = getLastChunkWithoutAddedFence(chunks, draft.accumulatedText);
     startDraftTurn(key);
     appendToDraft(key, remainder, /* isContinuation */ true);
     await deps.sendAgentChunks(key, leadingChunks);

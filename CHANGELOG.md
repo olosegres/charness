@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**A code block no longer falls apart when it is shown in several messages.** When the bot restarted, Telegram asked it to slow down or you wrote something while the agent was in the middle of a block, the rest of the code came as plain text with loose backticks, and the words after it could turn into code instead. In a private chat the same happened to a block longer than one message. Now the block goes on as a block in the next message, on Claude and on OpenCode, and one that is still being written looks like a block from its first line.
+
 **The end of Claude's answer is no longer lost when the bot is killed.** When the bot crashed or was killed while Telegram was asking it to slow down, the parts of the answer that still waited were gone for good; a part you had already seen could also come a second time. Now they are kept from the moment the bot reads them and shown first after the restart, in order; only a message Telegram had not confirmed yet when the bot went down can come twice.
 
 **A very long Claude conversation again gets its reminder of what was said last after a bot restart.** Once a conversation's file had grown past half a gigabyte the bot could not read it at all: no reminder at any restart, no last messages when you resumed it, no summary for the agent that took over from it, and it was missing from `/sessions`. Now the bot reads only as much of the file as it needs, from its end, so all of these work at any size, and waking up a long conversation is quicker.

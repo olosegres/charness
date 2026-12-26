@@ -30,6 +30,9 @@
  *   → the same when the bot is killed, with no moment to save anything: the words that landed are not shown again, those behind them are
  *     not lost, also when the agent's process is gone with its log (per turn).
  *
+ *   → killed in the middle of a code block: the rest of it is a block of its own, the words after it stand outside
+ *     (every other place to cut it: `codeBlockStaysOne.test.ts`).
+ *
  *   → in the operator's private chat, texts a bot left to the next one, which is killed before it could send them: the bot after it shows
  *     them, the one longer than a message whole before the next.
  *
@@ -70,6 +73,7 @@ import {
 import { getAllAgentTurns, getStatePath, readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { backdateTranscriptApiError, formatUtcResetClock } from './e2e/limitFlowKit';
 import { getShownAnswerPath, readKeptTexts } from './e2e/shownAnswerFile';
+import { renderAgentHtml } from '../connectors/telegram/renderAgentHtml';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { keyToString } from '../sessionKey';
 import { buildJsonStreamTmuxSessionName, getJsonStreamSessionPaths, resolveJsonStreamSessionDir } from '../utils/jsonStreamHost';
@@ -413,6 +417,23 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
       await driver.waitForMessage('the next answer', (message) => message.text.includes(nextAnswer));
     }
     assert.deepEqual(cases.map(listShown), cases.map(({ label, texts }) => [...texts, `${label} next answer.`]));
+  });
+
+  it('the bot is killed in the middle of a code block Telegram takes no more of (429): the rest of it is a block of its own, and the words after it stand outside', async () => {
+    const driver = new TopicDriver(fakeTelegram, getCharness, killedThreadId, agentStartTimeoutMs);
+    const pieces = ['BLOCK-1:\n```js\nconst first = 1;', '\nconst second = 2;\n```\n\nBLOCK-1 ends.'];
+    const checkIsSecondPiece = (payload: Record<string, unknown>): boolean => String(payload.text).includes('const second');
+    fakeTelegram.tooManyRequests = { retryAfterSec: 0.3, isMatch: checkIsSecondPiece };
+    const askedMessageId = fakeTelegram.pushOperatorMessage(killedThreadId, `go on ${getFakeTurnStepsToken([{ text: pieces[0] }, { pauseMs: 6_000 }, { text: pieces[1] }])}`);
+    const listAnswer = (): string[] => driver.listMessages().filter(({ message_id: messageId, text }) => messageId > askedMessageId && /BLOCK-1|const /.test(text)).map(({ text }) => text);
+    await getCharness().waitFor('the second piece refused', agentStartTimeoutMs, () => fakeTelegram.calls.some(({ payload }) => checkIsSecondPiece(payload)));
+    await waitForLogSavedAsHandled(killedTopicSpec);
+    await getCharness().kill();
+    assert.deepEqual(listAnswer(), [renderAgentHtml(pieces[0])], 'the first piece had landed');
+    fakeTelegram.tooManyRequests = null;
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    await driver.waitForMessage('the rest of the answer', (message) => message.text.includes('BLOCK-1 ends.'));
+    assert.deepEqual(listAnswer(), [renderAgentHtml(pieces[0]), renderAgentHtml('```\nconst second = 2;\n```\n\nBLOCK-1 ends.')]);
   });
 
   it('in a private chat, texts left to a bot that is killed before it could send them: the next one shows them, each whole before the next', async () => {

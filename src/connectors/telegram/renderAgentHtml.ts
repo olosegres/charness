@@ -14,6 +14,7 @@
  * Both adapters (Claude + OpenCode) share this single render path.
  */
 
+import { closeCodeBlock } from '../../utils/codeBlocks';
 import { renderMarkdownTables } from '../../utils/markdownTableRender';
 import { renderAsteriskEmphasis } from './renderAsteriskEmphasis';
 
@@ -102,8 +103,11 @@ export function renderAgentHtml(text: string): string {
   const stash = createCodeStash();
 
   // 0. Drop control chars up front so the placeholder sentinel we add in
-  //    `stash` is the only `\x00` left to restore in step 5.
-  const source = stripControlChars(text);
+  //    `stash` is the only `\x00` left to restore in step 5. A code block whose
+  //    end is not here (still being written, or cut) is shown as one all the same.
+  const cleanText = stripControlChars(text);
+  const closedText = closeCodeBlock(cleanText);
+  const source = closedText.trim() === '' ? cleanText : closedText;
 
   // 0.5. Rewrite raw GFM markdown tables (mostly from OpenCode) into a readable
   //    form: narrow tables become a ```-fenced box (→ <pre> below), wide ones

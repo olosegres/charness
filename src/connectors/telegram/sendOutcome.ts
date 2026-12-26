@@ -1,10 +1,9 @@
 import type { GroupOutputSendResult } from '../../utils/groupOutputBacklog';
 import type { ThreadMessageEdit } from './commands/botCore';
 import type { MessageChunkSendOutcome } from '../../utils/messageSendService';
-import { getUnsentRemainder } from './outputFlushPlan';
 import { missingFailureReason } from './telegramFailureRetry';
 import { getLastChunkWithoutAddedFence } from './messageSplit';
-import { countLandedText, countLetters, type LandedText } from '../../utils/shownAnswers';
+import { countLandedText, countLetters, getTextBehindLanded, type LandedText } from '../../utils/shownAnswers';
 
 /**
  * @description How a send to a topic ended: `sent` with the message id (`isReplyLost`, set only when true: asked to be a reply, it
@@ -70,7 +69,8 @@ export interface OutputChunkPorts {
   sendChunk: (chunk: string) => Promise<ThreadSendOutcome>;
   /** New text of the flush is in the topic (or may be), and `cursor` stands on its message: told after every message, a crash may follow. */
   onLanded?: (landed: LandedText) => void;
-  /** The new text of the flush: the chunks were cut from it, behind what the message showed already when the first one is an edit. */
+  /** The new text of the flush: the chunks were cut from it, behind what the message showed already when the first one is an edit. What
+   *  could not be sent is told from it. */
   newText: string;
 }
 
@@ -78,8 +78,8 @@ export interface OutputChunkPorts {
  * @description Land the chunks of one output flush (`getOutputFlushPlan`), in order, updating `cursor`. When `isFirstChunkAnEdit`
  * the first chunk grows the last message in place; an edit that failed sends every chunk fresh instead (the message was deleted,
  * say), but an edit whose outcome is UNKNOWN counts as made — sent fresh, the text could appear twice. A chunk that FAILS stops
- * the run (the cooldown would drop the rest too) and the rest is the remainder, with whether trying it again may help (the
- * backlog puts it back, or drops it when Telegram refused it for good). A chunk whose outcome is UNKNOWN counts as sent
+ * the run (the cooldown would drop the rest too) and the rest is the remainder, a code block it was cut in opened again, with whether
+ * trying it again may help (the backlog puts it back, or drops it when Telegram refused it for good). A chunk whose outcome is UNKNOWN counts as sent
  * and is never sent again; the next text opens a message of its own, since the message it would continue is not known.
  */
 export async function sendOutputChunks(
@@ -91,12 +91,15 @@ export async function sendOutputChunks(
   let startIndex = 0;
   // An edit's text begins with what the message showed already.
   const shownText = isFirstChunkAnEdit ? (cursor.lastMessageText ?? '') : '';
+  const wholeText = shownText + ports.newText;
   let shownLetterCount = countLetters(shownText);
   const getCursorText = (index: number): string =>
-    index === chunks.length - 1 ? getLastChunkWithoutAddedFence(chunks, shownText + ports.newText) : chunks[index];
-  const reportLanded = (chunk: string): void => {
-    const landed = countLandedText(chunk, shownLetterCount);
-    shownLetterCount = Math.max(0, shownLetterCount - countLetters(chunk));
+    index === chunks.length - 1 ? getLastChunkWithoutAddedFence(chunks, wholeText) : chunks[index];
+  const reportLanded = (index: number): void => {
+    // The fence added to the last chunk is not the text's own: its own may still come.
+    const text = getCursorText(index);
+    const landed = countLandedText(text, shownLetterCount);
+    shownLetterCount = Math.max(0, shownLetterCount - countLetters(text));
     ports.onLanded?.(landed);
   };
   if (isFirstChunkAnEdit && cursor.lastMessageId !== null) {
@@ -104,14 +107,14 @@ export async function sendOutputChunks(
     if (editOutcome === 'edited' || editOutcome === 'unknown') {
       cursor.lastMessageText = getCursorText(0);
       startIndex = 1;
-      reportLanded(chunks[0]);
+      reportLanded(0);
     }
   }
   for (let index = startIndex; index < chunks.length; index++) {
     const outcome = await ports.sendChunk(chunks[index]);
     if (outcome.kind === 'failed') {
-      const unsentRemainder = getUnsentRemainder(chunks, index);
-      return unsentRemainder === null ? { unsentRemainder: null } : { unsentRemainder, isRetryable: outcome.isRetryable };
+      // Cut from the agent's own text, not joined from the chunks: these carry the fences the split added.
+      return { unsentRemainder: getTextBehindLanded(wholeText, chunks.slice(0, index)), isRetryable: outcome.isRetryable };
     }
     if (outcome.kind === 'sent') {
       cursor.lastMessageId = outcome.messageId;
@@ -120,7 +123,7 @@ export async function sendOutputChunks(
       cursor.lastMessageId = null;
       cursor.lastMessageText = null;
     }
-    reportLanded(chunks[index]);
+    reportLanded(index);
   }
   return { unsentRemainder: null };
 }

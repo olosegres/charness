@@ -9,6 +9,7 @@ import type { SessionKey } from './sessionKey';
 import type { OutboundHints } from './platform/outbound';
 import type { FormField, FormProgress, FormValue } from './utils/openCodeFormFlow';
 import type { FallbackChainEntry } from './utils/fallbackChain';
+import type { CodeBlockState } from './utils/codeBlocks';
 import type { ClaudeBackgroundTask } from './utils/claudeStreamJson';
 import type { ScheduledJob } from './utils/claudeScheduledJobs';
 import type { LostWork } from './utils/lostWork';
@@ -81,6 +82,8 @@ export type SeenWatermarkWriter = (key: SessionKey, watermark: SeenWatermark) =>
 export interface JsonStreamTailOffset {
   sessionId: string;
   offsetBytes: number;
+  /** The answer goes on behind `offsetBytes` inside of a code block opened before it. Absent outside of one. */
+  openCodeBlock?: CodeBlockState;
   /**
    * The CLI's background-task list as of `offsetBytes` (`task_id`s of the last
    * `background_tasks_changed` frame before it). Frames before the offset are

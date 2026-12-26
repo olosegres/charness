@@ -17,6 +17,7 @@ import * as path from 'node:path';
 import { type StreamSession } from '../adapters/claudeJsonStreamAdapter';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { ClaudeStreamLineReader } from '../utils/claudeStreamJson';
+import { outsideCodeBlocks } from '../utils/codeBlocks';
 import { createStdoutTailState, getJsonStreamSessionPaths } from '../utils/jsonStreamHost';
 import { createIdleMidTurnAnswerWatch } from '../utils/midTurnAnswerWatch';
 
@@ -67,6 +68,7 @@ export function createStreamSessionFixture(overrides: Partial<StreamSession> = {
     emittedLength: 0,
     isAnswerCursorUnknown: false,
     isAnswerEmittedInTurn: false,
+    answerCodeBlock: outsideCodeBlocks,
     isNewMessageDue: false,
     hasAgentOutputInTurn: false,
     midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),

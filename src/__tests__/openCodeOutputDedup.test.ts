@@ -26,6 +26,7 @@ import { describe, it, mock, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
 import { type OutboundHints } from '../platform/outbound';
+import { openCodeBlockAgain, outsideCodeBlocks } from '../utils/codeBlocks';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { createOpenCodeSessionFixture, getOpenCodeSession } from './openCodeSessionFixture';
@@ -163,6 +164,18 @@ describe('OpenCode output dedup (B4)', () => {
     assert.equal(outputs.join(''), 'First paragraph. Second paragraph.');
     assert.equal(outputs.filter(chunk => chunk.includes('First paragraph')).length, 1);
     assert.equal(outputs.filter(chunk => chunk.includes('Second paragraph')).length, 1);
+  });
+
+  it('a piece that goes on inside of a code block says so, for the message it may have to open; one behind the block does not', () => {
+    const { adapter, outputs, metas } = createAdapterWithSession();
+    for (const piece of ['Run:\n```bash\nls', '\npwd\n```', '\n\nDone.']) {
+      feedTextDelta(adapter, piece);
+      mock.timers.tick(sseOutputBatchMs + 1);
+    }
+    assert.equal(outputs.length, 3);
+    assert.deepEqual(metas.map((meta) => meta?.openCodeBlock?.isInBlock), [undefined, true, true]);
+    assert.equal(openCodeBlockAgain(outputs[1], metas[1]?.openCodeBlock ?? outsideCodeBlocks), '```\npwd\n```');
+    assert.equal(openCodeBlockAgain(outputs[2], metas[2]?.openCodeBlock ?? outsideCodeBlocks), 'Done.', 'the block has ended by its own fence');
   });
 
   it('debounce fires, NO more deltas, idle → NO second emit (the duplicate case)', () => {

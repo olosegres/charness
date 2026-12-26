@@ -55,6 +55,7 @@ import {
   type LaunchAutoCompactWindowSetting,
 } from '../utils/claudeAutoCompactWindow';
 import { resolveDataDir } from '../state';
+import { getCodeBlockState, getOpenCodeBlockField, outsideCodeBlocks, type CodeBlockState } from '../utils/codeBlocks';
 import { readLatestCompactSummaryFromTranscript } from '../utils/claudeCompactSummary';
 import { readNewClaudeCompactionSkillsGivenTwice } from '../utils/claudeSkillsGivenTwiceReader';
 import { getClaudeBinary } from '../utils/resolveBinary';
@@ -409,6 +410,8 @@ export interface StreamSession {
   isAnswerCursorUnknown: boolean;
   /** Answer text of the turn in progress has been emitted (so far); persisted with the tail offset for an adopt, cleared with the cursor. */
   isAnswerEmittedInTurn: boolean;
+  /** Where the answer text emitted so far ends, inside of a code block or not; persisted with the tail offset, cleared with the cursor and by a tool call. */
+  answerCodeBlock: CodeBlockState;
   /**
    * The agent called a tool since its last text: the next text is a message of its own (`OutboundHints.startsNewMessage`), whether or not
    * the bot got to show the call. In memory only: a restarted bot starts a new message anyway. Not cleared at a turn's end, where the bot
@@ -908,7 +911,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       // What the process reads is what its own `--settings` names: a launch file that could not be written leaves it unknown.
       launchAutoCompactWindow: getAutoCompactWindowOfSettingsArgument(settingsFlags[0] === claudeSettingsFlag ? settingsFlags[1] ?? null : null),
       currentResponseText: '', emittedLength: 0, isAnswerCursorUnknown: false, isAnswerEmittedInTurn: false, outputTimer: null,
-      isNewMessageDue: false, hasAgentOutputInTurn: false, midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
+      answerCodeBlock: outsideCodeBlocks, isNewMessageDue: false, hasAgentOutputInTurn: false, midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
       reasoningText: '', reasoningStartedAt: null, reasoningTimer: null, reasoningActive: false,
       toolNamesById: new Map(), questionToolUseIds: new Set(),
       runningSubagents: new Map(), childResponseText: '', childEmittedLength: 0, childOutputTimer: null,
@@ -1288,7 +1291,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       launchAutoCompactWindow: readWrapperScriptAutoCompactWindow(paths.wrapperFile),
       currentResponseText: '', emittedLength: 0, isAnswerCursorUnknown: adoptedTail.isAnswerEmittedInTurn, isAnswerEmittedInTurn: adoptedTail.isAnswerEmittedInTurn, outputTimer: null,
       // A turn adopted in flight: its earlier output and any message it took in are the old process's — nothing is watched.
-      isNewMessageDue: false, hasAgentOutputInTurn: false, midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
+      answerCodeBlock: adoptedTail.answerCodeBlock, isNewMessageDue: false, hasAgentOutputInTurn: false, midTurnAnswerWatch: createIdleMidTurnAnswerWatch(),
       reasoningText: '', reasoningStartedAt: null, reasoningTimer: null, reasoningActive: false,
       toolNamesById: new Map(), questionToolUseIds: new Set(),
       runningSubagents: new Map(), childResponseText: '', childEmittedLength: 0, childOutputTimer: null,
@@ -1815,6 +1818,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       // Fresh turn: reset the answer cursor + idle-watchdog clock, mark busy.
       session.currentResponseText = '';
       session.emittedLength = 0;
+      session.answerCodeBlock = outsideCodeBlocks;
       session.isBusy = true;
       session.lastStdoutActivityAt = Date.now();
       // Not counted as unconsumed input: a bot-issued `/compact` is a control
@@ -1897,6 +1901,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     session.emittedLength = 0;
     session.isAnswerCursorUnknown = false;
     session.isAnswerEmittedInTurn = false;
+    session.answerCodeBlock = outsideCodeBlocks;
   }
 
   sendSignal(key: SessionKey, _signal: string): void {
@@ -2430,13 +2435,16 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
 
   private emitAnswer(session: StreamSession, isFinal: boolean): void {
     if (session.outputTimer) { clearTimeout(session.outputTimer); session.outputTimer = null; }
-    const tail = session.currentResponseText.slice(session.emittedLength);
+    // White space alone waits for the words after it: the bot drops a blank text, and they would stand on the line before.
+    const tail = getUnemittedAnswerText(session);
     if (tail) {
       session.emittedLength = session.currentResponseText.length;
       session.isAnswerEmittedInTurn = true;
-      const meta: OutboundHints = { ...(isFinal ? { isFinal: true } : {}), ...(session.isNewMessageDue ? { startsNewMessage: true } : {}) };
-      // The bot drops a blank text: the words after it are the ones that start the message.
-      if (tail.trim()) session.isNewMessageDue = false;
+      const meta: OutboundHints = {
+        ...(isFinal ? { isFinal: true } : {}), ...(session.isNewMessageDue ? { startsNewMessage: true } : {}), ...getOpenCodeBlockField(session.answerCodeBlock),
+      };
+      session.answerCodeBlock = getCodeBlockState(tail, session.answerCodeBlock);
+      session.isNewMessageDue = false;
       // NO isContinuation: `outputsDeltas` adapters let the transports synthesise it.
       this.emit('output', session.key, tail, meta);
     }
@@ -2487,6 +2495,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // first, so it lands above the tool's status (the bot's `Answered via MCP.` filter reads the text after a status as a new start).
     this.flushAnswer(session, false);
     session.isNewMessageDue = true;
+    session.emittedLength = session.currentResponseText.length;
+    session.answerCodeBlock = outsideCodeBlocks;
     // Transient status only; the completed body arrives as a toolResult.
     this.emit('status', session.key, `🔧 ${action.tool}`);
   }
@@ -3334,6 +3344,7 @@ function buildTailRecord(session: StreamSession, offsetBytes: number): JsonStrea
     ...(session.isConfigDirSwitchPending ? { isConfigDirSwitchPending: true } : {}),
     // Only while a turn is in flight (an idle record stays as it was): written both ways, since an absent flag reads as "emitted".
     ...(session.isBusy ? { isAnswerEmittedInTurn: session.isAnswerEmittedInTurn } : {}),
+    ...getOpenCodeBlockField(getAnswerCodeBlock(session)),
   };
 }
 
@@ -3346,7 +3357,19 @@ function buildTailRecord(session: StreamSession, offsetBytes: number): JsonStrea
  * it at a reload seam costs nothing permanent.
  */
 function checkIsEmitCaughtUp(session: StreamSession): boolean {
-  return session.currentResponseText.length === session.emittedLength && !getUnemittedSubagentText(session);
+  return !getUnemittedAnswerText(session) && !getUnemittedSubagentText(session);
+}
+
+/** The answer's text still in its batch, less white space alone: that waits for the words after it, and nothing waits for it. */
+function getUnemittedAnswerText(session: StreamSession): string {
+  const text = session.currentResponseText.slice(session.emittedLength);
+  return text.trim() ? text : '';
+}
+
+/** Where the answer goes on behind the place read up to: white space that waits for its words lies before that place. */
+function getAnswerCodeBlock(session: StreamSession): CodeBlockState {
+  const [waitingWhiteSpace] = /^\s*/.exec(session.currentResponseText.slice(session.emittedLength)) ?? [''];
+  return getCodeBlockState(waitingWhiteSpace, session.answerCodeBlock);
 }
 
 /** The sub-agent's text still in its batch, less white space alone: that waits for the words after it, and nothing waits for it. */

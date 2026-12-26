@@ -18,10 +18,14 @@
  *   the waiting text and reads on behind it. Saved apart, a kill between the two told a text twice or never.
  * - Any other is saved from the moment the bot goes away.
  *
+ * A text it is left with is whole by itself: cut inside of a code block it begins with the block opened again, also when the block was
+ * opened in a text that landed long before, and a block it ends inside of is closed.
+ *
  * Pure apart from its ports; the file is `shownAnswerMarks.ts`.
  */
 
 import type { JsonStreamTailOffset } from '../types';
+import { closeCodeBlock, getCodeBlockState, openCodeBlockAgain, outsideCodeBlocks, type CodeBlockState } from './codeBlocks';
 
 /** @description A place in a conversation's history: behind the first `length` characters of a text part. */
 export interface AgentTextPosition {
@@ -61,14 +65,19 @@ export interface LandedText {
   endingTickCount: number;
 }
 
-interface QueuedText {
+/** A text and how much of it has been counted off. */
+interface CountedText {
   text: string;
-  /** How much of `text` has been counted off. */
   offset: number;
+}
+
+interface QueuedText extends CountedText {
   /** Where `text` ends; `null` for a text that is not in the history (an error line). */
   position: AgentTextPosition | null;
   /** What stands between it and the text queued before it; `null`: it opens a message of its own. */
   joint: string | null;
+  /** Where `text` begins, inside of a code block or not. */
+  codeBlockBefore: CodeBlockState;
   /** Saved until it lands, whether the bot goes away or not: the bot before left it, or the log is read on behind it. */
   isKept: boolean;
 }
@@ -83,6 +92,8 @@ interface TopicState<K> {
   /** The log is read up to `logTail`, past a text that is still held on its way here: saved once `heldText` is queued. */
   heldLogTail: { logTail: JsonStreamTailOffset; heldText: string } | null;
   queued: QueuedText[];
+  /** Where the text queued last ends, also once it has landed. */
+  codeBlock: CodeBlockState;
   /** The next text queued opens a message of its own. */
   isMessageClosed: boolean;
   /** The bot goes away and could not send a text of the topic: the mark stays before it, and the next bot tells it and all behind it. */
@@ -200,7 +211,7 @@ function getReachedPosition(queued: QueuedText): AgentTextPosition | null {
 }
 
 /** Move `queued` over up to `letterCount` letters; the letters left over. */
-function skipLetters(queued: QueuedText, letterCount: number): number {
+function skipLetters(queued: CountedText, letterCount: number): number {
   let left = letterCount;
   for (let index = queued.offset; index < queued.text.length && left > 0; index += 1) {
     if (checkIsLetter(queued.text[index])) left -= 1;
@@ -213,7 +224,7 @@ function skipLetters(queued: QueuedText, letterCount: number): number {
  * Move `queued` over what may follow the last letter: white space at its end, and backticks as far as the message ends with some — a
  * block closed there is not closed again. The backticks left over.
  */
-function skipEnding(queued: QueuedText, tickCount: number): number {
+function skipEnding(queued: CountedText, tickCount: number): number {
   let left = tickCount;
   let index = queued.offset;
   while (index < queued.text.length && (checkIsWhiteSpace(queued.text[index]) || (queued.text[index] === '`' && left > 0))) {
@@ -225,6 +236,14 @@ function skipEnding(queued: QueuedText, tickCount: number): number {
   }
   if (index === queued.text.length) queued.offset = index;
   return left;
+}
+
+/** @description What is left of `text` once `landedMessages`, cut from it, are in the topic: a text of its own, a code block it was cut in opened again. */
+export function getTextBehindLanded(text: string, landedMessages: readonly string[]): string {
+  const counted: CountedText = { text, offset: 0 };
+  skipLetters(counted, countLetters(landedMessages.join('')));
+  skipEnding(counted, countLandedText(landedMessages.at(-1) ?? '').endingTickCount);
+  return openCodeBlockAgain(text.slice(counted.offset), getCodeBlockState(text.slice(0, counted.offset)));
 }
 
 interface TakenText {
@@ -254,19 +273,20 @@ function takeLanded(queue: QueuedText[], landed: LandedText): TakenText {
   return { position, isOpenEnded: !isPassedOver };
 }
 
-/** The queued text that is in no history, as the messages it would have made. */
+/** The queued text that is in no history, as the messages it would have made, each whole by itself. */
 function getUnsentTexts(queue: readonly QueuedText[]): string[] {
-  const texts: string[] = [];
+  const messages: { text: string; codeBlockBefore: CodeBlockState }[] = [];
   let isPreviousUnsent = false;
-  for (const { text, offset, position, joint } of queue) {
-    const rest = text.slice(offset);
-    if (position === null) {
-      if (isPreviousUnsent && joint !== null) texts.push(`${texts.pop()}${joint}${rest}`);
-      else texts.push(rest);
-    }
+  for (const { text, offset, position, joint, codeBlockBefore } of queue) {
+    const messageGoingOn = isPreviousUnsent && joint !== null ? messages.at(-1) : undefined;
     isPreviousUnsent = position === null;
+    if (position !== null) continue;
+    if (messageGoingOn) messageGoingOn.text += `${joint}${text}`;
+    else messages.push({ text: text.slice(offset), codeBlockBefore: getCodeBlockState(text.slice(0, offset), codeBlockBefore) });
   }
-  return texts.filter((text) => text.trim() !== '');
+  return messages
+    .map(({ text, codeBlockBefore }) => closeCodeBlock(openCodeBlockAgain(text, codeBlockBefore)))
+    .filter((text) => text.trim() !== '');
 }
 
 export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers<K> {
@@ -280,7 +300,7 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
     const loaded = ports.load(key);
     const topic: TopicState<K> = {
       key, mark: loaded.mark, unsentTexts: loaded.unsentTexts, logTail: loaded.logTail, heldLogTail: null,
-      queued: [], isTellingUnsentTexts: false, isMessageClosed: false, isCutOff: false, saved: JSON.stringify(loaded),
+      queued: [], codeBlock: outsideCodeBlocks, isTellingUnsentTexts: false, isMessageClosed: false, isCutOff: false, saved: JSON.stringify(loaded),
     };
     topics.set(keyId, topic);
     return topic;
@@ -306,7 +326,9 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
   }
 
   function queue(topic: TopicState<K>, text: string, position: AgentTextPosition | null, joint: string | null): void {
-    topic.queued.push({ text, offset: 0, position, joint, isKept: topic.isTellingUnsentTexts });
+    const codeBlockBefore = joint === null ? outsideCodeBlocks : getCodeBlockState(joint, topic.codeBlock);
+    topic.codeBlock = getCodeBlockState(text, codeBlockBefore);
+    topic.queued.push({ text, offset: 0, position, joint, codeBlockBefore, isKept: topic.isTellingUnsentTexts });
     if (topic.queued.length > queuedTextsMax) topic.queued.shift();
   }
 
@@ -400,7 +422,7 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
     getLogTail: (key) => getTopic(key).logTail ?? null,
     forget: (key) => {
       const topic = getTopic(key);
-      Object.assign(topic, { mark: null, unsentTexts: [], logTail: undefined, heldLogTail: null, queued: [], isCutOff: false });
+      Object.assign(topic, { mark: null, unsentTexts: [], logTail: undefined, heldLogTail: null, queued: [], codeBlock: outsideCodeBlocks, isCutOff: false });
       save(topic);
     },
   };

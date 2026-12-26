@@ -31,6 +31,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { StringDecoder } from 'string_decoder';
 import type { ClaudeBackgroundTask } from './claudeStreamJson';
+import { outsideCodeBlocks, type CodeBlockState } from './codeBlocks';
 import type { ScheduledJob } from './claudeScheduledJobs';
 import { setTimeout as sleep } from 'timers/promises';
 import { keyToSlug, tryKeyFromSlug, type SessionKey } from '../sessionKey';
@@ -501,6 +502,8 @@ export interface AdoptedTailStart {
   isConfigDirSwitchPending: boolean;
   /** Answer text of the turn in flight was emitted before the offset (see `JsonStreamTailOffset.isAnswerEmittedInTurn`); only meaningful with `isTurnInFlight`. */
   isAnswerEmittedInTurn: boolean;
+  /** Where the answer goes on behind the offset: inside of a code block or not. */
+  answerCodeBlock: CodeBlockState;
 }
 
 /**
@@ -525,6 +528,7 @@ export function resolveAdoptedTail(
     return {
       startOffset: stdoutSizeBytes, backgroundTasks: [], isTurnInFlight: false, outstandingToolUseIds: [], claudeCodeVersion: null, reportedModel: null,
       notificationTurnPendingSinceMs: null, lastTurnEndedAtMs: null, scheduledJobs: [], isConfigDirSwitchPending: false, isAnswerEmittedInTurn: false,
+      answerCodeBlock: outsideCodeBlocks,
     };
   }
   return {
@@ -542,6 +546,7 @@ export function resolveAdoptedTail(
     // Only a turn in flight has an answer cursor to trust. A record written before the flag was kept reads as "emitted" (the unknown cursor
     // skips a backstop, a known one could repeat a message).
     isAnswerEmittedInTurn: (persistedTail.isTurnInFlight ?? false) && (persistedTail.isAnswerEmittedInTurn ?? true),
+    answerCodeBlock: persistedTail.openCodeBlock ?? outsideCodeBlocks,
   };
 }
 

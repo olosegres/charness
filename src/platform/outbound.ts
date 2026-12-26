@@ -15,6 +15,7 @@
 
 import type { PlatformId, SessionKey } from '../sessionKey';
 import type { SendFilesToThreadOptions, SendFilesToThreadResult } from '../utils/fileSendService';
+import type { CodeBlockState } from '../utils/codeBlocks';
 import type { AgentTextPosition } from '../utils/shownAnswers';
 
 /**
@@ -191,6 +192,11 @@ export interface OutboundHints {
   position?: AgentTextPosition;
   /** The beginning of this text, which the topic was shown before the bot restarted. */
   textShownBefore?: string;
+  /**
+   * This text goes on inside of a code block that an earlier part of it opened: in a message of its own the block is opened again
+   * (`utils/codeBlocks.ts`). Absent outside of one.
+   */
+  openCodeBlock?: CodeBlockState;
 }
 
 /**

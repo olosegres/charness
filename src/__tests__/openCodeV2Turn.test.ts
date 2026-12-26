@@ -126,6 +126,20 @@ describe('a turn on OpenCode 2', () => {
     assert.deepEqual(getShownThoughts(), ['Let me think about it.']);
   });
 
+  test('a piece that goes on inside of a code block says so, for the message it may have to open', async () => {
+    createAdapter();
+    const sessionId = await start();
+    adapter.sendInput(key, 'code');
+    await deliver(sessionId, 'code');
+    say(sessionId, 'msg_a1', 'Run:\n```bash\nls');
+    await waitUntil(() => seen.outputs.length === 1, 'the head');
+    say(sessionId, 'msg_a1', '\npwd');
+    await waitUntil(() => seen.outputs.length === 2, 'the rest');
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    assert.deepEqual(seen.outputs.map((output) => output.meta.openCodeBlock?.isInBlock), [undefined, true]);
+  });
+
   test('a stream that drops in the middle of a text goes on from the drop when the text ends', async () => {
     createAdapter();
     const sessionId = await start();
