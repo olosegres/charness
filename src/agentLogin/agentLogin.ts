@@ -746,6 +746,13 @@ export function createAgentLogin(ports: AgentLoginPorts) {
   async function runServerSignIn(key: SessionKey, pending: PendingOpenCodeOAuth, driver: Extract<OpenCodeSignInDriver, { kind: 'server' }>, methodId: string): Promise<void> {
     const k = keyToString(key);
     const checkIsCurrent = (): boolean => pendingOpenCodeOAuth.get(k) === pending;
+    // Cancelled, or the account removed, while the topic was told of its earlier sign-in: asking for the adapter would start a server.
+    if (!checkIsCurrent()) return;
+    if (pending.profile !== undefined && rereadOpenCodeProfile(pending.profile) === undefined) {
+      pendingOpenCodeOAuth.delete(k);
+      await replyToThread(key, t('connect.accountGone', { name: pending.account.name }));
+      return;
+    }
     let attempt: ProviderSignInAttempt;
     try {
       const adapter = pending.profile ? getOpenCodeProfileAdapter(pending.profile) : getAdapter('opencode');
