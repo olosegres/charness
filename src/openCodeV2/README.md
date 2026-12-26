@@ -134,7 +134,8 @@ Built, on an instance with the activation file:
 - A message for an account that has nothing to pay with (signed out, never signed in; for the default login, a provider listed in
   `signInFirst` or with no login, key or model) reaches no model and no other model is chosen: the topic gets one pinned
   «📌 «Work» (OpenAI) needs signing in again: /login» per outage, and the message is kept, over bot restarts too, to be read once
-  with the first message after the sign-in. A store that cannot be read and cannot be asked holds nothing back.
+  with the first message after the sign-in. A store that cannot be read and cannot be asked holds nothing back. The same when the topic's
+  pick of another provider is gone, so that the account's own model would run: «Model "…" not found», then the sign-in notice.
 - Nor is such an account's conversation compacted: `/compact` (and the agent's own request) ends with the same pinned notice, or, with
   the notice up already, with its sentence as an ordinary line; a compaction the bot starts by itself says nothing and is due again after the sign-in.
 - A named account with no model picked, or whose model is gone, takes the model of its own provider the person's config names, else
@@ -365,7 +366,9 @@ Built, on an instance with the activation file:
   from the saved ones, so the one the topic was told is gone is noted in `DATA_DIR/opencode2/told-missing-models.json` until the
   next `/model` pick, or until an answer on it has been named.
 - **The check before a turn** (`turnGuard.ts`, `clearTurn`). The calls that can start one, a prompt that is not only left in the
-  inbox and a compaction, take a clearance only this check gives: a new path that forgets it does not compile. The store alone answers for a withheld provider. Any other one is also
+  inbox and a compaction, take a clearance only this check gives: a new path that forgets it does not compile. It asks about the provider the turn is
+  expected to run on, and names it: once the server holds the turn's model, one of another provider (the pick is gone, or was changed
+  meanwhile) is asked about as well (`clearModelOfTurn`). The store alone answers for a withheld provider. Any other one is also
   missing from the list of a folder that is being loaded, so it is taken for signed out only if it is still missing once a prompt
   new to the server, posted with `resume: false`, was answered. A message the server does not have yet is that prompt itself. For one
   it has (a post with no answer, a bot restart) the bot posts a prompt of its own and takes it back; while a turn runs, which would

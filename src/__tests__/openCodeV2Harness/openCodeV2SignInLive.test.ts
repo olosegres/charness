@@ -6,7 +6,7 @@
  *
  * And the sign-in calls of a named account on the bot's own server: the ways, a pasted code refused and accepted, a cancelled
  * attempt, an API key, every login deleted, and a signed-out account whose message, and whose compaction, leave for no model
- * although a key for its provider lies in the bot's environment and in the project.
+ * (also with the topic's pick of another provider gone) although a key for its provider lies in the bot's environment and in the project.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -25,6 +25,7 @@ import type { SessionKey } from '../../sessionKey';
 import type { AgentApiErrorClass } from '../../types';
 import { createOpenCodeV2Server } from '../../openCodeV2/openCodeV2Server';
 import { getOpenCodeV2Store } from '../../openCodeV2/storePaths';
+import { clearModelPref, saveModelPref } from '../../utils/openCodePrefs';
 import { createOpenCodeProfile, type OpenCodeProfile } from '../../utils/openCodeProfiles';
 import { readOpenCodeLogins } from '../../utils/openCodeStoreCredentials';
 import { getTestDataDir } from '../testOwnedDirectory';
@@ -304,6 +305,35 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
     } finally {
       await onOutside.stopSessionAndWait(otherKey);
       await onOutside.stopSessionAndWait(accountKey);
+    }
+  });
+
+  test('a signed-out account sends nothing on the project\'s key when the topic\'s pick of another provider is gone, nor is it compacted', async () => {
+    const onOutside = createAccountAdapter(outside);
+    const askedSince = (from: number) => model.requests.slice(from).map((request) => [request.kind, request.headers.authorization]);
+    // Not in the config of the provider, which is there: a model picked before it was taken out.
+    saveModelPref(accountKey, 'scripted/gone-model');
+    try {
+      await onOutside.startSession(accountKey, project);
+      failures.length = 0;
+      const from = model.requests.length;
+      onOutside.sendInput(accountKey, 'who pays for this');
+      await waitFor(() => failures.length > 0 || model.requests.length > from, 'the message to be dealt with');
+      const compaction = await onOutside.compactContext(accountKey);
+      await sleep(quietMs);
+      assert.deepEqual(askedSince(from), []);
+      assert.deepEqual([failures, compaction], [[{ kind: 'auth', signedOutProvider: 'openai' }], { ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' }]);
+      assert.deepEqual(await onOutside.connectProvider(accountKey, 'openai', 'sk-made-up-key-of-the-account'), { kind: 'connected' });
+      respond = ({ kind }) => (kind === 'primary' ? { kind: 'text', text: 'answered' } : undefined);
+      onOutside.sendInput(accountKey, 'after the sign-in');
+      await waitFor(() => model.requests.slice(from).some((request) => JSON.stringify(request.body.input ?? '').includes('after the sign-in')) && !onOutside.checkIsBusy(accountKey), 'the answer');
+      assert.deepEqual([...new Set(askedSince(from).map(([, authorization]) => authorization))], ['Bearer sk-made-up-key-of-the-account']);
+      assert.ok(JSON.stringify(model.requests.filter((request) => request.kind === 'primary').at(-1)?.body.input).includes('who pays for this'), 'the kept message is read too');
+    } finally {
+      respond = undefined;
+      clearModelPref(accountKey);
+      await onOutside.stopSessionAndWait(accountKey);
+      await onOutside.disconnectProvider(accountKey, 'openai');
     }
   });
 

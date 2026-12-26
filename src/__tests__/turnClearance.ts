@@ -8,7 +8,7 @@
 import { OpenCodeV2TurnClearance } from '../openCodeV2/turnGuard';
 
 export async function getTurnClearance(): Promise<OpenCodeV2TurnClearance> {
-  const verdict = await OpenCodeV2TurnClearance.ask({ findSignedOutProvider: async () => null, checkIsWithheld: () => false, waitForFolder: async () => true });
+  const verdict = await OpenCodeV2TurnClearance.ask({ getProvider: () => 'openai', checkIsSignedOut: async () => false, checkIsWithheld: () => false, waitForFolder: async () => true });
   if (verdict.kind !== 'cleared') throw new Error(`a provider with its login was not cleared: ${verdict.kind}`);
   return verdict.clearance;
 }

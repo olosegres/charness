@@ -257,8 +257,8 @@ interface OpenCodeV2Session {
   interrupt: object | null;
   /** What the next prompt runs on; `null` leaves it to the server until its first step, whose model is then kept. */
   model: OpenCodeV2ModelRef | null;
-  /** The {@link getOpenCodeV2ModelStamp} of what the server holds for the session. */
-  serverModelStamp: string | null;
+  /** What the server holds for the session, and so runs its next turn on; `null`: not known, or it chooses. */
+  serverModel: OpenCodeV2ModelRef | null;
   /** The model the topic picked, or the conversation ran, was not in the folder's list: the next prompt looks once more. */
   isModelOpen: boolean;
   /** What the topic takes for its model: named by a line, or by no line where nothing changed. A step on another one is told. */
@@ -582,14 +582,19 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     return this.server.checkIsRunning() ? this.getProviderCatalog() : null;
   }
 
-  /**
-   * The provider a prompt needs and has no login for; `null`: send it. That is the topic's `/model` pick's, else a named account's
-   * own, else the conversation's. A withheld provider's login comes from its store alone; any other may also come from the
-   * environment or the config, or need none, and the server lists its models then — once the folder is loaded. What cannot be
-   * read is never taken for a «no».
-   */
+  /** The provider a model still to be chosen is looked for at first: the topic's `/model` pick's, else a named account's own, else the conversation's. */
+  private getWantedProvider(key: SessionKey, formerProviderId: string | null): string | null {
+    return loadSavedModel(key)?.providerID ?? this.profile?.provider ?? formerProviderId;
+  }
+
+  /** The provider the conversation's next turn runs on, as far as known: a pick that is gone counts only until the model is chosen. */
+  private getNextProvider({ key, model, isModelOpen }: OpenCodeV2Session): string | null {
+    return model !== null && !isModelOpen ? model.providerID : this.getWantedProvider(key, model?.providerID ?? null);
+  }
+
+  /** The provider the topic's conversation wants and has no login for; `null`: it has one. */
   private async findSignedOutProvider(key: SessionKey, formerProviderId: string | null, directory: string): Promise<string | null> {
-    const providerId = loadSavedModel(key)?.providerID ?? this.profile?.provider ?? formerProviderId;
+    const providerId = this.getWantedProvider(key, formerProviderId);
     if (!providerId) return null;
     const isSignedOut = await this.checkIsSignedOut(providerId, directory);
     return isSignedOut ? providerId : null;
@@ -599,6 +604,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     return this.checkIsSignedOut(providerId, this.getTopicFolder(key));
   }
 
+  /**
+   * A withheld provider's login comes from its store alone; any other may also come from the environment or the config, or need none,
+   * and the server lists its models then — once the folder is loaded. What cannot be read is never taken for a «no».
+   */
   private async checkIsSignedOut(providerId: string, directory: string | undefined): Promise<boolean> {
     try {
       const logins = readOpenCodeLogins(this.profile?.dataHome ?? getOpenCodeV2StoreDataHome(resolveDataDir()));
@@ -676,7 +685,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
         const created = this.createSession(key, sessionId, workDir, model, {
           isModelOpen,
           toldModel: expectedModel,
-          serverModelStamp: info.model ? getOpenCodeV2ModelStamp(info.model) : null,
+          serverModel: info.model ?? null,
           isResyncDue: true,
           cameBackAt: Date.now(),
           shownPosition: getShownPositionAtRestart(this.shownAnswers, key, sessionId, options),
@@ -1216,9 +1225,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   private async prepareModel(client: OpenCodeV2Client, session: OpenCodeV2Session, isFolderLoaded = false): Promise<void> {
     if (session.isModelOpen) await this.closeModelChoice(session, isFolderLoaded);
     const { model } = session;
-    if (model && getOpenCodeV2ModelStamp(model) !== session.serverModelStamp) {
+    const isAtServer = model !== null && session.serverModel !== null && getOpenCodeV2ModelStamp(model) === getOpenCodeV2ModelStamp(session.serverModel);
+    if (model && !isAtServer) {
       await client.setModel(session.sessionId, model);
-      session.serverModelStamp = getOpenCodeV2ModelStamp(model);
+      session.serverModel = model;
     }
     // A plugin that does not answer holds up no prompt: asked before each.
     await this.sendSessionFlags(client, session).catch((error: unknown) => this.warnPluginCall(session, 'the topic\'s settings', error));
@@ -1241,15 +1251,15 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     };
     // A note joins the turn that runs, as it runs.
     if (session.isActive && !input.isNote) {
-      // Ahead of any choice of a model: a signed-out provider lists none, and the choice would fall on another one's.
-      const verdict = await this.clearTurn(session, async () => {
+      const waitForFolder = async () => {
         const admission = await this.admitNewInput(client, session, input);
         if (admission === 'known') await this.waitForLoadedFolder(client, session);
         return admission !== 'givenUp';
-      });
+      };
+      // Ahead of any choice of a model: a signed-out provider lists none, and the choice would fall on another one's.
+      const verdict = await this.clearTurn(session, () => this.getNextProvider(session), waitForFolder);
       if (verdict.kind === 'givenUp') return;
       if (verdict.kind === 'signedOut') return hold(verdict.provider);
-      clearance = verdict.clearance;
       let { isFolderLoaded } = verdict;
       if (isFolderLoaded) await this.prepareModel(client, session, true);
       else {
@@ -1266,6 +1276,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       }
       const providerWithNoModel = await this.findProviderWithNoModel(client, session, isFolderLoaded);
       if (providerWithNoModel !== null) return hold(providerWithNoModel);
+      const verdictOfModel = await this.clearModelOfTurn(session, verdict, waitForFolder);
+      if (verdictOfModel.kind === 'givenUp') return;
+      if (verdictOfModel.kind === 'signedOut') return hold(verdictOfModel.provider);
+      ({ clearance } = verdictOfModel);
       await this.prepareTurn(client, session);
     }
     const isHandedOver = await this.handOverInput(client, session, input, isStarting ? clearance : null);
@@ -1290,12 +1304,26 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   }
 
   /** May a turn of the conversation run now? `waitForFolder` is asked only where the folder's list of models has to tell. */
-  private clearTurn(session: OpenCodeV2Session, waitForFolder: () => Promise<boolean>): Promise<OpenCodeV2TurnVerdict> {
+  private clearTurn(session: OpenCodeV2Session, getProvider: () => string | null, waitForFolder: () => Promise<boolean>): Promise<OpenCodeV2TurnVerdict> {
     return OpenCodeV2TurnClearance.ask({
-      findSignedOutProvider: () => this.findSignedOutProvider(session.key, session.model?.providerID ?? null, session.workDir),
+      getProvider,
+      checkIsSignedOut: (providerId) => this.checkIsSignedOut(providerId, session.workDir),
       checkIsWithheld: (providerId) => this.withheldProviders.includes(providerId),
       waitForFolder,
     });
+  }
+
+  /**
+   * The last word ahead of the turn, with its model at the server: `cleared`, unless that model is of another provider than the one
+   * asked about, as when the topic's pick is gone or another one was made meanwhile. Then that provider is asked about too; signed
+   * out, it leaves the choice of the model to the next prompt.
+   */
+  private async clearModelOfTurn(session: OpenCodeV2Session, cleared: Extract<OpenCodeV2TurnVerdict, { kind: 'cleared' }>, waitForFolder: () => Promise<boolean>): Promise<OpenCodeV2TurnVerdict> {
+    const getProvider = () => session.serverModel?.providerID ?? null;
+    if (cleared.clearance.checkIsFor(getProvider())) return cleared;
+    const verdict = await this.clearTurn(session, getProvider, waitForFolder);
+    if (verdict.kind === 'signedOut') session.isModelOpen = true;
+    return verdict;
   }
 
   /**
@@ -1603,21 +1631,25 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
           const checkIsGivenUp = () => !session.isActive || !session.compaction.checkIsPending();
           if (checkIsGivenUp()) return { kind: 'admitted' as const };
           // The whole conversation goes to the model, and often with nobody at the topic.
-          const verdict = await this.clearTurn(session, async () => {
+          const waitForFolder = async () => {
             await this.waitForLoadedFolder(client, session);
             return !checkIsGivenUp();
-          });
+          };
+          const verdict = await this.clearTurn(session, () => this.getNextProvider(session), waitForFolder);
           if (verdict.kind === 'givenUp') return { kind: 'admitted' as const };
           if (verdict.kind === 'signedOut') return verdict;
           // The summary is made by the topic's model, and a restarted server has forgotten the rest.
           await this.prepareModel(client, session, verdict.isFolderLoaded);
           const providerWithNoModel = await this.findProviderWithNoModel(client, session, verdict.isFolderLoaded);
           if (providerWithNoModel !== null) return { kind: 'signedOut' as const, provider: providerWithNoModel };
+          const verdictOfModel = await this.clearModelOfTurn(session, verdict, waitForFolder);
+          if (verdictOfModel.kind === 'givenUp') return { kind: 'admitted' as const };
+          if (verdictOfModel.kind === 'signedOut') return verdictOfModel;
           await this.prepareTurn(client, session);
           await this.deleteLeftBehind(client, session.sessionId);
           if (checkIsGivenUp()) return { kind: 'admitted' as const };
           await this.takeParkedOut(client, session);
-          return requestOpenCodeV2Compaction(client, session.workDir, { sessionID: session.sessionId, id, ...(instruction === undefined ? {} : { instruction }) }, verdict.clearance);
+          return requestOpenCodeV2Compaction(client, session.workDir, { sessionID: session.sessionId, id, ...(instruction === undefined ? {} : { instruction }) }, verdictOfModel.clearance);
         }), this.pluginRetry);
       },
       read: (id) => {
@@ -2074,7 +2106,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       environmentServer: null,
       interrupt: null,
       model,
-      serverModelStamp: model ? getOpenCodeV2ModelStamp(model) : null,
+      serverModel: model,
       isModelOpen: false,
       toldModel: null,
       observedModel: null,
@@ -2296,7 +2328,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       if (!listed || !checkIsUnset()) return;
       const model = buildOpenCodeV2ModelRef(listed, loadSavedEffort(session.key));
       if (!stored) await client.setModel(session.sessionId, model);
-      session.serverModelStamp = getOpenCodeV2ModelStamp(stored ?? model);
+      session.serverModel = stored ?? model;
       if (checkIsUnset()) session.model = model;
     }).catch((error: unknown) => console.warn(`[OpenCode 2] the model of ${keyToString(session.key)} was not stored:`, error instanceof Error ? error.message : error));
   }

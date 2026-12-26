@@ -20,6 +20,7 @@ import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { getOpenCodeV2SignInAnswer, listOpenCodeV2SignInWays, saveOpenCodeV2ApiKey } from '../openCodeV2/signIn';
 import { stopOpenCodeV2Conversations } from '../openCodeV2/stopRunning';
 import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from '../openCodeV2/storePaths';
+import { keyToString } from '../sessionKey';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 import { openAiModelIds } from './openCodeE2e/openAiModelIds';
 import { getTestDataDir } from './testOwnedDirectory';
@@ -33,6 +34,8 @@ const settleMs = 500;
 const key = { platform: 'telegram', space: '-1001111111111', thread: '9' } as const;
 /** A topic with no `/model` pick. */
 const unpickedKey = { ...key, thread: '12' };
+/** A topic whose `/model` pick has left the config. */
+const gonePickKey = { ...key, thread: '13' };
 
 const models = [{ providerID: 'openai', id: 'gpt-5.4' }, { providerID: 'local', id: 'qwen' }];
 
@@ -151,7 +154,7 @@ describe('the sign-in of an OpenCode 2 account', () => {
 
   afterEach(async () => {
     fake.setReloading(null);
-    for (const adapter of startedAdapters.splice(0)) for (const topic of [key, unpickedKey]) await adapter.stopSessionAndWait(topic);
+    for (const adapter of startedAdapters.splice(0)) for (const topic of [key, unpickedKey, gonePickKey]) await adapter.stopSessionAndWait(topic);
     fake.inbox.length = 0;
     fake.activeSessionIds.clear();
     fake.plugin.calls.length = 0;
@@ -479,6 +482,65 @@ describe('the sign-in of an OpenCode 2 account', () => {
     } finally {
       fake.setModels(models);
     }
+  });
+
+  describe('the pick of another provider is gone, so the turn would run on the account\'s own model', () => {
+    const signedOutLine = { kind: 'auth', signedOutProvider: 'openai' };
+
+    /** The account is signed out, and its server lists OpenAI all the same: the project has a key for it. */
+    async function comeBackWithoutPick(): Promise<{ adapter: OpenCodeV2Adapter; told: unknown[] }> {
+      fake.signIns.addLogin('', 'openai');
+      fake.setModels([...models, { providerID: 'local', id: 'old' }]);
+      const { adapter, told } = createWatchedAdapter(namedProfile);
+      assert.equal(await adapter.setModel(gonePickKey, 'local/old'), null);
+      await adapter.startSession(gonePickKey, folder);
+      const sessionId = adapter.getOpenCodeSessionId(gonePickKey);
+      assert.ok(sessionId);
+      await adapter.stopSessionAndWait(gonePickKey);
+      fake.setModels(models);
+      await adapter.resumeSession(gonePickKey, folder, sessionId);
+      return { adapter, told };
+    }
+
+    test('a message is kept for the sign-in, and read once after it on the account\'s model', async () => {
+      const { adapter, told } = await comeBackWithoutPick();
+      for (const [index, text] of ['who pays for this', 'and for this'].entries()) {
+        adapter.sendInput(gonePickKey, text);
+        await waitUntil(() => told.length > index || fake.inbox.some((item) => item.resume), 'the message to be dealt with');
+      }
+      await sleep(settleMs);
+      assert.deepEqual([told, fake.inbox.filter((item) => item.resume)], [[signedOutLine, signedOutLine], []]);
+      fake.signIns.addLogin(getDataHome('work'), 'openai');
+      adapter.sendInput(gonePickKey, 'after the sign-in');
+      await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
+      assert.deepEqual(fake.inbox.map((item) => item.text), ['who pays for this', 'and for this', 'after the sign-in']);
+      const { model } = fake.sessions.find((session) => session.id === adapter.getOpenCodeSessionId(gonePickKey)) ?? {};
+      assert.deepEqual([model?.providerID, model?.id, told.length], ['openai', 'gpt-5.4', 2]);
+    });
+
+    test('nor is the conversation compacted once a message has put it on that model', async () => {
+      const { adapter, told } = await comeBackWithoutPick();
+      adapter.sendInput(gonePickKey, 'who pays for this');
+      await waitUntil(() => told.length > 0 || fake.inbox.some((item) => item.resume), 'the message to be dealt with');
+      void adapter.compactContext(gonePickKey).then((result) => told.push(result));
+      await waitUntil(() => told.length > 1 || getCompactCalls().length > 0, 'the compaction to be dealt with');
+      assert.deepEqual([told, getCompactCalls()], [[signedOutLine, { ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' }], []]);
+    });
+
+    test('a `/model` pick of the signed-out provider made between the check and the turn is asked about too', async () => {
+      const { adapter, told } = await comeBackWithoutPick();
+      const release = fake.holdCalls(/^GET \/api\/model$/);
+      const from = fake.requests.length;
+      adapter.sendInput(gonePickKey, 'who pays for this');
+      await waitUntil(() => fake.requests.slice(from).some((request) => request.path === '/api/model'), 'the model to be looked up');
+      const session = adapter['sessions'].get(keyToString(gonePickKey));
+      assert.ok(session);
+      session.model = { providerID: 'openai', id: 'gpt-5.4' };
+      session.isModelOpen = false;
+      release();
+      await waitUntil(() => told.length > 0 || fake.inbox.some((item) => item.resume), 'the message to be dealt with');
+      assert.deepEqual([told, fake.inbox.filter((item) => item.resume)], [[signedOutLine], []]);
+    });
   });
 
   test('a way\'s questions are answered with the default, else the first choice; a required one with neither makes the way unusable', () => {
