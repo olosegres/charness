@@ -180,6 +180,23 @@ describe('listClaudeSessionsForWorkDir', () => {
     assert.equal(result.find(session => session.id === validUuidF)?.title, 'tidy the release notes');
   });
 
+  it('leaves out what OpenCode ran on a Claude subscription, however much of it there is', () => {
+    const folder = '/home/user/projects/sharedWithOpenCode';
+    const sharedSlugDir = path.join(projectsRoot, getSlug(folder));
+    fs.mkdirSync(sharedSlugDir, { recursive: true });
+    writeTranscript(sharedSlugDir, validUuidA, [{ ...userLine(folder, '2026-05-30T10:00:00.000Z', 'msg-1', 'asked in Claude Code'), entrypoint: 'sdk-cli' }]);
+    const old = new Date('2026-05-30T10:00:00.000Z');
+    fs.utimesSync(path.join(sharedSlugDir, `${validUuidA}.jsonl`), old, old);
+    // More than the list reads, and all newer.
+    for (let index = 0; index < 40; index += 1) {
+      writeTranscript(sharedSlugDir, `00000000-0000-4000-8000-${index.toString().padStart(12, '0')}`, [
+        { type: 'queue-operation', timestamp: '2026-05-30T11:00:00.000Z' },
+        { ...userLine(folder, '2026-05-30T11:00:00.000Z', `msg-${index}`, 'asked in OpenCode'), entrypoint: 'opencode' },
+      ]);
+    }
+    assert.deepEqual(listClaudeSessionsForWorkDir(projectsRoot, folder).map(session => session.title), ['asked in Claude Code']);
+  });
+
   it('sets createdAt from the first transcript timestamp', () => {
     const result = listClaudeSessionsForWorkDir(projectsRoot, workDir);
     const sessionA = result.find(session => session.id === validUuidA);

@@ -425,6 +425,12 @@ const isClaudeScrapeDebugEnabled = process.env.CLAUDE_SCRAPE_DEBUG === '1';
  */
 const sessionsParseLimit = 30;
 
+/**
+ * What Claude Code writes as `entrypoint` into the lines of a conversation OpenCode 2 runs on a Claude subscription. It lies among the
+ * folder's own ones, but it is OpenCode's: taken up here, the two would no longer hold the same conversation.
+ */
+const openCodeEntrypoint = 'opencode';
+
 /** Cap on a session title's length so the list stays readable in Telegram. */
 const sessionTitleMaxLength = 60;
 
@@ -2145,6 +2151,8 @@ interface ParsedTranscript {
    */
   firstMeaningfulPrompt: string | null;
   firstTimestamp: string | null;
+  /** Read no further when set. */
+  isOfOpenCode: boolean;
 }
 
 const summaryKeys = [Buffer.from('"summary"'), Buffer.from('"leafUuid"')];
@@ -2193,6 +2201,7 @@ function parseClaudeTranscript(filePath: string): ParsedTranscript {
     summaryTitle: null,
     firstMeaningfulPrompt: null,
     firstTimestamp: null,
+    isOfOpenCode: false,
   };
   const summaryByLeaf = new Map<string, string>();
   const size = walkFileLinesSync(filePath, (lineBytes) => {
@@ -2200,6 +2209,10 @@ function parseClaudeTranscript(filePath: string): ParsedTranscript {
     if (isStartKnown && !summaryKeys.every((summaryKey) => lineBytes.indexOf(summaryKey) >= 0)) return false;
     const entry = parseTranscriptEntry(lineBytes);
     if (entry === null) return false;
+    if (entry.entrypoint === openCodeEntrypoint) {
+      result.isOfOpenCode = true;
+      return true;
+    }
 
     if (entry.type === 'summary' && typeof entry.summary === 'string' && typeof entry.leafUuid === 'string') {
       summaryByLeaf.set(entry.leafUuid, entry.summary);
@@ -2369,7 +2382,8 @@ export function readClaudeReattachTranscript(
  * unit-tested against a temp `projectsRoot`. Steps:
  *
  *   1. Resolve `<projectsRoot>/<slug>`; if missing → `[]`.
- *   2. Take the {@link sessionsParseLimit} most-recently-modified `.jsonl`.
+ *   2. Take the {@link sessionsParseLimit} most-recently-modified `.jsonl`, OpenCode's own
+ *      ({@link openCodeEntrypoint}) passed over at their first line that says so.
  *   3. Parse each; KEEP only files whose recorded cwd === `workDir`
  *      (the load-bearing correctness gate — slug collisions / version drift).
  *   4. id = filename stem, MUST pass {@link checkIsValidUuid} (else skip).
@@ -2404,14 +2418,17 @@ export function listClaudeSessionsForWorkDir(projectsRoot: string, workDir: stri
       }
       return { name, fullPath, mtimeMs };
     })
-    .sort((a, b) => b.mtimeMs - a.mtimeMs)
-    .slice(0, sessionsParseLimit);
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
 
   const sessions: AgentSession[] = [];
+  let readCount = 0;
   for (const candidate of candidates) {
+    if (readCount === sessionsParseLimit) break;
     const id = candidate.name.slice(0, -'.jsonl'.length);
-    if (!checkIsValidUuid(id)) continue;
-    const parsed = parseClaudeTranscript(candidate.fullPath);
+    const parsed = checkIsValidUuid(id) ? parseClaudeTranscript(candidate.fullPath) : null;
+    if (parsed?.isOfOpenCode) continue;
+    readCount += 1;
+    if (parsed === null) continue;
     if (parsed.recordedCwd !== workDir) continue;
     const rawTitle = parsed.summaryTitle ?? parsed.firstMeaningfulPrompt ?? id;
     const title = rawTitle.trim().slice(0, sessionTitleMaxLength) || id;
