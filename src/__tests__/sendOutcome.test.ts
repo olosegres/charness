@@ -4,6 +4,7 @@
  * so is never made twice. The output flush's chunk loop (`sendOutputChunks`) is driven with fake ports that record every call.
  * A code block cut into messages stays a code block over several flushes, also when Telegram asked the bot to wait (429) in the middle
  * of it; after a restart: `shownAnswers.test.ts`. An edit Telegram refuses for a while is made later: nothing it showed comes again (TGC-146).
+ * A new message keeps its formatting unless Telegram refuses the message (TGC-168; the same at process level: `openCodeHtmlFallbackE2e`).
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -15,6 +16,10 @@ import { addPendingOutput, getNewestPendingSeq, getOutputFlushPlan } from '../co
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type OutputMessageCursor, type ThreadEditOutcome, type ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
 import { getCodeBlockState, getOpenCodeBlockField } from '../utils/codeBlocks';
 import { createGroupOutputBacklog, landGroupOutput, startFinalGroupOutputAttempt, waitForGroupOutputSettled, type GroupOutputBacklog, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
+import { checkIsAbortError } from '../utils';
+import { checkIsSendNotStartedError, checkIsSendOutcomeUnknownError, RateLimitedError, SendNotStartedError, SendOutcomeUnknownError } from '../rateLimiter';
+import { getFailedSendOutcome, getSendFailureReason } from '../connectors/telegram/telegramFailureRetry';
+import { checkIsApiError, getErrorDescription } from '../sendErrorClassifier';
 import type { LandedText } from '../utils/shownAnswers';
 import { createBotFunctions } from './botSource';
 import { countShownBlocks, createCodeLines, readShownLines, readShownWords } from './shownCodeBlocks';
@@ -405,5 +410,99 @@ describe('Telegram asks the bot to wait in the middle of an answer', () => {
     const expected = ['Look:', 'code: lines 0-449', 'After it.'];
     assert.deepEqual([readShownLines(withoutPause), countShownBlocks(withoutPause)], [expected, 3], 'without a pause');
     assert.deepEqual([readShownLines(withPause), countShownBlocks(withPause)], [expected, 3]);
+  });
+});
+
+describe('a message of an answer, or the agent\'s question, that does not get through at the first try (TGC-168)', () => {
+  const html = '<pre>npm test</pre>';
+  const plain = '```\nnpm test\n```';
+  const connectionRefused = Object.assign(new Error('request failed, reason: connect ECONNREFUSED 192.0.2.1:443'), { name: 'FetchError', code: 'ECONNREFUSED' });
+  const connectionBroken = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+  const createRefusal = (errorCode: number, description: string) => Object.assign(new Error(description), { response: { error_code: errorCode, description } });
+  const badGateway = createRefusal(502, 'Bad Gateway');
+  const markupRefused = createRefusal(400, "Bad Request: can't parse entities: Can't find end tag corresponding to start tag \"pre\"");
+  const messageRefused = createRefusal(400, 'Bad Request: ENTITIES_TOO_LONG');
+  const waits: [string, Error][] = [
+    ['the connection is refused', connectionRefused],
+    ['the connection breaks', connectionBroken],
+    ['Telegram asks to wait', new RateLimitedError(-1001111111111, 30_000)],
+    ['Telegram fails on its side', badGateway],
+  ];
+
+  /** Send with the bot's own functions while Telegram answers the tries with `failures`, then takes one. `tries`: how each one went out. */
+  async function send(sender: 'answer' | 'batch' | 'question', failures: readonly Error[], signal?: AbortSignal) {
+    const left = [...failures];
+    const tries: string[] = [];
+    const names = ['replyChunkWithFallback', 'replyChunkDetailed', 'replyToThreadDetailed', 'sendQuestionMessage'] as const;
+    const sendMessage = async (_chatId: number, text: string, extra: { parse_mode?: string }) => {
+      tries.push(extra.parse_mode === 'HTML' ? `formatted: ${text}` : `plain: ${text}`);
+      const failure = left.shift();
+      if (failure) throw failure;
+      return { message_id: 900 };
+    };
+    const bot = createBotFunctions<(typeof names)[number], unknown[]>(names, {
+      bot: { telegram: { sendMessage } },
+      enqueueSend: (_key: string, call: () => Promise<unknown>) => call(),
+      buildSendExtra: (_key: string, extra: object) => extra,
+      buildKeyboardExtra: (_keyboard: undefined, extra: object = {}) => extra,
+      buildQuestionTexts: () => ({ html, plain }),
+      checkIsTelegramPrimitiveKey: () => true,
+      checkIsBindPickerExtra: () => false,
+      state: { pushMessageId: async () => undefined },
+      handleSendError: async () => undefined,
+      markOutboundTextsSecret: () => () => undefined,
+      keyToString: (key: string) => key,
+      checkIsAbortError, checkIsSendNotStartedError, checkIsSendOutcomeUnknownError, checkIsApiError, getErrorDescription, getFailedSendOutcome, getSendFailureReason,
+    });
+    if (sender === 'question') {
+      const messageId = await (bot.sendQuestionMessage('topic', {}, undefined) as unknown as Promise<number | null>);
+      return { tries, isSent: messageId !== null };
+    }
+    const outcome = await (bot.replyChunkDetailed('topic', html, plain, { isRetriedByCaller: sender === 'batch', signal }) as unknown as Promise<ThreadSendOutcome>);
+    return { tries, isSent: outcome.kind === 'sent', outcome };
+  }
+
+  const formattedTry = `formatted: ${html}`;
+  const plainTry = `plain: ${plain}`;
+
+  for (const sender of ['answer', 'question'] as const) {
+    for (const [what, failure] of waits) {
+      it(`${sender}: ${what} once: it is tried again as it is, formatting and all`, async () => {
+        const { tries, isSent } = await send(sender, [failure]);
+        assert.deepEqual([tries, isSent], [[formattedTry, formattedTry], true]);
+      });
+    }
+
+    it(`${sender}: Telegram stays out of reach: two tries, none of them plain, and it waits`, async () => {
+      const { tries, isSent, outcome } = await send(sender, [connectionRefused, connectionRefused]);
+      assert.deepEqual([tries, isSent], [[formattedTry, formattedTry], false]);
+      if (sender === 'answer') assert.ok(outcome?.kind === 'failed' && outcome.isRetryable, 'the backlog keeps it for later');
+    });
+
+    it(`${sender}: Telegram refuses the formatting: it comes as plain text, also when the network failed first`, async () => {
+      assert.deepEqual(await send(sender, [markupRefused]).then(({ tries, isSent }) => [tries, isSent]), [[formattedTry, plainTry], true]);
+      assert.deepEqual(await send(sender, [connectionRefused, markupRefused]).then(({ tries, isSent }) => [tries, isSent]), [[formattedTry, formattedTry, plainTry], true]);
+    });
+
+    it(`${sender}: Telegram refuses the message in other words: the plain text is still tried, once`, async () => {
+      assert.deepEqual(await send(sender, [messageRefused]).then(({ tries, isSent }) => [tries, isSent]), [[formattedTry, plainTry], true]);
+      assert.deepEqual(await send(sender, [messageRefused, messageRefused]).then(({ tries, isSent }) => [tries, isSent]), [[formattedTry, plainTry], false]);
+    });
+
+    it(`${sender}: no answer in time: it may be in the topic, so it is not sent again`, async () => {
+      const { tries } = await send(sender, [new SendOutcomeUnknownError(1)]);
+      assert.deepEqual(tries, [formattedTry]);
+    });
+  }
+
+  it('one that was taken back before its turn, or that a stop does not begin any more, is not tried again', async () => {
+    const takenBack = Object.assign(new Error('This operation was aborted'), { name: 'AbortError' });
+    const answers = [await send('answer', [takenBack], AbortSignal.abort()), await send('answer', [new SendNotStartedError()])];
+    for (const { tries, outcome } of answers) assert.deepEqual([tries, outcome?.kind === 'failed' && outcome.isCancelled], [[formattedTry], true]);
+  });
+
+  it('a message of a batch is tried again by the batch alone', async () => {
+    for (const [, failure] of waits) assert.deepEqual((await send('batch', [failure])).tries, [formattedTry]);
+    assert.deepEqual((await send('batch', [messageRefused])).tries, [formattedTry, plainTry]);
   });
 });

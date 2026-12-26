@@ -7,6 +7,8 @@
  * entities. One flow, in order:
  *
  *   boot → a topic bound to a folder runs an OpenCode session
+ *   → a new message of an answer that Telegram FAILS for the moment (502, no refusal): it goes out again as it was, formatting and all
+ *     (TGC-168; the other failures of the moment, a cut of the network among them: `sendOutcome.test.ts`)
  *   → a streamed answer continued in place (the first chunk of the output is EDITED): the edit is refused, the message ends as
  *     the source text, no `parse_mode`
  *   → a tool call's transient status line («🔧 …» → «✅ …», the status frame is EDITED): same
@@ -171,6 +173,17 @@ describe('Telegram refusing the markup of an EDIT on an OpenCode topic: built ch
     charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
     await topic.sendAndAwaitReply(`/bind ${fallbackTopic.folder}`, `Bound to \`${fallbackTopic.folder}\``);
     await topic.sendAndAwaitReply('/opencode', 'ready in');
+  });
+
+  it('a new message Telegram fails for the moment keeps its formatting: only a refusal is answered with plain text (TGC-168)', async () => {
+    const sessionId = await beginTurn('HTML-0 keep the look');
+    const html = 'Keeping &lt;&amp;&gt; <code>npm test</code>';
+    fakeTelegram.failNextCall('sendMessage', 'Bad Gateway', (payload) => payload.text === html, 502);
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_h0', 'Keeping <&> `npm test`');
+    await waitForMessageText('the answer, formatted', html);
+    const sends = fakeTelegram.listCalls('sendMessage').filter((call) => String(call.payload.text).startsWith('Keeping'));
+    assert.deepEqual(describeCalls(sends), [[html, 'HTML'], [html, 'HTML']], 'failed once, then sent as it was');
+    fakeOpenCode.emitSessionIdle(sessionId);
   });
 
   it('the first chunk of a streamed answer, EDITED in place: Telegram refuses the HTML, the message ends as the source text without a parse mode', async () => {

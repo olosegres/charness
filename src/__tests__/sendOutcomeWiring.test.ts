@@ -1,9 +1,9 @@
 /**
  * @description Wiring guard for the Bot API calls of unknown outcome in `bot.ts` (which a test cannot import: its module-scope
  * `parseEnv()` exits the process). A call the Bot API did not answer within the send queue's deadline may have landed, so it is
- * never made again — not as a fresh send after an edit, not as a plain-text retry, not as a second notice. The rules live in
- * helpers with their own tests (`sendOutcome.test.ts`, `pinnedNoticeSlot.test.ts`); this pins that `bot.ts` goes through them.
- * The question's plain retry is also covered live by the `questionKeptE2e` flow.
+ * never made again — not as a fresh send after an edit, not as a second notice. The rules live in helpers with their own tests
+ * (`sendOutcome.test.ts`, which also runs the bot's own two tries of a message; `pinnedNoticeSlot.test.ts`); this pins that `bot.ts`
+ * goes through them. The question's plain retry is also covered live by the `questionKeptE2e` flow.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -69,12 +69,7 @@ test('words refused right before a conversation ends leave their message; before
   assert.match(getFunctionBody('getGroupOutputDrainDeps'), /leaveMessage: \(\) => \{\n +if \(checkIsShutdownDrain\(\)\) return false;\n +const msgState = getThreadMessageState\(key\);\n +msgState\.lastMessageId = null;\n +msgState\.lastMessageText = null;\n +return true;/);
 });
 
-test('a chunk of unknown outcome is not sent again as plain text', () => {
-  assert.match(getFunctionBody('replyChunkDetailed'), /if \(outcome\.kind !== 'failed'\) return outcome;/);
-});
-
-test('a batch message is sent again by the batch alone, which knows whether it may have landed: no plain twin follows a failure that may pass', () => {
-  assert.match(getFunctionBody('replyChunkDetailed'), /if \(outcome\.isCancelled \|\| \(isRetriedByCaller && outcome\.isRetryable\)\) return outcome;/);
+test('a batch message is sent again by the batch alone, which knows whether it may have landed', () => {
   assert.match(botSource, /sendChunk: async \(key, chunk, signal, replyToMessageId\) => getMessageChunkOutcome\(await replyChunkDetailed\([^\n]*\{ isRetriedByCaller: true, signal, replyToMessageId \}\)\),/);
   // A message still waiting for its turn is taken back when the batch stops: both sends of a chunk carry the signal.
   assert.equal(getFunctionBody('replyChunkDetailed').match(/replyToThreadDetailed\([^\n]*signal[^\n]*\)/g)?.length, 2);
@@ -82,7 +77,7 @@ test('a batch message is sent again by the batch alone, which knows whether it m
 
 test('a reply Telegram refuses does not lose the message: the last, plain attempt goes without it and says the link is lost', () => {
   const body = getFunctionBody('replyChunkDetailed');
-  assert.match(body, /const outcome = await replyToThreadDetailed\([^\n]*\{ plainFallbackText: plainFallback, signal, replyToMessageId, answerLength \}\);/, 'the first attempt carries the reply');
+  assert.match(body, /const sendFormatted = \(\) => replyToThreadDetailed\([^\n]*\{ plainFallbackText: plainFallback, signal, replyToMessageId, answerLength \}\);/, 'the first attempt carries the reply');
   assert.match(body, /const plainOutcome = await replyToThreadDetailed\(key, plainFallback, markupExtra, \{ signal, answerLength \}\);/, 'the plain attempt goes without it');
   assert.match(body, /replyToMessageId !== undefined && plainOutcome\.kind === 'sent' \? \{ \.\.\.plainOutcome, isReplyLost: true \} : plainOutcome/);
 });
@@ -132,20 +127,12 @@ test('a sub-agent line that is closed while it waits for its turn is taken back,
   assert.match(getFunctionBody('clearSubagentStatus'), /void takeBackStatusFrameSend\(state\.subagentFrameSend\);/);
 });
 
-test('the question is posted again as plain text only after a post that failed', () => {
+test('the question goes out as a message of an answer does, tried again only after a post that failed', () => {
   // The send itself is `sendQuestionMessage`, which the first post, the next question of a call and a late answer's next question share.
-  const body = getFunctionBody('sendQuestionMessage');
-  assert.match(body, /if \(outcome\.kind === 'failed'\) \{\n\s*outcome = await replyToThreadDetailed\(/);
-  assert.equal(body.includes('await replyToThread('), false, 'no send that cannot tell an unknown outcome from a failure');
+  assert.match(getFunctionBody('sendQuestionMessage'), /const \{ html, plain \} = buildQuestionTexts\(question\);\n\s*return replyChunkWithFallback\(key, html, plain, \{ replyMarkup: keyboard \}\);/);
   const post = getFunctionBody('postPendingQuestionAt');
   assert.match(post, /await sendQuestionMessage\(/, 'the post goes through it');
   assert.equal(post.includes('await replyToThread('), false, 'and has no send of its own that cannot tell an unknown outcome from a failure');
-});
-
-test('a question Telegram refuses as HTML goes out as its plain twin, never with its tags shown', () => {
-  const body = getFunctionBody('sendQuestionMessage');
-  assert.match(body, /const \{ html, plain \} = buildQuestionTexts\(question\);/);
-  assert.match(body, /html, buildKeyboardExtra\(keyboard, \{ parse_mode: 'HTML' \}\), \{ plainFallbackText: plain \}\);/);
 });
 
 test('the logged-out and limit-resumed notices go through the one-notice slot', () => {

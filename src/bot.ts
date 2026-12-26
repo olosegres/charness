@@ -5836,8 +5836,8 @@ async function sendOutputImmediate(
 }
 
 /**
- * @description Send a chunk as HTML first; if Telegram rejects the entities,
- * fall back to plain text so the message reaches the user either way.
+ * @description Send a chunk as HTML; when Telegram refuses it, as plain text, so
+ * the message reaches the user either way.
  */
 async function replyChunkWithFallback(
   key: SessionKey,
@@ -5851,9 +5851,10 @@ async function replyChunkWithFallback(
 
 /**
  * @description {@link replyChunkWithFallback} telling an unknown outcome from a failure: a chunk whose send got no answer in time
- * is NOT sent again as plain text — it may already be in the topic. With `isRetriedByCaller` neither is a failure that may pass: the
- * message may have landed (`isPossiblyLanded`), so the caller decides whether it goes out again. A chunk still waiting for its turn when
- * `signal` aborts is taken back (`isCancelled`), its plain twin included.
+ * is NOT sent again — it may already be in the topic. One that failed for now (Telegram out of reach, a 429, a 5xx) is sent once more as
+ * it is: plain text answers a refusal only, or a cut of the network would cost the message its formatting (TGC-168). With
+ * `isRetriedByCaller` it is not: the message may have landed (`isPossiblyLanded`), so the caller decides whether it goes out again. A chunk
+ * still waiting for its turn when `signal` aborts is taken back (`isCancelled`), its plain twin included.
  *
  * With `replyToMessageId` the chunk is a reply to it. Telegram may refuse the reply itself, so the last plain attempt goes without
  * the link and says so (`isReplyLost`): a message is never lost for its reply, and no error text is read to tell the cause.
@@ -5873,9 +5874,11 @@ async function replyChunkDetailed(
   if (!checkIsTelegramPrimitiveKey(key, 'replyChunkWithFallback')) return { kind: 'failed', isRetryable: false };
   const markupExtra = replyMarkup ? { reply_markup: replyMarkup } : {};
   // Telegram refusing the markup is answered INSIDE replyToThread, with the plain twin — without it the retry would show the tags.
-  const outcome = await replyToThreadDetailed(key, renderedHtml, { parse_mode: 'HTML', ...markupExtra }, { plainFallbackText: plainFallback, signal, replyToMessageId, answerLength });
-  if (outcome.kind !== 'failed') return outcome;
-  if (outcome.isCancelled || (isRetriedByCaller && outcome.isRetryable)) return outcome;
+  const sendFormatted = () => replyToThreadDetailed(key, renderedHtml, { parse_mode: 'HTML', ...markupExtra }, { plainFallbackText: plainFallback, signal, replyToMessageId, answerLength });
+  let outcome = await sendFormatted();
+  // The second try is not left to the output backlog: a stop's only attempt has no other behind it.
+  if (outcome.kind === 'failed' && outcome.isRetryable && !outcome.isCancelled && !isRetriedByCaller) outcome = await sendFormatted();
+  if (outcome.kind !== 'failed' || outcome.isCancelled || outcome.isRetryable) return outcome;
   const plainOutcome = await replyToThreadDetailed(key, plainFallback, markupExtra, { signal, answerLength });
   return replyToMessageId !== undefined && plainOutcome.kind === 'sent' ? { ...plainOutcome, isReplyLost: true } : plainOutcome;
 }
@@ -18659,16 +18662,12 @@ function buildQuestionTexts(question: OpenCodeQuestion): { html: string; plain: 
  * @description Post a question as a NEW message of the topic — its text (header, question, numbered options with their descriptions)
  * with `keyboard` as its buttons. Resolves the id of the message, `null` when no send landed.
  *
- * HTML first, then plain when Telegram refuses it. Only a post that FAILED is retried: one whose outcome is unknown may already
- * be in the topic, and a second copy of the question would be posted under it (its id stays unknown; its buttons still answer it).
+ * Only a post that FAILED is tried again ({@link replyChunkDetailed}): one whose outcome is unknown may already be in the topic, and a
+ * second copy of the question would be posted under it (its id stays unknown; its buttons still answer it).
  */
-async function sendQuestionMessage(key: SessionKey, question: OpenCodeQuestion, keyboard: InlineKeyboardMarkup | undefined): Promise<number | null> {
+function sendQuestionMessage(key: SessionKey, question: OpenCodeQuestion, keyboard: InlineKeyboardMarkup | undefined): Promise<number | null> {
   const { html, plain } = buildQuestionTexts(question);
-  let outcome = await replyToThreadDetailed(key, html, buildKeyboardExtra(keyboard, { parse_mode: 'HTML' }), { plainFallbackText: plain });
-  if (outcome.kind === 'failed') {
-    outcome = await replyToThreadDetailed(key, plain, buildKeyboardExtra(keyboard));
-  }
-  return outcome.kind === 'sent' ? outcome.messageId : null;
+  return replyChunkWithFallback(key, html, plain, { replyMarkup: keyboard });
 }
 
 /** The option buttons of the question on screen (the one at `currentIndex`); `undefined` on a surface without buttons. */
