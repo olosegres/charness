@@ -24,6 +24,10 @@
  *   • `POST /api/rpc/charness/:method` — the Charness plugin ({@link FakeCharnessPlugin}): `ping`, `compact` (the item waits
  *     in the inbox until a test starts it), `setSessionFlags`, `takeSkillsGivenTwiceNote`, `setWebSearchDefault`.
  *
+ * One fake stands for the servers of every store (`x-fake-data-home` tells them apart, `fakeOpenCodeV2SignIns.ts`): each has its
+ * own conversations and event streams ({@link FakeOpenCodeV2StoreData}), so one started on an account is unknown to the others.
+ * The catalog, the plugins and the tool servers are the same for all of them.
+ *
  * It refuses what the real server would silently ignore: a folder given any other way than the API's (`location` in the body,
  * `location[directory]` in the query) is answered `400`. An `/api/*` route that is not modelled is `404` AND listed in
  * `unhandled`, so a test can assert the bot asked for nothing the fake does not know. Any other path answers a web page, as
@@ -101,6 +105,8 @@ export interface FakeOpenCodeV2Request {
   path: string;
   query: Record<string, string>;
   body: unknown;
+  /** The data home of the store whose server was asked; `''`: an operator's own server. */
+  store: string;
 }
 
 export interface FakeOpenCodeV2ModelRef {
@@ -115,16 +121,12 @@ export interface FakeOpenCodeV2Options {
   models?: FakeOpenCodeV2Model[];
   /** The stores have logins of their own and the providers of `fakeOpenCodeV2SignIns.ts` need one. */
   isSigningIn?: boolean;
+  /** The data home of the store that the fields of the fake itself are of; `''`, an operator's own server, unless named. */
+  defaultStore?: string;
 }
 
-/** How a call fails ({@link FakeOpenCodeV2Server.failCalls}). */
-export type FakeCallFailure = number | 'noAnswer' | 'unreachable';
-
-export interface FakeOpenCodeV2Server {
-  readonly url: string;
-  readonly requests: FakeOpenCodeV2Request[];
-  /** `METHOD /path` of every `/api/*` call the fake does not model. */
-  readonly unhandled: string[];
+/** The conversations of one store, which its server alone knows. */
+export interface FakeOpenCodeV2StoreData {
   readonly sessions: FakeOpenCodeV2Session[];
   /** What was prompted and no test has delivered yet; `resume`: whether any of its posts starts a turn. */
   readonly inbox: FakeOpenCodeV2InboxItem[];
@@ -132,12 +134,38 @@ export interface FakeOpenCodeV2Server {
   readonly activeSessionIds: Set<string>;
   /** The permissions a session waits for, by session id. */
   readonly permissions: Map<string, Array<{ id: string; action: string }>>;
+  /** The shell environment each session was given, by session id. */
+  readonly environments: Map<string, Record<string, unknown>>;
+  /** A session's stored messages, oldest first, by session id. */
+  readonly messages: Map<string, Array<Record<string, unknown>>>;
+  /** Send one event to every open stream of the store's server. */
+  emit(type: string, data: Record<string, unknown>, directory?: string): void;
+}
+
+/** What the server keeps besides, for its own answers. */
+interface FakeStoreState extends FakeOpenCodeV2StoreData {
+  readonly streams: Set<http.ServerResponse>;
+  /** Every prompt taken in, by its id: what a repeated post and a delivery are answered from. */
+  readonly admitted: Map<string, FakeOpenCodeV2InboxItem>;
+}
+
+/** How a call fails ({@link FakeOpenCodeV2Server.failCalls}). */
+export type FakeCallFailure = number | 'noAnswer' | 'unreachable';
+
+/** Its own conversations are those of the default store. */
+export interface FakeOpenCodeV2Server extends FakeOpenCodeV2StoreData {
+  readonly url: string;
+  readonly requests: FakeOpenCodeV2Request[];
+  /** `METHOD /path` of every `/api/*` call the fake does not model. */
+  readonly unhandled: string[];
+  /** The conversations of the store with this data home. */
+  getStoreData(dataHome: string): FakeOpenCodeV2StoreData;
+  /** Those of the store that has the session, the default one first and when none has it. For an id in two stores name the store. */
+  findStoreOf(sessionId: string): FakeOpenCodeV2StoreData;
   /** The tool servers added at runtime: folder → name → server. */
   readonly toolServers: Map<string, Map<string, FakeOpenCodeV2ToolServer>>;
   /** What a tool server added from now on reports (`connected` unless a test says otherwise). */
   setToolServerStatus(status: string): void;
-  /** The shell environment each session was given, by session id. */
-  readonly environments: Map<string, Record<string, unknown>>;
   /** Hold the prompts from now on, before anything is done with them; the returned function lets them go on. */
   holdPrompts(): () => void;
   /** The same for the forks. */
@@ -146,7 +174,7 @@ export interface FakeOpenCodeV2Server {
   holdCalls(route: RegExp): () => void;
   /** Keep the answers of the inbox reads from now on, taken when asked; the returned function sends them. */
   holdInboxReads(): () => void;
-  /** End every open event stream, as a dropped connection does. */
+  /** End every open event stream, of every store, as a dropped connection does. */
   dropStreams(): void;
   /** How many event streams are open. */
   countStreams(): number;
@@ -175,8 +203,6 @@ export interface FakeOpenCodeV2Server {
   failCalls(route: RegExp, failure: FakeCallFailure, options?: { body?: RegExp; count?: number; after?: number }): () => void;
   readonly plugin: FakeCharnessPlugin;
   readonly signIns: FakeOpenCodeV2SignIns;
-  /** A session's stored messages, oldest first, by session id. */
-  readonly messages: Map<string, Array<Record<string, unknown>>>;
   /** A form starts to wait in the folder, and the server says so; resolves its id. */
   askForm(form: Omit<FakeOpenCodeV2Form, 'id'> & { id?: string }, directory: string): string;
   /** A form ends as another client would end it: the event goes out, nothing is asked of the bot. */
@@ -185,7 +211,7 @@ export interface FakeOpenCodeV2Server {
   dropForms(): void;
   /** How each settled form ended, by its id. */
   readonly formEnds: Map<string, FakeOpenCodeV2FormEnd>;
-  /** Send one event to every open stream. */
+  /** Send one event: about a session to its store's streams ({@link findStoreOf}), any other to all of them. */
   emit(type: string, data: Record<string, unknown>, directory?: string): void;
   close(): Promise<void>;
 }
@@ -221,27 +247,19 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   const waitingForLoad: Array<() => void> = [];
   const requests: FakeOpenCodeV2Request[] = [];
   const unhandled: string[] = [];
-  const sessions: FakeOpenCodeV2Session[] = [];
-  const streams = new Set<http.ServerResponse>();
-  const inbox: FakeOpenCodeV2InboxItem[] = [];
-  const activeSessionIds = new Set<string>();
-  const permissions = new Map<string, Array<{ id: string; action: string }>>();
+  const stores = new Map<string, FakeStoreState>();
   /** The calls held from now on, by the route they are held for. */
   const holds = new Map<RegExp, Array<() => void>>();
   let heldInboxReads: Array<() => void> | null = null;
   const toolServers = new Map<string, Map<string, FakeOpenCodeV2ToolServer>>();
   let toolServerStatus = 'connected';
-  const environments = new Map<string, Record<string, unknown>>();
-  /** The forms that wait, with their folder. */
-  const forms = new Map<string, { form: FakeOpenCodeV2Form; directory: string }>();
+  /** The forms that wait, with their folder and the store of their session. */
+  const forms = new Map<string, { form: FakeOpenCodeV2Form; directory: string; store: FakeOpenCodeV2StoreData }>();
   const formEnds = new Map<string, FakeOpenCodeV2FormEnd>();
   let url = '';
   /** `undefined`: the first enabled model. */
   let defaultModel: FakeOpenCodeV2ModelRef | null | undefined;
   let configModel: FakeOpenCodeV2ModelRef | null = null;
-  /** Every prompt taken in, by its id: what a repeated post and a delivery are answered from. */
-  const admitted = new Map<string, FakeOpenCodeV2InboxItem>();
-  const messages = new Map<string, Array<Record<string, unknown>>>();
   const signIns = createFakeOpenCodeV2SignIns(() => url);
   const getStore = (request: http.IncomingMessage) => [request.headers[fakeStoreHeaderName] ?? ''].flat()[0];
   const plugin: FakeCharnessPlugin = { isLoaded: true, calls: [], compactRefusals: [], skillsNotes: new Map() };
@@ -258,6 +276,17 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     response.end(JSON.stringify(body));
   };
   const answerError = (response: http.ServerResponse, status: number, tag: string, message: string) => answerJson(response, status, { _tag: tag, message });
+  function getStoreData(dataHome: string): FakeStoreState {
+    let data = stores.get(dataHome);
+    if (!data) {
+      data = { sessions: [], inbox: [], activeSessionIds: new Set(), permissions: new Map(), environments: new Map(), messages: new Map(), streams: new Set(), admitted: new Map(), emit: (...event) => emitTo(getStoreData(dataHome), ...event) };
+      stores.set(dataHome, data);
+    }
+    return data;
+  }
+  const defaultData = getStoreData(options.defaultStore ?? '');
+  const findStoreOf = (sessionId: string): FakeStoreState => [...stores.values()].find((data) => data.sessions.some((session) => session.id === sessionId)) ?? defaultData;
+
   const sendFrame = (response: http.ServerResponse, event: Record<string, unknown>) => response.write(`data: ${JSON.stringify(event)}\n\n`);
   const getSessionInfo = (session: FakeOpenCodeV2Session) => ({
     id: session.id,
@@ -318,7 +347,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     return { providerID, id, ...(typeof variant === 'string' ? { variant } : {}) };
   }
 
-  function handleCreateSession(response: http.ServerResponse, body: unknown): void {
+  function handleCreateSession(response: http.ServerResponse, { sessions }: FakeStoreState, body: unknown): void {
     const record = typeof body === 'object' && body !== null ? body : {};
     const location: unknown = Reflect.get(record, 'location');
     const directory: unknown = typeof location === 'object' && location !== null ? Reflect.get(location, 'directory') : undefined;
@@ -336,17 +365,22 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   }
 
   /** A copy of the session with its history under new ids, as the server forks one. */
-  function handleFork(response: http.ServerResponse, source: FakeOpenCodeV2Session): void {
+  function handleFork(response: http.ServerResponse, { sessions, messages }: FakeStoreState, source: FakeOpenCodeV2Session): void {
     const fork: FakeOpenCodeV2Session = { ...source, id: createId('ses'), created: Date.now(), title: `${source.title ?? 'Session'} (fork #1)` };
     sessions.push(fork);
     messages.set(fork.id, (messages.get(source.id) ?? []).map((message) => ({ ...message, id: createId('msg') })));
     answerJson(response, 200, { data: getSessionInfo(fork) });
   }
 
-  const emit = (type: string, data: Record<string, unknown>, directory?: string): void => {
+  function emitTo(store: FakeStoreState, type: string, data: Record<string, unknown>, directory?: string): void {
     const event = { id: createId('evt'), created: Date.now(), type, ...(directory === undefined ? {} : { location: { directory } }), data };
-    if (type === 'session.inbox.delivered') keepDelivered(data);
-    for (const stream of streams) sendFrame(stream, event);
+    if (type === 'session.inbox.delivered') keepDelivered(store, data);
+    for (const stream of store.streams) sendFrame(stream, event);
+  }
+
+  const emit = (type: string, data: Record<string, unknown>, directory?: string): void => {
+    if (typeof data.sessionID === 'string') emitTo(findStoreOf(data.sessionID), type, data, directory);
+    else for (const store of stores.values()) emitTo(store, type, data, directory);
   };
 
   function settleForm(formId: string, end: FakeOpenCodeV2FormEnd): void {
@@ -355,8 +389,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     forms.delete(formId);
     formEnds.set(formId, end);
     const ids = { id: formId, sessionID: waiting.form.sessionID };
-    if (end.answer) emit('form.replied', { ...ids, answer: end.answer }, waiting.directory);
-    else emit('form.cancelled', ids, waiting.directory);
+    if (end.answer) waiting.store.emit('form.replied', { ...ids, answer: end.answer }, waiting.directory);
+    else waiting.store.emit('form.cancelled', ids, waiting.directory);
   }
 
   /** `POST …/form/:f/reply`, `GET` and `DELETE …/form/:f`, of a session or of `global` (a folder's own). */
@@ -385,7 +419,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   }
 
   /** A delivered prompt leaves the inbox and stays in its session's history. */
-  function keepDelivered(data: Record<string, unknown>): void {
+  function keepDelivered({ admitted, inbox, messages }: FakeStoreState, data: Record<string, unknown>): void {
     const item = typeof data.inboxID === 'string' ? admitted.get(data.inboxID) : undefined;
     if (!item) return;
     const index = inbox.indexOf(item);
@@ -400,7 +434,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     for (const goOn of waitingForLoad.splice(0)) goOn();
   }
 
-  async function handlePrompt(response: http.ServerResponse, sessionId: string, body: unknown): Promise<void> {
+  async function handlePrompt(response: http.ServerResponse, { admitted, inbox }: FakeStoreState, sessionId: string, body: unknown): Promise<void> {
     const record = typeof body === 'object' && body !== null ? body : {};
     const id: unknown = Reflect.get(record, 'id');
     const text: unknown = Reflect.get(record, 'text');
@@ -417,7 +451,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   }
 
   /** `POST /api/rpc/charness/:method`, with the plugin's answers and refusals. */
-  function handlePluginCall(response: http.ServerResponse, method: string, directory: string, body: unknown): void {
+  function handlePluginCall(response: http.ServerResponse, { sessions, messages, inbox }: FakeStoreState, method: string, directory: string, body: unknown): void {
     const refuse = (type: string, message: string, data?: Record<string, unknown>) => answerJson(response, 400, { _tag: 'RpcError', type, message, ...(data ? { data } : {}) });
     if (!checkIsFolder(directory)) return answerUnknownLocation(response, directory);
     if (!plugin.isLoaded || builtInModels !== null) return refuse('rpc.unavailable', 'RPC charness is not available');
@@ -447,11 +481,12 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   }
 
   /** The routes of one session (`/api/session/<id>/…`); `false` for one the fake does not model. */
-  async function handleSessionCall(response: http.ServerResponse, method: string, sessionId: string, rest: string, body: unknown): Promise<boolean> {
+  async function handleSessionCall(response: http.ServerResponse, data: FakeStoreState, method: string, sessionId: string, rest: string, body: unknown): Promise<boolean> {
+    const { sessions, inbox, admitted, activeSessionIds, permissions, environments, messages } = data;
     const session = sessions.find((entry) => entry.id === sessionId);
     if (!session) {
       answerError(response, 404, 'SessionNotFoundError', `Session not found: ${sessionId}`);
-    } else if (method === 'POST' && rest === 'prompt') await handlePrompt(response, sessionId, body);
+    } else if (method === 'POST' && rest === 'prompt') await handlePrompt(response, data, sessionId, body);
     else if (method === 'PUT' && rest === 'environment') {
       const variables: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, 'variables') : undefined;
       if (typeof variables !== 'object' || variables === null) answerError(response, 400, 'InvalidRequestError', 'variables are required');
@@ -461,7 +496,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
         response.end();
       }
     }
-    else if (method === 'POST' && rest === 'fork') handleFork(response, session);
+    else if (method === 'POST' && rest === 'fork') handleFork(response, data, session);
     else if (method === 'POST' && rest === 'model') {
       const model = readModelRef(body);
       if (!model) answerError(response, 400, 'InvalidRequestError', 'model is required');
@@ -509,7 +544,9 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     const query = Object.fromEntries(target.searchParams);
     const text = await readBody(request);
     const body: unknown = text ? JSON.parse(text) : undefined;
-    requests.push({ method, path: target.pathname, query, body });
+    const store = getStore(request);
+    const { sessions, streams, activeSessionIds } = getStoreData(store);
+    requests.push({ method, path: target.pathname, query, body, store });
     if (options.isSigningIn && signIns.handleCallback(response, target)) return;
     if (request.headers.authorization !== authorization) return answerError(response, 401, 'UnauthorizedError', 'Authentication required');
     if (!target.pathname.startsWith('/api/')) {
@@ -544,10 +581,10 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       return;
     }
     const pluginCall = /^POST \/api\/rpc\/charness\/([^/]+)$/.exec(route);
-    if (pluginCall) return handlePluginCall(response, pluginCall[1], query['location[directory]'] ?? '', body);
-    if (route === 'GET /api/model') return handleModels(response, query, false, getStore(request));
-    if (route === 'GET /api/model/default') return handleModels(response, query, true, getStore(request));
-    if (options.isSigningIn && signIns.handle(response, method, target.pathname, getStore(request), body)) return;
+    if (pluginCall) return handlePluginCall(response, getStoreData(store), pluginCall[1], query['location[directory]'] ?? '', body);
+    if (route === 'GET /api/model') return handleModels(response, query, false, store);
+    if (route === 'GET /api/model/default') return handleModels(response, query, true, store);
+    if (options.isSigningIn && signIns.handle(response, method, target.pathname, store, body)) return;
     if (route === 'GET /api/config') {
       const model = configModel === null ? {} : { model: { providerID: configModel.providerID, model: configModel.id } };
       return answerJson(response, 200, [{ type: 'document', path: '/fake/opencode.json', info: model }]);
@@ -575,12 +612,12 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     }
     if (route === 'GET /api/form') {
       const directory = query['location[directory]'] ?? '';
-      const data = [...forms.values()].filter((entry) => entry.directory === directory).map((entry) => entry.form);
+      const data = [...forms.values()].filter((entry) => entry.directory === directory && entry.store === getStoreData(store)).map((entry) => entry.form);
       return answerJson(response, 200, { location: { directory }, data });
     }
     const formCall = /^\/api\/session\/([^/]+)\/form\/([^/]+?)(\/reply)?$/.exec(target.pathname);
     if (formCall && handleForm(response, method, formCall[1], formCall[2], formCall[3] !== undefined, query, body)) return;
-    if (route === 'POST /api/session') return handleCreateSession(response, body);
+    if (route === 'POST /api/session') return handleCreateSession(response, getStoreData(store), body);
     if (route === 'GET /api/session/active') {
       return answerJson(response, 200, { data: Object.fromEntries([...activeSessionIds].map((id) => [id, { type: 'running' }])) });
     }
@@ -607,7 +644,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     const usageRoute = /^GET \/api\/experimental\/session\/(ses_[^/]+)\/context\/usage$/.exec(route);
     if (usageRoute) return answerJson(response, 200, { data: { sessionID: usageRoute[1], window: { measured: 0, limit: contextWindowLimit } } });
     const sessionCall = /^\/api\/session\/(ses_[^/]+)\/(.+)$/.exec(target.pathname);
-    const isSessionCallHandled = sessionCall !== null && await handleSessionCall(response, method, sessionCall[1], sessionCall[2], body);
+    const isSessionCallHandled = sessionCall !== null && await handleSessionCall(response, getStoreData(store), method, sessionCall[1], sessionCall[2], body);
     if (isSessionCallHandled) return;
     unhandled.push(route);
     response.writeHead(404);
@@ -635,18 +672,16 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   url = `http://127.0.0.1:${address.port}`;
 
   return {
+    ...defaultData,
+    getStoreData,
+    findStoreOf,
     url,
     requests,
     unhandled,
-    sessions,
-    inbox,
-    activeSessionIds,
-    permissions,
     toolServers,
     setToolServerStatus: (status) => {
       toolServerStatus = status;
     },
-    environments,
     holdPrompts: () => holdCalls(/^POST \/api\/session\/[^/]+\/prompt$/),
     holdForks: () => holdCalls(/^POST \/api\/session\/[^/]+\/fork$/),
     holdCalls,
@@ -659,10 +694,12 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       };
     },
     dropStreams: () => {
-      for (const stream of streams) stream.end();
-      streams.clear();
+      for (const { streams } of stores.values()) {
+        for (const stream of streams) stream.end();
+        streams.clear();
+      }
     },
-    countStreams: () => streams.size,
+    countStreams: () => [...stores.values()].reduce((count, { streams }) => count + streams.size, 0),
     setVersion: (next) => {
       version = next;
     },
@@ -691,19 +728,19 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     },
     plugin,
     signIns,
-    messages,
     emit,
     askForm: (asked, directory) => {
       const form: FakeOpenCodeV2Form = { ...asked, id: asked.id ?? createId('frm') };
-      forms.set(form.id, { form, directory });
-      emit('form.created', { form }, directory);
+      const store = findStoreOf(form.sessionID);
+      forms.set(form.id, { form, directory, store });
+      store.emit('form.created', { form }, directory);
       return form.id;
     },
     settleForm,
     dropForms: () => forms.clear(),
     formEnds,
     close: () => new Promise((resolve) => {
-      for (const stream of streams) stream.end();
+      for (const { streams } of stores.values()) for (const stream of streams) stream.end();
       server.close(() => resolve());
       server.closeAllConnections();
     }),

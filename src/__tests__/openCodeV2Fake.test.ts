@@ -13,6 +13,7 @@ import { checkIsOpenCodeV2Error, OpenCodeV2Client } from '../openCodeV2/client';
 import { checkOpenCodeServer } from '../openCodeV2/serverCheck';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { openEventStream } from './openCodeV2Harness/eventStream';
+import { fakeStoreHeaderName } from './openCodeE2e/fakeOpenCodeV2SignIns';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 
 describe('the fake OpenCode 2 server', () => {
@@ -48,6 +49,32 @@ describe('the fake OpenCode 2 server', () => {
     events.close();
     assert.equal(renamed.data.title, 'New');
     assert.deepEqual(fake.unhandled, []);
+  });
+
+  test('each store has conversations of its own: one is unknown to the others, and a copy under the same id goes its own way', async () => {
+    const connectTo = (store: string) => new OpenCodeV2Client({
+      baseUrl: fake.url,
+      password: 'pw',
+      fetch: (input, init) => fetch(input, { ...init, headers: { ...init?.headers, [fakeStoreHeaderName]: store } }),
+    });
+    const [one, other] = [connectTo('/stores/one'), connectTo('/stores/other')];
+    const { id } = await one.createSession({ directory: folder });
+    await assert.rejects(other.getSession(id), (error: unknown) => checkIsOpenCodeV2Error(error, 404, 'SessionNotFoundError'));
+    assert.deepEqual(await other.listSessions({ directory: folder }), []);
+
+    await other.createSession({ directory: folder, id });
+    await one.prompt(id, { id: 'msg_one', text: 'to the first', clearance: null });
+    assert.deepEqual(await other.listInbox(id), []);
+    const streams = await Promise.all(['one', 'other'].map((store) => openEventStream(fake.url, one.authorization, { [fakeStoreHeaderName]: `/stores/${store}` })));
+    fake.getStoreData('/stores/one').activeSessionIds.add(id);
+    fake.getStoreData('/stores/one').emit('session.inbox.delivered', { sessionID: id, inboxID: 'msg_one' });
+    assert.deepEqual([Object.keys(await one.getActiveSessions()), Object.keys(await other.getActiveSessions())], [[id], []]);
+    assert.deepEqual(['one', 'other'].map((store) => fake.getStoreData(`/stores/${store}`).messages.get(id)?.length ?? 0), [1, 0]);
+    fake.getStoreData('/stores/other').emit('session.renamed', { sessionID: id, title: 'Copy' });
+    const heard = await Promise.all(streams.map((stream) => stream.waitFor((event) => event.type.startsWith('session.'), { timeoutMs: 5_000 })));
+    for (const stream of streams) stream.close();
+    assert.deepEqual(heard.map((event) => event.type), ['session.inbox.delivered', 'session.renamed'], 'each server tells of its own');
+    assert.deepEqual(fake.sessions.filter((session) => session.id === id), [], 'the default store has neither');
   });
 
   test('a folder given the wrong way or missing is refused; an unknown route is noted', async () => {

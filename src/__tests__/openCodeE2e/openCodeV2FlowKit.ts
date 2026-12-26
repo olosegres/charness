@@ -31,7 +31,7 @@ import {
 } from '../e2e/isolatedCharness';
 import { startCharnessOnInstance, type InstanceLaunch } from '../e2e/fallbackFlowKit';
 import { getOpenCodeV2BinaryPath } from '../../openCodeV2/openCodeV2Server';
-import { getOpenCodeV2Store, getOpenCodeV2StoresRoot } from '../../openCodeV2/storePaths';
+import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome, getOpenCodeV2StoresRoot } from '../../openCodeV2/storePaths';
 import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
 import { fakeServeUpstreamEnvName, fakeServeUpstreamPasswordEnvName } from './fakeOpenCodeV2Serve';
 import { writeFakeOpenCodeBinary } from './fakeOpenCodeServer';
@@ -136,18 +136,26 @@ export class OpenCodeV2Flow {
     return fs.existsSync(`/proc/${record.pid}/cmdline`) && fs.readFileSync(`/proc/${record.pid}/cmdline`, 'utf8').includes('fakeOpenCodeV2Serve') ? record.pid : null;
   }
 
-  /** The processes of the servers of every store. */
-  listServerPids(): number[] {
+  /** The servers that run, of every store. */
+  private listServers(): Array<{ storeName: string; pid: number }> {
     if (!this.layout) return [];
     const storesRoot = getOpenCodeV2StoresRoot(this.layout.dataDir);
     if (!fs.existsSync(storesRoot)) return [];
-    return fs.readdirSync(storesRoot).flatMap((storeName) => this.findServerPid(storeName) ?? []);
+    return fs.readdirSync(storesRoot).flatMap((storeName) => {
+      const pid = this.findServerPid(storeName);
+      return pid === null ? [] : [{ storeName, pid }];
+    });
+  }
+
+  listServerPids(): number[] {
+    return this.listServers().map(({ pid }) => pid);
   }
 
   /** A crash of the bot's own server: nothing of it runs on. */
   killServer(pid: number): void {
+    const storeName = this.listServers().find((server) => server.pid === pid)?.storeName;
     process.kill(pid, 'SIGKILL');
-    this.server?.activeSessionIds.clear();
+    this.server?.getStoreData(getOpenCodeV2StoreDataHome(this.getLayout().dataDir, storeName)).activeSessionIds.clear();
   }
 
   /** Put the stand-in at the managed path of the pinned binary. */
@@ -177,7 +185,7 @@ export class OpenCodeV2Flow {
 
     this.telegram = new FakeTelegram({ botUser, operator: flowOperator, group: flowGroup });
     const apiRoot = await this.telegram.start();
-    this.server = await startFakeOpenCodeV2Server({ password: serverPassword, models: this.options.models, isSigningIn: this.options.isSigningIn });
+    this.server = await startFakeOpenCodeV2Server({ password: serverPassword, models: this.options.models, isSigningIn: this.options.isSigningIn, ...(this.options.isServerOwned ? { defaultStore: getOpenCodeV2StoreDataHome(layout.dataDir) } : {}) });
     writeFakeOpenCodeBinary(layout.binDir, { version: fakeOpenCodeV1Version, models: ['openai/gpt-5.4'] });
     const activationDirectory = path.join(layout.dataDir, 'opencode2');
     fs.mkdirSync(activationDirectory, { recursive: true });
@@ -219,7 +227,7 @@ export class OpenCodeV2Flow {
 
   // — What the server was asked —
 
-  /** The ids of the folder's conversations (a sub-agent's left out), in the order they were made. */
+  /** The ids of the folder's conversations on the default login (a sub-agent's left out), in the order they were made. */
   listSessionIds(folder: string): string[] {
     const directory = path.join(this.getLayout().workRoot, folder);
     return this.fake.sessions.filter((session) => session.directory === directory && !session.parentID).map((session) => session.id);
@@ -273,16 +281,17 @@ export class OpenCodeV2Flow {
 
   /** A turn starts without a prompt of the bot's (a sub-agent's result came back). */
   startTurn(sessionId: string): void {
-    this.fake.activeSessionIds.add(sessionId);
+    this.fake.findStoreOf(sessionId).activeSessionIds.add(sessionId);
     this.emit('session.execution.started', sessionId);
   }
 
   /** The server takes the waiting prompt that carries `text`: into the running turn, or into a new one. */
   deliver(sessionId: string, text: string): void {
-    const index = this.fake.inbox.findIndex((item) => item.sessionID === sessionId && item.text.includes(text));
+    const { inbox, activeSessionIds } = this.fake.findStoreOf(sessionId);
+    const index = inbox.findIndex((item) => item.sessionID === sessionId && item.text.includes(text));
     assert.ok(index >= 0, `«${text}» waits in the inbox`);
-    const [item] = this.fake.inbox.splice(index, 1);
-    if (!this.fake.activeSessionIds.has(sessionId)) this.startTurn(sessionId);
+    const [item] = inbox.splice(index, 1);
+    if (!activeSessionIds.has(sessionId)) this.startTurn(sessionId);
     this.emit('session.inbox.delivered', sessionId, { inboxID: item.id });
   }
 
@@ -295,7 +304,7 @@ export class OpenCodeV2Flow {
 
   /** A call to the model the conversation is on. */
   private startStep(sessionId: string, messageId: string): void {
-    const model = this.fake.sessions.find((session) => session.id === sessionId)?.model ?? defaultTurnModel;
+    const model = this.fake.findStoreOf(sessionId).sessions.find((session) => session.id === sessionId)?.model ?? defaultTurnModel;
     this.emit('session.step.started', sessionId, { assistantMessageID: messageId, agent: 'build', model });
   }
 
@@ -324,7 +333,7 @@ export class OpenCodeV2Flow {
 
   /** The history of the conversation holds `message` from now on. */
   store(sessionId: string, message: { id: string; type: string } & Record<string, unknown>): void {
-    const { messages } = this.fake;
+    const { messages } = this.fake.findStoreOf(sessionId);
     messages.set(sessionId, [...(messages.get(sessionId) ?? []), { time: { created: Date.now() }, ...message }]);
   }
 
@@ -371,25 +380,25 @@ export class OpenCodeV2Flow {
   /** A sub-agent of `parentId` as the server lists and announces it, running. */
   startSubagent(folder: string, parentId: string, childId: string, title: string): void {
     const directory = path.join(this.getLayout().workRoot, folder);
-    this.fake.sessions.push({ id: childId, directory, parentID: parentId, created: Date.now(), title });
+    this.fake.findStoreOf(parentId).sessions.push({ id: childId, directory, parentID: parentId, created: Date.now(), title });
     this.emit('session.created', childId, { parentID: parentId, title, location: { directory } });
     this.startTurn(childId);
   }
 
   /** A sub-agent's turn ends; the bot logs no line of its own for it. */
   endSubagent(childId: string, how: TurnEnd = 'succeeded'): void {
-    this.fake.activeSessionIds.delete(childId);
+    this.fake.findStoreOf(childId).activeSessionIds.delete(childId);
     this.emit(`session.execution.${how}`, childId, how === 'interrupted' ? { reason: 'user' } : {});
   }
 
   /** What a sub-agent that goes idle puts into its parent's inbox; {@link deliver} takes it by `text`. */
   addSubagentReport(parentId: string, childId: string, text: string): void {
-    this.fake.inbox.push({ id: `msg_report_${childId}`, sessionID: parentId, text, resume: true, type: 'synthetic', payload: { metadata: { source: 'subagent', childID: childId } } });
+    this.fake.findStoreOf(parentId).inbox.push({ id: `msg_report_${childId}`, sessionID: parentId, text, resume: true, type: 'synthetic', payload: { metadata: { source: 'subagent', childID: childId } } });
   }
 
   /** The turn ends on the server. For a conversation the bot is leaving: it may have stopped listening by then. */
   announceTurnEnd(sessionId: string, how: TurnEnd, error?: FakeTurnError): void {
-    this.fake.activeSessionIds.delete(sessionId);
+    this.fake.findStoreOf(sessionId).activeSessionIds.delete(sessionId);
     this.emit(`session.execution.${how}`, sessionId, how === 'interrupted' ? { reason: 'user' } : { ...(error ? { error } : {}) });
   }
 

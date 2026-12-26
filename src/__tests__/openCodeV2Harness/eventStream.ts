@@ -69,14 +69,14 @@ function parseFrame(frame: string): OpenCodeV2Event | undefined {
  * answered with the stream (its `server.connected` frame is the first stored event). When the stream ends — closed by the test,
  * the server gone, a malformed frame — every pending and later `waitFor` that has no match stored fails at once with the reason.
  */
-export async function openEventStream(baseUrl: string, authorization: string): Promise<OpenCodeV2EventStream> {
+export async function openEventStream(baseUrl: string, authorization: string, headers: Record<string, string> = {}): Promise<OpenCodeV2EventStream> {
   const events: OpenCodeV2Event[] = [];
   const waiters = new Set<EventWaiter>();
   let endReason: string | undefined;
   const response = await openHttpResponse({
     method: 'GET',
     url: `${baseUrl}/api/event`,
-    headers: { authorization, accept: 'text/event-stream' },
+    headers: { ...headers, authorization, accept: 'text/event-stream' },
   });
   if (response.statusCode !== 200) {
     response.destroy();

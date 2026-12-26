@@ -176,6 +176,8 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     assert.deepEqual(order, [...order].sort((one, other) => one - other), 'in the order they were written');
     assert.deepEqual(['HELD-1', 'HELD-2', 'NEW-3'].map(countPrompts), [1, 1, 1]);
     await answerTurn(onWork, workSessionId, ['HELD-1', 'HELD-2', 'NEW-3'], 'msg_w1', 'Twelve files.');
+    const checkIsIn = (storeName?: string) => flow.fake.getStoreData(getStore(storeName)).sessions.some((session) => session.id === workSessionId);
+    assert.deepEqual([checkIsIn('work'), checkIsIn()], [true, false], 'the conversation is in the account\'s own store');
   });
 
   it('signed out again while the bot runs: a device code signs the account in and takes the notice down', async () => {
