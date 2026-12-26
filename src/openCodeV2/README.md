@@ -463,7 +463,7 @@ Built, on an instance with the activation file:
     without any pause between them, it goes on waiting: work is never cut short for it.
   - OpenCode keeps one Claude conversation per Claude folder: on another Claude account it starts a new one there and sends the history it has not seen along.
   - A refusal marks the Claude account the server of the turn was started for (`turnClaudeAccount`) as `../utils/claudeAuthRefusal.ts` does for the Claude backends, and nobody
-    when that is not known. Refused on one that was changed since, the turn goes on on the one chosen now. The account's topics are told of a new sign-in by the bot's round over its Claude accounts (`noteClaudeAccountsBack`).
+    when that is not known. Only Claude Code's own words count (`checkIsRefusedByClaudeCode`): a project's config that puts another package in its place gets that one's error shown, nothing more. Refused on one that was changed since, the turn goes on on the one chosen now. The account's topics are told of a new sign-in by the bot's round over its Claude accounts (`noteClaudeAccountsBack`).
     A refusal Claude Code gave wrongly holds the account until a new sign-in, or until a turn of the Claude backend ends well on it: a turn in OpenCode does not clear it.
   - `claude-agent` never belongs to the default login, whose server therefore needs no launcher, and a topic with such a model on any other account is asked for a
     model instead of a sign-in (`checkIsModelLeftBehind`).

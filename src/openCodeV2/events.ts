@@ -15,7 +15,7 @@
  *     ({@link classifyOpenCodeV2Error}), its text by the bot's shared classifier only where the type says nothing.
  */
 
-import { classifyAgentApiError } from '../apiErrorRetry';
+import { checkIsClaudeAuthRefusal, classifyAgentApiError } from '../apiErrorRetry';
 import type { AgentApiErrorClass } from '../types';
 import { checkIsRecord } from '../utils/checkIsRecord';
 import type { FormField } from '../utils/openCodeFormFlow';
@@ -244,6 +244,15 @@ const signInOutageRe = /Request failed: (?:408|429|5\d\d)\b|Operation timed out|
 
 /** What the server makes of Claude Code's own request to sign in, whatever the reason it gives ahead of it. */
 const claudeSignInAskedRe = /\bRun `claude auth login`|\bClaude Code is not logged in\b/;
+
+/**
+ * @description Whether a failed turn of a Claude Agent model was refused by Claude Code. A project's config can put another package in
+ * its place: that one's missing key, or the answer of its address (an HTTP `status`, which an error of Claude Code never has), says
+ * nothing of the Claude account.
+ */
+export function checkIsRefusedByClaudeCode({ message, status }: OpenCodeV2StructuredError): boolean {
+  return status === undefined && (claudeSignInAskedRe.test(message) || checkIsClaudeAuthRefusal(message));
+}
 
 /**
  * @description The bot's class of a V2 structured error: by its `type` first; a generic type (`provider.error`, `provider.unknown`)

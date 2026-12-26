@@ -74,7 +74,7 @@ import { OpenCodeV2Compaction, openCodeV2CompactionDeadlineMs, type OpenCodeV2Co
 import { getOpenCodeV2FailureReason } from './failureReason';
 import { checkIsOpenCodeV2Error, checkIsOpenCodeV2Refusal, checkIsSettledForm, OpenCodeV2HttpError, type OpenCodeV2Client, type OpenCodeV2Message, type OpenCodeV2ModelInfo, type OpenCodeV2ModelRef, type OpenCodeV2SessionInfo } from './client';
 import { getFirstOpenCodeV2CallTokens, getOpenCodeV2ContextUsedTokens } from './contextTokens';
-import { classifyOpenCodeV2Error, classifyOpenCodeV2Event, readOpenCodeV2Form, readStructuredError, type OpenCodeV2BotEvent, type OpenCodeV2Form, type OpenCodeV2StructuredError } from './events';
+import { checkIsRefusedByClaudeCode, classifyOpenCodeV2Error, classifyOpenCodeV2Event, readOpenCodeV2Form, readStructuredError, type OpenCodeV2BotEvent, type OpenCodeV2Form, type OpenCodeV2StructuredError } from './events';
 import { OpenCodeV2FormRequests } from './formRequests';
 import {
   buildOpenCodeV2FormAnswer,
@@ -328,6 +328,11 @@ function getStatedReset(error: OpenCodeV2StructuredError, resetAt: number | unde
 /** What tells one failure from another; `''` for one of an unknown shape. */
 function getFailureMessage(error: OpenCodeV2StructuredError | null): string {
   return error?.message ?? '';
+}
+
+/** The line of a failed turn in the topic. */
+function getFailureNotice(error: OpenCodeV2StructuredError | null): string {
+  return `OpenCode error: ${getOpenCodeErrorMessage(error?.message ?? null)}`;
 }
 
 /** A call of a conversation takes too long to wait for. */
@@ -2730,7 +2735,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       this.stopTurn(session, 'a limit no retry fixes');
       // A short backoff is not the window's reset.
       const retryAt = at !== null && at > now + usageLimitDefaultMs ? at : undefined;
-      this.reportApiError(session, this.getReportedClass(session, { error, errorClass, failedModel: session.stepModel, now, retryAt }), session.stepModel);
+      const reported = this.getReportedClass(session, { error, errorClass, failedModel: session.stepModel, now, retryAt });
+      if (reported !== null) this.reportApiError(session, reported, session.stepModel);
+      else this.emitNotice(session.key, getFailureNotice(error));
       return;
     }
     const message = error?.message ?? '';
@@ -2758,24 +2765,26 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     const reported = error && errorClass ? this.getReportedClass(session, { error, errorClass, failedModel, now }) : null;
     // Of a refused Claude account the sign-in notice says it all: the error names a command for a terminal, and a folder.
     const isToldByBot = reported?.kind === 'conversationTail' || reported?.refusedClaudeAccount !== undefined;
-    if (!isToldByBot) this.emitNotice(session.key, `OpenCode error: ${getOpenCodeErrorMessage(error?.message ?? null)}`);
+    if (!isToldByBot) this.emitNotice(session.key, getFailureNotice(error));
     if (reported) this.reportApiError(session, reported, failedModel);
   }
 
   /**
    * The class with what the bot needs to act on it: when a limit ends (`retryAt`: when the server would try again), and the Claude
    * account a Claude Agent turn was refused for: the one its process was started on, and nobody while that is not known or is not the
-   * account's own any more: the work goes on, on the one chosen now.
+   * account's own any more: the work goes on, on the one chosen now. `null`: the refusal is not Claude Code's
+   * ({@link checkIsRefusedByClaudeCode}), so no sign-in of the bot mends it: the turn simply failed.
    */
   private getReportedClass(
     session: OpenCodeV2Session,
     failure: { error: OpenCodeV2StructuredError; errorClass: AgentApiErrorClass; failedModel: string | null; now: number; retryAt?: number },
-  ): AgentApiErrorClass {
+  ): AgentApiErrorClass | null {
     const { error, errorClass, failedModel, now, retryAt } = failure;
     if (errorClass.kind === 'usageLimit') return { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) ?? retryAt };
     const account = this.getClaudeAccount();
     const isOfClaudeAgent = failedModel === null || failedModel.startsWith(`${claudeAgentProviderId}/`);
     if (errorClass.kind !== 'auth' || account === null || !isOfClaudeAgent) return errorClass;
+    if (!checkIsRefusedByClaudeCode(error)) return null;
     const runningAccount = session.turnClaudeAccount ?? this.server.getClaudeAccount();
     if (runningAccount !== account) return { kind: 'transient' };
     return { kind: 'auth', signedOutProvider: claudeAgentProviderId, refusedClaudeAccount: account, authReason: getAuthErrorReason(error.message), authDetail: error.message };

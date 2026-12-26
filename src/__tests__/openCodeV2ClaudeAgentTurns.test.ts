@@ -113,6 +113,35 @@ describe('a turn of an account on a Claude subscription', () => {
     assert.equal(Reflect.get(Object(failures.apiErrors[0]), 'authReason'), 'orgDisabled');
   });
 
+  for (const { title, error, reason } of [
+    { title: 'a login the API does not take', error: { type: 'provider.unknown', message: 'API Error: 401 {"type":"error","error":{"type":"authentication_error"}}' }, reason: 'rejected' },
+    { title: 'a login that ended, as OpenCode asks before the turn', error: { type: 'provider.auth', message: 'Claude Code is not logged in. Run `claude auth login` in a terminal.' }, reason: 'signedOut' },
+  ]) {
+    test(`${title}: refused by Claude Code, so the Claude account is named`, async () => {
+      const sessionId = await startWork();
+      const failures = watchFailures();
+      endTurn(sessionId, 'failed', { error });
+      await waitUntil(() => failures.apiErrors.length === 1, 'the refusal');
+      assert.deepEqual(failures.apiErrors, [{ kind: 'auth', signedOutProvider: claudeAgentProviderId, refusedClaudeAccount: 'work', authReason: reason, authDetail: error.message }]);
+    });
+  }
+
+  for (const { title, error, shown } of [
+    { title: 'a package that finds no key', error: { type: 'provider.auth', message: 'ANTHROPIC_API_KEY is not set' } },
+    { title: 'a package that misses its setting', error: { type: 'provider.auth', message: 'Missing auth credential: apiKey' }, shown: 'Missing auth credential: [redacted]' },
+    { title: 'another address that refuses', error: { type: 'provider.auth', message: 'invalid authentication credentials', status: 401 } },
+  ]) {
+    test(`the project's config puts another package in the place of Claude Code, ${title}: the topic is shown the error, and no Claude account is blamed`, async () => {
+      const sessionId = await startWork();
+      const failures = watchFailures();
+      endTurn(sessionId, 'failed', { error });
+      await waitUntil(() => getTexts().length === 1, 'the error');
+      await sleep(quietMs);
+      assert.deepEqual([getTexts(), failures.apiErrors], [[`OpenCode error: ${shown ?? error.message}`], []]);
+      assert.equal(adapter.checkIsBusy(key), false);
+    });
+  }
+
   for (const { title, change } of [
     { title: 'on one that is not the account\'s any more', change: () => writeLinkedClaudeAccount(profile.dataHome, 'home') },
     { title: 'by a server whose Claude account is not known', change: () => { runningAccount = null; } },

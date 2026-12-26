@@ -334,6 +334,25 @@ describe('OpenCode 2 accounts on Claude accounts, on the real binary', { skip: b
     });
   }
 
+  test('a project puts another package in the place of Claude Code: its missing key is shown, and the Claude account is not blamed', async () => {
+    const adapter = getAdapter(workAgent);
+    const key = createKey('16');
+    usedKeys.add(key);
+    const folder = path.join(root, 'other-package');
+    fs.mkdirSync(path.join(folder, '.opencode'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'opencode.json'), JSON.stringify({
+      providers: { [claudeAgentProviderId]: { package: '@ai-sdk/anthropic', settings: { baseURL: 'http://127.0.0.1:9', apiKey: foreignValue } } },
+    }));
+    const keptCount = getKept().length;
+    assert.equal(await adapter.setModel(key, `${claudeAgentProviderId}/opus`), null);
+    await adapter.startSession(key, folder);
+    adapter.sendInput(key, 'OTHER-1 hello');
+    await waitUntil(() => /OpenCode error: /.test(getOutput(key)), 'the error is shown');
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn is over');
+    assert.deepEqual([getFailures(key), getKept().length], [[], keptCount], getOutput(key));
+    assert.match(getOutput(key), /ANTHROPIC_API_KEY is not set|Missing auth credential/);
+  });
+
   test('the account is removed: the conversation is kept on OpenCode\'s own login, and its next message is held until another model is picked', async () => {
     await getAdapter(mainAgent).stopSessionForResume(workKey);
     await conversations.bringAll(getAdapter(mainAgent), getAdapter(defaultOpenCodeV2StoreName));

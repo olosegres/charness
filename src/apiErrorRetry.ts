@@ -166,6 +166,11 @@ export function getAuthErrorReason(text: string): AgentAuthErrorReason {
   return 'rejected';
 }
 
+/** @description Whether `text` is a refusal of the account in the words of Claude Code or of its API. */
+export function checkIsClaudeAuthRefusal(text: string): boolean {
+  return authErrorPhrasesRe.test(text) || orgDisabledAuthRe.test(text) || signedOutAuthRe.test(text) || bareAuthRefusalRe.test(text);
+}
+
 /**
  * The wordings that name a usage WINDOW or an exhausted balance EXPLICITLY: the
  * qualified window limits (`session limit`, `weekly limit`, `5-hour limit`), the
@@ -367,7 +372,7 @@ export function checkIsUsageLimitText(text: string): boolean {
  *   reset time for the usage class; the transient/auth branches ignore it.
  */
 export function classifyAgentApiError(text: string, now: number): AgentApiErrorClass | null {
-  if (authErrorPhrasesRe.test(text) || orgDisabledAuthRe.test(text) || signedOutAuthRe.test(text) || bareAuthRefusalRe.test(text)) {
+  if (checkIsClaudeAuthRefusal(text)) {
     return { kind: 'auth' };
   }
   if (conversationTailRe.test(text)) return { kind: 'conversationTail' };
