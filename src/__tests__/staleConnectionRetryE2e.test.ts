@@ -16,7 +16,9 @@
  *   → the next command's reply still reaches the topic, ONCE, and the bot says it retried on a fresh connection
  *   → a command after it is answered as usual, so the bot did not stall on the failure and no second copy of the reply came
  *   → the same for a reply made through the client Telegraf builds for ONE update (`ctx.*`: the `/language` picker's
- *     confirmation edit): the fake hangs up on it, and the picker still loses its keyboard, once.
+ *     confirmation edit): the fake hangs up on it, and the picker still loses its keyboard, once
+ *   → a restart while Telegram refuses the command menu again and again (429): the menu is a convenience, so the bot listens and answers
+ *     all the same, and sends the menu once Telegram takes it.
  *
  * Closing a connection under a client that is NOT starved is harmless — it sees the close at once and drops the connection
  * from its pool —, so the real idle close (`keepAliveTimeoutMs`) with a stalled client is `botApiConnectionStall.test.ts`'s.
@@ -65,6 +67,8 @@ const languagePickerCommand = '/language';
 const languagePickerMark = '🌐 Language:';
 const languageAutoButtonLabel = '✓ 🌐 Auto';
 
+/** The command menu everyone without a menu in their own language sees: the localized ones are calls of their own. */
+const checkIsDefaultMenu = (payload: Record<string, unknown>): boolean => payload.commands !== undefined && payload.language_code === undefined;
 /** The Bot API calls the bot makes before it polls, each of which must survive a failed first try. */
 const bootCallMethods = ['getMe', 'setMyCommands', 'deleteWebhook'];
 const badGatewayCode = 502;
@@ -187,5 +191,23 @@ describe('A Bot API that fails at start, and a pooled connection closed under a 
     const pickerEdits = fakeTelegram.listCalls('editMessageText').filter((call) => call.payload.message_id === picker.message_id);
     assert.equal(pickerEdits.length, 1, 'the picker was edited exactly once');
     assert.ok(getCharness().output.includes(`${reusedConnectionRetryLogPrefix} (editMessageText)`), 'the bot logged the retry of the edit');
+  });
+
+  it('works at once although Telegram keeps refusing the command menu, and sends the menu when it is taken', async () => {
+    const countDefaultMenuCalls = (): number => fakeTelegram.listCalls('setMyCommands').filter(({ payload }) => checkIsDefaultMenu(payload)).length;
+    const countLongPolls = (): number => fakeTelegram.listCalls('getUpdates').filter(({ payload }) => payload.timeout !== 0).length;
+    await getCharness().stop();
+    const menuCallsBefore = countDefaultMenuCalls();
+    const longPollsBefore = countLongPolls();
+    fakeTelegram.tooManyRequests = { retryAfterSec: 1, isMatch: checkIsDefaultMenu };
+
+    charness = new IsolatedCharness(getLayout());
+    await charness.start(bootTimeoutMs, () => countDefaultMenuCalls() > menuCallsBefore);
+    await getCharness().waitFor('the bot to listen while its command menu is refused', replyTimeoutMs, () => countLongPolls() > longPollsBefore);
+    await topic.sendAndAwaitReply(voiceScreenCommand, voiceScreenMark);
+
+    const refusedMenuCalls = countDefaultMenuCalls();
+    fakeTelegram.tooManyRequests = null;
+    await getCharness().waitFor('the command menu to be sent again', bootTimeoutMs, () => countDefaultMenuCalls() > refusedMenuCalls);
   });
 });
