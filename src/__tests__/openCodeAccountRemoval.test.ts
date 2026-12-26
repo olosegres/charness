@@ -6,11 +6,12 @@
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { format } from 'node:util';
 import { openCodeAdapterName } from '../adapters/adapterNames';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { runWithLocale } from '../i18n';
@@ -23,6 +24,7 @@ import { StateStore } from '../state';
 import type { ApiRetryState } from '../types';
 import { checkIsOpenCodeAccountMissingFromChain, type FallbackChainEntry } from '../utils/fallbackChain';
 import type { OpenCodeProfile } from '../utils/openCodeProfiles';
+import { createBotFunctions } from './botSource';
 import { removeStoreFolder } from './stateStoreTestKit';
 
 const chatId = -1001111111111;
@@ -407,6 +409,32 @@ describe('removing an OpenCode 2 account', () => {
         await removals.waitForEnd(plain);
       });
     }
+
+    it('the log says why, and not the title of the conversation: that is a person\'s words', async () => {
+      const lines: string[] = [];
+      const warn = mock.method(console, 'warn', (...parts: unknown[]) => { lines.push(format(...parts)); });
+      try {
+        bringAll = () => Promise.reject(new OpenCodeV2ConversationStuckError('hunter2 is my password', new Error('database or disk is full')));
+        await createBot().remove();
+      } finally {
+        warn.mock.restore();
+      }
+      const line = lines.find((text) => text.includes('was not removed')) ?? '';
+      assert.match(line, /the OpenCode account work was not removed: .*database or disk is full/);
+      assert.ok(!lines.join('\n').includes('hunter2'), lines.join('\n'));
+    });
+
+    it('nor does the log get it from the removal of an account whose first sign-in was given up', async () => {
+      let remove: (profile: OpenCodeProfile) => Promise<void> = unused('nothing');
+      createBotFunctions(['newOpenCodeLogins'], {
+        createNewOpenCodeLogins: (ports: { remove: typeof remove }) => { remove = ports.remove; },
+        removeOpenCodeLogin: async () => ({ kind: 'failed', text: 'the conversation «hunter2 is my password» could not be moved' }),
+      });
+      await assert.rejects(remove(work), (error: Error) => {
+        assert.doesNotMatch(format(error), /hunter2/, 'the error is logged as it is (`openCodeNewLogins.ts`)');
+        return true;
+      });
+    });
 
     it('work of one topic cannot be stopped: told in the words of the chat, and what was cut in the others goes on', async () => {
       cut.add(keyToString(plain));

@@ -14146,7 +14146,8 @@ const newOpenCodeLogins = createNewOpenCodeLogins({
   checkIsSignInUnderWay: (profile) => checkIsOpenCodeSignInUnderWay({ provider: profile.provider, profileId: profile.id }),
   remove: async (profile) => {
     const removal = await removeOpenCodeLogin(profile);
-    if (removal.kind === 'failed') throw new Error(removal.text);
+    // Its text is for a chat: it may name a conversation, and this error goes to the log, which has the reason from the removal itself.
+    if (removal.kind === 'failed') throw new Error('the removal failed');
   },
 });
 

@@ -259,7 +259,8 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
         await store.bringAllToDefault();
         await forgetAccount(profile.id);
       } catch (error) {
-        console.warn(`[accounts] the OpenCode account ${profile.id} was not removed:`, error);
+        // Not the error itself: it holds the title of the conversation that could not be moved, a person's words.
+        console.warn(`[accounts] the OpenCode account ${profile.id} was not removed:`, error instanceof Error ? error.message : error);
         store.setBeingRemoved(false);
         removedIds.delete(profile.id);
         letTopicsGoOn();
