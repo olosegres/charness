@@ -32,6 +32,7 @@ import { AsyncLocalStorage } from 'async_hooks';
 import { Socket } from 'net';
 import { performance } from 'perf_hooks';
 import { Readable, type Duplex } from 'stream';
+import { TelegramError } from 'telegraf';
 import type { CallApiHost } from '../../outputTrace';
 import { checkIsConnectionResetError } from '../../sendErrorClassifier';
 import { getSendOperationSignal } from '../../rateLimiter';
@@ -186,15 +187,32 @@ function installSendOperationSignal(host: CallApiHost): void {
 }
 
 /**
+ * Wrap `host.callApi` so the error of a refused call names its method, code and reason only. Telegraf puts the whole request on it,
+ * with the text it was sending, and an error nobody caught is printed whole into the bot's log.
+ */
+function installErrorWithoutRequest(host: CallApiHost): void {
+  const originalCallApi = host.callApi.bind(host);
+  host.callApi = async (method, payload, options) => {
+    try {
+      return await originalCallApi(method, payload, options);
+    } catch (error) {
+      if (error instanceof TelegramError) Reflect.deleteProperty(error.on, 'payload');
+      throw error;
+    }
+  };
+}
+
+/**
  * @description Put the bot's pooling on a Telegraf client: its agent (Telegraf drops the agent of an `http://` root, and
- * builds every client from options that already lack it), the retry of a request that met a closed pooled connection, and the
- * send queue's abort signal on every request it makes.
+ * builds every client from options that already lack it), the retry of a request that met a closed pooled connection, the
+ * send queue's abort signal on every request it makes, and errors that do not repeat the request.
  * Telegraf builds a NEW client for every update (`ctx.telegram`, behind `ctx.reply` / `ctx.answerCbQuery` /
  * `ctx.editMessageText`), so this runs once for `bot.telegram` and once per update for `ctx.telegram`. For `bot.telegram`
  * call it AFTER the output trace wrap, so the trace records both attempts of a retried request.
  */
 export function wireBotApiClient(telegram: BotApiClient, agent: http.Agent): void {
   telegram.options.agent = agent;
+  installErrorWithoutRequest(telegram);
   installReusedConnectionRetry(telegram, agent);
   installSendOperationSignal(telegram);
 }

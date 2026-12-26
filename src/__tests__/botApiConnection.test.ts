@@ -15,6 +15,7 @@ import * as http from 'http';
 import * as https from 'https';
 import type { AddressInfo, Socket } from 'net';
 import { Readable } from 'stream';
+import { format } from 'util';
 import { AbortController } from 'abort-controller';
 import { Telegram } from 'telegraf';
 import { runBotApiClientProbe } from './telegramE2e/runBotApiClientProbe';
@@ -45,6 +46,8 @@ const partialResponseHead = 'HTTP/1.1 200 OK\r\ncontent-ty';
 type RequestFate =
   /** Apply it and answer. */
   | 'answer'
+  /** Do not apply it: answer 400. */
+  | 'refuse'
   /** Apply it and answer after {@link slowAnswerMs}. */
   | 'answerSlowly'
   /** Close the connection without reading or applying the request: it was closed a moment before. */
@@ -116,6 +119,11 @@ class LoopbackBotApi {
     for await (const chunk of request) chunks.push(chunk as Buffer);
     const isJson = (request.headers['content-type'] ?? '').includes('application/json');
     const label = isJson ? getTextOfJsonBody(Buffer.concat(chunks)) : 'document';
+    if (fate === 'refuse') {
+      response.writeHead(400, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ ok: false, error_code: 400, description: 'Bad Request: chat not found' }));
+      return;
+    }
     this.appliedLabels.push(label);
     if (fate === 'hangUpMidHead') {
       request.socket.end(partialResponseHead);
@@ -336,6 +344,18 @@ describe('the client Telegraf builds for one update (ctx.telegram)', () => {
     assert.deepEqual(api.appliedLabels, ['first', 'second']);
     assert.deepEqual(api.attempts.map((attempt) => attempt.isReusedConnection), [false, true, false]);
     assert.equal(warnings.mock.calls.length, 1);
+  });
+});
+
+describe('a call Telegram refuses', () => {
+  it('fails with the code, the reason and the method: who prints the error prints none of the text it was sending (TGC-162)', async () => {
+    const { apiRoot } = await startApi(() => 'refuse');
+    await assert.rejects(createClient(apiRoot, createAgent()).sendMessage(chatId, 'hunter2 is my password'), (error: Error) => {
+      const printed = format(error);
+      for (const part of ['400: Bad Request: chat not found', "on: { method: 'sendMessage' }"]) assert.ok(printed.includes(part), `«${part}» in: ${printed}`);
+      assert.ok(!printed.includes('hunter2'), `the text stands in: ${printed}`);
+      return true;
+    });
   });
 });
 

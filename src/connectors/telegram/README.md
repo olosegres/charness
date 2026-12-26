@@ -186,6 +186,8 @@ request the closed connection never delivered.
   send path keeps its own `deliveryUnknown` rules). It is a heuristic: a server that took the request and dropped the
   connection at once, before any byte of its answer, looks the same, and there the retry posts twice. It runs below the FIFO, the pacer
   and the 429 retry — no extra permit, the thread's order is kept — and above the trace, which shows both attempts.
+- **An error does not repeat the request.** Telegraf puts the whole request on the error of a refused call, the text it was sending
+  too; the wiring leaves the method, the code and the reason, so an error printed whole into the log holds no words of a person.
 - **Wire EVERY client.** Telegraf builds a NEW `Telegram` for every update (`ctx.telegram`, behind `ctx.reply`,
   `ctx.answerCbQuery`, `ctx.editMessageText`) from `bot.telegram.options`, which already lack the agent of an `http://` root.
   `bot.ts` wires `bot.telegram` once (after the trace wrap) and the FIRST `bot.use` wires `ctx.telegram` per update.
