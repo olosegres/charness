@@ -1435,7 +1435,9 @@ Output-trace recorder (`on`/`off`, `on all`/`off all`; bare = status).
   mark a topic was given, and when, is a lookup, not a guess from timing.
   A message is recorded by its first 120 characters. Of what you type into a
   terminal topic only the length is kept, as it may be a password, and a pasted
-  sign-in code or key is left out.
+  sign-in code or key is left out. What the terminal prints is recorded like any
+  answer, and that begins with the command you typed: a password written inside a
+  command is there, one typed at a prompt that hides it is not.
 - **Console tee** — the bot's stdout/stderr is mirrored to
   `DATA_DIR/bot-console-*.log` (same hourly buckets, same 6h prune), so
   boot logs stay readable post-incident without the operator's terminal.
