@@ -301,7 +301,7 @@ describe('OpenCode 2 accounts on Claude accounts, on the real binary', { skip: b
     await ask(workAgent, key, 'LIMIT-2 too much');
     await waitUntil(() => getFailures(key).length > 0, 'the limit is told');
     const [failure] = getFailures(key);
-    assert.equal(failure.kind, 'usageLimit');
+    assert.deepEqual([failure.kind, failure.limitedClaudeAccount], ['usageLimit', workAccount]);
     assert.ok(failure.kind === 'usageLimit' && failure.resetAt !== undefined && Math.abs(failure.resetAt - resetsAt * 1_000) < 5_000, JSON.stringify(failure));
     assert.equal(getFailures(key).length, 1);
     setFakeClaudeAccount(workFolder, { state: 'ready' });

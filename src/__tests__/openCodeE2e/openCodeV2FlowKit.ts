@@ -54,6 +54,8 @@ export interface FakeTurnError {
   type: string;
   message: string;
   status?: number;
+  /** When the provider takes calls again, counted from the failure. */
+  retryAfterMs?: number;
 }
 
 export interface OpenCodeV2FlowOptions {

@@ -15,7 +15,7 @@ import type { SessionKey } from '../../../sessionKey';
 import { t } from '../../../i18n';
 import { paginateList } from '../../../utils/paginateList';
 import { getModelShortLabel } from '../../../utils/modelPickerPlan';
-import { buildOpenCodeLimitKey, formatOpenCodeModelLimitSuffix, getRunningModelOfAccount, type FallbackChainEntry } from '../../../utils/fallbackChain';
+import { formatOpenCodeModelLimitSuffix, getRunningModelOfAccount, type FallbackChainEntry } from '../../../utils/fallbackChain';
 import type { OperatorSwitchOutcome } from '../../../utils/operatorSwitchPlan';
 import { answerCallbackQuerySafely } from './callbackToast';
 
@@ -153,7 +153,7 @@ export function buildOpenCodeProviderPage(input: OpenCodeProviderPageInput): Pro
     page: input.page,
     current: getRunningModelOfAccount(input.rung, input.providerId, input.account),
     callbacks: input.callbacks,
-    getSuffix: (modelId) => formatOpenCodeModelLimitSuffix(buildOpenCodeLimitKey({ providerId: input.providerId, modelId, account: input.account }), input.limits, input.timezone, input.nowMs),
+    getSuffix: (modelId) => formatOpenCodeModelLimitSuffix({ providerId: input.providerId, modelId, account: input.account }, input.limits, input.timezone, input.nowMs),
   });
 }
 

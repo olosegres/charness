@@ -174,7 +174,7 @@ describe('a turn of an account on a Claude subscription', () => {
     assert.deepEqual(fake.inbox.map((item) => item.text), ['while signed out', 'after it']);
   });
 
-  test('a used-up limit is one, with its reset, and says nothing against the account', async () => {
+  test('a used-up limit is one, with its reset, of the Claude account the turn ran on', async () => {
     const sessionId = await startWork();
     const failures = watchFailures();
     const waitMs = 3 * 60 * 60_000;
@@ -182,8 +182,17 @@ describe('a turn of an account on a Claude subscription', () => {
     endTurn(sessionId, 'failed', { error: { type: quota.type, message: "You've hit your session limit · resets 7pm Resets at 12/26/2026, 7:00 PM UTC.", retryAfterMs: waitMs } });
     await waitUntil(() => failures.apiErrors.length === 1, 'the limit');
     const { resetAt, ...limit } = Object(failures.apiErrors[0]);
-    assert.deepEqual(limit, { kind: 'usageLimit' });
+    assert.deepEqual(limit, { kind: 'usageLimit', limitedClaudeAccount: 'work' });
     assert.ok(resetAt >= from + waitMs && resetAt <= Date.now() + waitMs);
     assert.equal(seen.outputs.length, 1);
+  });
+
+  test('a limit of another address a project put in the place of Claude Code is none of the Claude account', async () => {
+    const sessionId = await startWork();
+    const failures = watchFailures();
+    endTurn(sessionId, 'failed', { error: { type: quota.type, message: 'You exceeded your current quota', status: 429 } });
+    await waitUntil(() => failures.apiErrors.length === 1, 'the limit');
+    assert.equal(Reflect.get(Object(failures.apiErrors[0]), 'kind'), 'usageLimit');
+    assert.equal(Reflect.get(Object(failures.apiErrors[0]), 'limitedClaudeAccount'), undefined);
   });
 });

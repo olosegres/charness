@@ -19,6 +19,7 @@
  *   → «Paste», signed in twice, is removed: no login is left in its store, its server stops
  *   → ➕ an account that runs Claude Code: its name, then which of the bot's Claude accounts pays; B's conversation goes on there
  *   → Claude Code says in the middle that this Claude account is signed out: one pinned notice, down once it is signed in again
+ *   → its limit is used up: the Claude account is marked, and the OpenCode account's models show it
  *   → that account is removed: B's conversation is kept, its next message waits until a model is picked again
  *
  * The same calls on the real binary: `openCodeV2Harness/openCodeV2SignInLive.test.ts`, `openCodeV2Harness/openCodeV2ClaudeAgentLive.test.ts`.
@@ -37,7 +38,7 @@ import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import { readLinkedClaudeAccount } from '../utils/claudeAgentAccounts';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { createOpenCodeProfile, listOpenCodeProfiles } from '../utils/openCodeProfiles';
-import { getAccountConfigDir, openLimitsBoard, restartCharnessWithState } from './e2e/fallbackFlowKit';
+import { assertOnceSaved, getAccountConfigDir, openLimitsBoard, readPersistedState, restartCharnessWithState } from './e2e/fallbackFlowKit';
 import { fakeClaudeLoginFileName } from './jiraE2e/fakeClaudeContract';
 import { fakeDeviceCode, fakeSignInCode, type FakeSignInAttempt } from './openCodeE2e/fakeOpenCodeV2SignIns';
 import { OpenCodeV2Flow } from './openCodeE2e/openCodeV2FlowKit';
@@ -350,6 +351,26 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     await flow.sendPrompt(workThreadId, 'CLAUDE-4 again');
     assert.deepEqual(['CLAUDE-3', 'CLAUDE-4'].map(countPrompts), [1, 1]);
     await answerTurn(onWork, sessionId, ['CLAUDE-3', 'CLAUDE-4'], 'msg_c2', 'Back.');
+  });
+
+  it('the subscription is used up through OpenCode: the Claude account itself is limited, and the OpenCode account shows it for every model', async () => {
+    await onDefault.sendAndAwaitReply(`/accounts use ${claudeAgentLabel}`, claudeAgentLabel);
+    const sessionId = await flow.beginTurn(defaultThreadId, 'LIMIT-1 hello');
+    await waitForNewMessage(onDefault, 'Usage limit reached', () => void flow.endTurn(sessionId, 'failed', {
+      type: 'provider.quota', message: "You've hit your session limit", retryAfterMs: 3 * 60 * 60_000,
+    }));
+    await assertOnceSaved(() => {
+      const { claudeProfiles, openCodeModelLimits } = readPersistedState(flow.getLayout());
+      assert.ok(Date.parse(claudeProfiles?.[claudeAccount]?.limitedUntil ?? '') > Date.now(), JSON.stringify(claudeProfiles));
+      assert.deepEqual(openCodeModelLimits ?? {}, {}, 'kept once, with the account that is used up');
+    });
+    // The other topic runs on that account.
+    const { screen, tap } = await openAccountsScreen();
+    await tap(`✓ OpenCode · ${claudeAgentLabel} · ${claudeAgentProviderId}`);
+    const page = await onWork.waitForMessage('the models', (message) => message.message_id === screen.message_id && onWork.getKeyboardLabels(message).flat().some((label) => label.includes('⛔')));
+    assert.ok(onWork.getKeyboardLabels(page).flat().some((label) => /opus.*⛔/.test(label)), JSON.stringify(onWork.getKeyboardLabels(page)));
+    // The work goes on elsewhere, so the wait is over.
+    await onDefault.sendAndAwaitReply('/model openai/gpt-5.4', 'gpt-5.4');
   });
 
   it('that account is removed: the conversation is kept, and its next message waits until a model is picked again', async () => {

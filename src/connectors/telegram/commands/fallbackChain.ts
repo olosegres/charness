@@ -74,7 +74,6 @@ import {
   getFallbackEntryAvailability,
   getOpenCodeRungAccountName,
   listOpenCodeModelsOfAccount,
-  buildOpenCodeLimitKey,
   buildOpenCodeModelLabel,
   moveFallbackEntry,
   parseFallbackEditCallback,
@@ -479,7 +478,7 @@ export function createFallbackChain(ports: FallbackChainPorts) {
         noop: modelPickerNoopCallback,
         back: { label: t('fallback.backButton'), data: fallbackBackCallback },
       },
-      getSuffix: (modelId) => formatOpenCodeModelLimitSuffix(buildOpenCodeLimitKey({ providerId, modelId, account: chosen.account }), openCodeLimits, getInstanceTimezone(), nowMs),
+      getSuffix: (modelId) => formatOpenCodeModelLimitSuffix({ providerId, modelId, account: chosen.account }, openCodeLimits, getInstanceTimezone(), nowMs),
     });
     const account = `${getLabelWords().openCode} · ${formatOpenCodeAccountButtonName({ label: readOpenCodeAccountName(chosen), provider: providerId })}`;
     await editThreadMessage(key, messageId, t('fallback.pickModel', { account }), Markup.inlineKeyboard(rows));

@@ -18,6 +18,7 @@
  * No I/O, no `Date.now()`: the caller passes the clock and the detection views, so every rule is unit-tested.
  */
 
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import { checkIsRunningClaudeModel } from './claudeModelPlan';
 import { checkIsValidClaudeProfileName, defaultClaudeProfileName } from './claudeProfiles';
 import { buildClaudeProfilesReport, formatClaudeUsageResetAt, getClaudeChainExclusion, getClaudeUsageBucket, getClaudeUsageBucketAsOf, getRelevantClaudeUsageKinds, type ClaudeLaunchChainScope, type ClaudeProfileUsageView } from './claudeUsage';
@@ -58,7 +59,7 @@ export interface FallbackDetection {
   claudeProfiles: readonly ClaudeProfileUsageView[];
   openCodeModels: readonly string[];
   recentOpenCodeModels: readonly string[];
-  /** The limit marks, keyed by {@link buildOpenCodeLimitKey}. */
+  /** The limit marks, keyed by {@link buildOpenCodeLimitKey}, with those of {@link addClaudeAccountLimits}. */
   openCodeLimits: Readonly<Record<string, string>>;
   /** The named OpenCode logins (absent: none known). */
   openCodeAccounts?: readonly FallbackOpenCodeAccount[];
@@ -103,6 +104,42 @@ export function buildOpenCodeModelLabel(entry: { providerId: string; modelId: st
 export function buildOpenCodeLimitKey(entry: { providerId: string; modelId: string; account?: string }): string {
   const label = buildOpenCodeModelLabel(entry);
   return entry.account === undefined ? label : `${entry.account}:${label}`;
+}
+
+/** In place of the model in a key of {@link buildOpenCodeLimitKey}: a limit of every model of the login. Never kept in `state.json`. */
+const anyModelId = '*';
+
+/** An OpenCode login that runs Claude Code, and the Claude account of the bot's behind it. */
+export interface OpenCodeAccountOnClaude {
+  id: string;
+  claudeAccount: ClaudeProfileUsageView;
+}
+
+/**
+ * @description `limits` with those of the Claude accounts behind `accounts`: the OpenCode account and the Claude account use up the same
+ * windows, so a limit met on one of them holds for the other.
+ */
+export function addClaudeAccountLimits(limits: Readonly<Record<string, string>>, accounts: readonly OpenCodeAccountOnClaude[], nowMs: number): Record<string, string> {
+  const added = { ...limits };
+  for (const { id, claudeAccount } of accounts) {
+    for (const modelId of [...fallbackClaudeModelAliases, anyModelId]) {
+      const availability = getClaudeAccountAvailability(claudeAccount, modelId === anyModelId ? null : modelId, nowMs);
+      const key = buildOpenCodeLimitKey({ providerId: claudeAgentProviderId, modelId, account: id });
+      if (availability.status === 'limited') added[key] = getLaterInstant(added[key], availability.until);
+    }
+  }
+  return added;
+}
+
+function getLaterInstant(first: string | undefined, second: string): string {
+  return first !== undefined && Date.parse(first) > Date.parse(second) ? first : second;
+}
+
+/** @description Until when the model of an OpenCode rung is limited by `limits`, its own mark or one of the whole login; `undefined`: no mark, a past one is told too. */
+export function getOpenCodeLimitedUntil(limits: Readonly<Record<string, string>>, entry: { providerId: string; modelId: string; account?: string }): string | undefined {
+  const ofModel = limits[buildOpenCodeLimitKey(entry)];
+  const ofLogin = limits[buildOpenCodeLimitKey({ ...entry, modelId: anyModelId })];
+  return ofLogin === undefined ? ofModel : getLaterInstant(ofModel, ofLogin);
 }
 
 /** Whether two OpenCode rungs are on the same login: the same named account, or both on the store. */
@@ -540,13 +577,7 @@ export type FallbackEntryAvailability =
 export function getFallbackEntryAvailability(entry: FallbackChainEntry, detection: FallbackDetection, nowMs: number): FallbackEntryAvailability {
   if (entry.backend === 'claude') {
     const profile = detection.claudeProfiles.find((candidate) => candidate.name === entry.profile);
-    if (!profile) return { status: 'missing' };
-    if (profile.loggedIn === false) return { status: 'signedOut' };
-    if (profile.creditExhaustedAt !== null) return { status: 'exhausted' };
-    if (profile.limitedUntil !== null && Date.parse(profile.limitedUntil) > nowMs) return { status: 'limited', until: profile.limitedUntil };
-    const report = buildClaudeProfilesReport([profile], entry.model, nowMs);
-    if (!report.profiles[0]?.isEligible) return { status: 'limited', until: getExhaustedWindowReset(profile, entry.model, nowMs) ?? new Date(nowMs).toISOString() };
-    return { status: 'available' };
+    return profile ? getClaudeAccountAvailability(profile, entry.model, nowMs) : { status: 'missing' };
   }
   const label = buildOpenCodeModelLabel(entry);
   if (entry.account === undefined) {
@@ -557,18 +588,26 @@ export function getFallbackEntryAvailability(entry: FallbackChainEntry, detectio
     if (!account.isSignedIn) return { status: 'signedOut' };
     if (!account.models.includes(label)) return { status: 'missing' };
   }
-  const limitedUntil = detection.openCodeLimits[buildOpenCodeLimitKey(entry)];
+  const limitedUntil = getOpenCodeLimitedUntil(detection.openCodeLimits, entry);
   if (limitedUntil !== undefined && Date.parse(limitedUntil) > nowMs) return { status: 'limited', until: limitedUntil };
+  return { status: 'available' };
+}
+
+function getClaudeAccountAvailability(profile: ClaudeProfileUsageView, model: string | null, nowMs: number): FallbackEntryAvailability {
+  if (profile.loggedIn === false) return { status: 'signedOut' };
+  if (profile.creditExhaustedAt !== null) return { status: 'exhausted' };
+  if (profile.limitedUntil !== null && Date.parse(profile.limitedUntil) > nowMs) return { status: 'limited', until: profile.limitedUntil };
+  const report = buildClaudeProfilesReport([profile], model, nowMs);
+  if (!report.profiles[0]?.isEligible) return { status: 'limited', until: getExhaustedWindowReset(profile, model, nowMs) ?? new Date(nowMs).toISOString() };
   return { status: 'available' };
 }
 
 /**
  * @description ` ⛔ 14:00` for an OpenCode model whose limit mark still lies ahead (the reset in `timezone`, the date
- * added when it is not today), `''` for one that is free. Appended to a model's caption wherever models are listed. `label` is the
- * mark's key ({@link buildOpenCodeLimitKey}).
+ * added when it is not today), `''` for one that is free. Appended to a model's caption wherever models are listed.
  */
-export function formatOpenCodeModelLimitSuffix(label: string, limits: Readonly<Record<string, string>>, timezone: string, nowMs: number): string {
-  const limitedUntil = limits[label];
+export function formatOpenCodeModelLimitSuffix(entry: { providerId: string; modelId: string; account?: string }, limits: Readonly<Record<string, string>>, timezone: string, nowMs: number): string {
+  const limitedUntil = getOpenCodeLimitedUntil(limits, entry);
   if (limitedUntil === undefined || !(Date.parse(limitedUntil) > nowMs)) return '';
   return ` ⛔ ${formatClaudeUsageResetAt(limitedUntil, timezone, nowMs)}`;
 }

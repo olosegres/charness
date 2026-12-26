@@ -26,6 +26,7 @@ import {
   toggleFallbackEntryDisabled,
   buildFallbackMoveUpCallback,
   buildFallbackSwitchCallbackData,
+  addClaudeAccountLimits,
   buildOpenCodeLimitKey,
   checkIsSameFallbackAccount,
   checkIsSameFallbackEntry,
@@ -62,6 +63,7 @@ import {
   resolveOpenCodeLimitedUntil,
   type FallbackChainEntry,
   type FallbackDetection,
+  formatOpenCodeModelLimitSuffix,
 } from '../utils/fallbackChain';
 import type { ClaudeProfileUsageView, ClaudeUsageSnapshot } from '../utils/claudeUsage';
 import { checkIsCallbackDataWithinLimit } from '../utils/modelPickerPlan';
@@ -669,6 +671,29 @@ test('named login: availability reads the login — gone or of another provider 
   assert.equal(getFallbackEntryAvailability(openCodeOn('second', 'openai', 'o3-mini'), detection, nowMs).status, 'missing', 'in the store\'s catalog, not in the login\'s');
   assert.equal(getFallbackEntryAvailability(openCodeOn('copilot', 'github-copilot', 'gpt-5'), detection, nowMs).status, 'available', 'a provider the store does not have');
   assert.equal(getFallbackEntryAvailability(openCodeOn('second', 'openai', 'gpt-5'), buildDetection(), nowMs).status, 'missing', 'no login known');
+});
+
+test('an OpenCode account on a Claude account shares its limits, both ways: neither takes the work over from the other', () => {
+  const agentModels = ['claude-agent/opus', 'claude-agent/fable', 'claude-agent/opus[1m]'];
+  const openCodeAccounts = [{ id: 'agent', provider: 'claude-agent', isSignedIn: true, models: agentModels }, { id: 'other', provider: 'claude-agent', isSignedIn: true, models: agentModels }];
+  const until = '2026-10-12T15:00:00.000Z';
+  const readAll = (work: ClaudeProfileUsageView, marks: Record<string, string> = {}) => {
+    const claudeProfiles = [buildProfile('default'), work];
+    const openCodeLimits = addClaudeAccountLimits(marks, [{ id: 'agent', claudeAccount: work }, { id: 'other', claudeAccount: claudeProfiles[0] }], nowMs);
+    const detection = buildDetection({ claudeProfiles, openCodeAccounts, openCodeLimits });
+    return { detection, statuses: ['opus', 'fable', 'opus[1m]'].map((modelId) => getFallbackEntryAvailability(openCodeOn('agent', 'claude-agent', modelId), detection, nowMs)) };
+  };
+  const limited = { status: 'limited', until };
+  const available = { status: 'available' };
+  const { detection, statuses } = readAll(buildProfile('work', { limitedUntil: until }), { 'agent:claude-agent/opus[1m]': '2026-10-12T09:00:00.000Z' });
+  assert.deepEqual(statuses, [limited, limited, limited], 'a mark of the past does not hide it');
+  assert.deepEqual(getFallbackEntryAvailability(openCodeOn('other', 'claude-agent', 'opus'), detection, nowMs), available, 'on another Claude account');
+  assert.equal(formatOpenCodeModelLimitSuffix(openCodeOn('agent', 'claude-agent', 'opus'), detection.openCodeLimits, 'UTC', nowMs), ' ⛔ 15:00');
+  const chain = [claude('work'), openCodeOn('agent', 'claude-agent', 'opus'), openCodeOn('other', 'claude-agent', 'opus')];
+  for (const current of chain.slice(0, 2)) assert.deepEqual(pickFallbackCandidates({ chain, current, detection, nowMs }), [chain[2]]);
+
+  assert.deepEqual(readAll(buildProfile('work', { usage: buildUsage({ session: 20, weekly: 30, fable: 100 }) })).statuses.map(({ status }) => status), ['available', 'limited', 'available'], 'a window of one model holds for that one');
+  assert.deepEqual(readAll(buildProfile('work')).statuses, [available, available, available]);
 });
 
 test('named login: a limit on one login moves the topic to another login of the same model, never back onto itself', () => {

@@ -195,6 +195,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
         modelsAskedOf.push(account);
         return openCodeModels;
       },
+      readOpenCodeLimits: () => harness.state.getOpenCodeModelLimits(),
       getOpenCodeAccountUsage: (account) => openCodeUsage.get(`${account.id}/${account.provider}`),
       takeOpenCodeAccountsOff: (name) => takeOpenCodeAccountsOffClaudeAccount(dataDir, name),
       removeOpenCodeLogin: async (profile) => {

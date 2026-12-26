@@ -2802,8 +2802,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   }
 
   /**
-   * The class with what the bot needs to act on it: when a limit ends (`retryAt`: when the server would try again), and the Claude
-   * account a Claude Agent turn was refused for: the one its process was started on, and nobody while that is not known or is not the
+   * The class with what the bot needs to act on it: when a limit ends (`retryAt`: when the server would try again) and whose it is, and the
+   * Claude account a Claude Agent turn was refused for: the one its process was started on, and nobody while that is not known or is not the
    * account's own any more: the work goes on, on the one chosen now. `null`: the refusal is not Claude Code's
    * ({@link checkIsRefusedByClaudeCode}), so no sign-in of the bot mends it: the turn simply failed.
    */
@@ -2812,12 +2812,16 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     failure: { error: OpenCodeV2StructuredError; errorClass: AgentApiErrorClass; failedModel: string | null; now: number; retryAt?: number },
   ): AgentApiErrorClass | null {
     const { error, errorClass, failedModel, now, retryAt } = failure;
-    if (errorClass.kind === 'usageLimit') return { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) ?? retryAt };
-    const account = this.getClaudeAccount();
     const isOfClaudeAgent = failedModel === null || failedModel.startsWith(`${claudeAgentProviderId}/`);
+    const runningAccount = session.turnClaudeAccount ?? this.server.getClaudeAccount();
+    if (errorClass.kind === 'usageLimit') {
+      // One with an HTTP status is of another package a project put in the place of Claude Code.
+      const isOfClaudeAccount = isOfClaudeAgent && runningAccount !== null && error.status === undefined;
+      return { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) ?? retryAt, ...(isOfClaudeAccount ? { limitedClaudeAccount: runningAccount } : {}) };
+    }
+    const account = this.getClaudeAccount();
     if (errorClass.kind !== 'auth' || account === null || !isOfClaudeAgent) return errorClass;
     if (!checkIsRefusedByClaudeCode(error)) return null;
-    const runningAccount = session.turnClaudeAccount ?? this.server.getClaudeAccount();
     if (runningAccount !== account) return { kind: 'transient' };
     return { kind: 'auth', signedOutProvider: claudeAgentProviderId, refusedClaudeAccount: account, authReason: getAuthErrorReason(error.message), authDetail: error.message };
   }

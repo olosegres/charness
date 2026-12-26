@@ -195,6 +195,8 @@ export interface ClaudeAccountsPorts
   readOpenCodeAccounts: (options: { isServerStartAllowed: boolean }) => Promise<OpenCodeAccountsRead>;
   /** The models an OpenCode account offers, as `provider/model` labels (`account` absent = the store login); `[]` when unknown. */
   listOpenCodeModelsOfAccount: (account: string | undefined) => Promise<string[]>;
+  /** The limit marks of the OpenCode models, with those of the Claude accounts behind them (`utils/fallbackChain.ts` `addClaudeAccountLimits`). */
+  readOpenCodeLimits: () => Readonly<Record<string, string>>;
   /** An OpenCode account's usage as the screens render it (a ChatGPT subscription's windows); `undefined` for none. */
   getOpenCodeAccountUsage: (account: OpenCodeAccount) => ClaudeProfileUsageSource | undefined;
   /**
@@ -308,7 +310,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     getDataDir, getInstanceTimezone, refreshClaudeUsage, syncClaudeProfiles, readClaudeAuthStatus, readClaudeMachineSignIn, startClaudeProfileLogin, applyClaudeProfile,
-    applyClaudeProfileEverywhere, takeOpenCodeAccountsOff, noteLimitWaitsBeforeAccountChange, switchTopicByOperator, readOpenCodeAccounts, listOpenCodeModelsOfAccount, getOpenCodeAccountUsage, removeOpenCodeLogin, checkHasOpenCodeOwnStore,
+    applyClaudeProfileEverywhere, takeOpenCodeAccountsOff, noteLimitWaitsBeforeAccountChange, switchTopicByOperator, readOpenCodeAccounts, listOpenCodeModelsOfAccount, readOpenCodeLimits, getOpenCodeAccountUsage, removeOpenCodeLogin, checkHasOpenCodeOwnStore,
     getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, showOpenCodeSignInMethods, pickOpenCodeProfile, checkIsOpenCodeStoreSignInRunning, checkIsOpenCodeAccountBeingRemoved, noteNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, applyAutoSwitch, followGeneralOpenCode, getHomeClaudeDir,
     verifyAnthropicApiKey, getProfileUsageView, checkIsProfileMissingFromLimitsList, noteClaudeAccountsChanged,
   } = ports;
@@ -1149,7 +1151,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       models,
       page,
       rung: getTopicRun(key).rung,
-      limits: getState().getOpenCodeModelLimits(),
+      limits: readOpenCodeLimits(),
       timezone: getInstanceTimezone(),
       nowMs: Date.now(),
       callbacks: {

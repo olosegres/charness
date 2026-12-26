@@ -674,7 +674,9 @@ import { buildFallbackDeferredNotice, buildFallbackSwitchedNotice, getFallbackEn
 import { getAdapterSwitchSessionIds } from './utils/adapterSwitchSessionIds';
 import {
   buildFallbackSwitchCallbackData,
+  addClaudeAccountLimits,
   buildOpenCodeLimitKey,
+  getOpenCodeLimitedUntil,
   buildOpenCodeModelLabel,
   checkIsClaudeProfileMissingFromChain,
   checkIsOpenCodeAccountMissingFromChain,
@@ -8590,7 +8592,7 @@ function readStatusOpenCodeAccount(key: SessionKey, position: OpenCodeMoveTarget
     // With the accounts unreadable, recorded figures still tell it is a subscription whose windows are read.
     usageReader: account === undefined ? (usage === undefined ? 'none' : 'polled') : getOpenCodeUsageReader(account),
     ...(usage === undefined ? {} : { usage }),
-    limitedUntil: state.getOpenCodeModelLimitedUntil(buildOpenCodeLimitKey(position)) ?? null,
+    limitedUntil: getOpenCodeLimitedUntil(readOpenCodeLimits(), position) ?? null,
     pendingName: pending === undefined ? null : formatOpenCodeMoveTargetName(pending),
     pendingWork: pending === undefined ? null : getOpenCodeRunningWork(key),
   };
@@ -11864,6 +11866,15 @@ function getClaudeProfileUsageView(name: string): ClaudeProfileUsageView {
   return buildClaudeProfileUsageView({ dataDir: resolveDataDir(), name, record: state.getClaudeProfileInfo(name), creditAnchor: syncClaudeApiCreditAnchors()[name], records: state.getAllClaudeProfileInfos() });
 }
 
+/** The limit marks of the OpenCode models; an account that runs Claude Code shares those of its Claude account. */
+function readOpenCodeLimits(): Readonly<Record<string, string>> {
+  const accounts = listOpenCodeProfiles(resolveDataDir()).flatMap(({ id, provider, dataHome }) => {
+    const claudeAccount = provider === claudeAgentProviderId ? readLinkedClaudeAccount(dataHome) : null;
+    return claudeAccount === null ? [] : [{ id, claudeAccount: getClaudeProfileUsageView(claudeAccount) }];
+  });
+  return addClaudeAccountLimits(state.getOpenCodeModelLimits(), accounts, Date.now());
+}
+
 /** The model a topic's Claude session runs (or last ran), for the usage ranking's choice of windows. */
 function getThreadClaudeModel(key: SessionKey): string | null {
   return getThreadAdapter(key).getCurrentModel?.(key) ?? state.getClaudeModel(key) ?? state.getAgent(key)?.model ?? null;
@@ -11930,7 +11941,7 @@ async function detectFallbackOptions(options: FallbackDetectionOptions = {}): Pr
     claudeProfiles: getClaudeProfileUsageViews(),
     openCodeModels,
     recentOpenCodeModels,
-    openCodeLimits: state.getOpenCodeModelLimits(),
+    openCodeLimits: readOpenCodeLimits(),
     openCodeAccounts,
     recentOpenCodeAccountModels,
     meteredOpenCodeProviders: metered.storeProviders,
@@ -12100,7 +12111,7 @@ function getConversationAccountState(key: SessionKey): { isLimited: boolean; isA
   if (position === null) return { isLimited: false, isApiBilled: false };
   const nowMs = Date.now();
   const checkIsFuture = (instant: string | undefined): boolean => instant !== undefined && Date.parse(instant) > nowMs;
-  if (position.backend === 'opencode') return { isLimited: checkIsFuture(state.getOpenCodeModelLimitedUntil(buildOpenCodeLimitKey(position))), isApiBilled: false };
+  if (position.backend === 'opencode') return { isLimited: checkIsFuture(getOpenCodeLimitedUntil(readOpenCodeLimits(), position)), isApiBilled: false };
   syncClaudeApiCreditAnchors();
   const info = state.getClaudeProfileInfo(position.profile);
   return { isLimited: checkIsFuture(info?.limitedUntil) || info?.creditExhaustedAt !== undefined, isApiBilled: info?.billing === 'api' };
@@ -12129,8 +12140,8 @@ function notePersonActivity(key: SessionKey): void {
 
 /**
  * @description What a usage limit on `key` leads to (`utils/fallbackChain.ts`): the rung the topic is on is
- * marked limited until the reset the error named (a Claude profile: else its session window, else the retry's
- * blind delay; an OpenCode model: else the blind delay), the usage snapshots are brought up to date, and the
+ * marked limited until the reset the error named (a Claude profile, also one an OpenCode account runs on: else its session window, else
+ * the retry's blind delay; an OpenCode model: else the blind delay), the usage snapshots are brought up to date, and the
  * chain's AVAILABLE rungs are listed in priority order. Without a configured chain a Claude topic falls back to
  * the within-Claude ranking by the soonest weekly reset (`utils/claudeLimitSwitch.ts`) — the behaviour before the chain existed. An
  * offer is remembered per thread under its episode so only ITS buttons can act on it. `none` for a topic with no account to
@@ -12181,16 +12192,18 @@ async function planFallbackSwitchFrom(
   const k = keyToString(key);
   const nowMs = Date.now();
   const resetAtMs = cls.kind === 'usageLimit' ? cls.resetAt : undefined;
-  if (from.backend === 'claude') {
+  // Used up through OpenCode it is used up for the Claude topics too, and for every OpenCode account on it.
+  const claudeAccount = from.backend === 'claude' ? from.profile : cls.limitedClaudeAccount;
+  if (claudeAccount !== undefined) {
     // A used-up balance has no reset: its own flow marks the account (`creditExhaustedAt`) instead.
-    if (cls.isBalanceExhausted !== true) state.setClaudeProfileLimitedUntil(from.profile, resolveClaudeLimitedUntil({
+    if (cls.isBalanceExhausted !== true) state.setClaudeProfileLimitedUntil(claudeAccount, resolveClaudeLimitedUntil({
       resetAtMs,
-      usage: state.getClaudeProfileInfo(from.profile)?.usage,
-      existingLimitedUntil: state.getClaudeProfileInfo(from.profile)?.limitedUntil ?? null,
+      usage: state.getClaudeProfileInfo(claudeAccount)?.usage,
+      existingLimitedUntil: state.getClaudeProfileInfo(claudeAccount)?.limitedUntil ?? null,
       nowMs,
       fallbackMs: usageLimitDefaultMs,
     }));
-  } else {
+  } else if (from.backend === 'opencode') {
     const limitKey = buildOpenCodeLimitKey(from);
     state.setOpenCodeModelLimitedUntil(limitKey, resolveOpenCodeLimitedUntil({
       resetAtMs,
@@ -12227,7 +12240,7 @@ function getFallbackResetAt(rung: FallbackChainEntry | null): number | null {
   if (rung === null) return null;
   const until = rung.backend === 'claude'
     ? state.getClaudeProfileInfo(rung.profile)?.limitedUntil ?? null
-    : state.getOpenCodeModelLimitedUntil(buildOpenCodeLimitKey(rung)) ?? null;
+    : getOpenCodeLimitedUntil(readOpenCodeLimits(), rung) ?? null;
   const untilMs = until === null ? Number.NaN : Date.parse(until);
   return Number.isFinite(untilMs) && untilMs > Date.now() ? untilMs : null;
 }
@@ -13280,7 +13293,7 @@ const openCodeForAllTopics = createOpenCodeForAllTopics({
     const target = await resolveOpenCodeMoveTarget(key, choice.account, choice.model ?? null, { isSignInRequired: true });
     const to = getRungOfAccountTarget(target);
     if (to === undefined) return false;
-    const limitedUntil = state.getOpenCodeModelLimitedUntil(buildOpenCodeLimitKey(to));
+    const limitedUntil = getOpenCodeLimitedUntil(readOpenCodeLimits(), to);
     return limitedUntil === undefined || Date.parse(limitedUntil) <= Date.now();
   },
   // A pick from the start: the topic is not marked as waiting for General's choice any more, so the bot's own move sees it only by this.
@@ -14177,6 +14190,7 @@ const {
   startClaudeProfileLogin: (key, profile) => startClaudeAuthLogin(key, profile),
   applyClaudeProfile: applyClaudePickToThread,
   applyClaudeProfileEverywhere,
+  readOpenCodeLimits,
   takeOpenCodeAccountsOff: (name) => takeOpenCodeAccountsOffClaudeAccount(resolveDataDir(), name),
   noteLimitWaitsBeforeAccountChange,
   noteClaudeAccountsChanged: () => noteClaudeProfileUsability(),
