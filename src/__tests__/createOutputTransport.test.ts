@@ -16,9 +16,10 @@
  *    `{isComplete:true}`, → queueOutput when the supports-draft gate is false.
  */
 
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { createOutputTransport, type OutputTransportDeps } from '../connectors/telegram/output/createOutputTransport';
+import { DRAFT_MIN_INTERVAL_MS } from '../utils/draftPacer';
 import type { SessionKey } from '../sessionKey';
 import { getFunctionBody } from './botSource';
 import { getTelegramChatId, makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -353,4 +354,29 @@ test('private chat: the bot\'s own send never clears the mark — only the text 
   // `sendAgentChunks` is the bot's half of the case above, and `bot.ts` cannot be imported by a test: its source is read.
   assert.match(getFunctionBody('sendAgentChunks'), /msgState\.lastMessageId = /, 'the send loop');
   assert.doesNotMatch(getFunctionBody('sendAgentChunks'), /needsNewMessage/);
+});
+
+test('private chat: a draft that stands still arms no more timers', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const mockedSetTimeout = globalThis.setTimeout;
+  try {
+    const { deps } = createStubDeps(true, /* outputsDeltas */ true, isDmKeyByChatId);
+    const transport = createOutputTransport('both', deps);
+    // A word comes in the very moment the update of the one before it is due: it is drafted at once, and that update finds nothing new.
+    setTimeout(() => transport.deliverOutput(DM_KEY, 'three'), DRAFT_MIN_INTERVAL_MS);
+    transport.deliverOutput(DM_KEY, 'one ');
+    transport.deliverOutput(DM_KEY, 'two ');
+    let armedCount = 0;
+    globalThis.setTimeout = Object.assign((...args: Parameters<typeof mockedSetTimeout>) => {
+      armedCount += 1;
+      assert.ok(armedCount < 20, 'timer after timer');
+      return mockedSetTimeout(...args);
+    }, mockedSetTimeout);
+    mock.timers.tick(DRAFT_MIN_INTERVAL_MS);
+    mock.timers.tick(DRAFT_MIN_INTERVAL_MS);
+    assert.equal(armedCount, 1, 'only the one that finishes the draft at a pause');
+  } finally {
+    globalThis.setTimeout = mockedSetTimeout;
+    mock.timers.reset();
+  }
 });

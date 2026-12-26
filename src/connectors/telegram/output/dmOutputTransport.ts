@@ -237,8 +237,9 @@ export function createDmOutputTransport(deps: DmOutputTransportDeps): OutputTran
 
   /**
    * @description Re-evaluate the pacer for the thread's current accumulated text
-   * and act: `send` fires a draft now; `skip`/`defer` re-arm the timer. No-op once
-   * the turn is inactive (a teardown / finalize cleared it).
+   * and act: `send` fires a draft now; `defer` re-arms the timer; `skip` has nothing
+   * to update until the next feed, which runs the pacer itself. No-op once the turn
+   * is inactive (a teardown / finalize cleared it).
    */
   async function runDraftPacer(key: SessionKey): Promise<void> {
     const draft = draftStreams.get(keyToString(key));
@@ -256,8 +257,8 @@ export function createDmOutputTransport(deps: DmOutputTransportDeps): OutputTran
       await sendDraftNow(key, draft);
       return;
     }
-    // `skip` / `defer` → re-arm for the remaining interval / backoff.
-    armDraftPacerTimer(key, draft);
+    // Re-armed after a `skip` it would fire at once, over and over, until the draft is finished.
+    if (action === 'defer') armDraftPacerTimer(key, draft);
   }
 
   /**
