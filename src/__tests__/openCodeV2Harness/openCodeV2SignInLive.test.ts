@@ -30,7 +30,7 @@ import { createOpenCodeProfile, type OpenCodeProfile } from '../../utils/openCod
 import { readOpenCodeLogins } from '../../utils/openCodeStoreCredentials';
 import { getTestDataDir } from '../testOwnedDirectory';
 import { offlineEnvironment, resolveOpenCodeV2Binary } from './binary';
-import { getInputTexts, startScriptedModel, type ScriptedModelServer } from './scriptedModel';
+import { getInputTexts, startScriptedModel, type ScriptedModelOptions, type ScriptedModelServer } from './scriptedModel';
 import { killUntilGone, listProcessesWithEnvironmentEntry, startOpenCodeV2Server, writeConfig, type OpenCodeV2Server } from './server';
 
 const binary = resolveOpenCodeV2Binary();
@@ -38,6 +38,8 @@ const turnTimeoutMs = 180_000;
 const waitStepMs = 50;
 /** Longer than every batch window of the rendering. */
 const quietMs = 1_000;
+/** How long the command runs during which a person signs out. */
+const commandMs = 3_000;
 const accessLifetimeMs = 60 * 60_000;
 const key: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '7' };
 
@@ -136,6 +138,8 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
   let outside: OpenCodeProfile;
   const adapters: OpenCodeV2Adapter[] = [];
   const failures: AgentApiErrorClass[] = [];
+  /** What a test answers ahead of the scripted queue. */
+  let respond: ScriptedModelOptions['respond'];
   let adapter: OpenCodeV2Adapter;
   let environment: NodeJS.ProcessEnv;
 
@@ -180,7 +184,7 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
       });
     });
     await new Promise<void>((resolve) => tokenServer.listen(0, '127.0.0.1', resolve));
-    model = await startScriptedModel();
+    model = await startScriptedModel({ respond: (request) => respond?.(request) });
     // A key for the signed-out account's provider wherever a person may keep one, each pointing at the scripted model.
     const openai = { package: '@ai-sdk/openai', settings: { apiKey: 'sk-made-up-key-of-a-config', baseURL: model.baseUrl } };
     fs.writeFileSync(path.join(project, 'opencode.json'), JSON.stringify({ providers: { openai } }));
@@ -307,6 +311,39 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
       await onOutside.stopSessionAndWait(accountKey);
     }
   });
+
+  for (const { worker, isDelegated } of [{ worker: 'a command', isDelegated: false }, { worker: 'a sub-agent', isDelegated: true }]) {
+    test(`/disconnect during ${worker} ends the turn: nothing more goes to a model, on the project's key either`, async () => {
+      const onOutside = createAccountAdapter(outside);
+      const task = `TASK-OF-${isDelegated ? 'THE-CHILD' : 'THE-TOPIC'}`;
+      assert.deepEqual(await onOutside.connectProvider(accountKey, 'openai', 'sk-made-up-key-of-the-account'), { kind: 'connected' });
+      respond = ({ kind, body }) => {
+        if (kind !== 'primary') return undefined;
+        const input = JSON.stringify(body.input ?? '');
+        if (input.includes('function_call_output') || !body.model) return { kind: 'text', text: 'went on' };
+        if (input.includes(task)) return { kind: 'toolCall', name: 'shell', input: { command: `sleep ${commandMs / 1_000}`, description: 'work a while' } };
+        return { kind: 'toolCall', name: 'subagent', input: { agent: 'general', description: 'a long job', prompt: task } };
+      };
+      try {
+        await onOutside.startSession(accountKey, project);
+        const from = model.requests.length;
+        onOutside.sendInput(accountKey, isDelegated ? 'delegate it' : task);
+        await waitFor(() => model.requests.slice(from).some((request) => request.body.model && JSON.stringify(request.body.input ?? '').includes(task) && request.closedAt !== undefined), 'the command to be asked for');
+        await sleep(quietMs / 2);
+        failures.length = 0;
+        assert.deepEqual(await onOutside.disconnectProvider(accountKey, 'openai'), { kind: 'removed' });
+        const askedBefore = model.requests.length;
+        assert.deepEqual(failures, [{ kind: 'auth', signedOutProvider: 'openai' }]);
+        await sleep(commandMs + quietMs);
+        assert.deepEqual(model.requests.slice(askedBefore).map((request) => [request.kind, request.headers.authorization]), []);
+        const { client } = await onOutside['server'].ensure();
+        assert.deepEqual(await client.getActiveSessions(), {});
+      } finally {
+        respond = undefined;
+        await onOutside.stopSessionAndWait(accountKey);
+      }
+    });
+  }
 
   test('a conversation of an account signed out since is not compacted on the key of the project: the model is asked nothing', async () => {
     const onOutside = createAccountAdapter(outside);

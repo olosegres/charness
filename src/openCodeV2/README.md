@@ -118,6 +118,9 @@ Built, on an instance with the activation file:
   an attempt left for 10 minutes and a server that stops end the sign-in with its line; a server silent for a moment does not. A sign-in works from the next message
   with no restart and clears the pinned notice. Signing in as another person keeps the login before it in the store, inactive;
   `/disconnect` and removing the account delete every login of the provider.
+- `/disconnect` while something runs on that provider's login: the work is stopped first, sub-agents included, also in a
+  conversation no topic has awake. Its topics get the sign-in notice, or go on by themselves where a key from elsewhere still pays.
+  What cannot be stopped within 10 s keeps the login: «Failed to remove …», with the reason.
 - A message for an account that has nothing to pay with (signed out, never signed in; for the default login, a provider listed in
   `signInFirst` or with no login, key or model) reaches no model and no other model is chosen: the topic gets one pinned
   «📌 «Work» (OpenAI) needs signing in again: /login» per outage, and the message is kept, over bot restarts too, to be read once
@@ -213,6 +216,7 @@ Built, on an instance with the activation file:
 | `promptTracking.ts` | What the server's answers say to do with one saved record. |
 | `turnGuard.ts` | May a turn run on the login its provider has now? Its «yes» is what every call that starts one takes. |
 | `midTurnWatch.ts` | Whether a message that joined a running turn was answered with a send tool. |
+| `stopRunning.ts` | Ends what conversations of a server do, awake or not: sub-agents from the bottom up, the turn, and what a late report starts again. Used by a sign-out and by removing an account. |
 | `subagents.ts` | The sub-agents of one conversation: which run, which report is on its way, which were lost; stopping them. |
 | `modelChoice.ts` | Which model and effort (variant) a session runs; picks are `../utils/openCodePrefs.ts`, shared with OpenCode 1. |
 | `history.ts` | The stored messages → recent turns, the recap of what a topic missed, the last answer's figures, the compaction summary. |
@@ -350,6 +354,10 @@ Built, on an instance with the activation file:
   read it, the check is made again later. Coming back to a conversation with such a message lasts until the folder is loaded, at most as long
   as one call may take. A message of a signed-out provider is first kept with the bot, then taken off the server: a
   deletion that fails leaves it kept, and it is read once with the next prompt after the sign-in.
+- **A sign-out** (`signOut`). A running turn makes its next calls without asking the bot, and with the login gone would take a key of the
+  project's own config. So the calls of every awake conversation are held (`sessionCalls`), what runs on the provider is stopped, the
+  logins are deleted, topics that came up meanwhile get the same, and only then are the calls let go: a message sent during it meets
+  the check above with the login gone.
 - **The list of models** (`listEnabledChatModels`, the one way the bot reads it) has a second look for the same reason. What a list should
   hold: what the folder listed last; for a folder not read yet (the server's own, which `/limits_autoswitch` reads) what all the others
   have in common. A model gone for good is waited for once. A topic's picks go one at a time, so that one that looks twice never

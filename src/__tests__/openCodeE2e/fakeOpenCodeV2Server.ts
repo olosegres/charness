@@ -121,6 +121,11 @@ export interface FakeOpenCodeV2Options {
   models?: FakeOpenCodeV2Model[];
   /** The stores have logins of their own and the providers of `fakeOpenCodeV2SignIns.ts` need one. */
   isSigningIn?: boolean;
+  /**
+   * An interrupted session no longer runs, and a sub-agent's report then starts its parent's turn, as on the real server (measured:
+   * 15–51 ms later). Without it a test alone says what runs.
+   */
+  isEndingInterrupted?: boolean;
   /** The data home of the store that the fields of the fake itself are of; `''`, an operator's own server, unless named. */
   defaultStore?: string;
 }
@@ -218,6 +223,8 @@ export interface FakeOpenCodeV2Server extends FakeOpenCodeV2StoreData {
 
 /** The context window `/context/usage` reports. */
 const contextWindowLimit = 200_000;
+/** How long the report of an interrupted sub-agent takes to its parent. */
+const reportDelayMs = 30;
 
 const defaultModels: FakeOpenCodeV2Model[] = [{ providerID: 'openai', id: 'gpt-5.4', name: 'GPT-5.4', variants: ['low', 'high'] }];
 
@@ -527,7 +534,19 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       response.writeHead(204);
       response.end();
     }
-    else if (method === 'POST' && rest === 'interrupt') answerJson(response, 200, { interrupted: activeSessionIds.has(sessionId) });
+    else if (method === 'POST' && rest === 'interrupt') {
+      const interrupted = activeSessionIds.has(sessionId);
+      const { parentID } = session;
+      if (options.isEndingInterrupted) activeSessionIds.delete(sessionId);
+      if (interrupted && options.isEndingInterrupted && parentID !== undefined) {
+        setTimeout(() => {
+          const report = { id: createId('msg'), type: 'synthetic', metadata: { childID: sessionId }, time: { created: Date.now() } };
+          messages.set(parentID, [...(messages.get(parentID) ?? []), report]);
+          activeSessionIds.add(parentID);
+        }, reportDelayMs);
+      }
+      answerJson(response, 200, { interrupted });
+    }
     else if (method === 'GET' && rest === 'permission') {
       answerJson(response, 200, { data: (permissions.get(sessionId) ?? []).map((entry) => ({ ...entry, sessionID: sessionId })) });
     } else if (method === 'POST' && /^permission\/[^/]+\/reply$/.test(rest)) {

@@ -159,15 +159,21 @@ export async function saveOpenCodeV2ApiKey(client: OpenCodeV2Client, directory: 
   return true;
 }
 
+/** @description The ids of the provider's logins in the store, the one in use and those before it. */
+export async function listOpenCodeV2LoginIds(client: OpenCodeV2Client, providerId: string): Promise<string[]> {
+  const logins = await client.request<Array<{ id: string; integrationID: string }>>('GET', '/api/credential');
+  return logins.filter((login) => login.integrationID === providerId).map((login) => login.id);
+}
+
 /**
  * @description Delete every login of the provider: deleting the one in use alone would bring the one before it back. The
  * provider's own sign-out runs only once the store's folder is loaded.
  */
 export async function deleteOpenCodeV2Logins(client: OpenCodeV2Client, directory: string | undefined, providerId: string): Promise<void> {
   await client.listModels(directory);
-  const logins = await client.request<Array<{ id: string; integrationID: string }>>('GET', '/api/credential');
-  for (const login of logins.filter((entry) => entry.integrationID === providerId)) {
-    await client.request<undefined>('DELETE', `/api/credential/${encodeURIComponent(login.id)}`, { isUnwrapped: true, isRepeatSafe: true });
+  const loginIds = await listOpenCodeV2LoginIds(client, providerId);
+  for (const loginId of loginIds) {
+    await client.request<undefined>('DELETE', `/api/credential/${encodeURIComponent(loginId)}`, { isUnwrapped: true, isRepeatSafe: true });
   }
 }
 

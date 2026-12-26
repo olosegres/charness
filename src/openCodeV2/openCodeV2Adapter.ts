@@ -106,9 +106,10 @@ import { OpenCodeV2PromptStore } from './promptStore';
 import { checkHasOpenCodeStepAfter, getOpenCodePromptAction, type OpenCodePromptAction, type OpenCodePromptRecord, type OpenCodePromptView } from './promptTracking';
 import { getOpenCodeServerCheckLine } from './serverCheck';
 import { OpenCodeV2SessionInputs, type OpenCodeV2SessionInput } from './sessionInputs';
+import { stopOpenCodeV2Conversations } from './stopRunning';
 import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
-import { deleteOpenCodeV2Logins, listOpenCodeV2SignInWays, readOpenCodeV2ProviderCatalog, saveOpenCodeV2ApiKey, startOpenCodeV2SignIn } from './signIn';
+import { deleteOpenCodeV2Logins, listOpenCodeV2LoginIds, listOpenCodeV2SignInWays, readOpenCodeV2ProviderCatalog, saveOpenCodeV2ApiKey, startOpenCodeV2SignIn } from './signIn';
 import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from './storePaths';
 import { OpenCodeV2TurnClearance, type OpenCodeV2TurnVerdict } from './turnGuard';
 import { listOpenCodeV2WithheldProviders } from './userConfig';
@@ -346,6 +347,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private readonly picks = new KeyedTransitionQueue();
   /** The calls that change a session, by session id. */
   private readonly sessionCalls = new KeyedTransitionQueue();
+  /** One sign-out at a time: each holds the calls of all conversations. */
+  private readonly signOuts = new KeyedTransitionQueue();
   /** Open while any topic has a session or is starting one. */
   private eventStream: OpenCodeV2EventStream | null = null;
   private startingCount = 0;
@@ -480,7 +483,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     try {
       const { client } = await this.connect();
       const directory = this.getSignInDirectory();
-      await deleteOpenCodeV2Logins(client, directory, normalizedProviderId);
+      const stopped = await this.signOut(client, normalizedProviderId);
       // A withheld provider is paid by the store's login alone, whatever the server lists from the person's config.
       const isStoreOnly = this.withheldProviders.includes(normalizedProviderId);
       // The server drops its models a moment after the login.
@@ -493,6 +496,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       }
       const kind = isListed ? 'stillActiveViaEnv' : 'removed';
       console.log(`[OpenCode 2] disconnected ${normalizedProviderId} (${kind})`);
+      for (const session of stopped) await this.tellWorkStopped(session, normalizedProviderId);
       return { kind };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
@@ -505,7 +509,56 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   async deleteProviderLogins(providerId: string): Promise<void> {
     if (this.externalUrl === undefined && !existsSync(getOpenCodeV2Store(resolveDataDir(), this.profile?.id).databasePath)) return;
     const { client } = await this.connect();
-    await deleteOpenCodeV2Logins(client, this.getSignInDirectory(), providerId);
+    await this.signOut(client, providerId);
+  }
+
+  /**
+   * Delete the provider's logins with nothing left running on it: a turn makes its next calls by itself, asking the bot nothing, and
+   * would take a key it finds in the project's own config. Throws, the logins kept, when something cannot be stopped. Meanwhile the
+   * calls of every awake conversation wait, so a message sent now is checked once the login is gone. Returns the topics' sessions it stopped.
+   */
+  private signOut(client: OpenCodeV2Client, providerId: string): Promise<OpenCodeV2Session[]> {
+    return this.signOuts.run(this.label, async () => {
+      const loginIds = await listOpenCodeV2LoginIds(client, providerId);
+      if (loginIds.length === 0) return [];
+      // One whose model is not known counts: it may run on this login.
+      const stopWork = () => stopOpenCodeV2Conversations(client, ({ sessions }) => sessions.some(({ model }) => !model || model.providerID === providerId));
+      const heldIds = new Set<string>();
+      let release = () => {};
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      /** Resolves once the calls under way have ended; those asked from now on wait for the release. */
+      const holdCalls = () => Promise.all([...this.sessions.values()].filter(({ sessionId }) => !heldIds.has(sessionId)).map(({ sessionId }) => {
+        heldIds.add(sessionId);
+        return new Promise<void>((resolve) => {
+          void this.sessionCalls.run(sessionId, () => {
+            resolve();
+            return released;
+          });
+        });
+      }));
+      try {
+        await holdCalls();
+        const stoppedBefore = await stopWork();
+        await deleteOpenCodeV2Logins(client, this.getSignInDirectory(), providerId);
+        // A topic that came up meanwhile may have been let through on the login.
+        await holdCalls();
+        const stoppedAfter = await stopWork();
+        const stoppedIds = new Set([...stoppedBefore, ...stoppedAfter]);
+        return [...this.sessions.values()].filter(({ sessionId }) => stoppedIds.has(sessionId));
+      } finally {
+        release();
+      }
+    });
+  }
+
+  /** A sign-out stopped the topic's work: it waits for the next sign-in, or is taken up again where something else still pays. */
+  private async tellWorkStopped(session: OpenCodeV2Session, providerId: string): Promise<void> {
+    const signedOutProvider = await this.findSignedOutProvider(session.key, providerId, session.workDir);
+    if (!session.isActive) return;
+    if (signedOutProvider !== null) this.emit('apiError', session.key, { kind: 'auth', signedOutProvider });
+    else if (!session.inputs.checkIsPromptOnItsWay()) this.emit('apiError', session.key, { kind: 'transient' });
   }
 
   async getProviderCatalog(): Promise<OpenCodeProviderCatalog> {

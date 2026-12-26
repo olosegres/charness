@@ -18,6 +18,7 @@ import { OpenCodeV2Client } from '../openCodeV2/client';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { getOpenCodeV2SignInAnswer, listOpenCodeV2SignInWays, saveOpenCodeV2ApiKey } from '../openCodeV2/signIn';
+import { stopOpenCodeV2Conversations } from '../openCodeV2/stopRunning';
 import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from '../openCodeV2/storePaths';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 import { openAiModelIds } from './openCodeE2e/openAiModelIds';
@@ -91,7 +92,7 @@ describe('the sign-in of an OpenCode 2 account', () => {
     fs.mkdirSync(activation, { recursive: true });
     fs.writeFileSync(path.join(activation, 'ACTIVE.json'), JSON.stringify({ gen: 'g1', pin: pinnedOpenCodeV2Version }));
     // The fake's own store (`''`) is what an asked server answers from; a store's database is written by hand below.
-    fake = await startFakeOpenCodeV2Server({ password, isSigningIn: true, models });
+    fake = await startFakeOpenCodeV2Server({ password, isSigningIn: true, isEndingInterrupted: true, models });
   });
 
   beforeEach(() => {
@@ -509,6 +510,141 @@ describe('the sign-in of an OpenCode 2 account', () => {
     // `local` needs no login, so it stays listed.
     assert.deepEqual(await createAdapter().disconnectProvider(key, 'local'), { kind: 'stillActiveViaEnv' });
     assert.deepEqual(await createAdapter({ signInFirst: ['local'] }).disconnectProvider(key, 'local'), { kind: 'removed' });
+  });
+
+  describe('signing out stops what runs on the provider', () => {
+    /** A conversation at the server, running, with no topic awake. */
+    function addRunning(id: string, model: string, parentID?: string): string {
+      const [providerID, modelId] = model.split('/');
+      fake.sessions.push({ id, directory: folder, created: Date.now(), model: { providerID, id: modelId }, ...(parentID ? { parentID } : {}) });
+      fake.activeSessionIds.add(id);
+      return id;
+    }
+
+    /** The interrupts and the deletions of a login since `from`, in the order the server got them. */
+    const listSteps = (from: number) => fake.requests.slice(from).flatMap(({ method, path: called }) => {
+      const interrupted = /^\/api\/session\/([^/]+)\/interrupt$/.exec(called)?.[1];
+      if (method === 'POST' && interrupted) return [interrupted];
+      return method === 'DELETE' && called.startsWith('/api/credential/') ? ['login'] : [];
+    });
+
+    async function startSignedInConversation(options: OpenCodeV2AdapterOptions = {}): Promise<{ adapter: OpenCodeV2Adapter; told: unknown[]; sessionId: string }> {
+      makeSignInFolder();
+      fake.signIns.addLogin('', 'openai');
+      const { adapter, told } = createWatchedAdapter(options);
+      assert.equal(await adapter.setModel(key, 'openai/gpt-5.4'), null);
+      await adapter.startSession(key, folder);
+      const sessionId = adapter.getOpenCodeSessionId(key);
+      assert.ok(sessionId);
+      return { adapter, told, sessionId };
+    }
+
+    test('the sub-agents first, then the turn, then the login goes; the topic is told', async () => {
+      const { adapter, told, sessionId } = await startSignedInConversation();
+      fake.activeSessionIds.add(sessionId);
+      const child = addRunning('ses_child_out', 'openai/gpt-5.4', sessionId);
+      const grandchild = addRunning('ses_grandchild_out', 'openai/gpt-5.4', child);
+      const from = fake.requests.length;
+      assert.deepEqual(await adapter.disconnectProvider(key, 'openai'), { kind: 'removed' });
+      const steps = listSteps(from);
+      assert.deepEqual([...new Set(steps)], [grandchild, child, sessionId, 'login']);
+      assert.deepEqual([...fake.activeSessionIds], []);
+      assert.deepEqual(told, [{ kind: 'auth', signedOutProvider: 'openai' }]);
+    });
+
+    test('one that no topic has awake is stopped too, one on another provider goes on', async () => {
+      const { adapter, told } = await startSignedInConversation();
+      const asleep = addRunning('ses_asleep_out', 'openai/gpt-5.4');
+      const other = addRunning('ses_other_out', 'local/qwen');
+      const from = fake.requests.length;
+      assert.deepEqual(await adapter.disconnectProvider(key, 'openai'), { kind: 'removed' });
+      assert.deepEqual([...new Set(listSteps(from))], [asleep, 'login']);
+      assert.deepEqual([...fake.activeSessionIds], [other]);
+      assert.deepEqual(told, [], 'nothing of the topic was stopped');
+    });
+
+    test('a sub-agent on another provider goes with the conversation its report would start again', async () => {
+      const { adapter, sessionId } = await startSignedInConversation();
+      const child = addRunning('ses_child_elsewhere', 'local/qwen', sessionId);
+      const from = fake.requests.length;
+      await adapter.disconnectProvider(key, 'openai');
+      assert.equal(listSteps(from)[0], child);
+      assert.deepEqual([...fake.activeSessionIds], []);
+    });
+
+    test('a message sent meanwhile starts no turn: it is kept, and the topic is told once the login is gone', async () => {
+      const { adapter, told, sessionId } = await startSignedInConversation();
+      fake.activeSessionIds.add(sessionId);
+      const release = fake.holdCalls(/^POST \/api\/session\/[^/]+\/interrupt$/);
+      const signedOut = adapter.disconnectProvider(key, 'openai');
+      await waitUntil(() => fake.requests.some((request) => request.path === `/api/session/${sessionId}/interrupt`), 'the turn to be stopped').catch((error: unknown) => {
+        release();
+        throw error;
+      });
+      adapter.sendInput(key, 'sent during the sign-out');
+      await sleep(settleMs);
+      const sentMeanwhile = [...fake.inbox];
+      release();
+      assert.deepEqual(sentMeanwhile, [], 'nothing goes to the server while the login is there');
+      assert.deepEqual(await signedOut, { kind: 'removed' });
+      await waitUntil(() => told.length > 0, 'the sign-in to be told');
+      await sleep(settleMs);
+      assert.deepEqual(fake.inbox.filter((item) => item.resume), []);
+      assert.ok(told.every((error) => JSON.stringify(error) === JSON.stringify({ kind: 'auth', signedOutProvider: 'openai' })), JSON.stringify(told));
+    });
+
+    test('a provider with no login in the store loses no work: nothing changes for it', async () => {
+      const { adapter } = await startSignedInConversation();
+      const local = addRunning('ses_local_out', 'local/qwen');
+      const from = fake.requests.length;
+      assert.deepEqual(await adapter.disconnectProvider(key, 'local'), { kind: 'stillActiveViaEnv' });
+      assert.deepEqual(listSteps(from), []);
+      assert.deepEqual([...fake.activeSessionIds], [local]);
+    });
+
+    test('where a key from elsewhere goes on paying, the stopped work is taken up again', async () => {
+      const { adapter, told, sessionId } = await startSignedInConversation();
+      fake.signIns.addLogin('', 'local');
+      assert.equal(await adapter.setModel(key, 'local/qwen'), null);
+      const session = fake.sessions.find((entry) => entry.id === sessionId);
+      if (session) session.model = { providerID: 'local', id: 'qwen' };
+      fake.activeSessionIds.add(sessionId);
+      assert.deepEqual(await adapter.disconnectProvider(key, 'local'), { kind: 'stillActiveViaEnv' });
+      assert.deepEqual(told, [{ kind: 'transient' }]);
+    });
+
+    test('work that cannot be stopped keeps the login: the person is told that the sign-out failed', async () => {
+      const { adapter, sessionId } = await startSignedInConversation();
+      fake.activeSessionIds.add(sessionId);
+      const from = fake.requests.length;
+      const endFailures = fake.failCalls(/^POST \/api\/session\/[^/]+\/interrupt$/, 403);
+      const result = await adapter.disconnectProvider(key, 'openai');
+      endFailures();
+      assert.equal(result.kind, 'failed');
+      assert.ok(!listSteps(from).includes('login'));
+    });
+
+    test('a conversation that starts again and again is given up on after a while', async () => {
+      const restless = addRunning('ses_restless', 'openai/gpt-5.4');
+      const restarting = setInterval(() => fake.activeSessionIds.add(restless), 5);
+      try {
+        const client = new OpenCodeV2Client({ baseUrl: fake.url, password });
+        await assert.rejects(stopOpenCodeV2Conversations(client, () => true, settleMs), /ses_restless could not be stopped/);
+      } finally {
+        clearInterval(restarting);
+      }
+    });
+
+    test('removing the account stops its work as well', async () => {
+      const { adapter } = await startSignedInConversation();
+      const asleep = addRunning('ses_removed_out', 'openai/gpt-5.4');
+      const from = fake.requests.length;
+      // The store on disk says whether a server is needed at all.
+      fs.mkdirSync(path.dirname(getOpenCodeV2Store(getTestDataDir()).databasePath), { recursive: true });
+      fs.writeFileSync(getOpenCodeV2Store(getTestDataDir()).databasePath, '');
+      await adapter.deleteProviderLogins('openai');
+      assert.deepEqual([...new Set(listSteps(from))], [asleep, 'login']);
+    });
   });
 
   test('a key the server refuses is not repeated in the reason', async () => {
