@@ -60,7 +60,8 @@ the message without a word when the bot stops during that check. `false` — its
 topic, kind, message id, no words), in one save with the requests it closes, and only then sends the lines, for 1.5 s at most; also a stop
 whose time ran out before that step saves the list. A message is struck off once its line is in the topic, or Telegram refuses it for good (a
 deleted topic). The next bot tells the rest, one after another, once it knows which updates Telegram hands over again: one of those is struck
-off, it reaches the agent after all. A line that surely did not get into the topic is tried again each minute. One without an answer from
+off, it reaches the agent after all. An album is known by its first photo: its line is under that one, and only that one strikes it off,
+for with the later photos alone the agent gets a part of the album. A line that surely did not get into the topic is tried again each minute. One without an answer from
 Telegram may be there already: it is sent once more and then struck off (`unansweredSendCount`, counted ahead of the answer, which a stop
 may not live to see).
 
@@ -249,7 +250,7 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   updates run one by one, so its files download one after another, and a slow one used to split the album. One file holds it for 5 minutes at
   most; what arrives after that is handed over as a prompt of its own. An item whose file cannot be saved still gives the album its caption,
   reply quote and forwarded mark (`fileIntake.ts` `getAlbumPrompt`); with no file saved nothing is handed over. The album is in memory until then: it holds an automatic update back
-  (`getIdleVerdict`, `isInputArriving`), and a stop of the bot tells its topic to send it again (`gracefulShutdown`'s `noteLostInput` and `tellLostInput`)
+  (`getIdleVerdict`, `isInputArriving`), and a stop of the bot asks under its first photo to send it again (`gracefulShutdown`'s `noteLostInput` and `tellLostInput`)
   — from its first file on, the wake of a sleeping agent included. A file that came alone, a voice note and a text are treated the same
   (`utils/arrivingInputs.ts`), from the start of their handler to the hand-over to the agent, the recognition of a voice included; their
   line is a reply to the message itself. So is what still waits in line behind them (`updateDispatcher.ts` `close`, above, with the list that

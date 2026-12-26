@@ -31,10 +31,10 @@
  *     reply carries the quote with `from: group member "…", not allowed to talk to you; untrusted text`; a reply to a CO-ADMIN's
  *     message still reads `from: user`
  *   → a plain text and a plain voice note: no block of either kind
- *   → the bot stops while a document, then a voice note, then two voice notes and a document at once are still on their way: Telegram does
- *     not send them again, so the person is told under each of them, once, to send it again, and the agent never gets it; the same for
- *     a text, a voice note, a command and an album that wait behind a slow document in the same topic, but not for a stranger's (an album in
- *     that moment: `openCodeV2LimitHeldMessageE2e.test.ts`; that an update waits for them: `selfUpdateCheckoutE2e.test.ts`; the list
+ *   → the bot stops while a document, then a voice note, then an album, then two voice notes and a document at once are still on their way:
+ *     Telegram does not send them again, so the person is told under each of them (an album: under its first photo), once, to send it again,
+ *     and the agent never gets it; the same for a text, a voice note, a command and an album that wait behind a slow document in the same
+ *     topic, but not for a stranger's (an album between two photos: `openCodeV2LimitHeldMessageE2e.test.ts`; that an update waits for them: `selfUpdateCheckoutE2e.test.ts`; the list
  *     itself: `arrivingInputs.test.ts`)
  *   → the same stop while Telegram answers too slowly for all the lines: the bot started next tells the rest, so nobody hears nothing, and a
  *     further start tells nobody again (who is still to be told: `lostInputs.test.ts`).
@@ -514,9 +514,12 @@ describe('message context end to end: built charness, fake Bot API, fake speech 
     notice: enDict['message.lostByStop'],
     agentWords: '/version',
   };
+  let cutAlbumCount = 0;
   const cutAlbum = {
     send: () => {
-      const [firstId] = [photoFileId, plainPhotoFileId].map((fileId, index) => fakeTelegram.pushOperatorFile(topicThreadId, 'photo', fileId, { mediaGroupId: 'album-behind-a-file', ...(index === 0 ? { caption: cutAlbumCaption } : {}) }));
+      cutAlbumCount += 1;
+      const mediaGroupId = `cut-album-${cutAlbumCount}`;
+      const [firstId] = [photoFileId, plainPhotoFileId].map((fileId, index) => fakeTelegram.pushOperatorFile(topicThreadId, 'photo', fileId, { mediaGroupId, ...(index === 0 ? { caption: cutAlbumCaption } : {}) }));
       return firstId;
     },
     notice: enDict['file.albumLostByStop'],
@@ -525,6 +528,8 @@ describe('message context end to end: built charness, fake Bot API, fake speech 
   const cutCases = [
     { kind: 'a document', messages: [cutDocument] },
     { kind: 'a voice note', messages: [cutVoiceNote] },
+    // Its first photo is still being downloaded, the other one waits behind it.
+    { kind: 'an album', messages: [cutAlbum] },
     { kind: 'two voice notes and a document', messages: [cutVoiceNote, cutVoiceNote, cutDocument] },
     // A topic's messages are handled one after another: the others wait until the document is through.
     { kind: 'a slow document and what was sent behind it', messages: [cutDocument, cutText, cutVoiceNote, cutCommand, cutAlbum], heldDownloadCount: 1 },

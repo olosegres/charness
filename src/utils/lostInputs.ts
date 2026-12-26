@@ -13,7 +13,7 @@ export interface LostInputRecord {
   /** The conversation, as `state.json` names it. */
   threadKey: string;
   kind: ArrivingInputKind;
-  /** The message to put the line under; none for an album that was still coming in. */
+  /** The message to put the line under, an album's: its first photo; none for an album the bot has no record of any more. */
   messageId?: number;
   mediaGroupId?: string;
   /** Who sent it, where the bot had not checked yet whether it listens to them. */
@@ -55,9 +55,9 @@ export interface LostInputTellingOptions {
 }
 
 export interface LostInputTeller {
-  /** Put them on the saved list, each message once. */
+  /** Put them on the saved list, each message once, an album too, whichever of its photos brought it. */
   add(records: LostInputRecord[]): void;
-  /** It needs no line any more. */
+  /** It needs no line any more; an album only with its first photo. */
   strikeOff(record: LostInputRecord): void;
   /** Tell everybody on the list; never rejects. */
   tellAll(tally: LostInputTally, options?: LostInputTellingOptions): Promise<void>;
@@ -67,9 +67,14 @@ export interface LostInputTeller {
 
 type TellingResult = 'told' | 'refused' | 'unanswered' | 'ignored' | 'left';
 
-function checkIsSameInput(one: LostInputRecord, other: LostInputRecord): boolean {
-  if (one.threadKey !== other.threadKey) return false;
-  return (one.messageId !== undefined && one.messageId === other.messageId) || (one.mediaGroupId !== undefined && one.mediaGroupId === other.mediaGroupId);
+function checkIsSameAlbum(one: LostInputRecord, other: LostInputRecord): boolean {
+  return one.threadKey === other.threadKey && one.mediaGroupId !== undefined && one.mediaGroupId === other.mediaGroupId;
+}
+
+/** An album is the one of its first photo: with a later one alone the agent gets a part of it. */
+function checkIsSameInput(record: LostInputRecord, listed: LostInputRecord): boolean {
+  if (listed.messageId === undefined) return checkIsSameAlbum(record, listed);
+  return record.threadKey === listed.threadKey && record.messageId === listed.messageId;
 }
 
 function checkIsPossiblyLanded(outcome: ThreadSendOutcome): boolean {
@@ -142,7 +147,7 @@ export function createLostInputTeller({ getRecords, saveRecords, checkIsSpeaker,
     add: (records) => {
       const listed = [...getRecords()];
       for (const record of records) {
-        if (!listed.some((other) => checkIsSameInput(record, other))) listed.push(record);
+        if (!listed.some((other) => checkIsSameInput(record, other) || checkIsSameAlbum(record, other))) listed.push(record);
       }
       saveRecords(listed);
     },

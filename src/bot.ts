@@ -15791,7 +15791,7 @@ async function noteInputsLostByStop(): Promise<void> {
   lostInputTeller.add([
     ...cutAlbumKeys.map((groupKey): LostInputRecord => {
       const { key, mediaGroupId } = parseAlbumGroupKey(groupKey);
-      return { threadKey: keyToString(key), kind: 'album', mediaGroupId };
+      return { threadKey: keyToString(key), kind: 'album', messageId: state.findMediaGroup(key, mediaGroupId)?.messageIds[0], mediaGroupId };
     }),
     ...arriving.map(({ key, kind, messageId }): LostInputRecord => ({ threadKey: keyToString(key), kind, messageId })),
     ...waitingInputs.map(getWaitingInputRecord).filter((record) => record !== null),

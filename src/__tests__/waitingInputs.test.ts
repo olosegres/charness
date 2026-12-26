@@ -87,6 +87,11 @@ describe('the stop of the bot', () => {
     assert.doesNotMatch(noteLost.slice(0, Math.max(...closes)), /\bawait\b/);
   });
 
+  it('names an album that is still coming in by its first photo, so that its line is under the album', () => {
+    assert.match(noteLost, /kind: 'album', messageId: state\.findMediaGroup\(key, mediaGroupId\)\?\.messageIds\[0\], mediaGroupId \}/);
+    assert.match(getOwnBody('handleIncomingFile'), /await state\.recordMediaGroupItems\([^]*\n    await handleAlbumFile\(/, 'recorded before it goes onto the collector\'s list');
+  });
+
   it('saves who is to be told before it tells, and tells within its time; the list is saved again whatever the time brought', () => {
     assert.match(botSource, /noteLostInput: \(\) => noteInputsLostByStop\(\),\n\s*tellLostInput: \(\) => tellInputsLostByStop\(\),/);
     const tellLost = getOwnBody('tellInputsLostByStop');

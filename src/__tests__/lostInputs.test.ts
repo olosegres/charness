@@ -14,7 +14,7 @@ import { createLostInputTeller, createLostInputTally, formatLostInputTally, star
 const topic = '-1001111111111:7';
 const text: LostInputRecord = { threadKey: topic, kind: 'text', messageId: 11 };
 const voice: LostInputRecord = { threadKey: topic, kind: 'voice', messageId: 12 };
-const album: LostInputRecord = { threadKey: topic, kind: 'album', mediaGroupId: 'album-a' };
+const album: LostInputRecord = { threadKey: topic, kind: 'album', messageId: 14, mediaGroupId: 'album-a' };
 
 function createHarness() {
   const harness = {
@@ -160,7 +160,7 @@ describe('the messages a stop lost', () => {
   it('an album is on the list once, whichever of its photos brought it; the same number in another topic is another message', () => {
     const { harness, teller } = createHarness();
     const elsewhere = { ...text, threadKey: '-1001111111111:8' };
-    teller.add([album, { ...album, messageId: 14 }, text, elsewhere]);
+    teller.add([album, { ...album, messageId: 15 }, text, elsewhere]);
     teller.add([text]);
     assert.deepEqual(harness.saved, [album, text, elsewhere]);
   });
@@ -168,9 +168,29 @@ describe('the messages a stop lost', () => {
   it('one Telegram hands over once more is struck off: it reaches the agent after all', () => {
     const { harness, teller } = createHarness();
     teller.add([album, text, voice]);
-    teller.strikeOff({ threadKey: topic, kind: 'album', messageId: 15, mediaGroupId: 'album-a' });
+    teller.strikeOff(album);
     teller.strikeOff({ threadKey: topic, kind: 'text', messageId: 11 });
     assert.deepEqual(harness.saved, [voice]);
+  });
+
+  it('an album whose later photos alone come again stays on the list: the agent gets a part of it', async () => {
+    const { harness, teller } = createHarness();
+    teller.add([album]);
+    teller.strikeOff({ ...album, messageId: 15 });
+    assert.deepEqual(harness.saved, [album]);
+    await teller.tellAll(createLostInputTally());
+    assert.deepEqual(harness.saved, []);
+  });
+
+  it('an album whose first photo the bot does not know any more is told by its number', async () => {
+    const { harness, teller } = createHarness();
+    const { messageId: _messageId, ...albumByNumber } = album;
+    teller.add([albumByNumber]);
+    teller.strikeOff(album);
+    assert.deepEqual(harness.saved, []);
+    teller.add([albumByNumber]);
+    await teller.tellAll(createLostInputTally());
+    assert.deepEqual(harness.saved, []);
   });
 
   it('two tellings at once, the start\'s and a stop\'s, send one line', async () => {
