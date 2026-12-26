@@ -67,10 +67,11 @@ export function redactOpenCodeCredentials(message: string): string {
 const openCodePluginDiagnosticsMarker = '\n\n[Debug Info]';
 /**
  * OpenCode reports some failures a second time as the exception of its own code: `<Name>Error: <the same reason>` with the stack
- * under it. Neither helps the person in the topic, and without them both reports read the same.
+ * under it. Neither helps the person in the topic, and without them both reports read the same. A stack line names a position
+ * (`:101:7`), its first ones may not (`at <anonymous>`): a provider's own indented words that begin with "at" are kept.
  */
 const openCodeExceptionNameRe = /^[A-Z]\w*Error: /;
-const openCodeStackRe = /\n\s+at \S[\s\S]*$/;
+const openCodeStackRe = /(?:\n[ \t]+at \S[^\n]*)*?\n[ \t]+at \S[^\n]*[^\d\n]:\d+:\d+\)?[ \t]*(?=\n|$)[\s\S]*$/;
 
 /**
  * @description The surfaced form of an error string: the plugin diagnostics cut ({@link openCodePluginDiagnosticsMarker}), the name

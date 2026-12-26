@@ -170,6 +170,12 @@ describe('OpenCode wedged-turn noResponse event', () => {
     assert.deepEqual(outputs, ['OpenCode error: Model not found: openrouter/model-a.'], 'the person reads why, once and without a stack trace');
     assert.deepEqual(noResponseKeys, []);
 
+    // Words of a provider that only look like a stack line stay.
+    adapter['routeSseData'](globalEnvelope('session.error', {
+      sessionID: ownSessionId, error: { name: 'UnknownError', data: { message: 'Request rejected:\n  at most 5 images are allowed' } },
+    }));
+    assert.equal(outputs.at(-1), 'OpenCode error: Request rejected:\n  at most 5 images are allowed');
+
     // The next prompt is judged anew.
     adapter['apiRequest'] = (async () => ({})) as OpenCodeAdapter['apiRequest'];
     adapter['sendPromptAsync'](key, 'please carry on');
