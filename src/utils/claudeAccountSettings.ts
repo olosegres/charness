@@ -7,8 +7,8 @@
  *     Anthropic's own and empty what a file sets ({@link buildClaudeAccountSettings}): its sessions, its status probe, the workers an
  *     agent starts on it. The address is written out ALWAYS: Claude Code reads a changed settings file while it runs, and would send the
  *     account's token to an address added there.
- *   - What nothing of ours outranks is said on the account's screens ({@link findClaudeMachineSignIn}): any of it for the main account,
- *     which keeps the machine's settings, the managed ones for a named account.
+ *   - The screens say ({@link findClaudeMachineSignIn}) what nothing of ours outranks: any of it for the main account, which keeps the
+ *     machine's settings, the managed ones for a named account; and that a named account goes around a foreign address.
  *
  * All of it measured on 2.1.358 with made-up tokens and a local stand-in for a gateway.
  */
@@ -61,6 +61,16 @@ export interface ClaudeLaunchAccount {
 export interface ClaudeMachineSignIn {
   variable: string;
   filePath: string | null;
+  /** The other way round: `variable` holds a foreign address and this account goes straight to Anthropic, wherever the address stands. */
+  isAddressBypassed?: true;
+}
+
+/** What an agent starts a worker with, besides the account's folder. */
+export interface ClaudeWorkerLaunch {
+  /** Variables of the agent's own environment the worker must not get. */
+  unsetEnv: readonly string[];
+  /** Its `--settings`; `null`: none. */
+  settings: ClaudeAccountSettings | null;
 }
 
 /** @description The folder of the user settings an account's processes read: its own (which links to the main one's), or the main account's. */
@@ -112,14 +122,15 @@ export function readClaudeSettingsAddress(sources: readonly ClaudeSettingsSource
 }
 
 /**
- * @description What a process of the named account in `configDir` is started with in its `--settings`: Anthropic's own address, and emptied
- * whatever else a settings file sets over the account's sign-in; the key helper of an account that holds a pasted key. Only what is really
- * set is emptied, since the agent's own commands inherit it: an empty `ANTHROPIC_API_KEY` hides the one of a project's own `.env`.
+ * @description What a process of the account in `configDir` (`null`: the main one) that must run on its own sign-in is started with in its
+ * `--settings`: Anthropic's own address, and emptied whatever else a settings file sets over that sign-in; the key helper of an account
+ * that holds a pasted key. Only what is really set is emptied, since the agent's own commands inherit it: an empty `ANTHROPIC_API_KEY`
+ * hides the one of a project's own `.env`.
  * `environment` is the machine's: the bot takes these variables out of it, except for a worker an agent starts by itself
  * (`isEnvironmentInherited`), whose settings empty those too. The names of a gateway's models go with the gateway, wherever each stands.
  */
 export function buildClaudeAccountSettings(input: {
-  configDir: string;
+  configDir: string | null;
   sources: readonly ClaudeSettingsSource[];
   environment: ClaudeSettingValues;
   isEnvironmentInherited: boolean;
@@ -132,7 +143,7 @@ export function buildClaudeAccountSettings(input: {
     ...(checkIsClaudeThroughGateway(everywhere) ? claudeGatewayModelNames.filter((name) => checkIsClaudeSettingSet(everywhere, name)) : []),
   ];
   const env = { [claudeBaseUrlVariableName]: claudeOwnAddress, ...Object.fromEntries(emptiedNames.map((name) => [name, ''])) };
-  if (checkHasClaudeProfileApiKey(input.configDir)) return { env, ...buildClaudeApiKeyHelperSettings(input.configDir) };
+  if (input.configDir !== null && checkHasClaudeProfileApiKey(input.configDir)) return { env, ...buildClaudeApiKeyHelperSettings(input.configDir) };
   return checkIsClaudeSettingSet(inFiles, claudeApiKeyHelperName) ? { env, [claudeApiKeyHelperName]: '' } : { env };
 }
 
@@ -144,7 +155,7 @@ export function buildClaudeLaunchAccount(configDir: string | null, sources: read
 /**
  * @description The setting that wins over the account's own sign-in, `null` when its sessions use that sign-in. The main account
  * (`configDir` is `null`): any of the environment's or of the settings files'. A named one: a managed setting alone, its address too, for
- * the account's sign-in would be sent there. `environment` is what a session inherits.
+ * the account's sign-in would be sent there; without one, a foreign address it goes around. `environment` is what a session inherits.
  */
 export function findClaudeMachineSignIn(input: { configDir: string | null; sources: readonly ClaudeSettingsSource[]; environment: ClaudeSettingValues }): ClaudeMachineSignIn | null {
   const isMain = input.configDir === null;
@@ -153,19 +164,34 @@ export function findClaudeMachineSignIn(input: { configDir: string | null; sourc
   const environment = isMain ? getMainAccountEnvironment(input.environment, readClaudeSettingsAddress(sources)) : {};
   const isSignInSentAway = !isMain && checkIsForeignClaudeAddress(inFiles[claudeBaseUrlVariableName]);
   const variable = findClaudeSignInOverride({ ...environment, ...inFiles }) ?? (isSignInSentAway ? claudeBaseUrlVariableName : null);
-  if (variable === null) return null;
+  if (variable === null) {
+    const isAddressBypassed = !isMain && [input.environment, ...input.sources.map(({ values }) => values)].some((values) => checkIsForeignClaudeAddress(values[claudeBaseUrlVariableName]));
+    return isAddressBypassed ? { variable: claudeBaseUrlVariableName, filePath: null, isAddressBypassed } : null;
+  }
   return { variable, filePath: sources.filter(({ values }) => values[variable] !== undefined).at(-1)?.filePath ?? null };
 }
 
 /**
- * @description The settings an agent starts a worker with on the account in `configDir`; `null` for the main one, whose worker runs as the
- * machine is set up. `workDir` is the agent's folder (`null`: not known), `environment` what the worker inherits. The agent passes them
- * inline, never as a file in the data dir: a process with such a file is taken for a conversation of the bot's own (`accountLoad/`).
+ * @description What an agent starts a worker with on the account in `configDir` (`null`: the main one). `askerConfigDir` is the folder of
+ * the named account the agent itself runs on (`null`: the main one, or not on Claude), `workDir` its folder (`null`: not known),
+ * `environment` what the worker inherits.
+ *
+ * The main account from an agent on the main one: as the machine is set up. From an agent on a named account the worker inherits that
+ * account's folder, which is taken out, and an environment without a gateway's token: the main account's own sign-in is used, and it goes
+ * to Anthropic. Settings files that sign the main account in themselves stay in force.
+ *
+ * The agent passes the settings inline, never as a file in the data dir: a process with such a file is taken for a conversation of the
+ * bot's own (`accountLoad/`).
  */
-export function buildClaudeWorkerSettings(configDir: string | null, input: { workDir: string | null; environment: ClaudeSettingValues }): ClaudeAccountSettings | null {
-  if (configDir === null) return null;
-  const sources = readClaudeSettingsSources({ userConfigDir: configDir, workDir: input.workDir });
-  return buildClaudeAccountSettings({ configDir, sources, environment: input.environment, isEnvironmentInherited: true });
+export function buildClaudeWorkerLaunch(
+  { configDir, askerConfigDir, workDir, environment }: { configDir: string | null; askerConfigDir: string | null; workDir: string | null; environment: ClaudeSettingValues },
+  homeClaudeDir: string = resolveHomeClaudeDir(),
+): ClaudeWorkerLaunch {
+  if (configDir === null && askerConfigDir === null) return { unsetEnv: [], settings: null };
+  const sources = readClaudeSettingsSources({ userConfigDir: configDir ?? homeClaudeDir, workDir });
+  const unsetEnv = configDir === null ? [claudeConfigDirVariableName] : [];
+  if (configDir === null && findClaudeSignInOverride(mergeSettingValues(sources)) !== null) return { unsetEnv, settings: null };
+  return { unsetEnv, settings: buildClaudeAccountSettings({ configDir, sources, environment, isEnvironmentInherited: true }) };
 }
 
 /**

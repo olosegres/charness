@@ -129,7 +129,7 @@ describe('buildWrapperScript', () => {
       script,
       `#!/bin/sh
 cd '/work/my dir' || exit ${wrapperCdFailExitCode}
-case "\${ANTHROPIC_BASE_URL:-}" in ''|'https://api.anthropic.com'|'https://api.anthropic.com/'*) unset ANTHROPIC_API_KEY;; esac
+case "\${ANTHROPIC_BASE_URL:-}" in ''|'https://api.anthropic.com'|'https://api.anthropic.com/'*) unset ANTHROPIC_API_KEY;; esac; case "\${ANTHROPIC_API_KEY:-}" in sk-ant-*) unset ANTHROPIC_API_KEY;; esac
 env -u TELEGRAM_BOT_TOKEN -u OPENCODE_PASSWORD -u CHARNESS_HOT_RELOAD -u TELEGRAMCODE_HOT_RELOAD -u CHARNESS_OPENCODE_PROCESS_FILE -u TELEGRAMCODE_OPENCODE_PROCESS_FILE -u CHARNESS_STT_OWNER_PID -u CHARNESS_STT_OWNER_START_TOKEN -u CHARNESS_HOT_SUPERVISOR_PID 'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1' '/opt/bin/claude' '-p' '--session-id' 'u-u-i-d' \\
   0<> '/data/dir/jsonstream/-100_1/stdin.fifo' >> '/data/dir/jsonstream/-100_1/stdout.jsonl' 2>> '/data/dir/jsonstream/-100_1/stderr.log' &
 CHILD=$!

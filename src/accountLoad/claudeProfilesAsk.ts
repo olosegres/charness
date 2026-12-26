@@ -1,4 +1,4 @@
-import type { ClaudeAccountSettings } from '../utils/claudeAccountSettings';
+import type { ClaudeWorkerLaunch } from '../utils/claudeAccountSettings';
 import type { AccountLoadSettings } from '../instanceSettings';
 import type { ClaudeLaunchPlaces, ClaudeProfilesReport } from '../utils/claudeUsage';
 import { parseOpenCodeModelLabel } from '../utils/fallbackChain';
@@ -98,7 +98,7 @@ export function getClaudeProfilesAskLoad(input: {
 
 /**
  * @description The answer of an ask: the report, what a worker launched off it carries (`workerEnvironment`: the asker's mark) and what a
- * Claude one is started with (`claudeAccountSettings`: they keep it on the account's own sign-in), and, for an
+ * Claude one is started with (`claudeAccountSettings`, `claudeUnsetEnv`: they keep it on the account's own sign-in), and, for an
  * OpenCode ask by `model`, that model; then the role's launch (`worker`) and every OpenCode account — EXCEPT at the asker's workers cap
  * (`workersBusy`): nothing launches off that answer, of either CLI, so it names no role launch and no OpenCode account.
  */
@@ -107,18 +107,19 @@ export function composeClaudeProfilesAnswer(report: ClaudeProfilesReport, input:
   openCodeModel: string | null;
   worker?: WorkerRoleReport | null;
   openCodeAccounts?: OpenCodeWorkerAccount[];
-  claudeAccountSettings?: ClaudeAccountSettings | null;
+  claudeLaunch?: ClaudeWorkerLaunch;
 }): ClaudeProfilesReport {
   const askFields = {
     ...(input.mark === null ? {} : { workerEnvironment: { [conversationMarkEnvName]: input.mark } }),
     ...(input.openCodeModel === null ? {} : { openCodeModel: input.openCodeModel }),
   };
   if (report.pickReason === 'workersBusy') return { ...report, ...askFields };
-  const { claudeAccountSettings = null } = input;
+  const claudeLaunch = report.recommended === null ? undefined : input.claudeLaunch;
   return {
     ...report,
     ...(input.openCodeAccounts === undefined ? {} : { openCodeAccounts: input.openCodeAccounts }),
-    ...(claudeAccountSettings === null ? {} : { claudeAccountSettings }),
+    ...(claudeLaunch === undefined || claudeLaunch.unsetEnv.length === 0 ? {} : { claudeUnsetEnv: claudeLaunch.unsetEnv }),
+    ...(claudeLaunch === undefined || claudeLaunch.settings === null ? {} : { claudeAccountSettings: claudeLaunch.settings }),
     ...askFields,
     ...(input.worker === null || input.worker === undefined ? {} : { worker: input.worker }),
   };

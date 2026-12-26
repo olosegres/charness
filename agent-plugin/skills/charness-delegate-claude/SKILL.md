@@ -14,7 +14,7 @@ wins on the launch, the account, detaching and the watch.
 ## Account, model, effort
 
 - The account is `charness-orchestration` § Accounts and usage limits: call `claude_profiles` first — never launch or resume a worker
-  without it — and start the worker with the `CLAUDE_CONFIG_DIR=<dir>` its first line names (nothing for the default profile)
+  without it — and start the worker with the `CLAUDE_CONFIG_DIR=<dir>` its first line names (the default profile: nothing, or the `env -u CLAUDE_CONFIG_DIR` it names)
   and the answer's `workerEnvironment`; without it the worker drains YOUR account. A `start it with: --settings '…'` line → put
   that flag on the launch line as it is, else a setting of the machine may replace the account's sign-in. Claude Code reads only the
   LAST `--settings`: never add a second one.
@@ -57,7 +57,8 @@ echo $! > "<run-dir>/pid"
 printf '%s\n' "<uuid>" > "<run-dir>/session"
 ```
 
-- Leave out `CLAUDE_CONFIG_DIR=…` and `--settings` for the default profile. `CHARNESS_CONVERSATION_ID` is the answer's `workerEnvironment`: it
+- For the default profile leave out `CLAUDE_CONFIG_DIR=…`, or put `-u CLAUDE_CONFIG_DIR` behind the first `env -u …` when the first
+  line says so; no `--settings` line in the answer → leave out the flag. `CHARNESS_CONVERSATION_ID` is the answer's `workerEnvironment`: it
   counts the worker as this conversation's (leave it out when the answer carries none).
 - `setsid nohup` detaches the worker from your process, so the bot stopping your idle process never ends it.
 - `--disallowedTools` takes several values, so an option must follow it, never the prompt.

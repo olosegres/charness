@@ -292,6 +292,8 @@ export interface ClaudeProfilesQuery {
   resumeSessionId: string | null;
   /** The conversation that asks (the token's `thread:` scope, or the `threadKey` that resolved a folder's); `null` = the bot cannot tell (no mark, no cap). */
   askerThreadKey: string | null;
+  /** The folder of a `dir:` scope, known also when it serves several topics and names no conversation; `null` for a `thread:` scope. */
+  askerDirectory: string | null;
 }
 
 /**
@@ -2197,7 +2199,7 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
         'With a per-account cap set, an account with every place in use (running turns, workers, picks held) is skipped too, and the ' +
         'fewest places in use go first. ' +
         'The FIRST line is what you act on: `recommended: <id> → CLAUDE_CONFIG_DIR=<dir>` — start the child with that variable in its ' +
-        'environment (the default profile: set nothing); without it the child inherits the account of this very session. A `start it ' +
+        'environment (the default profile: set nothing, or start it with the `env -u CLAUDE_CONFIG_DIR` it names); without it the child inherits the account of this very session. A `start it ' +
         'with: --settings …` line goes on the launch line as it is: it keeps the child on that account\'s own sign-in. When the ' +
         'answer carries `workerEnvironment`, put it on the launch line too (`CHARNESS_CONVERSATION_ID=…`): it counts the worker as ' +
         'yours. Then one line ' +
@@ -2315,6 +2317,7 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
         lastRunEndedAtMs,
         resumeSessionId,
         askerThreadKey: resolved.ok ? resolved.threadKey : null,
+        askerDirectory: scope.kind === 'dir' ? scope.directory : null,
       });
       // The agent looked at the accounts, and launching workers is what it does: the reminder clock restarts, the conversation
       // orchestrates (`limitNotes/`). A `dir` scope with several bound topics and no `threadKey` names none: nothing is recorded.

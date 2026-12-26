@@ -9,8 +9,8 @@
  *
  * The main account (`~/.claude`) keeps them: they are how a person sends Claude Code through a gateway or a cloud provider on purpose.
  * There the machine's setting wins, and the bot says so. `ANTHROPIC_API_KEY` alone is dropped for it, so that a metered key never pays in
- * place of the subscription — unless a foreign address stands beside it ({@link checkIsForeignClaudeAddress}): the key is then that
- * address's own, and without it the account's token would be sent there.
+ * place of the subscription — unless a foreign address stands beside it ({@link checkIsForeignClaudeAddress}) and it is no key of
+ * Anthropic's: it is then that address's own, and without it the account's token would be sent there.
  *
  * The order is Claude Code's own (code.claude.com/docs/en/authentication, «Authentication precedence»), measured on 2.1.358.
  *
@@ -29,6 +29,9 @@ const claudeCloudSwitchNames = [
 
 /** The metered key: the one variable the main account may lose too. */
 const meteredKeyVariableName = 'ANTHROPIC_API_KEY';
+
+/** What every key of Anthropic's own begins with: beside a proxy's address it still pays by the request. */
+const ownKeyPrefix = 'sk-ant-';
 
 /** Extra request headers, one `Name: value` per line: an `Authorization` line there replaces the account's token. */
 const customHeadersVariableName = 'ANTHROPIC_CUSTOM_HEADERS';
@@ -136,8 +139,8 @@ export function checkIsForeignClaudeAddress(address: string | null | undefined):
  */
 export function getMainAccountEnvironment(environment: ClaudeSettingValues, settingsAddress: string | null): Record<string, string | undefined> {
   const { [meteredKeyVariableName]: meteredKey, ...rest } = environment;
-  const isKeyOfForeignAddress = checkIsForeignClaudeAddress(settingsAddress ?? environment[claudeBaseUrlVariableName]);
-  return isKeyOfForeignAddress && meteredKey !== undefined ? { ...rest, [meteredKeyVariableName]: meteredKey } : rest;
+  if (meteredKey === undefined || meteredKey.startsWith(ownKeyPrefix)) return rest;
+  return checkIsForeignClaudeAddress(settingsAddress ?? environment[claudeBaseUrlVariableName]) ? { ...rest, [meteredKeyVariableName]: meteredKey } : rest;
 }
 
 /**
@@ -146,5 +149,6 @@ export function getMainAccountEnvironment(environment: ClaudeSettingValues, sett
  */
 export function buildMainAccountKeyLine(settingsAddress: string | null, quote: (text: string) => string): string {
   const address = settingsAddress === null ? `"\${${claudeBaseUrlVariableName}:-}"` : quote(settingsAddress);
-  return `case ${address} in ''|${quote(claudeOwnAddress)}|${quote(`${claudeOwnAddress}/`)}*) unset ${meteredKeyVariableName};; esac`;
+  const unsetForOwnAddress = `case ${address} in ''|${quote(claudeOwnAddress)}|${quote(`${claudeOwnAddress}/`)}*) unset ${meteredKeyVariableName};; esac`;
+  return `${unsetForOwnAddress}; case "\${${meteredKeyVariableName}:-}" in ${ownKeyPrefix}*) unset ${meteredKeyVariableName};; esac`;
 }

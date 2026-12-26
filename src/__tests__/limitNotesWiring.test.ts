@@ -299,6 +299,11 @@ describe('the `claude_profiles` port hands the resume advice its inputs', () => 
     assert.match(body, /const askKind = getClaudeProfilesAskKind\(workerRoles, query\.role, query\.model\);\n\s*const claudeQuery = \{ \.\.\.query, \.\.\.getClaudeResumeInputs\(query, askKind\) \};/);
     assert.match(body, /currentProfile: claudeQuery\.currentProfile,\n\s*isStoppedByLimit: claudeQuery\.isStoppedByLimit,\n\s*lastRunEndedAtMs: claudeQuery\.lastRunEndedAtMs,\n\s*chainScope: getClaudeLaunchChainScope\(state\.getFallbackChain\(\)\),/);
   });
+
+  it('the worker\'s settings are built from the asking agent\'s own account and folder: a folder of several topics counts by itself', () => {
+    const body = getFunctionBody('listClaudeProfilesForAgent');
+    assert.match(body, /askerConfigDir: getRunningClaudeConfigDir\(askerKey\),\n\s*workDir: \(askerKey === null \? null : getBoundWorkDir\(askerKey\)\) \?\? query\.askerDirectory,/);
+  });
 });
 
 describe('the `/limits_reminders` command in the bot', () => {

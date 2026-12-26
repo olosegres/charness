@@ -603,7 +603,7 @@ import { sweepExpiredPairings } from './runners/hubPairing';
 import { applyRunnerGroups } from './runners/runnerGroups';
 import { probeRunnersOverview, readRunnersOverview } from './runners/runnersOverview';
 import { createClaudeAccounts, type ClaudeProfileApplyOutcome } from './connectors/telegram/commands/claudeAccounts';
-import { buildClaudeWorkerSettings, findClaudeMachineSignIn, getClaudeAuthStatusCommand, getClaudeUserSettingsDir, readClaudeSettingsSources, type ClaudeMachineSignIn } from './utils/claudeAccountSettings';
+import { buildClaudeWorkerLaunch, findClaudeMachineSignIn, getClaudeAuthStatusCommand, getClaudeUserSettingsDir, readClaudeSettingsSources, type ClaudeMachineSignIn } from './utils/claudeAccountSettings';
 import { readAgentLaunchEnvironment } from './utils/tmuxExec';
 import { checkIsSameClaudeConfigDir, claudeAuthStatusProbeTimeoutMs, createClaudeProfileLayout, defaultClaudeProfileName, getProcessFailureReason, parseClaudeAuthStatus, readClaudeProfileApiKey, readDefaultClaudeProfileApiKey, readProcessErrorStdout, repairClaudeProfileFolderForLaunch, resolveClaudeProfileDir, resolveClaudeProfilesRoot, resolveHomeClaudeDir, type ClaudeAuthStatus } from './utils/claudeProfiles';
 import { createClaudeProfilesAnswerMemo, getRecommendedClaudeConfigDir } from './utils/claudeProfilesAnswer';
@@ -11823,6 +11823,13 @@ async function detectOpenCodeAccounts({ openCodeLogins, ...modelList }: Fallback
   }));
 }
 
+/** The folder of the named account the conversation's live Claude process runs on; `null` on the main account and with no such process. */
+function getRunningClaudeConfigDir(key: SessionKey | null): string | null {
+  const adapter = key === null ? null : getThreadAdapter(key);
+  if (key === null || !(adapter instanceof ClaudeJsonStreamAdapter || adapter instanceof ClaudeCliAdapter)) return null;
+  return adapter.getSessionClaudeConfigDir(key) ?? null;
+}
+
 /**
  * @description The profile the topic's LIVE Claude process runs on (the config directory it was spawned with),
  * which differs from the topic's pick while a switch is deferred or the pick was never applied. The pick when
@@ -13550,13 +13557,15 @@ async function listClaudeProfilesForAgent(query: ClaudeProfilesQuery): Promise<C
   // The worker inherits the asking agent's environment: a Claude agent's is the tmux server's, an OpenCode one's the bot's own.
   const agentEnvironment = await readAgentLaunchEnvironment();
   const askerKey = query.askerThreadKey === null ? null : keyFromString(query.askerThreadKey);
-  const claudeAccountSettings = buildClaudeWorkerSettings(getRecommendedClaudeConfigDir(report), {
-    workDir: askerKey === null ? null : getBoundWorkDir(askerKey) ?? null,
+  const claudeLaunch = buildClaudeWorkerLaunch({
+    configDir: getRecommendedClaudeConfigDir(report),
+    askerConfigDir: getRunningClaudeConfigDir(askerKey),
+    workDir: (askerKey === null ? null : getBoundWorkDir(askerKey)) ?? query.askerDirectory,
     environment: { ...process.env, ...agentEnvironment },
   });
   const answer = composeClaudeProfilesAnswer(report, {
     ...askAnswer,
-    claudeAccountSettings,
+    claudeLaunch,
     worker: buildWorkerRoleReportForQuery(workerRoles, query.role, report.profiles, openCodeCatalog),
     openCodeAccounts: openCodeWorkerAccounts.getAccounts(accountsCatalog),
   });

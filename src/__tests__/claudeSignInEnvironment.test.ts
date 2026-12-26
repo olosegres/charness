@@ -22,7 +22,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { buildConfigDirEnvPrefix } from '../adapters/claudeCliAdapter';
-import { buildClaudeAccountSettings, findClaudeMachineSignIn, readClaudeSettingsAddress, readClaudeSettingsSources, type ClaudeSettingsSource } from '../utils/claudeAccountSettings';
+import { buildClaudeAccountSettings, buildClaudeWorkerLaunch, findClaudeMachineSignIn, readClaudeSettingsAddress, readClaudeSettingsSources, type ClaudeSettingsSource } from '../utils/claudeAccountSettings';
 import { buildClaudeApiKeyHelperCommand } from '../utils/claudeApiKeyHelper';
 import { prepareClaudeCompactHookFlags } from '../utils/claudeCompactHook';
 import { getClaudeAuthCommandEnvironment, writeClaudeProfileApiKey } from '../utils/claudeProfiles';
@@ -173,6 +173,36 @@ describe('a named account runs on its own sign-in: the settings files, outranked
   });
 });
 
+describe('a worker an agent starts itself: what it leaves out and the settings it gets', () => {
+  /** A home folder of a throwaway user, where the main account and the project of the worker stand. */
+  function createHome(userSettings: SettingsText): { launch: (configDir: string | null, askerConfigDir: string | null) => ReturnType<typeof buildClaudeWorkerLaunch> } {
+    const homeDir = fs.mkdtempSync(path.join(tempDir, 'home-'));
+    fs.mkdirSync(path.join(homeDir, '.claude'));
+    fs.writeFileSync(path.join(homeDir, '.claude', 'settings.json'), JSON.stringify(userSettings));
+    return {
+      launch: (configDir, askerConfigDir) => buildClaudeWorkerLaunch({ configDir, askerConfigDir, workDir: null, environment: {} }, path.join(homeDir, '.claude')),
+    };
+  }
+
+  it('from an agent on an added account to the main one: its folder is taken out, and the main account\'s sign-in goes to Anthropic, for the gateway\'s token is gone from that environment', () => {
+    const { launch } = createHome({ env: { ANTHROPIC_BASE_URL: foreignAddress } });
+    assert.deepEqual(launch(null, accountDir), { unsetEnv: ['CLAUDE_CONFIG_DIR'], settings: { env: { ANTHROPIC_BASE_URL: ownAddress } } });
+    assert.deepEqual(createHome({}).launch(null, accountDir).settings, { env: { ANTHROPIC_BASE_URL: ownAddress } }, 'an address added later is read at once');
+  });
+
+  it('a main account that settings files sign in stays on that sign-in', () => {
+    for (const settings of [{ apiKeyHelper: 'echo made-up' }, { env: { ANTHROPIC_BASE_URL: foreignAddress, ANTHROPIC_AUTH_TOKEN: 'made-up' } }]) {
+      assert.deepEqual(createHome(settings).launch(null, accountDir), { unsetEnv: ['CLAUDE_CONFIG_DIR'], settings: null });
+    }
+  });
+
+  it('from an agent on the main account to the main one: as the machine is set up; to an added account: its settings, whoever asks', () => {
+    const { launch } = createHome({});
+    assert.deepEqual(launch(null, null), { unsetEnv: [], settings: null });
+    for (const askerConfigDir of [null, accountDir]) assert.deepEqual(launch(accountDir, askerConfigDir), { unsetEnv: [], settings: { env: { ANTHROPIC_BASE_URL: ownAddress } } });
+  });
+});
+
 describe('the settings file of a named account\'s launch', () => {
   const launchOptions = { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindow: { tokens: 400_000, perModelTokens: {} } };
   const dataDirOf = (): string => path.join(tempDir, 'data');
@@ -240,6 +270,13 @@ describe('the main account keeps what the machine was given on purpose', () => {
     });
   }
 
+  it('Anthropic\'s own key beside a foreign address never pays in place of the subscription either: a gateway\'s key is another one', () => {
+    const machine = { ANTHROPIC_API_KEY: 'sk-ant-api03-made-up', ANTHROPIC_BASE_URL: foreignAddress };
+    assert.ok(!readLaunchEnvironmentNames(machine, null).includes('ANTHROPIC_API_KEY'), 'the session');
+    assert.ok(!readSignInEnvironmentNames(machine, null).includes('ANTHROPIC_API_KEY'), 'the probe');
+    assert.equal(findClaudeMachineSignIn({ configDir: null, sources: [], environment: machine }), null, 'the screens');
+  });
+
   it('an address that only begins like Anthropic\'s own is a foreign one', () => {
     const machine = { ANTHROPIC_API_KEY: 'made-up', ANTHROPIC_BASE_URL: `${ownAddress}.gateway.example` };
     assert.ok(readLaunchEnvironmentNames(machine, null).includes('ANTHROPIC_API_KEY'), 'the session');
@@ -278,6 +315,15 @@ describe('the setting that wins over an account\'s sign-in, for the screens', ()
       }
     });
   }
+
+  it('a named account that goes around a foreign address says so, wherever the address stands; the main one, and one with no such address, do not', () => {
+    const around = { variable: 'ANTHROPIC_BASE_URL', filePath: null, isAddressBypassed: true };
+    const { sources } = createSettings({ project: { env: { ANTHROPIC_BASE_URL: foreignAddress } } });
+    assert.deepEqual(findClaudeMachineSignIn({ configDir: accountDir, sources, environment: {} }), around);
+    assert.deepEqual(findClaudeMachineSignIn({ configDir: accountDir, sources: [], environment: { ANTHROPIC_BASE_URL: foreignAddress } }), around);
+    assert.equal(findClaudeMachineSignIn({ configDir: null, sources, environment: {} }), null);
+    assert.equal(findClaudeMachineSignIn({ configDir: accountDir, sources: [], environment: { ANTHROPIC_BASE_URL: ownAddress } }), null);
+  });
 
   it('a managed address alone is said for a named account: its sign-in goes there', () => {
     const { sources, paths } = createSettings({ managed: { env: { ANTHROPIC_BASE_URL: foreignAddress } } });

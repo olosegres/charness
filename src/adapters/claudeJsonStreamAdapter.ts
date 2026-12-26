@@ -590,6 +590,11 @@ interface SessionRespawnChange {
   configDir?: string | null;
 }
 
+/** The folder of the user settings the conversation's process loads, `null` when it loads none (a tracker's). */
+function getLoadedUserSettingsDir(key: SessionKey, configDir: string | null): string | null {
+  return checkLoadsUserClaudeSettings(key) ? getClaudeUserSettingsDir(configDir) : null;
+}
+
 /**
  * @description SECOND Claude backend: drives the `claude` CLI over its
  * documented `--input-format stream-json --output-format stream-json` protocol
@@ -622,11 +627,6 @@ interface SessionRespawnChange {
  * `/login` is handled out-of-band by the bot (`claude auth login` in a pty),
  * so it no longer needs a TUI to sign in.
  */
-/** The folder of the user settings the conversation's process loads, `null` when it loads none (a tracker's). */
-function getLoadedUserSettingsDir(key: SessionKey, configDir: string | null): string | null {
-  return checkLoadsUserClaudeSettings(key) ? getClaudeUserSettingsDir(configDir) : null;
-}
-
 export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapter {
   readonly name: string;
   readonly label: string;

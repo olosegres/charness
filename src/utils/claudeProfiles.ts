@@ -512,11 +512,13 @@ export interface ClaudeAuthStatus {
 }
 
 /**
- * @description The billing an auth method means: an API key in any form (`api_key` — a console login or the
- * variable — and `api_key_helper`) bills the Console balance; `claude.ai` is the subscription. Anything else (signed
- * out, a cloud provider, a long-lived OAuth token) is `null`: the caller keeps what it knew.
+ * @description The billing an auth method means: an API key the account holds (`api_key`, a console login, and
+ * `api_key_helper`) bills the Console balance; `claude.ai` is the subscription. Anything else (signed out, a cloud provider,
+ * a long-lived OAuth token, the environment's key, which only a gateway's is left to a process) is `null`: the caller keeps
+ * what it knew.
  */
-export function getClaudeAuthBilling(authMethod: string | null): ClaudeProfileBilling | null {
+export function getClaudeAuthBilling(authMethod: string | null, apiKeySource: string | null): ClaudeProfileBilling | null {
+  if (apiKeySource === 'ANTHROPIC_API_KEY') return null;
   if (authMethod === 'api_key' || authMethod === 'api_key_helper') return 'api';
   if (authMethod === 'claude.ai') return 'subscription';
   return null;
@@ -538,14 +540,15 @@ export function parseClaudeAuthStatus(statusJson: string): ClaudeAuthStatus | nu
   if (typeof record.loggedIn !== 'boolean') return null;
   const readString = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null);
   const authMethod = readString(record.authMethod);
+  const apiKeySource = readString(record.apiKeySource);
   return {
     loggedIn: record.loggedIn,
     email: readString(record.email),
     subscriptionType: readString(record.subscriptionType),
     orgName: readString(record.orgName),
     authMethod,
-    apiKeySource: readString(record.apiKeySource),
-    billing: record.loggedIn ? getClaudeAuthBilling(authMethod) : null,
+    apiKeySource,
+    billing: record.loggedIn ? getClaudeAuthBilling(authMethod, apiKeySource) : null,
   };
 }
 

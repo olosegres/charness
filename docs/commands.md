@@ -139,7 +139,7 @@ On OpenCode a model or account you pick in a topic is the topic's own as well; �
 
 ### `/accounts`
 
-Every account the bot works with, on one screen, in two sections. **Claude Code**: each profile with its email, plan (personal Pro/Max or corporate Team/Enterprise), how many topics run on it (a topic on OpenCode counts under its OpenCode account only) and its usage windows. **OpenCode**: OpenCode's own sign-in of each provider (`openai`, `openrouter`, …, also one enabled by an environment variable — `key from OPENROUTER_API_KEY` — or needing no sign-in, like OpenCode Zen) and every **named login** you added (a second ChatGPT subscription, another OpenRouter key), each with its provider and how it is signed in (`ChatGPT plus, me@example.com`, `API key`), a ChatGPT subscription with its ~5 h / ~7 d usage windows. Every account is a block of its own, one blank line between blocks, and one full-width button; the header says where the topic really runs (`Claude «Work»`, `OpenCode «Second» · openai/gpt-5.5`) and the ✓ sits on that account. The message ends with «Choose active account:» on its own line, right above the account buttons.
+Every account the bot works with, on one screen, in two sections. **Claude Code**: each profile with its email, plan (personal Pro/Max or corporate Team/Enterprise), how many topics run on it (a topic on OpenCode counts under its OpenCode account only) and its usage windows. **OpenCode**: OpenCode's own sign-in of each provider (`openai`, `openrouter`, …, also one enabled by an environment variable — `key from OPENROUTER_API_KEY` — or needing no sign-in, like OpenCode Zen) and every **named login** you added (a second ChatGPT subscription, another OpenRouter key), each with its provider and how it is signed in (`ChatGPT plus, me@example.com`, `API key`), a ChatGPT subscription with its ~5 h / ~7 d usage windows. A line under a Claude account says when this machine's settings are used instead of its sign-in, or that an added account goes around the gateway's address ([whose sign-in](backends.md#whose-sign-in-claude-uses)). Every account is a block of its own, one blank line between blocks, and one full-width button; the header says where the topic really runs (`Claude «Work»`, `OpenCode «Second» · openai/gpt-5.5`) and the ✓ sits on that account. The message ends with «Choose active account:» on its own line, right above the account buttons.
 
 **Tap an account** to move this topic to it. A Claude account: the running session is restarted under it, same conversation — at the end of its turn if it is working; on a topic that runs OpenCode the topic switches to Claude, after a confirmation when there is a conversation to hand over. An OpenCode login of the provider the topic already runs: the same conversation moves onto it with its model; if OpenCode is working, the switch happens when its turn ends (the bot says so; `/esc` cancels it, a newer pick replaces it; when that turn ends in a usage limit the topic moves to your pick — before the `/limits_autoswitch` list and even with auto switch off — or, if the pick has hit its limit too, the bot says your switch is cancelled). Any other OpenCode account — or the one the topic runs on — opens its model page (✓ on the model it runs, ⛔ on a limited one; an account with one model is picked at once). An account that is not signed in shows 🔑 and its tap signs it in. In **General** a Claude account becomes the account for all topics ([topics with their own pick keep it](#several-accounts)), and an OpenCode account opens its own screen: OpenCode's account for all topics is chosen in [`/limits`](#limits), and this screen names it and marks it with ✓. A topic with an OpenCode choice of its own has «As in General (openai · gpt-5.5)»: it takes General's account and model again.
 
@@ -507,7 +507,7 @@ so one account's usage limit does not stop every topic.
   it stays on the warm account, moved (the account stopped on a limit or can no
   longer run), API credit first, soonest weekly reset, or none usable. The agent then
   starts the child with the `CLAUDE_CONFIG_DIR=<dir>` that line names (the default
-  profile: set nothing). Each account's line starts with its fixed id (`name` in the report:
+  profile: set nothing, or take the agent's own out when it runs on another account). Each account's line starts with its fixed id (`name` in the report:
   what an agent records and passes back as `currentProfile`), then, as `«label»`, what you call
   it in `/accounts` (its display name; «Main» for `~/.claude` until renamed; left out when it
   is the id) — the word an agent uses when it tells you about the account;
@@ -531,7 +531,9 @@ so one account's usage limit does not stop every topic.
   old session under that directory (`set -e`, a status check) stops instead of dragging the worker onto
   another account; pass `--last-run-ended-at` for a worker that is warm, which resumes (exit 0) where it ran. For a new worker
   `CLAUDE_CONFIG_DIR="$(charness claude-profiles --best --model fable)"`
-  works as is; it reads the bot's cache off `DATA_DIR/state.json` and cannot
+  works as is, with what a `start it with:` line on stderr names (the settings that keep the worker on that
+  account; for the default account asked for by an agent on another one, `env -u CLAUDE_CONFIG_DIR`) on the launch too.
+  Run it in the folder the worker works in: the settings go by that folder. It reads the bot's cache off `DATA_DIR/state.json` and cannot
   re-read an account's usage, so `--stopped-by-limit` only leaves the account out.
 - **Places per account (`accountsBusy`).** With «Per account at once» set in General's
   `/limits_autoswitch` (`settings.json` `accountLoad.maxPerAccount`; Off by default), each Claude
@@ -597,8 +599,8 @@ balance), so the bot never uses it without you choosing it.
   directory, for the whole machine, and signs the subscriptions out.
 - Every other account stays a subscription exactly as before: the bot still
   removes any `ANTHROPIC_API_KEY` from the environment of every session and of
-  every sign-in; only the main account keeps one that stands beside a gateway's
-  address. An added account, of either kind, starts without the rest of the
+  every sign-in; only the main account keeps a gateway's own key that stands beside
+  the gateway's address. An added account, of either kind, starts without the rest of the
   machine's Claude credentials too
   ([backends.md](backends.md#whose-sign-in-claude-uses)).
 - **Recognising one:** `/accounts` shows it as `console — you@example.com, 💳 API

@@ -119,13 +119,21 @@ describe('the short claude_profiles answer', () => {
     assert.ok(answer.length < 1500, `short: ${answer.length} characters`);
   });
 
-  it('the settings that keep a worker on the picked account are named on the second line, quoted for the shell', () => {
+  it('the settings that keep a worker on the picked account are the whole second line, quoted for the shell: it can be pasted as it is', () => {
     const claudeAccountSettings = { env: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com', ANTHROPIC_AUTH_TOKEN: '' }, apiKeyHelper: "cat '/data/key'" };
-    const line = formatClaudeProfilesAnswer({ ...createReport(), claudeAccountSettings }, null, nowMs).split('\n')[1];
-    const [, argument] = /^start it with: --settings (.*) \(keeps it on this account's own sign-in\)$/.exec(line) ?? [];
+    const [, line, note] = formatClaudeProfilesAnswer({ ...createReport(), claudeAccountSettings }, null, nowMs).split('\n');
+    const [, argument] = /^start it with: --settings (.*)$/.exec(line) ?? [];
+    assert.match(note, /^\(these settings keep it on the account's own sign-in\)$/);
     assert.deepEqual(JSON.parse(execFileSync('sh', ['-c', `printf %s ${argument}`], { encoding: 'utf8' })), claudeAccountSettings);
     assert.doesNotMatch(formatClaudeProfilesAnswer({ ...createReport(), claudeAccountSettings, recommended: null, pickReason: 'none' }, null, nowMs), /start it with/);
     assert.doesNotMatch(formatClaudeProfilesAnswer(createReport(), null, nowMs), /start it with/, 'none for the default account');
+  });
+
+  it('the main account from an agent on an added one: the first line takes that agent\'s folder out of the worker\'s environment', () => {
+    const onMain = { ...createReport(), recommended: 'default', pickReason: 'soonestWeeklyReset' as const, claudeUnsetEnv: ['CLAUDE_CONFIG_DIR'], claudeAccountSettings: { env: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' } } };
+    const [first, second] = formatClaudeProfilesAnswer(onMain, null, nowMs).split('\n');
+    assert.match(first, /^recommended: default → default profile, start it with env -u CLAUDE_CONFIG_DIR \(/);
+    assert.match(second, /^start it with: --settings /);
   });
 
   it('a resume says so on its second line; a hand-over leads with the NEW worker\'s account, which gets the ✓', () => {

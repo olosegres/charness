@@ -507,9 +507,12 @@ export interface ClaudeProfilesReport {
   workerEnvironment?: Record<string, string>;
   /**
    * The `--settings` a worker on the recommended account is started with, or this machine's own Claude settings would sign it in, or send
-   * that sign-in elsewhere (`utils/claudeAccountSettings.ts`); absent for the default account and when none is recommended.
+   * that sign-in elsewhere (`utils/claudeAccountSettings.ts`); absent when none is recommended, and for the default account unless the
+   * asking agent runs on another one.
    */
   claudeAccountSettings?: ClaudeAccountSettings;
+  /** The variables that worker is started without: the asking agent's own `CLAUDE_CONFIG_DIR`, for the default account; absent when there is none. */
+  claudeUnsetEnv?: readonly string[];
   /** An OpenCode ask by `model` (`<provider>/<model>`): no Claude account is picked for it; its account comes from `openCodeAccounts`. */
   openCodeModel?: string;
   /** The per-account cap the pick ranked with (`accountLoad.maxPerAccount`); absent while none is set. Each entry's `placesInUse` is its count. */
@@ -1100,10 +1103,17 @@ export function getClaudeResumeAdvice(input: {
   return { verdict: 'resume', profile: currentProfile, reason: isWarm ? 'warm' : 'coldStays', pickReason: warmPick.reason };
 }
 
-/** How to start a process on the account `name`: its `CLAUDE_CONFIG_DIR`, or «set nothing» for the default profile. */
-export function describeClaudeProfileLaunch(report: Pick<ClaudeProfilesReport, 'profiles'>, name: string): string {
+/** @description The `env` that takes the asking agent's own account out of the worker's environment; `null` when there is nothing to take out. */
+export function formatClaudeUnsetEnv({ claudeUnsetEnv }: Pick<ClaudeProfilesReport, 'claudeUnsetEnv'>): string | null {
+  return claudeUnsetEnv === undefined ? null : `env ${claudeUnsetEnv.map((name) => `-u ${name}`).join(' ')}`;
+}
+
+/** How to start a process on the account `name`: its `CLAUDE_CONFIG_DIR`; for the default profile «set nothing», or what takes the asking agent's own out. */
+export function describeClaudeProfileLaunch(report: Pick<ClaudeProfilesReport, 'profiles' | 'claudeUnsetEnv'>, name: string): string {
   const configDir = report.profiles.find((profile) => profile.name === name)?.configDir ?? null;
-  return configDir === null ? 'default profile, set no CLAUDE_CONFIG_DIR' : `CLAUDE_CONFIG_DIR=${configDir}`;
+  if (configDir !== null) return `CLAUDE_CONFIG_DIR=${configDir}`;
+  const unsetEnv = formatClaudeUnsetEnv(report);
+  return unsetEnv === null ? 'default profile, set no CLAUDE_CONFIG_DIR' : `default profile, start it with ${unsetEnv}`;
 }
 
 /**

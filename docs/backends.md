@@ -72,7 +72,8 @@ conversation resumes on the other backend. The pick persists per topic
 with no pick of its own takes [the mode chosen in General](commands.md#claude_mode).
 Billing note: the json-stream backends strip `ANTHROPIC_API_KEY` from the
 agent's env, so usage bills to your Claude subscription rather than an API key.
-Only the main account beside an `ANTHROPIC_BASE_URL` that is not Anthropic's keeps it: the key is then that gateway's.
+Only the main account beside an `ANTHROPIC_BASE_URL` that is not Anthropic's keeps it, when it is that gateway's key: one that
+begins with `sk-ant-` is Anthropic's own and is always stripped.
 
 No agent gets the bot's own secrets (`TELEGRAM_BOT_TOKEN`, `OPENCODE_PASSWORD`): the tmux server the agents and terminals
 run on is started without them and cleared of them before each new session (a server an older bot started still had
@@ -97,9 +98,14 @@ cloud providers (`CLAUDE_CODE_USE_BEDROCK`, `…_VERTEX`, `…_FOUNDRY` and the 
   What Claude Code's settings files set (the `env` block or an `apiKeyHelper` in `~/.claude/settings.json`, which the accounts
   share, or in the project's `.claude/`) is overridden at the start of each session; the files stay as they are. The model
   names of a gateway or a cloud provider (`ANTHROPIC_MODEL`, …) are left out with it. A proxy that only passes the sign-in on is
-  left out too: an added account always talks to `https://api.anthropic.com`.
+  left out too: an added account always talks to `https://api.anthropic.com`. When such an address is set, `/accounts`, `/status`
+  and the answer to picking the account say that this one goes around it.
+- **What the agent of an added account runs** inherits that address, on every machine: `ANTHROPIC_BASE_URL=https://api.anthropic.com`
+  stands in the environment of its commands. A program of your project that takes its own `ANTHROPIC_BASE_URL` from a `.env` file
+  usually does not override a variable that is set already, so it would send its key to Anthropic. Name the address in the command
+  itself (`ANTHROPIC_BASE_URL=… npm test`), or run that topic on the main account.
 - **The main account (`~/.claude`)** keeps them, so Claude Code goes through your gateway as you set it up, with the
-  `ANTHROPIC_API_KEY` that stands beside a gateway's address too. `/accounts`, `/status` and the answer to picking the account
+  gateway's `ANTHROPIC_API_KEY` that stands beside its address too (never a key of Anthropic's own, `sk-ant-…`). `/accounts`, `/status` and the answer to picking the account
   say which setting is used instead of its sign-in, and the file it stands in.
 - **An organization's managed settings** win over everything the bot can pass, for an added account too. The same three places
   say so.

@@ -108,8 +108,8 @@ const slowLabel = 'Slow';
 const slowAccount = 'slow';
 /** Over the old 5 s probe wait, well under the 20 s one. */
 const slowAuthStatusDelayMs = 8_000;
-/** A key of the bot's OWN environment, the gateway's: only the main account's sessions get it. Never a real key. */
-const botEnvApiKey = `sk-ant-api03-${'b'.repeat(40)}`;
+/** A key of the bot's OWN environment, the gateway's (Anthropic's own begin with `sk-ant-` and are dropped): only the main account's sessions get it. Never a real key. */
+const botEnvApiKey = `gateway-key-${'b'.repeat(40)}`;
 /** The gateway's credentials in the bot's OWN environment, both made up. */
 const botEnvGateway = { ANTHROPIC_AUTH_TOKEN: 'fake-gateway-token', ANTHROPIC_API_KEY: botEnvApiKey };
 /** Its address, in the user's Claude Code settings: loopback, nobody calls it. */
@@ -300,6 +300,7 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     assert.match(after.text, new RegExp(`• ${consoleAccount} — ops@example\\.com, 💳 API · pay per use`));
     assert.ok(topic.getKeyboardLabels(after).flat().includes(`Claude · ${consoleAccount} · ops@example.com 💳`));
     assert.equal(after.text.split('This machine sets ANTHROPIC_AUTH_TOKEN').length - 1, 1, 'said under the main account alone');
+    assert.match(after.text, new RegExp(`• ${consoleAccount} — .*\\n    ℹ️ This account goes straight to Anthropic, not through the address in ANTHROPIC_BASE_URL\\.`), 'the added one goes around the gateway');
   });
 
   it('a tap on the API account moves the topic onto it, same conversation, and says every request is billed', async () => {
@@ -314,6 +315,7 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     assertNoGateway(launch, 'the session of an added account');
     assertOwnAddress(launch);
     assert.doesNotMatch(answer, /This machine sets/, 'it runs on its own sign-in');
+    assert.match(answer, /ℹ️ This account goes straight to Anthropic, not through the address in ANTHROPIC_BASE_URL\./);
   });
 
   it('an account holding a pasted key is probed and launched with ONE settings file of its own whose helper yields the key; the key is in no file of the bot but its own', async () => {

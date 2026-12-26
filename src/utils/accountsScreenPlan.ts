@@ -160,8 +160,9 @@ export function formatClaudeAccountDetail(row: ClaudeAccountDetailSource): strin
   return `${row.email ?? '?'}, ${t(`account.kind.${getClaudeAccountKind(row.subscriptionType)}`, { plan: row.subscriptionType ?? '?' })}`;
 }
 
-/** @description That a setting wins over the account's own sign-in, naming it and the file it stands in — never its value. */
-export function formatClaudeMachineSignIn({ variable, filePath }: ClaudeMachineSignIn): string {
+/** @description That a setting wins over the account's own sign-in, or that the account goes around it, naming it and the file it stands in — never its value. */
+export function formatClaudeMachineSignIn({ variable, filePath, isAddressBypassed }: ClaudeMachineSignIn): string {
+  if (isAddressBypassed) return t('account.machineSignIn.bypassed', { variable });
   if (filePath === null) return t('account.machineSignIn.environment', { variable });
   return t('account.machineSignIn.settings', { variable, file: describeHomePath(filePath) });
 }
@@ -169,7 +170,7 @@ export function formatClaudeMachineSignIn({ variable, filePath }: ClaudeMachineS
 /** The indent of a line that hangs under an account's row, as the usage lines have it in every language. */
 const underAccountIndent = '    ';
 
-/** The lines under a Claude account: the machine's setting that wins over its sign-in, then its usage. */
+/** The lines under a Claude account: the machine's setting that wins over its sign-in or that it goes around, then its usage. */
 function listLinesUnderClaudeAccount({ machineSignIn, usageLines }: ClaudeScreenAccount): string[] {
   return [...formatClaudeMachineSignInLines(machineSignIn), ...usageLines];
 }

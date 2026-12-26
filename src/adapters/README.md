@@ -540,7 +540,7 @@ the same teardown converging on `suspended` instead of `stopped`: the session
 id stays persisted and the next trigger resumes the conversation; the bot never
 suspends a process that `checkIsWorking` reports as working. The wrapper drops `ANTHROPIC_API_KEY`, keeping
 subscription billing under tmux, and decides it itself, on the environment it really has: beside a foreign `ANTHROPIC_BASE_URL`
-the main account keeps the key. For a named account it unsets every variable Claude Code ranks above the account's own
+the main account keeps a key that is not Anthropic's own (`sk-ant-…`). For a named account it unsets every variable Claude Code ranks above the account's own
 sign-in and the address it would be sent to (`utils/claudeSignInEnvironment.ts`, the one constant list), and the launch's `--settings`
 override what the settings files set (`utils/claudeAccountSettings.ts`; only managed settings win over them). tmux is therefore REQUIRED for BOTH Claude
 backends.

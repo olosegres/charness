@@ -1387,6 +1387,7 @@ export const esDict: Record<string, string> = {
   'account.pickedApiGeneral': '💳 Esta cuenta se factura por solicitud con los créditos de API de Claude Console: cada tema que usa la cuenta de todos los temas cuesta dinero ahora.',
   'account.machineSignIn.environment': '⚠️ Esta máquina define {variable}: Claude funciona con ella, no con el inicio de sesión de esta cuenta.',
   'account.machineSignIn.settings': '⚠️ {file} define {variable}: para Claude tiene prioridad sobre el inicio de sesión de esta cuenta.',
+  'account.machineSignIn.bypassed': 'ℹ️ Esta cuenta va directamente a Anthropic, no por la dirección de {variable}.',
   'account.usage': 'Uso: /accounts — el selector; /accounts add <nombre>; /accounts add <nombre> api; /accounts add <nombre> id:<id> (elegir tú el identificador interno); /accounts use <nombre>; /accounts use <provider>/<model>; /accounts login <nombre>; /accounts remove <nombre>; /accounts autoswitch on|off. <nombre> es el nombre que muestra /accounts (sin importar mayúsculas).',
   'account.applied.inactive': ' Se aplica cuando la sesión arranque o se reanude.',
   'account.applied.unchanged': '',

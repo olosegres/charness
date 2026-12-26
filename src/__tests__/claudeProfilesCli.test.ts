@@ -125,7 +125,8 @@ describe('runClaudeProfilesCli', () => {
       assert.equal(best.out, `${path.join(dataDir, 'claude-profiles', 'work')}\n`, 'stdout stays the one directory');
       assert.match(best.errors, /start it with: --settings .*"ANTHROPIC_AUTH_TOKEN":""/);
       const lines = (await run([])).out.trimEnd().split('\n');
-      assert.match(lines.at(-2) ?? '', /^start it with: --settings .*"ANTHROPIC_AUTH_TOKEN":""/);
+      assert.match(lines.at(-3) ?? '', /^start it with: --settings .*"ANTHROPIC_AUTH_TOKEN":""\}\}'$/);
+      assert.match(lines.at(-2) ?? '', /^\(.*\)$/, 'the note stands on its own line');
       assert.match(lines.at(-1) ?? '', /^recommended for any model: work/, 'the verdict stays last');
       const report = JSON.parse((await run(['--json'])).out) as { claudeAccountSettings?: { env: Record<string, string> } };
       assert.deepEqual(report.claudeAccountSettings?.env, { ANTHROPIC_BASE_URL: 'https://api.anthropic.com', ANTHROPIC_AUTH_TOKEN: '' });
@@ -133,6 +134,35 @@ describe('runClaudeProfilesCli', () => {
     } finally {
       if (previousToken === undefined) delete process.env.ANTHROPIC_AUTH_TOKEN;
       else process.env.ANTHROPIC_AUTH_TOKEN = previousToken;
+    }
+  });
+
+  it('asked by an agent on an added account, the main one is named with what takes that account\'s folder out', async () => {
+    const stateFile = path.join(dataDir, 'state.json');
+    fs.writeFileSync(stateFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(stateFile, 'utf8')), fallbackChain: [] }));
+    const previousDir = process.env.CLAUDE_CONFIG_DIR;
+    const run = async (argv: string[], configDir: string | undefined) => {
+      if (configDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = configDir;
+      const out: string[] = [];
+      const errors: string[] = [];
+      await runClaudeProfilesCli(argv.includes('--current') ? argv : [...argv, '--current', 'default', '--last-run-ended-at', new Date().toISOString()], { stdout: (text) => out.push(text), stderr: (text) => errors.push(text) });
+      return { out: out.join(''), errors: errors.join('') };
+    };
+    try {
+      const addedDir = path.join(dataDir, 'claude-profiles', 'work');
+      const fromAdded = await run(['--best'], addedDir);
+      assert.equal(fromAdded.out, '\n', 'the main account');
+      assert.match(fromAdded.errors, /^start it with: env -u CLAUDE_CONFIG_DIR$/m);
+      assert.match((await run([], addedDir)).out, /^start it with: env -u CLAUDE_CONFIG_DIR$/m);
+      assert.deepEqual((JSON.parse((await run(['--json'], addedDir)).out) as { claudeUnsetEnv?: string[] }).claudeUnsetEnv, ['CLAUDE_CONFIG_DIR']);
+      const handOver = await run(['--best', '--last-run-ended-at', new Date(Date.now() - 2 * hourMs).toISOString(), '--current', 'work'], addedDir);
+      assert.match(handOver.errors, /hand over: /);
+      assert.doesNotMatch(handOver.errors, /start it with/, 'nothing is launched off a hand-over');
+      assert.doesNotMatch((await run(['--best'], undefined)).errors, /start it with/, 'asked from the main account');
+    } finally {
+      if (previousDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = previousDir;
     }
   });
 
@@ -414,7 +444,7 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
     const warm = await runProfiles(['--best', '--current', 'work', '--last-run-ended-at', justNow]);
     assert.equal(warm.status, 0, warm.stderr);
     assert.equal(warm.stdout, `${workDir}\n`, 'warm: the five-hour ceiling does not apply to the session already on «work»');
-    assert.match(warm.stderr, /^start it with: --settings '[^\n]+\n$/, 'a resume adds only what keeps it on the account\'s own sign-in');
+    assert.match(warm.stderr, /^start it with: --settings '[^\n]+'\n\([^\n]+\)\n$/, 'a resume adds only what keeps it on the account\'s own sign-in');
     // The same worker with no last-run time is cold: the soonest-reset rule names «default» for a NEW worker, so its work is handed over —
     // and `--best` says so with an exit code of its own, which `$(…)` under `set -e` cannot miss.
     const cold = await runProfiles(['--best', '--current', 'work']);

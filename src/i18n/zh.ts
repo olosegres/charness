@@ -1381,6 +1381,7 @@ export const zhDict: Record<string, string> = {
   'account.pickedApiGeneral': '💳 此账号按请求从 Claude Console 的 API 额度计费——每个使用所有话题账号的话题现在都会产生费用。',
   'account.machineSignIn.environment': '⚠️ 此机器设置了 {variable}：Claude 使用它运行，而不是此账号的登录。',
   'account.machineSignIn.settings': '⚠️ {file} 设置了 {variable}：对 Claude 来说，它优先于此账号的登录。',
+  'account.machineSignIn.bypassed': 'ℹ️ 此账号直接连接 Anthropic，不经过 {variable} 中的地址。',
   'account.usage': '用法：/accounts — 选择器；/accounts add <名称>；/accounts add <名称> api；/accounts add <名称> id:<id>（自行指定内部名称）；/accounts use <名称>；/accounts use <provider>/<model>；/accounts login <名称>；/accounts remove <名称>；/accounts autoswitch on|off。<名称> 即 /accounts 中显示的名称（不区分大小写）。',
   'account.applied.inactive': ' 将在会话下次启动或恢复时生效。',
   'account.applied.unchanged': '',

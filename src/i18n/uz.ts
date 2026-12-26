@@ -1387,6 +1387,7 @@ export const uzDict: Record<string, string> = {
   'account.pickedApiGeneral': '💳 Bu hisob har bir so‘rov uchun Claude Console API kreditlaridan to‘lanadi — barcha mavzular hisobidan foydalanadigan har bir mavzu endi pul talab qiladi.',
   'account.machineSignIn.environment': '⚠️ Bu kompyuterda {variable} o‘rnatilgan: Claude shu hisobning kirishi bilan emas, balki u orqali ishlaydi.',
   'account.machineSignIn.settings': '⚠️ {file} faylida {variable} o‘rnatilgan: Claude uchun u shu hisobning kirishidan ustun.',
+  'account.machineSignIn.bypassed': 'ℹ️ Bu hisob {variable} dagi manzil orqali emas, to‘g‘ridan-to‘g‘ri Anthropic’ga ulanadi.',
   'account.usage': 'Foydalanish: /accounts — tanlov; /accounts add <nom>; /accounts add <nom> api; /accounts add <nom> id:<id> (ichki nomni o‘zingiz tanlang); /accounts use <nom>; /accounts use <provider>/<model>; /accounts login <nom>; /accounts remove <nom>; /accounts autoswitch on|off. <nom> — /accounts ko‘rsatadigan nom (katta-kichik harf farqi yo‘q).',
   'account.applied.inactive': ' Seans keyingi safar ishga tushganda yoki davom etganda qo‘llanadi.',
   'account.applied.unchanged': '',

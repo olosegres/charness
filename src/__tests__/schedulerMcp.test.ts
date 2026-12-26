@@ -1813,19 +1813,20 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       }
     }
     // The thread scope names its asker; the folder scope with no bound topic names none (no mark, no cap).
-    const callsOfOneScope = (askerThreadKey: string | null): ClaudeProfilesQuery[] => [
-      { role: null, model: 'fable', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
-      { role: null, model: 'fable', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
-      { role: null, model: null, currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
-      { role: null, model: null, currentProfile: 'work', isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
-      { role: null, model: null, currentProfile: 'work', isStoppedByLimit: true, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
-      { role: null, model: 'cold', currentProfile: 'work', isStoppedByLimit: false, lastRunEndedAtMs: Date.parse('2026-11-21T10:00:00Z'), resumeSessionId: null, askerThreadKey },
-      { role: null, model: 'exhausted', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
-      { role: null, model: 'gone', currentProfile: 'work', isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
-      { role: null, model: 'nowhere', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
-      { role: null, model: 'unlisted', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey },
+    // Its folder is known all the same: the settings of a project there apply to the worker too.
+    const callsOfOneScope = (askerThreadKey: string | null, askerDirectory: string | null): ClaudeProfilesQuery[] => [
+      { role: null, model: 'fable', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey, askerDirectory },
+      { role: null, model: 'fable', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey, askerDirectory },
+      { role: null, model: null, currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey, askerDirectory },
+      { role: null, model: null, currentProfile: 'work', isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey, askerDirectory },
+      { role: null, model: null, currentProfile: 'work', isStoppedByLimit: true, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey, askerDirectory },
+      { role: null, model: 'cold', currentProfile: 'work', isStoppedByLimit: false, lastRunEndedAtMs: Date.parse('2026-11-21T10:00:00Z'), resumeSessionId: null, askerThreadKey, askerDirectory },
+      { role: null, model: 'exhausted', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey, askerDirectory },
+      { role: null, model: 'gone', currentProfile: 'work', isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey, askerDirectory },
+      { role: null, model: 'nowhere', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey, askerDirectory },
+      { role: null, model: 'unlisted', currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null, resumeSessionId: null, askerThreadKey, askerDirectory },
     ];
-    assert.deepEqual(fixture.claudeProfilesCalls, [...callsOfOneScope(threadAKey), ...callsOfOneScope(null)], 'the refused calls never reached the port');
+    assert.deepEqual(fixture.claudeProfilesCalls, [...callsOfOneScope(threadAKey, null), ...callsOfOneScope(null, fixture.fileWorkDir)], 'the refused calls never reached the port');
   });
 
   it('claude_profiles asked again with nothing changed answers the fresh verdict and «as in your call N min ago»; verbose, another conversation, a forgotten context or a changed picture get the full answer', async () => {

@@ -3,7 +3,7 @@
  * identity and sign-in:
  *
  *   • `claude auth status --json` → `billing`: a console login (`api_key` / `/login managed key`), a pasted key
- *     (`api_key_helper`) and the variable (`api_key`) are `api`, a claude.ai login is `subscription`, anything else
+ *     (`api_key_helper`) are `api`, a claude.ai login is `subscription`, the variable (a gateway's key) and anything else
  *     (signed out, a cloud provider) says nothing;
  *   • the pasted key: its shape gate (only `sk-ant-api…` runs Claude Code; anything `sk-ant-…` is a secret), the
  *     `0600` file in the profile's own directory, the `apiKeyHelper` that prints it — run through `sh` as the CLI
@@ -59,7 +59,7 @@ after(() => {
 });
 
 describe('claude auth status → billing', () => {
-  it('a console login, a pasted key and the variable bill the API; a claude.ai login is the subscription', () => {
+  it('a console login and a pasted key bill the API; a claude.ai login is the subscription', () => {
     const console = parseClaudeAuthStatus(JSON.stringify({
       loggedIn: true, authMethod: 'api_key', apiKeySource: '/login managed key', email: 'ops@example.com', orgId: 'o1', orgName: 'Example Org',
     }));
@@ -68,7 +68,6 @@ describe('claude auth status → billing', () => {
       authMethod: 'api_key', apiKeySource: '/login managed key', billing: 'api',
     });
     assert.equal(parseClaudeAuthStatus('{"loggedIn":true,"authMethod":"api_key_helper","apiKeySource":"apiKeyHelper"}')?.billing, 'api');
-    assert.equal(parseClaudeAuthStatus('{"loggedIn":true,"authMethod":"api_key","apiKeySource":"ANTHROPIC_API_KEY"}')?.billing, 'api');
     assert.equal(parseClaudeAuthStatus('{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}')?.billing, 'subscription');
   });
 
@@ -76,9 +75,15 @@ describe('claude auth status → billing', () => {
     assert.equal(parseClaudeAuthStatus('{"loggedIn":false,"authMethod":"none"}')?.billing, null);
     // A key that is configured but whose login failed is still no sign-in: nothing to record about billing.
     assert.equal(parseClaudeAuthStatus('{"loggedIn":false,"authMethod":"api_key"}')?.billing, null);
-    assert.equal(getClaudeAuthBilling('third_party'), null);
-    assert.equal(getClaudeAuthBilling('oauth_token'), null);
-    assert.equal(getClaudeAuthBilling(null), null);
+    assert.equal(getClaudeAuthBilling('third_party', null), null);
+    assert.equal(getClaudeAuthBilling('oauth_token', null), null);
+    assert.equal(getClaudeAuthBilling(null, null), null);
+  });
+
+  it('the key of the environment, which the main account has beside a gateway only, is the gateway\'s: it does not make the account one billed to the API', () => {
+    const status = parseClaudeAuthStatus('{"loggedIn":true,"authMethod":"api_key","apiKeySource":"ANTHROPIC_API_KEY"}');
+    assert.equal(status?.loggedIn, true);
+    assert.equal(status?.billing, null);
   });
 
   it('the sign-in of an API account is the Console login, every other one the subscription', () => {

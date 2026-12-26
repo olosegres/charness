@@ -241,4 +241,6 @@ test('an account a setting of the machine signs in instead of: a line right unde
   const own = runWithLocale('ru', () => buildClaudeAccountView({ ...account, machineSignIn: { variable: 'apiKeyHelper', filePath: path.join(os.homedir(), 'project', '.claude', 'settings.json') } })).text;
   assert.match(own, /\n    ⚠️ В ~\/project\/\.claude\/settings\.json задано apiKeyHelper: для Claude это важнее входа этого аккаунта\.\n    ⏱ 5h 5%/);
   assert.doesNotMatch(runWithLocale('en', () => buildAccountsMainView({ ...input, claude: [{ ...account, machineSignIn: null }] })).text, /This machine sets/);
+  const around = runWithLocale('en', () => buildClaudeAccountView({ ...account, machineSignIn: { variable: 'ANTHROPIC_BASE_URL', filePath: null, isAddressBypassed: true } })).text;
+  assert.match(around, /\n    ℹ️ This account goes straight to Anthropic, not through the address in ANTHROPIC_BASE_URL\.\n    ⏱ 5h 5%/);
 });

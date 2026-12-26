@@ -1429,6 +1429,7 @@ export const enDict: Record<string, string> = {
   'account.pickedApiGeneral': '💳 This account is billed per request to the Claude Console API credits — every topic that uses the account for all topics now costs money.',
   'account.machineSignIn.environment': '⚠️ This machine sets {variable}: Claude runs on it, not on this account\'s sign-in.',
   'account.machineSignIn.settings': '⚠️ {file} sets {variable}: for Claude it outranks this account\'s sign-in.',
+  'account.machineSignIn.bypassed': 'ℹ️ This account goes straight to Anthropic, not through the address in {variable}.',
   'account.usage': 'Usage: /accounts — the picker; /accounts add <name>; /accounts add <name> api; /accounts add <name> id:<id> (pick the internal id yourself); /accounts use <name>; /accounts use <provider>/<model>; /accounts login <name>; /accounts remove <name>; /accounts autoswitch on|off. <name> is the name /accounts shows (case does not matter).',
   'account.applied.inactive': ' It applies when the session next starts or resumes.',
   'account.applied.unchanged': '',

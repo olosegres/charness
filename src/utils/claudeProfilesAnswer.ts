@@ -18,6 +18,7 @@ import {
   describeClaudeChainExclusions,
   describeClaudeLaunchOutcome,
   describeClaudeProfileLaunch,
+  formatClaudeUnsetEnv,
   describeClaudeResumeHandOver,
   formatClaudeUsageBucket,
   getClaudeUsagePercentAsOf,
@@ -90,12 +91,21 @@ export function getRecommendedClaudeConfigDir(report: ClaudeProfilesReport): str
 
 /**
  * @description The settings the worker is started with, which keep it on the picked account's own sign-in whatever this machine sets
- * (`utils/claudeAccountSettings.ts`), quoted for a shell. `null` for the default profile (it runs as the machine is set up) and when no
- * Claude process is launched off the answer.
+ * (`utils/claudeAccountSettings.ts`), quoted for a shell, with what they are for on a line of its own: the first one is pasted as it is.
+ * None when the worker runs as the machine is set up and when no Claude process is launched off the answer.
  */
-export function formatClaudeAccountSettingsLine(report: ClaudeProfilesReport): string | null {
-  if (report.claudeAccountSettings === undefined || !checkIsClaudeLaunchAnswer(report)) return null;
-  return `start it with: ${claudeSettingsFlag} ${shellSingleQuote(JSON.stringify(report.claudeAccountSettings))} (keeps it on this account's own sign-in)`;
+function formatClaudeAccountSettingsLines(report: ClaudeProfilesReport): string[] {
+  if (report.claudeAccountSettings === undefined || !checkIsClaudeLaunchAnswer(report)) return [];
+  return [
+    `start it with: ${claudeSettingsFlag} ${shellSingleQuote(JSON.stringify(report.claudeAccountSettings))}`,
+    '(these settings keep it on the account\'s own sign-in)',
+  ];
+}
+
+/** @description What the command line says a worker is started with: what it leaves out of its environment (the tool's first line says that), then its settings. */
+export function formatClaudeLaunchLines(report: ClaudeProfilesReport): string[] {
+  const unsetEnv = checkIsClaudeLaunchAnswer(report) ? formatClaudeUnsetEnv(report) : null;
+  return [...(unsetEnv === null ? [] : [`start it with: ${unsetEnv}`]), ...formatClaudeAccountSettingsLines(report)];
 }
 
 /** The asker's workers against the per-conversation cap; `null` without a cap or an asker. */
@@ -115,7 +125,7 @@ function formatClaudeResumeLine(report: ClaudeProfilesReport): string | null {
 
 /** The verdict lines: the first line, the resume line when the call resumes a worker that goes on, what the launch carries, the asker's workers. */
 function buildClaudeProfilesVerdictLines(report: ClaudeProfilesReport, currentProfile: string | null): string[] {
-  const lines = [formatClaudeResumeLine(report), formatClaudeAccountSettingsLine(report), formatWorkerEnvironmentLine(report), formatWorkersLine(report)];
+  const lines = [formatClaudeResumeLine(report), ...formatClaudeAccountSettingsLines(report), formatWorkerEnvironmentLine(report), formatWorkersLine(report)];
   return [buildClaudeProfilesVerdict(report, currentProfile), ...lines.filter((line): line is string => line !== null)];
 }
 

@@ -1386,6 +1386,7 @@ export const hiDict: Record<string, string> = {
   'account.pickedApiGeneral': '💳 इस खाते का बिल हर अनुरोध पर Claude Console के API क्रेडिट से कटता है — सभी टॉपिक वाले खाते का उपयोग करने वाले हर टॉपिक पर अब पैसे लगते हैं।',
   'account.machineSignIn.environment': '⚠️ इस मशीन पर {variable} सेट है: Claude इसी से चलता है, इस खाते के साइन-इन से नहीं।',
   'account.machineSignIn.settings': '⚠️ {file} में {variable} सेट है: Claude के लिए यह इस खाते के साइन-इन से ऊपर है।',
+  'account.machineSignIn.bypassed': 'ℹ️ यह खाता सीधे Anthropic से जुड़ता है, {variable} के पते से होकर नहीं।',
   'account.usage': 'उपयोग: /accounts — चयनकर्ता; /accounts add <नाम>; /accounts add <नाम> api; /accounts add <नाम> id:<id> (आंतरिक नाम खुद चुनें); /accounts use <नाम>; /accounts use <provider>/<model>; /accounts login <नाम>; /accounts remove <नाम>; /accounts autoswitch on|off। <नाम> वही है जो /accounts दिखाता है (बड़े-छोटे अक्षर मायने नहीं रखते)।',
   'account.applied.inactive': ' सत्र के अगली बार शुरू या फिर से चालू होने पर लागू होगा।',
   'account.applied.unchanged': '',
