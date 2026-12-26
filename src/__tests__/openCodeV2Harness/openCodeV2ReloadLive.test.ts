@@ -144,7 +144,9 @@ describe('OpenCode 2: a folder that is loaded anew', { skip: binary.skipReason, 
     for (const topic of [fresh, withEffort, withPick]) await adapter.startSession(topic, folder);
     await adapter.resumeSession(former, folder, formerSession);
     model.enqueue({ kind: 'text', text: 'ok' });
-    await adapter.resumeSession(waiting, folder, waitingSession);
+    // Its message may not run before the folder can tell whether its provider is signed in, and coming back to it lasts as long.
+    let isWaitingBack = false;
+    const waitingBack = adapter.resumeSession(waiting, folder, waitingSession).then(() => { isWaitingBack = true; });
     const topics = { fresh, withEffort, withPick, former, waiting };
     for (const [name, topic] of Object.entries(topics)) {
       if (topic === waiting) continue;
@@ -153,6 +155,8 @@ describe('OpenCode 2: a folder that is loaded anew', { skip: binary.skipReason, 
     }
     assert.equal(await getDefaultProvider(), remoteProvider, 'precondition not met: the reload was over before the conversations were started');
     assert.equal(remoteProvider, 'opencode', 'precondition: the default is a remote model meanwhile');
+    assert.equal(isWaitingBack, false, 'the waiting message was started before the folder was loaded');
+    await waitingBack;
 
     const getStored = () => Promise.all(Object.values(topics).map(getSessionModel));
     await waitUntil(async () => {

@@ -343,7 +343,8 @@ Built, on an instance with the activation file:
   missing from the list of a folder that is being loaded, so it is taken for signed out only if it is still missing once a prompt
   new to the server, posted with `resume: false`, was answered. A message the server does not have yet is that prompt itself. For one
   it has (a post with no answer, a bot restart) the bot posts a prompt of its own and takes it back; while a turn runs, which would
-  read it, the check is made again later. A message of a signed-out provider is first kept with the bot, then taken off the server: a
+  read it, the check is made again later. Coming back to a conversation with such a message lasts until the folder is loaded, at most as long
+  as one call may take. A message of a signed-out provider is first kept with the bot, then taken off the server: a
   deletion that fails leaves it kept, and it is read once with the next prompt after the sign-in.
 - **The list of models** (`listEnabledChatModels`, the one way the bot reads it) has a second look for the same reason. What a list should
   hold: what the folder listed last; for a folder not read yet (the server's own, which `/limits_autoswitch` reads) what all the others
