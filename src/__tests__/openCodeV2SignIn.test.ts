@@ -368,7 +368,7 @@ describe('the sign-in of an OpenCode 2 account', () => {
       const { model, expectedModel } = await adapter['chooseModel'](unpicked, folder, null, true);
       return { model: model?.id ?? null, expected: expectedModel, onScreens: await adapter.getProspectiveModelLabel(unpicked) };
     };
-    const general = { model: 'gpt-6.2-astra', expected: 'openai/gpt-6.2-astra', onScreens: 'openai/gpt-6.2-astra' };
+    const general = { model: 'gpt-6.2-sol', expected: 'openai/gpt-6.2-sol', onScreens: 'openai/gpt-6.2-sol' };
     try {
       assert.deepEqual(await readChoice(), general, 'the server takes the first of its list');
       fake.setDefaultModel({ providerID: 'local', id: 'qwen' });

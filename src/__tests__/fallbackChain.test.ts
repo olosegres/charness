@@ -219,6 +219,15 @@ test('catalog: providers in first-seen order, a provider\'s models in catalog or
   assert.equal(pickPreferredOpenCodeModel(catalog, 'nope'), null);
 });
 
+test('draft: a rung is no special edition, and an OpenAI one is the model an OpenAI account starts on', () => {
+  const real = openAiModelIds.map((id) => `openai/${id}`);
+  assert.equal(pickPreferredOpenCodeModel(real, 'openai'), 'gpt-6.2-sol', 'the list opens with healthcare models');
+  assert.equal(pickPreferredOpenCodeModel(['openai/gpt-5.6-cyber', ...real], 'openai'), 'gpt-6.2-sol', 'an older family is not preferred to a newer one');
+  assert.equal(pickPreferredOpenCodeModel(['x/claude-opus-5-6-fast', 'x/claude-opus-5-6', 'x/claude-sonnet-5-6'], 'x'), 'claude-opus-5-6');
+  assert.equal(pickPreferredOpenCodeModel(['x/gpt-5.6-cyber', 'x/beta'], 'x'), 'beta');
+  assert.equal(pickPreferredOpenCodeModel(['x/gpt-5.6-cyber'], 'x'), 'gpt-5.6-cyber', 'the only one there is');
+});
+
 test('draft: signed-in Claude profiles first (topic model kept), then recent OpenCode picks still in the catalog, then each provider\'s preferred model', () => {
   const chain = proposeFallbackChain(buildDetection({
     claudeProfiles: [buildProfile('default'), buildProfile('out', { loggedIn: false }), buildProfile('work', { loggedIn: undefined })],
@@ -731,6 +740,6 @@ test('named login: the model a move keeps — the requested one if the login off
   assert.equal(pickOpenCodeAccountModel({ models, providerId: 'openai', requested: null, running: 'google/gemini-2.5-pro' }), 'openai/gpt-5', 'a model of another provider is not kept');
   assert.equal(pickOpenCodeAccountModel({ models, providerId: 'anthropic', requested: null, running: null }), null);
   const real = openAiModelIds.map((id) => `openai/${id}`);
-  assert.equal(pickOpenCodeAccountModel({ models: real, providerId: 'openai', requested: null, running: null }), 'openai/gpt-6.2-astra', 'the real list opens with models for one field of work');
+  assert.equal(pickOpenCodeAccountModel({ models: real, providerId: 'openai', requested: null, running: null }), 'openai/gpt-6.2-sol', 'the real list opens with models for one field of work');
   assert.equal(pickOpenCodeAccountModel({ models: real, providerId: 'openai', requested: null, running: real[0] }), real[0], 'one the topic runs is kept');
 });

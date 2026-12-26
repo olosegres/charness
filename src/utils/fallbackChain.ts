@@ -21,7 +21,7 @@
 import { checkIsRunningClaudeModel } from './claudeModelPlan';
 import { checkIsValidClaudeProfileName, defaultClaudeProfileName } from './claudeProfiles';
 import { buildClaudeProfilesReport, formatClaudeUsageResetAt, getClaudeChainExclusion, getClaudeUsageBucket, getClaudeUsageBucketAsOf, getRelevantClaudeUsageKinds, type ClaudeLaunchChainScope, type ClaudeProfileUsageView } from './claudeUsage';
-import { pickDefaultOpenCodeModel } from './pickDefaultOpenCodeModel';
+import { findNamedDefaultOpenCodeModel, listGeneralOpenCodeModels, pickDefaultOpenCodeModel } from './pickDefaultOpenCodeModel';
 
 /**
  * One rung of the chain. A Claude entry with `model: null` keeps the topic's own model. An OpenCode entry's `account` is the id of a
@@ -148,7 +148,7 @@ export function pickOpenCodeAccountModel(input: { models: readonly string[]; pro
   const offered = input.models.filter((label) => parseOpenCodeModelLabel(label)?.providerId === input.providerId);
   if (input.requested !== null) return offered.includes(input.requested) ? input.requested : null;
   if (input.running !== null && offered.includes(input.running)) return input.running;
-  const modelId = pickDefaultOpenCodeModel(listOpenCodeModelsOfProvider(offered, input.providerId));
+  const modelId = pickDefaultOpenCodeModel(input.providerId, listOpenCodeModelsOfProvider(offered, input.providerId));
   return modelId === null ? null : buildOpenCodeModelLabel({ providerId: input.providerId, modelId });
 }
 
@@ -363,8 +363,8 @@ export function getFallbackChainRevision(chain: readonly FallbackChainEntry[]): 
 
 /**
  * The models a provider's draft rung prefers, in order: the strongest general-purpose model each family
- * ships. The first model of the provider that matches a pattern wins; a provider with no match gets its first
- * model. A deliberately short, conservative list — the operator reorders anyway.
+ * ships. The first general model of the provider that matches a pattern wins; a provider with no match gets its
+ * default. A deliberately short, conservative list — the operator reorders anyway.
  */
 const preferredOpenCodeModelPatterns: readonly RegExp[] = [
   /opus/i,
@@ -406,15 +406,21 @@ export function listOpenCodeModelsOfProvider(models: readonly string[], provider
   return ids;
 }
 
-/** The provider's best model by {@link preferredOpenCodeModelPatterns}, else its first; `null` for an unknown provider. */
+/**
+ * The provider's model for a rung of the draft: the one named for the provider, else its best general one by
+ * {@link preferredOpenCodeModelPatterns}, else its default ({@link pickDefaultOpenCodeModel}); `null` for an unknown provider.
+ */
 export function pickPreferredOpenCodeModel(models: readonly string[], providerId: string): string | null {
   const ids = listOpenCodeModelsOfProvider(models, providerId);
-  if (ids.length === 0) return null;
+  const named = findNamedDefaultOpenCodeModel(providerId, ids);
+  if (named !== null) return named;
+  // A topic is moved to it with nobody asked, so a special edition is taken only where there is nothing else.
+  const general = listGeneralOpenCodeModels(ids);
   for (const pattern of preferredOpenCodeModelPatterns) {
-    const match = ids.find((id) => pattern.test(id));
+    const match = general.find((id) => pattern.test(id));
     if (match) return match;
   }
-  return ids[0];
+  return pickDefaultOpenCodeModel(providerId, ids);
 }
 
 /**

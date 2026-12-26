@@ -303,7 +303,7 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
       await waitFor(() => checkIsAsked('with nothing picked') && !onOutside.checkIsBusy(accountKey), 'the answer');
       const call = model.requests.filter((request) => request.kind === 'primary').at(-1);
       assert.equal(call?.headers.authorization, 'Bearer sk-made-up-key-of-the-account');
-      assert.equal(`openai/${call?.body.model}`, onOutside.getCurrentModel(accountKey));
+      assert.deepEqual([call?.body.model, onOutside.getCurrentModel(accountKey)], ['gpt-6.2-sol', 'openai/gpt-6.2-sol']);
       assert.ok(askedOfAccount().length > askedBefore);
       assert.equal(model.unscripted.length, unscriptedBefore, 'the turn was answered');
     } finally {

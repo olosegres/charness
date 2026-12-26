@@ -186,7 +186,7 @@
 
 **An installed Charness now comes with the security fixes of the packages it is built on.** `cross-spawn` and `proxy-addr`, each with a critical advisory, are updated, and so are the MCP SDK, the web server packages under it, `form-data` and `zod`. A tool call of an agent with an absurd number of values is now refused before it is checked, so it cannot stall the bot.
 
-**A topic moved to another OpenCode account no longer starts on a model made for one field of work.** When the new account did not have the topic's model, the bot took the first one listed, which could be a healthcare or a security edition. Now it takes the first general model.
+**A topic moved to another OpenCode account no longer starts on a model made for one field of work.** When the new account did not have the topic's model, the bot took the first one listed, which could be a healthcare or a security edition. Now it takes `gpt-6.2-sol` on an OpenAI account that offers it, and the first general model otherwise. The list the bot drafts for automatic switching at a usage limit follows the same rule; a list you already have stays as it is.
 
 ## 4.16.0 — 2026-12-24
 

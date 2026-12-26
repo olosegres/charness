@@ -2851,7 +2851,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       const named = own.find((model) => model.id === serverDefault?.id && serverDefault.providerID === provider && configIds.includes(model.id));
       if (named) return { model: named, isSettled: true };
     }
-    const chosen = pickDefaultOpenCodeModel(own.map((model) => model.id));
+    const chosen = pickDefaultOpenCodeModel(provider, own.map((model) => model.id));
     return { model: own.find((model) => model.id === chosen) ?? null, isSettled: configIds.length === 0 && chosen !== null };
   }
 

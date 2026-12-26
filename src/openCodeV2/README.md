@@ -128,8 +128,8 @@ Built, on an instance with the activation file:
 - Nor is such an account's conversation compacted: `/compact` (and the agent's own request) ends with the same pinned notice, or, with
   the notice up already, with its sentence as an ordinary line; a compaction the bot starts by itself says nothing and is due again after the sign-in.
 - A named account with no model picked, or whose model is gone, takes the model of its own provider the person's config names, else
-  that provider's newest general one (not one for a field of work, as `gpt-6.2-sol-healthcare`); never another provider's, whatever
-  another topic of the account ran last. An account whose provider offers no model gets the sign-in notice.
+  the bot's default for that provider (`../utils/pickDefaultOpenCodeModel.ts`): `gpt-6.2-sol` for OpenAI, else the newest general one
+  (not one for a field of work, as `gpt-6.2-sol-healthcare`); never another provider's, whatever another topic of the account ran last. An account whose provider offers no model gets the sign-in notice.
 - The person's own OpenCode config works on every account: `AGENTS.md`, instruction files, agents, commands, skills, modes,
   providers, tool servers, a `{file:…}` key, the file `OPENCODE_CONFIG` names. OpenCode 1 plugins, custom tools and themes are
   not handed over. A change takes effect at the next server start.
