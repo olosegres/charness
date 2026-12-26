@@ -109,6 +109,7 @@ import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
 import { deleteOpenCodeV2Logins, listOpenCodeV2SignInWays, readOpenCodeV2ProviderCatalog, saveOpenCodeV2ApiKey, startOpenCodeV2SignIn } from './signIn';
 import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from './storePaths';
+import { clearOpenCodeV2Turn, type OpenCodeV2TurnVerdict } from './turnGuard';
 import { listOpenCodeV2WithheldProviders } from './userConfig';
 
 const openCodeV2Label = 'OpenCode';
@@ -146,6 +147,8 @@ const maxResyncRetryDelayMs = 60_000;
 const defaultPromptDelayNoticeMs = 30_000;
 
 const msPerMinute = 60_000;
+/** The words of the prompt that only waits for a folder and is taken back ({@link OpenCodeV2Adapter.waitForLoadedFolder}). */
+const folderCheckText = 'Nothing to do: the bot checks whether the folder is loaded.';
 
 /** The provider's retries of the running turn's model call, as the server announces them. */
 interface OpenCodeV2ProviderRetry {
@@ -1055,37 +1058,68 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     // A note joins the turn that runs, as it runs.
     if (session.isActive && !input.isNote) {
       // Ahead of any choice of a model: a signed-out provider lists none, and the choice would fall on another one's.
-      const findSignedOut = () => this.findSignedOutProvider(session.key, session.model?.providerID ?? null, session.workDir);
-      const signedOut = await findSignedOut();
-      // The store alone answers for a withheld provider. Any other is missing from a folder that is being loaded too, and only the
-      // answer to a new prompt, posted starting nothing, proves the folder loaded.
-      const isUnproven = signedOut !== null && !this.withheldProviders.includes(signedOut);
-      if (signedOut !== null && !isUnproven) {
-        this.holdForSignIn(session, input, signedOut, isStarting);
+      const verdict = await this.clearTurn(session, async () => {
+        const admission = await this.admitNewInput(client, session, input);
+        if (admission === 'known') await this.waitForLoadedFolder(client, session);
+        return admission !== 'givenUp';
+      });
+      if (verdict.kind === 'givenUp') return;
+      if (verdict.kind === 'signedOut') {
+        const isAtServer = input.isPosted;
+        // Ahead of the deletion: one that fails leaves the message kept, not waiting to be started.
+        this.holdForSignIn(session, input, verdict.provider, isStarting);
+        if (isAtServer) await this.takeHeldOffServer(client, session, input);
         return;
       }
-      if (!session.isModelOpen) await this.prepareModel(client, session);
-      if (isUnproven || this.checkIsFolderAwaited(client, session)) {
-        // Of all calls only a prompt waits until the server is done with the folder, and only one new to it: it goes in starting
-        // nothing, then is started below. The answer to one it has already proves nothing, so the choice stays open for the next
-        // new prompt: this one's turn waits for the folder by itself and runs on what the conversation has.
-        const isKnown = await this.checkIsKnownToServer(client, session, input);
-        if (!isKnown) {
-          const isHandedOver = await this.handOverInput(client, session, input, false);
-          if (!isHandedOver) return;
-          const stillSignedOut = isUnproven ? await findSignedOut() : null;
-          if (stillSignedOut !== null) {
-            await client.deleteInboxItem(session.sessionId, input.messageId);
-            this.holdForSignIn(session, input, stillSignedOut, isStarting);
-            return;
-          }
+      if (verdict.isFolderLoaded) await this.prepareModel(client, session, true);
+      else {
+        if (!session.isModelOpen) await this.prepareModel(client, session);
+        if (this.checkIsFolderAwaited(client, session)) {
+          // Of all calls only a prompt waits until the server is done with the folder, and only one new to it: it goes in starting
+          // nothing, then is started below. The answer to one it has already proves nothing, so the choice stays open for the next
+          // new prompt: this one's turn waits for the folder by itself and runs on what the conversation has.
+          const admission = await this.admitNewInput(client, session, input);
+          if (admission === 'givenUp') return;
+          await this.prepareModel(client, session, admission === 'new');
         }
-        await this.prepareModel(client, session, !isKnown);
       }
       await this.prepareTurn(client, session);
     }
     const isHandedOver = await this.handOverInput(client, session, input, isStarting);
     if (isHandedOver) session.delays.settle(input);
+  }
+
+  /** May a turn of the conversation run now? `waitForFolder` is asked only where the folder's list of models has to tell. */
+  private clearTurn(session: OpenCodeV2Session, waitForFolder: () => Promise<boolean>): Promise<OpenCodeV2TurnVerdict> {
+    return clearOpenCodeV2Turn({
+      findSignedOutProvider: () => this.findSignedOutProvider(session.key, session.model?.providerID ?? null, session.workDir),
+      checkIsWithheld: (providerId) => this.withheldProviders.includes(providerId),
+      waitForFolder,
+    });
+  }
+
+  /**
+   * Resolves once the server is done with the conversation's folder. Only the answer to a prompt new to the server waits for that, so
+   * one is posted that starts nothing, and taken back at once. Its id is saved first, as that of any message that must not run.
+   */
+  private async waitForLoadedFolder(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
+    const running = await client.getActiveSessions();
+    // That turn would read it. What waits is looked at again when it ends.
+    if (session.sessionId in running) throw new Error(`whether ${session.workDir} is loaded cannot be told while a turn runs`);
+    const messageId = createOpenCodeMessageId(null);
+    this.promptStore.addLeftBehind(session.sessionId, messageId);
+    await client.prompt(session.sessionId, { id: messageId, text: folderCheckText, isResumed: false });
+    await client.deleteInboxItem(session.sessionId, messageId);
+    this.promptStore.deleteLeftBehind(session.sessionId, messageId);
+  }
+
+  /** Never rejects: what stays there starts nothing, goes ahead of a compaction, and is read once with the next prompt. */
+  private async takeHeldOffServer(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput): Promise<void> {
+    try {
+      await client.deleteInboxItem(session.sessionId, input.messageId);
+    } catch (error) {
+      console.warn(`[OpenCode 2] ${input.messageId} is kept for the next prompt and still on the server:`, error instanceof Error ? error.message : error);
+    }
   }
 
   /**
@@ -1112,6 +1146,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (inbox.some((item) => item.id === input.messageId)) return true;
     const message = await client.getMessage(session.sessionId, input.messageId);
     return message !== null;
+  }
+
+  /** Post the input, starting nothing, if the server does not have it yet: the answer comes once the folder is loaded. */
+  private async admitNewInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput): Promise<'new' | 'known' | 'givenUp'> {
+    const isKnown = await this.checkIsKnownToServer(client, session, input);
+    if (isKnown) return 'known';
+    const isHandedOver = await this.handOverInput(client, session, input, false);
+    return isHandedOver ? 'new' : 'givenUp';
   }
 
   /** `false`: it was not sent. */

@@ -16,6 +16,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { OpenCodeV2Adapter, type OpenCodeV2AdapterOptions } from '../openCodeV2/openCodeV2Adapter';
 import { OpenCodeV2Client } from '../openCodeV2/client';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
+import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { getOpenCodeV2SignInAnswer, listOpenCodeV2SignInWays, saveOpenCodeV2ApiKey } from '../openCodeV2/signIn';
 import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from '../openCodeV2/storePaths';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
@@ -23,6 +24,10 @@ import { getTestDataDir } from './testOwnedDirectory';
 
 const password = 'pw';
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-signin-'));
+/** The first wait before what failed is tried again. */
+const resyncRetryDelayMs = 30;
+/** Longer than several such waits. */
+const settleMs = 500;
 const key = { platform: 'telegram', space: '-1001111111111', thread: '9' } as const;
 
 interface Check {
@@ -143,12 +148,17 @@ describe('the sign-in of an OpenCode 2 account', () => {
     fake.inbox.length = 0;
   });
 
-  /** A topic of the default login with a conversation on `model`, and what it is told of a sign-in. */
-  async function startConversation(model: string): Promise<{ adapter: OpenCodeV2Adapter; told: unknown[] }> {
-    const adapter = createAdapter();
+  function createWatchedAdapter(): { adapter: OpenCodeV2Adapter; told: unknown[] } {
+    const adapter = createAdapter({ resyncRetryDelayMs });
     const told: unknown[] = [];
     startedAdapters.push(adapter);
     adapter.on('apiError', (_key, error) => told.push(error));
+    return { adapter, told };
+  }
+
+  /** A topic of the default login with a conversation on `model`, and what it is told of a sign-in. */
+  async function startConversation(model: string): Promise<{ adapter: OpenCodeV2Adapter; told: unknown[] }> {
+    const { adapter, told } = createWatchedAdapter();
     assert.equal(await adapter.setModel(key, model), null);
     await adapter.startSession(key, folder);
     return { adapter, told };
@@ -182,8 +192,80 @@ describe('the sign-in of an OpenCode 2 account', () => {
     fake.signIns.removeLogins('', 'openai');
     adapter.sendInput(key, 'sent while signed out');
     await waitUntil(() => told.length > 0, 'the sign-in to be told');
+    await waitUntil(() => fake.inbox.length === 0, 'the message to be taken off the server');
     assert.deepEqual(told, [{ kind: 'auth', signedOutProvider: 'openai' }]);
-    assert.deepEqual(listInboxTexts(), []);
+  });
+
+  /** After the sign-in the next message takes the kept one along: each is at the server once, and one turn is asked for. */
+  async function checkIsReadOnceAfterSignIn(adapter: OpenCodeV2Adapter, told: unknown[]): Promise<void> {
+    await sleep(settleMs);
+    assert.deepEqual(fake.inbox.filter((item) => item.resume), [], 'no turn was asked for');
+    assert.deepEqual(told, [{ kind: 'auth', signedOutProvider: 'openai' }]);
+    fake.signIns.addLogin('', 'openai');
+    adapter.sendInput(key, 'after the sign-in');
+    await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
+    assert.deepEqual(fake.inbox.map((item) => item.text), ['sent while signed out', 'after the sign-in']);
+    assert.equal(told.length, 1);
+  }
+
+  async function startSignedOutConversation(): Promise<{ adapter: OpenCodeV2Adapter; told: unknown[] }> {
+    fake.signIns.addLogin('', 'openai');
+    const conversation = await startConversation('openai/gpt-5.4');
+    fake.signIns.removeLogins('', 'openai');
+    return conversation;
+  }
+
+  test('a message of a signed-out account that cannot be taken off the server is kept all the same, and starts no turn', async () => {
+    const { adapter, told } = await startSignedOutConversation();
+    const stopFailing = fake.failCalls(/^DELETE \/api\/session\/[^/]+\/inbox\//, 'unreachable', { count: 1 });
+    adapter.sendInput(key, 'sent while signed out');
+    await waitUntil(() => told.length > 0, 'the sign-in to be told');
+    await checkIsReadOnceAfterSignIn(adapter, told);
+    stopFailing();
+  });
+
+  test('a message of a signed-out account whose post got no answer is found at the server and starts no turn', async () => {
+    const { adapter, told } = await startSignedOutConversation();
+    // As often as the client itself repeats the call.
+    const stopFailing = fake.failCalls(/^POST \/api\/session\/[^/]+\/prompt$/, 'noAnswer', { count: 3 });
+    adapter.sendInput(key, 'sent while signed out');
+    await waitUntil(() => told.length > 0, 'the sign-in to be told');
+    await checkIsReadOnceAfterSignIn(adapter, told);
+    stopFailing();
+  });
+
+  test('a bot restarted before it knew that the account is signed out finds the message at the server and starts no turn', async () => {
+    const { adapter: former } = await startSignedOutConversation();
+    const sessionId = former.getOpenCodeSessionId(key);
+    assert.ok(sessionId);
+    former.stopSession(key);
+    const text = 'sent while signed out';
+    await new OpenCodeV2Client({ baseUrl: fake.url, password }).prompt(sessionId, { id: 'msg_posted', text, isResumed: false });
+    new OpenCodeV2PromptStore(getTestDataDir()).save(key, { records: [{ sessionId, messageId: 'msg_posted', text, isParked: false, isNote: false, isFromPerson: true }], runningChildren: [] });
+    const { adapter, told } = createWatchedAdapter();
+    await adapter.resumeSession(key, folder, sessionId, { isBotRestart: true });
+    await waitUntil(() => told.length > 0, 'the sign-in to be told');
+    await checkIsReadOnceAfterSignIn(adapter, told);
+  });
+
+  test('a message already at the server waits for a folder that is being loaded, and then runs', async () => {
+    const { adapter, told } = await startConversation('local/qwen');
+    const stopFailing = fake.failCalls(/^POST \/api\/session\/[^/]+\/prompt$/, 'noAnswer', { count: 3 });
+    // The answer is lost, and the folder is loaded anew before the bot looks what became of the message.
+    const releaseInboxReads = fake.holdCalls(/^GET \/api\/session\/[^/]+\/inbox$/);
+    adapter.sendInput(key, 'already at the server');
+    await waitUntil(() => fake.inbox.length === 1, 'the message to be at the server');
+    fake.setReloading([{ providerID: 'opencode', id: 'free' }]);
+    fake.inbox[0].resume = false;
+    releaseInboxReads();
+    await sleep(settleMs);
+    assert.deepEqual(fake.inbox.filter((item) => item.resume), []);
+    fake.setReloading(null);
+    await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
+    await sleep(settleMs);
+    assert.deepEqual(listInboxTexts(), [['already at the server', true]]);
+    assert.deepEqual(told, []);
+    stopFailing();
   });
 
   test('a named account is never put on another provider\'s default: not on the screens, not in place of a model that is gone', async () => {

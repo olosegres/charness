@@ -208,6 +208,7 @@ Built, on an instance with the activation file:
 | `promptStore.ts` | Those records on disk (`DATA_DIR/opencode2/prompts/`, one file per topic, mode 0600), the compaction under way (`compactions/`), and the given-up messages the server has not taken back yet (`left-behind.json`, ids by session). |
 | `promptDelays.ts` | When a topic is told that a prompt does not get through: 30 s after it was sent, or, a call still unanswered then, when that one gives up. |
 | `promptTracking.ts` | What the server's answers say to do with one saved record. |
+| `turnGuard.ts` | May a turn run on the login its provider has now? |
 | `midTurnWatch.ts` | Whether a message that joined a running turn was answered with a send tool. |
 | `subagents.ts` | The sub-agents of one conversation: which run, which report is on its way, which were lost; stopping them. |
 | `modelChoice.ts` | Which model and effort (variant) a session runs; picks are `../utils/openCodePrefs.ts`, shared with OpenCode 1. |
@@ -335,10 +336,12 @@ Built, on an instance with the activation file:
   stored model that is gone is replaced by the default as read right then: the server cannot unset one. A pick is never dropped
   from the saved ones, so the one the topic was told is gone is noted in `DATA_DIR/opencode2/told-missing-models.json` until the
   next `/model` pick, or until an answer on it has been named.
-- **The check before a prompt** (`findSignedOutProvider`, `postInput`). The store alone answers for a withheld provider. Any
-  other one is also missing from the list of a folder that is being loaded, so the prompt is posted with `resume: false` first:
-  only a provider still missing after that answer is signed out, and the item is taken back out of the inbox. A prompt the server
-  has already goes on unchecked.
+- **The check before a prompt** (`turnGuard.ts`, `clearTurn`). The store alone answers for a withheld provider. Any other one is also
+  missing from the list of a folder that is being loaded, so it is taken for signed out only if it is still missing once a prompt
+  new to the server, posted with `resume: false`, was answered. A message the server does not have yet is that prompt itself. For one
+  it has (a post with no answer, a bot restart) the bot posts a prompt of its own and takes it back; while a turn runs, which would
+  read it, the check is made again later. A message of a signed-out provider is first kept with the bot, then taken off the server: a
+  deletion that fails leaves it kept, and it is read once with the next prompt after the sign-in.
 - **The list of models** (`listEnabledChatModels`, the one way the bot reads it) has a second look for the same reason. What a list should
   hold: what the folder listed last; for a folder not read yet (the server's own, which `/limits_autoswitch` reads) what all the others
   have in common. A model gone for good is waited for once. A topic's picks go one at a time, so that one that looks twice never
