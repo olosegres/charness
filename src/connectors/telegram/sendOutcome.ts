@@ -12,7 +12,8 @@ import { countLandedText, countLetters, getTextBehindLanded, type LandedText } f
  * (set only when true) that Telegram answered 403 — the bot may not write to that chat at all (see `checkIsForbiddenError`);
  * `isPossiblyLanded` (set only when true) that the connection broke once the request could be on its way, so the message may be in
  * the topic after all: the output backlog sends such a one again rather than lose it, a batch reports it ({@link getMessageChunkOutcome});
- * `isCancelled` (set only when true) that the caller's signal aborted before the message was sent;
+ * `isCancelled` (set only when true) that the message was never asked of Telegram: the caller's signal aborted first, or it is
+ * a message of an answer whose turn came too late in a stop (`rateLimiter.ts` `SendNotStartedError`);
  * `unknown` — the Bot API did not answer within the send queue's deadline (`rateLimiter.ts` `SendOutcomeUnknownError`): the
  * message may or may not be in the topic, so it must NOT be sent again. `reason` is what Telegram or the connection said.
  */

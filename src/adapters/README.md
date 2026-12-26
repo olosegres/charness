@@ -820,7 +820,8 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
 - **An answer the bot restarted in** (TGC-126; also OpenCode 2, `openCodeV2/README.md`). Every message that reaches a Telegram topic saves
   how far into which text part the topic was shown the answer (`utils/shownAnswers.ts`; `DATA_DIR/shown-answers/<topic>.json`), so it holds
   after a crash too; the adapter names the place on its output (`OutboundHints.position`). A graceful stop first has the adapters hand over
-  what they were gathering (`flushAllPendingOutput`), within the drain's usual bound. What it cannot send by then is told by the next bot:
+  what they were gathering (`flushAllPendingOutput`), within the drain's usual bound. It begins messages in the first 2 s only (`shutdownOutputStartMaxMs`) and waits for the ones on their way: 5 s more
+  in that step, 1 s at the end of the stop, so a message Telegram confirms within about 6 s is not told again (TGC-148). What it did not begin is told by the next bot:
   from the history, or, where none tells it (Claude's text, an error line), from the same file, which keeps the unsent text itself until it lands (a bot
   killed just then may show one piece twice). Claude's text is in that file from the moment the log is read on behind it, so a killed bot leaves it
   too, not only one that stops; in a private chat a piece Telegram refuses while the bot runs is given up, as any text there, and leaves the file too. The file names

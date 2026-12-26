@@ -43,10 +43,12 @@ test('a failed send says whether trying again may help, by the one rule the unpi
   assert.deepEqual(failures, [
     "return { kind: 'failed', isRetryable: false }",
     "return { kind: 'failed', isRetryable: false, isCancelled: true }",
+    "return { kind: 'failed', isRetryable: true, isCancelled: true }",
     "return { kind: 'failed', isRetryable: false, isCancelled: true }",
+    "return { kind: 'failed', isRetryable: true, isCancelled: true }",
     'return getFailedSendOutcome(e2)',
     'return getFailedSendOutcome(e)',
-  ], 'not a Telegram topic, aborted by the caller (at the first send, at the plain twin), then the Bot API failures — by the one helper that also says whether Telegram refused for good (403)');
+  ], 'not a Telegram topic, aborted by the caller or not begun late in a stop (at the first send, at the plain twin), then the Bot API failures — by the one helper that also says whether Telegram refused for good (403)');
 });
 
 test('a chunk of unknown outcome is not sent again as plain text', () => {
@@ -62,8 +64,8 @@ test('a batch message is sent again by the batch alone, which knows whether it m
 
 test('a reply Telegram refuses does not lose the message: the last, plain attempt goes without it and says the link is lost', () => {
   const body = getFunctionBody('replyChunkDetailed');
-  assert.match(body, /const outcome = await replyToThreadDetailed\([^\n]*\{ plainFallbackText: plainFallback, signal, replyToMessageId \}\);/, 'the first attempt carries the reply');
-  assert.match(body, /const plainOutcome = await replyToThreadDetailed\(key, plainFallback, markupExtra, \{ signal \}\);/, 'the plain attempt goes without it');
+  assert.match(body, /const outcome = await replyToThreadDetailed\([^\n]*\{ plainFallbackText: plainFallback, signal, replyToMessageId, checkIsToldByNextBot \}\);/, 'the first attempt carries the reply');
+  assert.match(body, /const plainOutcome = await replyToThreadDetailed\(key, plainFallback, markupExtra, \{ signal, checkIsToldByNextBot \}\);/, 'the plain attempt goes without it');
   assert.match(body, /replyToMessageId !== undefined && plainOutcome\.kind === 'sent' \? \{ \.\.\.plainOutcome, isReplyLost: true \} : plainOutcome/);
 });
 
@@ -86,9 +88,9 @@ test('the topic\'s tool status frame goes before what a send tool posts, a waiti
   // A frame already on screen is edited: that edit is taken back too, and quietly — the caller asked for it.
   assert.match(getFunctionBody('postStatusFrame'), /await editThreadMessage\(key, editId, firstRendered, \{\n\s*parse_mode: 'HTML',\n\s*\}, chunks\[0\], signal\);/);
   assert.match(getFunctionBody('editThreadMessage'), /editThreadMessageDetailed\([^)]*, signal\)/);
-  assert.match(getFunctionBody('editThreadMessageDetailed'), /editThreadMessageWithOutcome\([^)]*, signal\)/);
+  assert.match(getFunctionBody('editThreadMessageDetailed'), /editThreadMessageWithOutcome\([^)]*, \{ signal \}\)/);
   const edit = getFunctionBody('editThreadMessageWithOutcome');
-  assert.match(edit, /enqueueSend\(key, \(\) =>\n[^;]*\),\n\s*signal,\n\s*\);/);
+  assert.match(edit, /enqueueSend\(key, \(\) =>\n[^;]*\),\n\s*signal,\n\s*\{ checkIsToldByNextBot \},\n\s*\);/);
   assert.equal(edit.match(/if \(signal\?\.aborted && checkIsAbortError\(e2?\)\) return 'failed';/g)?.length, 2, 'at the first edit and at its plain twin, before anything is logged');
 });
 

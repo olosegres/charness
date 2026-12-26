@@ -3,8 +3,9 @@
  * goes on exactly there: the words that never reached the topic are told, and none twice.
  *
  * One exception no bot can rule out: it is killed, or stops waiting, after Telegram took a NEW message and before Telegram's reply is here.
- * Nothing can be asked about that message later, so the next bot tells its words again: shown twice rather than perhaps never. An edit in
- * that moment repeats nothing, the next bot makes it again.
+ * Nothing can be asked about that message later, so the next bot tells its words again: shown twice rather than perhaps never. A stop makes
+ * it rare: it begins no message late, and waits for the ones on their way (`rateLimiter.ts` `shutdownOutputStartMaxMs`). An edit in that
+ * moment repeats nothing where a history tells the text, the next bot makes it again; text of no history comes again as a message.
  *
  * An adapter names where each piece of its text ends in the conversation's own history ({@link AgentTextPosition}). On its way to the
  * topic a piece is joined with others, split into messages, put back after a 429 or dropped, so what is QUEUED says nothing about what
@@ -80,6 +81,8 @@ interface QueuedText extends CountedText {
   codeBlockBefore: CodeBlockState;
   /** Saved until it lands, whether the bot goes away or not: the bot before left it, or the log is read on behind it. */
   isKept: boolean;
+  /** Of a conversation released since: still on its way to the topic, but told by no other bot, and no part of what is saved. */
+  isReleased?: boolean;
 }
 
 interface TopicState<K> {
@@ -129,6 +132,8 @@ export interface ShownAnswers<K> {
   noteGoingAway: () => void;
   /** Nothing more is to be sent to the topic: it would stand before the text that was given up. The next bot tells both. */
   checkIsCutOff: (key: K) => boolean;
+  /** The text that is to be sent next is left to the next bot when this one does not send it: not one of a released conversation. */
+  checkIsKept: (key: K) => boolean;
   /** Nothing queued is left to send: whatever was miscounted ends here. */
   noteAllSettled: (key: K) => void;
   /** The next text opens a message of its own. */
@@ -139,6 +144,7 @@ export interface ShownAnswers<K> {
   noteLogRead: (key: K, logTail: JsonStreamTailOffset) => void;
   /** The place the log is read on from, as saved with the texts that wait; `null` when none is known. */
   getLogTail: (key: K) => JsonStreamTailOffset | null;
+  /** The conversation is released: nothing of it is told after a restart. What is queued is still counted off as it lands. */
   forget: (key: K) => void;
 }
 
@@ -315,7 +321,7 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
   function save(topic: TopicState<K>): void {
     // Half of them queued, half not: what is saved holds them all.
     if (topic.isTellingUnsentTexts) return;
-    const toKeep = isGoingAway ? topic.queued : topic.queued.filter(({ isKept }) => isKept);
+    const toKeep = topic.queued.filter(({ isKept, isReleased }) => !isReleased && (isGoingAway || isKept));
     const next: SavedShownAnswer = {
       mark: topic.mark,
       unsentTexts: [...topic.unsentTexts, ...getUnsentTexts(toKeep)],
@@ -325,6 +331,10 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
     if (serialised === topic.saved) return;
     topic.saved = serialised;
     ports.save(topic.key, next);
+  }
+
+  function checkIsKept(topic: TopicState<K>): boolean {
+    return !topic.queued[0]?.isReleased;
   }
 
   function setMark(topic: TopicState<K>, mark: ShownAnswerMark | null): void {
@@ -390,7 +400,7 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
     noteLanded,
     noteDropped: (key, text, isOver) => {
       const topic = getTopic(key);
-      if (!isOver && isGoingAway) {
+      if (!isOver && isGoingAway && checkIsKept(topic)) {
         // It stays queued: that is what the next bot is left with.
         topic.isCutOff = true;
         return;
@@ -404,6 +414,7 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
       for (const topic of topics.values()) save(topic);
     },
     checkIsCutOff: (key) => getTopic(key).isCutOff,
+    checkIsKept: (key) => checkIsKept(getTopic(key)),
     noteAllSettled: (key) => {
       const topic = getTopic(key);
       if (topic.isCutOff) return;
@@ -431,7 +442,8 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
     getLogTail: (key) => getTopic(key).logTail ?? null,
     forget: (key) => {
       const topic = getTopic(key);
-      Object.assign(topic, { mark: null, unsentTexts: [], logTail: undefined, heldLogTail: null, queued: [], codeBlock: outsideCodeBlocks, isCutOff: false });
+      const queued = topic.queued.filter(({ text }) => text !== '').map((waiting) => ({ ...waiting, position: null, isKept: false, isReleased: true }));
+      Object.assign(topic, { mark: null, unsentTexts: [], logTail: undefined, heldLogTail: null, queued, codeBlock: outsideCodeBlocks, isCutOff: false });
       save(topic);
     },
   };

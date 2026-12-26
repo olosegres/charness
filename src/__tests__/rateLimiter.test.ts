@@ -31,7 +31,9 @@ import {
   __setGlobalPacerForTest,
   configureGlobalSendInterval,
   globalSendIntervalMs,
+  checkIsSendNotStartedError,
   enterShutdownDrain,
+  shutdownOutputStartMaxMs,
   drainPendingSends,
   configureSendOperationDeadline,
   telegramSendOperationDeadlineMs,
@@ -617,6 +619,33 @@ test('shutdown drain: a 429 during the drain still retries once (withRateLimitRe
     assert.equal(await send, 'ok');
     assert.equal(calls, 2, 'the drained send retried exactly once on the 429');
     assert.equal(checkIsRateLimited(getTelegramChatId(key)), false, 'not blocked after a successful retry');
+  } finally {
+    __setGlobalPacerForTest(new GlobalSendPacer(1));
+  }
+});
+
+test('shutdown drain: a message of an answer whose turn comes late in the stop is not begun, also after a 429; anything else is', async () => {
+  let nowMs = 0;
+  __setGlobalPacerForTest(new GlobalSendPacer(globalSendIntervalMs, { now: () => nowMs, setTimeout: () => {} }));
+  try {
+    const key = k(7204, 1);
+    const asked: string[] = [];
+    enterShutdownDrain();
+    nowMs = shutdownOutputStartMaxMs - 1;
+    await enqueueSend(key, async () => { asked.push('in time'); }, undefined, { checkIsToldByNextBot: () => true });
+    const refusedOnce = enqueueSend(key, async () => {
+      asked.push('slowed down');
+      nowMs = shutdownOutputStartMaxMs;
+      throw { response: { error_code: 429, parameters: { retry_after: 0 } } };
+    }, undefined, { checkIsToldByNextBot: () => true });
+    await assert.rejects(refusedOnce, checkIsSendNotStartedError);
+    await assert.rejects(enqueueSend(key, async () => { asked.push('late'); }, undefined, { checkIsToldByNextBot: () => true }), checkIsSendNotStartedError);
+    await enqueueSend(key, async () => { asked.push('told by nobody else'); }, undefined, { checkIsToldByNextBot: () => false });
+    await enqueueSend(key, async () => { asked.push('a line of the bot'); });
+    assert.deepEqual(asked, ['in time', 'slowed down', 'told by nobody else', 'a line of the bot']);
+    // A second signal does not begin the time anew.
+    enterShutdownDrain();
+    await assert.rejects(enqueueSend(key, async () => { asked.push('late'); }, undefined, { checkIsToldByNextBot: () => true }), checkIsSendNotStartedError);
   } finally {
     __setGlobalPacerForTest(new GlobalSendPacer(1));
   }

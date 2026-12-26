@@ -256,6 +256,26 @@ describe('what is shown of an answer', () => {
     assert.equal(shown.checkIsCutOff(topic), false);
   });
 
+  it('what a released conversation still had to send is told by no other bot: it is not kept, cuts nothing off, and is not counted for the next one', () => {
+    const { shown, saves } = createLedger();
+    shown.noteQueued(topic, 'Old one.', getPosition(8));
+    shown.noteQueued(topic, ' Old two.', undefined);
+    assert.equal(shown.checkIsKept(topic), true);
+    shown.forget(topic);
+    shown.closeMessage(topic);
+    shown.noteQueued(topic, 'New words', getPosition(9, 'prt_new'));
+    shown.noteGoingAway();
+    assert.equal(shown.checkIsKept(topic), false);
+    shown.noteLanded(topic, countLandedText('Old one.'), { id: 7, text: 'Old one.' });
+    assert.equal(shown.getMark(topic), null, 'the new conversation has shown nothing yet');
+    shown.noteDropped(topic, 'Old two.', false);
+    assert.equal(shown.checkIsCutOff(topic), false, 'what is behind it is still tried');
+    assert.equal(shown.checkIsKept(topic), true);
+    assert.ok(saves.every(({ unsentTexts }) => unsentTexts.length === 0));
+    shown.noteLanded(topic, countLandedText('New'), null);
+    assert.deepEqual(shown.getMark(topic)?.position, getPosition(3, 'prt_new'));
+  });
+
   it('a miscount ends once everything queued has settled', () => {
     const { shown } = createLedger();
     shown.noteQueued(topic, 'Some words', getPosition(10));
@@ -393,7 +413,7 @@ describe('the bot\'s half', () => {
 
   it('in a private chat a message Telegram gave no answer for counts as shown, as in a group', () => {
     const body = getFunctionBody('sendAgentChunks');
-    assert.match(body, /if \(outcome\.kind === 'failed'\) \{\s*shownAnswers\.noteDropped\(key, chunk, false\);\s*continue;\s*\}[^]*noteAgentTextLanded\(key, countLandedText\(chunk\)\);/);
+    assert.match(body, /if \(outcome\.kind === 'failed'\) \{[^}]*shownAnswers\.noteDropped\(key, chunk, false\);\s*continue;\s*\}[^]*noteAgentTextLanded\(key, countLandedText\(chunk\)\);/);
     assert.doesNotMatch(body, /replyChunkWithFallback/);
   });
 

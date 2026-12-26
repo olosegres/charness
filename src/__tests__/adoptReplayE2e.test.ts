@@ -38,6 +38,9 @@
  *   → in the operator's private chat, texts a bot left to the next one, which is killed before it could send them: the bot after it shows
  *     them, the one longer than a message whole before the next.
  *
+ *   → stopped while Telegram takes seconds to confirm each message of an answer, in the group and in the private chat: none is told twice
+ *     and none is lost (every time a message may take: `stopWithSlowTelegram.test.ts`).
+ *
  *   → a per-turn process that outlived the bot is stopped the way the backend promises, in the three shapes an adopt meets: idle
  *     with its CLI version known (stopped as soon as the adopt has replayed), idle before any turn (the version is unknown, so
  *     it is kept and the stop comes at the end of its next turn), and in the middle of a turn (the turn is delivered through
@@ -487,6 +490,40 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
     await getCharness().waitFor('all of it shown', agentStartTimeoutMs, () => listShownLines().length > longLines.length).catch(() => {});
     assert.deepEqual(listShownLines(), [...longLines, lastText]);
     await getCharness().waitFor('nothing kept any more', agentStartTimeoutMs, () => readKeptTexts(savedPath).length === 0);
+  });
+
+  it('the bot is stopped in the middle of an answer while Telegram confirms a message late: after the restart every text is there once, in order', async () => {
+    const cases = [
+      { label: 'SLOW-1', chatId: group.id, threadId: killedThreadId, driver: new TopicDriver(fakeTelegram, getCharness, killedThreadId, agentStartTimeoutMs), ask: (text: string) => fakeTelegram.pushOperatorMessage(killedThreadId, text) },
+      { label: 'SLOW-2', chatId: operator.id, threadId: privateThreadId, driver: new PrivateChatDriver(fakeTelegram, getCharness, operator, agentStartTimeoutMs, privateThreadId), ask: (text: string) => fakeTelegram.pushPrivateMessage(operator, text, privateThreadId) },
+    ].map((topicCase) => ({ ...topicCase, texts: ['one', 'two', 'three', 'four', 'five', 'six'].map((number) => `${topicCase.label} ${number}.`) }));
+    const listShown = ({ label, driver }: (typeof cases)[number]): string[] => driver.listMessages().flatMap(({ text }) => text.split('\n')).filter((line) => line.startsWith(label));
+    // The second text begins to go out in the stop; each one after it would still be on its way when a bot that begins them ends.
+    for (const { texts } of cases) {
+      texts.forEach((text, index) => fakeTelegram.holdNextResponse('sendMessage', index === 0 ? 1_500 : 3_500, (payload) => String(payload.text).includes(text)));
+    }
+    for (const { ask, texts } of cases) {
+      ask(`go on ${getFakeTurnStepsToken(texts.flatMap((text, index) => (index === 0 ? [{ text }] : [{ tool: 'Read' }, { text }])))}`);
+    }
+    for (const topicCase of cases) {
+      await getCharness().waitFor(`«${topicCase.texts[0]}» on its way`, agentStartTimeoutMs, () => listShown(topicCase).length > 0);
+      await getCharness().waitFor('the end of the turn', agentStartTimeoutMs, () => getCharness().output.includes(`${claudeJsonStreamUsageLogPrefix}${topicCase.chatId}:${topicCase.threadId}:`));
+    }
+    await getCharness().stop();
+    for (const topicCase of cases) {
+      const shownByTheStop = listShown(topicCase);
+      assert.ok(shownByTheStop.length > 1 && shownByTheStop.length < topicCase.texts.length, `the stop cut the answer: ${shownByTheStop.join(' ')}`);
+      assert.deepEqual(shownByTheStop, topicCase.texts.slice(0, shownByTheStop.length));
+    }
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    for (const topicCase of cases) {
+      // By itself: the next answer would push out a text the bot had left lying.
+      await topicCase.driver.waitForMessage('the last text', ({ text }) => text.includes(topicCase.texts[5]));
+      const nextAnswer = `${topicCase.label} next answer.`;
+      topicCase.ask(`go on ${getFakeTurnStepsToken([{ text: nextAnswer }])}`);
+      await topicCase.driver.waitForMessage('the next answer', ({ text }) => text.includes(nextAnswer));
+      assert.deepEqual(listShown(topicCase), [...topicCase.texts, nextAnswer]);
+    }
   });
 
   it('a turn that ran to a usage limit while the bot was down is replayed once, and the resume prompt waits for it: two turns, two messages', async () => {

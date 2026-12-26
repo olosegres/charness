@@ -169,7 +169,9 @@ On boot the bot:
      also a crash, goes on where the topic was shown it last, and what the
      agent wrote meanwhile is posted, each word once (only a message
      Telegram had not confirmed yet when the bot went down can come twice:
-     the bot cannot know that it arrived). The rest of a text
+     the bot cannot know that it arrived. A bot that is stopped, updated or
+     reloaded waits for it, about 6 seconds at least; one that crashes or is
+     killed cannot). The rest of a text
      that was being written comes in one piece, when the agent ends it.
      A question or a permission asked meanwhile, by a sub-agent too, waits
      for its own topic to be back and is taken up there.

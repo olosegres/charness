@@ -99,6 +99,8 @@ import {
   shutdownDrainMaxMs,
   configureGlobalSendInterval,
   configureSendOperationDeadline,
+  checkIsOutputStartOver,
+  checkIsSendNotStartedError,
   checkIsSendOutcomeUnknownError,
   type SendOutcomeUnknownError,
   type ShutdownDrainVerdict,
@@ -2264,6 +2266,14 @@ function tellUnsentTexts(key: SessionKey): void {
       markNeedsNewMessage(key);
     }
   });
+}
+
+/**
+ * @description Whether the next bot tells the topic the answer text that is to be sent now when this one does not ({@link tellUnsentTexts}, or
+ * the adapter from the conversation's history): not after the conversation was released or the topic left its folder.
+ */
+function checkIsAnswerToldByNextBot(key: SessionKey): boolean {
+  return shownAnswers.checkIsKept(key) && state.getBinding(key) !== undefined && state.getAgent(key)?.name !== undefined;
 }
 
 /** @description The agent's text is not going to the topic, and not after a restart either. */
@@ -5108,6 +5118,8 @@ interface ReplyToThreadOptions {
    * {@link replyToThreadDetailed} then says so (`isReplyLost`).
    */
   replyToMessageId?: number;
+  /** For a text of an agent's answer: see `EnqueueSendOptions.checkIsToldByNextBot`. Not begun late in a stop, it is `isCancelled`. */
+  checkIsToldByNextBot?: () => boolean;
 }
 
 async function replyToThread(
@@ -5138,7 +5150,7 @@ async function replyToThreadDetailed(
         sentText,
         sendExtra as Parameters<typeof bot.telegram.sendMessage>[2],
       );
-    return options.unpaced ? sendUnpaced(key, send, options.signal) : enqueueSend(key, send, options.signal);
+    return options.unpaced ? sendUnpaced(key, send, options.signal) : enqueueSend(key, send, options.signal, { checkIsToldByNextBot: options.checkIsToldByNextBot });
   };
 
   // A sent message is tracked for `/clear_messages`, and a `/bind` picker is remembered to be closed by the next bind or leave.
@@ -5167,6 +5179,7 @@ async function replyToThreadDetailed(
     return await trackSent(await sendOnce(buildSendExtra(key, linkedExtra)));
   } catch (e) {
     if (options.signal?.aborted && checkIsAbortError(e)) return { kind: 'failed', isRetryable: false, isCancelled: true };
+    if (checkIsSendNotStartedError(e)) return { kind: 'failed', isRetryable: true, isCancelled: true };
     if (checkIsSendOutcomeUnknownError(e)) return reportUnknown(e);
     // Markdown parse failure fallback. Several `t(...)` templates interpolate
     // user-controlled content (subdir names, branch names, error strings)
@@ -5189,6 +5202,7 @@ async function replyToThreadDetailed(
         return await trackSent(await sendOnce(buildSendExtra(key, plainExtra), options.plainFallbackText ?? text));
       } catch (e2) {
         if (options.signal?.aborted && checkIsAbortError(e2)) return { kind: 'failed', isRetryable: false, isCancelled: true };
+        if (checkIsSendNotStartedError(e2)) return { kind: 'failed', isRetryable: true, isCancelled: true };
         if (checkIsSendOutcomeUnknownError(e2)) return reportUnknown(e2);
         await handleSendError(key, e2);
         return getFailedSendOutcome(e2);
@@ -5245,7 +5259,7 @@ async function editThreadMessageDetailed(
   plainFallbackText: string = text,
   signal?: AbortSignal,
 ): Promise<ThreadMessageEdit> {
-  return getCallerEditResult(await editThreadMessageWithOutcome(key, messageId, text, extra, plainFallbackText, signal));
+  return getCallerEditResult(await editThreadMessageWithOutcome(key, messageId, text, extra, plainFallbackText, { signal }));
 }
 
 /**
@@ -5258,7 +5272,7 @@ async function editThreadMessageWithOutcome(
   text: string,
   extra: SendExtra = {},
   plainFallbackText: string = text,
-  signal?: AbortSignal,
+  { signal, checkIsToldByNextBot }: Pick<ReplyToThreadOptions, 'signal' | 'checkIsToldByNextBot'> = {},
 ): Promise<ThreadEditOutcome> {
   if (!checkIsTelegramPrimitiveKey(key, 'editThreadMessage')) return 'failed';
   const editOnce = (editText: string, editExtra: Record<string, unknown>) =>
@@ -5268,6 +5282,7 @@ async function editThreadMessageWithOutcome(
         editExtra as Parameters<typeof bot.telegram.editMessageText>[4],
       ),
       signal,
+      { checkIsToldByNextBot },
     );
 
   try {
@@ -5275,6 +5290,7 @@ async function editThreadMessageWithOutcome(
     return 'edited';
   } catch (e) {
     if (signal?.aborted && checkIsAbortError(e)) return 'failed';
+    if (checkIsSendNotStartedError(e)) return 'failed';
     if (checkIsSendOutcomeUnknownError(e)) return reportUnknownEdit(key, messageId);
     const desc = checkIsApiError(e) ? getErrorDescription(e) : '';
     if (/message is not modified/i.test(desc)) return 'edited'; // benign
@@ -5300,6 +5316,7 @@ async function editThreadMessageWithOutcome(
         return 'edited';
       } catch (e2) {
         if (signal?.aborted && checkIsAbortError(e2)) return 'failed';
+        if (checkIsSendNotStartedError(e2)) return 'failed';
         if (checkIsSendOutcomeUnknownError(e2)) return reportUnknownEdit(key, messageId);
         const desc2 = checkIsApiError(e2) ? getErrorDescription(e2) : '';
         if (/message is not modified/i.test(desc2)) return 'edited';
@@ -5630,6 +5647,8 @@ function flushGroupOutput(key: SessionKey, q: OutputQueueState): void {
 function getGroupOutputDrainDeps(key: SessionKey, q: OutputQueueState): GroupOutputDrainDeps {
   return {
     sendSegment: async (segment) => {
+      // Its turn comes too late in a stop to begin.
+      if (checkIsOutputStartOver() && checkIsAnswerToldByNextBot(key)) shownAnswers.noteDropped(key, segment.output, false);
       // Left to the next bot: settled as far as this one goes, so nothing is dropped, put back or tried again.
       if (shownAnswers.checkIsCutOff(key)) return { unsentRemainder: null };
       return sendOutputImmediate(key, segment.output, segment.isContinuation, segment.startsNewMessage);
@@ -5644,7 +5663,7 @@ function getGroupOutputDrainDeps(key: SessionKey, q: OutputQueueState): GroupOut
       const isLeftToNextBot = shownAnswers.checkIsCutOff(key);
       const remainderSize = `${unsentRemainder.length} chars`;
       if (reason === 'refused') console.warn(`[send] ${keyToString(key)} output remainder (${remainderSize}) was refused by Telegram for good and was dropped`);
-      else console.warn(`[send] ${keyToString(key)} output remainder (${remainderSize}) failed on its final attempt at a stop and ${isLeftToNextBot ? 'is left to the next bot' : 'was dropped'}`);
+      else console.warn(`[send] ${keyToString(key)} output remainder (${remainderSize}) could not be sent before a stop and ${isLeftToNextBot ? 'is left to the next bot' : 'was dropped'}`);
       // Text that took the new-message mark and is dropped leaves the mark with the thread again.
       if (segment.startsNewMessage && !isLeftToNextBot) markNeedsNewMessage(key);
     },
@@ -5720,6 +5739,7 @@ async function sendOutputImmediate(
   // onOutput entry for BOTH transports), so it's not repeated here.
   await deleteStatusMessage(key);
 
+  const checkIsToldByNextBot = (): boolean => checkIsAnswerToldByNextBot(key);
   const msgState = getThreadMessageState(key);
   const { newText, chunks: planChunks, shouldEditFirstChunk } = getOutputFlushPlan({
     output,
@@ -5743,8 +5763,8 @@ async function sendOutputImmediate(
   // twice. A chunk that FAILED stops the run; the rest is the remainder the backlog puts back, or drops when Telegram refused it
   // for good. The cursor is the thread's own message state.
   const result = await sendOutputChunks(chunks, shouldEditFirstChunk, msgState, {
-    editLastMessage: (messageId, chunk) => editThreadMessageWithOutcome(key, messageId, renderAgentHtml(chunk), { parse_mode: 'HTML' }, chunk),
-    sendChunk: (chunk) => replyChunkDetailed(key, renderAgentHtml(chunk), chunk),
+    editLastMessage: (messageId, chunk) => editThreadMessageWithOutcome(key, messageId, renderAgentHtml(chunk), { parse_mode: 'HTML' }, chunk, { checkIsToldByNextBot }),
+    sendChunk: (chunk) => replyChunkDetailed(key, renderAgentHtml(chunk), chunk, { checkIsToldByNextBot }),
     onLanded: (landed) => noteAgentTextLanded(key, landed),
     newText,
   });
@@ -5788,15 +5808,16 @@ async function replyChunkDetailed(
     isRetriedByCaller = false,
     signal,
     replyToMessageId,
-  }: { replyMarkup?: InlineKeyboardMarkup; isRetriedByCaller?: boolean; signal?: AbortSignal; replyToMessageId?: number } = {},
+    checkIsToldByNextBot,
+  }: { replyMarkup?: InlineKeyboardMarkup; isRetriedByCaller?: boolean } & Pick<ReplyToThreadOptions, 'signal' | 'replyToMessageId' | 'checkIsToldByNextBot'> = {},
 ): Promise<ThreadSendOutcome> {
   if (!checkIsTelegramPrimitiveKey(key, 'replyChunkWithFallback')) return { kind: 'failed', isRetryable: false };
   const markupExtra = replyMarkup ? { reply_markup: replyMarkup } : {};
   // Telegram refusing the markup is answered INSIDE replyToThread, with the plain twin — without it the retry would show the tags.
-  const outcome = await replyToThreadDetailed(key, renderedHtml, { parse_mode: 'HTML', ...markupExtra }, { plainFallbackText: plainFallback, signal, replyToMessageId });
+  const outcome = await replyToThreadDetailed(key, renderedHtml, { parse_mode: 'HTML', ...markupExtra }, { plainFallbackText: plainFallback, signal, replyToMessageId, checkIsToldByNextBot });
   if (outcome.kind !== 'failed') return outcome;
   if (outcome.isCancelled || (isRetriedByCaller && outcome.isRetryable)) return outcome;
-  const plainOutcome = await replyToThreadDetailed(key, plainFallback, markupExtra, { signal });
+  const plainOutcome = await replyToThreadDetailed(key, plainFallback, markupExtra, { signal, checkIsToldByNextBot });
   return replyToMessageId !== undefined && plainOutcome.kind === 'sent' ? { ...plainOutcome, isReplyLost: true } : plainOutcome;
 }
 
@@ -5837,14 +5858,18 @@ const callSendMessageDraft = bot.telegram.callApi.bind(
  * (opening its draft clears it).
  */
 async function sendAgentChunks(key: SessionKey, chunks: string[]): Promise<void> {
+  const checkIsToldByNextBot = (): boolean => checkIsAnswerToldByNextBot(key);
   const msgState = getThreadMessageState(key);
   // S2b: collapse a ≥3-message backlog into the fewest \n\n-joined messages so a
   // burst (DM finalize / overflow-spill) lands in one send, not a trickle.
   const toSend = glueBacklogFrames(chunks, MAX_MESSAGE_LEN, (chunk) => renderAgentHtml(chunk).length);
   for (const chunk of toSend) {
     if (shownAnswers.checkIsCutOff(key)) return;
-    const outcome = await replyChunkDetailed(key, renderAgentHtml(chunk), chunk);
+    const outcome = await replyChunkDetailed(key, renderAgentHtml(chunk), chunk, { checkIsToldByNextBot });
     if (outcome.kind === 'failed') {
+      // Not begun, late in a stop, and nothing behind it will be: all of it stays with `shownAnswers` for the next bot. It is not noted as
+      // dropped: the message ahead of it may be landing just now, and is still to count as shown.
+      if (outcome.isCancelled) return;
       shownAnswers.noteDropped(key, chunk, false);
       continue;
     }
@@ -5951,7 +5976,9 @@ async function sweepTransientFramesOnShutdown(): Promise<void> {
 
 /**
  * Hard bound (ms) on the whole shutdown output flush (finalize + FIFO drain):
- * the drain budget plus headroom for the finalize sends themselves. Under the
+ * the drain budget plus headroom for the finalize sends themselves. Messages of
+ * answers begin in its first `shutdownOutputStartMaxMs` only; the rest is the
+ * time Telegram has to confirm the ones on their way. Under the
  * 10s shutdown watchdog so the later steps (frame sweep, update drain,
  * `state.flush()`) keep their budgets.
  */
@@ -5972,6 +5999,9 @@ const shutdownOutputFlushMaxMs = shutdownDrainMaxMs + 1000;
  *      immediate release (at 1 send/2s a 5-message backlog alone outlives any
  *      sane shutdown window; every drained send keeps `withRateLimitRetry`).
  *
+ * What does not BEGIN to go out within `shutdownOutputStartMaxMs` is not begun at all and is told by the next bot; the rest of the time waits
+ * for the messages on their way. A bot that ends before it knows whether a message arrived makes the next one show it twice (TGC-148).
+ *
  * `enterShutdownDrain()` is flipped BEFORE the finalizes: their awaits resolve
  * only when their sends land, and with the pacer still spacing each queued
  * send would wait out its 2s slot and bust the bound. Still strictly inside
@@ -5984,7 +6014,7 @@ const shutdownOutputFlushMaxMs = shutdownDrainMaxMs + 1000;
  * outer watchdog stays the backstop.
  */
 async function finalizePendingOutputOnShutdown(): Promise<void> {
-  const drainDeadlineMs = Date.now() + shutdownDrainMaxMs;
+  const drainDeadlineMs = Date.now() + shutdownOutputFlushMaxMs;
   let flushedCount = 0;
   const flushWork = (async (): Promise<ShutdownDrainVerdict> => {
     // What an agent wrote in the last moments is still with its adapter.
