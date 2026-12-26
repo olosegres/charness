@@ -290,6 +290,12 @@ export async function stopRecordedOpenCodeV2Server(recordFile: string): Promise<
   if (record !== null) await stopServerProcess(record, defaultTimings.stopGraceMs);
 }
 
+/** @description The Claude account the server a record file names was started on; `null`: on none, or it does not run. */
+export function readClaudeAccountOfOpenCodeV2Server(recordFile: string): string | null {
+  const record = readServerRecord(recordFile);
+  return record !== null && checkIsProcessIdentityCurrent(record) ? record.claudeAccount ?? null : null;
+}
+
 /** @description One OpenCode 2 server on one store, owned by this instance (see the file's header). */
 export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   const env = options.env ?? process.env;

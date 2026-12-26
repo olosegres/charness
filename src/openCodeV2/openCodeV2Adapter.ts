@@ -653,10 +653,17 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
         const { client } = await this.connect();
         const runningAccount = this.server.getClaudeAccount();
         if (runningAccount !== null && runningAccount !== claudeAccount) return;
-        await this.withCallsHeld(async () => {
-          await this.stopWorkOf(client, claudeAgentProviderId, stoppedIds);
+        const stopWork = async () => {
+          await this.stopWorkOf(client, claudeAgentProviderId, stoppedIds).catch((error: unknown) => {
+            console.warn('[OpenCode 2] the work on a removed Claude account ends with its server:', error instanceof Error ? error.message : error);
+          });
           // Claude Code's processes end with the server; a new account of the same id would get the very folder they are on.
           await this.server.startOnCurrentSettings();
+        };
+        await this.withCallsHeld(stopWork).catch(async (error: unknown) => {
+          if (!(error instanceof CallsNotHeldError)) throw error;
+          // The call that hangs ends with the server: nothing goes on at the expense of an account that was removed.
+          await stopWork();
         });
       });
     } finally {

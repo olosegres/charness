@@ -11,15 +11,17 @@ import { ClaudeJsonStreamAdapter } from './claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, openCodeAdapterName, checkIsClaudeBackend } from './adapterNames';
 import type { ClaudeModelReader, SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
 import type { ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
-import { forgetClaudeAccount } from '../utils/claudeAgentAccounts';
-import { getOpenCodeProfile, listOpenCodeProfilesOnClaudeAccount, readOpenCodeProfiles, removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
+import { checkIsOnClaudeAccount, forgetClaudeAccount } from '../utils/claudeAgentAccounts';
+import { getOpenCodeProfile, listOpenCodeProfiles, readOpenCodeProfiles, removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import type { SkillGivenTwice } from '../utils/skillsGivenTwice';
 import { OpenCodeV2Conversations } from '../openCodeV2/moveConversation';
 import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { getOpenCodeV2Activation } from '../openCodeV2/selectOpenCodeVersion';
 import { deleteOpenCodeV2StoreAside, moveOpenCodeV2StoreAside } from '../openCodeV2/removeStore';
-import { defaultOpenCodeV2StoreName } from '../openCodeV2/storePaths';
+import { readClaudeAccountOfOpenCodeV2Server } from '../openCodeV2/openCodeV2Server';
+import { defaultOpenCodeV2StoreName, getOpenCodeV2Store } from '../openCodeV2/storePaths';
 import { resolveDataDir } from '../state';
 
 // The predicate lives with the names (a reader of a name should not load a backend); callers keep importing it here.
@@ -584,10 +586,13 @@ export async function removeOpenCodeAccount(profile: OpenCodeProfile): Promise<v
 
 /**
  * @description The Claude account `claudeAccount` is removed, or a new one is about to get its id: no OpenCode account runs on it from now
- * on, or it would be put on somebody else's subscription that nobody chose. Never rejects.
+ * on, or it would be put on somebody else's subscription that nobody chose. The server is asked too, not the account's file alone: a
+ * removal that did not come to its end has cleared the file and may have left the server running. Never rejects.
  */
 export async function takeOpenCodeAccountsOffClaudeAccount(dataDir: string, claudeAccount: string): Promise<void> {
-  await Promise.all(listOpenCodeProfilesOnClaudeAccount(dataDir, claudeAccount).map(async (profile) => {
+  const profiles = listOpenCodeProfiles(dataDir).filter(({ id, provider, dataHome }) => provider === claudeAgentProviderId &&
+    (checkIsOnClaudeAccount(dataHome, claudeAccount) || readClaudeAccountOfOpenCodeV2Server(getOpenCodeV2Store(dataDir, id).recordFile) === claudeAccount));
+  await Promise.all(profiles.map(async (profile) => {
     try {
       const adapter = getOpenCodeProfileAdapter(profile);
       // The accounts of OpenCode 2 stay on the disk while the bot runs OpenCode 1.

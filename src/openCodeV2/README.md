@@ -470,6 +470,8 @@ Built, on an instance with the activation file:
   - OpenCode keeps one Claude conversation per Claude folder: on another Claude account it starts a new one there and sends the history it has not seen along.
   - A Claude account that is removed is left by `leaveClaudeAccount` (all of them: `takeOpenCodeAccountsOffClaudeAccount`, `../adapters/createAdapter.ts`), ahead of its folder: its id, and so
     the folder, may go to a new account. The same is done when a new one is added, for what a folder deleted by hand left behind.
+    An account is found by its file or by the Claude account in its running server's `server.json`: a removal that broke off has cleared the file only. Calls that
+    cannot be held, as with one that hangs, do not keep the work alive: the server is replaced all the same.
   - A refusal marks the Claude account the server of the turn was started for (`turnClaudeAccount`) as `../utils/claudeAuthRefusal.ts` does for the Claude backends, and nobody
     when that is not known. Only Claude Code's own words count (`checkIsRefusedByClaudeCode`): a project's config that puts another package in its place gets that one's error shown, nothing more. Refused on one that was changed since, the turn goes on on the one chosen now. The account's topics are told of a new sign-in by the bot's round over its Claude accounts (`noteClaudeAccountsBack`).
     A refusal Claude Code gave wrongly holds the account until a new sign-in, or until a turn of the Claude backend ends well on it: a turn in OpenCode does not clear it.

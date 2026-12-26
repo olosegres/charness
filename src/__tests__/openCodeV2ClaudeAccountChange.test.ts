@@ -10,11 +10,15 @@
 // Ahead of everything of the bot's.
 import './openCodeV2Harness/fakeClaude/useAsClaude';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { getOpenCodeProfileAdapter, takeOpenCodeAccountsOffClaudeAccount } from '../adapters/createAdapter';
+import { getProcessIdentity } from '../installManager';
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import { OpenCodeV2Client } from '../openCodeV2/client';
 import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
@@ -22,7 +26,7 @@ import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from '../openCodeV2/storePaths';
 import type { SessionKey } from '../sessionKey';
 import type { AgentApiErrorClass, ClaudeAccountChange } from '../types';
-import { readLinkedClaudeAccount, readWaitingClaudeAccount, writeLinkedClaudeAccount } from '../utils/claudeAgentAccounts';
+import { readLinkedClaudeAccount, readWaitingClaudeAccount, removeLinkedClaudeAccount, writeLinkedClaudeAccount } from '../utils/claudeAgentAccounts';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { createOpenCodeProfile, removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
@@ -80,9 +84,10 @@ describe('the Claude account of an OpenCode account is changed', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  function createAdapter(): OpenCodeV2Adapter {
+  function createAdapter(options: { signOutWaitMs?: number } = {}): OpenCodeV2Adapter {
     const connection = { baseUrl: fake.url, password, client: new OpenCodeV2Client({ baseUrl: fake.url, password }) };
     const created = new OpenCodeV2Adapter({
+      ...options,
       profile,
       createServer: () => createServerStub({
         ensure: async () => connection,
@@ -225,6 +230,56 @@ describe('the Claude account of an OpenCode account is changed', () => {
     assert.deepEqual([getState(), server.starts, [...fake.activeSessionIds]], [[null, null, null], [null], []]);
     assert.deepEqual(apiErrors, [{ kind: 'auth', signedOutProvider: claudeAgentProviderId }]);
     adapter.stopSession(key);
+  });
+
+  test('the Claude account it is on is removed while a call of a topic hangs: the work stops all the same', async () => {
+    fake.signIns.addLogin(getOpenCodeV2StoreDataHome(getTestDataDir(), profile.id), claudeAgentProviderId);
+    adapter = createAdapter({ signOutWaitMs: 200 });
+    const apiErrors: AgentApiErrorClass[] = [];
+    adapter.on('apiError', (_topic: SessionKey, error: AgentApiErrorClass) => apiErrors.push(error));
+    await adapter.startSession(key, root);
+    const sessionId = adapter.getOpenCodeSessionId(key);
+    assert.ok(sessionId);
+    fake.activeSessionIds.add(sessionId);
+    server.isIdle = false;
+    const letPromptsThrough = fake.holdPrompts();
+    adapter.sendInput(key, 'the one that hangs');
+    await sleep(settleMs);
+    try {
+      await adapter.leaveClaudeAccount('first');
+      assert.deepEqual([getState(), server.starts, [...fake.activeSessionIds]], [[null, null, null], [null], []]);
+      assert.deepEqual(apiErrors, [{ kind: 'auth', signedOutProvider: claudeAgentProviderId }]);
+    } finally {
+      letPromptsThrough();
+      adapter.stopSession(key);
+    }
+  });
+
+  test('a removal the bot did not live to finish: the server still on that Claude account is found by the next one, its file naming none already', async () => {
+    const bystander = createOpenCodeProfile(getTestDataDir(), 'bystander', 'On another one', claudeAgentProviderId);
+    const decoy = spawn('sleep', ['60'], { stdio: 'ignore' });
+    const asked: string[] = [];
+    try {
+      assert.ok(decoy.pid);
+      const identity = getProcessIdentity(decoy.pid);
+      assert.ok(identity);
+      for (const [{ id }, claudeAccount] of [[profile, 'first'], [bystander, 'second']] as const) {
+        const { recordFile } = getOpenCodeV2Store(getTestDataDir(), id);
+        fs.mkdirSync(path.dirname(recordFile), { recursive: true });
+        fs.writeFileSync(recordFile, JSON.stringify({ ...identity, port: 1, pin: pinnedOpenCodeV2Version, configHash: 'then', claudeAccount }));
+        getOpenCodeProfileAdapter(id === profile.id ? profile : bystander).leaveClaudeAccount = async (name) => { asked.push(`${id} off ${name}`); };
+      }
+      removeLinkedClaudeAccount(profile.dataHome);
+      await takeOpenCodeAccountsOffClaudeAccount(getTestDataDir(), 'first');
+      assert.deepEqual(asked, ['agent off first']);
+      decoy.kill();
+      await once(decoy, 'exit');
+      await takeOpenCodeAccountsOffClaudeAccount(getTestDataDir(), 'first');
+      assert.deepEqual(asked, ['agent off first'], 'one that has ended pays for nothing');
+    } finally {
+      decoy.kill();
+      removeOpenCodeProfile(bystander);
+    }
   });
 
   test('the Claude account it is on is removed while a change to another one waits: that one takes over at once', async () => {
