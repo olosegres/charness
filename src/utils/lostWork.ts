@@ -237,7 +237,7 @@ export function mergeLostWorkRecords(untold: LostWorkRecord | undefined, newer: 
 }
 
 /** Two losses as one: the tasks by id, the larger job count, either flag. */
-function mergeLostWork(older: LostWork, newer: LostWork): LostWork {
+export function mergeLostWork(older: LostWork, newer: LostWork): LostWork {
   const tasksById = new Map(older.backgroundTasks.map((task) => [task.taskId, task]));
   for (const task of newer.backgroundTasks) tasksById.set(task.taskId, task);
   return {

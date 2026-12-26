@@ -156,7 +156,7 @@ import {
   type MidTurnAnswerWatch,
 } from '../utils/midTurnAnswerWatch';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
-import { checkHasLostWork, getLostWorkFromTailRecord, type LostWork } from '../utils/lostWork';
+import { checkHasLostWork, getLostWorkFromTailRecord, mergeLostWork, type LostWork } from '../utils/lostWork';
 import {
   checkIsLoopStoppedResult,
   cronCreateToolName,
@@ -929,19 +929,17 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     this.jsonStreamTailWriter?.(key, buildTailRecord(session, 0));
     this.schedulePoll(session, basePollIntervalMs);
 
-    // The replacing process announces itself.
-    if (await this.finishStart(session) === 'replaced') return;
-    this.emit('started', key);
-    // A live re-spawn that found the conversation gone began a new one under the same id: the bot says so.
-    if (isConversationLost) this.emit('conversationLost', key);
+    await this.finishStart(session, { isConversationLost });
   }
 
   /**
-   * @description The last step of a start: the process answers its handshake. `replaced`: a newer model, effort or account change replaced
-   * the process meanwhile, and its own process is up — the conversation started, so whoever waits for this start goes on with it; when that
-   * one does not come up, this start fails with it.
+   * @description The last step of a start: the process answers its handshake, and the bot is told. `replaced`: a newer model, effort or
+   * account change replaced the process meanwhile, and its own process is up and announced — the conversation started, so whoever waits for
+   * this start goes on with it; when that one does not come up, this start fails with it.
+   * `isConversationLost`: a live re-spawn found the conversation gone and began a new one under the same id. The bot says so, for a replaced
+   * process too: its replacement found the new conversation there.
    */
-  private async finishStart(session: StreamSession): Promise<'started' | 'replaced'> {
+  private async finishStart(session: StreamSession, { isConversationLost }: { isConversationLost: boolean }): Promise<'started' | 'replaced'> {
     // Initialize handshake: declares the interactive control channel (permission
     // prompts + AskUserQuestion route to stdio). Without it AskUserQuestion is not
     // even in the tool list (verified). Best-effort — proceed on timeout so a
@@ -950,6 +948,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     await this.performInitialize(session);
     if (session.replacement !== null) {
       await session.replacement;
+      if (isConversationLost) this.emit('conversationLost', session.key);
       return 'replaced';
     }
     // A CLI that exited before its handshake never started: the start fails with the CLI's own words — reported as a
@@ -957,6 +956,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     if (!session.isActive && !session.isStopping) {
       throw new Error(`Failed to start Claude stream session: the CLI exited at start${session.startExitDetail ? `: ${session.startExitDetail}` : ''}`);
     }
+    this.emit('started', session.key);
+    if (isConversationLost) this.emit('conversationLost', session.key);
     return 'started';
   }
 
@@ -3067,8 +3068,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     const { key, workDir, sessionId } = session;
     const configDir = change.configDir === undefined ? session.configDir : change.configDir;
     // The re-spawned process starts with none of the old one's background tasks or jobs, and the turn it cuts off is
-    // re-prompted by nothing else.
-    this.storeLostWork(key, this.describePendingWork(session, { isTurnCutOff: true }));
+    // re-prompted by nothing else. What an earlier re-spawn ended and nobody took yet stays: this process may never have worked.
+    const pendingWork = this.describePendingWork(session, { isTurnCutOff: true });
+    const untakenWork = this.lostWorkByKey.get(keyToString(key));
+    this.storeLostWork(key, untakenWork ? mergeLostWork(untakenWork, pendingWork) : pendingWork);
     this.rejectQuestion(key);
     await session.stdinWriteChain.catch(() => { /* already logged */ });
     this.clearTimers(session);

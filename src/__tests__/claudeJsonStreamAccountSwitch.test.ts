@@ -304,7 +304,7 @@ describe('an ensure waits for a re-spawn under way or about to start (review 21 
       adapter['terminateSessionProcess'] = async () => {};
       let settleReplacement: () => void = () => {};
       adapter['spawnSession'] = () => new Promise<void>((resolve, reject) => { settleReplacement = () => (replacementError ? reject(replacementError) : resolve()); });
-      const started = adapter['finishStart'](session);
+      const started = adapter['finishStart'](session, { isConversationLost: false });
       const settled = started.then((outcome) => outcome, (error: unknown) => error);
       const replacement = adapter['respawnWithChange'](session, { model: null, effort: null, configDir: '/profiles/perf' }).catch(() => {});
       await afterTimerTick();
@@ -313,6 +313,19 @@ describe('an ensure waits for a re-spawn under way or about to start (review 21 
       await replacement;
       await afterTimerTick();
       assert.equal(await Promise.race([settled, Promise.resolve('still waiting')]), replacementError ?? 'replaced');
+    }
+  });
+
+  it('a start replaced ahead of its handshake still says that it began a new conversation: the replacement finds that one there and says nothing', async () => {
+    for (const isConversationLost of [true, false]) {
+      const adapter = new ClaudeJsonStreamAdapter();
+      const session = createStreamSessionFixture({ key, workDir: '/tmp/jsonstream-account-work', sessionId: 'sess-acct' });
+      adapter['performInitialize'] = async () => {};
+      session.replacement = Promise.resolve();
+      const events: string[] = [];
+      for (const name of ['started', 'conversationLost'] as const) adapter.on(name, () => events.push(name));
+      await adapter['finishStart'](session, { isConversationLost });
+      assert.deepEqual(events, isConversationLost ? ['conversationLost'] : [], 'the replacement announced its own start');
     }
   });
 
@@ -483,5 +496,23 @@ describe('a process being stopped takes no input (review 24 nit 3)', () => {
     session.isStopping = true;
     assert.equal(adapter.checkIsActive(key), true, 'the process has not exited yet');
     assert.equal(adapter.checkIsAcceptingInput(key), false, 'so a prompt that meets it is routed as one that found no live session');
+  });
+});
+
+describe('an account picked while a re-spawn for another one is under way (TGC-143)', () => {
+  it('background work the first re-spawn ended is still told after a second one: the process between them had none', async () => {
+    const adapter = new ClaudeJsonStreamAdapter();
+    const createSession = () => createStreamSessionFixture({ key, workDir: '/tmp/jsonstream-account-work', sessionId: 'sess-acct' });
+    const session = createSession();
+    session.backgroundTasks = new Map([['task-1', 'long build']]);
+    adapter['sessions'].set(keyToString(key), session);
+    adapter['terminateSessionProcess'] = async () => {};
+    adapter['spawnSession'] = async () => { adapter['sessions'].set(keyToString(key), createSession()); };
+    await adapter['respawnWithChange'](session, { model: null, effort: null, configDir: '/profiles/b' });
+    const second = adapter['sessions'].get(keyToString(key));
+    assert.ok(second);
+    await adapter['respawnWithChange'](second, { model: null, effort: null, configDir: '/profiles/c' });
+    assert.deepEqual(adapter.takeLostWork(key)?.backgroundTasks, [{ taskId: 'task-1', description: 'long build' }]);
+    assert.equal(adapter.takeLostWork(key), null, 'handed over once');
   });
 });
