@@ -164,7 +164,7 @@ describe('the start command in bot.ts', () => {
   it('the text is on the list of what is on its way from the command to the agent, so a stop of the bot meanwhile has its sender told — not a command without a text, nor one for a shell, which takes none (TGC-145)', () => {
     const command = getFunctionBody('handleStartCommand');
     assert.match(command, /if \(parsed\.argsText === ''\) return handleAgentStart\(key, adapterName\);/);
-    assert.match(command, /if \(adapterName === 'terminal'\) return startWithText\(\);\n(?:\s*\/\/[^\n]*\n)*\s*await trackArriving\(ctx, \{ key, kind: 'text', messageId: ctx\.message\.message_id \}, startWithText\);/);
+    assert.match(command, /if \(adapterName === 'terminal'\) return startWithText\(\);\n(?:\s*\/\/[^\n]*\n)*\s*await trackArriving\(ctx, \{ key, kind: 'text', messageId: ctx\.message\.message_id, isForShell: false \}, startWithText\);/);
     assert.match(command, /const startWithText = async \(arrival\?: ArrivingInputTicket\): Promise<void> => \{[^]*?\n\s*arrival,\n/, 'its ticket goes with the text');
     assert.match(getFunctionBody('deliverStartText'), /await deliverPromptDuringStartup\(key, text, intake, messageContext, arrival\);[^]*await deliverActivePrompt\([^\n]*, arrival \}\);/, 'on to the write, which claims it');
   });

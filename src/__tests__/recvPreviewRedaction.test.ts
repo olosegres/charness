@@ -103,7 +103,7 @@ test('the words of a voice message, repeated in the topic: a secret for the trac
     // The job ends here: what follows hands the words over.
     answerSetAsideQuestionByReply: async () => true,
   };
-  const { processVoiceJob } = createBotFunctions<'processVoiceJob', unknown[]>(['processVoiceJob'], scope);
+  const { processVoiceJob } = createBotFunctions<'checkIsTerminalTopic' | 'processVoiceJob', unknown[]>(['checkIsTerminalTopic', 'processVoiceJob'], scope);
   const recognise = (): unknown => processVoiceJob(key, 'file', 3, null, null, { finish: async () => {} }, { checkIsLost: () => false }, {}, 0, undefined);
   await recognise();
   scope.getThreadAdapterNameRaw = () => 'claude-json-stream';
@@ -126,7 +126,7 @@ test('the trace asks what a message is typed into: a waiting sign-in of either a
     terminalAdapterName: 'terminal',
   };
   const seen: unknown[] = [];
-  const { getRecvTextTarget } = createBotFunctions<'getRecvTextTarget', [typeof key, { text: string }]>(['getRecvTextTarget'], scope);
+  const { getRecvTextTarget } = createBotFunctions<'checkIsTerminalTopic' | 'getRecvTextTarget', [typeof key, { text: string }]>(['checkIsTerminalTopic', 'getRecvTextTarget'], scope);
   const ask = (text: string): void => { seen.push(getRecvTextTarget(key, { text })); };
   ask('hunter2');
   ask('/status');

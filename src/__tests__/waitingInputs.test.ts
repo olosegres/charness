@@ -129,7 +129,7 @@ describe('a message whose handling has begun', () => {
   const claim = 'updateDispatcher.claim(ctx.update)';
 
   it('goes from the line onto the list of what is on its way in one step, whatever it is', () => {
-    assert.match(getOwnBody('trackArriving'), /^[^]*\{\n  if \(!updateDispatcher\.claim\(ctx\.update\)\) return;\n  await arrivingInputs\.track\(input, handle\);\n\}$/);
+    assert.match(getOwnBody('trackArriving'), /^[^]*\{\n  if \(!updateDispatcher\.claim\(ctx\.update\)\) return;\n  await arrivingInputs\.track\(\{ isForShell: checkIsTerminalTopic\(input\.key\), \.\.\.input \}, handle\);\n\}$/);
     for (const [kind, handler] of [['text', 'handleSpeakerText(ctx, speaker, arrival)'], ['voice', 'getVoiceTranscriptionQueue(key)'], ['file', 'handleSingleFile(ctx, key, meta, isFromTalker, arrival)']]) {
       assert.ok(botSource.includes(`trackArriving(ctx, { key, kind: '${kind}', messageId: ctx.message.message_id }, (arrival) => ${handler}`), kind);
     }
@@ -141,7 +141,7 @@ describe('a message whose handling has begun', () => {
   it('a command is the bot\'s from the moment it acts on it, and is not acted on once it is told as lost (its order: `routedCommandTrigger.test.ts`)', () => {
     assert.ok(botSource.includes(`claim: (ctx) => ${claim},`));
     const schedule = getSourceSlice("command('schedule', ", 'const reminderWizards = ');
-    assert.match(schedule, /await trackArriving\(ctx, \{ key, kind: 'text', messageId: ctx\.message\.message_id \}, async \(arrival\) => \{[^]*ensureAgentSessionForWordsNow\(key\)[^]*, false, arrival\);\n  \}\);/, 'one that wakes the agent for its words is on its way like a text');
+    assert.match(schedule, /await trackArriving\(ctx, \{ key, kind: 'text', messageId: ctx\.message\.message_id, isForShell: false \}, async \(arrival\) => \{[^]*ensureAgentSessionForWordsNow\(key\)[^]*, false, arrival\);\n  \}\);/, 'one that wakes the agent for its words is on its way like a text');
     assert.match(botSource, /bot\.command\(\/\^pair\$\/i, async \(ctx, next\) => \{[^]{0,400}if \(checkIsTelegramForward\(ctx\.message\)\) return next\(\);\n  if \(!updateDispatcher\.claim\(ctx\.update\)\) return;/);
   });
 

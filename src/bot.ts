@@ -1212,7 +1212,7 @@ bot.use((ctx, next) => {
 /** Where the words of a message must not be kept: a sign-in that waits for its code, the terminal of the topic (what is typed may be a password). */
 function getRecvTextTarget(key: SessionKey, message: Message.TextMessage): RecvTextTarget | null {
   if (checkIsAuthLoginAwaitingCode(key) || checkIsOpenCodeOAuthAwaitingReply(key)) return 'signInCode';
-  if (getThreadAdapterNameRaw(key) !== terminalAdapterName) return null;
+  if (!checkIsTerminalTopic(key)) return null;
   const command = getTelegramCommand(message, { username: bot.botInfo?.username });
   return command !== null && botCommands.has(command.name) ? null : 'terminal';
 }
@@ -1524,7 +1524,7 @@ async function openTopicRequest(
   onCreated?: (requestId: string) => void,
 ): Promise<TopicRequestOpening> {
   // Nobody answers one in a terminal topic, and the prompt the ledger keeps would hold a password said to the shell.
-  if (intake === null || !topicRequestLedger || !checkIsTelegramKey(key) || getThreadAdapterNameRaw(key) === terminalAdapterName) return noTopicRequest;
+  if (intake === null || !topicRequestLedger || !checkIsTelegramKey(key) || checkIsTerminalTopic(key)) return noTopicRequest;
   const view = state.getDisplayPrefs(key).view;
   if (!checkShouldOpenTopicRequest(view, checkIsSlashCommandPrompt(text, messageContext))) return noTopicRequest;
   // The ledger keeps the prompt as it is posted — the message context folded in — because a stored prompt is what is posted
@@ -7484,6 +7484,8 @@ async function replayBufferedPrompts(key: SessionKey): Promise<void> {
         console.log(`[tasks] ${keyToString(key)} paused: a prompt its start had buffered is held for the resume`);
         return;
       }
+      // Told by its settle ({@link createPersonBufferedSettle}), as whatever the window drops.
+      if (checkHasTopicSwitched(key, options.arrival)) throw new Error(noSessionForPostError);
       const outcome = await forwardPromptToAgent(key, adapter, prompt, undefined, options);
       // A guard: the replay writes into the process the start brought up, never an adopted one, so no wake can come up empty here. If
       // one did, the buffer settles the prompt `dropped` — never «replayed» for a prompt no agent got (review 21, own pass).
@@ -7643,12 +7645,34 @@ interface PromptForwardOptions {
   shellInput?: ShellInput;
 }
 
+/** @description Whether the topic is a terminal: what is written there goes into a shell, and no agent reads it. */
+function checkIsTerminalTopic(key: SessionKey): boolean {
+  return getThreadAdapterNameRaw(key) === terminalAdapterName;
+}
+
+/**
+ * @description Whether the topic changed from an agent to a terminal, or back, since the message came. Its words were for the one that is
+ * gone: a sentence for an agent is no command, and a password said to a shell is nothing for an agent to read and keep.
+ */
+function checkHasTopicSwitched(key: SessionKey, arrival: ArrivingInputTicket | undefined): boolean {
+  return arrival !== undefined && (arrival.isForShell === true) !== checkIsTerminalTopic(key);
+}
+
+/** @description Do not deliver a message to the other side of such a switch ({@link checkHasTopicSwitched}), and tell its sender. Awaits nothing: asked right before a write. */
+function refuseIfTopicSwitched(key: SessionKey, arrival: ArrivingInputTicket | undefined): boolean {
+  if (!checkHasTopicSwitched(key, arrival)) return false;
+  console.log(`[arriving] ${keyToString(key)}: the topic changed between an agent and a terminal; a message sent before that is not delivered`);
+  if (arrival?.claimHandOver() !== false) void replyToThread(key, t('agent.queued_prompt_dropped_by_command'));
+  return true;
+}
+
 /**
  * @description The one write into a terminal topic's shell: what a person typed, said or captioned, as it is — never the prompt an agent
  * would get, whose context lines a shell runs (`utils/shellInput.ts`). Where their files were saved is told in the topic, and so is that
  * forwarded words were left out. A prompt that carries nothing of a person's is not typed: the bot made it for an agent, and there is none here.
  */
 function typeIntoShell(key: SessionKey, adapter: AgentAdapter, { shellInput, isPersonInput, arrival }: Pick<PromptForwardOptions, 'shellInput' | 'isPersonInput' | 'arrival'>): 'forwarded' | 'noSession' {
+  if (refuseIfTopicSwitched(key, arrival)) return 'noSession';
   if (arrival?.claimHandOver() === false) return 'noSession';
   if (shellInput === undefined) {
     console.log(`[Terminal] ${keyToString(key)}: a prompt for an agent is not typed into the shell`);
@@ -7723,6 +7747,7 @@ async function forwardPromptToLiveAgent(
   if (adapter.detachRunningSubagents && !isTechnicalPrompt) {
     await adapter.detachRunningSubagents(key);
   }
+  if (refuseIfTopicSwitched(key, options.arrival)) return 'noSession';
   // Claimed after everything that is waited for, and written in the same tick (no await may come in between): a stop of the bot during
   // those waits tells the person, and what the prompt would have carried below is still there for the next one.
   if (options.arrival?.claimHandOver() === false) return 'noSession';
@@ -10148,7 +10173,7 @@ async function handleStartCommand(
   };
   if (adapterName === 'terminal') return startWithText();
   // On its way from here: it may wait out a move, and for the agent to come up. A stop of the bot meanwhile tells the person.
-  await trackArriving(ctx, { key, kind: 'text', messageId: ctx.message.message_id }, startWithText);
+  await trackArriving(ctx, { key, kind: 'text', messageId: ctx.message.message_id, isForShell: false }, startWithText);
 }
 
 const {
@@ -14771,7 +14796,7 @@ command('schedule', async (ctx, key, parsed) => {
   // The person took over, like with any message they type: an armed usage-limit wait is over, ahead of the wake.
   cancelApiRetry(key);
   // On its way from here, before a sleeping agent is woken for it: a stop of the bot meanwhile tells the person.
-  await trackArriving(ctx, { key, kind: 'text', messageId: ctx.message.message_id }, async (arrival) => {
+  await trackArriving(ctx, { key, kind: 'text', messageId: ctx.message.message_id, isForShell: false }, async (arrival) => {
     // The person's words go to the agent: a sleeping conversation wakes as a person's start (S3, its account chosen with places).
     const result = await sessionTransitions.run(keyToString(key), () => ensureAgentSessionForWordsNow(key));
     if (!result.ok) {
@@ -15005,7 +15030,7 @@ async function deliverTalkerText(
  * and guards that tell the agent whose words these are can apply. Posts the refusal and answers `true` for such a topic.
  */
 async function refuseTalkerInTerminalTopic(key: SessionKey, sendRefusal: (text: string) => Promise<unknown>): Promise<boolean> {
-  if (getThreadAdapter(key).name !== 'terminal') return false;
+  if (!checkIsTerminalTopic(key)) return false;
   await sendRefusal(t('access.terminalTopicRefusal'));
   return true;
 }
@@ -15586,8 +15611,8 @@ async function processVoiceJob(
     console.log(`[Bot] voice transcribed: ${transcript.length} characters`);
     // Acknowledge the user's own input on the UNPACED path so the "🎤 …" echo
     // surfaces immediately instead of queuing behind the thread's streaming
-    // agent output (which is what made it arrive minutes late under load). In a terminal topic the words may be a password: a secret for the trace.
-    const isSecret = getThreadAdapterNameRaw(key) === terminalAdapterName;
+    // agent output (which is what made it arrive minutes late under load). Words said to a terminal may be a password: a secret for the trace.
+    const isSecret = arrival.isForShell === true || checkIsTerminalTopic(key);
     void replyToThread(key, t('voice.transcribed', { text: transcript }), {}, { unpaced: true, isSecret }).catch(() => {});
     // Started by the handler while the voice was recognised (a replied-to image fetched meanwhile); read only now, inside the job's
     // error reporting.
@@ -15896,7 +15921,7 @@ const albumCollector = createMediaGroupCollector<AlbumItem>({
       // A user album is genuine user activity: the idle countdown restarts.
       notePersonActivity(key);
       try {
-        await arrivingInputs.track({ key, kind: 'album', messageId: items[0].messageId }, (arrival) =>
+        await arrivingInputs.track({ key, kind: 'album', messageId: items[0].messageId, isForShell: items[0].isForShell }, (arrival) =>
           deliverPromptByState(key, promptText, { source: 'album', requesterId, files }, undefined, messageContext, false, arrival));
       } catch (err) {
         // The files were downloaded already (each item before the flush): what failed is the album's prompt.
@@ -15912,11 +15937,12 @@ const arrivingInputs = createArrivingInputs<SessionKey>({ waitLimitMs: updateWai
 
 /**
  * @description Handle a message that is on its way to the agent ({@link arrivingInputs}). It leaves the list of its topic's line in the tick
- * it comes onto this one, so a stop of the bot finds it on one of them; told as lost already, it is not handled at all.
+ * it comes onto this one, so a stop of the bot finds it on one of them; told as lost already, it is not handled at all. Its words are for
+ * what the topic is now, a terminal's shell or an agent, unless `input` says it: what is typed with a command is for the command's agent.
  */
 async function trackArriving(ctx: Context, input: ArrivingInput<SessionKey>, handle: (arrival: ArrivingInputTicket) => Promise<void>): Promise<void> {
   if (!updateDispatcher.claim(ctx.update)) return;
-  await arrivingInputs.track(input, handle);
+  await arrivingInputs.track({ isForShell: checkIsTerminalTopic(input.key), ...input }, handle);
 }
 
 /** The most a stop waits for the lines of {@link tellInputsLostByStop}: Telegram may be out of reach, and the next bot tells the rest. */
@@ -16069,6 +16095,7 @@ async function handleAlbumFile(
 
   // The album is on its way from here, before a sleeping agent is woken for it: a stop of the bot meanwhile tells its topic (TGC-113).
   let stopExpectingFile = albumCollector.expectItem(groupKey);
+  const isForShell = checkIsTerminalTopic(key);
   try {
     // One gate for the whole album: a wake that fails for one item and works for the next would tell the person to send the album again
     // and hand the agent the rest of it (TGC-99). It says one thing: the notice of a failed wake, without the guidance after it.
@@ -16108,6 +16135,7 @@ async function handleAlbumFile(
       caption: meta.caption,
       messageContext,
       requesterId: getTopicRequesterId(ctx.from),
+      isForShell,
     });
   } finally {
     stopExpectingFile();
@@ -16992,6 +17020,8 @@ async function deliverActivePrompt(
   const { arrival } = options;
   // Its sender was told to send it again (the wake of a sleeping agent may outlast the bot's stop): it answers and cancels nothing now.
   if (arrival?.checkIsLost() === true) return 'noSession';
+  // Nor does one that was sent to the terminal the topic was.
+  if (refuseIfTopicSwitched(key, arrival)) return 'noSession';
   // A FORWARDED message is content, never control input: it answers no question and purges no context, whatever its words are.
   // A topic member's words are not the operator's either — but a bare option number of theirs DOES answer the agent's question
   // (members may answer questions, the one thing foreign words may do here), so the two answer routes below ask `isForwarded`
@@ -17148,6 +17178,8 @@ async function deliverPersonPromptInRequest(
   arrival?: ArrivingInputTicket,
 ): Promise<LatePromptOutcome> {
   if (arrival?.checkIsLost() === true) return 'noSession';
+  // Ahead of the request, which keeps the words on disk.
+  if (refuseIfTopicSwitched(key, arrival)) return 'noSession';
   const marked: { requestId: string | null } = { requestId: null };
   try {
     const opening = await openTopicRequest(key, text, intake, messageContext, (requestId) => {
@@ -17231,7 +17263,7 @@ function createPersonBufferedSettle(key: SessionKey, requestId: string | null, a
     if (outcome !== 'dropped') return;
     if (arrival?.checkIsLost() === true) return;
     arrival?.settle();
-    const isDroppedForEndingCommand = conversationEndings.checkIsEnding(keyToString(key));
+    const isDroppedForEndingCommand = conversationEndings.checkIsEnding(keyToString(key)) || checkHasTopicSwitched(key, arrival);
     void withThreadLocale(key, () => reportDroppedPersonPrompt(key, requestId, isDroppedForEndingCommand)).catch((e) =>
       console.error(`[startupPromptBuffer] ${keyToString(key)}: reporting a dropped message failed:`, e),
     );
@@ -17468,7 +17500,7 @@ function checkAdapterOutputsDeltas(key: SessionKey): boolean {
 
 function handleAgentOutput(key: SessionKey, output: string, meta?: OutboundHints): void {
   // What a terminal prints begins with the command that was typed: its length only.
-  const outputStart = getThreadAdapterNameRaw(key) === terminalAdapterName ? '' : `: ${output.slice(0, 100)}...`;
+  const outputStart = checkIsTerminalTopic(key) ? '' : `: ${output.slice(0, 100)}...`;
   console.log(`[Bot] output ${keyToString(key)} (${output.length})${outputStart}`);
   if (!output.trim()) return;
   traceAgentEmit('output', key, output);

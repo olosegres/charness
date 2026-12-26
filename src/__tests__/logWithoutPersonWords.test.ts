@@ -157,7 +157,7 @@ describe('the log keeps no words of a person (TGC-162)', () => {
   it('what a terminal prints begins with the command that was typed: only its length is logged; an agent\'s answer as before', () => {
     const lines: string[] = [];
     const scope = { console: { log: (line: string) => lines.push(line) }, keyToString, terminalAdapterName: 'terminal', getThreadAdapterNameRaw: () => 'terminal' };
-    const { handleAgentOutput } = createBotFunctions<'handleAgentOutput', [typeof key, string]>(['handleAgentOutput'], scope);
+    const { handleAgentOutput } = createBotFunctions<'checkIsTerminalTopic' | 'handleAgentOutput', [typeof key, string]>(['checkIsTerminalTopic', 'handleAgentOutput'], scope);
     handleAgentOutput(key, `$ mysql -p${typed}`);
     scope.getThreadAdapterNameRaw = () => 'claude-json-stream';
     handleAgentOutput(key, 'The fix is in.');

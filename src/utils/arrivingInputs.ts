@@ -19,6 +19,8 @@ export interface ArrivingInput<K> {
   kind: ArrivingInputKind;
   /** The person's message that brought it; an album's is its first item. */
   messageId: number;
+  /** Its words are for the shell of a terminal topic; absent or `false`: for an agent. Read as it comes: the topic may change hands on its way. */
+  isForShell?: boolean;
 }
 
 /** An input the stop cuts off, for the caller to tell. */
@@ -28,6 +30,8 @@ export interface LostInput<K> extends ArrivingInput<K> {
 }
 
 export interface ArrivingInputTicket {
+  /** {@link ArrivingInput.isForShell} */
+  readonly isForShell?: boolean;
   /** The bot stops and the person is told to send it again: nothing more is to be done for it. */
   checkIsLost(): boolean;
   /**
@@ -77,6 +81,7 @@ export function createArrivingInputs<K>({ waitLimitMs, getNowMs = Date.now }: Ar
     if (!isClosed) arriving.set(input, progress);
     try {
       return await handle({
+        isForShell: input.isForShell === true,
         checkIsLost,
         claimHandOver: () => {
           settle();

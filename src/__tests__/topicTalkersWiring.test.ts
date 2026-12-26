@@ -74,7 +74,7 @@ test('the talker branch refuses a slash text (a forward\'s is words), deletes a 
   assert.match(body, /deliverActivePrompt\(key, adapter, text, intake, sentAtMs, messageContext, \{ replyToMessageId: getTelegramReplyTargetId\(ctx\.message\), message: getPersonMessage\(ctx\.message\), arrival \}\)/);
   assert.match(body, /resumeSleepingSessionForPrompt\(key, arrival\)/);
   assert.match(body, /t\('access\.noAgentForTalkerNotice'\)/);
-  assert.match(getFunctionBody('refuseTalkerInTerminalTopic'), /getThreadAdapter\(key\)\.name !== 'terminal'[^]*t\('access\.terminalTopicRefusal'\)/);
+  assert.match(getFunctionBody('refuseTalkerInTerminalTopic'), /!checkIsTerminalTopic\(key\)[^]*t\('access\.terminalTopicRefusal'\)/);
 });
 
 test('a talker\'s voice note and file are refused in a raw shell, and with no agent they get one line, never the bind picker', () => {
