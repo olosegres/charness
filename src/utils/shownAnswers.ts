@@ -17,7 +17,11 @@
  * it before anything else. It leaves the file only as it lands: that bot may be killed before it could send it.
  * - Text read from a log is saved in ONE write with the place the log is read up to ({@link SavedShownAnswer.logTail}): the next bot tells
  *   the waiting text and reads on behind it. Saved apart, a kill between the two told a text twice or never.
- * - Any other is saved from the moment the bot goes away.
+ * - Any other is saved from the moment the bot goes away, and with it the texts of the history that wait ahead of it: told in their order.
+ *
+ * Only the conversation the topic is on ({@link ShownAnswersPorts.getConversationId}) is opened by the next bot, and only its history is
+ * read. Text that still waits when the topic is on another one — another backend, a fork, `/quit` — is text of no history, saved as such.
+ * That is looked up with every save and once more when the bot is gone, so no way out of a conversation has to be told here (TGC-148).
  *
  * A text it is left with is whole by itself: cut inside of a code block it begins with the block opened again, also when the block was
  * opened in a text that landed long before, and a block it ends inside of is closed.
@@ -113,6 +117,15 @@ export interface ShownAnswersPorts<K> {
   save: (key: K, saved: SavedShownAnswer) => void;
   /** The text the adapter gave out that is held back before it is queued (`answeredPhraseFilter.ts`), if any. */
   getHeldText: (key: K) => string | null;
+  /** The conversation on record for the topic whose history the next bot reads on in; `null`: it runs none that has such a history. */
+  getConversationId: (key: K) => string | null;
+}
+
+/** @description What a bot that is gone could not send of a topic. */
+export interface TextLeftToNextBot<K> {
+  key: K;
+  /** In characters. */
+  length: number;
 }
 
 export interface ShownAnswers<K> {
@@ -144,8 +157,14 @@ export interface ShownAnswers<K> {
   noteLogRead: (key: K, logTail: JsonStreamTailOffset) => void;
   /** The place the log is read on from, as saved with the texts that wait; `null` when none is known. */
   getLogTail: (key: K) => JsonStreamTailOffset | null;
+  /** The topic is on another conversation, or on none: what waits of the one before is saved as text, also for a bot that is killed. */
+  noteConversationChanged: (key: K) => void;
   /** The conversation is released: nothing of it is told after a restart. What is queued is still counted off as it lands. */
   forget: (key: K) => void;
+  /** {@link forget} for a person's `/new` or `/quit`: when the bot goes away already, what waits is not sent any more, and is kept. */
+  release: (key: K) => void;
+  /** Nothing is sent any more: saved a last time, by the conversation each topic is on now. What the next bot has to tell. */
+  noteGone: () => TextLeftToNextBot<K>[];
 }
 
 /** @description What an adapter asks and tells of it: where to go on after a restart, and what will never be shown. */
@@ -216,6 +235,11 @@ function getReachedPosition(queued: QueuedText): AgentTextPosition | null {
   return length > 0 ? { ...queued.position, length } : null;
 }
 
+/** Where the part of a queued text that has not landed begins in the history. */
+function getStartPosition(queued: QueuedText, end: AgentTextPosition): AgentTextPosition {
+  return { ...end, length: Math.max(0, end.length - (queued.text.length - queued.offset)) };
+}
+
 /** Move `queued` over up to `letterCount` letters; the letters left over. */
 function skipLetters(queued: CountedText, letterCount: number): number {
   let left = letterCount;
@@ -284,15 +308,15 @@ function getCodeBlockBehindOffset({ text, offset, codeBlockBefore }: QueuedText)
   return getCodeBlockState(text.slice(0, offset), codeBlockBefore);
 }
 
-/** The queued text that is in no history, as the messages it would have made, each whole by itself. */
-function getUnsentTexts(queue: readonly QueuedText[]): string[] {
+/** The queued texts `checkIsTold` picks, as the messages they would have made, each whole by itself. */
+function getUnsentTexts(queue: readonly QueuedText[], checkIsTold: (queued: QueuedText) => boolean): string[] {
   const messages: { text: string; codeBlockBefore: CodeBlockState }[] = [];
   let isPreviousUnsent = false;
   for (const queued of queue) {
-    const { text, offset, position, joint } = queued;
+    const { text, offset, joint } = queued;
     const messageGoingOn = isPreviousUnsent && joint !== null ? messages.at(-1) : undefined;
-    isPreviousUnsent = position === null;
-    if (position !== null) continue;
+    isPreviousUnsent = checkIsTold(queued);
+    if (!isPreviousUnsent) continue;
     if (messageGoingOn) messageGoingOn.text += `${joint}${text}`;
     else messages.push({ text: text.slice(offset), codeBlockBefore: getCodeBlockBehindOffset(queued) });
   }
@@ -318,13 +342,32 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
     return topic;
   }
 
+  /** What the next bot goes by: the texts it tells itself, and the place behind them in the history it reads on. */
+  function getWhatIsLeft(topic: TopicState<K>): Pick<SavedShownAnswer, 'mark' | 'unsentTexts'> {
+    const conversationId = ports.getConversationId(topic.key);
+    const checkIsInHistory = (position: AgentTextPosition | null | undefined): boolean => position?.sessionId === conversationId;
+    const waiting = topic.queued.filter(({ isReleased }) => !isReleased);
+    const checkIsToldByNobody = ({ text, position, isKept }: QueuedText): boolean =>
+      text !== '' && (position === null ? isGoingAway || isKept : !checkIsInHistory(position));
+    const savedCount = waiting.map(checkIsToldByNobody).lastIndexOf(true) + 1;
+    const saved = waiting.slice(0, savedCount);
+    const lastPosition = saved.filter(({ position }) => position !== null).at(-1)?.position;
+    const mark = lastPosition ? { position: lastPosition, message: null } : topic.mark;
+    const next = checkIsInHistory(mark?.position) ? undefined : waiting.slice(savedCount).find(({ position }) => checkIsInHistory(position));
+    return {
+      mark: next?.position ? { position: getStartPosition(next, next.position), message: null } : mark,
+      // Text of the history too, where it waits ahead of one that is not: told from there, it would come after it.
+      unsentTexts: getUnsentTexts(saved, (queued) => queued.position !== null || checkIsToldByNobody(queued)),
+    };
+  }
+
   function save(topic: TopicState<K>): void {
     // Half of them queued, half not: what is saved holds them all.
     if (topic.isTellingUnsentTexts) return;
-    const toKeep = topic.queued.filter(({ isKept, isReleased }) => !isReleased && (isGoingAway || isKept));
+    const { mark, unsentTexts } = getWhatIsLeft(topic);
     const next: SavedShownAnswer = {
-      mark: topic.mark,
-      unsentTexts: [...topic.unsentTexts, ...getUnsentTexts(toKeep)],
+      mark,
+      unsentTexts: [...topic.unsentTexts, ...unsentTexts],
       ...(topic.logTail ? { logTail: topic.logTail } : {}),
     };
     const serialised = JSON.stringify(next);
@@ -368,6 +411,13 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
     save(topic);
   }
 
+  function forget(key: K): void {
+    const topic = getTopic(key);
+    const queued = topic.queued.filter(({ text }) => text !== '').map((waiting) => ({ ...waiting, position: null, isKept: false, isReleased: true }));
+    Object.assign(topic, { mark: null, unsentTexts: [], logTail: undefined, heldLogTail: null, queued, codeBlock: outsideCodeBlocks, isCutOff: false });
+    save(topic);
+  }
+
   return {
     getMark: (key) => getTopic(key).mark,
     tellUnsentTexts: (key, tell) => {
@@ -396,6 +446,8 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
       const topic = getTopic(key);
       queue(topic, '', position, null);
       if (topic.queued.length === 1) noteLanded(key, countLandedText(''), null);
+      // The place a new conversation begins at does not wait for what the topic still gets of the old one.
+      else save(topic);
     },
     noteLanded,
     noteDropped: (key, text, isOver) => {
@@ -440,11 +492,16 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
       if (heldText === null) setLogTail(topic, logTail);
     },
     getLogTail: (key) => getTopic(key).logTail ?? null,
-    forget: (key) => {
-      const topic = getTopic(key);
-      const queued = topic.queued.filter(({ text }) => text !== '').map((waiting) => ({ ...waiting, position: null, isKept: false, isReleased: true }));
-      Object.assign(topic, { mark: null, unsentTexts: [], logTail: undefined, heldLogTail: null, queued, codeBlock: outsideCodeBlocks, isCutOff: false });
-      save(topic);
+    noteConversationChanged: (key) => save(getTopic(key)),
+    forget,
+    release: (key) => {
+      if (isGoingAway) save(getTopic(key));
+      else forget(key);
     },
+    noteGone: () => [...topics.values()].flatMap((topic) => {
+      save(topic);
+      const length = topic.queued.reduce((sum, { text, offset, isReleased }) => isReleased ? sum : sum + text.length - offset, 0);
+      return length === 0 ? [] : [{ key: topic.key, length }];
+    }),
   };
 }

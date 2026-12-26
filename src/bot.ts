@@ -2224,7 +2224,32 @@ const shownAnswers = createShownAnswers<SessionKey>({
   load: (key) => loadShownAnswer(key, shownAnswerVersions),
   save: (key, saved) => saveShownAnswer(key, saved, { ...shownAnswerVersions, lastRun: state.getLastRunVersion()?.version }),
   getHeldText: (key) => answeredPhraseFilter.getHeldText(key),
+  // What `reattachExistingSessions` opens again and reads on in.
+  getConversationId: (key) => {
+    const agent = state.getAgent(key);
+    return agent?.name === openCodeAdapterName ? agent.opencodeSessionId ?? null : null;
+  },
 });
+
+/**
+ * @description The last thing a bot that goes away does with the answers: what it could not send is saved as each topic stands now, and
+ * the log says once per topic that something of it is still to come. Never throws: the lock is released behind it.
+ */
+function leaveAnswersToNextBot(): void {
+  try {
+    for (const { key, length } of shownAnswers.noteGone()) {
+      const isTold = checkIsAnswerToldByNextBot(key);
+      console.warn(`[shutdown] ${keyToString(key)}: ${length} chars of an answer were not sent and are ${isTold ? 'left to the next bot' : 'dropped: the topic has no agent any more'}`);
+    }
+  } catch (error) {
+    console.error('[shutdown] what the topics still waited for could not be saved:', error instanceof Error ? error.message : error);
+  }
+}
+
+/** @description The topic's agent, or the conversation it is on, is another one now. */
+function noteConversationChanged(key: SessionKey): void {
+  if (checkIsTelegramKey(key)) shownAnswers.noteConversationChanged(key);
+}
 
 /**
  * @description Save how far the log of the conversation's Claude process is read. In a Telegram topic also with the words that still wait
@@ -2270,7 +2295,8 @@ function tellUnsentTexts(key: SessionKey): void {
 
 /**
  * @description Whether the next bot tells the topic the answer text that is to be sent now when this one does not ({@link tellUnsentTexts}, or
- * the adapter from the conversation's history): not after the conversation was released or the topic left its folder.
+ * the adapter from the conversation's history; the ledger saves what that history does not hold): not after the conversation was released
+ * or the topic left its folder.
  */
 function checkIsAnswerToldByNextBot(key: SessionKey): boolean {
   return shownAnswers.checkIsKept(key) && state.getBinding(key) !== undefined && state.getAgent(key)?.name !== undefined;
@@ -5663,7 +5689,8 @@ function getGroupOutputDrainDeps(key: SessionKey, q: OutputQueueState): GroupOut
       const isLeftToNextBot = shownAnswers.checkIsCutOff(key);
       const remainderSize = `${unsentRemainder.length} chars`;
       if (reason === 'refused') console.warn(`[send] ${keyToString(key)} output remainder (${remainderSize}) was refused by Telegram for good and was dropped`);
-      else console.warn(`[send] ${keyToString(key)} output remainder (${remainderSize}) could not be sent before a stop and ${isLeftToNextBot ? 'is left to the next bot' : 'was dropped'}`);
+      // One left to the next bot is in the line of `leaveAnswersToNextBot`, with all that waits behind it.
+      else if (!isLeftToNextBot) console.warn(`[send] ${keyToString(key)} output remainder (${remainderSize}) could not be sent before a stop and was dropped`);
       // Text that took the new-message mark and is dropped leaves the mark with the thread again.
       if (segment.startsNewMessage && !isLeftToNextBot) markNeedsNewMessage(key);
     },
@@ -6403,7 +6430,7 @@ async function releaseConversationIds(key: SessionKey): Promise<void> {
   await state.setWaitingForClaudeAccount(key, false);
   await state.clearAgentSessionIds(key);
   await openCodeForAllTopics.releaseOwedTopic(key);
-  if (checkIsTelegramKey(key)) shownAnswers.forget(key);
+  if (checkIsTelegramKey(key)) shownAnswers.release(key);
   clearThreadCompaction(key);
   // Stopping a session cancels what it asked; one that is not up has nobody else to do it, and its requests would stand in the way
   // of the next agent's questions.
@@ -6540,6 +6567,7 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
   // fields we kept.
   await state.removeAgent(key);
   await state.setAgent(key, next);
+  noteConversationChanged(key);
   // A topic General's OpenCode change still had to reach left OpenCode: it gets General's when it comes back.
   if (newName !== openCodeAdapterName) await openCodeForAllTopics.releaseOwedTopic(key);
   return switchCutOffWork;
@@ -6651,6 +6679,7 @@ function getPerTurnRefusal(key: SessionKey): { version: string } | null {
  */
 async function persistSessionStart(key: SessionKey, adapter: AgentAdapter): Promise<void> {
   await persistAdapterSessionIds(key, adapter, state);
+  noteConversationChanged(key);
   if (checkIsTelegramKey(key)) updatePinnedStatus(key).catch(() => {});
   // The session id is new or changed: the hook's and the plugin's flags for it (`/compact_self_review`) are due.
   syncThreadCompactSelfReviewFlags(key);
@@ -14081,6 +14110,7 @@ command(['quit', 'q'], async (_ctx, key) => {
     else adapter.stopSession(key);
     // Explicit quit releases the session for good — no auto-reattach later.
     await state.clearAgentSessionIds(key);
+    noteConversationChanged(key);
     await openCodeForAllTopics.releaseOwedTopic(key);
     return t('agent.stopped', { label: adapter.label });
   });
@@ -21786,7 +21816,7 @@ export async function startBot(): Promise<void> {
   registerShownAnswers({
     getPosition: (key) => checkIsTelegramKey(key) ? shownAnswers.getMark(key)?.position ?? null : null,
     passOver: (key, position) => { if (checkIsTelegramKey(key)) shownAnswers.notePassedOver(key, position); },
-    forget: (key) => { if (checkIsTelegramKey(key)) shownAnswers.forget(key); },
+    forget: (key) => { if (checkIsTelegramKey(key)) shownAnswers.release(key); },
   });
   registerSeenWatermarkWriter((key, watermark) => {
     void state.setSeenWatermark(key, watermark);
@@ -22154,7 +22184,11 @@ export async function startBot(): Promise<void> {
       // Without Telegram there is no polling to stop, and `bot.stop` throws when it never launched.
       bot: ENV.isTelegramServed ? bot : { stop: () => {} },
       state,
-      releaseLock: isLockKept ? keepLockAcrossRestart : releaseLock,
+      // Behind every other step, also when the watchdog cuts them short.
+      releaseLock: () => {
+        leaveAnswersToNextBot();
+        (isLockKept ? keepLockAcrossRestart : releaseLock)();
+      },
       exit,
       drainPendingUpdates: () => updateDispatcher.drainIdle(updateDrainTimeoutMs),
       noteLostInput: () => noteInputsLostByStop(),

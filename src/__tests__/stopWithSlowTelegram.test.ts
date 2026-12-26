@@ -20,7 +20,7 @@ import { __setGlobalPacerForTest, checkIsOutputStartOver, checkIsSendNotStartedE
 import type { SessionKey } from '../sessionKey';
 import { gracefulShutdown } from '../shutdown';
 import { createGroupOutputBacklog, drainGroupOutput, startFinalGroupOutputAttempt, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
-import { countLandedText, createShownAnswers, type AgentTextPosition, type SavedShownAnswer } from '../utils/shownAnswers';
+import { countLandedText, createShownAnswers, noteConversationFollowed, type AgentTextPosition, type SavedShownAnswer } from '../utils/shownAnswers';
 import { botSource, getFunctionBody } from './botSource';
 
 /** As in the bot: the output step of a stop, and the wait for the last sends at its end. */
@@ -32,6 +32,12 @@ const longestStopMs = 11_000;
 
 /** What the history of an OpenCode conversation tells; Claude's text has none and is saved itself. */
 type Backend = 'Claude' | 'OpenCode';
+/**
+ * How the topic leaves the conversation that said `texts` while they wait: `/new`; `/quit` of a running agent; a move to Claude, a terminal
+ * or — by the bot, after a limit — another backend; a fork or a blank restart of a stuck conversation. Only `/new` tells the ledger, and
+ * the test does no more: nothing may hang on a way out being announced.
+ */
+type WayOut = 'new' | 'quit' | 'otherBackend' | 'fork';
 type Chat = 'group' | 'private';
 
 interface StopCase {
@@ -42,8 +48,8 @@ interface StopCase {
   texts: readonly string[];
   /** Written by the agent this long after the stop began. */
   lateText?: { text: string; afterMs: number };
-  /** Said by a new conversation: the one that said `texts` was released (`/new`) while they waited. */
-  textOfNextConversation?: string;
+  /** The topic leaves the conversation, before the stop or this long after it began; what the agent says from then on, if anything. */
+  leaves?: { by: WayOut; afterMs?: number; nextText?: string };
 }
 
 let nextThreadId = 500;
@@ -53,19 +59,24 @@ async function flushPromises(): Promise<void> {
 }
 
 /** Stop a bot that has just begun to send `texts`: what the topic shows when the next bot has told the rest, and when the stop ended. */
-async function stopInTheMiddle({ backend, chat, confirmMs, texts, lateText, textOfNextConversation }: StopCase): Promise<{ shownByTheStop: string[]; shown: string[]; stopMs: number }> {
+async function stopInTheMiddle({ backend, chat, confirmMs, texts, lateText, leaves }: StopCase): Promise<{ shownByTheStop: string[]; shown: string[]; stopMs: number; left: string[] }> {
   __setGlobalPacerForTest(new GlobalSendPacer(globalSendIntervalMs));
   const key = makeTelegramKey(-1001111111111, nextThreadId += 1);
   const inTopic: string[] = [];
   let saved: SavedShownAnswer = { mark: null, unsentTexts: [] };
   let isProcessOver = false;
+  /** The conversation on record for the topic, which the next bot opens; `null`: none whose history tells anything. */
+  let conversationId = backend === 'OpenCode' ? 'ses_1' : null;
+  let left: string[] = [];
   const shownAnswers = createShownAnswers<SessionKey>({
     getKeyId: () => 'topic',
     load: () => saved,
     save: (_key, next) => { if (!isProcessOver) saved = next; },
     getHeldText: () => null,
+    getConversationId: () => conversationId,
   });
-  const history: string[] = [];
+  /** Prompts (no text) and answers, numbered through all conversations. */
+  const history: { sessionId: string; text: string }[] = [];
   const cursor: OutputMessageCursor = { lastMessageId: null, lastMessageText: null };
 
   const sendChunk = async (chunk: string): Promise<ThreadSendOutcome> => {
@@ -86,9 +97,13 @@ async function stopInTheMiddle({ backend, chat, confirmMs, texts, lateText, text
     }
   };
   const noteLanded = (landed: ReturnType<typeof countLandedText>): void => shownAnswers.noteLanded(key, landed, null);
+  const addToHistory = (text: string): AgentTextPosition | undefined => {
+    if (conversationId === null) return undefined;
+    history.push({ sessionId: conversationId, text });
+    return { sessionId: conversationId, messageId: 'msg_1', partId: history.length.toString(), length: text.length };
+  };
   const noteQueued = (text: string): void => {
-    history.push(text);
-    const position: AgentTextPosition | undefined = backend === 'Claude' ? undefined : { sessionId: 'ses_1', messageId: 'msg_1', partId: history.length.toString(), length: text.length };
+    const position = addToHistory(text);
     shownAnswers.closeMessage(key);
     shownAnswers.noteQueued(key, text, position);
   };
@@ -119,14 +134,20 @@ async function stopInTheMiddle({ backend, chat, confirmMs, texts, lateText, text
     addPendingOutput(backlog, { needsNewMessage: true }, { output: text, isContinuation: false, startsNewParagraph: false });
     drainGroupOutput(backlog, getNewestPendingSeq(backlog), drainDeps);
   };
+  const leaveConversation = ({ by, nextText }: { by: WayOut; nextText?: string }): void => {
+    if (by === 'new') shownAnswers.release(key);
+    if (backend === 'OpenCode') conversationId = by === 'new' || by === 'fork' ? 'ses_2' : null;
+    if (nextText === undefined) return;
+    const prompt = addToHistory('');
+    if (prompt) noteConversationFollowed({ getPosition: () => shownAnswers.getMark(key)?.position ?? null, passOver: shownAnswers.notePassedOver, forget: shownAnswers.forget }, key, prompt.sessionId, `prompt ${prompt.partId}`);
+    sendText(nextText);
+  };
   for (const text of texts) sendText(text);
-  if (textOfNextConversation !== undefined) {
-    shownAnswers.forget(key);
-    sendText(textOfNextConversation);
-  }
+  if (leaves && leaves.afterMs === undefined) leaveConversation(leaves);
 
   const startedAtMs = Date.now();
   let stopMs = 0;
+  if (leaves?.afterMs !== undefined) setTimeout(() => leaveConversation(leaves), leaves.afterMs);
   if (lateText) setTimeout(() => sendText(lateText.text), lateText.afterMs);
   const stopping = gracefulShutdown({
     signal: 'SIGTERM',
@@ -143,7 +164,7 @@ async function stopInTheMiddle({ backend, chat, confirmMs, texts, lateText, text
       await Promise.race([flushWork, new Promise((resolve) => setTimeout(resolve, outputStepMs))]);
     },
     waitForLastSends: async () => { await drainPendingSends(lastSendsWaitMs); },
-    releaseLock: () => {},
+    releaseLock: () => { left = shownAnswers.noteGone().map(({ length }) => `${length} characters`); },
     exit: () => {
       isProcessOver = true;
       stopMs = Date.now() - startedAtMs;
@@ -158,12 +179,19 @@ async function stopInTheMiddle({ backend, chat, confirmMs, texts, lateText, text
   assert.ok(isProcessOver, 'the stop is over in time');
   await stopping;
   const shownByTheStop = [...inTopic];
-  const reachedPart = Number(saved.mark?.position.partId ?? 0);
-  const toldByTheNextBot = backend === 'Claude' ? saved.unsentTexts : history.slice(reachedPart);
+  const toldByTheNextBot = [...saved.unsentTexts, ...readHistoryAsTheNextBot(history, conversationId, saved.mark?.position ?? null)];
   // Leave nothing behind for the next case: the send queues are the process's.
   mock.timers.tick(60_000);
   for (let turn = 0; turn < texts.length; turn += 1) await flushPromises();
-  return { shownByTheStop, shown: [...shownByTheStop, ...toldByTheNextBot], stopMs };
+  return { shownByTheStop, shown: [...shownByTheStop, ...toldByTheNextBot], stopMs, left };
+}
+
+/** What a restarted bot tells from the history: of the conversation it opens, behind the saved place — nothing without a place in that very one. */
+function readHistoryAsTheNextBot(history: readonly { sessionId: string; text: string }[], conversationId: string | null, position: AgentTextPosition | null): string[] {
+  if (position === null || position.sessionId !== conversationId) return [];
+  const reached = position.partId === null ? Number(position.messageId.replace('prompt ', '')) : Number(position.partId);
+  const rest = position.partId === null ? '' : history[reached - 1].text.slice(position.length);
+  return [rest, ...history.slice(reached).filter(({ sessionId }) => sessionId === conversationId).map(({ text }) => text)].filter((text) => text !== '');
 }
 
 const pieces = Array.from({ length: 8 }, (_piece, index) => `Piece ${index + 1} of the answer.`);
@@ -210,11 +238,38 @@ describe('a stop while Telegram confirms messages late', () => {
     assert.ok(stopMs < 2000, `${stopMs} ms`);
   });
 
-  it('what a released conversation still had to say is kept for no bot: it goes out as long as the stop lasts, and what follows it is told once', async () => {
+  for (const backend of ['Claude', 'OpenCode'] as const) {
+    it(`${backend}, /new: what the old conversation still had to say is kept for no bot and goes out as long as the stop lasts; the new answer is told once`, async () => {
+      for (const chat of ['group', 'private'] as const) {
+        const { shownByTheStop, shown } = await stopInTheMiddle({ backend, chat, confirmMs: [3000], texts: ['Old one.', 'Old two.', 'Old three.'], leaves: { by: 'new', nextText: 'New.' } });
+        assert.deepEqual(shownByTheStop, ['Old one.', 'Old two.', 'Old three.'], chat);
+        assert.deepEqual(shown, ['Old one.', 'Old two.', 'Old three.', 'New.'], chat);
+      }
+    });
+
+    for (const [by, what] of [['otherBackend', 'the topic moves to another backend'], ['quit', '/quit of the running agent'], ['fork', 'a stuck conversation goes on in a fork']] as const) {
+      it(`${backend}, ${what} while text waits: all of it is shown, before the stop or after the start, and once`, async () => {
+        for (const chat of ['group', 'private'] as const) {
+          for (const nextText of by === 'quit' ? [undefined] : [undefined, 'Next.']) {
+            for (const afterMs of [undefined, 500, 2500, 6500]) {
+              const { shownByTheStop, shown } = await stopInTheMiddle({ backend, chat, confirmMs: [1900, 5000], texts: ['A.', 'B.', 'C.'], leaves: { by, afterMs, nextText } });
+              const when = `${chat} chat, ${afterMs === undefined ? 'before the stop' : `${afterMs} ms into it`}, ${nextText ?? 'nothing said after it'}`;
+              assert.deepEqual(shown, ['A.', 'B.', 'C.', ...(nextText === undefined ? [] : [nextText])], when);
+              assert.ok(shownByTheStop.length < shown.length, `something was left: ${when}`);
+            }
+          }
+        }
+      });
+    }
+  }
+
+  it('the stop says once per topic that something is left to the next bot, and nothing when all of it was sent', async () => {
     for (const chat of ['group', 'private'] as const) {
-      const { shownByTheStop, shown } = await stopInTheMiddle({ backend: 'Claude', chat, confirmMs: [3000], texts: ['Old one.', 'Old two.', 'Old three.'], textOfNextConversation: 'New.' });
-      assert.deepEqual(shownByTheStop, ['Old one.', 'Old two.', 'Old three.'], chat);
-      assert.deepEqual(shown, ['Old one.', 'Old two.', 'Old three.', 'New.'], chat);
+      const cut = await stopInTheMiddle({ backend: 'OpenCode', chat, confirmMs: [3000], texts: ['First.', 'Second.', 'Third.'] });
+      assert.deepEqual(cut.shownByTheStop, ['First.'], chat);
+      assert.deepEqual(cut.left, [`${'Second.Third.'.length} characters`], chat);
+      const whole = await stopInTheMiddle({ backend: 'OpenCode', chat, confirmMs: [100], texts: ['First.', 'Second.'] });
+      assert.deepEqual(whole.left, [], chat);
     }
   });
 
@@ -242,6 +297,20 @@ describe('the bot\'s half', () => {
     for (const name of ['sendOutputImmediate', 'sendAgentChunks']) {
       assert.match(getFunctionBody(name), /const checkIsToldByNextBot = \(\): boolean => checkIsAnswerToldByNextBot\(key\);/, name);
     }
+  });
+
+  it('what is left goes by the conversation the next bot opens, looked up at the save, and is saved a last time behind every other step', () => {
+    assert.match(botSource, /getConversationId: \(key\) => \{\n\s*const agent = state\.getAgent\(key\);\n\s*return agent\?\.name === openCodeAdapterName \? agent\.opencodeSessionId \?\? null : null;/);
+    assert.match(getFunctionBody('reattachExistingSessions'), /if \(!agent \|\| agent\.name !== 'opencode' \|\| !agent\.opencodeSessionId\) return \[\];[^]*resumeSession\(key, workDir, sessionId, \{ isBotRestart: true \}\)/);
+    assert.match(botSource, /releaseLock: \(\) => \{\n\s*leaveAnswersToNextBot\(\);\n\s*\(isLockKept \? keepLockAcrossRestart : releaseLock\)\(\);/);
+    assert.match(getFunctionBody('leaveAnswersToNextBot'), /^[^]*try \{\n\s*for \(const \{ key, length \} of shownAnswers\.noteGone\(\)\) \{[^]*console\.warn\(/);
+  });
+
+  it('a bot that is killed: the text is saved as soon as the topic is on another conversation', () => {
+    assert.match(getFunctionBody('switchThreadAdapter'), /await state\.setAgent\(key, next\);\n\s*noteConversationChanged\(key\);/);
+    assert.match(getFunctionBody('persistSessionStart'), /await persistAdapterSessionIds\(key, adapter, state\);\n\s*noteConversationChanged\(key\);/, 'a start, a fork');
+    assert.match(botSource, /await state\.clearAgentSessionIds\(key\);\n\s*noteConversationChanged\(key\);[^]{0,120}return t\('agent\.stopped'/, '/quit of a running OpenCode');
+    assert.match(getFunctionBody('releaseConversationIds'), /await state\.clearAgentSessionIds\(key\);[^]*shownAnswers\.release\(key\);/, '/new, /quitall, leaving the folder');
   });
 
   it('a message that was not begun is no failure of Telegram: it may go later, and is not tried as plain text', () => {

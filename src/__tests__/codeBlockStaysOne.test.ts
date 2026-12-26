@@ -89,6 +89,7 @@ describe('a code block of an answer stays one block', () => {
       load: () => topic.saved,
       save: (_key, next) => { if (isAlive) topic.saved = next; },
       getHeldText: () => null,
+      getConversationId: () => 'ses_1',
     });
     const markNeedsNewMessage = (): void => {
       msgState.needsNewMessage = true;

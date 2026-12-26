@@ -92,6 +92,7 @@ describe('a bot killed at any moment of a Claude answer', () => {
         checkKilledNow();
       },
       getHeldText: (ofKey) => filter.getHeldText(ofKey),
+      getConversationId: () => null,
     });
     const filter = createAnsweredPhraseFilter<SessionKey>({
       getKeyId: keyToString,

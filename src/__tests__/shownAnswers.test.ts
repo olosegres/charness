@@ -31,8 +31,10 @@ function getPosition(length: number, partId = 'prt_1', messageId = 'msg_1'): Age
 
 function createLedger(mark: ShownAnswerMark | null = null, unsentTexts: string[] = []) {
   const saves: SavedShownAnswer[] = [];
-  const shown = createShownAnswers<string>({ getKeyId: (key) => key, load: () => ({ mark, unsentTexts }), save: (_key, saved) => saves.push(saved), getHeldText: () => null });
-  return { shown, saves };
+  /** The one on record for the topic: the next bot reads its history. */
+  const conversation: { id: string | null } = { id: 'ses_1' };
+  const shown = createShownAnswers<string>({ getKeyId: (key) => key, load: () => ({ mark, unsentTexts }), save: (_key, saved) => saves.push(saved), getHeldText: () => null, getConversationId: () => conversation.id });
+  return { shown, saves, conversation };
 }
 
 /** A topic's backlog that takes each of `texts` as a message of its own, told to the ledger as the bot does. */
@@ -274,6 +276,86 @@ describe('what is shown of an answer', () => {
     assert.ok(saves.every(({ unsentTexts }) => unsentTexts.length === 0));
     shown.noteLanded(topic, countLandedText('New'), null);
     assert.deepEqual(shown.getMark(topic)?.position, getPosition(3, 'prt_new'));
+  });
+
+  it('the topic is on another conversation: what waits of the old one is saved as text at once, for a bot that is killed too, and the place moves behind it', () => {
+    const { shown, saves, conversation } = createLedger();
+    shown.noteQueued(topic, 'One two', getPosition(7));
+    shown.noteLanded(topic, countLandedText('One'), { id: 7, text: 'One' });
+    shown.closeMessage(topic);
+    shown.noteQueued(topic, 'three', getPosition(5, 'prt_2'));
+    assert.deepEqual(saves.at(-1)?.unsentTexts, [], 'its history tells them');
+    conversation.id = null;
+    shown.noteConversationChanged(topic);
+    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(5, 'prt_2'), message: null }, unsentTexts: [' two', 'three'] });
+    conversation.id = 'ses_1';
+    shown.noteConversationChanged(topic);
+    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(3), message: null }, unsentTexts: [] }, 'back on it, the history tells them again');
+    conversation.id = null;
+    shown.noteLanded(topic, countLandedText('two'), null);
+    shown.noteLanded(topic, countLandedText('three'), null);
+    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(5, 'prt_2'), message: null }, unsentTexts: [] });
+  });
+
+  it('the place a new conversation begins at is saved at once, whatever of the old one still waits', () => {
+    for (const isReleased of [true, false]) {
+      const { shown, saves, conversation } = createLedger({ position: getPosition(3, 'prt_0'), message: null });
+      shown.noteQueued(topic, 'Old', getPosition(3));
+      if (isReleased) shown.release(topic);
+      conversation.id = 'ses_2';
+      const prompt: AgentTextPosition = { sessionId: 'ses_2', messageId: 'msg_2', partId: null, length: 0 };
+      const expected: SavedShownAnswer = { mark: { position: prompt, message: null }, unsentTexts: isReleased ? [] : ['Old'] };
+      shown.notePassedOver(topic, prompt);
+      assert.deepEqual(saves.at(-1), expected);
+      shown.closeMessage(topic);
+      shown.noteQueued(topic, 'New', { sessionId: 'ses_2', messageId: 'msg_3', partId: 'prt_3', length: 3 });
+      shown.noteGoingAway();
+      assert.deepEqual(saves.at(-1), expected, 'the history tells the rest');
+    }
+  });
+
+  it('text of the conversation that came with no prompt before it: the place saved is where it begins', () => {
+    const { shown, saves } = createLedger();
+    shown.release(topic);
+    shown.noteQueued(topic, 'words', getPosition(25));
+    shown.noteGoingAway();
+    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(20), message: null }, unsentTexts: [] });
+  });
+
+  it('a line of no history behind texts of one: the next bot tells them in their order, and the history only what follows', () => {
+    const { shown, saves } = createLedger();
+    shown.noteQueued(topic, 'First.', getPosition(6));
+    shown.closeMessage(topic);
+    shown.noteQueued(topic, 'API error', undefined);
+    shown.closeMessage(topic);
+    shown.noteQueued(topic, 'Second.', getPosition(7, 'prt_2'));
+    shown.noteGoingAway();
+    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(6), message: null }, unsentTexts: ['First.', 'API error'] });
+  });
+
+  it('released while the bot goes away: what waits is not sent any more, so it is kept', () => {
+    const { shown, saves, conversation } = createLedger();
+    shown.noteQueued(topic, 'Old', getPosition(3));
+    shown.noteGoingAway();
+    shown.noteDropped(topic, 'Old', false);
+    conversation.id = null;
+    shown.release(topic);
+    assert.deepEqual(saves.at(-1)?.unsentTexts, ['Old']);
+    assert.equal(shown.checkIsCutOff(topic), true, 'nothing goes out ahead of it');
+  });
+
+  it('a bot that is gone says of which topics something is left, and saves it as the conversation is then', () => {
+    const { shown, saves, conversation } = createLedger();
+    shown.noteQueued('sent', 'Sent', undefined);
+    shown.noteQueued('released', 'Released', undefined);
+    shown.release('released');
+    shown.noteQueued(topic, 'One two', getPosition(7));
+    shown.noteGoingAway();
+    shown.noteLanded('sent', countLandedText('Sent'), null);
+    shown.noteLanded(topic, countLandedText('One'), null);
+    conversation.id = null;
+    assert.deepEqual(shown.noteGone(), [{ key: topic, length: ' two'.length }]);
+    assert.deepEqual(saves.at(-1)?.unsentTexts, [' two']);
   });
 
   it('a miscount ends once everything queued has settled', () => {
