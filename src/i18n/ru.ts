@@ -1075,7 +1075,7 @@ export const ruDict: Record<string, string> = {
   'sleep.jobLabel': '{schedule} · {name}',
   'sleep.checkLabel': 'проверка · {name}',
   'sleep.resultInsideText': 'Остановлено внутри агента: {list}.',
-  'sleep.resultInsideTasksText': 'фоновые задачи: {count}',
+  'sleep.resultInsideTasksText': 'фоновые задачи: {list}',
   'sleep.resultInsideJobsText': 'его собственные задания по расписанию: {count}',
   'sleep.workersStoppedHeaderText': 'Остановлены воркеры:',
   'sleep.workersUnstoppedHeaderText': '⚠️ Не остановились воркеры (об их завершении напишу здесь):',

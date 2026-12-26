@@ -21,7 +21,7 @@ const questionTitle = '💤 Put this topic to sleep now?';
 const turnLine = 'The agent is working now: its turn will be interrupted.';
 const armedAt = new Date(Date.now() - 5 * 60_000).toISOString();
 
-const outcome: SleepOutcome = { removedJobs: [], keptJobs: [], stoppedWorkers: [], unstoppedWorkers: [], quietWorkerCount: 0, reminderCount: 0, lostWork: null, isLimitWaitCancelled: false, failure: null, isMessageWaiting: false };
+const outcome: SleepOutcome = { removedJobs: [], keptJobs: [], stoppedWorkers: [], unstoppedWorkers: [], quietWorkerCount: 0, reminderCount: 0, lostWork: null, stoppedTasks: [], isLimitWaitCancelled: false, failure: null, isMessageWaiting: false };
 const watch: ScheduleRecord = {
   id: 'watch-1', threadKey: '-1001111111111:111', name: 'watch builder', spec: { kind: 'cron', cronExpr: '*/5 * * * *' }, prompt: 'p', createdBy: 'agent',
   createdAt: armedAt, updatedAt: armedAt, nextRunAt: null, deliveryKind: 'check', checkCommand: 'kill -0 4242',

@@ -1072,7 +1072,7 @@ export const hiDict: Record<string, string> = {
   'sleep.jobLabel': '{schedule} · {name}',
   'sleep.checkLabel': 'जाँच · {name}',
   'sleep.resultInsideText': 'एजेंट के अंदर रोका गया: {list}।',
-  'sleep.resultInsideTasksText': 'बैकग्राउंड कार्य: {count}',
+  'sleep.resultInsideTasksText': 'बैकग्राउंड कार्य: {list}',
   'sleep.resultInsideJobsText': 'उसके अपने निर्धारित जॉब: {count}',
   'sleep.workersStoppedHeaderText': 'रोके गए वर्कर:',
   'sleep.workersUnstoppedHeaderText': '⚠️ जो वर्कर नहीं रुके (उनका अंत यहाँ बताया जाएगा):',

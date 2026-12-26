@@ -1077,7 +1077,7 @@ export const ukDict: Record<string, string> = {
   'sleep.jobLabel': '{schedule} · {name}',
   'sleep.checkLabel': 'перевірка · {name}',
   'sleep.resultInsideText': 'Зупинено всередині агента: {list}.',
-  'sleep.resultInsideTasksText': 'фонові задачі: {count}',
+  'sleep.resultInsideTasksText': 'фонові задачі: {list}',
   'sleep.resultInsideJobsText': 'його власні завдання за розкладом: {count}',
   'sleep.workersStoppedHeaderText': 'Зупинено воркерів:',
   'sleep.workersUnstoppedHeaderText': '⚠️ Не зупинилися воркери (про їх завершення напишу тут):',

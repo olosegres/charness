@@ -1072,7 +1072,7 @@ export const esDict: Record<string, string> = {
   'sleep.jobLabel': '{schedule} · {name}',
   'sleep.checkLabel': 'comprobación · {name}',
   'sleep.resultInsideText': 'Detenido dentro del agente: {list}.',
-  'sleep.resultInsideTasksText': 'tareas en segundo plano: {count}',
+  'sleep.resultInsideTasksText': 'tareas en segundo plano: {list}',
   'sleep.resultInsideJobsText': 'sus propias tareas programadas: {count}',
   'sleep.workersStoppedHeaderText': 'Workers detenidos:',
   'sleep.workersUnstoppedHeaderText': '⚠️ Workers que no se detuvieron (su final se anotará aquí):',

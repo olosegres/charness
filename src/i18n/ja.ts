@@ -1072,7 +1072,7 @@ export const jaDict: Record<string, string> = {
   'sleep.jobLabel': '{schedule} · {name}',
   'sleep.checkLabel': 'チェック · {name}',
   'sleep.resultInsideText': 'エージェント内で停止：{list}。',
-  'sleep.resultInsideTasksText': 'バックグラウンドタスク：{count}',
+  'sleep.resultInsideTasksText': 'バックグラウンドタスク：{list}',
   'sleep.resultInsideJobsText': '自身のスケジュール済みジョブ：{count}',
   'sleep.workersStoppedHeaderText': '停止したワーカー：',
   'sleep.workersUnstoppedHeaderText': '⚠️ 停止しなかったワーカー（終了したらここに書きます）：',

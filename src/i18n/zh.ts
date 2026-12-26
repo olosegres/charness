@@ -1072,7 +1072,7 @@ export const zhDict: Record<string, string> = {
   'sleep.jobLabel': '{schedule} · {name}',
   'sleep.checkLabel': '检查 · {name}',
   'sleep.resultInsideText': '已在代理内部停止：{list}。',
-  'sleep.resultInsideTasksText': '后台任务：{count}',
+  'sleep.resultInsideTasksText': '后台任务：{list}',
   'sleep.resultInsideJobsText': '它自己的计划任务：{count}',
   'sleep.workersStoppedHeaderText': '已停止的工作进程：',
   'sleep.workersUnstoppedHeaderText': '⚠️ 未停止的工作进程（它们结束时会在这里说明）：',

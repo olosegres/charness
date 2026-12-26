@@ -1072,7 +1072,7 @@ export const kaDict: Record<string, string> = {
   'sleep.jobLabel': '{schedule} · {name}',
   'sleep.checkLabel': 'შემოწმება · {name}',
   'sleep.resultInsideText': 'აგენტის შიგნით გაჩერდა: {list}.',
-  'sleep.resultInsideTasksText': 'ფონური დავალებები: {count}',
+  'sleep.resultInsideTasksText': 'ფონური დავალებები: {list}',
   'sleep.resultInsideJobsText': 'მისი საკუთარი დაგეგმილი სამუშაოები: {count}',
   'sleep.workersStoppedHeaderText': 'გაჩერებული ვორკერები:',
   'sleep.workersUnstoppedHeaderText': '⚠️ ვორკერები, რომლებიც არ გაჩერდნენ (მათ დასრულებას აქ აღვნიშნავ):',

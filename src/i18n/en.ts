@@ -1083,7 +1083,7 @@ export const enDict: Record<string, string> = {
   'sleep.jobLabel': '{schedule} · {name}',
   'sleep.checkLabel': 'check · {name}',
   'sleep.resultInsideText': 'Stopped inside the agent: {list}.',
-  'sleep.resultInsideTasksText': 'background tasks: {count}',
+  'sleep.resultInsideTasksText': 'background tasks: {list}',
   'sleep.resultInsideJobsText': 'its own scheduled jobs: {count}',
   'sleep.workersStoppedHeaderText': 'Workers stopped:',
   'sleep.workersUnstoppedHeaderText': '⚠️ Workers that did not stop (their end will be noted here):',

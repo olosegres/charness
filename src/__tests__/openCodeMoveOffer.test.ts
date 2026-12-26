@@ -10,7 +10,8 @@
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOpenCodeMoveOffer } from '../connectors/telegram/commands/openCodeMoveOffer';
-import { formatOpenCodeMoveWait, formatRunningWork } from '../utils/openCodeMoveWait';
+import { formatOpenCodeMoveWait } from '../utils/openCodeMoveWait';
+import { formatRunningWork } from '../utils/runningWorkText';
 import type { OpenCodeSwitchNowResult } from '../utils/openCodePendingMoves';
 import { runWithLocale } from '../i18n';
 import { createCommandHarness, type CommandHarness } from './commandModuleHarness';

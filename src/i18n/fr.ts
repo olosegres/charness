@@ -1072,7 +1072,7 @@ export const frDict: Record<string, string> = {
   'sleep.jobLabel': '{schedule} · {name}',
   'sleep.checkLabel': 'vérification · {name}',
   'sleep.resultInsideText': 'Arrêté dans l’agent : {list}.',
-  'sleep.resultInsideTasksText': 'tâches de fond : {count}',
+  'sleep.resultInsideTasksText': 'tâches de fond : {list}',
   'sleep.resultInsideJobsText': 'ses propres tâches planifiées : {count}',
   'sleep.workersStoppedHeaderText': 'Workers arrêtés :',
   'sleep.workersUnstoppedHeaderText': '⚠️ Workers qui ne se sont pas arrêtés (leur fin sera notée ici) :',

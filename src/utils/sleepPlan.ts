@@ -23,8 +23,10 @@ import { getCheckShownName, getCheckStatusElapsedText } from '../scheduler/check
 import type { ScheduleRecord } from '../scheduler/types';
 import { readWorkerCommand } from '../accountLoad/workerProcesses';
 import { checkIsWorkerWatch, checkIsWorkerWatchRunning, getWorkerWatchPids, getWorkerWatchRunDir } from '../scheduler/workerWatch';
+import type { ClaudeBackgroundTask } from './claudeStreamJson';
 import { formatLocalDateAndClock } from './localClock';
 import { describeLostWorkForAgent, type LostWork } from './lostWork';
+import { formatRunningWork } from './runningWorkText';
 
 /**
  * @name WorkerProcess
@@ -313,7 +315,8 @@ export function getSleepJob(record: ScheduleRecord, nowMs: number): SleepJob {
 /**
  * @name SleepOutcome
  * @description What a sleep did, for the result the topic shows. `lostWork` is what the agent's process held when it was stopped
- * (its background tasks and own scheduled jobs).
+ * (its background tasks and own scheduled jobs) and the agent is told of; `stoppedTasks` are all the tasks the stop ended, which the
+ * topic is told.
  */
 export interface SleepOutcome {
   removedJobs: SleepJob[];
@@ -325,6 +328,7 @@ export interface SleepOutcome {
   quietWorkerCount: number;
   reminderCount: number;
   lostWork: LostWork | null;
+  stoppedTasks: ClaudeBackgroundTask[];
   isLimitWaitCancelled: boolean;
   /**
    * Why the sleep stopped short (a step after the first sweep threw: the interrupt, the compaction, the stop), `null` when it went
@@ -333,6 +337,12 @@ export interface SleepOutcome {
   failure: string | null;
   /** A prompt came while the sleep ran (a kept job's fire, a message from outside the topic's queue): it was held, and wakes the agent now. */
   isMessageWaiting: boolean;
+}
+
+/** @description The tasks a stop ended: those that ran right before it, and those the ended process says it took with it. */
+export function getStoppedTasks(running: readonly ClaudeBackgroundTask[], lostWork: LostWork | null): ClaudeBackgroundTask[] {
+  const tasks = [...running, ...(lostWork?.backgroundTasks ?? [])];
+  return tasks.filter((task, index) => tasks.findIndex(({ taskId }) => taskId === task.taskId) === index);
 }
 
 /** @description How a worker is named in the result: its name, run directory and folder. */
@@ -368,11 +378,12 @@ export function buildSleepResultText(outcome: SleepOutcome): string {
 function buildSleepResultDetailLines(outcome: SleepOutcome): string[] {
   const lines: string[] = [];
   lines.push(...formatSleepList(t('sleep.removedHeaderText'), outcome.removedJobs.map(formatJobForTopic)));
+  const stoppedTasks = formatRunningWork(outcome.stoppedTasks);
   const insideParts = [
-    outcome.lostWork && outcome.lostWork.backgroundTasks.length > 0 ? t('sleep.resultInsideTasksText', { count: outcome.lostWork.backgroundTasks.length }) : null,
+    stoppedTasks === null ? null : t('sleep.resultInsideTasksText', { list: stoppedTasks }),
     outcome.lostWork && outcome.lostWork.scheduledJobCount > 0 ? t('sleep.resultInsideJobsText', { count: outcome.lostWork.scheduledJobCount }) : null,
   ].filter((part): part is string => part !== null);
-  if (insideParts.length > 0) lines.push(t('sleep.resultInsideText', { list: insideParts.join(', ') }));
+  if (insideParts.length > 0) lines.push(t('sleep.resultInsideText', { list: insideParts.join('; ') }));
   lines.push(...formatSleepList(t('sleep.workersStoppedHeaderText'), outcome.stoppedWorkers.map(formatWorkerForTopic)));
   lines.push(...formatSleepList(t('sleep.workersUnstoppedHeaderText'), outcome.unstoppedWorkers.map(formatWorkerForTopic)));
   if (outcome.quietWorkerCount > 0) lines.push(t('sleep.resultWorkersQuietText', { count: outcome.quietWorkerCount }));

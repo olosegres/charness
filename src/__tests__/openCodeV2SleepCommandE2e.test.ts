@@ -3,7 +3,8 @@
  * (`openCodeE2e/openCodeV2FlowKit.ts`); the OpenCode 1 run is `sleepCommandOpenCodeE2e.test.ts`. One flow, in order:
  *
  *   boot → a conversation that answered one turn
- *   → `/sleep`: it sleeps at once — the server is asked to interrupt it, `/status` says it sleeps
+ *   → `/sleep` while a command the agent started runs on: it sleeps at once — the command is ended and named, the server is asked to
+ *     interrupt the conversation, `/status` says it sleeps
  *   → the next message resumes the SAME conversation and its prompt carries the sleep's note
  *   → asleep again, `/opencode <text>` resumes it too and the text reaches it once
  *   → while that turn runs, `/opencode <text>` sends its text into the same conversation, where it waits unread
@@ -89,12 +90,19 @@ describe('/sleep on OpenCode 2 end to end: built charness, fake Bot API, fake Op
     await answer('msg_a1', 'The parser is written.');
   });
 
-  it('/sleep: it sleeps at once, the server is asked to stop it, and /status says it sleeps', async () => {
+  it('/sleep while a command runs on: it sleeps at once and names the command it ended, the server is asked to stop it, and /status says it sleeps', async () => {
+    const job = { id: 'job_dev', sessionID: sessionId, kind: 'shell', status: 'running', command: 'npm run dev' } as const;
+    flow.fake.jobs.push({ ...job });
+    flow.fake.emit('experimental.job.updated', { info: { ...job, time: { started: Date.now() } } });
     const interruptsBefore = flow.countInterrupts(sessionId);
-    const result = await topic.sendAndAwaitReply('/sleep', asleepTitle);
-    assert.equal(result.text, asleepTitle);
-    assert.equal(result.reply_markup, undefined, 'no question: nothing ran');
-    assert.equal(flow.countInterrupts(sessionId), interruptsBefore + 1);
+    const asleep = topic.sendAndAwaitReply('/sleep', asleepTitle);
+    // The report of the ended command starts a turn, which the server is asked to stop.
+    await flow.waitFor('the interrupt', () => flow.fake.jobs.length === 0 && flow.countInterrupts(sessionId) > interruptsBefore);
+    flow.fake.activeSessionIds.delete(sessionId);
+    const result = await asleep;
+    assert.equal(result.text, `${asleepTitle}\nStopped inside the agent: background tasks: «npm run dev».`);
+    assert.deepEqual(flow.fake.jobs.filter((entry) => entry.status === 'running'), []);
+    assert.equal(result.reply_markup, undefined, 'no question: no turn ran');
     const report = await topic.sendAndAwaitReply('/status', '📊 Status');
     assert.match(report.text, /^💤 .+ · sleeping, resumes on the next message$/m);
   });

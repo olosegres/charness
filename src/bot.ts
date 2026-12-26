@@ -492,7 +492,7 @@ import { RunLedger } from './scheduler/runLedger';
 import { removeScheduleCompletely, type ScheduleRemovalPorts } from './scheduler/scheduleRemoval';
 import { createScheduleDelivery, ScheduledRunTargetClosedError, unboundDeliveryError, type ScheduleDeliveryDeps } from './scheduler/delivery';
 import { readWorkerProcesses, stopWorkerProcess } from './scheduler/workerStop';
-import { buildSleepNote, getSleepJob, getSleepNoteWorker, getSleepSchedulePlan, getSleepWorker, getSleepWorkerPids, mergeSleepNotes, type SleepAttempt, type SleepNoteRecord, type SleepSchedulePlan, type SleepOutcome, type SleepJob, type SleepTopicAgent, type SleepTopicReading, type SleepWorker } from './utils/sleepPlan';
+import { buildSleepNote, getSleepJob, getSleepNoteWorker, getSleepSchedulePlan, getSleepWorker, getSleepWorkerPids, getStoppedTasks, mergeSleepNotes, type SleepAttempt, type SleepNoteRecord, type SleepSchedulePlan, type SleepOutcome, type SleepJob, type SleepTopicAgent, type SleepTopicReading, type SleepWorker } from './utils/sleepPlan';
 import { createSleep } from './connectors/telegram/commands/sleep';
 import type { RiddenRequest } from './scheduler/scheduledRunTarget';
 import { runCheckCommand } from './scheduler/checkRun';
@@ -573,7 +573,8 @@ import {
   parseOAuthCallbackFromReply,
 } from './utils/openCodeAuthLogin';
 import { createAgentLogin, formatOpenCodeAccountTitle, type ClaudeLoginProfile, type OpenCodeAccountTitle } from './agentLogin/agentLogin';
-import { formatOpenCodeMoveWait, formatRunningWork } from './utils/openCodeMoveWait';
+import { formatOpenCodeMoveWait } from './utils/openCodeMoveWait';
+import { formatRunningWork } from './utils/runningWorkText';
 import { createPendingOpenCodeMoves, getRungOfAccountTarget, type OpenCodeAccountTarget, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
 import { clearModelPref, loadRecordedModel, registerInheritedOpenCodeModelReader, saveModelPref } from './utils/openCodePrefs';
 import { createOpenCodeAccountRemovals, type OpenCodeLoginRemoval } from './openCodeAccountRemoval';
@@ -14785,13 +14786,17 @@ async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Prom
   // before the sleep is over: every prompt that comes meanwhile is held (`putTopicToSleep`).
   await addSweepsToSleepNote(key, [firstSweep]);
   let lostWork: LostWork | null = null;
+  let stoppedTasks: SleepOutcome['stoppedTasks'] = [];
   try {
     if (adapter.checkIsActive(key) && adapter.checkIsBusy?.(key) === true) await interruptTurnForSleep(key, adapter);
     await compactBeforeSleep(key);
+    // Read while it runs: a command that OpenCode ends reports it in the conversation itself, so it is no loss to tell the agent of.
+    const runningTasks = adapter.getPendingWork?.(key)?.backgroundTasks ?? [];
     topicsBeingPutToSleep.add(kStr);
     try {
       await suspendThreadSession(key, { isForced: true, isPromptWindowHeld });
       lostWork = takeLostWorkOf(key, adapter);
+      stoppedTasks = getStoppedTasks(runningTasks, lostWork);
     } finally {
       topicsBeingPutToSleep.delete(kStr);
     }
@@ -14802,14 +14807,14 @@ async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Prom
     const untold = state.getSleepNote(key);
     if (untold !== undefined) await state.setSleepNote(key, { ...untold, stopFailure: error });
     topicIndicator.requestRefresh(key);
-    return getSleepOutcome([firstSweep], { lostWork: null, isLimitWaitCancelled, failure: error, isMessageWaiting: false });
+    return getSleepOutcome([firstSweep], { lostWork: null, stoppedTasks, isLimitWaitCancelled, failure: error, isMessageWaiting: false });
   }
   clearThreadIdleWork(key);
   // A retry the interrupted turn's error armed meanwhile would resume the agent all the same.
   cancelApiRetry(key);
   const secondSweep = await sweepSchedulesForSleep(key);
   await addSweepsToSleepNote(key, [secondSweep]);
-  const outcome = getSleepOutcome([firstSweep, secondSweep], { lostWork: lostWork !== null && checkHasLostWork(lostWork) ? lostWork : null, isLimitWaitCancelled, failure: null, isMessageWaiting: false });
+  const outcome = getSleepOutcome([firstSweep, secondSweep], { lostWork: lostWork !== null && checkHasLostWork(lostWork) ? lostWork : null, stoppedTasks, isLimitWaitCancelled, failure: null, isMessageWaiting: false });
   if (outcome.lostWork !== null) await foldLostWorkIntoNextPrompt(key, { ...outcome.lostWork, reason: 'slept', lostAt: Date.now() });
   console.log(`[sleep] ${kStr}: asleep — ${outcome.removedJobs.length} job(s) removed, ${outcome.stoppedWorkers.length} worker(s) stopped, ${outcome.quietWorkerCount} left running under a quiet watch, ${outcome.keptJobs.length} job(s) and ${outcome.reminderCount} reminder(s) kept`);
   topicIndicator.requestRefresh(key);
@@ -14818,7 +14823,7 @@ async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Prom
 }
 
 /** @description What the sweeps of one `/sleep` did, for the topic: the jobs kept are the last sweep's reading. */
-function getSleepOutcome(sweeps: readonly SleepScheduleSweep[], rest: Pick<SleepOutcome, 'lostWork' | 'isLimitWaitCancelled' | 'failure' | 'isMessageWaiting'>): SleepOutcome {
+function getSleepOutcome(sweeps: readonly SleepScheduleSweep[], rest: Pick<SleepOutcome, 'lostWork' | 'stoppedTasks' | 'isLimitWaitCancelled' | 'failure' | 'isMessageWaiting'>): SleepOutcome {
   const lastSweep = sweeps[sweeps.length - 1];
   return {
     removedJobs: sweeps.flatMap((sweep) => sweep.removedJobs),

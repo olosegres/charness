@@ -1072,7 +1072,7 @@ export const deDict: Record<string, string> = {
   'sleep.jobLabel': '{schedule} · {name}',
   'sleep.checkLabel': 'Prüfung · {name}',
   'sleep.resultInsideText': 'Im Agenten gestoppt: {list}.',
-  'sleep.resultInsideTasksText': 'Hintergrundaufgaben: {count}',
+  'sleep.resultInsideTasksText': 'Hintergrundaufgaben: {list}',
   'sleep.resultInsideJobsText': 'eigene geplante Jobs: {count}',
   'sleep.workersStoppedHeaderText': 'Gestoppte Worker:',
   'sleep.workersUnstoppedHeaderText': '⚠️ Nicht gestoppte Worker (ihr Ende wird hier vermerkt):',

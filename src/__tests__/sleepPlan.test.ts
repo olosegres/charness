@@ -227,7 +227,7 @@ describe('what /sleep answers', () => {
 });
 
 describe('the screens', () => {
-  const emptyOutcome: SleepOutcome = { removedJobs: [], keptJobs: [], stoppedWorkers: [], unstoppedWorkers: [], quietWorkerCount: 0, reminderCount: 0, lostWork: null, isLimitWaitCancelled: false, failure: null, isMessageWaiting: false };
+  const emptyOutcome: SleepOutcome = { removedJobs: [], keptJobs: [], stoppedWorkers: [], unstoppedWorkers: [], quietWorkerCount: 0, reminderCount: 0, lostWork: null, stoppedTasks: [], isLimitWaitCancelled: false, failure: null, isMessageWaiting: false };
 
   it('the confirmation says what runs and will be stopped, what runs on, what stays, and what follows', () => {
     const workerStops = [
@@ -270,7 +270,8 @@ describe('the screens', () => {
       unstoppedWorkers: [],
       quietWorkerCount: 1,
       reminderCount: 2,
-      lostWork: { backgroundTasks: [{ taskId: 't1', description: 'e2e' }], scheduledJobCount: 1, hasUnreadTaskResult: false, wasTurnInFlight: false },
+      stoppedTasks: [{ taskId: 't1', description: 'npm run dev' }, { taskId: 't2', description: 'research the API' }],
+      lostWork: { backgroundTasks: [{ taskId: 't2', description: 'research the API' }], scheduledJobCount: 1, hasUnreadTaskResult: false, wasTurnInFlight: false },
       isLimitWaitCancelled: true,
       failure: null,
       isMessageWaiting: true,
@@ -280,7 +281,7 @@ describe('the screens', () => {
       'Removed:',
       '  · every hour at :00 · check the deploy',
       '  · check · free disk',
-      'Stopped inside the agent: background tasks: 1, its own scheduled jobs: 1.',
+      'Stopped inside the agent: background tasks: «npm run dev», «research the API»; its own scheduled jobs: 1.',
       'Workers stopped:',
       '  · builder S2 (run folder /runs/s2, worktree /repo/wt)',
       '⏳ Workers still running: 1 — their end will be noted here, the agent is not woken.',

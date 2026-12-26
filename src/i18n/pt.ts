@@ -1072,7 +1072,7 @@ export const ptDict: Record<string, string> = {
   'sleep.jobLabel': '{schedule} · {name}',
   'sleep.checkLabel': 'verificação · {name}',
   'sleep.resultInsideText': 'Parado dentro do agente: {list}.',
-  'sleep.resultInsideTasksText': 'tarefas em segundo plano: {count}',
+  'sleep.resultInsideTasksText': 'tarefas em segundo plano: {list}',
   'sleep.resultInsideJobsText': 'as suas próprias tarefas agendadas: {count}',
   'sleep.workersStoppedHeaderText': 'Workers parados:',
   'sleep.workersUnstoppedHeaderText': '⚠️ Workers que não pararam (o seu fim será anotado aqui):',

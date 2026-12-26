@@ -800,7 +800,7 @@ request's answer that told of it — is rewritten so it no longer promises a res
 What you asked for stays: your `/reminders` reminders, and every job the agent created because you asked for it — a reminder you asked
 for in chat, a run you ordered, `/schedule` (the agent marks such a job when it creates it); of the jobs made before that mark existed,
 a one-time job more than a day ahead stays (the likeliest shape of a reminder you asked for), the rest go. The reply lists what was
-removed and, under «Kept:», what stays. The conversation is kept: your next message wakes the agent, and the
+removed, names the background tasks it ended («npm run dev»), and, under «Kept:», says what stays. The conversation is kept: your next message wakes the agent, and the
 first thing it reads is a note of what `/sleep` did — when, each removed job with its schedule and prompt (so it can set up again what
 still matters), each worker stopped with its run folder and worktree, and what its process lost.
 

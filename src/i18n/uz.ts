@@ -1072,7 +1072,7 @@ export const uzDict: Record<string, string> = {
   'sleep.jobLabel': '{schedule} · {name}',
   'sleep.checkLabel': 'tekshiruv · {name}',
   'sleep.resultInsideText': 'Agent ichida to‘xtatildi: {list}.',
-  'sleep.resultInsideTasksText': 'fon vazifalari: {count}',
+  'sleep.resultInsideTasksText': 'fon vazifalari: {list}',
   'sleep.resultInsideJobsText': 'o‘zining rejalashtirilgan ishlari: {count}',
   'sleep.workersStoppedHeaderText': 'To‘xtatilgan workerlar:',
   'sleep.workersUnstoppedHeaderText': '⚠️ To‘xtamagan workerlar (ularning tugashi shu yerda aytiladi):',
