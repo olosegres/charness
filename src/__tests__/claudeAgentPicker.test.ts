@@ -108,7 +108,7 @@ describe('the Claude account of an OpenCode account', () => {
   it('work runs on it: the topic is told that the change waits, and when it is made is told that too', async () => {
     connect = async () => ({ kind: 'waiting' });
     await harness.tapButton(await ask(), 'connca_1');
-    assert.equal(getLastText(), '⏳ «Claude in OpenCode» moves to the Claude account «second» (Pro) once the work running on it ends. Until then the Claude account it is on now pays. You will be told here.');
+    assert.equal(getLastText(), '⏳ «Claude in OpenCode» moves to the Claude account «second» (Pro) once its current work ends. Until then the Claude account it is on now pays. You will be told here.');
     assert.deepEqual(calls, [], 'nothing has changed yet');
     await picker.tellClaudeAccountChange(harness.key, { openCodeAccount: 'agent', claudeAccount: 'second', result: { kind: 'connected' } });
     assert.equal(getLastText(), '✅ «Claude in OpenCode» is ready: Claude account «second» (Pro).');
@@ -124,6 +124,18 @@ describe('the Claude account of an OpenCode account', () => {
     await harness.tapButton(await ask(), 'connca_1');
     assert.equal(getLastText(), '❌ «Claude in OpenCode» was not connected: the Claude account «second» (Pro) is signed out.');
     assert.deepEqual([harness.getKeyboardLabels(harness.replies.at(-1)), harness.getKeyboardData(harness.replies.at(-1))], [[['🔑 Sign in to «second» again']], [['acct_signin_second']]]);
+  });
+
+  it('an account that works on another Claude account stays there when the change fails, and the line says so', async () => {
+    writeLinkedClaudeAccount(profile.dataHome, 'work');
+    connect = async () => ({ kind: 'failed', reason: null, isSignedOut: true });
+    await harness.tapButton(await ask(), 'connca_1');
+    assert.equal(getLastText(), '❌ «Claude in OpenCode» was not connected: the Claude account «second» (Pro) is signed out.\nIt stays on the Claude account it is on now.');
+    await harness.tapButton(await ask(), 'connca_0');
+    assert.equal(getLastText(), '❌ «Claude in OpenCode» was not connected: the Claude account «work» (Max) is signed out.', 'the one it is on is the one that is signed out');
+    connect = async () => ({ kind: 'failed', reason: 'the server does not start' });
+    await harness.tapButton(await ask(), 'connca_1');
+    assert.equal(getLastText(), '❌ «Claude in OpenCode» (Claude Agent) was not signed in: the server does not start\nIt stays on the Claude account it is on now.');
   });
 
   it('any other failure says why, and a new account is not kept', async () => {

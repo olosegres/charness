@@ -6,7 +6,7 @@
  *  - A new account: name → this question → «is ready»; ⬅️ and `/esc` drop the account again.
  *  - Another Claude account for one that works: «is ready» once its messages are paid by that one. While work runs on it the topic is
  *    told that the change waits, and later how it ended.
- *  - The change fails: the account stays as it was, and the line says why; a picked Claude account that is signed out can be signed in.
+ *  - The change fails: the account stays as it was, and the line says so and why; a picked Claude account that is signed out can be signed in.
  *  - An account whose Claude account is signed out: that one can be signed in again from here, or another one picked.
  *  - Nothing to pick from, or no Claude Code on the machine: one line that says what to do.
  */
@@ -61,6 +61,12 @@ function formatPlan(plan: string): string {
 export function createClaudeAgentPicker(ports: ClaudeAgentPickerPorts) {
   const { getDataDir, bot, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, connectMethodLists, readClaudeAccounts, checkIsClaudeInstalled, askOpenCodeAccountName } = ports;
   const { getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, onOpenCodeAccountSignedIn, checkIsOpenCodeAccountMissingFromLimitsList } = ports;
+
+  /** The line of a change that failed, and that the account still has the Claude account it works on, when it has another one. */
+  function addWhereItStays(line: string, profile: OpenCodeProfile, picked: string): string {
+    const former = readLinkedClaudeAccount(profile.dataHome);
+    return former === null || former === picked ? line : `${line}\n${t('connect.claudeAccount_staysOnFormer')}`;
+  }
 
   /** A line that ends the sign-in; an account a ➕ just created goes with it, which the line says. */
   async function replyEnding(key: SessionKey, profile: OpenCodeProfile, line: string, keyboard?: ReturnType<typeof Markup.inlineKeyboard>): Promise<void> {
@@ -134,10 +140,11 @@ export function createClaudeAgentPicker(ports: ClaudeAgentPickerPorts) {
     }
     if (result.kind === 'failed') {
       if (result.isSignedOut === true) {
-        await replyEnding(key, profile, t('connect.claudeAccount_signedOut', { name: profile.label, claudeAccount: title }), Markup.inlineKeyboard([[buildSignInAgainButton(claudeAccount)]]));
+        const line = t('connect.claudeAccount_signedOut', { name: profile.label, claudeAccount: title });
+        await replyEnding(key, profile, addWhereItStays(line, profile, claudeAccount), Markup.inlineKeyboard([[buildSignInAgainButton(claudeAccount)]]));
       } else {
         const account = formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(claudeAgentProviderId, profile));
-        await replyEnding(key, profile, t('connect.failed', { account, reason: result.reason ?? t('connect.claudeAccount_noAnswer') }));
+        await replyEnding(key, profile, addWhereItStays(t('connect.failed', { account, reason: result.reason ?? t('connect.claudeAccount_noAnswer') }), profile, claudeAccount));
       }
       await releaseAbandonedOpenCodeLogins();
       return;

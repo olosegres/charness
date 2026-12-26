@@ -185,7 +185,7 @@ Built, on an instance with the activation file:
 - Only that subscription pays, whatever the machine, the person's config or the project's names: a key, a token, another address, another folder.
 - Such an account shows its Claude account's email, plan and usage, and is signed out when that one is. Several may run on one Claude account.
 - Another Claude account chosen for it («sign in» of the account): the next message runs there, and Claude reads the conversation so far. When
-  that one cannot be connected, the account stays on the one before, and the topic hears why; signed out, it gets the button to sign it in.
+  that one cannot be connected, the account stays on the one before, and the topic hears so and why; signed out, it gets the button to sign it in.
 - Chosen while any topic of the account works: the answer says that the work ends on the account before, which pays until then. The change
   comes when nothing of the account works, a background command included (at most 6 h), and the topic it was chosen in is told. The last choice counts.
 - That Claude account is removed: the question before it names the OpenCode accounts on it. The work on them stops and their topics are asked for a

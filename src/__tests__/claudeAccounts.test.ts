@@ -650,7 +650,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
       await harness.runCommand('account');
       const messageId = harness.replies.at(-1)!.messageId!;
       await harness.tapButton(messageId, 'acct_rm_lent');
-      assert.equal(harness.edits.at(-1)?.text.split('\n\n')[1], '⚠️ OpenCode accounts that run on it: «First», «Second». They stop working until they have a signed-in Claude account again.');
+      assert.equal(harness.edits.at(-1)?.text.split('\n\n')[1], '⚠️ OpenCode accounts that run on it: «First». They stop working until they have a signed-in Claude account again.', 'one that only waits to move to it goes on where it is');
       await harness.tapButton(messageId, 'acct_rm_default');
       assert.match(harness.edits.at(-1)?.text ?? '', /OpenCode accounts that run on it: «Second», «Third»\./);
       assert.deepEqual(getLinks(), [['lent', null], ['default', 'lent'], ['default', null]], 'asking takes nothing off');
