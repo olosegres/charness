@@ -51,7 +51,8 @@ import { walkFileLinesBackwardsSync, walkFileLinesSync } from '../utils/fileLine
 import { getClaudeBinary } from '../utils/resolveBinary';
 import { claudeLoginPastePromptRe } from '../utils/claudeAuthLogin';
 import { claudeConfigDirVariableName, parseClaudeConfigDirFromCommand } from '../utils/claudeProfiles';
-import { listClaudeSignInUnsetNames } from '../utils/claudeSignInEnvironment';
+import { buildClaudeLaunchAccount, readClaudeSettingsSources } from '../utils/claudeAccountSettings';
+import { claudeNamedAccountUnsetNames } from '../utils/claudeSignInEnvironment';
 import type { ClaudeConfigDirReader } from './claudeConfigDir';
 import type { ClaudeModelReader } from './sessionLaunchDefaults';
 import { claudeModelFlag } from '../utils/jsonStreamHost';
@@ -532,14 +533,13 @@ export function checkIsValidUuid(s: string): boolean {
 
 /**
  * @description The `env CLAUDE_CONFIG_DIR=<dir>` argv prefix of a pane whose
- * conversation uses a non-default account profile, without the variables of
- * `inheritedEnvironment` that would replace that account's sign-in
- * (`utils/claudeSignInEnvironment.ts`); empty for the default
+ * conversation uses a non-default account profile, without the variables that would
+ * replace that account's sign-in or send it elsewhere (`utils/claudeSignInEnvironment.ts`); empty for the default
  * (`utils/claudeProfiles.ts`). Quoted with the rest of the argv by the caller.
  */
-export function buildConfigDirEnvPrefix(configDir: string | null, inheritedEnvironment: Readonly<Record<string, string | undefined>> = process.env): string[] {
+export function buildConfigDirEnvPrefix(configDir: string | null): string[] {
   if (configDir === null) return [];
-  return ['env', ...listClaudeSignInUnsetNames(configDir, inheritedEnvironment).flatMap((name) => ['-u', name]), `${claudeConfigDirVariableName}=${configDir}`];
+  return ['env', ...claudeNamedAccountUnsetNames.flatMap((name) => ['-u', name]), `${claudeConfigDirVariableName}=${configDir}`];
 }
 
 /**
@@ -3458,13 +3458,14 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
     // `--plugin-dir` the skills the bot gives its agents (`utils/agentPlugin.ts`).
     const mcpFlagsArr = await prepareMcpFlags({ key, dataDir: resolveDataDir() });
     const configDir = this.resolveConfigDir(key);
-    const inheritedEnvironment = await readAgentLaunchEnvironment();
+    const launchEnvironment = await readAgentLaunchEnvironment();
+    const account = buildClaudeLaunchAccount(configDir, readClaudeSettingsSources({ userConfigDir: configDir, workDir }), launchEnvironment);
     const claudeArgv: string[] = [
       // The bot's own secrets never reach claude, whoever started the tmux server; a non-default account
       // profile adds `env CLAUDE_CONFIG_DIR=<dir>` (the pane's shell runs it, so a child claude the agent
       // starts inherits the same account).
       'env', ...getBotOnlyUnsetArguments(),
-      ...buildConfigDirEnvPrefix(configDir, inheritedEnvironment),
+      ...buildConfigDirEnvPrefix(configDir),
       claudePath,
       // Followed by an option on purpose: `--disallowedTools` takes several values.
       ...getClaudePlatformFlags(key),
@@ -3476,7 +3477,7 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
       ...this.getClaudeModelArguments(key),
       ...mcpFlagsArr,
       // The tmux backend is frozen: no skills restore (a compaction there asks the agent to load its skills again).
-      ...prepareClaudeCompactHookFlags(resolveDataDir(), configDir, { skillsRestore: null }),
+      ...prepareClaudeCompactHookFlags(resolveDataDir(), account, { skillsRestore: null }),
       ...(args && claimArgs?.() !== false ? [args] : []),
     ];
     const claudeShellCmd = claudeArgv.map(shellSingleQuote).join(' ');
@@ -4145,11 +4146,12 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
     // `startSession` (audit S1).
     const mcpFlagsArr = await prepareMcpFlags({ key, dataDir: resolveDataDir() });
     const configDir = this.resolveConfigDir(key);
-    const inheritedEnvironment = await readAgentLaunchEnvironment();
+    const launchEnvironment = await readAgentLaunchEnvironment();
+    const account = buildClaudeLaunchAccount(configDir, readClaudeSettingsSources({ userConfigDir: configDir, workDir }), launchEnvironment);
     const claudeArgv: string[] = [
       // As `startSession`: the bot's own secrets never reach claude.
       'env', ...getBotOnlyUnsetArguments(),
-      ...buildConfigDirEnvPrefix(configDir, inheritedEnvironment),
+      ...buildConfigDirEnvPrefix(configDir),
       claudePath,
       // Followed by an option on purpose: `--disallowedTools` takes several values.
       ...getClaudePlatformFlags(key),
@@ -4159,7 +4161,7 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
       '--resume', sessionId,
       ...this.getClaudeModelArguments(key),
       ...mcpFlagsArr,
-      ...prepareClaudeCompactHookFlags(resolveDataDir(), configDir, { skillsRestore: null }),
+      ...prepareClaudeCompactHookFlags(resolveDataDir(), account, { skillsRestore: null }),
     ];
     const claudeShellCmd = claudeArgv.map(shellSingleQuote).join(' ');
 

@@ -66,7 +66,7 @@ import {
   type OpenCodeScreenAccount,
   type ScreenView,
 } from '../../../utils/accountsScreenPlan';
-import type { ClaudeMachineSignIn } from '../../../utils/claudeSignInEnvironment';
+import type { ClaudeMachineSignIn } from '../../../utils/claudeAccountSettings';
 import type { OperatorSwitchOutcome } from '../../../utils/operatorSwitchPlan';
 import {
   checkClaudeProfileDirExists,
@@ -156,8 +156,8 @@ export interface ClaudeAccountsPorts
   syncClaudeProfiles: (options: { isForced: boolean }) => Promise<ClaudeProfileSyncResult>;
   /** `claude auth status --json` under `configDir` (`null` = `~/.claude`); `null` when the probe fails. */
   readClaudeAuthStatus: (configDir: string | null) => Promise<ClaudeAuthStatus | null>;
-  /** The setting of the machine the account's sessions sign in with instead of its own sign-in; `null` when they use that sign-in. */
-  readClaudeMachineSignIn: (name: string) => Promise<ClaudeMachineSignIn | null>;
+  /** The setting that wins over the account's own sign-in in a session of the topic; `null` when they use that sign-in. */
+  readClaudeMachineSignIn: (name: string, key: SessionKey) => Promise<ClaudeMachineSignIn | null>;
   /** Start the out-of-band sign-in of `profile`; the relay posts the link and the outcome into the topic. */
   startClaudeProfileLogin: (key: SessionKey, profile: ClaudeLoginProfile) => Promise<void>;
   /** Bring ONE topic's live Claude session onto the account it follows again («↩»); nothing is recorded as its own. */
@@ -544,7 +544,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       activeName: resolveActiveName(key, isGeneral),
       topicCounts,
     });
-    const machineSignIns = await Promise.all(rows.map((row) => readClaudeMachineSignIn(row.name)));
+    const machineSignIns = await Promise.all(rows.map((row) => readClaudeMachineSignIn(row.name, key)));
     return rows.map((row, index) => ({ row, machineSignIn: machineSignIns[index], usageLines: readUsageLines(getProfileUsageView(row.name)) }));
   }
 
@@ -728,7 +728,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     // An account billed to the API says so whenever it is picked: from now on that topic (or every topic following General) costs money per request.
     const meteredNote = readBilling(name) === 'api' ? `\n${t(isGeneral ? 'account.pickedApiGeneral' : 'account.pickedApi')}` : '';
     // So does one whose sign-in a setting of the machine replaces: the pick alone does not put the topic on that account.
-    const machineSignIn = await readClaudeMachineSignIn(name);
+    const machineSignIn = await readClaudeMachineSignIn(name, key);
     const machineNote = machineSignIn === null ? '' : `\n${formatClaudeMachineSignIn(machineSignIn)}`;
     if (isGeneral) {
       // The operator's pick is the act that ends a used-up-credits mark (in a topic the switch path clears it).

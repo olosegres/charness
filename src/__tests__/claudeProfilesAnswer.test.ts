@@ -11,6 +11,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
@@ -118,12 +119,13 @@ describe('the short claude_profiles answer', () => {
     assert.ok(answer.length < 1500, `short: ${answer.length} characters`);
   });
 
-  it('what the machine signs in with instead of an account is named to be left out, only for an account with a folder of its own', () => {
-    const report = { ...createReport(), claudeAccountUnsetEnv: ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'] };
-    assert.equal(formatClaudeProfilesAnswer(report, null, nowMs).split('\n')[1],
-      "start it without: ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL (`env -u <name>` each: this machine's own Claude sign-in, used instead of the account's)");
-    assert.doesNotMatch(formatClaudeProfilesAnswer({ ...report, recommended: 'default', pickReason: 'warm' }, 'default', nowMs), /start it without/);
-    assert.doesNotMatch(formatClaudeProfilesAnswer({ ...report, recommended: null, pickReason: 'none' }, null, nowMs), /start it without/);
+  it('the settings that keep a worker on the picked account are named on the second line, quoted for the shell', () => {
+    const claudeAccountSettings = { env: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com', ANTHROPIC_AUTH_TOKEN: '' }, apiKeyHelper: "cat '/data/key'" };
+    const line = formatClaudeProfilesAnswer({ ...createReport(), claudeAccountSettings }, null, nowMs).split('\n')[1];
+    const [, argument] = /^start it with: --settings (.*) \(keeps it on this account's own sign-in\)$/.exec(line) ?? [];
+    assert.deepEqual(JSON.parse(execFileSync('sh', ['-c', `printf %s ${argument}`], { encoding: 'utf8' })), claudeAccountSettings);
+    assert.doesNotMatch(formatClaudeProfilesAnswer({ ...createReport(), claudeAccountSettings, recommended: null, pickReason: 'none' }, null, nowMs), /start it with/);
+    assert.doesNotMatch(formatClaudeProfilesAnswer(createReport(), null, nowMs), /start it with/, 'none for the default account');
   });
 
   it('a resume says so on its second line; a hand-over leads with the NEW worker\'s account, which gets the ✓', () => {

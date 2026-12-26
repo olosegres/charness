@@ -58,8 +58,10 @@ import {
 } from '../opencodePlugin/compactionGuidance';
 import { getClaudeCompactSelfReviewOffDir } from './compactSelfReviewFlags';
 import { shellSingleQuote } from './tmuxExec';
-import { checkHasClaudeProfileApiKey, claudeProfileLaunchSettingsFileName, claudeProfileLaunchSettingsFileStems } from './claudeProfiles';
-import { buildClaudeApiKeyHelperSettings, claudeSettingsFlag } from './claudeApiKeyHelper';
+import { claudeProfileLaunchSettingsFileName, claudeProfileLaunchSettingsFileStems } from './claudeProfiles';
+import { claudeApiKeyHelperName } from './claudeSignInEnvironment';
+import type { ClaudeAccountSettings, ClaudeLaunchAccount } from './claudeAccountSettings';
+import { claudeSettingsFlag } from './claudeApiKeyHelper';
 import type { LaunchAutoCompactWindowSetting } from './claudeAutoCompactWindow';
 import { buildMidTurnInboxHookCommand, getMidTurnInboxDir } from './midTurnInbox';
 import { skillsRestoreSlotCount } from './skillsRestore';
@@ -83,8 +85,8 @@ export const claudeLaunchSettingsFileStems = {
 /** A json-stream launch's settings: with or without the bot's skills (the window rides the file's name). */
 export type ClaudeLaunchSettingsKind = keyof typeof claudeLaunchSettingsFileStems;
 
-/** How many hex digits of the per-model sizes' hash a file name carries: enough to keep two users' sizes apart. */
-const perModelHashLength = 8;
+/** How many hex digits of a content hash a file name carries: enough to keep two users' sizes, or two projects' settings, apart. */
+const fileNameHashLength = 8;
 
 /**
  * @description The name of a json-stream launch's settings file: the kind's `stem`, then `-window-<tokens>` when it carries an
@@ -96,8 +98,17 @@ export function getClaudeLaunchSettingsFileName(stem: string, autoCompactWindow:
   if (autoCompactWindow === null) return `${stem}.json`;
   const perModelEntries = Object.entries(autoCompactWindow.perModelTokens).sort(([left], [right]) => left.localeCompare(right));
   if (perModelEntries.length === 0) return `${stem}-window-${autoCompactWindow.tokens}.json`;
-  const perModelHash = createHash('sha256').update(JSON.stringify(perModelEntries)).digest('hex').slice(0, perModelHashLength);
-  return `${stem}-window-${autoCompactWindow.tokens}-models-${perModelHash}.json`;
+  return `${stem}-window-${autoCompactWindow.tokens}-models-${getFileNameHash(perModelEntries)}.json`;
+}
+
+function getFileNameHash(content: object): string {
+  return createHash('sha256').update(JSON.stringify(content)).digest('hex').slice(0, fileNameHashLength);
+}
+
+/** The stem of an account's settings file, by what it empties: two projects whose settings files differ never rewrite each other's file. */
+function getAccountFileStem(stem: string, { env, apiKeyHelper }: ClaudeAccountSettings): string {
+  const emptiedNames = [...Object.keys(env).filter((name) => env[name] === ''), ...(apiKeyHelper === '' ? [claudeApiKeyHelperName] : [])];
+  return emptiedNames.length === 0 ? stem : `${stem}-without-${getFileNameHash(emptiedNames)}`;
 }
 
 /** The settings fragment of a launch's window: the top-level size and the user's own smaller per-model sizes beside it. */
@@ -297,19 +308,19 @@ export type ClaudeLaunchHookOptions =
 
 /**
  * @description Write the launch settings file and return the `--settings <path>` argument pair for a Claude
- * launch under `configDir` (the account profile's directory, `null` = `~/.claude`). Rewritten on every launch
+ * launch of `account` (`null` = the main one, `~/.claude`). Rewritten on every launch
  * (atomic rename, so a concurrently starting session never reads a half-written file) so a changed guidance
  * reaches the next session — and a file an agent rewrote between launches (`DATA_DIR` is writable by the agents' user) never does:
  * Claude Code reads the file once at its start and keeps that content (2.1.304). Each kind of launch
  * ({@link ClaudeLaunchHookOptions}) has a file of its own.
  *
- * Only the LAST `--settings` a launch carries counts (probed on 2.1.304), so a profile that holds a pasted API key
- * (`utils/claudeProfiles.ts`) gets ONE file of its own per kind, in its directory: the hooks plus the `apiKeyHelper` that
- * reads the key. Every other launch shares the hook file in `dataDir`. A write failure of the shared file returns
- * `[]` and only logs (the hooks improve a summary, they must never stop an agent from starting); for a key profile
- * the same settings go inline instead, so the account never loses its key to a full disk.
+ * Only the LAST `--settings` a launch carries counts (probed on 2.1.304), so a named account gets ONE file of its own per kind, in its
+ * directory: the hooks plus what keeps it on its own sign-in — the address, what the settings files set emptied, the `apiKeyHelper` that
+ * reads a pasted key. The main account's launches share the hook file in `dataDir`. A write failure of the shared file returns
+ * `[]` and only logs (the hooks improve a summary, they must never stop an agent from starting); a named account's
+ * settings go inline instead: it must never start without them.
  */
-export function prepareClaudeCompactHookFlags(dataDir: string, configDir: string | null, options: ClaudeLaunchHookOptions): string[] {
+export function prepareClaudeCompactHookFlags(dataDir: string, account: ClaudeLaunchAccount | null, options: ClaudeLaunchHookOptions): string[] {
   const { skillsRestore } = options;
   // ONE value for both hooks of this launch, baked into its settings: they agree on which send ends the turn by construction, whatever
   // `dist/` holds later (a changed sentence then costs a session launched before it the stop, never the inbox note).
@@ -332,10 +343,11 @@ export function prepareClaudeCompactHookFlags(dataDir: string, configDir: string
   });
   const launchSettings = autoCompactWindow === null ? hookSettings : { ...hookSettings, ...buildAutoCompactWindowSettings(autoCompactWindow) };
   const settingsKind: ClaudeLaunchSettingsKind | null = skillsRestore === null ? null : skillsRestore.unavailableSkillsDir === null ? 'withBotSkills' : 'withoutBotSkills';
-  if (configDir !== null && checkHasClaudeProfileApiKey(configDir)) {
-    const settings = { ...launchSettings, ...buildClaudeApiKeyHelperSettings(configDir) };
-    const fileName = settingsKind === null ? claudeProfileLaunchSettingsFileName : getClaudeLaunchSettingsFileName(claudeProfileLaunchSettingsFileStems[settingsKind], autoCompactWindow);
-    const written = writeLaunchSettingsFile(configDir, path.join(configDir, fileName), settings);
+  if (account !== null) {
+    const settings = { ...launchSettings, ...account.settings };
+    const kindStem = settingsKind === null ? path.parse(claudeProfileLaunchSettingsFileName).name : claudeProfileLaunchSettingsFileStems[settingsKind];
+    const fileName = getClaudeLaunchSettingsFileName(getAccountFileStem(kindStem, account.settings), autoCompactWindow);
+    const written = writeLaunchSettingsFile(account.configDir, path.join(account.configDir, fileName), settings);
     return [claudeSettingsFlag, written ?? JSON.stringify(settings)];
   }
   const fileName = settingsKind === null ? claudeCompactHookSettingsFileName : getClaudeLaunchSettingsFileName(claudeLaunchSettingsFileStems[settingsKind], autoCompactWindow);

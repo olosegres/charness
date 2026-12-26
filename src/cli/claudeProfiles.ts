@@ -64,8 +64,8 @@ import { formatUsd } from '../utils/claudeApiSpend';
 import { readClaudeApiCreditAnchors } from '../utils/claudeApiCredit';
 import { claudeAuthRefusalWords } from '../utils/claudeAuthRefusal';
 import { buildClaudeProfilesCreditReport, buildClaudeProfileUsageViews } from '../utils/claudeProfileUsageViews';
-import { describeOpenCodeSubscription, formatClaudeAccountUnsetLine, formatClaudeUsageWindows } from '../utils/claudeProfilesAnswer';
-import { listClaudeSignInNamesToUnset } from '../utils/claudeSignInEnvironment';
+import { describeOpenCodeSubscription, formatClaudeAccountSettingsLine, formatClaudeUsageWindows, getRecommendedClaudeConfigDir } from '../utils/claudeProfilesAnswer';
+import { buildClaudeWorkerSettings } from '../utils/claudeAccountSettings';
 import { createWorkerRolesSettingsReader, getInstanceSettingsPath, readOpenCodeWorkerRoot } from '../instanceSettings';
 import {
   buildWorkerRoleReportForQuery,
@@ -329,9 +329,9 @@ export async function runClaudeProfilesCli(
     ...askAnswer,
     worker,
     openCodeAccounts: readOpenCodeWorkerAccounts(dataDir, stateFile),
-    claudeAccountUnsetEnv: listClaudeSignInNamesToUnset(callerEnvironment),
+    claudeAccountSettings: buildClaudeWorkerSettings(getRecommendedClaudeConfigDir(accountReport), { workDir: process.cwd(), environment: callerEnvironment }),
   });
-  const unsetLine = formatClaudeAccountUnsetLine(report);
+  const settingsLine = formatClaudeAccountSettingsLine(report);
   // A worker is started under whichever folder this names (`CLAUDE_CONFIG_DIR="$(charness claude-profiles --best)"`): every folder it
   // lists is put right first — the layout only, anything moved aside is said on stderr (`utils/claudeProfiles.ts`).
   // Agents run this with the running bot's DATA_DIR on purpose: the repair writes with node:fs, past the data-dir guard (`dataDirFs`).
@@ -360,7 +360,7 @@ export async function runClaudeProfilesCli(
     // stdout stays the one config directory a script takes as is; a hand-over says why on stderr AND exits with its own code, so
     // `$(…)` under `set -e` cannot resume the old session under another directory by accident.
     if (handOver !== null) stderr(`${handOver}\n`);
-    if (unsetLine !== null) stderr(`${unsetLine}\n`);
+    if (settingsLine !== null) stderr(`${settingsLine}\n`);
     stdout(`${entry?.configDir ?? ''}\n`);
     return handOver === null ? 0 : handOverExitCode;
   }
@@ -370,7 +370,7 @@ export async function runClaudeProfilesCli(
   // Every OpenCode account, for a worker on OpenCode: choose by provider, launch it with that environment. The verdict stays the last line.
   const openCodeAccounts = report.openCodeAccounts ?? [];
   if (openCodeAccounts.length > 0) stdout(`OpenCode accounts (choose by provider; --model <provider>/<model>):\n${openCodeAccounts.map((account) => formatOpenCodeAccountCliLine(account, nowMs)).join('\n')}\n`);
-  if (unsetLine !== null) stdout(`${unsetLine}\n`);
+  if (settingsLine !== null) stdout(`${settingsLine}\n`);
   const accountLine = handOver ?? `recommended for ${pickModel ?? 'any model'}: ${report.recommended ?? 'none'} (${outcome})`;
   stdout(`${worker === null ? accountLine : describeWorkerRoleVerdict(worker, accountLine)}\n`);
   return 0;

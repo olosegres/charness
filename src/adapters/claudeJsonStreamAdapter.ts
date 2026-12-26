@@ -34,6 +34,7 @@ import { classifyAgentApiError, getAuthErrorReason } from '../apiErrorRetry';
 import { readTranscriptErrorWrittenAtMs } from '../utils/transcriptErrorTime';
 import { checkIsInstalled, installTool } from '../installManager';
 import { prepareMcpFlags, cleanupMcpTempFiles } from '../mcpConfig';
+import { buildClaudeLaunchAccount, getClaudeUserSettingsDir, readClaudeSettingsAddress, readClaudeSettingsSources } from '../utils/claudeAccountSettings';
 import { prepareClaudeCompactHookFlags } from '../utils/claudeCompactHook';
 import { claudeSettingsFlag } from '../utils/claudeApiKeyHelper';
 import type { ClaudeConfigDirApplyResult, ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
@@ -142,7 +143,7 @@ import {
   type JsonStreamSessionPaths,
   type StdoutTailState,
 } from '../utils/jsonStreamHost';
-import { checkIsSameClaudeConfigDir, resolveHomeClaudeDir } from '../utils/claudeProfiles';
+import { checkIsSameClaudeConfigDir } from '../utils/claudeProfiles';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName } from './adapterNames';
 import { checkIsClaudeAutoStopSupported } from '../utils/claudeCodeVersion';
 import { getSessionLaunchOptions, type ClaudeModelReader, type SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
@@ -621,6 +622,11 @@ interface SessionRespawnChange {
  * `/login` is handled out-of-band by the bot (`claude auth login` in a pty),
  * so it no longer needs a TUI to sign in.
  */
+/** The folder of the user settings the conversation's process loads, `null` when it loads none (a tracker's). */
+function getLoadedUserSettingsDir(key: SessionKey, configDir: string | null): string | null {
+  return checkLoadsUserClaudeSettings(key) ? getClaudeUserSettingsDir(configDir) : null;
+}
+
 export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapter {
   readonly name: string;
   readonly label: string;
@@ -852,20 +858,23 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // `apiKeyHelper` that reads the key. The auto-compact window rides there too: the context cap, or the full window of a
     // conversation the bot compacts on idle.
     const autoCompactWindow = this.getLaunchAutoCompactWindowSetting(key, workDir, opts.configDir);
-    const settingsFlags = prepareClaudeCompactHookFlags(resolveDataDir(), opts.configDir, {
+    // A named account runs on its own sign-in, whatever the machine or a settings file holds (`utils/claudeAccountSettings.ts`).
+    const platformEnvironment = getClaudePlatformEnvironment(key);
+    const launchEnvironment = platformEnvironment ?? await readAgentLaunchEnvironment();
+    const settingsSources = readClaudeSettingsSources({ userConfigDir: getLoadedUserSettingsDir(key, opts.configDir), workDir });
+    const settingsFlags = prepareClaudeCompactHookFlags(resolveDataDir(), buildClaudeLaunchAccount(opts.configDir, settingsSources, launchEnvironment), {
       skillsRestore: { unavailableSkillsDir: getUnloadedAgentSkillsDir(pluginFlags) },
       autoCompactWindow,
     });
     args.push(...settingsFlags);
 
-    // Subscription billing: the wrapper runs `env -u ANTHROPIC_API_KEY` (a set
-    // key would meter the API); a tracker conversation's wrapper starts claude
+    // Subscription billing: the wrapper drops ANTHROPIC_API_KEY (a set key would
+    // meter the API) unless it belongs to a gateway set beside it; a tracker conversation's wrapper starts claude
     // with `env -i` and the agent allowlist instead (R32) — no key either. The CLI
     // reads the OAuth login from ~/.claude — `apiKeySource:"none"` (probe-verified
     // under the wrapper). A named account also starts without the machine's other
-    // tokens and provider switches (`utils/claudeSignInEnvironment.ts`): Claude Code
-    // takes them before the account's own sign-in, while the main account keeps
-    // them, set on purpose. An API account (`utils/claudeProfiles.ts`) is metered on
+    // tokens, provider switches and address (`utils/claudeSignInEnvironment.ts`), while
+    // the main account keeps them, set on purpose. An API account (`utils/claudeProfiles.ts`) is metered on
     // purpose, yet never through that variable: its key is the console login's in
     // its own directory, or a pasted key the `apiKeyHelper` of its settings reads.
     const sessionDir = resolveJsonStreamSessionDir(resolveDataDir(), key);
@@ -881,10 +890,9 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       dataDirFs.rmSync(sessionDir, { recursive: true, force: true });
       dataDirFs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
       await execFilePromise('mkfifo', [paths.stdinFifo]);
-      const inheritedEnvironment = await readAgentLaunchEnvironment();
       dataDirFs.writeFileSync(
         paths.wrapperFile,
-        buildWrapperScript(this.claudePath, args, workDir, paths, getClaudePlatformEnvironment(key), opts.configDir, launchedAtMs, getConversationMark(keyToString(key)), inheritedEnvironment),
+        buildWrapperScript(this.claudePath, args, workDir, paths, platformEnvironment, opts.configDir, launchedAtMs, getConversationMark(keyToString(key)), readClaudeSettingsAddress(settingsSources)),
         { mode: 0o755 },
       );
       // A stale same-name tmux session (crashed bot / pre-adopt build) would make
@@ -1565,7 +1573,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // Nothing in the user's files can change the answer: neither a cap nor idle compaction.
     if (capTokens === null && !isIdleCompactionEnabled) return null;
     const ownWindows = readOwnAutoCompactWindows(getClaudeSettingsFilePaths({
-      userConfigDir: checkLoadsUserClaudeSettings(key) ? configDir ?? process.env.CLAUDE_CONFIG_DIR ?? resolveHomeClaudeDir() : null,
+      userConfigDir: getLoadedUserSettingsDir(key, configDir),
       workDir,
       localSettingsRoot: getClaudeLocalSettingsRoot(workDir, getLocalSettingsRootProbe()),
       managedSettingsDir: getClaudeManagedSettingsDir(),

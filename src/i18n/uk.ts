@@ -1391,7 +1391,7 @@ export const ukDict: Record<string, string> = {
   'account.pickedApi': '💳 Цей обліковий запис оплачує кожен запит з API-кредитів Claude Console.',
   'account.pickedApiGeneral': '💳 Цей акаунт оплачується за кожен запит з API-кредитів Claude Console — кожен топік на акаунті для всіх топіків тепер коштує грошей.',
   'account.machineSignIn.environment': '⚠️ На цій машині задано змінну {variable}: Claude працює через неї, а не через вхід цього облікового запису.',
-  'account.machineSignIn.settings': '⚠️ У settings.json Claude Code задано змінну {variable}: Claude працює через неї, а не через вхід цього облікового запису.',
+  'account.machineSignIn.settings': '⚠️ У {file} задано {variable}: для Claude це важливіше за вхід цього облікового запису.',
   'account.usage': 'Використання: /accounts — вибір; /accounts add <назва>; /accounts add <назва> api; /accounts add <назва> id:<id> (власна внутрішня назва); /accounts use <назва>; /accounts use <provider>/<model>; /accounts login <назва>; /accounts remove <назва>; /accounts autoswitch on|off. <назва> — назва з /accounts (регістр не важливий).',
   'account.applied.inactive': ' Застосується під час наступного запуску або відновлення сесії.',
   'account.applied.unchanged': '',

@@ -41,7 +41,7 @@ import { buildTmuxSessionName, parseTmuxSessionName } from './tmuxSessionName';
 import { getBotOnlyUnsetArguments } from './agentEnvironment';
 import { shellSingleQuote } from './tmuxExec';
 import { claudeConfigDirVariableName, parseClaudeConfigDirFromCommand } from './claudeProfiles';
-import { listClaudeSignInUnsetNames } from './claudeSignInEnvironment';
+import { buildMainAccountKeyLine, claudeNamedAccountUnsetNames } from './claudeSignInEnvironment';
 import { dataDirFs } from '../dataDirFs';
 import { getAutoCompactWindowOfSettingsArgument, type LaunchAutoCompactWindow } from './claudeAutoCompactWindow';
 import { claudeSettingsFlag } from './claudeApiKeyHelper';
@@ -170,10 +170,10 @@ export const claudeSessionStateEventsVariableName = 'CLAUDE_CODE_EMIT_SESSION_ST
  * record the child pid, then `wait` and record the exit code. `0<>` opens the
  * stdin FIFO READ-WRITE on fd 0 — the load-bearing trick: claude itself holds a
  * read end open, so the bot (a plain writer) can die and reconnect freely.
- * `env -u ANTHROPIC_API_KEY` keeps subscription billing (`apiKeySource:"none"`)
- * even if the tmux server environment carries a key; a named account starts without every variable that would
- * replace its own sign-in (`claudeSignInEnvironment.ts`, read off `inheritedEnvironment`: what the process gets from its tmux
- * server); and the bot's own secrets
+ * Dropping `ANTHROPIC_API_KEY` keeps subscription billing (`apiKeySource:"none"`)
+ * even if the tmux server environment carries a key — decided by the script itself, on the environment it really has: beside a
+ * foreign address (the environment's, or `settingsAddress`, the one of Claude Code's settings files) the main account keeps it. A named
+ * account starts without every variable that would replace its own sign-in or send it elsewhere (`claudeSignInEnvironment.ts`); and the bot's own secrets
  * (`getBotOnlyUnsetArguments`) never reach claude, whoever started that server. With an `environment`
  * (a tracker conversation, R32) claude gets exactly those variables instead —
  * `env -i`, so nothing of the tmux server's environment reaches it (no API key
@@ -197,19 +197,21 @@ export function buildWrapperScript(
   configDir: string | null = null,
   launchedAtMs: number | null = null,
   conversationMark: string | null = null,
-  inheritedEnvironment: Readonly<Record<string, string | undefined>> = process.env,
+  settingsAddress: string | null = null,
 ): string {
   const command = [claudePath, ...args].map(shellSingleQuote).join(' ');
   const configDirAssignment = configDir === null ? [] : [shellSingleQuote(`${claudeConfigDirVariableName}=${configDir}`)];
   const launchedAtAssignment = launchedAtMs === null ? [] : [shellSingleQuote(`${agentLaunchedAtVariableName}=${launchedAtMs}`)];
   const markAssignment = conversationMark === null ? [] : [shellSingleQuote(`${conversationMarkEnvName}=${conversationMark}`)];
   const ownAssignments = [shellSingleQuote(`${claudeSessionStateEventsVariableName}=1`), ...configDirAssignment, ...launchedAtAssignment, ...markAssignment];
+  const signInUnsetNames = configDir === null ? [] : claudeNamedAccountUnsetNames;
+  const mainAccountKeyLine = environment === null && configDir === null ? `${buildMainAccountKeyLine(settingsAddress, shellSingleQuote)}\n` : '';
   const envCommand = environment === null
-    ? ['env', ...listClaudeSignInUnsetNames(configDir, inheritedEnvironment).flatMap((name) => ['-u', name]), ...getBotOnlyUnsetArguments(), ...ownAssignments].join(' ')
+    ? ['env', ...signInUnsetNames.flatMap((name) => ['-u', name]), ...getBotOnlyUnsetArguments(), ...ownAssignments].join(' ')
     : ['env', '-i', ...Object.entries(environment).map(([name, value]) => shellSingleQuote(`${name}=${value}`)), ...ownAssignments].join(' ');
   return `#!/bin/sh
 cd ${shellSingleQuote(workDir)} || exit ${wrapperCdFailExitCode}
-${envCommand} ${command} \\
+${mainAccountKeyLine}${envCommand} ${command} \\
   0<> ${shellSingleQuote(paths.stdinFifo)} >> ${shellSingleQuote(paths.stdoutFile)} 2>> ${shellSingleQuote(paths.stderrFile)} &
 CHILD=$!
 echo $CHILD > ${shellSingleQuote(paths.pidFile)}

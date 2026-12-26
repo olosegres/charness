@@ -1386,7 +1386,7 @@ export const kaDict: Record<string, string> = {
   'account.pickedApi': '💳 ეს ანგარიში ყოველ მოთხოვნაზე იხდის Claude Console-ის API კრედიტიდან.',
   'account.pickedApiGeneral': '💳 ეს ანგარიში თითო მოთხოვნაზე Claude Console-ის API კრედიტებიდან იხდის — ყველა თემის ანგარიშზე მომუშავე თითოეული თემა ახლა ფული ჯდება.',
   'account.machineSignIn.environment': '⚠️ ამ მანქანაზე დაყენებულია {variable}: Claude მისით მუშაობს და არა ამ ანგარიშის შესვლით.',
-  'account.machineSignIn.settings': '⚠️ Claude Code-ის settings.json-ში დაყენებულია {variable}: Claude მისით მუშაობს და არა ამ ანგარიშის შესვლით.',
+  'account.machineSignIn.settings': '⚠️ {file}-ში დაყენებულია {variable}: Claude-ისთვის ის უპირატესია ამ ანგარიშის შესვლაზე.',
   'account.usage': 'გამოყენება: /accounts — არჩევა; /accounts add <სახელი>; /accounts add <სახელი> api; /accounts add <სახელი> id:<id> (შიდა სახელის თავად არჩევა); /accounts use <სახელი>; /accounts use <provider>/<model>; /accounts login <სახელი>; /accounts remove <სახელი>; /accounts autoswitch on|off. <სახელი> ის სახელია, რომელსაც /accounts აჩვენებს (რეგისტრს მნიშვნელობა არ აქვს).',
   'account.applied.inactive': ' ამოქმედდება სესიის შემდეგ გაშვებისას ან განახლებისას.',
   'account.applied.unchanged': '',

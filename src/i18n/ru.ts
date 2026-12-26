@@ -1389,7 +1389,7 @@ export const ruDict: Record<string, string> = {
   'account.pickedApi': '💳 Этот аккаунт оплачивает каждый запрос из API-кредитов Claude Console.',
   'account.pickedApiGeneral': '💳 Этот аккаунт оплачивается за каждый запрос из API-кредитов Claude Console — каждый топик на аккаунте для всех топиков теперь стоит денег.',
   'account.machineSignIn.environment': '⚠️ На этой машине задана переменная {variable}: Claude работает через неё, а не через вход этого аккаунта.',
-  'account.machineSignIn.settings': '⚠️ В settings.json Claude Code задана переменная {variable}: Claude работает через неё, а не через вход этого аккаунта.',
+  'account.machineSignIn.settings': '⚠️ В {file} задано {variable}: для Claude это важнее входа этого аккаунта.',
   'account.usage': 'Использование: /accounts — выбор; /accounts add <имя>; /accounts add <имя> api; /accounts add <имя> id:<id> (своё внутреннее имя); /accounts use <имя>; /accounts use <provider>/<model>; /accounts login <имя>; /accounts remove <имя>; /accounts autoswitch on|off. <имя> — имя из /accounts (регистр не важен).',
   'account.applied.inactive': ' Применится при следующем запуске или возобновлении сессии.',
   'account.applied.unchanged': '',

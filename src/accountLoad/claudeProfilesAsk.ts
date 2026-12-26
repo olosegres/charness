@@ -1,3 +1,4 @@
+import type { ClaudeAccountSettings } from '../utils/claudeAccountSettings';
 import type { AccountLoadSettings } from '../instanceSettings';
 import type { ClaudeLaunchPlaces, ClaudeProfilesReport } from '../utils/claudeUsage';
 import { parseOpenCodeModelLabel } from '../utils/fallbackChain';
@@ -97,7 +98,7 @@ export function getClaudeProfilesAskLoad(input: {
 
 /**
  * @description The answer of an ask: the report, what a worker launched off it carries (`workerEnvironment`: the asker's mark) and what a
- * Claude one is started without (`claudeAccountUnsetEnv`: the machine's own sign-in, which would win over the account's), and, for an
+ * Claude one is started with (`claudeAccountSettings`: they keep it on the account's own sign-in), and, for an
  * OpenCode ask by `model`, that model; then the role's launch (`worker`) and every OpenCode account — EXCEPT at the asker's workers cap
  * (`workersBusy`): nothing launches off that answer, of either CLI, so it names no role launch and no OpenCode account.
  */
@@ -106,18 +107,18 @@ export function composeClaudeProfilesAnswer(report: ClaudeProfilesReport, input:
   openCodeModel: string | null;
   worker?: WorkerRoleReport | null;
   openCodeAccounts?: OpenCodeWorkerAccount[];
-  claudeAccountUnsetEnv?: readonly string[];
+  claudeAccountSettings?: ClaudeAccountSettings | null;
 }): ClaudeProfilesReport {
   const askFields = {
     ...(input.mark === null ? {} : { workerEnvironment: { [conversationMarkEnvName]: input.mark } }),
     ...(input.openCodeModel === null ? {} : { openCodeModel: input.openCodeModel }),
   };
   if (report.pickReason === 'workersBusy') return { ...report, ...askFields };
-  const { claudeAccountUnsetEnv = [] } = input;
+  const { claudeAccountSettings = null } = input;
   return {
     ...report,
     ...(input.openCodeAccounts === undefined ? {} : { openCodeAccounts: input.openCodeAccounts }),
-    ...(claudeAccountUnsetEnv.length === 0 ? {} : { claudeAccountUnsetEnv: [...claudeAccountUnsetEnv] }),
+    ...(claudeAccountSettings === null ? {} : { claudeAccountSettings }),
     ...askFields,
     ...(input.worker === null || input.worker === undefined ? {} : { worker: input.worker }),
   };

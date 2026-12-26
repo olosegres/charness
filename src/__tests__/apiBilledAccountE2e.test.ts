@@ -3,9 +3,10 @@
  * charness started the way an isolated instance is (`scripts/run-isolated.sh`) against the fake Bot API of
  * `telegramE2e/fakeTelegram.ts` and the fake `claude` (`jiraE2e/fakeClaude.ts`), which logs every launch (argv, the
  * config directory = the account, the NAMES of its environment) and emulates `claude auth login` / `auth status`.
- * The bot's OWN environment carries an `ANTHROPIC_API_KEY`: no session and no sign-in may ever see it. It also carries a
- * gateway (`ANTHROPIC_AUTH_TOKEN` + `ANTHROPIC_BASE_URL`): the main account's sessions keep it and `/accounts` says so, an
- * added account's sign-in and sessions never see it (every other variable: `claudeSignInEnvironment.test.ts`). The test plays
+ * The machine sends Claude Code through a gateway: the bot's OWN environment carries its credentials (`ANTHROPIC_AUTH_TOKEN`,
+ * `ANTHROPIC_API_KEY`), the user's `~/.claude/settings.json` its address. The main account's sessions keep all of it and `/accounts`
+ * says so; an added account's sign-in and sessions never see the credentials, and its sessions' settings carry Anthropic's own address
+ * over the file's (every other variable and file: `claudeSignInEnvironment.test.ts`). The test plays
  * the operator in one bound topic. One flow, in order:
  *
  *   boot → the instance zone is UTC, the topic is bound and its agent started on the subscription (`default`)
@@ -49,9 +50,11 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
+import { claudeOwnAddress } from '../utils/claudeSignInEnvironment';
 import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { fakeClaudeApiErrorOnceFileName, fakeClaudeAuthStatusDelayFileName, fakeClaudeExitFlushDelayFileName, fakeClaudeLoginUrl, fakeTurnCostUsd, getFlagValues, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
+import { readLaunchSettings } from './jiraE2e/fakeClaudeLaunch';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -105,10 +108,12 @@ const slowLabel = 'Slow';
 const slowAccount = 'slow';
 /** Over the old 5 s probe wait, well under the 20 s one. */
 const slowAuthStatusDelayMs = 8_000;
-/** A key of the bot's OWN environment: it must reach no session and no sign-in. Never a real key. */
+/** A key of the bot's OWN environment, the gateway's: only the main account's sessions get it. Never a real key. */
 const botEnvApiKey = `sk-ant-api03-${'b'.repeat(40)}`;
-/** The gateway of the bot's OWN environment: a made-up token, and an address on loopback nobody calls. */
-const botEnvGateway = { ANTHROPIC_AUTH_TOKEN: 'fake-gateway-token', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' };
+/** The gateway's credentials in the bot's OWN environment, both made up. */
+const botEnvGateway = { ANTHROPIC_AUTH_TOKEN: 'fake-gateway-token', ANTHROPIC_API_KEY: botEnvApiKey };
+/** Its address, in the user's Claude Code settings: loopback, nobody calls it. */
+const gatewayAddress = 'http://127.0.0.1:9';
 /** The key the seeded account holds. Never a real key. */
 const pastedApiKey = `sk-ant-api03-${'p'.repeat(40)}`;
 const pastedCode = 'fake-console-code-4711';
@@ -158,9 +163,15 @@ function getCharness(): IsolatedCharness {
   return charness;
 }
 
-/** `launch` ran without the gateway of the bot's environment: neither its token nor its address, which would be sent the account's own sign-in. */
+/** `launch` ran without the credentials of the machine's gateway. */
 function assertNoGateway(launch: FakeLaunch | undefined, what: string): void {
   for (const name of Object.keys(botEnvGateway)) assert.ok(launch?.envNames?.includes(name) === false, `${what} never sees the machine's ${name}`);
+}
+
+/** `launch`'s settings send the account's sign-in to Anthropic, over the address of the user's settings file. */
+function assertOwnAddress(launch: FakeLaunch | undefined): void {
+  const settings = JSON.stringify(readLaunchSettings(launch?.argv ?? []));
+  assert.ok(settings.includes(JSON.stringify({ ANTHROPIC_BASE_URL: claudeOwnAddress })), `the launch's settings carry Anthropic's own address: ${settings}`);
 }
 
 function removeInstanceSync(): void {
@@ -211,6 +222,9 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     general = new TopicDriver(fakeTelegram, getCharness, generalTopicThreadId, replyTimeoutMs);
     topic = new TopicDriver(fakeTelegram, getCharness, topicThreadId, replyTimeoutMs);
     const apiRoot = await fakeTelegram.start();
+    const userSettingsPath = path.join(layout.instanceHome, '.claude', 'settings.json');
+    fs.mkdirSync(path.dirname(userSettingsPath), { recursive: true });
+    fs.writeFileSync(userSettingsPath, JSON.stringify({ env: { ANTHROPIC_BASE_URL: gatewayAddress } }));
     writeInstanceEnvFile(layout, {
       TELEGRAM_BOT_TOKEN: fakeBotToken,
       TELEGRAM_API_ROOT: apiRoot,
@@ -220,7 +234,6 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
       WORK_ROOT: layout.workRoot,
       TMUX_TMPDIR: layout.tmuxTmpDir,
       CLAUDE_BIN: writeFakeClaudeLauncher(layout, null),
-      ANTHROPIC_API_KEY: botEnvApiKey,
       ...botEnvGateway,
       // A free port nothing listens on: the boot's OpenCode pre-start finds no server and no binary, and gives up.
       OPENCODE_URL: `http://127.0.0.1:${await getUnservedPort()}`,
@@ -239,7 +252,7 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     assert.deepEqual(listTmuxSessions([]), defaultTmuxSessionsBefore, 'the default tmux server was not touched');
   });
 
-  it('boots, sets the instance zone to UTC, binds the topic and starts its agent on the subscription — without the bot\'s own API key', async () => {
+  it('boots, sets the instance zone to UTC, binds the topic and starts its agent on the main account, which keeps the machine\'s gateway', async () => {
     charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
     await general.sendAndAwaitReply('/timezone UTC', 'Timezone: UTC');
     await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
@@ -247,7 +260,6 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     await getCharness().waitFor('the first session launch', agentStartTimeoutMs, () => getSessionLaunches(getLayout()).length === 1);
     const [launch] = getSessionLaunches(getLayout());
     assert.equal(launch.claudeConfigDir, null, 'the default account');
-    assert.ok(!(launch.envNames ?? []).includes('ANTHROPIC_API_KEY'), 'the subscription session never sees an API key');
     for (const name of Object.keys(botEnvGateway)) assert.ok(launch.envNames?.includes(name), `the main account keeps the machine's ${name}`);
     assert.deepEqual(getFlagValues(launch.argv, '--settings'), [path.join(getLayout().dataDir, getClaudeLaunchSettingsFileName(claudeLaunchSettingsFileStems.withBotSkills, { tokens: claudeFullAutoCompactWindowTokens, perModelTokens: {} }))], 'the shared settings of a json-stream launch with idle compaction on (the default)');
     sessionId = getLaunchSessionId(launch.argv) ?? '';
@@ -270,7 +282,6 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     const login = getAllLaunches(getLayout()).find((launch) => launch.argv.includes('login'));
     assert.deepEqual(login?.argv, ['auth', 'login', '--console'], 'the Console login, never the subscription');
     assert.equal(login?.claudeConfigDir, consoleDir, 'into the account\'s own directory');
-    assert.ok(!(login?.envNames ?? []).includes('ANTHROPIC_API_KEY'), 'the sign-in never sees the bot\'s API key');
     assertNoGateway(login, 'the sign-in');
 
     const deletesBefore = fakeTelegram.listCalls('deleteMessage').length;
@@ -300,8 +311,8 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     const consoleDir = getAccountConfigDir(getLayout(), consoleAccount);
     await waitForSessionRespawn(getCharness(), getLayout(), 'the session under the API account', consoleDir, sessionId, launchesBefore);
     const launch = getSessionLaunches(getLayout()).at(-1);
-    assert.ok(!(launch?.envNames ?? []).includes('ANTHROPIC_API_KEY'), 'its key is the Console login\'s, never the variable');
     assertNoGateway(launch, 'the session of an added account');
+    assertOwnAddress(launch);
     assert.doesNotMatch(answer, /This machine sets/, 'it runs on its own sign-in');
   });
 
@@ -328,7 +339,8 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     const settingsPath = path.join(keyDir, getClaudeLaunchSettingsFileName(claudeProfileLaunchSettingsFileStems.withBotSkills, { tokens: claudeFullAutoCompactWindowTokens, perModelTokens: {} }));
     assert.deepEqual(getFlagValues(launch?.argv ?? [], '--settings'), [settingsPath], 'ONE settings file, the account\'s own');
     assert.equal(launch?.isHelperKeyPlausible, true, 'its helper yields the key');
-    assert.ok(!(launch?.envNames ?? []).includes('ANTHROPIC_API_KEY'));
+    assertNoGateway(launch, 'the session of the key account');
+    assertOwnAddress(launch);
     const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
     assert.ok(settings.hooks?.PreCompact, 'the PreCompact hook rides the same file');
     assert.equal(settings.hooks?.SessionStart?.[0]?.matcher, 'compact', 'and so does the skills restore');

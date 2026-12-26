@@ -38,7 +38,7 @@ import { t } from '../i18n';
 import { buildClaudeProfileUsageView, buildClaudeProfileUsageViews } from '../utils/claudeProfileUsageViews';
 import { limitsUsageRefreshBudgetMs } from '../utils/usageRefreshBudget';
 import type { AnthropicApiKeyCheck } from '../utils/anthropicApiKeyCheck';
-import type { ClaudeMachineSignIn } from '../utils/claudeSignInEnvironment';
+import type { ClaudeMachineSignIn } from '../utils/claudeAccountSettings';
 import { createCommandHarness, type CommandHarness } from './commandModuleHarness';
 
 /** A test sets it to make the stand-in `applyAutoSwitch` word its answer differently (a long one). */
@@ -1790,7 +1790,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
 
   it('an account a setting of the machine signs in instead of says so: under its row, and with the pick in a topic and in General', async () => {
     const note = "⚠️ This machine sets ANTHROPIC_AUTH_TOKEN: Claude runs on it, not on this account's sign-in.";
-    machineSignIns.set('default', { variable: 'ANTHROPIC_AUTH_TOKEN', place: 'environment' });
+    machineSignIns.set('default', { variable: 'ANTHROPIC_AUTH_TOKEN', filePath: null });
     try {
       await harness.runCommand('accounts');
       assert.ok(harness.replies.at(-1)?.text?.includes(`\n    ${note}`), harness.replies.at(-1)?.text);

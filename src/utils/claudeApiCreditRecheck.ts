@@ -15,13 +15,13 @@
  * bring it round again sooner. A real turn that goes through on the account is a recheck too (the bot's turn-cost path),
  * and a refused one moves the mark, so the day starts from it.
  *
- * The request is `POST {ANTHROPIC_BASE_URL, unless it is a gateway's, or the API}/v1/messages` with `max_tokens: 1` on the cheapest model, a bounded
+ * The request is `POST /v1/messages` to Anthropic's own address, whatever `ANTHROPIC_BASE_URL` names, with `max_tokens: 1` on the cheapest model, a bounded
  * timeout and no retries; the key travels only in the `x-api-key` header and is never logged or part of a result.
  */
 
 import { creditBalanceExhaustedRe } from '../apiErrorRetry';
 import type { ClaudeProfileBilling } from './claudeProfiles';
-import { claudeBaseUrlVariableName, listClaudeSignInNamesToUnset } from './claudeSignInEnvironment';
+import { claudeOwnAddress } from './claudeSignInEnvironment';
 
 /** One recheck a day per account. */
 export const claudeApiCreditRecheckIntervalMs = 24 * 3_600_000;
@@ -29,8 +29,8 @@ export const claudeApiCreditRecheckIntervalMs = 24 * 3_600_000;
 /** How often the bot looks for an account whose day is up (the granularity of «a day», not a rate of requests). */
 export const claudeApiCreditRecheckPollMs = 30 * 60_000;
 
-/** The API root the request goes to when `ANTHROPIC_BASE_URL` (the variable Claude Code itself honours) is not set. */
-const anthropicApiRoot = 'https://api.anthropic.com';
+/** Always Anthropic's own: it keeps the balance, and an account's key never goes to a machine's gateway (`claudeSignInEnvironment.ts`). */
+const claudeApiCreditProbeUrl = `${claudeOwnAddress}/v1/messages`;
 
 /** The cheapest model: the request only has to be answered or refused for the balance. */
 export const claudeApiCreditProbeModel = 'claude-haiku-5-5';
@@ -61,25 +61,6 @@ export type ClaudeApiCreditProbeFetch = (
 ) => Promise<{ status: number; text(): Promise<string> }>;
 
 /**
- * Where the request goes: `ANTHROPIC_BASE_URL` when it is a plain http(s) URL the account's sessions use too, else the API. A gateway the
- * machine has a credential of its own for is not theirs (`claudeSignInEnvironment.ts`): it must never be sent the account's key.
- */
-export function getClaudeApiCreditProbeUrl(env: Readonly<Record<string, string | undefined>>): string {
-  const isGatewayAddress = listClaudeSignInNamesToUnset(env).includes(claudeBaseUrlVariableName);
-  const configured = isGatewayAddress ? undefined : env[claudeBaseUrlVariableName]?.trim();
-  let root = anthropicApiRoot;
-  if (configured) {
-    try {
-      const parsed = new URL(configured);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') root = configured.replace(/\/+$/, '');
-    } catch {
-      // Not a URL: the sessions' own client would fail on it too; the recheck uses the API.
-    }
-  }
-  return `${root}/v1/messages`;
-}
-
-/**
  * @description Ask the API with `apiKey` whether it still refuses for the balance (see the module). One request, no retry;
  * never throws; the key is in the header only.
  */
@@ -91,7 +72,7 @@ export async function probeClaudeApiCredit(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? claudeApiCreditProbeTimeoutMs);
   try {
-    const response = await fetchImpl(options.url ?? getClaudeApiCreditProbeUrl(process.env), {
+    const response = await fetchImpl(options.url ?? claudeApiCreditProbeUrl, {
       method: 'POST',
       headers: { 'x-api-key': apiKey, 'anthropic-version': anthropicApiVersion, 'content-type': 'application/json' },
       body: JSON.stringify({ model: claudeApiCreditProbeModel, max_tokens: 1, messages: [{ role: 'user', content: '.' }] }),

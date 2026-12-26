@@ -30,6 +30,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { ClaudeProfileRecord } from '../state';
 import { getClaudeAccountKind, resolveHomeClaudeDir, type ClaudeAccountKind, type ClaudeProfileBilling } from './claudeProfiles';
+import type { ClaudeAccountSettings } from './claudeAccountSettings';
 import type { ClaudeApiSpend } from './claudeApiSpend';
 import type { ClaudeAuthRefusal } from './claudeAuthRefusal';
 import type { ClaudeApiCreditAnchor, ClaudeApiCreditSpend } from './claudeApiCredit';
@@ -505,10 +506,10 @@ export interface ClaudeProfilesReport {
   /** MCP only: what a worker launched off this answer carries besides its account (`CHARNESS_CONVERSATION_ID`, `accountLoad/conversationMark.ts`); absent when the bot cannot tell the asker. */
   workerEnvironment?: Record<string, string>;
   /**
-   * The variables of the asker's environment a worker on an account with a folder of its own is started without: they sign Claude Code in
-   * instead of that account (`utils/claudeSignInEnvironment.ts`). Names only; absent when there are none.
+   * The `--settings` a worker on the recommended account is started with, or this machine's own Claude settings would sign it in, or send
+   * that sign-in elsewhere (`utils/claudeAccountSettings.ts`); absent for the default account and when none is recommended.
    */
-  claudeAccountUnsetEnv?: string[];
+  claudeAccountSettings?: ClaudeAccountSettings;
   /** An OpenCode ask by `model` (`<provider>/<model>`): no Claude account is picked for it; its account comes from `openCodeAccounts`. */
   openCodeModel?: string;
   /** The per-account cap the pick ranked with (`accountLoad.maxPerAccount`); absent while none is set. Each entry's `placesInUse` is its count. */

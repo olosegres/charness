@@ -242,7 +242,7 @@ describe('agent-plugin', () => {
     assert.doesNotMatch(flat, /`recommended`|resume\.profile|nextAvailable|openCodeAccounts|`worker\./, 'the short answer has no JSON fields: the skill reads its lines');
     // The account to start under is the one the first line names, with the conversation's mark beside it.
     assert.match(flat, /Start the worker with the `CLAUDE_CONFIG_DIR=<dir>` the answer's first line names \(nothing for the default profile; without it the worker drains YOUR account\) and the answer's `workerEnvironment` \(`CHARNESS_CONVERSATION_ID=…`\) on the launch line\./);
-    assert.match(flat, /A `start it without: …` line names what to leave out \(`env -u <name>` each\): this machine's own Claude sign-in, used instead of the account's\./);
+    assert.match(flat, /A `start it with: --settings …` line goes on the launch line as it is: without it a setting of this machine may replace the account's sign-in or send it elsewhere\./);
     assert.match(flat, /Take it without asking: it follows the operator's \/limits auto-switch list — an API-credit account first, then the fewest places in use when a cap is set, then the soonest weekly reset, so what expires first is spent first\. Its pick is held for 3 minutes: launch from that answer\. Ask again at once only after a role the first line says cannot run here or a hand-over/);
     // The busy answers: workersBusy AHEAD of the OpenCode launch rule, accountsBusy ahead of the nothing-usable rule; one wording.
     assert.match(flat, /`reason: workersBusy` \(the first line says your workers are busy\) → launch nothing, of either CLI: end the turn with a watch armed on one of YOUR running workers and ask again when it wakes you; none of yours running → `schedule_create` a one-off retry about 5 minutes ahead/);
@@ -262,7 +262,7 @@ describe('agent-plugin', () => {
     const flat = readSkill('charness-delegate-claude').replace(/\s+/g, ' ');
     assert.ok(flat.includes('The account is `charness-orchestration` § Accounts and usage limits: call `claude_profiles` first'), 'the pointer, in § Account, model, effort');
     assert.ok(flat.includes('The account of a resume — where it runs, a hand-over to a NEW worker, a run stopped by a usage limit — is `charness-orchestration` § Accounts and usage limits: every resume, the limit-stop one too, asks with `resumeSessionId` (`<uuid>`). Launch under the `CLAUDE_CONFIG_DIR` the answer names (a hand-over: the one the NEW worker\'s own ask names, never this answer\'s) and record that account\'s id.'), 'the pointer, in § Resume — the account the answer names (a hand-over: the NEW worker\'s own ask)');
-    for (const specific of ['claude auth status --text', 'The first `system`/`init` event must name the requested model', 'Never `--continue` or `--fork-session`', '`--resume "<uuid>"`']) {
+    for (const specific of ["claude --settings '…' auth status --text", 'The first `system`/`init` event must name the requested model', 'Never `--continue` or `--fork-session`', '`--resume "<uuid>"`']) {
       assert.ok(flat.includes(specific), `${specific} stays: it is about launching the CLI`);
     }
     assert.doesNotMatch(flat, /nextAvailable|isStoppedByLimit|currentProfile|`recommended`|schedule_create/, 'the account rules live in the orchestration skill');

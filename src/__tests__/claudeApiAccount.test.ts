@@ -36,7 +36,8 @@ import {
   removeClaudeProfileApiKey,
   writeClaudeProfileApiKey,
 } from '../utils/claudeProfiles';
-import { buildClaudeApiKeyHelperCommand, buildClaudeAuthProbeSettingsArgs } from '../utils/claudeApiKeyHelper';
+import { buildClaudeLaunchAccount, getClaudeAuthStatusCommand } from '../utils/claudeAccountSettings';
+import { buildClaudeApiKeyHelperCommand } from '../utils/claudeApiKeyHelper';
 import type { LaunchAutoCompactWindowSetting } from '../utils/claudeAutoCompactWindow';
 import { claudeCompactHookSettingsFileName, claudeLaunchSettingsFileStems, getClaudeLaunchSettingsFileName, getHookCompactionInstruction, prepareClaudeCompactHookFlags } from '../utils/claudeCompactHook';
 import { anthropicModelsEndpoint, verifyAnthropicApiKey } from '../utils/anthropicApiKeyCheck';
@@ -145,16 +146,16 @@ describe('a pasted API key', () => {
     assert.equal(execFileSync('/bin/sh', ['-c', buildClaudeApiKeyHelperCommand(dir)], { encoding: 'utf8' }).trim(), apiKey);
   });
 
-  it('the status probe carries the helper only for a directory that holds a key', () => {
-    const plain = createTempDir();
-    assert.deepEqual(buildClaudeAuthProbeSettingsArgs(null), []);
-    assert.deepEqual(buildClaudeAuthProbeSettingsArgs(plain), []);
+  it('the status probe of a named account carries the settings of its sessions: Anthropic\'s own address, and the helper only for a directory that holds a key; the main account\'s none', () => {
+    const probe = ['auth', 'status', '--json'];
+    assert.deepEqual(getClaudeAuthStatusCommand(null).args, probe);
+    const env = { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' };
+    assert.deepEqual(getClaudeAuthStatusCommand(createTempDir()).args, ['--settings', JSON.stringify({ env }), ...probe]);
     const keyed = createTempDir();
     writeClaudeProfileApiKey(keyed, apiKey);
-    const [flag, value] = buildClaudeAuthProbeSettingsArgs(keyed);
-    assert.equal(flag, '--settings');
-    assert.deepEqual(JSON.parse(value), { apiKeyHelper: buildClaudeApiKeyHelperCommand(keyed) });
-    assert.ok(!value.includes(apiKey));
+    const { args } = getClaudeAuthStatusCommand(keyed);
+    assert.deepEqual(args, ['--settings', JSON.stringify({ env, apiKeyHelper: buildClaudeApiKeyHelperCommand(keyed) }), ...probe]);
+    assert.ok(!args[1].includes(apiKey));
   });
 });
 
@@ -163,7 +164,7 @@ describe('launch settings', () => {
     const dataDir = createTempDir();
     const profileDir = createTempDir();
     writeClaudeProfileApiKey(profileDir, apiKey);
-    const flags = prepareClaudeCompactHookFlags(dataDir, profileDir, { skillsRestore: null });
+    const flags = prepareClaudeCompactHookFlags(dataDir, buildClaudeLaunchAccount(profileDir, [], {}), { skillsRestore: null });
     const settingsPath = path.join(profileDir, claudeProfileLaunchSettingsFileName);
     assert.deepEqual(flags, ['--settings', settingsPath]);
     const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
@@ -179,9 +180,9 @@ describe('launch settings', () => {
     const dataDir = createTempDir();
     const profileDir = createTempDir();
     writeClaudeProfileApiKey(profileDir, apiKey);
-    const tmuxFlags = prepareClaudeCompactHookFlags(dataDir, profileDir, { skillsRestore: null });
-    const withBotSkills = prepareClaudeCompactHookFlags(dataDir, profileDir, { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindow: null });
-    const withoutBotSkills = prepareClaudeCompactHookFlags(dataDir, profileDir, { skillsRestore: { unavailableSkillsDir: '/opt/charness/agent-plugin/skills' }, autoCompactWindow: null });
+    const tmuxFlags = prepareClaudeCompactHookFlags(dataDir, buildClaudeLaunchAccount(profileDir, [], {}), { skillsRestore: null });
+    const withBotSkills = prepareClaudeCompactHookFlags(dataDir, buildClaudeLaunchAccount(profileDir, [], {}), { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindow: null });
+    const withoutBotSkills = prepareClaudeCompactHookFlags(dataDir, buildClaudeLaunchAccount(profileDir, [], {}), { skillsRestore: { unavailableSkillsDir: '/opt/charness/agent-plugin/skills' }, autoCompactWindow: null });
     assert.deepEqual([tmuxFlags[1], withBotSkills[1], withoutBotSkills[1]], [
       path.join(profileDir, claudeProfileLaunchSettingsFileName),
       path.join(profileDir, 'charness-settings-skills-restore.json'),
@@ -199,23 +200,23 @@ describe('launch settings', () => {
   it('a key profile\'s launch with a window gets it in its own file, named by the window; dropping the key drops that file too', () => {
     const profileDir = createTempDir();
     writeClaudeProfileApiKey(profileDir, apiKey);
-    const [, settingsPath] = prepareClaudeCompactHookFlags(createTempDir(), profileDir, { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindow: { tokens: 400_000, perModelTokens: {} } });
+    const [, settingsPath] = prepareClaudeCompactHookFlags(createTempDir(), buildClaudeLaunchAccount(profileDir, [], {}), { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindow: { tokens: 400_000, perModelTokens: {} } });
     assert.equal(settingsPath, path.join(profileDir, 'charness-settings-skills-restore-window-400000.json'));
     assert.equal(JSON.parse(fs.readFileSync(settingsPath, 'utf8')).autoCompactWindow, 400_000);
     removeClaudeProfileApiKey(profileDir);
     assert.equal(fs.existsSync(settingsPath), false);
   });
 
-  it('any other launch — the default account, a subscription profile — keeps the shared hook file of its kind', () => {
+  it('the main account\'s launch keeps the shared hook file of its kind; a subscription profile has one of its own, with no helper', () => {
     const dataDir = createTempDir();
     const profileDir = createTempDir();
-    const shared = path.join(dataDir, claudeCompactHookSettingsFileName);
-    assert.deepEqual(prepareClaudeCompactHookFlags(dataDir, profileDir, { skillsRestore: null }), ['--settings', shared]);
-    assert.deepEqual(prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: null }), ['--settings', shared]);
-    assert.equal(JSON.parse(fs.readFileSync(shared, 'utf8')).apiKeyHelper, undefined);
+    assert.deepEqual(prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: null }), ['--settings', path.join(dataDir, claudeCompactHookSettingsFileName)]);
     const restoreShared = path.join(dataDir, getClaudeLaunchSettingsFileName(claudeLaunchSettingsFileStems.withBotSkills, null));
-    assert.deepEqual(prepareClaudeCompactHookFlags(dataDir, profileDir, { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindow: null }), ['--settings', restoreShared]);
+    assert.deepEqual(prepareClaudeCompactHookFlags(dataDir, null, { skillsRestore: { unavailableSkillsDir: null }, autoCompactWindow: null }), ['--settings', restoreShared]);
     assert.equal(JSON.parse(fs.readFileSync(restoreShared, 'utf8')).apiKeyHelper, undefined);
+    const own = path.join(profileDir, claudeProfileLaunchSettingsFileName);
+    assert.deepEqual(prepareClaudeCompactHookFlags(dataDir, buildClaudeLaunchAccount(profileDir, [], {}), { skillsRestore: null }), ['--settings', own]);
+    assert.equal(JSON.parse(fs.readFileSync(own, 'utf8')).apiKeyHelper, undefined);
   });
 
   it('a key profile whose directory cannot take the file still gets its key: the same settings go inline', () => {
@@ -227,7 +228,7 @@ describe('launch settings', () => {
     const originalWarn = console.warn;
     console.warn = () => {};
     try {
-      const [flag, value] = prepareClaudeCompactHookFlags(dataDir, profileDir, { skillsRestore: null });
+      const [flag, value] = prepareClaudeCompactHookFlags(dataDir, buildClaudeLaunchAccount(profileDir, [], {}), { skillsRestore: null });
       assert.equal(flag, '--settings');
       assert.equal(JSON.parse(value).apiKeyHelper, buildClaudeApiKeyHelperCommand(profileDir));
     } finally {

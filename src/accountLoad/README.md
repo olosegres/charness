@@ -139,7 +139,7 @@ listed worker carries that id (in its account's places: while none runs on the s
 
 **One ask** (`claudeProfilesAsk.ts`, pure, wired by `bot.ts` `listClaudeProfilesForAgent` and shared with the CLI): its kind (an
 OpenCode ask, below), its asker (the mark; its own running turn), the load it ranks with, what the answer carries (`workerEnvironment`;
-`claudeAccountUnsetEnv`, what a worker on a named account is started without, `utils/claudeSignInEnvironment.ts`; at
+`claudeAccountSettings`, the `--settings` that keep a worker on a named account's own sign-in, `utils/claudeAccountSettings.ts`; at
 the workers cap no `worker` and no OpenCode accounts) and the place it holds (`planClaudeProfilesReservation`, the rules above).
 
 **One ask's exclusions**: the worker it resumes (`resumeSessionId` / `--resume-session`, any non-empty id, never UUID-checked) and a

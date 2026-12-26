@@ -57,8 +57,8 @@ claude -p --input-format stream-json --output-format stream-json \
   an account billed to API credits (`utils/claudeProfiles.ts`, `billing: 'api'`):
   its key is a console login's in its own `CLAUDE_CONFIG_DIR`, or a pasted key its
   launch settings' `apiKeyHelper` reads (`prepareClaudeCompactHookFlags(dataDir,
-  configDir, options)` — only the LAST `--settings` counts, so hooks and helper share one
-  file per kind of launch) — still never `ANTHROPIC_API_KEY` (`apiKeySource` then reads
+  account, options)` — only the LAST `--settings` counts, so the hooks, the helper and what keeps a named account on its
+  own sign-in, `utils/claudeAccountSettings.ts`, share one file per kind of launch) — still never `ANTHROPIC_API_KEY` (`apiKeySource` then reads
   `/login managed key` or `apiKeyHelper`), and only there `total_cost_usd` is money.
 
 ### Output events (documented, stable)
@@ -538,10 +538,11 @@ its next idle point (its after-turn stop). Explicit stop = SIGTERM + tmux
 kill + host-dir removal. The IDLE stop (`suspendSession`, lifecycle plan L3) is
 the same teardown converging on `suspended` instead of `stopped`: the session
 id stays persisted and the next trigger resumes the conversation; the bot never
-suspends a process that `checkIsWorking` reports as working. The wrapper runs `env -u ANTHROPIC_API_KEY`, keeping
-subscription billing under tmux; for a named account it unsets every variable Claude Code ranks above the account's own
-sign-in too (`utils/claudeSignInEnvironment.ts`, the one list; read against the environment the tmux server hands a new
-session, `readAgentLaunchEnvironment`). tmux is therefore REQUIRED for BOTH Claude
+suspends a process that `checkIsWorking` reports as working. The wrapper drops `ANTHROPIC_API_KEY`, keeping
+subscription billing under tmux, and decides it itself, on the environment it really has: beside a foreign `ANTHROPIC_BASE_URL`
+the main account keeps the key. For a named account it unsets every variable Claude Code ranks above the account's own
+sign-in and the address it would be sent to (`utils/claudeSignInEnvironment.ts`, the one constant list), and the launch's `--settings`
+override what the settings files set (`utils/claudeAccountSettings.ts`; only managed settings win over them). tmux is therefore REQUIRED for BOTH Claude
 backends.
 
 ## The control protocol (reverse-engineered — not public)

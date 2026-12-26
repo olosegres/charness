@@ -8,6 +8,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as os from 'os';
+import * as path from 'path';
 import {
   accountRetiredCallbackRe,
   buildAccountsMainView,
@@ -232,11 +234,11 @@ test('a Claude account is «never probed» only with no sign-in answer and no em
 });
 
 test('an account a setting of the machine signs in instead of: a line right under it says which one and where, on both screens', () => {
-  const account: ClaudeScreenAccount = { row: buildClaudeRow(), machineSignIn: { variable: 'ANTHROPIC_AUTH_TOKEN', place: 'environment' }, usageLines: ['    ⏱ 5h 5%'] };
+  const account: ClaudeScreenAccount = { row: buildClaudeRow(), machineSignIn: { variable: 'ANTHROPIC_AUTH_TOKEN', filePath: null }, usageLines: ['    ⏱ 5h 5%'] };
   const input = { isGeneral: false, current: 'Main', openCode: [], openCodeRevision: 1, removedDefaultNote: null, followDefaultName: null, followOpenCodeName: null, generalOpenCodeName: null };
   const main = runWithLocale('en', () => buildAccountsMainView({ ...input, claude: [account] })).text;
   assert.match(main, /\n    ⚠️ This machine sets ANTHROPIC_AUTH_TOKEN: Claude runs on it, not on this account's sign-in\.\n    ⏱ 5h 5%/);
-  const own = runWithLocale('ru', () => buildClaudeAccountView({ ...account, machineSignIn: { variable: 'CLAUDE_CODE_USE_BEDROCK', place: 'settings' } })).text;
-  assert.match(own, /\n    ⚠️ В settings\.json Claude Code задана переменная CLAUDE_CODE_USE_BEDROCK: Claude работает через неё, а не через вход этого аккаунта\.\n    ⏱ 5h 5%/);
+  const own = runWithLocale('ru', () => buildClaudeAccountView({ ...account, machineSignIn: { variable: 'apiKeyHelper', filePath: path.join(os.homedir(), 'project', '.claude', 'settings.json') } })).text;
+  assert.match(own, /\n    ⚠️ В ~\/project\/\.claude\/settings\.json задано apiKeyHelper: для Claude это важнее входа этого аккаунта\.\n    ⏱ 5h 5%/);
   assert.doesNotMatch(runWithLocale('en', () => buildAccountsMainView({ ...input, claude: [{ ...account, machineSignIn: null }] })).text, /This machine sets/);
 });

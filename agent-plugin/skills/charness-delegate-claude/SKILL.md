@@ -15,9 +15,10 @@ wins on the launch, the account, detaching and the watch.
 
 - The account is `charness-orchestration` § Accounts and usage limits: call `claude_profiles` first — never launch or resume a worker
   without it — and start the worker with the `CLAUDE_CONFIG_DIR=<dir>` its first line names (nothing for the default profile)
-  and the answer's `workerEnvironment`; without it the worker drains YOUR account. A `start it without: …` line → add
-  `-u <name>` for each name: with it Claude Code would use the machine's sign-in, not the account's.
-- Confirm the login under that directory, with the same `-u`: `env -u ANTHROPIC_API_KEY claude auth status --text`.
+  and the answer's `workerEnvironment`; without it the worker drains YOUR account. A `start it with: --settings '…'` line → put
+  that flag on the launch line as it is, else a setting of the machine may replace the account's sign-in. Claude Code reads only the
+  LAST `--settings`: never add a second one.
+- Confirm the login under that directory, with the same flag: `env -u ANTHROPIC_API_KEY claude --settings '…' auth status --text`.
 - The first `system`/`init` event must name the requested model; on a mismatch stop the worker and tell the user.
 
 ### Model and effort
@@ -48,7 +49,7 @@ effort (a change empties its prompt cache) — ask `claude_profiles` with that m
 setsid nohup env -u ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR="<dir>" CHARNESS_CONVERSATION_ID="<mark>" \
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 BASH_MAX_TIMEOUT_MS=7200000 \
   claude -p --session-id "<uuid>" --model "<model>" --effort "<effort>" \
-  --dangerously-skip-permissions \
+  --settings '<json>' --dangerously-skip-permissions \
   --disallowedTools Agent "Bash(git push *)" "Bash(git reset --hard *)" "Bash(git clean *)" "Bash(git branch -D *)" \
   --output-format stream-json --verbose --include-partial-messages \
   < "<run-dir>/brief.md" > "<run-dir>/events.jsonl" 2> "<run-dir>/stderr.log" &
@@ -56,7 +57,7 @@ echo $! > "<run-dir>/pid"
 printf '%s\n' "<uuid>" > "<run-dir>/session"
 ```
 
-- Leave out `CLAUDE_CONFIG_DIR=…` for the default profile. `CHARNESS_CONVERSATION_ID` is the answer's `workerEnvironment`: it
+- Leave out `CLAUDE_CONFIG_DIR=…` and `--settings` for the default profile. `CHARNESS_CONVERSATION_ID` is the answer's `workerEnvironment`: it
   counts the worker as this conversation's (leave it out when the answer carries none).
 - `setsid nohup` detaches the worker from your process, so the bot stopping your idle process never ends it.
 - `--disallowedTools` takes several values, so an option must follow it, never the prompt.

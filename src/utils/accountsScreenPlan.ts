@@ -21,7 +21,8 @@
 import { t } from '../i18n';
 import { shortenClaudeProfileLabel } from './claudeProfileLabels';
 import { getClaudeAccountKind } from './claudeProfiles';
-import type { ClaudeMachineSignIn } from './claudeSignInEnvironment';
+import type { ClaudeMachineSignIn } from './claudeAccountSettings';
+import { describeHomePath } from './describeHomePath';
 import {
   accountBackCallback,
   accountAddApiCallback,
@@ -159,9 +160,10 @@ export function formatClaudeAccountDetail(row: ClaudeAccountDetailSource): strin
   return `${row.email ?? '?'}, ${t(`account.kind.${getClaudeAccountKind(row.subscriptionType)}`, { plan: row.subscriptionType ?? '?' })}`;
 }
 
-/** @description That a setting of the machine wins over the account's own sign-in, naming the variable and where it is set — never its value. */
-export function formatClaudeMachineSignIn({ variable, place }: ClaudeMachineSignIn): string {
-  return t(`account.machineSignIn.${place}`, { variable });
+/** @description That a setting wins over the account's own sign-in, naming it and the file it stands in — never its value. */
+export function formatClaudeMachineSignIn({ variable, filePath }: ClaudeMachineSignIn): string {
+  if (filePath === null) return t('account.machineSignIn.environment', { variable });
+  return t('account.machineSignIn.settings', { variable, file: describeHomePath(filePath) });
 }
 
 /** The indent of a line that hangs under an account's row, as the usage lines have it in every language. */

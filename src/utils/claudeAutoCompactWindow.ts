@@ -298,12 +298,12 @@ export function getClaudeManagedSettingsDir(platform: NodeJS.Platform = process.
 /**
  * @description The Claude Code settings files a launch in `workDir` reads, besides the bot's own `--settings`: the user's
  * (`userConfigDir/settings.json`; `null` for a launch that loads no user settings), the project's and the local one in the
- * folder, the local one of the folder's other local settings root (`localSettingsRoot`, {@link getClaudeLocalSettingsRoot};
+ * folder (`workDir`; `null` for a folder not known), the local one of the folder's other local settings root (`localSettingsRoot`, {@link getClaudeLocalSettingsRoot};
  * `null` for none), and the managed ones (`managed-settings.json` and every `*.json` of
  * `managed-settings.d/`). Missing files included.
  */
-export function getClaudeSettingsFilePaths(input: { userConfigDir: string | null; workDir: string; localSettingsRoot: string | null; managedSettingsDir: string }): string[] {
-  const projectSettingsDir = path.join(input.workDir, claudeDirName);
+export function getClaudeSettingsFilePaths(input: { userConfigDir: string | null; workDir: string | null; localSettingsRoot: string | null; managedSettingsDir: string }): string[] {
+  const projectSettingsDir = input.workDir === null ? null : path.join(input.workDir, claudeDirName);
   const rootLocalSettingsPaths = input.localSettingsRoot === null ? [] : [path.join(input.localSettingsRoot, claudeDirName, localSettingsFileName)];
   const dropInDir = path.join(input.managedSettingsDir, managedSettingsDropInDirName);
   let dropInFileNames: string[] = [];
@@ -314,8 +314,7 @@ export function getClaudeSettingsFilePaths(input: { userConfigDir: string | null
   }
   return [
     ...(input.userConfigDir === null ? [] : [path.join(input.userConfigDir, 'settings.json')]),
-    path.join(projectSettingsDir, 'settings.json'),
-    path.join(projectSettingsDir, localSettingsFileName),
+    ...(projectSettingsDir === null ? [] : [path.join(projectSettingsDir, 'settings.json'), path.join(projectSettingsDir, localSettingsFileName)]),
     ...rootLocalSettingsPaths,
     path.join(input.managedSettingsDir, managedSettingsFileName),
     ...dropInFileNames.map((name) => path.join(dropInDir, name)),

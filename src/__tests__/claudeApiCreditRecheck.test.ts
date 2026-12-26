@@ -16,7 +16,6 @@ import path from 'path';
 import {
   checkIsClaudeApiCreditRecheckDue,
   claudeApiCreditProbeModel,
-  getClaudeApiCreditProbeUrl,
   listClaudeApiCreditProfilesWithoutKey,
   probeClaudeApiCredit,
   runDueClaudeApiCreditRechecks,
@@ -93,21 +92,17 @@ describe('probeClaudeApiCredit', () => {
     });
     assert.deepEqual(await probeClaudeApiCredit(apiKey, { fetchImpl: hanging, timeoutMs: 20 }), { kind: 'inconclusive', reason: 'timeout' });
   });
-});
 
-describe('getClaudeApiCreditProbeUrl', () => {
-  it('a gateway with a credential of its own is never sent the account\'s key: the request goes to the API', () => {
-    for (const credential of [{ ANTHROPIC_AUTH_TOKEN: 'made-up' }, { ANTHROPIC_API_KEY: 'made-up' }, { ANTHROPIC_CUSTOM_HEADERS: 'Authorization: Bearer made-up' }, { CLAUDE_CODE_USE_BEDROCK: '1' }]) {
-      assert.equal(getClaudeApiCreditProbeUrl({ ANTHROPIC_BASE_URL: 'https://gateway.example.test', ...credential }), 'https://api.anthropic.com/v1/messages', Object.keys(credential)[0]);
-    }
-  });
-
-  it('goes to the API, or to ANTHROPIC_BASE_URL — the root the account\'s sessions use — when it is a plain http(s) URL', () => {
-    assert.equal(getClaudeApiCreditProbeUrl({}), 'https://api.anthropic.com/v1/messages');
-    assert.equal(getClaudeApiCreditProbeUrl({ ANTHROPIC_BASE_URL: 'http://127.0.0.1:4010/' }), 'http://127.0.0.1:4010/v1/messages');
-    assert.equal(getClaudeApiCreditProbeUrl({ ANTHROPIC_BASE_URL: ' https://gateway.example.test/anthropic ' }), 'https://gateway.example.test/anthropic/v1/messages');
-    for (const bad of ['', 'not a url', 'file:///etc/passwd', 'ftp://x.test']) {
-      assert.equal(getClaudeApiCreditProbeUrl({ ANTHROPIC_BASE_URL: bad }), 'https://api.anthropic.com/v1/messages', JSON.stringify(bad));
+  it('asks Anthropic itself, whatever address the machine sets: an account\'s key never goes to a gateway', async () => {
+    const previous = process.env.ANTHROPIC_BASE_URL;
+    process.env.ANTHROPIC_BASE_URL = 'https://gateway.example.test';
+    try {
+      const { calls, fetchImpl } = createFetch({ status: 200, body: '{}' });
+      await probeClaudeApiCredit(apiKey, { fetchImpl });
+      assert.deepEqual(calls.map(({ url }) => url), ['https://api.anthropic.com/v1/messages']);
+    } finally {
+      if (previous === undefined) delete process.env.ANTHROPIC_BASE_URL;
+      else process.env.ANTHROPIC_BASE_URL = previous;
     }
   });
 });

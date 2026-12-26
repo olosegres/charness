@@ -31,7 +31,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { getChildProcessEnvironment } from './agentEnvironment';
-import { listClaudeSignInUnsetNames } from './claudeSignInEnvironment';
+import { claudeNamedAccountUnsetNames, getMainAccountEnvironment } from './claudeSignInEnvironment';
 import { dataDirFs } from '../dataDirFs';
 
 /** The profile that is `~/.claude` itself (no `CLAUDE_CONFIG_DIR`). */
@@ -748,15 +748,17 @@ export const claudeConfigDirVariableName = 'CLAUDE_CONFIG_DIR';
 
 /**
  * @description The environment a `claude auth …` process runs with (a sign-in, an auth-status probe): the bot's own
- * without its secrets and without what would sign the account in with something else than its own sign-in
- * (`claudeSignInEnvironment.ts`: `ANTHROPIC_API_KEY` for every account, a machine's tokens and provider switches for a named one),
+ * without its secrets and without what would sign the account in with something else than its own sign-in, or send that sign-in elsewhere
+ * (`claudeSignInEnvironment.ts`: every such variable for a named account; for the main one `ANTHROPIC_API_KEY`, kept beside a foreign
+ * address — the environment's or `settingsAddress`, the one of Claude Code's settings files),
  * plus `CLAUDE_CONFIG_DIR` for a profile's directory (`null` = `~/.claude`) — the login must land in THAT directory, and the
  * status probe must read the same one: with a machine's token in its environment the CLI calls any folder signed in.
  */
-export function getClaudeAuthCommandEnvironment(configDir: string | null): NodeJS.ProcessEnv {
+export function getClaudeAuthCommandEnvironment(configDir: string | null, settingsAddress: string | null = null): NodeJS.ProcessEnv {
   const environment = getChildProcessEnvironment();
-  for (const name of listClaudeSignInUnsetNames(configDir, environment)) delete environment[name];
-  if (configDir !== null) environment[claudeConfigDirVariableName] = configDir;
+  if (configDir === null) return getMainAccountEnvironment(environment, settingsAddress);
+  for (const name of claudeNamedAccountUnsetNames) delete environment[name];
+  environment[claudeConfigDirVariableName] = configDir;
   return environment;
 }
 

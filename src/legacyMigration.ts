@@ -44,6 +44,7 @@ import {
   renameMigrationDoc,
 } from './legacyNames';
 import { releaseLock, tryAcquireLock } from './instanceLock';
+import { describeHomePath } from './utils/describeHomePath';
 
 /** The pre-rename key prefix in a config file, and what it becomes. */
 const legacyEnvKeyPrefix = 'TELEGRAMCODE_';
@@ -115,10 +116,6 @@ function getPathKind(fsOps: FsOps, target: string): PathKind {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'other';
   }
-}
-
-function describePath(homeDir: string, target: string): string {
-  return target.startsWith(`${homeDir}${path.sep}`) ? `~${target.slice(homeDir.length)}` : target;
 }
 
 function describeError(error: unknown): string {
@@ -295,8 +292,8 @@ export function migrateLegacyNames(options: LegacyMigrationOptions = {}): Legacy
   const failedMoves = new Set<string>();
   for (const step of planMigration(resolved)) {
     if (step.kind === 'move-dir') {
-      const fromLabel = describePath(homeDir, step.from);
-      const toLabel = describePath(homeDir, step.to);
+      const fromLabel = describeHomePath(step.from, homeDir);
+      const toLabel = describeHomePath(step.to, homeDir);
       try {
         moveDirLeavingSymlink(fsOps, step.from, step.to, resolved.warn);
         logAction(`[migrate] moved ${fromLabel} to ${toLabel}; ${fromLabel} is now a symlink to it`);
@@ -311,13 +308,13 @@ export function migrateLegacyNames(options: LegacyMigrationOptions = {}): Legacy
       continue;
     }
     if (failedMoves.has(step.legacyDir)) continue;
-    const envLabel = describePath(homeDir, step.envFile);
+    const envLabel = describeHomePath(step.envFile, homeDir);
     try {
       const renamed = renameEnvFileKeys(fsOps, step.envFile);
       if (renamed === null) continue;
       logAction(
         `[migrate] renamed ${renamed.keys.length} key(s) ${legacyEnvKeyPrefix}* to ${currentEnvKeyPrefix}* in ` +
-          `${envLabel} (${renamed.keys.join(', ')}); the old file is kept as ${describePath(homeDir, renamed.backupPath)}`,
+          `${envLabel} (${renamed.keys.join(', ')}); the old file is kept as ${describeHomePath(renamed.backupPath, homeDir)}`,
       );
     } catch (error) {
       logFailure(

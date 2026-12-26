@@ -183,8 +183,8 @@ per-backend controls are optional methods the bot checks before calling.
 - **Claude account profiles** (`/accounts` — also the OpenCode accounts' switch / add / remove entry; hidden aliases `/account`, `/connect`, `/disconnect`; `utils/claudeProfiles.ts`, `commands/claudeAccounts.ts`). Several
   subscription logins kept side by side: a profile is a config directory under `DATA_DIR/claude-profiles/<name>/`
   handed to the CLI through `CLAUDE_CONFIG_DIR` at EVERY spawn (the `ClaudeConfigDirReader` seam in
-  `createAdapter.ts`) and started WITHOUT the machine's own Claude credentials, which the CLI ranks above the folder's sign-in (`utils/claudeSignInEnvironment.ts`, the ONE list;
-  `default` keeps them, and the screens say so), with `projects/`, settings, skills, plugins and the user memory symlinked back into
+  `createAdapter.ts`) and started WITHOUT the machine's own Claude credentials and address, which the CLI ranks above the folder's sign-in (`utils/claudeSignInEnvironment.ts`, the ONE list;
+  what the settings files set is overridden by the launch's `--settings`, `utils/claudeAccountSettings.ts`; `default` keeps them all, and the screens say so), with `projects/`, settings, skills, plugins and the user memory symlinked back into
   `~/.claude`; `default` IS `~/.claude`. The `<name>` is a FIXED id (folder, button data, picks, the `/limits` list, agents' records —
   never renamed); what a screen or notice shows is the account's display name (`label`, `utils/claudeProfileLabels.ts`
   `getClaudeProfileLabel`; `default` is «Main» until renamed; ✏️ changes it) — never print an id to the operator, keep it in logs and

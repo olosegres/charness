@@ -2198,7 +2198,7 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
         'fewest places in use go first. ' +
         'The FIRST line is what you act on: `recommended: <id> → CLAUDE_CONFIG_DIR=<dir>` — start the child with that variable in its ' +
         'environment (the default profile: set nothing); without it the child inherits the account of this very session. A `start it ' +
-        'without: …` line names what to leave out (`env -u <name>` each), or this machine\'s own Claude sign-in is used instead. When the ' +
+        'with: --settings …` line goes on the launch line as it is: it keeps the child on that account\'s own sign-in. When the ' +
         'answer carries `workerEnvironment`, put it on the launch line too (`CHARNESS_CONVERSATION_ID=…`): it counts the worker as ' +
         'yours. Then one line ' +
         'per account: ✓ where the next process goes, • usable, ✗ not and why; its windows (5h, week, Fable: percent used + reset) or its ' +

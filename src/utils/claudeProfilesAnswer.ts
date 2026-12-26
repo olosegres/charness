@@ -8,6 +8,7 @@
  * Everything here is pure except the memo's in-memory map; the clock is the caller's.
  */
 
+import { claudeSettingsFlag } from './claudeApiKeyHelper';
 import { formatUsd } from './claudeApiSpend';
 import {
   claudeChainExclusionWords,
@@ -28,6 +29,7 @@ import {
 } from './claudeUsage';
 import type { OpenCodeWorkerAccount } from './openCodeProfiles';
 import { chatGptProviderId } from './openCodeUsage';
+import { shellSingleQuote } from './tmuxExec';
 import { describeWorkerRoleVerdict } from './workerRoles';
 import { parseOpenCodeModelLabel } from './fallbackChain';
 
@@ -81,16 +83,19 @@ function checkIsClaudeLaunchAnswer(report: ClaudeProfilesReport): boolean {
   return report.recommended !== null && report.openCodeModel === undefined && report.resume?.verdict !== 'handOver' && checkIsClaudeWorker(report);
 }
 
+/** @description The folder of the recommended account; `null` for the default one and when none is recommended. */
+export function getRecommendedClaudeConfigDir(report: ClaudeProfilesReport): string | null {
+  return report.profiles.find((profile) => profile.name === report.recommended)?.configDir ?? null;
+}
+
 /**
- * @description What the worker is started without, or this machine's own Claude sign-in would be used instead of the picked account's
- * (`utils/claudeSignInEnvironment.ts`). `null` when nothing is, for the default profile (it runs as the machine is set up) and when no
+ * @description The settings the worker is started with, which keep it on the picked account's own sign-in whatever this machine sets
+ * (`utils/claudeAccountSettings.ts`), quoted for a shell. `null` for the default profile (it runs as the machine is set up) and when no
  * Claude process is launched off the answer.
  */
-export function formatClaudeAccountUnsetLine(report: ClaudeProfilesReport): string | null {
-  const names = report.claudeAccountUnsetEnv ?? [];
-  const configDir = report.profiles.find((profile) => profile.name === report.recommended)?.configDir ?? null;
-  if (names.length === 0 || configDir === null || !checkIsClaudeLaunchAnswer(report)) return null;
-  return `start it without: ${names.join(' ')} (\`env -u <name>\` each: this machine's own Claude sign-in, used instead of the account's)`;
+export function formatClaudeAccountSettingsLine(report: ClaudeProfilesReport): string | null {
+  if (report.claudeAccountSettings === undefined || !checkIsClaudeLaunchAnswer(report)) return null;
+  return `start it with: ${claudeSettingsFlag} ${shellSingleQuote(JSON.stringify(report.claudeAccountSettings))} (keeps it on this account's own sign-in)`;
 }
 
 /** The asker's workers against the per-conversation cap; `null` without a cap or an asker. */
@@ -108,9 +113,9 @@ function formatClaudeResumeLine(report: ClaudeProfilesReport): string | null {
     : `resume: continue the session under ${advice.profile}`;
 }
 
-/** The verdict lines: the first line, the resume line when the call resumes a worker that goes on, what the launch leaves out and adds to the environment, the asker's workers. */
+/** The verdict lines: the first line, the resume line when the call resumes a worker that goes on, what the launch carries, the asker's workers. */
 function buildClaudeProfilesVerdictLines(report: ClaudeProfilesReport, currentProfile: string | null): string[] {
-  const lines = [formatClaudeResumeLine(report), formatClaudeAccountUnsetLine(report), formatWorkerEnvironmentLine(report), formatWorkersLine(report)];
+  const lines = [formatClaudeResumeLine(report), formatClaudeAccountSettingsLine(report), formatWorkerEnvironmentLine(report), formatWorkersLine(report)];
   return [buildClaudeProfilesVerdict(report, currentProfile), ...lines.filter((line): line is string => line !== null)];
 }
 

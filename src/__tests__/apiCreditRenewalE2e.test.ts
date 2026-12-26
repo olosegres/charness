@@ -2,7 +2,8 @@
  * @description The credit of an account billed to API credits when the balance runs out and comes back, at PROCESS level:
  * the BUILT charness started the way an isolated instance is (`scripts/run-isolated.sh`) against the fake Bot API
  * (`telegramE2e/fakeTelegram.ts`), the fake `claude` (`jiraE2e/fakeClaude.ts`) and a FAKE ANTHROPIC API on loopback
- * (`ANTHROPIC_BASE_URL`, the root the account's own sessions would use) that records every request it gets. The daily
+ * (the bot's requests to Anthropic's own address are redirected there, `createAnthropicRedirectLaunch`) that records every request it
+ * gets; the environment's `ANTHROPIC_BASE_URL` names a port nobody serves, for the bot must never ask there. The daily
  * recheck window is shortened to 10 s through the test-timing seam (`creditRecheckIntervalMs`). One flow, in order:
  *
  *   boot → the topic runs on an API account holding a pasted key; two OTHER accounts hold keys too — an API account that is
@@ -73,9 +74,10 @@ import {
   restartCharnessWithState,
   startCharnessOnInstance,
   waitForSessionRespawn,
+  type InstanceLaunch,
   type PersistedState,
 } from './e2e/fallbackFlowKit';
-import { findCreditLine, readAccountRowLines as readAccountRowLinesOf, runClaudeProfilesCommand, runCreditCommand as runCreditCommandOf } from './e2e/apiCreditKit';
+import { createAnthropicRedirectLaunch, findCreditLine, readAccountRowLines as readAccountRowLinesOf, runClaudeProfilesCommand, runCreditCommand as runCreditCommandOf } from './e2e/apiCreditKit';
 import { claudeApiCreditProbeModel } from '../utils/claudeApiCreditRecheck';
 import { createClaudeProfileLayout, writeClaudeProfileApiKey } from '../utils/claudeProfiles';
 import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
@@ -166,6 +168,8 @@ let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
 let fakeTelegram: FakeTelegram;
 let fakeApi: FakeAnthropicApi;
+/** The instance, its requests to Anthropic's API going to the fake one. */
+let instanceLaunch: InstanceLaunch = {};
 let general: TopicDriver;
 let topic: TopicDriver;
 let defaultTmuxSessionsBefore: string[] = [];
@@ -186,7 +190,7 @@ function removeInstanceSync(): void {
 }
 
 async function restartWithState(edit: (state: PersistedState) => void): Promise<void> {
-  charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), edit);
+  charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), edit, instanceLaunch);
 }
 
 const readAccountRowLines = (): Promise<string[]> => readAccountRowLinesOf(topic, apiAccount);
@@ -220,6 +224,7 @@ describe('A used-up API credit that comes back, end to end: built charness, fake
     topic = new TopicDriver(fakeTelegram, getCharness, topicThreadId, replyTimeoutMs);
     const apiRoot = await fakeTelegram.start();
     const anthropicRoot = await fakeApi.start();
+    instanceLaunch = createAnthropicRedirectLaunch(layout, anthropicRoot);
     writeInstanceEnvFile(layout, {
       TELEGRAM_BOT_TOKEN: fakeBotToken,
       TELEGRAM_API_ROOT: apiRoot,
@@ -229,8 +234,8 @@ describe('A used-up API credit that comes back, end to end: built charness, fake
       WORK_ROOT: layout.workRoot,
       TMUX_TMPDIR: layout.tmuxTmpDir,
       CLAUDE_BIN: writeFakeClaudeLauncher(layout, null),
-      // The root the recheck's request goes to (the variable Claude Code itself honours): the fake API, never the real one.
-      ANTHROPIC_BASE_URL: anthropicRoot,
+      // A gateway's address: the recheck carries the account's key, so it must never go there.
+      ANTHROPIC_BASE_URL: `http://127.0.0.1:${await getUnservedPort()}`,
       // A free port nothing listens on: the boot's OpenCode pre-start finds no server and no binary, and gives up.
       OPENCODE_URL: `http://127.0.0.1:${await getUnservedPort()}`,
       SCHEDULER_MCP_PORT: (await getFreeFixedPort()).toString(),
@@ -250,7 +255,7 @@ describe('A used-up API credit that comes back, end to end: built charness, fake
   });
 
   it('boots and binds the topic; the API account is picked; a subscription account that is marked used up and an unmarked API account hold keys too; the operator gives a figure with a grant', async () => {
-    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram, instanceLaunch);
     await general.sendAndAwaitReply('/timezone UTC', 'Timezone: UTC');
     await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
     await topic.sendAndAwaitReply('/claude', 'ready in');

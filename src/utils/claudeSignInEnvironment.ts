@@ -1,19 +1,21 @@
 /**
- * @description The variables of a machine that decide what Claude Code signs in with AHEAD of the sign-in kept in an account's folder —
- * the ONE list, for every process that must run on that account and nothing else — and which of them wins when they stay.
+ * @description What decides which sign-in Claude Code uses, and where that sign-in is sent, AHEAD of the sign-in kept in an account's
+ * folder: the ONE list of these variables, for every process that must run on that account and nothing else.
  *
- * Two rules (TGC-138):
- *   - a NAMED account (a folder of its own) runs on its own sign-in: its sessions, its sign-in and its status probe start without
- *     them ({@link listClaudeSignInUnsetNames});
- *   - the main account (`~/.claude`) keeps them: they are how a person sends Claude Code through a gateway or a cloud provider on
- *     purpose. There the machine's setting wins, and the bot says so ({@link findClaudeMachineSignIn}). `ANTHROPIC_API_KEY` alone is
- *     dropped for it too, as ever: the bot never lets a metered key pay in place of the subscription.
+ * One rule (TGC-138): a NAMED account (a folder of its own) runs on its own sign-in, and that sign-in never goes to a foreign address.
+ *   - its processes start without these variables ({@link claudeNamedAccountUnsetNames}), whatever the machine holds: the list is
+ *     constant, so nothing depends on the bot having seen the variable;
+ *   - Claude Code's settings files are outranked by the settings of its launch (`claudeAccountSettings.ts`).
+ *
+ * The main account (`~/.claude`) keeps them: they are how a person sends Claude Code through a gateway or a cloud provider on purpose.
+ * There the machine's setting wins, and the bot says so. `ANTHROPIC_API_KEY` alone is dropped for it, so that a metered key never pays in
+ * place of the subscription — unless a foreign address stands beside it ({@link checkIsForeignClaudeAddress}): the key is then that
+ * address's own, and without it the account's token would be sent there.
  *
  * The order is Claude Code's own (code.claude.com/docs/en/authentication, «Authentication precedence»), measured on 2.1.358.
+ *
+ * No imports: the connector guards load this module before any env file is read.
  */
-
-import * as fs from 'fs';
-import * as path from 'path';
 
 /** The switches that send Claude Code to a cloud provider (code.claude.com/docs/en/env-vars, `CLAUDE_CODE_USE_*`). */
 const claudeCloudSwitchNames = [
@@ -25,26 +27,33 @@ const claudeCloudSwitchNames = [
   'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD',
 ] as const;
 
-/** The metered key: dropped for every account, the main one included. */
-export const claudeMeteredKeyVariableName = 'ANTHROPIC_API_KEY';
+/** The metered key: the one variable the main account may lose too. */
+const meteredKeyVariableName = 'ANTHROPIC_API_KEY';
 
 /** Extra request headers, one `Name: value` per line: an `Authorization` line there replaces the account's token. */
 const customHeadersVariableName = 'ANTHROPIC_CUSTOM_HEADERS';
 const federationRuleVariableName = 'ANTHROPIC_FEDERATION_RULE_ID';
 const federationOrganizationVariableName = 'ANTHROPIC_ORGANIZATION_ID';
 
-/**
- * Every variable Claude Code ranks above the sign-in in an account's folder, in its order. A process that must run on that sign-in
- * alone (a named account's session, a server that starts Claude Code itself) starts without all of them.
- */
-export const claudeSignInOverrideNames: readonly string[] = [
+/** The setting (a settings file's own key, no variable) that names a command printing an API key. */
+export const claudeApiKeyHelperName = 'apiKeyHelper';
+
+/** Everything Claude Code ranks above the sign-in in an account's folder, in its order. */
+const rankedOverrideNames: readonly string[] = [
   ...claudeCloudSwitchNames,
   'ANTHROPIC_AUTH_TOKEN',
-  claudeMeteredKeyVariableName,
+  meteredKeyVariableName,
+  claudeApiKeyHelperName,
   'CLAUDE_CODE_OAUTH_TOKEN',
   'ANTHROPIC_PROFILE',
   federationRuleVariableName,
 ];
+
+/**
+ * Every VARIABLE Claude Code ranks above the sign-in in an account's folder. A process that must run on that sign-in alone (a named
+ * account's session, a server that starts Claude Code itself) starts without all of them.
+ */
+export const claudeSignInOverrideNames: readonly string[] = rankedOverrideNames.filter((name) => name !== claudeApiKeyHelperName);
 
 /**
  * With it set, `claude auth login` signs in with this token at once instead of opening a sign-in page: a new account would get the
@@ -55,13 +64,19 @@ const signInTokenVariableName = 'CLAUDE_CODE_OAUTH_REFRESH_TOKEN';
 /** Where the API answers: a gateway's address, or a proxy's. */
 export const claudeBaseUrlVariableName = 'ANTHROPIC_BASE_URL';
 
-/**
- * What belongs to a gateway or a cloud provider beside its credential: where it answers and what its models are called. Left behind
- * without the credential, the address would be sent the account's OWN sign-in, and the names mean nothing to Anthropic.
- */
-const gatewayCompanionNames = [
+/** Anthropic's own address, the only one a named account's sign-in is sent to. */
+export const claudeOwnAddress = 'https://api.anthropic.com';
+
+/** @description What every process of a named account starts without: what replaces its sign-in, where it would be sent, the headers meant for that address. */
+export const claudeNamedAccountUnsetNames: readonly string[] = [
+  ...claudeSignInOverrideNames,
+  signInTokenVariableName,
   claudeBaseUrlVariableName,
   customHeadersVariableName,
+];
+
+/** What a gateway or a cloud provider calls its models: names that mean nothing to Anthropic. */
+export const claudeGatewayModelNames: readonly string[] = [
   'ANTHROPIC_MODEL',
   'ANTHROPIC_DEFAULT_FABLE_MODEL',
   'ANTHROPIC_DEFAULT_OPUS_MODEL',
@@ -69,100 +84,67 @@ const gatewayCompanionNames = [
   'ANTHROPIC_DEFAULT_HAIKU_MODEL',
   'ANTHROPIC_SMALL_FAST_MODEL',
   'CLAUDE_CODE_SUBAGENT_MODEL',
-] as const;
+];
 
 const credentialHeaderNames: ReadonlySet<string> = new Set(['authorization', 'x-api-key']);
 const enabledSwitchValues: ReadonlySet<string> = new Set(['1', 'true', 'yes', 'on']);
 
-type Environment = Readonly<Record<string, string | undefined>>;
+/** Variables by name; the settings files' share holds {@link claudeApiKeyHelperName} beside them. */
+export type ClaudeSettingValues = Readonly<Record<string, string | undefined>>;
 
-function checkIsSet(environment: Environment, name: string): boolean {
-  return (environment[name] ?? '').trim() !== '';
+export function checkIsClaudeSettingSet(values: ClaudeSettingValues, name: string): boolean {
+  return (values[name] ?? '').trim() !== '';
 }
 
-function checkIsSwitchedOn(environment: Environment, name: string): boolean {
-  return enabledSwitchValues.has((environment[name] ?? '').trim().toLowerCase());
+function checkIsSwitchedOn(values: ClaudeSettingValues, name: string): boolean {
+  return enabledSwitchValues.has((values[name] ?? '').trim().toLowerCase());
 }
 
-function checkHasCredentialHeader(environment: Environment): boolean {
-  return (environment[customHeadersVariableName] ?? '').split('\n').some((line) => credentialHeaderNames.has(line.split(':', 1)[0].trim().toLowerCase()));
+function checkHasCredentialHeader(values: ClaudeSettingValues): boolean {
+  return (values[customHeadersVariableName] ?? '').split('\n').some((line) => credentialHeaderNames.has(line.split(':', 1)[0].trim().toLowerCase()));
 }
 
-/** Whether `name`, one of {@link claudeSignInOverrideNames}, is in force in `environment`: a switch that is on, a federation rule with its organization, any other one set. */
-function checkIsOverrideInForce(environment: Environment, name: string): boolean {
-  if ((claudeCloudSwitchNames as readonly string[]).includes(name)) return checkIsSwitchedOn(environment, name);
-  if (name === federationRuleVariableName) return checkIsSet(environment, name) && checkIsSet(environment, federationOrganizationVariableName);
-  return checkIsSet(environment, name);
+/** Whether `name`, one of {@link rankedOverrideNames}, is in force in `values`: a switch that is on, a federation rule with its organization, any other one set. */
+function checkIsOverrideInForce(values: ClaudeSettingValues, name: string): boolean {
+  if ((claudeCloudSwitchNames as readonly string[]).includes(name)) return checkIsSwitchedOn(values, name);
+  if (name === federationRuleVariableName) return checkIsClaudeSettingSet(values, name) && checkIsClaudeSettingSet(values, federationOrganizationVariableName);
+  return checkIsClaudeSettingSet(values, name);
 }
 
-/** @description The variable of `environment` Claude Code signs in with instead of the account's own sign-in; `null` when that sign-in is used. */
-export function findClaudeSignInOverride(environment: Environment): string | null {
-  const override = claudeSignInOverrideNames.find((name) => checkIsOverrideInForce(environment, name));
+/** @description The variable of `values` Claude Code signs in with instead of the account's own sign-in; `null` when that sign-in is used. */
+export function findClaudeSignInOverride(values: ClaudeSettingValues): string | null {
+  const override = rankedOverrideNames.find((name) => checkIsOverrideInForce(values, name));
   if (override !== undefined) return override;
-  return checkHasCredentialHeader(environment) ? customHeadersVariableName : null;
+  return checkHasCredentialHeader(values) ? customHeadersVariableName : null;
 }
 
-/** Whether `environment` sends Claude Code to another service than Anthropic's own, with a credential for it. */
-function checkIsThroughGateway(environment: Environment): boolean {
-  if (claudeCloudSwitchNames.some((name) => checkIsSwitchedOn(environment, name))) return true;
-  return checkIsSet(environment, claudeBaseUrlVariableName) && findClaudeSignInOverride(environment) !== null;
+/** @description Whether `values` send Claude Code to another service than Anthropic's own, with a credential for it (a proxy that only passes the sign-in on is none). */
+export function checkIsClaudeThroughGateway(values: ClaudeSettingValues): boolean {
+  if (claudeCloudSwitchNames.some((name) => checkIsSwitchedOn(values, name))) return true;
+  return checkIsForeignClaudeAddress(values[claudeBaseUrlVariableName]) && findClaudeSignInOverride(values) !== null;
 }
 
-/**
- * A named account's: everything that replaces its sign-in, and the rest of a gateway's or a cloud provider's settings when
- * `environment` holds a credential for one. A proxy that only passes the sign-in on (an address and no credential), plain headers and
- * a chosen model stay.
- */
-function listNamedAccountUnsetNames(environment: Environment): string[] {
-  const names = [...claudeSignInOverrideNames, signInTokenVariableName];
-  if (checkIsThroughGateway(environment)) names.push(...gatewayCompanionNames);
-  else if (checkHasCredentialHeader(environment)) names.push(customHeadersVariableName);
-  return names;
+/** @description Whether `address`, an `ANTHROPIC_BASE_URL`, is set and is not Anthropic's own. */
+export function checkIsForeignClaudeAddress(address: string | null | undefined): boolean {
+  const trimmed = (address ?? '').trim();
+  return trimmed !== '' && trimmed !== claudeOwnAddress && !trimmed.startsWith(`${claudeOwnAddress}/`);
 }
 
 /**
- * @description The variables a Claude Code process of the account starts without: the metered key for the main account (`configDir` is
- * `null`), everything that replaces its own sign-in for a named one. `environment` is what the process would inherit.
+ * @description `environment` without the metered key the main account must not pay with. `settingsAddress` is the `ANTHROPIC_BASE_URL` of
+ * Claude Code's settings files (`null`: none sets it), which outranks the environment's.
  */
-export function listClaudeSignInUnsetNames(configDir: string | null, environment: Environment): string[] {
-  return configDir === null ? [claudeMeteredKeyVariableName] : listNamedAccountUnsetNames(environment);
-}
-
-/** @description What an agent that starts a worker on a named account leaves out of its environment: the names above that `environment` really holds. */
-export function listClaudeSignInNamesToUnset(environment: Environment): string[] {
-  return listNamedAccountUnsetNames(environment).filter((name) => environment[name] !== undefined);
-}
-
-/** The setting that signs an account in instead of its own sign-in, and where it stands. */
-export interface ClaudeMachineSignIn {
-  variable: string;
-  place: 'environment' | 'settings';
-}
-
-/** The `env` block of the `settings.json` Claude Code reads in `claudeDir`; empty when there is none or it cannot be read. */
-function readClaudeSettingsEnvironment(claudeDir: string): Environment {
-  let settings: unknown;
-  try {
-    settings = JSON.parse(fs.readFileSync(path.join(claudeDir, 'settings.json'), 'utf8'));
-  } catch {
-    return {};
-  }
-  if (settings === null || typeof settings !== 'object' || !('env' in settings)) return {};
-  const { env } = settings;
-  if (env === null || typeof env !== 'object') return {};
-  return Object.fromEntries(Object.entries(env).map(([name, value]) => [name, typeof value === 'string' ? value : JSON.stringify(value)]));
+export function getMainAccountEnvironment(environment: ClaudeSettingValues, settingsAddress: string | null): Record<string, string | undefined> {
+  const { [meteredKeyVariableName]: meteredKey, ...rest } = environment;
+  const isKeyOfForeignAddress = checkIsForeignClaudeAddress(settingsAddress ?? environment[claudeBaseUrlVariableName]);
+  return isKeyOfForeignAddress && meteredKey !== undefined ? { ...rest, [meteredKeyVariableName]: meteredKey } : rest;
 }
 
 /**
- * @description The machine's setting an account's sessions sign in with instead of the account's own sign-in, `null` when they use that
- * sign-in. Claude Code's `settings.json` (a named account's folder links to the one of `homeClaudeDir`, `~/.claude`) wins over the
- * environment, for a named account too: nothing the bot starts a process with takes it away. `environment` is what a session inherits.
+ * @description {@link getMainAccountEnvironment} as a line of the shell script that starts Claude Code: decided there, on the environment
+ * the process really has. `quote` is the script's own quoting.
  */
-export function findClaudeMachineSignIn(input: { configDir: string | null; homeClaudeDir: string; environment: Environment }): ClaudeMachineSignIn | null {
-  const inSettings = findClaudeSignInOverride(readClaudeSettingsEnvironment(input.configDir ?? input.homeClaudeDir));
-  if (inSettings !== null) return { variable: inSettings, place: 'settings' };
-  const inherited = { ...input.environment };
-  for (const name of listClaudeSignInUnsetNames(input.configDir, inherited)) delete inherited[name];
-  const inEnvironment = findClaudeSignInOverride(inherited);
-  return inEnvironment === null ? null : { variable: inEnvironment, place: 'environment' };
+export function buildMainAccountKeyLine(settingsAddress: string | null, quote: (text: string) => string): string {
+  const address = settingsAddress === null ? `"\${${claudeBaseUrlVariableName}:-}"` : quote(settingsAddress);
+  return `case ${address} in ''|${quote(claudeOwnAddress)}|${quote(`${claudeOwnAddress}/`)}*) unset ${meteredKeyVariableName};; esac`;
 }

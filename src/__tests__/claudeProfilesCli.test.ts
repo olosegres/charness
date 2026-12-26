@@ -111,7 +111,7 @@ describe('runClaudeProfilesCli', () => {
     assert.match(human.join(''), /^. plain {2}\//m, 'no display name of its own: the id alone');
   });
 
-  it('names what to leave out of the environment of a worker on the picked account: on stderr with --best, before the verdict without a flag, in --json', async () => {
+  it('gives the settings a worker on the picked account is started with, which empty what the caller\'s environment holds: on stderr with --best, before the verdict without a flag, in --json', async () => {
     const previousToken = process.env.ANTHROPIC_AUTH_TOKEN;
     process.env.ANTHROPIC_AUTH_TOKEN = 'made-up';
     try {
@@ -123,12 +123,12 @@ describe('runClaudeProfilesCli', () => {
       };
       const best = await run(['--best']);
       assert.equal(best.out, `${path.join(dataDir, 'claude-profiles', 'work')}\n`, 'stdout stays the one directory');
-      assert.match(best.errors, /start it without: .*ANTHROPIC_AUTH_TOKEN/);
+      assert.match(best.errors, /start it with: --settings .*"ANTHROPIC_AUTH_TOKEN":""/);
       const lines = (await run([])).out.trimEnd().split('\n');
-      assert.match(lines.at(-2) ?? '', /^start it without: .*ANTHROPIC_AUTH_TOKEN/);
+      assert.match(lines.at(-2) ?? '', /^start it with: --settings .*"ANTHROPIC_AUTH_TOKEN":""/);
       assert.match(lines.at(-1) ?? '', /^recommended for any model: work/, 'the verdict stays last');
-      const report = JSON.parse((await run(['--json'])).out) as { claudeAccountUnsetEnv?: string[] };
-      assert.ok(report.claudeAccountUnsetEnv?.includes('ANTHROPIC_AUTH_TOKEN'));
+      const report = JSON.parse((await run(['--json'])).out) as { claudeAccountSettings?: { env: Record<string, string> } };
+      assert.deepEqual(report.claudeAccountSettings?.env, { ANTHROPIC_BASE_URL: 'https://api.anthropic.com', ANTHROPIC_AUTH_TOKEN: '' });
       assert.doesNotMatch(JSON.stringify([best, lines, report]), /made-up/, 'names only, never a value');
     } finally {
       if (previousToken === undefined) delete process.env.ANTHROPIC_AUTH_TOKEN;
@@ -414,7 +414,7 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
     const warm = await runProfiles(['--best', '--current', 'work', '--last-run-ended-at', justNow]);
     assert.equal(warm.status, 0, warm.stderr);
     assert.equal(warm.stdout, `${workDir}\n`, 'warm: the five-hour ceiling does not apply to the session already on «work»');
-    assert.equal(warm.stderr, '', 'a resume says nothing more');
+    assert.match(warm.stderr, /^start it with: --settings '[^\n]+\n$/, 'a resume adds only what keeps it on the account\'s own sign-in');
     // The same worker with no last-run time is cold: the soonest-reset rule names «default» for a NEW worker, so its work is handed over —
     // and `--best` says so with an exit code of its own, which `$(…)` under `set -e` cannot miss.
     const cold = await runProfiles(['--best', '--current', 'work']);

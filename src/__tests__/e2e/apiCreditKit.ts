@@ -10,9 +10,32 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { claudeApiCreditFileName } from '../../utils/claudeApiCredit';
 import type { TopicDriver } from '../telegramE2e/topicDriver';
+import { claudeOwnAddress } from '../../utils/claudeSignInEnvironment';
+import type { InstanceLaunch } from './fallbackFlowKit';
 import { builtCliPath, getIsolatedPath, type IsolatedInstanceLayout } from './isolatedCharness';
 
 const commandTimeoutMs = 30 * 1000;
+
+const anthropicRedirectFileName = 'anthropicRedirect.cjs';
+
+/**
+ * @description How to start the instance with every request of the bot to Anthropic's API sent to `root` (a loopback stand-in) instead.
+ * The bot asks that API at its own address whatever the machine's settings say, for the request carries an account's key: so the redirect
+ * is loaded ahead of the bot, from the flow's own folder, and the bot has no setting for it.
+ */
+export function createAnthropicRedirectLaunch(layout: IsolatedInstanceLayout, root: string): InstanceLaunch {
+  const redirectPath = path.join(layout.testRoot, anthropicRedirectFileName);
+  fs.writeFileSync(redirectPath, [
+    `const [ownAddress, root] = ${JSON.stringify([claudeOwnAddress, root])};`,
+    'const realFetch = globalThis.fetch;',
+    'globalThis.fetch = (target, options) => {',
+    "  const address = typeof target === 'object' && 'url' in target ? target.url : String(target);",
+    '  return realFetch(address.startsWith(ownAddress) ? root + address.slice(ownAddress.length) : target, options);',
+    '};',
+    '',
+  ].join('\n'));
+  return { options: { launch: { file: process.execPath, args: ['--require', redirectPath, builtCliPath] } } };
+}
 
 /** What a finished command line printed. */
 export interface CommandResult {

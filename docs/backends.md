@@ -72,6 +72,7 @@ conversation resumes on the other backend. The pick persists per topic
 with no pick of its own takes [the mode chosen in General](commands.md#claude_mode).
 Billing note: the json-stream backends strip `ANTHROPIC_API_KEY` from the
 agent's env, so usage bills to your Claude subscription rather than an API key.
+Only the main account beside an `ANTHROPIC_BASE_URL` that is not Anthropic's keeps it: the key is then that gateway's.
 
 No agent gets the bot's own secrets (`TELEGRAM_BOT_TOKEN`, `OPENCODE_PASSWORD`): the tmux server the agents and terminals
 run on is started without them and cleared of them before each new session (a server an older bot started still had
@@ -91,14 +92,17 @@ cloud providers (`CLAUDE_CODE_USE_BEDROCK`, `…_VERTEX`, `…_FOUNDRY` and the 
 `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_PROFILE`, the federation pair, an `Authorization` line in `ANTHROPIC_CUSTOM_HEADERS`
 ([its own order](https://code.claude.com/docs/en/authentication)). So:
 
-- **An account you added with `/accounts`** always runs on its own sign-in: its sessions, its sign-in and its status check
-  start without these variables. When one of them belongs to a gateway or a cloud provider, the address and the model names
-  that go with it (`ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, …) are left out as well, or the gateway would be sent the account's
-  own sign-in. A proxy address without a credential stays.
-- **The main account (`~/.claude`)** keeps them, so Claude Code goes through your gateway as you set it up. `/accounts`,
-  `/status` and the answer to picking the account say which variable is used instead of its sign-in.
-- **The `env` block of `~/.claude/settings.json`** holds for every account, since they share that file: Claude Code reads it by
-  itself and the bot cannot leave it out. The same three places say so.
+- **An account you added with `/accounts`** always runs on its own sign-in, and that sign-in goes to Anthropic only. Its
+  processes start without these variables and without `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` and `ANTHROPIC_CUSTOM_HEADERS`.
+  What Claude Code's settings files set (the `env` block or an `apiKeyHelper` in `~/.claude/settings.json`, which the accounts
+  share, or in the project's `.claude/`) is overridden at the start of each session; the files stay as they are. The model
+  names of a gateway or a cloud provider (`ANTHROPIC_MODEL`, …) are left out with it. A proxy that only passes the sign-in on is
+  left out too: an added account always talks to `https://api.anthropic.com`.
+- **The main account (`~/.claude`)** keeps them, so Claude Code goes through your gateway as you set it up, with the
+  `ANTHROPIC_API_KEY` that stands beside a gateway's address too. `/accounts`, `/status` and the answer to picking the account
+  say which setting is used instead of its sign-in, and the file it stands in.
+- **An organization's managed settings** win over everything the bot can pass, for an added account too. The same three places
+  say so.
 
 ## OpenCode
 

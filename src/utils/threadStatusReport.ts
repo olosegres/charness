@@ -5,7 +5,7 @@ import type { TopicWorkers } from '../scheduler/workerWatch';
 import { formatPastInstantAt, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './claudeUsage';
 import { formatClaudeProfileUsageLines } from './claudeProfileUsageLines';
 import { checkIsClaudeAccountNeverProbed, formatClaudeAccountDetail, formatClaudeMachineSignInLines } from './accountsScreenPlan';
-import type { ClaudeMachineSignIn } from './claudeSignInEnvironment';
+import type { ClaudeMachineSignIn } from './claudeAccountSettings';
 import { formatUnusableMark } from './limitsBoardPlan';
 import { checkIsClaudeUsabilityMendedBySignIn, getClaudeProfileUsability } from './claudeAuthRefusal';
 import { formatTokenCount } from './compactOnIdle';

@@ -602,10 +602,10 @@ import { sweepExpiredPairings } from './runners/hubPairing';
 import { applyRunnerGroups } from './runners/runnerGroups';
 import { probeRunnersOverview, readRunnersOverview } from './runners/runnersOverview';
 import { createClaudeAccounts, type ClaudeProfileApplyOutcome } from './connectors/telegram/commands/claudeAccounts';
-import { findClaudeMachineSignIn, listClaudeSignInNamesToUnset, type ClaudeMachineSignIn } from './utils/claudeSignInEnvironment';
+import { buildClaudeWorkerSettings, findClaudeMachineSignIn, getClaudeAuthStatusCommand, getClaudeUserSettingsDir, readClaudeSettingsSources, type ClaudeMachineSignIn } from './utils/claudeAccountSettings';
 import { readAgentLaunchEnvironment } from './utils/tmuxExec';
-import { checkIsSameClaudeConfigDir, claudeAuthStatusProbeTimeoutMs, createClaudeProfileLayout, defaultClaudeProfileName, getClaudeAuthCommandEnvironment, getProcessFailureReason, parseClaudeAuthStatus, readClaudeProfileApiKey, readDefaultClaudeProfileApiKey, readProcessErrorStdout, repairClaudeProfileFolderForLaunch, resolveClaudeProfileDir, resolveClaudeProfilesRoot, resolveHomeClaudeDir, type ClaudeAuthStatus } from './utils/claudeProfiles';
-import { createClaudeProfilesAnswerMemo } from './utils/claudeProfilesAnswer';
+import { checkIsSameClaudeConfigDir, claudeAuthStatusProbeTimeoutMs, createClaudeProfileLayout, defaultClaudeProfileName, getProcessFailureReason, parseClaudeAuthStatus, readClaudeProfileApiKey, readDefaultClaudeProfileApiKey, readProcessErrorStdout, repairClaudeProfileFolderForLaunch, resolveClaudeProfileDir, resolveClaudeProfilesRoot, resolveHomeClaudeDir, type ClaudeAuthStatus } from './utils/claudeProfiles';
+import { createClaudeProfilesAnswerMemo, getRecommendedClaudeConfigDir } from './utils/claudeProfilesAnswer';
 import { checkIsClaudeAccountFull, checkIsClaudeModelClearOfLimit, checkIsClaudeUsageExhausted, fetchClaudeUsage, getClaudeUsageBucket, getClaudeUsagePercentAsOf, readClaudeOAuthToken, type ClaudeLaunchChainScope, type ClaudeLaunchPlaces, type ClaudeProfilesReport, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './utils/claudeUsage';
 import { createWakeQueue, type WakeQueueConversation, type WakeSlotOutcome } from './accountLoad/wakeQueue';
 import { createAccountLoadService } from './accountLoad/service';
@@ -661,7 +661,6 @@ import { refreshUsageWithinBudget } from './utils/usageRefreshBudget';
 import { resolveClaudeLimitedUntil } from './utils/claudeLimitSwitch';
 import { checkIsLimitSwitchPossible, decideAimedWaitEnd, decideLimitSwitch, listOpenCodeLoginsOfLimitSwitch, type LimitWaitTarget } from './utils/limitSwitchPlan';
 import { verifyAnthropicApiKey } from './utils/anthropicApiKeyCheck';
-import { buildClaudeAuthProbeSettingsArgs } from './utils/claudeApiKeyHelper';
 import { buildFallbackDeferredNotice, buildFallbackSwitchedNotice, getFallbackEntryRunning, getFallbackNoticeSource, type FallbackSwitchReason } from './utils/fallbackSwitchNotice';
 import { getAdapterSwitchSessionIds } from './utils/adapterSwitchSessionIds';
 import {
@@ -8440,7 +8439,7 @@ async function readStatusAccount(key: SessionKey, runtimeModel: string | null, o
   if (checkIsClaudeProfileBackend(key)) {
     const live = resolveLiveClaudeProfileName(key);
     const picked = state.resolveClaudeProfileName(key);
-    const machineSignIn = await readClaudeMachineSignIn(live);
+    const machineSignIn = await readClaudeMachineSignIn(live, key);
     return { kind: 'claude', view: getClaudeProfileUsageView(live), machineSignIn, pendingName: picked === live ? null : getClaudeProfileLabel(picked) };
   }
   if (getThreadAdapter(key).name !== openCodeAdapterName) return null;
@@ -11415,16 +11414,14 @@ async function waitForClaudeAccount(key: SessionKey): Promise<void> {
 }
 
 /**
- * `claude auth status --json` under `configDir` (`null` = `~/.claude`) as its sessions see it: never through an
- * `ANTHROPIC_API_KEY` of the bot's own, with the `apiKeyHelper` of a profile that holds a pasted API key; `null` when
- * the probe fails.
+ * `claude auth status --json` under `configDir` (`null` = `~/.claude`) as its sessions see it ({@link getClaudeAuthStatusCommand});
+ * `null` when the probe fails.
  */
 async function readClaudeAuthStatusUnder(configDir: string | null): Promise<ClaudeAuthStatus | null> {
   // The probe loads the folder's settings (an `apiKeyHelper` there is a command): the layout is put right first.
   repairClaudeProfileFolder(configDir);
-  const env = getClaudeAuthCommandEnvironment(configDir);
+  const { args, environment: env } = getClaudeAuthStatusCommand(configDir);
   try {
-    const args = [...buildClaudeAuthProbeSettingsArgs(configDir), 'auth', 'status', '--json'];
     const { stdout } = await execFileAsync(getClaudeBinary(), args, { timeout: claudeAuthStatusProbeTimeoutMs, env });
     return parseClaudeAuthStatus(stdout);
   } catch (e) {
@@ -11439,11 +11436,12 @@ async function readClaudeAuthStatusUnder(configDir: string | null): Promise<Clau
   }
 }
 
-
-/** The setting of this machine the profile's sessions sign in with instead of its own sign-in (`utils/claudeSignInEnvironment.ts`); `null` when they use that sign-in. */
-async function readClaudeMachineSignIn(profileName: string): Promise<ClaudeMachineSignIn | null> {
+/** The setting that wins over the profile's own sign-in in a session of the conversation, in the folder it works in; `null` when that sign-in is used. */
+async function readClaudeMachineSignIn(profileName: string, key: SessionKey): Promise<ClaudeMachineSignIn | null> {
   const environment = await readAgentLaunchEnvironment();
-  return findClaudeMachineSignIn({ configDir: resolveClaudeProfileDir(resolveDataDir(), profileName), homeClaudeDir: resolveHomeClaudeDir(), environment });
+  const configDir = resolveClaudeProfileDir(resolveDataDir(), profileName);
+  const sources = readClaudeSettingsSources({ userConfigDir: getClaudeUserSettingsDir(configDir), workDir: getBoundWorkDir(key) ?? null });
+  return findClaudeMachineSignIn({ configDir, sources, environment });
 }
 
 /**
@@ -13548,11 +13546,16 @@ async function listClaudeProfilesForAgent(query: ClaudeProfilesQuery): Promise<C
   // Every OpenCode account of every provider: the provider catalog (peeked — never starting the server) adds the providers OpenCode
   // enables without a stored sign-in and each provider's key variables.
   const accountsCatalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
-  // The worker inherits the asking agent's environment, which is the one the bot starts agents in.
+  // The worker inherits the asking agent's environment: a Claude agent's is the tmux server's, an OpenCode one's the bot's own.
   const agentEnvironment = await readAgentLaunchEnvironment();
+  const askerKey = query.askerThreadKey === null ? null : keyFromString(query.askerThreadKey);
+  const claudeAccountSettings = buildClaudeWorkerSettings(getRecommendedClaudeConfigDir(report), {
+    workDir: askerKey === null ? null : getBoundWorkDir(askerKey) ?? null,
+    environment: { ...process.env, ...agentEnvironment },
+  });
   const answer = composeClaudeProfilesAnswer(report, {
     ...askAnswer,
-    claudeAccountUnsetEnv: listClaudeSignInNamesToUnset(agentEnvironment),
+    claudeAccountSettings,
     worker: buildWorkerRoleReportForQuery(workerRoles, query.role, report.profiles, openCodeCatalog),
     openCodeAccounts: openCodeWorkerAccounts.getAccounts(accountsCatalog),
   });

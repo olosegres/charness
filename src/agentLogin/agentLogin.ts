@@ -27,6 +27,7 @@ import {
   type ClaudeAuthStatus,
   type ClaudeProfileBilling,
 } from '../utils/claudeProfiles';
+import { getClaudeAuthStatusCommand } from '../utils/claudeAccountSettings';
 import {
   getOpenCodeAuthFilePath,
   getOpenCodeStoreDataHome,
@@ -339,11 +340,8 @@ export function createAgentLogin(ports: AgentLoginPorts) {
   /** Read `claude auth status --json` under `configDir`, or `null` if the probe fails or prints something else. */
   async function readAuthLoginStatus(configDir: string | null): Promise<ClaudeAuthStatus | null> {
     try {
-      const { stdout } = await execFileAsync(
-        resolveClaudeBinary(),
-        ['auth', 'status', '--json'],
-        { timeout: claudeAuthStatusProbeTimeoutMs, env: getClaudeAuthCommandEnvironment(configDir) },
-      );
+      const { args, environment } = getClaudeAuthStatusCommand(configDir);
+      const { stdout } = await execFileAsync(resolveClaudeBinary(), args, { timeout: claudeAuthStatusProbeTimeoutMs, env: environment });
       return parseClaudeAuthStatus(stdout);
     } catch (e) {
       // A logged-out directory makes the CLI exit non-zero WITH its JSON on stdout (probed on 2.1.296):
