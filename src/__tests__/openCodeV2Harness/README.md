@@ -78,3 +78,5 @@ No second harness: a piece of work that needs more extends this one.
   1–13 ms in 19 of 20 runs): wait for what the bot must have heard, never take the model call as proof of it.
 - What a test holds back (a reconnect, a read) is let go at the start of its clean-up, and the clean-up has a time limit: ending a
   conversation waits for the server, so a hold left by a failed test would take the suite's whole time.
+- A test that signs an account out, or stops its server, takes an account no other test of the file uses, or puts the state it needs
+  up itself; and a new test counts as green only after its whole file ran. Why: twice a file failed for what a neighbour left (2026-12-26).
