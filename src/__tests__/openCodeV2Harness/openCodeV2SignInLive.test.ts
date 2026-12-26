@@ -181,9 +181,12 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
     });
     await new Promise<void>((resolve) => tokenServer.listen(0, '127.0.0.1', resolve));
     model = await startScriptedModel();
+    // A key for the signed-out account's provider wherever a person may keep one, each pointing at the scripted model.
+    const openai = { settings: { apiKey: 'sk-made-up-key-of-a-config', baseURL: model.baseUrl } };
+    fs.writeFileSync(path.join(project, 'opencode.json'), JSON.stringify({ providers: { openai } }));
     writeConfig(path.join(home, '.config'), model.baseUrl, {
       plugins: [path.join(__dirname, 'fakeAccountPlugin')],
-      config: { providers: { fakeai: { name: 'Fake AI', package: '@ai-sdk/openai', settings: { baseURL: model.baseUrl }, models: { 'fake-model': { name: 'Fake', limit: { context: 200_000, output: 32_000 } } } } } },
+      config: { providers: { openai, fakeai: { name: 'Fake AI', package: '@ai-sdk/openai', settings: { baseURL: model.baseUrl }, models: { 'fake-model': { name: 'Fake', limit: { context: 200_000, output: 32_000 } } } } } },
     });
     environment = { PATH: process.env.PATH, HOME: home, OPENAI_API_KEY: 'sk-made-up-key-of-the-environment', FAKE_TOKEN_URL: `http://127.0.0.1:${(tokenServer.address() as AddressInfo).port}` };
     adapter = createAccountAdapter(profile);
@@ -224,7 +227,7 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
     assert.equal(getActiveLogin(), undefined);
   });
 
-  test('a signed-out account sends nothing although a key for its provider is in the environment', async () => {
+  test('a signed-out account sends nothing although a key for its provider is in the environment, the person\'s config and the project\'s', async () => {
     const onOutside = createAccountAdapter(outside);
     await onOutside.startSession(accountKey, project);
     failures.length = 0;

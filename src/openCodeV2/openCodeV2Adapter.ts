@@ -477,9 +477,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       const { client } = await this.connect();
       const directory = this.getSignInDirectory();
       await deleteOpenCodeV2Logins(client, directory, normalizedProviderId);
+      // A withheld provider is paid by the store's login alone, whatever the server lists from the person's config.
+      const isStoreOnly = this.withheldProviders.includes(normalizedProviderId);
       // The server drops its models a moment after the login.
       const deadline = Date.now() + signedOutListWaitMs;
-      let isListed = true;
+      let isListed = !isStoreOnly;
       while (isListed && Date.now() < deadline) {
         const models = await client.listModels(directory);
         isListed = models.some((model) => model.providerID === normalizedProviderId);

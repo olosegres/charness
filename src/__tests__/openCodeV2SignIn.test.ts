@@ -44,6 +44,9 @@ describe('the sign-in of an OpenCode 2 account', () => {
     return new Response(JSON.stringify({ _tag: 'UnknownError', message: `refused: ${sent}` }), { status: 500, headers: { 'content-type': 'application/json' } });
   };
 
+  /** The folder every sign-in call names, which a real server makes at its start. */
+  const makeSignInFolder = () => fs.mkdirSync(path.join(getOpenCodeV2Store(getTestDataDir()).config, 'opencode'), { recursive: true });
+
   const getDataHome = (storeName?: string) => getOpenCodeV2StoreDataHome(getTestDataDir(), storeName);
 
   function createAdapter(options: OpenCodeV2AdapterOptions = {}): OpenCodeV2Adapter {
@@ -226,10 +229,16 @@ describe('the sign-in of an OpenCode 2 account', () => {
     assert.deepEqual(posts, []);
   });
 
+  test('after a disconnect a model still listed means a key from elsewhere, except where only the store\'s login counts', async () => {
+    makeSignInFolder();
+    // `local` needs no login, so it stays listed.
+    assert.deepEqual(await createAdapter().disconnectProvider(key, 'local'), { kind: 'stillActiveViaEnv' });
+    assert.deepEqual(await createAdapter({ signInFirst: ['local'] }).disconnectProvider(key, 'local'), { kind: 'removed' });
+  });
+
   test('a key the server refuses is not repeated in the reason', async () => {
     const adapter = createAdapter();
-    // The folder every sign-in call names, which a real server makes at its start.
-    fs.mkdirSync(path.join(getOpenCodeV2Store(getTestDataDir()).config, 'opencode'), { recursive: true });
+    makeSignInFolder();
     isKeyRefused = true;
     const secret = 'sk-made-up-key-of-the-test';
     const result = await adapter.connectProvider(key, 'openai', secret);
