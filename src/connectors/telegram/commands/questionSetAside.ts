@@ -16,6 +16,7 @@ import type { QuestionEnd } from '../../../openCodeQuestionFlow';
 import type { StateStore } from '../../../state';
 import type { AgentAdapter, OpenCodePendingQuestion, OpenCodeQuestion, PendingQuestionState, SetAsideQuestionRecord } from '../../../types';
 import type { LatePromptOutcome } from '../../../utils/promptDelivery';
+import type { ArrivingInputTicket } from '../../../utils/arrivingInputs';
 import {
   addSetAsideQuestion,
   buildLateAnswerPrompt,
@@ -89,9 +90,10 @@ export interface QuestionSetAsidePorts extends Pick<BotCore, 'withThreadLocale' 
    * Deliver a late answer to the agent as a message of the owner's, by the state of its session: written to a live one (behind
    * whatever it is doing — it is NOT an answer to a question the agent waits on now, and never cancels one), buffered behind a start,
    * or waking a sleeping conversation. `noSession`: nothing could take it (the topic was told). `isTapped`: a button gave it, which
-   * stays on the question then — nothing was lost, unlike words the person typed or spoke.
+   * stays on the question then — nothing was lost, unlike words the person typed or spoke. `arrival`: the ticket of the voice note it was
+   * spoken in (`utils/arrivingInputs.ts`), claimed at the write.
    */
-  deliverLateAnswer: (key: SessionKey, text: string, isTapped: boolean) => Promise<LatePromptOutcome>;
+  deliverLateAnswer: (key: SessionKey, text: string, isTapped: boolean, arrival?: ArrivingInputTicket) => Promise<LatePromptOutcome>;
   /** The next agent output starts a message of its own, below the question (the answer path does the same). */
   markNeedsNewMessage: (key: SessionKey) => void;
   /** The question wait that applies to the topic (its own setting, else General's, else the default). */
@@ -531,7 +533,7 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
 
   /**
    * What became of a late answer: it reached the agent (`answered`), it is kept for the questions still open (`collected`), the
-   * conversation has no session to take it (`noSession`), the next question of the call could not be posted so the answer was not
+   * conversation has no session to take it, or the bot stops and told the person to say it again (`noSession`), the next question of the call could not be posted so the answer was not
    * taken (`notPosted`), or the question is not the open one any more (`gone`).
    */
   type LateAnswerOutcome = 'answered' | 'collected' | 'noSession' | 'notPosted' | 'gone';
@@ -550,7 +552,7 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
    * question. `answeredBy` (see {@link getAnsweringMember}) rides inside the answer. Resolves the outcome and whether the topic now
    * shows the whole answer (the question's message was edited to carry it).
    */
-  async function giveSetAsideAnswer(key: SessionKey, request: { target: LateAnswerTarget; answer: string[]; answeredBy?: string; isTapped: boolean }): Promise<{ outcome: LateAnswerOutcome; isAnswerShown: boolean }> {
+  async function giveSetAsideAnswer(key: SessionKey, request: { target: LateAnswerTarget; answer: string[]; answeredBy?: string; isTapped: boolean; arrival?: ArrivingInputTicket }): Promise<{ outcome: LateAnswerOutcome; isAnswerShown: boolean }> {
     const { target: meant } = request;
     const answeringKey = `${keyToString(key)}:${meant.recordId}`;
     const attributed = request.answeredBy === undefined ? request.answer : getAnswerWithAttribution(request.answer, request.answeredBy);
@@ -560,13 +562,14 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
       if (!record || !open || open.index !== meant.questionIndex || !checkIsSetAsideRecordMessage(record, meant.messageId) || answeringRecords.has(answeringKey)) return { kind: 'gone' as const };
       const isLastOpenQuestion = record.answers.every((answer, index) => answer !== null || index === open.index);
       if (!isLastOpenQuestion) {
+        if (request.arrival?.claimHandOver() === false) return { kind: 'noSession' as const };
         const collected = await collectLateAnswer(key, record, open, request.answer, attributed);
         return collected === null ? { kind: 'notPosted' as const } : { kind: 'collected' as const, isAnswerShown: collected };
       }
       answeringRecords.add(answeringKey);
       return { kind: 'last' as const, record, open };
     });
-    if (step.kind === 'gone' || step.kind === 'notPosted') return { outcome: step.kind, isAnswerShown: false };
+    if (step.kind === 'gone' || step.kind === 'notPosted' || step.kind === 'noSession') return { outcome: step.kind, isAnswerShown: false };
     if (step.kind === 'collected') return { outcome: 'collected', isAnswerShown: step.isAnswerShown };
 
     try {
@@ -576,7 +579,7 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
         setAsideAtMs: step.record.setAsideAt,
         nowMs: Date.now(),
       });
-      const delivery = await deliverLateAnswer(key, prompt, request.isTapped);
+      const delivery = await deliverLateAnswer(key, prompt, request.isTapped, request.arrival);
       if (delivery === 'noSession') return { outcome: 'noSession', isAnswerShown: false };
       const isAnswerShown = await runQuestionLifecycleOp(key, () => finishSetAsideRecord(key, step.record, step.open.question, request.answer));
       return { outcome: 'answered', isAnswerShown };
@@ -701,9 +704,10 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
    * prompt, as on the waiting-question route). A voice note is a reply too: the bot hands its transcript here. Resolves whether it
    * was taken as one — otherwise it is an ordinary message. `role`: a topic member's answer reaches the agent as theirs (`from` says who). A
    * reply that matched a question which is no longer the open one (a second reply made at once, a record closed meanwhile) is
-   * still no ordinary message — it was meant as an answer, so it is answered with a note, never passed on as a prompt or a pick.
+   * still no ordinary message — it was meant as an answer, so it is answered with a note, never passed on as a prompt or a pick. `arrival`: the
+   * voice note's ticket (`utils/arrivingInputs.ts`).
    */
-  async function answerSetAsideQuestionByReply(from: User | undefined, key: SessionKey, message: SetAsideReplyCandidate, role: 'admin' | 'talker'): Promise<boolean> {
+  async function answerSetAsideQuestionByReply(from: User | undefined, key: SessionKey, message: SetAsideReplyCandidate, role: 'admin' | 'talker', arrival?: ArrivingInputTicket): Promise<boolean> {
     const { replyToMessageId } = message;
     const setAside = getSetAsideRecords(key);
     const text = message.text.trim();
@@ -717,6 +721,7 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
       answer: route.answer,
       answeredBy: getAnsweringMember(from, role),
       isTapped: false,
+      arrival,
     });
     if (outcome === 'gone' || outcome === 'notPosted') await tellAnswerNotTaken(key, outcome);
     return true;

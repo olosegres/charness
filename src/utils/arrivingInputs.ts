@@ -1,8 +1,11 @@
 /**
- * @description The files and voice notes of a person that are on their way to the agent: being downloaded, recognised, or waiting for a
- * sleeping conversation to wake. They are in this process only, and Telegram hands each message over once: an automatic update waits
- * while there are any, and a stop of the bot tells the person which to send again (`bot.ts` `tellInputsLostByStop`). The items of an album
- * have a list of their own (`mediaGroupCollector.ts`).
+ * @description The files and voice notes of a person that are on their way to the agent: being downloaded, recognised, or waiting for an
+ * agent that sleeps or starts. They are in this process only, and Telegram hands each message over once: an automatic update waits while
+ * there are any, and a stop of the bot tells the person which to send again (`bot.ts` `tellInputsLostByStop`). The items of an album have
+ * a list of their own (`mediaGroupCollector.ts`).
+ *
+ * Each has a ticket, claimed in the tick its words are written to the agent (or taken as an answer): a stop before the claim tells the
+ * person and nothing is written any more, a stop after it says nothing. So nobody is asked to send again what the agent has.
  *
  * Pure and without dependencies.
  */
@@ -16,43 +19,87 @@ export interface ArrivingInput<K> {
   messageId: number;
 }
 
+/** An input the stop cuts off, for the caller to tell. */
+export interface LostInput<K> extends ArrivingInput<K> {
+  /** The open request that keeps its words: closed before the person is told, or they are posted to the agent after the start. */
+  requestId: string | null;
+}
+
 export interface ArrivingInputTicket {
-  /** The bot stops and the person is told to send it again: handed over all the same, it would reach the agent twice. */
+  /** The bot stops and the person is told to send it again: nothing more is to be done for it. */
   checkIsLost(): boolean;
-  /** It is on its way no more: the agent has it, or the person was told why not. Safe to call twice. */
+  /**
+   * Asked right before the hand-over, with no await in between: `true` — it is handed over now, a stop says nothing of it any more;
+   * `false` — it is lost, handed over all the same it would reach the agent twice.
+   */
+  claimHandOver(): boolean;
+  /** A request that keeps its words was opened for it ({@link LostInput.requestId}). */
+  noteRequest(requestId: string): void;
+  /** It waits for an agent that is starting: the end of its handling does not end its way, only a claim or {@link settle} does. */
+  keepPastHandling(): void;
+  /** It is on its way no more: the person was told why. What is lost stays lost. */
   settle(): void;
 }
 
 export interface ArrivingInputs<K> {
-  add(input: ArrivingInput<K>): ArrivingInputTicket;
-  /** The bot stops: what is on its way is lost, in the order it came, for the caller to tell. So is what is added later, which nobody is told of. */
-  close(): ArrivingInput<K>[];
-  readonly size: number;
+  /** Handle a message that is on its way from now on, and until `handle` is over, however it ends. */
+  track<TResult>(input: ArrivingInput<K>, handle: (ticket: ArrivingInputTicket) => Promise<TResult>): Promise<TResult>;
+  /** The bot stops: what is on its way is lost, in the order it came, for the caller to tell. So is what comes later, which nobody is told of. */
+  close(): LostInput<K>[];
+  /** Whether an update has something to wait for: not for one on its way longer than `waitLimitMs`, whose handling may never end. */
+  checkIsAnyExpected(): boolean;
 }
 
-export function createArrivingInputs<K>(): ArrivingInputs<K> {
-  const arriving = new Set<ArrivingInput<K>>();
+export interface ArrivingInputsOptions {
+  /** The most an update waits for one of them. A stop tells of it also after that. */
+  waitLimitMs: number;
+  /** The clock; a test sets its own. */
+  getNowMs?: () => number;
+}
+
+export function createArrivingInputs<K>({ waitLimitMs, getNowMs = Date.now }: ArrivingInputsOptions): ArrivingInputs<K> {
+  /** What is on its way, since when, and the request opened for it. */
+  const arriving = new Map<ArrivingInput<K>, { sinceMs: number; requestId: string | null }>();
   let isClosed = false;
-  return {
-    add: (input) => {
-      let isSettled = false;
-      if (!isClosed) arriving.add(input);
-      return {
-        checkIsLost: () => isClosed && !isSettled,
-        settle: () => {
-          isSettled = true;
-          arriving.delete(input);
+
+  async function track<TResult>(input: ArrivingInput<K>, handle: (ticket: ArrivingInputTicket) => Promise<TResult>): Promise<TResult> {
+    let isSettled = false;
+    let isKeptPastHandling = false;
+    const checkIsLost = (): boolean => isClosed && !isSettled;
+    const settle = (): void => {
+      if (isClosed) return;
+      isSettled = true;
+      arriving.delete(input);
+    };
+    const progress: { sinceMs: number; requestId: string | null } = { sinceMs: getNowMs(), requestId: null };
+    if (!isClosed) arriving.set(input, progress);
+    try {
+      return await handle({
+        checkIsLost,
+        claimHandOver: () => {
+          settle();
+          return !checkIsLost();
         },
-      };
-    },
+        noteRequest: (requestId) => { progress.requestId = requestId; },
+        keepPastHandling: () => { isKeptPastHandling = true; },
+        settle,
+      });
+    } finally {
+      if (!isKeptPastHandling) settle();
+    }
+  }
+
+  return {
+    track,
     close: () => {
       isClosed = true;
-      const lost = [...arriving];
+      const lost = [...arriving].map(([input, { requestId }]) => ({ ...input, requestId }));
       arriving.clear();
       return lost;
     },
-    get size() {
-      return arriving.size;
+    checkIsAnyExpected: () => {
+      const nowMs = getNowMs();
+      return [...arriving.values()].some(({ sinceMs }) => nowMs - sinceMs < waitLimitMs);
     },
   };
 }

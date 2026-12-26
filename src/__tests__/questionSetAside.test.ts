@@ -30,6 +30,7 @@ import { maxSetAsideQuestions } from '../utils/questionWaitPlan';
 import type { QuestionWaitChoice } from '../utils/questionWaitChoices';
 import { enDict } from '../i18n/en';
 import { createSerialQueue } from '../utils/serialQueue';
+import { createArrivingInputs, type ArrivingInputTicket } from '../utils/arrivingInputs';
 
 const key: SessionKey = makeTelegramKey(-1001234567890, 11);
 const keyString = keyToString(key);
@@ -91,7 +92,7 @@ function createHarness(options: {
   shortenedWaitMs?: number;
   takeSequence?: () => Promise<number>;
   existingRecords?: SetAsideQuestionRecord[];
-  deliverLateAnswer?: () => Promise<LatePromptOutcome>;
+  deliverLateAnswer?: (arrival: ArrivingInputTicket | undefined) => Promise<LatePromptOutcome>;
   retryDelayMs?: number;
   /** The adapter's `setQuestionAside` throws instead of answering. */
   adapterThrows?: boolean;
@@ -188,9 +189,9 @@ function createHarness(options: {
       sentQuestions.push({ question, keyboard, messageId: nextPostedMessageId });
       return nextPostedMessageId;
     },
-    deliverLateAnswer: async (_key, text, isTapped) => {
+    deliverLateAnswer: async (_key, text, isTapped, arrival) => {
       delivered.push({ text, isTapped });
-      return options.deliverLateAnswer ? options.deliverLateAnswer() : 'forwarded';
+      return options.deliverLateAnswer ? options.deliverLateAnswer(arrival) : 'forwarded';
     },
     postQuestionAnew: (_key, questionData) => { postedAnew.push(questionData); },
   };
@@ -1156,6 +1157,38 @@ describe('a late answer by reply', () => {
 describe('a late answer to a call with several questions', () => {
   const twoQuestionRecord = (overrides: Partial<SetAsideQuestionRecord> = {}): SetAsideQuestionRecord => ({
     id: '1', messageId: 500, questions: [deployQuestion, docsQuestion], answers: [null, null], lateFromIndex: 0, askedAt: 1, setAsideAt: 2, ...overrides,
+  });
+
+  it('a spoken answer is taken before anything is posted for it, or not at all: one the bot told its sender to send again changes nothing', async () => {
+    const harness = createHarness({ existingRecords: [twoQuestionRecord()] });
+    const inputs = createArrivingInputs<string>({ waitLimitMs: 1000 });
+    const takeSpokenAnswer = (messageId: number): Promise<boolean> => inputs.track({ key: keyString, kind: 'voice', messageId }, (arrival) =>
+      harness.setAside.answerSetAsideQuestionByReply(undefined, key, operatorReply(messageId, 'Push now', 500), 'admin', arrival));
+
+    const taken = takeSpokenAnswer(700);
+    await waitUntil('the next question to be posted', () => harness.sentQuestions.length === 1);
+    assert.deepEqual(inputs.close(), [], 'the answer is kept: a stop now does not ask for it again');
+    assert.equal(await taken, true);
+    assert.deepEqual(harness.savedRecords.get(keyString)?.[0].answers, [['Push now'], null]);
+
+    const late = createHarness({ existingRecords: [twoQuestionRecord()] });
+    const lost = await inputs.track({ key: keyString, kind: 'voice', messageId: 701 }, (arrival) =>
+      late.setAside.answerSetAsideQuestionByReply(undefined, key, operatorReply(701, 'Push now', 500), 'admin', arrival));
+    assert.equal(lost, true, 'it was an answer, never an ordinary message');
+    assert.deepEqual([late.sentQuestions, late.closes, late.replies], [[], [], []]);
+    assert.deepEqual(late.savedRecords.get(keyString)?.[0].answers, [null, null]);
+  });
+
+  it('the last answer goes on with the ticket of the message it came in: whether a stop asks for it again is settled at the write', async () => {
+    const tickets: Array<ArrivingInputTicket | undefined> = [];
+    const harness = createHarness({
+      existingRecords: [twoQuestionRecord({ answers: [['Push now'], null] })],
+      deliverLateAnswer: async (arrival) => { tickets.push(arrival); return 'forwarded'; },
+    });
+    await createArrivingInputs<string>({ waitLimitMs: 1000 }).track({ key: keyString, kind: 'voice', messageId: 700 }, async (arrival) => {
+      await harness.setAside.answerSetAsideQuestionByReply(undefined, key, operatorReply(700, 'README', 500), 'admin', arrival);
+      assert.deepEqual(tickets, [arrival]);
+    });
   });
 
   it('the first answer is kept, its message closes with it, and the next question is posted in the set-aside look — nothing goes to the agent yet', async () => {

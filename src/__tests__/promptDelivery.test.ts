@@ -359,16 +359,16 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     // A prompt that arrived in a window only takes the route that does not look at a pending question; its write is routed later.
     assert.match(botSource, /await deliverPromptDuringStartup\(key, text, \{ source: 'text'/);
     assert.match(botSource, /await deliverPromptDuringStartup\(key, transcript, \{ source: 'voice'/);
-    assert.match(getBody('async function deliverPromptDuringStartup(', 'async function deliverActivePrompt('), /notePersonActivity\(key\);\n\s*await deliverPromptByState\(key, text, intake, undefined, messageContext\);\n\}/);
+    assert.match(getBody('async function deliverPromptDuringStartup(', 'async function deliverActivePrompt('), /notePersonActivity\(key\);\n\s*await deliverPromptByState\(key, text, intake, undefined, messageContext, false, arrival\);\n\}/);
     for (const call of [
       "await deliverPromptByState(key, wrappedPrompt, { source: 'schedule', requesterId: getTopicRequesterId(ctx.from) });",
       "await deliverPromptByState(key, promptText, { source: 'album', requesterId }, undefined, messageContext);",
-      "await deliverPromptByState(key, promptText, { source: 'file', requesterId: getTopicRequesterId(ctx.from) }, undefined, messageContext);",
+      "await deliverPromptByState(key, promptText, { source: 'file', requesterId: getTopicRequesterId(ctx.from) }, undefined, messageContext, false, arrival);",
     ]) assert.ok(botSource.includes(call), call);
     // The helper opens the request first and routes the write after it, by what the session is then.
     assert.match(
       getBody('async function deliverPromptByState(', 'function deliverPersonPromptAtWrite('),
-      /return deliverPersonPromptInRequest\(key, text, intake, messageContext, \(opening\) => deliverPersonPromptAtWrite\(key, text, \{ opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null, isTapped \}\)\);/,
+      /return deliverPersonPromptInRequest\(key, text, intake, messageContext, \(opening\) => deliverPersonPromptAtWrite\(key, text, \{ opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null, isTapped, arrival \}\), arrival\);/,
     );
     assert.match(
       getBody('async function deliverPersonPromptInRequest(', 'function deliverPersonPromptAtWrite('),
@@ -390,8 +390,8 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     assert.ok(atWrite.includes('checkIsWindowOpen: () => startupPromptBuffer.checkIsStarting(keyToString(key)),'));
     assert.ok(atWrite.includes('checkIsSessionActive: () => checkIsTakingPrompts(key),'), 'the adapter the topic runs NOW (`checkIsAcceptingInput` reads it at the call)');
     assert.ok(atWrite.includes('const bufferedText = `${requestHeader}${getPromptWithThreadMessageContext(key, text, messageContext)}`;'), 'buffered with its header and context folded in');
-    assert.ok(atWrite.includes('await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, requestId), { isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier });'), 'a dropped one is told about and closes its request');
-    assert.ok(atWrite.includes('forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, isTapped }),'), 'the forward\'s own outcome is the answer');
+    assert.ok(atWrite.includes('await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, requestId, arrival), { isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, arrival });'), 'a dropped one is told about and closes its request');
+    assert.ok(atWrite.includes('forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, isTapped, arrival }),'), 'the forward\'s own outcome is the answer');
     // The mid-turn answer watch is decided here, where the request is known, and both paths carry the one decision.
     assert.ok(atWrite.includes('const isMidTurnAnswerWatched = checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId }, state.getDisplayPrefs(key).view);'));
     assert.match(atWrite, /reportNoSession: async \(isAlreadyTold\) => \{\n\s*if \(!isAlreadyTold\) await replyToThread\(key, t\('agent\.no_session'\)\);\n\s*\},/, 'the topic is told once; the request is settled by the caller, for the wake and the forward alike');
@@ -399,12 +399,12 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     assert.doesNotMatch(atWrite, /closeRequest|trackTopicRequestTurn|settleTopicRequestAfterDelivery/, 'the request is closed or tracked in one place');
     // The free text that cancels a pending question is written the same way: the SIGINT ended the turn, and a per-turn stop may follow.
     const cancel = getBody('async function cancelPendingQuestionAndForward(', 'async function applyQuestionAnswer(');
-    assert.ok(cancel.includes('return deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier });'));
+    assert.ok(cancel.includes('return deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier, arrival });'));
     assert.doesNotMatch(cancel, /forwardPromptToAgent\(/);
   });
 
   it('the delivery ports read the session at the write and return where the prompt went, with no wrapper that throws the answer away', () => {
-    assert.ok(botSource.includes('forwardPrompt: (key, text, options) => forwardPromptToAgent(key, getThreadAdapter(key), text, undefined, { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute }),'), 'a buffered person\'s prompt keeps its mid-turn watch decision');
+    assert.ok(botSource.includes('forwardPrompt: (key, text, options) => forwardPromptToAgent(key, getThreadAdapter(key), text, undefined, { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute, arrival: options.arrival }),'), 'a buffered person\'s prompt keeps its mid-turn watch decision');
     assert.ok(botSource.includes('checkIsSessionActive: (key) => checkIsTakingPrompts(key),'));
     assert.match(botSource, /wakeSession: \(key, options\) => \(checkIsTelegramKey\(key\)\n\s*\? wakeSleepingSessionForPrompt\(key, undefined, options\.isPersonInput === true \? 'person' : 'bot'\)\n\s*: wakeSleepingSessionForPrompt\(key, async \(notice\) => \{ console\.log\(`\[promptDelivery\] \$\{keyToString\(key\)\}: \$\{notice\}`\); \}, options\.isPersonInput === true \? 'person' : 'bot'\)\),/, 'a tracker conversation\'s resume notice is logged, never sent to Telegram; only a person\'s prompt wakes as a person\'s start (S3)');
     assert.match(getBody('async function wakeSleepingSessionForPrompt(', 'async function replayBufferedPrompts('), /return origin === 'person' \? ensureAgentSessionForWordsNow\(key\) : ensureAgentSessionNow\(key, \{\}\);/, 'a bot prompt\'s wake is the plain ensure');
@@ -459,7 +459,7 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     assert.ok(botSource.includes("await topicRequestLedger?.closeRequest(requestId, 'cancelled');"), 'the ledger closes the request as cancelled');
     // Every site that opens a request and hands its prompt on settles it through the helper — the turn is never tracked directly.
     assert.doesNotMatch(botSource, /trackTopicRequestTurn/);
-    assert.ok(botSource.includes('await deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => cancelPendingQuestionAndForward(key, adapter, text, sentAtMs, messageContext, opening, intake !== null));'), 'free text that cancels a pending question');
+    assert.ok(botSource.includes('await deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => cancelPendingQuestionAndForward(key, adapter, text, sentAtMs, messageContext, opening, intake !== null, arrival), arrival);'), 'free text that cancels a pending question');
     assert.equal(botSource.match(/await settleTopicRequestAfterDelivery\(key, opening, /g)?.length, 3, 'the person\'s one helper (the question-cancelling text goes through it too), and the scheduler\'s request whose prompt a window dropped or whose post rejected');
     // The scheduler's request a fire opened settles the same way, as that fire's scheduled run (`src/requests/README.md` § Scheduled
     // runs); a session post waits for the buffered prompt's replay as well (it must not count a prompt that never arrived): `buffered.settle`.
@@ -693,7 +693,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('a person whose message an ending command dropped is told the conversation was being ended or switched, not that the agent was starting — read at the drop, while the command holds the conversation (review 24 nit 5)', () => {
     const settle = getBody('function createPersonBufferedSettle(', 'async function reportDroppedPersonPrompt(');
-    assert.match(settle, /if \(outcome !== 'dropped'\) return;\n\s*const isDroppedForEndingCommand = conversationEndings\.checkIsEnding\(keyToString\(key\)\);\n\s*void withThreadLocale\(key, \(\) => reportDroppedPersonPrompt\(key, requestId, isDroppedForEndingCommand\)\)/, 'read in the drop\'s own tick: the report awaits before it posts, and the hold may be gone by then');
+    assert.match(settle, /if \(outcome !== 'dropped'\) return;\n\s*if \(arrival\?\.checkIsLost\(\) === true\) return;\n\s*arrival\?\.settle\(\);\n\s*const isDroppedForEndingCommand = conversationEndings\.checkIsEnding\(keyToString\(key\)\);\n\s*void withThreadLocale\(key, \(\) => reportDroppedPersonPrompt\(key, requestId, isDroppedForEndingCommand\)\)/, 'read in the drop\'s own tick: the report awaits before it posts, and the hold may be gone by then');
     const report = getBody('async function reportDroppedPersonPrompt(', '/**\n * @description Deliver a LATE ANSWER');
     assert.match(report, /isDroppedForEndingCommand\n\s*\? t\('agent\.queued_prompt_dropped_by_command'\)\n\s*: t\('agent\.queued_prompt_dropped', \{ label: getThreadAdapter\(key\)\.label \}\)/);
   });
@@ -724,7 +724,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.ok(settle.includes("await settleTopicRequestAfterDelivery(key, { requestId }, 'noSession');"), 'closed `cancelled`, like a prompt that found no session');
     assert.match(settle, /await replyToThread\(key, isDroppedForEndingCommand\n\s*\? t\('agent\.queued_prompt_dropped_by_command'\)\n\s*: t\('agent\.queued_prompt_dropped', \{ label: getThreadAdapter\(key\)\.label \}\)\);/, 'the line says why (the ending command\'s own, review 24 nit 5)');
     const adopt = getBody('async function forwardPromptToAgent(', 'interface PromptForwardOptions');
-    assert.ok(adopt.includes('await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, options.requestId ?? null), bufferedOptions);'));
+    assert.ok(adopt.includes('await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, options.requestId ?? null, options.arrival), bufferedOptions);'));
     assert.equal(botSource.match(/createPersonBufferedSettle\(key, /g)?.length, 2, 'every buffer a person\'s prompt can wait in');
   });
 
@@ -779,8 +779,8 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(botSource, /resumeSleepingSessionForPrompt: async \(key\) => \(await wakeSleepingSessionForPrompt\(key, undefined, 'person', false\)\)\.isAwake,/, 'the tap on a re-asked question');
     // A tap that reaches the wake later — on a set-aside question, or on a re-asked one whose session was stopped meanwhile — is none either:
     // the way down carries it, to the wake after an adopt replay too, since the buttons come back there as well.
-    assert.match(botSource, /deliverLateAnswer: \(key, text, isTapped\) => withThreadLocale\(key, \(\) => deliverLateAnswerPrompt\(key, text, isTapped\)\),/);
-    assert.match(getBody('function deliverPersonPromptAtWrite(', 'function createPersonBufferedSettle('), /forward: \(\) => forwardPromptToAgent\(.*\bisTapped \}\),/);
+    assert.match(botSource, /deliverLateAnswer: \(key, text, isTapped, arrival\) => withThreadLocale\(key, \(\) => deliverLateAnswerPrompt\(key, text, isTapped, arrival\)\),/);
+    assert.match(getBody('function deliverPersonPromptAtWrite(', 'function createPersonBufferedSettle('), /forward: \(\) => forwardPromptToAgent\(.*\bisTapped, arrival \}\),/);
     assert.match(getBody('async function forwardPromptToAgent(', 'interface PromptForwardOptions'), /wake: \(\) => wakeSleepingSessionForPrompt\(key, undefined, isPersonInput \? 'person' : 'bot', isPersonInput && options\.isTapped !== true\),/);
   });
 
@@ -840,10 +840,10 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('a bot-made post waits a last time as the last await before its write — after a topic fire\'s forward queue and the scheduler\'s request it opens — with only synchronous code between the wait and the write (review 27 nit 2)', () => {
     assert.match(getBody('function deliverPostPrompt(', '/**\n * @description Write a scheduled run\'s prompt'), /\): Promise<PromptDelivery> \{\n\s*const conversationKey = keyToString\(key\);\n\s*return deliverPromptOrBuffer\(key, text, onBufferedSettled, \{\n\s*\.\.\.options,\n\s*waitBeforeRoute: async \(\) => \{\n\s*await conversationEndings\.waitForMessagesAccepted\(conversationKey\);/, 'handed to the route, which awaits it before each routing (`deliverLatePrompt`, unit-tested above; review 28 nit 2)');
-    assert.match(getBody('const promptDeliveryDeps: PromptDeliveryDeps = {', 'function checkIsAcceptingInput('), /forwardPrompt: \(key, text, options\) => forwardPromptToAgent\([^\n]*waitBeforeRoute: options\.waitBeforeRoute \}\),/, 'and on to the forward');
+    assert.match(getBody('const promptDeliveryDeps: PromptDeliveryDeps = {', 'function checkIsAcceptingInput('), /forwardPrompt: \(key, text, options\) => forwardPromptToAgent\([^\n]*waitBeforeRoute: options\.waitBeforeRoute, arrival: options\.arrival \}\),/, 'and on to the forward');
     const adopt = getBody('async function forwardPromptToAgent(', 'interface PromptForwardOptions');
     assert.ok(adopt.indexOf('waitBeforeRoute: options.waitBeforeRoute,') > adopt.indexOf('await waitForAdoptedReplay(adapter, key);'), 'whose routing after an adopt replay waits again');
-    assert.match(adopt, /const bufferedOptions: PromptDeliveryOptions = \{[^}]*waitBeforeRoute: options\.waitBeforeRoute \};/);
+    assert.match(adopt, /const bufferedOptions: PromptDeliveryOptions = \{[^}]*waitBeforeRoute: options\.waitBeforeRoute, arrival: options\.arrival \};/);
     const postDeps = getBody('function createSessionPostDeps(', 'function deliverPostPrompt(');
     assert.match(postDeps, /return deliverHeldOrWrittenPost\(\(\) => deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(keyFromString\(conversationKey\), text, onBufferedSettled, \{ isAccountsNoteCarrier: true \}, null, pauseItem\)\)\);/, 'a session post: a tracker post, a stream-view topic fire');
     assert.match(getBody('function createLostWorkPostDeps(', 'function handleAgentError('), /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(keyFromString\(conversationKey\), note, onBufferedSettled, \{\}, null, \{ kind: 'lostWork' \}\)\);/, 'the lost-work post');

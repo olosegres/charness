@@ -36,7 +36,7 @@ test('the «transcribing…» note is armed LAST, right before the job is queued
   assert.ok(armed > handler.indexOf('const pendingMessageContext = getMessageContext(key, ctx.message).catch('), 'after the last statement that can still throw, or an armed note would be stranded');
   assert.ok(armed > handler.indexOf('getNoEngineNoticeCode(sttSettings)'), 'a voice refused for having no engine gets no note');
   assert.ok(armed < handler.indexOf('getVoiceTranscriptionQueue(key)'), 'before the job is queued: the clock runs from the voice\'s arrival');
-  assert.match(handler, /\.catch\(\(err\) => \{[^}]*\}\)\n\s+\.finally\(\(\) => \{\n\s+arrival\.settle\(\);\n\s+return progressNote\.finish\(\);\n\s+\}\);/, 'a job that never ran or rejected still ends the wait');
+  assert.match(handler, /\.catch\(\(err\) => \{[^}]*\}\)\n\s+\.finally\(\(\) => progressNote\.finish\(\)\);/, 'a job that never ran or rejected still ends the wait');
 });
 
 test('the voice job ends the wait BEFORE it answers — AWAITED, so the note is gone before the echo goes out: on a failed download, as soon as the transcription returns, and on an unexpected error', () => {

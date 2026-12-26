@@ -213,6 +213,17 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     assert.deepEqual(answers, [{ formId: 'frm_1', answer: { replicas: 10 } }]);
   });
 
+  it('a spoken value is taken at once or not at all: one the bot told its sender to send again answers nothing', async () => {
+    await toolRequests.handleToolRequest(harness.key, buildRequest([replicasField]));
+    assert.equal(await say('5', { claimHandOver: () => false }), 'consumed', 'it was the field\'s, never a prompt');
+    assert.deepEqual(answers, []);
+    assert.equal(readRecords().length, 1);
+    const answersAtClaim: number[] = [];
+    assert.equal(await say('5', { claimHandOver: () => { answersAtClaim.push(answers.length); return true; } }), 'consumed');
+    assert.deepEqual(answersAtClaim, [0]);
+    assert.deepEqual(answers, [{ formId: 'frm_1', answer: { replicas: 5 } }]);
+  });
+
   it('takes the marked default by its button, and leaves a skipped field out', async () => {
     await toolRequests.handleToolRequest(harness.key, buildRequest([replicasField, checksField]));
     assert.deepEqual(harness.getKeyboardLabels(lastReply()), [['3 (default)'], [t('toolRequest.skipButton'), t('toolRequest.cancelButton')]]);

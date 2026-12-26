@@ -62,7 +62,7 @@ test('the buttons of a set-aside question are registered once, beside the compac
 
 test('a late answer is delivered without the free-text route of a waiting question: it cancels none and aborts no turn', () => {
   const late = getFunctionBody('deliverLateAnswerPrompt');
-  assert.match(late, /deliverPromptByState\(\s*key\s*,\s*text\s*,\s*null\s*,\s*undefined\s*,\s*undefined\s*,\s*isTapped\s*\)/, 'no request opened for it, and no message context: a member\'s attribution travels inside the answer');
+  assert.match(late, /deliverPromptByState\(\s*key\s*,\s*text\s*,\s*null\s*,\s*undefined\s*,\s*undefined\s*,\s*isTapped\s*,\s*arrival\s*\)/, 'no request opened for it, and no message context: a member\'s attribution travels inside the answer');
   assert.doesNotMatch(late, /cancelPendingQuestionAndForward|checkIsWedgedOnQuestion|pendingQuestions/);
   assert.doesNotMatch(getFunctionBody('deliverPromptByState'), /cancelPendingQuestionAndForward|checkIsWedgedOnQuestion/);
   assert.doesNotMatch(getFunctionBody('deliverPersonPromptAtWrite'), /cancelPendingQuestionAndForward|checkIsWedgedOnQuestion|pendingQuestions/);
@@ -80,7 +80,7 @@ test('a VOICE reply to a set-aside question is a late answer: its transcript goe
   const job = getFunctionBody('processVoiceJob');
   const routeAt = job.indexOf('answerSetAsideQuestionByReply(reply.from, key, { message_id: reply.messageId, text: transcript, replyToMessageId: reply.replyToMessageId');
   assert.notEqual(routeAt, -1);
-  assert.match(job, /isForwarded:\s*messageContext\?\.isForwarded\s*===\s*true\s*\},\s*reply\.role\)\)\s*return;/, 'a forward is told apart, the role rides along, and a taken reply ends the job');
+  assert.match(job, /isForwarded:\s*messageContext\?\.isForwarded\s*===\s*true\s*\},\s*reply\.role,\s*arrival\)\)\s*return;/, 'a forward is told apart, the role rides along, and a taken reply ends the job');
   assert.ok(routeAt > job.indexOf("t('voice.transcribed'") && routeAt < job.indexOf('claimReminderTextCapture'), 'after the echo, before the reminder step and the startup buffer');
   assert.ok(routeAt < job.indexOf('deliverActivePrompt('), 'and before the transcript is delivered as a prompt');
 });

@@ -25,6 +25,7 @@ import type { AgentAdapter, AgentSession, CompactionResult, OpenCodeQuestion, Pe
 import type { QuestionEnd } from '../openCodeQuestionFlow';
 import type { LatePromptOutcome } from '../utils/promptDelivery';
 import type { MessageContext } from '../utils/messageContext';
+import { createArrivingInputs, type ArrivingInputTicket } from '../utils/arrivingInputs';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
 import { enDict } from '../i18n/en';
@@ -94,6 +95,7 @@ interface PendingDelivery {
   isTapped: boolean;
   /** Who chose it when that is not the operator (the author mark and the sender), as the bot handed it on. */
   messageContext?: MessageContext;
+  arrival?: ArrivingInputTicket;
   settle: (outcome: LatePromptOutcome | null) => void;
 }
 
@@ -223,7 +225,7 @@ describe('the question the idle compaction asked again, through the compaction m
       checkIsPutToSleep: () => false,
       resumeSleepingSessionForCompaction: async () => false,
       getThreadAdapter: () => adapter,
-      deliverLabel: (_key, label, isTapped, messageContext) => new Promise((resolve) => { deliveries.push({ label, isTapped, messageContext, settle: resolve }); }),
+      deliverLabel: (_key, label, isTapped, messageContext, arrival) => new Promise((resolve) => { deliveries.push({ label, isTapped, messageContext, arrival, settle: resolve }); }),
       resumeSleepingSessionForPrompt: async () => canWakeConversation,
       checkIsStarting: () => false,
       closeOrphanQuestionMessage: async (_key, messageId, text) => {
@@ -288,6 +290,22 @@ describe('the question the idle compaction asked again, through the compaction m
       await waitForDelivery(1);
       assert.equal(deliveries[0].label, 'Long');
       assert.deepEqual(deliveries[0].messageContext, talkerContext);
+      reAskSendGate.resolve();
+      await idleFireFinished.promise;
+      deliveries[0].settle('forwarded');
+      assert.equal(await handled, true);
+    });
+
+    it('a number that was spoken hands the label on with the voice note\'s ticket: a stop asks for it again, or the agent has the answer', async () => {
+      await startIdleFireUntilReAskIsBeingSent();
+      const inputs = createArrivingInputs<string>({ waitLimitMs: 1000 });
+      const handled = inputs.track({ key: 'topic', kind: 'voice', messageId: 1 }, async (arrival) => {
+        const isAnswered = compaction.answerReAskedQuestionByNumber(key, '2', undefined, arrival);
+        await waitForDelivery(1);
+        assert.equal(deliveries[0].arrival, arrival);
+        return isAnswered;
+      });
+      await waitForDelivery(1);
       reAskSendGate.resolve();
       await idleFireFinished.promise;
       deliveries[0].settle('forwarded');

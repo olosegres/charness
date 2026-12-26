@@ -116,7 +116,7 @@ test('a request names who sent the message, and keeps that name in the prompt it
 test('a voice transcript that arrives in a session\'s start window keeps its reply quote', () => {
   assert.match(
     getFunctionBody('processVoiceJob'),
-    /await\s+deliverPromptDuringStartup\(\s*key\s*,\s*transcript\s*,\s*\{\s*source:\s*'voice'\s*,\s*requesterId\s*\}\s*,\s*messageContext\s*\)/,
+    /await\s+deliverPromptDuringStartup\(\s*key\s*,\s*transcript\s*,\s*\{\s*source:\s*'voice'\s*,\s*requesterId\s*\}\s*,\s*messageContext\s*,\s*arrival\s*\)/,
   );
 });
 
@@ -152,7 +152,7 @@ test('every route folds the block with the one rule', () => {
 test('a single file sent as a reply carries the quote into its announcement', () => {
   const body = getFunctionBody('handleSingleFile');
   assert.match(body, /const\s+messageContext\s*=\s*await\s+getMessageContext\(\s*key\s*,\s*ctx\.message\s*\)/);
-  assert.match(body, /deliverPromptByState\(\s*key\s*,\s*promptText\s*,\s*\{[^}]*\}\s*,\s*undefined\s*,\s*messageContext\s*\)/);
+  assert.match(body, /deliverPromptByState\(\s*key\s*,\s*promptText\s*,\s*\{[^}]*\}\s*,\s*undefined\s*,\s*messageContext\s*,\s*false\s*,\s*arrival\s*\)/);
 });
 
 // Which member's quote and caption the album takes: telegramFileIntake.test.ts › "an album's prompt".
@@ -170,14 +170,14 @@ test('the request ledger keeps the prompt WITH its message context, at every ent
   const opener = getFunctionBody('openTopicRequest');
   assert.match(opener, /const\s+promptBody\s*=\s*getPromptWithThreadMessageContext\(\s*key\s*,\s*text\s*,\s*messageContext\s*\)/);
   assert.match(opener, /buildTopicRequestPrompt\(\{[^}]*\bpromptBody\b[^}]*\}\)/);
-  assert.match(getFunctionBody('deliverPromptDuringStartup'), /deliverPromptByState\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*undefined\s*,\s*messageContext\s*\)/);
+  assert.match(getFunctionBody('deliverPromptDuringStartup'), /deliverPromptByState\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*undefined\s*,\s*messageContext\s*,\s*false\s*,\s*arrival\s*\)/);
   const active = getFunctionBody('deliverActivePrompt');
   assert.equal(active.match(/deliverPersonPromptInRequest\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*messageContext\s*,/g)?.length, 1, 'the question-cancel route');
   assert.match(getFunctionBody('deliverPromptByState'), /deliverPersonPromptInRequest\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*messageContext\s*,/, 'and the plain route, which a late answer shares');
   assert.match(getFunctionBody('deliverPersonPromptInRequest'), /openTopicRequest\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*messageContext\s*,/, 'which opens the request with the context');
-  assert.match(active, /return\s+deliverPromptByState\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*sentAtMs\s*,\s*messageContext\s*,\s*options\.isTapped\s*\)/, 'that deliverActivePrompt ends in');
+  assert.match(active, /return\s+deliverPromptByState\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*sentAtMs\s*,\s*messageContext\s*,\s*options\.isTapped\s*,\s*arrival\s*\)/, 'that deliverActivePrompt ends in');
   // A file, an album and `/schedule` open theirs in that one helper too, with the context they carry.
-  assert.match(getFunctionBody('handleSingleFile'), /deliverPromptByState\([^;]*,\s*messageContext\s*\)/);
+  assert.match(getFunctionBody('handleSingleFile'), /deliverPromptByState\([^;]*,\s*messageContext\s*,\s*false\s*,\s*arrival\s*\)/);
   const flush = getSourceSlice('const albumCollector = ', 'function buildAlbumGroupKey(');
   assert.match(flush, /deliverPromptByState\([^;]*,\s*messageContext\s*\)/);
 });
@@ -195,10 +195,10 @@ test('a FORWARDED text is content: the text handler never takes it for a command
 test('a FORWARDED message answers no pending question and wipes no context, whatever its words are', () => {
   const active = getFunctionBody('deliverActivePrompt');
   assert.match(active, /const\s+isForwarded\s*=\s*messageContext\?\.isForwarded\s*===\s*true/);
-  assert.match(active, /intake\s*!==\s*null\s*&&\s*!isForwarded\s*&&\s*await\s+answerReAskedQuestionByNumber\(key, text, messageContext\)/);
+  assert.match(active, /intake\s*!==\s*null\s*&&\s*!isForwarded\s*&&\s*await\s+answerReAskedQuestionByNumber\(key, text, messageContext, arrival\)/);
   assert.match(active, /route\.kind\s*===\s*'answer'\s*&&\s*!isForwarded/);
   assert.match(active, /text\s*===\s*forwardedClearCommand\s*&&\s*!checkIsForeignWords\(messageContext\)/, 'foreign words include the forwarded ones');
-  assert.match(getFunctionBody('deliverPromptDuringStartup'), /messageContext\?\.isForwarded\s*!==\s*true\s*&&\s*await\s+answerReAskedQuestionByNumber\(key, text, messageContext\)/);
+  assert.match(getFunctionBody('deliverPromptDuringStartup'), /messageContext\?\.isForwarded\s*!==\s*true\s*&&\s*await\s+answerReAskedQuestionByNumber\(key, text, messageContext, arrival\)/);
 });
 
 test('the decoration of a forwarded prompt and the request it opens ask «is it a slash command» with the context, not the bare text', () => {
@@ -219,17 +219,17 @@ test('a topic member\'s words wipe no context: the /clear purge asks the one for
 });
 
 /** The late-answer route of the voice job: its `isForwarded` test is the one allowed outside the two answer routes of the prompt helpers. */
-const lateAnswerRouteCall = /answerSetAsideQuestionByReply\(reply\.from, key, \{[^}]*\}, reply\.role\)/g;
+const lateAnswerRouteCall = /answerSetAsideQuestionByReply\(reply\.from, key, \{[^}]*\}, reply\.role, arrival\)/g;
 
 test('the one thing a topic member\'s words may do in the shared prompt helpers is answer the agent\'s question with a bare number — those routes, and only those, ask `isForwarded` alone', () => {
   const active = getFunctionBody('deliverActivePrompt');
   const forwardOnlyGuards = active.match(/!isForwarded/g) ?? [];
   assert.equal(forwardOnlyGuards.length, 2, 'the re-asked number and the pending-question digit — nothing else in deliverActivePrompt');
-  assert.match(active, /answerReAskedQuestionByNumber\(key,\s*text,\s*messageContext\)/);
+  assert.match(active, /answerReAskedQuestionByNumber\(key,\s*text,\s*messageContext,\s*arrival\)/);
   assert.match(active, /route\.kind\s*===\s*'answer'\s*&&\s*!isForwarded/);
   assert.match(active, /members may answer questions, the one thing foreign words may do here/, 'the carve-out says why');
   const buffer = getFunctionBody('deliverPromptDuringStartup');
-  assert.match(buffer, /messageContext\?\.isForwarded\s*!==\s*true\s*&&\s*await\s+answerReAskedQuestionByNumber\(key,\s*text,\s*messageContext\)/);
+  assert.match(buffer, /messageContext\?\.isForwarded\s*!==\s*true\s*&&\s*await\s+answerReAskedQuestionByNumber\(key,\s*text,\s*messageContext,\s*arrival\)/);
   assert.match(buffer, /the one thing foreign words may do here/, 'the carve-out says why');
   // Every other control guard of the three prompt helpers asks the one predicate (or the slash test built on it): no forward-only
   // test of a control action is left outside the two answer routes.
@@ -239,5 +239,5 @@ test('the one thing a topic member\'s words may do in the shared prompt helpers 
   // The one carve-out outside deliverActivePrompt: a voice REPLY to a set-aside question is its late answer, and a forwarded voice note never is.
   const voiceAnswerRoutes = getFunctionBody('processVoiceJob').match(lateAnswerRouteCall) ?? [];
   assert.equal(voiceAnswerRoutes.length, 1, 'the voice job asks `isForwarded` alone in its late-answer route only');
-  assert.match(voiceAnswerRoutes[0], /isForwarded:\s*messageContext\?\.isForwarded\s*===\s*true\s*\},\s*reply\.role\)/);
+  assert.match(voiceAnswerRoutes[0], /isForwarded:\s*messageContext\?\.isForwarded\s*===\s*true\s*\},\s*reply\.role, arrival\)/);
 });

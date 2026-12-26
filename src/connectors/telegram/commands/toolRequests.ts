@@ -93,6 +93,8 @@ export interface ToolRequestText {
   isStartText: boolean;
   /** The topic member who wrote it, `null` for the operator. A member answers by a button or a bare number. */
   talkerName: string | null;
+  /** Asked once the text is the field's, before it is taken: `false` — the bot stops and told its sender to send it again. */
+  claimHandOver?: () => boolean;
 }
 
 /**
@@ -476,6 +478,7 @@ export function createToolRequests(ports: ToolRequestPorts) {
         && (message.talkerName === null || /^\d+$/.test(message.text.trim()));
       const step: FormStep = isAnswerText ? applyFormInput(record.progress, { kind: 'text', text: message.text }) : { kind: 'notAnAnswer' };
       if (step.kind === 'notAnAnswer') return dropLine(key, record);
+      if (message.claimHandOver?.() === false) return 'consumed';
       const refusal = await takeStep(key, record, step, message.talkerName);
       if (refusal !== null) await replyToThread(key, refusal);
       return 'consumed';

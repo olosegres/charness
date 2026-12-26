@@ -1,6 +1,7 @@
 import { keyToString, type SessionKey } from '../sessionKey';
 import { checkIsTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { BufferedPromptOutcome, BufferedPromptSettled, StartupPromptBuffer } from '../startupPromptBuffer';
+import type { ArrivingInputTicket } from './arrivingInputs';
 import type { LostWorkTelling } from './lostWork';
 
 /**
@@ -56,6 +57,11 @@ export interface PromptDeliveryOptions {
    * and again after a wake or an adopt-replay wait, either of which may outlast the start of a move ({@link LatePromptDeliveryPorts}).
    */
   waitBeforeRoute?: () => Promise<void>;
+  /**
+   * The ticket of the message a person sent it in (`utils/arrivingInputs.ts`), claimed at the write: told as lost by the bot's stop, it is
+   * not written. Kept through the buffer.
+   */
+  arrival?: ArrivingInputTicket;
 }
 
 /**

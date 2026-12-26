@@ -7432,8 +7432,7 @@ async function forwardPromptToAgent(
   // «new message» mark would go to the replayed text). Nothing is awaited when no replay is pending: the forward then runs
   // in the caller's tick, as it always did — an await ahead of it would let a stop queued meanwhile begin first.
   if (!adapter.checkIsAdoptReplayPending?.(key)) {
-    await forwardPromptToLiveAgent(key, adapter, text, sentAtMs, options);
-    return 'forwarded';
+    return forwardPromptToLiveAgent(key, adapter, text, sentAtMs, options);
   }
   await waitForAdoptedReplay(adapter, key);
   // The wait let the replay run: the replayed turn's end may have queued the per-turn stop, which holds the window open and
@@ -7460,10 +7459,11 @@ async function forwardPromptToAgent(
     buffer: async () => {
       const bufferedText = `${options.requestHeader ?? ''}${getPromptWithThreadMessageContext(key, text, options.messageContext)}`;
       // A post's wait is for this delivery's own routing; the startup buffer keeps none for the replay (`deliverPromptOrBuffer`).
-      const bufferedOptions: PromptDeliveryOptions = { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute };
+      const bufferedOptions: PromptDeliveryOptions = { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute, arrival: options.arrival };
       // A person's prompt that is dropped there is told about and closes its request, as at the person's own buffer.
       if (isPersonInput) {
-        await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, options.requestId ?? null), bufferedOptions);
+        options.arrival?.keepPastHandling();
+        await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, options.requestId ?? null, options.arrival), bufferedOptions);
         return;
       }
       // A bot-made prompt (a wake-up) that waits here counts only once its replay reached the agent, as at any other buffer. The
@@ -7472,10 +7472,7 @@ async function forwardPromptToAgent(
       reroute.delivery = await waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, bufferedText, onBufferedSettled, bufferedOptions));
     },
     wake: () => wakeSleepingSessionForPrompt(key, undefined, isPersonInput ? 'person' : 'bot', isPersonInput && options.isTapped !== true),
-    forward: async () => {
-      await forwardPromptToLiveAgent(key, getThreadAdapter(key), text, sentAtMs, options);
-      return 'forwarded';
-    },
+    forward: () => forwardPromptToLiveAgent(key, getThreadAdapter(key), text, sentAtMs, options),
     reportNoSession: async (isAlreadyTold) => {
       console.warn(`[adopt] ${keyToString(key)}: no session is left to take the prompt that waited for the replay; it is dropped`);
       if (!isAlreadyTold) await replyToThread(key, t('agent.no_session'));
@@ -7515,16 +7512,22 @@ interface PromptForwardOptions {
   requestId?: string | null;
   /** A bot-made post's wait while a command ends or replaces the conversation, before the routing after an adopt replay (review 28 nit 2). */
   waitBeforeRoute?: () => Promise<void>;
+  /** The ticket of the message the prompt came in ({@link arrivingInputs}), claimed at the write (`PromptDeliveryOptions.arrival`). */
+  arrival?: ArrivingInputTicket;
 }
 
-/** @description The forward itself, for a session that is ready to take the prompt: {@link forwardPromptToAgent} minus the replay wait. */
+/**
+ * @description The forward itself, for a session that is ready to take the prompt: {@link forwardPromptToAgent} minus the replay wait.
+ * `noSession`: the bot stops and has told its sender to send it again, so it is not written.
+ */
 async function forwardPromptToLiveAgent(
   key: SessionKey,
   adapter: AgentAdapter,
   text: string,
   sentAtMs?: number,
   options: PromptForwardOptions = {},
-): Promise<void> {
+): Promise<'forwarded' | 'noSession'> {
+  if (options.arrival?.claimHandOver() === false) return 'noSession';
   // A new prompt starts or joins a turn: the watches whose turn already ENDED are settled first, synchronously and before the write
   // (no await may precede it), so the new turn never runs under the watch of the turn before it (`requests/README.md` § Turn starts).
   // Their reminders are delivered once persisted — after this write, which runs in this tick, or, while a post is on its way to its
@@ -7703,10 +7706,11 @@ async function forwardPromptToLiveAgent(
   // a wake-up, a scheduled run, a retry's nudge, the todo reminder) awaits it: one that never arrived is retried.
   if (options.isPersonInput === true) {
     void written.then(noteToldIfDelivered, (error: unknown) => reportUndeliveredTopicPrompt(key, error));
-    return;
+    return 'forwarded';
   }
   await written;
   noteToldIfDelivered();
+  return 'forwarded';
 }
 
 /** What a prompt told the agent ahead of its own words: what `/sleep` did, the loss of its process. */
@@ -8019,7 +8023,7 @@ const {
   getThreadAdapter,
   // An answer to the agent's own question is never a request (S7), even delivered as a prompt.
   // The label of a re-asked question reaches the agent as a prompt; a topic member's carries their mark, the operator's stays bare.
-  deliverLabel: (key, label, isTapped, messageContext) => withThreadLocale(key, () => deliverActivePrompt(key, getThreadAdapter(key), label, null, undefined, messageContext, { isTapped })),
+  deliverLabel: (key, label, isTapped, messageContext, arrival) => withThreadLocale(key, () => deliverActivePrompt(key, getThreadAdapter(key), label, null, undefined, messageContext, { isTapped, arrival })),
   // The tap on a re-asked question: a wake that fails gives its buttons back, so no message is lost.
   resumeSleepingSessionForPrompt: async (key) => (await wakeSleepingSessionForPrompt(key, undefined, 'person', false)).isAwake,
   checkIsStarting: (key) => startupPromptBuffer.checkIsStarting(keyToString(key)),
@@ -8059,7 +8063,7 @@ const {
   unpinMessage: unpinMessageQuiet,
   pinMessageSilently: (key, messageId) => pinMessageQuiet(key, messageId, { disableNotification: true }),
   sendQuestionMessage,
-  deliverLateAnswer: (key, text, isTapped) => withThreadLocale(key, () => deliverLateAnswerPrompt(key, text, isTapped)),
+  deliverLateAnswer: (key, text, isTapped, arrival) => withThreadLocale(key, () => deliverLateAnswerPrompt(key, text, isTapped, arrival)),
   markNeedsNewMessage,
   // The topic's own choice (`/question_wait`), else the instance value `settings.json` holds (`questionWait`), else the default.
   getQuestionWaitChoice: (key) => resolveQuestionWait(state.getQuestionWaitOverride(key), readInstanceQuestionWait() ?? undefined),
@@ -15165,18 +15169,14 @@ bot.on(message('voice'), async (ctx) => {
   // clock runs from the voice's arrival, so a voice waiting in line behind an earlier one gets its note too; the job finishes it
   // the moment its text arrives, and the `finally` is the backstop for a job that never ran or ended some other way.
   const progressNote = startVoiceProgressNote(key);
-  const arrival = arrivingInputs.add({ key, kind: 'voice', messageId: ctx.message.message_id });
   // What the job needs to treat the transcript as a LATE ANSWER when the voice note is a reply to a set-aside question's message.
   const reply: VoiceReply = { from: ctx.from, role: speaker.role, messageId: ctx.message.message_id, replyToMessageId: getTelegramReplyTargetId(ctx.message) };
-  void getVoiceTranscriptionQueue(key)
-    .run(() => processVoiceJob(key, fileId, durationSeconds, getTopicRequesterId(ctx.from), warmedEndpoint, progressNote, arrival, reply, sentAtMs, pendingMessageContext))
+  void arrivingInputs.track({ key, kind: 'voice', messageId: ctx.message.message_id }, (arrival) => getVoiceTranscriptionQueue(key)
+    .run(() => processVoiceJob(key, fileId, durationSeconds, getTopicRequesterId(ctx.from), warmedEndpoint, progressNote, arrival, reply, sentAtMs, pendingMessageContext)))
     .catch((err) => {
       console.error('[Bot] Voice job error (already handled):', err);
     })
-    .finally(() => {
-      arrival.settle();
-      return progressNote.finish();
-    });
+    .finally(() => progressNote.finish());
 });
 
 /** The facts of a voice note a transcript may be a late answer by: who sent it, in which role, as which message, and what it replies to. */
@@ -15204,8 +15204,7 @@ interface VoiceReply {
  * (the job reuses that one ask — see `warmUpFirstEngine`), and `progressNote`, the
  * «transcribing…» note armed on arrival, which the job finishes as soon as the
  * text is here or the voice failed — BEFORE the echo or the failure notice, never
- * at the end of the job (delivering the prompt may take long). `arrival` says when a stop of the bot has told the person to send the voice
- * note again: it is not handed over any more. `reply` says who sent the voice note and what it replies to: a voice reply
+ * at the end of the job (delivering the prompt may take long). `arrival`: see {@link arrivingInputs}. `reply` says who sent the voice note and what it replies to: a voice reply
  * to a question the bot set aside is that question's late answer, its transcript the answer (like a typed reply).
  */
 async function processVoiceJob(
@@ -15289,7 +15288,7 @@ async function processVoiceJob(
     // A voice REPLY to a question the bot set aside is its late answer, as a typed reply is: the transcript is the answer (a topic member's
     // only when it names an option; a forwarded voice note never answers). Taken before any other route, like the typed one — answering the
     // agent's question is the one thing foreign words may do here.
-    if (await answerSetAsideQuestionByReply(reply.from, key, { message_id: reply.messageId, text: transcript, replyToMessageId: reply.replyToMessageId, isForwarded: messageContext?.isForwarded === true }, reply.role)) return;
+    if (await answerSetAsideQuestionByReply(reply.from, key, { message_id: reply.messageId, text: transcript, replyToMessageId: reply.replyToMessageId, isForwarded: messageContext?.isForwarded === true }, reply.role, arrival)) return;
 
     // `/reminders` step 4 accepts a voice note as well as typed text, so the
     // transcript is routed here — right after the 🎤 echo and BEFORE the
@@ -15298,6 +15297,7 @@ async function processVoiceJob(
     // The step is an ADMIN's: a topic member's voice note neither fills it nor closes it when it has expired — it goes on as a prompt.
     const reminderVoiceRoute = checkIsForeignWords(messageContext) ? null : claimReminderTextCapture(key);
     if (reminderVoiceRoute === 'capture') {
+      if (!arrival.claimHandOver()) return;
       await finishReminderWizard(key, transcript);
       return;
     }
@@ -15306,7 +15306,7 @@ async function processVoiceJob(
     // Session is mid-startup → buffer the transcript and replay it once ready; a command ends or replaces the conversation → refused at
     // the write (review 25 #1: a transcript is ready seconds after its voice note, often while a move or a release runs).
     if (checkIsArrivalRoutedAtWrite(key)) {
-      await deliverPromptDuringStartup(key, transcript, { source: 'voice', requesterId }, messageContext);
+      await deliverPromptDuringStartup(key, transcript, { source: 'voice', requesterId }, messageContext, arrival);
       return;
     }
 
@@ -15316,8 +15316,6 @@ async function processVoiceJob(
       return;
     }
 
-    // The wake may have outlasted the bot's stop.
-    if (arrival.checkIsLost()) return;
     // Same choke point as text: a voice transcript while a question is pending
     // CANCELS it (a transcript is free-form prose, never a bare digit) and is
     // delivered as a fresh prompt — closing the gap where voice queued behind a
@@ -15325,6 +15323,7 @@ async function processVoiceJob(
     // Read AFTER the wake: the resume may have switched the thread's adapter.
     await deliverActivePrompt(key, getThreadAdapter(key), transcript, { source: 'voice', requesterId }, sentAtMs, messageContext, {
       message: { messageId: reply.messageId, replyToMessageId: reply.replyToMessageId, senderName: getSenderName(reply.from) },
+      arrival,
     });
   } catch (err) {
     console.error('[Bot] Voice handling error:', err);
@@ -15498,7 +15497,7 @@ async function saveTelegramFileToThread(
  */
 const promptDeliveryDeps: PromptDeliveryDeps = {
   startupBuffer: startupPromptBuffer,
-  forwardPrompt: (key, text, options) => forwardPromptToAgent(key, getThreadAdapter(key), text, undefined, { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute }),
+  forwardPrompt: (key, text, options) => forwardPromptToAgent(key, getThreadAdapter(key), text, undefined, { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute, arrival: options.arrival }),
   checkIsSessionActive: (key) => checkIsTakingPrompts(key),
   // A tracker conversation has no topic to say a resume's notice in: it is logged.
   // Only a person's prompt takes a person's start (S3): a bot-made one that finds the conversation asleep takes the plain ensure.
@@ -15597,8 +15596,14 @@ const albumCollector = createMediaGroupCollector<AlbumItem>({
   },
 });
 
+/**
+ * The most an automatic update waits for one file or voice note: enough for a slow download, or for a long voice note behind others in
+ * the topic's line, while a handler that hangs does not hold every update back.
+ */
+const arrivingInputWaitLimitMs = 15 * 60 * 1000;
+
 /** The files that came alone and the voice notes on their way to the agent: an update waits for them, a stop tells they are lost. */
-const arrivingInputs = createArrivingInputs<SessionKey>();
+const arrivingInputs = createArrivingInputs<SessionKey>({ waitLimitMs: arrivingInputWaitLimitMs });
 
 /** The most a stop waits for the lines of {@link tellInputsLostByStop}: Telegram may be out of reach. */
 const inputLostNoticeMaxMs = 1500;
@@ -15616,7 +15621,14 @@ async function tellInputsLostByStop(): Promise<void> {
     withThreadLocale(key, () => replyToThread(key, t(textKey), {}, { replyToMessageId }));
   const notices = [
     ...albumCollector.close().map((groupKey) => tellLost(parseAlbumGroupKey(groupKey).key, 'file.albumLostByStop')),
-    ...arrivingInputs.close().map(({ key, kind, messageId }) => tellLost(key, lostByStopTextKeys[kind], messageId)),
+    ...arrivingInputs.close().map(async ({ key, kind, messageId, requestId }) => {
+      // Its open request would post the words after the start: closed on disk first, or the agent gets them twice.
+      if (requestId !== null) {
+        await settleTopicRequestAfterDelivery(key, { requestId }, 'noSession');
+        await state.flush();
+      }
+      return tellLost(key, lostByStopTextKeys[kind], messageId);
+    }),
   ];
   if (notices.length === 0) return;
   console.log(`[shutdown] ${notices.length} album(s), file(s) or voice note(s) still coming in are lost; telling their topics`);
@@ -15720,12 +15732,7 @@ async function handleIncomingFile(
   }
 
   // On its way from here, before a sleeping agent is woken for it: a stop of the bot meanwhile tells the person (TGC-121).
-  const arrival = arrivingInputs.add({ key, kind: 'file', messageId: ctx.message.message_id });
-  try {
-    await handleSingleFile(ctx, key, meta, isFromTalker, arrival);
-  } finally {
-    arrival.settle();
-  }
+  await arrivingInputs.track({ key, kind: 'file', messageId: ctx.message.message_id }, (arrival) => handleSingleFile(ctx, key, meta, isFromTalker, arrival));
 }
 
 /** @description Hand one file that came alone over to the agent: the gate, the download, the prompt. `arrival`: see {@link arrivingInputs}. */
@@ -15753,8 +15760,7 @@ async function handleSingleFile(
   notePersonActivity(key);
   // A file sent as a REPLY carries the message it answers, a forwarded one its origin, as a typed or spoken message does.
   const messageContext = await getMessageContext(key, ctx.message);
-  if (arrival.checkIsLost()) return;
-  await deliverPromptByState(key, promptText, { source: 'file', requesterId: getTopicRequesterId(ctx.from) }, undefined, messageContext);
+  await deliverPromptByState(key, promptText, { source: 'file', requesterId: getTopicRequesterId(ctx.from) }, undefined, messageContext, false, arrival);
 }
 
 bot.on(
@@ -16525,17 +16531,18 @@ async function deliverPromptDuringStartup(
   text: string,
   intake: TopicRequestIntake,
   messageContext?: MessageContext,
+  arrival?: ArrivingInputTicket,
 ): Promise<void> {
   // The same for a bare option number typed in that window: it answers the question asked again. A FORWARDED "1" is somebody
   // else's words, not the operator's pick: it is delivered, marked, like any other message. A topic member's number DOES
   // answer — the one thing foreign words may do here: members answer the agent's questions, and only that (every other
   // control guard asks `checkIsForeignWords`).
-  if (messageContext?.isForwarded !== true && await answerReAskedQuestionByNumber(key, text, messageContext)) return;
+  if (messageContext?.isForwarded !== true && await answerReAskedQuestionByNumber(key, text, messageContext, arrival)) return;
   // A person wrote, in a window where the session is starting or being stopped: it counts like a message that reaches
   // `deliverActivePrompt` — the idle countdown restarts, and a question the idle compaction re-asked is closed (the idle fire
   // posts it just before the stop, so this window is where a message instead of a tap most often lands).
   notePersonActivity(key);
-  await deliverPromptByState(key, text, intake, undefined, messageContext);
+  await deliverPromptByState(key, text, intake, undefined, messageContext, false, arrival);
 }
 
 /**
@@ -16565,17 +16572,20 @@ async function deliverActivePrompt(
   /**
    * `replyToMessageId`: the message the text is genuinely a reply to (`getTelegramReplyTargetId`), `null` for none; a voice note's is
    * in `message` alone. `message`: the message of a person's own words. `isStartText`: typed with a command that starts an agent.
-   * `isTapped`: the label of a tapped button, which comes back when no session takes it.
+   * `isTapped`: the label of a tapped button, which comes back when no session takes it. `arrival`: see {@link arrivingInputs}.
    */
-  options: { replyToMessageId?: number | null; message?: PersonMessage; isStartText?: boolean; isTapped?: boolean } = {},
+  options: { replyToMessageId?: number | null; message?: PersonMessage; isStartText?: boolean; isTapped?: boolean; arrival?: ArrivingInputTicket } = {},
 ): Promise<LatePromptOutcome | null> {
+  const { arrival } = options;
+  // Its sender was told to send it again (the wake of a sleeping agent may outlast the bot's stop): it answers and cancels nothing now.
+  if (arrival?.checkIsLost() === true) return 'noSession';
   // A FORWARDED message is content, never control input: it answers no question and purges no context, whatever its words are.
   // A topic member's words are not the operator's either — but a bare option number of theirs DOES answer the agent's question
   // (members may answer questions, the one thing foreign words may do here), so the two answer routes below ask `isForwarded`
   // alone, while the context wipe asks `checkIsForeignWords`.
   const isForwarded = messageContext?.isForwarded === true;
   // A bare option number answers the question the idle compaction asked again (a tap's own label comes in with no intake).
-  if (intake !== null && !isForwarded && await answerReAskedQuestionByNumber(key, text, messageContext)) return null;
+  if (intake !== null && !isForwarded && await answerReAskedQuestionByNumber(key, text, messageContext, arrival)) return null;
   // A genuine USER message (text or voice) — the idle countdown restarts, whether it answers a pending
   // question or is a fresh prompt.
   notePersonActivity(key);
@@ -16594,6 +16604,7 @@ async function deliverActivePrompt(
       isForwarded,
       isStartText: options.isStartText === true,
       talkerName: messageContext?.nonOperatorSender === undefined ? null : senderName,
+      claimHandOver: () => arrival?.claimHandOver() !== false,
     });
     if (requestOutcome === 'consumed') return null;
     if (requestOutcome !== 'kept') rejectConsent = () => webSearchConsent.rejectByMessage(key, messageId);
@@ -16613,6 +16624,7 @@ async function deliverActivePrompt(
       // the quote — the reply context is deliberately dropped here. Not a request
       // either: the turn it unblocks continues under the open one. A forwarded digit
       // is not a pick: it falls to the free-form route below and reaches the agent marked.
+      if (arrival?.claimHandOver() === false) return 'noSession';
       await applyQuestionAnswer(key, route.labels, messageContext?.nonOperatorSender);
       return null;
     }
@@ -16622,7 +16634,7 @@ async function deliverActivePrompt(
     isAnsweredMeanwhile = checkIsRequestBackend(key) && !await runQuestionLifecycleOp(key, async () => pendingQuestions.has(keyToString(key)));
     if (!isAnsweredMeanwhile) {
       // Free-form text cancels the question and is a fresh prompt — a request (S7).
-      await deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => cancelPendingQuestionAndForward(key, adapter, text, sentAtMs, messageContext, opening, intake !== null));
+      await deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => cancelPendingQuestionAndForward(key, adapter, text, sentAtMs, messageContext, opening, intake !== null, arrival), arrival);
       return null;
     }
   }
@@ -16662,7 +16674,7 @@ async function deliverActivePrompt(
     adapter.sendSignal(key, 'SIGINT');
     await replyToThread(key, t('agent.question_cancelled_for_prompt'));
   }
-  return deliverPromptByState(key, text, intake, sentAtMs, messageContext, options.isTapped);
+  return deliverPromptByState(key, text, intake, sentAtMs, messageContext, options.isTapped, arrival);
 }
 
 /**
@@ -16671,7 +16683,8 @@ async function deliverActivePrompt(
  * (none for `intake` null — an answer to the agent's own question is never a request), deliver it by the state of the session at the
  * write ({@link deliverPersonPromptAtWrite}), and settle the request. It touches no pending question and no wedged turn: that is the
  * caller's. `isTapped`: a tapped button gave the text, so a conversation that does not come up lost nothing (the button stays). It is said
- * by the caller, not read off `intake`: an answer that was typed or spoken opens no request either, and that one is lost.
+ * by the caller, not read off `intake`: an answer that was typed or spoken opens no request either, and that one is lost. `arrival`: see
+ * {@link arrivingInputs}.
  */
 async function deliverPromptByState(
   key: SessionKey,
@@ -16680,13 +16693,14 @@ async function deliverPromptByState(
   sentAtMs?: number,
   messageContext?: MessageContext,
   isTapped = false,
+  arrival?: ArrivingInputTicket,
 ): Promise<LatePromptOutcome> {
   // The request (S7) is opened AFTER the user takeover cancelled an armed limit
   // wait (the handlers' `cancelApiRetry`) and before the forward, so its id is
   // durable by the time the agent reads it.
   // A person's prompt that opens a request starts a turn that may carry the accounts note; the answer to the agent's own question
   // (`intake` null) is bookkeeping and never does.
-  return deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null, isTapped }));
+  return deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null, isTapped, arrival }), arrival);
 }
 
 /**
@@ -16709,6 +16723,8 @@ const personPromptsEndedInDelivery = new Set<string>();
  * @description Open a person's prompt's request (`openTopicRequest`), `deliver` the prompt and settle the request by where it went,
  * the request marked in delivery ({@link personPromptsInDelivery}) from its creation until the settle is over, on every way out. The one
  * way a person's prompt that may open a request is delivered: {@link deliverPromptByState} and the free text that cancels a question.
+ * `arrival`: see {@link arrivingInputs} — it learns of the request, which a stop that tells the person closes: an open one is posted
+ * again after the start.
  */
 async function deliverPersonPromptInRequest(
   key: SessionKey,
@@ -16716,12 +16732,15 @@ async function deliverPersonPromptInRequest(
   intake: TopicRequestIntake | null,
   messageContext: MessageContext | undefined,
   deliver: (opening: TopicRequestOpening) => Promise<LatePromptOutcome>,
+  arrival?: ArrivingInputTicket,
 ): Promise<LatePromptOutcome> {
+  if (arrival?.checkIsLost() === true) return 'noSession';
   const marked: { requestId: string | null } = { requestId: null };
   try {
     const opening = await openTopicRequest(key, text, intake, messageContext, (requestId) => {
       marked.requestId = requestId;
       personPromptsInDelivery.set(requestId, keyToString(key));
+      arrival?.noteRequest(requestId);
     });
     const outcome = await deliver(opening);
     await settleTopicRequestAfterDelivery(key, opening, outcome);
@@ -16755,9 +16774,9 @@ function checkIsPersonPromptRefused(key: SessionKey, requestId: string | null): 
 function deliverPersonPromptAtWrite(
   key: SessionKey,
   text: string,
-  options: { opening: TopicRequestOpening; sentAtMs?: number; messageContext?: MessageContext; isAccountsNoteCarrier: boolean; isTapped?: boolean },
+  options: { opening: TopicRequestOpening; sentAtMs?: number; messageContext?: MessageContext; isAccountsNoteCarrier: boolean; isTapped?: boolean; arrival?: ArrivingInputTicket },
 ): Promise<LatePromptOutcome> {
-  const { opening, sentAtMs, messageContext, isAccountsNoteCarrier, isTapped = false } = options;
+  const { opening, sentAtMs, messageContext, isAccountsNoteCarrier, isTapped = false, arrival } = options;
   const { header: requestHeader, requestId } = opening;
   // Decided once, here, where the request is known; the buffered and the forwarded paths carry it.
   const isMidTurnAnswerWatched = checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId }, state.getDisplayPrefs(key).view);
@@ -16772,10 +16791,11 @@ function deliverPersonPromptAtWrite(
     reportRefused: () => reportDroppedPersonPrompt(key, requestId, true),
     buffer: async () => {
       const bufferedText = `${requestHeader}${getPromptWithThreadMessageContext(key, text, messageContext)}`;
-      await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, requestId), { isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier });
+      arrival?.keepPastHandling();
+      await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, requestId, arrival), { isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, arrival });
     },
     wake: () => wakeSleepingSessionForPrompt(key, undefined, 'person', !isTapped),
-    forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, isTapped }),
+    forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, isTapped, arrival }),
     reportNoSession: async (isAlreadyTold) => {
       if (!isAlreadyTold) await replyToThread(key, t('agent.no_session'));
     },
@@ -16788,11 +16808,13 @@ function deliverPersonPromptAtWrite(
  * reached the agent, and nothing else will post it: the request it opened closes (`cancelled`, like a prompt that found no session; its
  * watch goes with it) and the person, who was told it is queued, is told why: that the agent was starting, or — read at the drop, while
  * the command holds the conversation — that it was stopped, or the conversation ended or switched, before the agent read it (review 24 nit 5). Fire and forget: a failure
- * is logged.
+ * is logged. One the bot's stop has told them of already (`arrival`, see {@link arrivingInputs}) is told no second time.
  */
-function createPersonBufferedSettle(key: SessionKey, requestId: string | null): BufferedPromptSettled {
+function createPersonBufferedSettle(key: SessionKey, requestId: string | null, arrival?: ArrivingInputTicket): BufferedPromptSettled {
   return (outcome) => {
     if (outcome !== 'dropped') return;
+    if (arrival?.checkIsLost() === true) return;
+    arrival?.settle();
     const isDroppedForEndingCommand = conversationEndings.checkIsEnding(keyToString(key));
     void withThreadLocale(key, () => reportDroppedPersonPrompt(key, requestId, isDroppedForEndingCommand)).catch((e) =>
       console.error(`[startupPromptBuffer] ${keyToString(key)}: reporting a dropped message failed:`, e),
@@ -16829,15 +16851,15 @@ const personDropsBeingTold = new Set<string>();
  * waiting on NOW (that one is a different question, and the owner has not answered it): it never cancels it and never aborts a
  * wedged turn. It cancels an armed usage-limit wait first, as typed text does. It carries no message context: the text is the bot's
  * block, and a topic member's answer says who gave it inside the answer itself (an author mark ahead of it would end at the block's
- * own header). `isTapped`: a button gave it ({@link deliverPromptByState}).
+ * own header). `isTapped`: a button gave it ({@link deliverPromptByState}). `arrival`: see {@link arrivingInputs}.
  */
-async function deliverLateAnswerPrompt(key: SessionKey, text: string, isTapped: boolean): Promise<LatePromptOutcome> {
+async function deliverLateAnswerPrompt(key: SessionKey, text: string, isTapped: boolean, arrival?: ArrivingInputTicket): Promise<LatePromptOutcome> {
   // The owner took over, like with any message they type: an armed usage-limit wait is over (the answer is not written INTO it, and its
   // own «continue» nudge would come on top of the answer later).
   cancelApiRetry(key);
   noteThreadActivity(key);
   notePersonClock(key);
-  return deliverPromptByState(key, text, null, undefined, undefined, isTapped);
+  return deliverPromptByState(key, text, null, undefined, undefined, isTapped, arrival);
 }
 
 /** Does a question of the agent wait: on screen, or in line behind a tool server's request? */
@@ -16914,6 +16936,7 @@ async function cancelPendingQuestionAndForward(
   opening: TopicRequestOpening = noTopicRequest,
   /** The prompt opened a request (a person's free text, not the label of a tap): it may carry the accounts note. */
   isAccountsNoteCarrier = false,
+  arrival?: ArrivingInputTicket,
 ): Promise<LatePromptOutcome> {
   // When the question bubble itself was closed with its «not answered» note, that IS the
   // cancellation notice — a second standalone "previous question cancelled" line is
@@ -16935,7 +16958,7 @@ async function cancelPendingQuestionAndForward(
     await replyToThread(key, t('agent.question_cancelled_for_prompt'));
   }
   // Routed at the write: the SIGINT ended the turn, and a per-turn topic's stop may have begun (or ended) during the notice.
-  return deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier });
+  return deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier, arrival });
 }
 
 /**
@@ -20684,7 +20707,7 @@ function getUpdateIdleVerdict(isUserRequested: boolean): IdleVerdict {
       awaitingSessionSelection.size > 0 ||
       pendingProviderConnects.size > 0 ||
       checkIsAnySttInputAwaited(),
-    isInputArriving: albumCollector.size > 0 || arrivingInputs.size > 0,
+    isInputArriving: albumCollector.size > 0 || arrivingInputs.checkIsAnyExpected(),
     lastHumanMessageAt: lastHumanInboundAt,
     now: Date.now(),
     quietMs: quietPeriodMs,

@@ -1,5 +1,5 @@
 /**
- * @description The files and voice notes on their way to the agent (`utils/arrivingInputs.ts`), and that `bot.ts` keeps its list by it. The
+ * @description The messages of a person on their way to the agent (`utils/arrivingInputs.ts`), and that `bot.ts` keeps its list by it. The
  * whole path — the stop, the line under the message, the agent that never gets it — is in `messageContextE2e.test.ts`; that an update
  * waits, in `selfUpdateCheckoutE2e.test.ts`.
  */
@@ -8,72 +8,191 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createArrivingInputs, type ArrivingInput } from '../utils/arrivingInputs';
-import { getFunctionBody, getSourceSlice } from './botSource';
+import { createArrivingInputs, type ArrivingInput, type ArrivingInputTicket, type ArrivingInputs, type LostInput } from '../utils/arrivingInputs';
+import { botSource, getFunctionBody, getSourceSlice } from './botSource';
 
 const file: ArrivingInput<string> = { key: 'topic A', kind: 'file', messageId: 11 };
 const voice: ArrivingInput<string> = { key: 'topic B', kind: 'voice', messageId: 12 };
+const waitLimitMs = 1000;
+
+/** What a stop names of a message no request was opened for. */
+function getAsLost(input: ArrivingInput<string>): LostInput<string> {
+  return { ...input, requestId: null };
+}
+
+/** A message whose handling goes on until `finish` (or `fail`). */
+function startHandling(inputs: ArrivingInputs<string>, input: ArrivingInput<string>): { ticket: ArrivingInputTicket; finish: () => Promise<void>; fail: () => Promise<void> } {
+  const tickets: ArrivingInputTicket[] = [];
+  let resolve = (): void => {};
+  let reject = (_error: Error): void => {};
+  const handled = inputs.track(input, (ticket) => {
+    tickets.push(ticket);
+    return new Promise<void>((resolveHandling, rejectHandling) => {
+      resolve = resolveHandling;
+      reject = rejectHandling;
+    });
+  });
+  assert.equal(tickets.length, 1, 'its handling begins at once');
+  return {
+    ticket: tickets[0],
+    finish: async () => { resolve(); await handled; },
+    fail: async () => { reject(new Error('the handler broke')); await assert.rejects(handled, /the handler broke/); },
+  };
+}
 
 describe('createArrivingInputs', () => {
-  it('counts what is on its way, until it is settled', () => {
-    const inputs = createArrivingInputs<string>();
-    const fileTicket = inputs.add(file);
-    inputs.add(voice);
-    assert.equal(inputs.size, 2);
-    fileTicket.settle();
-    fileTicket.settle();
-    assert.equal(inputs.size, 1);
-    assert.equal(fileTicket.checkIsLost(), false);
+  it('a message is on its way until its handling is over, however it ends', async () => {
+    const inputs = createArrivingInputs<string>({ waitLimitMs });
+    assert.equal(inputs.checkIsAnyExpected(), false);
+    const first = startHandling(inputs, file);
+    const second = startHandling(inputs, voice);
+    await first.finish();
+    assert.equal(inputs.checkIsAnyExpected(), true);
+    await second.fail();
+    assert.equal(inputs.checkIsAnyExpected(), false);
+    assert.deepEqual(inputs.close(), []);
   });
 
-  it('a stop names what is still on its way, in the order it came, once', () => {
-    const inputs = createArrivingInputs<string>();
-    const voiceTicket = inputs.add(voice);
-    const settledTicket = inputs.add({ key: 'topic A', kind: 'voice', messageId: 13 });
-    const fileTicket = inputs.add(file);
-    settledTicket.settle();
-    assert.equal(voiceTicket.checkIsLost(), false, 'nothing is lost while the bot runs');
+  it('a stop names what is still on its way, in the order it came, once', async () => {
+    const inputs = createArrivingInputs<string>({ waitLimitMs });
+    const voiceHandling = startHandling(inputs, voice);
+    const settled = startHandling(inputs, { key: 'topic A', kind: 'voice', messageId: 13 });
+    const fileHandling = startHandling(inputs, file);
+    await settled.finish();
+    assert.equal(voiceHandling.ticket.checkIsLost(), false, 'nothing is lost while the bot runs');
 
-    assert.deepEqual(inputs.close(), [voice, file]);
-    assert.deepEqual([voiceTicket, settledTicket, fileTicket].map((ticket) => ticket.checkIsLost()), [true, false, true]);
+    assert.deepEqual(inputs.close(), [voice, file].map(getAsLost));
+    assert.deepEqual([voiceHandling, settled, fileHandling].map(({ ticket }) => ticket.checkIsLost()), [true, false, true]);
     assert.deepEqual(inputs.close(), [], 'nobody is told twice');
-    assert.equal(inputs.size, 0);
+    assert.equal(inputs.checkIsAnyExpected(), false);
   });
 
-  it('two messages alike are two inputs', () => {
-    const inputs = createArrivingInputs<string>();
-    inputs.add({ ...file }).settle();
-    inputs.add({ ...file });
-    assert.deepEqual(inputs.close(), [file]);
+  it('two messages alike are two inputs', async () => {
+    const inputs = createArrivingInputs<string>({ waitLimitMs });
+    await startHandling(inputs, { ...file }).finish();
+    startHandling(inputs, { ...file });
+    assert.deepEqual(inputs.close(), [getAsLost(file)]);
   });
 
   it('what comes after the stop is not handed over either', () => {
-    const inputs = createArrivingInputs<string>();
+    const inputs = createArrivingInputs<string>({ waitLimitMs });
     inputs.close();
-    const ticket = inputs.add(file);
+    const { ticket } = startHandling(inputs, file);
     assert.equal(ticket.checkIsLost(), true);
-    assert.equal(inputs.size, 0);
+    assert.equal(ticket.claimHandOver(), false);
+    assert.deepEqual(inputs.close(), []);
+  });
+
+  it('it is either handed over or told as lost, whichever comes first: a stop says nothing of what was claimed, though its handling goes on', () => {
+    const inputs = createArrivingInputs<string>({ waitLimitMs });
+    const handedOver = startHandling(inputs, voice).ticket;
+    const cutOff = startHandling(inputs, file).ticket;
+    assert.equal(handedOver.claimHandOver(), true);
+    assert.deepEqual(inputs.close(), [getAsLost(file)]);
+    assert.equal(cutOff.claimHandOver(), false);
+    cutOff.settle();
+    assert.equal(cutOff.claimHandOver(), false, 'told as lost, it stays lost');
+    assert.equal(handedOver.checkIsLost(), false);
+  });
+
+  it('one that waits for an agent that is starting is on its way beyond its handling, until it is claimed or settled', async () => {
+    const inputs = createArrivingInputs<string>({ waitLimitMs });
+    const claimed = startHandling(inputs, { ...file, messageId: 21 });
+    const settled = startHandling(inputs, { ...file, messageId: 22 });
+    const waiting = startHandling(inputs, { ...file, messageId: 23 });
+    for (const { ticket, finish } of [claimed, settled, waiting]) {
+      ticket.keepPastHandling();
+      await finish();
+    }
+    assert.equal(claimed.ticket.claimHandOver(), true);
+    settled.ticket.settle();
+    assert.deepEqual(inputs.close().map(({ messageId }) => messageId), [23]);
+    assert.equal(waiting.ticket.claimHandOver(), false);
+  });
+
+  it('a stop names the open request that keeps the words of a lost one', () => {
+    const inputs = createArrivingInputs<string>({ waitLimitMs });
+    startHandling(inputs, file).ticket.noteRequest('request-1');
+    startHandling(inputs, voice);
+    assert.deepEqual(inputs.close(), [{ ...file, requestId: 'request-1' }, getAsLost(voice)]);
+  });
+
+  it('an update does not wait for ever for one that hangs, and a stop still tells of it', () => {
+    let nowMs = 5000;
+    const inputs = createArrivingInputs<string>({ waitLimitMs, getNowMs: () => nowMs });
+    startHandling(inputs, file);
+    nowMs += waitLimitMs - 1;
+    assert.equal(inputs.checkIsAnyExpected(), true);
+    nowMs += 1;
+    assert.equal(inputs.checkIsAnyExpected(), false);
+    startHandling(inputs, voice);
+    assert.equal(inputs.checkIsAnyExpected(), true, 'a newer one is waited for');
+    assert.deepEqual(inputs.close(), [file, voice].map(getAsLost));
   });
 });
 
 describe('the bot\'s list of what is on its way', () => {
   it('an update waits for it as for an album', () => {
-    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isInputArriving: albumCollector\.size > 0 \|\| arrivingInputs\.size > 0,/);
+    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isInputArriving: albumCollector\.size > 0 \|\| arrivingInputs\.checkIsAnyExpected\(\),/);
   });
 
-  it('nothing the person was told to send again is handed over: each route asks right before its hand-over', () => {
+  it('a prompt is claimed in the tick of its write, ahead of everything the write does, whichever route brought it there', () => {
+    const write = getFunctionBody('forwardPromptToLiveAgent');
+    const claimAt = write.indexOf("if (options.arrival?.claimHandOver() === false) return 'noSession';");
+    assert.ok(claimAt !== -1 && claimAt < write.indexOf('settleEndedTurnsAndHandOver(key)'));
+    assert.doesNotMatch(write.slice(0, claimAt), /await /);
+    assert.match(getFunctionBody('deliverPromptByState'), /deliverPersonPromptAtWrite\(key, text, \{[^\n]*\barrival \}\)/);
+    const atWrite = getFunctionBody('deliverPersonPromptAtWrite');
+    assert.match(atWrite, /forward: \(\) => forwardPromptToAgent\([^\n]*\barrival \}\),/);
+    assert.match(getFunctionBody('deliverPromptDuringStartup'), /await deliverPromptByState\(key, text, intake, undefined, messageContext, false, arrival\);/);
+    const active = getFunctionBody('deliverActivePrompt');
+    assert.match(active, /return deliverPromptByState\(key, text, intake, sentAtMs, messageContext, options\.isTapped, arrival\);/);
+    assert.match(active, /cancelPendingQuestionAndForward\(key, adapter, text, sentAtMs, messageContext, opening, intake !== null, arrival\)/);
+    assert.match(getFunctionBody('cancelPendingQuestionAndForward'), /return deliverPersonPromptAtWrite\(key, text, \{[^\n]*\barrival \}\);/);
+    assert.match(getFunctionBody('deliverLateAnswerPrompt'), /return deliverPromptByState\([^\n]*, arrival\);/);
+  });
+
+  it('one that waits for an agent that is starting is still on its way: a stop tells of it, its replay is not written, and a drop settles it', () => {
+    const buffers = botSource.match(/arrival\?\.keepPastHandling\(\);\n[^]*?await deliverPromptOrBuffer\(key, bufferedText, createPersonBufferedSettle\(/g) ?? [];
+    assert.equal(buffers.length, 2, 'at its own write, and after an adopt replay');
+    const settle = getFunctionBody('createPersonBufferedSettle');
+    assert.match(settle, /if \(arrival\?\.checkIsLost\(\) === true\) return;\n\s*arrival\?\.settle\(\);/, 'its sender was told already, or is told now');
+    assert.match(botSource, /forwardPrompt: \(key, text, options\) => forwardPromptToAgent\([^\n]*arrival: options\.arrival \}\),/);
+  });
+
+  it('the open request that keeps the words of a lost message is closed on disk before its sender is told: it would post them after the start', () => {
+    const delivery = getFunctionBody('deliverPersonPromptInRequest');
+    assert.match(delivery, /if \(arrival\?\.checkIsLost\(\) === true\) return 'noSession';/, 'one told already opens none');
+    assert.match(delivery, /personPromptsInDelivery\.set\(requestId, keyToString\(key\)\);\n\s*arrival\?\.noteRequest\(requestId\);/, 'in the tick it appears');
+    assert.equal((botSource.match(/deliverPersonPromptInRequest\(key, text, intake, messageContext, [^\n]*, arrival\);/g) ?? []).length, 2, 'both ways to it');
+    assert.match(getFunctionBody('tellInputsLostByStop'), /if \(requestId !== null\) \{\n\s*await settleTopicRequestAfterDelivery\(key, \{ requestId \}, 'noSession'\);\n\s*await state\.flush\(\);\n\s*\}\n\s*return tellLost\(/);
+  });
+
+  it('a voice note is handed over at the moment its words are taken: as a prompt, a late answer or a reminder', () => {
     const voiceJob = getFunctionBody('processVoiceJob');
     const echo = voiceJob.indexOf("t('voice.transcribed'");
     const firstCheck = voiceJob.indexOf('if (arrival.checkIsLost()) return;');
     assert.ok(firstCheck !== -1 && firstCheck < echo, 'after the recognition, before its text is shown');
-    assert.match(voiceJob, /if \(arrival\.checkIsLost\(\)\) return;\n(?:\s*\/\/.*\n)+\s*await deliverActivePrompt\(/, 'after the wake of a sleeping conversation');
-    assert.match(getFunctionBody('handleSingleFile'), /if \(arrival\.checkIsLost\(\)\) return;\n\s*await deliverPromptByState\(/);
+    assert.match(voiceJob, /if \(await answerSetAsideQuestionByReply\([^\n]*, reply\.role, arrival\)\) return;/);
+    assert.match(voiceJob, /if \(!arrival\.claimHandOver\(\)\) return;\n\s*await finishReminderWizard\(key, transcript\);/);
+    assert.match(voiceJob, /await deliverPromptDuringStartup\(key, transcript, \{ source: 'voice', requesterId \}, messageContext, arrival\);/);
+    assert.match(voiceJob, /await deliverActivePrompt\(key, getThreadAdapter\(key\), transcript, [^]*?\barrival,\n\s*\}\);/);
   });
 
-  it('a message is on its way before anything slow starts, and settled however its handling ends', () => {
+  it('what is told as lost answers no question of the agent and cancels none', () => {
+    const active = getFunctionBody('deliverActivePrompt');
+    const lostAt = active.indexOf("if (arrival?.checkIsLost() === true) return 'noSession';");
+    assert.ok(lostAt !== -1 && lostAt < active.indexOf('answerReAskedQuestionByNumber('));
+    assert.match(active, /if \(arrival\?\.claimHandOver\(\) === false\) return 'noSession';\n\s*await applyQuestionAnswer\(/);
+    assert.match(active, /await answerReAskedQuestionByNumber\(key, text, messageContext, arrival\)/);
+    assert.match(getFunctionBody('deliverPromptDuringStartup'), /await answerReAskedQuestionByNumber\(key, text, messageContext, arrival\)/);
+    assert.match(active, /claimHandOver: \(\) => arrival\?\.claimHandOver\(\) !== false,/, 'the field of a tool server\'s request');
+  });
+
+  it('a message is on its way before anything slow starts', () => {
     const voiceHandler = getSourceSlice("bot.on(message('voice')", 'interface VoiceReply');
-    assert.ok(voiceHandler.indexOf('arrivingInputs.add(') < voiceHandler.indexOf('getVoiceTranscriptionQueue(key)'));
-    assert.match(voiceHandler, /\.finally\(\(\) => \{\n\s*arrival\.settle\(\);/);
-    assert.match(getFunctionBody('handleIncomingFile'), /const arrival = arrivingInputs\.add\([^\n]+\n\s*try \{\n\s*await handleSingleFile\([^\n]+\n\s*\} finally \{\n\s*arrival\.settle\(\);/);
+    assert.match(voiceHandler, /arrivingInputs\.track\(\{ key, kind: 'voice', messageId: ctx\.message\.message_id \}, \(arrival\) => getVoiceTranscriptionQueue\(key\)/);
+    assert.match(getFunctionBody('handleIncomingFile'), /await arrivingInputs\.track\(\{ key, kind: 'file', messageId: ctx\.message\.message_id \}, \(arrival\) => handleSingleFile\(ctx, key, meta, isFromTalker, arrival\)\);/);
+    assert.match(getFunctionBody('handleSingleFile'), /await deliverPromptByState\([^\n]*, messageContext, false, arrival\);/);
   });
 });

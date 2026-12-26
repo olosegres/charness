@@ -59,6 +59,7 @@ import { getTelegramTalkerContext } from '../inbound';
 import type { MessageContext } from '../../../utils/messageContext';
 import { getQuestionReplyRoute, type QuestionEnd } from '../../../openCodeQuestionFlow';
 import type { LatePromptOutcome } from '../../../utils/promptDelivery';
+import type { ArrivingInputTicket } from '../../../utils/arrivingInputs';
 import { waitForAdoptedReplay } from '../../../utils/adoptReplayGate';
 import { getCallbackMessageId, getCallbackMessageText } from './callbackMessage';
 import { getSkillsGivenTwiceTokens, type SkillGivenTwice } from '../../../utils/skillsGivenTwice';
@@ -354,9 +355,10 @@ export interface CompactionPorts
    */
   /**
    * Deliver the chosen label of a re-asked question as a prompt; `isTapped`: a button gave it (it comes back when no session takes the
-   * label, so nothing is lost), not a typed number; `messageContext` carries who chose it when that is not the operator.
+   * label, so nothing is lost), not a typed number; `messageContext` carries who chose it when that is not the operator; `arrival` is the
+   * ticket of the voice note a number was spoken in (`utils/arrivingInputs.ts`).
    */
-  deliverLabel: (key: SessionKey, label: string, isTapped: boolean, messageContext?: MessageContext) => Promise<LatePromptOutcome | null>;
+  deliverLabel: (key: SessionKey, label: string, isTapped: boolean, messageContext?: MessageContext, arrival?: ArrivingInputTicket) => Promise<LatePromptOutcome | null>;
   /** Wake the topic's SLEEPING conversation for a prompt of its own; `true` when it is live (a start that failed has told the topic why). */
   resumeSleepingSessionForPrompt: (key: SessionKey) => Promise<boolean>;
   /** Whether a session of the topic is starting (or stopping), so a prompt is buffered for the one to come. */
@@ -1970,7 +1972,7 @@ export function createCompaction(ports: CompactionPorts) {
    * number would count as the person writing something else: the question would end «not answered» and the agent would get a
    * bare «2». Resolves whether the text was such a number (and was handled).
    */
-  async function answerReAskedQuestionByNumber(key: SessionKey, text: string, messageContext?: MessageContext): Promise<boolean> {
+  async function answerReAskedQuestionByNumber(key: SessionKey, text: string, messageContext?: MessageContext, arrival?: ArrivingInputTicket): Promise<boolean> {
     const reAsked = peekReAskedQuestion(key);
     if (!reAsked) return false;
     const route = getQuestionReplyRoute(text, reAsked.question);
@@ -1981,7 +1983,7 @@ export function createCompaction(ports: CompactionPorts) {
     takeReAskedQuestionForAnswer(key);
     // A person wrote — the record is gone, so nothing is closed as «not answered».
     notePersonActivity(key);
-    const outcome = await deliverLabel(key, label, false, messageContext);
+    const outcome = await deliverLabel(key, label, false, messageContext, arrival);
     if (outcome === 'noSession') {
       const isPutBack = await returnReAskedQuestionAfterTap(key, reAsked, reAsked.messageId ?? reAsked.predecessorMessageId);
       if (isPutBack) await finishReAskAfterNumberFoundNoSession(key, reAsked);
