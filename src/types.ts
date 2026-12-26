@@ -133,6 +133,8 @@ export interface JsonStreamTailOffset {
    * process emitted. A record written before this was kept has none while a turn is in flight: read as `true`, the safe side.
    */
   isAnswerEmittedInTurn?: boolean;
+  /** Only in `state.json`: tells a record of this bot from one a bot of an older version wrote or changed (`utils/logTailRecord.ts`). */
+  seal?: string;
 }
 
 /**

@@ -444,8 +444,10 @@ restarts — every hot reload — never touch it. Per-thread host dir
   but only once batched answer text has actually been EMITTED — an offset past
   un-emitted text would skip it on replay (live seam-loss 2026-07-05). In a Telegram topic the same record is
   also written, at once, into the topic's `shown-answers` file together with the emitted text that still waits
-  to be sent (`utils/shownAnswers.ts` `noteLogRead`; the boot reads on from that one, `takeLogTailSavedWithAnswer`):
-  `state.json` is saved later, and a bot killed between two saves told a piece twice or never (TGC-130). So the
+  to be sent (`utils/shownAnswers.ts` `noteLogRead`; the boot reads on from that one, `settleSavedLogTails`):
+  `state.json` is saved later, and a bot killed between two saves told a piece twice or never (TGC-130). Unless a bot of an
+  older version ran in between: it moves only the record in `state.json` on, whose seal then no longer fits
+  (`utils/logTailRecord.ts`), and that one is right. So the
   record is written for the last place in a chunk where everything before it was emitted, also when the words behind
   it stay in their batch, and the answer's batch and the sub-agent's are emitted together. A turn's end
   emits what its batch holds (an error-ended turn's text too, ahead of its error), so

@@ -271,6 +271,7 @@ import { createTrackerTurnPoster } from './requests/trackerTurnPoster';
 import { bufferedPromptDroppedError, createBufferedOutcome, deliverLatePrompt, deliverPromptOrBuffer as deliverPromptWithDeps, deliverPromptToSession, noSessionForPostError, waitForPromptInSession, type LatePromptOutcome, type LateWakeResult, type PromptDelivery, type PromptDeliveryDeps, type PromptDeliveryOptions } from './utils/promptDelivery';
 import { restoreApiRetryTimers, restoreFiredLimitProbes, retargetArmedLimitWait, runApiRetryKick, type ApiRetryKickDeps, type ApiRetryTimerEntry } from './apiRetryKick';
 import { LimitHeldPromptQueue } from './utils/limitHeldPromptQueue';
+import { getLogTailToReadOnFrom, getSealedLogTail } from './utils/logTailRecord';
 import type { JiraConnector } from './connectors/jira/connector';
 import {
   createTelegramPrimitiveGuard,
@@ -2225,16 +2226,28 @@ const shownAnswers = createShownAnswers<SessionKey>({
  * to be sent, in one write: `state.json` is saved later, and a bot killed in between would tell a text twice or never.
  */
 function saveJsonStreamTail(key: SessionKey, tail: JsonStreamTailOffset): void {
-  void state.setJsonStreamTail(key, tail);
+  void state.setJsonStreamTail(key, getSealedLogTail(tail));
   if (checkIsTelegramKey(key)) shownAnswers.noteLogRead(key, tail);
 }
 
-/** @description At the boot, before the log is read on: the place saved with the waiting words is the newer one after a kill. */
-async function takeLogTailSavedWithAnswer(key: SessionKey): Promise<void> {
-  if (!checkIsTelegramKey(key)) return;
-  const logTail = shownAnswers.getLogTail(key);
-  if (logTail === null || state.getAgent(key)?.jsonStreamTail?.sessionId !== logTail.sessionId) return;
-  await state.setJsonStreamTail(key, logTail);
+/**
+ * @description At the boot, before any log is read on: which of the two saved places each topic goes on from (`utils/logTailRecord.ts`).
+ * Both hold it from here on, on the disk too: with the record of an older bot still there, a kill now would make the next start go by it.
+ */
+async function settleSavedLogTails(keys: readonly SessionKey[]): Promise<void> {
+  let isAnyChanged = false;
+  for (const key of keys.filter(checkIsTelegramKey)) {
+    const agent = state.getAgent(key);
+    const stateTail = agent?.jsonStreamTail ?? null;
+    const logTail = getLogTailToReadOnFrom({ stateTail, shownAnswerTail: shownAnswers.getLogTail(key), claudeSessionId: agent?.claudeSessionId ?? null });
+    if (logTail === null) continue;
+    const sealedLogTail = getSealedLogTail(logTail);
+    if (stateTail?.seal === sealedLogTail.seal) continue;
+    shownAnswers.noteLogRead(key, logTail);
+    await state.setJsonStreamTail(key, sealedLogTail);
+    isAnyChanged = true;
+  }
+  if (isAnyChanged) await state.flush();
 }
 
 /** @description What the bot before this one still had to send to the topic when it went away: shown first, before the agent is heard again. */
@@ -19136,7 +19149,7 @@ async function reattachExistingSessions(
   let jsonAdopted = 0;
   let jsonKilled = 0;
   let jsonSleeping = 0;
-  for (const { key } of getServedBindings()) await takeLogTailSavedWithAnswer(key);
+  await settleSavedLogTails(getServedBindings().map(({ key }) => key));
   if (claudeJsonAdapter instanceof ClaudeJsonStreamAdapter) {
     try {
       const found = getServedConversations(await claudeJsonAdapter.listExistingTmuxSessions(), ENV.servedPlatforms);

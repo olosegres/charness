@@ -33,6 +33,8 @@
  *   → killed in the middle of a code block: the rest of it is a block of its own, the words after it stand outside
  *     (every other place to cut it: `codeBlockStaysOne.test.ts`).
  *
+ *   → a bot of an older version ran in between and showed an answer: this one goes on behind it.
+ *
  *   → in the operator's private chat, texts a bot left to the next one, which is killed before it could send them: the bot after it shows
  *     them, the one longer than a message whole before the next.
  *
@@ -231,6 +233,10 @@ async function waitForLogSavedAsHandled(spec: TopicSpec): Promise<void> {
   const key = keyToString(makeTelegramKey(group.id, spec.threadId));
   const { stdoutFile } = getTopicSessionPaths(spec);
   await getCharness().waitFor('the log saved as handled', replyTimeoutMs, () => (readPersistedState(getLayout()).agents?.[key]?.jsonStreamTail?.offsetBytes ?? 0) >= fs.statSync(stdoutFile).size);
+}
+
+function countResultsInLog(stdoutFile: string): number {
+  return fs.readFileSync(stdoutFile, 'utf8').split('"type":"result"').length - 1;
 }
 
 /**
@@ -436,6 +442,30 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
     assert.deepEqual(listAnswer(), [renderAgentHtml(pieces[0]), renderAgentHtml('```\nconst second = 2;\n```\n\nBLOCK-1 ends.')]);
   });
 
+  it('a bot of an older version ran in between and showed an answer: the place it noted is gone by, and the answer is not shown again', async () => {
+    const driver = new TopicDriver(fakeTelegram, getCharness, killedThreadId, agentStartTimeoutMs);
+    const key = keyToString(makeTelegramKey(group.id, killedThreadId));
+    const olderBotText = 'OLDER-1 shown by the bot of the older version.';
+    const listShown = (): string[] => driver.listMessages().map(({ text }) => text).filter((text) => text.includes('OLDER-1'));
+    await waitForLogSavedAsHandled(killedTopicSpec);
+    await getCharness().stop();
+    const { stdoutFile } = getTopicSessionPaths(killedTopicSpec);
+    const resultsBefore = countResultsInLog(stdoutFile);
+    writeTurnToAgentStdin(`go on ${getFakeTurnStepsToken([{ text: olderBotText }])}`, killedTopicSpec);
+    await getCharness().waitFor('the end of the turn the older bot shows', agentStartTimeoutMs, () => countResultsInLog(stdoutFile) > resultsBefore);
+    // It knows nothing of the topic's own file, and writes the record from its own fields.
+    const state = readPersistedState(getLayout());
+    const agent = state.agents?.[key];
+    assert.ok(agent?.claudeSessionId, 'the topic is in a conversation');
+    agent.jsonStreamTail = { sessionId: agent.claudeSessionId, offsetBytes: fs.statSync(stdoutFile).size, backgroundTaskIds: [], isTurnInFlight: false, outstandingToolUseIds: [] };
+    fs.writeFileSync(getStatePath(getLayout()), JSON.stringify(state));
+
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    fakeTelegram.pushOperatorMessage(killedThreadId, `go on ${getFakeTurnStepsToken([{ text: 'OLDER-1 next answer.' }])}`);
+    await driver.waitForMessage('the next answer', (message) => message.text.includes('OLDER-1 next answer.'));
+    assert.deepEqual(listShown(), ['OLDER-1 next answer.']);
+  });
+
   it('in a private chat, texts left to a bot that is killed before it could send them: the next one shows them, each whole before the next', async () => {
     fakeTelegram.isPrivateChatWithTopics = true;
     const driver = new PrivateChatDriver(fakeTelegram, getCharness, operator, agentStartTimeoutMs, privateThreadId);
@@ -608,7 +638,7 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
     // The reported shape: the restart comes before the turn's stop lands. The turn is run to its end with the bot down, so its
     // process is alive and idle, its end unread, when the bot comes back.
     const { stdoutFile } = getTopicSessionPaths(adoptedStopTopicSpec);
-    const countResults = (): number => fs.readFileSync(stdoutFile, 'utf8').split('"type":"result"').length - 1;
+    const countResults = (): number => countResultsInLog(stdoutFile);
     const outputStart = getCharness().output.length;
     fakeTelegram.pushOperatorMessage(adoptedStopThreadId, 'ADOPT-3 [work-ms:3000] hello');
     await getCharness().waitFor('the turn to be running', agentStartTimeoutMs, () => checkIsAgentProcessAlive(adoptedStopTopicSpec) && getCharness().output.slice(outputStart).includes(`[Bot] status ${group.id}:${adoptedStopThreadId}:`));

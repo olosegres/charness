@@ -211,9 +211,10 @@ describe('a bot killed at any moment of a Claude answer', () => {
 
   it('the bot saves the place through the ledger wherever it saves it, and at the boot reads on from the ledger\'s', () => {
     assert.equal(botSource.match(/state\.setJsonStreamTail\(/g)?.length, 2, 'only in the two functions below');
-    assert.match(getFunctionBody('saveJsonStreamTail'), /state\.setJsonStreamTail\(key, tail\);\s*if \(checkIsTelegramKey\(key\)\) shownAnswers\.noteLogRead\(key, tail\);/);
-    assert.match(getFunctionBody('takeLogTailSavedWithAnswer'), /shownAnswers\.getLogTail\(key\)[\s\S]*state\.setJsonStreamTail\(key, logTail\)/);
-    const takenAt = botSource.indexOf('await takeLogTailSavedWithAnswer(key)');
+    assert.match(getFunctionBody('saveJsonStreamTail'), /state\.setJsonStreamTail\(key, getSealedLogTail\(tail\)\);\s*if \(checkIsTelegramKey\(key\)\) shownAnswers\.noteLogRead\(key, tail\);/);
+    // Which of the two places: `logTailRecord.test.ts`. The file first: a kill between the writes must not leave its old place beside a sealed one.
+    assert.match(getFunctionBody('settleSavedLogTails'), /getLogTailToReadOnFrom\([\s\S]*shownAnswers\.noteLogRead\(key, logTail\);\s*await state\.setJsonStreamTail\(key, sealedLogTail\);[\s\S]*await state\.flush\(\);/);
+    const takenAt = botSource.indexOf('await settleSavedLogTails(');
     assert.ok(takenAt > 0 && takenAt < botSource.indexOf('ownerAdapter.adoptExistingTmuxSession('), 'before the first log is read on');
   });
 });

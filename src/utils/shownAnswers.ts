@@ -91,6 +91,7 @@ interface TopicState<K> {
   logTail: JsonStreamTailOffset | undefined;
   /** The log is read up to `logTail`, past a text that is still held on its way here: saved once `heldText` is queued. */
   heldLogTail: { logTail: JsonStreamTailOffset; heldText: string } | null;
+  /** Without a limit: a piece let go of would be lost, and its letters counted off the ones behind it. The output holds the same texts. */
   queued: QueuedText[];
   /** Where the text queued last ends, also once it has landed. */
   codeBlock: CodeBlockState;
@@ -174,9 +175,6 @@ export function noteConversationFollowed<K>(shownAnswers: ShownAnswersOfTopic<K>
   if (shownAnswers === null || shownAnswers.getPosition(key)?.sessionId === sessionId) return;
   shownAnswers.passOver(key, { sessionId, messageId, partId: null, length: 0 });
 }
-
-/** More than any topic has waiting; past it the oldest is no longer followed. */
-const queuedTextsMax = 1000;
 
 const lettersRe = /[^\s`]/g;
 
@@ -329,7 +327,6 @@ export function createShownAnswers<K>(ports: ShownAnswersPorts<K>): ShownAnswers
     const codeBlockBefore = joint === null ? outsideCodeBlocks : getCodeBlockState(joint, topic.codeBlock);
     topic.codeBlock = getCodeBlockState(text, codeBlockBefore);
     topic.queued.push({ text, offset: 0, position, joint, codeBlockBefore, isKept: topic.isTellingUnsentTexts });
-    if (topic.queued.length > queuedTextsMax) topic.queued.shift();
   }
 
   function noteLanded(key: K, landed: LandedText, message: ShownAnswerMessage | null): void {

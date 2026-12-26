@@ -216,6 +216,35 @@ describe('what is shown of an answer', () => {
     assert.deepEqual(saves.at(-1)?.unsentTexts, ['new']);
   });
 
+  it('more pieces than are followed one by one wait for Telegram: a bot that is killed leaves the next one all of them', () => {
+    const { shown, saves } = createLedger();
+    const lines = createCodeLines(1500);
+    const pieces = ['Look:\n```js\n', ...lines.map((line) => `${line}\n`), '```\n\nAfter it.'];
+    pieces.forEach((piece, index) => {
+      shown.noteQueued(topic, piece, undefined);
+      shown.noteLogRead(topic, { sessionId: 'ses_1', offsetBytes: index + 1 });
+    });
+    assert.equal(saves.at(-1)?.unsentTexts.join(''), pieces.join(''));
+    const landed = pieces.slice(0, 700).join('');
+    shown.noteLanded(topic, countLandedText(landed), { id: 7, text: landed });
+    assert.equal(saves.at(-1)?.unsentTexts.join(''), `\`\`\`\n${pieces.slice(700).join('')}`, 'the part that landed is counted off');
+  });
+
+  it('the same with pieces of a history: the place reached is right, whichever of them landed', () => {
+    const { shown } = createLedger();
+    const pieces = Array.from({ length: 1500 }, (_piece, index) => `word${index} `);
+    let length = 0;
+    for (const piece of pieces) {
+      length += piece.length;
+      shown.noteQueued(topic, piece, getPosition(length));
+    }
+    const landed = pieces.slice(0, 700).join('');
+    shown.noteLanded(topic, countLandedText(landed), { id: 7, text: landed });
+    assert.equal(shown.getMark(topic)?.position.length, landed.length);
+    shown.noteLanded(topic, countLandedText(pieces.slice(700).join('')), { id: 8, text: 'the rest' });
+    assert.equal(shown.getMark(topic)?.position.length, length);
+  });
+
   it('a stop of the conversation alone, or a piece Telegram refused, cuts nothing off', () => {
     const { shown } = createLedger();
     shown.noteQueued(topic, 'late', getPosition(4));
