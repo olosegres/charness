@@ -48,7 +48,7 @@ import { checkIsMeaningfulPrompt, buildSessionTitleSnippet, checkIsPlaceholderTi
 import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type {
-  AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
+  AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, AgentSessionList, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
   RecentTurn, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, TopicFolderReader,
   FormRequestAnswerOutcome, ToolServerRequest, WebSearchConsentRequest, WebSearchFormField,
 } from '../types';
@@ -90,7 +90,7 @@ import {
   type OpenCodeV2StoredText,
 } from './history';
 import { OpenCodeV2MidTurnWatch } from './midTurnWatch';
-import type { OpenCodeV2ConversationHome, OpenCodeV2ConversationPlace, OpenCodeV2Conversations } from './moveConversation';
+import { listOpenCodeV2ServerConversations, type OpenCodeV2ConversationHome, type OpenCodeV2ConversationPlace, type OpenCodeV2Conversations } from './moveConversation';
 import { buildOpenCodeV2ModelRef, findOpenCodeV2Model, getOpenCodeV2EffortLevels, getOpenCodeV2ModelLabel, getOpenCodeV2ModelStamp } from './modelChoice';
 import { createOpenCodeV2Server, OpenCodeV2ServerRefusedError, type OpenCodeV2Connection, type OpenCodeV2Server } from './openCodeV2Server';
 import {
@@ -115,6 +115,7 @@ import { OpenCodeV2BackgroundJobs } from './backgroundJobs';
 import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
 import { deleteOpenCodeV2Logins, listOpenCodeV2LoginIds, listOpenCodeV2SignInWays, readOpenCodeV2ProviderCatalog, saveOpenCodeV2ApiKey, startOpenCodeV2SignIn } from './signIn';
+import type { OpenCodeV2ConversationEntry } from './storeDatabase';
 import { defaultOpenCodeV2StoreName, getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from './storePaths';
 import { OpenCodeV2TurnClearance, type OpenCodeV2TurnVerdict } from './turnGuard';
 import { listOpenCodeV2WithheldProviders } from './userConfig';
@@ -134,8 +135,6 @@ const maxLineageDepth = 10;
 const historyPageSize = 200;
 const maxHistoryMessages = 10_000;
 /** The sessions of a folder `/sessions` reads. */
-const maxListedSessions = 1000;
-const sessionPageSize = 200;
 /** How long the server has to name a new conversation itself before the bot does, from its first real prompt. */
 const defaultFallbackRenameGraceMs = 8_000;
 
@@ -737,6 +736,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
           toldModel: expectedModel,
           serverModel: info.model ?? null,
           isResyncDue: true,
+          // Its account was changed, or the bot restarted, ahead of the first message: that one still names it.
+          isAutoNamePending: info.time.busy === undefined && info.time.idle === undefined && checkIsPlaceholderTitle(info.title ?? undefined),
           cameBackAt: Date.now(),
           shownPosition: getShownPositionAtRestart(this.shownAnswers, key, sessionId, options),
           isQuestionUnchecked: true,
@@ -1017,10 +1018,15 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     const title = buildSessionTitleSnippet(rawText);
     if (!title) return;
     setTimeout(() => {
-      this.queueCall(session, async (client) => {
-        const info = await client.getSession(session.sessionId);
-        if (checkIsPlaceholderTitle(info.title ?? undefined)) await client.renameSession(session.sessionId, title);
-      }).catch((error: unknown) => console.warn('[OpenCode 2] the conversation could not be named:', error instanceof Error ? error.message : error));
+      const giveName = async (): Promise<void> => {
+        // It may have gone to another account meanwhile.
+        const home = await this.findHome(session.sessionId);
+        await home.runSessionCall(session.sessionId, async (client) => {
+          const info = await client.getSession(session.sessionId);
+          if (checkIsPlaceholderTitle(info.title ?? undefined)) await client.renameSession(session.sessionId, title);
+        });
+      };
+      giveName().catch((error: unknown) => console.warn('[OpenCode 2] the conversation could not be named:', error instanceof Error ? error.message : error));
     }, this.fallbackRenameGraceMs).unref();
   }
 
@@ -3020,18 +3026,25 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   // — History and models —
 
-  /** The folder's conversations, newest first; a sub-agent's is part of its parent's. */
-  async getSessions(_key: SessionKey, workDir: string): Promise<AgentSession[]> {
+  async getSessions(key: SessionKey, workDir: string): Promise<AgentSession[]> {
+    const { sessions } = await this.getSessionsOfAccounts(key, workDir);
+    return sessions;
+  }
+
+  /** The folder's conversations in every account, the one used last first; a sub-agent's is part of its parent's. */
+  async getSessionsOfAccounts(_key: SessionKey, workDir: string): Promise<AgentSessionList> {
+    const { conversations, unreadStoreNames } = this.conversations ? await this.conversations.list(workDir) : { conversations: await this.listServerConversations(workDir), unreadStoreNames: [] };
+    return {
+      sessions: conversations.map(({ id, title, createdAt, usedAt }) => ({ id, title: title || id, createdAt: new Date(createdAt), updatedAt: new Date(usedAt) })),
+      unreadAccounts: unreadStoreNames.map((name) => (name === defaultOpenCodeV2StoreName ? this.label : getOpenCodeAccountLabel(name))),
+    };
+  }
+
+  /** An operator's own server is the only place there is. */
+  private async listServerConversations(workDir: string): Promise<OpenCodeV2ConversationEntry[]> {
     const { client } = await this.connect();
     try {
-      const sessions = await client.listSessions({ directory: workDir, limit: sessionPageSize }, maxListedSessions);
-      const listed: OpenCodeV2SessionInfo[] = [];
-      for (const session of sessions.filter((entry) => !entry.parentID)) {
-        // A moved conversation leaves its copy behind; only where a move broke off is the archived one the conversation itself.
-        const home = session.time.archived === undefined ? this : await this.findHome(session.id);
-        if (home.storeName === this.storeName) listed.push(session);
-      }
-      return listed.map((session) => ({ id: session.id, title: session.title || session.id, createdAt: new Date(session.time.created), updatedAt: new Date(session.time.updated) }));
+      return await listOpenCodeV2ServerConversations(client, workDir);
     } catch (error) {
       console.error('[OpenCode 2] the sessions could not be listed:', error instanceof Error ? error.message : error);
       return [];

@@ -22,6 +22,13 @@ export interface AgentSession {
   updatedAt: Date;
 }
 
+/** What `/sessions` shows of an agent whose conversations lie in several accounts. */
+export interface AgentSessionList {
+  sessions: AgentSession[];
+  /** The accounts, by the name a screen shows, whose conversations could not be read. */
+  unreadAccounts: string[];
+}
+
 /**
  * @description One conversational turn (a single user OR assistant message that
  * carries renderable text) of a resumable session, used to build the short
@@ -1301,6 +1308,8 @@ export interface AgentAdapter extends EventEmitter {
    * OpenCode ignores `workDir` (its server API exposes no folder field).
    */
   getSessions(key: SessionKey, workDir: string): Promise<AgentSession[]>;
+  /** {@link getSessions} of a backend with a store per account (OpenCode 2): those of all accounts, and which of them could not be read. */
+  getSessionsOfAccounts?(key: SessionKey, workDir: string): Promise<AgentSessionList>;
   /**
    * Rename the CURRENT live session bound to `key` to `title`. Same
    * convention as {@link setModel}: resolves to `null` on success, or a

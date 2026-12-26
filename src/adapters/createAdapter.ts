@@ -42,8 +42,8 @@ function getOpenCodeV2Conversations(): OpenCodeV2Conversations {
   openCodeV2Conversations ??= new OpenCodeV2Conversations({
     dataDirectory,
     listStores: () => {
-      const { profiles, isComplete } = readOpenCodeProfiles(dataDirectory);
-      return { storeNames: [defaultOpenCodeV2StoreName, ...profiles.map((profile) => profile.id)], isComplete };
+      const { profiles, unreadIds } = readOpenCodeProfiles(dataDirectory);
+      return { storeNames: [defaultOpenCodeV2StoreName, ...profiles.map((profile) => profile.id)], unreadNames: unreadIds };
     },
     getHome: (storeName) => {
       const profile = storeName === defaultOpenCodeV2StoreName ? undefined : getOpenCodeProfile(dataDirectory, storeName);

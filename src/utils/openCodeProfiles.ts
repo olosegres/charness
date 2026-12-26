@@ -160,25 +160,26 @@ export function deriveOpenCodeProfileId(dataDir: string, label: string): string 
 
 /**
  * @description Every named login on disk. A folder that cannot be read is logged and left out — the others are listed;
- * `isComplete` says whether every folder was read (a caller that prunes by the list must not prune after a partial one).
+ * `isComplete` says whether every folder was read (a caller that prunes by the list must not prune after a partial one), `unreadIds`
+ * which were not.
  * Throws only when the folder of all logins cannot be read.
  */
-export function readOpenCodeProfiles(dataDir: string): { profiles: OpenCodeProfile[]; isComplete: boolean } {
+export function readOpenCodeProfiles(dataDir: string): { profiles: OpenCodeProfile[]; isComplete: boolean; unreadIds: string[] } {
   const root = getProfilesRoot(dataDir);
-  if (!fs.existsSync(root)) return { profiles: [], isComplete: true };
-  let isComplete = true;
+  if (!fs.existsSync(root)) return { profiles: [], isComplete: true, unreadIds: [] };
+  const unreadIds: string[] = [];
   const profiles = fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
     if (!entry.isDirectory()) return [];
     try {
       const profile = getOpenCodeProfile(dataDir, entry.name);
       return profile ? [profile] : [];
     } catch (error) {
-      isComplete = false;
+      unreadIds.push(entry.name);
       console.warn(`[accounts] Could not read the OpenCode login ${entry.name}:`, getCaughtErrnoCode(error));
       return [];
     }
   });
-  return { profiles, isComplete };
+  return { profiles, isComplete: unreadIds.length === 0, unreadIds };
 }
 
 /** @description Every named login that can be read ({@link readOpenCodeProfiles}). */

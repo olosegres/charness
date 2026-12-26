@@ -297,10 +297,18 @@ describe('coming back to a conversation on OpenCode 2', () => {
     adapter.sendInput(key, 'refactor the parser of the config');
     await sleep(quietMs);
     assert.equal(getRenames().length, before);
-    await adapter.resumeSession(key, folder, addSession().id);
+    await adapter.resumeSession(key, folder, addSession({ busy: 1_000, idle: 2_000 }).id);
     adapter.sendInput(key, 'refactor the parser of the config');
     await sleep(quietMs);
     assert.equal(getRenames().length, before, 'a resumed one has its history');
+  });
+
+  test('one taken up again before its first message (another account picked, a bot restart) is named after that message', async () => {
+    createTopic();
+    const { id } = addSession();
+    await adapter.resumeSession(key, folder, id);
+    adapter.sendInput(key, 'refactor the lexer');
+    await waitUntil(() => fake.sessions.find((session) => session.id === id)?.title === 'refactor the lexer', 'the name');
   });
 
   test('a fork carries the conversation and the topic goes on in it', async () => {

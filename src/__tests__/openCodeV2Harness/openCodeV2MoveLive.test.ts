@@ -19,7 +19,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { OpenCodeV2SessionInfo, OpenCodeV2SessionTransfer } from '../../openCodeV2/client';
-import { OpenCodeV2Conversations } from '../../openCodeV2/moveConversation';
+import { listOpenCodeV2ServerConversations, OpenCodeV2Conversations } from '../../openCodeV2/moveConversation';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
 import { createOpenCodeV2Server } from '../../openCodeV2/openCodeV2Server';
 import { OpenCodeV2PromptStore } from '../../openCodeV2/promptStore';
@@ -177,7 +177,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     const environment = { PATH: process.env.PATH, HOME: home, ANTHROPIC_API_KEY: otherProviderKey };
     const conversations = new OpenCodeV2Conversations({
       dataDirectory,
-      listStores: () => ({ storeNames: allStoreNames, isComplete: true }),
+      listStores: () => ({ storeNames: allStoreNames, unreadNames: [] }),
       getHome: getAdapter,
       promptStore: new OpenCodeV2PromptStore(dataDirectory),
     });
@@ -449,6 +449,28 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     await getAdapter(stoppedStoreName).stopSessionForResume(key);
     await getAdapter(stoppedStoreName).stopProfileServer();
     assert.deepEqual(read(), { kind: 'read', value: { archivedAt: null } });
+  });
+
+  test('`/sessions` reads every account\'s database: each conversation once, by when it was used last, which a move does not change', async () => {
+    const [movedKey, stayingKey] = [createKey('41'), createKey('42')];
+    const movedId = await start('default', movedKey);
+    await ask('default', movedKey, 'LISTED-1 hello', { kind: 'text', text: 'hi' });
+    const stayingId = await start('second', stayingKey);
+    await ask('second', stayingKey, 'LISTED-2 hello', { kind: 'text', text: 'hi' });
+    const list = async (storeName: string) => {
+      const { sessions, unreadAccounts } = await getAdapter(storeName).getSessionsOfAccounts(movedKey, project);
+      assert.deepEqual(unreadAccounts, []);
+      return sessions.filter(({ id }) => id === movedId || id === stayingId);
+    };
+    const before = await list('work');
+    assert.deepEqual(before.map(({ id }) => id), [stayingId, movedId], 'the one used last first');
+    assert.ok(before.every(({ title, id }) => title !== id), 'by their titles');
+    await move(movedKey, movedId, 'default', 'work');
+    for (const storeName of storeNames) assert.deepEqual(await list(storeName), before, `the same on ${storeName}`);
+    const client = await getAdapter('work').connectClient();
+    const listed = await listOpenCodeV2ServerConversations(client, project);
+    const entry = listed.find(({ id }) => id === movedId);
+    assert.equal(entry?.usedAt, before[1].updatedAt.getTime(), 'as its server tells it');
   });
 
   test('OpenCode\'s own automations are off: none can be made, and the agent is offered none', async () => {

@@ -65,10 +65,13 @@ Built, on an instance with the activation file:
   a `/model` pick; `/status` shows its last answer's figures. One the server does not have, an OpenCode 1 one too, is replaced by a
   fresh one with the usual «could not resume» line, and one line more when a message still waited in it; a server that cannot answer
   keeps it.
-- `/sessions` lists the folder's conversations, without sub-agents. Taking one another topic holds moves it here, its turn running on. A
+- `/sessions` lists the folder's conversations of every account once, without sub-agents, the one used last first; a change of the
+  account does not count as use. An account whose store cannot be read is named under the list, one that was only created is not. A
+  pick from another account brings the conversation to the topic's. Taking one another topic holds moves it here, its turn running on. A
   message that still waited in it, also while it was asleep there, does not run here: its own topic is told that it did not reach the
   agent.
-- `/rename_session` names the conversation. A new one the server left unnamed gets the first real prompt's words as its name.
+- `/rename_session` names the conversation. A new one the server left unnamed gets the first real prompt's words as its name,
+  also when the account was changed or the bot restarted before that prompt.
 - Coming back to a conversation shows what was missed, as on OpenCode 1.
 - `/model` lists the models of the topic's folder; the display commands work as on OpenCode 1.
 - The server at the URL is not the pinned OpenCode 2 (OpenCode 1, another release, a page that is no OpenCode API) or refuses the

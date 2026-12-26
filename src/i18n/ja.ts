@@ -999,6 +999,7 @@ export const jaDict: Record<string, string> = {
   'session.list_header': '再開可能なセッション（{label}）:',
   'session.list_footer': '{numbers} を送信して再開 · 0 で終了',
   'session.none': 'このフォルダに再開可能なセッションはありません。',
+  'session.account_unread': '⚠️ «{name}» の会話を読み込めませんでした。後でもう一度お試しください。',
   'session.cancelled': 'キャンセルしました。セッション選択を閉じました。',
   'session.invalid': '無効な番号です。1 から {max} までの値を入力してください。',
   'session.resumed': 'セッションを再開しました。メッセージを送信:',

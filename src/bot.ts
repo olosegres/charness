@@ -46,7 +46,7 @@ import {
 import { ClaudeJsonStreamAdapter } from './adapters/claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, checkIsJsonStreamBackend, openCodeAdapterName, terminalAdapterName } from './adapters/adapterNames';
 import { checkShouldPostReattachRecap, formatReattachRecap } from './resumeContext';
-import type { AgentAdapter, AgentSession, DisplayVerbosityMode, JsonStreamTailOffset, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent, TurnModelAnswer } from './types';
+import type { AgentAdapter, AgentSessionList, DisplayVerbosityMode, JsonStreamTailOffset, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent, TurnModelAnswer } from './types';
 import { checkIsMidTurnAnswerWatched, midTurnAnswerReminderPrompt } from './utils/midTurnAnswerWatch';
 import type { PlatformId, SessionKey } from './sessionKey';
 import { createOutputTransport } from './connectors/telegram/output/createOutputTransport';
@@ -261,7 +261,7 @@ import { createTopicIsolationGate } from './connectors/telegram/topicIsolationGa
 import { getUpdateLocation } from './connectors/telegram/updateLocation';
 import { checkIsTopicActive, describeTopicIsolation, getMessageTopicId } from './utils/topicIsolation';
 import { getGeneralTopicName, getTopicNameOrFolder } from './utils/topicLabel';
-import { buildSessionList } from './utils/sessionListPlan';
+import { buildSessionList, formatNoSessions } from './utils/sessionListPlan';
 import { updateAnnouncementInstallCallbackRe } from './utils/updateScreenPlan';
 import { createBotApiHttpAgent, createBotApiHttpsAgent, wireBotApiClient } from './connectors/telegram/botApiConnection';
 import { getPersistedConversations, getUnservedStateError } from './platform/unservedStateGuard';
@@ -14132,17 +14132,18 @@ async function handleSessionsList(key: SessionKey): Promise<void> {
   }
   const workDir = workDirDecision.workDir;
   const adapter = getThreadAdapter(key);
-  let sessions: AgentSession[];
+  let listed: AgentSessionList;
   try {
-    sessions = await adapter.getSessions(key, workDir);
+    listed = await adapter.getSessionsOfAccounts?.(key, workDir) ?? { sessions: await adapter.getSessions(key, workDir), unreadAccounts: [] };
   } catch (e) {
     console.error('[Bot] getSessions:', e);
     await replyToThread(key, e instanceof AgentBackendNoticeError ? e.notice : t('session.load_failed'));
     return;
   }
 
+  const { sessions, unreadAccounts } = listed;
   if (sessions.length === 0) {
-    await replyToThread(key, t('session.none'));
+    await replyToThread(key, formatNoSessions(unreadAccounts, t));
     return;
   }
 
@@ -14154,7 +14155,7 @@ async function handleSessionsList(key: SessionKey): Promise<void> {
   threadSessionLists.set(kStr, shown.map(s => s.id));
   awaitingSessionSelection.add(kStr);
 
-  const list = buildSessionList(shown, adapter.label, Date.now(), t);
+  const list = buildSessionList({ sessions: shown, unreadAccounts }, adapter.label, Date.now(), t);
   const buttons = list.buttons.map((button) => Markup.button.callback(button.text, button.data));
   await replyToThread(key, list.text, Markup.inlineKeyboard(buttons, { columns: 1 }));
 }

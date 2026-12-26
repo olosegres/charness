@@ -65,6 +65,9 @@ export interface FakeOpenCodeV2Session {
   created: number;
   /** As the creation time unless named. */
   updated?: number;
+  /** When its last turn began and ended; an import keeps them, while it renews the update time. */
+  busy?: number;
+  idle?: number;
   /** Since when it is put away. */
   archived?: number;
   /** The model it was created on or switched to. */
@@ -327,12 +330,12 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
 
   function syncStores(): void {
     for (const [dataHome, data] of stores) {
-      const rows = data.sessions.map((session) => [session.id, session.directory, session.parentID ?? null, session.created, session.updated ?? session.created, session.archived ?? null]);
+      const rows = data.sessions.map((session) => [session.id, session.directory, session.parentID ?? null, session.title ?? null, session.created, session.updated ?? session.created, session.busy ?? null, session.idle ?? null, session.archived ?? null]);
       const written = JSON.stringify(rows);
       if (written === data.writtenRows) continue;
       writeFakeStoreDatabase(dataHome, (database) => {
         database.exec('DELETE FROM session_v2');
-        const insert = database.prepare('INSERT INTO session_v2 (id, directory, parent_id, time_created, time_updated, time_archived) VALUES (?, ?, ?, ?, ?, ?)');
+        const insert = database.prepare('INSERT INTO session_v2 (id, directory, parent_id, title, time_created, time_updated, time_busy, time_idle, time_archived) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
         for (const row of rows) insert.run(...row);
       });
       data.writtenRows = written;
@@ -345,7 +348,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     projectID: 'fake-project',
     cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-    time: { created: session.created, updated: session.updated ?? session.created, ...(session.archived === undefined ? {} : { archived: session.archived }) },
+    time: { created: session.created, updated: session.updated ?? session.created, ...(session.busy === undefined ? {} : { busy: session.busy }), ...(session.idle === undefined ? {} : { idle: session.idle }), ...(session.archived === undefined ? {} : { archived: session.archived }) },
     ...(session.title === undefined ? {} : { title: session.title }),
     ...(session.parentID === undefined ? {} : { parentID: session.parentID }),
     ...(session.model === undefined ? {} : { model: session.model }),
@@ -480,7 +483,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
 
   function handleImport(response: http.ServerResponse, { sessions, messages }: FakeStoreState, body: unknown): void {
     const { info, messages: history, location } = body as {
-      info: { id: string; parentID?: string; title?: string; model?: FakeOpenCodeV2ModelRef; time: { created: number; archived?: number } };
+      info: { id: string; parentID?: string; title?: string; model?: FakeOpenCodeV2ModelRef; time: { created: number; archived?: number; busy?: number; idle?: number } };
       messages: Array<Record<string, unknown>>;
       location?: { directory: string };
     };
@@ -499,6 +502,8 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       ...(parentID === undefined ? {} : { parentID }),
       ...(title === undefined ? {} : { title }),
       ...(model === undefined ? {} : { model }),
+      ...(time.busy === undefined ? {} : { busy: time.busy }),
+      ...(time.idle === undefined ? {} : { idle: time.idle }),
       ...(time.archived === undefined ? {} : { archived: time.archived }),
     };
     sessions.push(session);

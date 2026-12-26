@@ -999,6 +999,7 @@ export const zhDict: Record<string, string> = {
   'session.list_header': '可恢复的会话（{label}）：',
   'session.list_footer': '发送 {numbers} 恢复 · 0 退出',
   'session.none': '此文件夹中没有可恢复的会话。',
+  'session.account_unread': '⚠️ 无法读取 «{name}» 的对话。请稍后再试。',
   'session.cancelled': '已取消。会话选择器已关闭。',
   'session.invalid': '无效编号。请输入 1 到 {max} 之间的值。',
   'session.resumed': '会话已恢复。发送你的消息：',

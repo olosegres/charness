@@ -44,7 +44,7 @@ describe('moving a conversation between the stores of accounts', () => {
   /** Those of them that were started all the same. */
   const startedStores: string[] = [];
   const letGo: string[] = [];
-  let isListComplete = true;
+  let unreadNames: string[] = [];
   /** The calls of the servers so far, and what befalls the one at `at`. */
   let callCount = 0;
   let fault: { at: number; kind: Fault } | null = null;
@@ -65,7 +65,7 @@ describe('moving a conversation between the stores of accounts', () => {
     downStores.clear();
     startedStores.length = 0;
     letGo.length = 0;
-    isListComplete = true;
+    unreadNames = [];
     callCount = 0;
     fault = null;
   });
@@ -113,7 +113,7 @@ describe('moving a conversation between the stores of accounts', () => {
       homes.set(storeName, home);
       return home;
     };
-    const conversations = new OpenCodeV2Conversations({ dataDirectory, listStores: () => ({ storeNames, isComplete: isListComplete }), getHome, promptStore });
+    const conversations = new OpenCodeV2Conversations({ dataDirectory, listStores: () => ({ storeNames, unreadNames }), getHome, promptStore });
     return { conversations, getHome };
   }
 
@@ -261,14 +261,21 @@ describe('moving a conversation between the stores of accounts', () => {
     assert.equal(await locate(), 'default archived');
   });
 
-  describe('a store that cannot be read', () => {
-    const breakDatabase = (name: string) => {
-      const { databasePath } = getOpenCodeV2Store(dataDirectory, name);
-      fs.mkdirSync(path.dirname(databasePath), { recursive: true });
-      for (const suffix of ['-wal', '-shm']) fs.rmSync(`${databasePath}${suffix}`, { force: true });
-      fs.writeFileSync(databasePath, 'not a database at all, not a database at all');
-    };
+  const breakDatabase = (name: string) => {
+    const { databasePath } = getOpenCodeV2Store(dataDirectory, name);
+    fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+    for (const suffix of ['-wal', '-shm']) fs.rmSync(`${databasePath}${suffix}`, { force: true });
+    fs.writeFileSync(databasePath, 'not a database at all, not a database at all');
+  };
 
+  /** As another version of OpenCode may leave it. */
+  const renameTable = (name: string) => {
+    const database = new DatabaseSync(getOpenCodeV2Store(dataDirectory, name).databasePath);
+    database.exec('ALTER TABLE session_v2 RENAME TO session_v3');
+    database.close();
+  };
+
+  describe('a store that cannot be read', () => {
     test('its server is asked when it runs; a live copy elsewhere settles it; otherwise nothing is guessed', async () => {
       createConversation();
       breakDatabase('work');
@@ -282,13 +289,6 @@ describe('moving a conversation between the stores of accounts', () => {
       addSession('second', root);
       assert.equal(await locate(), 'second', 'a live copy is the conversation, whatever the other store holds');
     });
-
-    /** As another version of OpenCode may leave it. */
-    const renameTable = (name: string) => {
-      const database = new DatabaseSync(getOpenCodeV2Store(dataDirectory, name).databasePath);
-      database.exec('ALTER TABLE session_v2 RENAME TO session_v3');
-      database.close();
-    };
 
     test('with tables the bot does not know: the server is started and asked, unless another store has the live copy', async () => {
       createConversation();
@@ -334,10 +334,89 @@ describe('moving a conversation between the stores of accounts', () => {
     });
 
     test('an account whose files cannot be told may have it', async () => {
-      isListComplete = false;
+      unreadNames = ['third'];
       await assert.rejects(startBot().conversations.locate(root), /cannot be read now/);
       createConversation();
       assert.equal(await locate(), 'work');
+    });
+  });
+
+  describe('the list of all accounts', () => {
+    const list = async (directory: string | undefined = os.tmpdir()) => {
+      const { conversations, unreadStoreNames } = await startBot().conversations.list(directory);
+      return { listed: conversations.map(({ id, storeName }) => `${storeName} ${id}`), unreadStoreNames };
+    };
+    const change = (name: string, id: string, fields: Partial<FakeOpenCodeV2StoreData['sessions'][number]>) => {
+      const session = getStore(name).sessions.find((entry) => entry.id === id);
+      assert.ok(session);
+      Object.assign(session, fields);
+      fake.syncStores();
+    };
+
+    test('each conversation once, the one used last first, no sub-agents, no other folder, and no server asked', async () => {
+      createConversation();
+      addSession('second', 'ses_second');
+      addSession('default', 'ses_default');
+      addSession('default', 'ses_elsewhere');
+      change('default', 'ses_elsewhere', { directory: '/home/user/elsewhere' });
+      change('second', 'ses_second', { updated: 9_000 });
+      change('default', 'ses_default', { updated: 5_000 });
+      for (const name of storeNames) downStores.add(name);
+      assert.deepEqual(await list(), { listed: ['second ses_second', 'default ses_default', `work ${root}`], unreadStoreNames: [] });
+      assert.deepEqual([callCount, startedStores], [0, []]);
+      const { conversations } = await startBot().conversations.list();
+      assert.deepEqual(conversations.map(({ id }) => id).sort(), ['ses_default', 'ses_elsewhere', root, 'ses_second'].sort(), 'of every folder');
+    });
+
+    test('a move does not make a conversation look used just now', async () => {
+      createConversation();
+      addSession('second', 'ses_second');
+      change('work', root, { busy: 2_000, idle: 3_000, updated: 3_000 });
+      change('second', 'ses_second', { busy: 4_000, idle: 5_000, updated: 5_000 });
+      await bring('default');
+      const { conversations } = await startBot().conversations.list(os.tmpdir());
+      assert.deepEqual(conversations.map(({ id, usedAt }) => [id, usedAt]), [['ses_second', 5_000], [root, 3_000]]);
+      change('second', 'ses_second', { busy: 6_000, updated: 6_500 });
+      const { conversations: withRunning } = await startBot().conversations.list(os.tmpdir());
+      assert.equal(withRunning[0].usedAt, 6_500, 'a turn runs since');
+    });
+
+    test('of several copies the live one, else the one put away last: the store a pick finds it in', async () => {
+      addSession('work', root);
+      addSession('second', root);
+      change('work', root, { archived: 500 });
+      change('second', root, { archived: 900 });
+      assert.deepEqual((await list()).listed, [`second ${root}`]);
+      assert.equal(await locate(), 'second archived');
+      change('second', root, { archived: 1 });
+      assert.deepEqual((await list()).listed, [`work ${root}`]);
+      addSession('default', root);
+      assert.deepEqual((await list()).listed, [`default ${root}`]);
+    });
+
+    test('a store that cannot be read is named, the others are listed; what may go on there is not', async () => {
+      createConversation();
+      addSession('default', 'ses_default');
+      addSession('default', 'ses_moved');
+      change('default', 'ses_moved', { archived: 500 });
+      addSession('second', 'ses_moved');
+      breakDatabase('second');
+      downStores.add('second');
+      assert.deepEqual(await list(), { listed: ['default ses_default', `work ${root}`], unreadStoreNames: ['second'] });
+      assert.deepEqual(startedStores, []);
+      downStores.clear();
+      const answered = await list();
+      assert.deepEqual([[...answered.listed].sort(), answered.unreadStoreNames], [['default ses_default', 'second ses_moved', `work ${root}`], []], 'its running server knows');
+      unreadNames = ['third'];
+      assert.deepEqual((await list()).unreadStoreNames, ['third']);
+    });
+
+    test('with tables the bot does not know the server is started and asked', async () => {
+      createConversation();
+      renameTable('work');
+      downStores.add('work');
+      assert.deepEqual(await list(), { listed: [`work ${root}`], unreadStoreNames: [] });
+      assert.deepEqual(startedStores, ['work']);
     });
   });
 

@@ -47,8 +47,8 @@ export interface OpenCodeV2SessionInfo {
   agent?: string | null;
   model?: OpenCodeV2ModelRef | null;
   location: OpenCodeV2Location;
-  /** `archived`: since when the conversation is put away; it takes prompts all the same (measured). */
-  time: { created: number; updated: number; archived?: number };
+  /** `archived`: since when the conversation is put away; it takes prompts all the same (measured). `busy`, `idle`: when its last turn began and ended. */
+  time: { created: number; updated: number; archived?: number; busy?: number; idle?: number };
   tokens?: { input: number; output: number; reasoning: number; cache: { read: number; write: number } };
 }
 

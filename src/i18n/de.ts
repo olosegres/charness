@@ -999,6 +999,7 @@ export const deDict: Record<string, string> = {
   'session.list_header': 'Sessions zum Fortsetzen ({label}):',
   'session.list_footer': 'Sende {numbers} zum Fortsetzen · 0 zum Abbrechen',
   'session.none': 'Keine fortsetzbaren Sessions in diesem Ordner.',
+  'session.account_unread': '⚠️ Die Unterhaltungen von «{name}» konnten nicht gelesen werden. Versuche es später noch einmal.',
   'session.cancelled': 'Abgebrochen. Session-Auswahl geschlossen.',
   'session.invalid': 'Ungültige Nummer. Gib einen Wert von 1 bis {max} ein.',
   'session.resumed': 'Session fortgesetzt. Sende deine Nachricht:',

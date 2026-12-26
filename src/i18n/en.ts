@@ -1010,6 +1010,7 @@ export const enDict: Record<string, string> = {
   'session.list_header': 'Sessions to resume ({label}):',
   'session.list_footer': 'Send {numbers} to resume · 0 to exit',
   'session.none': 'No resumable sessions in this folder.',
+  'session.account_unread': '⚠️ The conversations of «{name}» could not be read. Try again later.',
   'session.cancelled': 'Cancelled. Session picker closed.',
   'session.invalid': 'Invalid number. Enter a value from 1 to {max}.',
   'session.resumed': 'Session resumed. Send your message:',

@@ -999,6 +999,7 @@ export const hiDict: Record<string, string> = {
   'session.list_header': 'पुनः आरंभ करने योग्य सत्र ({label}):',
   'session.list_footer': 'पुनः आरंभ {numbers} · बाहर निकलने के लिए 0 भेजें',
   'session.none': 'इस फ़ोल्डर में पुनः आरंभ करने योग्य कोई सत्र नहीं।',
+  'session.account_unread': '⚠️ «{name}» की बातचीतें पढ़ी नहीं जा सकीं। बाद में फिर कोशिश करें।',
   'session.cancelled': 'रद्द। सत्र चयनकर्ता बंद।',
   'session.invalid': 'अमान्य नंबर। 1 से {max} तक का मान दर्ज करें।',
   'session.resumed': 'सत्र पुनः आरंभ। अपना संदेश भेजें:',

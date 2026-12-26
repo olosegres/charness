@@ -41,6 +41,8 @@ const waitStepMs = 10;
 const quietMs = 400;
 /** A move that takes longer is told of: longer than any here that no test holds up. */
 const slowMoveMs = 1_500;
+/** Long enough for a move to be over by then. */
+const renameGraceMs = 600;
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-move-adapter-'));
 const labels: Record<string, string> = { work: 'Work', second: 'Second' };
 const storeNames = ['default', 'work', 'second'];
@@ -83,7 +85,7 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
   function startBot(): void {
     const conversations = new OpenCodeV2Conversations({
       dataDirectory: getTestDataDir(),
-      listStores: () => ({ storeNames, isComplete: true }),
+      listStores: () => ({ storeNames, unreadNames: [] }),
       getHome: getAdapter,
       promptStore: new OpenCodeV2PromptStore(getTestDataDir()),
     });
@@ -95,6 +97,7 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
         toolServerWaitMs: 50,
         modelListRetryMs: 10,
         slowMoveMs,
+        fallbackRenameGraceMs: renameGraceMs,
         createServer: () => ({
           ensure: async () => {
             connected.push(name);
@@ -498,18 +501,40 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
     });
   });
 
-  test('the list of an account leaves out the copy of a conversation that went on elsewhere, and names one a move broke off with', async () => {
+  test('a conversation that goes to another account right after its first message is named after that message there', async () => {
     const sessionId = await startOn('work');
+    getAdapter('work').sendInput(key, 'refactor the lexer');
+    await waitUntil(() => getStore('work').inbox.length > 0, 'the message arrives');
     await getAdapter('work').stopSessionForResume(key);
     await getAdapter('second').resumeSession(key, folder, sessionId);
-    const checkIsListed = async (name: string) => (await getAdapter(name).getSessions(key, folder)).some((session) => session.id === sessionId);
-    assert.deepEqual([await checkIsListed('work'), await checkIsListed('second')], [false, true]);
-    await getAdapter('second').stopSessionForResume(key);
-    const copy = getStore('second').sessions.find((session) => session.id === sessionId);
-    assert.ok(copy);
-    copy.archived = Date.now() + 1_000;
-    fake.syncStores();
-    assert.deepEqual([await checkIsListed('work'), await checkIsListed('second')], [false, true]);
+    const getTitle = () => getStore('second').sessions.find((session) => session.id === sessionId)?.title;
+    assert.equal(getTitle(), undefined, 'precondition: not named before it went');
+    await waitUntil(() => getTitle() === 'refactor the lexer', 'the name');
+  });
+
+  test('every account lists the conversations of all, each once, and names one it cannot read', async () => {
+    const onWork = await startOn('work');
+    const onSecond = await startOn('second', otherKey);
+    await getAdapter('work').stopSessionForResume(key);
+    await getAdapter('second').resumeSession(key, folder, onWork);
+    const onDefault = await startOn('default');
+    for (const name of storeNames) {
+      const { sessions, unreadAccounts } = await getAdapter(name).getSessionsOfAccounts(key, folder);
+      const listed = sessions.map((session) => session.id).filter((id) => [onWork, onSecond, onDefault].includes(id));
+      assert.deepEqual([listed.sort(), unreadAccounts], [[onWork, onSecond, onDefault].sort(), []], name);
+    }
+    const { databasePath } = getOpenCodeV2Store(getTestDataDir(), 'work');
+    const setAside = `${databasePath}.aside`;
+    fs.renameSync(databasePath, setAside);
+    fs.writeFileSync(databasePath, 'not a database at all, not a database at all');
+    downStores.add('work');
+    try {
+      const { sessions, unreadAccounts } = await getAdapter('default').getSessionsOfAccounts(key, folder);
+      assert.deepEqual(unreadAccounts, ['Work'], 'by the name a person knows');
+      assert.ok(sessions.some((session) => session.id === onDefault));
+    } finally {
+      fs.renameSync(setAside, databasePath);
+    }
   });
 
   describe('the model of an account nobody is signed in to', () => {

@@ -999,6 +999,7 @@ export const frDict: Record<string, string> = {
   'session.list_header': 'Sessions à reprendre ({label}) :',
   'session.list_footer': 'Envoyez {numbers} pour reprendre · 0 pour quitter',
   'session.none': 'Aucune session à reprendre dans ce dossier.',
+  'session.account_unread': '⚠️ Les conversations de «{name}» n’ont pas pu être lues. Réessayez plus tard.',
   'session.cancelled': 'Annulé. Sélecteur de session fermé.',
   'session.invalid': 'Numéro invalide. Entrez une valeur de 1 à {max}.',
   'session.resumed': 'Session reprise. Envoyez votre message :',

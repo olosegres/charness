@@ -999,6 +999,7 @@ export const esDict: Record<string, string> = {
   'session.list_header': 'Sesiones para reanudar ({label}):',
   'session.list_footer': 'Envía {numbers} para reanudar · 0 para salir',
   'session.none': 'No hay sesiones reanudables en esta carpeta.',
+  'session.account_unread': '⚠️ No se pudieron leer las conversaciones de «{name}». Inténtalo de nuevo más tarde.',
   'session.cancelled': 'Cancelado. Selector de sesión cerrado.',
   'session.invalid': 'Número inválido. Introduce un valor de 1 a {max}.',
   'session.resumed': 'Sesión reanudada. Envía tu mensaje:',
