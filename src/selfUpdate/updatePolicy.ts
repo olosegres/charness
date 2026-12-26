@@ -122,6 +122,8 @@ export interface IdleInput {
   isWizardOpen: boolean;
   /** A text, a voice note, a file or an album is being downloaded, gathered, recognised or handed over: it waits in memory, a restart would lose it. */
   isInputArriving: boolean;
+  /** A topic is being moved to another account, model or backend (`utils/topicMoves.ts`): a restart would end the move, and the work with it. */
+  isTopicMoving: boolean;
   /** Epoch ms of the last human message, `null` when none since the start. */
   lastHumanMessageAt: number | null;
   now: number;
@@ -130,11 +132,11 @@ export interface IdleInput {
   isUserRequested: boolean;
 }
 
-export type IdleVerdict = { isIdle: true } | { isIdle: false; reason: 'working' | 'unconsumedInput' | 'startupBuffer' | 'signIn' | 'wizard' | 'inputArriving' | 'recentMessage' };
+export type IdleVerdict = { isIdle: true } | { isIdle: false; reason: 'working' | 'unconsumedInput' | 'startupBuffer' | 'signIn' | 'wizard' | 'inputArriving' | 'topicMove' | 'recentMessage' };
 
 /**
  * @description May the bot restart now? Only when no agent works, no input waits to be consumed, no sign-in or
- * wizard is in progress, no text, voice note, file or album is arriving, and no human wrote for the quiet period. A sleeping or idle-but-alive agent session is fine:
+ * wizard is in progress, no text, voice note, file or album is arriving, no topic is being moved, and no human wrote for the quiet period. A sleeping or idle-but-alive agent session is fine:
  * it survives the restart. «Update now» still waits for all but the quiet period.
  */
 export function getIdleVerdict(input: IdleInput): IdleVerdict {
@@ -144,6 +146,7 @@ export function getIdleVerdict(input: IdleInput): IdleVerdict {
   if (input.hasBufferedStartupPrompt) return { isIdle: false, reason: 'startupBuffer' };
   if (input.isWizardOpen) return { isIdle: false, reason: 'wizard' };
   if (input.isInputArriving) return { isIdle: false, reason: 'inputArriving' };
+  if (input.isTopicMoving) return { isIdle: false, reason: 'topicMove' };
   const isQuiet = input.lastHumanMessageAt === null || input.now - input.lastHumanMessageAt >= input.quietMs;
   if (!isQuiet && !input.isUserRequested) return { isIdle: false, reason: 'recentMessage' };
   return { isIdle: true };

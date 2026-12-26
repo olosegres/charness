@@ -140,6 +140,11 @@ export class TopicMoves<TShared extends object> {
     };
   }
 
+  /** Whether any topic is being moved: an update of the bot waits for it, since a restart ends the move and nothing takes it up again. */
+  checkIsAnyUnderWay(): boolean {
+    return this.movesByTopic.size > 0;
+  }
+
   /** A person picked a model for every topic `checkIsMeant` says it is for (General's): the moves under way there keep it. */
   noteModelPickedForAll(checkIsMeant: (topicKey: string) => boolean): void {
     for (const [topicKey, { records }] of this.movesByTopic) {

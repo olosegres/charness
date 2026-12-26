@@ -20932,7 +20932,7 @@ async function postUpdateMessageToGeneral(message: UpdateMessage): Promise<void>
 
 /**
  * @description Whether the bot may be restarted now, from what it knows: no agent working in any bound topic (`checkIsWorking`, else
- * `checkIsBusy`), no input an adapter has not taken in, nothing held in the startup buffer, no text, voice note, file or album still coming in, no sign-in, no in-memory
+ * `checkIsBusy`), no input an adapter has not taken in, nothing held in the startup buffer, no text, voice note, file or album still coming in, no topic being moved, no sign-in, no in-memory
  * wizard or pasted key, and no human message within the quiet period. A sleeping or idle-but-alive session does not count: it survives the restart.
  */
 function getUpdateIdleVerdict(isUserRequested: boolean): IdleVerdict {
@@ -20954,6 +20954,7 @@ function getUpdateIdleVerdict(isUserRequested: boolean): IdleVerdict {
       pendingProviderConnects.size > 0 ||
       checkIsAnySttInputAwaited(),
     isInputArriving: albumCollector.size > 0 || arrivingInputs.checkIsAnyExpected(),
+    isTopicMoving: topicMoves.checkIsAnyUnderWay(),
     lastHumanMessageAt: lastHumanInboundAt,
     now: Date.now(),
     quietMs: quietPeriodMs,

@@ -124,6 +124,17 @@ describe('TopicMoves: one of several overlapping moves of a topic carries the wo
     newer.end();
   });
 
+  it('whether any topic is being moved, from the first begin to the last end of all topics', () => {
+    const moves = createMoves();
+    assert.equal(moves.checkIsAnyUnderWay(), false);
+    const first = moves.begin(topic, byBot);
+    const second = moves.begin(otherTopic, byPerson);
+    first.end();
+    assert.equal(moves.checkIsAnyUnderWay(), true);
+    second.end();
+    assert.equal(moves.checkIsAnyUnderWay(), false);
+  });
+
   it('a move after all of them ended starts from nothing', () => {
     const moves = createMoves();
     const move = moves.begin(topic, byPerson);

@@ -157,6 +157,7 @@ describe('the idle verdict', () => {
       isSignInRunning: false,
       isWizardOpen: false,
       isInputArriving: false,
+      isTopicMoving: false,
       lastHumanMessageAt: now - quietPeriodMs,
       now,
       quietMs: quietPeriodMs,
@@ -177,6 +178,7 @@ describe('the idle verdict', () => {
     assert.deepEqual(getIdleVerdict(idleInput({ isSignInRunning: true })), { isIdle: false, reason: 'signIn' });
     assert.deepEqual(getIdleVerdict(idleInput({ isWizardOpen: true })), { isIdle: false, reason: 'wizard' });
     assert.deepEqual(getIdleVerdict(idleInput({ isInputArriving: true })), { isIdle: false, reason: 'inputArriving' });
+    assert.deepEqual(getIdleVerdict(idleInput({ isTopicMoving: true })), { isIdle: false, reason: 'topicMove' });
     assert.deepEqual(getIdleVerdict(idleInput({ lastHumanMessageAt: now - quietPeriodMs + 1 })), { isIdle: false, reason: 'recentMessage' });
   });
 
@@ -186,10 +188,15 @@ describe('the idle verdict', () => {
     assert.match(getFunctionBody('getUpdateIdleVerdict'), /isInputArriving: albumCollector\.size > 0 \|\| arrivingInputs\.checkIsAnyExpected\(\),/);
   });
 
-  test('«Update now» skips the quiet rule only: it still waits for work, sign-ins and an album, a file or a voice note on its way', () => {
+  test('the bot counts a topic it is moving to another account, model or backend: the wait it ended is gone, and what carries the work on is not sent yet', () => {
+    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isTopicMoving: topicMoves\.checkIsAnyUnderWay\(\),/);
+  });
+
+  test('«Update now» skips the quiet rule only: it still waits for work, sign-ins, a topic\'s move and an album, a file or a voice note on its way', () => {
     assert.deepEqual(getIdleVerdict(idleInput({ lastHumanMessageAt: now - 1, isUserRequested: true })), { isIdle: true });
     assert.deepEqual(getIdleVerdict(idleInput({ isAnyAgentWorking: true, isUserRequested: true })), { isIdle: false, reason: 'working' });
     assert.deepEqual(getIdleVerdict(idleInput({ isSignInRunning: true, isUserRequested: true })), { isIdle: false, reason: 'signIn' });
     assert.deepEqual(getIdleVerdict(idleInput({ isInputArriving: true, isUserRequested: true })), { isIdle: false, reason: 'inputArriving' });
+    assert.deepEqual(getIdleVerdict(idleInput({ isTopicMoving: true, isUserRequested: true })), { isIdle: false, reason: 'topicMove' });
   });
 });
