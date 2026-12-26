@@ -15,6 +15,8 @@
  *   → a topic on Claude with an OpenCode conversation set aside: OpenCode on «Work» picked → that conversation, on «Work»
  *   → the bot stops during a turn and starts with another account recorded for the topic: the start moves nothing, the turn runs on;
  *     the next message moves the conversation, with what the turn had written
+ *   → the disk is full when the topic's new account is to be saved: the topic goes on there; then the bot is killed and starts with the
+ *     account before: the conversation is whole, in one place, and answers
  *
  * Nothing leaves the machine.
  */
@@ -37,9 +39,10 @@ const signInTopics = [
 const newTopic: MoveTopic = { threadId: 314, folder: 'ocv2-move-new' };
 const claudeTopic: MoveTopic = { threadId: 315, folder: 'ocv2-move-claude' };
 const downTopic: MoveTopic = { threadId: 316, folder: 'ocv2-move-down' };
+const lostTopic: MoveTopic = { threadId: 319, folder: 'ocv2-move-lost' };
 const continueNudge = enDict['apiRetry.continueNudge'];
 const claudeStartTimeoutMs = 60 * 1000;
-const flow = new OpenCodeV2MoveFlow('charness-ocv2move-', [pickTopic, limitTopic, meetTopic, ...signInTopics.map(({ topic }) => topic), newTopic, claudeTopic, downTopic]);
+const flow = new OpenCodeV2MoveFlow('charness-ocv2move-', [pickTopic, limitTopic, meetTopic, ...signInTopics.map(({ topic }) => topic), newTopic, claudeTopic, downTopic, lostTopic]);
 let pickSessionId = '';
 
 describe('OpenCode 2 conversations between accounts end to end: built charness, fake Bot API, a stand-in server per store', () => {
@@ -231,6 +234,23 @@ describe('OpenCode 2 conversations between accounts end to end: built charness, 
     assert.equal(await flow.ask(downTopic, 'DOWN-2 how far are you', 'work'), sessionId);
     assert.equal(flow.countInterrupts(sessionId), interruptsBefore + 1);
     flow.assertLivesIn(sessionId, 'work', ['DOWN-1 a long one"', 'Half of the long one.', 'DOWN-2 how far are you"']);
+  });
+
+  it('the topic\'s new account is never saved (a full disk), then the bot is killed: no turn is lost, and the conversation goes on in one place', async () => {
+    const driver = await flow.openTopic(lostTopic);
+    const sessionId = await flow.ask(lostTopic, 'LOST-1 hello', 'default');
+    const getSavedAgent = () => flow.readState().agents?.[getTopicKey(lostTopic)];
+    await flow.waitFor('the conversation to be saved', () => getSavedAgent()?.opencodeSessionId === sessionId);
+    const crash = flow.failStateSaves();
+    await driver.sendAndAwaitReply('/accounts use Work', 'OpenCode account for this topic: Work');
+    assert.equal(await flow.ask(lostTopic, 'LOST-2 go on', 'work'), sessionId, 'the running bot goes by what it knows');
+    await flow.waitFor('a save to have failed', () => flow.getCharness().output.includes('[state] background flush failed'));
+
+    await crash();
+    assert.deepEqual([getSavedAgent()?.opencodeSessionId, getSavedAgent()?.openCodeProfileId], [sessionId, undefined], 'precondition: the bot started with the account before');
+    flow.assertLivesIn(sessionId, 'work', ['LOST-1 hello"', 'LOST-2 go on"', 'Answer to LOST-2']);
+    assert.equal(await flow.ask(lostTopic, 'LOST-3 still there', 'default'), sessionId);
+    flow.assertLivesIn(sessionId, 'default', ['LOST-1 hello"', 'Answer to LOST-1', 'LOST-2 go on"', 'Answer to LOST-2', 'LOST-3 still there"']);
   });
 });
 

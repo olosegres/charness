@@ -36,6 +36,8 @@ describe('a sign-in on the account\'s own OpenCode 2 server', () => {
   const launchMark = path.join(getTestDataDir(), 'launched');
   let profiles: OpenCodeProfile[] = [];
   let lines: string[] = [];
+  /** The sign-ins the bot was told of, which retries the topics that wait for the account. */
+  let signedIn: string[] = [];
   /** Holds the topic's messages back, as a paced send does. */
   let sending: Promise<void> = Promise.resolve();
   let login: ReturnType<typeof createAgentLogin>;
@@ -48,7 +50,7 @@ describe('a sign-in on the account\'s own OpenCode 2 server', () => {
   }
 
   /** The account's server starts an attempt that stands as `readState` says; returns how often it was asked. */
-  function giveAttempt(profile: OpenCodeProfile, readState: (read: number) => ProviderSignInState): { reads: number; isCancelled: boolean } {
+  function giveAttempt(profile: OpenCodeProfile, readState: (read: number) => ProviderSignInState | Promise<ProviderSignInState>, overrides: Partial<ProviderSignInAttempt> = {}): { reads: number; isCancelled: boolean } {
     const seen = { reads: 0, isCancelled: false };
     const attempt: ProviderSignInAttempt = {
       url: 'https://auth.example.test/authorize',
@@ -63,6 +65,7 @@ describe('a sign-in on the account\'s own OpenCode 2 server', () => {
       cancel: async () => {
         seen.isCancelled = true;
       },
+      ...overrides,
     };
     getOpenCodeProfileAdapter(profile).startProviderSignIn = async () => attempt;
     return seen;
@@ -81,6 +84,7 @@ describe('a sign-in on the account\'s own OpenCode 2 server', () => {
   beforeEach(() => {
     profiles = [];
     lines = [];
+    signedIn = [];
     sending = Promise.resolve();
     login = createAgentLogin({
       replyToThread: async (_key, text) => {
@@ -92,6 +96,9 @@ describe('a sign-in on the account\'s own OpenCode 2 server', () => {
       clearAuthNotice: () => {},
       execFileAsync: async () => ({ stdout: '' }),
       getTopicLabel: () => null,
+      onOpenCodeAccountSignedIn: async ({ provider, account }) => {
+        signedIn.push(`${provider} ${account}`);
+      },
     });
   });
 
@@ -129,6 +136,37 @@ describe('a sign-in on the account\'s own OpenCode 2 server', () => {
     await start(profile);
     await waitUntil(() => lines.length === 3, 'the sign-in to end');
     assert.match(lines[2], /^✅/);
+    assert.deepEqual(signedIn, ['openai work']);
+  });
+
+  test('a sign-in found complete by two reads at once is told of once', async () => {
+    const profile = createAccount('pasted', 'Pasted');
+    let answer = (_state: ProviderSignInState) => {};
+    const answered = new Promise<ProviderSignInState>((resolve) => {
+      answer = resolve;
+    });
+    // The look every few seconds is under way when the code is refused, which looks again: the server had taken it already.
+    const seen = giveAttempt(profile, () => answered, { deviceCode: null, isCodePasted: true, submitCode: async () => Promise.reject(new Error('used already')) });
+    await start(profile);
+    await waitUntil(() => seen.reads === 1, 'the first look');
+    const submitted = login.submitOpenCodeOAuthReply(key, 'abcdef0123456789abcdef', 5);
+    await waitUntil(() => seen.reads === 2, 'the second look');
+    answer({ status: 'complete' });
+    assert.equal(await submitted, true);
+    await sleep(100);
+    assert.deepEqual(signedIn, ['openai pasted']);
+    assert.equal(lines.filter((line) => line.startsWith('✅')).length, 1);
+  });
+
+  test('one that failed, and one cancelled in the topic, are not told of as sign-ins', async () => {
+    giveAttempt(createAccount('failed', 'Failed'), () => ({ status: 'failed', reason: 'refused' }));
+    await start(profiles[0]);
+    await waitUntil(() => lines.some((line) => line.includes('refused')), 'the failure');
+    const cancelled = giveAttempt(createAccount('cancelled', 'Cancelled'), () => ({ status: 'pending' }));
+    await start(profiles[1]);
+    login.cancelPendingLogin(key);
+    await waitUntil(() => cancelled.isCancelled, 'the cancel');
+    assert.deepEqual(signedIn, []);
   });
 
   test('a server that stays away ends it, with the reason', async () => {

@@ -28,6 +28,8 @@ import { defaultOpenCodeV2StoreName, getOpenCodeV2Store } from '../../openCodeV2
 import { compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../../opencodePlugin/compactionGuidance';
 import { skillsRestoreHeader } from '../../opencodePlugin/skillsRestoreText';
 import type { SessionKey } from '../../sessionKey';
+import type { AgentApiErrorClass } from '../../types';
+import { clearModelPref } from '../../utils/openCodePrefs';
 import { createOpenCodeProfile, getOpenCodeProfile } from '../../utils/openCodeProfiles';
 import { getTestDataDir } from '../testOwnedDirectory';
 import { resolveOpenCodeV2Binary } from './binary';
@@ -44,6 +46,12 @@ const variantHeader = 'x-test-variant';
 const skillName = 'alpha';
 const skillBody = Array.from({ length: 40 }, (_, index) => `ALPHA rule ${index}: keep to it.`).join('\n');
 const storeNames = [defaultOpenCodeV2StoreName, 'work', 'second'];
+/** An account for the same provider that nobody is signed in to. */
+const signedOutStoreName = 'signed-out';
+const otherProviderId = 'anthropic';
+const otherModelId = 'claude-made-up';
+/** The bot's own environment has it, as an operator may. */
+const otherProviderKey = 'sk-made-up-key-of-the-environment';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const getVariant = (id: string) => ({ id, headers: { [variantHeader]: id } });
@@ -68,6 +76,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
   let respond: ScriptedModelOptions['respond'];
   const adapters = new Map<string, OpenCodeV2Adapter>();
   const outputs: Array<{ thread: string; text: string }> = [];
+  const failures: Array<{ thread: string; error: AgentApiErrorClass }> = [];
   const usedKeys = new Set<SessionKey>();
 
   const getAdapter = (storeName: string): OpenCodeV2Adapter => {
@@ -154,17 +163,22 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
             settings: { baseURL: model.baseUrl },
             models: { [modelId]: { name: 'Main', limit: { context: 200_000, output: 32_000 }, variants: [getVariant('low'), getVariant('high')] } },
           },
+          [otherProviderId]: {
+            package: '@ai-sdk/openai',
+            settings: { baseURL: model.baseUrl },
+            models: { [otherModelId]: { name: 'Other', limit: { context: 200_000, output: 32_000 } } },
+          },
         },
       },
     });
-    const environment = { PATH: process.env.PATH, HOME: home };
+    const environment = { PATH: process.env.PATH, HOME: home, ANTHROPIC_API_KEY: otherProviderKey };
     const conversations = new OpenCodeV2Conversations({
       dataDirectory,
-      listStores: () => ({ storeNames, isComplete: true }),
+      listStores: () => ({ storeNames: [...storeNames, signedOutStoreName], isComplete: true }),
       getHome: getAdapter,
       promptStore: new OpenCodeV2PromptStore(dataDirectory),
     });
-    for (const storeName of storeNames) {
+    for (const storeName of [...storeNames, signedOutStoreName]) {
       if (storeName !== defaultOpenCodeV2StoreName) createOpenCodeProfile(dataDirectory, storeName, storeName, providerId);
       const adapter = new OpenCodeV2Adapter({
         profile: storeName === defaultOpenCodeV2StoreName ? undefined : getOpenCodeProfile(dataDirectory, storeName),
@@ -173,6 +187,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
         createServer: (options) => createOpenCodeV2Server({ ...options, env: environment }),
       });
       adapter.on('output', (key: SessionKey, text: string) => outputs.push({ thread: key.thread ?? '', text }));
+      adapter.on('apiError', (key: SessionKey, error: AgentApiErrorClass) => failures.push({ thread: key.thread ?? '', error }));
       adapters.set(storeName, adapter);
     }
     await Promise.all(storeNames.map(async (storeName) => {
@@ -191,7 +206,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
       for (const key of usedKeys) await adapter.stopSessionAndWait(key);
       await adapter.stopProfileServer();
     }
-    for (const storeName of storeNames) {
+    for (const storeName of [...storeNames, signedOutStoreName]) {
       await killUntilGone(() => listProcessesWithEnvironmentEntry(`XDG_DATA_HOME=${getOpenCodeV2Store(getTestDataDir(), storeName).data}`), 5_000);
     }
     await model?.close();
@@ -356,6 +371,62 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     await waitUntil(() => outputs.some((output) => output.text.includes('ANSWER-TO-THE-RESULT')), 'the report is read');
     assert.equal(fs.existsSync(endFile), true);
     await waitUntil(() => !getAdapter('work').checkIsWorking(key), 'then it is no work any more');
+  });
+
+  test('what the conversation may do is as strict on the new account as on the old one', async () => {
+    const key = createKey('22');
+    const sessionId = await start('work', key);
+    const client = await getAdapter('work').connectClient();
+    const permissions = [{ action: 'shell', resource: '*', effect: 'deny' }];
+    await client.request('PATCH', `/api/session/${sessionId}`, { body: { permissions }, isUnwrapped: true });
+    const before = await exportFrom('work', sessionId);
+    assert.deepEqual(Reflect.get(before.info, 'permissions'), permissions, 'precondition');
+
+    await move(key, sessionId, 'work', 'second');
+    const moved = await exportFrom('second', sessionId);
+    assert.deepEqual(Reflect.get(moved.info, 'permissions'), permissions);
+    const mark = path.join(root, 'must-not-be-made');
+    const next = await ask('second', key, 'ALLOWED-1 make it', { kind: 'text', text: 'ANSWER-ALLOWED-1' });
+    assert.ok(!(next.body.tools ?? []).some((tool) => Reflect.get(Object(tool), 'name') === 'shell'), 'the denied tool is not offered');
+    await ask('second', key, 'ALLOWED-2 all the same', { kind: 'toolCall', name: 'shell', input: { command: `touch ${mark}`, description: 'make it' } }, { kind: 'text', text: 'ANSWER-ALLOWED-2' });
+    assert.equal(fs.existsSync(mark), false, 'nor does it run');
+  });
+
+  test('from another provider, whose key the bot has in its environment, to a signed-out account: that key pays nothing any more', async () => {
+    const key = createKey('23');
+    usedKeys.add(key);
+    const from = getAdapter('work');
+    assert.equal(await from.setModel(key, `${otherProviderId}/${otherModelId}`), null);
+    await from.startSession(key, project);
+    const sessionId = from.getOpenCodeSessionId(key);
+    assert.ok(sessionId);
+    const askedWith = (request: CapturedModelRequest) => [request.headers.authorization, request.body.model];
+    model.enqueue({ kind: 'text', text: 'ANSWER-PAYER-1' });
+    from.sendInput(key, 'PAYER-1 hello');
+    await waitUntil(() => outputs.some((output) => output.text.includes('ANSWER-PAYER-1')) && !from.checkIsBusy(key), 'the other provider answers');
+    const paidBefore = getPrimaryRequests().at(-1);
+    assert.ok(paidBefore);
+    assert.deepEqual(askedWith(paidBefore), [`Bearer ${otherProviderKey}`, otherModelId], 'precondition: the key is there and pays');
+
+    // What the bot does with a pick of another provider when a person taps the account.
+    clearModelPref(key);
+    const asked = model.requests.length;
+    const to = getAdapter(signedOutStoreName);
+    await move(key, sessionId, 'work', signedOutStoreName);
+    to.sendInput(key, 'PAYER-2 go on');
+    await waitUntil(() => failures.some(({ thread }) => thread === key.thread) || model.requests.length > asked, 'the message is dealt with');
+    const compaction = await to.compactContext(key);
+    await sleep(1_000);
+    assert.deepEqual(model.requests.slice(asked).map(askedWith), [], 'nothing is asked');
+    assert.deepEqual([failures.filter(({ thread }) => thread === key.thread).map(({ error }) => error), compaction.ok], [[{ kind: 'auth', signedOutProvider: providerId }], false]);
+
+    assert.deepEqual(await to.connectProvider(key, providerId, getAccountKey(signedOutStoreName)), { kind: 'connected' });
+    respond = (request) => (request.kind === 'primary' ? { kind: 'text', text: 'ANSWER-PAYER-3' } : undefined);
+    to.sendInput(key, 'PAYER-3 after the sign-in');
+    await waitUntil(() => outputs.some((output) => output.text.includes('ANSWER-PAYER-3')) && !to.checkIsBusy(key), 'the account answers');
+    const paidAfter = getPrimaryRequests().slice(-1);
+    assert.deepEqual(new Set(model.requests.slice(asked).map((request) => request.headers.authorization)), new Set([`Bearer ${getAccountKey(signedOutStoreName)}`]));
+    for (const text of ['PAYER-1 hello', 'PAYER-2 go on', 'PAYER-3 after']) assert.ok(getInput(paidAfter[0]).includes(text), text);
   });
 
   // A move does without this read as long as every server runs, so nothing else here fails when a new version names its table otherwise.

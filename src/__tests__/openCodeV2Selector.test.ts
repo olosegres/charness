@@ -14,7 +14,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { openCodeAdapterName } from '../adapters/adapterNames';
 import { AgentBackendNoticeError } from '../adapters/backendUnavailableError';
-import { getAdapter, getOpenCodeProfileAdapter, registerTopicFolderReader, setThreadAdapter } from '../adapters/createAdapter';
+import { getAdapter, getOpenCodeProfileAdapter, registerTopicFolderReader, removeOpenCodeAccount, setThreadAdapter } from '../adapters/createAdapter';
 import { createDisplayModes } from '../connectors/telegram/commands/displayModes';
 import { createModelProviders } from '../connectors/telegram/commands/modelProviders';
 import { t } from '../i18n';
@@ -23,6 +23,8 @@ import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { readOpenCodeV2Activation } from '../openCodeV2/selectOpenCodeVersion';
 import { modelPickerBackCallback } from '../utils/modelPickerPlan';
 import { recentModelsOpenCallback } from '../utils/modelRecentPlan';
+import { createOpenCodeProfile } from '../utils/openCodeProfiles';
+import type { ProviderConnectResult } from '../utils/providerConnectPlan';
 import { createCommandHarness, type CommandHarness } from './commandModuleHarness';
 import { projectRoot, readProjectCompilerOptions, walkImportGraph } from './importGraphKit';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
@@ -82,7 +84,9 @@ describe('an instance moved to OpenCode 2', () => {
   let fake: FakeOpenCodeV2Server;
   let harness: CommandHarness;
   let folder = '';
+  let modelProviders: ReturnType<typeof createModelProviders>;
   const awaitingModelSelection = new Set<string>();
+  const signedIn: string[] = [];
 
   before(async () => {
     folder = fs.mkdtempSync(path.join(root, 'project-'));
@@ -93,9 +97,9 @@ describe('an instance moved to OpenCode 2', () => {
     harness = await createCommandHarness();
     registerTopicFolderReader(() => folder);
     setThreadAdapter(harness.key, openCodeAdapterName);
-    const modelProviders = createModelProviders({
+    modelProviders = createModelProviders({
       ...harness.core,
-      keepOpenCodeChoice: async () => {}, followGeneralOpenCode: async () => {}, forgetOpenCodeStoreLogin: async () => {}, adoptInheritedOpenCode: async () => {}, getTopicOpenCodeLoginId: () => undefined, moveOpenCodeAccount: async () => ({ status: 'refused', text: '' }), runPersonPick: (_key, pick) => pick(), runModelPick: (_key, pick) => pick(), noteClaudeModelForAll: () => {}, onOpenCodeAccountSignedIn: async () => {}, checkHasOpenCodeAccount: async () => false, getTopicWorkDir: () => folder,
+      keepOpenCodeChoice: async () => {}, followGeneralOpenCode: async () => {}, forgetOpenCodeStoreLogin: async () => {}, adoptInheritedOpenCode: async () => {}, getTopicOpenCodeLoginId: () => undefined, moveOpenCodeAccount: async () => ({ status: 'refused', text: '' }), runPersonPick: (_key, pick) => pick(), runModelPick: (_key, pick) => pick(), noteClaudeModelForAll: () => {}, onOpenCodeAccountSignedIn: async ({ provider, account }) => void signedIn.push(`${provider} ${account ?? 'store'}`), checkHasOpenCodeAccount: async () => false, getTopicWorkDir: () => folder,
       awaitingModelSelection,
       awaitingSessionSelection: new Set(),
       awaitingFolderName: new Set(),
@@ -130,6 +134,31 @@ describe('an instance moved to OpenCode 2', () => {
       assert.equal(error.notice, 'OpenCode: the account «Second» needs the bot\'s own OpenCode 2 server, and this instance uses an external one');
       return true;
     });
+  });
+
+  test('a key saved for the store or for a named account is told of as one sign-in; one the server refuses is not', async () => {
+    const profile = createOpenCodeProfile(getTestDataDir(), 'keyed', 'Keyed', 'openai');
+    assert.ok(profile);
+    const adapters = [getAdapter(openCodeAdapterName), getOpenCodeProfileAdapter(profile)];
+    const connects = adapters.map((adapter) => adapter.connectProvider);
+    const answerWith = (result: ProviderConnectResult) => {
+      for (const adapter of adapters) adapter.connectProvider = async () => result;
+    };
+    try {
+      answerWith({ kind: 'connected' });
+      await modelProviders.handleProviderConnectKey(harness.key, 'openai', 'sk-made-up-0123456789', null);
+      await modelProviders.handleProviderConnectKey(harness.key, 'openai', 'sk-made-up-0123456789', null, profile);
+      assert.deepEqual(signedIn, ['openai store', 'openai keyed']);
+      answerWith({ kind: 'failed', reason: 'refused' });
+      await modelProviders.handleProviderConnectKey(harness.key, 'openai', 'sk-made-up-0123456789', null);
+      await modelProviders.handleProviderConnectKey(harness.key, 'openai', 'sk-made-up-0123456789', null, profile);
+      assert.equal(signedIn.length, 2);
+    } finally {
+      adapters.forEach((adapter, index) => {
+        adapter.connectProvider = connects[index];
+      });
+      await removeOpenCodeAccount(profile);
+    }
   });
 
   test('/model lists the models of the topic\'s folder', async () => {

@@ -8,10 +8,11 @@
  */
 
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
 import { getOpenCodeV2StoreDataHome } from '../../openCodeV2/storePaths';
 import { createOpenCodeProfile } from '../../utils/openCodeProfiles';
 import type { FallbackChainEntry } from '../../utils/fallbackChain';
-import { openLimitsBoard, readPersistedState, restartCharnessWithState, type PersistedState } from '../e2e/fallbackFlowKit';
+import { getStatePath, openLimitsBoard, readPersistedState, restartCharnessWithState, startCharnessOnInstance, type PersistedState } from '../e2e/fallbackFlowKit';
 import type { FakeTelegramMessage } from '../telegramE2e/fakeTelegram';
 import type { TopicDriver } from '../telegramE2e/topicDriver';
 import type { FakeOpenCodeV2Model, FakeOpenCodeV2Request, FakeOpenCodeV2StoreData } from './fakeOpenCodeV2Server';
@@ -162,6 +163,23 @@ export class OpenCodeV2MoveFlow extends OpenCodeV2Flow {
 
   async restart(edit: (state: PersistedState) => void = () => undefined): Promise<void> {
     this.setCharness(await restartCharnessWithState(this.getLayout(), this.fakeTelegram, this.getCharness(), edit));
+  }
+
+  /**
+   * From here no save of the bot's state succeeds, as on a full disk (a folder is in the file's place). Resolves the crash: the bot is killed
+   * and started again on the state saved last.
+   */
+  failStateSaves(): () => Promise<void> {
+    const statePath = getStatePath(this.getLayout());
+    const savedLastPath = `${statePath}.saved-last`;
+    fs.renameSync(statePath, savedLastPath);
+    fs.mkdirSync(statePath);
+    return async () => {
+      await this.getCharness().kill();
+      fs.rmdirSync(statePath);
+      fs.renameSync(savedLastPath, statePath);
+      this.setCharness(await startCharnessOnInstance(this.getLayout(), this.fakeTelegram));
+    };
   }
 
   /** On `/limits` of a topic or of General: the account of row `row`, then `modelLabel`. Resolves the board. */
