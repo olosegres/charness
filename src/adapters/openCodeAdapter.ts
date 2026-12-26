@@ -2042,8 +2042,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * Reuses the normal restart + active-session restoration path.
    */
   async reloadProviderAuth(): Promise<boolean> {
-    // A new sign-in may offer other models: the login's list is read again.
-    if (this.profile) forgetModelList(this.profile.id);
+    // A new sign-in may offer other models: the login's list is read again, OpenCode's own login's too.
+    forgetModelList(this.profile?.id ?? storeModelsCacheKey);
     if (this.profileServer && !this.profileServer.checkIsRunning()) return true;
     return this.restartServer(true);
   }

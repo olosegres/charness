@@ -58,10 +58,12 @@ describe('the age of an OpenCode login\'s model list', { skip: isWindows ? 'the 
       assert.deepEqual(answers, [['openai/gpt-a'], ['openai/gpt-a'], ['openai/gpt-a']]);
       assert.equal(fs.readFileSync(startsFile, 'utf8'), 'started\n');
 
+      // The sign-in is on disk; the server restart it asks for is not this test's.
+      adapter['restartServer'] = async () => true;
       const before = adapter.getAvailableModels(undefined, { maxAgeMs: 0 });
       await new Promise((resolve) => setTimeout(resolve, 150));
-      resetOpenCodeProviderCaches();
       setCli('echo openai/gpt-b');
+      assert.equal(await adapter.reloadProviderAuth(), true);
       assert.deepEqual(await adapter.getAvailableModels(undefined, { maxAgeMs: 0 }), ['openai/gpt-b']);
       await before;
       assert.deepEqual(await adapter.getAvailableModels(), ['openai/gpt-b'], 'nor is it remembered');

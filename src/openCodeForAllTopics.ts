@@ -79,6 +79,8 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
   const { state } = ports;
   /** The topics a person is picking an account, a model or an effort in right now, with how many such picks. */
   const personPicks = new Map<string, number>();
+  /** How often General's account was signed in: a refusal asked for before the last sign-in says nothing about the account now. */
+  let generalSignInCount = 0;
 
   function checkHasRecord(key: SessionKey): boolean {
     return state.getAgent(key)?.openCodeProfileId !== undefined || ports.loadRecordedModel(key) !== null;
@@ -158,10 +160,18 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
     }
   }
 
-  /** The limit move of a waiting topic; one that `choice` cannot take keeps waiting where it is and is told why. */
+  /**
+   * The limit move of a waiting topic; one that `choice` cannot take keeps waiting where it is and is told why. A refusal that a new
+   * pick in General or a sign-in has overtaken is not one: the pick owes the topic its move itself, after the sign-in it is owed again.
+   */
   async function moveWaitingTopic(key: SessionKey, choice: OpenCodeChoice): Promise<void> {
+    const signInCount = generalSignInCount;
     const move = await ports.moveWaiting(key, choice);
-    if (move.status === 'moved') return;
+    if (move.status === 'moved' || !checkIsSameChoice(state.getTopicDefaults().openCode, choice)) return;
+    if (signInCount !== generalSignInCount) {
+      state.addOpenCodeOwed(key);
+      return;
+    }
     state.addOpenCodeRefused(key);
     if (move.reason !== null) await ports.tellNotMoved(key, choice, move.reason);
   }
@@ -195,13 +205,16 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
   /**
    * @description The owed move of a topic, made quietly. The topic stays owed until the move is made or refused: a message that comes
    * meanwhile waits behind it, and one whose agent works again is moved after that turn. A topic that cannot move is told once and tried
-   * again only after a sign-in ({@link retryAfterSignIn}). When General changes during the move, the topic goes on to the last pick.
+   * again only after a sign-in ({@link retryAfterSignIn}), at once when that sign-in ended during the move. When General changes during
+   * the move, the topic goes on to the last pick.
    */
   async function moveOwedTopic(key: SessionKey): Promise<void> {
     for (let choice = state.getTopicDefaults().openCode; choice !== undefined && checkIsMoveDue(key); choice = state.getTopicDefaults().openCode) {
+      const signInCount = generalSignInCount;
       const move = await ports.moveSession(key, choice);
       if (move.status === 'busy') return;
       if (!checkIsSameChoice(state.getTopicDefaults().openCode, choice)) continue;
+      if (move.status === 'refused' && signInCount !== generalSignInCount) continue;
       state.deleteOpenCodeOwed(key);
       if (move.status === 'refused') {
         state.addOpenCodeRefused(key);
@@ -212,15 +225,18 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
 
   /**
    * @description An OpenCode account was signed in through the bot (`accountId` absent: OpenCode's own login of `providerId`). When it
-   * is General's, the topics it could not take are owed again and go there with their next message.
+   * is General's, the topics it could not take are owed again and go there with their next message. All are owed before anything takes
+   * time, so a stop of the bot loses none. A topic with a choice of its own is none of them: an older version leaves its mark there.
    */
   async function retryAfterSignIn(providerId: string, accountId: string | undefined): Promise<void> {
     const choice = state.getTopicDefaults().openCode;
     if (choice === undefined || choice.account !== accountId) return;
     const choiceProviderId = choice.model === undefined ? undefined : parseOpenCodeModelLabel(choice.model)?.providerId;
     if (accountId === undefined && choiceProviderId !== undefined && choiceProviderId !== providerId) return;
-    for (const key of state.takeOpenCodeRefused()) {
-      state.addOpenCodeOwed(key);
+    generalSignInCount += 1;
+    const refused = state.takeOpenCodeRefused().filter((key) => state.getTopicChoices(key).openCode === undefined);
+    for (const key of refused) state.addOpenCodeOwed(key);
+    for (const key of refused) {
       if (!ports.checkHasOpenCodeConversation(key)) await releaseOwedTopic(key);
     }
   }
