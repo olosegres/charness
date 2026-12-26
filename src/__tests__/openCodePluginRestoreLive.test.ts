@@ -261,7 +261,8 @@ describe('the skills restored after a compaction', { skip: binary.skipReason, ti
     assert.deepEqual((await rpc('takeSkillsGivenTwiceNote', { sessionID: sessionId })).output, { note: null });
   });
 
-  test('every model call of these tests was one a test expected', () => {
+  test('every model call of these tests was one a test expected, and none is missing', () => {
     assert.deepEqual(model.unscripted, []);
+    assert.equal(model.pending(), 0, 'and no answer was left over: from the first one on, each would have gone to the wrong question');
   });
 });

@@ -40,7 +40,8 @@ No second harness: a piece of work that needs more extends this one.
   test's `config` / `plugins` / `environment`. `request`, `events`, `model`, `changePlugins` (a reload of every folder), `restart` (same store and port), `kill` (a crash), `stop` (process
   group, then every process carrying the store's `XDG_DATA_HOME`, e.g. the PTY daemon; the store is deleted).
 - `charnessPlugin.ts`, `pluginSessions.ts` — the Charness plugin in a live test: a folder installed as the bot installs its
-  copy (broken and changed builds too), its RPC, and the usual session steps.
+  copy (broken and changed builds too), its RPC, and the usual session steps. `say` ends with the execution that took its own prompt
+  in: a compaction ends an execution too, a moment after `session.compaction.ended`, and that end is not the prompt's.
 - `summaryProvider.ts` — a second provider of the scripted model (`openai`, with a `gpt-luna` model) for the summarizer.
 - `slowMcpServer.js` — an MCP server whose call takes as long as asked.
 - `elicitingMcpServer.js` — an MCP server whose tool asks the user for input (the form its argument picks) and answers with what
@@ -52,7 +53,8 @@ No second harness: a piece of work that needs more extends this one.
   `FAKE_TOKEN_URL`: a test plants an expired sign-in (`POST /api/credential`) and has its renewal answered or refused.
 - `harnessLive.test.ts` — the harness's own proof: pin, text turn, tool turn, retried provider error, interrupt, restart, compaction,
   no call to a remote model, no process left, a `claude-agent` turn on the stand-in.
-- `serverLifecycle.test.ts`, `eventStream.test.ts` — failed starts, killed runs, broken connections, on stand-in binaries and
+- `serverLifecycle.test.ts`, `eventStream.test.ts`, `pluginSessions.test.ts` — failed starts, killed runs, broken connections, whose
+  turn has ended, on stand-in binaries and
   servers (`fakeServeBinary.ts`, `startedServerOwner.ts`); part of `test:unit`, no pinned binary needed.
 
 ## Rules

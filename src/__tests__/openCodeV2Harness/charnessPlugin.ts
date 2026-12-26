@@ -56,7 +56,7 @@ export interface RpcAnswer<T> {
 }
 
 /** @description Call one method of the plugin at a folder of the server. */
-export async function callCharnessRpc<T>(server: OpenCodeV2Server, directory: string, method: string, input: object = {}): Promise<RpcAnswer<T>> {
+export async function callCharnessRpc<T>(server: Pick<OpenCodeV2Server, 'request'>, directory: string, method: string, input: object = {}): Promise<RpcAnswer<T>> {
   const response = await server.request<{ output?: T }>('POST', `/api/rpc/${charnessRpcId}/${method}?${getLocationQuery(directory)}`, { input });
   return { output: response.status === 200 ? response.json?.output : undefined, response };
 }

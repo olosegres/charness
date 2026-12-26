@@ -10,6 +10,9 @@ import { callCharnessRpc } from './charnessPlugin';
 import { getEventSessionId, type OpenCodeV2Event } from './eventStream';
 import type { OpenCodeV2Server } from './server';
 
+/** What of the server the helpers use. */
+export type PluginSessionsServer = Pick<OpenCodeV2Server, 'events' | 'projects' | 'request'>;
+
 const turnTimeoutMs = 120_000;
 
 let lastIdNumber = 0;
@@ -21,7 +24,7 @@ export function createAscendingId(): string {
   return `msg_${stamp}${'TestIdSuffix'.padEnd(14, 'x')}`;
 }
 
-export function createPluginSessions(getServer: () => OpenCodeV2Server) {
+export function createPluginSessions(getServer: () => PluginSessionsServer) {
   const createSession = async (body: object = {}): Promise<string> => {
     const server = getServer();
     const created = await server.request<{ data: { id: string } }>('POST', '/api/session', { location: { directory: server.projects[0] }, ...body });
@@ -34,16 +37,26 @@ export function createPluginSessions(getServer: () => OpenCodeV2Server) {
     { fromIndex, timeoutMs: turnTimeoutMs, label: type.source },
   );
 
-  const post = async (sessionId: string, text: string, extra: object = {}) => {
-    const posted = await getServer().request('POST', `/api/session/${sessionId}/prompt`, { text, ...extra });
+  /** Answers the id the server admitted the prompt under. */
+  const post = async (sessionId: string, text: string, extra: object = {}): Promise<string> => {
+    const posted = await getServer().request<{ data: { id: string } }>('POST', `/api/session/${sessionId}/prompt`, { text, ...extra });
     assert.equal(posted.status, 200, posted.text);
+    return posted.json?.data.id ?? '';
   };
 
-  /** A prompt and the end of its turn. */
+  /**
+   * A prompt and the end of ITS turn: the first end of an execution after the prompt was delivered. An end that comes before it is
+   * another execution's — a compaction has one too, a moment after `session.compaction.ended`.
+   */
   const say = async (sessionId: string, text: string, extra: object = {}) => {
-    const from = getServer().events.events.length;
-    await post(sessionId, text, extra);
-    await waitForSessionEvent(sessionId, /^session\.execution\.(succeeded|failed)$/, from);
+    const { events } = getServer();
+    const fromIndex = events.events.length;
+    const promptId = await post(sessionId, text, extra);
+    const delivered = await events.waitFor(
+      (event) => event.type === 'session.inbox.delivered' && event.data.inboxID === promptId,
+      { fromIndex, timeoutMs: turnTimeoutMs, label: `the delivery of ${promptId}` },
+    );
+    await waitForSessionEvent(sessionId, /^session\.execution\.(succeeded|failed)$/, events.events.indexOf(delivered) + 1);
   };
 
   const rpc = <T>(method: string, input: object, directory = getServer().projects[0]) => callCharnessRpc<T>(getServer(), directory, method, input);
