@@ -194,7 +194,7 @@ describe('a worker an agent starts itself: what it leaves out and the settings i
 
   it('a main account that settings files sign in stays on that sign-in', () => {
     assert.deepEqual(createHome({ apiKeyHelper: 'echo made-up' }).launch(null, accountDir), { unsetEnv: ['CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY'], settings: null });
-    assert.deepEqual(createHome({ env: { ANTHROPIC_BASE_URL: foreignAddress, ANTHROPIC_AUTH_TOKEN: 'made-up' } }).launch(null, accountDir), { unsetEnv: ['CLAUDE_CONFIG_DIR'], settings: null });
+    assert.deepEqual(createHome({ env: { ANTHROPIC_BASE_URL: foreignAddress, ANTHROPIC_AUTH_TOKEN: 'made-up' } }).launch(null, accountDir), { unsetEnv: ['CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY'], settings: null });
   });
 
   it('from an agent on the main account to the main one: as the machine is set up; to an added account: its settings, whoever asks', () => {
@@ -212,6 +212,16 @@ describe('a worker an agent starts itself: what it leaves out and the settings i
     assert.deepEqual(inEnvironment('sk-ant-made-up').unsetEnv, ['ANTHROPIC_API_KEY']);
     assert.deepEqual(createHome({}).launch(null, null, { ANTHROPIC_API_KEY: 'made-up' }).unsetEnv, ['ANTHROPIC_API_KEY']);
     assert.deepEqual(inSettings(accountDir, null, { ANTHROPIC_API_KEY: 'made-up' }).unsetEnv, ['ANTHROPIC_API_KEY'], 'an added account pays with its own sign-in alone');
+  });
+
+  it('beside a gateway, with no key in sight: the key is named all the same, for the agent may hold one of Anthropic\'s own that the bot does not see', () => {
+    const inSettings = createHome({ env: { ANTHROPIC_BASE_URL: foreignAddress } }).launch;
+    const inEnvironment = createHome({}).launch;
+    for (const key of [undefined, '', '  ']) {
+      const seen: Record<string, string> = key === undefined ? {} : { ANTHROPIC_API_KEY: key };
+      assert.deepEqual(inSettings(null, null, seen).unsetEnv, ['ANTHROPIC_API_KEY'], JSON.stringify(key));
+      assert.deepEqual(inEnvironment(null, null, { ANTHROPIC_BASE_URL: foreignAddress, ...seen }).unsetEnv, ['ANTHROPIC_API_KEY'], JSON.stringify(key));
+    }
   });
 
   it('the main account is out of reach of an agent on an added one when it holds no sign-in of its own and no settings file gives it one', { skip: process.platform === 'darwin' }, () => {

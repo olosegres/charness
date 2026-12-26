@@ -134,12 +134,13 @@ export function checkIsForeignClaudeAddress(address: string | null | undefined):
 }
 
 /**
- * @description Whether the main account starts without the metered key of `environment`: a key of Anthropic's own, or no foreign address the
- * key could belong to. `settingsAddress` is the `ANTHROPIC_BASE_URL` of Claude Code's settings files (`null`: none sets it), which
+ * @description Whether the main account starts without the metered key of `environment`: a key of Anthropic's own, no key in sight (the agent
+ * that starts a worker may hold one the bot does not see), or no foreign address the key could belong to. `settingsAddress` is the `ANTHROPIC_BASE_URL` of Claude Code's settings files (`null`: none sets it), which
  * outranks the environment's.
  */
 export function checkIsMeteredKeyLeftOut(environment: ClaudeSettingValues, settingsAddress: string | null): boolean {
-  if ((environment[meteredKeyVariableName] ?? '').startsWith(ownKeyPrefix)) return true;
+  const key = (environment[meteredKeyVariableName] ?? '').trim();
+  if (key === '' || key.startsWith(ownKeyPrefix)) return true;
   return !checkIsForeignClaudeAddress(settingsAddress ?? environment[claudeBaseUrlVariableName]);
 }
 
