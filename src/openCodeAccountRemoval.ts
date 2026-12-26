@@ -7,7 +7,8 @@
  *   2  every conversation of its store is brought over, those no topic holds too
  *   3  nothing names the account any more, in one saved step; each topic is on the setting left for it (its own choice, General's), else
  *      on the default login
- *   4  the waiting starts go on, and so do the topics whose work was cut or waited for a usage limit; the store, its logins and its
+ *   4  the waiting starts go on, and so do the topics whose work was cut or waited for a usage limit; one elsewhere whose wait would have
+ *      ended on the account waits for its own; the store, its logins and its
  *      server are deleted
  *
  * Up to the save of 3 a failure removes nothing: the topics go on on the account, and what was brought over comes back with their next
@@ -49,6 +50,10 @@ export interface OpenCodeAccountRemovalPorts {
   /** Whether a stop now cuts something: a turn, work of its own, a message kept for the sign-in. */
   checkIsCutByStop: (key: SessionKey, profile: OpenCodeProfile) => boolean;
   checkIsWaitingForLimit: (key: SessionKey) => boolean;
+  /** The topics whose wait for a usage limit ends with a move onto the account. */
+  listWaitsAimedAt: (accountId: string) => SessionKey[];
+  /** Let the topic's wait end on the account it is on, and say so. */
+  waitForOwnReset: (key: SessionKey) => Promise<void>;
   /** Stop what the topic runs on the account; the conversation, what waits in it and an armed retry stay. */
   stopForMove: (key: SessionKey, profile: OpenCodeProfile) => Promise<void>;
   loadRecordedModel: (key: SessionKey) => string | null;
@@ -201,7 +206,14 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
       }
       letTopicsGoOn();
       const cutKeys = new Set(cut.map(keyToString));
+      const topicKeys = new Set(topics.map(keyToString));
+      const aimedElsewhere = ports.listWaitsAimedAt(profile.id).filter((key) => !topicKeys.has(keyToString(key)));
       carryWorkOn([...cut, ...topics.filter((key) => !cutKeys.has(keyToString(key)) && ports.checkIsWaitingForLimit(key))]);
+      for (const key of aimedElsewhere) {
+        ports.waitForOwnReset(key).catch((error: unknown) => {
+          console.error(`[accounts] ${keyToString(key)}: the new end of its wait was not told:`, error instanceof Error ? error.message : error);
+        });
+      }
       await ports.deleteAccount(profile);
       ports.state.deleteOpenCodeAccountUsage(profile.id);
       return { kind: 'removed', movedTo: [...counts].map(([destination, count]) => ({ name: destination, count })), stayed: 0 };

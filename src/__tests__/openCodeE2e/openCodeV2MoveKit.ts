@@ -149,10 +149,10 @@ export class OpenCodeV2MoveFlow extends OpenCodeV2Flow {
     return driver;
   }
 
-  /** The running turn's quota turns out to be used up, and the bot stops the server's own retry. */
-  async useUpQuota(sessionId: string): Promise<void> {
+  /** The running turn's quota turns out to be used up for `resetMs`, and the bot stops the server's own retry. */
+  async useUpQuota(sessionId: string, resetMs = quotaResetMs): Promise<void> {
     const interruptsBefore = this.countInterrupts(sessionId);
-    this.scheduleRetry(sessionId, usedUpQuota, quotaResetMs);
+    this.scheduleRetry(sessionId, usedUpQuota, resetMs);
     await this.waitFor('the server\'s retry to be stopped', () => this.countInterrupts(sessionId) > interruptsBefore);
     this.announceTurnEnd(sessionId, 'interrupted');
   }

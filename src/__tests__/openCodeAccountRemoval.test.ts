@@ -18,6 +18,7 @@ import { createOpenCodeForAllTopics } from '../openCodeForAllTopics';
 import { OpenCodeV2ConversationStuckError, OpenCodeV2StoreUnreadError } from '../openCodeV2/moveConversation';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { StateStore } from '../state';
+import { checkIsOpenCodeAccountMissingFromChain, type FallbackChainEntry } from '../utils/fallbackChain';
 import type { OpenCodeProfile } from '../utils/openCodeProfiles';
 import { removeStoreFolder } from './stateStoreTestKit';
 
@@ -38,6 +39,8 @@ describe('removing an OpenCode 2 account', () => {
   let cut: Set<string>;
   let limited: Set<string>;
   let awake: SessionKey[];
+  /** Topics whose wait for a usage limit ends on the account. */
+  let aimed: SessionKey[];
   let events: string[];
   let bringAll: () => Promise<void>;
   let flush: () => Promise<void>;
@@ -51,6 +54,7 @@ describe('removing an OpenCode 2 account', () => {
     cut = new Set();
     limited = new Set();
     awake = [];
+    aimed = [];
     events = [];
     bringAll = async () => { events.push('brought'); };
     flush = () => state.flush();
@@ -105,6 +109,8 @@ describe('removing an OpenCode 2 account', () => {
       dropWaitingPicks: async () => { events.push('picks dropped'); },
       checkIsCutByStop: (key) => cut.has(keyToString(key)),
       checkIsWaitingForLimit: (key) => limited.has(keyToString(key)),
+      listWaitsAimedAt: () => aimed,
+      waitForOwnReset: async (key) => { events.push(`waits for its own reset ${name(key)}`); },
       stopForMove: async (key) => {
         events.push(`stopped ${name(key)}`);
         awake = awake.filter((one) => one !== key);
@@ -165,6 +171,25 @@ describe('removing an OpenCode 2 account', () => {
       assert.deepEqual([state.getAgent(key)?.openCodeProfileId, models.get(keyToString(key))], [account, model]);
     }
     assert.equal(state.checkIsOpenCodeOwed(waiting), false);
+  });
+
+  it('the list of accounts, the usage and a wait of a topic elsewhere do not name it any more: a new «Work» starts with nothing of it', async () => {
+    const createRung = (account: string, modelId = 'gpt-5.5') => ({ backend: 'opencode' as const, providerId: 'openai', modelId, account });
+    const [onWork, second] = [createRung('work'), createRung('second')];
+    await state.setFallbackChain([onWork, second, { ...createRung('work', 'gpt-5.5-mini'), disabled: true }]);
+    for (const id of ['work', 'second']) state.setOpenCodeAccountUsage(id, { authKind: 'subscription', loginKey: 'a', usage: { fetchedAt: '2026-12-01T00:00:00.000Z', source: 'api', buckets: [] } });
+    const wait = { kind: 'usageLimit', attempt: 1, fireAt: Date.now() + 60_000 } as const;
+    await state.setApiRetry(onSecond, { ...wait, resumeOn: onWork });
+    await state.setApiRetry(waiting, { ...wait, resumeOn: onWork });
+    await state.setApiRetry(general, { ...wait, resumeOn: second });
+    aimed = [onSecond, waiting];
+    limited.add(keyToString(waiting));
+    assert.equal((await createBot().remove()).kind, 'removed');
+    assert.deepEqual(state.getFallbackChain(), [second]);
+    assert.equal(checkIsOpenCodeAccountMissingFromChain(state.getFallbackChain(), 'openai', 'work'), true, 'a new account of the name is told that it is not in the list');
+    assert.deepEqual(state.getApiRetries(), { [keyToString(onSecond)]: wait, [keyToString(waiting)]: wait, [keyToString(general)]: { ...wait, resumeOn: second } });
+    assert.doesNotMatch(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'), /work/i);
+    assert.deepEqual(events.slice(events.indexOf('brought')), ['brought', 'goes on 3', 'waits for its own reset 4', 'deleted'], 'the topic of the account goes on at once instead');
   });
 
   it('General\'s value naming the account goes with it, and a topic that followed it is on the default login', async () => {
@@ -305,6 +330,10 @@ describe('removing an OpenCode 2 account', () => {
       await state.setOpenCodeChoice(plain, { account: 'work', model: 'openai/gpt-5.5' });
       await state.setOpenCodeChoice(other, { model: 'openai/own' });
       state.setOpenCodeModelLimitedUntil('work:openai/gpt-5.5', '2026-12-30T00:00:00.000Z');
+      const chain: FallbackChainEntry[] = [{ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5.5', account: 'work' }];
+      await state.setFallbackChain(chain);
+      const retry = { kind: 'usageLimit', attempt: 1, fireAt: Date.now() + 60_000, resumeOn: chain[0] } as const;
+      await state.setApiRetry(onSecond, retry);
       flush = async () => {
         assert.equal(state.getTopicDefaults().openCode, undefined, 'precondition: the records are gone');
         await state.setOpenCodeChoice(plain, { model: 'openai/new' });
@@ -317,6 +346,8 @@ describe('removing an OpenCode 2 account', () => {
       assert.deepEqual([plain, other, waiting].map((key) => forAll.getAccountId(key)), ['work', 'work', 'work']);
       assert.equal(models.get(keyToString(other)), 'openai/gpt-5.5');
       assert.equal(state.getOpenCodeModelLimitedUntil('work:openai/gpt-5.5'), '2026-12-30T00:00:00.000Z');
+      assert.deepEqual(state.getFallbackChain(), chain);
+      assert.deepEqual(state.getApiRetries()[keyToString(onSecond)], retry);
       assert.equal(events.includes('deleted'), false);
     });
   });

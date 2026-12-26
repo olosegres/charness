@@ -3782,7 +3782,8 @@ export class StateStore {
 
   /**
    * @description An OpenCode 2 account is removed and its conversations are elsewhere: nothing names it any more — General's value and
-   * every topic's choice, the usage-limit marks of its models, and the record of each topic that runs on it or has set a conversation
+   * every topic's choice, its rungs of the fallback chain, the waits that would go on there, its usage and the usage-limit marks of its
+   * models (its id is free again: a new account may get it), and the record of each topic that runs on it or has set a conversation
    * aside on it. Such a topic takes the setting that is left for it, its own or General's (`takingSetting`: what else is recorded for
    * it, its model, has to go too), else the default login. In memory only: the caller saves it with {@link flush}, and `undo` puts back
    * what this took and nobody has set anew.
@@ -3813,6 +3814,31 @@ export class StateStore {
       this.setOpenCodeModelLimitedUntil(limitKey, null);
       undos.push(() => {
         if (this.getOpenCodeModelLimitedUntil(limitKey) === undefined) this.setOpenCodeModelLimitedUntil(limitKey, limitedUntil);
+      });
+    }
+    const chain = this.state.fallbackChain;
+    const chainLeft = chain?.filter((entry) => entry.backend !== 'opencode' || entry.account !== accountId);
+    if (chain !== undefined && chainLeft?.length !== chain.length) {
+      if (chainLeft?.length === 0) delete this.state.fallbackChain;
+      else this.state.fallbackChain = chainLeft;
+      const written = this.state.fallbackChain;
+      undos.push(() => {
+        if (this.state.fallbackChain === written) this.state.fallbackChain = chain;
+      });
+    }
+    for (const retry of Object.values(this.state.apiRetries ?? {})) {
+      const { resumeOn } = retry;
+      if (resumeOn?.backend !== 'opencode' || resumeOn.account !== accountId) continue;
+      delete retry.resumeOn;
+      undos.push(() => {
+        retry.resumeOn ??= resumeOn;
+      });
+    }
+    const usage = this.state.openCodeAccountUsage?.[accountId];
+    if (usage !== undefined) {
+      this.deleteOpenCodeAccountUsage(accountId);
+      undos.push(() => {
+        if (this.state.openCodeAccountUsage?.[accountId] === undefined) this.setOpenCodeAccountUsage(accountId, usage);
       });
     }
     const topics = new Set<string>();

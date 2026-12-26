@@ -131,7 +131,9 @@ Built, on an instance with the activation file:
   default login. The question before it says where the topics go. A turn or a background command is cut, and the topic goes on by itself with the «continue» prompt, as does one that waited
   for a usage limit. A message sent meanwhile waits and is answered on the new account, also in a topic
   that was just waking up or starting at the tap; a pick of the account is refused («is being removed»). A conversation that cannot be moved, or a store that cannot be read: the account stays, with the reason, and its topics go on
-  there. Afterwards nothing of it is left on the disk, and its name is free again. Killed in the middle, «Remove» again finishes it.
+  there. Afterwards nothing of it is left on the disk, and nothing saved names it: a
+  new account of the name starts afresh, outside the auto-switch list too. A topic on another account whose usage-limit wait would have ended on
+  the removed one waits for its own account and is told the new time. Killed in the middle, «Remove» again finishes it.
 - The account cannot take the conversation (its server does not start, a full disk): the topic stays on the old one and says so with
   the reason. A sleeping topic whose conversation cannot be brought gets that line instead of a fresh one; its next message tries again.
 - A person, or General, picks an account nobody is signed in to: the topic goes there, and its next message is kept for the sign-in. At a usage

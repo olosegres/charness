@@ -3134,7 +3134,7 @@ const apiRetryKickDeps: ApiRetryKickDeps<TopicMove<SharedMoveState>> = {
       nowMs: Date.now(),
     });
     if (end.action === 'waitOwnReset') {
-      await rearmLimitWaitForOwnReset(key, end.untilMs);
+      await rearmLimitWaitForOwnReset(key, end.untilMs, 'autoSwitchOff');
       return 'waitingAgain';
     }
     if (end.action === 'resumeHere') return 'notMoved';
@@ -3406,19 +3406,20 @@ function retargetLimitWait(key: SessionKey, episodeId: number, earliest: LimitWa
 }
 
 /**
- * @description The end of a wait aimed at another account, for a tracker conversation whose automatic switch was turned OFF
- * meanwhile (`decideAimedWaitEnd`): it stays where it is, and a new wait is armed for its own account's reset (`untilMs` + the
- * usual buffer), its record replacing the one that fired, and told to the open request like any limit wait.
+ * @description A wait aimed at another account that may not end there any more — a tracker conversation's automatic switch was turned OFF
+ * meanwhile (`decideAimedWaitEnd`), or that account was removed (`reason`): the conversation stays where it is, and a new wait is armed
+ * for its own account's reset (`untilMs` + the usual buffer), its record replacing the one before, and told to the open request like any
+ * limit wait. A topic whose notice named the removed account gets a new one.
  */
-async function rearmLimitWaitForOwnReset(key: SessionKey, untilMs: number): Promise<void> {
+async function rearmLimitWaitForOwnReset(key: SessionKey, untilMs: number, reason: 'autoSwitchOff' | 'accountRemoved'): Promise<void> {
   const k = keyToString(key);
   const fired = apiRetryTimers.get(k);
   const attempt = fired?.attempt ?? 1;
   const fireAt = untilMs + resetBufferMs;
   const wait: UsageLimitWait = { kind: 'afterReset', resetAt: untilMs, fireAt };
   armApiRetryTimer(key, { kind: 'usageLimit', attempt, fireAt, delayMs: Math.max(fireAt - Date.now(), 0), attemptsByKind: fired?.attemptsByKind, limitWait: wait });
-  console.log(`[fallback] ${k}: auto switch is off now — the wait aimed at another account goes on until its own account is back (${new Date(untilMs).toISOString()})`);
-  await announceLimitWait(key, wait, getLimitWaitTexts(key, wait, attempt), false);
+  console.log(`[fallback] ${k}: ${reason} — the wait aimed at another account goes on until its own account is back (${new Date(untilMs).toISOString()})`);
+  await announceLimitWait(key, wait, getLimitWaitTexts(key, wait, attempt), reason === 'accountRemoved');
 }
 
 /**
@@ -12195,15 +12196,20 @@ async function planFallbackSwitchFrom(
   return { ...plan, from, earliest: waitTarget };
 }
 
-/** When the rung that hit the limit comes back, as a clock in the topic's zone; `null` when unknown or past. */
-function getFallbackResetTime(from: FallbackChainEntry | null): string | null {
-  if (from === null) return null;
-  const until = from.backend === 'claude'
-    ? state.getClaudeProfileInfo(from.profile)?.limitedUntil ?? null
-    : state.getOpenCodeModelLimitedUntil(buildOpenCodeLimitKey(from)) ?? null;
+/** When the limited rung comes back; `null` when unknown or past. */
+function getFallbackResetAt(rung: FallbackChainEntry | null): number | null {
+  if (rung === null) return null;
+  const until = rung.backend === 'claude'
+    ? state.getClaudeProfileInfo(rung.profile)?.limitedUntil ?? null
+    : state.getOpenCodeModelLimitedUntil(buildOpenCodeLimitKey(rung)) ?? null;
   const untilMs = until === null ? Number.NaN : Date.parse(until);
-  if (!Number.isFinite(untilMs) || untilMs <= Date.now()) return null;
-  return formatLocalClockWithDateIfNotToday(untilMs, Date.now());
+  return Number.isFinite(untilMs) && untilMs > Date.now() ? untilMs : null;
+}
+
+/** {@link getFallbackResetAt} as a clock in the topic's zone. */
+function getFallbackResetTime(from: FallbackChainEntry | null): string | null {
+  const untilMs = getFallbackResetAt(from);
+  return untilMs === null ? null : formatLocalClockWithDateIfNotToday(untilMs, Date.now());
 }
 
 /**
@@ -13312,6 +13318,17 @@ const openCodeAccountRemovals = createOpenCodeAccountRemovals({
     return openCodeSignInNotices.get(keyToString(key))?.account === profile.id && adapter.checkHasUnreadMessage?.(key) === true;
   },
   checkIsWaitingForLimit: (key) => getArmedApiRetry(key)?.kind === 'usageLimit',
+  listWaitsAimedAt: (accountId) => [...apiRetryTimers.keys()].flatMap((k) => {
+    const key = tryKeyFromString(k);
+    const resumeOn = key === null ? undefined : getArmedUsageLimit(key)?.resumeOn;
+    return key !== null && resumeOn?.backend === 'opencode' && resumeOn.account === accountId ? [key] : [];
+  }),
+  waitForOwnReset: (key) => withThreadLocale(key, async () => {
+    const wait = getArmedUsageLimit(key);
+    if (wait === null) return;
+    // With no reset known the time stays, and the limit is met again or not.
+    await rearmLimitWaitForOwnReset(key, getFallbackResetAt(getTopicFallbackPosition(key)) ?? wait.fireAt - resetBufferMs, 'accountRemoved');
+  }),
   stopForMove: (key, profile) => stopForOpenCodeAccountMove(key, getOpenCodeProfileAdapter(profile)),
   loadRecordedModel,
   saveRecordedModel: saveModelPref,

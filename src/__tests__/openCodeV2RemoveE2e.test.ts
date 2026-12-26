@@ -8,7 +8,8 @@
  *   → a conversation another topic has awake on another account is picked: it goes on here, and is still listed once
  *   → a store cannot be read: the account is named under the list of the others
  *   → General runs on «Work», and it is removed while a topic works with a message waiting, one sleeps, one waits for a usage limit,
- *     one left its conversation with `/new`, one is just waking up and one is just starting: meanwhile a message waits and a pick of the
+ *     one left its conversation with `/new`, one is just waking up and one is just starting, and a topic on «Second» waits for the limit of
+ *     «Work» to end: meanwhile a message waits and a pick of the
  *     account is refused; afterwards every conversation is on the default login, what was cut goes on, each message is read once, and
  *     nothing of the account is left, after a restart neither
  *   → «Second» is removed and a conversation cannot be moved: the account stays, and the topic goes on there
@@ -152,6 +153,10 @@ describe('OpenCode 2: the conversations of all accounts, and removing an account
     await flow.beginTurn(limitTopic.threadId, 'LIMIT-1 write the parser');
     await flow.useUpQuota(getSessionId(limitTopic));
     await flow.waitFor('the usage-limit wait', () => flow.readState().apiRetries?.[getTopicKey(limitTopic)]?.kind === 'usageLimit');
+    await flow.beginTurn(secondTopic.threadId, 'AIMED-1 write the lexer');
+    await flow.useUpQuota(getSessionId(secondTopic), 5 * 60 * 60 * 1000);
+    await flow.waitFor('the wait for the account that comes back first', () => JSON.stringify(flow.readState().apiRetries?.[getTopicKey(secondTopic)]?.resumeOn) === JSON.stringify(getRung('work')));
+    const waitBefore = flow.readState().apiRetries?.[getTopicKey(secondTopic)]?.fireAt;
     await flow.beginTurn(workingTopic.threadId, 'WORKING-1 a long one');
     await flow.sendPrompt(workingTopic.threadId, 'WORKING-2 and this');
     const linkedFolder = path.join(flow.getLayout().dataDir, '..', 'skills-of-the-person');
@@ -228,8 +233,14 @@ describe('OpenCode 2: the conversations of all accounts, and removing an account
     await assertOnceSaved(() => {
       const state = flow.readState();
       assert.equal(state.topicDefaults?.openCode, undefined);
-      assert.doesNotMatch(JSON.stringify([state.agents, state.topicChoices, state.openCodeModelLimits]), /"work|work:/);
+      assert.doesNotMatch(JSON.stringify(state), /"work["/:]|\bWork\b/, 'nothing that is saved names the account');
+      const wait = state.apiRetries?.[getTopicKey(secondTopic)];
+      assert.ok(wait && waitBefore && wait.fireAt > waitBefore + 60 * 60 * 1000, 'the topic that waited for it waits for its own account');
     });
+    const waitNotices = flow.fakeTelegram.listBotMessages(secondTopic.threadId).map(({ text }) => text).filter((text) => text.includes('Usage limit reached'));
+    assert.equal(waitNotices.length, 2, waitNotices.join('\n---\n'));
+    assert.match(waitNotices[0], /Work/);
+    assert.doesNotMatch(waitNotices[1], /Work/);
     await flow.restart();
     await flow.ask(asleepTopic, 'AFTER-1 still here', 'default');
     assertGone();
