@@ -99,6 +99,9 @@ describe('moving a conversation between the stores of accounts', () => {
         findRunningClient: async () => (downStores.has(storeName) ? null : client),
         runSessionCall: (sessionId, call) => calls.run(sessionId, () => call(client)),
         letGoOfConversation: (_topic, sessionId) => letGo.push(`${storeName} ${sessionId}`),
+        // Who is told of a failed move: openCodeV2MoveAdapter.test.ts › "picked by another topic while its own works on it".
+        listAwakeTopics: () => [],
+        resumeStoppedWork: async () => {},
       };
       homes.set(storeName, home);
       return home;

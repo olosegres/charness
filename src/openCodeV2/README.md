@@ -119,7 +119,8 @@ Built, on an instance with the activation file:
   limit the bot passes such an account by. A model of another provider does not come along to a named account: that one chooses its own after
   the sign-in. A model picked with `/model` on the account itself stays, another provider's too, and `/login` opens the ways of the
   provider the pinned notice names.
-- Two topics on one conversation: it goes to the account of the one that wakes, and the other finds it there.
+- Two topics on one conversation: it goes to the account of the one that wakes, and the other finds it there. A turn of the other is
+  stopped for it; when the move fails after that, the other takes its work up again by itself.
 - A turn runs on over a bot restart and the topic's account is another one by now: nothing moves until the next message.
 - With an external server a named account is refused with one line: that server has one store.
 - `/connect`, `/disconnect` and an account's «sign in» work on the account's own store: the ChatGPT ways (browser, the legacy
@@ -281,7 +282,8 @@ Built, on an instance with the activation file:
   account. A resume at the bot's start brings nothing: a turn may still run where the conversation is. What cannot be brought throws
   `ConversationNotMovedError`: any other error of a resume would be read as a lost conversation and start a fresh one. What is read of a sleeping
   conversation or deleted from its inbox goes to the store `locate` names: asked of another server, a 404 would count as done, and a
-  given-up message would run later.
+  given-up message would run later. A move that failed gives back the work it had stopped (`resumeStoppedWork`): to the topics that had the
+  conversation awake, unless it still runs or a message of theirs that waits starts it anyway.
 - **Two stops.** `stopSessionForResume` (`/sleep`, the move to another login) parks what waits and keeps it, saved and in the
   server's inbox. `stopSessionAndWait` (`/quit`, `/new`, a move to Claude) ends the conversation: every saved message is dropped ahead
   of the interrupt and taken out of the inbox after it, whatever became of the interrupt or of the others. Another conversation from

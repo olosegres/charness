@@ -846,6 +846,22 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     this.closeEventStreamWhenUnused();
   }
 
+  listAwakeTopics(sessionId: string): SessionKey[] {
+    return [...this.sessions.values()].filter((session) => session.sessionId === sessionId).map(({ key }) => key);
+  }
+
+  async resumeStoppedWork(sessionId: string, topics: SessionKey[]): Promise<void> {
+    const client = await this.findRunningClient().catch(() => null);
+    const runningIds = client === null ? new Set<string>() : await this.readRunningIds(client);
+    if (runningIds.has(sessionId)) return;
+    for (const key of topics) {
+      const session = this.sessions.get(keyToString(key));
+      // Meanwhile it went on to another conversation, or a message of it starts the work anyway.
+      if (session && (session.sessionId !== sessionId || session.inputs.checkIsPromptOnItsWay())) continue;
+      this.emit('apiError', key, { kind: 'transient' });
+    }
+  }
+
   /** The adapter of the account whose store has the conversation; this one for a conversation awake here, or one no store has. */
   private async findHome(sessionId: string): Promise<OpenCodeV2ConversationHome> {
     if (this.checkIsAwakeHere(sessionId)) return this;

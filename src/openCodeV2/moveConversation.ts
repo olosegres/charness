@@ -17,7 +17,7 @@
  * turn would be deleted with the old copy. So everything that takes a conversation up runs in {@link OpenCodeV2Conversations.hold}.
  */
 
-import type { SessionKey } from '../sessionKey';
+import { keyToString, type SessionKey } from '../sessionKey';
 import { KeyedTransitionQueue } from '../utils/keyedTransitionQueue';
 import { checkIsOpenCodeV2Error, type OpenCodeV2Client, type OpenCodeV2SessionInfo, type OpenCodeV2SessionTransfer } from './client';
 import type { OpenCodeV2PromptStore } from './promptStore';
@@ -40,6 +40,10 @@ export interface OpenCodeV2ConversationHome {
   runSessionCall<TResult>(sessionId: string, call: (client: OpenCodeV2Client) => Promise<TResult>): Promise<TResult>;
   /** The topic that has the conversation awake here lets go of it, for `topic` to take it up. */
   letGoOfConversation(topic: SessionKey, sessionId: string): void;
+  /** The topics that have the conversation awake here. */
+  listAwakeTopics(sessionId: string): SessionKey[];
+  /** The conversation's work was stopped for a move that failed: `topics` take it up again, unless it still runs. */
+  resumeStoppedWork(sessionId: string, topics: SessionKey[]): Promise<void>;
 }
 
 export interface OpenCodeV2ConversationsPorts {
@@ -105,7 +109,8 @@ export class OpenCodeV2Conversations {
 
   /**
    * @description Bring the conversation to `to`, for `topic` to take it up; within {@link hold}. One no store has is left to the
-   * caller, whose server refuses it. Throws when it could not be brought: it goes on where it was.
+   * caller, whose server refuses it. Throws when it could not be brought: it goes on where it was, and so does the work of another
+   * topic that was stopped for it; `topic` hears of the failure from the caller.
    */
   async bring(sessionId: string, to: OpenCodeV2ConversationHome, topic: SessionKey): Promise<void> {
     const place = await this.locate(sessionId);
@@ -121,9 +126,12 @@ export class OpenCodeV2Conversations {
     const destination = await to.connectClient();
     let isArchiveAsked = false;
     let isImportAsked = false;
+    const stoppedIds = new Set<string>();
+    let otherTopics: SessionKey[] = [];
     try {
       const transfers = await from.runSessionCall(sessionId, async (source) => {
-        await stopOpenCodeV2Conversations(source, ({ rootId }) => rootId === sessionId).catch((error: unknown) => {
+        otherTopics = from.listAwakeTopics(sessionId).filter((key) => keyToString(key) !== keyToString(topic));
+        await stopOpenCodeV2Conversations(source, ({ rootId }) => rootId === sessionId, { stoppedIds }).catch((error: unknown) => {
           throw new Error('its work could not be stopped', { cause: error });
         });
         from.letGoOfConversation(topic, sessionId);
@@ -138,6 +146,7 @@ export class OpenCodeV2Conversations {
       await destination.setSessionArchived(sessionId, false);
     } catch (error) {
       if (isArchiveAsked) await this.takeBack(sessionId, from, isImportAsked ? destination : null);
+      if (stoppedIds.has(sessionId) && otherTopics.length > 0) await from.resumeStoppedWork(sessionId, otherTopics);
       throw error;
     }
   }

@@ -26,6 +26,7 @@ import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { getOpenCodeV2Store } from '../openCodeV2/storePaths';
 import { resetSchedulerMcpInjection } from '../scheduler/injection';
 import type { SessionKey } from '../sessionKey';
+import type { AgentApiErrorClass } from '../types';
 import { loadSavedModel } from '../utils/openCodePrefs';
 import { createOpenCodeProfile, getOpenCodeProfile, setOpenCodeAccountLabelReader } from '../utils/openCodeProfiles';
 import { startFakeStoreServer } from './openCodeE2e/fakeOpenCodeV2Serve';
@@ -62,6 +63,8 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
   const downStores = new Set<string>();
   const stopped: string[] = [];
   const lost: string[] = [];
+  /** What a topic was told of its work: `account topic kind`. */
+  const failures: string[] = [];
   let threadCount = 100;
 
   const getStore = (name: string): FakeOpenCodeV2StoreData => fake.getStoreData(getOpenCodeV2Store(getTestDataDir(), name).data);
@@ -105,6 +108,7 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
       });
       adapter.on('stopped', (topic: SessionKey) => stopped.push(`${name} ${topic.thread}`));
       adapter.on('messagesLost', (topic: SessionKey, texts: string[]) => lost.push(`${topic.thread}: ${texts.join(', ')}`));
+      adapter.on('apiError', (topic: SessionKey, { kind }: AgentApiErrorClass) => failures.push(`${name} ${topic.thread} ${kind}`));
       adapters.set(name, adapter);
       startedAdapters.push(adapter);
     }
@@ -140,7 +144,7 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
 
   beforeEach(() => {
     startBot();
-    for (const list of [connected, stopped, lost]) list.length = 0;
+    for (const list of [connected, stopped, lost, failures]) list.length = 0;
     downStores.clear();
   });
 
@@ -166,7 +170,7 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
   }
 
   /** A turn is under way, and a message waits for its next step. */
-  async function work(name: string, sessionId: string, topic: SessionKey = key): Promise<void> {
+  async function work(name: string, sessionId: string, topic: SessionKey = key, { isMessageWaiting = true } = {}): Promise<void> {
     const adapter = getAdapter(name);
     const store = getStore(name);
     adapter.sendInput(topic, 'work');
@@ -175,6 +179,7 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
     store.emit('session.execution.started', { sessionID: sessionId });
     store.emit('session.inbox.delivered', { sessionID: sessionId, inboxID: store.inbox.find((item) => item.text === 'work')?.id });
     await waitUntil(() => !adapter.checkHasUnconsumedInput(topic), 'the prompt is read');
+    if (!isMessageWaiting) return;
     adapter.sendInput(topic, 'and this', { isPersonInput: true });
     await waitUntil(() => store.inbox.some((item) => item.text === 'and this'), 'the second message waits');
   }
@@ -312,6 +317,63 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
       await waitUntil(() => getPrompts('second').length === 2, 'both messages');
       assert.deepEqual([getPrompts('second').sort(), getLiveStores(sessionId)], [['and this', 'go on'], ['second']]);
       getStore('second').inbox.length = 0;
+    });
+
+    describe('picked by another topic while its own works on it', () => {
+      const pickElsewhere = (sessionId: string) => assert.rejects(getAdapter('second').resumeSession(otherKey, folder, sessionId, { isWithRecentContext: true }), AgentBackendNoticeError);
+
+      test('its turn is stopped and the move fails: the topic takes the work up again', async () => {
+        const sessionId = await startOn('work');
+        await work('work', sessionId);
+        const release = fake.failCalls(importRoute, 500);
+        await pickElsewhere(sessionId);
+        release();
+        assert.deepEqual([getLiveStores(sessionId), [...getStore('work').activeSessionIds], failures], [['work'], [], ['work 7 transient']]);
+      });
+
+      /** The first look finds the turn, those after its stop fail: the conversation stays, its turn gone. */
+      const failLooksAfterStop = () => fake.failCalls(/^GET \/api\/session\/active$/, 500, { after: 1 });
+
+      test('its turn is stopped, and what became of it cannot be read: the same, and it keeps the conversation', async () => {
+        const sessionId = await startOn('work');
+        await work('work', sessionId, key, { isMessageWaiting: false });
+        const release = failLooksAfterStop();
+        await pickElsewhere(sessionId);
+        release();
+        assert.deepEqual([stopped, getAdapter('work').checkIsActive(key), failures], [[], true, ['work 7 transient']]);
+      });
+
+      test('the same with a message of it waiting: that one starts the work, and no retry comes on top', async () => {
+        const sessionId = await startOn('work');
+        await work('work', sessionId);
+        const release = failLooksAfterStop();
+        await pickElsewhere(sessionId);
+        release();
+        const from = fake.requests.length;
+        getStore('work').emit('session.execution.interrupted', { sessionID: sessionId, reason: 'user' });
+        await waitUntil(() => fake.requests.slice(from).some((request) => request.path === `/api/session/${sessionId}/prompt`), 'the waiting message to be started');
+        assert.deepEqual(failures, []);
+        getStore('work').inbox.length = 0;
+      });
+
+      test('its turn cannot be stopped: it runs on, and the topic hears nothing', async () => {
+        const sessionId = await startOn('work');
+        await work('work', sessionId);
+        const release = fake.failCalls(new RegExp(`^POST /api/session/${sessionId}/interrupt$`), 500);
+        await pickElsewhere(sessionId);
+        release();
+        assert.deepEqual([[...getStore('work').activeSessionIds], getAdapter('work').checkIsActive(key), failures], [[sessionId], true, []]);
+        getStore('work').activeSessionIds.clear();
+        getStore('work').inbox.length = 0;
+      });
+
+      test('it did nothing: a failed move tells it nothing', async () => {
+        const sessionId = await startOn('work');
+        const release = fake.failCalls(importRoute, 500);
+        await pickElsewhere(sessionId);
+        release();
+        assert.deepEqual(failures, []);
+      });
     });
 
     test('the account that has it does not start: told the same way', async () => {
