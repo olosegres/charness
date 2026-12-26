@@ -1615,7 +1615,7 @@ export const uzDict: Record<string, string> = {
   'accounts.confirmRemoveOpenCode': '🗑 OpenCode hisobi «{name}» ({detail}) o‘chirilsinmi? Uning kirishi o‘chiriladi. {topics}',
   'accounts.removeNoTopics': 'Unda hech bir mavzu ishlamaydi.',
   'accounts.removeTopicsMove': 'Undagi mavzular: {count} — ular suhbati bilan «{store}» ga o‘tadi.',
-  'accounts.removeTopicsMoveToSettings': 'Undagi mavzular: {count} — ular suhbati bilan o‘zlari yoki barcha mavzular uchun tanlangan akkauntga, u bo‘lmasa «{store}» ga o‘tadi.',
+  'accounts.removeTopicsMoveToSettings': 'Undagi mavzular: {count} — ular suhbati bilan o‘zlari yoki barcha mavzular uchun tanlangan hisobga, u bo‘lmasa «{store}» ga o‘tadi.',
   'accounts.removeTopicsStay': 'Undagi mavzular: {count} — suhbati saqlanadi, lekin ularni ko‘chirmaguningizcha keyingi so‘rov {provider} kirish xatosini oladi.',
   'accounts.removeChosenForAll': '⚠️ U barcha mavzular uchun tanlangan. O‘chirilsa, bu tanlov bekor bo‘ladi: yangi suhbatlar OpenCode’ning o‘z sozlamasida ishlaydi.',
   'accounts.confirmRemoveOpenCodeButton': '🗑 Ha, «{name}» o‘chirilsin',

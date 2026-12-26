@@ -13,7 +13,8 @@ features and no new-feature tests on it, only fixes that keep a topic already on
 `/claude_mode` — labelled «deprecated» in the picker, with a hint pointing to json-stream, and flagged on the `/status`
 agent line — and nothing migrates an existing topic off it. The adapter's entry points carry a JSDoc `@deprecated`.
 Transcript readers it exports (`readRecentClaudeTurns`, `listClaudeSessionsForWorkDir`, …) are shared with the
-json-stream adapter and are not frozen with it.
+json-stream adapter and are not frozen with it. The list passes over transcripts whose lines say `entrypoint: "opencode"`: OpenCode wrote
+them for a conversation of its own (`../openCodeV2/README.md`), and one picked here would go on in two places.
 
 ## `claude-json-stream` — driving the CLI over stream-json
 

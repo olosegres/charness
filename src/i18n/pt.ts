@@ -803,7 +803,7 @@ export const ptDict: Record<string, string> = {
   'connect.accountGone': '⚠️ A conta «{name}» foi removida — o seu início de sessão parou e nada foi guardado.',
   'connect.keyNotSaved': 'não foi possível guardar a chave',
   'connect.claudeAccount_ask': '🤖 Que conta Claude deve «{name}» usar?\nPaga a assinatura dela. As contas pagas por utilização não estão na lista.',
-  'connect.claudeAccount_none': 'Não há aqui nenhuma conta Claude com assinatura com sessão iniciada. Adicione uma: /accounts → ➕ → Claude Code.',
+  'connect.claudeAccount_none': 'Não há aqui nenhuma conta Claude com assinatura com sessão iniciada. Adiciona uma: /accounts → ➕ → Claude Code.',
   'connect.claudeAccount_connecting': '⏳ A ligar «{name}» à conta Claude {claudeAccount}…',
   'connect.claudeAccount_ready': '✅ «{name}» está pronta: conta Claude {claudeAccount}.',
   'connect.claudeAccount_notInstalled': 'O Claude Code não está instalado nesta máquina.',
@@ -1230,7 +1230,7 @@ export const ptDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ É preciso voltar a iniciar sessão em {account}: /login',
   'apiRetry.modelLeftBehind':
-    '⚠️ O seu modelo {model} já não está disponível — escolha um modelo de novo: /model',
+    '⚠️ O teu modelo {model} já não está disponível — escolhe um modelo de novo: /model',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ Servidor do OpenCode reiniciado, a sessão foi restaurada. A resposta em andamento se perdeu — reenvie se precisar.',
   'openCodeServer.restartedSessionLostNotice':

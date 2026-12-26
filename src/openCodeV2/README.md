@@ -179,6 +179,23 @@ Built, on an instance with the activation file:
 - A tool server of the person's sees their own `XDG_*` folders and `TMPDIR`, and no server password.
 - A named account never runs on a key lying around for its provider: not one in the bot's environment, not one in the person's
   config. The default login takes keys as on OpenCode 1, except for the providers `ACTIVE.json` lists as `signInFirst`.
+- An account that runs Claude Code on a Claude subscription (`/accounts` › ➕ › «Claude Agent», `/connect claude-agent`): after the name the person
+  picks which of the bot's Claude accounts pays, in place of a way to sign in. Only accounts with a subscription that are not signed out are
+  listed; with none, one line says to add one, and without Claude Code on the machine one line says that. The topic works on from its next message.
+- Only that subscription pays, whatever the machine, the person's config or the project's names: a key, a token, another address, another folder.
+- Such an account shows its Claude account's email, plan and usage, and is signed out when that one is. Several may run on one Claude account.
+- Another Claude account chosen for it («sign in» of the account): the next message runs there, and Claude reads the conversation so far. When
+  that one cannot be connected, the account stays on the one before.
+- No model picked: Opus. A model is one of Claude Code's own names (`claude-agent/opus`, `/haiku`, …).
+- The subscription's limit is used up: as at any usage limit, with the time Claude names.
+- The Claude account is signed out in the middle of the work: the topic gets the pinned sign-in notice, not Claude Code's own advice to type a command in
+  a terminal. From then on no conversation of the bot starts on that Claude account. The notice goes, and what waited is read with the next
+  message, once the Claude account is signed in again, from `/accounts` or from the account's own menu.
+- The account is removed, or the topic goes to another one: the conversation comes along. A named account of another provider goes on with a model of its own,
+  as at any change. On the default login, or with a Claude Agent model picked with `/model`, the next message is kept with a pinned «Your model
+  claude-agent/… is not available any more — pick a model again», as no sign-in could bring that model there; the first message after a new pick
+  takes it along.
+- What OpenCode ran on a Claude subscription is no conversation of the Claude backend: a Claude topic's `/sessions` does not list it.
 - A tool server's request and the web search question belong to the server of the topic's account. Each account's server asks
   its web search question once.
 - The pinned binary is not at its managed path: the «server unavailable» line, the path in the log.
@@ -268,6 +285,7 @@ Built, on an instance with the activation file:
 | `openCodeV2Server.ts` | One server on one store: binary, environment and life: start, adopt, replace, crash restart, `externalUrl` (checked, never started). Its file header has the paths. |
 | `userConfig.ts` | The person's own config in a store: links, rewritten copies (paths made whole, tool servers given the person's folders, a withheld provider's `apiKey` dropped) and the provider key variables a server keeps. Its fingerprint is part of the server's settings, so a change replaces an idle server. |
 | `signIn.ts` | The ways to sign in, one attempt (`/api/integration/:id/connect/*`), the API key, deleting a provider's logins and the provider catalog. Every call names the store's `config/opencode` folder: an attempt is found only there. |
+| `claudeAgentLaunch.ts` | How the server of a Claude Agent account starts Claude Code: the launcher `stores/<name>/claude`. Which Claude account that is: `../utils/claudeAgentAccounts.ts`. |
 | `storePaths.ts` | Where the stores lie (`DATA_DIR/opencode2/stores/<name>`: `default` and one per named account), and which data dir a sign-in folder belongs to. `../utils/openCodeProfiles.ts` lists the accounts there. Their sign-ins are read by `../utils/openCodeStoreCredentials.ts`: the `credential` table of the store's database, read only. |
 | `moveConversation.ts` | Where a conversation lives, and its way from one account's store to another's. Its file header has the steps and why no broken-off move needs a repair. |
 | `removeStore.ts` | The end of a removed account's store: moved aside to `DATA_DIR/opencode2/removed/` in one step, then deleted with its server; what is left there goes at the next start. Full outputs its history names by path (`tool-output/`, `shell/`) go to the default store and are cleared by OpenCode after 7 days; `stores/<id>/data/opencode/` keeps a link to them, so the id is not given again. The steps ahead of it: `../openCodeAccountRemoval.ts`. |
@@ -429,6 +447,19 @@ Built, on an instance with the activation file:
   the check above with the login gone. Whether it ends or fails, a topic whose work was stopped hears of it (`tellWorkStopped`): the
   sign-in notice when its next turn's provider has no login, else its work is taken up again. A sign-out of a withheld provider
   stops what runs also with no login left: one that failed behind the deletion is finished by another try.
+- **A Claude Agent account** is a named account of the provider `claude-agent` with one more file, `claude-account`: the id of the bot's Claude account
+  that pays. OpenCode itself keeps only a mark that Claude Code may be used, which says nothing of a login that ended since, so who is signed in is
+  always read from the bot's Claude accounts; not known is not signed out.
+  - Claude Code is started through a launcher (`OPENCODE_CLAUDE_PATH`), as OpenCode hands on its whole environment and whatever a config adds to it. It
+    drops `claudeNamedAccountUnsetNames` (`../utils/claudeSignInEnvironment.ts`, the one list, shared with the Claude backends), for `~/.claude` too, sets the
+    account's folder and runs last, so nothing comes after it. The server's config names the folder as well, `~/.claude` included: OpenCode finds
+    the conversation's file there, and a project's config cannot name another. The launcher is part of the server's settings: a change replaces an idle server, and a working one uses it from its next process on.
+  - OpenCode keeps one Claude conversation per Claude folder: on another Claude account it starts a new one there and sends the history it has not seen along.
+  - A refusal marks the Claude account the turn started on (`turnClaudeAccount`) as `../utils/claudeAuthRefusal.ts` does for the Claude backends. Refused on one that was changed
+    since, the turn goes on on the one chosen now. The account's topics are told of a new sign-in by the bot's round over its Claude accounts (`noteClaudeAccountsBack`).
+    A refusal Claude Code gave wrongly holds the account until a new sign-in, or until a turn of the Claude backend ends well on it: a turn in OpenCode does not clear it.
+  - `claude-agent` never belongs to the default login, whose server therefore needs no launcher, and a topic with such a model on any other account is asked for a
+    model instead of a sign-in (`checkIsModelLeftBehind`).
 - **The list of models** (`listEnabledChatModels`, the one way the bot reads it) has a second look for the same reason. What a list should
   hold: what the folder listed last; for a folder not read yet (the server's own, which `/limits_autoswitch` reads) what all the others
   have in common. A model gone for good is waited for once. A topic's picks go one at a time, so that one that looks twice never

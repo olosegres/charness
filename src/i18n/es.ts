@@ -806,7 +806,7 @@ export const esDict: Record<string, string> = {
   'connect.claudeAccount_none': 'Aquí no hay ninguna cuenta de Claude con suscripción que haya iniciado sesión. Añade una: /accounts → ➕ → Claude Code.',
   'connect.claudeAccount_connecting': '⏳ Conectando «{name}» a la cuenta de Claude {claudeAccount}…',
   'connect.claudeAccount_ready': '✅ «{name}» está lista: cuenta de Claude {claudeAccount}.',
-  'connect.claudeAccount_notInstalled': 'Claude Code no está instalado en este equipo.',
+  'connect.claudeAccount_notInstalled': 'Claude Code no está instalado en esta máquina.',
   'connect.claudeAccount_signInAgain': '🔑 Volver a iniciar sesión en «{name}»',
   'connect.claudeAccount_noAnswer': 'Claude Code no respondió',
   'quit_all.none_active': 'No hay agentes en ejecución — nada que detener.',
