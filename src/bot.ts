@@ -18906,6 +18906,7 @@ export const COMMANDS_MENU = [
  * Telegram only asks to come back later (a 429 after a few restarts in a row, a dropped connection), each is tried again as any boot call.
  */
 export async function setCommandMenus(telegram: Pick<typeof bot.telegram, 'setMyCommands'>, deps?: BootTelegramCallDeps): Promise<void> {
+  let refusedCount = 0;
   for (const locale of [defaultLocale, ...localeCodes.filter((code) => code !== defaultLocale)]) {
     const isDefault = locale === defaultLocale;
     const description = runWithLocale(locale, () => `🧹 ${t('compactOnIdle.commandDescription')}`);
@@ -18917,10 +18918,11 @@ export async function setCommandMenus(telegram: Pick<typeof bot.telegram, 'setMy
         deps,
       );
     } catch (error) {
+      refusedCount += 1;
       console.warn(`Could not register the Telegram command menu for ${locale}: ${error instanceof Error ? error.message : error}`);
     }
   }
-  console.log('Bot commands menu set');
+  console.log(`Bot commands menu set${refusedCount === 0 ? '' : ` for ${localeCodes.length - refusedCount} of ${localeCodes.length} languages`}`);
 }
 
 /**

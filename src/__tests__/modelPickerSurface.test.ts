@@ -452,7 +452,7 @@ describe('Telegram command menu', () => {
   for (const [refusedLanguage, namedLocale] of [['de', 'de'], ['', defaultLocale]]) {
     it(`registers the other menus after the one for ${namedLocale} is refused for good, and the boot goes on`, async ({ mock }) => {
       const warning = mock.method(console, 'warn', () => {});
-      mock.method(console, 'log', () => {});
+      const log = mock.method(console, 'log', () => {});
       const { descriptions, telegram } = createMenuTaker((languageCode) => {
         if (languageCode === refusedLanguage) throw new Error('registration refused');
       });
@@ -462,11 +462,12 @@ describe('Telegram command menu', () => {
       assert.match(getMenuDescription(defaultLocale), /timer.*Claude context window/i);
       const otherMenus = [...allMenus].filter(([languageCode]) => languageCode !== refusedLanguage);
       assert.deepEqual(descriptions, new Map(otherMenus));
+      assert.deepEqual(log.mock.calls.map((call) => call.arguments[0]), [`Bot commands menu set for ${localeCodes.length - 1} of ${localeCodes.length} languages`]);
     });
   }
 
   it('TGC-129: tries every menu again, the translated ones too, while Telegram asks to come back later', async ({ mock }) => {
-    mock.method(console, 'log', () => {});
+    const log = mock.method(console, 'log', () => {});
     const refusals = new Map<string, number>();
     const { descriptions, telegram } = createMenuTaker((languageCode) => {
       const count = refusals.get(languageCode) ?? 0;
@@ -479,6 +480,7 @@ describe('Telegram command menu', () => {
     const pauses: number[] = [];
     await setCommandMenus(telegram, { sleep: async (ms) => { pauses.push(ms); }, log: () => {} });
     assert.deepEqual(descriptions, allMenus);
+    assert.deepEqual(log.mock.calls.map((call) => call.arguments[0]), ['Bot commands menu set']);
     assert.deepEqual(pauses, localeCodes.flatMap(() => [40_000, 40_000]), 'never sooner than Telegram said');
   });
 
