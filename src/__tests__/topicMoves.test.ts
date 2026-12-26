@@ -6,9 +6,9 @@
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
-import { describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { holdForLastPick, TopicMoves } from '../utils/topicMoves';
+import { holdForLastPick, outrankingMoveWaitCapMs, TopicMoves } from '../utils/topicMoves';
 
 const topic = '-1001111111111:7';
 const otherTopic = '-1001111111111:8';
@@ -211,6 +211,66 @@ describe('TopicMoves: one of several overlapping moves of a topic carries the wo
     const newer = moves.begin(topic, byPerson);
     newer.notePlacePicked();
     assert.deepEqual([older, newer].map((move) => move.isPlacePicked), [true, false]);
+  });
+});
+
+describe('TopicMoves: a move that never ends', () => {
+  beforeEach(() => { mock.timers.enable({ apis: ['setTimeout'] }); });
+  afterEach(() => {
+    mock.timers.reset();
+    mock.restoreAll();
+  });
+
+  it('holds the moves it outranks only up to the cap, and is out of it from then on', async () => {
+    const warn = mock.method(console, 'warn', () => {});
+    const moves = createMoves();
+    const bot = moves.begin(topic, byBot);
+    const stuckPick = moves.begin(topic, byPerson);
+    let isLetGo = false;
+    stuckPick.onOvertaken(() => { isLetGo = true; });
+    const isBotLeading = bot.checkIsLeading();
+    mock.timers.tick(outrankingMoveWaitCapMs - 1);
+    assert.equal(await peek(isBotLeading), 'waiting', 'not before the cap');
+    mock.timers.tick(1);
+    assert.equal(await isBotLeading, true, 'the work goes on');
+    assert.equal(warn.mock.callCount(), 1, 'the log says so');
+    assert.match(String(warn.mock.calls[0]?.arguments[0]), new RegExp(topic));
+    assert.equal(isLetGo, true, 'what the stuck pick held is let go of');
+    assert.equal(bot.checkIsAlone(), true);
+
+    // Come back to life, it sends no second prompt.
+    assert.equal(await stuckPick.checkIsLeading(), false);
+    stuckPick.end();
+    bot.end();
+    const next = moves.begin(topic, byBot);
+    assert.equal(await peek(next.checkIsLeading()), true, 'nor is a later move held up');
+  });
+
+  it('a pick that began after the stuck one still outranks the bot, and is waited for in its own time', async () => {
+    mock.method(console, 'warn', () => {});
+    const moves = createMoves();
+    const bot = moves.begin(topic, byBot);
+    moves.begin(topic, byPerson);
+    const isBotLeading = bot.checkIsLeading();
+    mock.timers.tick(outrankingMoveWaitCapMs - 1);
+    const livePick = moves.begin(topic, byPerson);
+    mock.timers.tick(1);
+    assert.equal(await peek(isBotLeading), 'waiting');
+    livePick.takeOver();
+    livePick.end();
+    assert.equal(await isBotLeading, false);
+  });
+
+  it('one that ended in time leaves no timer to speak up later', async () => {
+    const warn = mock.method(console, 'warn', () => {});
+    const moves = createMoves();
+    const bot = moves.begin(topic, byBot);
+    const pick = moves.begin(topic, byPerson);
+    const isBotLeading = bot.checkIsLeading();
+    pick.end();
+    assert.equal(await isBotLeading, true);
+    mock.timers.tick(outrankingMoveWaitCapMs);
+    assert.equal(warn.mock.callCount(), 0);
   });
 });
 
