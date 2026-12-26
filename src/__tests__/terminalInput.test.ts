@@ -115,6 +115,8 @@ function createWorld() {
     answerSetAsideQuestionByReply: async () => false,
     claimReminderTextCapture: () => null,
     toolRequests: { handleRequestText: async () => 'none' },
+    // The topic is not on its way to General's OpenCode account.
+    openCodeForAllTopics: { checkIsMoving: () => false },
     webSearchConsent: { rejectByMessage: async () => false },
     // Telegram.
     t: (name: string, vars: Record<string, string> = {}) => [name, ...Object.values(vars)].join(' '),
