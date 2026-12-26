@@ -1395,8 +1395,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   }
 
   /**
-   * The last look ahead of a turn of a named account, which must not start on a model the server chooses: `null` once the conversation
-   * has one of the account's. On the default login the model the server would choose is made known here. Else, with the folder loaded, its provider offers none, and that is for a sign-in to mend. Throws while it cannot be told.
+   * The last look ahead of a turn that must not start on a model the server chooses. On a named account: `null` once the conversation
+   * has a model of the account's; else, with the folder loaded, its provider offers none, and that is for a sign-in to mend. On the
+   * default login always `null`: the server's choice is made the conversation's here, for {@link clearModelOfTurn} to ask about. Throws
+   * while it cannot be told.
    */
   private async findProviderWithNoModel(client: OpenCodeV2Client, session: OpenCodeV2Session, isFolderLoaded: boolean): Promise<string | null> {
     if (this.checkIsServerChoiceAsked(session)) await this.takeServerChoice(client, session, isFolderLoaded);
