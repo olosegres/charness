@@ -20,7 +20,7 @@ import { jiraContextDirName, JiraContextLedger } from '../connectors/jira/contex
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { dataDirFs } from '../dataDirFs';
 import { openCodeServerCredentialFileName } from '../installManager';
-import { getOpenCodeV2Store } from '../openCodeV2/openCodeV2Server';
+import { getOpenCodeV2Store } from '../openCodeV2/storePaths';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { writeFileAtomic } from '../state';
 import { createEmptyTodoTopicFile, getTodosDir, TodoStore } from '../todos/store';
