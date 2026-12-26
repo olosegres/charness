@@ -30,7 +30,10 @@
  *   → a REPLY to a message of a group member nobody allowed to talk to the agent: the bot ignores their message, and the operator's
  *     reply carries the quote with `from: group member "…", not allowed to talk to you; untrusted text`; a reply to a CO-ADMIN's
  *     message still reads `from: user`
- *   → a plain text and a plain voice note: no block of either kind.
+ *   → a plain text and a plain voice note: no block of either kind
+ *   → the bot stops while a document, then a voice note, is still downloading: Telegram does not send them again, so the topic is told to
+ *     send it again, or the bot takes it up after its restart — it never vanishes without a word (an album in that moment:
+ *     `openCodeV2LimitHeldMessageE2e.test.ts`; that an update waits for them: `selfUpdateCheckoutE2e.test.ts`).
  *
  * What the unit tests cover instead: the block and the mark themselves (`replyQuote.test.ts`, `forwardedMark.test.ts`),
  * reading them off each kind of Telegram message (`telegramInbound.test.ts`), the fold rule (`messageContext.test.ts`), and
@@ -85,16 +88,23 @@ const voiceFileBytes = 2048;
 const documentFileId = 'document-context-1';
 const photoFileId = 'photo-context-1';
 const plainPhotoFileId = 'photo-context-2';
+const cutDocumentFileId = 'document-cut-by-stop';
+const cutVoiceFileId = 'voice-cut-by-stop';
 const attachmentFileBytes = 1024;
 const forwardedDocumentCaption = 'the disk alert, as a file';
 const forwardedPhotoCaption = 'the dashboard at the moment of the alert';
 const plainPhotoCaption = 'my own screenshot';
+const cutDocumentCaption = 'the report the stop cuts off';
+/** What the bot tells the person whose message a stop swallowed, whatever its exact words: that they have to send it again. */
+const sendAgainRe = /send .*again/i;
 const voiceDurationSeconds = 2;
 
 const replyTimeoutMs = 20 * 1000;
 
 /** What the fake speech engine «recognises», in the order the flow sends its voice notes. */
 const spokenTranscripts = ['Please explain that', 'And what about this one', 'Treat this as an example', 'Just a plain spoken line'];
+/** What it recognises in the voice note a stop of the bot cuts off, once the bot has taken it up again after the restart. */
+const cutVoiceTranscript = 'The words the stop cuts off';
 
 /** When the forwarded messages were ORIGINALLY sent (unix seconds): a fixed, past instant. */
 const originalSentAtSeconds = Math.floor(Date.UTC(2026, 10, 6, 14, 20, 0) / 1000);
@@ -237,12 +247,12 @@ describe('message context end to end: built charness, fake Bot API, fake speech 
 
     fakeTelegram = new FakeTelegram({ botUser, operator, group, admins: [coAdmin] });
     topic = new TopicDriver(fakeTelegram, getCharness, topicThreadId, replyTimeoutMs);
-    speechEngine = new FakeSpeechEngine((requestIndex) => ({ status: 200, text: spokenTranscripts[requestIndex] ?? 'unexpected extra voice note' }));
+    speechEngine = new FakeSpeechEngine((requestIndex) => ({ status: 200, text: [...spokenTranscripts, cutVoiceTranscript][requestIndex] ?? 'unexpected extra voice note' }));
     const speechUrl = await speechEngine.start();
     // The voice settings the way an operator keeps them, beside the instance's env file: one engine, a loopback server.
     fs.writeFileSync(path.join(path.dirname(layout.envFile), 'stt.json'), `${JSON.stringify({ engines: [{ id: 'u1', kind: 'url', url: speechUrl }] }, null, 2)}\n`);
-    fakeTelegram.registerFile(voiceFileId, Buffer.alloc(voiceFileBytes, 7));
-    for (const fileId of [documentFileId, photoFileId, plainPhotoFileId]) fakeTelegram.registerFile(fileId, Buffer.alloc(attachmentFileBytes, 9));
+    for (const fileId of [voiceFileId, cutVoiceFileId]) fakeTelegram.registerFile(fileId, Buffer.alloc(voiceFileBytes, 7));
+    for (const fileId of [documentFileId, photoFileId, plainPhotoFileId, cutDocumentFileId]) fakeTelegram.registerFile(fileId, Buffer.alloc(attachmentFileBytes, 9));
     albumImageNames.forEach((name, index) => fs.writeFileSync(path.join(getLayout().workRoot, projectFolder, name), makeSolidPng(albumImageReds[index])));
     const apiRoot = await fakeTelegram.start();
     writeInstanceEnvFile(layout, {
@@ -475,4 +485,31 @@ describe('message context end to end: built charness, fake Bot API, fake speech 
     }
     assert.equal(speechEngine.requests.length, spokenTranscripts.length, 'exactly the voice notes of the flow went through the speech engine');
   });
+
+  const cutMessages = [
+    { kind: 'a document', send: () => fakeTelegram.pushOperatorFile(topicThreadId, 'document', cutDocumentFileId, { fileName: 'report.txt', caption: cutDocumentCaption }), agentWords: cutDocumentCaption },
+    { kind: 'a voice note', send: () => fakeTelegram.pushOperatorVoice(topicThreadId, cutVoiceFileId, voiceDurationSeconds), agentWords: cutVoiceTranscript },
+  ];
+  for (const { kind, send, agentWords } of cutMessages) {
+    it(`the bot stops while ${kind} is still downloading: the topic is told to send it again, or the agent gets it after the restart`, async () => {
+      const releaseDownloads = fakeTelegram.holdFileDownloads();
+      let sentMessageId: number;
+      try {
+        sentMessageId = send();
+        await getCharness().waitFor(`the download of ${kind} to begin`, replyTimeoutMs, () => fakeTelegram.getHeldFileDownloadCount() === 1);
+        await getCharness().stop();
+      } finally {
+        releaseDownloads();
+      }
+      charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+
+      // The restarted bot is at work: it hands the next text over. What was cut off has had its chance to come first.
+      const nextText = `go on after ${kind}`;
+      fakeTelegram.pushOperatorMessage(topicThreadId, nextText);
+      await waitForAgentPrompt(nextText);
+      const checkIsToldToSendAgain = (): boolean => topic.listMessages().some((message) => message.message_id > sentMessageId && message.from?.id === botUser.id && sendAgainRe.test(message.text));
+      const checkHasAgentGotIt = (): boolean => readAgentPrompts().some((prompt) => prompt.text.includes(agentWords));
+      await getCharness().waitFor(`${kind} the stop cut off: a word in the topic to send it again, or the agent reading it`, replyTimeoutMs, () => checkIsToldToSendAgain() || checkHasAgentGotIt());
+    });
+  }
 });

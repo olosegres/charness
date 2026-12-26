@@ -10,6 +10,9 @@
  *     line, the same process, never offered again
  *   → a checkout with local changes is left alone (the screen says why) and offered again once they are gone
  *   → a range that adds a MIGRATION_*.md is offered, not pulled by itself; its tap pulls it
+ *   → a version booted twice without being confirmed is rolled back by its own next boot
+ *   → «Update now» while a voice note, then a document, is still downloading: the restart would lose it, so the update waits for it
+ *     (what a stop in that moment does: `messageContextE2e.test.ts`)
  *
  * The build is the real `tsc` (a stand-in `yarn` runs it); nothing leaves the machine.
  */
@@ -22,6 +25,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
+import { FakeSpeechEngine } from './telegramE2e/fakeSpeechEngine';
+import { fakeClaudeLogFileNames, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
 import { createCheckoutFixture, writeYarnStandIn, type CheckoutFixture } from './e2e/checkoutFixture';
 import {
   createIsolatedInstanceLayout,
@@ -32,12 +37,14 @@ import {
   getUnservedPort,
   IsolatedCharness,
   listTmuxSessions,
+  readJsonLines,
   removeIsolatedInstanceSync,
   writeFakeClaudeLauncher,
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
 import { launchLine, UpdateFlowDriver } from './e2e/updateFlowDriver';
+import { enDict } from '../i18n/en';
 import { readUpdatePending, writeUpdatePending } from '../selfUpdate/updatePending';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
@@ -51,11 +58,20 @@ const bootTimeoutMs = 60 * 1000;
 const replyTimeoutMs = 20 * 1000;
 /** A pull, a real `tsc` build, the self-check and the restart. */
 const updateTimeoutMs = 5 * 60 * 1000;
+const projectFolder = 'project';
+/** Where the voice note and the document go: a document on its way holds the queue of its own topic, and the taps on the screen in General must be answered. */
+const projectThreadId = 301;
+const spokenWords = 'Words spoken right before the update';
+/** How the agent's log shows that it got the document. */
+const documentCaption = 'a report sent right before the update';
+const voiceDurationSeconds = 2;
+const arrivingFileBytes = 64;
 const brokenLine = 'export const brokenFlowValue: number = "not a number";';
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
 let fakeTelegram: FakeTelegram;
+let speechEngine: FakeSpeechEngine;
 let general: TopicDriver;
 let flow: UpdateFlowDriver;
 let fixture: CheckoutFixture;
@@ -82,6 +98,11 @@ async function startCharness(timeoutMs: number = bootTimeoutMs): Promise<void> {
   await charness.start(timeoutMs, (runOutput) => runOutput.includes(launchLine) && fakeTelegram.listCalls('getUpdates').length > pollsBefore);
 }
 
+/** Every user message the fake agent read so far. */
+function readAgentPrompts(): FakeClaudePrompt[] {
+  return readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts));
+}
+
 function addChangelogEntry(headline: string): (previous: string) => string {
   return (previous) => previous.replace('## Unreleased\n', `## Unreleased\n\n**${headline}** Details of it.\n`);
 }
@@ -94,7 +115,7 @@ describe('Automatic updates, git checkout (plain mode): a checkout, a bare remot
 
   before(async () => {
     if (!fs.existsSync(path.join(__dirname, '..', '..', 'dist', 'cli.js'))) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
-    layout = createIsolatedInstanceLayout('charness-upd-git-', ['project'], getFlowDeadlineMs());
+    layout = createIsolatedInstanceLayout('charness-upd-git-', [projectFolder], getFlowDeadlineMs());
     defaultTmuxSessionsBefore = listTmuxSessions([]);
     process.on('exit', removeInstanceSync);
     process.once('SIGINT', exitOnSignal);
@@ -108,6 +129,9 @@ describe('Automatic updates, git checkout (plain mode): a checkout, a bare remot
     general = new TopicDriver(fakeTelegram, getCharness, generalTopicThreadId, replyTimeoutMs);
     flow = new UpdateFlowDriver(fakeTelegram, getCharness, general);
     const apiRoot = await fakeTelegram.start();
+    speechEngine = new FakeSpeechEngine(() => ({ status: 200, text: spokenWords }));
+    const speechUrl = await speechEngine.start();
+    fs.writeFileSync(path.join(path.dirname(getLayout().envFile), 'stt.json'), `${JSON.stringify({ engines: [{ id: 'u1', kind: 'url', url: speechUrl }] }, null, 2)}\n`);
     writeInstanceEnvFile(getLayout(), {
       TELEGRAM_BOT_TOKEN: fakeBotToken,
       TELEGRAM_API_ROOT: apiRoot,
@@ -127,6 +151,7 @@ describe('Automatic updates, git checkout (plain mode): a checkout, a bare remot
     await charness?.stop();
     removeInstanceSync();
     await fakeTelegram?.stop();
+    await speechEngine?.stop();
     process.off('exit', removeInstanceSync);
     process.off('SIGINT', exitOnSignal);
     process.off('SIGTERM', exitOnSignal);
@@ -230,5 +255,41 @@ describe('Automatic updates, git checkout (plain mode): a checkout, a bare remot
     assert.match(failure.text, new RegExp(`^⚠️ Automatic update to ${rolledBackFrom} failed`));
     assert.equal(readUpdatePending(getLayout().dataDir), null, 'the marker is settled and gone');
     await flow.openScreen(`· git @ ${secondCommit}`);
+  });
+
+  it('«Update now» while a voice note, then a document, is still downloading: the update waits for it', async () => {
+    const project = new TopicDriver(fakeTelegram, getCharness, projectThreadId, replyTimeoutMs);
+    const target = fixture.pushCommit({ 'CHANGELOG.md': addChangelogEntry('One more entry.') }, 'docs: one more entry');
+    await flow.checkNow(target);
+    const waitingLine = enDict['update.screen.phase.waitingForIdle'].replace('{version}', target);
+    /** «Update now» while the download of what `send` sends is held; whether the screen then says that the update waits. */
+    const checkIsWaitedFor = async (fileId: string, send: () => void): Promise<boolean> => {
+      fakeTelegram.registerFile(fileId, Buffer.alloc(arrivingFileBytes, 7));
+      const releaseDownloads = fakeTelegram.holdFileDownloads();
+      try {
+        send();
+        await getCharness().waitFor(`the download of ${fileId} to begin`, replyTimeoutMs, () => fakeTelegram.getHeldFileDownloadCount() === 1);
+        // A tap asks the bot at once whether it may restart, also when an earlier tap waits already.
+        await flow.tap(`upd_go_${target}`);
+        const screen = await flow.openScreen(target);
+        return screen.text.includes(waitingLine);
+      } finally {
+        releaseDownloads();
+      }
+    };
+
+    // No agent works at either tap: a running turn would hold the update back by itself.
+    const isVoiceWaitedFor = await checkIsWaitedFor('voice-before-update', () => fakeTelegram.pushOperatorVoice(projectThreadId, 'voice-before-update', voiceDurationSeconds));
+    let isDocumentWaitedFor: boolean | null = null;
+    // An update that did not wait is under way: the document would meet a bot in its restart.
+    if (isVoiceWaitedFor) {
+      await project.waitForMessage('the transcript of the voice note', (message) => message.text === `🎤 ${spokenWords}`);
+      await project.sendAndAwaitReply(`/bind ${projectFolder}`, `Bound to \`${projectFolder}\``);
+      await project.sendAndAwaitReply('/claude', 'ready in');
+      isDocumentWaitedFor = await checkIsWaitedFor('document-before-update', () => fakeTelegram.pushOperatorFile(projectThreadId, 'document', 'document-before-update', { fileName: 'report.txt', caption: documentCaption }));
+    }
+    await flow.waitForRestartInPlace('the bot to restart onto the new commit', updateTimeoutMs);
+    assert.deepEqual({ isVoiceWaitedFor, isDocumentWaitedFor }, { isVoiceWaitedFor: true, isDocumentWaitedFor: true }, 'the update began while the message was still on its way');
+    assert.ok(readAgentPrompts().some((prompt) => prompt.text.includes(documentCaption)), 'and the agent has the document');
   });
 });
