@@ -456,10 +456,11 @@ import {
   findSavedFileName,
 } from './connectors/telegram/fileIntake';
 import type { TelegramFileMeta, AlbumItem } from './connectors/telegram/fileIntake';
-import { getWaitingInputs } from './connectors/telegram/waitingInputs';
+import { getWaitingInputs, type WaitingInput } from './connectors/telegram/waitingInputs';
 import { createAlbumIntakeGate } from './utils/albumIntakeGate';
 import { createMediaGroupCollector } from './utils/mediaGroupCollector';
-import { createArrivingInputs, type ArrivingInputKind, type ArrivingInputTicket } from './utils/arrivingInputs';
+import { createArrivingInputs, type ArrivingInput, type ArrivingInputKind, type ArrivingInputTicket } from './utils/arrivingInputs';
+import { createLostInputTally, createLostInputTeller, formatLostInputTally, startTellingLostInputs, type LostInputRecord } from './utils/lostInputs';
 import { createRepliedImageFetcher } from './connectors/telegram/repliedImageFetch';
 import { sessionTitleSnippetMaxLength } from './openCodeSessionTitle';
 import {
@@ -966,6 +967,7 @@ const updateDispatcher = createUpdateDispatcher({
   getKey: (update) => getUpdateQueueKey(update, { username: bot.botInfo?.username }),
   onError: (error, update) =>
     console.error(`[dispatch] unhandled error for update ${update.update_id}:`, error),
+  onArrival: (update) => strikeOffHandedOverAgain(update),
 });
 installUpdateDispatcher(bot, updateDispatcher);
 /** Bound (well under the 10s shutdown watchdog) for draining queued updates on shutdown. */
@@ -4351,12 +4353,17 @@ async function getGroupSpeakerRole(ctx: Context): Promise<{ key: SessionKey; rol
   if (userId === undefined) return null;
   const key = getThreadKey(ctx);
   if (key === null || checkIsDmKey(key)) return null;
-  const role = getSenderRole({
+  const role = await getRoleInTopic(key, userId);
+  return { key, role };
+}
+
+/** @description {@link getGroupSpeakerRole} for a sender and a group topic known by their ids. */
+async function getRoleInTopic(key: SessionKey, userId: number): Promise<SenderRole> {
+  return getSenderRole({
     userId: userId.toString(),
     adminIds: await adminCache.getAdminIds(),
     talkerIds: state.getEffectiveTalkerIds(key, getGroupGeneralKey(key)),
   });
-  return { key, role };
 }
 
 /**
@@ -8188,6 +8195,8 @@ export interface RoutedCommandTriggerDeps<TContext> {
   checkIsRegistered: (name: string) => boolean;
   /** Resolve + gate the sender: an admin, or a talker of this topic. `null` ⇒ not allowed here: drop, no fall-through. */
   authorise: (ctx: TContext) => Promise<TopicSpeaker | null>;
+  /** Asked right before the command is acted on: `false` — a stop of the bot has told its sender to send it again (`UpdateDispatcher.claim`). */
+  claim: (ctx: TContext) => boolean;
   /** May a talker run this routed command? Default-deny: only the commands flagged for talkers. */
   checkIsTalkerAllowed: (name: string) => boolean;
   /** One line to a talker who sent a command only admins may run. */
@@ -8231,7 +8240,7 @@ export async function handleRoutedCommandMessage<TContext extends { message: Mes
   const { key } = speaker;
   if (speaker.role === 'talker') {
     if (!deps.checkIsTalkerAllowed(parsed.name)) {
-      await deps.refuseTalkerCommand(key);
+      if (deps.claim(ctx)) await deps.refuseTalkerCommand(key);
       return;
     }
     // A talker's command never ends an input step an admin armed: it is not the admin's own next word.
@@ -8241,6 +8250,7 @@ export async function handleRoutedCommandMessage<TContext extends { message: Mes
     // before its own answer (a pasted API key, a folder name) is handled, and the answer would reach the agent as a prompt.
     await deps.exitPendingInputModes(key, ctx.message.text);
   }
+  if (!deps.claim(ctx)) return;
   deps.noteActivity(key);
   await deps.deliverInbound(ctx, key);
 }
@@ -8273,6 +8283,7 @@ export const routedCommandTriggerDeps: RoutedCommandTriggerDeps<CommandContext> 
   getCommand: (message) => getTelegramCommand(message, { username: bot.botInfo?.username }),
   checkIsRegistered: checkIsRoutedCommand,
   authorise: authoriseTopicSpeaker,
+  claim: (ctx) => updateDispatcher.claim(ctx.update),
   checkIsTalkerAllowed: (name) => commandRouter.checkIsTalkerAllowed(name),
   refuseTalkerCommand: async (key) => {
     await replyToThread(key, t('access.adminOnlyCommandRefusal'));
@@ -9290,6 +9301,7 @@ bot.command('pair', async (ctx, next) => {
   // A forwarded `/pair` is somebody else's words: it re-points the bot to no group, and it is not swallowed either —
   // it goes on to the text handler, which hands it to the agent under its mark like any other forwarded text.
   if (checkIsTelegramForward(ctx.message)) return next();
+  if (!updateDispatcher.claim(ctx.update)) return;
   const userId = ctx.from?.id;
   if (!userId) return;
 
@@ -14557,22 +14569,26 @@ command('schedule', async (ctx, key, parsed) => {
 
   // The person took over, like with any message they type: an armed usage-limit wait is over, ahead of the wake.
   cancelApiRetry(key);
-  // The person's words go to the agent: a sleeping conversation wakes as a person's start (S3, its account chosen with places).
-  const result = await sessionTransitions.run(keyToString(key), () => ensureAgentSessionForWordsNow(key));
-  if (!result.ok) {
-    // A bound topic that never started an agent (`no-adapter`) gets a
-    // schedule-specific warning: a scheduled run needs an agent to launch,
-    // so there is nothing to schedule until one is started. Every other
-    // failure (e.g. `unbound`) keeps the shared reply; a start that failed
-    // also says that the typed request is lost (TGC-99).
-    const message = result.reason === 'no-adapter' ? t('schedule.noAgent') : buildEnsureNotice(result, { isMessageWaiting: text !== '', label: getThreadAdapter(key).label });
-    await replyToThread(key, message);
-    return;
-  }
-  // Fresh-start notice (empty when the session was already active / starting).
-  if (result.message) await replyToThread(key, result.message);
+  // On its way from here, before a sleeping agent is woken for it: a stop of the bot meanwhile tells the person.
+  await trackArriving(ctx, { key, kind: 'text', messageId: ctx.message.message_id }, async (arrival) => {
+    // The person's words go to the agent: a sleeping conversation wakes as a person's start (S3, its account chosen with places).
+    const result = await sessionTransitions.run(keyToString(key), () => ensureAgentSessionForWordsNow(key));
+    if (!result.ok) {
+      // A bound topic that never started an agent (`no-adapter`) gets a
+      // schedule-specific warning: a scheduled run needs an agent to launch,
+      // so there is nothing to schedule until one is started. Every other
+      // failure (e.g. `unbound`) keeps the shared reply; a start that failed
+      // also says that the typed request is lost (TGC-99).
+      if (!arrival.claimHandOver()) return;
+      const message = result.reason === 'no-adapter' ? t('schedule.noAgent') : buildEnsureNotice(result, { isMessageWaiting: text !== '', label: getThreadAdapter(key).label });
+      await replyToThread(key, message);
+      return;
+    }
+    // Fresh-start notice (empty when the session was already active / starting).
+    if (result.message) await replyToThread(key, result.message);
 
-  await deliverPromptByState(key, wrappedPrompt, { source: 'schedule', requesterId: getTopicRequesterId(ctx.from) });
+    await deliverPromptByState(key, wrappedPrompt, { source: 'schedule', requesterId: getTopicRequesterId(ctx.from) }, undefined, undefined, false, arrival);
+  });
 });
 
 const reminderWizards = new Map<string, ReminderWizardSession>();
@@ -14715,23 +14731,32 @@ const forwardedClearCommand = '/clear';
  * at all the talker is told so (never offered the folder picker, never starting one). It never feeds an input step an admin
  * armed (a sign-in code, a key, a name, a reminder's text): those routes are not here — and while an admin's tmux `/login` code box
  * is open the message is refused, since a prompt would end that sign-in. A message refused anywhere above changes nothing.
+ * `arrival`: see {@link arrivingInputs}.
  */
-async function handleTalkerText(ctx: NarrowedContext<Context, Update.MessageUpdate<Message.TextMessage>>, key: SessionKey): Promise<void> {
+async function handleTalkerText(
+  ctx: NarrowedContext<Context, Update.MessageUpdate<Message.TextMessage>>,
+  key: SessionKey,
+  arrival: ArrivingInputTicket,
+): Promise<void> {
   const text = stripCommandBotMention(ctx.message.text.trim());
   // A FORWARDED message is content: its `/…` is words like any other. A slash the talker typed is refused.
   if (!checkIsTelegramForward(ctx.message) && text.startsWith('/')) {
+    if (!arrival.claimHandOver()) return;
     await replyToThread(key, t('access.adminOnlyCommandRefusal'));
     return;
   }
   await state.pushMessageId(key, ctx.message.message_id);
   // The safety net for a pasted OAuth callback URL holds for everybody: it is a secret, never a prompt.
   if (parseOAuthCallbackFromReply(text)) {
+    if (!arrival.claimHandOver()) return;
     await deleteThreadMessage(key, ctx.message.message_id);
     await replyToThread(key, t('connect.oauth_callback_no_flow'));
     return;
   }
-  if (await refuseTalkerInTerminalTopic(key)) return;
-  await arrivingInputs.track({ key, kind: 'text', messageId: ctx.message.message_id }, (arrival) => deliverTalkerText(ctx, key, text, arrival));
+  if (await refuseTalkerInTerminalTopic(key, async (refusal) => {
+    if (arrival.claimHandOver()) await replyToThread(key, refusal);
+  })) return;
+  await deliverTalkerText(ctx, key, text, arrival);
 }
 
 /** @description Hand a talker's text over to the agent, by the state of its session ({@link handleTalkerText}). `arrival`: see {@link arrivingInputs}. */
@@ -14779,10 +14804,7 @@ async function deliverTalkerText(
  * @description A raw-shell topic takes no talker: what is typed into a shell reaches it with no label, so none of the marks
  * and guards that tell the agent whose words these are can apply. Posts the refusal and answers `true` for such a topic.
  */
-async function refuseTalkerInTerminalTopic(
-  key: SessionKey,
-  sendRefusal: (text: string) => Promise<unknown> = (text) => replyToThread(key, text),
-): Promise<boolean> {
+async function refuseTalkerInTerminalTopic(key: SessionKey, sendRefusal: (text: string) => Promise<unknown>): Promise<boolean> {
   if (getThreadAdapter(key).name !== 'terminal') return false;
   await sendRefusal(t('access.terminalTopicRefusal'));
   return true;
@@ -14792,13 +14814,27 @@ bot.on(message('text'), async (ctx) => {
   const speaker = await authoriseTopicSpeaker(ctx);
   if (!speaker) return;
   const { key } = speaker;
+  await trackArriving(ctx, { key, kind: 'text', messageId: ctx.message.message_id }, (arrival) => handleSpeakerText(ctx, speaker, arrival));
+});
+
+/**
+ * @description A text of somebody the bot listens to, from its sender's check to the route that takes it: a late answer, a topic member's
+ * words, a slash command of the agent, the answer to an input step of the bot, or words for the agent. It has the one ticket `arrival` all
+ * the way ({@link arrivingInputs}): each route claims it before it acts, so a stop of the bot finds the text on the list until then, and
+ * nothing is done any more with one that was told as lost.
+ */
+async function handleSpeakerText(
+  ctx: NarrowedContext<Context, Update.MessageUpdate<Message.TextMessage>>,
+  speaker: TopicSpeaker,
+  arrival: ArrivingInputTicket,
+): Promise<void> {
+  const { key } = speaker;
   // A REPLY to a question the bot set aside is its late answer — from the operator and from a topic member alike. It is not a prompt:
   // it cancels no question that waits now, and reaches the agent as the late-answer message.
-  const isLateAnswer = await arrivingInputs.track({ key, kind: 'text', messageId: ctx.message.message_id }, (arrival) =>
-    answerSetAsideQuestionByReply(ctx.from, key, { message_id: ctx.message.message_id, text: ctx.message.text, replyToMessageId: getTelegramReplyTargetId(ctx.message), isForwarded: checkIsTelegramForward(ctx.message) }, speaker.role, arrival));
-  if (isLateAnswer) return;
+  const isLateAnswer = await answerSetAsideQuestionByReply(ctx.from, key, { message_id: ctx.message.message_id, text: ctx.message.text, replyToMessageId: getTelegramReplyTargetId(ctx.message), isForwarded: checkIsTelegramForward(ctx.message) }, speaker.role, arrival);
+  if (isLateAnswer || arrival.checkIsLost()) return;
   if (speaker.role === 'talker') {
-    await handleTalkerText(ctx, key);
+    await handleTalkerText(ctx, key, arrival);
     return;
   }
 
@@ -14846,6 +14882,7 @@ bot.on(message('text'), async (ctx) => {
       checkIsJsonStreamBackend,
     });
     if (loginRoute !== 'forwardToAgent') {
+      if (!arrival.claimHandOver()) return;
       // As every command of the bot does: an API-key step still armed would take the next message for a key.
       await exitPendingInputModes(key, text);
       await state.pushMessageId(key, ctx.message.message_id);
@@ -14867,6 +14904,7 @@ bot.on(message('text'), async (ctx) => {
   // as a code. A slash command falls through (so /quit, /new, etc. still run and
   // their teardown cancels the pending login; /esc cancels it outright).
   if (checkIsAuthLoginAwaitingCode(key) && !isSlashText) {
+    if (!arrival.claimHandOver()) return;
     await submitClaudeAuthLoginCode(key, text, ctx.message.message_id);
     return;
   }
@@ -14878,6 +14916,7 @@ bot.on(message('text'), async (ctx) => {
   // to the agent). A slash command falls through so /quit, /new, etc. still run
   // + cancel the flow.
   if (checkIsOpenCodeOAuthAwaitingReply(key) && !isSlashText) {
+    if (!arrival.claimHandOver()) return;
     await submitOpenCodeOAuthReply(key, text, ctx.message.message_id);
     return;
   }
@@ -14885,6 +14924,7 @@ bot.on(message('text'), async (ctx) => {
   // `/account` «Add» asked for the new profile's name → this message is it (a bad name keeps the prompt
   // armed and says so; a slash command above already disarmed it).
   if (checkIsAwaitingProfileName(key) && !isSlashText) {
+    if (!arrival.claimHandOver()) return;
     await submitProfileName(key, text, ctx.message.message_id);
     return;
   }
@@ -14892,6 +14932,7 @@ bot.on(message('text'), async (ctx) => {
   // `/topic` asked for the new topic's name, or for the name of a folder to create → this message is the answer (a bad
   // name keeps the prompt armed and says so; a slash command above already ended it).
   if (checkIsAwaitingTopicInput(key) && !isSlashText) {
+    if (!arrival.claimHandOver()) return;
     await submitTopicInput(key, text);
     return;
   }
@@ -14899,6 +14940,7 @@ bot.on(message('text'), async (ctx) => {
   // `/stt` asked for a server address or an API key → this message is the answer. A plausible key is deleted at
   // once and never echoed; anything else re-arms the step. A slash command above already disarmed it.
   if (getAwaitedSttStep(key) !== null && !isSlashText) {
+    if (!arrival.claimHandOver()) return;
     await submitSttInput(key, text, ctx.message.message_id);
     return;
   }
@@ -14909,6 +14951,7 @@ bot.on(message('text'), async (ctx) => {
   // into the transcript and produced the confusing header error (live
   // 2026-07-20). Delete it as a secret and hint to re-run /connect.
   if (!isSlashText && parseOAuthCallbackFromReply(text)) {
+    if (!arrival.claimHandOver()) return;
     await deleteThreadMessage(key, ctx.message.message_id);
     await replyToThread(key, t('connect.oauth_callback_no_flow'));
     return;
@@ -14920,6 +14963,7 @@ bot.on(message('text'), async (ctx) => {
     await replyToThread(key, t('connect.cancelled'));
     void newOpenCodeLogins.releaseAbandoned();
   } else if (pendingProviderConnect) {
+    if (!arrival.claimHandOver()) return;
     pendingProviderConnects.delete(kStr);
     await handleProviderConnectKey(
       key,
@@ -14942,6 +14986,7 @@ bot.on(message('text'), async (ctx) => {
   // normally); an expired wait retires the wizard and lets the message through; a
   // wait another concurrent message already CLAIMED falls through untouched, so the
   // one wizard yields exactly one reminder.
+  if (arrival.checkIsLost()) return;
   const reminderTextRoute = claimReminderTextCapture(key);
   if (reminderTextRoute === 'capture' || reminderTextRoute === 'expired') {
     if (isSlashText) {
@@ -14949,16 +14994,17 @@ bot.on(message('text'), async (ctx) => {
     } else if (reminderTextRoute === 'expired') {
       await expireReminderWizard(key);
     } else {
+      if (!arrival.claimHandOver()) return;
       await finishReminderWizard(key, text);
       return;
     }
   }
 
   // `/runners` → «Enter another address»: this General message is the address runners dial. A slash command wins over the wait.
-  if (ctx.from !== undefined && (await handleRunnersAddressText(key, text, ctx.from))) return;
+  if (ctx.from !== undefined && (await handleRunnersAddressText(key, text, ctx.from, arrival))) return;
 
-  await arrivingInputs.track({ key, kind: 'text', messageId: ctx.message.message_id }, (arrival) => deliverOperatorText(ctx, key, text, arrival));
-});
+  await deliverOperatorText(ctx, key, text, arrival);
+}
 
 /**
  * @description An operator's text that is no command of the bot and no answer to an input step that takes any words: it answers the pick or
@@ -15166,7 +15212,9 @@ bot.on(message('voice'), async (ctx) => {
   if (!speaker) return;
   const { key } = speaker;
   // A talker's voice note goes to the agent like their text does — marked as theirs — but never into a raw shell.
-  if (speaker.role === 'talker' && await refuseTalkerInTerminalTopic(key)) return;
+  if (speaker.role === 'talker' && await refuseTalkerInTerminalTopic(key, async (text) => {
+    if (updateDispatcher.claim(ctx.update)) await replyToThread(key, text);
+  })) return;
 
   // User took over (voice note) before a pending API-error retry fired → cancel
   // it silently, like the text handler.
@@ -15176,6 +15224,7 @@ bot.on(message('voice'), async (ctx) => {
 
   const sttSettings = getResolvedSttSettings();
   if (sttSettings.engines.length === 0) {
+    if (!updateDispatcher.claim(ctx.update)) return;
     recordVoiceOutcome({ isRecognised: false, error: noSpeechEngineError });
     await replyToThread(key, t(getNoEngineNoticeCode(sttSettings)));
     return;
@@ -15211,7 +15260,7 @@ bot.on(message('voice'), async (ctx) => {
   const progressNote = startVoiceProgressNote(key);
   // What the job needs to treat the transcript as a LATE ANSWER when the voice note is a reply to a set-aside question's message.
   const reply: VoiceReply = { from: ctx.from, role: speaker.role, messageId: ctx.message.message_id, replyToMessageId: getTelegramReplyTargetId(ctx.message) };
-  void arrivingInputs.track({ key, kind: 'voice', messageId: ctx.message.message_id }, (arrival) => getVoiceTranscriptionQueue(key)
+  void trackArriving(ctx, { key, kind: 'voice', messageId: ctx.message.message_id }, (arrival) => getVoiceTranscriptionQueue(key)
     .run(() => processVoiceJob(key, fileId, durationSeconds, getTopicRequesterId(ctx.from), warmedEndpoint, progressNote, arrival, reply, sentAtMs, pendingMessageContext)))
     .catch((err) => {
       console.error('[Bot] Voice job error (already handled):', err);
@@ -15643,10 +15692,19 @@ const albumCollector = createMediaGroupCollector<AlbumItem>({
  */
 const arrivingInputWaitLimitMs = 15 * 60 * 1000;
 
-/** The messages on their way to the agent: an update waits for them, a stop tells they are lost ({@link tellInputsLostByStop}). */
+/** The messages on their way to the agent: an update waits for them, a stop puts them on the list of the lost ({@link noteInputsLostByStop}). */
 const arrivingInputs = createArrivingInputs<SessionKey>({ waitLimitMs: arrivingInputWaitLimitMs });
 
-/** The most a stop waits for the lines of {@link tellInputsLostByStop}: Telegram may be out of reach. */
+/**
+ * @description Handle a message that is on its way to the agent ({@link arrivingInputs}). It leaves the list of its topic's line in the tick
+ * it comes onto this one, so a stop of the bot finds it on one of them; told as lost already, it is not handled at all.
+ */
+async function trackArriving(ctx: Context, input: ArrivingInput<SessionKey>, handle: (arrival: ArrivingInputTicket) => Promise<void>): Promise<void> {
+  if (!updateDispatcher.claim(ctx.update)) return;
+  await arrivingInputs.track(input, handle);
+}
+
+/** The most a stop waits for the lines of {@link tellInputsLostByStop}: Telegram may be out of reach, and the next bot tells the rest. */
 const inputLostNoticeMaxMs = 1500;
 
 /** What the person is told of an input a stop cuts off. */
@@ -15657,48 +15715,89 @@ const lostByStopTextKeys = {
   album: 'file.albumLostByStop',
 } as const satisfies Record<ArrivingInputKind, string>;
 
-/** @description The topic of a message that waited in line, `null` where the bot would not have listened to its sender. */
-async function getWaitingInputTopic(update: Update): Promise<SessionKey | null> {
+/** Who is still to be told that a stop lost their message: by this bot, and what it has no time for by the next (`utils/lostInputs.ts`). */
+const lostInputTeller = createLostInputTeller({
+  getRecords: () => state.getLostInputs(),
+  saveRecords: (records) => state.setLostInputs(records),
+  checkIsSpeaker: checkIsSpeakerInTopic,
+  tell: async ({ threadKey, kind, messageId }, signal) => {
+    const key = tryKeyFromString(threadKey);
+    if (key === null) return { kind: 'failed', isRetryable: false };
+    // The topic is left to another instance for now (`topicIsolation`).
+    if (!checkIsTopicServed(key)) return { kind: 'failed', isRetryable: true };
+    return withThreadLocale(key, () => replyToThreadDetailed(key, t(lostByStopTextKeys[kind]), {}, { replyToMessageId: messageId, signal }));
+  },
+});
+
+/** @description Whether the bot listens to a person in a topic, by the rule of {@link authoriseTopicSpeaker}; `null` — the group's admins are not known right now. */
+async function checkIsSpeakerInTopic(threadKey: string, userId: number): Promise<boolean | null> {
+  const key = tryKeyFromString(threadKey);
+  if (key === null || !checkIsTelegramKey(key)) return false;
+  if (checkIsDmKey(key)) return checkIsAllowedSender(true, userId);
+  const role = await getRoleInTopic(key, userId);
+  if (role === 'none' && adminCache.getCachedAdminIds().size === 0) return null;
+  return role !== 'none';
+}
+
+/** @description The record of a message no handler has taken over, its sender not checked; `null` for one the bot does not serve. */
+function getWaitingInputRecord({ update, kind, messageId, mediaGroupId }: WaitingInput): LostInputRecord | null {
   const { botInfo } = bot;
   if (botInfo === undefined || !topicIsolationGate.checkIsUpdateActive(update)) return null;
-  const speaker = await authoriseTopicSpeaker(new Context(update, bot.telegram, botInfo));
-  return speaker?.key ?? null;
+  const key = getThreadKey(new Context<Update>(update, bot.telegram, botInfo));
+  const senderId = update.message.from?.id;
+  if (key === null || senderId === undefined) return null;
+  return { threadKey: keyToString(key), kind, messageId, mediaGroupId, senderId };
+}
+
+/** @description Telegram hands over again what the bot before was stopped with, its offset not confirmed: the message reaches the agent after all. */
+function strikeOffHandedOverAgain(update: Update): void {
+  if (state.getLostInputs().length === 0) return;
+  for (const input of getWaitingInputs([update])) {
+    const record = getWaitingInputRecord(input);
+    if (record !== null) lostInputTeller.strikeOff(record);
+  }
 }
 
 /**
  * @description The bot stops while messages are still on their way to the agent, an album is still coming in, or messages wait in line
- * behind another of their topic: all of them are in memory only and Telegram hands them over once, so the person is told to send them again
- * (TGC-113, TGC-121, TGC-145), under the message itself; of an album still coming in, in its topic. The part of an album that is there is
- * not handed over: the agent would start on an album in pieces. All three lists close in one step, so nothing told is handed over as well.
+ * behind another of their topic: all of them are in memory only and Telegram hands them over once, so they go onto the saved list of those
+ * whose senders are told to send them again (TGC-113, TGC-121, TGC-145). The part of an album that is there is not handed over: the agent
+ * would start on an album in pieces. All three lists close in one step, so nothing on the saved one is handed over as well.
  */
-async function tellInputsLostByStop(): Promise<void> {
+async function noteInputsLostByStop(): Promise<void> {
   const waitingInputs = getWaitingInputs(updateDispatcher.close());
   const cutAlbumKeys = albumCollector.close();
   const arriving = arrivingInputs.close();
-  const tellLost = (key: SessionKey, kind: ArrivingInputKind, replyToMessageId?: number): Promise<number | null> =>
-    withThreadLocale(key, () => replyToThread(key, t(lostByStopTextKeys[kind]), {}, { replyToMessageId }));
-  const notices = [
-    ...cutAlbumKeys.map((groupKey) => tellLost(parseAlbumGroupKey(groupKey).key, 'album')),
-    ...arriving.map(async ({ key, kind, messageId, requestId }) => {
-      // Its open request would post the words after the start: closed on disk first, or the agent gets them twice.
-      if (requestId !== null) {
-        await settleTopicRequestAfterDelivery(key, { requestId }, 'noSession');
-        await state.flush();
-      }
-      return tellLost(key, kind, messageId);
+  lostInputTeller.add([
+    ...cutAlbumKeys.map((groupKey): LostInputRecord => {
+      const { key, mediaGroupId } = parseAlbumGroupKey(groupKey);
+      return { threadKey: keyToString(key), kind: 'album', mediaGroupId };
     }),
-    ...waitingInputs.map(async ({ update, kind, messageId, mediaGroupId }) => {
-      const key = await getWaitingInputTopic(update);
-      // The rest of an album that was coming in: it is told of once.
-      if (key === null || (mediaGroupId !== undefined && cutAlbumKeys.includes(buildAlbumGroupKey(key, mediaGroupId)))) return null;
-      return tellLost(key, kind, messageId);
-    }),
-  ];
-  if (notices.length === 0) return;
-  console.log(`[shutdown] ${notices.length} message(s) did not reach the agent and are lost; telling their topics`);
-  // The state was saved already: once more for the ids of these lines, which `/clear_messages` deletes by.
-  const telling = Promise.allSettled(notices).then(() => state.flush());
-  await Promise.race([telling, new Promise<void>((resolve) => { setTimeout(resolve, inputLostNoticeMaxMs).unref(); })]);
+    ...arriving.map(({ key, kind, messageId }): LostInputRecord => ({ threadKey: keyToString(key), kind, messageId })),
+    ...waitingInputs.map(getWaitingInputRecord).filter((record) => record !== null),
+  ]);
+  // An open request would post the words of its message after the start: it closes, in the same save, or the agent gets them twice.
+  for (const { key, requestId } of arriving) {
+    if (requestId !== null) await settleTopicRequestAfterDelivery(key, { requestId }, 'noSession');
+  }
+}
+
+/** @description Tell the senders of what {@link noteInputsLostByStop} took down, each under their message; whom there is no time for, the next bot tells. */
+async function tellInputsLostByStop(): Promise<void> {
+  if (lostInputTeller.getLeftCount() === 0) return;
+  const tally = createLostInputTally();
+  const timeUp = new AbortController();
+  await Promise.race([
+    lostInputTeller.tellAll(tally, { signal: timeUp.signal }),
+    new Promise<void>((resolve) => { setTimeout(resolve, inputLostNoticeMaxMs).unref(); }),
+  ]);
+  // What has not gone out is taken back: sent after the save below, the next bot would send it once more.
+  timeUp.abort();
+  const leftCount = lostInputTeller.getLeftCount();
+  // None of either: they were a stranger's.
+  if (tally.toldCount + tally.refusedCount + leftCount > 0) console.log(`[shutdown] ${formatLostInputTally(tally, leftCount, 'the next start')}`);
+  // The state was saved already: once more without those who were told, and with the ids of these lines, which `/clear_messages` deletes by.
+  await state.flush();
 }
 
 /** The gate's answer per album ({@link checkFileIntakeGatePassed}), given by its first item. */
@@ -15709,11 +15808,10 @@ function buildAlbumGroupKey(key: SessionKey, mediaGroupId: string): string {
   return `${keyToString(key)}|${mediaGroupId}`;
 }
 
-/** Inverse of {@link buildAlbumGroupKey} — recover the owning thread key. */
-function parseAlbumGroupKey(groupKey: string): { key: SessionKey } {
+/** Inverse of {@link buildAlbumGroupKey}. */
+function parseAlbumGroupKey(groupKey: string): { key: SessionKey; mediaGroupId: string } {
   const separatorIndex = groupKey.indexOf('|');
-  const threadKeyString = separatorIndex === -1 ? groupKey : groupKey.slice(0, separatorIndex);
-  return { key: keyFromString(threadKeyString) };
+  return { key: keyFromString(groupKey.slice(0, separatorIndex)), mediaGroupId: groupKey.slice(separatorIndex + 1) };
 }
 
 /**
@@ -15791,12 +15889,13 @@ async function handleIncomingFile(
   const mediaGroupId = getMediaGroupId(ctx.message);
   if (mediaGroupId) {
     await state.recordMediaGroupItems(key, [{ mediaGroupId, messageId: ctx.message.message_id, caption: meta.caption }]);
+    if (!updateDispatcher.claim(ctx.update)) return;
     await handleAlbumFile(ctx, key, meta, mediaGroupId, isFromTalker);
     return;
   }
 
   // On its way from here, before a sleeping agent is woken for it: a stop of the bot meanwhile tells the person (TGC-121).
-  await arrivingInputs.track({ key, kind: 'file', messageId: ctx.message.message_id }, (arrival) => handleSingleFile(ctx, key, meta, isFromTalker, arrival));
+  await trackArriving(ctx, { key, kind: 'file', messageId: ctx.message.message_id }, (arrival) => handleSingleFile(ctx, key, meta, isFromTalker, arrival));
 }
 
 /** @description Hand one file that came alone over to the agent: the gate, the download, the prompt. `arrival`: see {@link arrivingInputs}. */
@@ -15841,6 +15940,7 @@ bot.on(
     // not once per item.
     const mediaGroupId = getMediaGroupId(ctx.message);
     if (isFromTalker && await refuseTalkerInTerminalTopic(key, async (text) => {
+      if (!updateDispatcher.claim(ctx.update)) return;
       if (!mediaGroupId || albumCollector.checkShouldAnnounceOnce(buildAlbumGroupKey(key, mediaGroupId))) await replyToThread(key, text);
     })) return;
     try {
@@ -21933,6 +22033,7 @@ export async function startBot(): Promise<void> {
       releaseLock: isLockKept ? keepLockAcrossRestart : releaseLock,
       exit,
       drainPendingUpdates: () => updateDispatcher.drainIdle(updateDrainTimeoutMs),
+      noteLostInput: () => noteInputsLostByStop(),
       tellLostInput: () => tellInputsLostByStop(),
       finalizePendingOutput: () => finalizePendingOutputOnShutdown(),
       // The agents' tool calls already running (an answer being posted and pinned) finish before the server goes: cut, the agent
@@ -22061,6 +22162,12 @@ export async function startBot(): Promise<void> {
     }
   }
   topicIndicator.start();
+  startTellingLostInputs({
+    teller: lostInputTeller,
+    checkIsReady: () => firstUpdateBatch.checkIsBacklogHandled(0),
+    setTimer: (look, delayMs) => { setTimeout(look, delayMs).unref(); },
+    log: (line) => console.log(`[lost-input] ${line}`),
+  });
   // `launch` resets the webhook before it polls, and a failure of that one call would end the boot: made here first, under the
   // retry, it leaves `launch` a call that just went through (the same drop flag, so a cold start still drops what piled up).
   // Inside the try: a refused token stops the OpenCode server like any failed launch.

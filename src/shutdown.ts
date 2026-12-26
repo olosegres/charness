@@ -46,6 +46,12 @@
  */
 export const DEFAULT_WATCHDOG_MS = 10000;
 
+/**
+ * @description Upper bound (ms) on the one save a fired watchdog still makes: what {@link ShutdownDeps.noteLostInput} takes down is in this
+ * process only, and the steps ahead of it may take the whole window. The lock wait of the next process counts it in.
+ */
+export const watchdogSaveMaxMs = 1000;
+
 export interface ShutdownDeps {
   /** Name of the triggering signal (`SIGINT` / `SIGTERM` / etc.), for logs. */
   signal: string;
@@ -84,9 +90,16 @@ export interface ShutdownDeps {
    */
   stopBotMcp?: () => Promise<void>;
   /**
-   * Optional: tell the people whose input only this process held that it did not reach the agent (a file still downloading, what waits in line behind it). Runs AFTER
-   * {@link drainPendingUpdates}, when what could still arrive has arrived, and after `state.flush()`, so the state is safe first; the
-   * Telegram client still sends after `bot.stop()`. MUST self-bound; the outer watchdog is the backstop.
+   * Optional: take down which messages of people only this process held and did not hand over to the agent (a file still downloading, what
+   * waits in line behind it): from here on none of them is handed over any more. Runs AFTER {@link drainPendingUpdates}, when what could
+   * still arrive has arrived, and right BEFORE `state.flush()`, which saves the list; also when the watchdog fires ahead of it
+   * ({@link watchdogSaveMaxMs}). What was taken down is told by {@link tellLostInput} or, in what is left of it, by the next bot.
+   */
+  noteLostInput?: () => Promise<void>;
+  /**
+   * Optional: tell the people whose messages {@link noteLostInput} took down to send them again. Runs after `state.flush()`: the list is
+   * saved, so nobody is forgotten when the time is up; the Telegram client still sends after `bot.stop()`. MUST self-bound; the outer
+   * watchdog is the backstop.
    */
   tellLostInput?: () => Promise<void>;
   /** Release the single-instance lockfile (idempotent — owner-checked inside). */
@@ -138,11 +151,13 @@ export interface ShutdownDeps {
  *   2b. `await drainPendingUpdates()` — drain the off-loop update queues so
  *      updates enqueued during a hot-reload still route to their live agent.
  *      Self-bounded, so it can't starve the flush's watchdog budget.
- *   3. `await state.flush()` — atomic-write any pending state changes.
- *      THIS is the step the old `releaseLock(); process.exit(0)` raced;
+ *   2c. `await noteLostInput()` — take down what goes with the process
+ *      (a file still downloading, what waits in line behind it).
+ *   3. `await state.flush()` — atomic-write any pending state changes, that list
+ *      included. THIS is the step the old `releaseLock(); process.exit(0)` raced;
  *      we wait for the on-disk rename to land here.
- *   3a. `await tellLostInput()` — tell what goes with the process
- *      (a file still downloading, what waits in line behind it). Self-bounded.
+ *   3a. `await tellLostInput()` — tell their senders. Self-bounded: the next bot
+ *      tells the rest.
  *   3b. `await stopSidecars()` — stop the helper processes this bot owns
  *      (the local speech engine), after the state is safely on disk.
  *   4. `releaseLock()` — drop the lockfile so the incoming nodemon
@@ -153,7 +168,8 @@ export interface ShutdownDeps {
  *
  * The watchdog races the whole sequence (steps 2-4): if it fires first,
  * we still call `releaseLock(); exit(0)` so the operator's terminal
- * unblocks and nodemon's next iteration finds a free lock.
+ * unblocks and nodemon's next iteration finds a free lock. Fired ahead of
+ * step 2c, it takes that step and the save itself, within {@link watchdogSaveMaxMs}.
  */
 export async function gracefulShutdown(deps: ShutdownDeps): Promise<void> {
   const watchdogMs = deps.watchdogMs ?? DEFAULT_WATCHDOG_MS;
@@ -171,6 +187,23 @@ export async function gracefulShutdown(deps: ShutdownDeps): Promise<void> {
       console.error('[shutdown] releaseLock failed:', e);
     }
     deps.exit(code);
+  };
+
+  let isLostInputNoted = false;
+  const noteLostInput = async (): Promise<void> => {
+    isLostInputNoted = true;
+    try {
+      await deps.noteLostInput?.();
+    } catch (e) {
+      console.error('[shutdown] noteLostInput failed:', e);
+    }
+  };
+  const flushState = async (): Promise<void> => {
+    try {
+      await deps.state.flush();
+    } catch (e) {
+      console.error('[shutdown] state.flush failed:', e);
+    }
   };
 
   // Race the shutdown sequence against the watchdog. We MUST `Promise.race`
@@ -223,11 +256,8 @@ export async function gracefulShutdown(deps: ShutdownDeps): Promise<void> {
         console.error('[shutdown] drainPendingUpdates failed:', e);
       }
     }
-    try {
-      await deps.state.flush();
-    } catch (e) {
-      console.error('[shutdown] state.flush failed:', e);
-    }
+    await noteLostInput();
+    await flushState();
     if (deps.tellLostInput) {
       try {
         await deps.tellLostInput();
@@ -260,8 +290,12 @@ export async function gracefulShutdown(deps: ShutdownDeps): Promise<void> {
   if (winner === 'watchdog') {
     log(
       `[shutdown] watchdog fired after ${watchdogMs}ms — forcing exit ` +
-        `(state.flush() did not resolve in time)`,
+        `(the steps before it did not end in time)`,
     );
+    if (deps.noteLostInput && !isLostInputNoted) {
+      const lateSave = noteLostInput().then(flushState);
+      await Promise.race([lateSave, new Promise<void>((resolve) => { setTimeout(resolve, watchdogSaveMaxMs).unref(); })]);
+    }
   }
   finishExit(0);
 }

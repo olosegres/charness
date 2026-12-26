@@ -1,7 +1,7 @@
 /**
  * @description The messages of a person that are on their way to the agent: being downloaded, recognised, or waiting for an agent that
  * sleeps or starts. They are in this process only, and Telegram hands each message over once: an automatic update waits while there are
- * any, and a stop of the bot tells the person which to send again (`bot.ts` `tellInputsLostByStop`). An album is among them once it is
+ * any, and a stop of the bot has the person told which to send again (`lostInputs.ts`). An album is among them once it is
  * complete; its items before that (`mediaGroupCollector.ts`) and the messages in line behind another of their topic
  * (`updateDispatcher.ts`) are told of by a list of their own.
  *

@@ -70,6 +70,7 @@ import type { SleepNoteRecord } from './utils/sleepPlan';
 import { requestGroupKeyToString, type RequestGroupKey } from './requests/requestGroup';
 import type { Locale } from './i18n';
 import type { LimitHeldPrompt } from './utils/limitHeldPrompts';
+import type { LostInputRecord } from './utils/lostInputs';
 import type { LastRunVersion, SelfUpdateRecord } from './selfUpdate/types';
 import type { VoiceOutcomeRecord } from './utils/voiceOutcome';
 import {
@@ -965,6 +966,11 @@ export interface StateV1 {
    * session (`utils/limitHeldPromptQueue.ts`). Optional — absent when empty.
    */
   limitHeldPrompts?: Record<string, LimitHeldPrompt[]>;
+  /**
+   * The messages a stop of the bot lost, until their senders are told to send them again (`utils/lostInputs.ts`): ids, no words. Optional —
+   * absent when nobody is left to tell.
+   */
+  lostInputs?: LostInputRecord[];
   /**
    * Open requests of the request ledger (`requests/requestLedger.ts`), keyed by
    * the serialized request GROUP (conversation + requester, `requests/requestGroup.ts`)
@@ -4502,6 +4508,20 @@ export class StateStore {
       delete this.state.limitHeldPrompts[k];
       if (Object.keys(this.state.limitHeldPrompts).length === 0) delete this.state.limitHeldPrompts;
     }
+    this.scheduleSave();
+  }
+
+  // ── messages lost by a stop, their senders not told yet ──
+
+  /** @description The messages whose senders are still to be told, oldest first. A copy. */
+  getLostInputs(): LostInputRecord[] {
+    return (this.state.lostInputs ?? []).map((record) => ({ ...record }));
+  }
+
+  /** @description Replace that list; synchronous in memory, saved debounced — a stop flushes it before it tells anybody. */
+  setLostInputs(records: readonly LostInputRecord[]): void {
+    if (records.length > 0) this.state.lostInputs = records.map((record) => ({ ...record }));
+    else delete this.state.lostInputs;
     this.scheduleSave();
   }
 

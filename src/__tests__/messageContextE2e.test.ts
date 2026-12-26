@@ -35,7 +35,9 @@
  *     not send them again, so the person is told under each of them, once, to send it again, and the agent never gets it; the same for
  *     a text, a voice note, a command and an album that wait behind a slow document in the same topic, but not for a stranger's (an album in
  *     that moment: `openCodeV2LimitHeldMessageE2e.test.ts`; that an update waits for them: `selfUpdateCheckoutE2e.test.ts`; the list
- *     itself: `arrivingInputs.test.ts`).
+ *     itself: `arrivingInputs.test.ts`)
+ *   → the same stop while Telegram answers too slowly for all the lines: the bot started next tells the rest, so nobody hears nothing, and a
+ *     further start tells nobody again (who is still to be told: `lostInputs.test.ts`).
  *
  * What the unit tests cover instead: the block and the mark themselves (`replyQuote.test.ts`, `forwardedMark.test.ts`),
  * reading them off each kind of Telegram message (`telegramInbound.test.ts`), the fold rule (`messageContext.test.ts`), and
@@ -101,6 +103,8 @@ const cutDocumentCaption = 'the report the stop cuts off';
 const voiceDurationSeconds = 2;
 
 const replyTimeoutMs = 20 * 1000;
+/** Longer than a stopping bot waits for its lines about lost messages (`inputLostNoticeMaxMs`, `bot.ts`). */
+const slowTelegramMs = 5000;
 
 /** What the fake speech engine «recognises», in the order the flow sends its voice notes. */
 const spokenTranscripts = ['Please explain that', 'And what about this one', 'Treat this as an example', 'Just a plain spoken line'];
@@ -526,38 +530,75 @@ describe('message context end to end: built charness, fake Bot API, fake speech 
     { kind: 'a slow document and what was sent behind it', messages: [cutDocument, cutText, cutVoiceNote, cutCommand, cutAlbum], heldDownloadCount: 1 },
   ];
   const lostNotices: readonly string[] = [enDict['file.lostByStop'], enDict['file.albumLostByStop'], enDict['voice.lostByStop'], enDict['message.lostByStop']];
+  interface Notice { text: string; replyToMessageId?: number }
+
+  /** The bot is asked to stop while `messages` are on their way or wait in line; the line each of them is to get. */
+  async function stopWhileOnTheirWay(kind: string, messages: Array<typeof cutDocument>, downloadCount: number): Promise<Notice[]> {
+    const releaseDownloads = fakeTelegram.holdFileDownloads();
+    const expectedNotices: Notice[] = [];
+    try {
+      for (const { send, notice } of messages) expectedNotices.push({ text: notice, replyToMessageId: send() });
+      await getCharness().waitFor(`the download of ${kind} to begin`, replyTimeoutMs, () => fakeTelegram.getHeldFileDownloadCount() === downloadCount);
+      // A stranger's message waits in the line too, and nobody answers a stranger. `/whoami` overtakes the line: its answer says that the
+      // bot has all the messages before it.
+      const strangerMessageId = fakeTelegram.pushUserMessage(topicThreadId, 'words of a stranger behind a slow file', strangerMember);
+      fakeTelegram.pushOperatorMessage(topicThreadId, '/whoami');
+      await topic.waitForMessage('the answer to /whoami', (message) => message.message_id > strangerMessageId && message.from?.id === botUser.id && message.text.includes(operator.id.toString()));
+      await getCharness().stop();
+    } finally {
+      releaseDownloads();
+    }
+    return expectedNotices;
+  }
+
+  /** The lines about lost messages from `expectedNotices` on, by the message they are under. */
+  function listNotices(expectedNotices: Notice[]): Notice[] {
+    const firstSentId = Math.min(...expectedNotices.map((notice) => notice.replyToMessageId ?? Infinity));
+    return topic.listMessages()
+      .filter((message) => message.message_id > firstSentId && message.from?.id === botUser.id && lostNotices.includes(message.text))
+      .map((message) => ({ text: message.text, replyToMessageId: message.replyToMessageId }))
+      .sort((left, right) => (left.replyToMessageId ?? 0) - (right.replyToMessageId ?? 0));
+  }
+
+  /** The restarted bot is at work: it hands the next text over. What was cut off has had its chance to come first, and did not. */
+  async function assertAgentGotOnlyTheNextText(kind: string, messages: Array<typeof cutDocument>): Promise<void> {
+    const nextText = `go on after ${kind}`;
+    fakeTelegram.pushOperatorMessage(topicThreadId, nextText);
+    await waitForAgentPrompt(nextText);
+    assert.deepEqual(readAgentPrompts().filter((prompt) => messages.some(({ agentWords }) => prompt.text.includes(agentWords))), []);
+  }
+
   for (const { kind, messages, heldDownloadCount } of cutCases) {
     it(`the bot stops while ${kind} did not reach the agent yet: the person is told once, under each message, to send it again, and the agent does not get it after the restart`, async () => {
       // A topic's voice notes are downloaded one after another, beside its files.
-      const downloadCount = heldDownloadCount ?? new Set(messages).size;
-      const releaseDownloads = fakeTelegram.holdFileDownloads();
-      const expectedNotices: Array<{ text: string; replyToMessageId: number }> = [];
-      try {
-        for (const { send, notice } of messages) expectedNotices.push({ text: notice, replyToMessageId: send() });
-        await getCharness().waitFor(`the download of ${kind} to begin`, replyTimeoutMs, () => fakeTelegram.getHeldFileDownloadCount() === downloadCount);
-        // A stranger's message waits in the line too, and nobody answers a stranger. `/whoami` overtakes the line: its answer says that the
-        // bot has all the messages before it.
-        const strangerMessageId = fakeTelegram.pushUserMessage(topicThreadId, 'words of a stranger behind a slow file', strangerMember);
-        fakeTelegram.pushOperatorMessage(topicThreadId, '/whoami');
-        await topic.waitForMessage('the answer to /whoami', (message) => message.message_id > strangerMessageId && message.from?.id === botUser.id && message.text.includes(operator.id.toString()));
-        await getCharness().stop();
-      } finally {
-        releaseDownloads();
-      }
-      const firstSentId = Math.min(...expectedNotices.map((notice) => notice.replyToMessageId));
-      const listNotices = () => topic.listMessages()
-        .filter((message) => message.message_id > firstSentId && message.from?.id === botUser.id && lostNotices.includes(message.text))
-        .map((message) => ({ text: message.text, replyToMessageId: message.replyToMessageId }))
-        .sort((left, right) => (left.replyToMessageId ?? 0) - (right.replyToMessageId ?? 0));
-      assert.deepEqual(listNotices(), expectedNotices);
+      const expectedNotices = await stopWhileOnTheirWay(kind, messages, heldDownloadCount ?? new Set(messages).size);
+      assert.deepEqual(listNotices(expectedNotices), expectedNotices);
 
-      // The restarted bot is at work: it hands the next text over. What was cut off has had its chance to come first.
       charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
-      const nextText = `go on after ${kind}`;
-      fakeTelegram.pushOperatorMessage(topicThreadId, nextText);
-      await waitForAgentPrompt(nextText);
-      assert.deepEqual(readAgentPrompts().filter((prompt) => messages.some(({ agentWords }) => prompt.text.includes(agentWords))), []);
-      assert.deepEqual(listNotices(), expectedNotices, 'told once');
+      await assertAgentGotOnlyTheNextText(kind, messages);
+      assert.deepEqual(listNotices(expectedNotices), expectedNotices, 'told once');
     });
   }
+
+  it('Telegram answers too slowly for all the lines while the bot stops: the next bot tells everybody who heard nothing', async () => {
+    const kind = 'five messages and a slow Telegram';
+    const messages = [cutDocument, cutText, cutVoiceNote, cutCommand, cutAlbum];
+    // The first line gets into the topic and its answer does not come back in time: the ones behind it are not sent any more.
+    fakeTelegram.holdNextResponse('sendMessage', slowTelegramMs, (payload) => lostNotices.includes(String(payload.text)));
+    const outputLengthBefore = getCharness().output.length;
+    const expectedNotices = await stopWhileOnTheirWay(kind, messages, 1);
+    assert.deepEqual(listNotices(expectedNotices), expectedNotices.slice(0, 1), 'the precondition: one line was sent');
+    assert.match(getCharness().output.slice(outputLengthBefore), /5 message\(s\) did not reach the agent: 0 told, 5 left for the next start/, 'the log counts only what is known to be told');
+
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    await getCharness().waitFor('a line under every message', replyTimeoutMs, () => expectedNotices.every(({ replyToMessageId }) => listNotices(expectedNotices).some((notice) => notice.replyToMessageId === replyToMessageId)));
+    await assertAgentGotOnlyTheNextText(kind, messages);
+    assert.deepEqual(listNotices(expectedNotices), [expectedNotices[0], ...expectedNotices], 'the one nobody confirmed twice, the others once');
+
+    // Told is told: one more start says nothing of them.
+    await getCharness().stop();
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    await assertAgentGotOnlyTheNextText(`${kind}, once more`, messages);
+    assert.equal(listNotices(expectedNotices).length, expectedNotices.length + 1);
+  });
 });

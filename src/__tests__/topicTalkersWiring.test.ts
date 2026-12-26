@@ -51,7 +51,7 @@ test('nothing else asks the speaker gate except the two commands that show a tal
 
 test('a talker\'s text takes ONE early branch, before any armed step of the admin path', () => {
   const handler = getSourceSlice("bot.on(message('text'), async (ctx) => {", 'const text = stripCommandBotMention(ctx.message.text.trim());');
-  assert.match(handler, /if \(speaker\.role === 'talker'\) \{\s*await handleTalkerText\(ctx, key\);\s*return;\s*\}/);
+  assert.match(handler, /if \(speaker\.role === 'talker'\) \{\s*await handleTalkerText\(ctx, key, arrival\);\s*return;\s*\}/);
 });
 
 test('the talker branch reaches no armed input step, no bind picker, no shell, no model or session pick', () => {
@@ -67,9 +67,9 @@ test('the talker branch reaches no armed input step, no bind picker, no shell, n
 
 test('the talker branch refuses a slash text (a forward\'s is words), deletes a pasted OAuth callback, refuses a shell and otherwise delivers like any prompt', () => {
   const body = getTalkerTextRoute();
-  assert.match(body, /!checkIsTelegramForward\(ctx\.message\)\s*&&\s*text\.startsWith\('\/'\)\)\s*\{\s*await replyToThread\(key, t\('access\.adminOnlyCommandRefusal'\)\);\s*return;/);
-  assert.match(body, /parseOAuthCallbackFromReply\(text\)\)\s*\{\s*await deleteThreadMessage/);
-  assert.match(body, /if \(await refuseTalkerInTerminalTopic\(key\)\) return;/);
+  assert.match(body, /!checkIsTelegramForward\(ctx\.message\)\s*&&\s*text\.startsWith\('\/'\)\)\s*\{\s*if \(!arrival\.claimHandOver\(\)\) return;\s*await replyToThread\(key, t\('access\.adminOnlyCommandRefusal'\)\);\s*return;/);
+  assert.match(body, /parseOAuthCallbackFromReply\(text\)\)\s*\{\s*if \(!arrival\.claimHandOver\(\)\) return;\s*await deleteThreadMessage/);
+  assert.match(body, /if \(await refuseTalkerInTerminalTopic\(key, async \(refusal\) => \{\s*if \(arrival\.claimHandOver\(\)\) await replyToThread\(key, refusal\);\s*\}\)\) return;/);
   assert.match(body, /deliverPromptDuringStartup\(key, text, intake, messageContext, arrival\)/);
   assert.match(body, /deliverActivePrompt\(key, adapter, text, intake, sentAtMs, messageContext, \{ replyToMessageId: getTelegramReplyTargetId\(ctx\.message\), message: getPersonMessage\(ctx\.message\), arrival \}\)/);
   assert.match(body, /resumeSleepingSessionForPrompt\(key\)/);
@@ -78,7 +78,7 @@ test('the talker branch refuses a slash text (a forward\'s is words), deletes a 
 });
 
 test('a talker\'s voice note and file are refused in a raw shell, and with no agent they get one line, never the bind picker', () => {
-  assert.match(getSourceSlice("bot.on(message('voice'), async (ctx) => {", 'const sttSettings'), /speaker\.role === 'talker' && await refuseTalkerInTerminalTopic\(key\)/);
+  assert.match(getSourceSlice("bot.on(message('voice'), async (ctx) => {", 'const sttSettings'), /speaker\.role === 'talker' && await refuseTalkerInTerminalTopic\(key, /);
   assert.match(getSourceSlice('  incomingFileMessageFilter,\n  async (ctx) => {', 'handleIncomingFile(ctx, key, isFromTalker)'), /isFromTalker && await refuseTalkerInTerminalTopic\(key, /);
   const guidance = getFunctionBody('sendNoAgentGuidance');
   assert.ok(guidance.indexOf('isFromTalker') < guidance.indexOf('buildFolderPicker'), 'the talker line comes before — and instead of — the folder picker');
@@ -173,7 +173,7 @@ test('the sender tracking ignores a post made as a chat (a linked channel\'s car
 
 test('an album a talker sends into a raw-shell topic is refused ONCE, through the album\'s one-shot guard', () => {
   const handler = getSourceSlice('  incomingFileMessageFilter,\n  async (ctx) => {', 'handleIncomingFile(ctx, key, isFromTalker)');
-  assert.match(handler, /refuseTalkerInTerminalTopic\(key, async \(text\) => \{\s*if \(!mediaGroupId \|\| albumCollector\.checkShouldAnnounceOnce\(buildAlbumGroupKey\(key, mediaGroupId\)\)\) await replyToThread\(key, text\);/);
+  assert.match(handler, /refuseTalkerInTerminalTopic\(key, async \(text\) => \{\s*if \(!updateDispatcher\.claim\(ctx\.update\)\) return;\s*if \(!mediaGroupId \|\| albumCollector\.checkShouldAnnounceOnce\(buildAlbumGroupKey\(key, mediaGroupId\)\)\) await replyToThread\(key, text\);/);
   assert.match(getFunctionBody('refuseTalkerInTerminalTopic'), /sendRefusal: \(text: string\) => Promise<unknown>/);
 });
 
@@ -182,7 +182,7 @@ test('a talker\'s message that is refused changes nothing: the pending API-error
   const cancelAt = body.indexOf('cancelApiRetry(key);');
   assert.notEqual(cancelAt, -1, 'a talker who takes over still ends a pending retry, as any sender');
   assert.equal(body.indexOf('cancelApiRetry(key);', cancelAt + 1), -1, 'exactly once');
-  for (const refusal of ["t('access.adminOnlyCommandRefusal')", 'parseOAuthCallbackFromReply(text)', 'refuseTalkerInTerminalTopic(key)', "t('access.loginPendingForTalkerNotice')"]) {
+  for (const refusal of ["t('access.adminOnlyCommandRefusal')", 'parseOAuthCallbackFromReply(text)', 'refuseTalkerInTerminalTopic(key, ', "t('access.loginPendingForTalkerNotice')"]) {
     const refusalAt = body.indexOf(refusal);
     assert.notEqual(refusalAt, -1, refusal);
     assert.ok(refusalAt < cancelAt, `${refusal} must come BEFORE the retry is cancelled: a refused message leaves a usage-limit wait armed`);

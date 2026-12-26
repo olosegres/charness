@@ -1533,7 +1533,7 @@ wait passes 3 seconds (a warm engine shows nothing), and is deleted the moment t
 arrives. A restart of the bot removes a note it left behind, too.
 
 An automatic update waits until the voice note has reached the agent. If the bot is stopped or restarted before that, it
-says so under the voice note: send it again.
+says so under the voice note, at the stop or after the next start: send it again.
 
 ### The agent's questions
 
@@ -1600,6 +1600,9 @@ the agent:
   topic. If the bot is stopped or restarted meanwhile, it says so under each
   such message — a text, a command, a voice note, a file, an album once: send
   it again.
+- When Telegram is too slow for these lines while the bot stops, the bot posts
+  the rest after its next start. A line whose first try got no answer from
+  Telegram may come twice.
 - Limits and cleanup: 20 MB per file (Telegram Bot API cap); forwarding a
   bare `/clear` purges the topic's intake dir (the agent's context is gone,
   so the files are useless); files older than 30 days are swept daily.

@@ -17,6 +17,7 @@
  */
 import { Markup, type Context } from 'telegraf';
 import type { User } from 'telegraf/typings/core/types/typegram';
+import type { ArrivingInputTicket } from '../../../utils/arrivingInputs';
 import { getCaughtErrnoCode } from '../../../utils/errnoCode';
 import { getActiveLang, t } from '../../../i18n';
 import { escapeHtmlText } from '../renderAgentHtml';
@@ -411,9 +412,10 @@ export function createRunners(ports: RunnersPorts) {
   /**
    * @description A General message while the address is awaited: parse it, check that it answers with this machine's own sshd, keep it
    * and make the pairing line, which goes to `sender` — the admin who wrote the address — in a private message. A failed check keeps the wait (the reason is posted).
-   * A slash command ends the wait and runs normally. Resolves to whether the message was taken here.
+   * A slash command ends the wait and runs normally. Resolves to whether the message was taken here. `arrival`: the message's ticket
+   * (`utils/arrivingInputs.ts`), claimed before it is taken.
    */
-  async function handleRunnersAddressText(key: SessionKey, text: string, sender: PairingRecipient): Promise<boolean> {
+  async function handleRunnersAddressText(key: SessionKey, text: string, sender: PairingRecipient, arrival?: ArrivingInputTicket): Promise<boolean> {
     const keyText = keyToString(key);
     const waitStartedAt = addressWaits.get(keyText);
     if (waitStartedAt === undefined || !checkIsGeneral(key)) return false;
@@ -421,6 +423,7 @@ export function createRunners(ports: RunnersPorts) {
       cancelRunnersAddressWait(key);
       return false;
     }
+    if (arrival?.claimHandOver() === false) return true;
     await withThreadLocale(key, async () => {
       const parsed = parseHubAddress(text);
       if (!parsed.ok) {

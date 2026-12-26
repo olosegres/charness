@@ -20,8 +20,9 @@
  * **ACK-before-process is accepted** (matches the existing `voiceQueue`): the
  * offset is sent as soon as the update is enqueued, so an update queued but not
  * yet processed at a HARD crash is lost (Telegram won't redeliver). Graceful
- * shutdown drains the queues (bounded); what still waits then never begins, and
- * the people who sent it are told to send it again ({@link UpdateDispatcher.close}).
+ * shutdown drains the queues (bounded); what still waits then never begins, what
+ * began and is not in its handler's hands yet goes no further, and the people who
+ * sent it are told to send it again ({@link UpdateDispatcher.close}).
  */
 
 import type { ServerResponse } from 'http';
@@ -81,6 +82,8 @@ export interface UpdateDispatcherDeps {
    * only fires if the chain rejects outside that — never swallow it silently.
    */
   onError?: (error: unknown, update: Update) => void;
+  /** Told of every update as it comes, ahead of its turn. */
+  onArrival?: (update: Update) => void;
 }
 
 export interface UpdateDispatcher {
@@ -95,8 +98,13 @@ export interface UpdateDispatcher {
    */
   drainIdle(timeoutMs: number): Promise<void>;
   /**
-   * The bot stops: the updates that have not begun yet, in the order they came, for the caller to tell their senders. None of them begins
-   * any more, nor does one dispatched later; what runs goes on.
+   * Asked by the update's handler in the tick it acts on it or keeps it on a list of its own, with no await in between: `true` — it is the
+   * handler's from now on, a stop does not find it here any more; `false` — the stop has told its sender, nothing is to be done for it.
+   */
+  claim(update: Update): boolean;
+  /**
+   * The bot stops: the updates that have not begun yet and those no handler has claimed ({@link claim}), in the order they came, for the
+   * caller to tell their senders. None of them begins any more, nor does one dispatched later; what is claimed goes on.
    */
   close(): Update[];
   /** Outstanding (queued + in-flight) task count — for tests / metrics. */
@@ -111,8 +119,10 @@ export interface UpdateDispatcher {
 export function createUpdateDispatcher(deps: UpdateDispatcherDeps): UpdateDispatcher {
   const queues = new Map<string, SerialQueue>();
   const outstanding = new Set<Promise<void>>();
-  /** In line behind another update of their queue, in the order they came. */
-  const waiting = new Set<{ update: Update }>();
+  /** Begun or not, until a handler claims it or its run is over; in the order they came. */
+  const unclaimed = new Set<Update>();
+  /** What {@link UpdateDispatcher.close} handed back. */
+  const handedBack = new WeakSet<Update>();
   let isClosed = false;
 
   function getQueue(key: string): SerialQueue {
@@ -125,13 +135,13 @@ export function createUpdateDispatcher(deps: UpdateDispatcherDeps): UpdateDispat
   }
 
   function dispatch(update: Update, run: () => Promise<void>): void {
+    deps.onArrival?.(update);
     const key = deps.getKey(update);
     const queue = getQueue(key);
+    if (!isClosed) unclaimed.add(update);
     // `createSerialQueue` recovers its internal tail past a rejection, so a
     // throwing `run` neither breaks this key's queue nor any sibling key.
-    const place = { update };
-    if (!isClosed) waiting.add(place);
-    const task = queue.run(() => (waiting.delete(place) ? run() : Promise.resolve())).then(
+    const task = queue.run(() => (isClosed ? Promise.resolve() : run())).then(
       () => undefined,
       (error: unknown) => {
         deps.onError?.(error, update);
@@ -139,6 +149,7 @@ export function createUpdateDispatcher(deps: UpdateDispatcherDeps): UpdateDispat
     );
     outstanding.add(task);
     void task.finally(() => {
+      unclaimed.delete(update);
       outstanding.delete(task);
     });
   }
@@ -159,18 +170,24 @@ export function createUpdateDispatcher(deps: UpdateDispatcherDeps): UpdateDispat
     });
   }
 
+  function claim(update: Update): boolean {
+    unclaimed.delete(update);
+    return !handedBack.has(update);
+  }
+
   function close(): Update[] {
     isClosed = true;
-    const unbegun = [...waiting].map(({ update }) => update);
-    waiting.clear();
-    return unbegun;
+    const lost = [...unclaimed];
+    unclaimed.clear();
+    for (const update of lost) handedBack.add(update);
+    return lost;
   }
 
   function size(): number {
     return outstanding.size;
   }
 
-  return { dispatch, drainIdle, close, size };
+  return { dispatch, drainIdle, claim, close, size };
 }
 
 /**

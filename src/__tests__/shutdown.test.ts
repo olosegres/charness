@@ -550,8 +550,36 @@ test('without the dep (a hot worker, whose supervisor owns the sidecar) nothing 
 test('what the restart loses is told once the queued updates had their time and the state is safe; a throw there does not stop the exit (TGC-113)', async () => {
   const { deps, events, exitCode } = makeDeps();
   deps.drainPendingUpdates = async () => { events.push('drain'); };
+  deps.noteLostInput = async () => { events.push('noteLostInput'); };
   deps.tellLostInput = async () => { events.push('tellLostInput'); throw new Error('Telegram is away'); };
   await returns(gracefulShutdown(deps));
-  assert.deepEqual(events, ['cleanupTimers', 'bot.stop(SIGTERM)', 'drain', 'state.flush:start', 'state.flush:resolved', 'tellLostInput', 'releaseLock', 'exit(0)']);
+  assert.deepEqual(events, ['cleanupTimers', 'bot.stop(SIGTERM)', 'drain', 'noteLostInput', 'state.flush:start', 'state.flush:resolved', 'tellLostInput', 'releaseLock', 'exit(0)']);
   assert.equal(exitCode(), 0);
+});
+
+test('a throw while the lost messages are noted does not skip state.flush or the exit', async () => {
+  const { deps, events } = makeDeps();
+  deps.noteLostInput = async () => { events.push('noteLostInput'); throw new Error('no such request'); };
+  await returns(gracefulShutdown(deps));
+  assert.deepEqual(events, ['cleanupTimers', 'bot.stop(SIGTERM)', 'noteLostInput', 'state.flush:start', 'state.flush:resolved', 'releaseLock', 'exit(0)']);
+});
+
+test('the watchdog cuts a step ahead of the lost messages: they are noted and saved all the same, so the next bot can tell of them', async () => {
+  const held = createHeldStep();
+  const { deps, events } = makeDeps({ watchdogMs: 40, finalizePendingOutput: () => held.wait() });
+  deps.noteLostInput = async () => { events.push('noteLostInput'); };
+  deps.tellLostInput = async () => { events.push('tellLostInput'); };
+  await returns(gracefulShutdown(deps), held.release);
+  assert.deepEqual(events, ['cleanupTimers', 'noteLostInput', 'state.flush:start', 'state.flush:resolved', 'releaseLock', 'exit(0)']);
+  held.release();
+});
+
+test('the watchdog does not wait for a save that hangs, nor note twice what was noted', async () => {
+  const held = createHeldStep();
+  const { deps, events, drained } = makeDeps({ watchdogMs: 40, heldFlush: held });
+  deps.noteLostInput = async () => { events.push('noteLostInput'); };
+  await returns(gracefulShutdown(deps), held.release);
+  assert.deepEqual(events, ['cleanupTimers', 'bot.stop(SIGTERM)', 'noteLostInput', 'state.flush:start', 'releaseLock', 'exit(0)']);
+  held.release();
+  await drained();
 });

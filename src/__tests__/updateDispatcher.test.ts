@@ -373,6 +373,7 @@ test('close hands back the updates that have not begun, in the order they came, 
   const slow = new Promise<void>((resolve) => { endSlow = resolve; });
   const run = (name: string, work: Promise<void> = Promise.resolve()) => (): Promise<void> => {
     begun.push(name);
+    if (name === 'slow') assert.equal(dispatcher.claim(texts[0]), true);
     return work;
   };
   const texts = ['a slow file', 'behind it', 'another topic', 'behind them'].map((text, index) => ({ ...buildMessageUpdate(-100, index === 2 ? 2 : 1, text), update_id: index }));
@@ -382,11 +383,47 @@ test('close hands back the updates that have not begun, in the order they came, 
   dispatcher.dispatch(texts[3], run('last'));
   await delay(5);
 
-  assert.deepEqual(dispatcher.close(), [texts[1], texts[3]], 'the running one and the finished one are not among them');
+  assert.deepEqual(dispatcher.close(), [texts[1], texts[3]], 'the one its handler took over and the finished one are not among them');
   assert.deepEqual(dispatcher.close(), [], 'once');
   dispatcher.dispatch(texts[1], run('after the stop'));
   endSlow();
   await dispatcher.drainIdle(1000);
   assert.deepEqual(begun, ['slow', 'other topic']);
   assert.equal(dispatcher.size(), 0);
+});
+
+test('an update whose handling has begun is handed back too, as long as its handler did not take it over', async () => {
+  const dispatcher = createUpdateDispatcher({ getKey: getUpdateQueueKey });
+  let answerWhoSentIt: () => void = () => {};
+  const senderKnown = new Promise<void>((resolve) => { answerWhoSentIt = resolve; });
+  const [asked, taken] = [1, 2].map((threadId) => ({ ...buildMessageUpdate(-100, threadId, 'go on'), update_id: threadId }));
+  const claims: boolean[] = [];
+  dispatcher.dispatch(asked, async () => {
+    await senderKnown;
+    claims.push(dispatcher.claim(asked));
+  });
+  dispatcher.dispatch(taken, async () => {
+    claims.push(dispatcher.claim(taken));
+    await senderKnown;
+    claims.push(dispatcher.claim(taken));
+  });
+  await delay(5);
+
+  assert.deepEqual(dispatcher.close(), [asked], 'the bot was still finding out who sent it');
+  answerWhoSentIt();
+  await dispatcher.drainIdle(1000);
+  assert.deepEqual(claims, [true, false, true], 'handed back, it is not handled any more; taken over, it stays so');
+});
+
+test('every update is told of when it comes, ahead of its turn', async () => {
+  const arrived: Update[] = [];
+  const dispatcher = createUpdateDispatcher({ getKey: getUpdateQueueKey, onArrival: (update) => { arrived.push(update); } });
+  let endSlow: () => void = () => {};
+  const slow = new Promise<void>((resolve) => { endSlow = resolve; });
+  const updates = [buildMessageUpdate(-100, 1, 'a slow file'), buildMessageUpdate(-100, 1, 'behind it')];
+  dispatcher.dispatch(updates[0], () => slow);
+  dispatcher.dispatch(updates[1], async () => {});
+  assert.deepEqual(arrived, updates);
+  endSlow();
+  await dispatcher.drainIdle(1000);
 });

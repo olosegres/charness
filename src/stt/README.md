@@ -122,7 +122,7 @@ ports (post, remember, delete), wired in `bot.ts`:
 - **A restart.** The note's id sits in the thread's transient-message set beside the «working…» status frames
   (`voiceProgressNoteIds`, persisted in `state.json`), so a graceful stop (a hot reload) deletes a note whose voice job dies with the
   process and the next boot deletes one a kill left behind (`reconcileTransientFrames`). The voice itself is not re-run after a restart:
-  a stop tells the person, under the voice note, to send it again (`bot.ts` `tellInputsLostByStop`), and an automatic update waits for it.
+  the person is told, under the voice note, to send it again (`utils/lostInputs.ts`), and an automatic update waits for it.
 - **A delete that hits a bad moment is not forgotten** — for the note AND for the status / thinking / sub-agent frames that share the set.
   The shutdown sweep and the boot reconciliation delete through one helper (`deleteTransientMessages`): a failure a later try can fix
   (no answer from Telegram, a 429, a 5xx — `checkIsRetryableTelegramError`) keeps its id in the persisted set, and the next boot parks

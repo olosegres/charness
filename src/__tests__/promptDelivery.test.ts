@@ -361,7 +361,7 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     assert.match(botSource, /await deliverPromptDuringStartup\(key, transcript, \{ source: 'voice'/);
     assert.match(getBody('async function deliverPromptDuringStartup(', 'async function deliverActivePrompt('), /notePersonActivity\(key\);\n\s*await deliverPromptByState\(key, text, intake, undefined, messageContext, false, arrival\);\n\}/);
     for (const call of [
-      "await deliverPromptByState(key, wrappedPrompt, { source: 'schedule', requesterId: getTopicRequesterId(ctx.from) });",
+      "await deliverPromptByState(key, wrappedPrompt, { source: 'schedule', requesterId: getTopicRequesterId(ctx.from) }, undefined, undefined, false, arrival);",
       "deliverPromptByState(key, promptText, { source: 'album', requesterId }, undefined, messageContext, false, arrival));",
       "await deliverPromptByState(key, promptText, { source: 'file', requesterId: getTopicRequesterId(ctx.from) }, undefined, messageContext, false, arrival);",
     ]) assert.ok(botSource.includes(call), call);

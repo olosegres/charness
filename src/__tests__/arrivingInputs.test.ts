@@ -165,7 +165,7 @@ describe('the bot\'s list of what is on its way', () => {
     assert.match(delivery, /if \(arrival\?\.checkIsLost\(\) === true\) return 'noSession';/, 'one told already opens none');
     assert.match(delivery, /personPromptsInDelivery\.set\(requestId, keyToString\(key\)\);\n\s*arrival\?\.noteRequest\(requestId\);/, 'in the tick it appears');
     assert.equal((botSource.match(/deliverPersonPromptInRequest\(key, text, intake, messageContext, [^\n]*, arrival\);/g) ?? []).length, 2, 'both ways to it');
-    assert.match(getFunctionBody('tellInputsLostByStop'), /if \(requestId !== null\) \{\n\s*await settleTopicRequestAfterDelivery\(key, \{ requestId \}, 'noSession'\);\n\s*await state\.flush\(\);\n\s*\}\n\s*return tellLost\(/);
+    assert.match(getFunctionBody('noteInputsLostByStop'), /lostInputTeller\.add\(\[[^]*for \(const \{ key, requestId \} of arriving\) \{\n\s*if \(requestId !== null\) await settleTopicRequestAfterDelivery\(key, \{ requestId \}, 'noSession'\);\n\s*\}\n\}/, 'the save behind it holds both');
   });
 
   it('a voice note is handed over at the moment its words are taken: as a prompt, a late answer or a reminder', () => {
@@ -191,8 +191,8 @@ describe('the bot\'s list of what is on its way', () => {
 
   it('a message is on its way before anything slow starts', () => {
     const voiceHandler = getSourceSlice("bot.on(message('voice')", 'interface VoiceReply');
-    assert.match(voiceHandler, /arrivingInputs\.track\(\{ key, kind: 'voice', messageId: ctx\.message\.message_id \}, \(arrival\) => getVoiceTranscriptionQueue\(key\)/);
-    assert.match(getFunctionBody('handleIncomingFile'), /await arrivingInputs\.track\(\{ key, kind: 'file', messageId: ctx\.message\.message_id \}, \(arrival\) => handleSingleFile\(ctx, key, meta, isFromTalker, arrival\)\);/);
+    assert.match(voiceHandler, /trackArriving\(ctx, \{ key, kind: 'voice', messageId: ctx\.message\.message_id \}, \(arrival\) => getVoiceTranscriptionQueue\(key\)/);
+    assert.match(getFunctionBody('handleIncomingFile'), /await trackArriving\(ctx, \{ key, kind: 'file', messageId: ctx\.message\.message_id \}, \(arrival\) => handleSingleFile\(ctx, key, meta, isFromTalker, arrival\)\);/);
     assert.match(getFunctionBody('handleSingleFile'), /await deliverPromptByState\([^\n]*, messageContext, false, arrival\);/);
   });
 });

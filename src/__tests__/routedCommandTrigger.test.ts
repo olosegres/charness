@@ -88,8 +88,11 @@ interface TriggerRun {
   calls: string[];
 }
 
-/** `authorisedAs: null` = the sender was rejected by the access policy; otherwise who they are in the topic. */
-function makeRun(authorisedAs: SessionKey | null, role: TopicSpeaker['role'] = 'admin'): TriggerRun {
+/**
+ * `authorisedAs: null` = the sender was rejected by the access policy; otherwise who they are in the topic. `isClaimed: false` = a stop of
+ * the bot has told the sender that the message is lost.
+ */
+function makeRun(authorisedAs: SessionKey | null, role: TopicSpeaker['role'] = 'admin', isClaimed = true): TriggerRun {
   const calls: string[] = [];
   return {
     calls,
@@ -102,6 +105,10 @@ function makeRun(authorisedAs: SessionKey | null, role: TopicSpeaker['role'] = '
       authorise: async () => {
         calls.push('authorise');
         return authorisedAs === null ? null : { key: authorisedAs, role };
+      },
+      claim: () => {
+        calls.push('claim');
+        return isClaimed;
       },
       // The REAL flags the bot registered, so the test proves what production decides.
       checkIsTalkerAllowed: (name) => getTalkerAllowedCommandNames().includes(name),
@@ -162,9 +169,20 @@ test('a routed command from an authorised sender runs the full chain, without ne
   assert.deepEqual(run.calls, [
     'authorise',
     'exitPendingInputModes',
+    'claim',
     'noteActivity',
     'deliverInbound',
   ]);
+});
+
+test('a command a stop of the bot told its sender to send again is not acted on, nor is the refusal of one sent', async () => {
+  const ofAdmin = makeRun(authorisedKey, 'admin', false);
+  await handleRoutedCommandMessage(makeCommandContext('/compact'), ofAdmin.next, ofAdmin.deps);
+  assert.deepEqual(ofAdmin.calls, ['authorise', 'exitPendingInputModes', 'claim']);
+
+  const ofTalker = makeRun(authorisedKey, 'talker', false);
+  await handleRoutedCommandMessage(makeCommandContext('/compact'), ofTalker.next, ofTalker.deps);
+  assert.deepEqual(ofTalker.calls, ['authorise', 'claim']);
 });
 
 test('plain prose is not a command and falls through untouched', async () => {
@@ -215,7 +233,7 @@ test('a talker runs each command flagged for talkers — the chain WITHOUT the i
   for (const name of talkerCommandNames) {
     const run = makeRun(authorisedKey, 'talker');
     await handleRoutedCommandMessage(makeCommandContext(`/${name}`), run.next, run.deps);
-    assert.deepEqual(run.calls, ['authorise', 'noteActivity', 'deliverInbound'], `/${name}`);
+    assert.deepEqual(run.calls, ['authorise', 'claim', 'noteActivity', 'deliverInbound'], `/${name}`);
   }
 });
 
@@ -232,7 +250,7 @@ test('a talker\'s admin-only command gets the one refusal line and reaches nothi
   for (const name of adminOnly) {
     const run = makeRun(authorisedKey, 'talker');
     await handleRoutedCommandMessage(makeCommandContext(`/${name} some argument`), run.next, run.deps);
-    assert.deepEqual(run.calls, ['authorise', 'refuseTalkerCommand'], `/${name}`);
+    assert.deepEqual(run.calls, ['authorise', 'claim', 'refuseTalkerCommand'], `/${name}`);
   }
 });
 
@@ -240,7 +258,7 @@ test('an admin still runs every command — flagged for talkers or not — throu
   for (const name of ['model', 'bind', 'compact', 'sleep']) {
     const run = makeRun(authorisedKey, 'admin');
     await handleRoutedCommandMessage(makeCommandContext(`/${name}`), run.next, run.deps);
-    assert.deepEqual(run.calls, ['authorise', 'exitPendingInputModes', 'noteActivity', 'deliverInbound'], `/${name}`);
+    assert.deepEqual(run.calls, ['authorise', 'exitPendingInputModes', 'claim', 'noteActivity', 'deliverInbound'], `/${name}`);
   }
 });
 
@@ -253,7 +271,7 @@ test('a bare read-only-lane command never ends an input step: it may run ahead o
     for (const text of [`/${name}`, `/${name}@myCodeBot`]) {
       const run = makeRun(authorisedKey, 'admin');
       await handleRoutedCommandMessage(makeCommandContext(text), run.next, run.deps);
-      assert.deepEqual(run.calls, ['authorise', 'noteActivity', 'deliverInbound'], text);
+      assert.deepEqual(run.calls, ['authorise', 'claim', 'noteActivity', 'deliverInbound'], text);
     }
   }
 });
@@ -262,7 +280,7 @@ test('the same commands WITH an argument run in the normal queue in order, so th
   for (const text of ['/limits switch x', '/limits rebuild', '/status now', '/help limits']) {
     const run = makeRun(authorisedKey, 'admin');
     await handleRoutedCommandMessage(makeCommandContext(text), run.next, run.deps);
-    assert.deepEqual(run.calls, ['authorise', 'exitPendingInputModes', 'noteActivity', 'deliverInbound'], text);
+    assert.deepEqual(run.calls, ['authorise', 'exitPendingInputModes', 'claim', 'noteActivity', 'deliverInbound'], text);
   }
 });
 

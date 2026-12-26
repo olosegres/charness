@@ -44,6 +44,7 @@ import { readRunnersOverview, type RunnersOverview } from '../runners/runnersOve
 import { generateEd25519KeyPair } from '../runners/sshKeys';
 import { TELEGRAM_HARD_LIMIT } from '../connectors/telegram/messageSplit';
 import { maxScreenTextChars } from '../utils/runnersScreenPlan';
+import type { ArrivingInputTicket } from '../utils/arrivingInputs';
 import { createCommandHarness, harnessGroup, harnessOperator, harnessThreadId, type CommandHarness, type RecordedSend } from './commandModuleHarness';
 import { createHubFixture, createRedeemFixture, type HubFixture } from './runnersTestKit';
 
@@ -540,6 +541,29 @@ describe('/runners over its ports', () => {
       feature.cancelRunnersAddressWait(harness.key);
       assert.equal(await feature.handleRunnersAddressText(harness.key, 'host.example', harnessOperator), false);
       assert.equal(savedAddress, null);
+    });
+
+    it('an address a stop of the bot told its sender to send again is not taken; a message that is no address keeps its ticket for the agent', async () => {
+      const claims: string[] = [];
+      const buildTicket = (name: string, isClaimed: boolean): ArrivingInputTicket => ({
+        checkIsLost: () => !isClaimed,
+        claimHandOver: () => {
+          claims.push(name);
+          return isClaimed;
+        },
+        noteRequest: () => {},
+        keepPastHandling: () => {},
+        settle: () => {},
+      });
+      assert.equal(await feature.handleRunnersAddressText(harness.key, 'hello', harnessOperator, buildTicket('no address asked', true)), false);
+      assert.deepEqual(claims, []);
+
+      await harness.tapButton(900, 'rnr_adother');
+      const repliesBefore = harness.replies.length;
+      assert.equal(await feature.handleRunnersAddressText(harness.key, 'host.example', harnessOperator, buildTicket('lost', false)), true, 'nor does it go on to the agent');
+      assert.deepEqual(claims, ['lost']);
+      assert.equal(savedAddress, null);
+      assert.equal(harness.replies.length, repliesBefore);
     });
 
     it('an address typed after the wait ran out is not taken', async () => {

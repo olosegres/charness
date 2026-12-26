@@ -1,7 +1,7 @@
 /**
  * @description Which of the updates a stop of the bot finds waiting in line are messages to tell their sender about
  * (`connectors/telegram/waitingInputs.ts`), and that `bot.ts` tells them. The whole path, the lines in the topic included:
- * `messageContextE2e.test.ts`, «a slow document and what was sent behind it».
+ * `messageContextE2e.test.ts`, «a slow document and what was sent behind it»; the list of who is still to be told: `lostInputs.test.ts`.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -10,7 +10,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Chat, Update, User } from 'telegraf/typings/core/types/typegram';
 import { getWaitingInputs } from '../connectors/telegram/waitingInputs';
-import { botSource, getFunctionBody } from './botSource';
+import { botSource, getFunctionBody, getSourceSlice } from './botSource';
 
 const chat: Chat.SupergroupChat = { id: -1001111111111, type: 'supergroup', title: 'ExampleGroup' };
 const operator: User = { id: 555, is_bot: false, first_name: 'Alice' };
@@ -72,40 +72,102 @@ describe('getWaitingInputs', () => {
   });
 });
 
+/** A top-level function alone, without the comment of the one behind it. */
+function getOwnBody(name: string): string {
+  const body = getFunctionBody(name);
+  return body.slice(0, body.indexOf('\n}\n') + 2);
+}
+
 describe('the stop of the bot', () => {
-  const tellLost = getFunctionBody('tellInputsLostByStop');
+  const noteLost = getOwnBody('noteInputsLostByStop');
 
   it('ends the line, the albums and what is on its way in one step: none of them hands anything over any more, none is told twice', () => {
-    const closes = ['updateDispatcher.close()', 'albumCollector.close()', 'arrivingInputs.close()'].map((call) => tellLost.indexOf(call));
+    const closes = ['updateDispatcher.close()', 'albumCollector.close()', 'arrivingInputs.close()', 'lostInputTeller.add('].map((call) => noteLost.indexOf(call));
     assert.ok(closes.every((at) => at !== -1));
-    assert.doesNotMatch(tellLost.slice(0, Math.max(...closes)), /\bawait\b/);
+    assert.doesNotMatch(noteLost.slice(0, Math.max(...closes)), /\bawait\b/);
   });
 
-  it('tells of a waiting message only its sender in a topic they may talk in: the gate every message goes through answers', () => {
-    const topic = getFunctionBody('getWaitingInputTopic');
-    assert.match(topic, /if \([^\n]*!topicIsolationGate\.checkIsUpdateActive\(update\)\) return null;/);
-    assert.match(topic, /await authoriseTopicSpeaker\(new Context\(update, bot\.telegram, botInfo\)\)/);
-    assert.match(tellLost, /await getWaitingInputTopic\(update\)/);
+  it('saves who is to be told before it tells, and tells within its time; the list is saved again whatever the time brought', () => {
+    assert.match(botSource, /noteLostInput: \(\) => noteInputsLostByStop\(\),\n\s*tellLostInput: \(\) => tellInputsLostByStop\(\),/);
+    const tellLost = getOwnBody('tellInputsLostByStop');
+    assert.match(tellLost, /await Promise\.race\(\[\s*lostInputTeller\.tellAll\(tally, \{ signal: timeUp\.signal \}\),[^]*inputLostNoticeMaxMs[^]*\]\);[^]*timeUp\.abort\(\);[^]*await state\.flush\(\);\n\}$/);
+  });
+
+  it('tells of a waiting message only a sender the bot listens to in that topic: the rule of the gate every message goes through', () => {
+    const record = getOwnBody('getWaitingInputRecord');
+    assert.match(record, /!topicIsolationGate\.checkIsUpdateActive\(update\)\) return null;/);
+    assert.match(record, /senderId \}/);
+    assert.match(getOwnBody('checkIsSpeakerInTopic'), /await getRoleInTopic\(key, /);
+    assert.match(getOwnBody('getGroupSpeakerRole'), /await getRoleInTopic\(key, /, 'the same role');
+  });
+
+  it('the next bot tells the rest, except of what Telegram hands over again', () => {
+    assert.match(botSource, /startTellingLostInputs\(\{\s*teller: lostInputTeller,\s*checkIsReady: \(\) => firstUpdateBatch\.checkIsBacklogHandled\(0\),/);
+    assert.match(botSource, /onArrival: \(update\) => strikeOffHandedOverAgain\(update\),/);
   });
 });
 
-describe('a text on its way to the agent', () => {
-  it('is on the list of what is on its way from the moment its handler takes it for one, whoever sent it', () => {
-    for (const route of ['deliverOperatorText', 'deliverTalkerText', 'answerSetAsideQuestionByReply']) {
-      assert.match(botSource, new RegExp(`arrivingInputs\\.track\\(\\{ key, kind: 'text', messageId: ctx\\.message\\.message_id \\}, \\(arrival\\) =>\\s*${route}\\(`), route);
+describe('a message whose handling has begun', () => {
+  const claim = 'updateDispatcher.claim(ctx.update)';
+
+  it('goes from the line onto the list of what is on its way in one step, whatever it is', () => {
+    assert.match(getOwnBody('trackArriving'), /^[^]*\{\n  if \(!updateDispatcher\.claim\(ctx\.update\)\) return;\n  await arrivingInputs\.track\(input, handle\);\n\}$/);
+    for (const [kind, handler] of [['text', 'handleSpeakerText(ctx, speaker, arrival)'], ['voice', 'getVoiceTranscriptionQueue(key)'], ['file', 'handleSingleFile(ctx, key, meta, isFromTalker, arrival)']]) {
+      assert.ok(botSource.includes(`trackArriving(ctx, { key, kind: '${kind}', messageId: ctx.message.message_id }, (arrival) => ${handler}`), kind);
     }
+    assert.equal(botSource.match(/arrivingInputs\.track\(/g)?.length, 2, 'the other one is an album that is complete');
+    assert.match(getOwnBody('handleIncomingFile'), /if \(!updateDispatcher\.claim\(ctx\.update\)\) return;\n    await handleAlbumFile\(/);
+    assert.match(getOwnBody('handleAlbumFile'), /\{\n  const groupKey = [^\n]*\n\n(?:  \/\/[^\n]*\n)*  let stopExpectingFile = albumCollector\.expectItem\(groupKey\);/, 'an album: onto the collector\'s list');
+  });
+
+  it('a command is the bot\'s from the moment it acts on it, and is not acted on once it is told as lost (its order: `routedCommandTrigger.test.ts`)', () => {
+    assert.ok(botSource.includes(`claim: (ctx) => ${claim},`));
+    const schedule = getSourceSlice("command('schedule', ", 'const reminderWizards = ');
+    assert.match(schedule, /await trackArriving\(ctx, \{ key, kind: 'text', messageId: ctx\.message\.message_id \}, async \(arrival\) => \{[^]*ensureAgentSessionForWordsNow\(key\)[^]*, false, arrival\);\n  \}\);/, 'one that wakes the agent for its words is on its way like a text');
+    assert.match(botSource, /bot\.command\('pair', async \(ctx, next\) => \{[^]{0,400}if \(checkIsTelegramForward\(ctx\.message\)\) return next\(\);\n  if \(!updateDispatcher\.claim\(ctx\.update\)\) return;/);
+  });
+
+  it('a refusal and a notice that end a voice note or a file are not sent beside the line that it is lost', () => {
+    const voiceHandler = getSourceSlice("bot.on(message('voice')", 'interface VoiceReply');
+    assert.match(voiceHandler, /refuseTalkerInTerminalTopic\(key, async \(text\) => \{\n\s*if \(updateDispatcher\.claim\(ctx\.update\)\)/);
+    assert.match(voiceHandler, /engines\.length === 0\) \{\n\s*if \(!updateDispatcher\.claim\(ctx\.update\)\) return;/);
+    assert.match(getSourceSlice('  incomingFileMessageFilter,', "bot.on('edited_message'"), /refuseTalkerInTerminalTopic\(key, async \(text\) => \{\n\s*if \(!updateDispatcher\.claim\(ctx\.update\)\) return;/);
+  });
+});
+
+/** The calls of `route` that act on a text, each of which has to come behind the claim of its own route. */
+function assertClaimedFirst(route: string, steps: string[]): void {
+  for (const step of steps) {
+    assert.ok(route.includes(step), step);
+    for (let at = route.indexOf(step); at !== -1; at = route.indexOf(step, at + 1)) {
+      const claimAt = route.lastIndexOf('arrival.claimHandOver()', at);
+      assert.ok(claimAt !== -1, step);
+      assert.doesNotMatch(route.slice(claimAt, at), /\n  \}\n/, `${step}: the claim is its own route's`);
+    }
+  }
+}
+
+describe('a text on its way to the agent', () => {
+  it('has one ticket from the moment the bot knows its sender: the late answer, every step of the bot and the hand-over ask it', () => {
+    const route = getOwnBody('handleSpeakerText');
+    assert.match(route, /await answerSetAsideQuestionByReply\([^\n]*, arrival\);\n  if \(isLateAnswer \|\| arrival\.checkIsLost\(\)\) return;/);
+    assert.ok(route.includes('await handleTalkerText(ctx, key, arrival);'));
+    assert.match(route, /await deliverOperatorText\(ctx, key, text, arrival\);\n\}$/);
+    assert.match(getOwnBody('handleTalkerText'), /await deliverTalkerText\(ctx, key, text, arrival\);\n\}$/);
+  });
+
+  it('answers a step of the bot only while it is not told as lost: a code, a key, a name, an address, a reminder', () => {
+    assertClaimedFirst(getOwnBody('handleSpeakerText'), [
+      'startClaudeAuthLogin(', 'showOpenCodeTopicSignIn(', 'submitClaudeAuthLoginCode(', 'submitOpenCodeOAuthReply(', 'submitProfileName(', 'submitTopicInput(',
+      'submitSttInput(', 'deleteThreadMessage(', 'handleProviderConnectKey(', 'finishReminderWizard(',
+    ]);
+    assert.ok(getOwnBody('handleSpeakerText').includes('handleRunnersAddressText(key, text, ctx.from, arrival)'), 'claimed there: `runnersCommand.test.ts`');
+    assertClaimedFirst(getOwnBody('handleTalkerText'), ["t('access.adminOnlyCommandRefusal')", 'deleteThreadMessage(']);
   });
 
   it('answers a step of the bot only while it is not told as lost: a folder name, a pick, a shell command', () => {
-    const route = getFunctionBody('deliverOperatorText');
-    const steps = ['createAndBindFolder(', 'applyNumberedModelPick(', "t('session.invalid'", "t('session.cancelled'", 'resumeSessionByIndex(', 'adapter.sendInput(', "t('thread.no_binding'"];
-    for (const step of steps) {
-      for (let at = route.indexOf(step); at !== -1; at = route.indexOf(step, at + 1)) {
-        const claimAt = route.lastIndexOf('arrival.claimHandOver()) return;', at);
-        assert.ok(claimAt !== -1, step);
-        assert.doesNotMatch(route.slice(claimAt, at), /\n  \}\n/, `${step}: the claim is its own route's`);
-      }
-      assert.ok(route.includes(step), step);
-    }
+    assertClaimedFirst(getOwnBody('deliverOperatorText'), [
+      'createAndBindFolder(', 'applyNumberedModelPick(', "t('session.invalid'", "t('session.cancelled'", 'resumeSessionByIndex(', 'adapter.sendInput(', "t('thread.no_binding'",
+    ]);
   });
 });

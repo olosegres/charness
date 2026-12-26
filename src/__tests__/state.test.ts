@@ -1836,3 +1836,23 @@ test('idle failure and held announcement survive a restart; later stamps replace
   second.noteCompactIdleContext(key1, { firstCallContextTokens: 100, lastContextTokens: 200, isNewEpoch: true });
   assert.ok(!second.getCompactIdleTracking(key1).isLastCompactionFailed);
 });
+
+test('the messages a stop lost survive the restart for the next bot, as copies nobody can change from outside, and leave no field behind', async () => {
+  const lost = [
+    { threadKey: '-1001111111111:7', kind: 'text' as const, messageId: 11, senderId: 555 },
+    { threadKey: '-1001111111111:7', kind: 'album' as const, mediaGroupId: 'album-a' },
+  ];
+  const store = createStore({ saveDebounceMs: 5 });
+  await store.init();
+  store.setLostInputs(lost);
+  store.getLostInputs()[0].messageId = 99;
+  store.getLostInputs().pop();
+  await store.flush();
+
+  const nextStore = createStore({ saveDebounceMs: 5 });
+  await nextStore.init();
+  assert.deepEqual(nextStore.getLostInputs(), lost);
+  nextStore.setLostInputs([]);
+  await nextStore.flush();
+  assert.ok(!('lostInputs' in JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))));
+});

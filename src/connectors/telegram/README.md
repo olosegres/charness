@@ -48,9 +48,19 @@ overtake the update that is the step's answer — a pasted key, a folder name �
 that answer to the agent as a prompt. Prompts, captions and callback queries stay in the normal queue.
 
 What waits in a queue is in memory only: Telegram does not send it again. When the bot stops, the queues get 2 s to run on; then `close`
-hands back the updates that have not begun, none of them begins any more, and the bot tells the sender of each message among them
-(`waitingInputs.ts`: a text, a command, a voice note, a file, an album once) under that message to send it again. A sender the bot would
-not have listened to is told nothing, and neither is a tap: its button is still there.
+hands back the updates that have not begun and those no handler has taken over yet, none of them goes any further, and the sender of each
+message among them (`waitingInputs.ts`: a text, a command, a voice note, a file, an album once) is told under that message to send it
+again. A sender the bot would not have listened to is told nothing, and neither is a tap: its button is still there.
+
+**A handler claims its update** (`updateDispatcher.claim(ctx.update)`) in the tick it acts on a message or puts it on a list of its own
+(`trackArriving`, the album collector), with no `await` in between: a handler that begins with the check of the sender would otherwise lose
+the message without a word when the bot stops during that check. `false` — its sender was told already: do nothing.
+
+**Nobody is passed over** (`utils/lostInputs.ts`). A stop first puts every message it cuts off on a saved list (`state.json` `lostInputs`:
+topic, kind, message id, no words), in one save with the requests it closes, and only then sends the lines, for 1.5 s at most; also a stop
+whose time ran out before that step saves the list. A message is struck off once its line is in the topic, or Telegram refuses it for good (a
+deleted topic). The next bot tells the rest, one after another, once it knows which updates Telegram hands over again: one of those is struck
+off, it reaches the agent after all. A line without an answer from Telegram stays on the list and may come twice.
 
 A tap on a message Telegram no longer hands over (`InaccessibleMessage`: `date` 0, chat and message id only) does not name its topic
 (`updateLocation.ts`, `messageOfUnknownTopic`). A missing thread id means General everywhere else, so such a tap never reaches a handler:
@@ -237,10 +247,11 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   updates run one by one, so its files download one after another, and a slow one used to split the album. One file holds it for 5 minutes at
   most; what arrives after that is handed over as a prompt of its own. An item whose file cannot be saved still gives the album its caption,
   reply quote and forwarded mark (`fileIntake.ts` `getAlbumPrompt`); with no file saved nothing is handed over. The album is in memory until then: it holds an automatic update back
-  (`getIdleVerdict`, `isInputArriving`), and a stop of the bot tells its topic to send it again (`gracefulShutdown`'s `tellLostInput`)
+  (`getIdleVerdict`, `isInputArriving`), and a stop of the bot tells its topic to send it again (`gracefulShutdown`'s `noteLostInput` and `tellLostInput`)
   — from its first file on, the wake of a sleeping agent included. A file that came alone, a voice note and a text are treated the same
   (`utils/arrivingInputs.ts`), from the start of their handler to the hand-over to the agent, the recognition of a voice included; their
-  line is a reply to the message itself. So is what still waits in line behind them (`updateDispatcher.ts` `close`, above). What the person was told to send again is not handed over any more.
+  line is a reply to the message itself. So is what still waits in line behind them (`updateDispatcher.ts` `close`, above, with the list that
+  makes sure everybody is told). What a stop cut off is not handed over any more.
 - **Message context** (`inbound.ts` `getTelegramMessageContext`, folded by `utils/messageContext.ts`): ONE reader
   turns how a message arrived into the block that leads its prompt — the reply quote (`[Replying to an earlier
   message · from: …]`, `utils/replyQuote.ts`), then, for a FORWARDED message (`forward_origin`: user, hidden user, chat or
