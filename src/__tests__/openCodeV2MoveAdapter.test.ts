@@ -211,6 +211,21 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
     getStore('second').inbox.length = 0;
   });
 
+  test('a message the account left never took does not run by itself on the new one: it goes with the next message', async () => {
+    const sessionId = await startOn('work');
+    const release = fake.failCalls(/^POST \/api\/session\/[^/]+\/prompt$/, 500);
+    getAdapter('work').sendInput(key, 'never arrived', { isPersonInput: true });
+    await waitUntil(() => getPrompts('work').length === 1, 'the refused post');
+    release();
+    await getAdapter('second').resumeSession(key, folder, sessionId);
+    await sleep(quietMs);
+    assert.deepEqual([getPrompts('work'), getPrompts('second')], [['never arrived'], []]);
+    getAdapter('second').sendInput(key, 'go on');
+    await waitUntil(() => getPrompts('second').length === 2, 'both go to the new account');
+    assert.deepEqual(getPrompts('second').sort(), ['go on', 'never arrived']);
+    getStore('second').inbox.length = 0;
+  });
+
   test('picked by another topic on another account: the topic that has it awake lets go and is told what was not read', async () => {
     const sessionId = await startOn('work');
     await work('work', sessionId);
@@ -409,6 +424,17 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
       const sessionId = adapter.getOpenCodeSessionId(topic);
       assert.deepEqual(getStore('second').sessions.find((session) => session.id === sessionId)?.model?.id, 'gpt-5.4');
       await adapter.stopSessionAndWait(topic);
+    });
+
+    test('a conversation just moved there is not compacted before the sign-in', async () => {
+      const sessionId = await startOn('work');
+      signOut('second');
+      await getAdapter('second').resumeSession(key, folder, sessionId);
+      const countCalls = () => fake.plugin.calls.filter((call) => call.method === 'compact').length;
+      const callsBefore = countCalls();
+      assert.deepEqual(await getAdapter('second').compactContext(key), { ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' });
+      assert.equal(countCalls(), callsBefore, 'the server is asked for no summary');
+      signIn('second');
     });
 
     test('a model of a provider the server knows is taken too; any other name is not', async () => {
