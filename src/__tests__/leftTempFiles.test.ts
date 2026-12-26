@@ -2,17 +2,19 @@
  * @description What a bot killed in the middle of a save leaves beside the file (`utils/leftTempFiles.ts`): a copy that can hold a person's or
  * an agent's words, or the key of an account the person has signed out since. The next start removes it from every folder with a file per topic,
  * from the folders of the Claude and OpenCode accounts and of the OpenCode 2 server, and the copies of `state.json` and of the OpenCode server's
- * two files from the data dir itself. What the agents' own programs keep in those folders stays.
+ * two files from the data dir itself. What the agents' own programs keep in those folders stays. Outside the data dir (the config folder, the
+ * registry of the paired runners, Claude Code's own folder) no lock says that the writer is gone: there the process in the copy's name must be.
  *
  * That the bot does it at its start: `openCodeRestartE2e.test.ts`, the bot that is killed while an answer ends.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
-import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+import { after, afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { jiraContextDirName, JiraContextLedger } from '../connectors/jira/contextLedger';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -21,7 +23,10 @@ import { getOpenCodeV2Store } from '../openCodeV2/openCodeV2Server';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { createEmptyTodoTopicFile, getTodosDir, TodoStore } from '../todos/store';
 import { removeClaudeProfileApiKey, resolveClaudeProfileApiKeyFile, resolveClaudeProfilesRoot, writeClaudeProfileApiKey } from '../utils/claudeProfiles';
-import { clearLeftTempFiles } from '../utils/leftTempFiles';
+import { getRealEnvFilePath } from '../configDirectory';
+import { saveInstanceSettingsChange } from '../instanceSettings';
+import { getHubFilePaths } from '../runners/hubPaths';
+import { clearLeftTempFiles, clearLeftTempFilesOutsideDataDir } from '../utils/leftTempFiles';
 import { getOpenCodeAuthFilePath } from '../utils/openCodeAuthLogin';
 import { createOpenCodeProfile, removeOpenCodeProfile, writeOpenCodeProfileApiKey } from '../utils/openCodeProfiles';
 import { saveShownAnswer } from '../utils/shownAnswerMarks';
@@ -49,10 +54,11 @@ function listMissing(filePaths: readonly string[]): string[] {
 }
 
 /** Run `script` in a process that is killed the moment it would rename the temp file over the file; it knows the file's path as `target`. */
-function saveAndGetKilled(script: string, target: string): void {
+function saveAndGetKilled(script: string, target: string): number {
   const killInstead = 'const fs = require(\'node:fs\'); const die = () => process.kill(process.pid, \'SIGKILL\'); fs.renameSync = die; fs.promises.rename = die;';
   const killed = spawnSync(process.execPath, ['--import', 'tsx', '-e', `${killInstead} const target = process.argv[1]; ${script}`, target], { encoding: 'utf8', timeout: 60_000 });
   assert.equal(killed.signal, 'SIGKILL', killed.stderr);
+  return killed.pid;
 }
 
 const saveServerPassword = 'require(\'./src/configDirFile\').writeJsonFileAtomically(target, { password: \'words\' }, 0o600);';
@@ -167,13 +173,96 @@ describe('what stays', () => {
   });
 });
 
+describe('outside the data dir', () => {
+  const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ch-left-copies-'));
+  const configDirectory = path.join(homeDir, '.config', 'charness');
+  const envFile = path.join(configDirectory, '.env');
+  const runnersDirectory = path.join(configDirectory, 'runners');
+  const homeClaudeDirectory = path.join(homeDir, '.claude');
+  const places = { envFile, runnersDirectory, homeClaudeDirectory };
+  after(() => { fs.rmSync(homeDir, { recursive: true, force: true }); });
+
+  for (const { what, target, script, tempName } of [
+    {
+      what: 'of the settings',
+      target: path.join(configDirectory, 'settings.json'),
+      script: `require('./src/instanceSettings').${saveInstanceSettingsChange.name}(target, { defaultEffort: 'high' });`,
+    },
+    {
+      what: 'of the env file with the bot\'s token',
+      target: envFile,
+      script: `require('./src/legacyMigration').migrateLegacyNames({ homeDir: ${JSON.stringify(homeDir)}, env: {} });`,
+      tempName: (pid: number) => `.env.tmp-${pid}`,
+    },
+    {
+      what: 'of the private key every paired runner trusts',
+      target: getHubFilePaths(runnersDirectory).hubKey,
+      script: 'require(\'./src/runners/hubKey\').readOrCreateHubKeyLocked(require(\'node:path\').dirname(target));',
+    },
+    {
+      what: 'of the logins a person signed out of',
+      target: path.join(homeClaudeDirectory, '.credentials.json'),
+      script: 'require(\'./src/utils/claudeProfiles\').signOutDefaultClaudeLogin(require(\'node:path\').dirname(target));',
+    },
+  ]) {
+    it(`the copy a killed bot left is gone after the next start: ${what}`, () => {
+      fs.rmSync(homeDir, { recursive: true, force: true });
+      for (const directory of [runnersDirectory, homeClaudeDirectory]) fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(envFile, 'TELEGRAMCODE_EXAMPLE=1\n');
+      // The config folder has moved from its old name, the env file's keys are not renamed yet.
+      fs.symlinkSync(configDirectory, path.join(homeDir, '.config', 'telegramcode'));
+      fs.writeFileSync(path.join(homeClaudeDirectory, '.credentials.json'), JSON.stringify({ claudeAiOauth: {}, mcpOAuth: { example: 'words' } }));
+      const pid = saveAndGetKilled(script, target);
+      const leftPath = path.join(path.dirname(target), tempName ? tempName(pid) : `${path.basename(target)}.${pid}.tmp`);
+      assert.deepEqual(listMissing([leftPath]), [], 'the killed process left one');
+      const anHourAgo = new Date(Date.now() - hourMs);
+      fs.utimesSync(leftPath, anHourAgo, anHourAgo);
+      const inUse = fs.existsSync(target);
+      clearLeftTempFilesOutsideDataDir(places);
+      assert.deepEqual({ isCopyLeft: fs.existsSync(leftPath), isFileThere: fs.existsSync(target) }, { isCopyLeft: false, isFileThere: inUse });
+    });
+  }
+
+  it('a copy whose writer still runs stays: another bot of this account saves there too', () => {
+    const copies = (pid: number): string[] => [
+      `settings.json.${pid}.tmp`, `stt.json.${pid}.tmp`, `.env.tmp-${pid}`, `runners/paired.json.${pid}.tmp`, `runners/link/abc.json.${pid}.tmp`,
+    ].map((name) => leave(path.join(configDirectory, name))).concat(leave(path.join(homeClaudeDirectory, `.credentials.json.${pid}.tmp`)));
+    const { pid: gonePid } = spawnSync(process.execPath, ['-e', '']);
+    const [written, left] = [copies(process.ppid), copies(gonePid)];
+    clearLeftTempFilesOutsideDataDir(places);
+    assert.deepEqual(listMissing([...written, ...left]), left);
+  });
+
+  it('what a person or another program keeps there stays, whatever its name looks like', () => {
+    const { pid } = spawnSync(process.execPath, ['-e', '']);
+    const kept = [
+      `.config/charness/runners.json.${pid}.tmp`, `.config/charness/notes.${pid}.tmp`, `.config/charness/other.env.tmp-${pid}`, '.config/charness/.env.tmp-old',
+      '.config/charness/.env.before-rename', `.config/charness/settings.json.${pid}.tmp.old`, '.config/charness/runners/hub_ed25519', '.config/charness/runners/notes.tmp',
+      `.config/charness/runners/package/charness.${pid}.tmp`, `.claude/settings.json.${pid}.tmp`, `.claude/.credentials.json.tmp.${pid}.1700000000000`,
+      `.claude/.credentials.json.${pid}.abc.tmp`, `.claude/projects/.credentials.json.${pid}.tmp`, `.ssh/authorized_keys.${pid}.tmp`,
+    ].map((name) => leave(path.join(homeDir, name)));
+    clearLeftTempFilesOutsideDataDir(places);
+    assert.deepEqual(listMissing(kept), []);
+  });
+
+  it('an env file that is a link: its copies are beside the file it points to', () => {
+    const target = leave(path.join(homeDir, 'vault', 'charness.env'));
+    const link = path.join(homeDir, 'linked.env');
+    fs.symlinkSync(target, link);
+    const { pid } = spawnSync(process.execPath, ['-e', '']);
+    const left = [`${target}.tmp-${pid}`, path.join(homeDir, 'vault', `settings.json.${pid}.tmp`)].map(leave);
+    clearLeftTempFilesOutsideDataDir({ ...places, envFile: getRealEnvFilePath({ ENV_FILE: link }) });
+    assert.deepEqual(listMissing([target, ...left]), left);
+  });
+});
+
 it('a folder that cannot be read is told in the log, the others are cleared, and nothing is thrown', () => {
   const left = leave(path.join(dataDir, 'jira-context', 'PROJ-1.json.4242.tmp'));
   // A file where a folder should be.
-  leave(path.join(dataDir, 'shown-answers'));
+  for (const folder of ['shown-answers', 'claude-profiles']) leave(path.join(dataDir, folder));
   const warnings = mock.method(console, 'warn', () => {});
   clearLeftTempFiles(dataDir);
   assert.equal(fs.existsSync(left), false);
-  assert.equal(warnings.mock.callCount(), 1, 'a folder that is not there yet is no problem');
-  assert.match(String(warnings.mock.calls[0].arguments[0]), /shown-answers/);
+  assert.equal(warnings.mock.callCount(), 2, 'a folder that is not there yet is no problem');
+  for (const [index, folder] of ['shown-answers', 'claude-profiles'].entries()) assert.match(String(warnings.mock.calls[index].arguments[0]), new RegExp(folder));
 });

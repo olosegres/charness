@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**The key of an account you signed out of or removed no longer stays on the disk in a forgotten copy.** When the bot was killed while it saved an API key, a server's password or its own settings, the half-finished copy stayed in the account's folder for good, and signing out did not touch it. Now the bot removes such copies when it starts, also those older versions left: from the folders of the Claude and OpenCode accounts, from its config folder, from the folder of the paired machines and, for its own one file there, from `~/.claude`.
+
 **The Claude Code mode you pick with `/claude_mode` in General is now the mode of every topic.** Before, each topic had to be switched one by one. Now every topic without a mode of its own takes General's from its next start or wake-up, with the same conversation; a running agent is not restarted. A mode you picked in a topic stays, and «As in General» gives the topic back. `/claude_mode` in General used to change General only.
 
 **The OpenCode account and model you pick with `/limits` in General are now those of every topic.** Before, General only said that an OpenCode model is picked inside a topic. Now an OpenCode row there opens the account's models, and every topic without an OpenCode choice of its own takes the account and the model together: one with a conversation goes on there with your next message, a turn under way is not cut, and a topic waiting for a usage limit goes on at once. A topic where you picked a model or account yourself keeps it, and «As in General» gives it back. «Not set» takes the choice back. General's own agent stays on Claude if it runs Claude.

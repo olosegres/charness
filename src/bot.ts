@@ -140,6 +140,7 @@ import {
 import { detectHostSystem, readHostSystemFacts } from './utils/hostSystem';
 import { createVoiceOutcomeRecord, type VoiceOutcome } from './utils/voiceOutcome';
 import { getContainerRuntime } from './configDirFile';
+import { getRealEnvFilePath } from './configDirectory';
 import { getCliVersionDisplay } from './utils/cliVersionRead';
 import { formatGroupWelcome } from './connectors/telegram/groupWelcome';
 import {
@@ -261,7 +262,7 @@ import { createBotApiHttpAgent, createBotApiHttpsAgent, wireBotApiClient } from 
 import { getPersistedConversations, getUnservedStateError } from './platform/unservedStateGuard';
 import { buildJiraContextPreamble } from './connectors/jira/contextPreamble';
 import { postToIdleSession, postToSession, registerPostWaitWindows, type PostToSessionDeps } from './postToSession';
-import { clearLeftTempFiles } from './utils/leftTempFiles';
+import { clearLeftTempFiles, clearLeftTempFilesOutsideDataDir } from './utils/leftTempFiles';
 import { getLimitResumeMessage, getTextWithHeldPrompts, type LimitResumeMessage } from './utils/limitHeldPrompts';
 import { waitForAdoptedReplay } from './utils/adoptReplayGate';
 import { createTopicRequestSettler } from './requests/topicRequestSettle';
@@ -21199,6 +21200,7 @@ export async function startBot(): Promise<void> {
   });
   getMidTurnInbox().clearAll();
   clearLeftTempFiles(getDataDir());
+  clearLeftTempFilesOutsideDataDir({ envFile: getRealEnvFilePath(), runnersDirectory: runnersHub.dir, homeClaudeDirectory: resolveHomeClaudeDir() });
   warmTodoProjects();
 
   // Snapshot the persisted transient status-frame ids (S2) NOW, before reattach

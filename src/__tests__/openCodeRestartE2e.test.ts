@@ -304,7 +304,12 @@ describe('An OpenCode server that goes down, end to end: built charness, fake Bo
     await waitForShownAnswerNoted(getCharness(), getLayout(), answerTopicKey, 'msg_answer_3', shown);
     await getCharness().kill();
     // What a kill in the middle of a save leaves (`leftTempFiles.test.ts`).
-    const leftCopies = [`${getShownAnswerPath(getLayout(), answerTopicKey)}.4242.tmp`, path.join(getLayout().dataDir, '.state.json.tmp-4242-1700000000000-a1b2c3')];
+    const leftCopies = [
+      `${getShownAnswerPath(getLayout(), answerTopicKey)}.4242.tmp`,
+      path.join(getLayout().dataDir, '.state.json.tmp-4242-1700000000000-a1b2c3'),
+      // In the config folder the process in the name must be gone: no system counts this far.
+      path.join(path.dirname(getLayout().envFile), 'settings.json.99999999.tmp'),
+    ];
     for (const leftCopy of leftCopies) fs.writeFileSync(leftCopy, shown);
     fakeOpenCode.streamText(sessionId, 'msg_answer_3', 'prt_answer_3', 'and the lexer.');
     fakeOpenCode.endText(sessionId, 'msg_answer_3', 'prt_answer_3', 'tool-calls');
