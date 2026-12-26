@@ -3,7 +3,8 @@
  * bot on a store of its own, with the Charness plugin loaded (needs `yarn build`: the plugin under test is the built one). The
  * history, a tool result, a sub-agent's session, the title, the model, the effort and the folder arrive, and the next model request
  * carries them, paid by the new account; back and forth with new turns on each; a conversation and its fork; after a compaction the
- * summary and the skill it named; and from the middle of a turn the part of the answer written so far.
+ * summary and the skill it named; nothing that only the old login's provider can read; no background command that runs on; and from
+ * the middle of a turn the part of the answer written so far.
  *
  * The same move broken off at every call, on a stand-in server: `../openCodeV2Move.test.ts`; its ways in through a topic:
  * `../openCodeV2MoveE2e.test.ts`, `../openCodeV2MoveFollowE2e.test.ts`.
@@ -51,6 +52,11 @@ const getAccountKey = (storeName: string) => `sk-made-up-key-of-${storeName}`;
 /** What must be the same on both accounts: all of the record but the times a move sets and the server's own id of the folder. */
 function getLastingInfo({ time, projectID: _projectID, ...info }: OpenCodeV2SessionInfo): object {
   return { ...info, created: time.created };
+}
+
+/** The history as another account gets it: with nothing in it that only the provider can read, or only for the login that asked. */
+function getWithoutProviderData(messages: OpenCodeV2SessionTransfer['messages']): unknown {
+  return JSON.parse(JSON.stringify(messages, (name, value: unknown) => (name === 'native' ? undefined : value)));
 }
 
 describe('an OpenCode 2 conversation moved between accounts, on the real binary', { skip: binary.skipReason, timeout: 15 * 60_000 }, () => {
@@ -231,7 +237,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     assert.equal(moved.info.title, 'The person\'s own title');
     assert.deepEqual(moved.info.model, { providerID: providerId, id: modelId, variant: 'high' });
     assert.equal(moved.info.location.directory, project);
-    assert.deepEqual(moved.messages, before.messages);
+    assert.deepEqual(moved.messages, getWithoutProviderData(before.messages));
     const destination = await getAdapter('second').connectClient();
     const children = await destination.listSessions({ parentID: wholeId });
     assert.deepEqual(children.map((child) => child.id), [childBefore.id]);
@@ -293,6 +299,31 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     const restores = texts.filter((text) => text.startsWith(skillsRestoreHeader));
     assert.equal(restores.length, 1);
     assert.ok(restores[0].includes(skillBody), 'the whole text of the skill');
+  });
+
+  test('what only the old login\'s provider can read stays behind: a provider that refuses it answers on the new account', async () => {
+    const key = createKey('20');
+    const encrypted = 'ENCRYPTED-FOR-ONE-LOGIN';
+    const sessionId = await start('work', key);
+    await ask('work', key, 'THINK-0', { kind: 'toolCall', name: 'read', input: { path: 'notes.txt', intent: 'read the notes' } }, { kind: 'text', text: 'ANSWER-THINK-0' });
+    await ask('work', key, 'THINK-1', { kind: 'text', text: 'ANSWER-THINK-1', reasoning: 'THE-READABLE-SUMMARY', encryptedReasoning: encrypted });
+    const onTheOld = await ask('work', key, 'THINK-2', { kind: 'text', text: 'ANSWER-THINK-2' });
+    const listProviderIds = (request: CapturedModelRequest) => (request.body.input ?? []).flatMap((item) => Reflect.get(Object(item), 'id') ?? []);
+    assert.ok(getInput(onTheOld).includes(encrypted) && listProviderIds(onTheOld).length >= 4, 'the old login gets its own back');
+
+    await move(key, sessionId, 'work', 'second');
+    respond = (request) => (getInput(request).includes(encrypted)
+      ? { kind: 'error', status: 400, body: { error: { message: 'The encrypted content could not be verified', type: 'invalid_request_error', code: 'invalid_encrypted_content' } } }
+      : undefined);
+    const next = await ask('second', key, 'THINK-3', { kind: 'text', text: 'ANSWER-THINK-3' });
+    assert.deepEqual(listProviderIds(next), []);
+    assert.ok(!getInput(next).includes(encrypted) && !getInput(next).includes('"type":"reasoning"'), 'no thought is sent, not even a part of one');
+    for (const text of ['WORDS-OF-THE-FILE', 'ANSWER-THINK-0', 'ANSWER-THINK-1', 'ANSWER-THINK-2']) assert.ok(getInput(next).includes(text), text);
+    const { messages } = await exportFrom('second', sessionId);
+    assert.ok(JSON.stringify(messages).includes('THE-READABLE-SUMMARY'), 'what the person could read of the thought is there');
+    model.enqueueCompaction({ kind: 'text', text: defaultCompactionSummary });
+    const compacted = await getAdapter('second').compactContext(key);
+    assert.equal(compacted.ok, true, JSON.stringify(compacted));
   });
 
   test('a background command counts as work; the move ends it, and nothing runs on for the conversation where it was', async () => {

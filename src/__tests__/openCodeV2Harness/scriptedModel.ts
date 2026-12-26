@@ -32,6 +32,8 @@ export type ScriptedTurn =
       text: string;
       /** The model's reasoning summary, streamed before the text. */
       reasoning?: string;
+      /** What the provider alone can read of it, for the login that asked. */
+      encryptedReasoning?: string;
       /** A text of its own the same answer says before it. */
       earlierText?: string;
       /** The text arrives in this many deltas (default 1). */
@@ -362,8 +364,8 @@ async function playTurn(turn: ScriptedTurn, responseId: string, response: http.S
     }
     send({ type: 'response.output_item.done', item: { type: 'message', id: itemId, content: [{ type: 'output_text', text }] } });
   };
-  const sayReasoning = (text: string) => {
-    const item = { type: 'reasoning', id: `${responseId}_rs` };
+  const sayReasoning = (text: string, encrypted?: string) => {
+    const item = { type: 'reasoning', id: `${responseId}_rs`, ...(encrypted === undefined ? {} : { encrypted_content: encrypted }) };
     send({ type: 'response.output_item.added', item });
     send({ type: 'response.reasoning_summary_part.added', item_id: item.id, summary_index: 0 });
     send({ type: 'response.reasoning_summary_text.delta', item_id: item.id, summary_index: 0, delta: text });
@@ -376,7 +378,7 @@ async function playTurn(turn: ScriptedTurn, responseId: string, response: http.S
   };
 
   if (turn.kind === 'text') {
-    if (turn.reasoning) sayReasoning(turn.reasoning);
+    if (turn.reasoning) sayReasoning(turn.reasoning, turn.encryptedReasoning);
     if (turn.earlierText) await sayText(turn.earlierText, 1, 0, `${messageId}_earlier`);
     await sayText(turn.text, turn.chunks, turn.delayMs);
     complete(turn.usage);

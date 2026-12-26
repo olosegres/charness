@@ -162,6 +162,57 @@ describe('moving a conversation between the stores of accounts', () => {
     assert.deepEqual(fake.unhandled, []);
   });
 
+  describe('what the provider keeps for one login', () => {
+    const model = { providerID: 'openai', id: 'gpt-5.4' };
+    const answer = (id: string, content: object[], native?: object) => ({ id, type: 'assistant', model, content, ...(native ? { native } : {}) });
+
+    /** How the messages, put behind the first one of the conversation or of its sub-agent, arrive. */
+    async function bringMessages(messages: Array<Record<string, unknown>>, sessionId = root): Promise<unknown[]> {
+      createConversation();
+      getStore('work').messages.get(sessionId)?.push(...messages);
+      await bring('second');
+      return (getStore('second').messages.get(sessionId) ?? []).slice(1);
+    }
+
+    for (const sessionId of [root, child]) {
+      test(`encrypted reasoning and the ids of its items stay behind, the words come along (${sessionId})`, async () => {
+        const state = { status: 'completed', input: { path: 'a.txt' }, content: [{ type: 'text', text: 'of the file' }] };
+        const arrived = await bringMessages([answer('msg_a', [
+          { type: 'reasoning', text: 'the readable summary', native: { itemId: 'rs_1', reasoningEncryptedContent: 'gAAAA' } },
+          { type: 'text', text: 'words', native: { itemId: 'msg_1', phase: 'commentary' } },
+          { type: 'text', text: 'more words', native: { itemId: 'msg_2' } },
+          { type: 'tool', id: 'call_1', name: 'read', native: { itemId: 'fc_1', custom: true, header: '{}' }, state },
+          { type: 'tool', id: 'call_2', name: 'read', native: { thoughtSignature: 'c2ln' }, state },
+        ], { responseId: 'resp_1' })], sessionId);
+        assert.deepEqual(arrived, [answer('msg_a', [
+          { type: 'reasoning', text: 'the readable summary' },
+          { type: 'text', text: 'words', native: { phase: 'commentary' } },
+          { type: 'text', text: 'more words' },
+          { type: 'tool', id: 'call_1', name: 'read', native: { custom: true, header: '{}' }, state },
+          { type: 'tool', id: 'call_2', name: 'read', state },
+        ])]);
+      });
+    }
+
+    test('a search the provider ran keeps its result: without it the request would be refused', async () => {
+      const native = { blockType: 'web_search_tool_result', result: [{ type: 'web_search_result', url: 'https://example.com' }] };
+      const search = answer('msg_a', [{ type: 'tool', id: 'srvtoolu_1', name: 'web_search', executed: true, native, state: { status: 'completed', input: {}, content: [] } }]);
+      assert.deepEqual(await bringMessages([search]), [search]);
+    });
+
+    test('a compaction keeps its summary; one only the provider can read is left out, and what it stood for goes along', async () => {
+      const compaction = { type: 'compaction', status: 'completed', reason: 'auto' };
+      const readable = { ...compaction, id: 'msg_readable', summary: 'the summary', metadata: { keepID: 'msg_x' } };
+      const arrived = await bringMessages([
+        { ...readable, native: { responseId: 'resp_1' } },
+        { id: 'msg_said', type: 'user', text: 'said since' },
+        { ...compaction, id: 'msg_sealed', summary: '', native: { messages: [{ type: 'compaction', encrypted_content: 'gAAAA' }] } },
+        { id: 'msg_last', type: 'user', text: 'the last' },
+      ]);
+      assert.deepEqual(arrived, [readable, { id: 'msg_said', type: 'user', text: 'said since' }, { id: 'msg_last', type: 'user', text: 'the last' }]);
+    });
+  });
+
   test('there and back with a turn on each: the older copy is replaced, every turn is there', async () => {
     createConversation();
     await bring('second');

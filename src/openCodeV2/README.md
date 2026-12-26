@@ -113,7 +113,8 @@ Built, on an instance with the activation file:
 - A topic changes its account (`/accounts`, `/limits`, General's choice, the switch at a usage limit): its conversation comes along,
   with every turn, tool result, title, model, effort and its sub-agents' sessions. An idle topic takes it at once, a sleeping one with
   its next message, a working one when the turn ends. Messages nobody has read come along and are answered once, on the new account.
-  On the old one nothing is left of it.
+  On the old one nothing is left of it. The agent's earlier thoughts stay readable in the history, but an OpenAI model does not get
+  them again: their encrypted form belongs to the old login.
 - A command the agent left running in the background is work of the conversation: a change of the account by hand waits for it as for
   a sub-agent, at most 6 h after the last turn (a dev server never ends). It does not come along: a move that does not wait (a usage
   limit, another topic that wakes) ends it, and the agent reads that on the new account.
@@ -419,7 +420,9 @@ Built, on an instance with the activation file:
 - A prompt with the bot's id: a retry with the same id in the same session answers 200 with the item admitted first; the same id
   in another session answers 409 `ConflictError` (the id belongs to something else: post under a new one).
 - A conversation in another store: `GET /api/experimental/session/:id/export` hands over the record and the history, the import keeps ids, title,
-  model and variant, cost, tool results and the provider's own item ids, and renews only the update time. An id that is there already: 409; a
+  model and variant, cost, tool results and the provider's own data, and renews only the update time. That data (`native` of a message
+  and of each part: `itemId`, `reasoningEncryptedContent`, …) goes out again with the next turn, and a 400 `invalid_encrypted_content`
+  fails that turn, every later one and a compaction. A move leaves it behind (`providerData.ts`); a thought without any is not sent. An id that is there already: 409; a
   sub-agent's session before its parent: 404; no `location`: it lands in the server's own folder. A `DELETE` takes the sub-agents' sessions
   along; forks are conversations of their own. An archived one is still listed, takes prompts and answers them. An export right after an
   interrupt lacks the answer: only once the conversation has left `GET /api/session/active` is it whole.

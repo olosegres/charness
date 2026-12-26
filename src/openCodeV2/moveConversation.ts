@@ -6,7 +6,8 @@
  * copy, and the next resume brings it again.
  *
  *   on `from`   what runs is stopped, background commands too → the topic that has it awake lets go → what waits in the inbox is
- *               kept with the bot and deleted there → archived → exported, with its sub-agents'
+ *               kept with the bot and deleted there → archived → exported, with its sub-agents' and without what its provider
+ *               keeps for that login (`providerData.ts`)
  *   on `to`     the older copy is deleted → imported, the parent first and archived with the stamp 1 → brought back, and from
  *               here on `to` holds the conversation
  *   on `from`   the copy is deleted; one that could not be stays archived, and the next move there replaces it
@@ -22,6 +23,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { KeyedTransitionQueue } from '../utils/keyedTransitionQueue';
 import { checkIsOpenCodeV2Error, type OpenCodeV2Client, type OpenCodeV2SessionInfo, type OpenCodeV2SessionTransfer } from './client';
 import type { OpenCodeV2PromptStore } from './promptStore';
+import { getMessagesWithoutProviderData } from './providerData';
 import { stopOpenCodeV2Conversations } from './stopRunning';
 import { readOpenCodeV2ConversationCopy } from './storeDatabase';
 import { getOpenCodeV2Store } from './storePaths';
@@ -195,9 +197,14 @@ export class OpenCodeV2Conversations {
   }
 }
 
+async function exportSession(client: OpenCodeV2Client, sessionId: string): Promise<OpenCodeV2SessionTransfer> {
+  const { info, messages } = await client.exportSession(sessionId);
+  return { info, messages: getMessagesWithoutProviderData(messages) };
+}
+
 /** The conversation and its sub-agents' sessions, each behind its parent, as another store takes them in. */
 async function exportConversation(client: OpenCodeV2Client, sessionId: string): Promise<OpenCodeV2SessionTransfer[]> {
-  const root = await client.exportSession(sessionId);
+  const root = await exportSession(client, sessionId);
   const transfers: OpenCodeV2SessionTransfer[] = [{ ...root, info: { ...root.info, time: { ...root.info.time, archived: arrivingCopyStamp } } }];
   let parentIds = [sessionId];
   while (parentIds.length > 0) {
@@ -207,7 +214,7 @@ async function exportConversation(client: OpenCodeV2Client, sessionId: string): 
       children.push(...ofParent);
     }
     for (const child of children) {
-      const transfer = await client.exportSession(child.id);
+      const transfer = await exportSession(client, child.id);
       transfers.push(transfer);
     }
     parentIds = children.map((child) => child.id);
