@@ -1599,6 +1599,7 @@ export const jaDict: Record<string, string> = {
   'accounts.confirmRemoveOpenCode': '🗑 OpenCode アカウント «{name}»（{detail}）を削除しますか？サインインは消去されます。{topics}',
   'accounts.removeNoTopics': 'これで動いているトピックはありません。',
   'accounts.removeTopicsMove': 'これで動いているトピック: {count} — 会話ごと «{store}» に移ります。',
+  'accounts.removeTopicsMoveToSettings': 'これで動いているトピック: {count} — 会話ごと、そのトピックまたは全トピック用に選ばれたアカウントに移ります。なければ «{store}» に移ります。',
   'accounts.removeTopicsStay': 'これで動いているトピック: {count} — 会話は残りますが、移すまで次のプロンプトは {provider} のサインインエラーになります。',
   'accounts.removeChosenForAll': '⚠️ このアカウントは全トピック用に選ばれています。削除するとその選択は解除され、新しい会話は OpenCode の既定の設定で動きます。',
   'accounts.confirmRemoveOpenCodeButton': '🗑 はい、«{name}» を削除',

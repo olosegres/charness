@@ -355,12 +355,12 @@ export function buildOpenCodeAccountView(account: OpenCodeScreenAccount, ref: Op
 
 /**
  * @description The removal question of an OpenCode account. A named login: its sign-in is deleted, and the topics on it move to the
- * provider's login in OpenCode's own store (`storeLabel`) with their conversation — or, with no such login, keep it and meet the
- * provider's sign-in error. A store login: its sign-in leaves OpenCode's own store (`opencode` run by hand uses it too); one OpenCode
+ * provider's login in OpenCode's own store (`storeLabel`) with their conversation — on OpenCode 2 (`hasOwnStore`) only where no other
+ * account is chosen for them or for all topics — or, with no such login, keep it and meet the provider's sign-in error. A store login: its sign-in leaves OpenCode's own store (`opencode` run by hand uses it too); one OpenCode
  * enables from an environment variable holds nothing to remove — the screen says it stays active while that variable is set, and how to
  * drop it, with ⬅️ Back only. The account chosen for all topics (`isForAllTopics`) is named as such, with what its removal changes.
  */
-export function buildOpenCodeRemoveView(input: { account: OpenCodeScreenAccount; ref: OpenCodeButtonRef; storeLabel: string | null; isForAllTopics: boolean }): ScreenView {
+export function buildOpenCodeRemoveView(input: { account: OpenCodeScreenAccount; ref: OpenCodeButtonRef; storeLabel: string | null; isForAllTopics: boolean; hasOwnStore?: boolean }): ScreenView {
   const { account, topicCount } = input.account;
   const back = { text: t('account.backButton'), data: buildAccountOpenCodeCallback('ocmg', input.ref) };
   const confirm = (text: string) => ({ text, data: buildAccountOpenCodeCallback('ocrmok', input.ref) });
@@ -381,7 +381,7 @@ export function buildOpenCodeRemoveView(input: { account: OpenCodeScreenAccount;
     ? t('accounts.removeNoTopics')
     : input.storeLabel === null
       ? topicsStay
-      : t('accounts.removeTopicsMove', { count: topicCount, store: input.storeLabel });
+      : t(input.hasOwnStore === true ? 'accounts.removeTopicsMoveToSettings' : 'accounts.removeTopicsMove', { count: topicCount, store: input.storeLabel });
   const detail = [account.providerName, account.email].filter((part): part is string => part !== undefined).join(' · ');
   return {
     text: buildQuestion(t('accounts.confirmRemoveOpenCode', { name: account.label, detail, topics })),

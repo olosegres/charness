@@ -43,6 +43,8 @@ import type { AnthropicApiKeyCheck } from '../utils/anthropicApiKeyCheck';
 import type { ClaudeMachineSignIn } from '../utils/claudeAccountSettings';
 import { createCommandHarness, type CommandHarness } from './commandModuleHarness';
 
+/** Whether the named logins are of OpenCode 2, each with a store of its own. */
+let hasOpenCodeOwnStore = false;
 /** A test sets it to make the stand-in `applyAutoSwitch` word its answer differently (a long one). */
 let autoSwitchWordingOverride: string | null = null;
 /** What the stand-in usage refresh does, and what it was asked (a hung usage endpoint is a promise that never settles). */
@@ -210,6 +212,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
       showOpenCodeSignInMethods: async (key, profile) => {
         openCodeSignIns.push({ key, profileId: profile.id });
       },
+      checkHasOpenCodeOwnStore: () => hasOpenCodeOwnStore,
       checkIsOpenCodeStoreSignInRunning: (provider) => storeSignInsRunning.has(provider),
       noteNewOpenCodeLogin: (profile) => {
         notedNewLogins.push(profile.id);
@@ -1233,6 +1236,10 @@ describe('claudeAccounts: /accounts over its ports', () => {
       await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrm', 1));
       assert.equal(harness.edits.at(-1)?.text, '🗑 Remove the OpenCode account «Second» (OpenAI · second@example.com)? Its sign-in is deleted. Topics on it: 1 — they move to «Home» with their conversation.');
       assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [[oc(screen.messageId!, 'ocrmok', 1)], [oc(screen.messageId!, 'ocmg', 1)]]);
+      hasOpenCodeOwnStore = true;
+      await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrm', 1));
+      assert.match(harness.edits.at(-1)?.text ?? '', /Topics on it: 1 — with their conversation they go to the account chosen for them or for all topics, else to «Home»\.$/, 'on OpenCode 2');
+      hasOpenCodeOwnStore = false;
       assert.deepEqual(removedOpenCodeLogins, [], 'asking removes nothing');
       await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrmok', 1));
       assert.deepEqual(removedOpenCodeLogins, ['second']);

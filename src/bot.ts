@@ -14108,6 +14108,7 @@ const {
     return usage === undefined ? undefined : { usage };
   },
   removeOpenCodeLogin,
+  checkHasOpenCodeOwnStore: (profile) => getOpenCodeV2AccountStore(profile) !== null,
   getTopicRun: (key) => ({ family: getTopicBackendFamily(key), rung: getTopicFallbackPosition(key) }),
   disconnectOpenCodeProvider: applyProviderDisconnect,
   startOpenCodeConnect: showConnectMethodPicker,

@@ -1606,6 +1606,7 @@ export const ptDict: Record<string, string> = {
   'accounts.confirmRemoveOpenCode': '🗑 Remover a conta OpenCode «{name}» ({detail})? O seu início de sessão é apagado. {topics}',
   'accounts.removeNoTopics': 'Nenhum tópico corre nela.',
   'accounts.removeTopicsMove': 'Tópicos nela: {count} — passam para «{store}» com a conversa.',
+  'accounts.removeTopicsMoveToSettings': 'Tópicos nela: {count} — com a conversa, passam para a conta escolhida para eles ou para todos os tópicos; se não houver, para «{store}».',
   'accounts.removeTopicsStay': 'Tópicos nela: {count} — mantêm a conversa, e o próximo pedido recebe o erro de início de sessão de {provider} até os moveres.',
   'accounts.removeChosenForAll': '⚠️ Está escolhida para todos os tópicos. Ao removê-la, essa escolha é anulada: as conversas novas usam o padrão do OpenCode.',
   'accounts.confirmRemoveOpenCodeButton': '🗑 Sim, remover «{name}»',

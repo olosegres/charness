@@ -1605,6 +1605,7 @@ export const esDict: Record<string, string> = {
   'accounts.confirmRemoveOpenCode': '🗑 ¿Eliminar la cuenta de OpenCode «{name}» ({detail})? Se borra su inicio de sesión. {topics}',
   'accounts.removeNoTopics': 'Ningún tema funciona con ella.',
   'accounts.removeTopicsMove': 'Temas con ella: {count} — pasan a «{store}» con su conversación.',
+  'accounts.removeTopicsMoveToSettings': 'Temas con ella: {count} — con su conversación pasan a la cuenta elegida para ellos o para todos los temas; si no hay ninguna, a «{store}».',
   'accounts.removeTopicsStay': 'Temas con ella: {count} — conservan su conversación y su próximo mensaje recibe el error de inicio de sesión de {provider} hasta que los muevas.',
   'accounts.removeChosenForAll': '⚠️ Está elegida para todos los temas. Al eliminarla se anula esa elección: las conversaciones nuevas usan la opción por defecto de OpenCode.',
   'accounts.confirmRemoveOpenCodeButton': '🗑 Sí, eliminar «{name}»',

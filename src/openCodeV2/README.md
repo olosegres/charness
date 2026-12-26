@@ -128,7 +128,7 @@ Built, on an instance with the activation file:
 - A move that takes longer than 5 s says so with one line («⏳ Moving the conversation to «Work»…»); a usual one is silent.
 - An account is removed (`/accounts` › ⚙️ Manage › 🗑): the screen says that it is under way, the topic gets the result. Every conversation
   goes on elsewhere, those no topic holds too: a topic with another setting (its own choice, General's) is on that account, any other on the
-  default login. A turn or a background command is cut, and the topic goes on by itself with the «continue» prompt, as does one that waited
+  default login. The question before it says where the topics go. A turn or a background command is cut, and the topic goes on by itself with the «continue» prompt, as does one that waited
   for a usage limit. A message sent meanwhile waits and is answered on the new account; a pick of the account is refused («is being
   removed»). A conversation that cannot be moved, or a store that cannot be read: the account stays, with the reason, and its topics go on
   there. Afterwards nothing of it is left on the disk, and its name is free again. Killed in the middle, «Remove» again finishes it.

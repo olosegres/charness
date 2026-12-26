@@ -1605,6 +1605,7 @@ export const deDict: Record<string, string> = {
   'accounts.confirmRemoveOpenCode': '🗑 Das OpenCode-Konto «{name}» ({detail}) entfernen? Seine Anmeldung wird gelöscht. {topics}',
   'accounts.removeNoTopics': 'Kein Thema läuft darauf.',
   'accounts.removeTopicsMove': 'Themen darauf: {count} — sie wechseln mit ihrem Gespräch zu «{store}».',
+  'accounts.removeTopicsMoveToSettings': 'Themen darauf: {count} — sie wechseln mit ihrem Gespräch zu dem Konto, das für sie oder für alle Themen gewählt ist, sonst zu «{store}».',
   'accounts.removeTopicsStay': 'Themen darauf: {count} — sie behalten ihr Gespräch, und ihr nächster Prompt bekommt den Anmeldefehler von {provider}, bis du sie verschiebst.',
   'accounts.removeChosenForAll': '⚠️ Es ist für alle Themen gewählt. Mit dem Entfernen entfällt diese Wahl: Neue Gespräche nutzen den eigenen Standard von OpenCode.',
   'accounts.confirmRemoveOpenCodeButton': '🗑 Ja, «{name}» entfernen',

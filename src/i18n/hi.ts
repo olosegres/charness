@@ -1604,6 +1604,7 @@ export const hiDict: Record<string, string> = {
   'accounts.confirmRemoveOpenCode': '🗑 OpenCode खाता «{name}» ({detail}) हटाएँ? उसका साइन-इन मिटा दिया जाएगा। {topics}',
   'accounts.removeNoTopics': 'इस पर कोई टॉपिक नहीं चलता।',
   'accounts.removeTopicsMove': 'इस पर टॉपिक: {count} — वे अपनी बातचीत के साथ «{store}» पर चले जाएँगे।',
+  'accounts.removeTopicsMoveToSettings': 'इस पर टॉपिक: {count} — वे अपनी बातचीत के साथ उस खाते पर जाएँगे जो उनके लिए या सभी टॉपिक के लिए चुना गया है, और ऐसा न हो तो «{store}» पर।',
   'accounts.removeTopicsStay': 'इस पर टॉपिक: {count} — उनकी बातचीत बनी रहेगी, पर जब तक आप उन्हें नहीं ले जाते, अगला संदेश {provider} की साइन-इन त्रुटि पाएगा।',
   'accounts.removeChosenForAll': '⚠️ यह सभी टॉपिक के लिए चुना गया है। हटाने पर यह चुनाव हट जाएगा: नई बातचीत OpenCode के अपने डिफ़ॉल्ट पर चलेगी।',
   'accounts.confirmRemoveOpenCodeButton': '🗑 हाँ, «{name}» हटाएँ',

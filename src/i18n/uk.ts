@@ -1610,6 +1610,7 @@ export const ukDict: Record<string, string> = {
   'accounts.confirmRemoveOpenCode': '🗑 Видалити обліковий запис OpenCode «{name}» ({detail})? Його вхід буде видалено. {topics}',
   'accounts.removeNoTopics': 'На ньому не працює жоден топік.',
   'accounts.removeTopicsMove': 'Топіків на ньому: {count} — вони перейдуть на «{store}» разом із розмовою.',
+  'accounts.removeTopicsMoveToSettings': 'Топіків на ньому: {count} — разом із розмовою вони перейдуть на акаунт, вибраний для них або для всіх топіків, а якщо такого немає — на «{store}».',
   'accounts.removeTopicsStay': 'Топіків на ньому: {count} — розмова в них залишиться, але наступний запит отримає помилку входу {provider}, доки ти їх не перенесеш.',
   'accounts.removeChosenForAll': '⚠️ Його обрано для всіх топіків. З видаленням цей вибір зніметься: нові розмови підуть на власному налаштуванні OpenCode.',
   'accounts.confirmRemoveOpenCodeButton': '🗑 Так, видалити «{name}»',

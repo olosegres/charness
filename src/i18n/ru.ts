@@ -1608,6 +1608,7 @@ export const ruDict: Record<string, string> = {
   'accounts.confirmRemoveOpenCode': '🗑 Удалить аккаунт OpenCode «{name}» ({detail})? Его вход будет удалён. {topics}',
   'accounts.removeNoTopics': 'На нём не работает ни один топик.',
   'accounts.removeTopicsMove': 'Топиков на нём: {count} — они перейдут на «{store}» вместе с разговором.',
+  'accounts.removeTopicsMoveToSettings': 'Топиков на нём: {count} — вместе с разговором они перейдут на аккаунт, выбранный для них или для всех топиков, а если такого нет — на «{store}».',
   'accounts.removeTopicsStay': 'Топиков на нём: {count} — разговор у них останется, но следующий запрос получит ошибку входа {provider}, пока ты их не перенесёшь.',
   'accounts.removeChosenForAll': '⚠️ Он выбран для всех топиков. С удалением этот выбор снимется: новые разговоры пойдут на собственной настройке OpenCode.',
   'accounts.confirmRemoveOpenCodeButton': '🗑 Да, удалить «{name}»',

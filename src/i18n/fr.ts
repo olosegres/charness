@@ -1605,6 +1605,7 @@ export const frDict: Record<string, string> = {
   'accounts.confirmRemoveOpenCode': '🗑 Supprimer le compte OpenCode «{name}» ({detail}) ? Sa connexion est effacée. {topics}',
   'accounts.removeNoTopics': 'Aucun sujet ne tourne dessus.',
   'accounts.removeTopicsMove': 'Sujets dessus : {count} — ils passent sur «{store}» avec leur conversation.',
+  'accounts.removeTopicsMoveToSettings': 'Sujets dessus : {count} — avec leur conversation, ils passent sur le compte choisi pour eux ou pour tous les sujets, sinon sur «{store}».',
   'accounts.removeTopicsStay': 'Sujets dessus : {count} — ils gardent leur conversation, et leur prochain message reçoit l’erreur de connexion de {provider} tant que vous ne les déplacez pas.',
   'accounts.removeChosenForAll': '⚠️ Il est choisi pour tous les sujets. Sa suppression annule ce choix : les nouvelles conversations prennent le réglage par défaut d\'OpenCode.',
   'accounts.confirmRemoveOpenCodeButton': '🗑 Oui, supprimer «{name}»',

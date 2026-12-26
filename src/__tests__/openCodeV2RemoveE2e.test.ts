@@ -73,7 +73,11 @@ async function tapRemove(driver: TopicDriver, name: string): Promise<FakeTelegra
   await driver.waitForMessageText('⚙️', screen, (text) => text.startsWith(enDict['accounts.manageTitle']));
   await tap(`OpenCode · ${name} · openai`);
   await tap('🗑 Remove');
-  await tap(`🗑 Yes, remove «${name}»`);
+  const confirmLabel = `🗑 Yes, remove «${name}»`;
+  await flow.waitFor('the question', () => driver.getKeyboardLabels(getScreen()).flat().includes(confirmLabel));
+  const question = getScreen().text;
+  assert.ok(!question.includes('Topics on it') || question.includes('they go to the account chosen for them or for all topics, else to «openai».'), question);
+  await tap(confirmLabel);
   return screen;
 }
 

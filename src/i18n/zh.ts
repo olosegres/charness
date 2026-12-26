@@ -1599,6 +1599,7 @@ export const zhDict: Record<string, string> = {
   'accounts.confirmRemoveOpenCode': '🗑 删除 OpenCode 账号 «{name}»（{detail}）？它的登录将被删除。{topics}',
   'accounts.removeNoTopics': '没有话题在用它。',
   'accounts.removeTopicsMove': '在用它的话题：{count} — 它们将连同对话移到 «{store}»。',
+  'accounts.removeTopicsMoveToSettings': '在用它的话题：{count} — 它们将连同对话移到为它们或为所有话题选择的账号；如果没有选择，则移到 «{store}»。',
   'accounts.removeTopicsStay': '在用它的话题：{count} — 它们保留对话，但在你移动它们之前，下一条消息会收到 {provider} 的登录错误。',
   'accounts.removeChosenForAll': '⚠️ 它已被选用于所有话题。移除后该选择将取消：新对话使用 OpenCode 自己的默认值。',
   'accounts.confirmRemoveOpenCodeButton': '🗑 是，删除 «{name}»',

@@ -1605,6 +1605,7 @@ export const kaDict: Record<string, string> = {
   'accounts.confirmRemoveOpenCode': '🗑 წაიშალოს OpenCode-ის ანგარიში «{name}» ({detail})? მისი შესვლა წაიშლება. {topics}',
   'accounts.removeNoTopics': 'მასზე არცერთი თემა არ მუშაობს.',
   'accounts.removeTopicsMove': 'მასზე თემები: {count} — ისინი საუბრით გადავლენ «{store}»-ზე.',
+  'accounts.removeTopicsMoveToSettings': 'მასზე თემები: {count} — ისინი საუბრით გადავლენ მათთვის ან ყველა თემისთვის არჩეულ ანგარიშზე, თუ ასეთი არ არის — «{store}»-ზე.',
   'accounts.removeTopicsStay': 'მასზე თემები: {count} — საუბარი შეუნარჩუნდებათ, მაგრამ სანამ არ გადაიტანთ, შემდეგი მოთხოვნა {provider}-ის შესვლის შეცდომას მიიღებს.',
   'accounts.removeChosenForAll': '⚠️ ის არჩეულია ყველა თემისთვის. წაშლით ეს არჩევანი მოიხსნება: ახალი საუბრები OpenCode-ის საკუთარ ნაგულისხმევზე წავა.',
   'accounts.confirmRemoveOpenCodeButton': '🗑 დიახ, წაიშალოს «{name}»',

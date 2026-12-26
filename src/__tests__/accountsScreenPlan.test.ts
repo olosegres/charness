@@ -134,6 +134,8 @@ test('the removal question: a named login names its topics and where they go (th
   const moving = buildOpenCodeRemoveView({ account: second, ref: { revision: 7, index: 3 }, storeLabel: 'openai', isForAllTopics: false });
   assert.equal(moving.text, '🗑 Remove the OpenCode account «Second» (OpenAI · second@example.com)? Its sign-in is deleted. Topics on it: 2 — they move to «openai» with their conversation.');
   assert.deepEqual(getData(moving), [['acct_ocrmok_7_3'], ['acct_ocmg_7_3']]);
+  const byChoice = buildOpenCodeRemoveView({ account: second, ref: { revision: 7, index: 3 }, storeLabel: 'openai', isForAllTopics: false, hasOwnStore: true });
+  assert.match(byChoice.text, /deleted\. Topics on it: 2 — with their conversation they go to the account chosen for them or for all topics, else to «openai»\.$/, 'OpenCode 2 goes by the choices left');
   assert.deepEqual(getLabels(moving)[0], ['🗑 Yes, remove «Second»']);
   assert.match(buildOpenCodeRemoveView({ account: second, ref: { revision: 7, index: 3 }, storeLabel: null, isForAllTopics: false }).text, /Topics on it: 2 — they keep their conversation, and their next prompt gets the OpenAI sign-in error until you move them\.$/);
   assert.match(buildOpenCodeRemoveView({ account: { ...second, topicCount: 0 }, ref: { revision: 7, index: 3 }, storeLabel: 'openai', isForAllTopics: false }).text, /deleted\. No topic runs on it\.$/);

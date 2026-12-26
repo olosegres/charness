@@ -199,6 +199,8 @@ export interface ClaudeAccountsPorts
    * account whose conversations cannot be brought over is not removed.
    */
   removeOpenCodeLogin: (profile: OpenCodeProfile) => Promise<OpenCodeLoginRemoval>;
+  /** Whether the login keeps its conversations in a store of its own (OpenCode 2): what its removal does to its topics depends on it. */
+  checkHasOpenCodeOwnStore: (profile: OpenCodeProfile) => boolean;
   /** Where the topic runs: the backend family of its agent (`null`: no agent / a shell) and, when known, its rung. */
   getTopicRun: (key: SessionKey) => { family: BackendFamily | null; rung: FallbackChainEntry | null };
   /** Drop a provider's stored credentials and post the outcome — the `/disconnect <provider>` flow, unchanged. */
@@ -300,7 +302,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     getDataDir, getInstanceTimezone, refreshClaudeUsage, syncClaudeProfiles, readClaudeAuthStatus, readClaudeMachineSignIn, startClaudeProfileLogin, applyClaudeProfile,
-    applyClaudeProfileEverywhere, noteLimitWaitsBeforeAccountChange, switchTopicByOperator, readOpenCodeAccounts, listOpenCodeModelsOfAccount, getOpenCodeAccountUsage, removeOpenCodeLogin,
+    applyClaudeProfileEverywhere, noteLimitWaitsBeforeAccountChange, switchTopicByOperator, readOpenCodeAccounts, listOpenCodeModelsOfAccount, getOpenCodeAccountUsage, removeOpenCodeLogin, checkHasOpenCodeOwnStore,
     getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, showOpenCodeSignInMethods, pickOpenCodeProfile, checkIsOpenCodeStoreSignInRunning, noteNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, applyAutoSwitch, followGeneralOpenCode, getHomeClaudeDir,
     verifyAnthropicApiKey, getProfileUsageView, checkIsProfileMissingFromLimitsList, noteClaudeAccountsChanged,
   } = ports;
@@ -1402,7 +1404,10 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
 
     bot.action(accountOpenCodeRemoveCallbackRe, handleOpenCodeAccountTap(async (ctx, key, _isGeneral, messageId, { entry, storeLabel, ref }) => {
       await answerCallbackQuerySafely(ctx);
-      await editView(key, messageId, buildOpenCodeRemoveView({ account: entry, ref, storeLabel, isForAllTopics: checkIsOpenCodeAccountForAllTopics(entry.account) }));
+      const profile = getNamedLogin(entry.account);
+      await editView(key, messageId, buildOpenCodeRemoveView({
+        account: entry, ref, storeLabel, isForAllTopics: checkIsOpenCodeAccountForAllTopics(entry.account), hasOwnStore: profile !== undefined && checkHasOpenCodeOwnStore(profile),
+      }));
     }));
 
     bot.action(accountOpenCodeRemoveConfirmCallbackRe, handleOpenCodeAccountTap(async (ctx, key, isGeneral, messageId, { entry: { account } }) => {

@@ -1648,6 +1648,7 @@ export const enDict: Record<string, string> = {
   'accounts.confirmRemoveOpenCode': '🗑 Remove the OpenCode account «{name}» ({detail})? Its sign-in is deleted. {topics}',
   'accounts.removeNoTopics': 'No topic runs on it.',
   'accounts.removeTopicsMove': 'Topics on it: {count} — they move to «{store}» with their conversation.',
+  'accounts.removeTopicsMoveToSettings': 'Topics on it: {count} — with their conversation they go to the account chosen for them or for all topics, else to «{store}».',
   'accounts.removeTopicsStay': 'Topics on it: {count} — they keep their conversation, and their next prompt gets the {provider} sign-in error until you move them.',
   'accounts.removeChosenForAll': '⚠️ It is chosen for all topics. Removing it clears that choice: new conversations run OpenCode\'s own default.',
   'accounts.confirmRemoveOpenCodeButton': '🗑 Yes, remove «{name}»',
