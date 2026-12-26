@@ -189,8 +189,8 @@ export interface FakeOpenCodeV2Server extends FakeOpenCodeV2StoreData {
   holdPrompts(): () => void;
   /** The same for the forks. */
   holdForks(): () => void;
-  /** The same for the calls whose `METHOD /path` matches. */
-  holdCalls(route: RegExp): () => void;
+  /** The same for the calls whose `METHOD /path` matches; with `store`, on that store's server only. */
+  holdCalls(route: RegExp, store?: string): () => void;
   /** Keep the answers of the inbox reads from now on, taken when asked; the returned function sends them. */
   holdInboxReads(): () => void;
   /** End every open event stream, of every store, as a dropped connection does. */
@@ -270,7 +270,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   const unhandled: string[] = [];
   const stores = new Map<string, FakeStoreState>();
   /** The calls held from now on, by the route they are held for. */
-  const holds = new Map<RegExp, Array<() => void>>();
+  const holds = new Map<RegExp, { store: string | undefined; waiting: Array<() => void> }>();
   let heldInboxReads: Array<() => void> | null = null;
   const toolServers = new Map<string, Map<string, FakeOpenCodeV2ToolServer>>();
   let toolServerStatus = 'connected';
@@ -660,7 +660,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       return;
     }
     const route = `${method} ${target.pathname}`;
-    const held = [...holds].find(([heldRoute]) => heldRoute.test(route))?.[1];
+    const held = [...holds].find(([heldRoute, { store: heldStore }]) => heldRoute.test(route) && (heldStore === undefined || heldStore === store))?.[1].waiting;
     if (held) await new Promise<void>((resolve) => held.push(resolve));
     const matching = [...failures].find((entry) => entry.route.test(route) && (entry.body?.test(text) ?? true));
     const isLetThrough = matching !== undefined && matching.after > 0;
@@ -769,9 +769,9 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     response.end();
   }
 
-  function holdCalls(route: RegExp): () => void {
+  function holdCalls(route: RegExp, store?: string): () => void {
     const held: Array<() => void> = [];
-    holds.set(route, held);
+    holds.set(route, { store, waiting: held });
     return () => {
       holds.delete(route);
       for (const goOn of held.splice(0)) goOn();

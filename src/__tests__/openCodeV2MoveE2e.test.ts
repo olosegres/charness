@@ -9,6 +9,8 @@
  *   → an account picked while a turn runs: the turn ends on the old account, then the conversation goes
  *   → a usage limit with two messages waiting: the topic goes to «Work» by itself, each message is answered there once
  *   → the person picks «Second» while the bot's own move off a limit is under way: the topic ends there, and goes on once
+ *   → the person picks «Idle», with nobody signed in, while the bot still decides where to go after a limit, «wait for reset» off and on:
+ *     the work waits there for the sign-in, not on the account of the list
  *   → a message left waiting by `/sleep`, the account changed while asleep, `/new`: the message never runs
  *   → a topic on Claude with an OpenCode conversation set aside: OpenCode on «Work» picked → that conversation, on «Work»
  *   → the bot stops during a turn and starts with another account recorded for the topic: the start moves nothing, the turn runs on;
@@ -23,17 +25,21 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { enDict } from '../i18n/en';
 import { assertOnceSaved, listSwitchNotices } from './e2e/fallbackFlowKit';
-import { getRung, getTopicKey, mainModel, miniModel, OpenCodeV2MoveFlow, type MoveTopic } from './openCodeE2e/openCodeV2MoveKit';
+import { getRung, getTopicKey, keylessModel, mainModel, miniModel, OpenCodeV2MoveFlow, type MoveTopic } from './openCodeE2e/openCodeV2MoveKit';
 
 const pickTopic: MoveTopic = { threadId: 311, folder: 'ocv2-move-pick' };
 const limitTopic: MoveTopic = { threadId: 312, folder: 'ocv2-move-limit' };
 const meetTopic: MoveTopic = { threadId: 313, folder: 'ocv2-move-meet' };
+const signInTopics = [
+  { topic: { threadId: 317, folder: 'ocv2-move-sign-in-off' }, isWaitOn: false },
+  { topic: { threadId: 318, folder: 'ocv2-move-sign-in-on' }, isWaitOn: true },
+];
 const newTopic: MoveTopic = { threadId: 314, folder: 'ocv2-move-new' };
 const claudeTopic: MoveTopic = { threadId: 315, folder: 'ocv2-move-claude' };
 const downTopic: MoveTopic = { threadId: 316, folder: 'ocv2-move-down' };
 const continueNudge = enDict['apiRetry.continueNudge'];
 const claudeStartTimeoutMs = 60 * 1000;
-const flow = new OpenCodeV2MoveFlow('charness-ocv2move-', [pickTopic, limitTopic, meetTopic, newTopic, claudeTopic, downTopic]);
+const flow = new OpenCodeV2MoveFlow('charness-ocv2move-', [pickTopic, limitTopic, meetTopic, ...signInTopics.map(({ topic }) => topic), newTopic, claudeTopic, downTopic]);
 let pickSessionId = '';
 
 describe('OpenCode 2 conversations between accounts end to end: built charness, fake Bot API, a stand-in server per store', () => {
@@ -131,6 +137,49 @@ describe('OpenCode 2 conversations between accounts end to end: built charness, 
     await flow.ask(meetTopic, 'MEET-2 next', 'second');
     flow.assertLivesIn(sessionId, 'second', ['MEET-1', 'MEET-2 next"']);
     await assertOnceSaved(() => assert.equal(flow.readState().agents?.[getTopicKey(meetTopic)]?.openCodeProfileId, 'second'));
+  });
+
+  it('the person picks an account nobody is signed in to while the bot decides where the work goes on: it waits there for the sign-in', async () => {
+    for (const { topic, isWaitOn } of signInTopics) {
+      await flow.restart((state) => {
+        delete state.openCodeModelLimits;
+        state.autoContinueOnLimitEnabled = isWaitOn;
+        state.fallbackChain = [getRung('second')];
+      });
+      flow.fake.signIns.removeLogins(flow.getDataHome('idle'), 'openai');
+      const driver = await flow.openTopic(topic);
+      await driver.sendAndAwaitReply('/accounts use Work', 'OpenCode account for this topic: Work');
+      // Not a model of the picked account's provider: there is none to name until somebody is signed in.
+      await driver.sendAndAwaitReply(`/model ${keylessModel.providerID}/${keylessModel.id}`, keylessModel.id);
+      const label = `DECIDE-${topic.threadId}`;
+      const sessionId = await flow.beginTurn(topic.threadId, `${label} write the parser`);
+      const nudgesBefore = flow.listArrivals(continueNudge).length;
+      const modelsRoute = /^GET \/api\/model$/;
+      const listHome = flow.getDataHome('second');
+      const countDecisions = () => flow.fake.requests.filter((request) => request.store === listHome && modelsRoute.test(`${request.method} ${request.path}`)).length;
+      const decisionsBefore = countDecisions();
+      const letDecisionGo = flow.fake.holdCalls(modelsRoute, listHome);
+      await flow.useUpQuota(sessionId);
+      await flow.waitFor('the bot to be deciding', () => countDecisions() > decisionsBefore);
+      await driver.sendAndAwaitReply('/accounts use Idle', 'OpenCode account for this topic: Idle');
+      letDecisionGo();
+      await driver.waitForMessage('the sign-in notice', (message) => message.text.includes('needs signing in again') && message.text.includes('«Idle»'));
+      await driver.sendAndAwaitReply('/version', 'Charness');
+      assert.deepEqual(flow.listHomes(sessionId), ['idle'], `the topic stays where the person took it, «wait for reset» ${isWaitOn ? 'on' : 'off'}`);
+      assert.equal(flow.listArrivals(continueNudge).length, nudgesBefore, 'nobody is asked to go on yet');
+      assert.deepEqual(listSwitchNotices(driver), [], 'no other account is named');
+
+      flow.fake.signIns.addLogin(flow.getDataHome('idle'), 'openai');
+      assert.equal(await flow.sendPrompt(topic.threadId, `${label}-next`), sessionId);
+      assert.deepEqual(flow.listArrivals(continueNudge).slice(nudgesBefore), [{ store: 'idle', sessionId }], 'the work goes on once, after the sign-in');
+      await flow.answer(topic, sessionId, [continueNudge, `${label}-next`]);
+      flow.assertLivesIn(sessionId, 'idle', [`${label} write the parser"`, `${label}-next"`]);
+    }
+    await flow.restart((state) => {
+      delete state.openCodeModelLimits;
+      state.autoContinueOnLimitEnabled = true;
+      state.fallbackChain = [getRung('default'), getRung('work')];
+    });
   });
 
   it('a message left waiting, the account changed while the topic sleeps, then /new: the message never runs', async () => {
