@@ -346,7 +346,7 @@ export const ruDict: Record<string, string> = {
   'login.cancelled': '✖ Вход отменён. Сообщения снова идут агенту.',
   'login.replaced': '✖ Вход, который ждал здесь, отменён: начат новый.',
   'agent.workingIndicator': '{glyph} работаю…',
-  'terminal.ready': '🖥 Терминал готов в {subdir}{argsSuffix}\nЛюбое сообщение выполнится как команда. /c — Ctrl+C, /up /down — история, /tab — автодополнение, /quit — закрыть.',
+  'terminal.ready': '🖥 Терминал готов в {subdir}{argsSuffix}\nЛюбой текст, который ты отправишь, выполнится как команда, а также твои собственные голосовые и подписи к файлам. /c — Ctrl+C, /up /down — история, /tab — автодополнение, /quit — закрыть.',
   'terminal.forwardedNotRun': '↩️ Пересланные слова не выполнены: они могут быть чужими. Чтобы выполнить их, отправь их текстом.',
 
   'effort.choose': '⚙️ Усилие в этом топике: {current} — {source}',

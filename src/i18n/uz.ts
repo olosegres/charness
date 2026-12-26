@@ -343,7 +343,7 @@ export const uzDict: Record<string, string> = {
   'login.cancelled': '✖ Kirish bekor qilindi. Xabarlar yana agentga boradi.',
   'login.replaced': '✖ Shu yerda kutib turgan kirish bekor qilindi: yangisi boshlandi.',
   'agent.workingIndicator': '{glyph} ishlamoqda…',
-  'terminal.ready': '🖥 {subdir}{argsSuffix} da terminal tayyor\nHar bir xabar buyruq sifatida bajariladi. /c — Ctrl+C, /up /down — tarix, /tab — to‘ldirish, /quit — yopish.',
+  'terminal.ready': '🖥 {subdir}{argsSuffix} da terminal tayyor\nSiz yuborgan har bir matn buyruq sifatida bajariladi, o‘zingizning ovozli xabarlaringiz va fayl izohlaringiz ham. /c — Ctrl+C, /up /down — tarix, /tab — to‘ldirish, /quit — yopish.',
   'terminal.forwardedNotRun': '↩️ Uzatilgan so‘zlar bajarilmadi: ular boshqa odamniki bo‘lishi mumkin. Bajarish uchun ularni matn qilib yuboring.',
 
   'effort.choose': '⚙️ Shu mavzudagi kuch: {current} — {source}',

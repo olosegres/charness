@@ -279,13 +279,16 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   block, so a burst of forwards plus the operator's own words stays distinguishable; the two coalescing sites are an
   album (one block, the first member's) and the prompts held over a usage-limit wait, which follow the folded text of the
   prompt that releases them under a header line of their own (`heldPromptsHeader`) and so never read as part of a forward. A slash command the operator TYPED never carries the block. A terminal topic's
-  shell is typed no prompt at all, only what the person typed, said or captioned (`utils/shellInput.ts`; `typeIntoShell` in `bot.ts` is
+  shell is typed no prompt at all, only a text (forwarded or not) and what the person said or captioned themselves; the words of a
+  forwarded voice message or caption are left out and the topic says so (`utils/shellInput.ts`; `typeIntoShell` in `bot.ts` is
   the one write into a shell): whatever the bot puts into a prompt — the topic's name included, which anyone who may rename the topic
-  chooses — a shell would run. A FORWARDED message is content, never control input (`MessageContext.isForwarded`,
+  chooses — a shell would run. What a message may be handed to is fixed when it ARRIVES (`ArrivingInput.isForShell`): right before each
+  write to an agent or a shell `refuseIfTopicSwitched` (`bot.ts`) compares it with what the topic is now, and a message of a topic that
+  went from an agent (or none) to a terminal meanwhile, or back, is told as not handed over instead. A FORWARDED message is content, never control input (`MessageContext.isForwarded`,
   `checkIsTelegramForward`): `getTelegramCommand` returns `null` for it (Telegram keeps the original's `bot_command` entity), its
   text starting with `/` is folded under the mark and decorated like any prompt (`checkIsSlashCommandPrompt`), and it answers no
   pending question, option pick or selector, starts no agent and wipes no context; the routes that take text as an ANSWER the bot
-  asked for (a pasted code, a name, a key, a reminder's text) still take it. A terminal topic types it like any text. A reply TO a forwarded message names who first wrote it in the quote's header
+  asked for (a pasted code, a name, a key, a reminder's text) still take it. A terminal topic types a forwarded TEXT like any other. A reply TO a forwarded message names who first wrote it in the quote's header
   (`from: user, forwarded from channel "Ops Alerts"`), read off the replied-to message's own `forward_origin`.
 - A scheduled run held over a usage-limit wait rides the resume as plain text, without a request.
 - **Answers only** (`utils/topicView.ts` `checkIsAgentEventShown`, applied per event in `bot.ts`): the agent's

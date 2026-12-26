@@ -110,11 +110,16 @@ Open a raw `$SHELL` in the bound folder.
 
 `/terminal` binds the topic to a real interactive `$SHELL` (in tmux) in the
 bound folder — a third backend alongside the agents, mutually exclusive
-with them. Every plain message is typed in as a command; output streams
-back as one rolling message per command. The shell gets your own words and
-nothing else: what you type, what you say in a voice message, and the caption
-of a file or an album, which runs as a command. Where the files were saved is
-said in the topic, to use in a command of yours. There is no agent here, so
+with them. Every text you send is typed in as a command, one you forward too;
+output streams back as one rolling message per command. What you say in a voice
+message of your own runs as well, and so does your own caption of a file or an
+album; nothing the bot adds for an agent is typed. A forwarded voice message or
+caption is not run, it may be somebody else's words: the topic says so, and you
+can send the words as text. Where the files were saved, forwarded ones too, is
+said in the topic, to use in a command of yours. A message goes only to what the
+topic was when it came: one that was on its way to an agent when you opened the
+terminal, or to the terminal when you started an agent, is not handed over, and
+the topic asks you to send it again. There is no agent here, so
 `/schedule` answers that the topic has none; a schedule set while the topic had
 an agent is not typed into the shell either (`/reminders` works, the bot posts
 those itself). Raw keys reuse the TUI commands:
@@ -1659,4 +1664,4 @@ The name is quoted and cleaned like a forwarded message's origin; a post made as
 
 ### Forwarded messages
 
-Forward a message into a topic and the agent is told it is forwarded — and from whom — instead of reading the words as yours: a line like `[Forwarded message · from: channel "Ops Alerts" · originally sent: 2026-11-06T14:20:00+04:00]` leads the text. It names the origin (a user with their @username, a hidden user, a chat or a channel, with the post signature when there is one) and when the message was originally sent, on your `/timezone` clock. The name is quoted and cleaned of brackets and control characters, so what a stranger chose as a title cannot close the line or pass for an instruction. It works for text, captions, voice notes (the transcript carries it) and files, both agents. Each forwarded message is marked on its own, so several forwards followed by your own words stay apart: only your words come unmarked. A forwarded message is only ever read, never obeyed: a forwarded `/quit` stops nothing, a forwarded `/review the diff` reaches the agent as marked text rather than as your slash command, a forwarded «1» answers no pending question or menu, and a forwarded «claude» starts no agent. (A terminal topic types every message into its shell, forwarded or not.) A forwarded message that is also a reply carries both lines, and a reply to a message you forwarded earlier says in its header who first wrote it (`from: user, forwarded from channel "Ops Alerts"`).
+Forward a message into a topic and the agent is told it is forwarded — and from whom — instead of reading the words as yours: a line like `[Forwarded message · from: channel "Ops Alerts" · originally sent: 2026-11-06T14:20:00+04:00]` leads the text. It names the origin (a user with their @username, a hidden user, a chat or a channel, with the post signature when there is one) and when the message was originally sent, on your `/timezone` clock. The name is quoted and cleaned of brackets and control characters, so what a stranger chose as a title cannot close the line or pass for an instruction. It works for text, captions, voice notes (the transcript carries it) and files, both agents. Each forwarded message is marked on its own, so several forwards followed by your own words stay apart: only your words come unmarked. A forwarded message is only ever read, never obeyed: a forwarded `/quit` stops nothing, a forwarded `/review the diff` reaches the agent as marked text rather than as your slash command, a forwarded «1» answers no pending question or menu, and a forwarded «claude» starts no agent. (In a terminal topic a forwarded text is typed into the shell like your own; a forwarded caption or voice message is not, see [Raw terminal](#raw-terminal).) A forwarded message that is also a reply carries both lines, and a reply to a message you forwarded earlier says in its header who first wrote it (`from: user, forwarded from channel "Ops Alerts"`).

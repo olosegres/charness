@@ -343,7 +343,7 @@ export const deDict: Record<string, string> = {
   'login.cancelled': '✖ Anmeldung abgebrochen. Nachrichten gehen wieder an den Agenten.',
   'login.replaced': '✖ Die Anmeldung, die hier gewartet hat, wurde abgebrochen: Eine neue hat begonnen.',
   'agent.workingIndicator': '{glyph} arbeite…',
-  'terminal.ready': '🖥 Terminal bereit in {subdir}{argsSuffix}\nJede Nachricht wird als Befehl ausgeführt. /c — Ctrl+C, /up /down — Verlauf, /tab — Vervollständigung, /quit — schließen.',
+  'terminal.ready': '🖥 Terminal bereit in {subdir}{argsSuffix}\nJeder Text, den du sendest, wird als Befehl ausgeführt, ebenso deine eigenen Sprachnachrichten und Dateibeschriftungen. /c — Ctrl+C, /up /down — Verlauf, /tab — Vervollständigung, /quit — schließen.',
   'terminal.forwardedNotRun': '↩️ Die weitergeleiteten Worte wurden nicht ausgeführt: Sie können von jemand anderem stammen. Um sie auszuführen, sende sie als Text.',
 
   'effort.choose': '⚙️ Aufwand in diesem Thema: {current} — {source}',

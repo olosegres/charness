@@ -343,7 +343,7 @@ export const frDict: Record<string, string> = {
   'login.cancelled': '✖ Connexion annulée. Les messages repartent vers l\'agent.',
   'login.replaced': '✖ La connexion en attente ici a été annulée : une nouvelle a commencé.',
   'agent.workingIndicator': '{glyph} travail…',
-  'terminal.ready': '🖥 Terminal prêt dans {subdir}{argsSuffix}\nChaque message est exécuté comme une commande. /c — Ctrl+C, /up /down — historique, /tab — complétion, /quit — fermer.',
+  'terminal.ready': '🖥 Terminal prêt dans {subdir}{argsSuffix}\nChaque texte que vous envoyez est exécuté comme une commande, tout comme vos propres messages vocaux et les légendes de vos fichiers. /c — Ctrl+C, /up /down — historique, /tab — complétion, /quit — fermer.',
   'terminal.forwardedNotRun': '↩️ Les mots transférés n\'ont pas été exécutés : ils peuvent venir de quelqu\'un d\'autre. Pour les exécuter, envoyez-les sous forme de texte.',
 
   'effort.choose': '⚙️ Effort dans ce sujet : {current} — {source}',

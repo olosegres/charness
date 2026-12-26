@@ -343,7 +343,7 @@ export const jaDict: Record<string, string> = {
   'login.cancelled': '✖ ログインをキャンセルしました。メッセージは再びエージェントに届きます。',
   'login.replaced': '✖ ここで待機していたログインをキャンセルしました。新しいログインを開始しました。',
   'agent.workingIndicator': '{glyph} 作業中…',
-  'terminal.ready': '🖥 {subdir}{argsSuffix} でターミナル準備完了\n各メッセージはコマンドとして実行されます。/c — Ctrl+C、/up /down — 履歴、/tab — 補完、/quit — 閉じる。',
+  'terminal.ready': '🖥 {subdir}{argsSuffix} でターミナル準備完了\n送ったテキストはすべてコマンドとして実行されます。自分で録音した音声メッセージと、自分で付けたファイルのキャプションも同じです。/c — Ctrl+C、/up /down — 履歴、/tab — 補完、/quit — 閉じる。',
   'terminal.forwardedNotRun': '↩️ 転送された言葉は実行していません。ほかの人のものかもしれないからです。実行するにはテキストで送ってください。',
 
   'effort.choose': '⚙️ このトピックの推論の強度: {current} — {source}',
