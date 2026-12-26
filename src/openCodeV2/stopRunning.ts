@@ -71,12 +71,21 @@ async function interruptConversation(client: OpenCodeV2Client, { rootId, session
   await client.interrupt(rootId);
 }
 
+export interface StopOpenCodeV2ConversationsOptions {
+  /** Gets the ids of the conversations whose work was stopped, or was begun to be, as it goes: they are there after a failure too. */
+  stoppedIds?: Set<string>;
+  waitMs?: number;
+}
+
 /**
  * @description Stop the running conversations `checkIsToStop` picks and wait until none of them runs. What waits in their inboxes
- * stays there and starts nothing. Returns the ids of those it stopped; throws when one goes on for longer than `waitMs`.
+ * stays there and starts nothing. Throws when one cannot be stopped, or goes on for longer than `waitMs`; the others are stopped by then.
  */
-export async function stopOpenCodeV2Conversations(client: OpenCodeV2Client, checkIsToStop: (conversation: OpenCodeV2RunningConversation) => boolean, waitMs = stopWaitMs): Promise<string[]> {
-  const stoppedIds = new Set<string>();
+export async function stopOpenCodeV2Conversations(
+  client: OpenCodeV2Client,
+  checkIsToStop: (conversation: OpenCodeV2RunningConversation) => boolean,
+  { stoppedIds, waitMs = stopWaitMs }: StopOpenCodeV2ConversationsOptions = {},
+): Promise<void> {
   const deadline = Date.now() + waitMs;
   // Twice in a row: a report on its way starts a turn a moment after the last one ended.
   let quietLooks = 0;
@@ -88,10 +97,12 @@ export async function stopOpenCodeV2Conversations(client: OpenCodeV2Client, chec
     } else {
       if (Date.now() > deadline) throw new Error(`what runs in ${running.map(({ rootId }) => rootId).join(', ')} could not be stopped`);
       quietLooks = 0;
-      for (const { rootId } of running) stoppedIds.add(rootId);
-      await Promise.all(running.map((conversation) => interruptConversation(client, conversation)));
+      for (const { rootId } of running) stoppedIds?.add(rootId);
+      // To the end of all of them: who asked has to know what is stopped once it failed.
+      const stops = await Promise.allSettled(running.map((conversation) => interruptConversation(client, conversation)));
+      const failed = stops.find((stop) => stop.status === 'rejected');
+      if (failed) throw failed.reason;
       await sleep(stopPollMs);
     }
   }
-  return [...stoppedIds];
 }

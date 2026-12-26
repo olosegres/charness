@@ -130,7 +130,7 @@ Built, on an instance with the activation file:
   `/disconnect` and removing the account delete every login of the provider.
 - `/disconnect` while something runs on that provider's login: the work is stopped first, sub-agents included, also in a
   conversation no topic has awake. Its topics get the sign-in notice, or go on by themselves where a key from elsewhere still pays.
-  What cannot be stopped within 10 s keeps the login: «Failed to remove …», with the reason.
+  What cannot be stopped within 10 s keeps the login: «Failed to remove …», with the reason. The topics whose work was stopped by then go on by themselves all the same.
 - A message for an account that has nothing to pay with (signed out, never signed in; for the default login, a provider listed in
   `signInFirst` or with no login, key or model) reaches no model and no other model is chosen: the topic gets one pinned
   «📌 «Work» (OpenAI) needs signing in again: /login» per outage, and the message is kept, over bot restarts too, to be read once
@@ -378,7 +378,9 @@ Built, on an instance with the activation file:
 - **A sign-out** (`signOut`). A running turn makes its next calls without asking the bot, and with the login gone would take a key of the
   project's own config. So the calls of every awake conversation are held (`sessionCalls`), what runs on the provider is stopped, the
   logins are deleted, topics that came up meanwhile get the same, and only then are the calls let go: a message sent during it meets
-  the check above with the login gone.
+  the check above with the login gone. Whether it ends or fails, a topic whose work was stopped hears of it (`tellWorkStopped`): the
+  sign-in notice when its next turn's provider has no login, else its work is taken up again. A sign-out of a withheld provider
+  stops what runs also with no login left: one that failed behind the deletion is finished by another try.
 - **The list of models** (`listEnabledChatModels`, the one way the bot reads it) has a second look for the same reason. What a list should
   hold: what the folder listed last; for a folder not read yet (the server's own, which `/limits_autoswitch` reads) what all the others
   have in common. A model gone for good is waited for once. A topic's picks go one at a time, so that one that looks twice never

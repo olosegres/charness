@@ -716,12 +716,77 @@ describe('the sign-in of an OpenCode 2 account', () => {
       assert.ok(!listSteps(from).includes('login'));
     });
 
+    test('the login cannot be deleted after the work was stopped: the topic takes its work up again', async () => {
+      const { adapter, told, sessionId } = await startSignedInConversation();
+      fake.activeSessionIds.add(sessionId);
+      const endFailures = fake.failCalls(/^DELETE \/api\/credential\//, 403);
+      const { kind } = await adapter.disconnectProvider(key, 'openai');
+      endFailures();
+      assert.deepEqual([kind, [...fake.activeSessionIds], told], ['failed', [], [{ kind: 'transient' }]]);
+    });
+
+    test('one of two conversations cannot be stopped: the topic of the other takes its work up again, the running one hears nothing', async () => {
+      const { adapter, told, sessionId } = await startSignedInConversation();
+      const heard: string[] = [];
+      adapter.on('apiError', (topic: { thread: string }) => heard.push(topic.thread));
+      assert.equal(await adapter.setModel(gonePickKey, 'openai/gpt-5.4'), null);
+      await adapter.startSession(gonePickKey, folder);
+      const stuck = adapter.getOpenCodeSessionId(gonePickKey);
+      assert.ok(stuck);
+      // First: its refusal comes while the other one is still being stopped.
+      fake.activeSessionIds.add(stuck).add(sessionId);
+      const child = addRunning('ses_child_stopping', 'openai/gpt-5.4', sessionId);
+      const endFailures = fake.failCalls(new RegExp(`^POST /api/session/${stuck}/interrupt$`), 403);
+      const { kind } = await adapter.disconnectProvider(key, 'openai');
+      endFailures();
+      assert.deepEqual([kind, [...fake.activeSessionIds], told, heard], ['failed', [stuck], [{ kind: 'transient' }], [key.thread]]);
+      assert.ok(!fake.activeSessionIds.has(child));
+    });
+
+    test('the login is gone and what came up meanwhile cannot be stopped: the stopped topic is asked to sign in', async () => {
+      const { adapter, told, sessionId } = await startSignedInConversation();
+      fake.activeSessionIds.add(sessionId);
+      const release = fake.holdCalls(/^DELETE \/api\/credential\//);
+      const from = fake.requests.length;
+      const signedOut = adapter.disconnectProvider(key, 'openai');
+      await waitUntil(() => listSteps(from).includes('login'), 'the login to be deleted').catch((error: unknown) => {
+        release();
+        throw error;
+      });
+      addRunning('ses_late_out', 'openai/gpt-5.4');
+      const endFailures = fake.failCalls(/^POST \/api\/session\/ses_late_out\/interrupt$/, 403);
+      release();
+      const { kind } = await signedOut;
+      endFailures();
+      assert.deepEqual([kind, told], ['failed', [{ kind: 'auth', signedOutProvider: 'openai' }]]);
+    });
+
+    test('a named account signed out already: what still runs on its provider is stopped by another try', async () => {
+      fs.mkdirSync(path.join(getOpenCodeV2Store(getTestDataDir(), 'work').config, 'opencode'), { recursive: true });
+      const { adapter } = createWatchedAdapter(namedProfile);
+      const left = addRunning('ses_left_running', 'openai/gpt-5.4');
+      const from = fake.requests.length;
+      assert.deepEqual(await adapter.disconnectProvider(key, 'openai'), { kind: 'removed' });
+      assert.deepEqual([[...new Set(listSteps(from))], [...fake.activeSessionIds]], [[left], []]);
+    });
+
+    test('a topic whose own provider still pays is not told to sign in to its sub-agent\'s: it goes on', async () => {
+      makeSignInFolder();
+      fake.signIns.addLogin('', 'openai');
+      const { adapter, told } = createWatchedAdapter();
+      const root = addRunning('ses_root_local', 'local/qwen');
+      await adapter.resumeSession(unpickedKey, folder, root);
+      addRunning('ses_child_openai', 'openai/gpt-5.4', root);
+      assert.deepEqual(await adapter.disconnectProvider(key, 'openai'), { kind: 'removed' });
+      assert.deepEqual([[...fake.activeSessionIds], told], [[], [{ kind: 'transient' }]]);
+    });
+
     test('a conversation that starts again and again is given up on after a while', async () => {
       const restless = addRunning('ses_restless', 'openai/gpt-5.4');
       const restarting = setInterval(() => fake.activeSessionIds.add(restless), 5);
       try {
         const client = new OpenCodeV2Client({ baseUrl: fake.url, password });
-        await assert.rejects(stopOpenCodeV2Conversations(client, () => true, settleMs), /ses_restless could not be stopped/);
+        await assert.rejects(stopOpenCodeV2Conversations(client, () => true, { waitMs: settleMs }), /ses_restless could not be stopped/);
       } finally {
         clearInterval(restarting);
       }

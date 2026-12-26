@@ -525,51 +525,79 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   }
 
   /**
+   * {@link deleteLoginsAtRest}; returns the topics' sessions whose work was stopped for it. When it throws, these are told already:
+   * nobody else at them would hear why their answer does not come.
+   */
+  private async signOut(client: OpenCodeV2Client, providerId: string): Promise<OpenCodeV2Session[]> {
+    const stoppedIds = new Set<string>();
+    const listStopped = () => [...this.sessions.values()].filter(({ sessionId }) => stoppedIds.has(sessionId));
+    try {
+      await this.signOuts.run(this.label, () => this.deleteLoginsAtRest(client, providerId, stoppedIds));
+    } catch (error) {
+      const stopped = listStopped();
+      const runningIds = stopped.length > 0 ? await this.readRunningIds(client) : new Set<string>();
+      for (const session of stopped) if (!runningIds.has(session.sessionId)) await this.tellWorkStopped(session, providerId);
+      throw error;
+    }
+    return listStopped();
+  }
+
+  /** The sessions that run now; none when that cannot be read: a topic that hears of a stop once too often is told no harm. */
+  private async readRunningIds(client: OpenCodeV2Client): Promise<ReadonlySet<string>> {
+    try {
+      return new Set(Object.keys(await client.getActiveSessions()));
+    } catch (error) {
+      console.warn('[OpenCode 2] what still runs could not be read:', error instanceof Error ? error.message : error);
+      return new Set();
+    }
+  }
+
+  /**
    * Delete the provider's logins with nothing left running on it: a turn makes its next calls by itself, asking the bot nothing, and
    * would take a key it finds in the project's own config. Throws, the logins kept, when something cannot be stopped. Meanwhile the
-   * calls of every awake conversation wait, so a message sent now is checked once the login is gone. Returns the topics' sessions it stopped.
+   * calls of every awake conversation wait, so a message sent now is checked once the login is gone. `stoppedIds` gets the
+   * conversations it stops.
    */
-  private signOut(client: OpenCodeV2Client, providerId: string): Promise<OpenCodeV2Session[]> {
-    return this.signOuts.run(this.label, async () => {
-      const loginIds = await listOpenCodeV2LoginIds(client, providerId);
-      if (loginIds.length === 0) return [];
-      // One whose model is not known counts: it may run on this login.
-      const stopWork = () => stopOpenCodeV2Conversations(client, ({ sessions }) => sessions.some(({ model }) => !model || model.providerID === providerId));
-      const heldIds = new Set<string>();
-      let release = () => {};
-      const released = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      /** Resolves once the calls under way have ended; those asked from now on wait for the release. */
-      const holdCalls = () => Promise.all([...this.sessions.values()].filter(({ sessionId }) => !heldIds.has(sessionId)).map(({ sessionId }) => {
-        heldIds.add(sessionId);
-        return new Promise<void>((resolve) => {
-          void this.sessionCalls.run(sessionId, () => {
-            resolve();
-            return released;
-          });
-        });
-      }));
-      try {
-        await holdCalls();
-        const stoppedBefore = await stopWork();
-        await deleteOpenCodeV2Logins(client, this.getSignInDirectory(), providerId);
-        // A topic that came up meanwhile may have been let through on the login.
-        await holdCalls();
-        const stoppedAfter = await stopWork();
-        const stoppedIds = new Set([...stoppedBefore, ...stoppedAfter]);
-        return [...this.sessions.values()].filter(({ sessionId }) => stoppedIds.has(sessionId));
-      } finally {
-        release();
-      }
+  private async deleteLoginsAtRest(client: OpenCodeV2Client, providerId: string, stoppedIds: Set<string>): Promise<void> {
+    const loginIds = await listOpenCodeV2LoginIds(client, providerId);
+    // What runs without a login of the store may be paid from elsewhere, unless nothing else may pay: a sign-out broke off before.
+    if (loginIds.length === 0 && !this.withheldProviders.includes(providerId)) return;
+    // One whose model is not known counts: it may run on this login.
+    const stopWork = () => stopOpenCodeV2Conversations(client, ({ sessions }) => sessions.some(({ model }) => !model || model.providerID === providerId), { stoppedIds });
+    const heldIds = new Set<string>();
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
     });
+    /** Resolves once the calls under way have ended; those asked from now on wait for the release. */
+    const holdCalls = () => Promise.all([...this.sessions.values()].filter(({ sessionId }) => !heldIds.has(sessionId)).map(({ sessionId }) => {
+      heldIds.add(sessionId);
+      return new Promise<void>((resolve) => {
+        void this.sessionCalls.run(sessionId, () => {
+          resolve();
+          return released;
+        });
+      });
+    }));
+    try {
+      await holdCalls();
+      await stopWork();
+      await deleteOpenCodeV2Logins(client, this.getSignInDirectory(), providerId);
+      // A topic that came up meanwhile may have been let through on the login.
+      await holdCalls();
+      await stopWork();
+    } finally {
+      release();
+    }
   }
 
   /** A sign-out stopped the topic's work: it waits for the next sign-in, or is taken up again where something else still pays. */
   private async tellWorkStopped(session: OpenCodeV2Session, providerId: string): Promise<void> {
-    const signedOutProvider = await this.findSignedOutProvider(session.key, providerId, session.workDir);
+    // Its own provider may be another one, as when only a sub-agent ran on this one.
+    const nextProvider = this.getNextProvider(session) ?? providerId;
+    const isSignedOut = await this.checkIsSignedOut(nextProvider, session.workDir);
     if (!session.isActive) return;
-    if (signedOutProvider !== null) this.emit('apiError', session.key, { kind: 'auth', signedOutProvider });
+    if (isSignedOut) this.emit('apiError', session.key, { kind: 'auth', signedOutProvider: nextProvider });
     else if (!session.inputs.checkIsPromptOnItsWay()) this.emit('apiError', session.key, { kind: 'transient' });
   }
 
