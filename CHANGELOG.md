@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**The bot answers `/status`, `/timezone` and `/limits` again when it was started with an empty `TZ`.** A line `TZ=` in an env file, or a misspelled zone there, left the bot without a time zone it could name: these commands, the accounts and `/schedule` ended in an error, and the clock ran on UTC. Now an empty or unknown `TZ` counts as not set: the bot uses the machine's own zone and says in its log that it passed the value over. With such a `TZ` on a machine that is not on UTC, your schedules follow the machine's clock from now on; `/timezone` sets another zone.
+
 **`/claude` or `/opencode` alone on a conversation that was kept now says that it is back.** When the agent slept, or the topic had moved to the other agent meanwhile, the command brought the old conversation back but the topic said nothing, and only the pinned status changed, so it looked as if the command did not work. Now the bot answers as after an ordinary start: the agent, the folder, the model and effort, and that your conversation goes on. The start buttons do the same.
 
 **When Claude does not start again for another model or effort, the topic now says so and why.** A running Claude has to start again for such a change. When that start failed, you got no answer at all, whether you typed the change, answered with a number, or tapped a button or «As in General», and the agent stood still. Now the bot names the change that did not go through and the reason, the topic keeps the model and effort it had, and your next message starts the agent again.

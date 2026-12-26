@@ -17,6 +17,9 @@
  * - formatting reports the zone's OWN clock, not the host's: a formatter that
  *   quietly ignored `timeZone` would render a plausible-looking but wrong
  *   confirmation, which is the one thing the confirmation exists to prevent.
+ * - a launch `TZ` that names no zone (empty, a typo) counts as not set, for the
+ *   name AND the clock; the bare POSIX offsets Node runs on keep their clock.
+ *   `/status` on an instance started so: `telegramCommandsE2e.test.ts`.
  */
 
 import { test, afterEach } from 'node:test';
@@ -127,6 +130,90 @@ test('formatZoneNowWithDate carries the calendar day the zone is actually on', (
 test('getEffectiveTimezone falls back to the host zone when nothing is stored', () => {
   assert.equal(getEffectiveTimezone('Europe/Moscow'), 'Europe/Moscow');
   assert.equal(getEffectiveTimezone(null), getHostTimezone());
+});
+
+type TimezoneModule = typeof import('../utils/timezone');
+
+/** Runs `check` with the module as a bot launched with this `TZ` loads it (`undefined`: none), after the boot's apply of `storedTimezone`. */
+function runLaunchedWith(launchTimezoneEnv: string | undefined, storedTimezone: string | null, check: (timezone: TimezoneModule) => void): void {
+  const modulePath = require.resolve('../utils/timezone');
+  const loadedModule = require.cache[modulePath];
+  const envBefore = process.env.TZ;
+  const setEnv = (value: string | undefined): void => {
+    if (value === undefined) delete process.env.TZ;
+    else process.env.TZ = value;
+  };
+  try {
+    setEnv(launchTimezoneEnv);
+    delete require.cache[modulePath];
+    const timezone: TimezoneModule = require('../utils/timezone');
+    assert.equal(process.env.TZ, launchTimezoneEnv, 'loading the module changes nothing in the process');
+    timezone.applyProcessTimezone(storedTimezone);
+    check(timezone);
+  } finally {
+    require.cache[modulePath] = loadedModule;
+    setEnv(envBefore);
+  }
+}
+
+/** The machine's own zone: what a bot launched without `TZ` runs in. */
+function readMachineTimezone(): string {
+  let machineTimezone = '';
+  runLaunchedWith(undefined, null, (timezone) => {
+    machineTimezone = timezone.getHostTimezone();
+  });
+  return machineTimezone;
+}
+
+test('launched with an empty or unknown TZ, the bot runs in the machine\'s own zone, as with none: every screen has a zone it can format in (TGC-137)', () => {
+  const machineTimezone = readMachineTimezone();
+  for (const launchTimezoneEnv of ['', ' ', ':', 'Europe/Berln', 'XXX', 'UTC-25']) {
+    runLaunchedWith(launchTimezoneEnv, null, (timezone) => {
+      const label = JSON.stringify(launchTimezoneEnv);
+      const zone = timezone.getEffectiveTimezone(null);
+      assert.equal(zone, machineTimezone, label);
+      assert.equal(timezone.getHostTimezone(), machineTimezone, label);
+      assert.equal(new Date(referenceInstantMs).getHours(), timezone.getZonedWallClock(zone, referenceInstantMs).hour, `${label}: the clock the schedules run on is the zone the screens name`);
+      assert.match(timezone.formatZoneNow(zone, referenceInstantMs), /^\d{2}:\d{2} \([+-]\d{2}:\d{2}\)$/, label);
+      assert.equal(timezone.getIgnoredLaunchTimezone(), launchTimezoneEnv, `${label} is told in the log`);
+    });
+  }
+});
+
+test('a zone stored with /timezone wins over an empty TZ, and /timezone auto then comes back to the machine\'s own zone', () => {
+  const machineTimezone = readMachineTimezone();
+  runLaunchedWith('', 'Asia/Kolkata', (timezone) => {
+    assert.equal(new Date(referenceInstantMs).getHours(), 21);
+    timezone.applyProcessTimezone(null);
+    assert.equal(new Intl.DateTimeFormat().resolvedOptions().timeZone, machineTimezone);
+  });
+});
+
+test('a TZ that Node understands keeps its clock: a zone\'s name, and a bare POSIX offset, which has no name of its own and is called by its offset', () => {
+  const expectations = [
+    { launchTimezoneEnv: 'Europe/Moscow', zone: 'Europe/Moscow', hour: 18 },
+    { launchTimezoneEnv: 'UTC+3', zone: '-03:00', hour: 12 },
+    { launchTimezoneEnv: 'MSK-3', zone: '+03:00', hour: 18 },
+    { launchTimezoneEnv: 'UTC0', zone: '+00:00', hour: 15 },
+  ];
+  for (const { launchTimezoneEnv, zone, hour } of expectations) {
+    runLaunchedWith(launchTimezoneEnv, null, (timezone) => {
+      assert.equal(timezone.getHostTimezone(), zone);
+      assert.equal(new Date(referenceInstantMs).getHours(), hour, launchTimezoneEnv);
+      assert.equal(process.env.TZ, launchTimezoneEnv, 'as the operator set it');
+      assert.equal(timezone.getIgnoredLaunchTimezone(), null);
+    });
+  }
+});
+
+test('a stored zone this Node does not know counts as not set, for the screens and the clock alike', () => {
+  const machineTimezone = readMachineTimezone();
+  for (const storedTimezone of ['Etc/Unknown', 'Not/AZone', '+05:30']) {
+    runLaunchedWith(undefined, storedTimezone, (timezone) => {
+      assert.equal(timezone.getEffectiveTimezone(storedTimezone), machineTimezone, storedTimezone);
+      assert.equal(new Intl.DateTimeFormat().resolvedOptions().timeZone, machineTimezone, storedTimezone);
+    });
+  }
 });
 
 test('applyProcessTimezone re-bases Date and Intl immediately, with no restart', () => {

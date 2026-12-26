@@ -173,6 +173,7 @@ import {
   getCanonicalTimezone,
   getEffectiveTimezone,
   getHostTimezone,
+  getIgnoredLaunchTimezone,
 } from './utils/timezone';
 import {
   buildTimezoneRegionPicker,
@@ -21473,6 +21474,8 @@ export async function startBot(): Promise<void> {
   //     environment is left exactly as launched.
   applyProcessTimezone(state.getTimezone());
   console.log(`Timezone:         ${getEffectiveTimezone(state.getTimezone())} (host: ${getHostTimezone()})`);
+  const ignoredTimezoneEnv = getIgnoredLaunchTimezone();
+  if (ignoredTimezoneEnv !== null) console.warn(`[startup] TZ=${JSON.stringify(ignoredTimezoneEnv)} names no time zone: it counts as not set`);
 
   // 1a''. The voice settings (`stt.json`): the old env keys move into it once,
   //     before the first voice note or the readiness check reads the chain.

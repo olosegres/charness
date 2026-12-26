@@ -39,20 +39,13 @@ const maxEtcGmtOffsetHours = 14;
 const minEtcGmtOffsetHours = -12;
 
 /**
- * The zone the process would use if the bot stored nothing — captured at module
- * load, BEFORE {@link applyProcessTimezone} can overwrite `process.env.TZ`.
- * Without this snapshot `/timezone auto` could not find its way back: once a
- * stored zone is applied, `resolvedOptions()` reports the STORED zone and the
- * original is gone.
+ * A `TZ` that is a bare POSIX offset (`UTC+3`, `MSK-3`, `UTC0`): Node runs on it but knows no name for it, the same answer it gives for a
+ * name it does not know — only the spelling tells the two apart.
  */
-const hostTimezone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+const posixOffsetZoneRe = /^[A-Za-z]{3,}[+-]?\d{1,2}(?::\d{2}){0,2}$/;
 
-/**
- * The `TZ` environment value as the process was launched with it (possibly
- * absent). Restored verbatim on a reset so an operator who deliberately exports
- * `TZ` keeps that behaviour when no bot setting is stored.
- */
-const initialTimezoneEnv = process.env.TZ;
+/** What the clock runs on when neither `TZ` nor the machine names a zone. */
+const utcTimezone = 'UTC';
 
 /** The full IANA zone list, computed once (418 entries on Node 22). */
 let cachedTimezones: string[] | null = null;
@@ -85,6 +78,61 @@ export function getCanonicalTimezone(timezone: string): string | null {
   }
 }
 
+/** The zone the process runs in now, as Node calls it, or `null` when it has no name for it that `Intl` takes back. */
+function readProcessTimezone(): string | null {
+  const { timeZone: timezone } = new Intl.DateTimeFormat().resolvedOptions();
+  return checkIsValidTimezone(timezone) ? timezone : null;
+}
+
+/** The process clock's offset from UTC now, written as a zone (`-03:00`). */
+function formatProcessOffset(): string {
+  const offsetMinutes = -new Date().getTimezoneOffset();
+  const [hours, minutes] = [Math.floor(Math.abs(offsetMinutes) / minutesPerHour), Math.abs(offsetMinutes) % minutesPerHour];
+  return `${offsetMinutes < 0 ? '-' : '+'}${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
+}
+
+/** The zone a bot runs in while nothing is stored. */
+interface LaunchTimezone {
+  timezone: string;
+  /** The `TZ` that puts the process there; `undefined` for none: the machine's own zone. */
+  envValue: string | undefined;
+  /** The `TZ` that names no zone and counts as not set, as it was written; `null` for none. */
+  ignoredEnvValue: string | null;
+}
+
+/**
+ * @description The zone the process was launched in. A `TZ` that names no zone — empty (`TZ=` in an env file), a typo — counts as not set:
+ * Node calls the zone of an empty one «Etc/Unknown», a name `Intl` refuses, so every screen that formats a time in it broke off, and runs
+ * the clock on UTC (TGC-137). A bare POSIX offset keeps its clock and is called by it. The machine's own zone is read with `TZ` taken out
+ * for that moment; the process is left as it was.
+ */
+function readLaunchTimezone(): LaunchTimezone {
+  const envValue = process.env.TZ;
+  const named = readProcessTimezone();
+  if (named !== null) return { timezone: named, envValue, ignoredEnvValue: null };
+  const offset = envValue !== undefined && posixOffsetZoneRe.test(envValue) ? getCanonicalTimezone(formatProcessOffset()) : null;
+  if (offset !== null) return { timezone: offset, envValue, ignoredEnvValue: null };
+  delete process.env.TZ;
+  const machineTimezone = readProcessTimezone();
+  if (envValue !== undefined) process.env.TZ = envValue;
+  return { timezone: machineTimezone ?? utcTimezone, envValue: undefined, ignoredEnvValue: envValue ?? null };
+}
+
+/**
+ * The zone the process uses while the bot stored nothing — captured at module
+ * load, BEFORE {@link applyProcessTimezone} can overwrite `process.env.TZ`.
+ * Without this snapshot `/timezone auto` could not find its way back: once a
+ * stored zone is applied, `resolvedOptions()` reports the STORED zone and the
+ * original is gone. A `TZ` the operator deliberately exports is restored
+ * verbatim on a reset, so it keeps its effect when no bot setting is stored.
+ */
+const launchTimezone = readLaunchTimezone();
+
+/** @description The `TZ` the bot was launched with when it names no zone and counts as not set, for the log; `null` for none. */
+export function getIgnoredLaunchTimezone(): string | null {
+  return launchTimezone.ignoredEnvValue;
+}
+
 /** Whether `Intl` recognises `timezone` — the validation gate for `/timezone`. */
 export function checkIsValidTimezone(timezone: string): boolean {
   return getCanonicalTimezone(timezone) !== null;
@@ -95,7 +143,7 @@ export function checkIsValidTimezone(timezone: string): boolean {
  * nothing is stored, and the target `/timezone auto` resets to.
  */
 export function getHostTimezone(): string {
-  return hostTimezone;
+  return launchTimezone.timezone;
 }
 
 /**
@@ -303,7 +351,8 @@ export function formatZoneNowWithDate(timezone: string, nowMs: number): string {
  * effect through identical code.
  *
  * `null` means "nothing stored": the `TZ` environment is restored to exactly
- * what the process was launched with (absent stays absent), which is what makes
+ * what the process was launched with (absent stays absent, one that names no
+ * zone becomes absent: {@link readLaunchTimezone}), which is what makes
  * `/timezone auto` return to the host zone and what keeps a default install
  * behaving precisely as it did before this setting existed.
  *
@@ -312,27 +361,29 @@ export function formatZoneNowWithDate(timezone: string, nowMs: number): string {
  * trusted. The assigned value comes from {@link getProcessTimezoneValue}, which
  * rewrites a fixed offset into the `Etc/GMT±H` spelling ICU honours.
  *
- * A zone with no applicable `TZ` value (an offset carrying minutes) is treated
- * as "nothing stored" rather than applied: `/timezone` rejects those at the
- * boundary, so this is only reachable from a hand-edited `state.json`, and
- * falling back to the launch environment beats silently running on UTC.
+ * A zone that cannot be applied (an offset carrying minutes, a name this Node
+ * does not know) is treated as "nothing stored" rather than applied: `/timezone`
+ * rejects those at the boundary, so this is only reachable from a hand-edited
+ * `state.json` or one another Node wrote, and falling back to the launch
+ * environment beats silently running on UTC.
  */
 export function applyProcessTimezone(timezone: string | null): void {
-  const envValue = timezone === null ? null : getProcessTimezoneValue(timezone);
-  if (envValue === null) {
-    if (initialTimezoneEnv === undefined) delete process.env.TZ;
-    else process.env.TZ = initialTimezoneEnv;
-    return;
-  }
-  process.env.TZ = envValue;
+  const envValue = getStoredZoneProcessValue(timezone) ?? launchTimezone.envValue;
+  if (envValue === undefined) delete process.env.TZ;
+  else process.env.TZ = envValue;
+}
+
+/** The `TZ` of the stored zone; `null` when none is stored or it cannot take effect: the clock and the screens then fall back together. */
+function getStoredZoneProcessValue(storedTimezone: string | null): string | null {
+  return storedTimezone !== null && checkIsValidTimezone(storedTimezone) ? getProcessTimezoneValue(storedTimezone) : null;
 }
 
 /**
- * @description The zone in effect right now: the stored setting when present,
- * otherwise the host zone. The single resolution rule every render (`/status`,
+ * @description The zone in effect right now: the stored setting when present
+ * and applicable, otherwise the host zone. The single resolution rule every render (`/status`,
  * the picker header, the thread-context preamble, the schedule templates) reads,
  * so no call site re-derives the "unset means host" default.
  */
 export function getEffectiveTimezone(storedTimezone: string | null): string {
-  return storedTimezone ?? hostTimezone;
+  return storedTimezone !== null && getStoredZoneProcessValue(storedTimezone) !== null ? storedTimezone : launchTimezone.timezone;
 }

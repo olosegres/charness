@@ -8,7 +8,7 @@
  * below must keep answering, and every button keep acting, wherever its handler
  * lives. One flow, in order:
  *
- *   boot → the topic is bound to a folder
+ *   boot, with an empty `TZ` in the env file → the topic is bound to a folder; `/timezone` and `/status` name the machine's own zone
  *   → `/reminders`: the hub, the four-step wizard ending in the typed text, the
  *     reminder persisted as a bot-local one, listed, opened and deleted; a command
  *     typed while a wizard is open retires it
@@ -499,6 +499,8 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
       // A free port nothing listens on: the boot's OpenCode pre-start finds no server and no binary, and gives up.
       OPENCODE_URL: `http://127.0.0.1:${await getUnservedPort()}`,
       SCHEDULER_MCP_PORT: (await getFreeFixedPort()).toString(),
+      // Counts as not set (TGC-137): the bot runs in the machine's own zone, as it would without the line.
+      TZ: '',
       ...getTelegramFlowTestTimingsEnv(),
     });
   });
@@ -554,6 +556,13 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     const version = await sendUntilClaudeLineSettles('/version', 'Charness', `claude: ${enDict['version.reading']}`);
     assert.ok(version.text.includes(`claude: ${fakeClaudeVersion}`), `once the CLI answers, it is read again:\n${version.text}`);
     await topic.sendAndAwaitReply(`/bind ${projectFolder}`, `Bound to \`${projectFolder}\``);
+  });
+
+  it('started with an empty TZ, `/timezone` and `/status` answer with the machine\'s own zone, not with an error (TGC-137)', async () => {
+    assert.ok(getCharness().output.includes('TZ="" names no time zone: it counts as not set'), 'the log says that the empty TZ is passed over');
+    const machineZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    await topic.sendAndAwaitReply('/timezone', `🌍 Timezone: ${machineZone}\nNow: `);
+    await topic.sendAndAwaitReply('/status', `🌍 Timezone: ${machineZone} — now `);
   });
 
   it('startup publishes the compaction timer and Claude window in the default and localized command menus', async () => {
