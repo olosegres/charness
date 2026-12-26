@@ -10,10 +10,11 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { writeTextFileAtomically } from '../configDirFile';
+import { dataDirFs } from '../dataDirFs';
 import type { ClaudeProfileRecord } from '../state';
 import { getClaudeProfileSignedIn } from './claudeAuthRefusal';
 import { checkIsValidClaudeProfileName, defaultClaudeProfileName } from './claudeProfiles';
-import type { ClaudeUsageSnapshot } from './claudeUsage';
+import type { ClaudeProfileUsageView, ClaudeUsageSnapshot } from './claudeUsage';
 import { getCaughtErrnoCode } from './errnoCode';
 
 const claudeAccountFileName = 'claude-account';
@@ -53,6 +54,19 @@ export function readLinkedClaudeAccount(dataHome: string): string | null {
 export function writeLinkedClaudeAccount(dataHome: string, name: string): void {
   if (name !== defaultClaudeProfileName && !checkIsValidClaudeProfileName(name)) throw new Error('Invalid Claude account id');
   writeTextFileAtomically(path.join(dataHome, claudeAccountFileName), name, privateFileMode);
+}
+
+/** @description The OpenCode login at `dataHome` runs on no Claude account, as before the first was chosen. */
+export function removeLinkedClaudeAccount(dataHome: string): void {
+  dataDirFs.rmSync(path.join(dataHome, claudeAccountFileName), { force: true });
+}
+
+/**
+ * @description The Claude accounts an OpenCode account may be put on: signed in, or not known to be signed out, and paid by a
+ * subscription. OpenCode would take one that pays per use without a word.
+ */
+export function listClaudeAgentChoices(views: readonly ClaudeProfileUsageView[]): ClaudeProfileUsageView[] {
+  return views.filter((view) => view.loggedIn !== false && view.billing !== 'api');
 }
 
 /** @description Whether an account may pay for Claude Agent: signed in with a subscription. `null` when that is not known. */

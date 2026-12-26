@@ -107,6 +107,7 @@ describe('an instance moved to OpenCode 2', () => {
       pendingProviderConnects: new Map(),
       connectMethodLists: new Map(),
       disconnectProviderLists: new Map(),
+      showClaudeAccountPicker: async () => {},
       startOpenCodeOAuthLogin: async () => {},
       endPendingSignIns: () => async () => {},
       getOpenCodeAccountTitle: async (providerId: string) => ({ name: providerId, providerName: providerId }),

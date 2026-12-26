@@ -812,6 +812,13 @@ export const enDict: Record<string, string> = {
   'connect.apiKey_success_account': '✅ OpenCode account «{name}» signed in: {provider} · API key.',
   'connect.accountGone': '⚠️ The account «{name}» was removed — its sign-in is stopped and nothing was saved.',
   'connect.keyNotSaved': 'the key could not be saved',
+  'connect.claudeAccount_ask': '🤖 Which Claude account should «{name}» use?\nIts subscription pays. Accounts that pay per use are not listed.',
+  'connect.claudeAccount_none': 'No Claude account with a subscription is signed in here. Add one: /accounts → ➕ → Claude Code.',
+  'connect.claudeAccount_connecting': '⏳ Connecting «{name}» to the Claude account {claudeAccount}…',
+  'connect.claudeAccount_ready': '✅ «{name}» is ready: Claude account {claudeAccount}.',
+  'connect.claudeAccount_notInstalled': 'Claude Code is not installed on this machine.',
+  'connect.claudeAccount_signInAgain': '🔑 Sign in to «{name}» again',
+  'connect.claudeAccount_noAnswer': 'Claude Code did not answer',
 
   'quit_all.none_active': 'No agents running — nothing to stop.',
   'quit_all.summary': '🚪 Quit {stopped} of {total} active agents.',

@@ -4,6 +4,7 @@
  * counts as connected. Pure: the request and its cache are the adapter's (`getProviderCatalog`).
  */
 
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import { checkIsRecord } from './checkIsRecord';
 
 const providerIdRe = /^[a-z0-9][a-z0-9._-]*$/;
@@ -77,7 +78,11 @@ export const featuredOpenCodeProviders: readonly { id: string; name: string }[] 
   { id: 'openrouter', name: 'OpenRouter' },
   { id: 'vercel', name: 'Vercel AI Gateway' },
 ];
-const openCodeProviderRanks: Readonly<Record<string, number>> = Object.fromEntries(featuredOpenCodeProviders.map(({ id }, rank) => [id, rank]));
+/** Featured where the server lists it (OpenCode 2 alone has it): last of the short list, never offered on a guess. */
+const listedOnlyFeaturedProviderIds = [claudeAgentProviderId];
+const openCodeProviderRanks: Readonly<Record<string, number>> = Object.fromEntries(
+  [...featuredOpenCodeProviders.map(({ id }) => id), ...listedOnlyFeaturedProviderIds].map((id, rank) => [id, rank]),
+);
 const unrankedProviderRank = Number.MAX_SAFE_INTEGER;
 
 /** @description Whether OpenCode's own `auth login` features the provider (its short list, ahead of the rest). */

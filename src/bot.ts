@@ -589,6 +589,7 @@ import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/t
 import { createClaudeMode, getClaudeBackendLabel } from './connectors/telegram/commands/claudeMode';
 import { createDisplayModes, formatTopicView } from './connectors/telegram/commands/displayModes';
 import { createReminders, type ReminderWizardSession } from './connectors/telegram/commands/reminders';
+import { createClaudeAgentPicker } from './connectors/telegram/commands/claudeAgentPicker';
 import { checkIsConnectMenuWaiting, createModelProviders, defaultConnectProviderId, endWaitingConnectMenus, getWaitingStoreMenuProviders, takeConnectMenuMessages, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
 import { answerCallbackWithFittedText, answerCallbackWithWholeText } from './connectors/telegram/commands/callbackToast';
 import { createCompaction, type ThreadContextReading } from './connectors/telegram/commands/compaction';
@@ -10270,6 +10271,7 @@ const {
   pendingProviderConnects,
   connectMethodLists,
   disconnectProviderLists,
+  showClaudeAccountPicker: (key, profile) => showClaudeAccountPicker(key, profile),
   startOpenCodeOAuthLogin,
   endPendingSignIns,
   getOpenCodeAccountTitle,
@@ -14115,6 +14117,23 @@ const newOpenCodeLogins = createNewOpenCodeLogins({
   },
 });
 
+/** Which Claude account an OpenCode account that runs Claude Code is on (`connectors/telegram/commands/claudeAgentPicker.ts`). */
+const { showClaudeAccountPicker, registerClaudeAgentCallbacks } = createClaudeAgentPicker({
+  ...botCore,
+  connectMethodLists,
+  readClaudeAccounts: async ({ isAskedAnew }) => {
+    if (isAskedAnew) await syncClaudeProfilesAndRefusals({ isForced: true });
+    return getClaudeProfileUsageViews();
+  },
+  checkIsClaudeInstalled: () => checkIsInstalled('claude'),
+  askOpenCodeAccountName: (key, provider, providerName) => askOpenCodeAccountName(key, provider, providerName),
+  getOpenCodeAccountTitle,
+  checkIsNewOpenCodeLogin: (profileId) => newOpenCodeLogins.checkIsNew(profileId),
+  releaseAbandonedOpenCodeLogins: async () => { await newOpenCodeLogins.releaseAbandoned(); },
+  onOpenCodeAccountSignedIn,
+  checkIsOpenCodeAccountMissingFromLimitsList: (providerId, accountId) => checkIsOpenCodeAccountMissingFromChain(state.getFallbackChain(), providerId, accountId),
+});
+
 const {
   registerClaudeAccountCommands,
   registerClaudeAccountCallbacks,
@@ -14122,6 +14141,7 @@ const {
   cancelProfileNameCapture,
   submitProfileName,
   pickClaudeAccount,
+  askOpenCodeAccountName,
   onClaudeProfileAuthStatus: recordClaudeProfileAuthStatus,
   onClaudeProfileApiKey: storeClaudeProfileApiKey,
 } = createClaudeAccounts({
@@ -17133,6 +17153,7 @@ registerBackendSwitchCallbacks();
 registerOpenCodeMoveOfferCallbacks();
 registerSleepCallbacks();
 registerClaudeAccountCallbacks();
+registerClaudeAgentCallbacks();
 registerFallbackChainCallbacks();
 registerLimitsBoardCallbacks();
 registerLimitRemindersCallbacks();

@@ -49,6 +49,7 @@ import { checkIsMeaningfulPrompt, buildSessionTitleSnippet, checkIsPlaceholderTi
 import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type {
+  ClaudeAccountConnectResult,
   AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, AgentSessionList, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
   RecentTurn, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, TopicFolderReader,
   FormRequestAnswerOutcome, ToolServerRequest, WebSearchConsentRequest, WebSearchFormField,
@@ -117,7 +118,7 @@ import { stopOpenCodeV2Conversations } from './stopRunning';
 import { checkIsOpenCodeV2Command, OpenCodeV2BackgroundJobs } from './backgroundJobs';
 import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
-import { deleteOpenCodeV2Logins, listOpenCodeV2LoginIds, listOpenCodeV2SignInWays, readOpenCodeV2ProviderCatalog, saveOpenCodeV2ApiKey, startOpenCodeV2SignIn } from './signIn';
+import { connectOpenCodeV2ClaudeAgent, deleteOpenCodeV2Logins, listOpenCodeV2LoginIds, listOpenCodeV2SignInWays, readOpenCodeV2ProviderCatalog, saveOpenCodeV2ApiKey, startOpenCodeV2SignIn } from './signIn';
 import type { OpenCodeV2ConversationEntry } from './storeDatabase';
 import { defaultOpenCodeV2StoreName, getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from './storePaths';
 import { OpenCodeV2TurnClearance, type OpenCodeV2TurnVerdict } from './turnGuard';
@@ -523,6 +524,22 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       const reason = (error instanceof Error ? error.message : String(error)).replaceAll(trimmedApiKey, '…');
       console.warn(`[OpenCode 2] the API key for ${normalizedProviderId} could not be stored:`, reason);
       return { kind: 'failed', reason };
+    }
+  }
+
+  async connectClaudeAccount(): Promise<ClaudeAccountConnectResult> {
+    try {
+      await this.connect();
+      // Started on another Claude account, or on none: a server at rest is started again for the one chosen now.
+      await this.server.replaceMislaunched();
+      const { client } = await this.connect();
+      const problem = await connectOpenCodeV2ClaudeAgent(client, this.getSignInDirectory(), this.profile?.label ?? claudeAgentProviderId);
+      if (problem === null) return { kind: 'connected' };
+      console.warn('[OpenCode 2] Claude Code could not be connected:', problem || 'it listed no models');
+      return { kind: 'failed', reason: problem || null };
+    } catch (error) {
+      console.warn('[OpenCode 2] Claude Code could not be connected:', error instanceof Error ? error.message : error);
+      return { kind: 'failed', reason: getOpenCodeV2FailureReason(error) };
     }
   }
 

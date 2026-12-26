@@ -141,6 +141,8 @@ date. When `/esc` had a sign-in to cancel, only the menus already tapped go; one
 `auth.json` (`writeOpenCodeProfileApiKey`, `0600`, atomic) and its server reloads — never into OpenCode's store; a login removed since
 the key was asked gets nothing.
 
+An account that runs Claude Code (`claude-agent`, where the adapter has `connectClaudeAccount`: OpenCode 2) has no such menu: `claudeAgentPicker.ts`, below.
+
 **A typed Claude model name** is always taken and kept, in a topic and in General: a gateway names its models itself, and Claude Code adds aliases (one with a
 space is refused: a sentence, not a name). For one
 `checkIsClaudeModelName` (`utils/claudeModelPlan.ts`) does not know, the answer gets one more line (`model.unknownClaude`). The exception is General with an
@@ -671,6 +673,16 @@ usage limit of that login takes the operator-pick path instead: the wait is drop
 the confirmation counts the topics and names where they go. A store login's 🗑 (the same button as every account's) disconnects it (`disconnectOpenCodeProvider`, `/disconnect`'s flow). Typed
 `use|login|remove <name>` find a Claude account first, then an OpenCode one by its name; `/accounts use <provider>/<model>` (a value with a `/`; never in General)
 is the typed model pick. The factory returns `pickClaudeAccount` (the `/accounts` pick, login check included) for the `/limits` board.
+
+## `claudeAgentPicker.ts`
+
+The sign-in of an OpenCode account that runs Claude Code, whoever starts it: which of the bot's Claude accounts pays (`connca_<i>`, ⬅️ `connca_back`).
+Listed are those signed in, or not known to be signed out, with a subscription; one that pays per use never. Without an account of its own
+(`/connect claude-agent`, `/login` in a topic on another provider) ➕'s name step comes first, and such an account is never the store login.
+The question is one of the `connectMethodLists` with no methods and `claudeAccounts` in their place, so it holds a new account, and `/esc` ends it, as the
+method menu does. A pick is taken once; the menu stays in the list until the connecting is over (up to a minute and a half). The choice is written before the server starts,
+and the one before is put back when connecting fails, so a failure never changes who pays. A Claude account signed out since it was chosen
+gets a row of its own (`acct_signin_<name>`).
 
 ## `fallbackChain.ts`
 

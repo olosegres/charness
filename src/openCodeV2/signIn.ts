@@ -10,6 +10,7 @@
 import { sleep } from '../utils';
 import { apiKeyMethodLabel, type OpenCodeAuthMethod, type ProviderSignInAttempt, type ProviderSignInState } from '../utils/openCodeAuthLogin';
 import { checkIsValidProviderId, type OpenCodeProviderCatalog, type OpenCodeProviderSource } from '../utils/openCodeProviderCatalog';
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import { checkIsOpenCodeV2Error, checkIsOpenCodeV2Refusal, type OpenCodeV2Client } from './client';
 
 /** A question a way asks before it can start. */
@@ -33,7 +34,7 @@ interface OpenCodeV2Integration {
   id: string;
   name?: string;
   methods?: readonly OpenCodeV2SignInMethod[];
-  connections?: ReadonlyArray<{ type: string }>;
+  connections?: ReadonlyArray<{ type: string; status?: { status: string; message?: string } }>;
 }
 
 interface OpenCodeV2Attempt {
@@ -47,6 +48,10 @@ interface OpenCodeV2Attempt {
 /** A folder just loaded lists no way yet: measured whole after 0.2 s. */
 const waysWaitMs = 3_000;
 const waysPollMs = 200;
+/** The one way of Claude Agent: OpenCode is allowed to use the Claude Code login of the machine. */
+const claudeAgentMethodId = 'claude-login';
+/** How long Claude Agent is waited for: a new server loads its plugins first, then starts Claude Code once to ask it for its models. */
+const claudeAgentWaits: ClaudeAgentWaits = { wayMs: 30_000, modelsMs: 60_000 };
 /** What the server says of a device sign-in: «Enter code: X», «Open … and enter code: X». */
 const deviceCodeRe = /enter code:\s*([A-Za-z0-9][A-Za-z0-9-]{3,})/i;
 
@@ -159,6 +164,46 @@ export async function saveOpenCodeV2ApiKey(client: OpenCodeV2Client, directory: 
   return true;
 }
 
+export interface ClaudeAgentWaits {
+  wayMs: number;
+  modelsMs: number;
+}
+
+/** What OpenCode found wrong when it asked Claude Code; `undefined` while it has found nothing. */
+async function readClaudeAgentProblem(client: OpenCodeV2Client, directory: string | undefined): Promise<string | undefined> {
+  const integration = await readIntegration(client, directory, claudeAgentProviderId);
+  return integration?.connections?.find((connection) => connection.status?.status === 'needs_auth')?.status?.message;
+}
+
+/**
+ * @description Let OpenCode use Claude Code (its Claude Agent provider) and wait until it lists Claude Code's models: before that no
+ * message can be sent. Done anew on every call, since OpenCode asks Claude Code who is signed in only then. Resolves why it does not
+ * work, `''` when nothing was said about it; `null` = it works.
+ */
+export async function connectOpenCodeV2ClaudeAgent(client: OpenCodeV2Client, directory: string | undefined, label: string, waits = claudeAgentWaits): Promise<string | null> {
+  const integration = await readProviderWithWays(client, directory, claudeAgentProviderId, waits.wayMs);
+  if (!integration?.methods?.some((method) => method.id === claudeAgentMethodId)) return '';
+  const formerLoginIds = await listOpenCodeV2LoginIds(client, claudeAgentProviderId);
+  await client.request<undefined>('POST', `${getIntegrationPath(claudeAgentProviderId)}/connect/external`, {
+    locationDirectory: directory,
+    body: { methodID: claudeAgentMethodId, label, answer: {} },
+    isUnwrapped: true,
+  });
+  await deleteLoginsById(client, formerLoginIds);
+  const deadline = Date.now() + waits.modelsMs;
+  let isListed = false;
+  let problem: string | undefined;
+  while (!isListed && problem === undefined && Date.now() < deadline) {
+    await sleep(waysPollMs);
+    const models = await client.listModels(directory);
+    isListed = models.some((model) => model.providerID === claudeAgentProviderId);
+    // Claude Code names its models to a person who is not signed in too.
+    problem = await readClaudeAgentProblem(client, directory);
+  }
+  if (problem !== undefined) return problem;
+  return isListed ? null : '';
+}
+
 /** @description The ids of the provider's logins in the store, the one in use and those before it. */
 export async function listOpenCodeV2LoginIds(client: OpenCodeV2Client, providerId: string): Promise<string[]> {
   const logins = await client.request<Array<{ id: string; integrationID: string }>>('GET', '/api/credential');
@@ -172,6 +217,10 @@ export async function listOpenCodeV2LoginIds(client: OpenCodeV2Client, providerI
 export async function deleteOpenCodeV2Logins(client: OpenCodeV2Client, directory: string | undefined, providerId: string): Promise<void> {
   await client.listModels(directory);
   const loginIds = await listOpenCodeV2LoginIds(client, providerId);
+  await deleteLoginsById(client, loginIds);
+}
+
+async function deleteLoginsById(client: OpenCodeV2Client, loginIds: readonly string[]): Promise<void> {
   for (const loginId of loginIds) {
     await client.request<undefined>('DELETE', `/api/credential/${encodeURIComponent(loginId)}`, { isUnwrapped: true, isRepeatSafe: true });
   }

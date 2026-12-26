@@ -35,6 +35,7 @@ import { claudeJsonStreamAdapterName, openCodeAdapterName, terminalAdapterName }
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { effortSameCallback } from '../utils/effortPickerPlan';
 import { enDict } from '../i18n/en';
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import type { OpenCodeAuthMethod } from '../utils/openCodeAuthLogin';
 import {
   modelPickCallbackRe,
@@ -117,6 +118,8 @@ let openCodePicksUnderWay = 0;
 const modelPicks: string[] = [];
 const disconnectProviderLists = new Map<string, string[]>();
 const signInRequests: SignInRequest[] = [];
+/** The accounts whose sign-in went to the pick of a Claude account. */
+const claudeAccountQuestions: string[] = [];
 /** The two steps of ending the topic's other sign-ins, and whether the new key was awaited at each. */
 const signInTakeovers: Array<{ step: string; isKeyAwaited: boolean; startingId: string | undefined }> = [];
 /** The wake port a pick awaits first (`wakeSleepingSession`): nothing to wake, unless a test puts a move behind it. */
@@ -175,6 +178,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       pendingProviderConnects,
       connectMethodLists,
       disconnectProviderLists,
+      showClaudeAccountPicker: async (_key, profile) => { claudeAccountQuestions.push(profile?.id ?? 'a new account'); },
       startOpenCodeOAuthLogin: async (key, providerId, methodLabel, profile) => {
         signInRequests.push({ key, providerId, methodLabel, ...(profile === undefined ? {} : { profileId: profile.id }) });
       },
@@ -1333,6 +1337,23 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       pendingProviderConnects.delete(keyString);
       signInRequests.length = 0;
       removeOpenCodeProfile(second);
+    }
+  });
+
+  it('an account that runs Claude Code is signed in by the pick of a Claude account, only where OpenCode has it', async () => {
+    const adapter = getAdapter('opencode');
+    const realFetch = adapter.fetchProviderAuthMethods;
+    adapter.fetchProviderAuthMethods = async () => chatGptMethods;
+    try {
+      await modelProviders.showConnectMethodPicker(harness.key, claudeAgentProviderId);
+      assert.deepEqual(claudeAccountQuestions, [], 'OpenCode 1 has no such provider: whatever it lists is offered as for any other');
+      adapter.connectClaudeAccount = async () => ({ kind: 'connected' });
+      await modelProviders.showConnectMethodPicker(harness.key, claudeAgentProviderId);
+      await modelProviders.showConnectMethodPicker(harness.key, 'openai');
+      assert.deepEqual(claudeAccountQuestions, ['a new account']);
+    } finally {
+      adapter.fetchProviderAuthMethods = realFetch;
+      delete adapter.connectClaudeAccount;
     }
   });
 

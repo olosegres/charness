@@ -1077,6 +1077,20 @@ describe('claudeAccounts: /accounts over its ports', () => {
     await harness.state.setOpenCodeDefaultLabel('openrouter', null);
   });
 
+  it('the first account that runs Claude Code is a login of its own, never the store login: the Claude account it is on is kept beside it', async () => {
+    const connectsBefore = startedConnects.length;
+    try {
+      await accounts.askOpenCodeAccountName(harness.key, 'claude-agent', 'Claude Agent');
+      await accounts.submitProfileName(harness.key, 'Claude in OpenCode');
+      assert.deepEqual(openCodeSignIns.at(-1), { key: harness.key, profileId: 'claude-in-opencode' });
+      assert.equal(fs.readFileSync(path.join(dataDir, 'opencode-profiles', 'claude-in-opencode', 'provider'), 'utf8'), 'claude-agent');
+      assert.equal(startedConnects.length, connectsBefore);
+      assert.equal(harness.state.getOpenCodeDefaultLabels()['claude-agent'], undefined);
+    } finally {
+      fs.rmSync(path.join(dataDir, 'opencode-profiles', 'claude-in-opencode'), { recursive: true, force: true });
+    }
+  });
+
   it('a provider of ➕: its name step (Name it «<provider id>» while that name is free); the provider\'s first account is its store login, a further one a named login with the method menu; a taken name is refused; a pasted key is deleted', async () => {
     openCodeCatalog = { providers: [{ id: 'openrouter', name: 'OpenRouter', source: null, env: [] }], connected: [] };
     openCodeAccounts = [];

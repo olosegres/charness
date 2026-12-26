@@ -185,14 +185,15 @@ test('➕: the providers in OpenCode\'s order (its featured ones first, the rest
       { id: 'zeta', name: 'Zeta', source: null, env: [] },
       { id: 'openrouter', name: 'OpenRouter', source: null, env: [] },
       { id: 'alpha', name: 'Alpha', source: null, env: [] },
+      { id: 'claude-agent', name: 'Claude Agent', source: null, env: [] },
       { id: 'opencode', name: 'OpenCode Zen', source: null, env: [] },
     ],
     connected: [],
   });
-  assert.deepEqual(providers.map(({ id, isFeatured }) => `${id}${isFeatured ? '*' : ''}`), ['opencode*', 'openrouter*', 'alpha', 'zeta']);
-  assert.deepEqual(listAddMenuProviders(null).map(({ id, isFeatured }) => `${id}${isFeatured ? '*' : ''}`), ['opencode*', 'openai*', 'github-copilot*', 'google*', 'anthropic*', 'openrouter*', 'vercel*'], 'no catalog: the featured providers');
+  assert.deepEqual(providers.map(({ id, isFeatured }) => `${id}${isFeatured ? '*' : ''}`), ['opencode*', 'openrouter*', 'claude-agent*', 'alpha', 'zeta']);
+  assert.deepEqual(listAddMenuProviders(null).map(({ id, isFeatured }) => `${id}${isFeatured ? '*' : ''}`), ['opencode*', 'openai*', 'github-copilot*', 'google*', 'anthropic*', 'openrouter*', 'vercel*'], 'no catalog: the featured providers, without the one only OpenCode 2 has');
   const menu = buildAddMenuView(providers);
-  assert.deepEqual(getData(menu), [['acct_add'], ['acct_addapi'], ['acct_addp_0'], ['acct_addp_1'], ['acct_addpg_0'], ['acct_octype'], ['acct_back']]);
+  assert.deepEqual(getData(menu), [['acct_add'], ['acct_addapi'], ['acct_addp_0'], ['acct_addp_1'], ['acct_addp_2'], ['acct_addpg_0'], ['acct_octype'], ['acct_back']]);
   assert.deepEqual(getData(buildAddMenuView(providers.slice(0, 2))).flat().includes('acct_addpg_0'), false);
 
   const many = Array.from({ length: 23 }, (_, index) => ({ id: `p${index}`, name: `P ${String(index).padStart(2, '0')}` }));

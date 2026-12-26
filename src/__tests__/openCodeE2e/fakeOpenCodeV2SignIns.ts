@@ -43,7 +43,7 @@ export interface FakeSignInAttempt {
 }
 
 interface FakeSignInWay {
-  type: 'oauth' | 'key' | 'env';
+  type: 'oauth' | 'key' | 'env' | 'external';
   id?: string;
   label?: string;
   names?: string[];
@@ -70,6 +70,7 @@ const integrations: FakeIntegration[] = [
     ],
   },
   { id: 'fakeai', name: 'Fake AI', methods: [{ type: 'key' }, { type: 'oauth', id: 'fake-oauth', label: 'Fake account', mode: 'code' }] },
+  { id: 'claude-agent', name: 'Claude Agent', methods: [{ type: 'external', id: 'claude-login', label: 'Claude Code login (claude auth login)' }] },
 ];
 
 export interface FakeOpenCodeV2SignIns {
@@ -86,6 +87,8 @@ export interface FakeOpenCodeV2SignIns {
   setAttemptLifetime(ms: number): void;
   /** A server stopped: its attempts went with it. */
   dropAttempts(): void;
+  /** What asking Claude Code finds wrong from now on; `null`: nothing. */
+  setClaudeProblem(message: string | null): void;
   /** Whether the store has what `provider` needs; a provider with no integration needs nothing. */
   checkIsUsable(store: string, provider: string): boolean;
   /** The redirect of a browser way, which arrives with no password. `false`: not one of these. */
@@ -113,6 +116,7 @@ export function createFakeOpenCodeV2SignIns(getServerUrl: () => string): FakeOpe
   const attempts: FakeSignInAttempt[] = [];
   let attemptLifetimeMs = defaultAttemptLifetimeMs;
   let loginCount = 0;
+  let claudeProblem: string | null = null;
 
   const listLogins = (store: string) => logins.get(store) ?? [];
   const keep = (store: string, next: FakeSignInLogin[]) => {
@@ -124,6 +128,7 @@ export function createFakeOpenCodeV2SignIns(getServerUrl: () => string): FakeOpe
     loginCount += 1;
     const value: Record<string, unknown> = methodId === 'key'
       ? { type: 'key', key: `fake-key-${loginCount}` }
+      : methodId === 'claude-login' ? { type: 'external', methodID: methodId }
       : { type: 'oauth', methodID: methodId, access: `fake-access-${loginCount}`, refresh: `fake-refresh-${loginCount}`, expires: Date.now() + loginLifetimeMs, metadata: { email: `login-${loginCount}@example.com` } };
     const older = listLogins(store).map((login) => (login.provider === provider ? { ...login, isActive: false } : login));
     keep(store, [...older, { id: `cred_${loginCount}`, provider, methodId, label, value, isActive: true }]);
@@ -138,7 +143,9 @@ export function createFakeOpenCodeV2SignIns(getServerUrl: () => string): FakeOpe
     id: integration.id,
     name: integration.name,
     methods: integration.methods,
-    connections: listLogins(store).filter((login) => login.provider === integration.id).map((login) => ({ type: 'credential', id: login.id, label: login.label })),
+    connections: listLogins(store).filter((login) => login.provider === integration.id).map((login) => ({
+      type: 'credential', id: login.id, label: login.label, ...(integration.id === 'claude-agent' && claudeProblem !== null ? { status: { status: 'needs_auth', message: claudeProblem } } : {}),
+    })),
   });
 
   const answerJson = (response: http.ServerResponse, status: number, body: unknown) => {
@@ -195,6 +202,13 @@ export function createFakeOpenCodeV2SignIns(getServerUrl: () => string): FakeOpe
         addLogin(store, integration.id, 'key', readString(body, 'label'));
         answerDone(response);
       }
+    } else if (method === 'POST' && rest === 'connect/external') {
+      const way = integration.methods.find((entry) => entry.type === 'external' && entry.id === readString(body, 'methodID'));
+      if (!way?.id) answerBroken(response);
+      else {
+        addLogin(store, integration.id, way.id, readString(body, 'label'));
+        answerDone(response);
+      }
     } else {
       const call = /^connect\/oauth\/([^/]+)(\/complete)?$/.exec(rest);
       if (!call) return false;
@@ -220,6 +234,9 @@ export function createFakeOpenCodeV2SignIns(getServerUrl: () => string): FakeOpe
     },
     dropAttempts: () => {
       attempts.length = 0;
+    },
+    setClaudeProblem: (message) => {
+      claudeProblem = message;
     },
     checkIsUsable: (store, provider) => !integrations.some((integration) => integration.id === provider) || listLogins(store).some((login) => login.provider === provider),
     handleCallback: (response, target) => {

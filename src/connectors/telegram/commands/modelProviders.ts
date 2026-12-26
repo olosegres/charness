@@ -61,6 +61,7 @@ import {
   checkIsOAuthMethod,
   getConnectMethodHint,
 } from '../../../utils/openCodeAuthLogin';
+import { claudeAgentProviderId } from '../../../opencodePlugin/claudeAgentProvider';
 import { rereadOpenCodeProfile, writeOpenCodeProfileApiKey, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
 import { appendLimitsListNote, formatOpenCodeAccountTitle, type OpenCodeAccountTitle } from '../../../agentLogin/agentLogin';
 import { appendGeneralValueLine, buildSameAsGeneralButton } from '../../../utils/sameAsGeneralButton';
@@ -81,6 +82,8 @@ export interface ConnectMethodSnapshot {
   methods: OpenCodeAuthMethod[];
   /** Absent = OpenCode's own store. */
   profile?: OpenCodeProfile;
+  /** The question which Claude account an OpenCode account runs on (`claudeAgentPicker.ts`): their ids in button order, until answered. */
+  claudeAccounts?: string[];
   /** When the menu was posted; absent for a menu never posted (one method starts at once) and once a method of it was tapped. */
   shownAtMs?: number;
   /** The topic it was posted in (`keyToString`) and its message there; absent for a menu never posted. */
@@ -148,7 +151,7 @@ export function takeConnectMenuMessages(menus: Map<string, ConnectMethodSnapshot
 }
 
 /** How many method menus are kept; an older menu's buttons answer «expired». */
-const connectMethodSnapshotLimit = 20;
+export const connectMethodSnapshotLimit = 20;
 
 export const defaultConnectProviderId = 'openai';
 
@@ -453,6 +456,8 @@ export interface ModelProvidersPorts
   pendingProviderConnects: Map<string, PendingProviderConnect>;
   connectMethodLists: Map<string, ConnectMethodSnapshot>;
   disconnectProviderLists: Map<string, string[]>;
+  /** The sign-in of an account that runs Claude Code: which Claude account pays for it (`claudeAgentPicker.ts`). */
+  showClaudeAccountPicker: (key: SessionKey, profile: OpenCodeProfile | undefined) => Promise<void>;
   startOpenCodeOAuthLogin: (key: SessionKey, providerId: string, methodLabel: string, profile?: OpenCodeProfile, methodId?: string) => Promise<void>;
   /**
    * End whatever sign-in waits in the topic, right before the API-key step takes its place; the returned step tells the topic, once the key
@@ -523,7 +528,7 @@ type EffortPickOutcome = EffortSetOutcome | { status: 'brokenOff'; notice: strin
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, moveOpenCodeAccount, runPersonPick, runModelPick, noteClaudeModelForAll, onOpenCodeAccountSignedIn, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, showClaudeAccountPicker, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, moveOpenCodeAccount, runPersonPick, runModelPick, noteClaudeModelForAll, onOpenCodeAccountSignedIn, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
   /** What each `/model` message was drawn from, and the login of each topic's numbered list. In memory: older ones read the topic as it is now. */
@@ -939,12 +944,16 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    * <provider>` and every account's «sign in»): one button per method of the catalog of {@link getSignInAdapter},
    * the bot's own words and a one-line explanation for the known ones (🌐 browser · 📟 device code ·
    * 🔑 API key). A provider with ONE method skips the menu. The menu is kept per message, so an older menu (another
-   * account's) can never sign in the account of a newer one.
+   * account's) can never sign in the account of a newer one. An account that runs Claude Code has no such menu ({@link ModelProvidersPorts.showClaudeAccountPicker}).
    */
   async function showConnectMethodPicker(key: SessionKey, providerId: string, profile?: OpenCodeProfile): Promise<void> {
     // A line that ends the first sign-in of a login a ➕ Add just created says the login is not kept (the caller removes it).
     const replyEnding = (line: string): Promise<number | null> => replyToThread(key, profile !== undefined && checkIsNewOpenCodeLogin?.(profile.id) === true ? `${line}\n${t('connect.newAccountNotKept')}` : line);
     const adapter = getSignInAdapter(profile);
+    if (providerId === claudeAgentProviderId && adapter.connectClaudeAccount) {
+      await showClaudeAccountPicker(key, profile);
+      return;
+    }
     if (!adapter.fetchProviderAuthMethods) {
       await replyEnding(t('connect.unsupported_backend'));
       return;

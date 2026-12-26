@@ -940,6 +940,9 @@ export interface WebSearchConsentRecord {
   firstQuestion?: Pick<WebSearchConsentRecord, 'title' | 'description' | 'options'>;
 }
 
+/** How connecting an OpenCode account to a Claude account ended; `reason`: OpenCode's own words, `null` when it said none. */
+export type ClaudeAccountConnectResult = { kind: 'connected' } | { kind: 'failed'; reason: string | null };
+
 /**
  * @description Unified interface for AI agent backends (Claude CLI, OpenCode, etc.).
  * Each adapter manages sessions keyed by `SessionKey` and communicates via EventEmitter.
@@ -1553,6 +1556,12 @@ export interface AgentAdapter extends EventEmitter {
    * it (OpenCode 2): a sign-in, a key and a removal go to that account's server.
    */
   startProviderSignIn?(providerId: string, methodId: string): Promise<ProviderSignInAttempt>;
+
+  /**
+   * Put this account on the Claude account chosen for it (`utils/claudeAgentAccounts.ts`): its server runs Claude Code on that one from
+   * now on, and Claude Code's models are listed. An account of the provider `claude-agent` only, on OpenCode 2 only.
+   */
+  connectClaudeAccount?(): Promise<ClaudeAccountConnectResult>;
 
   /** Delete every login of a provider with nothing told: an account that is removed. OpenCode 2 only. */
   deleteProviderLogins?(providerId: string): Promise<void>;

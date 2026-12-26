@@ -58,6 +58,7 @@ const { applyModelPagePickArming, checkIsNumberedModelPickArmed, getNumberedMode
   pendingProviderConnects: new Map(),
   connectMethodLists: new Map(),
   disconnectProviderLists: new Map(),
+  showClaudeAccountPicker: async () => {},
   startOpenCodeOAuthLogin: async () => {},
   endPendingSignIns: () => async () => {},
   getOpenCodeAccountTitle: async (providerId: string) => ({ name: providerId, providerName: providerId }),

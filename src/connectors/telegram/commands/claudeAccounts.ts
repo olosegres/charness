@@ -15,6 +15,7 @@ import { Markup, type Context } from 'telegraf';
 import type { SessionKey } from '../../../sessionKey';
 import { keyToString } from '../../../sessionKey';
 import { t } from '../../../i18n';
+import { claudeAgentProviderId } from '../../../opencodePlugin/claudeAgentProvider';
 import type { InboundCommand } from '../../../platform/inbound';
 import type { ClaudeConfigDirApplyResult } from '../../../adapters/claudeConfigDir';
 import { appendLimitsListNote, type ClaudeLoginProfile } from '../../../agentLogin/agentLogin';
@@ -973,7 +974,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
 
   /**
    * The name of a new OpenCode account (D12): checked against every account's name; then the provider's login in OpenCode's own store
-   * when it has none yet (its name kept in `state.json` unless it is the provider id), else a named login — and its sign-in starts
+   * when it has none yet (its name kept in `state.json` unless it is the provider id; never for Claude Agent), else a named login — and its sign-in starts
    * (the method menu, `modelProviders.ts`); a named login whose first sign-in is cancelled or never starts is removed again
    * (`noteNewOpenCodeLogin`). A refused name keeps the prompt armed.
    */
@@ -990,7 +991,9 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     }
     awaitingProfileName.delete(keyToString(key));
     const { provider } = capture;
-    if (!accounts.some((account) => account.id === openCodeStoreAccountId && account.provider === provider)) {
+    // One that runs Claude Code always has a login of its own: the Claude account it is on is kept beside it.
+    const isNamedOnly = provider === claudeAgentProviderId;
+    if (!isNamedOnly && !accounts.some((account) => account.id === openCodeStoreAccountId && account.provider === provider)) {
       await getState().setOpenCodeDefaultLabel(provider, label);
       await startOpenCodeConnect(key, provider);
       return true;
@@ -1566,6 +1569,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     cancelProfileNameCapture,
     submitProfileName,
     pickClaudeAccount: applyPick,
+    askOpenCodeAccountName,
     onClaudeProfileAuthStatus,
     onClaudeProfileApiKey,
   };
