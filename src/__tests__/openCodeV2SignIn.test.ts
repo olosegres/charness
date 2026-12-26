@@ -30,6 +30,8 @@ const resyncRetryDelayMs = 30;
 /** Longer than several such waits. */
 const settleMs = 500;
 const key = { platform: 'telegram', space: '-1001111111111', thread: '9' } as const;
+/** A topic with no `/model` pick. */
+const unpickedKey = { ...key, thread: '12' };
 
 const models = [{ providerID: 'openai', id: 'gpt-5.4' }, { providerID: 'local', id: 'qwen' }];
 
@@ -75,7 +77,8 @@ describe('the sign-in of an OpenCode 2 account', () => {
     });
   }
 
-  const createNamedAdapter = () => createAdapter({ profile: { id: 'work', provider: 'openai', label: 'Work', dataHome: getDataHome('work') } });
+  const namedProfile: OpenCodeV2AdapterOptions = { profile: { id: 'work', provider: 'openai', label: 'Work', dataHome: getDataHome('work') } };
+  const createNamedAdapter = () => createAdapter(namedProfile);
 
   async function checkBeforePrompt(adapter: OpenCodeV2Adapter, formerProviderId: string | null = null): Promise<Check> {
     serverAsks = 0;
@@ -147,14 +150,14 @@ describe('the sign-in of an OpenCode 2 account', () => {
 
   afterEach(async () => {
     fake.setReloading(null);
-    for (const adapter of startedAdapters.splice(0)) await adapter.stopSessionAndWait(key);
+    for (const adapter of startedAdapters.splice(0)) for (const topic of [key, unpickedKey]) await adapter.stopSessionAndWait(topic);
     fake.inbox.length = 0;
     fake.activeSessionIds.clear();
     fake.plugin.calls.length = 0;
   });
 
-  function createWatchedAdapter(): { adapter: OpenCodeV2Adapter; told: unknown[] } {
-    const adapter = createAdapter({ resyncRetryDelayMs });
+  function createWatchedAdapter(options: OpenCodeV2AdapterOptions = {}): { adapter: OpenCodeV2Adapter; told: unknown[] } {
+    const adapter = createAdapter({ resyncRetryDelayMs, ...options });
     const told: unknown[] = [];
     startedAdapters.push(adapter);
     adapter.on('apiError', (_key, error) => told.push(error));
@@ -372,10 +375,77 @@ describe('the sign-in of an OpenCode 2 account', () => {
       const special = { providerID: 'openai', id: openAiModelIds[0] };
       fake.setDefaultModel(special);
       fake.setConfigModel(special);
-      assert.deepEqual(await readChoice(), { model: null, expected: `openai/${special.id}`, onScreens: `openai/${special.id}` }, 'the server runs what the config names');
+      assert.deepEqual(await readChoice(), { model: special.id, expected: `openai/${special.id}`, onScreens: `openai/${special.id}` }, 'the person\'s config names it');
     } finally {
       fake.setConfigModel(null);
       fake.setDefaultModel(undefined);
+      fake.setModels(models);
+    }
+  });
+
+  /** A topic of the named account, signed in, with nothing picked. */
+  async function startUnpicked(options: { model?: { providerID: string; id: string }; reloading?: Array<{ providerID: string; id: string }> } = {}): Promise<{ adapter: OpenCodeV2Adapter; told: unknown[]; getServerModel: () => string | null }> {
+    for (const store of ['', getDataHome('work')]) fake.signIns.addLogin(store, 'openai');
+    const { adapter, told } = createWatchedAdapter(namedProfile);
+    if (options.reloading) fake.setReloading(options.reloading);
+    if (options.model) {
+      const session = { id: `ses_unpicked${fake.sessions.length}`, directory: folder, created: Date.now(), model: options.model };
+      fake.sessions.push(session);
+      await adapter.resumeSession(unpickedKey, folder, session.id);
+    } else await adapter.startSession(unpickedKey, folder);
+    const sessionId = adapter.getOpenCodeSessionId(unpickedKey);
+    const getServerModel = () => {
+      const model = fake.sessions.find((session) => session.id === sessionId)?.model;
+      return model ? `${model.providerID}/${model.id}` : null;
+    };
+    return { adapter, told, getServerModel };
+  }
+
+  test('a named account nobody picked a model for runs its own one, whatever the server\'s default has become since its start', async () => {
+    const { adapter, getServerModel } = await startUnpicked();
+    fake.setDefaultModel({ providerID: 'local', id: 'qwen' });
+    try {
+      adapter.sendInput(unpickedKey, 'the first message');
+      await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
+      assert.equal(getServerModel(), 'openai/gpt-5.4');
+    } finally {
+      fake.setDefaultModel(undefined);
+    }
+  });
+
+  test('a conversation that ran another provider goes on with the account\'s own model once nothing is picked', async () => {
+    const { adapter, getServerModel } = await startUnpicked({ model: { providerID: 'local', id: 'qwen' } });
+    adapter.sendInput(unpickedKey, 'back on the account');
+    await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
+    assert.equal(getServerModel(), 'openai/gpt-5.4');
+  });
+
+  test('started while the folder is loaded anew, a named account waits for its models and then runs its own one', async () => {
+    const { adapter, told, getServerModel } = await startUnpicked({ reloading: [{ providerID: 'opencode', id: 'free' }] });
+    adapter.sendInput(unpickedKey, 'sent during the reload');
+    await waitUntil(() => fake.requests.some((request) => request.method === 'POST' && request.path.endsWith('/prompt')), 'the prompt to be posted');
+    await sleep(settleMs);
+    assert.deepEqual(fake.inbox.filter((item) => item.resume), [], 'no turn while its models are not known');
+    fake.setReloading(null);
+    await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
+    assert.equal(getServerModel(), 'openai/gpt-5.4');
+    assert.deepEqual(told, []);
+  });
+
+  test('a signed-in account whose provider offers no model starts no turn: it asks for a sign-in and keeps the message', async () => {
+    fake.setModels([{ providerID: 'local', id: 'qwen' }]);
+    try {
+      const { adapter, told, getServerModel } = await startUnpicked();
+      adapter.sendInput(unpickedKey, 'nothing to run on');
+      await waitUntil(() => told.length > 0, 'the sign-in to be told');
+      await waitUntil(() => fake.inbox.length === 0, 'the message to be taken off the server');
+      assert.deepEqual(await adapter.compactContext(unpickedKey), { ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' });
+      assert.equal(getServerModel(), null);
+      fake.setModels(models);
+      adapter.sendInput(unpickedKey, 'after the sign-in');
+      await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
+      assert.deepEqual([getServerModel(), fake.inbox.map((item) => item.text), told], ['openai/gpt-5.4', ['nothing to run on', 'after the sign-in'], [{ kind: 'auth', signedOutProvider: 'openai' }]]);
+    } finally {
       fake.setModels(models);
     }
   });

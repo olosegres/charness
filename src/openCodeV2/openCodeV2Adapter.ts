@@ -57,7 +57,7 @@ import type { LostWork } from '../utils/lostWork';
 import { getOpenCodeErrorLogText, getOpenCodeErrorMessage } from '../utils/openCodeErrorText';
 import { createOpenCodeMessageId } from '../utils/openCodeMessageId';
 import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveModelPref } from '../utils/openCodePrefs';
-import { checkIsSpecialOpenCodeModel, pickDefaultOpenCodeModel } from '../utils/pickDefaultOpenCodeModel';
+import { pickDefaultOpenCodeModel } from '../utils/pickDefaultOpenCodeModel';
 import { getShownPositionAtRestart, missedTextsMax, noteConversationFollowed, type AgentTextPosition, type ShownAnswersOfTopic } from '../utils/shownAnswers';
 import { getSubagentPartAction } from '../utils/subagentRender';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
@@ -1057,6 +1057,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   private async postInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput, isStarting: boolean): Promise<void> {
     let clearance: OpenCodeV2TurnClearance | null = null;
+    const hold = async (provider: string) => {
+      const isAtServer = input.isPosted;
+      // Ahead of the deletion: one that fails leaves the message kept, not waiting to be started.
+      this.holdForSignIn(session, input, provider, isStarting);
+      if (isAtServer) await this.takeHeldOffServer(client, session, input);
+    };
     // A note joins the turn that runs, as it runs.
     if (session.isActive && !input.isNote) {
       // Ahead of any choice of a model: a signed-out provider lists none, and the choice would fall on another one's.
@@ -1066,15 +1072,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         return admission !== 'givenUp';
       });
       if (verdict.kind === 'givenUp') return;
-      if (verdict.kind === 'signedOut') {
-        const isAtServer = input.isPosted;
-        // Ahead of the deletion: one that fails leaves the message kept, not waiting to be started.
-        this.holdForSignIn(session, input, verdict.provider, isStarting);
-        if (isAtServer) await this.takeHeldOffServer(client, session, input);
-        return;
-      }
+      if (verdict.kind === 'signedOut') return hold(verdict.provider);
       clearance = verdict.clearance;
-      if (verdict.isFolderLoaded) await this.prepareModel(client, session, true);
+      let { isFolderLoaded } = verdict;
+      if (isFolderLoaded) await this.prepareModel(client, session, true);
       else {
         if (!session.isModelOpen) await this.prepareModel(client, session);
         if (this.checkIsFolderAwaited(client, session)) {
@@ -1083,13 +1084,33 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           // new prompt: this one's turn waits for the folder by itself and runs on what the conversation has.
           const admission = await this.admitNewInput(client, session, input);
           if (admission === 'givenUp') return;
-          await this.prepareModel(client, session, admission === 'new');
+          isFolderLoaded = admission === 'new';
+          await this.prepareModel(client, session, isFolderLoaded);
         }
       }
+      const providerWithNoModel = await this.findProviderWithNoModel(client, session, isFolderLoaded);
+      if (providerWithNoModel !== null) return hold(providerWithNoModel);
       await this.prepareTurn(client, session);
     }
     const isHandedOver = await this.handOverInput(client, session, input, isStarting ? clearance : null);
     if (isHandedOver) session.delays.settle(input);
+  }
+
+  /**
+   * The last look ahead of a turn of a named account, which must not start on a model the server chooses: `null` once the conversation
+   * has one of the account's. Else, with the folder loaded, its provider offers none, and that is for a sign-in to mend. Throws while it cannot be told.
+   */
+  private async findProviderWithNoModel(client: OpenCodeV2Client, session: OpenCodeV2Session, isFolderLoaded: boolean): Promise<string | null> {
+    const checkIsReady = () => !session.isActive || this.checkIsModelOfAccount(session.key, session.model);
+    if (!this.profile || checkIsReady()) return null;
+    if (!isFolderLoaded) {
+      await this.waitForLoadedFolder(client, session);
+      await this.prepareModel(client, session, true);
+    }
+    if (checkIsReady()) return null;
+    if (session.isModelOpen) throw new Error(`the model of ${keyToString(session.key)} could not be chosen`);
+    session.isModelOpen = true;
+    return this.profile.provider;
   }
 
   /** May a turn of the conversation run now? `waitForFolder` is asked only where the folder's list of models has to tell. */
@@ -1414,6 +1435,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           if (verdict.kind === 'signedOut') return verdict;
           // The summary is made by the topic's model, and a restarted server has forgotten the rest.
           await this.prepareModel(client, session, verdict.isFolderLoaded);
+          const providerWithNoModel = await this.findProviderWithNoModel(client, session, verdict.isFolderLoaded);
+          if (providerWithNoModel !== null) return { kind: 'signedOut' as const, provider: providerWithNoModel };
           await this.prepareTurn(client, session);
           await this.deleteLeftBehind(client, session.sessionId);
           if (checkIsGivenUp()) return { kind: 'admitted' as const };
@@ -2761,38 +2784,48 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   }
 
   /**
-   * A named account runs its own provider's default (`pickDefaultOpenCodeModel`), never another provider's. `undefined`: the server's
-   * default stands. With no model named by the config the server takes the newest one, which may be made for one field of work.
+   * The model a named account runs where nobody picked one, by the bot's choice alone: the server's own default is the one the store's
+   * last conversation ran, of whichever topic and provider. The one of `provider` that the person's config names, else the general one
+   * (`pickDefaultOpenCodeModel`). `isSettled: false`: the config names one that is not listed, as while the folder is being loaded.
    */
-  private async findOwnProviderModel(directory: string | undefined, models: readonly OpenCodeV2ModelInfo[], serverDefault: OpenCodeV2ModelInfo | null): Promise<OpenCodeV2ModelInfo | undefined> {
-    const provider = this.profile?.provider;
-    if (provider === undefined) return undefined;
+  private async findAccountModel(provider: string, directory: string | undefined, models: readonly OpenCodeV2ModelInfo[]): Promise<{ model: OpenCodeV2ModelInfo | null; isSettled: boolean }> {
     const own = models.filter((model) => model.providerID === provider);
-    const ids = own.map((model) => model.id);
-    if (serverDefault?.providerID === provider) {
-      if (!checkIsSpecialOpenCodeModel(serverDefault.id, ids)) return undefined;
-      const { client } = await this.connect();
-      if (await client.checkIsConfigModelOf(provider, directory)) return undefined;
+    const { client } = await this.connect();
+    const configIds = await client.listConfigModelIds(provider, directory);
+    if (configIds.length > 0) {
+      // Of several documents the server knows which one counts; one that names another provider's model leaves the choice to the bot.
+      const serverDefault = await client.getDefaultModel(directory);
+      const named = own.find((model) => model.id === serverDefault?.id && serverDefault.providerID === provider && configIds.includes(model.id));
+      if (named) return { model: named, isSettled: true };
     }
-    const chosen = pickDefaultOpenCodeModel(ids);
-    return own.find((model) => model.id === chosen);
+    const chosen = pickDefaultOpenCodeModel(own.map((model) => model.id));
+    return { model: own.find((model) => model.id === chosen) ?? null, isSettled: configIds.length === 0 && chosen !== null };
   }
 
-  /** What a new session of the folder would run for the topic, for the screens: its `/model` pick, else the server's default. */
+  /** May a turn of the topic run on the model? A named account's runs on one of its own provider, or of the one the person picked. */
+  private checkIsModelOfAccount(key: SessionKey, model: OpenCodeV2ModelRef | null): boolean {
+    const provider = this.profile?.provider;
+    if (provider === undefined) return true;
+    return model !== null && (model.providerID === provider || model.providerID === loadSavedModel(key)?.providerID);
+  }
+
+  /** What a new session of the folder would run for the topic, for the screens: its `/model` pick, else the account's or the server's default. */
   private async findNextModel(key: SessionKey, directory: string | undefined): Promise<OpenCodeV2ModelInfo | null> {
     const models = await this.listEnabledChatModels(directory);
     const saved = loadSavedModel(key);
     const picked = saved ? findOpenCodeV2Model(`${saved.providerID}/${saved.modelID}`, models) : null;
     if (picked) return picked;
+    if (this.profile) {
+      const { model } = await this.findAccountModel(this.profile.provider, directory, models);
+      return model;
+    }
     const { client } = await this.connect();
-    const serverDefault = await client.getDefaultModel(directory);
-    const ownModel = await this.findOwnProviderModel(directory, models, serverDefault);
-    return ownModel ?? serverDefault;
+    return client.getDefaultModel(directory);
   }
 
   /**
    * What a conversation runs: the topic's `/model` pick if the folder has it, else the model it ran (`stored`), else what the server
-   * chooses for the turn. While the server loads a folder anew it lists its built-in models alone and names one of them as the
+   * chooses for the turn; on a named account the bot chooses instead ({@link findAccountModel}). While the server loads a folder anew it lists its built-in models alone and names one of them as the
    * default, and nothing in its answers says so: so a default the bot reads is not set, and a model missing from the list is given
    * up only with `isFolderLoaded`. A list that cannot be read leaves all of it open.
    */
@@ -2814,13 +2847,18 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         };
       }
       if (wanted.length > 0 && !isFolderLoaded) return open;
-      const { client } = await this.connect();
-      const serverDefault = await client.getDefaultModel(directory);
-      const ownModel = await this.findOwnProviderModel(directory, models, serverDefault);
-      const next = ownModel ?? serverDefault;
+      let next: OpenCodeV2ModelInfo | null;
+      if (this.profile) {
+        const own = await this.findAccountModel(this.profile.provider, directory, models);
+        if (!own.isSettled && !isFolderLoaded) return open;
+        next = own.model;
+      } else {
+        const { client } = await this.connect();
+        next = await client.getDefaultModel(directory);
+      }
       return {
         // The server has no way to unset a session's model: one that is gone can only be replaced.
-        model: (stored || ownModel) && next ? buildOpenCodeV2ModelRef(next, loadSavedEffort(key)) : stored,
+        model: next && (stored || this.profile) ? buildOpenCodeV2ModelRef(next, loadSavedEffort(key)) : open.model,
         isModelOpen: false,
         expectedModel: next ? getOpenCodeV2ModelLabel(next) : null,
         unlistedModel: wanted[0] ?? null,
@@ -2834,10 +2872,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   /** A choice not made yet, and the models the topic wants: the `/model` pick, then what the conversation ran. */
   private getOpenModelChoice(key: SessionKey, stored: OpenCodeV2ModelRef | null): { open: OpenCodeV2ModelChoice; wanted: string[] } {
     const saved = loadSavedModel(key);
-    const former = stored ? getOpenCodeV2ModelLabel(stored) : null;
+    const kept = this.checkIsModelOfAccount(key, stored) ? stored : null;
+    const former = kept ? getOpenCodeV2ModelLabel(kept) : null;
     const wanted = [saved ? `${saved.providerID}/${saved.modelID}` : null, former].filter((label) => label !== null);
     // Until the choice is made the conversation runs what it ran: no news where the topic wants just that.
-    return { open: { model: stored, isModelOpen: wanted.length > 0, expectedModel: wanted[0] === former ? former : null, unlistedModel: null }, wanted };
+    return { open: { model: kept, isModelOpen: wanted.length > 0 || this.profile !== undefined, expectedModel: wanted[0] === former ? former : null, unlistedModel: null }, wanted };
   }
 
   /** {@link chooseModel}, unless the provider is signed out: it lists no model then, so the choice waits for the next prompt. */

@@ -124,8 +124,9 @@ Built, on an instance with the activation file:
   with the first message after the sign-in. A store that cannot be read and cannot be asked holds nothing back.
 - Nor is such an account's conversation compacted: `/compact` (and the agent's own request) ends with the same pinned notice; a
   compaction the bot starts by itself says nothing and is due again after the sign-in.
-- A named account with no model picked, or whose model is gone, takes its own provider's newest general model (not one for a
-  field of work, as `gpt-6.2-sol-healthcare`), or the one of that provider the person's config names; never another provider's.
+- A named account with no model picked, or whose model is gone, takes the model of its own provider the person's config names, else
+  that provider's newest general one (not one for a field of work, as `gpt-6.2-sol-healthcare`); never another provider's, whatever
+  another topic of the account ran last. An account whose provider offers no model gets the sign-in notice.
 - The person's own OpenCode config works on every account: `AGENTS.md`, instruction files, agents, commands, skills, modes,
   providers, tool servers, a `{file:…}` key, the file `OPENCODE_CONFIG` names. OpenCode 1 plugins, custom tools and themes are
   not handed over. A change takes effect at the next server start.
@@ -325,8 +326,11 @@ Built, on an instance with the activation file:
 - **A compaction's summary** comes with its deltas, whole again with its end, and from the history when the bot asks the server how its
   own compaction ended; the renderer shows what is missing, once. One the server makes by itself is not looked up: when its end is
   lost in a gap, the topic keeps the words it got.
-- **The model of a conversation** (`chooseModel`, `closeModelChoice`, `postInput`). The bot sets one a person picked, and leaves
+- **The model of a conversation** (`chooseModel`, `closeModelChoice`, `postInput`). On the default login the bot sets one a person picked, and leaves
   the rest to the server: a default it reads may be a built-in, remote model (§ Contracts, a folder loaded anew) and is only shown.
+  On a named account it sets every one (`findAccountModel`), before the turn: the server's default follows the store's last
+  conversation, whatever provider that ran on. A model of another provider the conversation ran is not kept there, unless it is the
+  topic's pick, and no turn starts without a model of the account (`findProviderWithNoModel`).
   The Charness plugin stores what the server chose, with the topic's effort, before the first call; the bot takes it over at the
   first step, and stores it itself on a server without the plugin (the first call then has no effort). A picked or stored model
   missing from the list is not given up: the session stays as it is (`isModelOpen`), and the next prompt goes in with

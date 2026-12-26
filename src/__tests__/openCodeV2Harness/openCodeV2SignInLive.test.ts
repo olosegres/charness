@@ -186,7 +186,7 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
     fs.writeFileSync(path.join(project, 'opencode.json'), JSON.stringify({ providers: { openai } }));
     writeConfig(path.join(home, '.config'), model.baseUrl, {
       plugins: [path.join(__dirname, 'fakeAccountPlugin')],
-      config: { providers: { openai, fakeai: { name: 'Fake AI', package: '@ai-sdk/openai', settings: { baseURL: model.baseUrl }, models: { 'fake-model': { name: 'Fake', limit: { context: 200_000, output: 32_000 } } } } } },
+      config: { model: null, providers: { openai, fakeai: { name: 'Fake AI', package: '@ai-sdk/openai', settings: { baseURL: model.baseUrl }, models: { 'fake-model': { name: 'Fake', limit: { context: 200_000, output: 32_000 } } } } } },
     });
     environment = { PATH: process.env.PATH, HOME: home, OPENAI_API_KEY: 'sk-made-up-key-of-the-environment', FAKE_TOKEN_URL: `http://127.0.0.1:${(tokenServer.address() as AddressInfo).port}` };
     adapter = createAccountAdapter(profile);
@@ -271,6 +271,41 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
     assert.deepEqual(await onOutside.disconnectProvider(accountKey, 'openai'), { kind: 'removed' }, 'although a key of the environment is around');
     assert.equal(getLogin(), undefined);
     assert.equal(await countLogins(), 0);
+  });
+
+  test('a topic with nothing picked runs its account\'s own model, though another topic of the account ran another provider last', async () => {
+    const onOutside = createAccountAdapter(outside);
+    const otherKey: SessionKey = { ...accountKey, thread: '9' };
+    const askedOfAccount = () => model.requests.filter((request) => request.kind === 'primary' && request.headers.authorization === 'Bearer sk-made-up-key-of-the-account');
+    assert.deepEqual(await onOutside.connectProvider(accountKey, 'openai', 'sk-made-up-key-of-the-account'), { kind: 'connected' });
+    const checkIsAsked = (text: string) => model.requests.some((request) => request.kind === 'primary' && JSON.stringify(request.body.input ?? '').includes(text));
+    // The server's default is the model of the store's last conversation.
+    const runOther = async (picked: string, text: string) => {
+      assert.equal(await onOutside.setModel(otherKey, picked), null);
+      onOutside.sendInput(otherKey, text);
+      await waitFor(() => checkIsAsked(text) && !onOutside.checkIsBusy(otherKey), 'the other topic\'s answer');
+    };
+    try {
+      await onOutside.startSession(otherKey, project);
+      model.enqueue({ kind: 'text', text: 'taken by the connection attempt' }, { kind: 'text', text: 'of the account' });
+      await runOther('openai/gpt-6.2-sol', 'on the account');
+      await onOutside.startSession(accountKey, project);
+      model.enqueue({ kind: 'text', text: 'of the other provider' });
+      await runOther('scripted/scripted-model', 'on another provider');
+      const askedBefore = askedOfAccount().length;
+      const unscriptedBefore = model.unscripted.length;
+      model.enqueue({ kind: 'text', text: 'taken by the connection attempt' }, { kind: 'text', text: 'of the account' });
+      onOutside.sendInput(accountKey, 'with nothing picked');
+      await waitFor(() => checkIsAsked('with nothing picked') && !onOutside.checkIsBusy(accountKey), 'the answer');
+      const call = model.requests.filter((request) => request.kind === 'primary').at(-1);
+      assert.equal(call?.headers.authorization, 'Bearer sk-made-up-key-of-the-account');
+      assert.equal(`openai/${call?.body.model}`, onOutside.getCurrentModel(accountKey));
+      assert.ok(askedOfAccount().length > askedBefore);
+      assert.equal(model.unscripted.length, unscriptedBefore, 'the turn was answered');
+    } finally {
+      await onOutside.stopSessionAndWait(otherKey);
+      await onOutside.stopSessionAndWait(accountKey);
+    }
   });
 
   test('a conversation of an account signed out since is not compacted on the key of the project: the model is asked nothing', async () => {

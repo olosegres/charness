@@ -80,7 +80,7 @@ export interface OpenCodeV2ModelInfo {
 
 /** One source of the config the server runs a folder with (`GET /api/config`). */
 interface OpenCodeV2ConfigDocument {
-  info?: { model?: { providerID: string } };
+  info?: { model?: { providerID: string; model: string } };
 }
 
 /** A user item the server admitted into a session's inbox (the answer of a prompt). */
@@ -495,10 +495,10 @@ export class OpenCodeV2Client {
     return this.request<OpenCodeV2ModelInfo | null>('GET', '/api/model/default', { locationDirectory: directory });
   }
 
-  /** @description Whether the person's config, of the folder or for all of them, names a model of the provider as the one to run. */
-  async checkIsConfigModelOf(providerId: string, directory: string | undefined): Promise<boolean> {
+  /** @description The provider's models that the person's config, of the folder or for all of them, names as the one to run. */
+  async listConfigModelIds(providerId: string, directory: string | undefined): Promise<string[]> {
     const documents = await this.request<OpenCodeV2ConfigDocument[]>('GET', '/api/config', { locationDirectory: directory, isUnwrapped: true });
-    return documents.some((document) => document.info?.model?.providerID === providerId);
+    return documents.flatMap(({ info }) => (info?.model?.providerID === providerId ? [info.model.model] : []));
   }
 
   getContextUsage(sessionId: string): Promise<OpenCodeV2ContextUsage> {

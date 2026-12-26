@@ -321,10 +321,12 @@ async function startOnStore(store: LiveStore, options: OpenCodeV2ServerOptions, 
 export function writeConfig(configHome: string, modelBaseUrl: string, options: Pick<OpenCodeV2ServerOptions, 'config' | 'plugins'> = {}): void {
   const extra = options.config ?? {};
   const extraProviders = typeof extra.providers === 'object' && extra.providers !== null ? extra.providers : {};
+  // `null`: the config names no model.
+  const { model = `${scriptedProviderId}/${scriptedModelId}`, ...others } = extra;
   const config: Record<string, unknown> = {
     update: 'disable',
-    ...extra,
-    model: extra.model ?? `${scriptedProviderId}/${scriptedModelId}`,
+    ...others,
+    ...(model === null ? {} : { model }),
     providers: {
       [scriptedProviderId]: {
         name: 'Scripted',
