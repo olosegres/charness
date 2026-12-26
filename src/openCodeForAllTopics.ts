@@ -163,11 +163,13 @@ export function createOpenCodeForAllTopics(ports: OpenCodeForAllTopicsPorts) {
   /**
    * The limit move of a waiting topic; one that `choice` cannot take keeps waiting where it is and is told why. A refusal that a new
    * pick in General or a sign-in has overtaken is not one: the pick owes the topic its move itself, after the sign-in it is owed again.
+   * A topic a person picked in meanwhile stays on that pick.
    */
   async function moveWaitingTopic(key: SessionKey, choice: OpenCodeChoice): Promise<void> {
     const signInCount = generalSignInCount;
     const move = await ports.moveWaiting(key, choice);
     if (move.status === 'moved' || !checkIsSameChoice(state.getTopicDefaults().openCode, choice)) return;
+    if (state.getTopicChoices(key).openCode !== undefined) return;
     if (signInCount !== generalSignInCount) {
       state.addOpenCodeOwed(key);
       return;

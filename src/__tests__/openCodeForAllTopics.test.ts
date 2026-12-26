@@ -494,6 +494,25 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
     assert.equal(module.checkIsMoveDue(waiting), false);
   });
 
+  it('a person\'s pick during a waiting topic\'s limit move stays, with or without a sign-in ending after it: the topic is not owed, not marked and not told', async () => {
+    const ownPick = { account: 'third', model: 'openai/gpt-5' };
+    for (const isSignInEnding of [true, false]) {
+      await addOpenCodeTopic(waiting, 'openai/gpt-5');
+      world.waitingForLimit.add(keyToString(waiting));
+      world.refusals.set(keyToString(waiting), 'signed out');
+      const module = createModule();
+      world.duringLimitMove = async () => {
+        await store.setOpenCodeChoice(waiting, ownPick);
+        if (isSignInEnding) await module.retryAfterSignIn('openai', 'second');
+      };
+      await store.setOpenCodeChoice(waiting, null);
+      await module.pickForAllTopics(generalTopic, firstPick);
+      assert.deepEqual(store.getTopicChoices(waiting).openCode, ownPick);
+      assert.deepEqual([store.checkIsOpenCodeOwed(waiting), store.checkIsOpenCodeRefused(waiting)], [false, false], `sign-in: ${isSignInEnding}`);
+    }
+    assert.deepEqual(world.notMoved, []);
+  });
+
   it('General changing while a waiting topic\'s limit move is refused: nothing is said about the earlier pick, and the topic is not marked for it', async () => {
     await addOpenCodeTopic(waiting, 'openai/gpt-5');
     world.waitingForLimit.add(keyToString(waiting));
