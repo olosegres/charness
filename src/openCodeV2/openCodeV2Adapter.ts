@@ -677,7 +677,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       }
       console.log(`[OpenCode 2] resumed session ${sessionId} for ${conversation} in ${workDir}`);
       // What runs, what waits and what is asked, as after a dropped stream.
-      await this.queueCall(session, (queued) => this.resyncSession(queued, session)).catch((error: unknown) => this.retryResync(session, error));
+      await this.resyncAtTakeUp(session, options?.isBotRestart === true);
       await this.readLatestAnswer(session);
       // «started» is where the bot reads what was lost.
       session.subagents.takeUnannouncedLoss();
@@ -689,6 +689,20 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       const rendered = this.translate(key, () => formatResumeContext(turns));
       if (rendered) this.emitNotice(key, rendered, { isComplete: true });
     });
+  }
+
+  /**
+   * The first look at a conversation taken up. `isPostingApart`: the messages it finds unstarted are posted with nobody waiting for
+   * it, as each may wait for its folder to be loaded and a starting bot takes its topics up one by one. Their place in the queue is
+   * taken at once: a message sent meanwhile goes out after them.
+   */
+  private async resyncAtTakeUp(session: OpenCodeV2Session, isPostingApart: boolean): Promise<void> {
+    let postFound: (() => Promise<void>) | null = null;
+    const looked = this.queueCall(session, (client) => this.resyncSession(client, session, isPostingApart ? (post) => {
+      postFound = post;
+    } : undefined));
+    if (isPostingApart) this.queueCall(session, async () => postFound?.()).catch((error: unknown) => this.retryResync(session, error));
+    await looked.catch((error: unknown) => this.retryResync(session, error));
   }
 
   /** Only «not found» refuses a saved id (the bot then starts afresh): a server that cannot answer leaves the conversation. */
@@ -2388,14 +2402,19 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     if (session.isActive && session.subagents.takeUnannouncedLoss()) this.emit('started', session.key);
   }
 
-  /** Ask the server what runs, what waits and what it asks, and settle the saved inputs. Due again when any of it fails. */
-  private async resyncSession(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
+  /**
+   * Ask the server what runs, what waits and what it asks, and settle the saved inputs. Due again when any of it fails.
+   * `putOff` takes the posting of those found unstarted, which is part of it otherwise.
+   */
+  private async resyncSession(client: OpenCodeV2Client, session: OpenCodeV2Session, putOff?: (post: () => Promise<void>) => void): Promise<void> {
     // A drop meanwhile makes it due again.
     session.isResyncDue = false;
     try {
       const view = await this.readSessionState(client, session);
       this.takeUndecidedServerForms();
-      if (view) await this.settleSession(client, session, view);
+      const post = view ? await this.settleSession(client, session, view) : null;
+      if (post && putOff) putOff(post);
+      else await post?.();
     } catch (error) {
       session.isResyncDue = true;
       throw error;
@@ -2449,8 +2468,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     }
   }
 
-  /** Give a server that may be another one what it needs, answer what it asks, and settle the saved inputs. */
-  private async settleSession(client: OpenCodeV2Client, session: OpenCodeV2Session, view: OpenCodeV2SessionView): Promise<void> {
+  /** Give a server that may be another one what it needs, answer what it asks, and settle the saved inputs: see {@link reconcileInputs}. */
+  private async settleSession(client: OpenCodeV2Client, session: OpenCodeV2Session, view: OpenCodeV2SessionView): Promise<(() => Promise<void>) | null> {
     // A restarted server has forgotten the environments.
     const runningIds = [session.sessionId, ...session.subagents.getRunningIds()];
     for (const sessionId of runningIds) await this.setShellEnvironment(client, session, sessionId);
@@ -2458,7 +2477,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       const permissions = await client.listPermissions(sessionId);
       for (const permission of permissions) await client.allowPermission(sessionId, permission.id);
     }
-    await this.reconcileInputs(client, session, view);
+    return this.reconcileInputs(client, session, view);
   }
 
   /** The one line for a turn the server died in, whether a prompt or a sub-agent's report had started it. */
@@ -2582,15 +2601,15 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   /**
    * Each saved input, by what the server shows of it (`promptTracking.ts`): all decided from one read, then acted on, those to
-   * post last: one that does not get through holds up no other decision.
+   * post last: one that does not get through holds up no other decision. Posting those is the caller's: `null`, there are none.
    */
-  private async reconcileInputs(client: OpenCodeV2Client, session: OpenCodeV2Session, sessionView: OpenCodeV2SessionView): Promise<void> {
+  private async reconcileInputs(client: OpenCodeV2Client, session: OpenCodeV2Session, sessionView: OpenCodeV2SessionView): Promise<(() => Promise<void>) | null> {
     const { inboxIds, isRunning, turnEndCount } = sessionView;
     // One still on its way is posted by the call that sent it.
     const inputs = session.inputs.list().filter((input) => input.isPosted || (input.isHeldBack && input.isParked));
     if (inputs.length === 0) {
       this.tellLostReply(session);
-      return;
+      return null;
     }
     const view = await this.readPromptView(client, session, inputs, inboxIds, isRunning);
     let decided = inputs.map((input) => ({ input, action: getOpenCodePromptAction(input, view) }));
@@ -2652,15 +2671,18 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       if (action.outcome === 'succeeded' && isUnanswered && action.endId === newestEndId) this.reportNoResponse(session);
     }
     this.tellLostReply(session);
-    for (const input of toPost.filter(checkIsStillSaved)) {
-      // A limit found above has parked it: it stays where it is.
-      if (input.isParked && !input.isNote) {
-        if (!inboxIds.has(input.messageId)) session.inputs.holdBack(input);
-        continue;
+    if (toPost.length === 0) return null;
+    return async () => {
+      for (const input of toPost.filter(checkIsStillSaved)) {
+        // A limit found above has parked it: it stays where it is.
+        if (input.isParked && !input.isNote) {
+          if (!inboxIds.has(input.messageId)) session.inputs.holdBack(input);
+          continue;
+        }
+        console.log(`[OpenCode 2] posting ${input.messageId} of ${keyToString(session.key)} again`);
+        await this.postSavedInput(client, session, input);
       }
-      console.log(`[OpenCode 2] posting ${input.messageId} of ${keyToString(session.key)} again`);
-      await this.postSavedInput(client, session, input);
-    }
+    };
   }
 
   /** Whether the session's own turn runs, as the server says after a gap in the events. */

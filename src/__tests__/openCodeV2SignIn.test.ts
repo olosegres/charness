@@ -257,6 +257,33 @@ describe('the sign-in of an OpenCode 2 account', () => {
     await checkIsReadOnceAfterSignIn(adapter, told);
   });
 
+  test('a starting bot does not wait for the folder of a message it finds unstarted; a message sent meanwhile still comes after it', async () => {
+    const { adapter: former } = await startConversation('local/qwen');
+    const sessionId = former.getOpenCodeSessionId(key);
+    assert.ok(sessionId);
+    former.stopSession(key);
+    const text = 'found by the restarted bot';
+    await new OpenCodeV2Client({ baseUrl: fake.url, password }).prompt(sessionId, { id: 'msg_found', text, clearance: null });
+    new OpenCodeV2PromptStore(getTestDataDir()).save(key, { records: [{ sessionId, messageId: 'msg_found', text, isParked: false, isNote: false, isFromPerson: true }], runningChildren: [] });
+    fake.setReloading([{ providerID: 'opencode', id: 'free' }]);
+    const { adapter, told } = createWatchedAdapter();
+    const resumed = adapter.resumeSession(key, folder, sessionId, { isBotRestart: true }).then(() => 'back');
+    // The next message arrives while the conversation is still being taken up.
+    await waitUntil(() => adapter.checkIsActive(key), 'the topic to have its conversation');
+    adapter.sendInput(key, 'sent meanwhile');
+    const outcome = await Promise.race([resumed, sleep(settleMs * 2).then(() => 'still waiting')]);
+    const startedDuringReload = fake.inbox.filter((item) => item.resume);
+    fake.setReloading(null);
+    assert.equal(outcome, 'back');
+    assert.deepEqual(startedDuringReload, []);
+    await waitUntil(() => fake.inbox.length === 2 && fake.inbox.some((item) => item.resume), 'both to be at the server');
+    await sleep(settleMs);
+    const posts = fake.requests.filter((request) => request.method === 'POST' && request.path === `/api/session/${sessionId}/prompt`).map(({ body }) => JSON.stringify(body));
+    assert.ok(posts.findIndex((body) => body.includes('msg_found') && !body.includes('"resume":false')) < posts.findIndex((body) => body.includes('sent meanwhile')), 'the older one is started first');
+    assert.deepEqual(fake.inbox.map((item) => item.text), [text, 'sent meanwhile']);
+    assert.deepEqual(told, []);
+  });
+
   test('a message already at the server waits for a folder that is being loaded, and then runs', async () => {
     const { adapter, told } = await startConversation('local/qwen');
     const stopFailing = fake.failCalls(/^POST \/api\/session\/[^/]+\/prompt$/, 'noAnswer', { count: 3 });

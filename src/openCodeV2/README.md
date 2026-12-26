@@ -352,7 +352,7 @@ Built, on an instance with the activation file:
   new to the server, posted with `resume: false`, was answered. A message the server does not have yet is that prompt itself. For one
   it has (a post with no answer, a bot restart) the bot posts a prompt of its own and takes it back; while a turn runs, which would
   read it, the check is made again later. Coming back to a conversation with such a message lasts until the folder is loaded, at most as long
-  as one call may take. A message of a signed-out provider is first kept with the bot, then taken off the server: a
+  as one call may take; a starting bot does not wait for it (`resyncAtTakeUp`), or each such topic would hold up those behind it. A message of a signed-out provider is first kept with the bot, then taken off the server: a
   deletion that fails leaves it kept, and it is read once with the next prompt after the sign-in.
 - **A sign-out** (`signOut`). A running turn makes its next calls without asking the bot, and with the login gone would take a key of the
   project's own config. So the calls of every awake conversation are held (`sessionCalls`), what runs on the provider is stopped, the
