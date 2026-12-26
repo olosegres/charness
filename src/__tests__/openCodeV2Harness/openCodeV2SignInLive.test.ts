@@ -314,6 +314,8 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
     // Not in the config of the provider, which is there: a model picked before it was taken out.
     saveModelPref(accountKey, 'scripted/gone-model');
     try {
+      // A test before this one may have left its login.
+      await onOutside.disconnectProvider(accountKey, 'openai');
       await onOutside.startSession(accountKey, project);
       failures.length = 0;
       const from = model.requests.length;
