@@ -289,8 +289,11 @@ describe('the sign-in of an OpenCode 2 account', () => {
     const stopFailing = fake.failCalls(/^POST \/api\/session\/[^/]+\/prompt$/, 'noAnswer', { count: 3 });
     // The answer is lost, and the folder is loaded anew before the bot looks what became of the message.
     const releaseInboxReads = fake.holdCalls(/^GET \/api\/session\/[^/]+\/inbox$/);
+    const before = fake.requests.length;
     adapter.sendInput(key, 'already at the server');
-    await waitUntil(() => fake.inbox.length === 1, 'the message to be at the server');
+    // Not the first post: the client repeats it, and a repeat behind the line below would start the message after all.
+    await waitUntil(() => fake.requests.slice(before).some((request) => request.method === 'GET' && request.path.endsWith('/inbox')), 'the bot to look what became of it');
+    assert.deepEqual(listInboxTexts(), [['already at the server', true]]);
     fake.setReloading([{ providerID: 'opencode', id: 'free' }]);
     fake.inbox[0].resume = false;
     releaseInboxReads();
