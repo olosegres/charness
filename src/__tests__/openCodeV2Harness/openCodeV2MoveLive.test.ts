@@ -48,6 +48,9 @@ const skillBody = Array.from({ length: 40 }, (_, index) => `ALPHA rule ${index}:
 const storeNames = [defaultOpenCodeV2StoreName, 'work', 'second'];
 /** An account for the same provider that nobody is signed in to. */
 const signedOutStoreName = 'signed-out';
+/** An account of the one test that stops its server for good. */
+const stoppedStoreName = 'stopped';
+const allStoreNames = [...storeNames, signedOutStoreName, stoppedStoreName];
 const otherProviderId = 'anthropic';
 const otherModelId = 'claude-made-up';
 /** The bot's own environment has it, as an operator may. */
@@ -174,11 +177,11 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     const environment = { PATH: process.env.PATH, HOME: home, ANTHROPIC_API_KEY: otherProviderKey };
     const conversations = new OpenCodeV2Conversations({
       dataDirectory,
-      listStores: () => ({ storeNames: [...storeNames, signedOutStoreName], isComplete: true }),
+      listStores: () => ({ storeNames: allStoreNames, isComplete: true }),
       getHome: getAdapter,
       promptStore: new OpenCodeV2PromptStore(dataDirectory),
     });
-    for (const storeName of [...storeNames, signedOutStoreName]) {
+    for (const storeName of allStoreNames) {
       if (storeName !== defaultOpenCodeV2StoreName) createOpenCodeProfile(dataDirectory, storeName, storeName, providerId);
       const adapter = new OpenCodeV2Adapter({
         profile: storeName === defaultOpenCodeV2StoreName ? undefined : getOpenCodeProfile(dataDirectory, storeName),
@@ -206,7 +209,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
       for (const key of usedKeys) await adapter.stopSessionAndWait(key);
       await adapter.stopProfileServer();
     }
-    for (const storeName of [...storeNames, signedOutStoreName]) {
+    for (const storeName of allStoreNames) {
       await killUntilGone(() => listProcessesWithEnvironmentEntry(`XDG_DATA_HOME=${getOpenCodeV2Store(getTestDataDir(), storeName).data}`), 5_000);
     }
     await model?.close();
@@ -432,18 +435,19 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
   // A move does without this read as long as every server runs, so nothing else here fails when a new version names its table otherwise.
   test('the bot reads in the database itself which account has a conversation, with the server up and stopped', async () => {
     const key = createKey('21');
-    const sessionId = await start('second', key);
-    const read = (id = sessionId) => readOpenCodeV2ConversationCopy(getOpenCodeV2Store(getTestDataDir(), 'second').databasePath, id);
+    assert.deepEqual(await getAdapter(stoppedStoreName).connectProvider(key, providerId, getAccountKey(stoppedStoreName)), { kind: 'connected' });
+    const sessionId = await start(stoppedStoreName, key);
+    const read = (id = sessionId) => readOpenCodeV2ConversationCopy(getOpenCodeV2Store(getTestDataDir(), stoppedStoreName).databasePath, id);
     assert.deepEqual(read(), { kind: 'read', value: { archivedAt: null } });
     assert.deepEqual(read('ses_nobody_has'), { kind: 'read', value: null });
-    const client = await getAdapter('second').connectClient();
+    const client = await getAdapter(stoppedStoreName).connectClient();
     await client.setSessionArchived(sessionId, true);
     const { time } = await client.getSession(sessionId);
     assert.ok(time.archived);
     assert.deepEqual(read(), { kind: 'read', value: { archivedAt: time.archived } });
     await client.setSessionArchived(sessionId, false);
-    await getAdapter('second').stopSessionForResume(key);
-    await getAdapter('second').stopProfileServer();
+    await getAdapter(stoppedStoreName).stopSessionForResume(key);
+    await getAdapter(stoppedStoreName).stopProfileServer();
     assert.deepEqual(read(), { kind: 'read', value: { archivedAt: null } });
   });
 
