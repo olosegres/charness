@@ -118,6 +118,14 @@ describe('the short claude_profiles answer', () => {
     assert.ok(answer.length < 1500, `short: ${answer.length} characters`);
   });
 
+  it('what the machine signs in with instead of an account is named to be left out, only for an account with a folder of its own', () => {
+    const report = { ...createReport(), claudeAccountUnsetEnv: ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'] };
+    assert.equal(formatClaudeProfilesAnswer(report, null, nowMs).split('\n')[1],
+      "start it without: ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL (`env -u <name>` each: this machine's own Claude sign-in, used instead of the account's)");
+    assert.doesNotMatch(formatClaudeProfilesAnswer({ ...report, recommended: 'default', pickReason: 'warm' }, 'default', nowMs), /start it without/);
+    assert.doesNotMatch(formatClaudeProfilesAnswer({ ...report, recommended: null, pickReason: 'none' }, null, nowMs), /start it without/);
+  });
+
   it('a resume says so on its second line; a hand-over leads with the NEW worker\'s account, which gets the ✓', () => {
     const resumed = { ...createReport(), recommended: 'default', pickReason: 'warm' as const, resume: { verdict: 'resume' as const, profile: 'default', reason: 'warm' as const, pickReason: 'warm' as const } };
     const [first, second] = formatClaudeProfilesAnswer(resumed, 'default', nowMs).split('\n');

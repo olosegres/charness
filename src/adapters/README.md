@@ -536,7 +536,9 @@ kill + host-dir removal. The IDLE stop (`suspendSession`, lifecycle plan L3) is
 the same teardown converging on `suspended` instead of `stopped`: the session
 id stays persisted and the next trigger resumes the conversation; the bot never
 suspends a process that `checkIsWorking` reports as working. The wrapper runs `env -u ANTHROPIC_API_KEY`, keeping
-subscription billing under tmux. tmux is therefore REQUIRED for BOTH Claude
+subscription billing under tmux; for a named account it unsets every variable Claude Code ranks above the account's own
+sign-in too (`utils/claudeSignInEnvironment.ts`, the one list; read against the environment the tmux server hands a new
+session, `readAgentLaunchEnvironment`). tmux is therefore REQUIRED for BOTH Claude
 backends.
 
 ## The control protocol (reverse-engineered — not public)
@@ -634,7 +636,7 @@ out-of-band: `getLoginCommandRoute` (in `utils/claudeAuthLogin.ts`) intercepts
 `/login` on a json-stream or per-turn thread (a topic on OpenCode gets its account's sign-in menu instead) and
 `startClaudeAuthLogin` (in `agentLogin/agentLogin.ts`) spawns
 `claude auth login --claudeai` in a bot-owned pty (`node-pty`; `ANTHROPIC_API_KEY`
-stripped → subscription login). It relays the sign-in URL to the topic, takes the
+stripped → subscription login; a named account's without the machine's other Claude credentials, `getClaudeAuthCommandEnvironment`). It relays the sign-in URL to the topic, takes the
 user's pasted code into the pty (message deleted, 🔐 ack — same secret handling as
 the tmux login-paste flow), and confirms via `claude auth status --json` (exit
 code as the fallback), clearing the pinned logged-out notice on success. The pty

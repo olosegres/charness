@@ -107,7 +107,7 @@ test('how an OpenCode account is signed in: a ChatGPT plan and email, another su
 });
 
 test('⚙️: «Which account?», one button per account in the screen\'s order (names only), ⬅️ back to the screen; an account\'s own screen and its ⬅️ back to the list', () => {
-  const claude = [{ row: buildClaudeRow({ topicCount: 2 }), usageLines: ['    ⏱ 5h 5%'] }];
+  const claude: ClaudeScreenAccount[] = [{ row: buildClaudeRow({ topicCount: 2 }), usageLines: ['    ⏱ 5h 5%'] }];
   const openCode = [buildOpenCode(buildAccount()), buildOpenCode(buildAccount({ id: 'second', label: 'Second', source: 'named', authKind: 'subscription', email: 'second@example.com', plan: 'plus' }), { topicCount: 1, usageLines: ['    ⏱ 5h 91%'] })];
   const list = buildAccountsManageView({ claude, openCode, openCodeRevision: 7 });
   assert.equal(list.text, '⚙️ Which account?');
@@ -229,4 +229,14 @@ test('a Claude account is «never probed» only with no sign-in answer and no em
   assert.equal(checkIsClaudeAccountNeverProbed({ ...neverRead, loggedIn: false }), false, 'a probe answered: signed out');
   assert.equal(checkIsClaudeAccountNeverProbed({ ...neverRead, loggedIn: true }), false);
   assert.equal(checkIsClaudeAccountNeverProbed({ ...neverRead, billing: 'api' }), false, 'an API key needs no sign-in');
+});
+
+test('an account a setting of the machine signs in instead of: a line right under it says which one and where, on both screens', () => {
+  const account: ClaudeScreenAccount = { row: buildClaudeRow(), machineSignIn: { variable: 'ANTHROPIC_AUTH_TOKEN', place: 'environment' }, usageLines: ['    ⏱ 5h 5%'] };
+  const input = { isGeneral: false, current: 'Main', openCode: [], openCodeRevision: 1, removedDefaultNote: null, followDefaultName: null, followOpenCodeName: null, generalOpenCodeName: null };
+  const main = runWithLocale('en', () => buildAccountsMainView({ ...input, claude: [account] })).text;
+  assert.match(main, /\n    ⚠️ This machine sets ANTHROPIC_AUTH_TOKEN: Claude runs on it, not on this account's sign-in\.\n    ⏱ 5h 5%/);
+  const own = runWithLocale('ru', () => buildClaudeAccountView({ ...account, machineSignIn: { variable: 'CLAUDE_CODE_USE_BEDROCK', place: 'settings' } })).text;
+  assert.match(own, /\n    ⚠️ В settings\.json Claude Code задана переменная CLAUDE_CODE_USE_BEDROCK: Claude работает через неё, а не через вход этого аккаунта\.\n    ⏱ 5h 5%/);
+  assert.doesNotMatch(runWithLocale('en', () => buildAccountsMainView({ ...input, claude: [{ ...account, machineSignIn: null }] })).text, /This machine sets/);
 });

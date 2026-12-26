@@ -596,7 +596,9 @@ balance), so the bot never uses it without you choosing it.
   directory, for the whole machine, and signs the subscriptions out.
 - Every other account stays a subscription exactly as before: the bot still
   removes any `ANTHROPIC_API_KEY` from the environment of every session and of
-  every sign-in.
+  every sign-in. An added account, of either kind, starts without the rest of the
+  machine's Claude credentials too
+  ([backends.md](backends.md#whose-sign-in-claude-uses)).
 - **Recognising one:** `/accounts` shows it as `console — you@example.com, 💳 API
   · pay per use` (`💳 API key · pay per use` for a pasted key), `/status` names
   the account the same way, and picking it — in a topic, or as the default in
@@ -698,7 +700,8 @@ balance), so the bot never uses it without you choosing it.
     rechecked, never a subscription; the attempt is recorded in `state.json`
     before the request, so a restart does not bring it round sooner than a day.
     A request goes to `ANTHROPIC_BASE_URL` when the bot's environment sets it (the
-    root the account's sessions use), else to the API. A refusal that comes in
+    root the account's sessions use), else to the API — also when that address is a
+    gateway the machine has its own credential for. A refusal that comes in
     while the request is on its way wins over the answer: no renewal is recorded.
     If the API stops knowing the probe's model (404), the bot logs a WARNING
     naming it and nothing renews by itself until the constant is updated.

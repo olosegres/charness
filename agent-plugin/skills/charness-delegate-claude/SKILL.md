@@ -15,8 +15,9 @@ wins on the launch, the account, detaching and the watch.
 
 - The account is `charness-orchestration` § Accounts and usage limits: call `claude_profiles` first — never launch or resume a worker
   without it — and start the worker with the `CLAUDE_CONFIG_DIR=<dir>` its first line names (nothing for the default profile)
-  and the answer's `workerEnvironment`; without it the worker drains YOUR account.
-- Confirm the login under that directory: `env -u ANTHROPIC_API_KEY claude auth status --text`.
+  and the answer's `workerEnvironment`; without it the worker drains YOUR account. A `start it without: …` line → add
+  `-u <name>` for each name: with it Claude Code would use the machine's sign-in, not the account's.
+- Confirm the login under that directory, with the same `-u`: `env -u ANTHROPIC_API_KEY claude auth status --text`.
 - The first `system`/`init` event must name the requested model; on a mismatch stop the worker and tell the user.
 
 ### Model and effort

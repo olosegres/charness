@@ -1380,6 +1380,8 @@ export const deDict: Record<string, string> = {
   'account.apiKeyNoDirectory': '⚠️ Ein API-Schlüssel wird nur für ein hinzugefügtes API-Konto gespeichert ({name} ist keins). Lege eins an mit /accounts add <name> api.',
   'account.pickedApi': '💳 Dieses Konto wird pro Anfrage über das API-Guthaben der Claude Console abgerechnet.',
   'account.pickedApiGeneral': '💳 Dieses Konto wird pro Anfrage über die API-Guthaben der Claude Console abgerechnet — jedes Thema, das das Konto für alle Themen verwendet, kostet jetzt Geld.',
+  'account.machineSignIn.environment': '⚠️ Auf diesem Rechner ist {variable} gesetzt: Claude läuft darüber, nicht über die Anmeldung dieses Kontos.',
+  'account.machineSignIn.settings': '⚠️ In der settings.json von Claude Code ist {variable} gesetzt: Claude läuft darüber, nicht über die Anmeldung dieses Kontos.',
   'account.usage': 'Verwendung: /accounts — die Auswahl; /accounts add <name>; /accounts add <name> api; /accounts add <name> id:<id> (die interne ID selbst wählen); /accounts use <name>; /accounts use <provider>/<model>; /accounts login <name>; /accounts remove <name>; /accounts autoswitch on|off. <name> ist der Name, den /accounts zeigt (Groß-/Kleinschreibung egal).',
   'account.applied.inactive': ' Gilt beim nächsten Start oder Fortsetzen der Sitzung.',
   'account.applied.unchanged': '',

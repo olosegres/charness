@@ -1381,6 +1381,8 @@ export const ptDict: Record<string, string> = {
   'account.apiKeyNoDirectory': '⚠️ Uma chave de API só é salva para uma conta de API adicionada ({name} não é uma). Adicione uma com /accounts add <nome> api.',
   'account.pickedApi': '💳 Esta conta é cobrada por requisição dos créditos de API do Claude Console.',
   'account.pickedApiGeneral': '💳 Esta conta é cobrada por pedido aos créditos de API da Claude Console — cada tópico que usa a conta de todos os tópicos custa agora dinheiro.',
+  'account.machineSignIn.environment': '⚠️ Esta máquina define {variable}: o Claude usa essa variável, não o login desta conta.',
+  'account.machineSignIn.settings': '⚠️ O settings.json do Claude Code define {variable}: o Claude usa essa variável, não o login desta conta.',
   'account.usage': 'Uso: /accounts — o seletor; /accounts add <nome>; /accounts add <nome> api; /accounts add <nome> id:<id> (escolher o identificador interno); /accounts use <nome>; /accounts use <provider>/<model>; /accounts login <nome>; /accounts remove <nome>; /accounts autoswitch on|off. <nome> é o nome que /accounts mostra (maiúsculas indiferentes).',
   'account.applied.inactive': ' Aplica-se quando a sessão iniciar ou for retomada.',
   'account.applied.unchanged': '',

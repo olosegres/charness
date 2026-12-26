@@ -138,7 +138,8 @@ up one at most (the one that replaces its id first, else the oldest). A reservat
 listed worker carries that id (in its account's places: while none runs on the same account) — one worker counts once at every moment.
 
 **One ask** (`claudeProfilesAsk.ts`, pure, wired by `bot.ts` `listClaudeProfilesForAgent` and shared with the CLI): its kind (an
-OpenCode ask, below), its asker (the mark; its own running turn), the load it ranks with, what the answer carries (`workerEnvironment`; at
+OpenCode ask, below), its asker (the mark; its own running turn), the load it ranks with, what the answer carries (`workerEnvironment`;
+`claudeAccountUnsetEnv`, what a worker on a named account is started without, `utils/claudeSignInEnvironment.ts`; at
 the workers cap no `worker` and no OpenCode accounts) and the place it holds (`planClaudeProfilesReservation`, the rules above).
 
 **One ask's exclusions**: the worker it resumes (`resumeSessionId` / `--resume-session`, any non-empty id, never UUID-checked) and a

@@ -59,12 +59,14 @@ import {
   buildClaudeAccountView,
   buildOpenCodeAccountView,
   buildOpenCodeRemoveView,
+  formatClaudeMachineSignIn,
   listAddMenuProviders,
   type ClaudeScreenAccount,
   type OpenCodeButtonRef,
   type OpenCodeScreenAccount,
   type ScreenView,
 } from '../../../utils/accountsScreenPlan';
+import type { ClaudeMachineSignIn } from '../../../utils/claudeSignInEnvironment';
 import type { OperatorSwitchOutcome } from '../../../utils/operatorSwitchPlan';
 import {
   checkClaudeProfileDirExists,
@@ -154,6 +156,8 @@ export interface ClaudeAccountsPorts
   syncClaudeProfiles: (options: { isForced: boolean }) => Promise<ClaudeProfileSyncResult>;
   /** `claude auth status --json` under `configDir` (`null` = `~/.claude`); `null` when the probe fails. */
   readClaudeAuthStatus: (configDir: string | null) => Promise<ClaudeAuthStatus | null>;
+  /** The setting of the machine the account's sessions sign in with instead of its own sign-in; `null` when they use that sign-in. */
+  readClaudeMachineSignIn: (name: string) => Promise<ClaudeMachineSignIn | null>;
   /** Start the out-of-band sign-in of `profile`; the relay posts the link and the outcome into the topic. */
   startClaudeProfileLogin: (key: SessionKey, profile: ClaudeLoginProfile) => Promise<void>;
   /** Bring ONE topic's live Claude session onto the account it follows again («↩»); nothing is recorded as its own. */
@@ -293,7 +297,7 @@ function formatUnknownTypedAccount(typed: string): string {
 export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
-    getDataDir, getInstanceTimezone, refreshClaudeUsage, syncClaudeProfiles, readClaudeAuthStatus, startClaudeProfileLogin, applyClaudeProfile,
+    getDataDir, getInstanceTimezone, refreshClaudeUsage, syncClaudeProfiles, readClaudeAuthStatus, readClaudeMachineSignIn, startClaudeProfileLogin, applyClaudeProfile,
     applyClaudeProfileEverywhere, noteLimitWaitsBeforeAccountChange, switchTopicByOperator, readOpenCodeAccounts, listOpenCodeModelsOfAccount, getOpenCodeAccountUsage, removeOpenCodeLogin,
     getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, showOpenCodeSignInMethods, pickOpenCodeProfile, checkIsOpenCodeStoreSignInRunning, noteNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, applyAutoSwitch, followGeneralOpenCode, getHomeClaudeDir,
     verifyAnthropicApiKey, getProfileUsageView, checkIsProfileMissingFromLimitsList, noteClaudeAccountsChanged,
@@ -540,7 +544,8 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       activeName: resolveActiveName(key, isGeneral),
       topicCounts,
     });
-    return rows.map((row) => ({ row, usageLines: readUsageLines(getProfileUsageView(row.name)) }));
+    const machineSignIns = await Promise.all(rows.map((row) => readClaudeMachineSignIn(row.name)));
+    return rows.map((row, index) => ({ row, machineSignIn: machineSignIns[index], usageLines: readUsageLines(getProfileUsageView(row.name)) }));
   }
 
   /**
@@ -722,6 +727,9 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     }
     // An account billed to the API says so whenever it is picked: from now on that topic (or every topic following General) costs money per request.
     const meteredNote = readBilling(name) === 'api' ? `\n${t(isGeneral ? 'account.pickedApiGeneral' : 'account.pickedApi')}` : '';
+    // So does one whose sign-in a setting of the machine replaces: the pick alone does not put the topic on that account.
+    const machineSignIn = await readClaudeMachineSignIn(name);
+    const machineNote = machineSignIn === null ? '' : `\n${formatClaudeMachineSignIn(machineSignIn)}`;
     if (isGeneral) {
       // The operator's pick is the act that ends a used-up-credits mark (in a topic the switch path clears it).
       getState().liftClaudeProfileCreditExhaustion(name);
@@ -731,11 +739,11 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       await getState().setClaudeAccountForAllTopics(key, name);
       await applyClaudeProfileEverywhere();
       moveLimitWaits(name);
-      return `${t('account.setGlobal', { name: formatLabel(name) })}${meteredNote}`;
+      return `${t('account.setGlobal', { name: formatLabel(name) })}${meteredNote}${machineNote}`;
     }
     const outcome = await switchTopicByOperator(key, { backend: 'claude', profile: name, model: null });
     if (outcome.kind === 'asked') return null;
-    return outcome.kind === 'switched' ? `${outcome.text}${meteredNote}` : outcome.text;
+    return outcome.kind === 'switched' ? `${outcome.text}${meteredNote}${machineNote}` : outcome.text;
   }
 
   /** A topic drops its own account; its session follows the one for all topics from now on. */

@@ -1380,6 +1380,8 @@ export const frDict: Record<string, string> = {
   'account.apiKeyNoDirectory': '⚠️ Une clé d\'API n\'est enregistrée que pour un compte API ajouté ({name} n\'en est pas un). Ajoute-en un avec /accounts add <nom> api.',
   'account.pickedApi': '💳 Ce compte est facturé à la requête sur les crédits API de la Claude Console.',
   'account.pickedApiGeneral': '💳 Ce compte est facturé à la requête sur les crédits API de la Claude Console — chaque sujet qui utilise le compte de tous les sujets coûte désormais de l\'argent.',
+  'account.machineSignIn.environment': '⚠️ Cette machine définit {variable} : Claude passe par elle, pas par la connexion de ce compte.',
+  'account.machineSignIn.settings': '⚠️ Le settings.json de Claude Code définit {variable} : Claude passe par elle, pas par la connexion de ce compte.',
   'account.usage': 'Usage : /accounts — le sélecteur ; /accounts add <nom> ; /accounts add <nom> api ; /accounts add <nom> id:<id> (choisir soi-même l\'identifiant interne) ; /accounts use <nom> ; /accounts use <provider>/<model> ; /accounts login <nom> ; /accounts remove <nom> ; /accounts autoswitch on|off. <nom> est le nom affiché par /accounts (casse indifférente).',
   'account.applied.inactive': ' S’applique au prochain démarrage ou à la prochaine reprise de la session.',
   'account.applied.unchanged': '',

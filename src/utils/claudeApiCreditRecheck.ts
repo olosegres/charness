@@ -15,12 +15,13 @@
  * bring it round again sooner. A real turn that goes through on the account is a recheck too (the bot's turn-cost path),
  * and a refused one moves the mark, so the day starts from it.
  *
- * The request is `POST {ANTHROPIC_BASE_URL or the API}/v1/messages` with `max_tokens: 1` on the cheapest model, a bounded
+ * The request is `POST {ANTHROPIC_BASE_URL, unless it is a gateway's, or the API}/v1/messages` with `max_tokens: 1` on the cheapest model, a bounded
  * timeout and no retries; the key travels only in the `x-api-key` header and is never logged or part of a result.
  */
 
 import { creditBalanceExhaustedRe } from '../apiErrorRetry';
 import type { ClaudeProfileBilling } from './claudeProfiles';
+import { claudeBaseUrlVariableName, listClaudeSignInNamesToUnset } from './claudeSignInEnvironment';
 
 /** One recheck a day per account. */
 export const claudeApiCreditRecheckIntervalMs = 24 * 3_600_000;
@@ -59,9 +60,13 @@ export type ClaudeApiCreditProbeFetch = (
   init: { method: 'POST'; headers: Record<string, string>; body: string; signal: AbortSignal },
 ) => Promise<{ status: number; text(): Promise<string> }>;
 
-/** Where the request goes: `ANTHROPIC_BASE_URL` when it is a plain http(s) URL (what the account's sessions use), else the API. */
+/**
+ * Where the request goes: `ANTHROPIC_BASE_URL` when it is a plain http(s) URL the account's sessions use too, else the API. A gateway the
+ * machine has a credential of its own for is not theirs (`claudeSignInEnvironment.ts`): it must never be sent the account's key.
+ */
 export function getClaudeApiCreditProbeUrl(env: Readonly<Record<string, string | undefined>>): string {
-  const configured = env.ANTHROPIC_BASE_URL?.trim();
+  const isGatewayAddress = listClaudeSignInNamesToUnset(env).includes(claudeBaseUrlVariableName);
+  const configured = isGatewayAddress ? undefined : env[claudeBaseUrlVariableName]?.trim();
   let root = anthropicApiRoot;
   if (configured) {
     try {

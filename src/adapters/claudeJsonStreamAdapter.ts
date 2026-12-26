@@ -94,7 +94,7 @@ import {
   type McpReconnectControlRequest,
   type McpStatusControlRequest,
 } from '../utils/claudeMcpHeal';
-import { execFilePromise, getTmuxSessionTarget, startAgentTmuxSession, tmuxAsync } from '../utils/tmuxExec';
+import { execFilePromise, getTmuxSessionTarget, readAgentLaunchEnvironment, startAgentTmuxSession, tmuxAsync } from '../utils/tmuxExec';
 import { basePollIntervalMs, getNextPollDelay } from '../utils/pollBackoff';
 import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens, readClaudeLastModelCallAtMsSync, readClaudeRuntimeInfo } from '../utils/claudeRuntimeInfo';
 import { checkIsRecord } from '../utils/checkIsRecord';
@@ -862,7 +862,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // key would meter the API); a tracker conversation's wrapper starts claude
     // with `env -i` and the agent allowlist instead (R32) — no key either. The CLI
     // reads the OAuth login from ~/.claude — `apiKeySource:"none"` (probe-verified
-    // under the wrapper). An API account (`utils/claudeProfiles.ts`) is metered on
+    // under the wrapper). A named account also starts without the machine's other
+    // tokens and provider switches (`utils/claudeSignInEnvironment.ts`): Claude Code
+    // takes them before the account's own sign-in, while the main account keeps
+    // them, set on purpose. An API account (`utils/claudeProfiles.ts`) is metered on
     // purpose, yet never through that variable: its key is the console login's in
     // its own directory, or a pasted key the `apiKeyHelper` of its settings reads.
     const sessionDir = resolveJsonStreamSessionDir(resolveDataDir(), key);
@@ -878,7 +881,12 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       dataDirFs.rmSync(sessionDir, { recursive: true, force: true });
       dataDirFs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
       await execFilePromise('mkfifo', [paths.stdinFifo]);
-      dataDirFs.writeFileSync(paths.wrapperFile, buildWrapperScript(this.claudePath, args, workDir, paths, getClaudePlatformEnvironment(key), opts.configDir, launchedAtMs, getConversationMark(keyToString(key))), { mode: 0o755 });
+      const inheritedEnvironment = await readAgentLaunchEnvironment();
+      dataDirFs.writeFileSync(
+        paths.wrapperFile,
+        buildWrapperScript(this.claudePath, args, workDir, paths, getClaudePlatformEnvironment(key), opts.configDir, launchedAtMs, getConversationMark(keyToString(key)), inheritedEnvironment),
+        { mode: 0o755 },
+      );
       // A stale same-name tmux session (crashed bot / pre-adopt build) would make
       // `new-session` fail — and must not keep running unowned next to ours.
       await tmuxAsync('kill-session', '-t', getTmuxSessionTarget(tmuxName));

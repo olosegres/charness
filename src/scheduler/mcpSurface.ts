@@ -2197,7 +2197,8 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
         'With a per-account cap set, an account with every place in use (running turns, workers, picks held) is skipped too, and the ' +
         'fewest places in use go first. ' +
         'The FIRST line is what you act on: `recommended: <id> → CLAUDE_CONFIG_DIR=<dir>` — start the child with that variable in its ' +
-        'environment (the default profile: set nothing); without it the child inherits the account of this very session. When the ' +
+        'environment (the default profile: set nothing); without it the child inherits the account of this very session. A `start it ' +
+        'without: …` line names what to leave out (`env -u <name>` each), or this machine\'s own Claude sign-in is used instead. When the ' +
         'answer carries `workerEnvironment`, put it on the launch line too (`CHARNESS_CONVERSATION_ID=…`): it counts the worker as ' +
         'yours. Then one line ' +
         'per account: ✓ where the next process goes, • usable, ✗ not and why; its windows (5h, week, Fable: percent used + reset) or its ' +

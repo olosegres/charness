@@ -111,6 +111,31 @@ describe('runClaudeProfilesCli', () => {
     assert.match(human.join(''), /^. plain {2}\//m, 'no display name of its own: the id alone');
   });
 
+  it('names what to leave out of the environment of a worker on the picked account: on stderr with --best, before the verdict without a flag, in --json', async () => {
+    const previousToken = process.env.ANTHROPIC_AUTH_TOKEN;
+    process.env.ANTHROPIC_AUTH_TOKEN = 'made-up';
+    try {
+      const run = async (argv: string[]) => {
+        const out: string[] = [];
+        const errors: string[] = [];
+        await runClaudeProfilesCli(argv, { stdout: (text) => out.push(text), stderr: (text) => errors.push(text) });
+        return { out: out.join(''), errors: errors.join('') };
+      };
+      const best = await run(['--best']);
+      assert.equal(best.out, `${path.join(dataDir, 'claude-profiles', 'work')}\n`, 'stdout stays the one directory');
+      assert.match(best.errors, /start it without: .*ANTHROPIC_AUTH_TOKEN/);
+      const lines = (await run([])).out.trimEnd().split('\n');
+      assert.match(lines.at(-2) ?? '', /^start it without: .*ANTHROPIC_AUTH_TOKEN/);
+      assert.match(lines.at(-1) ?? '', /^recommended for any model: work/, 'the verdict stays last');
+      const report = JSON.parse((await run(['--json'])).out) as { claudeAccountUnsetEnv?: string[] };
+      assert.ok(report.claudeAccountUnsetEnv?.includes('ANTHROPIC_AUTH_TOKEN'));
+      assert.doesNotMatch(JSON.stringify([best, lines, report]), /made-up/, 'names only, never a value');
+    } finally {
+      if (previousToken === undefined) delete process.env.ANTHROPIC_AUTH_TOKEN;
+      else process.env.ANTHROPIC_AUTH_TOKEN = previousToken;
+    }
+  });
+
   it('--last-run-ended-at: an ISO instant, only with --current; --best prints the NEW worker\'s account on a hand-over and says why on stderr, the resume prints its own and says nothing', async () => {
     const parsed = parseClaudeProfilesCliArgs(['--current', 'work', '--last-run-ended-at', '2026-11-21T12:30:00Z']);
     assert.deepEqual(parsed.ok && parsed.args.lastRunEndedAtMs, Date.parse('2026-11-21T12:30:00Z'));

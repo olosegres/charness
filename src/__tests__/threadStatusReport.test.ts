@@ -427,3 +427,9 @@ test('a General /status or /list row says its state in ONE language: the state w
   assert.equal(runWithLocale('ru', () => formatBindingRowState({ isClosed: false, isActive: true, workerCount: 0 })), '🟢 работает');
   assert.equal(runWithLocale('ru', () => formatBindingRowState({ isClosed: true, isActive: true, workerCount: 2 })), '🔒 закрыт');
 });
+
+test('a Claude account a setting of the machine signs in instead of: /status says which one, right under the account', () => {
+  const lines = renderAccount('en', { kind: 'claude', view: buildView(), machineSignIn: { variable: 'ANTHROPIC_AUTH_TOKEN', place: 'environment' }, pendingName: null });
+  assert.equal(lines[1], "    ⚠️ This machine sets ANTHROPIC_AUTH_TOKEN: Claude runs on it, not on this account's sign-in.");
+  assert.deepEqual([lines[0], ...lines.slice(2)], renderAccount('en', { kind: 'claude', view: buildView(), pendingName: null }), 'the rest is unchanged');
+});

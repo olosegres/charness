@@ -21,6 +21,7 @@
 import { t } from '../i18n';
 import { shortenClaudeProfileLabel } from './claudeProfileLabels';
 import { getClaudeAccountKind } from './claudeProfiles';
+import type { ClaudeMachineSignIn } from './claudeSignInEnvironment';
 import {
   accountBackCallback,
   accountAddApiCallback,
@@ -117,9 +118,11 @@ export function buildAccountAddProviderPageCallback(page: number): string {
 
 // ── the accounts ──
 
-/** A Claude account as the screen shows it: its row and the usage lines under it. */
+/** A Claude account as the screen shows it: its row and what stands under it. */
 export interface ClaudeScreenAccount {
   row: AccountPickerRow;
+  /** The machine's setting its sessions sign in with instead of its own sign-in; `null` or absent: they use its sign-in. */
+  machineSignIn?: ClaudeMachineSignIn | null;
   usageLines: readonly string[];
 }
 
@@ -154,6 +157,24 @@ export function formatClaudeAccountDetail(row: ClaudeAccountDetailSource): strin
   if (checkIsClaudeRowSignedOut(row)) return t('account.row.loggedOut');
   if (row.billing === 'api') return row.email === null ? t('account.kind.apiKey') : `${row.email}, ${t('account.kind.api')}`;
   return `${row.email ?? '?'}, ${t(`account.kind.${getClaudeAccountKind(row.subscriptionType)}`, { plan: row.subscriptionType ?? '?' })}`;
+}
+
+/** @description That a setting of the machine wins over the account's own sign-in, naming the variable and where it is set — never its value. */
+export function formatClaudeMachineSignIn({ variable, place }: ClaudeMachineSignIn): string {
+  return t(`account.machineSignIn.${place}`, { variable });
+}
+
+/** The indent of a line that hangs under an account's row, as the usage lines have it in every language. */
+const underAccountIndent = '    ';
+
+/** The lines under a Claude account: the machine's setting that wins over its sign-in, then its usage. */
+function listLinesUnderClaudeAccount({ machineSignIn, usageLines }: ClaudeScreenAccount): string[] {
+  return [...formatClaudeMachineSignInLines(machineSignIn), ...usageLines];
+}
+
+/** {@link formatClaudeMachineSignIn} as a line under the account, indented as its usage is; none when its own sign-in is used. */
+export function formatClaudeMachineSignInLines(machineSignIn: ClaudeMachineSignIn | null | undefined): string[] {
+  return machineSignIn == null ? [] : [`${underAccountIndent}${formatClaudeMachineSignIn(machineSignIn)}`];
 }
 
 /**
@@ -232,8 +253,10 @@ export interface AccountsMainInput {
  * OpenCode login without its sign-in `🔑 OpenCode · <name>` — then `⚙️ Manage` beside `➕ Add`.
  */
 export function buildAccountsMainView(input: AccountsMainInput): ScreenView {
-  const claudeBlocks = input.claude.map(({ row, usageLines }) =>
-    formatBlock(`${row.isActive ? '✓' : '•'} ${row.label} — ${formatClaudeAccountDetail(row)}${formatTopicCount(row.topicCount)}`, usageLines));
+  const claudeBlocks = input.claude.map((account) => {
+    const { row } = account;
+    return formatBlock(`${row.isActive ? '✓' : '•'} ${row.label} — ${formatClaudeAccountDetail(row)}${formatTopicCount(row.topicCount)}`, listLinesUnderClaudeAccount(account));
+  });
   const openCodeBlocks = input.openCode.map(({ account, isActive, topicCount, usageLines }) =>
     formatBlock(`${isActive ? '✓' : '•'} ${account.label} — ${formatOpenCodeAccountDetail(account)}${formatTopicCount(topicCount)}`, usageLines));
   const generalOpenCodeLine = input.generalOpenCodeName === null ? [] : [t('accounts.headerGeneralOpenCode', { name: input.generalOpenCodeName })];
@@ -282,8 +305,8 @@ function formatTopicsLine(count: number): string {
 
 /** A Claude account's own screen: its name, email and plan, the topics on it, its usage; 🔑 · ✏️ · 🗑 · ⬅️ (back to ⚙️'s list). */
 export function buildClaudeAccountView(account: ClaudeScreenAccount): ScreenView {
-  const { row, usageLines } = account;
-  const text = [t('accounts.screen.claudeTitle', { name: row.label }), formatClaudeAccountDetail(row), formatTopicsLine(row.topicCount), ...usageLines].join('\n');
+  const { row } = account;
+  const text = [t('accounts.screen.claudeTitle', { name: row.label }), formatClaudeAccountDetail(row), formatTopicsLine(row.topicCount), ...listLinesUnderClaudeAccount(account)].join('\n');
   return {
     text,
     rows: [

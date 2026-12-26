@@ -74,6 +74,34 @@ export async function tmuxAsync(...args: string[]): Promise<string> {
 }
 
 /**
+ * @description The environment an agent's new tmux session inherits: the running server's global one (`show-environment -g`), which is
+ * whoever started it had — another bot, the person's own shell — and not the bot's; with no server running, what the bot starts it with.
+ */
+export async function readAgentLaunchEnvironment(): Promise<Record<string, string | undefined>> {
+  const listing = await tmuxAsync('show-environment', '-g');
+  if (listing === '') return getTmuxExecEnv();
+  return parseTmuxEnvironment(listing);
+}
+
+/** `NAME=value` per line; `-NAME` marks a variable a new session starts without. A line of a value with line breaks of its own names nothing and belongs to the variable above it. */
+export function parseTmuxEnvironment(listing: string): Record<string, string> {
+  const environment: Record<string, string> = {};
+  let lastName: string | null = null;
+  for (const line of listing.split('\n')) {
+    const assignment = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+    if (assignment) {
+      lastName = assignment[1];
+      environment[lastName] = assignment[2];
+    } else if (/^-[A-Za-z_][A-Za-z0-9_]*$/.test(line)) {
+      lastName = null;
+    } else if (lastName !== null) {
+      environment[lastName] += `\n${line}`;
+    }
+  }
+  return environment;
+}
+
+/**
  * @description Strict tmux call: throws if tmux exits non-zero (or times out).
  * Used on critical paths (`new-session`, `send-keys` of the agent command
  * line) where silent failure would leave the bot thinking a session

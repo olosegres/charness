@@ -38,6 +38,7 @@ import { t } from '../i18n';
 import { buildClaudeProfileUsageView, buildClaudeProfileUsageViews } from '../utils/claudeProfileUsageViews';
 import { limitsUsageRefreshBudgetMs } from '../utils/usageRefreshBudget';
 import type { AnthropicApiKeyCheck } from '../utils/anthropicApiKeyCheck';
+import type { ClaudeMachineSignIn } from '../utils/claudeSignInEnvironment';
 import { createCommandHarness, type CommandHarness } from './commandModuleHarness';
 
 /** A test sets it to make the stand-in `applyAutoSwitch` word its answer differently (a long one). */
@@ -94,6 +95,8 @@ let apiKeyCheck: AnthropicApiKeyCheck = 'valid';
 /** Whether the stand-in `/limits_autoswitch` list names Claude accounts but not the one that was just signed in. */
 let isMissingFromLimitsList = false;
 const checkedApiKeys: string[] = [];
+/** The setting of the machine the stand-in bot says wins over an account's sign-in, per account id. */
+const machineSignIns = new Map<string, ClaudeMachineSignIn>();
 /** What the stand-in `claude auth status` answers per config dir (`null` key = the default profile). */
 const statusByDir = new Map<string | null, ClaudeAuthStatus | null>();
 
@@ -143,6 +146,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
       },
       syncClaudeProfiles: createClaudeProfileSync({ store: harness.state, getDataDir: () => dataDir, readStatus: async (configDir) => statusByDir.get(configDir) ?? null, log: () => {} }).sync,
       readClaudeAuthStatus: async (configDir) => statusByDir.get(configDir) ?? null,
+      readClaudeMachineSignIn: async (name) => machineSignIns.get(name) ?? null,
       startClaudeProfileLogin: async (key, profile) => {
         startedLogins.push({ key, profile });
       },
@@ -1782,6 +1786,26 @@ describe('claudeAccounts: /accounts over its ports', () => {
     assert.ok(harness.getKeyboardLabels(screen).some((row) => row[0] === '🔑 Claude · Alexandra Example — cor…'), 'a button cuts it with an ellipsis');
 
     for (const name of ['rabota', 'alex-example-home-2', 'ada', 'alexandra-example-corporate-team']) await harness.state.removeClaudeProfileRecord(name);
+  });
+
+  it('an account a setting of the machine signs in instead of says so: under its row, and with the pick in a topic and in General', async () => {
+    const note = "⚠️ This machine sets ANTHROPIC_AUTH_TOKEN: Claude runs on it, not on this account's sign-in.";
+    machineSignIns.set('default', { variable: 'ANTHROPIC_AUTH_TOKEN', place: 'environment' });
+    try {
+      await harness.runCommand('accounts');
+      assert.ok(harness.replies.at(-1)?.text?.includes(`\n    ${note}`), harness.replies.at(-1)?.text);
+      await harness.runCommand('accounts', 'use default');
+      assert.ok(harness.replies.at(-1)?.text?.endsWith(`\n${note}`), harness.replies.at(-1)?.text);
+      isGeneralTopic = true;
+      await harness.runCommand('accounts', 'use default');
+      assert.ok(harness.replies.at(-1)?.text?.endsWith(`\n${note}`), harness.replies.at(-1)?.text);
+      machineSignIns.clear();
+      await harness.runCommand('accounts', 'use default');
+      assert.doesNotMatch(harness.replies.at(-1)?.text ?? '', /ANTHROPIC_AUTH_TOKEN/);
+    } finally {
+      machineSignIns.clear();
+      isGeneralTopic = false;
+    }
   });
 
   it('a credentials file that holds only the login is deleted with it; a missing one is a no-op', () => {

@@ -71,6 +71,28 @@ function formatWorkerEnvironmentLine(report: ClaudeProfilesReport): string | nul
   return `launch with: ${Object.entries(environment).map(([name, value]) => `${name}=${value}`).join(' ')} (beside the account's environment)`;
 }
 
+/** Whether the worker asked for starts on Claude here: a role that launches on OpenCode, or cannot run here (its account comes from a second call), does not. */
+function checkIsClaudeWorker(report: ClaudeProfilesReport): boolean {
+  return report.worker === undefined || (report.worker.cli === 'claude' && report.worker.unavailable === null);
+}
+
+/** Whether a Claude process is launched off this answer: an account is picked for one, and it is not a hand-over (the NEW worker asks again). */
+function checkIsClaudeLaunchAnswer(report: ClaudeProfilesReport): boolean {
+  return report.recommended !== null && report.openCodeModel === undefined && report.resume?.verdict !== 'handOver' && checkIsClaudeWorker(report);
+}
+
+/**
+ * @description What the worker is started without, or this machine's own Claude sign-in would be used instead of the picked account's
+ * (`utils/claudeSignInEnvironment.ts`). `null` when nothing is, for the default profile (it runs as the machine is set up) and when no
+ * Claude process is launched off the answer.
+ */
+export function formatClaudeAccountUnsetLine(report: ClaudeProfilesReport): string | null {
+  const names = report.claudeAccountUnsetEnv ?? [];
+  const configDir = report.profiles.find((profile) => profile.name === report.recommended)?.configDir ?? null;
+  if (names.length === 0 || configDir === null || !checkIsClaudeLaunchAnswer(report)) return null;
+  return `start it without: ${names.join(' ')} (\`env -u <name>\` each: this machine's own Claude sign-in, used instead of the account's)`;
+}
+
 /** The asker's workers against the per-conversation cap; `null` without a cap or an asker. */
 function formatWorkersLine(report: ClaudeProfilesReport): string | null {
   if (report.workersInUse === undefined || report.maxWorkersPerConversation === undefined) return null;
@@ -86,9 +108,9 @@ function formatClaudeResumeLine(report: ClaudeProfilesReport): string | null {
     : `resume: continue the session under ${advice.profile}`;
 }
 
-/** The verdict lines: the first line, the resume line when the call resumes a worker that goes on, the launch environment, the asker's workers. */
+/** The verdict lines: the first line, the resume line when the call resumes a worker that goes on, what the launch leaves out and adds to the environment, the asker's workers. */
 function buildClaudeProfilesVerdictLines(report: ClaudeProfilesReport, currentProfile: string | null): string[] {
-  const lines = [formatClaudeResumeLine(report), formatWorkerEnvironmentLine(report), formatWorkersLine(report)];
+  const lines = [formatClaudeResumeLine(report), formatClaudeAccountUnsetLine(report), formatWorkerEnvironmentLine(report), formatWorkersLine(report)];
   return [buildClaudeProfilesVerdict(report, currentProfile), ...lines.filter((line): line is string => line !== null)];
 }
 
@@ -211,8 +233,7 @@ function formatOpenCodeSection(accounts: readonly OpenCodeWorkerAccount[], nowMs
  * with the environment a launch needs. No email, no empty field, nothing the agent cannot act on — the full report is `verbose`.
  */
 export function formatClaudeProfilesAnswer(report: ClaudeProfilesReport, currentProfile: string | null, nowMs: number): string {
-  // A role that launches on OpenCode, or cannot run here (its account comes from a second call), starts no process on this list.
-  const isClaudeLaunch = report.worker === undefined || (report.worker.cli === 'claude' && report.worker.unavailable === null);
+  const isClaudeLaunch = checkIsClaudeWorker(report);
   const pickedName = isClaudeLaunch ? getNextProcessProfile(report) : null;
   return [
     ...buildClaudeProfilesVerdictLines(report, currentProfile),

@@ -41,6 +41,7 @@ import { buildTmuxSessionName, parseTmuxSessionName } from './tmuxSessionName';
 import { getBotOnlyUnsetArguments } from './agentEnvironment';
 import { shellSingleQuote } from './tmuxExec';
 import { claudeConfigDirVariableName, parseClaudeConfigDirFromCommand } from './claudeProfiles';
+import { listClaudeSignInUnsetNames } from './claudeSignInEnvironment';
 import { dataDirFs } from '../dataDirFs';
 import { getAutoCompactWindowOfSettingsArgument, type LaunchAutoCompactWindow } from './claudeAutoCompactWindow';
 import { claudeSettingsFlag } from './claudeApiKeyHelper';
@@ -170,7 +171,9 @@ export const claudeSessionStateEventsVariableName = 'CLAUDE_CODE_EMIT_SESSION_ST
  * stdin FIFO READ-WRITE on fd 0 — the load-bearing trick: claude itself holds a
  * read end open, so the bot (a plain writer) can die and reconnect freely.
  * `env -u ANTHROPIC_API_KEY` keeps subscription billing (`apiKeySource:"none"`)
- * even if the tmux server environment carries a key, and the bot's own secrets
+ * even if the tmux server environment carries a key; a named account starts without every variable that would
+ * replace its own sign-in (`claudeSignInEnvironment.ts`, read off `inheritedEnvironment`: what the process gets from its tmux
+ * server); and the bot's own secrets
  * (`getBotOnlyUnsetArguments`) never reach claude, whoever started that server. With an `environment`
  * (a tracker conversation, R32) claude gets exactly those variables instead —
  * `env -i`, so nothing of the tmux server's environment reaches it (no API key
@@ -194,6 +197,7 @@ export function buildWrapperScript(
   configDir: string | null = null,
   launchedAtMs: number | null = null,
   conversationMark: string | null = null,
+  inheritedEnvironment: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
   const command = [claudePath, ...args].map(shellSingleQuote).join(' ');
   const configDirAssignment = configDir === null ? [] : [shellSingleQuote(`${claudeConfigDirVariableName}=${configDir}`)];
@@ -201,7 +205,7 @@ export function buildWrapperScript(
   const markAssignment = conversationMark === null ? [] : [shellSingleQuote(`${conversationMarkEnvName}=${conversationMark}`)];
   const ownAssignments = [shellSingleQuote(`${claudeSessionStateEventsVariableName}=1`), ...configDirAssignment, ...launchedAtAssignment, ...markAssignment];
   const envCommand = environment === null
-    ? ['env', '-u', 'ANTHROPIC_API_KEY', ...getBotOnlyUnsetArguments(), ...ownAssignments].join(' ')
+    ? ['env', ...listClaudeSignInUnsetNames(configDir, inheritedEnvironment).flatMap((name) => ['-u', name]), ...getBotOnlyUnsetArguments(), ...ownAssignments].join(' ')
     : ['env', '-i', ...Object.entries(environment).map(([name, value]) => shellSingleQuote(`${name}=${value}`)), ...ownAssignments].join(' ');
   return `#!/bin/sh
 cd ${shellSingleQuote(workDir)} || exit ${wrapperCdFailExitCode}

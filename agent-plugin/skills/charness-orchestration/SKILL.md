@@ -90,7 +90,8 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited (<run-dir>)"; exit 1; }
   profile name recorded at launch), `lastRunEndedAt` (the last write of its log, an ISO instant) and `resumeSessionId` (its session
   id); an OpenCode resume with `model: "<provider>/<model>"` and `resumeSessionId`. Start the worker with the `CLAUDE_CONFIG_DIR=<dir>`
   the answer's first line names (nothing for the default profile; without it the worker drains YOUR account) and the answer's
-  `workerEnvironment` (`CHARNESS_CONVERSATION_ID=…`) on the launch line. Take it without asking: it follows the operator's /limits
+  `workerEnvironment` (`CHARNESS_CONVERSATION_ID=…`) on the launch line. A `start it without: …` line names what to leave out
+  (`env -u <name>` each): this machine's own Claude sign-in, used instead of the account's. Take it without asking: it follows the operator's /limits
   auto-switch list — an API-credit account first, then the fewest places in use when a cap is set, then the soonest weekly reset, so
   what expires first is spent first. Its pick is held for 3 minutes: launch from that answer. Ask again at once only after a role
   the first line says cannot run here or a hand-over; a repeat with nothing changed costs one line. Record the account's id (the word its line

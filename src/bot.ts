@@ -601,6 +601,8 @@ import { sweepExpiredPairings } from './runners/hubPairing';
 import { applyRunnerGroups } from './runners/runnerGroups';
 import { probeRunnersOverview, readRunnersOverview } from './runners/runnersOverview';
 import { createClaudeAccounts, type ClaudeProfileApplyOutcome } from './connectors/telegram/commands/claudeAccounts';
+import { findClaudeMachineSignIn, listClaudeSignInNamesToUnset, type ClaudeMachineSignIn } from './utils/claudeSignInEnvironment';
+import { readAgentLaunchEnvironment } from './utils/tmuxExec';
 import { checkIsSameClaudeConfigDir, claudeAuthStatusProbeTimeoutMs, createClaudeProfileLayout, defaultClaudeProfileName, getClaudeAuthCommandEnvironment, getProcessFailureReason, parseClaudeAuthStatus, readClaudeProfileApiKey, readDefaultClaudeProfileApiKey, readProcessErrorStdout, repairClaudeProfileFolderForLaunch, resolveClaudeProfileDir, resolveClaudeProfilesRoot, resolveHomeClaudeDir, type ClaudeAuthStatus } from './utils/claudeProfiles';
 import { createClaudeProfilesAnswerMemo } from './utils/claudeProfilesAnswer';
 import { checkIsClaudeAccountFull, checkIsClaudeModelClearOfLimit, checkIsClaudeUsageExhausted, fetchClaudeUsage, getClaudeUsageBucket, getClaudeUsagePercentAsOf, readClaudeOAuthToken, type ClaudeLaunchChainScope, type ClaudeLaunchPlaces, type ClaudeProfilesReport, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './utils/claudeUsage';
@@ -8411,14 +8413,15 @@ function readStatusOpenCodeAccount(key: SessionKey, position: OpenCodeMoveTarget
  * the topic's pick while a switch waits; an OpenCode topic's login of the model it runs (the runtime's last model when no label is
  * known), `unknown` with no model at all; `null` for no agent or a terminal.
  */
-function readStatusAccount(key: SessionKey, runtimeModel: string | null, openCodeAccounts: readonly OpenCodeAccount[]): ThreadStatusAccount | null {
+async function readStatusAccount(key: SessionKey, runtimeModel: string | null, openCodeAccounts: readonly OpenCodeAccount[]): Promise<ThreadStatusAccount | null> {
   // `getThreadAdapter` falls back to the Claude backend for a topic with NO agent chosen: gate on the raw name, or a fresh topic
   // would claim an account it never runs on.
   if (!getThreadAdapterNameRaw(key)) return null;
   if (checkIsClaudeProfileBackend(key)) {
     const live = resolveLiveClaudeProfileName(key);
     const picked = state.resolveClaudeProfileName(key);
-    return { kind: 'claude', view: getClaudeProfileUsageView(live), pendingName: picked === live ? null : getClaudeProfileLabel(picked) };
+    const machineSignIn = await readClaudeMachineSignIn(live);
+    return { kind: 'claude', view: getClaudeProfileUsageView(live), machineSignIn, pendingName: picked === live ? null : getClaudeProfileLabel(picked) };
   }
   if (getThreadAdapter(key).name !== openCodeAdapterName) return null;
   const position = getOpenCodePositionOfLabel(key, getThreadAdapter(key).getCurrentModel?.(key)) ?? getOpenCodePositionOfLabel(key, runtimeModel);
@@ -8504,6 +8507,7 @@ async function replyWithConversationStatus(key: SessionKey): Promise<void> {
       persistedModel: agent?.model ?? null,
     });
   }
+  const account = await readStatusAccount(key, runtime?.model ?? null, openCodeAccounts);
   const timezone = getCurrentTimezone();
   const nowMs = Date.now();
   await replyToThread(key, getThreadStatusReport({
@@ -8516,7 +8520,7 @@ async function replyWithConversationStatus(key: SessionKey): Promise<void> {
     effortNextStart: effortView?.nextStartLevel ?? null,
     startedAt,
     runtime,
-    account: readStatusAccount(key, runtime?.model ?? null, openCodeAccounts),
+    account,
     workers: getTopicWorkers(key),
     nowMs,
     view: formatTopicView(state.getDisplayPrefs(key).view),
@@ -11415,6 +11419,12 @@ async function readClaudeAuthStatusUnder(configDir: string | null): Promise<Clau
 }
 
 
+/** The setting of this machine the profile's sessions sign in with instead of its own sign-in (`utils/claudeSignInEnvironment.ts`); `null` when they use that sign-in. */
+async function readClaudeMachineSignIn(profileName: string): Promise<ClaudeMachineSignIn | null> {
+  const environment = await readAgentLaunchEnvironment();
+  return findClaudeMachineSignIn({ configDir: resolveClaudeProfileDir(resolveDataDir(), profileName), homeClaudeDir: resolveHomeClaudeDir(), environment });
+}
+
 /**
  * @description Bring ONE conversation's live Claude session onto the profile it resolves to now. json-stream
  * re-spawns the process with `--resume` when idle and defers to turn end when it works (the adapter owns
@@ -13517,8 +13527,11 @@ async function listClaudeProfilesForAgent(query: ClaudeProfilesQuery): Promise<C
   // Every OpenCode account of every provider: the provider catalog (peeked — never starting the server) adds the providers OpenCode
   // enables without a stored sign-in and each provider's key variables.
   const accountsCatalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
+  // The worker inherits the asking agent's environment, which is the one the bot starts agents in.
+  const agentEnvironment = await readAgentLaunchEnvironment();
   const answer = composeClaudeProfilesAnswer(report, {
     ...askAnswer,
+    claudeAccountUnsetEnv: listClaudeSignInNamesToUnset(agentEnvironment),
     worker: buildWorkerRoleReportForQuery(workerRoles, query.role, report.profiles, openCodeCatalog),
     openCodeAccounts: openCodeWorkerAccounts.getAccounts(accountsCatalog),
   });
@@ -13660,6 +13673,7 @@ const {
   refreshClaudeUsage: (options) => claudeUsageRefresher.refreshAll(options),
   syncClaudeProfiles: (options) => syncClaudeProfilesAndRefusals(options),
   readClaudeAuthStatus: readClaudeAuthStatusUnder,
+  readClaudeMachineSignIn,
   startClaudeProfileLogin: (key, profile) => startClaudeAuthLogin(key, profile),
   applyClaudeProfile: applyClaudePickToThread,
   applyClaudeProfileEverywhere,

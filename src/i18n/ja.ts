@@ -1374,6 +1374,8 @@ export const jaDict: Record<string, string> = {
   'account.apiKeyNoDirectory': '⚠️ API キーは追加済みの API アカウントにだけ保存されます（{name} は該当しません）。/accounts add <name> api で追加してください。',
   'account.pickedApi': '💳 このアカウントはリクエストごとに Claude Console の API クレジットに課金されます。',
   'account.pickedApiGeneral': '💳 このアカウントは Claude Console の API クレジットからリクエストごとに課金されます — 全トピック用のアカウントを使う各トピックで費用が発生します。',
+  'account.machineSignIn.environment': '⚠️ このマシンには {variable} が設定されています。Claude はこのアカウントのサインインではなく、それを使って動作します。',
+  'account.machineSignIn.settings': '⚠️ Claude Code の settings.json に {variable} が設定されています。Claude はこのアカウントのサインインではなく、それを使って動作します。',
   'account.usage': '使い方: /accounts — 選択画面; /accounts add <名前>; /accounts add <名前> api; /accounts add <名前> id:<id> (内部名を自分で指定); /accounts use <名前>; /accounts use <provider>/<model>; /accounts login <名前>; /accounts remove <名前>; /accounts autoswitch on|off。<名前> は /accounts に表示される名前です (大文字小文字は区別しません)。',
   'account.applied.inactive': ' セッションの次回の起動または再開時に適用されます。',
   'account.applied.unchanged': '',

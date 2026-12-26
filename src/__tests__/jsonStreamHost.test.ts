@@ -148,7 +148,9 @@ describe('buildWrapperScript with a Claude account profile', () => {
     assert.equal(readWrapperScriptConfigDirFromText(defaultScript), null);
 
     const profileScript = buildWrapperScript('/opt/bin/claude', ['-p'], '/work', paths, null, "/data/dir/claude-profiles/it's-work");
-    assert.match(profileScript, /^env -u ANTHROPIC_API_KEY -u TELEGRAM_BOT_TOKEN -u OPENCODE_PASSWORD -u CHARNESS_HOT_RELOAD -u TELEGRAMCODE_HOT_RELOAD -u CHARNESS_OPENCODE_PROCESS_FILE -u TELEGRAMCODE_OPENCODE_PROCESS_FILE -u CHARNESS_STT_OWNER_PID -u CHARNESS_STT_OWNER_START_TOKEN -u CHARNESS_HOT_SUPERVISOR_PID 'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1' 'CLAUDE_CONFIG_DIR=\/data\/dir\/claude-profiles\/it'\\''s-work' '\/opt\/bin\/claude' '-p' \\$/m);
+    assert.match(profileScript, /^env (?:-u (?:CLAUDE_CODE|ANTHROPIC)_[A-Z_]+ )+-u TELEGRAM_BOT_TOKEN -u OPENCODE_PASSWORD -u CHARNESS_HOT_RELOAD -u TELEGRAMCODE_HOT_RELOAD -u CHARNESS_OPENCODE_PROCESS_FILE -u TELEGRAMCODE_OPENCODE_PROCESS_FILE -u CHARNESS_STT_OWNER_PID -u CHARNESS_STT_OWNER_START_TOKEN -u CHARNESS_HOT_SUPERVISOR_PID 'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1' 'CLAUDE_CONFIG_DIR=\/data\/dir\/claude-profiles\/it'\\''s-work' '\/opt\/bin\/claude' '-p' \\$/m);
+    // Which names those are, and what they do: `claudeSignInEnvironment.test.ts`.
+    assert.match(profileScript, / -u ANTHROPIC_API_KEY /);
     assert.equal(readWrapperScriptConfigDirFromText(profileScript), "/data/dir/claude-profiles/it's-work");
 
     const trackerScript = buildWrapperScript('/opt/bin/claude', ['-p'], '/work', paths, { HOME: '/home/user' }, '/data/dir/claude-profiles/work');

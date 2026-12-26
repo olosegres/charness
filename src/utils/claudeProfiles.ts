@@ -31,6 +31,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { getChildProcessEnvironment } from './agentEnvironment';
+import { listClaudeSignInUnsetNames } from './claudeSignInEnvironment';
 import { dataDirFs } from '../dataDirFs';
 
 /** The profile that is `~/.claude` itself (no `CLAUDE_CONFIG_DIR`). */
@@ -747,13 +748,14 @@ export const claudeConfigDirVariableName = 'CLAUDE_CONFIG_DIR';
 
 /**
  * @description The environment a `claude auth …` process runs with (a sign-in, an auth-status probe): the bot's own
- * without its secrets and without `ANTHROPIC_API_KEY` (the subscription login, never the metered console path), plus
- * `CLAUDE_CONFIG_DIR` for a profile's directory (`null` = `~/.claude`) — the login must land in THAT directory, and the
- * status probe must read the same one.
+ * without its secrets and without what would sign the account in with something else than its own sign-in
+ * (`claudeSignInEnvironment.ts`: `ANTHROPIC_API_KEY` for every account, a machine's tokens and provider switches for a named one),
+ * plus `CLAUDE_CONFIG_DIR` for a profile's directory (`null` = `~/.claude`) — the login must land in THAT directory, and the
+ * status probe must read the same one: with a machine's token in its environment the CLI calls any folder signed in.
  */
 export function getClaudeAuthCommandEnvironment(configDir: string | null): NodeJS.ProcessEnv {
   const environment = getChildProcessEnvironment();
-  delete environment.ANTHROPIC_API_KEY;
+  for (const name of listClaudeSignInUnsetNames(configDir, environment)) delete environment[name];
   if (configDir !== null) environment[claudeConfigDirVariableName] = configDir;
   return environment;
 }

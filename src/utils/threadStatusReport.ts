@@ -4,7 +4,8 @@ import { getCheckShownName, getCheckStatusElapsedText } from '../scheduler/check
 import type { TopicWorkers } from '../scheduler/workerWatch';
 import { formatPastInstantAt, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './claudeUsage';
 import { formatClaudeProfileUsageLines } from './claudeProfileUsageLines';
-import { checkIsClaudeAccountNeverProbed, formatClaudeAccountDetail } from './accountsScreenPlan';
+import { checkIsClaudeAccountNeverProbed, formatClaudeAccountDetail, formatClaudeMachineSignInLines } from './accountsScreenPlan';
+import type { ClaudeMachineSignIn } from './claudeSignInEnvironment';
 import { formatUnusableMark } from './limitsBoardPlan';
 import { checkIsClaudeUsabilityMendedBySignIn, getClaudeProfileUsability } from './claudeAuthRefusal';
 import { formatTokenCount } from './compactOnIdle';
@@ -16,6 +17,8 @@ export interface ThreadStatusClaudeAccount {
   kind: 'claude';
   /** The profile's usage view — the very one `/limits` and `/accounts` render. */
   view: ClaudeProfileUsageView;
+  /** The machine's setting its sessions sign in with instead of its own sign-in; `null` or absent: they use its sign-in. */
+  machineSignIn?: ClaudeMachineSignIn | null;
   /** The display name of the account the topic is set to while the live process still runs on `view`'s (a deferred switch); `null`: none. */
   pendingName: string | null;
 }
@@ -164,9 +167,9 @@ function getFiguresOrNoneYet(usageLines: string[]): string[] {
 
 /**
  * The Claude account's lines: `👤 Account: <name> — <detail>` (its name alone while its sign-in was never read), its usage lines,
- * a pending switch, and the way out of a problem. One that cannot work says why, as `/limits` does, instead of its figures.
+ * the machine's setting that wins over its sign-in ahead of them, a pending switch, and the way out of a problem. One that cannot work says why, as `/limits` does, instead of its figures.
  */
-function formatClaudeAccountLines({ view, pendingName }: ThreadStatusClaudeAccount, timezone: string, nowMs: number): string[] {
+function formatClaudeAccountLines({ view, machineSignIn, pendingName }: ThreadStatusClaudeAccount, timezone: string, nowMs: number): string[] {
   const name = view.label ?? view.name;
   const pending = pendingName === null ? [] : [t('status.accountPending', { name: pendingName })];
   const usability = getClaudeProfileUsability(view);
@@ -179,7 +182,7 @@ function formatClaudeAccountLines({ view, pendingName }: ThreadStatusClaudeAccou
   // An account billed to API credits has no windows: its lines are what it spent (none before its first counted turn).
   const figures = view.billing === 'api' ? usageLines : getFiguresOrNoneYet(usageLines);
   const isProblem = checkIsLimitMarkHolding(view.limitedUntil, nowMs) || view.creditExhaustedAt !== null;
-  return [head, ...figures, ...pending, ...(isProblem ? [t('status.switchHint')] : [])];
+  return [head, ...formatClaudeMachineSignInLines(machineSignIn), ...figures, ...pending, ...(isProblem ? [t('status.switchHint')] : [])];
 }
 
 /** An OpenCode account's usage lines by how the bot knows its limits; the limit mark with them while it holds. */

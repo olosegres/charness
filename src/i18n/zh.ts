@@ -1374,6 +1374,8 @@ export const zhDict: Record<string, string> = {
   'account.apiKeyNoDirectory': '⚠️ API 密钥只为已添加的 API 账号保存（{name} 不是）。用 /accounts add <name> api 添加一个。',
   'account.pickedApi': '💳 此账号按请求从 Claude Console 的 API 额度中扣费。',
   'account.pickedApiGeneral': '💳 此账号按请求从 Claude Console 的 API 额度计费——每个使用所有话题账号的话题现在都会产生费用。',
+  'account.machineSignIn.environment': '⚠️ 此机器设置了 {variable}：Claude 使用它运行，而不是此账号的登录。',
+  'account.machineSignIn.settings': '⚠️ Claude Code 的 settings.json 设置了 {variable}：Claude 使用它运行，而不是此账号的登录。',
   'account.usage': '用法：/accounts — 选择器；/accounts add <名称>；/accounts add <名称> api；/accounts add <名称> id:<id>（自行指定内部名称）；/accounts use <名称>；/accounts use <provider>/<model>；/accounts login <名称>；/accounts remove <名称>；/accounts autoswitch on|off。<名称> 即 /accounts 中显示的名称（不区分大小写）。',
   'account.applied.inactive': ' 将在会话下次启动或恢复时生效。',
   'account.applied.unchanged': '',
