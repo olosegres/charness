@@ -16,6 +16,9 @@ export const zhDict: Record<string, string> = {
   'thread.no_agent_with_binding':
     '📁 文件夹 «{subdir}» 已绑定。运行 /claude 或 /opencode 开始对话。',
 
+  'command.unknownNotice': '我没有 /{name} 这个命令。所有命令：/help',
+  'command.unbindRetiredNotice': '/unbind 已经没有了。要离开文件夹，请发送 /bind 并点按 «{button}»。',
+
   'bind.usage': '用法：/bind <文件夹>\n示例：/bind overview',
   'bind.current': '📂 当前绑定：{subdir}',
   'bind.current_none': '📂 尚未绑定',

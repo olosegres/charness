@@ -19,6 +19,9 @@ export const ruDict: Record<string, string> = {
   'thread.no_agent_with_binding':
     '📁 Папка «{subdir}» привязана. Запусти /claude или /opencode чтобы начать диалог.',
 
+  'command.unknownNotice': 'Команды /{name} у меня нет. Все команды: /help.',
+  'command.unbindRetiredNotice': 'Команды /unbind больше нет. Чтобы покинуть папку, отправь /bind и нажми «{button}».',
+
   'bind.usage': 'Использование: /bind <папка>\nПример: /bind overview',
   'bind.current': '📂 Сейчас привязано: {subdir}',
   'bind.current_none': '📂 Пока не привязано',

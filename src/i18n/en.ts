@@ -20,6 +20,9 @@ export const enDict: Record<string, string> = {
   'thread.no_agent_with_binding':
     '📁 Folder «{subdir}» is bound. Run /claude or /opencode to start the dialog.',
 
+  'command.unknownNotice': 'I have no command /{name}. All commands: /help.',
+  'command.unbindRetiredNotice': 'There is no /unbind any more. To leave the folder, send /bind and tap «{button}».',
+
   'bind.usage': 'Usage: /bind <subdir>\nExample: /bind overview',
   'bind.current': '📂 Currently bound: {subdir}',
   'bind.current_none': '📂 Not bound yet',

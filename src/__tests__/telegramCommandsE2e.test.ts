@@ -18,6 +18,7 @@
  *     while no agent runs, the default and «as in General» — is `effortDefaultE2e.test.ts`)
  *   → `/connect` `/disconnect`: the refusals that need no OpenCode
  *   → `/quitall`: refused outside General, naming itself as the menu spells it (no hyphen: Telegram cuts `/quit-all` to `/quit`)
+ *   → a command nobody knows: the old `/unbind` and `/where`, and an unknown one while no agent runs, are answered
  *   → `/limits_autoswitch` (+ the `/auto_continue_limits` alias) `/compact` `/compact_on_idle`: the picker and its tap,
  *     and the notices while no agent runs; a rung of a backend the list does not use yet (an account next to an
  *     OpenCode model) is asked about first — ✖️ Cancel keeps the list, ✅ Continue adds it (a stale Continue, a rung of
@@ -714,6 +715,16 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     assert.doesNotMatch(refusal.text, /quit-all/);
     assert.ok(listMenuCommandNames().includes('quitall'), 'the menu lists /quitall');
     assert.ok(!listMenuCommandNames().includes('quit-all'), 'the menu never lists the hyphenated form');
+  });
+
+  // ── a command nobody knows ───────────────────────────────────────────
+
+  it('a command nobody knows is answered: the old /unbind names the button that does it now, and with no agent running an unknown one is named above the hint (TGC-158)', async () => {
+    const unbind = await topic.sendAndAwaitReply('/unbind', 'There is no /unbind any more');
+    assert.ok(unbind.text.includes('/bind') && unbind.text.includes(enDict['bind.leave_button']), unbind.text);
+    await topic.sendAndAwaitReply('/where', 'I have no command /where. All commands: /help.');
+    const unknown = await topic.sendAndAwaitReply('/nosuchcommand', 'I have no command /nosuchcommand. All commands: /help.');
+    assert.ok(unknown.text.includes(projectFolder), `the hint how to start an agent is still there:\n${unknown.text}`);
   });
 
   // ── compaction and the limit-resume switch ───────────────────────────

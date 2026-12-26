@@ -16,6 +16,9 @@ export const jaDict: Record<string, string> = {
   'thread.no_agent_with_binding':
     '📁 フォルダ «{subdir}» がバインドされています。/claude または /opencode を実行してダイアログを開始してください。',
 
+  'command.unknownNotice': '/{name} というコマンドはありません。すべてのコマンド: /help',
+  'command.unbindRetiredNotice': '/unbind はなくなりました。フォルダを離れるには /bind を送信し、«{button}» をタップしてください。',
+
   'bind.usage': '使い方: /bind <フォルダ>\n例: /bind overview',
   'bind.current': '📂 現在のバインド: {subdir}',
   'bind.current_none': '📂 まだバインドされていません',

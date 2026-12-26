@@ -16,6 +16,9 @@ export const kaDict: Record<string, string> = {
   'thread.no_agent_with_binding':
     '📁 საქაღალდე «{subdir}» დაკავშირებულია. გაუშვით /claude ან /opencode დიალოგის დასაწყებად.',
 
+  'command.unknownNotice': 'ბრძანება /{name} არ მაქვს. ყველა ბრძანება: /help.',
+  'command.unbindRetiredNotice': '/unbind აღარ არსებობს. საქაღალდის დასატოვებლად გამოგზავნეთ /bind და შეეხეთ ღილაკს «{button}».',
+
   'bind.usage': 'გამოყენება: /bind <საქაღალდე>\nმაგალითი: /bind overview',
   'bind.current': '📂 მიმდინარე კავშირი: {subdir}',
   'bind.current_none': '📂 ჯერ არ არის დაკავშირებული',

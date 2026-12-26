@@ -16,6 +16,9 @@ export const frDict: Record<string, string> = {
   'thread.no_agent_with_binding':
     '📁 Le dossier «{subdir}» est lié. Lancez /claude ou /opencode pour commencer le dialogue.',
 
+  'command.unknownNotice': 'Je n\'ai pas de commande /{name}. Toutes les commandes : /help.',
+  'command.unbindRetiredNotice': '/unbind n\'existe plus. Pour quitter le dossier, envoyez /bind et touchez « {button} ».',
+
   'bind.usage': 'Utilisation : /bind <dossier>\nExemple : /bind overview',
   'bind.current': '📂 Actuellement lié : {subdir}',
   'bind.current_none': '📂 Pas encore lié',

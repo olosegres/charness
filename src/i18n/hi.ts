@@ -16,6 +16,9 @@ export const hiDict: Record<string, string> = {
   'thread.no_agent_with_binding':
     '📁 फ़ोल्डर «{subdir}» बाउंड है। संवाद शुरू करने के लिए /claude या /opencode चलाएँ।',
 
+  'command.unknownNotice': 'मेरे पास /{name} कमांड नहीं है। सभी कमांड: /help',
+  'command.unbindRetiredNotice': '/unbind अब नहीं है। फ़ोल्डर छोड़ने के लिए /bind भेजें और «{button}» दबाएँ।',
+
   'bind.usage': 'उपयोग: /bind <फ़ोल्डर>\nउदाहरण: /bind overview',
   'bind.current': '📂 वर्तमान बाइंडिंग: {subdir}',
   'bind.current_none': '📂 अभी तक बाउंड नहीं',

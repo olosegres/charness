@@ -16,6 +16,9 @@ export const deDict: Record<string, string> = {
   'thread.no_agent_with_binding':
     '📁 Ordner «{subdir}» ist verknüpft. Starte /claude oder /opencode, um den Dialog zu beginnen.',
 
+  'command.unknownNotice': 'Einen Befehl /{name} habe ich nicht. Alle Befehle: /help.',
+  'command.unbindRetiredNotice': '/unbind gibt es nicht mehr. Um den Ordner zu verlassen, sende /bind und tippe auf «{button}».',
+
   'bind.usage': 'Verwendung: /bind <Ordner>\nBeispiel: /bind overview',
   'bind.current': '📂 Aktuell verknüpft: {subdir}',
   'bind.current_none': '📂 Noch nicht verknüpft',

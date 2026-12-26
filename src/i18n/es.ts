@@ -16,6 +16,9 @@ export const esDict: Record<string, string> = {
   'thread.no_agent_with_binding':
     '📁 La carpeta «{subdir}» está vinculada. Ejecuta /claude o /opencode para iniciar el diálogo.',
 
+  'command.unknownNotice': 'No tengo ningún comando /{name}. Todos los comandos: /help.',
+  'command.unbindRetiredNotice': '/unbind ya no existe. Para salir de la carpeta, envía /bind y pulsa «{button}».',
+
   'bind.usage': 'Uso: /bind <carpeta>\nEjemplo: /bind overview',
   'bind.current': '📂 Vinculado actualmente: {subdir}',
   'bind.current_none': '📂 Sin vincular todavía',

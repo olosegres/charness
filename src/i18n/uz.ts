@@ -16,6 +16,9 @@ export const uzDict: Record<string, string> = {
   'thread.no_agent_with_binding':
     '📁 «{subdir}» papkasi bog‘langan. Dialogni boshlash uchun /claude yoki /opencode ni ishga tushiring.',
 
+  'command.unknownNotice': 'Menda /{name} buyrug‘i yo‘q. Barcha buyruqlar: /help.',
+  'command.unbindRetiredNotice': '/unbind endi yo‘q. Papkani tark etish uchun /bind yuboring va «{button}» tugmasini bosing.',
+
   'bind.usage': 'Foydalanish: /bind <papka>\nMisol: /bind overview',
   'bind.current': '📂 Joriy bog‘lanish: {subdir}',
   'bind.current_none': '📂 Hali bog‘lanmagan',

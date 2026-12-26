@@ -16,6 +16,9 @@ export const ptDict: Record<string, string> = {
   'thread.no_agent_with_binding':
     '📁 A pasta «{subdir}» está vinculada. Inicia /claude ou /opencode para começar o diálogo.',
 
+  'command.unknownNotice': 'Não tenho o comando /{name}. Todos os comandos: /help.',
+  'command.unbindRetiredNotice': 'O /unbind já não existe. Para sair da pasta, envie /bind e toque em «{button}».',
+
   'bind.usage': 'Uso: /bind <pasta>\nExemplo: /bind overview',
   'bind.current': '📂 Vinculado atualmente: {subdir}',
   'bind.current_none': '📂 Ainda não vinculado',

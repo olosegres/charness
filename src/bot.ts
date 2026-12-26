@@ -313,6 +313,7 @@ import { ConversationEndings, type ConversationEnding } from './utils/conversati
 import { renderAgentEmphasisHtml, renderAgentFrame, renderAgentHtml, type AgentFrame } from './connectors/telegram/renderAgentHtml';
 import { getOpenFenceLine, splitMessage, MAX_MESSAGE_LEN } from './connectors/telegram/messageSplit';
 import { buildFoldedMessage } from './connectors/telegram/foldedMessage';
+import { getUnknownCommandNotice } from './connectors/telegram/unknownCommandNotice';
 import { unpinMessagesReportingRetryable } from './connectors/telegram/unpinMessages';
 import { addPendingOutput, addWholeOutput, checkHasPendingOutput, getNewestPendingSeq, getOutputFlushPlan } from './connectors/telegram/outputFlushPlan';
 import { createShownAnswers, type LandedText } from './utils/shownAnswers';
@@ -14829,9 +14830,8 @@ command('clear_messages', async (ctx, key) => {
 // PLUS the retired commands (agent/cancel/unbind/where/stop/stopall/stop-all)
 // and the spelling `quit-all`: their handlers were removed (`quit-all` never
 // worked — Telegram ends a command at the hyphen, so a typed `/quit-all` is
-// routed as `/quit`), but keeping the tokens here makes a stray `/where` (or
-// `/stop`, or an entity-less `/quit-all`) inert instead of typing a meaningless
-// prompt into the agent.
+// routed as `/quit`), but keeping the tokens here has the bot say that it has no
+// `/where` (or `/stop`) instead of typing a meaningless prompt into the agent.
 const botCommands = new Set([
   'start', 'claude', 'opencode', 'oc', 'terminal', 'agent', 'sessions', 'resume', 'cancel', 'model', 'connect',
   'disconnect', 'stop', 'stopall', 'stop-all', 'quit-all', 'status', 'c', 'y', 'n', 'enter', 'up', 'down', 'tab', 'esc', 'escape', 'interrupt', 'output', 'clear_messages',
@@ -14997,7 +14997,14 @@ async function handleSpeakerText(
     await cancelSttInput(key);
     // ... and the `/runners` address step.
     cancelRunnersAddressWait(key);
-    if (botCommands.has(cmd)) return;
+    if (botCommands.has(cmd)) {
+      // No handler took it: a retired name, or one not written as the menu has it. One for another bot of the group is not ours to answer.
+      const unanswered = getTelegramCommand(ctx.message, { username: bot.botInfo?.username });
+      if (unanswered === null || !arrival.claimHandOver()) return;
+      await state.pushMessageId(key, ctx.message.message_id);
+      await replyToThread(key, getUnknownCommandNotice(unanswered.name));
+      return;
+    }
     // `/login` on a json-stream Claude thread (idle or per-turn lifecycle) has no
     // TUI to host the OAuth flow → run it out-of-band (spawn `claude auth login`,
     // relay the URL). On an OpenCode thread it opens the sign-in of the topic's
@@ -15324,13 +15331,16 @@ async function deliverOperatorText(
   // Idle thread — guide the user. Two sub-states:
   //   • Topical without binding → offer the subdir picker (plan §20.6).
   //   • With a folder (General works in the root one) → existing /claude /opencode hint.
+  // A command the bot does not own is the agent's to know, and there is none: say so ahead of the hint.
+  const unknownCommand = getTelegramCommand(ctx.message, { username: bot.botInfo?.username });
+  const lead = unknownCommand === null ? '' : `${getUnknownCommandNotice(unknownCommand.name)}\n\n`;
   const binding = getTopicFolder(key);
   if (!binding) {
-    await replyToThread(key, t('thread.no_binding'), buildFolderPicker(key));
+    await replyToThread(key, `${lead}${t('thread.no_binding')}`, buildFolderPicker(key));
     return;
   }
   if (isJustAutoBound) return;
-  await replyToThread(key, t('thread.no_agent_with_binding', { subdir: getFolderLabel(binding.subdir) }));
+  await replyToThread(key, `${lead}${t('thread.no_agent_with_binding', { subdir: getFolderLabel(binding.subdir) })}`);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

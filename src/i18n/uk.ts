@@ -21,6 +21,9 @@ export const ukDict: Record<string, string> = {
   'thread.no_agent_with_binding':
     '📁 Папка «{subdir}» прив\'язана. Запусти /claude або /opencode, щоб почати діалог.',
 
+  'command.unknownNotice': 'Команди /{name} у мене немає. Усі команди: /help.',
+  'command.unbindRetiredNotice': 'Команди /unbind більше немає. Щоб покинути папку, надішли /bind і натисни «{button}».',
+
   'bind.usage': 'Використання: /bind <папка>\nПриклад: /bind overview',
   'bind.current': '📂 Зараз прив\'язано: {subdir}',
   'bind.current_none': '📂 Ще не прив\'язано',
