@@ -147,6 +147,8 @@ const defaultModelListRetryMs = 1_000;
 /** How long a disconnect waits for the server to drop the provider's models, and how often it looks. */
 const signedOutListWaitMs = 2_000;
 const signedOutListPollMs = 200;
+/** How long a sign-out waits for the calls under way, while those of every topic of the account are held. */
+const defaultSignOutWaitMs = 10_000;
 const maxResyncRetryDelayMs = 60_000;
 /** The topic is told that its prompt does not get through after this long. */
 const defaultPromptDelayNoticeMs = 30_000;
@@ -195,6 +197,8 @@ export interface OpenCodeV2AdapterOptions {
   modelListRetryMs?: number;
   /** How long a prompt may not get through before the topic is told; a test seam. */
   promptDelayNoticeMs?: number;
+  /** How long a sign-out waits for the calls under way before it gives up; a test seam. */
+  signOutWaitMs?: number;
   /** What runs the server; a test seam. */
   createServer?: typeof createOpenCodeV2Server;
   /** How long a call waits for the folder's Charness plugin; a test seam. */
@@ -374,6 +378,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   private readonly resyncRetryDelayMs: number;
   private readonly modelListRetryMs: number;
   private readonly promptDelayNoticeMs: number;
+  private readonly signOutWaitMs: number;
   private readonly promptStore: OpenCodeV2PromptStore;
   private readonly pluginRetry: OpenCodeV2PluginRetry;
   private readonly compactionDeadlineMs: number | undefined;
@@ -392,6 +397,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     this.resyncRetryDelayMs = options.resyncRetryDelayMs ?? defaultResyncRetryDelayMs;
     this.modelListRetryMs = options.modelListRetryMs ?? defaultModelListRetryMs;
     this.promptDelayNoticeMs = options.promptDelayNoticeMs ?? defaultPromptDelayNoticeMs;
+    this.signOutWaitMs = options.signOutWaitMs ?? defaultSignOutWaitMs;
     this.promptStore = new OpenCodeV2PromptStore(resolveDataDir());
     this.pluginRetry = options.pluginRetry ?? defaultOpenCodeV2PluginRetry;
     this.compactionDeadlineMs = options.compactionDeadlineMs;
@@ -580,7 +586,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       });
     }));
     try {
-      await holdCalls();
+      // Nothing is stopped yet: better to give up than to hold up every topic for one whose folder is slow to load.
+      const isLate = new Promise<true>((resolve) => {
+        setTimeout(() => resolve(true), this.signOutWaitMs).unref();
+      });
+      const isSlow = await Promise.race([holdCalls().then(() => false), isLate]);
+      if (isSlow) throw new Error('a call to the server takes too long');
       await stopWork();
       await deleteOpenCodeV2Logins(client, this.getSignInDirectory(), providerId);
       // A topic that came up meanwhile may have been let through on the login.

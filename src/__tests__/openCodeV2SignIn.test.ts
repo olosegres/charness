@@ -781,6 +781,23 @@ describe('the sign-in of an OpenCode 2 account', () => {
       assert.deepEqual([[...fake.activeSessionIds], told], [[], [{ kind: 'transient' }]]);
     });
 
+    test('a topic whose call takes long does not hold up the others: the sign-out fails, the login stays, and all go on', async () => {
+      const { adapter } = await startSignedInConversation({ signOutWaitMs: settleMs });
+      await adapter.startSession(unpickedKey, folder);
+      const release = fake.holdPrompts();
+      const from = fake.requests.length;
+      adapter.sendInput(unpickedKey, 'a slow one');
+      await waitUntil(() => fake.requests.slice(from).some((request) => request.path.endsWith('/prompt')), 'the slow call');
+      const startedAt = Date.now();
+      const result = await Promise.race([adapter.disconnectProvider(key, 'openai'), sleep(settleMs * 6).then(() => 'still waiting')]);
+      release();
+      assert.ok(typeof result === 'object', String(result));
+      assert.deepEqual([result.kind, listSteps(from)], ['failed', []]);
+      assert.ok(Date.now() - startedAt >= settleMs);
+      adapter.sendInput(key, 'after it');
+      await waitUntil(() => fake.inbox.filter((item) => item.resume).length === 2, 'both messages to run');
+    });
+
     test('a conversation that starts again and again is given up on after a while', async () => {
       const restless = addRunning('ses_restless', 'openai/gpt-5.4');
       const restarting = setInterval(() => fake.activeSessionIds.add(restless), 5);

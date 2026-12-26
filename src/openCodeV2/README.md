@@ -130,7 +130,8 @@ Built, on an instance with the activation file:
   `/disconnect` and removing the account delete every login of the provider.
 - `/disconnect` while something runs on that provider's login: the work is stopped first, sub-agents included, also in a
   conversation no topic has awake. Its topics get the sign-in notice, or go on by themselves where a key from elsewhere still pays.
-  What cannot be stopped within 10 s keeps the login: «Failed to remove …», with the reason. The topics whose work was stopped by then go on by themselves all the same.
+  What cannot be stopped within 10 s keeps the login: «Failed to remove …», with the reason; so does a folder of the account that is
+  slow to load for as long. The topics whose work was stopped by then go on by themselves all the same.
 - A message for an account that has nothing to pay with (signed out, never signed in; for the default login, a provider listed in
   `signInFirst` or with no login, key or model) reaches no model and no other model is chosen: the topic gets one pinned
   «📌 «Work» (OpenAI) needs signing in again: /login» per outage, and the message is kept, over bot restarts too, to be read once
