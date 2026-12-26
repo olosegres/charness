@@ -67,8 +67,12 @@ const lastSaveReserveMs = 200;
  */
 export async function waitAndSaveLastSends({ drain, save }: { drain: (maxWaitMs: number) => Promise<ShutdownDrainVerdict>; save: () => Promise<void> }): Promise<ShutdownDrainVerdict> {
   const verdict = await drain(lastSendsWaitMaxMs - lastSaveReserveMs);
-  await save();
-  if (verdict === 'drained') return verdict;
+  if (verdict === 'drained') {
+    await save();
+    return verdict;
+  }
+  // One that fails is made good by the save at the end.
+  await save().catch((e) => console.error('[shutdown] the save ahead of the end of the last sends failed:', e));
   const lateVerdict = await drain(lastSaveReserveMs);
   await save();
   return lateVerdict;
@@ -130,8 +134,7 @@ export interface ShutdownDeps {
   /**
    * Optional: let the messages that began to go out after {@link finalizePendingOutput} land, whether or not anybody was left for
    * {@link tellLostInput}: a voice note that fails late in the stop is on no list any more, so its line is all its sender hears. Runs last
-   * of all that talks to Telegram; when the watchdog fires ahead of it, beside the save it still makes. MUST self-bound
-   * ({@link waitAndSaveLastSends}); the outer
+   * of all that talks to Telegram; when the watchdog fires ahead of it, beside the save it still makes. MUST self-bound; the outer
    * watchdog is the backstop.
    */
   waitForLastSends?: () => Promise<void>;

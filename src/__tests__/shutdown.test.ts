@@ -675,3 +675,13 @@ test('the watchdog fires and one message gets no answer for the whole time that 
     await Promise.all([landedSend, hung]);
   }
 });
+
+test('the save made ahead of the end of that wait fails: the rest of the wait and the save at its end still come', async () => {
+  const events: string[] = [];
+  const saveOutcomes = [() => Promise.reject(new Error('the disk is full')), () => Promise.resolve()];
+  const verdict = await waitAndSaveLastSends({
+    drain: async () => { events.push('wait'); return events.length === 1 ? 'timeout' : 'drained'; },
+    save: () => { events.push('save'); return saveOutcomes.shift()?.() ?? assert.fail('a third save'); },
+  });
+  assert.deepEqual([events, verdict], [['wait', 'save', 'wait', 'save'], 'drained']);
+});

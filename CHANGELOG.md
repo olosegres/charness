@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-**After a stop that ran out of time nobody is asked twice to send a message again.** The bot asks under a message it could not hand over. When Telegram left one such line without an answer until the very end, the bot was gone before it noted which of the others had arrived, and the next start sent them once more. Now that is noted while the bot still waits.
+**After a stop that ran out of time you are almost never asked twice to send a message again.** The bot asks under a message it could not hand over. When Telegram left one such line without an answer until the very end, the bot was gone before it noted which of the others had arrived, and the next start sent them once more. Now that is noted while the bot still waits; only a line that arrives in the last 0.2 seconds of such a stop can still come twice.
 
 **A message of an answer no longer comes a second time when Telegram asks the bot to slow down.** An answer grows inside its message as the agent writes. When Telegram refused that change for a moment, or could not be reached, the bot sent the whole message again, longer, below the first one. Now the new words wait and go into the message where they belong. When the conversation ends at that very moment, they come as a message of their own.
 
