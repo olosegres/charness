@@ -223,14 +223,22 @@ describe('outside the data dir', () => {
     });
   }
 
+  /** One copy of each kind, as the process `pid` leaves them when it is killed. */
+  const leaveCopiesOf = (pid: number): string[] => [
+    `settings.json.${pid}.tmp`, `stt.json.${pid}.tmp`, `.env.tmp-${pid}`, `runners/paired.json.${pid}.tmp`, `runners/link/abc.json.${pid}.tmp`,
+  ].map((name) => leave(path.join(configDirectory, name))).concat(leave(path.join(homeClaudeDirectory, `.credentials.json.${pid}.tmp`)));
+
   it('a copy whose writer still runs stays: another bot of this account saves there too', () => {
-    const copies = (pid: number): string[] => [
-      `settings.json.${pid}.tmp`, `stt.json.${pid}.tmp`, `.env.tmp-${pid}`, `runners/paired.json.${pid}.tmp`, `runners/link/abc.json.${pid}.tmp`,
-    ].map((name) => leave(path.join(configDirectory, name))).concat(leave(path.join(homeClaudeDirectory, `.credentials.json.${pid}.tmp`)));
     const { pid: gonePid } = spawnSync(process.execPath, ['-e', '']);
-    const [written, left] = [copies(process.ppid), copies(gonePid)];
+    const [written, left] = [leaveCopiesOf(process.ppid), leaveCopiesOf(gonePid)];
     clearLeftTempFilesOutsideDataDir(places);
     assert.deepEqual(listMissing([...written, ...left]), left);
+  });
+
+  it('a copy whose writer had the number this process has now is gone: a container gives the bot the same small one at every start', () => {
+    const left = leaveCopiesOf(process.pid);
+    clearLeftTempFilesOutsideDataDir(places);
+    assert.deepEqual(listMissing(left), left);
   });
 
   it('what a person or another program keeps there stays, whatever its name looks like', () => {

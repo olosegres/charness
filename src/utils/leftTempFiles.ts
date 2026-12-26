@@ -97,10 +97,15 @@ export function clearLeftTempFiles(dataDirectory: string): void {
   }
 }
 
+/** Whether another process has this number now. This process's own is a dead writer's: a container and an in-place restart give it again. */
+function checkIsOtherWriterAlive(pid: number): boolean {
+  return pid !== process.pid && checkIsPidAlive(pid);
+}
+
 /** `<file>.<pid>.tmp` of one of `fileNames` (`null`: of any file), whose writer no longer runs. */
 function checkIsLeftCopyOf(fileNames: readonly string[] | null, tempFileName: string, tempFileNameRe = /^(.+)\.(\d+)\.tmp$/): boolean {
   const [, fileName, writerPid] = tempFileNameRe.exec(tempFileName) ?? [];
-  return fileName !== undefined && (fileNames === null || fileNames.includes(fileName)) && !checkIsPidAlive(Number(writerPid));
+  return fileName !== undefined && (fileNames === null || fileNames.includes(fileName)) && !checkIsOtherWriterAlive(Number(writerPid));
 }
 
 /**
