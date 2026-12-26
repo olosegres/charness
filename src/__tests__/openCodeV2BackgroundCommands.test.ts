@@ -16,6 +16,7 @@ import {
   createAdapter,
   fake,
   folder,
+  hold,
   key,
   otherKey,
   quietMs,
@@ -54,6 +55,7 @@ describe('background commands of a conversation the person stops or leaves', () 
     ['/quit', () => adapter.stopSessionAndWait(key)],
     ['/sleep', () => adapter.stopSessionForResume(key)],
     ['/new', () => adapter.startSession(key, folder)],
+    ['/fork', () => adapter.forkSession(key)],
   ] as const) {
     test(`${what} ends the background commands, a sub-agent's too, and the turn a report starts; another topic's run on`, async () => {
       createAdapter();
@@ -71,4 +73,31 @@ describe('background commands of a conversation the person stops or leaves', () 
       assert.equal(fake.activeSessionIds.has(sessionId), false, 'the turn its report started is over');
     });
   }
+
+  test('a switch to Claude: the work it tells the person and the agent was stopped is the work it ends', async () => {
+    createAdapter();
+    const sessionId = await startWork();
+    addJob('job_switch', sessionId);
+    await waitUntil(() => countSubagents() === 1, 'the command runs');
+    assert.deepEqual(adapter.getPendingWork(key)?.backgroundTasks, [{ taskId: 'job_switch', description: 'yarn test' }]);
+    const before = listCancelled().length;
+    adapter.stopSession(key);
+    await waitUntil(() => fake.jobs.length === 0, 'the command ends');
+    await waitUntil(() => !fake.activeSessionIds.has(sessionId), 'the turn its report started is over');
+    assert.deepEqual(listCancelled().slice(before), ['job_switch']);
+  });
+
+  test('a command the turn starts while the conversation is being stopped is ended too', async () => {
+    createAdapter();
+    const sessionId = await startWork();
+    const interruptsBefore = countInterruptCalls(sessionId);
+    const release = hold(fake.holdCalls(/^POST .*\/interrupt$/));
+    const stopped = adapter.stopSessionAndWait(key);
+    await waitUntil(() => countInterruptCalls(sessionId) > interruptsBefore, 'the turn is being interrupted');
+    addJob('job_late', sessionId);
+    release();
+    await stopped;
+    assert.deepEqual(fake.jobs.splice(0), []);
+    assert.equal(fake.activeSessionIds.has(sessionId), false);
+  });
 });

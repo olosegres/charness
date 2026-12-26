@@ -19,7 +19,8 @@ Built, on an instance with the activation file:
 - Esc, `/esc`, `/sleep` and `/quit` stop the sub-agents too. `/c`, and a message sent while the provider is being retried, leave
   them running.
 - A command the agent left running in the background is treated as on Claude: Esc and `/esc` leave it running; `/quit`, `/new`, `/sleep`,
-  another conversation from `/sessions` and a move to Claude end it. The agent reads that it was cancelled if the conversation goes on.
+  `/fork` (the copy goes on, the original is left), another conversation from `/sessions` and a move to Claude end it, also one started
+  while the turn is being stopped. The agent reads that it was cancelled if the conversation goes on.
 - A sub-agent that died with its server: the agent is told once, with the bot's usual lost-work note.
 - The bot's stream drops in the middle of an answer or a thought: no word of it is lost or shown twice, its rest comes in one piece
   when it ends. The bot restarts or is killed there: the same, in the message that has the beginning; words

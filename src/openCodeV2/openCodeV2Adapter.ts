@@ -1101,13 +1101,20 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
    * sees. (A stopped Claude process takes its commands along too.)
    */
   private async stopAllOf(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
+    await this.endCommandsOf(client, session);
+    await this.interruptWithSubagents(client, session);
+    // The turn may have started one until it was interrupted.
+    await this.endCommandsOf(client, session);
+  }
+
+  /** The commands the conversation and its sub-agents left running, and the turns their reports start. Never rejects. */
+  private async endCommandsOf(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
     try {
       const jobs = await client.listJobs(session.sessionId);
       if (jobs.some(checkIsOpenCodeV2Command)) await stopOpenCodeV2Conversations(client, ({ rootId }) => rootId === session.sessionId);
     } catch (error) {
       console.warn('[OpenCode 2] the background commands of a stopped session could not be ended:', error instanceof Error ? error.message : error);
     }
-    await this.interruptWithSubagents(client, session);
   }
 
   /**
