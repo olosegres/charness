@@ -66,6 +66,14 @@ export interface OpenCodeV2Message {
   [key: string]: unknown;
 }
 
+/** An agent of a folder; `model`: the one it runs in a conversation that has none of its own. */
+export interface OpenCodeV2Agent {
+  id: string;
+  mode: 'subagent' | 'primary' | 'all';
+  hidden: boolean;
+  model?: OpenCodeV2ModelRef | null;
+}
+
 export interface OpenCodeV2ModelVariant {
   id: string;
   [key: string]: unknown;
@@ -559,6 +567,11 @@ export class OpenCodeV2Client {
    */
   getDefaultModel(directory: string | undefined): Promise<OpenCodeV2ModelInfo | null> {
     return this.request<OpenCodeV2ModelInfo | null>('GET', '/api/model/default', { locationDirectory: directory });
+  }
+
+  /** @description The agents of a loaded folder, first the one a session without its own runs. */
+  listAgents(directory: string): Promise<OpenCodeV2Agent[]> {
+    return this.request<OpenCodeV2Agent[]>('GET', '/api/agent', { locationDirectory: directory });
   }
 
   /** @description The provider's models that the person's config, of the folder or for all of them, names as the one to run. */

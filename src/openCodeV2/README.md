@@ -147,6 +147,9 @@ Built, on an instance with the activation file:
   «📌 «Work» (OpenAI) needs signing in again: /login» per outage, and the message is kept, over bot restarts too, to be read once
   with the first message after the sign-in. A store that cannot be read and cannot be asked holds nothing back. The same when the topic's
   pick of another provider is gone, so that the account's own model would run: «Model "…" not found», then the sign-in notice.
+  With a provider in `signInFirst` this holds for the first message of a new conversation too, whose model the server would choose:
+  the bot reads what that is, in the server's order (the agent's model, the last one run, the default; `serverModelChoice.ts`),
+  and sets it before the turn.
 - Nor is such an account's conversation compacted: `/compact` (and the agent's own request) ends with the same pinned notice, or, with
   the notice up already, with its sentence as an ordinary line; a compaction the bot starts by itself says nothing and is due again after the sign-in.
 - A named account with no model picked, or whose model is gone, takes the model of its own provider the person's config names, else
@@ -241,6 +244,7 @@ Built, on an instance with the activation file:
 | `stopRunning.ts` | Ends what conversations of a server do, awake or not: sub-agents from the bottom up, the turn, and what a late report starts again. Used by a sign-out and by removing an account. |
 | `subagents.ts` | The sub-agents of one conversation: which run, which report is on its way, which were lost; stopping them. |
 | `modelChoice.ts` | Which model and effort (variant) a session runs; picks are `../utils/openCodePrefs.ts`, shared with OpenCode 1. |
+| `serverModelChoice.ts` | Which model the server will run for a session without one of its own, known before the turn. |
 | `history.ts` | The stored messages → recent turns, the recap of what a topic missed, the last answer's figures, the compaction summary. |
 | `contextTokens.ts` | The context figures, from a step and from the history; the sums are `../utils/openCodeTokens.ts`. |
 | `openCodeV2Server.ts` | One server on one store: binary, environment and life: start, adopt, replace, crash restart, `externalUrl` (checked, never started). Its file header has the paths. |

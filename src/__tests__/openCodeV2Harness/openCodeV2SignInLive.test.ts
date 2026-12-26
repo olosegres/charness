@@ -7,6 +7,7 @@
  * And the sign-in calls of a named account on the bot's own server: the ways, a pasted code refused and accepted, a cancelled
  * attempt, an API key, every login deleted, and a signed-out account whose message, and whose compaction, leave for no model
  * (also with the topic's pick of another provider gone) although a key for its provider lies in the bot's environment and in the project.
+ * The same for the first message on the default login, whose model the server would choose.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -24,7 +25,7 @@ import type { OutboundHints } from '../../platform/outbound';
 import type { SessionKey } from '../../sessionKey';
 import type { AgentApiErrorClass } from '../../types';
 import { createOpenCodeV2Server } from '../../openCodeV2/openCodeV2Server';
-import { getOpenCodeV2Store } from '../../openCodeV2/storePaths';
+import { defaultOpenCodeV2StoreName, getOpenCodeV2Store } from '../../openCodeV2/storePaths';
 import { clearModelPref, saveModelPref } from '../../utils/openCodePrefs';
 import { createOpenCodeProfile, type OpenCodeProfile } from '../../utils/openCodeProfiles';
 import { readOpenCodeLogins } from '../../utils/openCodeStoreCredentials';
@@ -151,6 +152,14 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
     return created;
   }
 
+  /** The adapter of the default login, where the person has the bot sign in to `openai` before it is used. */
+  function createDefaultAdapter(): OpenCodeV2Adapter {
+    const created = new OpenCodeV2Adapter({ env: environment, signInFirst: ['openai'], createServer: (options) => createOpenCodeV2Server({ ...options, env: environment }) });
+    created.on('apiError', (_of: SessionKey, error: AgentApiErrorClass) => failures.push(error));
+    adapters.push(created);
+    return created;
+  }
+
   async function waitFor(check: () => boolean | Promise<boolean>, label: string): Promise<void> {
     const deadline = Date.now() + turnTimeoutMs;
     while (!(await check())) {
@@ -197,7 +206,7 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
       await created.stopSessionAndWait(accountKey);
       await created.stopProfileServer();
     }
-    for (const storeName of ['work', 'outside']) {
+    for (const storeName of ['work', 'outside', defaultOpenCodeV2StoreName]) {
       await killUntilGone(() => listProcessesWithEnvironmentEntry(`XDG_DATA_HOME=${getOpenCodeV2Store(getTestDataDir(), storeName).data}`), 5_000);
     }
     await model?.close();
@@ -336,6 +345,59 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
       clearModelPref(accountKey);
       await onOutside.stopSessionAndWait(accountKey);
       await onOutside.disconnectProvider(accountKey, 'openai');
+    }
+  });
+
+  for (const { chooser, config, expectedModel } of [
+    { chooser: 'the config\'s default', config: { model: 'openai/gpt-6.2-sol' }, expectedModel: 'gpt-6.2-sol' },
+    { chooser: 'the agent\'s own', config: { model: 'scripted/scripted-model', agents: { build: { model: 'openai/gpt-6.2-sol' } } }, expectedModel: 'gpt-6.2-sol' },
+  ]) {
+    test(`the default login, its provider to be signed in first: the very first message of a topic with nothing picked is not paid by the project's key (${chooser})`, async () => {
+      const folder = fs.mkdtempSync(path.join(root, 'default-login-'));
+      const projectConfig = JSON.parse(fs.readFileSync(path.join(project, 'opencode.json'), 'utf8'));
+      fs.writeFileSync(path.join(folder, 'opencode.json'), JSON.stringify({ ...projectConfig, ...config }));
+      const onDefault = createDefaultAdapter();
+      const from = model.requests.length;
+      const listPaid = () => model.requests.slice(from).filter((request) => request.kind === 'primary').map((request) => [request.headers.authorization, request.body.model]);
+      respond = ({ kind }) => (kind === 'primary' ? { kind: 'text', text: 'answered' } : undefined);
+      try {
+        await onDefault.startSession(accountKey, folder);
+        failures.length = 0;
+        onDefault.sendInput(accountKey, 'the very first message');
+        await waitFor(() => failures.length > 0 || listPaid().length > 0, 'the message to be dealt with');
+        await sleep(quietMs);
+        assert.deepEqual(model.requests.slice(from).map((request) => [request.kind, request.headers.authorization]), [], 'nothing is asked');
+        assert.deepEqual(failures, [{ kind: 'auth', signedOutProvider: 'openai' }]);
+
+        assert.deepEqual(await onDefault.connectProvider(accountKey, 'openai', 'sk-made-up-key-of-the-account'), { kind: 'connected' });
+        onDefault.sendInput(accountKey, 'after the sign-in');
+        await waitFor(() => listPaid().length > 0 && !onDefault.checkIsBusy(accountKey), 'the answer');
+        assert.deepEqual(listPaid(), [['Bearer sk-made-up-key-of-the-account', expectedModel]]);
+        const input = JSON.stringify(model.requests.filter((request) => request.kind === 'primary').at(-1)?.body.input);
+        for (const text of ['the very first message', 'after the sign-in']) assert.ok(input.includes(text), text);
+      } finally {
+        respond = undefined;
+        await onDefault.stopSessionAndWait(accountKey);
+        await onDefault.disconnectProvider(accountKey, 'openai');
+      }
+    });
+  }
+
+  test('the default login, its provider to be signed in first: a topic whose model is another provider\'s runs with no sign-in', async () => {
+    const folder = fs.mkdtempSync(path.join(root, 'default-login-'));
+    fs.writeFileSync(path.join(folder, 'opencode.json'), JSON.stringify({ model: 'scripted/scripted-model' }));
+    const onDefault = createDefaultAdapter();
+    const from = model.requests.length;
+    respond = ({ kind }) => (kind === 'primary' ? { kind: 'text', text: 'answered' } : undefined);
+    try {
+      await onDefault.startSession(accountKey, folder);
+      failures.length = 0;
+      onDefault.sendInput(accountKey, 'no sign-in needed');
+      await waitFor(() => failures.length > 0 || (model.requests.slice(from).some((request) => request.kind === 'primary') && !onDefault.checkIsBusy(accountKey)), 'the message to be dealt with');
+      assert.deepEqual([failures, model.requests.slice(from).filter((request) => request.kind === 'primary').map((request) => request.body.model)], [[], ['scripted-model']]);
+    } finally {
+      respond = undefined;
+      await onDefault.stopSessionAndWait(accountKey);
     }
   });
 

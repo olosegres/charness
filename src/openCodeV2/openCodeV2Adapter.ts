@@ -108,6 +108,7 @@ import { OpenCodeV2PromptDelays } from './promptDelays';
 import { OpenCodeV2PromptStore } from './promptStore';
 import { checkHasOpenCodeStepAfter, getOpenCodePromptAction, type OpenCodePromptAction, type OpenCodePromptRecord, type OpenCodePromptView } from './promptTracking';
 import { getOpenCodeServerCheckLine } from './serverCheck';
+import { findOpenCodeV2ServerChoice } from './serverModelChoice';
 import { OpenCodeV2SessionInputs, type OpenCodeV2SessionInput } from './sessionInputs';
 import { stopOpenCodeV2Conversations } from './stopRunning';
 import { OpenCodeV2BackgroundJobs } from './backgroundJobs';
@@ -1375,10 +1376,30 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   }
 
   /**
+   * Would the server choose the model of the conversation's next turn while a provider is to be signed in first? On the default login
+   * that provider's key in a project's config would then pay, so the bot has to know the model ahead of the turn.
+   */
+  private checkIsServerChoiceAsked(session: OpenCodeV2Session): boolean {
+    return !this.profile && this.withheldProviders.length > 0 && session.isActive && session.model === null;
+  }
+
+  /** Give the conversation the model the server would choose for it, as its first step does anyway ({@link keepServerModel}). */
+  private async takeServerChoice(client: OpenCodeV2Client, session: OpenCodeV2Session, isFolderLoaded: boolean): Promise<void> {
+    if (!isFolderLoaded) await this.waitForLoadedFolder(client, session);
+    const models = await this.listEnabledChatModels(session.workDir);
+    const chosen = await findOpenCodeV2ServerChoice(client, session.sessionId, session.workDir, models);
+    // Picked, or stopped, meanwhile.
+    if (!chosen || !this.checkIsServerChoiceAsked(session)) return;
+    session.model = buildOpenCodeV2ModelRef(chosen, loadSavedEffort(session.key));
+    await this.prepareModel(client, session, true);
+  }
+
+  /**
    * The last look ahead of a turn of a named account, which must not start on a model the server chooses: `null` once the conversation
-   * has one of the account's. Else, with the folder loaded, its provider offers none, and that is for a sign-in to mend. Throws while it cannot be told.
+   * has one of the account's. On the default login the model the server would choose is made known here. Else, with the folder loaded, its provider offers none, and that is for a sign-in to mend. Throws while it cannot be told.
    */
   private async findProviderWithNoModel(client: OpenCodeV2Client, session: OpenCodeV2Session, isFolderLoaded: boolean): Promise<string | null> {
+    if (this.checkIsServerChoiceAsked(session)) await this.takeServerChoice(client, session, isFolderLoaded);
     const checkIsReady = () => !session.isActive || this.checkIsModelOfAccount(session.key, session.model);
     if (!this.profile || checkIsReady()) return null;
     if (!isFolderLoaded) {
@@ -1451,7 +1472,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   /** Whether what the turn needs of the folder is not there yet, as while the server loads it: the topic's model, or its effort. */
   private checkIsFolderAwaited(client: OpenCodeV2Client, session: OpenCodeV2Session): boolean {
-    return session.isModelOpen || (session.model === null && this.getSessionFlags(client, session).stamp !== session.sentFlagsStamp);
+    return session.isModelOpen || this.checkIsServerChoiceAsked(session) || (session.model === null && this.getSessionFlags(client, session).stamp !== session.sentFlagsStamp);
   }
 
   /** Whether an earlier post of the input got through, so that the server answers another one at once. */
