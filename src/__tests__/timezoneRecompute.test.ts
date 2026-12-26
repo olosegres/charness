@@ -254,6 +254,9 @@ describe('the schedules when the zone changes', () => {
       { cronExpr: '0 */2 * * *', timezone: 'Etc/GMT+5', bootMs: Date.UTC(2026, 8, 14, 10, 30, 0), nextRunAt: Date.UTC(2026, 8, 14, 11, 0, 0) }, // 05:30 there → 06:00
       { cronExpr: '0 * * * *', timezone: 'Asia/Kolkata', bootMs: Date.UTC(2026, 8, 14, 11, 10, 0), nextRunAt: Date.UTC(2026, 8, 14, 11, 30, 0) }, // 16:40 there → 17:00
       { cronExpr: '0 9,18 * * *', timezone: 'Asia/Dubai', bootMs: Date.UTC(2026, 8, 14, 8, 0, 0), nextRunAt: Date.UTC(2026, 8, 14, 14, 0, 0) }, // 12:00 there → 18:00
+      // The run stored on the old clock is one of the job's on this one too, but not the next: 12:00 and 18:00 there.
+      { cronExpr: '0 9-17 * * 1-5', timezone: 'Europe/Moscow', bootMs: Date.UTC(2026, 8, 14, 5, 0, 0), nextRunAt: Date.UTC(2026, 8, 14, 6, 0, 0) }, // 8:00 there → 9:00
+      { cronExpr: '0 9,18 * * *', timezone: 'Asia/Tokyo', bootMs: Date.UTC(2026, 8, 13, 23, 0, 0), nextRunAt: Date.UTC(2026, 8, 14, 0, 0, 0) }, // 8:00 there → 9:00
     ];
     for (const { cronExpr, timezone, bootMs, nextRunAt } of cases) {
       applyProcessTimezone('UTC');
@@ -261,7 +264,10 @@ describe('the schedules when the zone changes', () => {
       assert.ok(created.ok);
       applyProcessTimezone(timezone);
       await moveFutureRunsToCurrentClock(store, bootMs);
-      assert.equal(store.getSchedules()[created.record.id].nextRunAt, nextRunAt, `${cronExpr} in ${timezone}`);
+      const moved = store.getSchedules()[created.record.id];
+      assert.equal(moved.nextRunAt, nextRunAt, `${cronExpr} in ${timezone}`);
+      await moveFutureRunsToCurrentClock(store, bootMs + 1000);
+      assert.equal(store.getSchedules()[created.record.id], moved, `${cronExpr} in ${timezone}: the next boot writes nothing`);
       await store.removeSchedule(created.record.id);
     }
   });

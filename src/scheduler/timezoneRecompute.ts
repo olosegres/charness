@@ -111,24 +111,30 @@ function getSameWallTimeMs(utcMs: number): number {
   return new Date(utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate(), utc.getUTCHours(), utc.getUTCMinutes(), utc.getUTCSeconds()).getTime();
 }
 
+/** The run still to come of a job that runs at most once a day, on this process's clock; one of the job's runs on it already is left alone. */
+function getMovedDailyRunAt({ spec, isPaused }: ScheduleRecord, storedRunAtMs: number, nowMs: number): number | null {
+  const checkIsRunOfJob = (runAtMs: number): boolean => getNextRunAt(spec, runAtMs - 1) === runAtMs;
+  if (checkIsRunOfJob(storedRunAtMs)) return storedRunAtMs;
+  const sameWallTimeMs = getSameWallTimeMs(storedRunAtMs);
+  const isKept = checkIsRunOfJob(sameWallTimeMs) && (sameWallTimeMs > nowMs || isPaused !== true);
+  return isKept ? sameWallTimeMs : getNextRunAt(spec, nowMs);
+}
+
 /**
  * @description At a boot whose clock is not the one its `TZ` gave an older version (`checkIsLaunchClockCorrected`: that one ran on UTC),
  * before the engine arms the jobs: the run still to come of a job that runs at most once a day keeps its day and hour, on the clock the bot
  * runs on now. When that hour is past already, it is stored as it is: a run that was missed, which the boot replay makes up once; a paused
- * job goes to its next one, and so does a job that runs several times a day: its next run from now is never far.
+ * job goes to its next one, and so does a job that runs several times a day, always: its next run from now is never far, and the stored one
+ * may be a later run of it on this clock.
  *
- * It happens at every such boot, so a run that is one of the job's on this clock (moved before, a one-shot) is left alone; so is one
- * already due, which the boot replay makes up.
+ * It happens at every such boot, so a daily run that is one of the job's on this clock (moved before, a one-shot) is left alone, and nothing
+ * is written when the run stays the same; one already due is left alone too, the boot replay makes it up.
  */
 export async function moveFutureRunsToCurrentClock(store: Pick<StateStore, 'getSchedules' | 'upsertSchedule'>, nowMs: number): Promise<void> {
   for (const record of Object.values(store.getSchedules())) {
     if (record.nextRunAt === null || record.nextRunAt <= nowMs) continue;
-    const checkIsRunOfJob = (runAtMs: number): boolean => getNextRunAt(record.spec, runAtMs - 1) === runAtMs;
-    if (checkIsRunOfJob(record.nextRunAt)) continue;
-    const sameWallTimeMs = getSameWallTimeMs(record.nextRunAt);
-    const isKept = checkIsAtMostDaily(record.spec) && checkIsRunOfJob(sameWallTimeMs) && (sameWallTimeMs > nowMs || record.isPaused !== true);
-    const nextRunAt = isKept ? sameWallTimeMs : getNextRunAt(record.spec, nowMs);
-    if (nextRunAt === null) continue;
+    const nextRunAt = checkIsAtMostDaily(record.spec) ? getMovedDailyRunAt(record, record.nextRunAt, nowMs) : getNextRunAt(record.spec, nowMs);
+    if (nextRunAt === null || nextRunAt === record.nextRunAt) continue;
     await store.upsertSchedule({ ...record, nextRunAt, updatedAt: new Date(nowMs).toISOString() });
   }
 }
