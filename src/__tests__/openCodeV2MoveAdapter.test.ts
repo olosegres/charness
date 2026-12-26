@@ -298,11 +298,12 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
       const before = fake.requests.length;
       startBot();
       connected.length = 0;
-      await assert.rejects(getAdapter('second').resumeSession(key, folder, sessionId, { isBotRestart: true }), (error: unknown) =>
+      await assert.rejects(getAdapter('second').resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true }), (error: unknown) =>
         error instanceof AgentBackendUnavailableError && !(error instanceof AgentBackendNoticeError));
       assert.deepEqual([connected, fake.requests.length - before], [[], 0]);
       assert.deepEqual([[...getStore('work').activeSessionIds], getLiveStores(sessionId)], [[sessionId], ['work']]);
-      await getAdapter('second').resumeSession(key, folder, sessionId);
+      // The first resume since the restart: what the agent wrote while the bot was away is told first.
+      await getAdapter('second').resumeSession(key, folder, sessionId, { isBotRestart: true });
       assert.deepEqual(getLiveStores(sessionId), ['second'], 'its next message brings it');
       getStore('work').activeSessionIds.clear();
     });
@@ -310,7 +311,7 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
     test('takes a conversation up where it is', async () => {
       const sessionId = await startOn('work');
       startBot();
-      await getAdapter('work').resumeSession(key, folder, sessionId, { isBotRestart: true });
+      await getAdapter('work').resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true });
       assert.equal(getAdapter('work').checkIsActive(key), true);
     });
 
@@ -322,7 +323,7 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
       const release = fake.holdCalls(/^POST \/api\/experimental\/session\/import$/);
       const taken = getAdapter('second').resumeSession(otherKey, folder, sessionId);
       await waitUntil(() => fake.requests.some((request) => request.path === '/api/experimental/session/import'), 'the move is under way');
-      const cameBack = getAdapter('work').resumeSession(key, folder, sessionId, { isBotRestart: true }).then(() => null, (error: unknown) => error);
+      const cameBack = getAdapter('work').resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true }).then(() => null, (error: unknown) => error);
       await sleep(quietMs);
       release();
       await taken;
@@ -339,9 +340,9 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
       session.archived = 2_000;
       startBot();
       const release = fake.failCalls(/^PATCH \/api\/session\//, 500);
-      await assert.rejects(getAdapter('work').resumeSession(key, folder, sessionId, { isBotRestart: true }), checkIsUnavailable);
+      await assert.rejects(getAdapter('work').resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true }), checkIsUnavailable);
       release();
-      await getAdapter('work').resumeSession(key, folder, sessionId, { isBotRestart: true });
+      await getAdapter('work').resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true });
       assert.deepEqual([getLiveStores(sessionId), getAdapter('work').checkIsActive(key)], [['work'], true]);
     });
   });

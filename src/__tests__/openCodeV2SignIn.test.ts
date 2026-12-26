@@ -257,7 +257,7 @@ describe('the sign-in of an OpenCode 2 account', () => {
     await new OpenCodeV2Client({ baseUrl: fake.url, password }).prompt(sessionId, { id: 'msg_posted', text, clearance: null });
     new OpenCodeV2PromptStore(getTestDataDir()).save(key, { records: [{ sessionId, messageId: 'msg_posted', text, isParked: false, isNote: false, isFromPerson: true }], runningChildren: [] });
     const { adapter, told } = createWatchedAdapter();
-    await adapter.resumeSession(key, folder, sessionId, { isBotRestart: true });
+    await adapter.resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true });
     await waitUntil(() => told.length > 0, 'the sign-in to be told');
     await checkIsReadOnceAfterSignIn(adapter, told);
   });
@@ -272,7 +272,7 @@ describe('the sign-in of an OpenCode 2 account', () => {
     new OpenCodeV2PromptStore(getTestDataDir()).save(key, { records: [{ sessionId, messageId: 'msg_found', text, isParked: false, isNote: false, isFromPerson: true }], runningChildren: [] });
     fake.setReloading([{ providerID: 'opencode', id: 'free' }]);
     const { adapter, told } = createWatchedAdapter();
-    const resumed = adapter.resumeSession(key, folder, sessionId, { isBotRestart: true }).then(() => 'back');
+    const resumed = adapter.resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true }).then(() => 'back');
     // The next message arrives while the conversation is still being taken up.
     await waitUntil(() => adapter.checkIsActive(key), 'the topic to have its conversation');
     adapter.sendInput(key, 'sent meanwhile');
@@ -374,7 +374,7 @@ describe('the sign-in of an OpenCode 2 account', () => {
     const ends: unknown[] = [];
     adapter.on('compactionRecovered', (_key, result: Promise<unknown>) => void result.then((end) => ends.push(end)));
     fake.signIns.removeLogins('', 'openai');
-    await adapter.resumeSession(key, folder, sessionId, { isBotRestart: true });
+    await adapter.resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true });
     await waitUntil(() => ends.length === 1 && fake.inbox.length === 0, 'the compaction to be given up');
     assert.deepEqual(ends, [{ ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' }]);
     assert.equal(getCompactCalls().length, 1);

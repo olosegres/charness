@@ -83,7 +83,7 @@ describe('an answer cut by a restart of the bot on the real OpenCode 2 binary', 
       const away = adapter;
       if (isEndedMeanwhile) await waitUntil(() => !away.checkIsBusy(key), 'the turn ends');
       adapter = createAdapter();
-      await adapter.resumeSession(key, folder, sessionId, { isBotRestart: true });
+      await adapter.resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true });
       await waitUntil(() => shown?.length === text.length && !adapter.checkIsBusy(key), 'the rest');
       assert.equal(told + outputs.map((output) => output.text).join(''), earlierText + text);
       assert.equal(outputs[0].meta.textShownBefore, told.slice(earlierText.length));

@@ -144,7 +144,8 @@ Built, on an instance with the activation file:
   provider the pinned notice names.
 - Two topics on one conversation: it goes to the account of the one that wakes, and the other finds it there. A turn of the other is
   stopped for it; when the move fails after that, the other takes its work up again by itself.
-- A turn runs on over a bot restart and the topic's account is another one by now: nothing moves until the next message.
+- A turn runs on over a bot restart and the topic's account is another one by now: nothing moves until the next message, which brings
+  the conversation with what was written meanwhile (`isAtBotStart` leaves it where it is, `isBotRestart` alone only tells what was missed).
 - With an external server a named account is refused with one line: that server has one store.
 - `/connect`, `/disconnect` and an account's «sign in» work on the account's own store: the ChatGPT ways (browser, the legacy
   Codex browser, device code) and an API key, in the words used on OpenCode 1; other providers' ways by the server's own names.

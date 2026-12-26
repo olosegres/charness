@@ -19952,7 +19952,7 @@ async function reattachExistingSessions(
       // `session.idle`) starts moving it once the reconnected session settles, so a
       // post-resume read could miss a genuine recap (S1-wiring).
       const preAdoptWatermark = state.getAgent(key)?.seenWatermark ?? null;
-      await opencodeAdapter.resumeSession(key, workDir, sessionId, { isBotRestart: true });
+      await opencodeAdapter.resumeSession(key, workDir, sessionId, { isBotRestart: true, isAtBotStart: true });
       openCodeTopicsToReopen.delete(keyToString(key));
       reopened += 1;
       // Fire-and-forget: the body (an OpenCode HTTP GET) must not serialize the

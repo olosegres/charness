@@ -228,8 +228,13 @@ export interface ResumeSessionOptions {
    * that never took a turn and its id is started silently.
    */
   isConversationRecorded?: boolean;
-  /** The bot restarted and takes the conversation up where it was: what the agent wrote meanwhile is told first (OpenCode). */
+  /** The first resume since the bot restarted, at its start or at a later message: what the agent wrote meanwhile is told first (OpenCode). */
   isBotRestart?: boolean;
+  /**
+   * The bot is starting and nobody waits for the conversation: it is taken up where it is or not at all (OpenCode 2, where a topic's
+   * account may be another one by now; its next message brings it).
+   */
+  isAtBotStart?: boolean;
 }
 
 /**

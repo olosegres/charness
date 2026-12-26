@@ -735,14 +735,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     await this.lifecycle.run(conversation, async () => {
       this.assertIsNotBeingRemoved(key);
       // Ahead of anything else: a bot start starts no server for a conversation it leaves where it is.
-      if (options?.isBotRestart) await this.locateHere(sessionId);
+      if (options?.isAtBotStart) await this.locateHere(sessionId);
       await this.stopSessionInner(key);
       const { client } = await this.connect();
       this.startingCount += 1;
       let session: OpenCodeV2Session;
       let recovered: Promise<OpenCodeV2CompactionOutcome> | null = null;
       const register = async (): Promise<OpenCodeV2Session> => {
-        if (options?.isBotRestart) await this.openConversationHere(client, sessionId);
+        if (options?.isAtBotStart) await this.openConversationHere(client, sessionId);
         else await this.bringConversation(key, sessionId, options?.isWithRecentContext === true);
         const info = await this.readSavedSession(client, sessionId);
         this.promptStore.handOverKeptReports(key, sessionId);
@@ -784,7 +784,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       }
       console.log(`[OpenCode 2] resumed session ${sessionId} for ${conversation} in ${workDir}`);
       // What runs, what waits and what is asked, as after a dropped stream.
-      await this.resyncAtTakeUp(session, options?.isBotRestart === true);
+      await this.resyncAtTakeUp(session, options?.isAtBotStart === true);
       await this.readLatestAnswer(session);
       // «started» is where the bot reads what was lost.
       session.subagents.takeUnannouncedLoss();

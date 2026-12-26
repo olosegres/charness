@@ -40,7 +40,7 @@ async function restart(length: number, options: { ordinal?: number; prepare?: (s
   createAdapter();
   const { shown, passedOver } = createShown({ sessionId, messageId: 'msg_a1', partId: (options.ordinal ?? 0).toString(), length });
   adapter.setShownAnswers(shown);
-  await adapter.resumeSession(key, folder, sessionId, { isBotRestart: true });
+  await adapter.resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true });
   return { sessionId, passedOver };
 }
 
