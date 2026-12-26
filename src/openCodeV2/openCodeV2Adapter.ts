@@ -586,7 +586,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       if (isSignedIn !== true) return { kind: 'failed', reason: null, isSignedOut: isSignedIn === false };
       if (this.server.checkIsRunning()) await this.connect();
       const former = readLinkedClaudeAccount(profile.dataHome);
-      if (former === claudeAccount && this.server.getClaudeAccount() === claudeAccount) return await this.connectClaudeCode();
+      // Work may run: other settings of the server wait for its end, as at any other time.
+      if (former === claudeAccount && this.server.getClaudeAccount() === claudeAccount) return await this.connectClaudeCode(() => this.connect());
       const isIdle = await this.server.checkIsIdle();
       if (!isIdle) return { kind: 'waiting' };
       return await this.withCallsHeld(async () => {
@@ -594,7 +595,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
         if (!isStillIdle) return { kind: 'waiting' };
         if (!this.checkIsAccountKept(profile)) return { kind: 'failed', reason: null };
         writeLinkedClaudeAccount(profile.dataHome, claudeAccount);
-        const result = await this.connectClaudeCode();
+        const result = await this.connectClaudeCode(() => this.server.startOnCurrentSettings());
         if (result.kind !== 'connected') await this.putClaudeAccountBack(profile, former);
         return result;
       });
@@ -609,10 +610,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     return !this.isBeingRemoved && rereadOpenCodeProfile(profile) !== undefined;
   }
 
-  /** The server on the account's Claude account, and Claude Code's models listed by it. Never rejects. */
-  private async connectClaudeCode(): Promise<ClaudeAccountConnectResult> {
+  /** The server `connect` brings on the account's Claude account, and Claude Code's models listed by it. Never rejects. */
+  private async connectClaudeCode(connect: () => Promise<OpenCodeV2Connection>): Promise<ClaudeAccountConnectResult> {
     try {
-      const { client } = await this.server.startOnCurrentSettings();
+      const { client } = await connect();
       const problem = await connectOpenCodeV2ClaudeAgent(client, this.getSignInDirectory(), this.profile?.label ?? claudeAgentProviderId);
       if (problem === null) return { kind: 'connected' };
       console.warn('[OpenCode 2] Claude Code could not be connected:', problem || 'it listed no models');

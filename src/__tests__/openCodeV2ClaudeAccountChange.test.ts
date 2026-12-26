@@ -43,7 +43,7 @@ describe('the Claude account of an OpenCode account is changed', () => {
   let profile: OpenCodeProfile;
   let adapter: OpenCodeV2Adapter;
   /** The account's server: what it was started on, each start in its turn, and whether work runs in it. */
-  const server = { account: null as string | null, starts: [] as Array<string | null>, isIdle: true, beforeStart: async () => {} };
+  const server = { account: null as string | null, starts: [] as Array<string | null>, isIdle: true, areSettingsCurrent: true, beforeStart: async () => {} };
   const adapters: OpenCodeV2Adapter[] = [];
   const told: Array<{ thread: string | null | undefined; change: ClaudeAccountChange }> = [];
 
@@ -63,7 +63,7 @@ describe('the Claude account of an OpenCode account is changed', () => {
     // The folder every sign-in call names, which a real server makes at its start.
     fs.mkdirSync(path.join(getOpenCodeV2Store(getTestDataDir(), 'agent').config, 'opencode'), { recursive: true });
     writeLinkedClaudeAccount(profile.dataHome, 'first');
-    Object.assign(server, { account: 'first', starts: [], isIdle: true, beforeStart: async () => {} });
+    Object.assign(server, { account: 'first', starts: [], isIdle: true, areSettingsCurrent: true, beforeStart: async () => {} });
     told.length = 0;
     adapter = createAdapter();
   });
@@ -88,7 +88,7 @@ describe('the Claude account of an OpenCode account is changed', () => {
         ensure: async () => connection,
         startOnCurrentSettings: async () => {
           const chosen = readLinkedClaudeAccount(profile.dataHome);
-          if (chosen !== server.account) {
+          if (chosen !== server.account || !server.areSettingsCurrent) {
             await server.beforeStart();
             server.starts.push(chosen);
             server.account = chosen;
@@ -125,6 +125,13 @@ describe('the Claude account of an OpenCode account is changed', () => {
     assert.equal(logins.length, 1);
     assert.notEqual(logins[0].id, first.id, 'OpenCode asks Claude Code who is signed in only at a new login');
     assert.deepEqual(server.starts, ['second'], 'one that is on it already is not started again');
+  });
+
+  test('the one it is on is picked again while a topic works, the settings of its server being others by now: the work is not cut off', async () => {
+    Object.assign(server, { isIdle: false, areSettingsCurrent: false });
+    assert.deepEqual(await adapter.connectClaudeAccount(key, 'first'), { kind: 'connected' });
+    assert.deepEqual([getState(), server.starts], [['first', 'first', null], []]);
+    assert.equal(fake.signIns.listLogins('').length, 1, 'it is signed in anew all the same');
   });
 
   test('a picked one that is signed out, or gone, changes nothing: Claude Code is asked before anything is touched', async () => {
