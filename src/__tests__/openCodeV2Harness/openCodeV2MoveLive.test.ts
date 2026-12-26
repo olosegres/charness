@@ -431,7 +431,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
       adapter.sendInput(key, text);
       // The title of the conversation may be asked of the same model.
       await waitUntil(() => chatModel.requests.slice(from).some((body) => body.includes(text)) && !adapter.checkIsWorking(key), `the turn of «${text}» ends on ${storeName}`);
-      const body = chatModel.requests.slice(from).findLast((request) => request.includes(text));
+      const body = chatModel.requests.slice(from).filter((request) => request.includes(text)).at(-1);
       assert.ok(body);
       return body;
     };
