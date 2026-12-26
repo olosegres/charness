@@ -912,11 +912,13 @@ export const esDict: Record<string, string> = {
   'voice.retrying': '⚠️ Error al transcribir el mensaje de voz ({error}). Reintento en {seconds} s…',
   'voice.transcribing': '🎙 Transcribiendo el mensaje de voz…',
   'voice.transcribed': '🎤 {text}',
+  'voice.lostByStop': '⚠️ El bot se detuvo antes de que tu mensaje de voz llegara al agente. Envíalo de nuevo.',
 
   'file.too_big':
     '📎 El archivo supera el límite de Bot API ({cap} MB) — no puedo descargarlo. Envía un archivo más pequeño.',
   'file.download_failed': '📎 Error al descargar el archivo. Inténtalo de nuevo.',
   'file.albumLostByStop': '⚠️ El bot se detuvo antes de que tu álbum llegara al agente. Envíalo de nuevo.',
+  'file.lostByStop': '⚠️ El bot se detuvo antes de que tu archivo llegara al agente. Envíalo de nuevo.',
   'file.downloadFailedWithReasonNotice': '📎 Error al descargar el archivo. {reason}',
   'file.localBotApiFileMissingReason': 'El servidor local de Telegram Bot API guarda este archivo en su propio disco, y el bot no lo ve allí. Haz visible para el bot la carpeta de trabajo del servidor en la misma ruta, o inicia el servidor sin --local.',
   'file.localBotApiFileNoAccessReason': 'El servidor local de Telegram Bot API guarda este archivo en su propio disco, y el bot no tiene permiso para leerlo. Da al usuario del bot permiso de lectura sobre la carpeta de trabajo del servidor.',

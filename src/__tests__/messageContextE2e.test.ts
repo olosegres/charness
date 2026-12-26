@@ -31,9 +31,10 @@
  *     reply carries the quote with `from: group member "…", not allowed to talk to you; untrusted text`; a reply to a CO-ADMIN's
  *     message still reads `from: user`
  *   → a plain text and a plain voice note: no block of either kind
- *   → the bot stops while a document, then a voice note, is still downloading: Telegram does not send them again, so the topic is told to
- *     send it again, or the bot takes it up after its restart — it never vanishes without a word (an album in that moment:
- *     `openCodeV2LimitHeldMessageE2e.test.ts`; that an update waits for them: `selfUpdateCheckoutE2e.test.ts`).
+ *   → the bot stops while a document, then a voice note, then two voice notes and a document at once are still on their way: Telegram does
+ *     not send them again, so the person is told under each of them, once, to send it again, and the agent never gets it (an album in
+ *     that moment: `openCodeV2LimitHeldMessageE2e.test.ts`; that an update waits for them: `selfUpdateCheckoutE2e.test.ts`; the list
+ *     itself: `arrivingInputs.test.ts`).
  *
  * What the unit tests cover instead: the block and the mark themselves (`replyQuote.test.ts`, `forwardedMark.test.ts`),
  * reading them off each kind of Telegram message (`telegramInbound.test.ts`), the fold rule (`messageContext.test.ts`), and
@@ -49,6 +50,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
+import { enDict } from '../i18n/en';
 import { FakeSpeechEngine } from './telegramE2e/fakeSpeechEngine';
 import { FakeTelegram, type FakeForwardOrigin, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
@@ -95,15 +97,13 @@ const forwardedDocumentCaption = 'the disk alert, as a file';
 const forwardedPhotoCaption = 'the dashboard at the moment of the alert';
 const plainPhotoCaption = 'my own screenshot';
 const cutDocumentCaption = 'the report the stop cuts off';
-/** What the bot tells the person whose message a stop swallowed, whatever its exact words: that they have to send it again. */
-const sendAgainRe = /send .*again/i;
 const voiceDurationSeconds = 2;
 
 const replyTimeoutMs = 20 * 1000;
 
 /** What the fake speech engine «recognises», in the order the flow sends its voice notes. */
 const spokenTranscripts = ['Please explain that', 'And what about this one', 'Treat this as an example', 'Just a plain spoken line'];
-/** What it recognises in the voice note a stop of the bot cuts off, once the bot has taken it up again after the restart. */
+/** What it would recognise in the voice note a stop of the bot cuts off, were the bot to take it up again. */
 const cutVoiceTranscript = 'The words the stop cuts off';
 
 /** When the forwarded messages were ORIGINALLY sent (unix seconds): a fixed, past instant. */
@@ -486,30 +486,48 @@ describe('message context end to end: built charness, fake Bot API, fake speech 
     assert.equal(speechEngine.requests.length, spokenTranscripts.length, 'exactly the voice notes of the flow went through the speech engine');
   });
 
-  const cutMessages = [
-    { kind: 'a document', send: () => fakeTelegram.pushOperatorFile(topicThreadId, 'document', cutDocumentFileId, { fileName: 'report.txt', caption: cutDocumentCaption }), agentWords: cutDocumentCaption },
-    { kind: 'a voice note', send: () => fakeTelegram.pushOperatorVoice(topicThreadId, cutVoiceFileId, voiceDurationSeconds), agentWords: cutVoiceTranscript },
+  const cutDocument = {
+    send: () => fakeTelegram.pushOperatorFile(topicThreadId, 'document', cutDocumentFileId, { fileName: 'report.txt', caption: cutDocumentCaption }),
+    notice: enDict['file.lostByStop'],
+    agentWords: cutDocumentCaption,
+  };
+  const cutVoiceNote = {
+    send: () => fakeTelegram.pushOperatorVoice(topicThreadId, cutVoiceFileId, voiceDurationSeconds),
+    notice: enDict['voice.lostByStop'],
+    agentWords: cutVoiceTranscript,
+  };
+  const cutCases = [
+    { kind: 'a document', messages: [cutDocument] },
+    { kind: 'a voice note', messages: [cutVoiceNote] },
+    { kind: 'two voice notes and a document', messages: [cutVoiceNote, cutVoiceNote, cutDocument] },
   ];
-  for (const { kind, send, agentWords } of cutMessages) {
-    it(`the bot stops while ${kind} is still downloading: the topic is told to send it again, or the agent gets it after the restart`, async () => {
+  for (const { kind, messages } of cutCases) {
+    it(`the bot stops while ${kind} did not reach the agent yet: the person is told once, under each message, to send it again, and the agent does not get it after the restart`, async () => {
+      // A topic's voice notes are downloaded one after another, beside its files.
+      const downloadCount = new Set(messages).size;
       const releaseDownloads = fakeTelegram.holdFileDownloads();
-      let sentMessageId: number;
+      const expectedNotices: Array<{ text: string; replyToMessageId: number }> = [];
       try {
-        sentMessageId = send();
-        await getCharness().waitFor(`the download of ${kind} to begin`, replyTimeoutMs, () => fakeTelegram.getHeldFileDownloadCount() === 1);
+        for (const { send, notice } of messages) expectedNotices.push({ text: notice, replyToMessageId: send() });
+        await getCharness().waitFor(`the download of ${kind} to begin`, replyTimeoutMs, () => fakeTelegram.getHeldFileDownloadCount() === downloadCount);
         await getCharness().stop();
       } finally {
         releaseDownloads();
       }
-      charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+      const firstSentId = Math.min(...expectedNotices.map((notice) => notice.replyToMessageId));
+      const listNotices = () => topic.listMessages()
+        .filter((message) => message.message_id > firstSentId && message.from?.id === botUser.id && messages.some(({ notice }) => notice === message.text))
+        .map((message) => ({ text: message.text, replyToMessageId: message.replyToMessageId }))
+        .sort((left, right) => (left.replyToMessageId ?? 0) - (right.replyToMessageId ?? 0));
+      assert.deepEqual(listNotices(), expectedNotices);
 
       // The restarted bot is at work: it hands the next text over. What was cut off has had its chance to come first.
+      charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
       const nextText = `go on after ${kind}`;
       fakeTelegram.pushOperatorMessage(topicThreadId, nextText);
       await waitForAgentPrompt(nextText);
-      const checkIsToldToSendAgain = (): boolean => topic.listMessages().some((message) => message.message_id > sentMessageId && message.from?.id === botUser.id && sendAgainRe.test(message.text));
-      const checkHasAgentGotIt = (): boolean => readAgentPrompts().some((prompt) => prompt.text.includes(agentWords));
-      await getCharness().waitFor(`${kind} the stop cut off: a word in the topic to send it again, or the agent reading it`, replyTimeoutMs, () => checkIsToldToSendAgain() || checkHasAgentGotIt());
+      assert.deepEqual(readAgentPrompts().filter((prompt) => messages.some(({ agentWords }) => prompt.text.includes(agentWords))), []);
+      assert.deepEqual(listNotices(), expectedNotices, 'told once');
     });
   }
 });

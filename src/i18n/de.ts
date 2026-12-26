@@ -912,11 +912,13 @@ export const deDict: Record<string, string> = {
   'voice.retrying': '⚠️ Sprachnachricht konnte nicht transkribiert werden ({error}). Neuer Versuch in {seconds} s…',
   'voice.transcribing': '🎙 Sprachnachricht wird transkribiert…',
   'voice.transcribed': '🎤 {text}',
+  'voice.lostByStop': '⚠️ Der Bot wurde beendet, bevor deine Sprachnachricht den Agenten erreicht hat. Sende sie noch einmal.',
 
   'file.too_big':
     '📎 Datei überschreitet das Bot-API-Limit ({cap} MB) — ich kann sie nicht herunterladen. Sende eine kleinere Datei.',
   'file.download_failed': '📎 Datei konnte nicht heruntergeladen werden. Bitte versuche es erneut.',
   'file.albumLostByStop': '⚠️ Der Bot wurde beendet, bevor dein Album den Agenten erreicht hat. Sende es noch einmal.',
+  'file.lostByStop': '⚠️ Der Bot wurde beendet, bevor deine Datei den Agenten erreicht hat. Sende sie noch einmal.',
   'file.downloadFailedWithReasonNotice': '📎 Datei konnte nicht heruntergeladen werden. {reason}',
   'file.localBotApiFileMissingReason': 'Der lokale Telegram-Bot-API-Server speichert diese Datei auf seiner eigenen Festplatte, und der Bot sieht sie dort nicht. Mach den Arbeitsordner des Servers für den Bot unter demselben Pfad sichtbar oder starte den Server ohne --local.',
   'file.localBotApiFileNoAccessReason': 'Der lokale Telegram-Bot-API-Server speichert diese Datei auf seiner eigenen Festplatte, und der Bot darf sie nicht lesen. Gib dem Benutzer des Bots Leserechte für den Arbeitsordner des Servers.',

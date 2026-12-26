@@ -76,7 +76,7 @@ test('a late answer cancels an armed usage-limit wait first, like typed text —
 test('a VOICE reply to a set-aside question is a late answer: its transcript goes through the same function as a typed reply, before the other voice routes', () => {
   const handler = getSourceSlice("bot.on(message('voice'), async (ctx) => {", "/**\n * @description Background worker for a single voice note");
   assert.match(handler, /reply:\s*VoiceReply\s*=\s*\{[^}]*role:\s*speaker\.role[^}]*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\)[^}]*\}/, 'the genuine reply target and the role ride to the job');
-  assert.match(handler, /processVoiceJob\([^;]*progressNote,\s*reply,/);
+  assert.match(handler, /processVoiceJob\([^;]*progressNote,\s*arrival,\s*reply,/);
   const job = getFunctionBody('processVoiceJob');
   const routeAt = job.indexOf('answerSetAsideQuestionByReply(reply.from, key, { message_id: reply.messageId, text: transcript, replyToMessageId: reply.replyToMessageId');
   assert.notEqual(routeAt, -1);

@@ -912,11 +912,13 @@ export const ptDict: Record<string, string> = {
   'voice.retrying': '⚠️ Falha ao transcrever a mensagem de voz ({error}). Nova tentativa em {seconds} s…',
   'voice.transcribing': '🎙 Transcrevendo a mensagem de voz…',
   'voice.transcribed': '🎤 {text}',
+  'voice.lostByStop': '⚠️ O bot parou antes de a tua mensagem de voz chegar ao agente. Envia-a de novo.',
 
   'file.too_big':
     '📎 O ficheiro excede o limite da Bot API ({cap} MB) — não o consigo descarregar. Envia um ficheiro mais pequeno.',
   'file.download_failed': '📎 Falha ao descarregar o ficheiro. Tenta novamente.',
   'file.albumLostByStop': '⚠️ O bot parou antes de o teu álbum chegar ao agente. Envia-o de novo.',
+  'file.lostByStop': '⚠️ O bot parou antes de o teu ficheiro chegar ao agente. Envia-o de novo.',
   'file.downloadFailedWithReasonNotice': '📎 Falha ao descarregar o ficheiro. {reason}',
   'file.localBotApiFileMissingReason': 'O servidor local da Telegram Bot API guarda este ficheiro no seu próprio disco, e o bot não o vê lá. Torna a pasta de trabalho do servidor visível para o bot no mesmo caminho, ou inicia o servidor sem --local.',
   'file.localBotApiFileNoAccessReason': 'O servidor local da Telegram Bot API guarda este ficheiro no seu próprio disco, e o bot não tem permissão para o ler. Dá ao utilizador do bot permissão de leitura na pasta de trabalho do servidor.',

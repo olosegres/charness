@@ -156,7 +156,7 @@ describe('the idle verdict', () => {
       hasBufferedStartupPrompt: false,
       isSignInRunning: false,
       isWizardOpen: false,
-      isAlbumArriving: false,
+      isInputArriving: false,
       lastHumanMessageAt: now - quietPeriodMs,
       now,
       quietMs: quietPeriodMs,
@@ -176,19 +176,20 @@ describe('the idle verdict', () => {
     assert.deepEqual(getIdleVerdict(idleInput({ hasBufferedStartupPrompt: true })), { isIdle: false, reason: 'startupBuffer' });
     assert.deepEqual(getIdleVerdict(idleInput({ isSignInRunning: true })), { isIdle: false, reason: 'signIn' });
     assert.deepEqual(getIdleVerdict(idleInput({ isWizardOpen: true })), { isIdle: false, reason: 'wizard' });
-    assert.deepEqual(getIdleVerdict(idleInput({ isAlbumArriving: true })), { isIdle: false, reason: 'albumArriving' });
+    assert.deepEqual(getIdleVerdict(idleInput({ isInputArriving: true })), { isIdle: false, reason: 'inputArriving' });
     assert.deepEqual(getIdleVerdict(idleInput({ lastHumanMessageAt: now - quietPeriodMs + 1 })), { isIdle: false, reason: 'recentMessage' });
   });
 
-  test('the bot counts every album still coming in: its files are only in memory', () => {
-    // What a stop in that moment tells the person: openCodeV2LimitHeldMessageE2e.test.ts › "the bot stops while an album is still downloading".
-    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isAlbumArriving: albumCollector\.size > 0,/);
+  test('the bot counts every album, file and voice note still coming in: they are only in memory', () => {
+    // That an update really waits for a file and a voice note: selfUpdateCheckoutE2e.test.ts › "«Update now» while a voice note, then a document…".
+    // What a stop in that moment tells the person: openCodeV2LimitHeldMessageE2e.test.ts (an album), messageContextE2e.test.ts (the other two).
+    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isInputArriving: albumCollector\.size > 0 \|\| arrivingInputs\.size > 0,/);
   });
 
-  test('«Update now» skips the quiet rule only: it still waits for work, sign-ins and an album whose files are on their way', () => {
+  test('«Update now» skips the quiet rule only: it still waits for work, sign-ins and an album, a file or a voice note on its way', () => {
     assert.deepEqual(getIdleVerdict(idleInput({ lastHumanMessageAt: now - 1, isUserRequested: true })), { isIdle: true });
     assert.deepEqual(getIdleVerdict(idleInput({ isAnyAgentWorking: true, isUserRequested: true })), { isIdle: false, reason: 'working' });
     assert.deepEqual(getIdleVerdict(idleInput({ isSignInRunning: true, isUserRequested: true })), { isIdle: false, reason: 'signIn' });
-    assert.deepEqual(getIdleVerdict(idleInput({ isAlbumArriving: true, isUserRequested: true })), { isIdle: false, reason: 'albumArriving' });
+    assert.deepEqual(getIdleVerdict(idleInput({ isInputArriving: true, isUserRequested: true })), { isIdle: false, reason: 'inputArriving' });
   });
 });

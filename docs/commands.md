@@ -1532,6 +1532,9 @@ shows a silent «🎙 Transcribing the voice message…» note, so the voice not
 wait passes 3 seconds (a warm engine shows nothing), and is deleted the moment the 🎤 transcript (or the failure notice)
 arrives. A restart of the bot removes a note it left behind, too.
 
+An automatic update waits until the voice note has reached the agent. If the bot is stopped or restarted before that, it
+says so under the voice note: send it again.
+
 ### The agent's questions
 
 When the agent asks a question (Claude Code's `AskUserQuestion`, OpenCode's question tool) the bot posts it with one button per option and
@@ -1590,6 +1593,9 @@ the agent:
   automatic update waits for it. If the bot is stopped or restarted before the
   album is complete, the topic says that it did not reach the agent: send it
   again.
+- The same goes for a file sent alone: an automatic update waits for it, and if
+  the bot is stopped or restarted before the file has reached the agent, it says
+  so under the file: send it again.
 - Limits and cleanup: 20 MB per file (Telegram Bot API cap); forwarding a
   bare `/clear` purges the topic's intake dir (the agent's context is gone,
   so the files are useless); files older than 30 days are swept daily.

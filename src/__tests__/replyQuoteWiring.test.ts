@@ -150,7 +150,7 @@ test('every route folds the block with the one rule', () => {
 });
 
 test('a single file sent as a reply carries the quote into its announcement', () => {
-  const body = getFunctionBody('handleIncomingFile');
+  const body = getFunctionBody('handleSingleFile');
   assert.match(body, /const\s+messageContext\s*=\s*await\s+getMessageContext\(\s*key\s*,\s*ctx\.message\s*\)/);
   assert.match(body, /deliverPromptByState\(\s*key\s*,\s*promptText\s*,\s*\{[^}]*\}\s*,\s*undefined\s*,\s*messageContext\s*\)/);
 });
@@ -177,7 +177,7 @@ test('the request ledger keeps the prompt WITH its message context, at every ent
   assert.match(getFunctionBody('deliverPersonPromptInRequest'), /openTopicRequest\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*messageContext\s*,/, 'which opens the request with the context');
   assert.match(active, /return\s+deliverPromptByState\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*sentAtMs\s*,\s*messageContext\s*,\s*options\.isTapped\s*\)/, 'that deliverActivePrompt ends in');
   // A file, an album and `/schedule` open theirs in that one helper too, with the context they carry.
-  assert.match(getFunctionBody('handleIncomingFile'), /deliverPromptByState\([^;]*,\s*messageContext\s*\)/);
+  assert.match(getFunctionBody('handleSingleFile'), /deliverPromptByState\([^;]*,\s*messageContext\s*\)/);
   const flush = getSourceSlice('const albumCollector = ', 'function buildAlbumGroupKey(');
   assert.match(flush, /deliverPromptByState\([^;]*,\s*messageContext\s*\)/);
 });

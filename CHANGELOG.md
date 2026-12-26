@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**A file or a voice note you sent just before the bot stopped is no longer lost without a word.** When the bot was stopped or restarted while it was still downloading the file or turning your voice into text, the agent never got it and nothing told you so. Now the bot says under that very message that it did not reach the agent and asks you to send it again, as it already did for an album, and an automatic update waits until the message is through.
+
 **The bot answers right after a start, even when Telegram does not take its command menu yet.** After a few restarts in a row Telegram may refuse the list of commands for many minutes, and the bot heard nothing until it was accepted: your messages waited. Now the bot listens at once and hands the list over when Telegram takes it, also in the other languages, which were not tried a second time before.
 
 **A code block no longer falls apart when it is shown in several messages.** When the bot restarted, Telegram asked it to slow down or you wrote something while the agent was in the middle of a block, the rest of the code came as plain text with loose backticks, and the words after it could turn into code instead. In a private chat the same happened to a block longer than one message. Now the block goes on as a block in the next message, on Claude and on OpenCode, and one that is still being written looks like a block from its first line.

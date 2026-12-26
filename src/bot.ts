@@ -457,6 +457,7 @@ import {
 import type { TelegramFileMeta, AlbumItem } from './connectors/telegram/fileIntake';
 import { createAlbumIntakeGate } from './utils/albumIntakeGate';
 import { createMediaGroupCollector } from './utils/mediaGroupCollector';
+import { createArrivingInputs, type ArrivingInputKind, type ArrivingInputTicket } from './utils/arrivingInputs';
 import { createRepliedImageFetcher } from './connectors/telegram/repliedImageFetch';
 import { sessionTitleSnippetMaxLength } from './openCodeSessionTitle';
 import {
@@ -15147,14 +15148,18 @@ bot.on(message('voice'), async (ctx) => {
   // clock runs from the voice's arrival, so a voice waiting in line behind an earlier one gets its note too; the job finishes it
   // the moment its text arrives, and the `finally` is the backstop for a job that never ran or ended some other way.
   const progressNote = startVoiceProgressNote(key);
+  const arrival = arrivingInputs.add({ key, kind: 'voice', messageId: ctx.message.message_id });
   // What the job needs to treat the transcript as a LATE ANSWER when the voice note is a reply to a set-aside question's message.
   const reply: VoiceReply = { from: ctx.from, role: speaker.role, messageId: ctx.message.message_id, replyToMessageId: getTelegramReplyTargetId(ctx.message) };
   void getVoiceTranscriptionQueue(key)
-    .run(() => processVoiceJob(key, fileId, durationSeconds, getTopicRequesterId(ctx.from), warmedEndpoint, progressNote, reply, sentAtMs, pendingMessageContext))
+    .run(() => processVoiceJob(key, fileId, durationSeconds, getTopicRequesterId(ctx.from), warmedEndpoint, progressNote, arrival, reply, sentAtMs, pendingMessageContext))
     .catch((err) => {
       console.error('[Bot] Voice job error (already handled):', err);
     })
-    .finally(() => progressNote.finish());
+    .finally(() => {
+      arrival.settle();
+      return progressNote.finish();
+    });
 });
 
 /** The facts of a voice note a transcript may be a late answer by: who sent it, in which role, as which message, and what it replies to. */
@@ -15182,7 +15187,8 @@ interface VoiceReply {
  * (the job reuses that one ask — see `warmUpFirstEngine`), and `progressNote`, the
  * «transcribing…» note armed on arrival, which the job finishes as soon as the
  * text is here or the voice failed — BEFORE the echo or the failure notice, never
- * at the end of the job (delivering the prompt may take long). `reply` says who sent the voice note and what it replies to: a voice reply
+ * at the end of the job (delivering the prompt may take long). `arrival` says when a stop of the bot has told the person to send the voice
+ * note again: it is not handed over any more. `reply` says who sent the voice note and what it replies to: a voice reply
  * to a question the bot set aside is that question's late answer, its transcript the answer (like a typed reply).
  */
 async function processVoiceJob(
@@ -15192,6 +15198,7 @@ async function processVoiceJob(
   requesterId: string,
   warmedEndpoint: WarmedEndpoint | null,
   progressNote: VoiceProgressNote,
+  arrival: ArrivingInputTicket,
   reply: VoiceReply,
   sentAtMs?: number,
   pendingMessageContext?: Promise<MessageContext | undefined>,
@@ -15246,6 +15253,7 @@ async function processVoiceJob(
     // Text or failure — either way the wait is over. The note is gone BEFORE the echo or the failure notice goes out (the finish is
     // bounded, so a stalled delete holds the answer back for a moment at most; what it cut short ends in the background).
     await progressNote.finish();
+    if (arrival.checkIsLost()) return;
 
     if (!result.ok) {
       await replyToThread(key, `${t('voice.failed')} (${result.error})`);
@@ -15291,6 +15299,8 @@ async function processVoiceJob(
       return;
     }
 
+    // The wake may have outlasted the bot's stop.
+    if (arrival.checkIsLost()) return;
     // Same choke point as text: a voice transcript while a question is pending
     // CANCELS it (a transcript is free-form prose, never a bare digit) and is
     // delivered as a fresh prompt — closing the gap where voice queued behind a
@@ -15570,25 +15580,32 @@ const albumCollector = createMediaGroupCollector<AlbumItem>({
   },
 });
 
-/** The most a stop waits for the lines of {@link tellAlbumsLostByStop}: Telegram may be out of reach. */
-const albumLostNoticeMaxMs = 1500;
+/** The files that came alone and the voice notes on their way to the agent: an update waits for them, a stop tells they are lost. */
+const arrivingInputs = createArrivingInputs<SessionKey>();
+
+/** The most a stop waits for the lines of {@link tellInputsLostByStop}: Telegram may be out of reach. */
+const inputLostNoticeMaxMs = 1500;
+
+/** What the person is told of an input a stop cuts off. */
+const lostByStopTextKeys = { file: 'file.lostByStop', voice: 'voice.lostByStop' } as const satisfies Record<ArrivingInputKind, string>;
 
 /**
- * @description The bot stops while albums are still downloading, or in the pause that ends one: their files are in memory only and Telegram
- * sends them once, so each topic is told to send its album again (TGC-113). The part that is there is not handed over: the agent would
- * start on an album in pieces.
+ * @description The bot stops while albums, files or voice notes are still on their way to the agent: they are in memory only and Telegram
+ * hands them over once, so the person is told to send them again (TGC-113, TGC-121), a file or a voice note under the message itself. The
+ * part of an album that is there is not handed over: the agent would start on an album in pieces.
  */
-async function tellAlbumsLostByStop(): Promise<void> {
-  const lostKeys = albumCollector.close();
-  if (lostKeys.length === 0) return;
-  console.log(`[shutdown] ${lostKeys.length} album(s) still coming in are lost; telling their topics`);
-  const notices = lostKeys.map((groupKey) => {
-    const { key } = parseAlbumGroupKey(groupKey);
-    return withThreadLocale(key, () => replyToThread(key, t('file.albumLostByStop')));
-  });
+async function tellInputsLostByStop(): Promise<void> {
+  const tellLost = (key: SessionKey, textKey: 'file.albumLostByStop' | (typeof lostByStopTextKeys)[ArrivingInputKind], replyToMessageId?: number): Promise<number | null> =>
+    withThreadLocale(key, () => replyToThread(key, t(textKey), {}, { replyToMessageId }));
+  const notices = [
+    ...albumCollector.close().map((groupKey) => tellLost(parseAlbumGroupKey(groupKey).key, 'file.albumLostByStop')),
+    ...arrivingInputs.close().map(({ key, kind, messageId }) => tellLost(key, lostByStopTextKeys[kind], messageId)),
+  ];
+  if (notices.length === 0) return;
+  console.log(`[shutdown] ${notices.length} album(s), file(s) or voice note(s) still coming in are lost; telling their topics`);
   // The state was saved already: once more for the ids of these lines, which `/clear_messages` deletes by.
   const telling = Promise.allSettled(notices).then(() => state.flush());
-  await Promise.race([telling, new Promise<void>((resolve) => { setTimeout(resolve, albumLostNoticeMaxMs).unref(); })]);
+  await Promise.race([telling, new Promise<void>((resolve) => { setTimeout(resolve, inputLostNoticeMaxMs).unref(); })]);
 }
 
 /** The gate's answer per album ({@link checkFileIntakeGatePassed}), given by its first item. */
@@ -15685,6 +15702,23 @@ async function handleIncomingFile(
     return;
   }
 
+  // On its way from here, before a sleeping agent is woken for it: a stop of the bot meanwhile tells the person (TGC-121).
+  const arrival = arrivingInputs.add({ key, kind: 'file', messageId: ctx.message.message_id });
+  try {
+    await handleSingleFile(ctx, key, meta, isFromTalker, arrival);
+  } finally {
+    arrival.settle();
+  }
+}
+
+/** @description Hand one file that came alone over to the agent: the gate, the download, the prompt. `arrival`: see {@link arrivingInputs}. */
+async function handleSingleFile(
+  ctx: NarrowedContext<Context, Update.MessageUpdate>,
+  key: SessionKey,
+  meta: TelegramFileMeta,
+  isFromTalker: boolean,
+  arrival: ArrivingInputTicket,
+): Promise<void> {
   const gatePassed = await checkFileIntakeGatePassed(key, (text, extra) =>
     replyToThread(key, text, extra),
     isFromTalker,
@@ -15702,6 +15736,7 @@ async function handleIncomingFile(
   notePersonActivity(key);
   // A file sent as a REPLY carries the message it answers, a forwarded one its origin, as a typed or spoken message does.
   const messageContext = await getMessageContext(key, ctx.message);
+  if (arrival.checkIsLost()) return;
   await deliverPromptByState(key, promptText, { source: 'file', requesterId: getTopicRequesterId(ctx.from) }, undefined, messageContext);
 }
 
@@ -20611,7 +20646,7 @@ async function postUpdateMessageToGeneral(message: UpdateMessage): Promise<void>
 
 /**
  * @description Whether the bot may be restarted now, from what it knows: no agent working in any bound topic (`checkIsWorking`, else
- * `checkIsBusy`), no input an adapter has not taken in, nothing held in the startup buffer, no album still coming in, no sign-in, no in-memory
+ * `checkIsBusy`), no input an adapter has not taken in, nothing held in the startup buffer, no album, file or voice note still coming in, no sign-in, no in-memory
  * wizard or pasted key, and no human message within the quiet period. A sleeping or idle-but-alive session does not count: it survives the restart.
  */
 function getUpdateIdleVerdict(isUserRequested: boolean): IdleVerdict {
@@ -20632,7 +20667,7 @@ function getUpdateIdleVerdict(isUserRequested: boolean): IdleVerdict {
       awaitingSessionSelection.size > 0 ||
       pendingProviderConnects.size > 0 ||
       checkIsAnySttInputAwaited(),
-    isAlbumArriving: albumCollector.size > 0,
+    isInputArriving: albumCollector.size > 0 || arrivingInputs.size > 0,
     lastHumanMessageAt: lastHumanInboundAt,
     now: Date.now(),
     quietMs: quietPeriodMs,
@@ -21786,7 +21821,7 @@ export async function startBot(): Promise<void> {
       releaseLock: isLockKept ? keepLockAcrossRestart : releaseLock,
       exit,
       drainPendingUpdates: () => updateDispatcher.drainIdle(updateDrainTimeoutMs),
-      tellLostInput: () => tellAlbumsLostByStop(),
+      tellLostInput: () => tellInputsLostByStop(),
       finalizePendingOutput: () => finalizePendingOutputOnShutdown(),
       // The agents' tool calls already running (an answer being posted and pinned) finish before the server goes: cut, the agent
       // would be told the call failed although the requester already sees its answer.
