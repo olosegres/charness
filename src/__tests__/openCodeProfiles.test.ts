@@ -419,7 +419,7 @@ test('an unreadable named login is left out alone: the others are listed and no 
   fs.rmSync(path.join(broken.dataHome, 'label'));
   fs.mkdirSync(path.join(broken.dataHome, 'label'));
 
-  assert.deepEqual(readOpenCodeProfiles(directory), { profiles: [team], isComplete: false });
+  assert.deepEqual(readOpenCodeProfiles(directory), { profiles: [team], isComplete: false, unreadIds: ['broken'] });
   assert.deepEqual(listOpenCodeAccounts({ dataDir: directory, storeDataHome, catalog: null, env: {}, storeLabels: {} }).map(({ id }) => id), ['team']);
 
   const stored: Record<string, OpenCodeAccountUsageRecord> = { broken: { authKind: 'subscription', loginKey: 'kept' } };
