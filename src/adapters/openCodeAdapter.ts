@@ -2167,7 +2167,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     });
   }
 
-  async startSession(key: SessionKey, workDir: string, args?: string, _sessionId?: string): Promise<void> {
+  async startSession(key: SessionKey, workDir: string, args?: string, _sessionId?: string, claimArgs?: () => boolean): Promise<void> {
     // OpenCode's session id is server-assigned via POST /session, so an
     // externally-supplied sessionId is not honoured here. The bot keeps the
     // mapping `SessionKey → opencodeSessionId` in state.json (plan §13.19) so
@@ -2297,7 +2297,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
         // If args provided, send as first message. After fetchModelInfo so the
         // resolved model override rides the prompt body.
-        if (args) {
+        if (args && claimArgs?.() !== false) {
           this.sendPromptAsync(key, args);
         }
       } catch (e) {

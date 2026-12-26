@@ -10,7 +10,8 @@
  *   - General's Claude account and General's OpenCode model, each with «wait for reset» on and off, and «As in General»;
  *   - an account picked during the turn that then ends in the limit;
  *   - an account picked around a refused sign-in: during the turn the CLI refuses, and while the account the bot chose is starting;
- *   - `/claude <text>` and `/opencode <text>` once the topic is on OpenCode and its first prompt is still to come: the text arrives, once.
+ *   - `/claude <text>` and `/opencode <text>` once the topic is on OpenCode and its first prompt is still to come: the text arrives, once;
+ *     the bot stops meanwhile: its sender is told to send it again, once (TGC-145).
  *
  * A pick made after the decision, while the account the bot chose is starting: `fallbackSwitchE2e.test.ts` and
  * `fallbackSwitchOpenCodeE2e.test.ts`; another OpenCode account of the topic: `openCodeAccountsE2e.test.ts`; a used-up API credit: `apiBilledAccountE2e.test.ts`. Which of two moves gives way: `topicMoves.test.ts`.
@@ -67,6 +68,7 @@ import {
   type FakeClaudePrompt,
 } from './jiraE2e/fakeClaudeContract';
 import { claudeJsonStreamAdapterName, openCodeAdapterName } from '../adapters/adapterNames';
+import { enDict } from '../i18n/en';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
@@ -85,6 +87,7 @@ const topics = {
   lastTurn: { threadId: 137, folder: 'pick-last-turn' },
   claudeText: { threadId: 138, folder: 'pick-claude-text' },
   openCodeText: { threadId: 139, folder: 'pick-opencode-text' },
+  stoppedText: { threadId: 145, folder: 'pick-stopped-text' },
   generalOpenCode: { threadId: 140, folder: 'pick-general-opencode' },
   generalWaitOn: { threadId: 141, folder: 'pick-general-wait-on' },
   generalOpenCodeWaitOn: { threadId: 142, folder: 'pick-general-opencode-wait-on' },
@@ -583,6 +586,30 @@ describe('A pick made while the bot decides where a limited topic goes on: built
     assert.equal(prompts.length, 2, prompts.map((text) => text.slice(0, 80)).join(' | '));
     assert.ok(prompts[0].includes('[Backend switch]') && !prompts[0].includes(words));
     assert.ok(prompts[1].includes(words));
+  });
+
+  it('the bot stops while /opencode with a text waits for the move that is under way: its sender is told under the command to send it again, once, and no agent gets it', async () => {
+    await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: true, list: [{ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }] }); });
+    const topic = topics.stoppedText;
+    const driver = await openTopic(topic, '/claude');
+    const releaseNotice = holdSwitchNotice(topic);
+    const words = 'STOP-TEXT look at the login first';
+    let commandId = 0;
+    const listLostNotices = (): Array<number | undefined> => driver.listMessages().filter((message) => message.text === enDict['message.lostByStop']).map((message) => message.replyToMessageId);
+    try {
+      hitClaudeLimit(topic, 'LIM-13');
+      await driver.waitForMessage('the switch notice', (message: FakeTelegramMessage) => message.text.startsWith('🔁'));
+      commandId = fakeTelegram.pushOperatorMessage(topic.threadId, `/opencode ${words}`);
+      await new Promise((resolve) => setTimeout(resolve, pickBeginMs));
+      await getCharness().stop();
+    } finally {
+      releaseNotice();
+    }
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    await getCharness().waitFor('the line under the command', agentStartTimeoutMs, () => listLostNotices().length > 0);
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+    assert.deepEqual(listLostNotices(), [commandId]);
+    assert.deepEqual([...listOpenCodePrompts(topic), ...listClaudePrompts().map((prompt) => prompt.text)].filter((text) => text.includes(words)), []);
   });
 
   it("General's OpenCode model for all topics, «wait for reset» off: a topic that follows General goes on with it once, not with the list's", async () => {

@@ -405,7 +405,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
 
   // — Lifecycle —
 
-  async startSession(key: SessionKey, workDir: string, args?: string): Promise<void> {
+  async startSession(key: SessionKey, workDir: string, args?: string, _sessionId?: string, claimArgs?: () => boolean): Promise<void> {
     const conversation = keyToString(key);
     await this.lifecycle.run(conversation, async () => {
       await this.stopSessionInner(key);
@@ -427,7 +427,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
         this.closeEventStreamWhenUnused();
       }
       this.emit('started', key);
-      if (args) this.sendInput(key, args);
+      if (args && claimArgs?.() !== false) this.sendInput(key, args);
     });
   }
 

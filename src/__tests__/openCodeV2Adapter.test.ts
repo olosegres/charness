@@ -64,6 +64,21 @@ describe('the OpenCode 2 backend of a topic', () => {
     assert.equal(keyToString(key), '-1001111111111:7');
   });
 
+  test('the text of `/opencode <text>` is claimed when it is sent, and is not sent once the bot has told its sender to send it again', async () => {
+    for (const isClaimed of [true, false]) {
+      const adapter = createAdapterFor(fake.url);
+      const steps: string[] = [];
+      adapter.on('started', () => steps.push('started'));
+      adapter.sendInput = () => { steps.push('sent'); return undefined; };
+      try {
+        await adapter.startSession(key, folder, 'fix the failing test', undefined, () => { steps.push('claimed'); return isClaimed; });
+      } finally {
+        await adapter.stopSessionAndWait(key);
+      }
+      assert.deepEqual(steps, isClaimed ? ['started', 'claimed', 'sent'] : ['started', 'claimed']);
+    }
+  });
+
   test('the optional member that is not built is absent', () => {
     const asContract: AgentAdapter = createAdapterFor(fake.url);
     assert.equal(asContract.connectProvider, undefined);

@@ -43,7 +43,7 @@ const namedCallers: Record<string, string> = {
   // A person's (never queued):
   'wakeSleepingSessionForPrompt: return origin === \'person\' ? ensureAgentSessionForWordsNow(key) : ensureAgentSessionNow(key, {});': 'a person\'s message to a sleeping topic (the ensure chooses its account with places and logs its cold wake: S3); a bot prompt that finds it asleep again after its own gate takes the plain ensure, as before S3',
   'wakeSleepingSession: return (await ensureAgentSessionNow(key, {})).message;': '`/compact`, `/model`, `/effort` on a sleeping topic',
-  'startAgentByCommand: const ensured = await ensureAgentSession(key, { args: freshStartText, accountChoice: \'person\' });': '`/claude`, `/opencode` on a sleeping topic (its account chosen with places: S3)',
+  'startAgentByCommand: const ensured = await ensureAgentSession(key, { args: freshStartText, claimArgs: claimText, accountChoice: \'person\' });': '`/claude`, `/opencode` on a sleeping topic (its account chosen with places: S3)',
   'startAgentByCommand: await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => buildLimitResumeMessage(key) });': 'the same command taking the topic back from the bot\'s own move: the agent it just started goes on with the interrupted work (TGC-143)',
   'ensureAgentSessionForWordsNow: return await ensureAgentSessionNow(key, { accountChoice: \'person\' });': 'the ensure for a person\'s words; its two callers are named here (S3)',
   "command('schedule'): const result = await sessionTransitions.run(keyToString(key), () => ensureAgentSessionForWordsNow(key));": '`/schedule` (a person\'s words to the agent: its account chosen with places, S3)',
@@ -197,7 +197,7 @@ test('the waiting line is posted again only when the old one is gone; a failed e
 
 test('S3: a person\'s start or cold wake chooses its account with places INSIDE the ensure, before the resume or the start, and logs a cold wake on the account chosen; a bot wake ranks with the pass\'s places; a turn\'s end counts again', () => {
   const ensure = getFunctionBody('bringAgentSessionUp');
-  for (const [step, isColdWake] of [['const resumeFailure = await resumeSleepingSession(key, plan.sessionId);', 'isColdWake'], ['const message = await startAgentSession(key, options.args);', 'false']]) {
+  for (const [step, isColdWake] of [['const resumeFailure = await resumeSleepingSession(key, plan.sessionId);', 'isColdWake'], ['const message = await startAgentSession(key, options.args, options.claimArgs);', 'false']]) {
     const choice = ensure.lastIndexOf(`if (options.accountChoice === 'person') await choosePersonStartAccount(key, ${isColdWake});`, ensure.indexOf(step));
     assert.ok(choice !== -1 && choice < ensure.indexOf(step), `the choice comes before: ${step}`);
   }
@@ -207,7 +207,7 @@ test('S3: a person\'s start or cold wake chooses its account with places INSIDE 
   const apply = getFunctionBody('applyPersonStartAccountChoice');
   assert.ok(apply.indexOf('accountLoad.holdStart(keyToString(key), account);') < apply.indexOf('await '), 'the place is held before anything awaits: starts that come together see it');
   const start = getFunctionBody('startAgentByCommand');
-  assert.ok(start.indexOf('await applyPersonStartAccountChoice(key);') < start.indexOf('const message = await startAgentSession(key, freshStartText);'), '`/claude` on a topic with nothing to resume chooses too');
+  assert.ok(start.indexOf('await applyPersonStartAccountChoice(key);') < start.indexOf('const message = await startAgentSession(key, freshStartText, claimText);'), '`/claude` on a topic with nothing to resume chooses too');
   const pick = getFunctionBody('resumePickedSession');
   assert.ok(pick.indexOf('if (!workDirDecision.ok) return workDirDecision.message;') < pick.indexOf('await applyPersonStartAccountChoice(key, { pickedSessionId: sessionId });')
     && pick.indexOf('await applyPersonStartAccountChoice(key, { pickedSessionId: sessionId });') < pick.indexOf('await adapter.resumeSession('), '`/resume`\'s pick chooses after the binding check, before the resume');

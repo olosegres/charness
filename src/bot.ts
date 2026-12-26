@@ -6682,7 +6682,7 @@ async function applyStartClaudeBackend(key: SessionKey): Promise<void> {
   if (backend !== name) await switchThreadAdapter(key, backend);
 }
 
-async function startAgentSession(key: SessionKey, args?: string): Promise<string> {
+async function startAgentSession(key: SessionKey, args?: string, claimArgs?: () => boolean): Promise<string> {
   const kStr = keyToString(key);
   // The bound folder IS the agent's cwd — refuse to start without one. The
   // command callers gate on the binding too, but a binding
@@ -6724,7 +6724,7 @@ async function startAgentSession(key: SessionKey, args?: string): Promise<string
       await openCodeForAllTopics.adoptInherited(key);
     }
     await storeGeneralFolder(key);
-    await adapter.startSession(key, workDir, args);
+    await adapter.startSession(key, workDir, args, undefined, claimArgs);
 
     // Persist backend session ids so a bot restart can re-attach without
     // losing the live conversation (Claude tmux UUID; OpenCode server UUID).
@@ -6813,10 +6813,12 @@ export type EnsureAgentSessionFailureReason = 'not-served' | 'unbound' | 'no-ada
  *    rather than silently launching a default backend.
  *  - `args` — the text typed after `/claude` / `/opencode`, handed to a FRESH start only (`startAgentSession`). A resume takes none of
  *    it: the command sends what the ensure left (`utils/startText.ts`).
+ *  - `claimArgs` — asked when the start sends `args` (`AgentAdapter.startSession`).
  */
 export interface EnsureAgentSessionOptions {
   fallbackAdapterName?: string;
   args?: string;
+  claimArgs?: () => boolean;
   /**
    * Resume a sleeping session but never start a fresh one — a wake-up reminder or
    * a topic's retry has nothing to say to a session that does not know the work.
@@ -7001,7 +7003,7 @@ async function bringAgentSessionUp(
       // A message that waited in the lost conversation goes with it.
       const lost = takeBackReplacedConversationMessages(key, getThreadAdapter(key), listOpenRequestIds(key));
       if (lost.isMessageLost) await closeLostMessages(key, lost.lostRequestIds);
-      const startMessage = await startAgentSession(key, options.args);
+      const startMessage = await startAgentSession(key, options.args, options.claimArgs);
       if (!getThreadAdapter(key).checkIsActive(key)) return { ok: false, reason: 'start-failed', message: startMessage };
       const message = [t('agent.resume_failed_fresh'), startMessage].filter(Boolean).join('\n');
       return { ok: true, message, isFresh: true };
@@ -7009,7 +7011,7 @@ async function bringAgentSessionUp(
     case 'start': {
       await switchThreadAdapter(key, plan.adapterName);
       if (options.accountChoice === 'person') await choosePersonStartAccount(key, false);
-      const message = await startAgentSession(key, options.args);
+      const message = await startAgentSession(key, options.args, options.claimArgs);
       return getThreadAdapter(key).checkIsActive(key)
         ? { ok: true, message, isFresh: true }
         : { ok: false, reason: 'start-failed', message };
@@ -9799,11 +9801,14 @@ async function startAgentByCommand(
   adapterName: string,
   { startText, ending, move }: { startText?: StartCommandText; ending?: ConversationEnding; move: TopicMove<SharedMoveState> },
 ): Promise<void> {
+  // It may have waited behind a move: the bot stops meanwhile and has told the person to send it again.
+  if (startText?.arrival?.checkIsLost() === true) return;
   const text = startText?.text;
+  const claimText = (): boolean => startText?.arrival?.claimHandOver() !== false;
   // Refuse to start an agent in a topic without a folder: it must not fall into WORK_ROOT silently. That folder is General's
   // default and any topic's by choice (`getTopicFolder`).
   if (!getTopicFolder(key)) {
-    await replyToThread(key, t('thread.no_binding'), buildFolderPicker(key));
+    if (claimText()) await replyToThread(key, t('thread.no_binding'), buildFolderPicker(key));
     return;
   }
   // "Claude Code" is one user-facing choice with several backends (json-stream,
@@ -9813,7 +9818,7 @@ async function startAgentByCommand(
   // The other backend, with a conversation to hand over: ask first; the answer makes the switch.
   const targetFamily = getBackendFamily(adapterName);
   const handOverText = text === undefined ? undefined : getPromptWithMessageContext(text, { context: startText?.messageContext, isShellInput: false });
-  if (!isAgentRunning && targetFamily !== null && await askBeforeCrossBackendSwitch(key, targetFamily, handOverText)) return;
+  if (!isAgentRunning && targetFamily !== null && await askBeforeCrossBackendSwitch(key, targetFamily, handOverText, claimText)) return;
   // The person took over with a text, like with any message they type: an armed usage-limit wait is over, or its «continue» would come on
   // top of their work later. Ahead of the wake and the start: a kick already queued must not run beside them, and a fresh start may send
   // the text itself.
@@ -9844,7 +9849,7 @@ async function startAgentByCommand(
       const lastPickEnding = await holdForLastPick(move, ending ?? conversationEndings.hold(key), () => conversationEndings.hold(key));
       if (lastPickEnding === null) {
         console.log(`[start] ${keyToString(key)}: another account, backend or model was picked since — ${adapterName} is not started`);
-        await tellStartTextLost(key, adapterName, text);
+        await tellStartTextLost(key, adapterName, startText);
         return;
       }
       await move.runSwitch(async () => {
@@ -9862,7 +9867,7 @@ async function startAgentByCommand(
     if (getThreadAdapter(key).checkIsActive(key)) {
       started = getRunningAgentStartOutcome(key, text);
     } else if (getResumableSessionId(key) !== null) {
-      const ensured = await ensureAgentSession(key, { args: freshStartText, accountChoice: 'person' });
+      const ensured = await ensureAgentSession(key, { args: freshStartText, claimArgs: claimText, accountChoice: 'person' });
       started = {
         message: ensured.message,
         untakenText: getUntakenStartText({ text, adapter: getThreadAdapter(key), isSessionUp: ensured.ok, freshStartText: ensured.ok && ensured.isFresh ? freshStartText : undefined }),
@@ -9872,7 +9877,7 @@ async function startAgentByCommand(
       started = await runCommandSessionTransition(key, async () => {
         if (getThreadAdapter(key).checkIsActive(key)) return getRunningAgentStartOutcome(key, text);
         await applyPersonStartAccountChoice(key);
-        const message = await startAgentSession(key, freshStartText);
+        const message = await startAgentSession(key, freshStartText, claimText);
         const adapter = getThreadAdapter(key);
         const isSessionUp = adapter.checkIsActive(key);
         return { message, untakenText: getUntakenStartText({ text, adapter, isSessionUp, freshStartText }), isTextLost: checkIsStartTextLost({ text, adapter, isSessionUp }) };
@@ -9880,7 +9885,7 @@ async function startAgentByCommand(
     }
   } catch (e) {
     // Whatever broke off on the way — the switch, the account choice, the wake: no agent took the text.
-    await tellStartTextLost(key, adapterName, text);
+    await tellStartTextLost(key, adapterName, startText);
     throw e;
   } finally {
     stopRefusingMessages?.();
@@ -9894,10 +9899,11 @@ async function startAgentByCommand(
 }
 
 /** Tell the topic that the text typed with a start command that broke off did not reach the agent it was to start. Never throws. */
-async function tellStartTextLost(key: SessionKey, adapterName: string, text: string | undefined): Promise<void> {
+async function tellStartTextLost(key: SessionKey, adapterName: string, startText: StartCommandText | undefined): Promise<void> {
   try {
     const adapter = getAdapter(adapterName, key);
-    if (!checkIsStartTextLost({ text, adapter, isSessionUp: false })) return;
+    if (!checkIsStartTextLost({ text: startText?.text, adapter, isSessionUp: false })) return;
+    if (startText?.arrival?.claimHandOver() === false) return;
     await replyToThread(key, t('agent.queued_prompt_dropped', { label: adapter.label }));
   } catch (e) {
     console.warn(`[start] telling ${keyToString(key)} about a lost text failed:`, e instanceof Error ? e.message : e);
@@ -9928,7 +9934,7 @@ function getRunningAgentStartOutcome(key: SessionKey, text: string | undefined):
 async function finishAgentStart(key: SessionKey, outcome: AgentStartOutcome, startText: StartCommandText | undefined): Promise<void> {
   if (outcome.message) await replyToThread(key, outcome.message);
   if (startText !== undefined && outcome.untakenText !== null) await deliverStartText(key, { ...startText, text: outcome.untakenText });
-  if (startText !== undefined && outcome.isTextLost) await replyToThread(key, t('agent.queued_prompt_dropped', { label: getThreadAdapter(key).label }));
+  if (startText !== undefined && outcome.isTextLost && startText.arrival?.claimHandOver() !== false) await replyToThread(key, t('agent.queued_prompt_dropped', { label: getThreadAdapter(key).label }));
 }
 
 /** The message a prompt was written in. */
@@ -9954,6 +9960,8 @@ interface StartCommandText {
   messageContext?: MessageContext;
   /** The command's own message. */
   message: PersonMessage;
+  /** Its ticket on the list of what is on its way ({@link arrivingInputs}); absent for a shell, which takes no text. */
+  arrival?: ArrivingInputTicket;
 }
 
 /**
@@ -9961,18 +9969,18 @@ interface StartCommandText {
  * the same text typed into the topic is sent ({@link checkIsArrivalRoutedAtWrite}): it opens its request in a view with requests, joins
  * or answers what the agent is busy with, and is told about if it is lost.
  */
-async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs, messageContext, message }: StartCommandText): Promise<void> {
+async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs, messageContext, message, arrival }: StartCommandText): Promise<void> {
   // The tmux Claude's `/login` waits for its code: a prompt would press Escape first and end the sign-in, as a talker's would.
   if (getThreadAdapter(key).isLoginPastePending?.(key)) {
-    await replyToThread(key, t('access.loginPendingForTalkerNotice'));
+    if (arrival?.claimHandOver() !== false) await replyToThread(key, t('access.loginPendingForTalkerNotice'));
     return;
   }
   const intake: TopicRequestIntake = { source: 'text', requesterId };
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, intake, messageContext);
+    await deliverPromptDuringStartup(key, text, intake, messageContext, arrival);
     return;
   }
-  await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId: message.replyToMessageId, message, isStartText: true });
+  await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId: message.replyToMessageId, message, isStartText: true, arrival });
 }
 
 /**
@@ -9996,15 +10004,21 @@ async function handleStartCommand(
   adapterName: 'claude' | 'opencode' | 'terminal',
 ): Promise<void> {
   if (parsed.argsText === '') return handleAgentStart(key, adapterName);
-  const startText: StartCommandText = {
-    text: parsed.argsText,
-    requesterId: getTopicRequesterId(ctx.from),
-    sentAtMs: ctx.message.date * 1000,
-    // A shell takes no text, so nothing is fetched for it.
-    messageContext: adapterName === 'terminal' ? undefined : await getMessageContext(key, ctx.message),
-    message: getPersonMessage(ctx.message),
+  const startWithText = async (arrival?: ArrivingInputTicket): Promise<void> => {
+    const startText: StartCommandText = {
+      text: parsed.argsText,
+      requesterId: getTopicRequesterId(ctx.from),
+      sentAtMs: ctx.message.date * 1000,
+      // A shell takes no text, so nothing is fetched for it.
+      messageContext: adapterName === 'terminal' ? undefined : await getMessageContext(key, ctx.message),
+      message: getPersonMessage(ctx.message),
+      arrival,
+    };
+    await handleAgentStart(key, adapterName, startText);
   };
-  return handleAgentStart(key, adapterName, startText);
+  if (adapterName === 'terminal') return startWithText();
+  // On its way from here: it may wait out a move, and for the agent to come up. A stop of the bot meanwhile tells the person.
+  await trackArriving(ctx, { key, kind: 'text', messageId: ctx.message.message_id }, startWithText);
 }
 
 const {
@@ -12711,15 +12725,18 @@ async function resolveBackendSwitchTarget(key: SessionKey, backend: BackendFamil
  * ask first and let the answer make the switch. Returns whether it asked — the caller then stops; `false` means
  * nothing to hand over (a fresh topic, the same backend, a shell) and the caller goes ahead as it always did.
  * `userMessage` is the text typed with the command, led by the message it replies to; the switch passes it on inside the context bridge.
+ * `claimUserMessage`: `false` — the bot stops and has told the person to send it again, so nothing is asked and the start is over too.
  */
-async function askBeforeCrossBackendSwitch(key: SessionKey, backend: BackendFamily, userMessage?: string): Promise<boolean> {
+async function askBeforeCrossBackendSwitch(key: SessionKey, backend: BackendFamily, userMessage: string | undefined, claimUserMessage: () => boolean): Promise<boolean> {
   const currentFamily = getTopicBackendFamily(key);
   if (currentFamily === null || !checkNeedsBackendSwitchConfirmation({
     currentAdapterName: getThreadAdapterNameRaw(key) ?? state.getAgent(key)?.name,
     targetBackend: backend,
     hasConversation: await checkHasConversationToHandOver(key),
   })) return false;
-  await askBackendSwitch(key, { from: currentFamily, target: await resolveBackendSwitchTarget(key, backend), userMessage });
+  const target = await resolveBackendSwitchTarget(key, backend);
+  // From here on the question keeps it.
+  if (claimUserMessage()) await askBackendSwitch(key, { from: currentFamily, target, userMessage });
   return true;
 }
 

@@ -987,8 +987,11 @@ export interface AgentAdapter extends EventEmitter {
    * **Throws** if the session could not be started (audit S10 / #16). The
    * returned promise rejecting means no `started` event will fire and no
    * in-memory state was retained.
+   *
+   * `claimArgs` is asked in the tick `args` is sent (`isStartTextTakenOnFreshStart`): `false` — the bot stops and has told the person to
+   * send it again, so it is not sent.
    */
-  startSession(key: SessionKey, workDir: string, args?: string, sessionId?: string): Promise<void>;
+  startSession(key: SessionKey, workDir: string, args?: string, sessionId?: string, claimArgs?: () => boolean): Promise<void>;
   stopSession(key: SessionKey): void;
 
   /**

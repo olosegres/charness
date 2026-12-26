@@ -172,6 +172,22 @@ describe('the text typed with `/opencode <text>` (TGC-55)', () => {
     assert.deepEqual(sentTexts, ['fix the failing test']);
     assert.equal(adapter.isStartTextTakenOnFreshStart, true);
   });
+
+  it('is claimed when it is sent, not when the start begins, and is not sent once the bot has told its sender to send it again', async () => {
+    for (const isClaimed of [true, false]) {
+      const { adapter, startedKeys } = createStubbedAdapter(async () => ({ defaultModel: { providerID: 'anthropic', modelID: 'claude-opus-4-8' } }));
+      const key: SessionKey = makeTelegramKey(-100999222, isClaimed ? 5 : 6);
+      const steps: string[] = [];
+      adapter['sendPromptAsync'] = () => { steps.push('sent'); };
+
+      await adapter.startSession(key, '/tmp/work', 'fix the failing test', undefined, () => {
+        steps.push(`claimed after ${startedKeys.length} start`);
+        return isClaimed;
+      });
+
+      assert.deepEqual(steps, isClaimed ? ['claimed after 1 start', 'sent'] : ['claimed after 1 start']);
+    }
+  });
 });
 
 describe('OpenCode single-owner prevention (B20 root cause)', () => {

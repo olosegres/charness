@@ -3399,6 +3399,7 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
     workDir: string,
     args?: string,
     sessionId?: string,
+    claimArgs?: () => boolean,
   ): Promise<void> {
     await this.stopSessionInternal(key);
 
@@ -3470,7 +3471,7 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
       ...mcpFlagsArr,
       // The tmux backend is frozen: no skills restore (a compaction there asks the agent to load its skills again).
       ...prepareClaudeCompactHookFlags(resolveDataDir(), configDir, { skillsRestore: null }),
-      ...(args ? [args] : []),
+      ...(args && claimArgs?.() !== false ? [args] : []),
     ];
     const claudeShellCmd = claudeArgv.map(shellSingleQuote).join(' ');
     try {

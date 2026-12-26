@@ -252,6 +252,9 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   (`utils/arrivingInputs.ts`), from the start of their handler to the hand-over to the agent, the recognition of a voice included; their
   line is a reply to the message itself. So is what still waits in line behind them (`updateDispatcher.ts` `close`, above, with the list that
   makes sure everybody is told). What a stop cut off is not handed over any more.
+  Whoever answers a message in another way — refused during a move, no agent to take it — claims its ticket first, so nobody is told
+  twice. A text typed with `/claude` or `/opencode` is on the list as well: it may wait out a move of the topic and the start of its agent.
+  One kept by the hand-over question is not; after a restart the question says that it is out of date.
 - **Message context** (`inbound.ts` `getTelegramMessageContext`, folded by `utils/messageContext.ts`): ONE reader
   turns how a message arrived into the block that leads its prompt — the reply quote (`[Replying to an earlier
   message · from: …]`, `utils/replyQuote.ts`), then, for a FORWARDED message (`forward_origin`: user, hidden user, chat or
