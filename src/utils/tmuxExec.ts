@@ -27,6 +27,15 @@ export function getTmuxPaneTarget(sessionName: string): string {
 }
 
 /**
+ * @description The `send-keys` arguments that type `text` into a pane as it is: `-l` as characters, never as the name of a key («Enter»);
+ * `--` ends the options, so a text that begins with a dash is not read as one and refused; and a semicolon at the very end is escaped, for
+ * tmux takes it for the end of its command and drops it.
+ */
+export function getTmuxTypedTextArgs(text: string): string[] {
+  return ['-l', '--', text.replace(/;$/, '\\;')];
+}
+
+/**
  * @description The arguments every tmux call starts with (Jira connector plan J3,
  * D8): `TMUX_SOCKET_NAME` puts the instance on its OWN tmux server (`-L`), away
  * from the default one — a boot kills every agent session it does not own, which

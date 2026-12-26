@@ -8,6 +8,7 @@ import {
   tmuxAsync,
   checkArgsAreSafe,
   getTmuxPaneTarget,
+  getTmuxTypedTextArgs,
   getTmuxSessionTarget,
   shellSingleQuote,
   startAgentTmuxSession,
@@ -209,13 +210,13 @@ export class TerminalAdapter extends EventEmitter implements AgentAdapter {
     // A submitted command opens a fresh rolling message for its output.
     session.nextOutputFresh = true;
 
-    // `-l` delivers the text as LITERAL keys (so a typed "Enter" isn't rewritten
+    // `getTmuxTypedTextArgs` delivers the text as LITERAL keys (so a typed "Enter" isn't rewritten
     // to a newline, and `$(...)` / backticks reach the shell's stdin verbatim
     // rather than being expanded by any intermediate shell — there is none, tmux
     // sends bytes straight to the pane). The submit Enter is a separate call.
     this.enqueueTmuxBestEffort(session, async () => {
       if (!session.isActive) return '';
-      return tmuxAsync('send-keys', '-t', getTmuxPaneTarget(session.sessionName), '-l', input);
+      return tmuxAsync('send-keys', '-t', getTmuxPaneTarget(session.sessionName), ...getTmuxTypedTextArgs(input));
     });
     if (appendEnter) {
       this.enqueueTmuxBestEffort(session, async () => {

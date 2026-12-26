@@ -84,6 +84,7 @@ import {
   tmuxAsync,
   checkArgsAreSafe,
   getTmuxPaneTarget,
+  getTmuxTypedTextArgs,
   getTmuxSessionTarget,
   readAgentLaunchEnvironment,
   shellSingleQuote,
@@ -3614,12 +3615,12 @@ export class ClaudeCliAdapter extends EventEmitter implements AgentAdapter {
         // and `/bin/sh` happily expands `$(...)` inside double quotes BEFORE
         // tmux ever sees the keys — that was the RCE flagged by audit S1 / #1.
         //
-        // `-l` tells tmux to treat the next argument as literal keys, not as
+        // `getTmuxTypedTextArgs` has tmux take the text as literal keys, not as
         // tmux special-key names (so the user typing the word "Enter" wouldn't
         // be rewritten to a newline). A separate call adds the actual Enter.
         this.enqueueTmuxBestEffort(session, async () => {
           if (!session.isActive) return '';
-          return tmuxAsync('send-keys', '-t', getTmuxPaneTarget(session.sessionName), '-l', input);
+          return tmuxAsync('send-keys', '-t', getTmuxPaneTarget(session.sessionName), ...getTmuxTypedTextArgs(input));
         });
       } else if (step === 'slashEnter') {
         // Bare slash commands (`/compact`, `/clear`, …) open Claude's command
