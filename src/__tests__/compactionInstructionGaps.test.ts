@@ -401,8 +401,8 @@ describe('the self-review section of a compaction summary, through the compactio
     });
 
     it('only the person\'s own `/esc` and `/c` count: the bot interrupts turns for its own reasons too', () => {
-      assert.match(getSourceSlice('const adapter = getThreadAdapter(key);\n  if (adapter.sendEscape) {', '{ isTalkerAllowed: true });'), /noteCompactionStoppedByPerson\(key\);\n\s*adapter\.sendEscape\(key\);/);
-      assert.match(getSourceSlice("command('c', ", "command('y', "), /noteCompactionStoppedByPerson\(key\);\n\s*adapter\.sendSignal\(key, 'SIGINT'\);/);
+      assert.match(getSourceSlice('const adapter = getThreadAdapter(key);\n  if (adapter.sendEscape) {', '{ isTalkerAllowed: true });'), /noteCompactionStoppedByPerson\(key\);\n\s*noteInputReachesAgent\(key\);\n\s*adapter\.sendEscape\(key\);/);
+      assert.match(getSourceSlice("command('c', ", "command('y', "), /noteCompactionStoppedByPerson\(key\);\n\s*noteInputReachesAgent\(key\);\n\s*adapter\.sendSignal\(key, 'SIGINT'\);/);
       assert.equal(botSource.match(/noteCompactionStoppedByPerson\(key\)/g)?.length, 2);
     });
   });

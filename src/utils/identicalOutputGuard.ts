@@ -12,7 +12,7 @@
  * is suppressed.
  *
  * It stops the SAME text delivered again, never the same words said again (TGC-159: the same question asked twice, and the second
- * answer, letter for letter the same, was not shown): the caller resets it at every message to the agent, a text that names its place in
+ * answer, letter for letter the same, was not shown): the caller resets it at every input to the agent, a text that names its place in
  * the conversation's history is compared together with that place, and one from an agent that tells each text once is not asked about.
  *
  * Deliberately NARROW to avoid false positives:
@@ -112,7 +112,7 @@ export interface IdenticalOutputGuard {
    * nothing is recorded and `true` is returned — the caller suppresses the send.
    */
   checkAndRecord(threadKey: string, text: string, nowMs: number, position?: AgentTextPosition): boolean;
-  /** Forget a thread's history (a new message to the agent, session stop / closed / unbind). */
+  /** Forget a thread's history (an input to the agent, session stop / closed / unbind). */
   reset(threadKey: string): void;
 }
 

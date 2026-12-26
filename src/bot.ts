@@ -2197,8 +2197,8 @@ const thinkingCoalescers = new Map<string, ThinkingCoalesceState>();
  * @description Per-thread backstop against a runaway flood of byte-identical
  * PERMANENT output (flood 2026-06-16: a Claude topic re-emitted one table ~500
  * times). Defense-in-depth behind the table-emit root-cause fix (S1) — caps ANY
- * emit path that re-sends the same large block. Reset at every prompt
- * (`forwardPromptToLiveAgent`) and on every session stop/closed/unbind via
+ * emit path that re-sends the same large block. Reset at every input to the
+ * agent ({@link noteInputReachesAgent}) and on every session stop/closed/unbind via
  * `clearThreadQueues`. See `utils/identicalOutputGuard`.
  */
 const identicalOutputGuard = createIdenticalOutputGuard();
@@ -4120,6 +4120,14 @@ function clearThreadQueues(key: SessionKey): void {
 function markNeedsNewMessage(key: SessionKey): void {
   getThreadMessageState(key).needsNewMessage = true;
   if (checkIsTelegramKey(key)) shownAnswers.closeMessage(key);
+}
+
+/**
+ * @description Something is handed to the agent, by whatever way — a prompt, a shell command, a menu's digit, a key: what it shows from here on
+ * is shown also when it reads like what stood before, letter for letter.
+ */
+function noteInputReachesAgent(key: SessionKey): void {
+  identicalOutputGuard.reset(keyToString(key));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -7627,8 +7635,7 @@ async function forwardPromptToLiveAgent(
   noteThreadActivity(key);
   const isTechnicalPrompt = options.isTechnicalPrompt ?? false;
   markNeedsNewMessage(key);
-  // Its answer is shown also when it reads like the one before it, letter for letter.
-  identicalOutputGuard.reset(keyToString(key));
+  noteInputReachesAgent(key);
   // A new prompt is a new turn: lift the S2 idle-suppress latch and re-base the
   // working-status elapsed so the next busy period shows a fresh 0:00 counter
   // (the single prompt-forward choke point — covers user text, scheduled runs,
@@ -14442,6 +14449,7 @@ command('c', async (_ctx, key) => {
   markNeedsNewMessage(key);
   try {
     noteCompactionStoppedByPerson(key);
+    noteInputReachesAgent(key);
     adapter.sendSignal(key, 'SIGINT');
   } catch (e) {
     // A backend that cannot take the signal yet says so: the command is never silent.
@@ -14457,6 +14465,7 @@ command('y', async (_ctx, key) => {
   const adapter = getThreadAdapter(key);
   if (adapter.checkIsActive(key)) {
     markNeedsNewMessage(key);
+    noteInputReachesAgent(key);
     adapter.sendInput(key, 'y');
   }
 });
@@ -14465,6 +14474,7 @@ command('n', async (_ctx, key) => {
   const adapter = getThreadAdapter(key);
   if (adapter.checkIsActive(key)) {
     markNeedsNewMessage(key);
+    noteInputReachesAgent(key);
     adapter.sendInput(key, 'n');
   }
 });
@@ -14473,6 +14483,7 @@ command('enter', async (_ctx, key) => {
   const adapter = getThreadAdapter(key);
   if (adapter.sendEnter) {
     markNeedsNewMessage(key);
+    noteInputReachesAgent(key);
     adapter.sendEnter(key);
   } else {
     await replyToThread(key, `Not supported for ${adapter.label}`);
@@ -14481,20 +14492,32 @@ command('enter', async (_ctx, key) => {
 
 command('up', async (_ctx, key) => {
   const adapter = getThreadAdapter(key);
-  if (adapter.sendArrow) adapter.sendArrow(key, 'Up');
-  else await replyToThread(key, `Not supported for ${adapter.label}`);
+  if (adapter.sendArrow) {
+    noteInputReachesAgent(key);
+    adapter.sendArrow(key, 'Up');
+  } else {
+    await replyToThread(key, `Not supported for ${adapter.label}`);
+  }
 });
 
 command('down', async (_ctx, key) => {
   const adapter = getThreadAdapter(key);
-  if (adapter.sendArrow) adapter.sendArrow(key, 'Down');
-  else await replyToThread(key, `Not supported for ${adapter.label}`);
+  if (adapter.sendArrow) {
+    noteInputReachesAgent(key);
+    adapter.sendArrow(key, 'Down');
+  } else {
+    await replyToThread(key, `Not supported for ${adapter.label}`);
+  }
 });
 
 command('tab', async (_ctx, key) => {
   const adapter = getThreadAdapter(key);
-  if (adapter.sendTab) adapter.sendTab(key);
-  else await replyToThread(key, `Not supported for ${adapter.label}`);
+  if (adapter.sendTab) {
+    noteInputReachesAgent(key);
+    adapter.sendTab(key);
+  } else {
+    await replyToThread(key, `Not supported for ${adapter.label}`);
+  }
 });
 
 /** `/esc` ends the topic's sign-in method menus (`takeConnectMenuMessages`) and takes their buttons off, without holding up the interrupt. */
@@ -14553,6 +14576,7 @@ command(escapeCommandNames, async (ctx, key) => {
     // then the question's buttons are retired, as when a prompt walks away from it (that edit goes through the send pacer).
     adapter.rejectQuestion?.(key);
     noteCompactionStoppedByPerson(key);
+    noteInputReachesAgent(key);
     adapter.sendEscape(key);
     // What a tool server asked ends too, also when no session is up to be interrupted.
     toolRequests.endRequests(key);
@@ -15282,6 +15306,7 @@ async function deliverOperatorText(
   if (replyRoute === 'selector') {
     if (!arrival.claimHandOver()) return;
     markNeedsNewMessage(key);
+    noteInputReachesAgent(key);
     adapter.sendInput(key, text);
     return;
   }
@@ -15292,6 +15317,7 @@ async function deliverOperatorText(
   if (replyRoute === 'loginPaste') {
     if (!arrival.claimHandOver()) return;
     markNeedsNewMessage(key);
+    noteInputReachesAgent(key);
     adapter.sendInput(key, text);
     await deleteThreadMessage(key, ctx.message.message_id);
     await replyToThread(key, t('agent.login_code_relayed', { agent: 'Claude' }));
@@ -15305,6 +15331,7 @@ async function deliverOperatorText(
   // no interrupt logic. A bare `/clear` is likewise just typed in as input.
   if (adapter.name === 'terminal' && adapter.checkIsActive(key)) {
     if (!arrival.claimHandOver()) return;
+    noteInputReachesAgent(key);
     adapter.sendInput(key, text);
     return;
   }
@@ -16790,6 +16817,7 @@ bot.action(/^opt_(\d+)$/, async (ctx) => {
   const adapter = getThreadAdapter(key);
   if (adapter.checkIsActive(key)) {
     markNeedsNewMessage(key);
+    noteInputReachesAgent(key);
     adapter.sendInput(key, optNum);
     await ctx.answerCbQuery(t('cb.sent_option', { option: optNum }));
   } else {
@@ -17344,6 +17372,7 @@ async function applyQuestionAnswerInner(key: SessionKey, answerForCurrent: strin
     if (adapter.answerQuestion) {
       // Load-bearing: send the REAL collected answers (all questions), not the
       // old per-answer matrix that blanked every other question.
+      noteInputReachesAgent(key);
       adapter.answerQuestion(key, action.matrix);
       markNeedsNewMessage(key);
     }

@@ -27,7 +27,7 @@ import {
   identicalOutputWindowMs,
   identicalOutputWindowSize,
 } from '../utils/identicalOutputGuard';
-import { getFunctionBody } from './botSource';
+import { botSource, getFunctionBody, getSourceSlice } from './botSource';
 
 /** A LARGE block (≥ min chars) — the only kind the guard acts on. */
 const largeBlock = 'X'.repeat(identicalOutputMinChars + 50);
@@ -122,8 +122,15 @@ test('guard: the same long answer to the next question is another text: it has a
 
 // ─── what `bot.ts` asks it (it cannot be imported) ───────────────────────────
 
-test('wiring: a new message forgets what was shown before it, whichever agent it goes to', () => {
-  assert.match(getFunctionBody('forwardPromptToLiveAgent'), /\n  markNeedsNewMessage\(key\);\n(?:  \/\/[^\n]*\n)*  identicalOutputGuard\.reset\(keyToString\(key\)\);/);
+test('wiring: what a person hands the agent forgets what was shown before it, by every way there: a message, and past the forward a shell command, a digit, a code, a key', () => {
+  assert.match(getFunctionBody('forwardPromptToLiveAgent'), /\n  markNeedsNewMessage\(key\);\n  noteInputReachesAgent\(key\);/);
+  assert.match(getFunctionBody('noteInputReachesAgent'), /\{\n  identicalOutputGuard\.reset\(keyToString\(key\)\);\n\}/);
+  const lines = botSource.split('\n').map((line) => line.trim());
+  const pastTheForward = lines.flatMap((line, index) => (/^adapter\.(?:sendInput|sendEnter|sendArrow|sendTab|sendEscape|answerQuestion)\(/.test(line) ? [{ line, before: lines[index - 1] }] : []));
+  assert.deepEqual(pastTheForward.filter(({ before }) => before !== 'noteInputReachesAgent(key);'), []);
+  assert.ok(pastTheForward.length >= 12, `y, n, enter, up, down, tab, esc, a menu's option typed and tapped, a sign-in code, a shell command, an answer: ${pastTheForward.length}`);
+  // The interrupt is a key too; the bot's own ones, before a prompt or a stop, are no person's input.
+  assert.match(getSourceSlice("command('c', ", "command('y', "), /noteInputReachesAgent\(key\);\n    adapter\.sendSignal\(key, 'SIGINT'\);/);
 });
 
 test('wiring: a text is asked about with its place, and one read from Claude\'s log, which tells each text once, is not asked about', () => {
