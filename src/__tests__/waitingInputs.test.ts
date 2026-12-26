@@ -142,7 +142,7 @@ describe('a message whose handling has begun', () => {
     assert.ok(botSource.includes(`claim: (ctx) => ${claim},`));
     const schedule = getSourceSlice("command('schedule', ", 'const reminderWizards = ');
     assert.match(schedule, /await trackArriving\(ctx, \{ key, kind: 'text', messageId: ctx\.message\.message_id \}, async \(arrival\) => \{[^]*ensureAgentSessionForWordsNow\(key\)[^]*, false, arrival\);\n  \}\);/, 'one that wakes the agent for its words is on its way like a text');
-    assert.match(botSource, /bot\.command\('pair', async \(ctx, next\) => \{[^]{0,400}if \(checkIsTelegramForward\(ctx\.message\)\) return next\(\);\n  if \(!updateDispatcher\.claim\(ctx\.update\)\) return;/);
+    assert.match(botSource, /bot\.command\(\/\^pair\$\/i, async \(ctx, next\) => \{[^]{0,400}if \(checkIsTelegramForward\(ctx\.message\)\) return next\(\);\n  if \(!updateDispatcher\.claim\(ctx\.update\)\) return;/);
   });
 
   it('a refusal and a notice that end a voice note or a file are not sent beside the line that it is lost', () => {

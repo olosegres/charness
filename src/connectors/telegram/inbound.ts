@@ -214,6 +214,7 @@ export function getNormalizedAttachments(message: Message): NormalizedAttachment
  *   - the message's FIRST entity must be a `bot_command` at offset 0;
  *   - `/name@someone` only counts when `someone` is this bot (case-insensitive),
  *     so a command addressed to another bot in the same group falls through;
+ *   - capital letters do not matter: `/Status` is `/status` (the one thing telegraf sees otherwise);
  *   - everything after the command token is the argument remainder.
  *
  * Returns `null` when the message is not a command — the caller then treats it
@@ -231,7 +232,7 @@ export function getTelegramCommand(
   const [commandPart, addressee] = message.text.slice(0, commandEntity.length).split('@');
   if (!commandPart) return null;
   if (addressee && addressee.toLowerCase() !== identity.username?.toLowerCase()) return null;
-  const name = commandPart.slice(1);
+  const name = commandPart.slice(1).toLowerCase();
   if (!name) return null;
   return { name, ...splitCommandArgs(message.text.slice(commandEntity.length)) };
 }

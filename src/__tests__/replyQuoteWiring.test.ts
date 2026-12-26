@@ -209,7 +209,7 @@ test('the decoration of a forwarded prompt and the request it opens ask «is it 
 });
 
 test('a forwarded /pair re-points the bot to no group, and goes on to the text handler instead of being swallowed', () => {
-  const pairHandler = getSourceSlice("bot.command('pair', async (ctx, next) => {", 'const routeChat');
+  const pairHandler = getSourceSlice('bot.command(/^pair$/i, async (ctx, next) => {', 'const routeChat');
   assert.match(pairHandler, /if\s*\(checkIsTelegramForward\(ctx\.message\)\)\s*return\s+next\(\);/);
   assert.ok(pairHandler.indexOf('checkIsTelegramForward') < pairHandler.indexOf('const userId'), 'asked before anything else');
 });

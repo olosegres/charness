@@ -6348,8 +6348,12 @@ function getFolderLabel(subdir: string): string {
 
 /** The folder picker of `key`: the root folder, the folders under it and, in a bound topic, «leave the current one». */
 function buildFolderPicker(key: SessionKey, page = 0) {
-  const isLeaveOffered = !!state.getBinding(key) && !checkIsGeneral(key);
-  return buildBindKeyboard(listAvailableSubdirs(ENV.workRoot), getFolderLabel(rootSubdir), page, BIND_PAGE_SIZE, isLeaveOffered);
+  return buildBindKeyboard(listAvailableSubdirs(ENV.workRoot), getFolderLabel(rootSubdir), page, BIND_PAGE_SIZE, checkIsLeaveOffered(key));
+}
+
+/** Whether the picker has the «leave current dir» button: the topic has a folder, and is not General, which always works in one. */
+function checkIsLeaveOffered(key: SessionKey): boolean {
+  return !!state.getBinding(key) && !checkIsGeneral(key);
 }
 
 /**
@@ -8309,7 +8313,8 @@ export interface RoutedCommandTriggerDeps<TContext> {
  *
  * Recognition is telegraf's own rule, re-implemented in
  * {@link getTelegramCommand}, so WHICH messages count as commands is unchanged
- * — including `/name@otherbot` falling through.
+ * — including `/name@otherbot` falling through —, but for capital letters,
+ * which do not matter.
  *
  * The guard ORDER is load-bearing in both directions and is what this function
  * exists (separately from its `bot.on` registration) to make testable:
@@ -9393,7 +9398,7 @@ command('whoami', async (ctx, key) => {
  * only that group's creator — never merely an administrator of the new group,
  * which whoever made it is.
  */
-bot.command('pair', async (ctx, next) => {
+bot.command(/^pair$/i, async (ctx, next) => {
   // A forwarded `/pair` is somebody else's words: it re-points the bot to no group, and it is not swallowed either —
   // it goes on to the text handler, which hands it to the agent under its mark like any other forwarded text.
   if (checkIsTelegramForward(ctx.message)) return next();
@@ -15030,11 +15035,11 @@ async function handleSpeakerText(
     // ... and the `/runners` address step.
     cancelRunnersAddressWait(key);
     if (botCommands.has(cmd)) {
-      // No handler took it: a retired name, or one not written as the menu has it. One for another bot of the group is not ours to answer.
+      // No handler took it: a retired name. One for another bot of the group is not ours to answer.
       const unanswered = getTelegramCommand(ctx.message, { username: bot.botInfo?.username });
       if (unanswered === null || !arrival.claimHandOver()) return;
       await state.pushMessageId(key, ctx.message.message_id);
-      await replyToThread(key, getUnknownCommandNotice(unanswered.name));
+      await replyToThread(key, getUnknownCommandNotice(unanswered.name, { isLeaveOffered: checkIsLeaveOffered(key) }));
       return;
     }
     // `/login` on a json-stream Claude thread (idle or per-turn lifecycle) has no
@@ -15368,13 +15373,18 @@ async function deliverOperatorText(
   //   • With a folder (General works in the root one) → existing /claude /opencode hint.
   // A command the bot does not own is the agent's to know, and there is none: say so ahead of the hint.
   const unknownCommand = getTelegramCommand(ctx.message, { username: bot.botInfo?.username });
-  const lead = unknownCommand === null ? '' : `${getUnknownCommandNotice(unknownCommand.name)}\n\n`;
+  const notice = unknownCommand === null ? null : getUnknownCommandNotice(unknownCommand.name);
+  const lead = notice === null ? '' : `${notice}\n\n`;
   const binding = getTopicFolder(key);
   if (!binding) {
     await replyToThread(key, `${lead}${t('thread.no_binding')}`, buildFolderPicker(key));
     return;
   }
-  if (isJustAutoBound) return;
+  if (isJustAutoBound) {
+    // The welcome has said already how to start an agent.
+    if (notice !== null) await replyToThread(key, notice);
+    return;
+  }
   await replyToThread(key, `${lead}${t('thread.no_agent_with_binding', { subdir: getFolderLabel(binding.subdir) })}`);
 }
 

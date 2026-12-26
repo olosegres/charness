@@ -18,7 +18,8 @@
  *     while no agent runs, the default and «as in General» — is `effortDefaultE2e.test.ts`)
  *   → `/connect` `/disconnect`: the refusals that need no OpenCode
  *   → `/quitall`: refused outside General, naming itself as the menu spells it (no hyphen: Telegram cuts `/quit-all` to `/quit`)
- *   → a command nobody knows: the old `/unbind` and `/where`, and an unknown one while no agent runs, are answered
+ *   → a command nobody knows: the old `/unbind` and `/where`, and an unknown one while no agent runs, are answered;
+ *     capital letters do not matter
  *   → `/limits_autoswitch` (+ the `/auto_continue_limits` alias) `/compact` `/compact_on_idle`: the picker and its tap,
  *     and the notices while no agent runs; a rung of a backend the list does not use yet (an account next to an
  *     OpenCode model) is asked about first — ✖️ Cancel keeps the list, ✅ Continue adds it (a stale Continue, a rung of
@@ -725,6 +726,7 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
     await topic.sendAndAwaitReply('/where', 'I have no command /where. All commands: /help.');
     const unknown = await topic.sendAndAwaitReply('/nosuchcommand', 'I have no command /nosuchcommand. All commands: /help.');
     assert.ok(unknown.text.includes(projectFolder), `the hint how to start an agent is still there:\n${unknown.text}`);
+    await topic.sendAndAwaitReply('/Disconnect', 'No providers to disconnect.');
   });
 
   // ── compaction and the limit-resume switch ───────────────────────────

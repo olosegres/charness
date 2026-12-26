@@ -115,6 +115,11 @@ test('getTelegramCommand: a command addressed to THIS bot is accepted, case-inse
   assert.equal(parsed?.argsText, 'now');
 });
 
+test('getTelegramCommand: capital letters in a command do not matter, in what is written behind it they stay (TGC-158)', () => {
+  const parsed = getTelegramCommand(makeCommandMessage('/Model Sonnet'), identity);
+  assert.deepEqual([parsed?.name, parsed?.argsText], ['model', 'Sonnet']);
+});
+
 test('getTelegramCommand: a command addressed to ANOTHER bot is not ours', () => {
   // The group-with-several-bots case: answering here would hijack the other bot.
   assert.equal(getTelegramCommand(makeCommandMessage('/status@someOtherBot'), identity), null);

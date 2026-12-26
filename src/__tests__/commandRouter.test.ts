@@ -69,10 +69,8 @@ test('an alias list binds every name to the same handler', async () => {
 });
 
 test('names match EXACTLY, case included', async () => {
-  // Load-bearing: telegraf's own command matcher is a case-sensitive `^name$`
-  // regex, so `/STATUS` was never a bot command — the text handler lower-cases
-  // the token, finds it in `botCommands` and swallows the message. Folding case
-  // here would silently start EXECUTING `/STATUS` as `/status`.
+  // Whether capital letters matter is the surface's to say: Telegram's recogniser
+  // folds them (`telegramInbound.test.ts`), the router does not.
   const router = createCommandRouter();
   let runs = 0;
   router.register('status', () => {

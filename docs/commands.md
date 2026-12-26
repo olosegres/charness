@@ -79,8 +79,10 @@ actually start an agent or terminal in the folder.
 
 A command the bot does not have goes to the topic's agent: Claude Code has many of its own, and it says itself when it does not
 know one. With no agent in the topic the bot answers «I have no command /…. All commands: /help.» and how to start one. It answers
-the same to the names of its old commands (`/where`, `/stop`, `/cancel`), which never go to the agent; `/unbind` is told where to
-leave the folder now. A command addressed to another bot of the group (`/start@other_bot`) is not answered.
+the same to the names of its old commands (`/where`, `/stop`, `/cancel`), which never go to the agent; `/unbind` in a topic with a
+folder is told where to leave it now. Capital letters do not matter: `/Status` is `/status`. The name of a command of the bot, old
+or new, addressed to another bot of the group (`/start@other_bot`) is not answered; any other one (`/play@music_bot`) goes to the
+topic's agent as `/play`, or gets the hint how to start one.
 
 **General is a chat with an agent too.** It needs no `/bind`: it works in the folder that holds all projects, so
 `/claude` or `/opencode` there starts an agent that can read and change every one of them. From then on General is used

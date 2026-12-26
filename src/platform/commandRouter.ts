@@ -32,12 +32,9 @@ export interface CommandRegistrationOptions {
 
 export interface CommandRouter {
   /**
-   * Bind one or more names to `handler`. Matching is EXACT, including case:
-   * Telegram's own command matching is case-sensitive (`/STATUS` is not
-   * `/status`), so folding case here would start answering commands that used
-   * to fall through to the plain-text path. A surface whose commands really are
-   * case-insensitive normalises the name in its own recogniser, where that fact
-   * belongs.
+   * Bind one or more names to `handler`. Matching is EXACT, including case: a
+   * surface where capital letters do not matter (Telegram) folds the name in its
+   * own recogniser, where that fact belongs.
    */
   register(names: string | string[], handler: CommandHandler, options?: CommandRegistrationOptions): void;
   /** Is any handler bound to this name? Used to decide fall-through. */

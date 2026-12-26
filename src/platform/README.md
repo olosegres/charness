@@ -32,8 +32,8 @@ implements the other side. No platform library may be imported here (the archite
   through `getServedConversations`, so a Telegram instance never touches a Jira conversation's session nor the
   reverse. `unservedStateGuard` is the second line: the state file is shared, so a save by one instance would
   rewrite the other platform's conversations, and two instances on one `DATA_DIR` would fight over it.
-- **The command router matches names EXACTLY, case included** (telegraf's own match is case-sensitive). The
-  connector recognises its trigger syntax; the core owns dispatch.
+- **The command router matches names EXACTLY, case included.** The connector recognises its trigger syntax (Telegram's
+  folds capital letters: `/Status` is `/status`); the core owns dispatch.
 
 ## Requests and answers (`../requests/`)
 

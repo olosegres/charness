@@ -5,7 +5,8 @@ import { t } from '../../i18n';
 /** Folded into the `/bind` picker, whose button this is. */
 const retiredUnbindName = 'unbind';
 
-export function getUnknownCommandNotice(name: string): string {
-  if (name.toLowerCase() === retiredUnbindName) return t('command.unbindRetiredNotice', { button: t('bind.leave_button') });
+/** @description `isLeaveOffered`: the topic's `/bind` has that button (there is a folder to leave). */
+export function getUnknownCommandNotice(name: string, { isLeaveOffered = false }: { isLeaveOffered?: boolean } = {}): string {
+  if (name === retiredUnbindName && isLeaveOffered) return t('command.unbindRetiredNotice', { button: t('bind.leave_button') });
   return t('command.unknownNotice', { name });
 }
