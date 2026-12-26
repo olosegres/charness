@@ -10,7 +10,7 @@
 import { sleep } from '../utils';
 import { apiKeyMethodLabel, type OpenCodeAuthMethod, type ProviderSignInAttempt, type ProviderSignInState } from '../utils/openCodeAuthLogin';
 import { checkIsValidProviderId, type OpenCodeProviderCatalog, type OpenCodeProviderSource } from '../utils/openCodeProviderCatalog';
-import { checkIsOpenCodeV2Error, type OpenCodeV2Client } from './client';
+import { checkIsOpenCodeV2Error, checkIsOpenCodeV2Refusal, type OpenCodeV2Client } from './client';
 
 /** A question a way asks before it can start. */
 interface OpenCodeV2SignInField {
@@ -122,7 +122,14 @@ export async function startOpenCodeV2SignIn(client: OpenCodeV2Client, directory:
     isCodePasted: attempt.mode === 'code',
     expiresAt: attempt.time?.expires ?? Number.POSITIVE_INFINITY,
     async readState(): Promise<ProviderSignInState> {
-      const state = await client.request<{ status?: string; message?: string }>('GET', attemptPath, { locationDirectory: directory });
+      let state: { status?: string; message?: string };
+      try {
+        state = await client.request('GET', attemptPath, { locationDirectory: directory });
+      } catch (error) {
+        // A restarted server has no such attempt any more; with no answer the attempt may go on.
+        if (!checkIsOpenCodeV2Refusal(error)) throw error;
+        return { status: 'failed', reason: error.message };
+      }
       if (state.status === 'pending' || state.status === 'complete') return { status: state.status };
       return { status: 'failed', reason: state.message ?? null };
     },

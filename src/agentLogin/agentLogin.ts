@@ -109,11 +109,18 @@ const authLoginPtyRows = 40;
 // own server, which says the shape and how it ended. Pure parse/decision helpers live
 // in `utils/openCodeAuthLogin.ts`.
 
-/** What runs a sign-in under way. `attempt` is `null` until the server has started it. */
-type OpenCodeSignInDriver = { kind: 'pty'; pty: IPty } | { kind: 'server'; attempt: ProviderSignInAttempt | null };
+/** What runs a sign-in under way. `attempt` is `null` until the server has started it; `missedReads`: its last reads with no answer. */
+type OpenCodeSignInDriver = { kind: 'pty'; pty: IPty } | OpenCodeServerSignInDriver;
+interface OpenCodeServerSignInDriver {
+  kind: 'server';
+  attempt: ProviderSignInAttempt | null;
+  missedReads: number;
+}
 
 /** How often a server attempt is asked how it stands. */
 const signInPollMs = 1_000;
+/** So many reads in a row with no answer end the sign-in: fewer are a server too busy to answer, and the person may be about to finish. */
+const signInMissedReadsMax = 5;
 const signInReasonMaxLength = 200;
 
 interface PendingOpenCodeOAuth {
@@ -648,7 +655,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     const waiting = { key, providerId, methodLabel, profile, account, output: '', infoRelayed: false, awaitingReply: false, isLoopback: false, redirectPort: null, redirectPath: null, oauthState: null };
 
     if (methodId !== undefined) {
-      const driver: OpenCodeSignInDriver = { kind: 'server', attempt: null };
+      const driver: OpenCodeServerSignInDriver = { kind: 'server', attempt: null, missedReads: 0 };
       const pending: PendingOpenCodeOAuth = { ...waiting, driver };
       pendingOpenCodeOAuth.set(k, pending);
       await reportEndedSignIns();
@@ -743,7 +750,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
    * Start the attempt on the account's server, relay what it says, and ask how it stands until it ends: completed, failed,
    * expired, or its server gone. A flow cancelled or replaced meanwhile says nothing.
    */
-  async function runServerSignIn(key: SessionKey, pending: PendingOpenCodeOAuth, driver: Extract<OpenCodeSignInDriver, { kind: 'server' }>, methodId: string): Promise<void> {
+  async function runServerSignIn(key: SessionKey, pending: PendingOpenCodeOAuth, driver: OpenCodeServerSignInDriver, methodId: string): Promise<void> {
     const k = keyToString(key);
     const checkIsCurrent = (): boolean => pendingOpenCodeOAuth.get(k) === pending;
     // Cancelled, or the account removed, while the topic was told of its earlier sign-in: asking for the adapter would start a server.
@@ -773,7 +780,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     await relayServerSignIn(key, pending, attempt);
     while (checkIsCurrent()) {
       await sleep(signInPollMs);
-      if (checkIsCurrent()) await checkServerSignIn(key, pending, attempt);
+      if (checkIsCurrent()) await checkServerSignIn(key, pending, driver, attempt);
     }
   }
 
@@ -808,14 +815,16 @@ export function createAgentLogin(ports: AgentLoginPorts) {
    * Read how the attempt stands and end the flow when it is over. `refusal`: the server refused the code sent to it, which ends
    * the flow too, as a wrong code ends the CLI's.
    */
-  async function checkServerSignIn(key: SessionKey, pending: PendingOpenCodeOAuth, attempt: ProviderSignInAttempt, refusal?: string): Promise<void> {
+  async function checkServerSignIn(key: SessionKey, pending: PendingOpenCodeOAuth, driver: OpenCodeServerSignInDriver, attempt: ProviderSignInAttempt, refusal?: string): Promise<void> {
     const k = keyToString(key);
     let state: ProviderSignInState;
     try {
       state = await attempt.readState();
+      driver.missedReads = 0;
     } catch (e) {
+      driver.missedReads += 1;
       // The attempt goes with its server.
-      state = { status: 'failed', reason: e instanceof Error ? e.message : String(e) };
+      state = driver.missedReads < signInMissedReadsMax ? { status: 'pending' } : { status: 'failed', reason: e instanceof Error ? e.message : String(e) };
     }
     if (state.status === 'pending' && (refusal !== undefined || Date.now() > attempt.expiresAt)) state = { status: 'failed', reason: refusal ?? null };
     if (state.status === 'pending' || pendingOpenCodeOAuth.get(k) !== pending) return;
@@ -920,7 +929,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
       await attempt.submitCode(reply.code ?? '');
     } catch (e) {
       // A wrong code answers a bare error: the attempt's own message says why.
-      await checkServerSignIn(key, pending, attempt, e instanceof Error ? e.message : String(e));
+      await checkServerSignIn(key, pending, driver, attempt, e instanceof Error ? e.message : String(e));
     }
     return true;
   }

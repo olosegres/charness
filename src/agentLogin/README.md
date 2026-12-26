@@ -25,7 +25,7 @@ account's own server, asked every second how it stands, in the same flow with th
   a login a ➕ Add just created is removed while another method of it starts. A refused sign-in has not started and ends nothing.
   The `/login` of the deprecated tmux Claude runs in the agent's own window: the rule neither sees nor ends it.
 - **The outcome comes from whoever runs the sign-in:** `claude auth status --json` (exit code as the fallback), OpenCode's
-  `auth.json` (plus a provider-auth reload), an OpenCode 2 attempt's status. A success also retires the pinned logged-out
+  `auth.json` (plus a provider-auth reload), an OpenCode 2 attempt's status (five reads in a row with no answer end it). A success also retires the pinned logged-out
   notice.
 - **A pty is a bot child and is not restart-safe:** a restart drops the flow. `cancel…` (`/quit`, session release,
   teardown) kills the pty and forgets the thread's entry; a cancelled flow never reports.

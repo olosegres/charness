@@ -1,7 +1,8 @@
 /**
  * @description A sign-in on the account's own OpenCode 2 server (`agentLogin/agentLogin.ts`): one cancelled before it began starts
- * nothing. The attempts are made up here; the whole path: `openCodeV2AccountsE2e.test.ts`, the calls on the real binary:
- * `openCodeV2Harness/openCodeV2SignInLive.test.ts`, the sign-in through the CLI of OpenCode 1: `agentLogin.test.ts`.
+ * nothing, and one whose server does not answer for a moment goes on. The attempts are made up here; the whole path:
+ * `openCodeV2AccountsE2e.test.ts`, the calls on the real binary: `openCodeV2Harness/openCodeV2SignInLive.test.ts`, the sign-in through
+ * the CLI of OpenCode 1: `agentLogin.test.ts`.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -117,5 +118,27 @@ describe('a sign-in on the account\'s own OpenCode 2 server', () => {
     await sleep(300);
     assert.equal(fs.existsSync(launchMark), false, 'no server was started');
     assert.ok(lines.some((line) => line.includes('Removed')), 'the topic is told that the account is gone');
+  });
+
+  test('a server that does not answer for a moment ends no sign-in', async () => {
+    const profile = createAccount('work', 'Work');
+    giveAttempt(profile, (read) => {
+      if (read < 3) throw new Error('fetch failed');
+      return { status: 'complete' };
+    });
+    await start(profile);
+    await waitUntil(() => lines.length === 3, 'the sign-in to end');
+    assert.match(lines[2], /^✅/);
+  });
+
+  test('a server that stays away ends it, with the reason', async () => {
+    const profile = createAccount('away', 'Away');
+    const away = giveAttempt(profile, () => {
+      throw new Error('fetch failed');
+    });
+    await start(profile);
+    await waitUntil(() => lines.length === 3, 'the sign-in to be given up');
+    assert.match(lines[2], /fetch failed/);
+    assert.ok(away.reads > 1 && away.reads < 10, `asked ${away.reads} times`);
   });
 });

@@ -47,6 +47,7 @@ export interface ProviderSignInAttempt {
   /** The page shows a code the person sends back; else the sign-in finishes by itself (a browser one through a local address). */
   isCodePasted: boolean;
   expiresAt: number;
+  /** Rejects when its server gives no answer, which says nothing about the attempt; one the server does not know any more has failed. */
   readState(): Promise<ProviderSignInState>;
   submitCode(code: string): Promise<void>;
   cancel(): Promise<void>;

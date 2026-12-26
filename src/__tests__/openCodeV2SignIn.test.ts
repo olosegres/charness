@@ -423,6 +423,17 @@ describe('the sign-in of an OpenCode 2 account', () => {
     assert.deepEqual(posts, []);
   });
 
+  test('an attempt its server does not know any more has failed; one it does not answer about is left open', async () => {
+    makeSignInFolder();
+    const attempt = await createAdapter().startProviderSignIn('openai', 'chatgpt-headless');
+    const endFailures = fake.failCalls(/^GET .*\/connect\/oauth\//, 500);
+    await assert.rejects(attempt.readState());
+    endFailures();
+    assert.deepEqual(await attempt.readState(), { status: 'pending' });
+    fake.signIns.dropAttempts();
+    assert.equal((await attempt.readState()).status, 'failed');
+  });
+
   test('after a disconnect a model still listed means a key from elsewhere, except where only the store\'s login counts', async () => {
     makeSignInFolder();
     // `local` needs no login, so it stays listed.
