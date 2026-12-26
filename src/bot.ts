@@ -7485,6 +7485,7 @@ async function forwardPromptToAgent(
       console.warn(`[adopt] ${keyToString(key)}: no session is left to take the prompt that waited for the replay; it is dropped`);
       if (!isAlreadyTold) await replyToThread(key, t('agent.no_session'));
     },
+    arrival: options.arrival,
   });
   if (outcome === 'dropped') console.log(`[adopt] ${keyToString(key)}: the technical prompt found no live, idle session after the replay wait; it is dropped`);
   if (outcome === 'buffered' && reroute.delivery === 'noSession') return 'noSession';
@@ -16965,6 +16966,7 @@ function deliverPersonPromptAtWrite(
     reportNoSession: async (isAlreadyTold) => {
       if (!isAlreadyTold) await replyToThread(key, t('agent.no_session'));
     },
+    arrival,
   });
 }
 

@@ -129,6 +129,7 @@ export async function deliverPromptOrBuffer(
     forward: () => deps.forwardPrompt(key, text, options),
     reportNoSession: (isAlreadyTold) => deps.reportNoSession(key, isAlreadyTold, options),
     reportRefused: () => deps.reportRefused(key, options),
+    arrival: options.arrival,
   });
   if (isBuffered) return 'buffered';
   // A forward that re-routed the prompt behind a stop window itself registered no `onBufferedSettled`: it reads as forwarded.
@@ -219,6 +220,11 @@ export interface LatePromptDeliveryPorts {
    * too (a report that closed it already leaves nothing to close). Absent: reported as no session.
    */
   reportRefused?: () => Promise<void>;
+  /**
+   * The ticket of the message a person sent it in (`utils/arrivingInputs.ts`), claimed ahead of either report: a stop of the bot while the
+   * line goes out does not tell them to send it again as well, and one that has told them so already is the only one they hear.
+   */
+  arrival?: ArrivingInputTicket;
 }
 
 /**
@@ -262,21 +268,21 @@ async function routeLatePrompt(ports: LatePromptDeliveryPorts, wakesLeft: number
     return 'buffered';
   }
   if (route === 'forward') return ports.forward();
-  if (wakesLeft === 0) {
-    await ports.reportNoSession(false);
-    return 'noSession';
-  }
+  if (wakesLeft === 0) return reportNoSession(ports, false);
   const wake = await ports.wake();
   if (wake.isEnded === true) return reportRefused(ports);
-  if (!wake.isAwake) {
-    await ports.reportNoSession(wake.isNoticePosted);
-    return 'noSession';
-  }
+  if (!wake.isAwake) return reportNoSession(ports, wake.isNoticePosted);
   return routeLatePrompt(ports, wakesLeft - 1);
 }
 
 async function reportRefused(ports: LatePromptDeliveryPorts): Promise<LatePromptOutcome> {
-  await (ports.reportRefused ? ports.reportRefused() : ports.reportNoSession(false));
+  if (!ports.reportRefused) return reportNoSession(ports, false);
+  if (ports.arrival?.claimHandOver() !== false) await ports.reportRefused();
+  return 'noSession';
+}
+
+async function reportNoSession(ports: LatePromptDeliveryPorts, isAlreadyTold: boolean): Promise<LatePromptOutcome> {
+  if (ports.arrival?.claimHandOver() !== false) await ports.reportNoSession(isAlreadyTold);
   return 'noSession';
 }
 

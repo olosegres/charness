@@ -17,6 +17,8 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { makeJiraKey } from '../connectors/jira/sessionKeyCodec';
 import { StartupPromptBuffer, type BufferedPromptOutcome, type BufferedPromptSettled } from '../startupPromptBuffer';
+import { createArrivingInputs } from '../utils/arrivingInputs';
+import { getFunctionBody } from './botSource';
 import { bufferedPromptDroppedError, deliverLatePrompt, deliverPromptOrBuffer, deliverPromptToSession, getLatePromptRoute, noSessionForPostError, waitForPromptInSession, type LatePromptDeliveryPorts, type LatePromptOutcome, type PromptDeliveryDeps, type PromptDeliveryOptions } from '../utils/promptDelivery';
 
 const topicKey: SessionKey = makeTelegramKey(-1001234567890, 42);
@@ -315,6 +317,16 @@ describe('deliverPromptOrBuffer', () => {
 });
 
 describe('deliverPromptOrBuffer while a command ends or replaces the conversation (review 25 #1, #2)', () => {
+  it('a message its sender was told to send again when the bot stopped is not told as refused too (TGC-145)', async () => {
+    isRefusingMessages = true;
+    const inputs = createArrivingInputs<string>({ waitLimitMs: 1000 });
+    await inputs.track({ key: 'topic', kind: 'text', messageId: 7 }, async (arrival) => {
+      inputs.close();
+      assert.equal(await deliverPromptOrBuffer(deps, topicKey, 'hello', undefined, { isPersonInput: true, arrival }), 'noSession');
+    });
+    assert.deepEqual(steps, []);
+  });
+
   it('a person\'s prompt is refused ahead of everything — even an open window: nothing buffered, forwarded or woken, and the person told the ending command\'s line', async () => {
     isRefusingMessages = true;
     startupBuffer.markStarting(keyToString(topicKey));
@@ -1079,6 +1091,54 @@ describe('deliverLatePrompt: a prompt decided on at arrival, delivered by what t
     const { ports, steps } = createPorts({ isWindowOpen: false, isSessionActive: false, isWakeOk: false, isWakeEnded: true });
     assert.equal(await deliverLatePrompt(ports), 'noSession');
     assert.deepEqual(steps, ['wake', 'reportRefused']);
+  });
+
+  /** The ways a person's message ends without an agent: refused at once, refused after its wake, no agent to wake, a wake that said why itself. */
+  const untakenStates = [
+    { isWindowOpen: false, isSessionActive: true, isRefused: true },
+    { isWindowOpen: false, isSessionActive: false, isWakeOk: false, isWakeEnded: true },
+    { isWindowOpen: false, isSessionActive: false, isWakeOk: false },
+    { isWindowOpen: false, isSessionActive: false, isWakeOk: false, isWakeNoticePosted: true },
+  ];
+
+  it('the bot stops while a person is being told that no agent takes their message: the stop does not tell them to send it again as well (TGC-145)', async () => {
+    for (const state of untakenStates) {
+      const inputs = createArrivingInputs<string>({ waitLimitMs: 1000 });
+      const lostAtReport: number[] = [];
+      await inputs.track({ key: 'topic', kind: 'text', messageId: 7 }, async (arrival) => {
+        const { ports } = createPorts(state);
+        const stopWhileTelling = async (): Promise<void> => { lostAtReport.push(inputs.close().length); };
+        await deliverLatePrompt({ ...ports, arrival, reportRefused: stopWhileTelling, reportNoSession: stopWhileTelling });
+      });
+      assert.deepEqual(lostAtReport, [0], JSON.stringify(state));
+    }
+  });
+
+  it('the stop has told a person to send their message again: they are not told once more that no agent takes it (TGC-145)', async () => {
+    for (const state of untakenStates) {
+      const inputs = createArrivingInputs<string>({ waitLimitMs: 1000 });
+      const { ports, steps } = createPorts(state);
+      await inputs.track({ key: 'topic', kind: 'text', messageId: 7 }, async (arrival) => {
+        assert.equal(inputs.close().length, 1);
+        assert.equal(await deliverLatePrompt({ ...ports, arrival }), 'noSession');
+      });
+      assert.ok(!steps.some((step) => step.startsWith('report')), `${JSON.stringify(state)}: ${steps.join(', ')}`);
+    }
+  });
+
+  it('a prompt that is delivered keeps its ticket for the write itself, which claims it', async () => {
+    const inputs = createArrivingInputs<string>({ waitLimitMs: 1000 });
+    await inputs.track({ key: 'topic', kind: 'text', messageId: 7 }, async (arrival) => {
+      const { ports } = createPorts({ isWindowOpen: false, isSessionActive: true });
+      await deliverLatePrompt({ ...ports, arrival, forward: async () => { assert.equal(inputs.close().length, 1); return 'forwarded'; } });
+    });
+  });
+
+  it('every way a person\'s prompt is written hands its ticket to the delivery', () => {
+    for (const [name, line] of [['deliverPersonPromptAtWrite', '    arrival,\n'], ['forwardPromptToAgent', '    arrival: options.arrival,\n']]) {
+      const body = getFunctionBody(name);
+      assert.ok(body.slice(body.indexOf('deliverLatePrompt({')).includes(line), name);
+    }
   });
 });
 
