@@ -108,8 +108,7 @@ Built, on an instance with the activation file:
 - The server crashes: it is started again and the conversation goes on in the same session; one that cannot be started posts
   the «server unavailable» line and closes the conversations, their unsent messages kept for the next resume, those sent while it
   was being started too.
-- A named account runs on a store of its own: its own sign-ins, conversations and server, which starts at the first use. Removing
-  the account stops its server; the store stays on disk. The logins OpenCode 1 keeps in `opencode-profiles/` are not read.
+- A named account runs on a store of its own: its own sign-ins, conversations and server, which starts at the first use. The logins OpenCode 1 keeps in `opencode-profiles/` are not read.
 - `/accounts`, `/limits`, `/status` and `claude_profiles` show who each store is signed in as, with the server up or stopped;
   usage figures are kept over restarts and renewed tokens. A store that cannot be read is never shown as signed out. With an
   external server there are no sign-ins or figures to read. Agents get no command to launch a detached worker on these accounts yet.
@@ -123,6 +122,12 @@ Built, on an instance with the activation file:
   limit, another topic that wakes) ends it, and the agent reads that on the new account.
 - The automations of OpenCode 2 itself are off on the bot's own servers: the bot has its schedules.
 - A move that takes longer than 5 s says so with one line («⏳ Moving the conversation to «Work»…»); a usual one is silent.
+- An account is removed (`/accounts` › ⚙️ Manage › 🗑): the screen says that it is under way, the topic gets the result. Every conversation
+  goes on elsewhere, those no topic holds too: a topic with another setting (its own choice, General's) is on that account, any other on the
+  default login. A turn or a background command is cut, and the topic goes on by itself with the «continue» prompt, as does one that waited
+  for a usage limit. A message sent meanwhile waits and is answered on the new account; a pick of the account is refused («is being
+  removed»). A conversation that cannot be moved, or a store that cannot be read: the account stays, with the reason, and its topics go on
+  there. Afterwards nothing of it is left on the disk, and its name is free again. Killed in the middle, «Remove» again finishes it.
 - The account cannot take the conversation (its server does not start, a full disk): the topic stays on the old one and says so with
   the reason. A sleeping topic whose conversation cannot be brought gets that line instead of a fresh one; its next message tries again.
 - A person, or General, picks an account nobody is signed in to: the topic goes there, and its next message is kept for the sign-in. At a usage
@@ -239,7 +244,7 @@ Built, on an instance with the activation file:
 | `compaction.ts` | One compaction the bot asked for, from the request to its end; its file header has the rules. |
 | `botToolServer.ts` | The bot's tool server in a folder, looked at before every prompt. |
 | `sessionInputs.ts` | What the bot sent into one session and whose turn has not ended. |
-| `promptStore.ts` | Those records on disk (`DATA_DIR/opencode2/prompts/`, one file per topic, mode 0600), the compaction under way (`compactions/`), and the given-up messages the server has not taken back yet (`left-behind.json`, ids by session). |
+| `promptStore.ts` | Those records on disk (`DATA_DIR/opencode2/prompts/`, one file per topic, mode 0600), the compaction under way (`compactions/`), and the given-up messages the server has not taken back yet (`left-behind.json`, ids by session), and the sub-agents' reports of conversations whose account was removed, for the topic that comes back to them (`kept-reports.json`). |
 | `promptDelays.ts` | When a topic is told that a prompt does not get through: 30 s after it was sent, or, a call still unanswered then, when that one gives up. |
 | `promptTracking.ts` | What the server's answers say to do with one saved record. |
 | `turnGuard.ts` | May a turn run on the login its provider has now? Its «yes» is what every call that starts one takes. |
@@ -255,6 +260,8 @@ Built, on an instance with the activation file:
 | `signIn.ts` | The ways to sign in, one attempt (`/api/integration/:id/connect/*`), the API key, deleting a provider's logins and the provider catalog. Every call names the store's `config/opencode` folder: an attempt is found only there. |
 | `storePaths.ts` | Where the stores lie (`DATA_DIR/opencode2/stores/<name>`: `default` and one per named account), and which data dir a sign-in folder belongs to. `../utils/openCodeProfiles.ts` lists the accounts there. Their sign-ins are read by `../utils/openCodeStoreCredentials.ts`: the `credential` table of the store's database, read only. |
 | `moveConversation.ts` | Where a conversation lives, and its way from one account's store to another's. Its file header has the steps and why no broken-off move needs a repair. |
+| `removeStore.ts` | The end of a removed account's store: moved aside to `DATA_DIR/opencode2/removed/` in one step, then deleted with its server; what is left there goes at the next start. The steps ahead of it: `../openCodeAccountRemoval.ts`. |
+| `failureReason.ts` | A failure in the few words a chat gets: no credentials, no paths. |
 | `storeDatabase.ts` | Read-only looks into a store's database, with its server up or down. |
 | `client.ts` | The `/api/*` client. |
 

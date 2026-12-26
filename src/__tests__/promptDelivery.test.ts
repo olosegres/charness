@@ -618,7 +618,8 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('an account move — and /sleep — stops the old login\'s process without ending the conversation: its `stopped` keeps the armed retry and the compaction state (flows review: removal kept no retry)', () => {
     const move = getBody('async function applyOpenCodeAccountMove(', 'async function switchTopicByOperator(');
-    assert.match(move, /openCodeAccountMoveStops\.add\(keyToString\(key\)\);\n\s*try \{\n\s*if \(current\.stopSessionForResume\) await current\.stopSessionForResume\(key\);\n\s*else await current\.stopSessionAndWait\?\.\(key\);\n\s*\} finally \{\n\s*openCodeAccountMoveStops\.delete\(keyToString\(key\)\);/, 'marked for exactly the stop');
+    assert.match(move, /openCodeAccountMoveStops\.add\(keyToString\(key\)\);\n\s*try \{\n\s*if \(adapter\.stopSessionForResume\) await adapter\.stopSessionForResume\(key\);\n\s*else await adapter\.stopSessionAndWait\?\.\(key\);\n\s*\} finally \{\n\s*openCodeAccountMoveStops\.delete\(keyToString\(key\)\);/, 'marked for exactly the stop');
+    assert.match(move, /if \(current !== target && sessionId\) \{[^}]*await stopForOpenCodeAccountMove\(key, current\);/, 'and the move stops the session that way');
     // What it does to the window and the prompts in it: `startupPromptBuffer.test.ts`.
     assert.match(move, /return runCommandSessionTransition\(key, \(\) => startupPromptBuffer\.runStart\(keyToString\(key\), \(\) => moveOpenCodeAccountInTransition\(key, to, options\)\)\);/, 'a move that breaks off leaves no window open: every later message would stay queued');
     assert.match(getBody('const openCodeForAllTopics = createOpenCodeForAllTopics({', 'tellNotMoved:'), /startupPromptBuffer\.runStart\(keyToString\(key\), \(\) => moveOpenCodeAccountInTransition\(key, to, \{\}\)\)/, 'so does the move General\'s change brings, made outside that one');

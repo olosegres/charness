@@ -74,6 +74,10 @@ const openCodeReadModes: boolean[] = [];
 /** The stand-in `/accounts` usage of an OpenCode account (a ChatGPT subscription's windows). */
 const openCodeUsage = new Map<string, ClaudeProfileUsageSource>();
 const removedOpenCodeLogins: string[] = [];
+/** Why the removal of a named OpenCode login does not happen; `null`: it does. */
+let openCodeRemovalFailure: string | null = null;
+/** What the screen said last when the removal began. */
+let screenDuringRemoval: string | undefined;
 /** The providers whose store-login sign-in the stand-in bot says is under way. */
 const storeSignInsRunning = new Set<string>();
 const openCodeSignIns: Array<{ key: SessionKey; profileId: string }> = [];
@@ -187,10 +191,12 @@ describe('claudeAccounts: /accounts over its ports', () => {
       },
       getOpenCodeAccountUsage: (account) => openCodeUsage.get(`${account.id}/${account.provider}`),
       removeOpenCodeLogin: async (profile) => {
+        screenDuringRemoval = harness.edits.at(-1)?.text;
+        if (openCodeRemovalFailure !== null) return { kind: 'failed', text: openCodeRemovalFailure };
         removedOpenCodeLogins.push(profile.id);
         removeOpenCodeProfile(profile);
         openCodeAccounts = openCodeAccounts.filter((account) => account.id !== profile.id);
-        return { moved: 1, stayed: 0 };
+        return { kind: 'removed', movedTo: [{ name: 'Home', count: 1 }, { name: 'Private', count: 2 }], stayed: 1 };
       },
       getTopicRun: () => topicRun,
       disconnectOpenCodeProvider: async (key, providerId) => {
@@ -1231,12 +1237,35 @@ describe('claudeAccounts: /accounts over its ports', () => {
       await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrmok', 1));
       assert.deepEqual(removedOpenCodeLogins, ['second']);
       assert.equal(fs.existsSync(path.join(second.dataHome, 'label')), false);
-      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '✅ OpenCode account «Second» removed. Topics moved to «Home»: 1.');
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '', 'the tap is answered at once, without a word');
+      assert.equal(screenDuringRemoval, '⏳ Removing «Second»: its conversations are being moved…');
+      assert.equal(harness.replies.at(-1)?.text, '✅ OpenCode account «Second» removed.\nTopics moved to «Home»: 1.\nTopics moved to «Private»: 2.\nTopics that could not move: 1 — their next prompt gets the OpenAI sign-in error until you move them.');
+      assert.match(harness.edits.at(-1)?.text ?? '', /^👤 This topic runs on:/, 'the list again');
     } finally {
       removedOpenCodeLogins.length = 0;
       openCodeAccounts = [];
       await harness.state.removeBinding(harness.key);
       topicRun = { family: null, rung: null };
+    }
+  });
+
+  it('🗑 of an OpenCode account that cannot be removed: the topic gets the reason and the list shows the account again', async () => {
+    const second = createNamedOpenCodeLogin('second', 'Second', 'openai');
+    openCodeAccounts = [{ ...buildStoreAccount('openai'), id: 'second', label: 'Second', source: 'named', dataHome: second.dataHome }];
+    openCodeRemovalFailure = '⚠️ «Second» was not removed.';
+    try {
+      await harness.runCommand('accounts');
+      const screen = harness.replies.at(-1)!;
+      await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrm', 0));
+      await harness.tapButton(screen.messageId!, oc(screen.messageId!, 'ocrmok', 0));
+      assert.equal(harness.replies.at(-1)?.text, '⚠️ «Second» was not removed.');
+      assert.equal(harness.getKeyboardLabels(harness.edits.at(-1)).flat().some((label) => label.includes('Second')), true);
+      await harness.runCommand('accounts', 'remove Second');
+      assert.deepEqual(harness.replies.slice(-2).map(({ text }) => text), ['⏳ Removing «Second»: its conversations are being moved…', '⚠️ «Second» was not removed.']);
+    } finally {
+      openCodeRemovalFailure = null;
+      openCodeAccounts = [];
+      removeOpenCodeProfile(second);
     }
   });
 

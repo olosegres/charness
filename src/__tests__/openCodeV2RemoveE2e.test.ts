@@ -1,12 +1,18 @@
 /**
  * @description The conversations of all OpenCode 2 accounts in one list, and an account that is removed without losing any of them, at
  * PROCESS level (`openCodeE2e/openCodeV2MoveKit.ts`: a stand-in server and a store per account). How a removal goes when a step of it
- * fails is `openCodeAccountRemoval.test.ts` and `openCodeV2Removal.test.ts`; the real binary is
+ * fails is `openCodeAccountRemoval.test.ts`, `openCodeV2Move.test.ts` and `openCodeV2RemoveStore.test.ts`; the real binary is
  * `openCodeV2Harness/openCodeV2MoveLive.test.ts`. One flow, in order:
  *
  *   boot → three topics of one folder on three accounts: `/sessions` lists each conversation once, whichever topic asks
  *   → a conversation another topic has awake on another account is picked: it goes on here, and is still listed once
  *   → a store cannot be read: the account is named under the list of the others
+ *   → General runs on «Work», and it is removed while a topic works with a message waiting, one sleeps, one waits for a usage limit and
+ *     one left its conversation with `/new`: meanwhile a message waits and a pick of the account is refused; afterwards every
+ *     conversation is on the default login, what was cut goes on, each message is read once, and nothing of the account is left,
+ *     after a restart neither
+ *   → «Second» is removed and a conversation cannot be moved: the account stays, and the topic goes on there
+ *   → the bot is killed during the removal: nothing is lost, and «Remove» again finishes it
  *
  * Nothing leaves the machine.
  */
@@ -16,15 +22,27 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
-import { getOpenCodeV2DatabasePath } from '../openCodeV2/storePaths';
-import type { FakeTelegramMessage } from './telegramE2e/fakeTelegram';
-import { OpenCodeV2MoveFlow, type MoveTopic } from './openCodeE2e/openCodeV2MoveKit';
+import * as path from 'node:path';
+import { enDict } from '../i18n/en';
+import { getOpenCodeV2DatabasePath, getOpenCodeV2Store } from '../openCodeV2/storePaths';
+import { assertOnceSaved, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { generalTopicThreadId, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
+import type { TopicDriver } from './telegramE2e/topicDriver';
+import { getRung, getTopicKey, mainModel, OpenCodeV2MoveFlow, type MoveTopic, type StoreName } from './openCodeE2e/openCodeV2MoveKit';
 
 const listFolder = 'ocv2-remove-list';
 const defaultTopic: MoveTopic = { threadId: 331, folder: listFolder };
 const workTopic: MoveTopic = { threadId: 332, folder: listFolder };
 const secondTopic: MoveTopic = { threadId: 333, folder: listFolder };
-const flow = new OpenCodeV2MoveFlow('charness-ocv2remove-', [defaultTopic]);
+const workingTopic: MoveTopic = { threadId: 341, folder: 'ocv2-remove-working' };
+const asleepTopic: MoveTopic = { threadId: 342, folder: 'ocv2-remove-asleep' };
+const limitTopic: MoveTopic = { threadId: 343, folder: 'ocv2-remove-limit' };
+const leftTopic: MoveTopic = { threadId: 344, folder: 'ocv2-remove-left' };
+const followTopic: MoveTopic = { threadId: 345, folder: 'ocv2-remove-follow' };
+const topicsOnWork = [workingTopic, asleepTopic, limitTopic, leftTopic];
+const continueNudge = enDict['apiRetry.continueNudge'];
+const importRoute = /^POST \/api\/experimental\/session\/import$/;
+const flow = new OpenCodeV2MoveFlow('charness-ocv2remove-', [defaultTopic, ...topicsOnWork, followTopic]);
 const sessionIds = new Map<MoveTopic, string>();
 
 function getSessionId(topic: MoveTopic): string {
@@ -38,6 +56,25 @@ async function openSessions(topic: MoveTopic): Promise<{ message: FakeTelegramMe
   const message = await flow.createDriver(topic.threadId).sendAndAwaitReply('/sessions', 'Sessions to resume');
   const titles = message.text.split('\n').flatMap((line) => /^\d+\. (.*) \([^()]*\)$/.exec(line)?.[1] ?? []);
   return { message, titles };
+}
+
+const getStoreRoot = (store: StoreName) => getOpenCodeV2Store(flow.getLayout().dataDir, store).root;
+const countImports = () => flow.fake.requests.filter((request) => importRoute.test(`${request.method} ${request.path}`)).length;
+
+/** ⚙️ → the account → 🗑 → the confirmation, on a new `/accounts` screen; resolves the screen once the tap is answered. */
+async function tapRemove(driver: TopicDriver, name: string): Promise<FakeTelegramMessage> {
+  const screen = await driver.openAccounts((message) => driver.getKeyboardData(message).flat().includes('acct_mgl'));
+  const getScreen = () => flow.fakeTelegram.getMessage(screen.message_id) ?? screen;
+  const tap = async (label: string) => {
+    await flow.waitFor(`the button «${label}»`, () => driver.getKeyboardLabels(getScreen()).flat().includes(label));
+    await driver.tapAndAwaitAnswer(screen, driver.getButtonData(getScreen(), label));
+  };
+  await driver.tapAndAwaitAnswer(screen, 'acct_mgl');
+  await driver.waitForMessageText('⚙️', screen, (text) => text.startsWith(enDict['accounts.manageTitle']));
+  await tap(`OpenCode · ${name} · openai`);
+  await tap('🗑 Remove');
+  await tap(`🗑 Yes, remove «${name}»`);
+  return screen;
 }
 
 describe('OpenCode 2: the conversations of all accounts, and removing an account, end to end', () => {
@@ -88,5 +125,106 @@ describe('OpenCode 2: the conversations of all accounts, and removing an account
     release();
     assert.deepEqual(titles, ['LIST-work hello', 'LIST-default hello']);
     assert.match(message.text, /⚠️ The conversations of «Second» could not be read\. Try again later\.$/);
+  });
+
+  it('an account in use is removed: its conversations go on on the default login, and nothing of the account is left', async () => {
+    // The list has nothing to go to: the topic on a used-up account waits.
+    await flow.restart((state) => {
+      state.fallbackChain = [getRung('work')];
+    });
+    const general = flow.createDriver(generalTopicThreadId);
+    await flow.pickOnBoard(general, generalTopicThreadId, 'OpenCode · Work', mainModel);
+    for (const topic of topicsOnWork) {
+      const driver = await flow.openTopic(topic);
+      await driver.sendAndAwaitReply('/accounts use Work', 'OpenCode account for this topic: Work');
+      sessionIds.set(topic, await flow.ask(topic, `BEFORE-${topic.threadId} hello`, 'work'));
+    }
+    await flow.openTopic(followTopic);
+    sessionIds.set(followTopic, await flow.ask(followTopic, `BEFORE-${followTopic.threadId} hello`, 'work'));
+    await flow.createDriver(asleepTopic.threadId).sendAndAwaitReply('/sleep', '💤 Asleep');
+    await flow.createDriver(leftTopic.threadId).sendAndAwaitReply('/new', 'ready in');
+    await flow.beginTurn(limitTopic.threadId, 'LIMIT-1 write the parser');
+    await flow.useUpQuota(getSessionId(limitTopic));
+    await flow.waitFor('the usage-limit wait', () => flow.readState().apiRetries?.[getTopicKey(limitTopic)]?.kind === 'usageLimit');
+    await flow.beginTurn(workingTopic.threadId, 'WORKING-1 a long one');
+    await flow.sendPrompt(workingTopic.threadId, 'WORKING-2 and this');
+    const linkedFolder = path.join(flow.getLayout().dataDir, '..', 'skills-of-the-person');
+    fs.mkdirSync(linkedFolder);
+    fs.writeFileSync(path.join(linkedFolder, 'SKILL.md'), 'mine');
+    fs.symlinkSync(linkedFolder, path.join(getStoreRoot('work'), 'config', 'linked-skills'));
+    const serverPid = flow.findServerPid('work');
+    assert.ok(serverPid, 'precondition: its server runs');
+
+    const letImportsGo = flow.fake.holdCalls(importRoute);
+    const importsBefore = countImports();
+    const screen = await tapRemove(general, 'Work');
+    await general.waitForMessageText('the removal to be shown', screen, (text) => text.includes('⏳ Removing «Work»'));
+    await flow.waitFor('the first conversation to be on its way', () => countImports() > importsBefore);
+    flow.fakeTelegram.pushOperatorMessage(asleepTopic.threadId, 'DURING-1 wake up');
+    flow.fakeTelegram.pushOperatorMessage(followTopic.threadId, 'DURING-2 go on');
+    const asker = flow.createDriver(defaultTopic.threadId);
+    await asker.sendAndAwaitReply('/accounts use Work', '«Work» is being removed');
+    await asker.sendAndAwaitReply('/accounts remove Work', '«Work» is being removed');
+    assert.deepEqual(['DURING-1', 'DURING-2'].map((text) => flow.checkIsTaken(text)), [false, false]);
+    letImportsGo();
+
+    const result = await general.waitForMessage('the result', (message) => message.text.includes('«Work» removed'));
+    assert.equal(result.text, '✅ OpenCode account «Work» removed.\nTopics moved to «openai»: 6.');
+    await flow.waitFor('the cut and the waiting work to go on', () => flow.listArrivals(continueNudge).length === 2);
+    assert.deepEqual(flow.listArrivals(continueNudge).map(({ store }) => store), ['default', 'default']);
+    await flow.waitFor('the messages written meanwhile', () => ['DURING-1', 'DURING-2'].every((text) => flow.checkIsTaken(text)));
+    await flow.answer(workingTopic, getSessionId(workingTopic), ['WORKING-2', continueNudge]);
+    flow.assertLivesIn(getSessionId(workingTopic), 'default', [`BEFORE-${workingTopic.threadId} hello"`, 'WORKING-1 a long one"', 'WORKING-2 and this"', 'Answer to WORKING-2']);
+    await flow.answer(limitTopic, getSessionId(limitTopic), [continueNudge]);
+    flow.assertLivesIn(getSessionId(limitTopic), 'default', [`BEFORE-${limitTopic.threadId} hello"`, 'LIMIT-1 write the parser"', 'Answer to Continue']);
+    for (const [topic, text] of [[asleepTopic, 'DURING-1 wake up'], [followTopic, 'DURING-2 go on']] as const) {
+      assert.deepEqual(flow.listArrivals(text), [{ store: 'default', sessionId: getSessionId(topic) }]);
+      await flow.answer(topic, getSessionId(topic), [text]);
+      flow.assertLivesIn(getSessionId(topic), 'default', [`BEFORE-${topic.threadId} hello"`, `${text}"`]);
+    }
+    flow.assertLivesIn(getSessionId(leftTopic), 'default', [`BEFORE-${leftTopic.threadId} hello"`]);
+
+    const assertGone = () => {
+      assert.equal(fs.existsSync(getStoreRoot('work')), false, 'its store is deleted');
+      assert.equal(fs.existsSync(`/proc/${serverPid}`), false, 'its server is stopped');
+      assert.equal(fs.readFileSync(path.join(linkedFolder, 'SKILL.md'), 'utf8'), 'mine', 'a folder that was only linked is untouched');
+    };
+    assertGone();
+    await assertOnceSaved(() => {
+      const state = flow.readState();
+      assert.equal(state.topicDefaults?.openCode, undefined);
+      assert.doesNotMatch(JSON.stringify([state.agents, state.topicChoices, state.openCodeModelLimits]), /"work|work:/);
+    });
+    await flow.restart();
+    await flow.ask(asleepTopic, 'AFTER-1 still here', 'default');
+    assertGone();
+  });
+
+  it('a conversation cannot be moved: the account is not removed, and the topic goes on there', async () => {
+    const driver = flow.createDriver(secondTopic.threadId);
+    const release = flow.fake.failCalls(importRoute, 500);
+    await tapRemove(driver, 'Second');
+    const result = await driver.waitForMessage('the result', (message) => message.text.includes('was not removed'));
+    release();
+    assert.match(result.text, /^⚠️ «Second» was not removed: the conversation «LIST-second hello» could not be moved \(.+\)\. Nothing is lost\.$/);
+    assert.equal(await flow.ask(secondTopic, 'STAY-1 go on', 'second'), getSessionId(secondTopic));
+    flow.assertLivesIn(getSessionId(secondTopic), 'second', ['LIST-second hello"', 'STAY-1 go on"']);
+  });
+
+  it('the bot is killed in the middle: nothing is lost, and the removal asked for again finishes', async () => {
+    const importsBefore = countImports();
+    const letImportsGo = flow.fake.holdCalls(importRoute);
+    await tapRemove(flow.createDriver(secondTopic.threadId), 'Second');
+    await flow.waitFor('the conversation to be on its way', () => countImports() > importsBefore);
+    await flow.getCharness().kill();
+    letImportsGo();
+    flow.setCharness(await startCharnessOnInstance(flow.getLayout(), flow.fakeTelegram));
+    assert.equal(await flow.ask(secondTopic, 'KILLED-1 still here', 'second'), getSessionId(secondTopic));
+    flow.assertLivesIn(getSessionId(secondTopic), 'second', ['LIST-second hello"', 'STAY-1 go on"', 'KILLED-1 still here"']);
+
+    await flow.createDriver(secondTopic.threadId).sendAndAwaitReply('/accounts remove Second', '«Second» removed');
+    assert.equal(await flow.ask(secondTopic, 'KILLED-2 and here', 'default'), getSessionId(secondTopic));
+    flow.assertLivesIn(getSessionId(secondTopic), 'default', ['LIST-second hello"', 'STAY-1 go on"', 'KILLED-1 still here"', 'KILLED-2 and here"']);
+    assert.equal(fs.existsSync(getStoreRoot('second')), false);
   });
 });

@@ -1,0 +1,178 @@
+/**
+ * @description Removing a named OpenCode 2 account without losing a conversation: each account has a store of its own, so whatever lives
+ * there is brought to the default login's store before anything of the account is deleted.
+ *
+ *   1  the account is marked: picks and sign-ins of it are refused, a start or a wake of a topic on it waits ({@link
+ *      OpenCodeAccountRemovals.waitForEnd}), and what the topics on it do is stopped
+ *   2  every conversation of its store is brought over, those no topic holds too
+ *   3  nothing names the account any more, in one saved step; each topic is on the setting left for it (its own choice, General's), else
+ *      on the default login
+ *   4  the waiting starts go on, and so do the topics whose work was cut or waited for a usage limit; the store, its logins and its
+ *      server are deleted
+ *
+ * Up to the save of 3 a failure removes nothing: the topics go on on the account, and what was brought over comes back with their next
+ * wake. After it nothing fails any more, what cannot be deleted goes at the next start. A bot killed in the middle leaves the same two
+ * states: the account with everything, or an empty one that «Remove» finishes.
+ *
+ * A waiting start holds its topic's queue, so the steps 1 to 3 ask the adapter and the state only, never a topic's queue.
+ */
+
+import type { OpenCodeV2AccountStore } from './adapters/createAdapter';
+import { t } from './i18n';
+import { getOpenCodeV2FailureReason } from './openCodeV2/failureReason';
+import { OpenCodeV2ConversationStuckError, OpenCodeV2StoreUnreadError } from './openCodeV2/moveConversation';
+import { keyToString, type SessionKey } from './sessionKey';
+import type { StateStore } from './state';
+import type { OpenCodeProfile } from './utils/openCodeProfiles';
+
+/** How the removal of a named OpenCode login ended. */
+export type OpenCodeLoginRemoval =
+  /** `movedTo`: the accounts its topics went to, by name; `stayed`: the topics that could not go (OpenCode 1). */
+  | { kind: 'removed'; movedTo: Array<{ name: string; count: number }>; stayed: number }
+  /** The account is as it was; `text` says why. */
+  | { kind: 'failed'; text: string };
+
+export interface OpenCodeAccountRemovalPorts {
+  state: Pick<StateStore, 'removeOpenCodeAccountRecords' | 'flush' | 'deleteOpenCodeAccountUsage' | 'checkIsOpenCodeOwed' | 'getTopicDefaults'>;
+  /** Every conversation that may run OpenCode. */
+  listConversationKeys: () => SessionKey[];
+  checkRunsOpenCode: (key: SessionKey) => boolean;
+  /** The named account the topic uses, `undefined` for the default login (`openCodeForAllTopics.ts`). */
+  getAccountId: (key: SessionKey) => string | undefined;
+  /** The name every screen shows for the account a topic of the removed one is on now. */
+  getAccountName: (accountId: string | undefined, providerId: string) => string;
+  cancelSignIns: (accountId: string) => Promise<void>;
+  /** Drop the picks of the account that wait for the end of a turn, and say so. */
+  dropWaitingPicks: (accountId: string) => Promise<void>;
+  /** Whether a stop now cuts something: a turn, work of its own, a message kept for the sign-in. */
+  checkIsCutByStop: (key: SessionKey, profile: OpenCodeProfile) => boolean;
+  checkIsWaitingForLimit: (key: SessionKey) => boolean;
+  /** Stop what the topic runs on the account; the conversation, what waits in it and an armed retry stay. */
+  stopForMove: (key: SessionKey, profile: OpenCodeProfile) => Promise<void>;
+  loadRecordedModel: (key: SessionKey) => string | null;
+  saveRecordedModel: (key: SessionKey, label: string) => void;
+  clearRecordedModel: (key: SessionKey) => void;
+  /** Retire the notice that asks the topic to sign in to the account. */
+  clearSignInNotice: (key: SessionKey) => void;
+  /** Wake the topic and let its interrupted work go on. */
+  carryWorkOn: (key: SessionKey) => Promise<void>;
+  /** Delete the account's logins, server and store ({@link removeOpenCodeAccount}). */
+  deleteAccount: (profile: OpenCodeProfile) => Promise<void>;
+}
+
+export type OpenCodeAccountRemovals = ReturnType<typeof createOpenCodeAccountRemovals>;
+
+export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts) {
+  /** The accounts being removed, to the end. */
+  const removedIds = new Set<string>();
+  /** Those whose conversations are still on their way: settles once the topics are on another account, or the removal has failed. */
+  const conversationMoves = new Map<string, Promise<void>>();
+
+  function checkIsBeingRemoved(accountId: string | undefined): boolean {
+    return accountId !== undefined && removedIds.has(accountId);
+  }
+
+  /** The move a start of the topic has to wait for: of the account it is on, or of General's, which it is about to go to. */
+  function getMoveInTheWay(key: SessionKey): Promise<void> | undefined {
+    if (!ports.checkRunsOpenCode(key)) return undefined;
+    const accountIds = [ports.getAccountId(key), ...(ports.state.checkIsOpenCodeOwed(key) ? [ports.state.getTopicDefaults().openCode?.account] : [])];
+    return accountIds.map((id) => (id === undefined ? undefined : conversationMoves.get(id))).find((move) => move !== undefined);
+  }
+
+  /** @description Ahead of anything that wakes or starts the topic's OpenCode: wait until its account's conversations have moved. */
+  async function waitForEnd(key: SessionKey): Promise<void> {
+    for (let move = getMoveInTheWay(key); move !== undefined; move = getMoveInTheWay(key)) await move;
+  }
+
+  /** Stop every topic on the account; resolves those whose work was cut. A start under way ends first and is stopped then. */
+  async function stopTopics(profile: OpenCodeProfile, store: OpenCodeV2AccountStore, topics: readonly SessionKey[]): Promise<SessionKey[]> {
+    const cut = new Map<string, SessionKey>();
+    const stop = async (key: SessionKey): Promise<void> => {
+      if (ports.checkIsCutByStop(key, profile)) cut.set(keyToString(key), key);
+      await ports.stopForMove(key, profile);
+    };
+    await Promise.all(topics.map(stop));
+    // Whoever came up meanwhile asked before the mark; after it nobody can.
+    for (let awake = store.listTopicsAwake(); awake.length > 0; awake = store.listTopicsAwake()) await Promise.all(awake.map(stop));
+    return [...cut.values()];
+  }
+
+  /** Step 3; rejects with everything put back. */
+  async function forgetAccount(accountId: string): Promise<void> {
+    const records = ports.state.removeOpenCodeAccountRecords(accountId);
+    const models = records.takingSetting.map((key) => ({ key, model: ports.loadRecordedModel(key) }));
+    for (const { key } of models) ports.clearRecordedModel(key);
+    try {
+      await ports.state.flush();
+    } catch (error) {
+      records.undo();
+      for (const { key, model } of models) if (model !== null && ports.loadRecordedModel(key) === null) ports.saveRecordedModel(key, model);
+      throw error;
+    }
+  }
+
+  function getFailureText(name: string, error: unknown): string {
+    if (error instanceof OpenCodeV2StoreUnreadError) return t('accounts.openCodeNotRemovedUnread', { name });
+    if (error instanceof OpenCodeV2ConversationStuckError) return t('accounts.openCodeNotRemovedConversation', { name, title: error.title, reason: getOpenCodeV2FailureReason(error.cause) });
+    return t('accounts.openCodeNotRemoved', { name, reason: getOpenCodeV2FailureReason(error) });
+  }
+
+  /** Not waited for: the removal is over, and a wake may take long. */
+  function carryWorkOn(topics: readonly SessionKey[]): void {
+    for (const key of topics) {
+      ports.carryWorkOn(key).catch((error: unknown) => {
+        console.error(`[accounts] ${keyToString(key)}: its work did not go on after the removal of its account:`, error instanceof Error ? error.message : error);
+      });
+    }
+  }
+
+  /** @description Remove the account whose store is `store`; at most one removal of an account runs at a time. */
+  async function remove(profile: OpenCodeProfile, store: OpenCodeV2AccountStore): Promise<OpenCodeLoginRemoval> {
+    const name = profile.label || profile.id;
+    if (removedIds.has(profile.id)) return { kind: 'failed', text: t('accounts.openCodeBeingRemoved', { name }) };
+    let openGate = (): void => undefined;
+    conversationMoves.set(profile.id, new Promise((resolve) => {
+      openGate = resolve;
+    }));
+    removedIds.add(profile.id);
+    store.setBeingRemoved(true);
+    const letTopicsGoOn = (): void => {
+      conversationMoves.delete(profile.id);
+      openGate();
+    };
+    let cut: SessionKey[] = [];
+    try {
+      const topics = ports.listConversationKeys().filter((key) => ports.checkRunsOpenCode(key) && ports.getAccountId(key) === profile.id);
+      try {
+        await ports.cancelSignIns(profile.id);
+        await ports.dropWaitingPicks(profile.id);
+        cut = await stopTopics(profile, store, topics);
+        await store.bringAllToDefault();
+        await forgetAccount(profile.id);
+      } catch (error) {
+        console.warn(`[accounts] the OpenCode account ${profile.id} was not removed:`, error);
+        store.setBeingRemoved(false);
+        removedIds.delete(profile.id);
+        letTopicsGoOn();
+        carryWorkOn(cut);
+        return { kind: 'failed', text: getFailureText(name, error) };
+      }
+      const counts = new Map<string, number>();
+      for (const key of topics) {
+        const destination = ports.getAccountName(ports.getAccountId(key), profile.provider);
+        counts.set(destination, (counts.get(destination) ?? 0) + 1);
+        ports.clearSignInNotice(key);
+      }
+      letTopicsGoOn();
+      const cutKeys = new Set(cut.map(keyToString));
+      carryWorkOn([...cut, ...topics.filter((key) => !cutKeys.has(keyToString(key)) && ports.checkIsWaitingForLimit(key))]);
+      await ports.deleteAccount(profile);
+      ports.state.deleteOpenCodeAccountUsage(profile.id);
+      return { kind: 'removed', movedTo: [...counts].map(([destination, count]) => ({ name: destination, count })), stayed: 0 };
+    } finally {
+      removedIds.delete(profile.id);
+    }
+  }
+
+  return { checkIsBeingRemoved, remove, waitForEnd };
+}

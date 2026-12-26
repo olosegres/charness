@@ -4,7 +4,7 @@
  * history, a tool result, a sub-agent's session, the title, the model, the effort and the folder arrive, and the next model request
  * carries them, paid by the new account; back and forth with new turns on each; a conversation and its fork; after a compaction the
  * summary and the skill it named; nothing that only the old login's provider can read; no background command that runs on; and from
- * the middle of a turn the part of the answer written so far.
+ * the middle of a turn the part of the answer written so far. An account that is removed gives up every conversation the same way.
  *
  * The same move broken off at every call, on a stand-in server: `../openCodeV2Move.test.ts`; its ways in through a topic:
  * `../openCodeV2MoveE2e.test.ts`, `../openCodeV2MoveFollowE2e.test.ts`.
@@ -23,6 +23,7 @@ import { listOpenCodeV2ServerConversations, OpenCodeV2Conversations } from '../.
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
 import { createOpenCodeV2Server } from '../../openCodeV2/openCodeV2Server';
 import { OpenCodeV2PromptStore } from '../../openCodeV2/promptStore';
+import { deleteOpenCodeV2StoreAside, moveOpenCodeV2StoreAside } from '../../openCodeV2/removeStore';
 import { readOpenCodeV2ConversationCopy } from '../../openCodeV2/storeDatabase';
 import { defaultOpenCodeV2StoreName, getOpenCodeV2Store } from '../../openCodeV2/storePaths';
 import { compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../../opencodePlugin/compactionGuidance';
@@ -50,7 +51,9 @@ const storeNames = [defaultOpenCodeV2StoreName, 'work', 'second'];
 const signedOutStoreName = 'signed-out';
 /** An account of the one test that stops its server for good. */
 const stoppedStoreName = 'stopped';
-const allStoreNames = [...storeNames, signedOutStoreName, stoppedStoreName];
+/** An account that is removed. */
+const removedStoreName = 'removed';
+const allStoreNames = [...storeNames, signedOutStoreName, stoppedStoreName, removedStoreName];
 const otherProviderId = 'anthropic';
 const otherModelId = 'claude-made-up';
 /** The bot's own environment has it, as an operator may. */
@@ -78,6 +81,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
   /** What a test answers ahead of the scripted queue. */
   let respond: ScriptedModelOptions['respond'];
   const adapters = new Map<string, OpenCodeV2Adapter>();
+  let conversations: OpenCodeV2Conversations;
   const outputs: Array<{ thread: string; text: string }> = [];
   const failures: Array<{ thread: string; error: AgentApiErrorClass }> = [];
   const usedKeys = new Set<SessionKey>();
@@ -175,7 +179,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
       },
     });
     const environment = { PATH: process.env.PATH, HOME: home, ANTHROPIC_API_KEY: otherProviderKey };
-    const conversations = new OpenCodeV2Conversations({
+    conversations = new OpenCodeV2Conversations({
       dataDirectory,
       listStores: () => ({ storeNames: allStoreNames, unreadNames: [] }),
       getHome: getAdapter,
@@ -471,6 +475,46 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     const listed = await listOpenCodeV2ServerConversations(client, project);
     const entry = listed.find(({ id }) => id === movedId);
     assert.equal(entry?.usedAt, before[1].updatedAt.getTime(), 'as its server tells it');
+  });
+
+  test('a removed account: every conversation goes on on the default login, also one no topic holds and one whose command still ran; no login and no server is left', async () => {
+    const [awakeKey, leftKey, lateKey] = [createKey('51'), createKey('52'), createKey('53')];
+    const adapter = getAdapter(removedStoreName);
+    for (const accountKey of ['sk-made-up-first-key', getAccountKey(removedStoreName)]) {
+      assert.deepEqual(await adapter.connectProvider(awakeKey, providerId, accountKey), { kind: 'connected' });
+    }
+    const leftId = await start(removedStoreName, leftKey);
+    await ask(removedStoreName, leftKey, 'LEFT-1 hello', { kind: 'text', text: 'ANSWER-LEFT-1' });
+    const commandMs = 6_000;
+    const { endFile } = await startCommand(removedStoreName, leftKey, commandMs / 1_000);
+    await adapter.stopSessionAndWait(leftKey);
+    const awakeId = await start(removedStoreName, awakeKey);
+    await ask(removedStoreName, awakeKey, 'AWAKE-1 hello', { kind: 'text', text: 'ANSWER-AWAKE-1' });
+
+    adapter.setBeingRemoved(true);
+    await assert.rejects(adapter.startSession(lateKey, project), /is being removed/);
+    assert.deepEqual(adapter.listTopicsAwake(), [awakeKey]);
+    await adapter.stopSessionForResume(awakeKey);
+    respond = (request) => (request.kind === 'primary' ? { kind: 'text', text: 'ANSWER-TO-THE-REPORT' } : undefined);
+    await conversations.bringAll(adapter, getAdapter(defaultOpenCodeV2StoreName));
+    const askedBefore = model.requests.length;
+    const { root: storeRoot, data } = getOpenCodeV2Store(getTestDataDir(), removedStoreName);
+    await adapter.stopProfileServer();
+    const aside = moveOpenCodeV2StoreAside(getTestDataDir(), removedStoreName);
+    assert.ok(aside);
+    await deleteOpenCodeV2StoreAside(aside);
+    adapters.delete(removedStoreName);
+    assert.deepEqual([fs.existsSync(storeRoot), fs.existsSync(aside), listProcessesWithEnvironmentEntry(`XDG_DATA_HOME=${data}`).length], [false, false, 0]);
+    await sleep(commandMs);
+    assert.deepEqual([model.requests.length - askedBefore, fs.existsSync(endFile)], [0, false], 'nothing of the account runs on');
+    respond = undefined;
+
+    for (const [key, sessionId, words] of [[awakeKey, awakeId, 'AWAKE-1'], [leftKey, leftId, 'LEFT-1']] as const) {
+      assert.deepEqual(await listLiveStores(sessionId), [defaultOpenCodeV2StoreName]);
+      await getAdapter(defaultOpenCodeV2StoreName).resumeSession(key, project, sessionId);
+      const next = await ask(defaultOpenCodeV2StoreName, key, `NEXT of ${words}`, { kind: 'text', text: 'ok' });
+      for (const text of [`${words} hello`, `ANSWER-${words}`]) assert.equal(getInput(next).split(text).length - 1, 1, `${text}: once`);
+    }
   });
 
   test('OpenCode\'s own automations are off: none can be made, and the agent is offered none', async () => {

@@ -48,6 +48,11 @@ export function getOpenCodeV2DatabasePath(dataHome: string): string {
   return path.join(dataHome, 'opencode', 'opencode.db');
 }
 
+/** @description What the server of the store in `storeRoot` left of itself: its process and port. */
+export function getOpenCodeV2StoreRecordFile(storeRoot: string): string {
+  return path.join(storeRoot, 'server.json');
+}
+
 /** @description The default store of `dataDirectory` (an account's own store is another name). */
 export function getOpenCodeV2Store(dataDirectory: string, storeName = defaultOpenCodeV2StoreName): OpenCodeV2Store {
   const root = path.join(getOpenCodeV2StoresRoot(dataDirectory), storeName);
@@ -61,6 +66,6 @@ export function getOpenCodeV2Store(dataDirectory: string, storeName = defaultOpe
     tmp: path.join(root, 'tmp'),
     databasePath: getOpenCodeV2DatabasePath(data),
     passwordFile: path.join(root, 'server-password'),
-    recordFile: path.join(root, 'server.json'),
+    recordFile: getOpenCodeV2StoreRecordFile(root),
   };
 }

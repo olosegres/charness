@@ -17,7 +17,7 @@ import { createAgentLogin } from '../agentLogin/agentLogin';
 import { getOpenCodeV2BinaryPath } from '../openCodeV2/openCodeV2Server';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import type { ProviderSignInAttempt, ProviderSignInState } from '../utils/openCodeAuthLogin';
-import { createOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
+import { createOpenCodeProfile, getOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import { getTestDataDir } from './testOwnedDirectory';
 
 const key = { platform: 'telegram', space: '-1001111111111', thread: '8' } as const;
@@ -105,6 +105,20 @@ describe('a sign-in on the account\'s own OpenCode 2 server', () => {
   afterEach(async () => {
     login.cancelPendingLogin(key);
     for (const profile of profiles) await removeOpenCodeAccount(profile);
+  });
+
+  test('no login outlives a removal, whether its server does not start or refuses to delete it; the name is free again', async () => {
+    for (const refuse of [undefined, () => Promise.reject(new Error('refused'))]) {
+      const account = createAccount('work', 'Work');
+      if (refuse !== undefined) getOpenCodeProfileAdapter(account).deleteProviderLogins = refuse;
+      const secretFile = path.join(account.dataHome, 'opencode.db');
+      fs.writeFileSync(secretFile, 'a login');
+      await removeOpenCodeAccount(account);
+      assert.equal(fs.existsSync(path.dirname(account.dataHome)), false);
+      assert.deepEqual(fs.readdirSync(path.join(getTestDataDir(), 'opencode2', 'removed')), []);
+      assert.equal(getOpenCodeProfile(getTestDataDir(), account.id), undefined);
+      profiles = [];
+    }
   });
 
   test('an account removed while the topic is still told of its earlier sign-in gets no server', async () => {

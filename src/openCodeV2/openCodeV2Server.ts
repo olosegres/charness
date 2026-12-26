@@ -266,6 +266,12 @@ async function stopServerProcess(identity: ExternalProcessIdentity, stopGraceMs:
   if (!isKilled) throw new Error(`the OpenCode 2 server (pid ${identity.pid}) did not stop`);
 }
 
+/** @description Stop the server a record file names, when it still runs; for a store no server object looks after any more. */
+export async function stopRecordedOpenCodeV2Server(recordFile: string): Promise<void> {
+  const record = readServerRecord(recordFile);
+  if (record !== null) await stopServerProcess(record, defaultTimings.stopGraceMs);
+}
+
 /** @description One OpenCode 2 server on one store, owned by this instance (see the file's header). */
 export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   const env = options.env ?? process.env;

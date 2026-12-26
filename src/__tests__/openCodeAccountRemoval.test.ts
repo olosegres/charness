@@ -1,0 +1,264 @@
+/**
+ * @description Removing an OpenCode 2 account (`openCodeAccountRemoval.ts` over a real `StateStore`): where each topic is afterwards,
+ * which starts wait and for how long, whose work goes on, and that a removal that fails changes nothing. The conversations' way to the
+ * other store: `openCodeV2Move.test.ts` › "an account gives up all its conversations"; the store's end: `openCodeV2RemoveStore.test.ts`; the whole of it with the bot: `openCodeV2RemoveE2e.test.ts`.
+ */
+
+/** Test case: N/A — Charness has no Jira tracker. */
+
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { openCodeAdapterName } from '../adapters/adapterNames';
+import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { createOpenCodeAccountRemovals, type OpenCodeAccountRemovalPorts } from '../openCodeAccountRemoval';
+import { createOpenCodeForAllTopics } from '../openCodeForAllTopics';
+import { OpenCodeV2ConversationStuckError, OpenCodeV2StoreUnreadError } from '../openCodeV2/moveConversation';
+import { keyToString, type SessionKey } from '../sessionKey';
+import { StateStore } from '../state';
+import type { OpenCodeProfile } from '../utils/openCodeProfiles';
+import { removeStoreFolder } from './stateStoreTestKit';
+
+const chatId = -1001111111111;
+const general = makeTelegramKey(chatId, 0);
+const plain = makeTelegramKey(chatId, 11);
+const other = makeTelegramKey(chatId, 12);
+const waiting = makeTelegramKey(chatId, 13);
+const onSecond = makeTelegramKey(chatId, 14);
+const topics = [general, plain, other, waiting, onSecond];
+const work: OpenCodeProfile = { id: 'work', provider: 'openai', label: 'Work', dataHome: '/nowhere/work' };
+
+describe('removing an OpenCode 2 account', () => {
+  let dataDir: string;
+  let state: StateStore;
+  let models: Map<string, string>;
+  /** Topics at work, topics a usage limit holds, and what is awake on the account. */
+  let cut: Set<string>;
+  let limited: Set<string>;
+  let awake: SessionKey[];
+  let events: string[];
+  let bringAll: () => Promise<void>;
+  let flush: () => Promise<void>;
+  let onStop: (key: SessionKey) => void;
+
+  beforeEach(async () => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-removal-'));
+    state = new StateStore(dataDir);
+    await state.init();
+    models = new Map();
+    cut = new Set();
+    limited = new Set();
+    awake = [];
+    events = [];
+    bringAll = async () => { events.push('brought'); };
+    flush = () => state.flush();
+    onStop = () => undefined;
+    for (const key of [plain, other, waiting]) {
+      await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: 'work' });
+      models.set(keyToString(key), 'openai/gpt-5.5');
+    }
+    await state.setAgent(onSecond, { name: openCodeAdapterName, openCodeProfileId: 'second' });
+  });
+
+  afterEach(async () => {
+    await removeStoreFolder(dataDir, [state]);
+  });
+
+  const name = (key: SessionKey): string => String(topics.indexOf(key));
+
+  const unused = (what: string) => (): never => { throw new Error(`${what} is not part of a removal`); };
+
+  function createBot() {
+    const loadRecordedModel = (key: SessionKey): string | null => models.get(keyToString(key)) ?? null;
+    const saveRecordedModel = (key: SessionKey, label: string): void => { models.set(keyToString(key), label); };
+    const clearRecordedModel = (key: SessionKey): void => { models.delete(keyToString(key)); };
+    const forAll = createOpenCodeForAllTopics({
+      state, loadRecordedModel, saveRecordedModel, clearRecordedModel,
+      listConversationKeys: () => topics,
+      checkHasOpenCodeConversation: () => true,
+      checkRunsOpenCode: () => true,
+      checkIsWorking: () => false,
+      readRunningModel: async () => null,
+      checkIsWaitingForLimit: () => false,
+      checkIsWaitingClearOf: async () => false,
+      checkIsPickWaiting: () => false,
+      moveWaiting: unused('a limit move'),
+      moveSession: unused('a move'),
+      runInTransition: unused('a topic\'s queue'),
+      tellNotMoved: unused('a refusal'),
+    });
+    const ports: OpenCodeAccountRemovalPorts = {
+      state: {
+        removeOpenCodeAccountRecords: (id) => state.removeOpenCodeAccountRecords(id),
+        flush: () => flush(),
+        deleteOpenCodeAccountUsage: (id) => state.deleteOpenCodeAccountUsage(id),
+        checkIsOpenCodeOwed: (key) => state.checkIsOpenCodeOwed(key),
+        getTopicDefaults: () => state.getTopicDefaults(),
+      },
+      listConversationKeys: () => topics,
+      checkRunsOpenCode: () => true,
+      getAccountId: forAll.getAccountId,
+      getAccountName: (account, provider) => account ?? provider,
+      cancelSignIns: async () => { events.push('sign-ins ended'); },
+      dropWaitingPicks: async () => { events.push('picks dropped'); },
+      checkIsCutByStop: (key) => cut.has(keyToString(key)),
+      checkIsWaitingForLimit: (key) => limited.has(keyToString(key)),
+      stopForMove: async (key) => {
+        events.push(`stopped ${name(key)}`);
+        awake = awake.filter((one) => one !== key);
+        onStop(key);
+      },
+      loadRecordedModel, saveRecordedModel, clearRecordedModel,
+      clearSignInNotice: () => undefined,
+      carryWorkOn: async (key) => { events.push(`goes on ${name(key)}`); },
+      deleteAccount: async () => { events.push('deleted'); },
+    };
+    const removals = createOpenCodeAccountRemovals(ports);
+    const store = {
+      setBeingRemoved: (isBeingRemoved: boolean) => { events.push(isBeingRemoved ? 'marked' : 'unmarked'); },
+      listTopicsAwake: () => awake,
+      bringAllToDefault: () => bringAll(),
+    };
+    return { removals, forAll, remove: () => removals.remove(work, store) };
+  }
+
+  /** Hold the conversations on their way until the returned function is called. */
+  function holdMove(): () => void {
+    let letGo = (): void => undefined;
+    const gate = new Promise<void>((resolve) => { letGo = resolve; });
+    bringAll = () => gate;
+    return letGo;
+  }
+
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  it('the topics are on the default login, with the model they ran; nothing names the account any more', async () => {
+    await state.setParkedSession(onSecond, { adapterName: openCodeAdapterName, parkedAt: '2026-12-01T00:00:00.000Z', openCodeProfileId: 'work' });
+    state.setOpenCodeModelLimitedUntil('work:openai/gpt-5.5', '2026-12-30T00:00:00.000Z');
+    state.setOpenCodeModelLimitedUntil('second:openai/gpt-5.5', '2026-12-30T00:00:00.000Z');
+    const { forAll, remove } = createBot();
+    assert.deepEqual(await remove(), { kind: 'removed', movedTo: [{ name: 'openai', count: 3 }], stayed: 0 });
+    for (const key of [plain, other, waiting]) {
+      assert.equal(forAll.getAccountId(key), undefined);
+      assert.equal(models.get(keyToString(key)), 'openai/gpt-5.5');
+    }
+    assert.equal(forAll.getAccountId(onSecond), 'second');
+    assert.equal(state.getParkedSession(onSecond)?.openCodeProfileId, undefined, 'a conversation set aside there comes back on the default login');
+    assert.deepEqual(Object.keys(state.getOpenCodeModelLimits()), ['second:openai/gpt-5.5']);
+    assert.doesNotMatch(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'), /"work|work:/, 'saved before the account is deleted');
+    assert.deepEqual(events, ['marked', 'sign-ins ended', 'picks dropped', 'stopped 1', 'stopped 2', 'stopped 3', 'brought', 'deleted']);
+  });
+
+  it('a topic goes to the setting left for it: its own other choice, else General\'s account; one line per account', async () => {
+    await state.setOpenCodeForAllTopics(general, { account: 'second', model: 'openai/gpt-5.5-mini' }, []);
+    await state.setOpenCodeChoice(other, { model: 'openai/own' });
+    await state.setOpenCodeChoice(plain, { account: 'work', model: 'openai/gpt-5.5' });
+    state.addOpenCodeOwed(waiting);
+    const { forAll, remove } = createBot();
+    assert.deepEqual(await remove(), { kind: 'removed', movedTo: [{ name: 'second', count: 2 }, { name: 'openai', count: 1 }], stayed: 0 });
+    assert.equal(state.getTopicChoices(plain).openCode, undefined, 'its choice was the account');
+    for (const [key, account, model] of [[plain, 'second', 'openai/gpt-5.5-mini'], [waiting, 'second', 'openai/gpt-5.5-mini'], [other, undefined, 'openai/own']] as const) {
+      assert.equal(forAll.getAccountId(key), account);
+      await forAll.adoptInherited(key);
+      assert.deepEqual([state.getAgent(key)?.openCodeProfileId, models.get(keyToString(key))], [account, model]);
+    }
+    assert.equal(state.checkIsOpenCodeOwed(waiting), false);
+  });
+
+  it('General\'s value naming the account goes with it, and a topic that followed it is on the default login', async () => {
+    await state.setOpenCodeForAllTopics(general, { account: 'work', model: 'openai/gpt-5.5' }, []);
+    const { forAll, remove } = createBot();
+    assert.equal(forAll.getAccountId(general), 'work');
+    const removal = await remove();
+    assert.deepEqual(removal.kind === 'removed' && removal.movedTo, [{ name: 'openai', count: 4 }]);
+    assert.equal(state.getTopicDefaults().openCode, undefined);
+    assert.equal(forAll.getAccountId(general), undefined);
+  });
+
+  it('work that was cut and work that waits for a usage limit goes on once each, after the records are saved; a topic that came up during the stop is stopped too', async () => {
+    for (const key of [plain, waiting]) cut.add(keyToString(key));
+    for (const key of [other, waiting]) limited.add(keyToString(key));
+    onStop = (key) => {
+      if (key !== waiting) return;
+      awake = [other];
+      onStop = () => undefined;
+    };
+    await createBot().remove();
+    assert.deepEqual(events.filter((event) => event.startsWith('stopped')).length, 4);
+    assert.deepEqual(events.slice(events.indexOf('brought')), ['brought', 'goes on 1', 'goes on 3', 'goes on 2', 'deleted']);
+  });
+
+  it('a start of a topic on the account, or on its way there, waits until the conversations have moved; any other goes ahead', async () => {
+    await state.setOpenCodeForAllTopics(general, { account: 'work', model: 'openai/gpt-5.5' }, [onSecond]);
+    const letGo = holdMove();
+    const { removals, remove } = createBot();
+    const removal = remove();
+    assert.equal(removals.checkIsBeingRemoved('work'), true);
+    assert.equal(removals.checkIsBeingRemoved(undefined), false);
+    const ready: string[] = [];
+    const starts = [plain, onSecond].map((key) => removals.waitForEnd(key).then(() => ready.push(name(key))));
+    await state.setAgent(other, { name: openCodeAdapterName, openCodeProfileId: 'third' });
+    await removals.waitForEnd(other);
+    await settle();
+    assert.deepEqual(ready, []);
+    letGo();
+    await Promise.all([...starts, removal]);
+    assert.deepEqual(ready.sort(), [name(plain), name(onSecond)]);
+    assert.equal(removals.checkIsBeingRemoved('work'), false);
+  });
+
+  it('asked for twice: the second one is told, and changes nothing', async () => {
+    const letGo = holdMove();
+    const { remove } = createBot();
+    const first = remove();
+    await settle();
+    const eventsBefore = [...events];
+    assert.deepEqual(await remove(), { kind: 'failed', text: '«Work» is being removed.' });
+    assert.deepEqual(events, eventsBefore);
+    letGo();
+    assert.equal((await first).kind, 'removed');
+  });
+
+  describe('that fails', () => {
+    const failures = [
+      { title: 'an account that cannot be read', error: new OpenCodeV2StoreUnreadError(), text: '⚠️ «Work» was not removed: its conversations could not be read. Nothing is lost. Try again later.' },
+      { title: 'a conversation that cannot be moved', error: new OpenCodeV2ConversationStuckError('The parser', new Error('database or disk is full')), text: '⚠️ «Work» was not removed: the conversation «The parser» could not be moved (database or disk is full). Nothing is lost.' },
+      { title: 'anything else, with the path left out', error: new Error('ENOSPC: no space left, open /home/user/x/state.json'), text: '⚠️ «Work» was not removed (ENOSPC: no space left, open …). Nothing is lost.' },
+    ];
+    for (const { title, error, text } of failures) {
+      it(`${title}: everything is as it was, and the cut work goes on there`, async () => {
+        cut.add(keyToString(plain));
+        limited.add(keyToString(waiting));
+        bringAll = () => Promise.reject(error);
+        const { removals, forAll, remove } = createBot();
+        assert.deepEqual(await remove(), { kind: 'failed', text });
+        assert.equal(forAll.getAccountId(plain), 'work');
+        assert.deepEqual(events.slice(-2), ['unmarked', 'goes on 1'], 'the wait for a limit stays armed');
+        assert.equal(removals.checkIsBeingRemoved('work'), false);
+        await removals.waitForEnd(plain);
+      });
+    }
+
+    it('at the save: what it took is put back, but not over what was set meanwhile', async () => {
+      await state.setOpenCodeForAllTopics(general, { account: 'work', model: 'openai/gpt-5.5' }, []);
+      await state.setOpenCodeChoice(plain, { account: 'work', model: 'openai/gpt-5.5' });
+      await state.setOpenCodeChoice(other, { model: 'openai/own' });
+      state.setOpenCodeModelLimitedUntil('work:openai/gpt-5.5', '2026-12-30T00:00:00.000Z');
+      flush = async () => {
+        assert.equal(state.getTopicDefaults().openCode, undefined, 'precondition: the records are gone');
+        await state.setOpenCodeChoice(plain, { model: 'openai/new' });
+        throw new Error('no space left');
+      };
+      const { forAll, remove } = createBot();
+      assert.equal((await remove()).kind, 'failed');
+      assert.deepEqual(state.getTopicDefaults().openCode, { account: 'work', model: 'openai/gpt-5.5' });
+      assert.deepEqual(state.getTopicChoices(plain).openCode, { model: 'openai/new' });
+      assert.deepEqual([plain, other, waiting].map((key) => forAll.getAccountId(key)), ['work', 'work', 'work']);
+      assert.equal(models.get(keyToString(other)), 'openai/gpt-5.5');
+      assert.equal(state.getOpenCodeModelLimitedUntil('work:openai/gpt-5.5'), '2026-12-30T00:00:00.000Z');
+      assert.equal(events.includes('deleted'), false);
+    });
+  });
+});

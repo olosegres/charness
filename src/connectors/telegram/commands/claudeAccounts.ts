@@ -67,6 +67,7 @@ import {
   type ScreenView,
 } from '../../../utils/accountsScreenPlan';
 import type { ClaudeMachineSignIn } from '../../../utils/claudeAccountSettings';
+import type { OpenCodeLoginRemoval } from '../../../openCodeAccountRemoval';
 import type { OperatorSwitchOutcome } from '../../../utils/operatorSwitchPlan';
 import {
   checkClaudeProfileDirExists,
@@ -193,10 +194,11 @@ export interface ClaudeAccountsPorts
   /** An OpenCode account's usage as the screens render it (a ChatGPT subscription's windows); `undefined` for none. */
   getOpenCodeAccountUsage: (account: OpenCodeAccount) => ClaudeProfileUsageSource | undefined;
   /**
-   * Remove a named OpenCode login (D21): its sign-ins under way stop, the topics on it move to the provider's store login with their
-   * conversation (`moved`; those that cannot keep it and meet the sign-in error: `stayed`), then its files go and its server stops.
+   * Remove a named OpenCode login (D21): its sign-ins under way stop, the topics on it move to another login with their conversation
+   * (`movedTo`; those that cannot keep it and meet the sign-in error: `stayed`), then its files go and its server stops. An OpenCode 2
+   * account whose conversations cannot be brought over is not removed.
    */
-  removeOpenCodeLogin: (profile: OpenCodeProfile) => Promise<{ moved: number; stayed: number }>;
+  removeOpenCodeLogin: (profile: OpenCodeProfile) => Promise<OpenCodeLoginRemoval>;
   /** Where the topic runs: the backend family of its agent (`null`: no agent / a shell) and, when known, its rung. */
   getTopicRun: (key: SessionKey) => { family: BackendFamily | null; rung: FallbackChainEntry | null };
   /** Drop a provider's stored credentials and post the outcome — the `/disconnect <provider>` flow, unchanged. */
@@ -1091,8 +1093,8 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     if (message) await replyToThread(key, message);
   }
 
-  /** Remove an OpenCode account: a named login by {@link removeOpenCodeLogin}, a store login by `/disconnect` (its own line). */
-  async function removeOpenCodeAccount(key: SessionKey, account: OpenCodeAccount, storeLabel: string | null): Promise<string | null> {
+  /** Remove an OpenCode account, resolving how it ended: a named login by {@link removeOpenCodeLogin}, a store login by `/disconnect` (its own line). */
+  async function removeOpenCodeAccount(key: SessionKey, account: OpenCodeAccount): Promise<string | null> {
     if (account.id === openCodeStoreAccountId) {
       await disconnectOpenCodeProvider(key, account.provider);
       // Gone from the store (not one an environment variable keeps enabled): its name goes too, so it comes back under its provider id.
@@ -1101,13 +1103,15 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     }
     const profile = getNamedLogin(account);
     if (profile === undefined) return t('connect.accountGone', { name: account.label });
-    const { moved, stayed } = await removeOpenCodeLogin(profile);
-    console.log(`[accounts] removed the OpenCode login ${profile.id}: ${moved} topic(s) moved, ${stayed} kept`);
+    const removal = await removeOpenCodeLogin(profile);
+    if (removal.kind === 'failed') return removal.text;
+    const { movedTo, stayed } = removal;
+    console.log(`[accounts] removed the OpenCode login ${profile.id}: ${movedTo.reduce((sum, { count }) => sum + count, 0)} topic(s) moved, ${stayed} kept`);
     return [
       t('accounts.openCodeRemoved', { name: account.label }),
-      ...(moved > 0 ? [t('accounts.openCodeRemovedMoved', { count: moved, store: storeLabel ?? account.provider })] : []),
+      ...movedTo.map(({ name, count }) => t('accounts.openCodeRemovedMoved', { count, store: name })),
       ...(stayed > 0 ? [t('accounts.openCodeRemovedStayed', { count: stayed, provider: account.providerName })] : []),
-    ].join(' ');
+    ].join('\n');
   }
 
   /** Sign an OpenCode account in again: a named login by its provider's method menu, a store login by `/connect`. */
@@ -1289,9 +1293,8 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
           if (profile !== null) { await replyToThread(key, await removeProfile(profile)); return; }
           const openCodeAccount = await findTypedOpenCodeAccount(typed);
           if (openCodeAccount === null) { await replyToThread(key, formatUnknownTypedAccount(typed)); return; }
-          const { accounts } = await readOpenCode();
-          const store = accounts.find((account) => account.id === openCodeStoreAccountId && account.provider === openCodeAccount.provider);
-          const result = await removeOpenCodeAccount(key, openCodeAccount, store?.label ?? null);
+          if (openCodeAccount.id !== openCodeStoreAccountId) await replyToThread(key, t('accounts.openCodeRemoving', { name: openCodeAccount.label }));
+          const result = await removeOpenCodeAccount(key, openCodeAccount);
           if (result !== null) await replyToThread(key, result);
           return;
         }
@@ -1402,11 +1405,16 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       await editView(key, messageId, buildOpenCodeRemoveView({ account: entry, ref, storeLabel, isForAllTopics: checkIsOpenCodeAccountForAllTopics(entry.account) }));
     }));
 
-    bot.action(accountOpenCodeRemoveConfirmCallbackRe, handleOpenCodeAccountTap(async (ctx, key, isGeneral, messageId, { entry, storeLabel }) => {
-      const result = await removeOpenCodeAccount(key, entry.account, storeLabel);
-      if (result === null) await answerCallbackQuerySafely(ctx);
-      else await answerWithWholeText(ctx, key, result);
-      await rerenderPicker(key, messageId, isGeneral);
+    bot.action(accountOpenCodeRemoveConfirmCallbackRe, handleOpenCodeAccountTap(async (ctx, key, isGeneral, messageId, { entry: { account } }) => {
+      // It takes as long as the account has conversations to bring over, longer than a tap waits: how it ended is a message.
+      await answerCallbackQuerySafely(ctx);
+      if (account.id !== openCodeStoreAccountId) await editView(key, messageId, { text: t('accounts.openCodeRemoving', { name: account.label }), rows: [] });
+      try {
+        const result = await removeOpenCodeAccount(key, account);
+        if (result !== null) await replyToThread(key, result);
+      } finally {
+        await rerenderPicker(key, messageId, isGeneral);
+      }
     }));
 
     // ➕ → the service menu in the screen's message; its providers are read anew and kept for its buttons.

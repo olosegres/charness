@@ -34,7 +34,6 @@ import { resolveDataDir } from '../state';
 import { sleep } from '../utils';
 import type { OpenCodeAuthMethod, ProviderSignInAttempt } from '../utils/openCodeAuthLogin';
 import { readOpenCodeLogins } from '../utils/openCodeStoreCredentials';
-import { redactOpenCodeCredentials } from '../utils/openCodeErrorText';
 import { parseOpenCodeModelLabel } from '../utils/fallbackChain';
 import { getOpenCodeAccountLabel, getOpenCodeStoreAccountName, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import { checkIsValidProviderId, normalizeProviderId, type OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
@@ -65,6 +64,7 @@ import { getSubagentPartAction } from '../utils/subagentRender';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { defaultToolServerWaitMs, OpenCodeV2BotToolServer } from './botToolServer';
 import { OpenCodeV2Compaction, openCodeV2CompactionDeadlineMs, type OpenCodeV2CompactionOutcome, type OpenCodeV2CompactionPorts, type OpenCodeV2CompactionView } from './compaction';
+import { getOpenCodeV2FailureReason } from './failureReason';
 import { checkIsOpenCodeV2Error, checkIsOpenCodeV2Refusal, checkIsSettledForm, OpenCodeV2HttpError, type OpenCodeV2Client, type OpenCodeV2Message, type OpenCodeV2ModelInfo, type OpenCodeV2ModelRef, type OpenCodeV2SessionInfo } from './client';
 import { getFirstOpenCodeV2CallTokens, getOpenCodeV2ContextUsedTokens } from './contextTokens';
 import { classifyOpenCodeV2Error, classifyOpenCodeV2Event, readOpenCodeV2Form, readStructuredError, type OpenCodeV2BotEvent, type OpenCodeV2Form, type OpenCodeV2StructuredError } from './events';
@@ -319,9 +319,6 @@ function getFailureMessage(error: OpenCodeV2StructuredError | null): string {
   return error?.message ?? '';
 }
 
-/** A path on the machine, which is nothing for a chat. */
-const filePathPattern = /(?<![\w/:])\/[\w.@~+-]+(?:\/[^\s'"),;]*)?/g;
-
 export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, OpenCodeV2ConversationHome {
   readonly name = openCodeAdapterName;
   readonly label = openCodeV2Label;
@@ -372,6 +369,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   /** Open while any topic has a session or is starting one. */
   private eventStream: OpenCodeV2EventStream | null = null;
   private startingCount = 0;
+  private isBeingRemoved = false;
   private displayPrefsReader: DisplayPrefsReader | null = null;
   private threadLocaleReader: ThreadLocaleReader | null = null;
   private seenWatermarkWriter: SeenWatermarkWriter | null = null;
@@ -419,6 +417,26 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       env: options.env,
       onCrash: () => this.handleServerCrash(),
     });
+  }
+
+  /**
+   * @description The account is being removed (`openCodeAccountRemoval.ts`): from here on no topic starts or takes up a conversation on
+   * it, so none is left behind. One that asked before is let through first: it stands ahead in its topic's queue.
+   */
+  setBeingRemoved(isBeingRemoved: boolean): void {
+    this.isBeingRemoved = isBeingRemoved;
+  }
+
+  /** The topics with a conversation awake on this account. */
+  listTopicsAwake(): SessionKey[] {
+    return [...this.sessions.values()].map(({ key }) => key);
+  }
+
+  /** The conversation is not gone, and the topic is told so: a plain error would start a fresh one. */
+  private assertIsNotBeingRemoved(key: SessionKey): void {
+    if (!this.isBeingRemoved) return;
+    const name = this.profile ? getOpenCodeAccountLabel(this.profile.id) : this.label;
+    throw new AgentBackendNoticeError(this.label, this.translate(key, () => t('accounts.openCodeBeingRemoved', { name })), new Error(`${this.storeName} is being removed`));
   }
 
   /** @description Stop the server of a removed account's store; `close` also when none runs, so nothing watches for one. */
@@ -678,6 +696,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   async startSession(key: SessionKey, workDir: string, args?: string, _sessionId?: string, claimArgs?: () => boolean): Promise<void> {
     const conversation = keyToString(key);
     await this.lifecycle.run(conversation, async () => {
+      this.assertIsNotBeingRemoved(key);
       await this.stopSessionInner(key);
       const { client } = await this.connect();
       this.startingCount += 1;
@@ -715,6 +734,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   ): Promise<void> {
     const conversation = keyToString(key);
     await this.lifecycle.run(conversation, async () => {
+      this.assertIsNotBeingRemoved(key);
       // Ahead of anything else: a bot start starts no server for a conversation it leaves where it is.
       if (options?.isBotRestart) await this.locateHere(sessionId);
       await this.stopSessionInner(key);
@@ -726,6 +746,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
         if (options?.isBotRestart) await this.openConversationHere(client, sessionId);
         else await this.bringConversation(key, sessionId, options?.isWithRecentContext === true);
         const info = await this.readSavedSession(client, sessionId);
+        this.promptStore.handOverKeptReports(key, sessionId);
         const saved = this.promptStore.load(key);
         this.promptStore.save(key, { ...saved, records: [...saved.records, ...listCarried()] });
         // Only now is the topic's former conversation left: one that cannot be come back to costs it nothing.
@@ -828,7 +849,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.warn(`[OpenCode 2] ${sessionId} of ${keyToString(key)} could not be brought to ${this.storeName}:`, message);
-      const reason = redactOpenCodeCredentials(error instanceof OpenCodeV2HttpError ? error.serverMessage : message).replace(filePathPattern, '…');
+      const reason = getOpenCodeV2FailureReason(error);
       const line = isPicked ? 'openCodeServer.pickNotMovedNotice' : 'openCodeServer.conversationNotMovedNotice';
       throw new ConversationNotMovedError(this.label, this.translate(key, () => t(line, { name: getAccountName(), reason })), reason, error);
     } finally {
@@ -856,22 +877,23 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   /**
    * The conversation goes to another account, for `topic` to take it up there. A topic that has it awake here lets go of it; `topic`
-   * itself, when it still is one, keeps what waits.
+   * itself, when it still is one, keeps what waits. With no `topic` it stays with those that have it, and so does what waits.
    */
-  letGoOfConversation(topic: SessionKey, sessionId: string): void {
-    const conversation = keyToString(topic);
-    for (const session of this.sessions.values()) if (session.sessionId === sessionId) this.formRequests.cancelOfTopic(session.key);
-    const own = this.sessions.get(conversation);
-    if (own?.sessionId === sessionId) {
-      own.inputs.takeDelivered();
-      own.inputs.parkWaiting();
-      own.compaction.release();
-      own.isActive = false;
-      own.renderer.dispose();
+  letGoOfConversation(topic: SessionKey | null, sessionId: string): void {
+    for (const session of [...this.sessions.values()]) {
+      if (session.sessionId !== sessionId) continue;
+      const conversation = keyToString(session.key);
+      this.formRequests.cancelOfTopic(session.key);
+      if (topic !== null && conversation !== keyToString(topic)) continue;
+      session.inputs.takeDelivered();
+      session.inputs.parkWaiting();
+      session.compaction.release();
+      session.isActive = false;
+      session.renderer.dispose();
       this.sessions.delete(conversation);
-      this.emit('stopped', topic);
+      this.emit('stopped', session.key);
     }
-    this.detachOtherOwners(conversation, sessionId);
+    if (topic !== null) this.detachOtherOwners(keyToString(topic), sessionId);
     this.closeEventStreamWhenUnused();
   }
 

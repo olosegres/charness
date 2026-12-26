@@ -3780,6 +3780,73 @@ export class StateStore {
     });
   }
 
+  /**
+   * @description An OpenCode 2 account is removed and its conversations are elsewhere: nothing names it any more — General's value and
+   * every topic's choice, the usage-limit marks of its models, and the record of each topic that runs on it or has set a conversation
+   * aside on it. Such a topic takes the setting that is left for it, its own or General's (`takingSetting`: what else is recorded for
+   * it, its model, has to go too), else the default login. In memory only: the caller saves it with {@link flush}, and `undo` puts back
+   * what this took and nobody has set anew.
+   */
+  removeOpenCodeAccountRecords(accountId: string): { takingSetting: SessionKey[]; undo: () => void } {
+    const undos: Array<() => void> = [];
+    const { topicDefaults, openCodeRefused } = this.state;
+    if (topicDefaults?.openCode?.account === accountId) {
+      const { openCode: removed, ...others } = topicDefaults;
+      this.state.topicDefaults = others;
+      if (Object.keys(others).length === 0) delete this.state.topicDefaults;
+      delete this.state.openCodeRefused;
+      undos.push(() => {
+        this.state.topicDefaults = { openCode: removed, ...this.state.topicDefaults };
+        if (openCodeRefused !== undefined) this.state.openCodeRefused ??= openCodeRefused;
+      });
+    }
+    for (const [keyStr, choices] of Object.entries(this.state.topicChoices ?? {})) {
+      const removed = choices.openCode;
+      if (removed?.account !== accountId) continue;
+      this.writeTopicChoice(keyStr, 'openCode', null);
+      undos.push(() => {
+        if (this.state.topicChoices?.[keyStr]?.openCode === undefined) this.writeTopicChoice(keyStr, 'openCode', removed);
+      });
+    }
+    for (const [limitKey, limitedUntil] of Object.entries(this.state.openCodeModelLimits ?? {})) {
+      if (!limitKey.startsWith(`${accountId}:`)) continue;
+      this.setOpenCodeModelLimitedUntil(limitKey, null);
+      undos.push(() => {
+        if (this.getOpenCodeModelLimitedUntil(limitKey) === undefined) this.setOpenCodeModelLimitedUntil(limitKey, limitedUntil);
+      });
+    }
+    const topics = new Set<string>();
+    for (const records of [this.state.agents, this.state.parkedSessions ?? {}]) {
+      for (const [keyStr, record] of Object.entries(records)) {
+        if (record.openCodeProfileId !== accountId) continue;
+        delete record.openCodeProfileId;
+        topics.add(keyStr);
+        undos.push(() => {
+          record.openCodeProfileId ??= accountId;
+        });
+      }
+    }
+    const takingSetting = [...topics].flatMap((keyStr) => tryKeyFromString(keyStr) ?? []).filter((key) => this.getTopicSetting(key, 'openCode') !== undefined);
+    for (const key of takingSetting) {
+      const isOwed = this.checkIsOpenCodeOwed(key);
+      const isRefused = this.checkIsOpenCodeRefused(key);
+      this.deleteOpenCodeOwed(key);
+      this.deleteOpenCodeRefusedOfKey(keyToString(key));
+      undos.push(() => {
+        if (isOwed) this.addOpenCodeOwed(key);
+        if (isRefused) this.addOpenCodeRefused(key);
+      });
+    }
+    this.scheduleSave();
+    return {
+      takingSetting,
+      undo: () => {
+        for (const undo of undos.reverse()) undo();
+        this.scheduleSave();
+      },
+    };
+  }
+
   /** An OpenCode account was removed: General's value and every topic's choice that name it go (`checkIsRemoved`). */
   async clearOpenCodeAccountChoices(checkIsRemoved: (choice: OpenCodeChoice) => boolean): Promise<void> {
     const defaults = this.state.topicDefaults;

@@ -32,6 +32,8 @@ import { createCommandHarness, type CommandHarness } from './commandModuleHarnes
 
 let harness: CommandHarness;
 let isGeneralTopic = false;
+/** Why General's OpenCode pick is refused; `null`: it is taken. */
+let openCodeForAllRefusal: string | null = null;
 let position: FallbackChainEntry | null = null;
 let armedFireAt: number | null = null;
 const usageRefreshes: Array<{ maxAgeMs?: number }> = [];
@@ -126,7 +128,11 @@ describe('limitsBoard: /limits over its ports', () => {
         if (generalPickSetsDefault && isGeneral) await harness.state.setClaudeProfileGlobalDefault(name);
         return claudePickLine;
       },
-      setOpenCodeForAllTopics: async (generalKey, choice) => { await harness.state.setOpenCodeForAllTopics(generalKey, choice, []); },
+      setOpenCodeForAllTopics: async (generalKey, choice) => {
+        if (openCodeForAllRefusal !== null) return openCodeForAllRefusal;
+        await harness.state.setOpenCodeForAllTopics(generalKey, choice, []);
+        return null;
+      },
       switchTopicByOperator: async (key, to) => {
         operatorSwitches.push({ key, to });
         if (operatorOutcome.kind === 'switched') position = to;
@@ -513,6 +519,12 @@ describe('limitsBoard: /limits over its ports', () => {
       await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 2)); // openai: two models, a page
       assert.equal(lastEdit().text, 'OpenCode · openai — pick the model for all topics:');
       assert.deepEqual(lastEdit().data, [['lim_m_0'], ['lim_m_1'], ['lim_back']], 'nothing chosen yet: no «Not set»');
+      openCodeForAllRefusal = '«Work» is being removed.';
+      await harness.tapButton(board.messageId, 'lim_m_0');
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), openCodeForAllRefusal, 'an account on its way out is no pick');
+      assert.equal(harness.state.getTopicDefaults().openCode, undefined);
+      openCodeForAllRefusal = null;
+      await harness.tapButton(board.messageId, row(board.messageId, 'lim_o', 2));
       await harness.tapButton(board.messageId, 'lim_m_0');
       assert.deepEqual(harness.state.getTopicDefaults().openCode, { model: 'openai/gpt-5' });
       assert.equal(

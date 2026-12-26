@@ -129,8 +129,8 @@ export interface LimitsBoardPorts
   peekOpenCodeProviderCatalog: () => Promise<OpenCodeProviderCatalog | null>;
   /** Start the sign-in of the named OpenCode login `account` (its provider's method menu); says so when the login is gone. */
   startOpenCodeAccountSignIn: (key: SessionKey, account: string) => Promise<void>;
-  /** General's OpenCode account and model for all topics (`null`: none), reaching the topics without a choice of their own. */
-  setOpenCodeForAllTopics: (generalKey: SessionKey, choice: OpenCodeChoice | null) => Promise<void>;
+  /** General's OpenCode account and model for all topics (`null`: none), reaching the topics without a choice of their own; resolves why not, else `null`. */
+  setOpenCodeForAllTopics: (generalKey: SessionKey, choice: OpenCodeChoice | null) => Promise<string | null>;
   /** S3: a Claude account's places in use under the per-account cap and the bot's wakes waiting for it; `null` while no cap is set. */
   getAccountPlaces: (account: string) => { inUse: number; max: number; waitingWakes: number } | null;
 }
@@ -335,9 +335,9 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
   /** A model picked in General: its account and model become OpenCode's for all topics. */
   async function pickOpenCodeForAll(ctx: Context, key: SessionKey, messageId: number, row: BoardRowRef, modelId: string): Promise<void> {
     const choice: OpenCodeChoice = { ...(row.account === undefined ? {} : { account: row.account }), model: buildOpenCodeModelLabel({ providerId: row.id, modelId }) };
-    await setOpenCodeForAllTopics(key, choice);
+    const refusal = await setOpenCodeForAllTopics(key, choice);
     const name = formatOpenCodeChoiceName(resolveDataDir(), getState().getOpenCodeDefaultLabels(), choice);
-    await answerWithWholeText(ctx, key, t('limits.openCodeForAllSet', { name }));
+    await answerWithWholeText(ctx, key, refusal ?? t('limits.openCodeForAllSet', { name }));
     await rerenderBoard(key, messageId, true);
   }
 

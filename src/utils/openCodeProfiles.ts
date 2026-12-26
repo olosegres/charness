@@ -274,9 +274,9 @@ export function writeOpenCodeProfileApiKey(profile: OpenCodeProfile, apiKey: str
 /**
  * @description Removes a named login's files: its sign-in (`auth.json`), its name and its provider. The rest of the folder
  * stays — transcripts of detached workers launched on it, and the server's `.server` record, which stops the server
- * afterwards — and the folder id is never given out again ({@link deriveOpenCodeProfileId}). Called through
+ * afterwards — and the folder id is not given out again while it does ({@link deriveOpenCodeProfileId}). Called through
  * `removeOpenCodeAccount` (`adapters/createAdapter.ts`), which stops the server right after: with the files gone no
- * adapter can start a new one in between.
+ * adapter can start a new one in between. An OpenCode 2 account goes with its whole folder instead (`openCodeV2/removeStore.ts`).
  */
 export function removeOpenCodeProfile(profile: OpenCodeProfile): void {
   for (const file of [getOpenCodeAuthFilePath({ XDG_DATA_HOME: profile.dataHome }), path.join(profile.dataHome, labelFileName), path.join(profile.dataHome, providerFileName)]) {

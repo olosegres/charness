@@ -17,6 +17,9 @@
  *
  * Only the hold protects a conversation, not the archive mark: an archived one takes a prompt and answers it (measured), and that
  * turn would be deleted with the old copy. So everything that takes a conversation up runs in {@link OpenCodeV2Conversations.hold}.
+ *
+ * An account that is removed gives up all its conversations at once ({@link OpenCodeV2Conversations.bringAll}): no topic takes them up
+ * then, so what a sub-agent reported and nobody has read is kept by conversation, for the topic that comes back to it.
  */
 
 import { keyToString, type SessionKey } from '../sessionKey';
@@ -48,8 +51,8 @@ export interface OpenCodeV2ConversationHome {
   findRunningClient(): Promise<OpenCodeV2Client | null>;
   /** Run `call` behind the calls of the conversation that are under way; those asked meanwhile wait. */
   runSessionCall<TResult>(sessionId: string, call: (client: OpenCodeV2Client) => Promise<TResult>): Promise<TResult>;
-  /** The topic that has the conversation awake here lets go of it, for `topic` to take it up. */
-  letGoOfConversation(topic: SessionKey, sessionId: string): void;
+  /** The topics that have the conversation awake here let go of it, for `topic` to take it up; `null`: it stays theirs, asleep. */
+  letGoOfConversation(topic: SessionKey | null, sessionId: string): void;
   /** The topics that have the conversation awake here. */
   listAwakeTopics(sessionId: string): SessionKey[];
   /** The conversation's work was stopped for a move that failed: `topics` take it up again, unless it still runs. */
@@ -80,6 +83,22 @@ export interface OpenCodeV2ConversationList {
   conversations: OpenCodeV2ListedConversation[];
   /** The stores that could not be read: what lives there is not in the list. */
   unreadStoreNames: string[];
+}
+
+/** An account cannot be emptied: what lives in its store, or whether that is the copy that goes on, cannot be told now. */
+export class OpenCodeV2StoreUnreadError extends Error {
+  constructor() {
+    super('the conversations of an account cannot be read now');
+    this.name = 'OpenCodeV2StoreUnreadError';
+  }
+}
+
+/** An account cannot be emptied: this conversation could not be brought from it. */
+export class OpenCodeV2ConversationStuckError extends Error {
+  constructor(readonly title: string, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = 'OpenCodeV2ConversationStuckError';
+  }
 }
 
 /** What a store holds; `serverNeeded`: only its server can tell, and it does not run. */
@@ -114,7 +133,7 @@ export class OpenCodeV2Conversations {
       else if (answer.value?.archivedAt === null) return { home: this.ports.getHome(storeName), isArchived: false };
       else if (answer.value && (last === null || answer.value.archivedAt > last.archivedAt)) last = { storeName, archivedAt: answer.value.archivedAt };
     }
-    if (isUnknown) throw new Error('the conversations of an account cannot be read now');
+    if (isUnknown) throw new OpenCodeV2StoreUnreadError();
     return last === null ? null : { home: this.ports.getHome(last.storeName), isArchived: true };
   }
 
@@ -124,6 +143,15 @@ export class OpenCodeV2Conversations {
    * everywhere else is left out: it may go on there.
    */
   async list(directory?: string): Promise<OpenCodeV2ConversationList> {
+    const { listed, unreadStoreNames } = await this.readAll(directory);
+    const conversations = listed
+      .filter((entry) => entry.archivedAt === null || unreadStoreNames.length === 0)
+      .sort((one, other) => other.usedAt - one.usedAt);
+    return { conversations, unreadStoreNames };
+  }
+
+  /** Every conversation once, in the store that has the copy that goes on, as far as the stores that could be read tell. */
+  private async readAll(directory?: string): Promise<{ listed: OpenCodeV2ListedConversation[]; unreadStoreNames: string[] }> {
     const { storeNames, unreadNames } = this.ports.listStores();
     const unreadStoreNames = [...unreadNames];
     const listed = new Map<string, OpenCodeV2ListedConversation>();
@@ -143,10 +171,46 @@ export class OpenCodeV2Conversations {
         if (known === undefined || checkIsNewerCopy(entry, known)) listed.set(entry.id, { ...entry, storeName });
       }
     }
-    const conversations = [...listed.values()]
-      .filter((entry) => entry.archivedAt === null || unreadStoreNames.length === 0)
-      .sort((one, other) => other.usedAt - one.usedAt);
-    return { conversations, unreadStoreNames };
+    return { listed: [...listed.values()], unreadStoreNames };
+  }
+
+  /**
+   * @description Bring every conversation that lives in `from` to `to`, those no topic holds too: the account of `from` is removed. What
+   * runs there is stopped first; nothing may be started there meanwhile, the caller sees to it. Resolves once none is left. Throws
+   * {@link OpenCodeV2StoreUnreadError} or {@link OpenCodeV2ConversationStuckError}: what was brought by then stays in `to`, and the
+   * next resume of its topic takes it back.
+   */
+  async bringAll(from: OpenCodeV2ConversationHome, to: OpenCodeV2ConversationHome): Promise<void> {
+    const broughtIds = new Set<string>();
+    let living = await this.listLivingIn(from.storeName);
+    if (living.length === 0) return;
+    const source = await from.connectClient();
+    await stopOpenCodeV2Conversations(source, () => true);
+    while (living.length > 0) {
+      for (const { id, title } of living) {
+        try {
+          if (broughtIds.has(id)) throw new Error('it is still there after the move');
+          await this.hold(id, async () => {
+            const place = await this.locate(id);
+            // Meanwhile a topic may have taken it to an account of its own.
+            if (place?.home.storeName === from.storeName) await this.move(id, place, to, null, { isAtRest: true });
+          });
+        } catch (error) {
+          throw new OpenCodeV2ConversationStuckError(title ?? id, error);
+        }
+        broughtIds.add(id);
+      }
+      living = await this.listLivingIn(from.storeName);
+    }
+  }
+
+  private async listLivingIn(storeName: string): Promise<OpenCodeV2ListedConversation[]> {
+    const { listed, unreadStoreNames } = await this.readAll();
+    const living = listed.filter((entry) => entry.storeName === storeName);
+    // An archived copy may be the rest of a move to the store that cannot be read.
+    const isUnclear = unreadStoreNames.includes(storeName) || (unreadStoreNames.length > 0 && living.some((entry) => entry.archivedAt !== null));
+    if (isUnclear) throw new OpenCodeV2StoreUnreadError();
+    return living;
   }
 
   private readCopy(storeName: string, sessionId: string, isStarting: boolean): Promise<StoreAnswer<OpenCodeV2ConversationCopy | null>> {
@@ -197,8 +261,17 @@ export class OpenCodeV2Conversations {
    */
   async bring(sessionId: string, to: OpenCodeV2ConversationHome, topic: SessionKey, onMoving?: () => void): Promise<void> {
     const place = await this.locate(sessionId);
-    if (place === null) return;
-    const { home: from, isArchived } = place;
+    if (place !== null) await this.move(sessionId, place, to, topic, { onMoving });
+  }
+
+  /** {@link bring} from where it was found; no `topic`: nobody takes it up now. `isAtRest`: nothing of it runs and nothing will start. */
+  private async move(
+    sessionId: string,
+    { home: from, isArchived }: OpenCodeV2ConversationPlace,
+    to: OpenCodeV2ConversationHome,
+    topic: SessionKey | null,
+    { onMoving, isAtRest = false }: { onMoving?: () => void; isAtRest?: boolean },
+  ): Promise<void> {
     if (from.storeName === to.storeName) {
       if (!isArchived) return;
       const client = await to.connectClient();
@@ -214,10 +287,12 @@ export class OpenCodeV2Conversations {
     let otherTopics: SessionKey[] = [];
     try {
       const transfers = await from.runSessionCall(sessionId, async (source) => {
-        otherTopics = from.listAwakeTopics(sessionId).filter((key) => keyToString(key) !== keyToString(topic));
-        await stopOpenCodeV2Conversations(source, ({ rootId }) => rootId === sessionId, { stoppedIds }).catch((error: unknown) => {
-          throw new Error('its work could not be stopped', { cause: error });
-        });
+        otherTopics = from.listAwakeTopics(sessionId).filter((key) => topic === null || keyToString(key) !== keyToString(topic));
+        if (!isAtRest) {
+          await stopOpenCodeV2Conversations(source, ({ rootId }) => rootId === sessionId, { stoppedIds }).catch((error: unknown) => {
+            throw new Error('its work could not be stopped', { cause: error });
+          });
+        }
         from.letGoOfConversation(topic, sessionId);
         await this.emptyInbox(source, sessionId, topic);
         isArchiveAsked = true;
@@ -240,9 +315,10 @@ export class OpenCodeV2Conversations {
 
   /**
    * Nothing goes along with an export that no turn has read. What the bot sent is saved already and waits, under its ids, for the next
-   * prompt of its topic; a sub-agent's report, and whatever else nobody gave up, becomes a note of `topic`. Kept first, then deleted.
+   * prompt of its topic; a sub-agent's report, and whatever else nobody gave up, becomes a note of `topic`, or waits for the topic that
+   * comes back to the conversation. Kept first, then deleted.
    */
-  private async emptyInbox(client: OpenCodeV2Client, sessionId: string, topic: SessionKey): Promise<void> {
+  private async emptyInbox(client: OpenCodeV2Client, sessionId: string, topic: SessionKey | null): Promise<void> {
     const { promptStore } = this.ports;
     const items = await client.listInbox(sessionId);
     const waitingIds = new Set(items.map((item) => item.id));
@@ -258,10 +334,8 @@ export class OpenCodeV2Conversations {
       ? []
       : [{ sessionId, messageId: id, text: payload.text, isParked: true, isNote: true, isFromPerson: false }]));
     if (notes.length > 0) {
-      const work = promptStore.load(topic);
-      promptStore.save(topic, { ...work, records: [...work.records, ...notes] });
-      const savedIds = new Set(promptStore.load(topic).records.map((record) => record.messageId));
-      if (notes.some((note) => !savedIds.has(note.messageId))) throw new Error('what its sub-agents reported could not be saved');
+      const areKept = topic === null ? promptStore.addKeptReports(sessionId, notes) : promptStore.addRecords(topic, notes);
+      if (!areKept) throw new Error('what its sub-agents reported could not be saved');
     }
     for (const { id } of items) await client.deleteInboxItem(sessionId, id);
   }

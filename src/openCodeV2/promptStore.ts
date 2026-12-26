@@ -7,7 +7,9 @@
  * (`compaction.ts`), saved before its call too.
  *
  * Beside them `DATA_DIR/opencode2/left-behind.json`: by session, the ids of given-up messages until the server took them back. By
- * session, as any topic may come back to it. And `told-missing-models.json`: by topic, the picked model it was told is gone.
+ * session, as any topic may come back to it. `kept-reports.json`: by session, what its sub-agents reported and no turn has read, of a
+ * conversation whose account was removed; the topic that comes back to it takes them over. And `told-missing-models.json`: by topic,
+ * the picked model it was told is gone.
  */
 
 import * as fs from 'node:fs';
@@ -52,12 +54,14 @@ export class OpenCodeV2PromptStore {
   private readonly directory: string;
   private readonly compactionDirectory: string;
   private readonly leftBehindPath: string;
+  private readonly keptReportsPath: string;
   private readonly toldMissingModelsPath: string;
 
   constructor(dataDirectory: string) {
     this.directory = path.join(dataDirectory, 'opencode2', 'prompts');
     this.compactionDirectory = path.join(dataDirectory, 'opencode2', 'compactions');
     this.leftBehindPath = path.join(dataDirectory, 'opencode2', 'left-behind.json');
+    this.keptReportsPath = path.join(dataDirectory, 'opencode2', 'kept-reports.json');
     this.toldMissingModelsPath = path.join(dataDirectory, 'opencode2', 'told-missing-models.json');
   }
 
@@ -113,6 +117,15 @@ export class OpenCodeV2PromptStore {
     }
   }
 
+  /** Add to the topic's records those it does not have yet; whether they are on the disk. */
+  addRecords(key: SessionKey, added: readonly OpenCodePromptRecord[]): boolean {
+    const work = this.load(key);
+    const knownIds = new Set(work.records.map((record) => record.messageId));
+    this.save(key, { ...work, records: [...work.records, ...added.filter((record) => !knownIds.has(record.messageId))] });
+    const savedIds = new Set(this.load(key).records.map((record) => record.messageId));
+    return added.every((record) => savedIds.has(record.messageId));
+  }
+
   remove(key: SessionKey): void {
     this.save(key, { records: [], runningChildren: [] });
   }
@@ -147,7 +160,7 @@ export class OpenCodeV2PromptStore {
   }
 
   /** Never throws. `null` drops the entry, the last one its file. */
-  private saveEntry(filePath: string, name: string, value: string | string[] | null): void {
+  private saveEntry(filePath: string, name: string, value: string | string[] | OpenCodePromptRecord[] | null): void {
     const { [name]: _replaced, ...others } = this.loadEntries(filePath);
     const entries = value === null ? others : { ...others, [name]: value };
     try {
@@ -176,6 +189,26 @@ export class OpenCodeV2PromptStore {
 
   deleteLeftBehind(sessionId: string, messageId: string): void {
     this.saveLeftBehind(sessionId, this.loadLeftBehind(sessionId).filter((id) => id !== messageId));
+  }
+
+  private loadKeptReports(sessionId: string): OpenCodePromptRecord[] {
+    const reports = this.loadEntries(this.keptReportsPath)[sessionId];
+    return Array.isArray(reports) ? reports.filter(checkIsPromptRecord) : [];
+  }
+
+  /** Keep the reports until a topic comes back to the conversation; whether they are on the disk. */
+  addKeptReports(sessionId: string, reports: readonly OpenCodePromptRecord[]): boolean {
+    const known = this.loadKeptReports(sessionId);
+    const knownIds = new Set(known.map((record) => record.messageId));
+    this.saveEntry(this.keptReportsPath, sessionId, [...known, ...reports.filter((record) => !knownIds.has(record.messageId))]);
+    const savedIds = new Set(this.loadKeptReports(sessionId).map((record) => record.messageId));
+    return reports.every((record) => savedIds.has(record.messageId));
+  }
+
+  /** The topic has come back to the conversation: its kept reports are the topic's. */
+  handOverKeptReports(key: SessionKey, sessionId: string): void {
+    const reports = this.loadKeptReports(sessionId);
+    if (reports.length > 0 && this.addRecords(key, reports)) this.saveEntry(this.keptReportsPath, sessionId, null);
   }
 
   /** @description The picked model (`provider/model`) the topic was told is gone; the pick stays saved, so only this tells it knows. */

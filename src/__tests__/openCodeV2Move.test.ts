@@ -15,7 +15,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { OpenCodeV2Client } from '../openCodeV2/client';
-import { OpenCodeV2Conversations, type OpenCodeV2ConversationHome } from '../openCodeV2/moveConversation';
+import { OpenCodeV2Conversations, OpenCodeV2ConversationStuckError, OpenCodeV2StoreUnreadError, type OpenCodeV2ConversationHome } from '../openCodeV2/moveConversation';
 import type { OpenCodePromptRecord } from '../openCodeV2/promptTracking';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { getOpenCodeV2Store } from '../openCodeV2/storePaths';
@@ -502,6 +502,80 @@ describe('moving a conversation between the stores of accounts', () => {
     await Promise.all([takeUp('second'), takeUp('default')]);
     assert.deepEqual(getLiveStores(), ['default']);
     assert.deepEqual(readHistory('default'), [`msg_${root}_1`, 'msg_on_second', 'msg_on_default']);
+  });
+
+  describe('an account gives up all its conversations', () => {
+    const empty = async (bot = startBot()) => bot.conversations.bringAll(bot.getHome('work'), bot.getHome('default'));
+    const listRoots = (store: string) => getStore(store).sessions.filter((session) => session.parentID === undefined && session.archived === undefined).map(({ id }) => id).sort();
+
+    test('those no topic holds too, with their sub-agents; the other accounts keep theirs, and nothing is started for an account without any', async () => {
+      createConversation();
+      addSession('work', 'ses_forgotten');
+      addSession('second', 'ses_second');
+      await empty();
+      assert.deepEqual(['default', 'work', 'second'].map(listRoots), [['ses_forgotten', root], [], ['ses_second']]);
+      assert.deepEqual([child, grandchild].map((id) => readHistory('default', id)), [[`msg_${child}_1`], [`msg_${grandchild}_1`]]);
+      downStores.add('work');
+      await empty();
+      assert.deepEqual(startedStores, []);
+    });
+
+    test('a copy an earlier move could not delete is not brought back over the conversation', async () => {
+      createConversation('second');
+      addTurn('second', 'msg_later');
+      addSession('work', root);
+      const leftover = getStore('work').sessions.find(({ id }) => id === root);
+      if (leftover) leftover.archived = 5;
+      fake.syncStores();
+      await empty();
+      assert.deepEqual([listRoots('default'), listRoots('second')], [[], [root]]);
+      assert.deepEqual(readHistory('second'), [`msg_${root}_1`, 'msg_later']);
+    });
+
+    test('what a sub-agent reported and nobody has read is kept with the conversation, and is the topic\'s that comes back to it', async () => {
+      createConversation();
+      wait('work', 'msg_report', { type: 'synthetic', text: 'the sub-agent is done' });
+      await empty();
+      assert.deepEqual(getStore('default').inbox, [], 'it would start a turn no topic sees');
+      const reopened = new OpenCodeV2PromptStore(dataDirectory);
+      reopened.handOverKeptReports(topic, 'ses_other');
+      assert.deepEqual(reopened.load(topic).records, []);
+      for (const key of [topic, otherTopic]) reopened.handOverKeptReports(key, root);
+      assert.deepEqual(reopened.load(topic).records.map(({ sessionId, text, isParked, isNote }) => ({ sessionId, text, isParked, isNote })), [
+        { sessionId: root, text: 'the sub-agent is done', isParked: true, isNote: true },
+      ]);
+      assert.deepEqual(reopened.load(otherTopic).records, [], 'once');
+    });
+
+    test('a store that cannot be read: its own ends it, another\'s only where a leftover may be the conversation', async () => {
+      createConversation();
+      downStores.add('second');
+      breakDatabase('second');
+      await empty();
+      assert.deepEqual(listRoots('default'), [root], 'a live copy is the conversation, whatever the other store holds');
+      createConversation();
+      downStores.add('work');
+      breakDatabase('work');
+      await assert.rejects(empty(), OpenCodeV2StoreUnreadError);
+    });
+
+    test('tables the bot does not know are read through the account\'s server', async () => {
+      createConversation();
+      renameTable('work');
+      downStores.add('work');
+      await empty();
+      assert.deepEqual([startedStores, listRoots('default')], [['work'], [root]]);
+    });
+
+    test('one that cannot be moved is named and stays; asked again, the rest goes too', async () => {
+      createConversation();
+      const release = fake.failCalls(/^POST \/api\/experimental\/session\/import$/, 500);
+      await assert.rejects(empty(), (error: unknown) => error instanceof OpenCodeV2ConversationStuckError && error.title === `title of ${root}`);
+      release();
+      assert.deepEqual([listRoots('work'), listRoots('default')], [[root], []]);
+      await empty();
+      assert.deepEqual([listRoots('work'), listRoots('default')], [[], [root]]);
+    });
   });
 
   describe('broken off', () => {

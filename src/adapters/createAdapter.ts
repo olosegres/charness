@@ -17,6 +17,7 @@ import { OpenCodeV2Conversations } from '../openCodeV2/moveConversation';
 import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { getOpenCodeV2Activation } from '../openCodeV2/selectOpenCodeVersion';
+import { deleteOpenCodeV2StoreAside, moveOpenCodeV2StoreAside } from '../openCodeV2/removeStore';
 import { defaultOpenCodeV2StoreName } from '../openCodeV2/storePaths';
 import { resolveDataDir } from '../state';
 
@@ -511,11 +512,52 @@ export function getOpenCodeProfileAdapter(profile?: OpenCodeProfile): AgentAdapt
   return getAdapterInstance(openCodeAdapterName, profile);
 }
 
+/** The side of an OpenCode 2 account's removal that its store and server are on (`openCodeAccountRemoval.ts`). */
+export interface OpenCodeV2AccountStore {
+  /** From here on no topic starts or takes up a conversation on the account, until it is called with `false`. */
+  setBeingRemoved(isBeingRemoved: boolean): void;
+  listTopicsAwake(): SessionKey[];
+  /** Bring every conversation that lives on the account to the default login's store. */
+  bringAllToDefault(): Promise<void>;
+}
+
+/** @description The store of an account of the bot's own OpenCode 2 servers; `null` on OpenCode 1 and with an operator's own server. */
+export function getOpenCodeV2AccountStore(profile: OpenCodeProfile): OpenCodeV2AccountStore | null {
+  const adapter = getOpenCodeProfileAdapter(profile);
+  const defaultAdapter = getOpenCodeProfileAdapter();
+  if (!(adapter instanceof OpenCodeV2Adapter) || !(defaultAdapter instanceof OpenCodeV2Adapter) || getOpenCodeV2Activation()?.externalUrl !== undefined) return null;
+  return {
+    setBeingRemoved: (isBeingRemoved) => adapter.setBeingRemoved(isBeingRemoved),
+    listTopicsAwake: () => adapter.listTopicsAwake(),
+    bringAllToDefault: () => getOpenCodeV2Conversations().bringAll(adapter, defaultAdapter),
+  };
+}
+
+/**
+ * The files and the server of an OpenCode 2 account. Its topics have left it, so whatever fails here only stays for the next start of
+ * the bot, which deletes what is aside; a store that cannot even be moved aside loses its logins and its name.
+ */
+async function removeOpenCodeV2Account(profile: OpenCodeProfile, adapter: OpenCodeV2Adapter): Promise<void> {
+  const logFailure = (what: string) => (error: unknown) => {
+    console.warn(`[accounts] ${what} of the removed OpenCode account ${profile.id}:`, error instanceof Error ? error.message : error);
+  };
+  const dataDirectory = resolveDataDir();
+  await adapter.stopProfileServer().catch(logFailure('the server could not be stopped'));
+  try {
+    const aside = moveOpenCodeV2StoreAside(dataDirectory, profile.id);
+    if (aside !== null) await deleteOpenCodeV2StoreAside(aside).catch(logFailure('the store could not be deleted'));
+  } catch (error) {
+    logFailure('the store could not be moved aside')(error);
+    removeOpenCodeProfile(profile);
+  }
+}
+
 /**
  * @description Removes a named OpenCode login (its topics have moved off it). Where its server keeps the logins (OpenCode 2),
- * every one of its provider is signed out first. Then its files go — from then on `getOpenCodeProfile` knows no such login, so
- * nothing can start a server for it — then its server is stopped through its record, a process an earlier bot run left too
- * (through a throw-away adapter when this run never made one), and its adapter is forgotten.
+ * every one of its provider is signed out first, and its whole store goes with the server ({@link removeOpenCodeV2Account}). On
+ * OpenCode 1 its files go — from then on `getOpenCodeProfile` knows no such login, so nothing can start a server for it — then its
+ * server is stopped through its record, a process an earlier bot run left too (through a throw-away adapter when this run never made
+ * one), and its adapter is forgotten.
  */
 export async function removeOpenCodeAccount(profile: OpenCodeProfile): Promise<void> {
   const instanceKey = getAdapterInstanceKey(openCodeAdapterName, profile);
@@ -524,6 +566,11 @@ export async function removeOpenCodeAccount(profile: OpenCodeProfile): Promise<v
   await adapter.deleteProviderLogins?.(profile.provider).catch((error: unknown) => {
     console.warn(`[accounts] the logins of the OpenCode account ${profile.id} could not be deleted:`, error instanceof Error ? error.message : error);
   });
+  if (adapter instanceof OpenCodeV2Adapter) {
+    await removeOpenCodeV2Account(profile, adapter);
+    adapterInstances.delete(instanceKey);
+    return;
+  }
   removeOpenCodeProfile(profile);
   adapterInstances.delete(instanceKey);
   if (checkAdapterStopsProfileServer(adapter)) await adapter.stopProfileServer();
