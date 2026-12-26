@@ -1,10 +1,11 @@
 /**
  * @description The OpenCode login moves that wait for the end of the agent's turn (D18 of the accounts redo): an operator picked
  * another login while the agent worked, and the move is made once the turn is over. Per topic at most one waits — a newer pick
- * replaces it, `/esc`, `/quit`, a release and a usage-limit move drop it; memory only, so a bot restart forgets it and the topic
- * stays where it ran. The turn's end is read by polling the adapter's busy flags (OpenCode emits no turn-end event); what the move
- * does once the turn is over — a plain move, or the limit move when the turn ended in a usage limit — is the `apply` port's, decided
- * at that moment, never at the tap. A move that breaks off with an internal error is told in the topic: the person was promised it.
+ * replaces it, `/esc`, `/quit`, a release and a usage-limit move drop it. It is saved while it waits, so a restarted bot goes on
+ * waiting; only a tap on «Switch now» during a turn is forgotten then, and the topic is offered it again. The turn's end is read by
+ * polling the adapter's busy flags (OpenCode emits no turn-end event); what the move does once the turn is over — a plain move, or
+ * the limit move when the turn ended in a usage limit — is the `apply` port's, decided at that moment, never at the tap. A move that
+ * breaks off with an internal error is told in the topic: the person was promised it.
  *
  * With no turn under way the move may still wait for work the agent left running (a command, a sub-agent), and that may be hours. The
  * topic is then offered to switch now (`offerNow`), once per waiting move; the tap makes the move without waiting for that work.
@@ -45,6 +46,8 @@ export interface PendingOpenCodeMovesPorts {
   announceCancelled: (key: SessionKey, to: OpenCodeAccountTarget) => Promise<void>;
   /** Tell the operator, and the log, that a move they were promised broke off with `error`. */
   announceFailed: (key: SessionKey, to: OpenCodeAccountTarget, error: unknown) => Promise<void>;
+  /** Keep the topic's waiting move for a restart of the bot; `null`: it waits no more. */
+  save: (key: SessionKey, to: OpenCodeAccountTarget | null) => void;
   sleep: (ms: number) => Promise<void>;
   pollMs: number;
   log: (line: string) => void;
@@ -56,6 +59,8 @@ export interface PendingOpenCodeMoves {
    * told, by the offer to switch now.
    */
   defer: (key: SessionKey, to: OpenCodeAccountTarget) => Promise<boolean>;
+  /** At a start of the bot, once the sessions are back: go on waiting with a saved move, unless a newer one waits already. */
+  restore: (key: SessionKey, to: OpenCodeAccountTarget) => void;
   /** The person tapped the button of `token`: the move waits no longer for the work left running, only for a turn. */
   switchNow: (key: SessionKey, token: number) => OpenCodeSwitchNowResult;
   /** The move waiting for the topic, if any. */
@@ -96,6 +101,8 @@ export function createPendingOpenCodeMoves(ports: PendingOpenCodeMovesPorts): Pe
   /** The topic's waiting move waits no more; its offer loses the button. */
   function removeMove(key: SessionKey): WaitingMove | undefined {
     const k = keyToString(key);
+    // Also with nothing in memory: right after a start the saved move is not taken up yet, and must not come back.
+    ports.save(key, null);
     const move = moves.get(k);
     if (!move) return undefined;
     moves.delete(k);
@@ -163,6 +170,7 @@ export function createPendingOpenCodeMoves(ports: PendingOpenCodeMovesPorts): Pe
     lastToken += 1;
     const move: WaitingMove = { to, token: lastToken, isWorkIgnored, offer: null };
     moves.set(keyToString(key), move);
+    ports.save(key, to);
     runUnattended(key, move, waitAndMove(key, move.token));
     return move;
   }
@@ -179,6 +187,9 @@ export function createPendingOpenCodeMoves(ports: PendingOpenCodeMovesPorts): Pe
       }
       const messageId = await offerOnce(key, move);
       return messageId !== null;
+    },
+    restore: (key, to) => {
+      if (!moves.has(keyToString(key))) startWaiting(key, to, false);
     },
     switchNow: (key, token) => {
       const move = moves.get(keyToString(key));

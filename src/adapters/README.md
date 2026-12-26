@@ -746,7 +746,7 @@ its own `opencode/auth.json`). Named logins use the same adapter against a priva
 profile's `XDG_DATA_HOME` isolates provider auth; `OPENCODE_DB` keeps the standard OpenCode session database shared. An
 topic moves between logins keeping its session ID (`moveOpenCodeAccount`, `bot.ts`): an idle one detaches and resumes on the
 selected server at once, a working one when its turn ends (`utils/openCodePendingMoves.ts`: a newer pick, an admin's `/esc`,
-`/quit` or a release drop the waiting move — `/esc` and a topic that left OpenCode say so; a restart forgets it; a turn that ends
+`/quit` or a release drop the waiting move — `/esc` and a topic that left OpenCode say so; it is saved, so a restarted bot goes on waiting; a turn that ends
 in a usage limit makes the waiting pick the limit move's target when it can take the work over); the model is kept when the login offers it, else the provider's first there. A fallback rung names the
 login it runs on (`account`), and a limit marks only that login's model (`buildOpenCodeLimitKey`). Account servers run outside the worker tree
 and are re-adopted after a restart — one left on an older OpenCode is replaced when adopted, one launched with another skills setting is

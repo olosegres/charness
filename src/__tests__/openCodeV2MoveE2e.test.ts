@@ -9,6 +9,8 @@
  *   → an account picked while a turn runs: the turn ends on the old account, then the conversation goes
  *   → an account picked with no turn under way but a command of the agent running: the topic is told which one, `/status` too, and
  *     «Switch now» ends the command and takes the conversation there
+ *   → the bot restarts while a pick waits for a turn and a command behind it: the turn is not cut, the pick still waits, and is offered
+ *     and made as before the restart
  *   → a usage limit with two messages waiting: the topic goes to «Work» by itself, each message is answered there once
  *   → the person picks «Second» while the bot's own move off a limit is under way: the topic ends there, and goes on once
  *   → the person picks «Idle», with nobody signed in, while the bot still decides where to go after a limit, «wait for reset» off and on:
@@ -110,6 +112,28 @@ describe('OpenCode 2 conversations between accounts end to end: built charness, 
     assert.equal(driver.listMessages().find((message) => message.message_id === offer.message_id)?.reply_markup, undefined, 'the button is gone');
     await flow.ask(pickTopic, 'PICK-7 on the third', 'second');
     flow.assertLivesIn(pickSessionId, 'second', ['PICK-6 next"', 'PICK-7 on the third"', 'Answer to PICK-7']);
+  });
+
+  it('the bot restarts while a picked account waits: the turn goes on, then the topic is offered to switch now, and the conversation goes', async () => {
+    await flow.beginTurn(pickTopic.threadId, 'PICK-8 one more');
+    const second = flow.getStore('second');
+    const job = { id: 'job_watch', sessionID: pickSessionId, kind: 'shell', status: 'running', command: 'npm run watch' } as const;
+    second.jobs.push({ ...job });
+    second.emit('experimental.job.updated', { info: { ...job, time: { started: Date.now() } } });
+    await flow.createDriver(pickTopic.threadId).sendAndAwaitReply('/accounts use Work', 'when the current turn ends');
+    const interruptsBefore = flow.countInterrupts(pickSessionId);
+    await flow.restart();
+    const driver = flow.createDriver(pickTopic.threadId);
+    const status = await driver.sendAndAwaitReply('/status', '📊 Status');
+    assert.match(status.text, /↪ .*«Work»/, 'it still waits');
+    await flow.finishTurn(pickTopic, pickSessionId, 'One more is done.');
+    const offer = await driver.waitForMessage('the offer to switch now', (message) => message.message_id > status.message_id && message.text.startsWith('Switches to «Work» when this ends: «npm run watch».'));
+    assert.deepEqual([flow.listHomes(pickSessionId), flow.countInterrupts(pickSessionId)], [['second'], interruptsBefore], 'nothing is cut');
+    await driver.tapAndAwaitAnswer(offer, driver.getButtonData(offer, 'Switch now'));
+    await flow.waitFor('the conversation to be on «Work»', () => flow.listHomes(pickSessionId)[0] === 'work');
+    await assertOnceSaved(() => assert.equal(flow.readState().openCodeWaitingMoves, undefined, 'made once'));
+    await flow.ask(pickTopic, 'PICK-9 and there', 'work');
+    flow.assertLivesIn(pickSessionId, 'work', ['PICK-8 one more"', 'One more is done.', 'PICK-9 and there"']);
   });
 
   it('a usage limit with two messages waiting: the topic goes on on the next account, and each message is answered there once', async () => {

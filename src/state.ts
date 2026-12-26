@@ -61,6 +61,7 @@ import { checkIsLimitReminderChoice, type LimitReminderChoice } from './limitNot
 import type { LimitNoteRecord } from './limitNotes/plan';
 import { topicIndicatorSwitches, type TopicStatusPrefs } from './utils/topicIndicatorPlan';
 import { normaliseFallbackChain, type FallbackChainEntry } from './utils/fallbackChain';
+import type { OpenCodeAccountTarget } from './utils/openCodePendingMoves';
 import type { TodoProjectOverride } from './todos/projects';
 import type { ScheduleRecord } from './scheduler/types';
 import type { OpenRequestState, UnreleasedRequestAlert } from './requests/types';
@@ -741,6 +742,8 @@ export interface StateV1 {
   openCodeOwed?: string[];
   /** The topics that could not go to General's OpenCode account: they try again after its next sign-in through the bot. */
   openCodeRefused?: string[];
+  /** The OpenCode accounts picked while the agent worked, which wait for the end of that work (`utils/openCodePendingMoves.ts`). */
+  openCodeWaitingMoves?: Record<string, OpenCodeAccountTarget>;
   /** The Claude model a limit move brought to a topic: dropped by a new conversation, by a choice there, and by General's pick. */
   claudeModelRuns?: Record<string, string>;
   /**
@@ -1090,7 +1093,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openRequests' | 'sleepNotes' | 'wakeWaitNotices';
+type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeWaitingMoves' | 'openRequests' | 'sleepNotes' | 'wakeWaitNotices';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -3185,6 +3188,22 @@ export class StateStore {
 
   getOpenCodeModelLimitedUntil(label: string): string | undefined {
     return this.state.openCodeModelLimits?.[label];
+  }
+
+  /** The picked OpenCode accounts that wait, each with its conversation. */
+  listOpenCodeWaitingMoves(): Array<{ key: SessionKey; to: OpenCodeAccountTarget }> {
+    return Object.entries(this.state.openCodeWaitingMoves ?? {}).flatMap(([keyStr, to]) => {
+      const key = tryKeyFromString(keyStr);
+      return key === null ? [] : [{ key, to }];
+    });
+  }
+
+  /** The picked OpenCode account that waits in the conversation (`null`: none any more). Debounced. */
+  setOpenCodeWaitingMove(key: SessionKey, to: OpenCodeAccountTarget | null): void {
+    const keyStr = keyToString(key);
+    if (to !== null) (this.state.openCodeWaitingMoves ??= {})[keyStr] = to;
+    else if (!this.dropOptionalMapEntry('openCodeWaitingMoves', keyStr)) return;
+    this.scheduleSave();
   }
 
   /** Mark an OpenCode model limited until the instant (`null` clears). Debounced. */

@@ -580,7 +580,8 @@ The message of a picked OpenCode 2 account that waits, with no turn under way, f
 (`utils/openCodeMoveWait.ts`, the wording `/status` shares) and carries «Switch now» (`ocmv_<token>`). `utils/openCodePendingMoves.ts`
 decides when it is posted (at the pick, or when the turn ends and leaves a command running; once per waiting move) and what the tap does:
 the move is made and stops that work, or waits only for a turn that runs again (the message then says so). The button goes when the move is
-made, cancelled or replaced; the token starts at the clock, so a button from before a restart is out of date. OpenCode 1 does not tell what
+made, cancelled or replaced; the token starts at the clock, so a button from before a restart is out of date, and
+the move, which goes on waiting, is offered again. OpenCode 1 does not tell what
 its agent left running, so nothing is offered there. Ports: `switchNow`, `getWaitingName`.
 
 ## `claudeAccounts.ts`

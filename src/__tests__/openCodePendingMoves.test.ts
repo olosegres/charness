@@ -3,7 +3,8 @@
  * replaced by a newer pick, dropped (silently or with the operator told), cancelled with a word when the topic left OpenCode, and
  * waiting again when a new turn started just before the move, told as failed when it broke off, and claimed by the usage-limit planner.
  * Behind work the agent left running (a command, a sub-agent) with no turn under way, the topic is offered to switch now, once per
- * waiting move; the offer goes with the move it is of, and a tap makes the move without waiting for that work.
+ * waiting move; the offer goes with the move it is of, and a tap makes the move without waiting for that work. A waiting move is
+ * saved, and waits again after a restart of the bot.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -18,7 +19,7 @@ const second: OpenCodeMoveTarget = { backend: 'opencode', providerId: 'openai', 
 const third: OpenCodeMoveTarget = { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5', account: 'third' };
 
 /** A harness whose clock advances one poll per `tick()`; the turn state and the move's outcome are the test's to set. */
-function createHarness() {
+function createHarness(savedBefore: OpenCodeAccountTarget | null = null) {
   let turn: OpenCodeTurnState = 'working';
   const applyOutcomes: Array<'done' | 'busy'> = [];
   const applied: OpenCodeAccountTarget[] = [];
@@ -31,6 +32,8 @@ function createHarness() {
   const sleepers: Array<() => void> = [];
   let onApply: (() => void) | null = null;
   let onRead: (() => void) | null = null;
+  /** What a restart of the bot would find. */
+  let saved = savedBefore;
   const moves = createPendingOpenCodeMoves({
     readTurnState: () => {
       onRead?.();
@@ -50,6 +53,7 @@ function createHarness() {
     withdrawOffer: async (_key, messageId) => { withdrawn.push(messageId); },
     announceCancelled: async (_key, to) => { cancelled.push(to); },
     announceFailed: async (_key, to, error) => { failed.push({ to, reason: error instanceof Error ? error.message : '' }); },
+    save: (_key, to) => { saved = to; },
     sleep: () => new Promise<void>((resolve) => { sleepers.push(resolve); }),
     pollMs: 1000,
     log: () => {},
@@ -61,6 +65,7 @@ function createHarness() {
   }
   return {
     moves,
+    getSaved: () => saved,
     applied,
     workIgnored,
     offers,
@@ -318,4 +323,47 @@ test('a button from before a restart of the bot never makes a move of after it',
   after.setTurn('workLeft');
   await after.moves.defer(key, third);
   assert.equal(after.moves.switchNow(key, before.offers[0].token), 'stale');
+});
+
+test('a waiting move is saved until it is made, dropped or claimed; a newer pick replaces what is saved', async () => {
+  const harness = createHarness();
+  harness.moves.defer(key, second);
+  assert.deepEqual(harness.getSaved(), second);
+  harness.moves.defer(key, third);
+  assert.deepEqual(harness.getSaved(), third);
+  harness.moves.take(key);
+  assert.equal(harness.getSaved(), null);
+  harness.moves.defer(key, second);
+  harness.moves.forget(key);
+  assert.equal(harness.getSaved(), null);
+  harness.moves.defer(key, second);
+  harness.setOnApply(() => { assert.equal(harness.getSaved(), null, 'a bot that dies during the move does not make it again'); });
+  harness.setTurn('over');
+  await harness.tick();
+  assert.deepEqual(harness.applied, [second]);
+});
+
+test('after a restart the saved move waits again, for the turn and then for the work left running, with an offer of its own', async () => {
+  const harness = createHarness();
+  harness.moves.restore(key, second);
+  assert.deepEqual([harness.moves.peek(key), harness.getSaved()], [second, second]);
+  await harness.tick();
+  assert.deepEqual([harness.applied, harness.offers], [[], []]);
+  harness.setTurn('workLeft');
+  await harness.tick();
+  assert.deepEqual(harness.offers.map(({ to }) => to), [second]);
+  harness.setTurn('over');
+  await harness.tick();
+  assert.deepEqual(harness.applied, [second]);
+});
+
+test('what a person does before the saved moves are back counts: a newer pick stays, and a dropped one is not saved any more', async () => {
+  const harness = createHarness();
+  await harness.moves.defer(key, third);
+  harness.moves.restore(key, second);
+  assert.deepEqual([harness.moves.peek(key), harness.getSaved()], [third, third]);
+
+  const restarted = createHarness(second);
+  restarted.moves.forget(key);
+  assert.equal(restarted.getSaved(), null);
 });

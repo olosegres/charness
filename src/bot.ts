@@ -13390,6 +13390,7 @@ const pendingOpenCodeMoves = createPendingOpenCodeMoves({
   announceFailed: (key, to, error) => withThreadLocale(key, async () => {
     await replyToThread(key, getBrokenOffPickNotice(key, buildBackendSwitchTargetOfAccount(to), error));
   }),
+  save: (key, to) => state.setOpenCodeWaitingMove(key, to),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   pollMs: 1000,
   log: (line) => console.log(line),
@@ -22425,6 +22426,10 @@ export async function startBot(): Promise<void> {
       // restart. AFTER restorePendingQuestions so the kick lands in a live
       // session; a past fireAt fires one delayed catch-up.
       restoreApiRetries();
+      // An OpenCode account picked while the agent worked goes on waiting; what the agent does is known again now.
+      for (const { key, to } of state.listOpenCodeWaitingMoves()) {
+        if (checkIsServedConversation(key, ENV.servedPlatforms)) pendingOpenCodeMoves.restore(key, to);
+      }
       // Recover a limit episode that ENDED before this boot and left nothing
       // persisted (an unrecognised wording at the time): the json-stream
       // backend's stdout tail still holds its terminal error frame. AFTER
