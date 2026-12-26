@@ -16,7 +16,8 @@
  *     and a stop never hold separate slices that could be sent out of order.
  *  4. A stop gives every piece queued so far ONE final attempt: a 429 then drops the rest of that piece, logged
  *     ({@link startFinalGroupOutputAttempt}). Nothing is dropped up front; words their message cannot take now go out once more as a
- *     message of their own. When the bot itself goes away the pieces behind a dropped one
+ *     message of their own. An agent's process that only goes to sleep is no such stop: its text is landed, and goes on waiting after a 429.
+ *     When the bot itself goes away the pieces behind a dropped one
  *     are not sent any more — nor is a piece the stop does not begin any more (`rateLimiter.ts` `beginAnswer`) —, and the next bot tells them all in their order (`shownAnswers.ts` `checkIsCutOff`, asked by the bot's send).
  *  5. Nothing waits for ever: every send is bounded by its Bot API deadline, and the callers bound their waits
  *     (`streamedOutputLanding.ts`).

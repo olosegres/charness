@@ -102,6 +102,8 @@ longer answer, or with more after it, is posted untouched. Sub-agent chunks and 
   before them. Each of them waits for at most `streamedOutputLandingLimitMs` (60 s,
   `utils/streamedOutputLanding.ts`), then posts anyway. A stop gives the backlog ONE final attempt (a 429 then
   drops what it keeps, logged; words their message cannot take now go out as a message of their own first; when the bot itself stops, what has not begun to go out after 2 s waits for the next bot) and drops only the pending status frame (`utils/clearStatusCoalescer.ts`).
+  A process that only goes to sleep (after its turn, after the idle time, `/sleep`, an OpenCode account move) is no such stop: its text goes out
+  at once and, refused for now, goes on waiting ahead of the next answer (`clearThreadQueues`, `isAsleep`).
   The boundary of a turn is the adapter's to report: a forwarded prompt marks that the next text opens a message of its
   own, but a prompt forwarded before its predecessor turn ended sets the mark early and that turn's closing text spends
   it, and a turn Claude starts by itself (a background task ended, its own cron job fired) has no prompt of ours at all. So

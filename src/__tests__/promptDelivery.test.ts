@@ -625,7 +625,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const stopped = getBody('function handleAgentStopped(', 'function handleConversationLost(');
     const early = stopped.indexOf('if (openCodeAccountMoveStops.has(keyToString(key)) || topicsBeingPutToSleep.has(keyToString(key))) {');
     assert.ok(early > 0 && early < stopped.indexOf('cancelApiRetry(key);') && early < stopped.indexOf('clearThreadCompaction(key);'), 'checked before anything a real end drops');
-    assert.match(stopped.slice(early, stopped.indexOf('return;', early) + 'return;'.length), /clearGoneProcessFrames\(key\);\n\s*updatePinnedStatus\(key\)\.catch\(\(\) => \{\}\);\n\s*return;/);
+    assert.match(stopped.slice(early, stopped.indexOf('return;', early) + 'return;'.length), /clearGoneProcessFrames\(key, \{ isAsleep: true \}\);\n\s*updatePinnedStatus\(key\)\.catch\(\(\) => \{\}\);\n\s*return;/);
   });
 
   it('every command that ends or replaces the conversation — /new and a /resume pick among them — marks it from the command until its OWN transition begins: a stop queued ahead drops what it held, and a start or resume queued ahead drops its window instead of replaying it into the conversation they leave — a person told (review 21 nit 4, review 22 nit 3)', () => {

@@ -11,11 +11,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_MESSAGE_LEN, RENDERED_CHUNK_CAP } from '../connectors/telegram/messageSplit';
-import { addPendingOutput, getOutputFlushPlan } from '../connectors/telegram/outputFlushPlan';
+import { addPendingOutput, getNewestPendingSeq, getOutputFlushPlan } from '../connectors/telegram/outputFlushPlan';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type OutputMessageCursor, type ThreadEditOutcome, type ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
 import { getCodeBlockState, getOpenCodeBlockField } from '../utils/codeBlocks';
-import { createGroupOutputBacklog, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
+import { createGroupOutputBacklog, landGroupOutput, startFinalGroupOutputAttempt, waitForGroupOutputSettled, type GroupOutputBacklog, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
 import type { LandedText } from '../utils/shownAnswers';
+import { createBotFunctions } from './botSource';
 import { countShownBlocks, createCodeLines, readShownLines, readShownWords } from './shownCodeBlocks';
 
 /** Ports that answer each call with the next scripted outcome and record it, in order. */
@@ -241,11 +242,39 @@ describe('sendOutputChunks: a code block over several flushes', () => {
 
 describe('Telegram asks the bot to wait in the middle of an answer', () => {
   /**
-   * The messages a topic shows once the agent wrote `texts`, one after the other, sent as the bot sends them. Telegram answers the sends
-   * numbered in `refusedSends`, and the edits in `refusedEdits`, with a 429: what they carried is put back and tried again. With `end` the
-   * last text has one attempt only: the `conversation` ends right behind it (`/quit`, its process is put to sleep), or the `bot` goes away.
+   * What ends right behind the last text: the conversation (`/quit`), only its process (after its turn, or after an idle hour), an OpenCode
+   * process `/sleep` or a move to another account stops, the process and then the topic (its folder is left, it is deleted), or the bot itself.
    */
-  async function showInTopic(texts: readonly string[], refusedSends: readonly number[], refusedEdits: readonly number[] = [], end?: 'conversation' | 'bot'): Promise<string[]> {
+  type TopicEnd = 'conversation' | 'process' | 'processBySleep' | 'processByAccountMove' | 'processThenTopic' | 'bot';
+
+  function endTopic(end: TopicEnd, backlog: GroupOutputBacklog, deps: GroupOutputDrainDeps): Promise<void> {
+    if (end === 'bot') return startFinalGroupOutputAttempt(backlog, deps);
+    const topicId = 'topic';
+    const lastSeq = getNewestPendingSeq(backlog);
+    const bot = createBotFunctions<'clearThreadQueues' | 'clearGoneProcessFrames' | 'handleAgentStopped' | 'handleAgentSuspended' | 'clearInMemoryThreadState', [string]>(
+      ['clearThreadQueues', 'clearGoneProcessFrames', 'handleAgentStopped', 'handleAgentSuspended', 'clearInMemoryThreadState'],
+      {
+        keyToString: (key: string) => key,
+        outputQueues: new Map([[topicId, backlog]]),
+        getGroupOutputDrainDeps: () => deps,
+        landGroupOutput,
+        startFinalGroupOutputAttempt,
+        topicsBeingPutToSleep: new Set(end === 'processBySleep' ? [topicId] : []),
+        openCodeAccountMoveStops: new Set(end === 'processByAccountMove' ? [topicId] : []),
+      },
+    );
+    if (end === 'process' || end === 'processThenTopic') bot.handleAgentSuspended(topicId);
+    else bot.handleAgentStopped(topicId);
+    if (end === 'processThenTopic') bot.clearInMemoryThreadState(topicId);
+    return waitForGroupOutputSettled(backlog, lastSeq);
+  }
+
+  /**
+   * The messages a topic shows once the agent wrote `texts`, one after the other, sent as the bot sends them. Telegram answers the sends
+   * numbered in `refusedSends`, and the edits in `refusedEdits`, with a 429: what they carried is put back and tried again. `end` comes right
+   * behind the last text: the bot's own handler of a process that is gone runs, or the `bot` itself goes away.
+   */
+  async function showInTopic(texts: readonly string[], refusedSends: readonly number[], refusedEdits: readonly number[] = [], end?: TopicEnd): Promise<string[]> {
     const cursor: OutputMessageCursor = { lastMessageId: null, lastMessageText: null };
     const messages = new Map<number, string>();
     let sendCount = 0;
@@ -288,8 +317,8 @@ describe('Telegram asks the bot to wait in the middle of an answer', () => {
     };
     for (const [index, output] of texts.entries()) {
       addPendingOutput(backlog, { needsNewMessage: false }, { output, isContinuation: true, startsNewParagraph: false });
-      const land = end && index === texts.length - 1 ? startFinalGroupOutputAttempt : landGroupOutput;
-      await land(backlog, deps);
+      if (end && index === texts.length - 1) await endTopic(end, backlog, deps);
+      else await landGroupOutput(backlog, deps);
       landedText += output;
     }
     return [...messages.values()];
@@ -320,6 +349,19 @@ describe('Telegram asks the bot to wait in the middle of an answer', () => {
     const texts = ['Look:\n```js\nrunFirst();', '\nrunNext();\n```\n\nAfter it.'];
     assert.deepEqual(readShownLines(await showInTopic(texts, [], [1, 2], 'conversation')), ['Look:', 'code: runFirst();', 'code: runNext();', 'After it.']);
     assert.deepEqual(await showInTopic(['Hello', ' world'], [2], [1, 2], 'conversation'), ['Hello', 'dropped:  world'], 'that message is refused too: nothing is left to try');
+  });
+
+  it('it asks so right before the agent\'s process goes to sleep: the end of the answer goes on waiting, and comes in its place (TGC-161)', async () => {
+    for (const end of ['process', 'processBySleep', 'processByAccountMove'] as const) {
+      assert.deepEqual(await showInTopic(['Hello world'], [1, 2, 3], [], end), ['Hello world'], `${end}: a new message`);
+      assert.deepEqual(await showInTopic(['Hello', ' world'], [], [1, 2, 3, 4], end), ['Hello world'], `${end}: words added to one`);
+    }
+  });
+
+  it('it asks so right before the conversation ends, or the topic goes while its agent sleeps: a new message refused in its last attempt is dropped', async () => {
+    for (const end of ['conversation', 'processThenTopic'] as const) {
+      assert.deepEqual(await showInTopic(['Hello world'], [1], [], end), ['dropped: Hello world'], end);
+    }
   });
 
   it('it asks so right before the bot goes away: the words are left to the next one, which knows their message', async () => {

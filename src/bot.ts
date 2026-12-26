@@ -4097,10 +4097,13 @@ function resolveThinkingMessageAtAnswer(key: SessionKey): void {
  * front — S2), the pending status frame is dropped so no stale frame appears after the stop. Looks the existing state up with
  * `.get()` — no lazy creation, since a thread that never queued anything has nothing to land. The pure parts live in
  * `utils/groupOutputBacklog.ts` and `utils/clearStatusCoalescer.ts` for unit testing.
+ *
+ * `isAsleep`: only the process is gone, the conversation goes on with the next message. Its text goes out now and, refused for a while, goes
+ * on waiting as it would with the process there: in its place, ahead of the next answer (TGC-161).
  */
-function clearThreadQueues(key: SessionKey): void {
+function clearThreadQueues(key: SessionKey, { isAsleep = false }: { isAsleep?: boolean } = {}): void {
   const k = keyToString(key);
-  // A text held by the `Answered via MCP.` filter joins the final attempt below (or is hidden).
+  // A text held by the `Answered via MCP.` filter joins what is sent below (or is hidden).
   answeredPhraseFilter.settle(key);
   // A teardown never discards the agent's last words (S2). This is the convergence point for `/quit` release, session
   // `closed`/`stopped`, `/unbind`, and topic-delete — all route through here. The DM transport first queues its live draft;
@@ -4108,7 +4111,10 @@ function clearThreadQueues(key: SessionKey): void {
   // 429 then drops what it keeps, logged, and nothing is retried after the stop. Fire-and-forget.
   void getOutboundFor(key).finalize(key);
   const queue = outputQueues.get(k);
-  if (queue) void startFinalGroupOutputAttempt(queue, getGroupOutputDrainDeps(key, queue));
+  if (queue) {
+    const drainDeps = getGroupOutputDrainDeps(key, queue);
+    void (isAsleep ? landGroupOutput(queue, drainDeps) : startFinalGroupOutputAttempt(queue, drainDeps));
+  }
   clearStatusCoalescer(statusCoalescers.get(k));
   // A new session starts with empty context — forget the last-sent outputs so
   // the identical-output backstop can't suppress a legitimate repeat across a
@@ -19065,8 +19071,8 @@ function handleAgentStarted(key: SessionKey): void {
 /**
  * @description The Telegram frames a process that is GONE leaves behind — shared
  * by an explicit stop ({@link handleAgentStopped}) and the idle stop
- * ({@link handleAgentSuspended}). Give the thread's queued-but-unsent output its ONE
- * final attempt ({@link clearThreadQueues}: never retried after the stop); stop the liveness loop and
+ * ({@link handleAgentSuspended}). Send the thread's queued-but-unsent output
+ * ({@link clearThreadQueues}: ONE final attempt, or with the usual retries when the conversation is only `isAsleep`); stop the liveness loop and
  * remove its frame (a gone process is idle, a lingering "working…" indicator would
  * be a stuck spinner — the timer first, so it cannot recreate the frame right after
  * the delete); the "thinking …" frame and the sub-agent status for the same reason;
@@ -19075,8 +19081,8 @@ function handleAgentStarted(key: SessionKey): void {
  * leak forever — retiring it chains `unpinThreadQuestion` and closes its message as unanswered (the question stays
  * in the topic, its buttons would be dead), matching `handleAgentClosed` / `handleAgentError`.
  */
-function clearGoneProcessFrames(key: SessionKey): void {
-  clearThreadQueues(key);
+function clearGoneProcessFrames(key: SessionKey, { isAsleep }: { isAsleep: boolean }): void {
+  clearThreadQueues(key, { isAsleep });
   stopClaudeLiveness(key);
   deleteStatusMessage(key).catch(() => {});
   clearThinkingMessage(key);
@@ -19095,14 +19101,14 @@ function handleAgentStopped(key: SessionKey): void {
   // frames go, as on an idle stop — an armed retry, the thread-context marker and the compaction state stay with the conversation.
   // `/sleep` stops an OpenCode session the same way: the conversation sleeps, the next message resumes it.
   if (openCodeAccountMoveStops.has(keyToString(key)) || topicsBeingPutToSleep.has(keyToString(key))) {
-    clearGoneProcessFrames(key);
+    clearGoneProcessFrames(key, { isAsleep: true });
     updatePinnedStatus(key).catch(() => {});
     return;
   }
   // Single convergence point for every `stopSession`-driven stop path —
   // `/quit` (OpenCode/terminal), `/quitall`, `/new`, `/unbind`, and adapter
   // switch all emit `stopped`.
-  clearGoneProcessFrames(key);
+  clearGoneProcessFrames(key, { isAsleep: false });
   // Session ended — a future session starts with empty context, so forget the
   // last-injected thread-context preamble; the next prompt re-carries it.
   clearThreadContextMarker(key);
@@ -19150,7 +19156,7 @@ function dropLostConversationWatermark(key: SessionKey): void {
  */
 function handleAgentSuspended(key: SessionKey): void {
   withdrawAccountsInbox(key);
-  clearGoneProcessFrames(key);
+  clearGoneProcessFrames(key, { isAsleep: true });
   updatePinnedStatus(key).catch(() => {});
   // `/sleep` takes what the process held itself and tells the agent with its own note (`putTopicToSleep`).
   if (topicsBeingPutToSleep.has(keyToString(key))) return;

@@ -30,6 +30,8 @@
  *   → the same when the bot is killed, with no moment to save anything: the words that landed are not shown again, those behind them are
  *     not lost, also when the agent's process is gone with its log (per turn).
  *
+ *   → a per-turn process ends while Telegram refuses its answer: the answer waits, over the next turn too, and is shown first.
+ *
  *   → killed in the middle of a code block: the rest of it is a block of its own, the words after it stand outside
  *     (every other place to cut it: `codeBlockStaysOne.test.ts`).
  *
@@ -124,6 +126,8 @@ const limitsOffDowntimeLabel = 'OFF-1';
 
 const replyTimeoutMs = 20 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
+/** The last attempt of a conversation that is over is four requests: a message and its plain twin, each tried again once. */
+const refusalsBeyondLastAttempt = 6;
 const msPerMinute = 60 * 1000;
 /** The limit's reset, already past when the bot comes back: the boot recovery resumes at once. */
 const resetAgoMs = 30 * msPerMinute;
@@ -427,6 +431,27 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
       await driver.waitForMessage('the next answer', (message) => message.text.includes(nextAnswer));
     }
     assert.deepEqual(cases.map(listShown), cases.map(({ label, texts }) => [...texts, `${label} next answer.`]));
+  });
+
+  it('the process ends after its turn while Telegram takes no message of the answer (429): it comes once Telegram does, ahead of the answer to the message that woke the agent meanwhile (TGC-161)', async () => {
+    const label = 'ASLEEP';
+    const driver = new TopicDriver(fakeTelegram, getCharness, killedPerTurnThreadId, agentStartTimeoutMs);
+    const answers = [`${label} one.`, `${label} two.`];
+    const checkIsFirstAnswer = (payload: Record<string, unknown>): boolean => String(payload.text).includes(answers[0]);
+    const countRefusals = (): number => fakeTelegram.listCalls('sendMessage').filter(({ payload }) => checkIsFirstAnswer(payload)).length;
+    const countTurnEnds = (): number => getCharness().output.split(`${claudeJsonStreamUsageLogPrefix}${group.id}:${killedPerTurnThreadId}:`).length - 1;
+    const turnEndsBefore = countTurnEnds();
+    fakeTelegram.tooManyRequests = { retryAfterSec: 0.3, isMatch: checkIsFirstAnswer };
+    for (const [index, answer] of answers.entries()) {
+      fakeTelegram.pushOperatorMessage(killedPerTurnThreadId, `go on ${getFakeTurnStepsToken([{ text: answer }])}`);
+      await getCharness().waitFor(`the end of the turn of «${answer}»`, agentStartTimeoutMs, () => countTurnEnds() === turnEndsBefore + index + 1);
+      await getCharness().waitFor('the process of the turn to end', agentStartTimeoutMs, () => !checkIsAgentProcessAlive(killedPerTurnTopicSpec));
+      const refusalsAtTheEnd = countRefusals();
+      await getCharness().waitFor('the first answer refused again and again', agentStartTimeoutMs, () => countRefusals() >= refusalsAtTheEnd + refusalsBeyondLastAttempt);
+    }
+    fakeTelegram.tooManyRequests = null;
+    await driver.waitForMessage('the second answer', (message) => message.text === answers[1]);
+    assert.deepEqual(driver.listMessages().map((message) => message.text).filter((text) => text.startsWith(label)), answers);
   });
 
   it('the bot is killed in the middle of a code block Telegram takes no more of (429): the rest of it is a block of its own, and the words after it stand outside', async () => {
