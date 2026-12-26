@@ -73,14 +73,16 @@ describe('the store of a removed OpenCode 2 account', () => {
   });
 
   it('a large one goes while the bot does other things', async () => {
-    const folder = path.join(store.data, 'many');
-    fs.mkdirSync(folder);
-    const fileCount = 400;
-    for (let index = 0; index < fileCount; index += 1) fs.writeFileSync(path.join(folder, `${index}`), '');
+    // One in the other: each goes only after the bot's own loop has turned, so none is missed however busy the machine is.
+    const depth = 40;
+    const listFolders = (root: string) => Array.from({ length: depth }, (_, index) => path.join(root, ...Array<string>(index + 1).fill('in')));
+    const folders = listFolders(store.data);
+    fs.mkdirSync(folders[depth - 1], { recursive: true });
     const aside = moveOpenCodeV2StoreAside(dataDirectory, 'work');
     assert.ok(aside);
-    const movedFolder = path.join(aside, path.relative(store.root, folder));
-    const countLeft = () => (fs.existsSync(movedFolder) ? fs.readdirSync(movedFolder).length : 0);
+    const movedFolders = listFolders(path.join(aside, path.relative(store.root, store.data)));
+    const countLeft = () => movedFolders.filter((folder) => fs.existsSync(folder)).length;
+    assert.equal(countLeft(), depth);
     const seen = new Set<number>();
     const deletion = deleteOpenCodeV2StoreAside(dataDirectory, aside);
     while (countLeft() > 0) {
@@ -89,7 +91,7 @@ describe('the store of a removed OpenCode 2 account', () => {
     }
     await deletion;
     assert.equal(fs.existsSync(aside), false);
-    assert.ok([...seen].some((left) => left < fileCount), 'it was seen half deleted');
+    assert.ok([...seen].some((left) => left < depth), 'it was seen half deleted');
   });
 
   describe('the full outputs its history points to', () => {
