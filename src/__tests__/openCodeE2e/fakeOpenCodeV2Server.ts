@@ -19,7 +19,8 @@
  *   • `GET /api/plugin` — the plugins of a folder, none while a test says the folder is still being loaded; while it is loaded or
  *     reloaded ({@link FakeOpenCodeV2Server.setReloading}), a new prompt gets its answer only once that is over;
  *   • `/api/integration*`, `/api/credential*` — with `isSigningIn`, the accounts of `fakeOpenCodeV2SignIns.ts`: a provider
- *     that needs a login lists no model in a store that has none;
+ *     that needs a login lists no model in a store that has none. Without it `GET` of the two lists says that every provider of
+ *     the catalog is signed in;
  *   • `GET /api/event` — the stream, its `server.connected` frame and whatever a test emits;
  *   • `POST /api/rpc/charness/:method` — the Charness plugin ({@link FakeCharnessPlugin}): `ping`, `compact` (the item waits
  *     in the inbox until a test starts it), `setSessionFlags`, `takeSkillsGivenTwiceNote`, `setWebSearchDefault`.
@@ -321,6 +322,17 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     limit: { context: contextWindowLimit, output: 32_000 },
   });
 
+  /** `GET /api/credential` and `GET /api/integration` of a fake with no accounts of its own: a login for each provider of the catalog. */
+  function handleSignedInLists(response: http.ServerResponse, route: string): boolean {
+    const providers = [...new Set(models.map((model) => model.providerID))];
+    if (route === 'GET /api/credential') answerJson(response, 200, { data: providers.map((id) => ({ id: `cred_${id}`, integrationID: id, label: id, active: true })) });
+    else if (route === 'GET /api/integration') {
+      const listed = providers.map((id) => ({ id, name: id, methods: [], connections: [{ type: 'credential', id: `cred_${id}`, label: id }] }));
+      answerJson(response, 200, { location: {}, data: listed });
+    } else return false;
+    return true;
+  }
+
   /** `GET /api/model` and `GET /api/model/default`. */
   function handleModels(response: http.ServerResponse, query: Record<string, string>, isDefault: boolean, store: string): void {
     if (query.directory !== undefined) return answerError(response, 400, 'InvalidRequestError', 'a folder view takes location[directory]');
@@ -603,7 +615,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     if (pluginCall) return handlePluginCall(response, getStoreData(store), pluginCall[1], query['location[directory]'] ?? '', body);
     if (route === 'GET /api/model') return handleModels(response, query, false, store);
     if (route === 'GET /api/model/default') return handleModels(response, query, true, store);
-    if (options.isSigningIn && signIns.handle(response, method, target.pathname, store, body)) return;
+    if (options.isSigningIn ? signIns.handle(response, method, target.pathname, store, body) : handleSignedInLists(response, route)) return;
     if (route === 'GET /api/config') {
       const model = configModel === null ? {} : { model: { providerID: configModel.providerID, model: configModel.id } };
       return answerJson(response, 200, [{ type: 'document', path: '/fake/opencode.json', info: model }]);

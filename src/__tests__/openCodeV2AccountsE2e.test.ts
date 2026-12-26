@@ -5,7 +5,8 @@
  *
  *   boot → topic A's conversation on the default login refuses a move to «Work»
  *   → topic B, with no conversation, moves to «Work»: a server of its own starts for it
- *   → «Work» is signed out: B's messages are not sent anywhere, no other model is chosen, one pinned notice
+ *   → «Work» is signed out: B's messages are not sent anywhere, no other model is chosen, one pinned notice;
+ *     `/compact` is answered with the same sentence, not pinned
  *   → the bot restarts: the messages are still kept
  *   → `/login`: the menu comes from the account's own server; a device code, left with `/esc`; the browser way, its callback
  *     address pasted → signed in
@@ -45,6 +46,8 @@ let onDefault: TopicDriver;
 let onWork: TopicDriver;
 let workSessionId = '';
 let noticeMessageId = 0;
+/** The answer to `/compact`, the last line of that outage about the sign-in. */
+let lastSignInLineId = 0;
 
 const getStore = (name?: string) => getOpenCodeV2StoreDataHome(flow.getLayout().dataDir, name);
 const getAttempt = (methodId: string, provider = 'openai'): FakeSignInAttempt => {
@@ -140,7 +143,8 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     assert.equal(countPrompts('HELD-'), 0, 'no request left');
     assert.equal(countModelSwitches(), switchesBefore);
     // Asked for by the person, so it is answered although the notice is up: the same sentence, not pinned.
-    await onWork.sendAndAwaitReply('/compact', 'needs signing in again');
+    const compactAnswer = await onWork.sendAndAwaitReply('/compact', 'needs signing in again');
+    lastSignInLineId = compactAnswer.message_id;
     assert.deepEqual([listNotices(onWork).length, listNotices(onWork).filter((message) => listPinnedIds('pinChatMessage').includes(message.message_id)).length], [2, 1]);
   });
 
@@ -186,7 +190,7 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
   it('signed out again while the bot runs: a device code signs the account in and takes the notice down', async () => {
     flow.fake.signIns.removeLogins(getStore('work'), 'openai');
     typeOnWork('HELD-6 one more thing');
-    const notice = await onWork.waitForMessage('the notice of this outage', (message) => message.message_id > noticeMessageId && message.text.includes('needs signing in again'));
+    const notice = await onWork.waitForMessage('the notice of this outage', (message) => message.message_id > lastSignInLineId && message.text.includes('needs signing in again'));
     await flow.waitFor('the notice to be pinned', () => listPinnedIds('pinChatMessage').includes(notice.message_id));
     const menu = await openSignInMenu(onWork, '/login');
     await waitForNewMessage(onWork, fakeDeviceCode, () => void pickMethod(onWork, menu, enDict['connect.method_chatGptDevice']));
