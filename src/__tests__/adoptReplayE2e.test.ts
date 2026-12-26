@@ -27,6 +27,8 @@
  *
  *   → the bot goes away while Telegram refuses an answer (429), on both backends, stopped and hot reloaded: what it held, what the agent
  *     wrote during the stop too, is shown by the next bot, once and in order. Claude's log is read on from behind it, so nobody else tells it.
+ *   → the same when the bot is killed, with no moment to save anything: the words that landed are not shown again, those behind them are
+ *     not lost, also when the agent's process is gone with its log (per turn).
  *
  *   → in the operator's private chat, texts a bot left to the next one, which is killed before it could send them: the bot after it shows
  *     them, the one longer than a message whole before the next.
@@ -85,6 +87,8 @@ const refusedStopThreadId = 126;
 const refusedPerTurnThreadId = 127;
 const refusedReloadThreadId = 128;
 const privateThreadId = 129;
+const killedThreadId = 130;
+const killedPerTurnThreadId = 131;
 const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
 const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username: 'fake_charness_bot' };
 /** Not a Telegram token: the fake Bot API accepts any `/bot<token>/` path, and the real host is never contacted. */
@@ -98,6 +102,8 @@ const refusedStopFolder = 'replay-refused-stop';
 const refusedPerTurnFolder = 'replay-refused-per-turn';
 const refusedReloadFolder = 'replay-refused-reload';
 const privateFolder = 'replay-private';
+const killedFolder = 'replay-killed';
+const killedPerTurnFolder = 'replay-killed-per-turn';
 const seedLabel = 'SEED-1';
 const downtimeLabel = 'DOWN-1';
 const perTurnDowntimeLabel = 'PT-2';
@@ -137,6 +143,8 @@ const knownVersionTopicSpec: TopicSpec = { threadId: knownVersionThreadId, folde
 const refusedStopTopicSpec: TopicSpec = { threadId: refusedStopThreadId, folder: refusedStopFolder };
 const refusedPerTurnTopicSpec: TopicSpec = { threadId: refusedPerTurnThreadId, folder: refusedPerTurnFolder };
 const refusedReloadTopicSpec: TopicSpec = { threadId: refusedReloadThreadId, folder: refusedReloadFolder };
+const killedTopicSpec: TopicSpec = { threadId: killedThreadId, folder: killedFolder };
+const killedPerTurnTopicSpec: TopicSpec = { threadId: killedPerTurnThreadId, folder: killedPerTurnFolder };
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -214,6 +222,13 @@ function checkIsAgentProcessAlive(spec: TopicSpec): boolean {
   return listTmuxSessions([], getTmuxEnv(getLayout().tmuxTmpDir)).includes(sessionName);
 }
 
+/** Everything the agent wrote so far is handled and saved: the next bot replays only what is written from here on. */
+async function waitForLogSavedAsHandled(spec: TopicSpec): Promise<void> {
+  const key = keyToString(makeTelegramKey(group.id, spec.threadId));
+  const { stdoutFile } = getTopicSessionPaths(spec);
+  await getCharness().waitFor('the log saved as handled', replyTimeoutMs, () => (readPersistedState(getLayout()).agents?.[key]?.jsonStreamTail?.offsetBytes ?? 0) >= fs.statSync(stdoutFile).size);
+}
+
 /**
  * Stop the bot and, while it is down, run a turn on the agent that ends on a usage limit: the turn is written to the agent's
  * stdin and the call returns once its limit result is in the log. The bot is NOT started again. `resetClause` is what the
@@ -222,9 +237,7 @@ function checkIsAgentProcessAlive(spec: TopicSpec): boolean {
  */
 async function runLimitedTurnWhileBotIsDown(label: string, resetClause: string, backdateErrorTo?: Date, spec: TopicSpec = mainTopicSpec): Promise<void> {
   const key = keyToString(makeTelegramKey(group.id, spec.threadId));
-  const { stdoutFile } = getTopicSessionPaths(spec);
-  // Everything so far is handled and saved: the next bot replays only what is written from here on.
-  await getCharness().waitFor('the log saved as handled', replyTimeoutMs, () => (readPersistedState(getLayout()).agents?.[key]?.jsonStreamTail?.offsetBytes ?? 0) >= fs.statSync(stdoutFile).size);
+  await waitForLogSavedAsHandled(spec);
   const sessionId = readPersistedState(getLayout()).agents?.[key]?.claudeSessionId ?? '';
   await getCharness().stop();
 
@@ -261,7 +274,7 @@ async function startCharnessReadingAdoptedSessionsAtOnce(): Promise<IsolatedChar
 describe('A prompt forwarded to an adopted session waits for the replay of its downtime tail: built charness, fake Bot API, fake claude', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
-    layout = createIsolatedInstanceLayout('charness-adoptreplay-', [topicFolder, perTurnFolder, limitsOffFolder, adoptedStopFolder, knownVersionFolder, refusedStopFolder, refusedPerTurnFolder, refusedReloadFolder, privateFolder], getFlowDeadlineMs());
+    layout = createIsolatedInstanceLayout('charness-adoptreplay-', [topicFolder, perTurnFolder, limitsOffFolder, adoptedStopFolder, knownVersionFolder, refusedStopFolder, refusedPerTurnFolder, refusedReloadFolder, privateFolder, killedFolder, killedPerTurnFolder], getFlowDeadlineMs());
     defaultTmuxSessionsBefore = listTmuxSessions([]);
 
     process.on('exit', removeInstanceSync);
@@ -362,6 +375,45 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
       assert.deepEqual(shownByTheStop, []);
     });
   }
+
+  it('the bot is killed while Telegram takes no more of an answer (429): after the restart the topic shows the rest of it, and nothing twice', async () => {
+    const cases = [
+      { spec: killedTopicSpec, label: 'KILLED-1', isPerTurn: false },
+      { spec: killedPerTurnTopicSpec, label: 'KILLED-2', isPerTurn: true },
+    ].map((topicCase) => ({
+      ...topicCase,
+      driver: new TopicDriver(fakeTelegram, getCharness, topicCase.spec.threadId, agentStartTimeoutMs),
+      texts: ['one', 'two', 'three', 'four'].map((number) => `${topicCase.label} ${number}.`),
+    }));
+    const listShown = ({ label, driver }: (typeof cases)[number]): string[] => driver.listMessages().map((message) => message.text).filter((text) => text.startsWith(label));
+    for (const { spec, driver, isPerTurn } of cases) await startAgentIn(spec, driver, isPerTurn);
+    const checkIsSecondText = (payload: Record<string, unknown>, texts: readonly string[]): boolean => String(payload.text).includes(texts[1]);
+    fakeTelegram.tooManyRequests = { retryAfterSec: 0.3, isMatch: (payload) => cases.some(({ texts }) => checkIsSecondText(payload, texts)) };
+    for (const { spec, texts } of cases) {
+      const steps = texts.flatMap((text, index) => (index === 0 ? [{ text }] : [{ tool: 'Read' }, { text }]));
+      fakeTelegram.pushOperatorMessage(spec.threadId, `go on ${getFakeTurnStepsToken(steps)}`);
+    }
+    for (const { spec, texts, isPerTurn } of cases) {
+      await getCharness().waitFor(`«${texts[1]}» refused`, agentStartTimeoutMs, () => fakeTelegram.listCalls('sendMessage').some(({ payload }) => checkIsSecondText(payload, texts)));
+      await getCharness().waitFor('the end of the turn', agentStartTimeoutMs, () => getCharness().output.includes(`${claudeJsonStreamUsageLogPrefix}${group.id}:${spec.threadId}:`));
+      // Nothing of the answer is left to read for the next bot: the log is behind it, or gone with its process.
+      if (isPerTurn) await getCharness().waitFor('the process of the turn to end', agentStartTimeoutMs, () => !checkIsAgentProcessAlive(spec));
+      else await waitForLogSavedAsHandled(spec);
+    }
+    await getCharness().kill();
+    assert.deepEqual(cases.map(listShown), cases.map(({ texts }) => [texts[0]]), 'only the first text had landed');
+    fakeTelegram.tooManyRequests = null;
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    // By themselves: the next answer would push out a text the bot had left lying.
+    await getCharness().waitFor('the rest of both answers', replyTimeoutMs, () => cases.every((topicCase) => listShown(topicCase).includes(topicCase.texts[3]))).catch(() => {});
+    assert.deepEqual(cases.map(listShown), cases.map(({ texts }) => texts));
+    for (const { spec, label, driver } of cases) {
+      const nextAnswer = `${label} next answer.`;
+      fakeTelegram.pushOperatorMessage(spec.threadId, `go on ${getFakeTurnStepsToken([{ text: nextAnswer }])}`);
+      await driver.waitForMessage('the next answer', (message) => message.text.includes(nextAnswer));
+    }
+    assert.deepEqual(cases.map(listShown), cases.map(({ label, texts }) => [...texts, `${label} next answer.`]));
+  });
 
   it('in a private chat, texts left to a bot that is killed before it could send them: the next one shows them, each whole before the next', async () => {
     fakeTelegram.isPrivateChatWithTopics = true;
