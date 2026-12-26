@@ -132,6 +132,8 @@ Built, on an instance with the activation file:
   conversation no topic has awake. Its topics get the sign-in notice, or go on by themselves where a key from elsewhere still pays.
   What cannot be stopped within 10 s keeps the login: «Failed to remove …», with the reason; so does a folder of the account that is
   slow to load for as long. The topics whose work was stopped by then go on by themselves all the same.
+  On an operator's own server (`externalUrl`) this also stops conversations of its other clients: those on that provider, and those
+  whose model it does not name. The login goes for them too, and nobody tells them.
 - A message for an account that has nothing to pay with (signed out, never signed in; for the default login, a provider listed in
   `signInFirst` or with no login, key or model) reaches no model and no other model is chosen: the topic gets one pinned
   «📌 «Work» (OpenAI) needs signing in again: /login» per outage, and the message is kept, over bot restarts too, to be read once
