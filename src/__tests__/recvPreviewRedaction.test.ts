@@ -79,6 +79,41 @@ test('a sign-in waits for its code: the next message is recorded as one, whateve
   assert.equal(getRecvTracePreview('/quit', false, null, 'signInCode'), '/quit');
 });
 
+test('a sign-in link pasted after the sign-in has ended is recorded as one too, in every topic; another link stays readable (TGC-162)', () => {
+  const link = 'http://localhost:1455/auth/callback?code=ac_Qx7&state=Zk2';
+  assert.equal(getRecvTracePreview(link, false), redactedSignInCodePreview);
+  assert.equal(getRecvTracePreview(`here it is: ${link}`, false), redactedSignInCodePreview);
+  for (const text of ['see http://localhost:1455/docs?page=2', '/quit']) assert.equal(getRecvTracePreview(text, false), text);
+});
+
+test('the words of a voice message, repeated in the topic: a secret for the trace in a terminal topic, where they may be a password (TGC-162)', async () => {
+  const key = makeTelegramKey(-1001111111111, 162);
+  const echoes: unknown[] = [];
+  const scope = {
+    console: { log: () => {} },
+    getTelegramFileSource: async () => 'voice.oga',
+    createPrivateDownloadFolder: async () => '/tmp/voice',
+    fetchTelegramFile: async () => {},
+    dataDirFs: { promises: { rm: async () => {} } },
+    transcribeVoiceFile: async () => ({ ok: true, text: 'hunter2' }),
+    t: (_name: string, { text }: { text: string }) => `🎤 ${text}`,
+    replyToThread: async (...sent: unknown[]) => { echoes.push(sent); },
+    getThreadAdapterNameRaw: () => 'terminal',
+    terminalAdapterName: 'terminal',
+    // The job ends here: what follows hands the words over.
+    answerSetAsideQuestionByReply: async () => true,
+  };
+  const { processVoiceJob } = createBotFunctions<'processVoiceJob', unknown[]>(['processVoiceJob'], scope);
+  const recognise = (): unknown => processVoiceJob(key, 'file', 3, null, null, { finish: async () => {} }, { checkIsLost: () => false }, {}, 0, undefined);
+  await recognise();
+  scope.getThreadAdapterNameRaw = () => 'claude-json-stream';
+  await recognise();
+  assert.deepEqual(echoes, [
+    [key, '🎤 hunter2', {}, { unpaced: true, isSecret: true }],
+    [key, '🎤 hunter2', {}, { unpaced: true, isSecret: false }],
+  ]);
+});
+
 test('the trace asks what a message is typed into: a waiting sign-in of either agent, the terminal of the topic, else the agent', () => {
   const key = makeTelegramKey(-1001111111111, 162);
   const scope = {

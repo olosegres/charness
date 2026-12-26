@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-**What you type or say no longer stands in the bot's log, a password in a terminal topic included.** Every line typed into a terminal topic, every message to OpenCode and every recognised voice message was written out there, in a file on the bot's machine that is kept for six hours. The log now says only how long it was. The record that `/trace` controls keeps only the length of your message to a terminal topic too, and leaves out a pasted sign-in code. It still keeps the first 120 characters of other messages and of what a terminal prints, which begins with the command you typed.
+**What you type or say no longer stands in the bot's log, a password in a terminal topic included.** Every line typed into a terminal topic, every message to OpenCode and every recognised voice message was written out there, in a file on the bot's machine that is kept for six hours. The log now says only how long it was. The record that `/trace` controls keeps only the length of what you type or say in a terminal topic too, and leaves out a pasted sign-in code or link. It still keeps the first 120 characters of other messages, spoken ones included, and of what a terminal prints, which begins with the command you typed.
 
 **In a terminal topic a command you type twice shows its output twice.** The second time nothing came when the output was the same as before, and of a command that printed some lines an earlier one had printed too, those were missing. Now what a command prints is shown whether or not an earlier one printed the same, also under a prompt that rewrites itself when you press Enter. A program that keeps drawing its screen anew still shows only what changed, and so does a command that clears the screen first.
 

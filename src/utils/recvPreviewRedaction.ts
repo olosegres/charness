@@ -1,6 +1,6 @@
 import { stripCommandBotMention } from '../utils';
 import { anthropicSecretInTextRe } from './claudeProfiles';
-import { checkIsProviderKeyShaped } from './openCodeAuthLogin';
+import { checkIsProviderKeyShaped, parseOAuthCallbackFromReply } from './openCodeAuthLogin';
 
 /** Recorded instead of a pasted provider API key while `/connect` is pending. */
 export const redactedConnectKeyPreview = '[redacted: provider API key]';
@@ -17,7 +17,7 @@ export const redactedSttAddressPreview = '[redacted: speech engine address]';
 /** What `/stt` waits for as plain text: the next non-command message of the topic IS that secret-bearing input. */
 export type SttAwaitedInputStep = 'url' | 'key';
 
-/** Recorded instead of the message a sign-in waits for: Claude's code, OpenCode's code or callback link. */
+/** Recorded instead of the message a sign-in waits for — Claude's code, OpenCode's code or callback link — and of such a link pasted when none waits. */
 export const redactedSignInCodePreview = '[redacted: sign-in code]';
 
 /** What a message goes into when its words must not be kept: a waiting sign-in, or the terminal of the topic. */
@@ -62,8 +62,8 @@ export function checkIsConnectCommandText(rawText: string): boolean {
  * key or for a custom server's address (it may carry a login). Independently of the pending state, an inline `/connect <key>` carries
  * the key in its arguments → only a fixed command marker is recorded, and any Anthropic credential (`sk-ant-…`) in
  * the text is replaced by {@link redactedAnthropicSecretPreview}, and every other key-shaped token by {@link redactedKeyShapedPreview}.
- * The answer to a waiting sign-in is recorded as {@link redactedSignInCodePreview}, and what is typed into a terminal — a password
- * at a prompt too — by its length.
+ * The answer to a waiting sign-in and a callback link pasted after it (the bot deletes that one from the topic too) are recorded as
+ * {@link redactedSignInCodePreview}, and what is typed into a terminal — a password at a prompt too — by its length.
  * Everything else records unchanged.
  */
 export function getRecvTracePreview(
@@ -77,7 +77,7 @@ export function getRecvTracePreview(
   if (isThreadPendingProviderConnect && isPlainText) return redactedConnectKeyPreview;
   if (awaitedSttStep === 'key' && isPlainText) return redactedSttKeyPreview;
   if (awaitedSttStep === 'url' && isPlainText) return redactedSttAddressPreview;
-  if (textTarget === 'signInCode' && isPlainText) return redactedSignInCodePreview;
+  if (isPlainText && (textTarget === 'signInCode' || parseOAuthCallbackFromReply(messageText))) return redactedSignInCodePreview;
   if (textTarget === 'terminal') return `[terminal input: ${messageText.length} characters]`;
   return messageText
     .replace(anthropicSecretInTextRe, redactedAnthropicSecretPreview)

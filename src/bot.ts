@@ -5138,7 +5138,7 @@ interface ReplyToThreadOptions {
    */
   unpaced?: boolean;
   /**
-   * The text is a credential (a pairing line): the output trace records its length and nothing else, see
+   * The text is a credential (a pairing line) or may be one (words spoken into a terminal topic): the output trace records its length and nothing else, see
    * `markOutboundTextsSecret` — for `plainFallbackText` too, which goes out in its place when the markup is refused. Default `false`.
    */
   isSecret?: boolean;
@@ -15570,8 +15570,9 @@ async function processVoiceJob(
     console.log(`[Bot] voice transcribed: ${transcript.length} characters`);
     // Acknowledge the user's own input on the UNPACED path so the "🎤 …" echo
     // surfaces immediately instead of queuing behind the thread's streaming
-    // agent output (which is what made it arrive minutes late under load).
-    void replyToThread(key, t('voice.transcribed', { text: transcript }), {}, { unpaced: true }).catch(() => {});
+    // agent output (which is what made it arrive minutes late under load). In a terminal topic the words may be a password: a secret for the trace.
+    const isSecret = getThreadAdapterNameRaw(key) === terminalAdapterName;
+    void replyToThread(key, t('voice.transcribed', { text: transcript }), {}, { unpaced: true, isSecret }).catch(() => {});
     // Started by the handler while the voice was recognised (a replied-to image fetched meanwhile); read only now, inside the job's
     // error reporting.
     const messageContext = await pendingMessageContext;
