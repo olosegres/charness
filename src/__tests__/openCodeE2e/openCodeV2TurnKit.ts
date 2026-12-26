@@ -18,7 +18,7 @@ import type { OutboundHints } from '../../platform/outbound';
 import type { SessionKey } from '../../sessionKey';
 import type { AgentApiErrorClass, DisplayVerbosityMode, SubagentStatusEvent, ThinkingEvent, ToolResultEvent } from '../../types';
 import { getDefaultDisplayPrefs } from '../../utils/displayVerbosity';
-import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './fakeOpenCodeV2Server';
+import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Options, type FakeOpenCodeV2Server } from './fakeOpenCodeV2Server';
 import { getTestDataDir } from '../testOwnedDirectory';
 
 export const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-turn-'));
@@ -294,9 +294,9 @@ export function runSubagent(parentId: string, childId: string, title = childId):
 }
 
 /** @description The hooks of a test file on this kit: one fake server for the file, every topic stopped after each test. */
-export function useOpenCodeV2TurnKit(): void {
+export function useOpenCodeV2TurnKit(fakeOptions: Omit<FakeOpenCodeV2Options, 'password'> = {}): void {
   before(async () => {
-    fake = await startFakeOpenCodeV2Server({ password });
+    fake = await startFakeOpenCodeV2Server({ password, ...fakeOptions });
   });
 
   after(async () => {

@@ -18,6 +18,8 @@ Built, on an instance with the activation file:
   shown as usual.
 - Esc, `/esc`, `/sleep` and `/quit` stop the sub-agents too. `/c`, and a message sent while the provider is being retried, leave
   them running.
+- A command the agent left running in the background is treated as on Claude: Esc and `/esc` leave it running; `/quit`, `/new`, `/sleep`,
+  another conversation from `/sessions` and a move to Claude end it. The agent reads that it was cancelled if the conversation goes on.
 - A sub-agent that died with its server: the agent is told once, with the bot's usual lost-work note.
 - The bot's stream drops in the middle of an answer or a thought: no word of it is lost or shown twice, its rest comes in one piece
   when it ends. The bot restarts or is killed there: the same, in the message that has the beginning; words
@@ -323,8 +325,9 @@ Built, on an instance with the activation file:
   with no input of the bot's read in it or on its way is the agent's own (`checkIsCliOwnTurn`). Those that run are saved with the
   records; after a gap one that is not running and has no `idle` message is lost, announced by `started`.
 - **A background command** (`backgroundJobs.ts`) is followed by its events and counts as work until the turn its report starts. Whoever
-  lets nothing run on (`stopRunning.ts`: a move, a sign-out, a removed account) ends the commands first and waits until each has reported:
-  the report starts a turn, in an archived conversation too, on the login the conversation was to leave. `/esc`, `/quit` and `/new` leave them.
+  lets nothing run on (`stopRunning.ts`: a move, a sign-out, a removed account, a topic that leaves its conversation or puts it to
+  sleep) ends the commands first and waits until each has reported: the report starts a turn, in an archived conversation too, which
+  nobody would see. `/esc` leaves them.
 - **The copy left behind is deleted** once the new store holds the conversation: an archived one runs a turn whenever something of it
   wakes it. A deletion that fails is only logged, and the next move there replaces the copy.
 - **Stopping a conversation** with sub-agents interrupts them first, deepest first, waits until the reports of its own ones are

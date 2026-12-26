@@ -1,8 +1,8 @@
 /**
  * @description The one way to end what conversations of an OpenCode 2 server do, whether a topic has them awake or not: their
  * background commands, their sub-agents, the turn, and whatever a report of these starts again. Used where nothing may run on
- * afterwards: a provider is signed out, its account is removed, the conversation goes to another account. `/esc` stops the one
- * conversation the adapter follows (`interruptWithSubagents`) and leaves its background commands.
+ * afterwards: a provider is signed out, its account is removed, the conversation goes to another account, or its topic leaves it or puts
+ * it to sleep. `/esc` stops the one conversation the adapter follows (`interruptWithSubagents`) and leaves its background commands.
  *
  * An ended command is reported to its session as any other end, and the report starts a turn (measured), even in a conversation put
  * away. The server lists the command until that report has arrived, so the wait goes by the list.

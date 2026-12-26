@@ -349,6 +349,24 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     assert.equal(compacted.ok, true, JSON.stringify(compacted));
   });
 
+  test('/esc leaves a background command running; /quit ends it, and nothing asks the model afterwards', async () => {
+    const key = createKey('63');
+    await start('work', key);
+    const commandMs = 6_000;
+    const { endFile } = await startCommand('work', key, commandMs / 1_000);
+    const startedAt = Date.now();
+    getAdapter('work').sendEscape(key);
+    await sleep(1_000);
+    assert.equal(getAdapter('work').getPendingWork(key)?.backgroundTasks.length, 1, 'it runs on after /esc');
+    respond = (request) => (request.kind === 'primary' ? { kind: 'text', text: 'ANSWER-TO-THE-REPORT' } : undefined);
+    await getAdapter('work').stopSessionAndWait(key);
+    const stoppedInMs = Date.now() - startedAt;
+    assert.ok(stoppedInMs < commandMs, `precondition: it was stopped before its own end (${stoppedInMs} ms)`);
+    const askedBefore = model.requests.length;
+    await sleep(commandMs - stoppedInMs + 1_500);
+    assert.deepEqual([fs.existsSync(endFile), model.requests.length - askedBefore], [false, 0]);
+  });
+
   test('a background command counts as work; the move ends it, and nothing runs on for the conversation where it was', async () => {
     const key = createKey('17');
     const sessionId = await start('work', key);

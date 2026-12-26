@@ -111,7 +111,7 @@ import { getOpenCodeServerCheckLine } from './serverCheck';
 import { findOpenCodeV2ServerChoice } from './serverModelChoice';
 import { OpenCodeV2SessionInputs, type OpenCodeV2SessionInput } from './sessionInputs';
 import { stopOpenCodeV2Conversations } from './stopRunning';
-import { OpenCodeV2BackgroundJobs } from './backgroundJobs';
+import { checkIsOpenCodeV2Command, OpenCodeV2BackgroundJobs } from './backgroundJobs';
 import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
 import { deleteOpenCodeV2Logins, listOpenCodeV2LoginIds, listOpenCodeV2SignInWays, readOpenCodeV2ProviderCatalog, saveOpenCodeV2ApiKey, startOpenCodeV2SignIn } from './signIn';
@@ -1087,13 +1087,27 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     session.isActive = false;
     session.renderer.dispose();
     this.sessions.delete(conversation);
-    const interrupted = this.queueCall(session, (client) => this.interruptWithSubagents(client, session))
+    const interrupted = this.queueCall(session, (client) => this.stopAllOf(client, session))
       .catch((error: unknown) => console.warn('[OpenCode 2] a stopped session could not be interrupted on the server:', error instanceof Error ? error.message : error));
     this.emit('stopped', key);
     // Nobody waits any more for what this topic runs.
     this.takeUndecidedServerForms();
     await interrupted;
     this.closeEventStreamWhenUnused();
+  }
+
+  /**
+   * Nothing of a conversation no topic follows any more may run on: the report of a command that ended later would start a turn nobody
+   * sees. (A stopped Claude process takes its commands along too.)
+   */
+  private async stopAllOf(client: OpenCodeV2Client, session: OpenCodeV2Session): Promise<void> {
+    try {
+      const jobs = await client.listJobs(session.sessionId);
+      if (jobs.some(checkIsOpenCodeV2Command)) await stopOpenCodeV2Conversations(client, ({ rootId }) => rootId === session.sessionId);
+    } catch (error) {
+      console.warn('[OpenCode 2] the background commands of a stopped session could not be ended:', error instanceof Error ? error.message : error);
+    }
+    await this.interruptWithSubagents(client, session);
   }
 
   /**
