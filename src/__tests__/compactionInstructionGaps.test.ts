@@ -26,7 +26,7 @@
 /** Test case: N/A — Charness has no Jira tracker. */
 
 import { EventEmitter } from 'node:events';
-import { after, before, beforeEach, afterEach, describe, it } from 'node:test';
+import { after, before, beforeEach, afterEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCompaction } from '../connectors/telegram/commands/compaction';
 import { MAX_MESSAGE_LEN } from '../connectors/telegram/messageSplit';
@@ -107,6 +107,11 @@ class StubAdapter extends EventEmitter implements AgentAdapter {
   stopSession(): void {}
   async suspendSession(): Promise<void> {}
   checkIsActive(): boolean { return this.isActive; }
+  /** Set by a test: what the process wrote says that a background task ended, and its turn has not opened yet; seen once that is read. */
+  isTaskTurnOnItsWay = false;
+  private isTaskTurnSeen = false;
+  refreshWorkingState(): void { this.isTaskTurnSeen = this.isTaskTurnOnItsWay; }
+  checkIsTurnOnItsWay(): boolean { return this.isTaskTurnSeen; }
   sendInput(): void {}
   sendSignal(): void {}
   async getSessions(): Promise<AgentSession[]> { return []; }
@@ -317,6 +322,26 @@ describe('the self-review section of a compaction summary, through the compactio
       compactionEnd.resolve();
       await waitUntil('the completion notice', () => getReplyTexts().length === 2);
       assert.equal(compaction.checkIsThreadCompacting(key), false);
+    });
+
+    it('the one the agent armed waits for the turn of a background task that has just ended, and runs after it', async () => {
+      adapter.isTaskTurnOnItsWay = true;
+      let looks = 0;
+      const refresh = mock.method(adapter, 'refreshWorkingState', function countLooks(this: StubAdapter) {
+        looks += 1;
+        StubAdapter.prototype.refreshWorkingState.call(this);
+      });
+      try {
+        compaction.armDeferredCompaction(key);
+        await waitUntil('the armed one to be looked at', () => looks > 0 || !compaction.checkIsDeferredCompactionArmed(key));
+        assert.equal(compaction.checkIsDeferredCompactionArmed(key), true, 'it still waits');
+        assert.deepEqual([adapter.compactions, getReplyTexts()], [0, []]);
+        adapter.isTaskTurnOnItsWay = false;
+        await waitUntil('the compaction', () => adapter.compactions === 1);
+      } finally {
+        refresh.mock.restore();
+        adapter.isTaskTurnOnItsWay = false;
+      }
     });
 
     it('the one the agent armed earlier is dropped without a line: nobody asked twice', async () => {

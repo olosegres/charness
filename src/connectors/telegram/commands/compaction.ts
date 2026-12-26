@@ -2066,7 +2066,9 @@ export function createCompaction(ports: CompactionPorts) {
       deferredCompactionArmed.delete(kStr);
       return;
     }
-    if (adapter.checkIsBusy?.(key)) {
+    // A background task that has just ended gets its own turn first, and the adapter refuses a compaction ahead of it.
+    adapter.refreshWorkingState?.(key);
+    if (adapter.checkIsBusy?.(key) || adapter.checkIsTurnOnItsWay?.(key)) {
       scheduleDeferredCompactionPoll(key); // still mid-turn — keep waiting
       return;
     }
