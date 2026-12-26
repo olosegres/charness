@@ -47,6 +47,11 @@ a lane command ends no pending input step (`handleRoutedCommandMessage` skips `e
 overtake the update that is the step's answer — a pasted key, a folder name —, and ending the step first would send
 that answer to the agent as a prompt. Prompts, captions and callback queries stay in the normal queue.
 
+What waits in a queue is in memory only: Telegram does not send it again. When the bot stops, the queues get 2 s to run on; then `close`
+hands back the updates that have not begun, none of them begins any more, and the bot tells the sender of each message among them
+(`waitingInputs.ts`: a text, a command, a voice note, a file, an album once) under that message to send it again. A sender the bot would
+not have listened to is told nothing, and neither is a tap: its button is still there.
+
 A tap on a message Telegram no longer hands over (`InaccessibleMessage`: `date` 0, chat and message id only) does not name its topic
 (`updateLocation.ts`, `messageOfUnknownTopic`). A missing thread id means General everywhere else, so such a tap never reaches a handler:
 a middleware in `bot.ts` answers it with a toast (`cb.messageTooOldToast`), and `getThreadKey` resolves it to no conversation.
@@ -233,9 +238,9 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   most; what arrives after that is handed over as a prompt of its own. An item whose file cannot be saved still gives the album its caption,
   reply quote and forwarded mark (`fileIntake.ts` `getAlbumPrompt`); with no file saved nothing is handed over. The album is in memory until then: it holds an automatic update back
   (`getIdleVerdict`, `isInputArriving`), and a stop of the bot tells its topic to send it again (`gracefulShutdown`'s `tellLostInput`)
-  — from its first file on, the wake of a sleeping agent included. A file that came alone and a voice note are treated the same
+  — from its first file on, the wake of a sleeping agent included. A file that came alone, a voice note and a text are treated the same
   (`utils/arrivingInputs.ts`), from the start of their handler to the hand-over to the agent, the recognition of a voice included; their
-  line is a reply to the message itself. What the person was told to send again is not handed over any more.
+  line is a reply to the message itself. So is what still waits in line behind them (`updateDispatcher.ts` `close`, above). What the person was told to send again is not handed over any more.
 - **Message context** (`inbound.ts` `getTelegramMessageContext`, folded by `utils/messageContext.ts`): ONE reader
   turns how a message arrived into the block that leads its prompt — the reply quote (`[Replying to an earlier
   message · from: …]`, `utils/replyQuote.ts`), then, for a FORWARDED message (`forward_origin`: user, hidden user, chat or

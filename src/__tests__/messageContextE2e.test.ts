@@ -32,7 +32,8 @@
  *     message still reads `from: user`
  *   → a plain text and a plain voice note: no block of either kind
  *   → the bot stops while a document, then a voice note, then two voice notes and a document at once are still on their way: Telegram does
- *     not send them again, so the person is told under each of them, once, to send it again, and the agent never gets it (an album in
+ *     not send them again, so the person is told under each of them, once, to send it again, and the agent never gets it; the same for
+ *     a text, a voice note, a command and an album that wait behind a slow document in the same topic, but not for a stranger's (an album in
  *     that moment: `openCodeV2LimitHeldMessageE2e.test.ts`; that an update waits for them: `selfUpdateCheckoutE2e.test.ts`; the list
  *     itself: `arrivingInputs.test.ts`).
  *
@@ -105,6 +106,8 @@ const replyTimeoutMs = 20 * 1000;
 const spokenTranscripts = ['Please explain that', 'And what about this one', 'Treat this as an example', 'Just a plain spoken line'];
 /** What it would recognise in the voice note a stop of the bot cuts off, were the bot to take it up again. */
 const cutVoiceTranscript = 'The words the stop cuts off';
+const cutTextWords = 'the text behind a slow file';
+const cutAlbumCaption = 'the album behind a slow file';
 
 /** When the forwarded messages were ORIGINALLY sent (unix seconds): a fixed, past instant. */
 const originalSentAtSeconds = Math.floor(Date.UTC(2026, 10, 6, 14, 20, 0) / 1000);
@@ -496,27 +499,54 @@ describe('message context end to end: built charness, fake Bot API, fake speech 
     notice: enDict['voice.lostByStop'],
     agentWords: cutVoiceTranscript,
   };
+  const cutText = {
+    send: () => fakeTelegram.pushOperatorMessage(topicThreadId, cutTextWords),
+    notice: enDict['message.lostByStop'],
+    agentWords: cutTextWords,
+  };
+  /** A command of the bot, not of the agent: it waits in the same line. */
+  const cutCommand = {
+    send: () => fakeTelegram.pushOperatorMessage(topicThreadId, '/version'),
+    notice: enDict['message.lostByStop'],
+    agentWords: '/version',
+  };
+  const cutAlbum = {
+    send: () => {
+      const [firstId] = [photoFileId, plainPhotoFileId].map((fileId, index) => fakeTelegram.pushOperatorFile(topicThreadId, 'photo', fileId, { mediaGroupId: 'album-behind-a-file', ...(index === 0 ? { caption: cutAlbumCaption } : {}) }));
+      return firstId;
+    },
+    notice: enDict['file.albumLostByStop'],
+    agentWords: cutAlbumCaption,
+  };
   const cutCases = [
     { kind: 'a document', messages: [cutDocument] },
     { kind: 'a voice note', messages: [cutVoiceNote] },
     { kind: 'two voice notes and a document', messages: [cutVoiceNote, cutVoiceNote, cutDocument] },
+    // A topic's messages are handled one after another: the others wait until the document is through.
+    { kind: 'a slow document and what was sent behind it', messages: [cutDocument, cutText, cutVoiceNote, cutCommand, cutAlbum], heldDownloadCount: 1 },
   ];
-  for (const { kind, messages } of cutCases) {
+  const lostNotices: readonly string[] = [enDict['file.lostByStop'], enDict['file.albumLostByStop'], enDict['voice.lostByStop'], enDict['message.lostByStop']];
+  for (const { kind, messages, heldDownloadCount } of cutCases) {
     it(`the bot stops while ${kind} did not reach the agent yet: the person is told once, under each message, to send it again, and the agent does not get it after the restart`, async () => {
       // A topic's voice notes are downloaded one after another, beside its files.
-      const downloadCount = new Set(messages).size;
+      const downloadCount = heldDownloadCount ?? new Set(messages).size;
       const releaseDownloads = fakeTelegram.holdFileDownloads();
       const expectedNotices: Array<{ text: string; replyToMessageId: number }> = [];
       try {
         for (const { send, notice } of messages) expectedNotices.push({ text: notice, replyToMessageId: send() });
         await getCharness().waitFor(`the download of ${kind} to begin`, replyTimeoutMs, () => fakeTelegram.getHeldFileDownloadCount() === downloadCount);
+        // A stranger's message waits in the line too, and nobody answers a stranger. `/whoami` overtakes the line: its answer says that the
+        // bot has all the messages before it.
+        const strangerMessageId = fakeTelegram.pushUserMessage(topicThreadId, 'words of a stranger behind a slow file', strangerMember);
+        fakeTelegram.pushOperatorMessage(topicThreadId, '/whoami');
+        await topic.waitForMessage('the answer to /whoami', (message) => message.message_id > strangerMessageId && message.from?.id === botUser.id && message.text.includes(operator.id.toString()));
         await getCharness().stop();
       } finally {
         releaseDownloads();
       }
       const firstSentId = Math.min(...expectedNotices.map((notice) => notice.replyToMessageId));
       const listNotices = () => topic.listMessages()
-        .filter((message) => message.message_id > firstSentId && message.from?.id === botUser.id && messages.some(({ notice }) => notice === message.text))
+        .filter((message) => message.message_id > firstSentId && message.from?.id === botUser.id && lostNotices.includes(message.text))
         .map((message) => ({ text: message.text, replyToMessageId: message.replyToMessageId }))
         .sort((left, right) => (left.replyToMessageId ?? 0) - (right.replyToMessageId ?? 0));
       assert.deepEqual(listNotices(), expectedNotices);

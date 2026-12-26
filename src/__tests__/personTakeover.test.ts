@@ -17,9 +17,9 @@ import { botSource, getSourceSlice } from './botSource';
 /** Each route: where its handler starts and ends in the source, and its first step towards the agent (a wake counts: it brings the process up). */
 const personRoutes: ReadonlyArray<{ name: string; start: string; end: string; firstStep: string }> = [
   { name: 'typed text', start: "bot.on(message('text'), async (ctx) => {", end: "bot.on(message('voice')", firstStep: 'await deliverPromptDuringStartup(' },
-  { name: 'a topic member\'s text', start: 'async function handleTalkerText(', end: 'async function refuseTalkerInTerminalTopic(', firstStep: 'await deliverPromptDuringStartup(' },
+  { name: 'a topic member\'s text', start: 'async function deliverTalkerText(', end: 'async function refuseTalkerInTerminalTopic(', firstStep: 'await deliverPromptDuringStartup(' },
   { name: 'a voice note', start: "bot.on(message('voice'), async (ctx) => {", end: 'const albumCollector = ', firstStep: 'await deliverPromptDuringStartup(' },
-  { name: 'an album', start: 'const albumCollector = createMediaGroupCollector<AlbumItem>({', end: 'async function handleIncomingFile(', firstStep: 'await deliverPromptByState(' },
+  { name: 'an album', start: 'const albumCollector = createMediaGroupCollector<AlbumItem>({', end: 'async function handleIncomingFile(', firstStep: 'deliverPromptByState(' },
   { name: 'a file', start: 'async function handleIncomingFile(', end: 'async function deliverPromptDuringStartup(', firstStep: 'await deliverPromptByState(' },
   { name: 'a late answer', start: 'async function deliverLateAnswerPrompt(', end: 'async function retirePendingQuestion(', firstStep: 'return deliverPromptByState(' },
   { name: '/schedule', start: "command('schedule', async (ctx, key, parsed) => {", end: 'const reminderWizards = ', firstStep: 'await sessionTransitions.run(' },
@@ -39,6 +39,6 @@ describe('a person\'s words end an armed usage-limit wait ahead of their deliver
   it('no route is missing here: the places that hand a person\'s prompt to `deliverPromptByState` themselves', () => {
     // `/schedule`, an album, a file, a late answer (above), and the two shared routes the text and voice handlers (above) and the start
     // command go through: `deliverPromptDuringStartup`, `deliverActivePrompt`. A new one belongs in the table.
-    assert.equal(botSource.match(/(?:await|return) deliverPromptByState\(/g)?.length, 6);
+    assert.equal(botSource.match(/(?:await|return|=>) *\n? *deliverPromptByState\(/g)?.length, 6);
   });
 });

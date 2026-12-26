@@ -20,7 +20,8 @@
  * **ACK-before-process is accepted** (matches the existing `voiceQueue`): the
  * offset is sent as soon as the update is enqueued, so an update queued but not
  * yet processed at a HARD crash is lost (Telegram won't redeliver). Graceful
- * shutdown drains the queues (bounded), so only an actual crash can drop work.
+ * shutdown drains the queues (bounded); what still waits then never begins, and
+ * the people who sent it are told to send it again ({@link UpdateDispatcher.close}).
  */
 
 import type { ServerResponse } from 'http';
@@ -93,6 +94,11 @@ export interface UpdateDispatcher {
    * never outlast the shutdown watchdog. Used by the graceful-shutdown drain.
    */
   drainIdle(timeoutMs: number): Promise<void>;
+  /**
+   * The bot stops: the updates that have not begun yet, in the order they came, for the caller to tell their senders. None of them begins
+   * any more, nor does one dispatched later; what runs goes on.
+   */
+  close(): Update[];
   /** Outstanding (queued + in-flight) task count — for tests / metrics. */
   size(): number;
 }
@@ -105,6 +111,9 @@ export interface UpdateDispatcher {
 export function createUpdateDispatcher(deps: UpdateDispatcherDeps): UpdateDispatcher {
   const queues = new Map<string, SerialQueue>();
   const outstanding = new Set<Promise<void>>();
+  /** In line behind another update of their queue, in the order they came. */
+  const waiting = new Set<{ update: Update }>();
+  let isClosed = false;
 
   function getQueue(key: string): SerialQueue {
     let queue = queues.get(key);
@@ -120,7 +129,9 @@ export function createUpdateDispatcher(deps: UpdateDispatcherDeps): UpdateDispat
     const queue = getQueue(key);
     // `createSerialQueue` recovers its internal tail past a rejection, so a
     // throwing `run` neither breaks this key's queue nor any sibling key.
-    const task = queue.run(run).then(
+    const place = { update };
+    if (!isClosed) waiting.add(place);
+    const task = queue.run(() => (waiting.delete(place) ? run() : Promise.resolve())).then(
       () => undefined,
       (error: unknown) => {
         deps.onError?.(error, update);
@@ -148,11 +159,18 @@ export function createUpdateDispatcher(deps: UpdateDispatcherDeps): UpdateDispat
     });
   }
 
+  function close(): Update[] {
+    isClosed = true;
+    const unbegun = [...waiting].map(({ update }) => update);
+    waiting.clear();
+    return unbegun;
+  }
+
   function size(): number {
     return outstanding.size;
   }
 
-  return { dispatch, drainIdle, size };
+  return { dispatch, drainIdle, close, size };
 }
 
 /**

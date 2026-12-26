@@ -52,7 +52,7 @@ test('a reply to a set-aside question\'s message is taken before the talker bran
   const replyAt = handler.indexOf('answerSetAsideQuestionByReply(ctx.from, key,');
   assert.notEqual(replyAt, -1);
   assert.ok(replyAt < handler.indexOf("speaker.role === 'talker'"), 'before an admin or a topic member is routed on');
-  assert.match(handler, /answerSetAsideQuestionByReply\(ctx\.from,\s*key,\s*\{[^}]*isForwarded:\s*checkIsTelegramForward\(ctx\.message\)[^}]*\},\s*speaker\.role\s*\)/, 'a forward is told apart, and the role rides along');
+  assert.match(handler, /answerSetAsideQuestionByReply\(ctx\.from,\s*key,\s*\{[^}]*isForwarded:\s*checkIsTelegramForward\(ctx\.message\)[^}]*\},\s*speaker\.role,\s*arrival\s*\)/, 'a forward is told apart, and the role rides along');
 });
 
 test('the buttons of a set-aside question are registered once, beside the compaction\'s', () => {
@@ -111,8 +111,8 @@ test('a reply to a message other than the question that waits is no pick for it,
   assert.ok(active.indexOf('cancelPendingQuestionAndForward(') > active.indexOf("route.kind === 'answer'"), 'the cancel stays after the pick');
   assert.doesNotMatch(active.slice(active.indexOf('isReplyToAnotherMessage'), active.indexOf('cancelPendingQuestionAndForward(')), /deliverPromptByState/, 'a reply elsewhere does not skip the cancel');
   const handler = getSourceSlice("bot.on(message('text'), async (ctx) => {", "//  Voice message handler");
-  assert.equal(handler.match(/deliverActivePrompt\([^;]*\{\s*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\),\s*message:\s*getPersonMessage\(ctx\.message\)\s*\}\)/g)?.length, 2, 'the operator\'s two routes read the genuine reply target');
-  assert.equal(getFunctionBody('handleTalkerText').match(/deliverActivePrompt\([^;]*\{\s*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\),\s*message:\s*getPersonMessage\(ctx\.message\)\s*\}\)/g)?.length, 2, 'and a topic member\'s');
+  assert.equal(handler.match(/deliverActivePrompt\([^;]*\{\s*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\),\s*message:\s*getPersonMessage\(ctx\.message\),\s*arrival\s*\}\)/g)?.length, 2, 'the operator\'s two routes read the genuine reply target');
+  assert.equal(getFunctionBody('deliverTalkerText').match(/deliverActivePrompt\([^;]*\{\s*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\),\s*message:\s*getPersonMessage\(ctx\.message\),\s*arrival\s*\}\)/g)?.length, 2, 'and a topic member\'s');
   assert.match(handler, /answerSetAsideQuestionByReply\(ctx\.from,\s*key,\s*\{[^}]*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\)[^}]*\}/, 'the late-answer route reads the same value');
   assert.doesNotMatch(botSource, /reply_to_message\??\.message_id/, 'no route reads the raw reply: «post in this topic» is no reply');
 });

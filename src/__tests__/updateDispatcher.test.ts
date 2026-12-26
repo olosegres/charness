@@ -363,3 +363,30 @@ test('drainIdle times out (does not hang) when a task never settles', async () =
   release();
   await dispatcher.drainIdle(1000);
 });
+
+// ── (7) The stop: what has not begun never begins, and is handed back ───────
+
+test('close hands back the updates that have not begun, in the order they came, and none of them begins any more', async () => {
+  const dispatcher = createUpdateDispatcher({ getKey: getUpdateQueueKey });
+  const begun: string[] = [];
+  let endSlow: () => void = () => {};
+  const slow = new Promise<void>((resolve) => { endSlow = resolve; });
+  const run = (name: string, work: Promise<void> = Promise.resolve()) => (): Promise<void> => {
+    begun.push(name);
+    return work;
+  };
+  const texts = ['a slow file', 'behind it', 'another topic', 'behind them'].map((text, index) => ({ ...buildMessageUpdate(-100, index === 2 ? 2 : 1, text), update_id: index }));
+  dispatcher.dispatch(texts[0], run('slow', slow));
+  dispatcher.dispatch(texts[1], run('second'));
+  dispatcher.dispatch(texts[2], run('other topic'));
+  dispatcher.dispatch(texts[3], run('last'));
+  await delay(5);
+
+  assert.deepEqual(dispatcher.close(), [texts[1], texts[3]], 'the running one and the finished one are not among them');
+  assert.deepEqual(dispatcher.close(), [], 'once');
+  dispatcher.dispatch(texts[1], run('after the stop'));
+  endSlow();
+  await dispatcher.drainIdle(1000);
+  assert.deepEqual(begun, ['slow', 'other topic']);
+  assert.equal(dispatcher.size(), 0);
+});

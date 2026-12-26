@@ -84,7 +84,7 @@ export interface ShutdownDeps {
    */
   stopBotMcp?: () => Promise<void>;
   /**
-   * Optional: tell the people whose input only this process held that it did not reach the agent (a file or a voice note still downloading). Runs AFTER
+   * Optional: tell the people whose input only this process held that it did not reach the agent (a file still downloading, what waits in line behind it). Runs AFTER
    * {@link drainPendingUpdates}, when what could still arrive has arrived, and after `state.flush()`, so the state is safe first; the
    * Telegram client still sends after `bot.stop()`. MUST self-bound; the outer watchdog is the backstop.
    */
@@ -142,7 +142,7 @@ export interface ShutdownDeps {
  *      THIS is the step the old `releaseLock(); process.exit(0)` raced;
  *      we wait for the on-disk rename to land here.
  *   3a. `await tellLostInput()` — tell what goes with the process
- *      (a file or a voice note still downloading). Self-bounded.
+ *      (a file still downloading, what waits in line behind it). Self-bounded.
  *   3b. `await stopSidecars()` — stop the helper processes this bot owns
  *      (the local speech engine), after the state is safely on disk.
  *   4. `releaseLock()` — drop the lockfile so the incoming nodemon

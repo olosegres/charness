@@ -53,7 +53,7 @@ test('the text handler and a talker\'s text read the message context BEFORE choo
   assert.ok(contextAt < handler.indexOf('const adapter = getThreadAdapter(key);'), 'before the adapter the live routes ask is read');
   assert.ok(contextAt < handler.indexOf('if (adapter.checkIsActive(key)) {\n    await deliverActivePrompt('), 'before the live route');
 
-  const talker = getFunctionBody('handleTalkerText');
+  const talker = getFunctionBody('deliverTalkerText');
   const talkerContextAt = talker.indexOf('const messageContext = await getMessageContext(key, ctx.message);');
   assert.ok(talkerContextAt >= 0);
   assert.ok(talkerContextAt < talker.indexOf('const adapter = getThreadAdapter(key);'), 'before the adapter is read');
@@ -130,7 +130,7 @@ test('a voice transcript forwarded to a live session keeps its reply quote', () 
 test('a typed text that arrives in a session\'s start window keeps its reply quote too', () => {
   assert.match(
     botSource,
-    /await\s+deliverPromptDuringStartup\(\s*key\s*,\s*text\s*,\s*\{\s*source:\s*'text'[^}]*\}\s*,\s*messageContext\s*\)/,
+    /await\s+deliverPromptDuringStartup\(\s*key\s*,\s*text\s*,\s*\{\s*source:\s*'text'[^}]*\}\s*,\s*messageContext\s*,\s*arrival\s*\)/,
   );
 });
 
@@ -161,7 +161,7 @@ test('an album sent as a reply carries the quote: each member records it, one wh
   assert.match(getFunctionBody('handleAlbumFile'), /const\s+messageContext\s*=\s*await\s+getMessageContext\(\s*key\s*,\s*ctx\.message\s*\);\s*albumCollector\.collect\([^;]*\bmessageContext,/);
   const flush = getSourceSlice('const albumCollector = ', 'function buildAlbumGroupKey(');
   assert.match(flush, /const\s*\{[^}]*\bmessageContext\b[^}]*\}\s*=\s*albumPrompt/);
-  assert.match(flush, /deliverPromptByState\(\s*key\s*,\s*promptText\s*,\s*\{[^}]*\}\s*,\s*undefined\s*,\s*messageContext\s*\)/);
+  assert.match(flush, /deliverPromptByState\(\s*key\s*,\s*promptText\s*,\s*\{[^}]*\}\s*,\s*undefined\s*,\s*messageContext\s*,\s*false\s*,\s*arrival\s*\)/);
 });
 
 test('the request ledger keeps the prompt WITH its message context, at every entry point that carries one', () => {
@@ -179,7 +179,7 @@ test('the request ledger keeps the prompt WITH its message context, at every ent
   // A file, an album and `/schedule` open theirs in that one helper too, with the context they carry.
   assert.match(getFunctionBody('handleSingleFile'), /deliverPromptByState\([^;]*,\s*messageContext\s*,\s*false\s*,\s*arrival\s*\)/);
   const flush = getSourceSlice('const albumCollector = ', 'function buildAlbumGroupKey(');
-  assert.match(flush, /deliverPromptByState\([^;]*,\s*messageContext\s*\)/);
+  assert.match(flush, /deliverPromptByState\([^;]*,\s*messageContext\s*,\s*false\s*,\s*arrival\s*\)/);
 });
 
 test('a FORWARDED text is content: the text handler never takes it for a command, a pick or a selector answer', () => {

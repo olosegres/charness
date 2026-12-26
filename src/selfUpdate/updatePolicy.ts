@@ -120,7 +120,7 @@ export interface IdleInput {
   hasBufferedStartupPrompt: boolean;
   isSignInRunning: boolean;
   isWizardOpen: boolean;
-  /** An album, a file or a voice note is being downloaded, gathered or recognised: it waits in memory, a restart would lose it. */
+  /** A text, a voice note, a file or an album is being downloaded, gathered, recognised or handed over: it waits in memory, a restart would lose it. */
   isInputArriving: boolean;
   /** Epoch ms of the last human message, `null` when none since the start. */
   lastHumanMessageAt: number | null;
@@ -134,7 +134,7 @@ export type IdleVerdict = { isIdle: true } | { isIdle: false; reason: 'working' 
 
 /**
  * @description May the bot restart now? Only when no agent works, no input waits to be consumed, no sign-in or
- * wizard is in progress, no album, file or voice note is arriving, and no human wrote for the quiet period. A sleeping or idle-but-alive agent session is fine:
+ * wizard is in progress, no text, voice note, file or album is arriving, and no human wrote for the quiet period. A sleeping or idle-but-alive agent session is fine:
  * it survives the restart. «Update now» still waits for all but the quiet period.
  */
 export function getIdleVerdict(input: IdleInput): IdleVerdict {

@@ -19,6 +19,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { botSource, getFunctionBody, getSourceSlice } from './botSource';
 
+/** A talker's text from the gate to the agent: what may refuse it, and its delivery. */
+const getTalkerTextRoute = () => getFunctionBody('handleTalkerText') + getFunctionBody('deliverTalkerText');
+
 /** Every call site of the speaker gate: this list IS the surface a talker can reach, and a new entry is a decision. */
 const speakerGateCallSiteMarkers = [
   "bot.on(message('text'), async (ctx) => {",
@@ -52,7 +55,7 @@ test('a talker\'s text takes ONE early branch, before any armed step of the admi
 });
 
 test('the talker branch reaches no armed input step, no bind picker, no shell, no model or session pick', () => {
-  const body = getFunctionBody('handleTalkerText');
+  const body = getTalkerTextRoute();
   const adminOnlyRoutes = [
     'checkIsAuthLoginAwaitingCode', 'checkIsOpenCodeOAuthAwaitingReply', 'checkIsAwaitingProfileName', 'checkIsAwaitingTopicInput',
     'getAwaitedSttStep', 'pendingProviderConnects', 'claimReminderTextCapture', 'handleRunnersAddressText', 'awaitingFolderName',
@@ -63,12 +66,12 @@ test('the talker branch reaches no armed input step, no bind picker, no shell, n
 });
 
 test('the talker branch refuses a slash text (a forward\'s is words), deletes a pasted OAuth callback, refuses a shell and otherwise delivers like any prompt', () => {
-  const body = getFunctionBody('handleTalkerText');
+  const body = getTalkerTextRoute();
   assert.match(body, /!checkIsTelegramForward\(ctx\.message\)\s*&&\s*text\.startsWith\('\/'\)\)\s*\{\s*await replyToThread\(key, t\('access\.adminOnlyCommandRefusal'\)\);\s*return;/);
   assert.match(body, /parseOAuthCallbackFromReply\(text\)\)\s*\{\s*await deleteThreadMessage/);
   assert.match(body, /if \(await refuseTalkerInTerminalTopic\(key\)\) return;/);
-  assert.match(body, /deliverPromptDuringStartup\(key, text, intake, messageContext\)/);
-  assert.match(body, /deliverActivePrompt\(key, adapter, text, intake, sentAtMs, messageContext, \{ replyToMessageId: getTelegramReplyTargetId\(ctx\.message\), message: getPersonMessage\(ctx\.message\) \}\)/);
+  assert.match(body, /deliverPromptDuringStartup\(key, text, intake, messageContext, arrival\)/);
+  assert.match(body, /deliverActivePrompt\(key, adapter, text, intake, sentAtMs, messageContext, \{ replyToMessageId: getTelegramReplyTargetId\(ctx\.message\), message: getPersonMessage\(ctx\.message\), arrival \}\)/);
   assert.match(body, /resumeSleepingSessionForPrompt\(key\)/);
   assert.match(body, /t\('access\.noAgentForTalkerNotice'\)/);
   assert.match(getFunctionBody('refuseTalkerInTerminalTopic'), /getThreadAdapter\(key\)\.name !== 'terminal'[^]*t\('access\.terminalTopicRefusal'\)/);
@@ -139,7 +142,7 @@ test('a talker\'s voice note feeds no reminder step of an admin — it neither f
   assert.match(voice, /const reminderVoiceRoute = checkIsForeignWords\(messageContext\) \? null : claimReminderTextCapture\(key\);/);
   // The wiring above is the only claim of a reminder step in the voice route, and the text route's is inside the admin path only.
   assert.equal(voice.match(/claimReminderTextCapture\(/g)?.length, 1);
-  assert.ok(!getFunctionBody('handleTalkerText').includes('claimReminderTextCapture'));
+  assert.ok(!getTalkerTextRoute().includes('claimReminderTextCapture'));
 });
 
 test('an answer a topic member chose says so, on every route that gives one: the button, the typed number, the re-asked question\'s tap and number', () => {
@@ -175,7 +178,7 @@ test('an album a talker sends into a raw-shell topic is refused ONCE, through th
 });
 
 test('a talker\'s message that is refused changes nothing: the pending API-error retry is cancelled only when the message is going to be a prompt', () => {
-  const body = getFunctionBody('handleTalkerText');
+  const body = getTalkerTextRoute();
   const cancelAt = body.indexOf('cancelApiRetry(key);');
   assert.notEqual(cancelAt, -1, 'a talker who takes over still ends a pending retry, as any sender');
   assert.equal(body.indexOf('cancelApiRetry(key);', cancelAt + 1), -1, 'exactly once');
@@ -188,8 +191,8 @@ test('a talker\'s message that is refused changes nothing: the pending API-error
 });
 
 test('a talker\'s message is refused while an admin\'s tmux /login code box is open — a prompt would press Escape and end that sign-in', () => {
-  const body = getFunctionBody('handleTalkerText');
-  assert.match(body, /if \(adapter\.isLoginPastePending\?\.\(key\)\) \{\s*await replyToThread\(key, t\('access\.loginPendingForTalkerNotice'\)\);\s*return;\s*\}/);
+  const body = getTalkerTextRoute();
+  assert.match(body, /if \(adapter\.isLoginPastePending\?\.\(key\)\) \{\s*arrival\.settle\(\);\s*await replyToThread\(key, t\('access\.loginPendingForTalkerNotice'\)\);\s*return;\s*\}/);
   assert.ok(body.indexOf('isLoginPastePending') < body.indexOf('deliverActivePrompt'), 'before any delivery');
 });
 

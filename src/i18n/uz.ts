@@ -919,6 +919,7 @@ export const uzDict: Record<string, string> = {
   'file.download_failed': '📎 Faylni yuklab bo‘lmadi. Qayta urinib ko‘ring.',
   'file.albumLostByStop': '⚠️ Albomingiz agentga yetib borishidan oldin bot to‘xtadi. Uni qayta yuboring.',
   'file.lostByStop': '⚠️ Faylingiz agentga yetib borishidan oldin bot to‘xtadi. Uni qayta yuboring.',
+  'message.lostByStop': '⚠️ Bot bu xabarni ko‘rib chiqishidan oldin to‘xtadi. Uni qayta yuboring.',
   'file.downloadFailedWithReasonNotice': '📎 Faylni yuklab bo‘lmadi. {reason}',
   'file.localBotApiFileMissingReason': 'Mahalliy Telegram Bot API serveri bu faylni o‘z diskida saqlaydi, bot esa uni u yerda ko‘rmaydi. Server ishchi papkasini bot uchun xuddi shu yo‘lda ko‘rinadigan qiling yoki serverni --local parametrisiz ishga tushiring.',
   'file.localBotApiFileNoAccessReason': 'Mahalliy Telegram Bot API serveri bu faylni o‘z diskida saqlaydi, botga esa uni o‘qishga ruxsat yo‘q. Bot foydalanuvchisiga server ishchi papkasini o‘qish huquqini bering.',

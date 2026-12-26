@@ -183,7 +183,7 @@ describe('the idle verdict', () => {
   test('the bot counts every album, file and voice note still coming in: they are only in memory', () => {
     // That an update really waits for a file and a voice note: selfUpdateCheckoutE2e.test.ts › "«Update now» while a voice note, then a document…".
     // What a stop in that moment tells the person: openCodeV2LimitHeldMessageE2e.test.ts (an album), messageContextE2e.test.ts (the other two).
-    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isInputArriving: albumCollector\.size > 0 \|\| arrivingInputs\.size > 0,/);
+    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isInputArriving: albumCollector\.size > 0 \|\| arrivingInputs\.checkIsAnyExpected\(\),/);
   });
 
   test('«Update now» skips the quiet rule only: it still waits for work, sign-ins and an album, a file or a voice note on its way', () => {

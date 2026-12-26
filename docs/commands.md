@@ -1596,6 +1596,10 @@ the agent:
 - The same goes for a file sent alone: an automatic update waits for it, and if
   the bot is stopped or restarted before the file has reached the agent, it says
   so under the file: send it again.
+- What you send while a file is still being downloaded waits for it in that
+  topic. If the bot is stopped or restarted meanwhile, it says so under each
+  such message — a text, a command, a voice note, a file, an album once: send
+  it again.
 - Limits and cleanup: 20 MB per file (Telegram Bot API cap); forwarding a
   bare `/clear` purges the topic's intake dir (the agent's context is gone,
   so the files are useless); files older than 30 days are swept daily.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**What you send behind a slow file is no longer lost without a word when the bot stops.** The messages of a topic wait for each other: while a file was still being downloaded, the text, voice note, file or album you sent after it waited too, and when the bot was stopped or restarted then, the agent never got them and nothing told you so. Now the bot says under each such message that it stopped before it handled it and asks you to send it again.
+
 **A file or a voice note you sent just before the bot stopped is no longer lost without a word.** When the bot was stopped or restarted while it was still downloading the file or turning your voice into text, the agent never got it and nothing told you so. Now the bot says under that very message that it did not reach the agent and asks you to send it again, as it already did for an album, and an automatic update waits until the message is through.
 
 **The bot answers right after a start, even when Telegram does not take its command menu yet.** After a few restarts in a row Telegram may refuse the list of commands for many minutes, and the bot heard nothing until it was accepted: your messages waited. Now the bot listens at once and hands the list over when Telegram takes it, also in the other languages, which were not tried a second time before.

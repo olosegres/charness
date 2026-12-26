@@ -362,7 +362,7 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     assert.match(getBody('async function deliverPromptDuringStartup(', 'async function deliverActivePrompt('), /notePersonActivity\(key\);\n\s*await deliverPromptByState\(key, text, intake, undefined, messageContext, false, arrival\);\n\}/);
     for (const call of [
       "await deliverPromptByState(key, wrappedPrompt, { source: 'schedule', requesterId: getTopicRequesterId(ctx.from) });",
-      "await deliverPromptByState(key, promptText, { source: 'album', requesterId }, undefined, messageContext);",
+      "deliverPromptByState(key, promptText, { source: 'album', requesterId }, undefined, messageContext, false, arrival));",
       "await deliverPromptByState(key, promptText, { source: 'file', requesterId: getTopicRequesterId(ctx.from) }, undefined, messageContext, false, arrival);",
     ]) assert.ok(botSource.includes(call), call);
     // The helper opens the request first and routes the write after it, by what the session is then.

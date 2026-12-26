@@ -1,8 +1,9 @@
 /**
- * @description The files and voice notes of a person that are on their way to the agent: being downloaded, recognised, or waiting for an
- * agent that sleeps or starts. They are in this process only, and Telegram hands each message over once: an automatic update waits while
- * there are any, and a stop of the bot tells the person which to send again (`bot.ts` `tellInputsLostByStop`). The items of an album have
- * a list of their own (`mediaGroupCollector.ts`).
+ * @description The messages of a person that are on their way to the agent: being downloaded, recognised, or waiting for an agent that
+ * sleeps or starts. They are in this process only, and Telegram hands each message over once: an automatic update waits while there are
+ * any, and a stop of the bot tells the person which to send again (`bot.ts` `tellInputsLostByStop`). An album is among them once it is
+ * complete; its items before that (`mediaGroupCollector.ts`) and the messages in line behind another of their topic
+ * (`updateDispatcher.ts`) are told of by a list of their own.
  *
  * Each has a ticket, claimed in the tick its words are written to the agent (or taken as an answer): a stop before the claim tells the
  * person and nothing is written any more, a stop after it says nothing. So nobody is asked to send again what the agent has.
@@ -10,12 +11,13 @@
  * Pure and without dependencies.
  */
 
-export type ArrivingInputKind = 'file' | 'voice';
+/** What the person is told it was. A `text` may be a command. */
+export type ArrivingInputKind = 'text' | 'file' | 'voice' | 'album';
 
 export interface ArrivingInput<K> {
   key: K;
   kind: ArrivingInputKind;
-  /** The person's message that brought it. */
+  /** The person's message that brought it; an album's is its first item. */
   messageId: number;
 }
 

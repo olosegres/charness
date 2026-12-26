@@ -1,4 +1,4 @@
-import { Telegraf, Markup, type Context, type NarrowedContext } from 'telegraf';
+import { Telegraf, Markup, Context, type NarrowedContext } from 'telegraf';
 import { message } from 'telegraf/filters';
 import type { Update, Message, User } from 'telegraf/typings/core/types/typegram';
 import * as fs from 'fs';
@@ -456,6 +456,7 @@ import {
   findSavedFileName,
 } from './connectors/telegram/fileIntake';
 import type { TelegramFileMeta, AlbumItem } from './connectors/telegram/fileIntake';
+import { getWaitingInputs } from './connectors/telegram/waitingInputs';
 import { createAlbumIntakeGate } from './utils/albumIntakeGate';
 import { createMediaGroupCollector } from './utils/mediaGroupCollector';
 import { createArrivingInputs, type ArrivingInputKind, type ArrivingInputTicket } from './utils/arrivingInputs';
@@ -14730,13 +14731,25 @@ async function handleTalkerText(ctx: NarrowedContext<Context, Update.MessageUpda
     return;
   }
   if (await refuseTalkerInTerminalTopic(key)) return;
+  await arrivingInputs.track({ key, kind: 'text', messageId: ctx.message.message_id }, (arrival) => deliverTalkerText(ctx, key, text, arrival));
+}
+
+/** @description Hand a talker's text over to the agent, by the state of its session ({@link handleTalkerText}). `arrival`: see {@link arrivingInputs}. */
+async function deliverTalkerText(
+  ctx: NarrowedContext<Context, Update.MessageUpdate<Message.TextMessage>>,
+  key: SessionKey,
+  text: string,
+  arrival: ArrivingInputTicket,
+): Promise<void> {
   // Read BEFORE the route is chosen: a replied-to image may be fetched for it, and the route must be read on the state after that
   // wait (a session that stopped meanwhile is woken, not written into).
   const messageContext = await getMessageContext(key, ctx.message);
+  if (arrival.checkIsLost()) return;
   const adapter = getThreadAdapter(key);
   // An admin's tmux `/login` paste box is open: a prompt would press Escape first and end the sign-in the admin is in the middle of
   // (the admin's own text is typed into the box instead — that route is not a talker's).
   if (adapter.isLoginPastePending?.(key)) {
+    arrival.settle();
     await replyToThread(key, t('access.loginPendingForTalkerNotice'));
     return;
   }
@@ -14746,18 +14759,19 @@ async function handleTalkerText(ctx: NarrowedContext<Context, Update.MessageUpda
   const intake: TopicRequestIntake = { source: 'text', requesterId: getTopicRequesterId(ctx.from) };
   const sentAtMs = ctx.message.date * 1000;
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, intake, messageContext);
+    await deliverPromptDuringStartup(key, text, intake, messageContext, arrival);
     return;
   }
   if (adapter.checkIsActive(key)) {
-    await deliverActivePrompt(key, adapter, text, intake, sentAtMs, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message) });
+    await deliverActivePrompt(key, adapter, text, intake, sentAtMs, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message), arrival });
     return;
   }
   // A sleeping conversation is resumed by the message itself, as for anybody (L-D4).
   if (await resumeSleepingSessionForPrompt(key)) {
-    await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message) });
+    await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message), arrival });
     return;
   }
+  if (!arrival.claimHandOver()) return;
   await replyToThread(key, t('access.noAgentForTalkerNotice'));
 }
 
@@ -14780,7 +14794,9 @@ bot.on(message('text'), async (ctx) => {
   const { key } = speaker;
   // A REPLY to a question the bot set aside is its late answer — from the operator and from a topic member alike. It is not a prompt:
   // it cancels no question that waits now, and reaches the agent as the late-answer message.
-  if (await answerSetAsideQuestionByReply(ctx.from, key, { message_id: ctx.message.message_id, text: ctx.message.text, replyToMessageId: getTelegramReplyTargetId(ctx.message), isForwarded: checkIsTelegramForward(ctx.message) }, speaker.role)) return;
+  const isLateAnswer = await arrivingInputs.track({ key, kind: 'text', messageId: ctx.message.message_id }, (arrival) =>
+    answerSetAsideQuestionByReply(ctx.from, key, { message_id: ctx.message.message_id, text: ctx.message.text, replyToMessageId: getTelegramReplyTargetId(ctx.message), isForwarded: checkIsTelegramForward(ctx.message) }, speaker.role, arrival));
+  if (isLateAnswer) return;
   if (speaker.role === 'talker') {
     await handleTalkerText(ctx, key);
     return;
@@ -14941,6 +14957,22 @@ bot.on(message('text'), async (ctx) => {
   // `/runners` → «Enter another address»: this General message is the address runners dial. A slash command wins over the wait.
   if (ctx.from !== undefined && (await handleRunnersAddressText(key, text, ctx.from))) return;
 
+  await arrivingInputs.track({ key, kind: 'text', messageId: ctx.message.message_id }, (arrival) => deliverOperatorText(ctx, key, text, arrival));
+});
+
+/**
+ * @description An operator's text that is no command of the bot and no answer to an input step that takes any words: it answers the pick or
+ * the prompt that waits for it, or goes to the agent, by the state of its session. `arrival` ({@link arrivingInputs}) is claimed by the
+ * route that takes the words.
+ */
+async function deliverOperatorText(
+  ctx: NarrowedContext<Context, Update.MessageUpdate<Message.TextMessage>>,
+  key: SessionKey,
+  text: string,
+  arrival: ArrivingInputTicket,
+): Promise<void> {
+  const kStr = keyToString(key);
+  const isForwarded = checkIsTelegramForward(ctx.message);
   // Session is mid-startup → buffer the prompt and replay it once the agent is
   // ready, instead of dropping it into the "no agent running" guidance below. A
   // command ending or replacing the conversation → refused at the write, never the
@@ -14948,8 +14980,9 @@ bot.on(message('text'), async (ctx) => {
   // The message's context is read FIRST, once: a replied-to image may be fetched for it, and every route below is read on the state
   // after that wait (a session that stopped meanwhile is woken, not written into).
   const messageContext = await getMessageContext(key, ctx.message);
+  if (arrival.checkIsLost()) return;
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, messageContext);
+    await deliverPromptDuringStartup(key, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, messageContext, arrival);
     return;
   }
 
@@ -14999,6 +15032,7 @@ bot.on(message('text'), async (ctx) => {
   // (slash commands return early), so reaching here means real name text. An
   // invalid name keeps the thread armed for a retry; success disarms it.
   if (awaitingFolderName.has(kStr)) {
+    if (!arrival.claimHandOver()) return;
     const { ok } = await createAndBindFolder(key, text);
     if (ok) awaitingFolderName.delete(kStr);
     return;
@@ -15011,6 +15045,7 @@ bot.on(message('text'), async (ctx) => {
   // always replies (even for the unsupported case), so we always return after a
   // numeric pick — the user clearly intended a model pick, not a prompt.
   if (!isForwarded && /^\d+$/.test(text) && awaitingModelSelection.has(kStr)) {
+    if (!arrival.claimHandOver()) return;
     await applyNumberedModelPick(key, parseInt(text, 10));
     return;
   }
@@ -15021,6 +15056,7 @@ bot.on(message('text'), async (ctx) => {
   if (!isForwarded && awaitingSessionSelection.has(kStr)) {
     const sessionList = threadSessionLists.get(kStr) ?? [];
     const pick = checkSessionPickAction(text, sessionList.length);
+    if (pick.kind !== 'passthrough' && !arrival.claimHandOver()) return;
     if (pick.kind === 'invalid') {
       // Stay armed so the user can retry with a valid number.
       await replyToThread(key, t('session.invalid', { max: sessionList.length }));
@@ -15060,6 +15096,7 @@ bot.on(message('text'), async (ctx) => {
     text,
   });
   if (replyRoute === 'selector') {
+    if (!arrival.claimHandOver()) return;
     markNeedsNewMessage(key);
     adapter.sendInput(key, text);
     return;
@@ -15069,6 +15106,7 @@ bot.on(message('text'), async (ctx) => {
   // code is a single-use secret, so delete the user's message from the topic
   // and post a short confirmation instead of leaving the token in history.
   if (replyRoute === 'loginPaste') {
+    if (!arrival.claimHandOver()) return;
     markNeedsNewMessage(key);
     adapter.sendInput(key, text);
     await deleteThreadMessage(key, ctx.message.message_id);
@@ -15082,6 +15120,7 @@ bot.on(message('text'), async (ctx) => {
   // (a shell isn't an agent that needs to know WHERE it works), no typing loader,
   // no interrupt logic. A bare `/clear` is likewise just typed in as input.
   if (adapter.name === 'terminal' && adapter.checkIsActive(key)) {
+    if (!arrival.claimHandOver()) return;
     adapter.sendInput(key, text);
     return;
   }
@@ -15094,17 +15133,18 @@ bot.on(message('text'), async (ctx) => {
   // unix seconds) rides along for the `/timestamps` injection, and a Telegram
   // REPLY or FORWARD folds its context into the prompt (see `getMessageContext`).
   if (adapter.checkIsActive(key)) {
-    await deliverActivePrompt(key, adapter, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message) });
+    await deliverActivePrompt(key, adapter, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message), arrival });
     return;
   }
 
   // A sleeping conversation (its process stopped, its session kept) is resumed by
   // the message itself (L-D4) — the prompt continues the same conversation.
   if (await resumeSleepingSessionForPrompt(key)) {
-    await deliverActivePrompt(key, getThreadAdapter(key), text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message) });
+    await deliverActivePrompt(key, getThreadAdapter(key), text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message), arrival });
     return;
   }
 
+  if (!arrival.claimHandOver()) return;
   // Idle thread — guide the user. Two sub-states:
   //   • Topical without binding → offer the subdir picker (plan §20.6).
   //   • With a folder (General works in the root one) → existing /claude /opencode hint.
@@ -15115,7 +15155,7 @@ bot.on(message('text'), async (ctx) => {
   }
   if (isJustAutoBound) return;
   await replyToThread(key, t('thread.no_agent_with_binding', { subdir: getFolderLabel(binding.subdir) }));
-});
+}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  Voice message handler
@@ -15586,7 +15626,8 @@ const albumCollector = createMediaGroupCollector<AlbumItem>({
       // A user album is genuine user activity: the idle countdown restarts.
       notePersonActivity(key);
       try {
-        await deliverPromptByState(key, promptText, { source: 'album', requesterId }, undefined, messageContext);
+        await arrivingInputs.track({ key, kind: 'album', messageId: items[0].messageId }, (arrival) =>
+          deliverPromptByState(key, promptText, { source: 'album', requesterId }, undefined, messageContext, false, arrival));
       } catch (err) {
         // The files were downloaded already (each item before the flush): what failed is the album's prompt.
         console.error('[Bot] album flush failed:', err);
@@ -15597,41 +15638,64 @@ const albumCollector = createMediaGroupCollector<AlbumItem>({
 });
 
 /**
- * The most an automatic update waits for one file or voice note: enough for a slow download, or for a long voice note behind others in
+ * The most an automatic update waits for one message on its way: enough for a slow download, or for a long voice note behind others in
  * the topic's line, while a handler that hangs does not hold every update back.
  */
 const arrivingInputWaitLimitMs = 15 * 60 * 1000;
 
-/** The files that came alone and the voice notes on their way to the agent: an update waits for them, a stop tells they are lost. */
+/** The messages on their way to the agent: an update waits for them, a stop tells they are lost ({@link tellInputsLostByStop}). */
 const arrivingInputs = createArrivingInputs<SessionKey>({ waitLimitMs: arrivingInputWaitLimitMs });
 
 /** The most a stop waits for the lines of {@link tellInputsLostByStop}: Telegram may be out of reach. */
 const inputLostNoticeMaxMs = 1500;
 
 /** What the person is told of an input a stop cuts off. */
-const lostByStopTextKeys = { file: 'file.lostByStop', voice: 'voice.lostByStop' } as const satisfies Record<ArrivingInputKind, string>;
+const lostByStopTextKeys = {
+  text: 'message.lostByStop',
+  file: 'file.lostByStop',
+  voice: 'voice.lostByStop',
+  album: 'file.albumLostByStop',
+} as const satisfies Record<ArrivingInputKind, string>;
+
+/** @description The topic of a message that waited in line, `null` where the bot would not have listened to its sender. */
+async function getWaitingInputTopic(update: Update): Promise<SessionKey | null> {
+  const { botInfo } = bot;
+  if (botInfo === undefined || !topicIsolationGate.checkIsUpdateActive(update)) return null;
+  const speaker = await authoriseTopicSpeaker(new Context(update, bot.telegram, botInfo));
+  return speaker?.key ?? null;
+}
 
 /**
- * @description The bot stops while albums, files or voice notes are still on their way to the agent: they are in memory only and Telegram
- * hands them over once, so the person is told to send them again (TGC-113, TGC-121), a file or a voice note under the message itself. The
- * part of an album that is there is not handed over: the agent would start on an album in pieces.
+ * @description The bot stops while messages are still on their way to the agent, an album is still coming in, or messages wait in line
+ * behind another of their topic: all of them are in memory only and Telegram hands them over once, so the person is told to send them again
+ * (TGC-113, TGC-121, TGC-145), under the message itself; of an album still coming in, in its topic. The part of an album that is there is
+ * not handed over: the agent would start on an album in pieces. All three lists close in one step, so nothing told is handed over as well.
  */
 async function tellInputsLostByStop(): Promise<void> {
-  const tellLost = (key: SessionKey, textKey: 'file.albumLostByStop' | (typeof lostByStopTextKeys)[ArrivingInputKind], replyToMessageId?: number): Promise<number | null> =>
-    withThreadLocale(key, () => replyToThread(key, t(textKey), {}, { replyToMessageId }));
+  const waitingInputs = getWaitingInputs(updateDispatcher.close());
+  const cutAlbumKeys = albumCollector.close();
+  const arriving = arrivingInputs.close();
+  const tellLost = (key: SessionKey, kind: ArrivingInputKind, replyToMessageId?: number): Promise<number | null> =>
+    withThreadLocale(key, () => replyToThread(key, t(lostByStopTextKeys[kind]), {}, { replyToMessageId }));
   const notices = [
-    ...albumCollector.close().map((groupKey) => tellLost(parseAlbumGroupKey(groupKey).key, 'file.albumLostByStop')),
-    ...arrivingInputs.close().map(async ({ key, kind, messageId, requestId }) => {
+    ...cutAlbumKeys.map((groupKey) => tellLost(parseAlbumGroupKey(groupKey).key, 'album')),
+    ...arriving.map(async ({ key, kind, messageId, requestId }) => {
       // Its open request would post the words after the start: closed on disk first, or the agent gets them twice.
       if (requestId !== null) {
         await settleTopicRequestAfterDelivery(key, { requestId }, 'noSession');
         await state.flush();
       }
-      return tellLost(key, lostByStopTextKeys[kind], messageId);
+      return tellLost(key, kind, messageId);
+    }),
+    ...waitingInputs.map(async ({ update, kind, messageId, mediaGroupId }) => {
+      const key = await getWaitingInputTopic(update);
+      // The rest of an album that was coming in: it is told of once.
+      if (key === null || (mediaGroupId !== undefined && cutAlbumKeys.includes(buildAlbumGroupKey(key, mediaGroupId)))) return null;
+      return tellLost(key, kind, messageId);
     }),
   ];
   if (notices.length === 0) return;
-  console.log(`[shutdown] ${notices.length} album(s), file(s) or voice note(s) still coming in are lost; telling their topics`);
+  console.log(`[shutdown] ${notices.length} message(s) did not reach the agent and are lost; telling their topics`);
   // The state was saved already: once more for the ids of these lines, which `/clear_messages` deletes by.
   const telling = Promise.allSettled(notices).then(() => state.flush());
   await Promise.race([telling, new Promise<void>((resolve) => { setTimeout(resolve, inputLostNoticeMaxMs).unref(); })]);
@@ -20686,7 +20750,7 @@ async function postUpdateMessageToGeneral(message: UpdateMessage): Promise<void>
 
 /**
  * @description Whether the bot may be restarted now, from what it knows: no agent working in any bound topic (`checkIsWorking`, else
- * `checkIsBusy`), no input an adapter has not taken in, nothing held in the startup buffer, no album, file or voice note still coming in, no sign-in, no in-memory
+ * `checkIsBusy`), no input an adapter has not taken in, nothing held in the startup buffer, no text, voice note, file or album still coming in, no sign-in, no in-memory
  * wizard or pasted key, and no human message within the quiet period. A sleeping or idle-but-alive session does not count: it survives the restart.
  */
 function getUpdateIdleVerdict(isUserRequested: boolean): IdleVerdict {
