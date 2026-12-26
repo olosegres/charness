@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**The reminder of what you missed while the bot was down is readable now, and a long one arrives.** After a start the bot shows the last messages of a conversation that went on without it. They came with the agent's backticks and asterisks as plain signs, and when they were longer than one Telegram message, nothing came at all. Now they look like the agent's answers, code and bold included, and a long reminder comes in several messages.
+
 **What you send behind a slow file is no longer lost without a word when the bot stops.** The messages of a topic wait for each other: while a file was still being downloaded, the text, voice note, file or album you sent after it waited too, and when the bot was stopped or restarted then, the agent never got them and nothing told you so. Now the bot says under each such message that it stopped before it handled it and asks you to send it again.
 
 **A file or a voice note you sent just before the bot stopped is no longer lost without a word.** When the bot was stopped or restarted while it was still downloading the file or turning your voice into text, the agent never got it and nothing told you so. Now the bot says under that very message that it did not reach the agent and asks you to send it again, as it already did for an album, and an automatic update waits until the message is through.

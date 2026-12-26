@@ -88,4 +88,13 @@ describe('formatResumeContext', () => {
       'assistant text is never stripped',
     );
   });
+
+  it('a message that ends inside of a code block, cut short, does not take the ones after it into the block', () => {
+    const out = formatResumeContext([
+      { role: 'assistant', text: 'The change:\n\n```ts\nconst isFixed = true;' },
+      { role: 'user', text: 'go on' },
+    ]);
+    assert.ok(out);
+    assert.ok(out.endsWith('🤖 The change:\n\n```ts\nconst isFixed = true;\n```\n\n👤 go on'), out);
+  });
 });

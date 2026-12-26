@@ -13,6 +13,8 @@
  *   → a conversation whose last turn loaded a skill (the skill's body, an image note and a message from another session
  *     are `isMeta` entries) and ran a `!` shell command (an input and an output entry): the preview shows the shell
  *     command as `!git status` and none of the skill's text, the image note or the output
+ *   → the agent answers while the bot is down and its process ends: the reminder after the start shows the answer as the agent's answers are
+ *     shown (code and bold, no backticks or asterisks), and one longer than a message in several, to its last line
  *
  * What the unit tests cover instead: the entry classification (`claudeUserEntry.test.ts`), the turn reader over every
  * shape (`claudeRecentTurns.test.ts`), the silent-reattach recap's body (`claudeReattachRecap.test.ts`), the picker's
@@ -31,9 +33,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { getFakeClaudeTranscriptPath, getFlagValues } from './jiraE2e/fakeClaudeContract';
+import { getFakeClaudeTranscriptPath, getFakeTurnStepsToken, getFlagValues } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
+  countJsonStreamTurnEnds,
   createIsolatedInstanceLayout,
   exitOnSignal,
   getFlowDeadlineMs,
@@ -81,6 +84,9 @@ const skillLastAnswer = 'Loading the commit skill.';
 const skillBodyMarker = 'Step one of the commit skill';
 const shellCommand = 'git status';
 const shellOutputMarker = 'nothing to commit';
+
+/** What the topic had seen before the bot went down. */
+const seenAnswer = 'You saw this answer.';
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -194,6 +200,23 @@ async function resumeThroughSessionsList(title: string, sessionId: string): Prom
   return { listedTitles, preview, postedTexts };
 }
 
+/** The agent answered with `answer` while the bot was down, and its process is gone: what the bot posts of it by itself after its start. */
+async function restartAndGetReminder(answer: string, lastWords: string): Promise<FakeTelegramMessage[]> {
+  // A turn the topic saw: what comes after it was missed.
+  await topic.sendAndAwaitReply(`go on ${getFakeTurnStepsToken([{ text: seenAnswer }])}`, seenAnswer);
+  await getCharness().waitFor('the end of the turn', replyTimeoutMs, () => countJsonStreamTurnEnds(getCharness().output, `${group.id}:${topicThreadId}`) > 0);
+  await getCharness().stop();
+  const agent = getSessionLaunches(getLayout()).at(-1);
+  assert.ok(agent);
+  process.kill(agent.pid, 'SIGKILL');
+  const { assistant } = createEntryFactory(skillSessionId);
+  fs.appendFileSync(getFakeClaudeTranscriptPath({ homeDir: getLayout().instanceHome, workDir: getWorkDir(), sessionId: skillSessionId }), `${JSON.stringify(assistant(answer))}\n`);
+  const lastMessageId = Math.max(...topic.listMessages().map((message) => message.message_id));
+  charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+  await topic.waitForMessage('the end of the missed answer', (message) => message.message_id > lastMessageId && message.text.includes(lastWords));
+  return topic.listMessages().filter((message) => message.message_id > lastMessageId);
+}
+
 function assertNeverPosted(postedTexts: string, leakedFragments: string[]): void {
   for (const leaked of ['<', '&lt;', ...leakedFragments]) {
     assert.ok(!postedTexts.includes(leaked), `the topic never shows "${leaked}": ${postedTexts}`);
@@ -280,5 +303,23 @@ describe('The resumed-conversation preview, end to end: built charness, fake Bot
       'the preview is the last three real messages: the shell command stands for its entries, the skill loaded takes no slot',
     );
     assertNeverPosted(postedTexts, ['Base directory for this skill', skillBodyMarker, '[Image:', 'Another Claude session', shellOutputMarker, 'bash-']);
+  });
+
+  it('reminds of an answer missed while the bot was down as the agent\'s answers are shown: code and bold, not their signs', async () => {
+    const [reminder, ...others] = await restartAndGetReminder('In `auth.ts` **one line** changed:\n\n```ts\nconst isFixed = true;\n```\n\nThat is all.', 'That is all.');
+    assert.deepEqual(others, []);
+    assert.equal(
+      reminder.text.slice(reminder.text.lastIndexOf(enDict['resume.context_assistant_label'])),
+      `${enDict['resume.context_assistant_label']} In <code>auth.ts</code> <b>one line</b> changed:\n\n<pre><code class="language-ts">const isFixed = true;</code></pre>\n\nThat is all.`,
+    );
+    assert.equal(reminder.parseMode, 'HTML');
+    assert.ok(reminder.text.startsWith(enDict['recap.missedCountHeader'].replace('{count}', '1')), reminder.text);
+  });
+
+  it('a missed answer longer than one message comes whole, in several', async () => {
+    const lines = Array.from({ length: 200 }, (_, index) => `Line ${index + 1} of the long missed answer.`);
+    const reminder = await restartAndGetReminder(lines.join('\n'), 'Line 200 of');
+    assert.ok(reminder.length > 1);
+    assert.deepEqual(reminder.flatMap((message) => message.text.match(/Line \d+ of the long missed answer\./g) ?? []), lines);
   });
 });

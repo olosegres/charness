@@ -17744,8 +17744,8 @@ function handleAgentToolResult(key: SessionKey, payload: ToolResultEvent): void 
 }
 
 /**
- * @description Send a STANDALONE agent message — a tool-result body (S3) or a
- * marked sub-agent chunk (S4) — through the same render machinery agent output
+ * @description Send a STANDALONE agent message — a tool-result body (S3), a
+ * marked sub-agent chunk (S4) or the recap after a restart — through the same render machinery agent output
  * uses: render-aware split (`splitMessage` re-balances the ``` fences across
  * chunks — a `full` body can exceed Telegram's cap) + `renderAgentHtml` with
  * plain-text fallback. Unlike `sendOutputImmediate` it deliberately never
@@ -18951,7 +18951,7 @@ export async function setCommandMenus(telegram: Pick<typeof bot.telegram, 'setMy
  * re-report on the next reattach. Skipped only when the head is unknown (the
  * record read failed) → retry on the next reattach. The collaborators are
  * injectable (`deps`) so the orchestration is unit-testable; production uses the
- * real {@link replyToThread} / {@link StateStore.setSeenWatermark}.
+ * real {@link sendStandaloneAgentMessage} (the agent's words, shown as its answers are) / {@link StateStore.setSeenWatermark}.
  */
 interface PostReattachRecapDeps {
   reply: (key: SessionKey, text: string) => Promise<unknown>;
@@ -18959,7 +18959,7 @@ interface PostReattachRecapDeps {
 }
 
 const defaultPostReattachRecapDeps: PostReattachRecapDeps = {
-  reply: (key, text) => replyToThread(key, text),
+  reply: sendStandaloneAgentMessage,
   advanceWatermark: (key, watermark) => {
     void state.setSeenWatermark(key, watermark);
   },

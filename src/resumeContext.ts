@@ -1,6 +1,7 @@
 import { t } from './i18n';
 import { getUserPromptWithoutGlue } from './threadContextPreamble';
 import type { RecentTurn } from './types';
+import { closeCodeBlock } from './utils/codeBlocks';
 
 /**
  * @description How many recent conversational turns the resume context block
@@ -17,6 +18,8 @@ export const resumeContextTurnLimit = 3;
  * blocks). Shared by {@link formatResumeContext} (the `/sessions` resume block)
  * and {@link formatReattachRecap} (the silent-reattach recap) so the turn body
  * looks identical in both. `turns` must be chronological (oldest→newest).
+ * The bot shows both as it shows the agent's answers, so a turn cut inside of a
+ * code block is closed: the ones after it would stand in the block.
  *
  * Pure (only reads i18n) — the stored user prompts carry the forwarded
  * "[Telegram thread context]" glue and, at their end, a stale accounts note (`limitNotes/`) — service noise when shown back, and
@@ -28,7 +31,7 @@ export function renderTurns(turns: RecentTurn[]): string[] {
   return turns.map((turn) => {
     const label = turn.role === 'user' ? userLabel : assistantLabel;
     const visibleText = turn.role === 'user' ? getUserPromptWithoutGlue(turn.text) : turn.text;
-    return `${label} ${visibleText}`;
+    return `${label} ${closeCodeBlock(visibleText)}`;
   });
 }
 
