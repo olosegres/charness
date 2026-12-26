@@ -1002,6 +1002,7 @@ export const uzDict: Record<string, string> = {
 
   'recap.missedCountHeader': '⚠️ Bot offlayn bo‘lganda {count} xabar o‘tkazib yuborildi. Seansdan eng so‘nggisi:',
   'recap.restartedFallbackHeader': '🔄 Bot qayta ishga tushirildi. Seansdan eng so‘nggisi:',
+  'recap.beginningCutLine': '✂️ To‘liq ko‘rsatish uchun juda uzun: boshi qirqildi, bu yerda oxiri.',
   'recap.stillWorkingLine': '⏳ Agent hali ishlamoqda…',
 
   'trace.onThisThreadReply': '🔎 Ushbu mavzu uchun trace yoqildi.',

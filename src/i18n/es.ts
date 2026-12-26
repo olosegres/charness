@@ -1002,6 +1002,7 @@ export const esDict: Record<string, string> = {
 
   'recap.missedCountHeader': '⚠️ {count} mensaje(s) perdido(s) mientras el bot estuvo fuera. Último de la sesión:',
   'recap.restartedFallbackHeader': '🔄 Bot reiniciado. Último de la sesión:',
+  'recap.beginningCutLine': '✂️ Demasiado largo para mostrarlo entero: falta el principio, aquí está el final.',
   'recap.stillWorkingLine': '⏳ El agente sigue trabajando…',
 
   'trace.onThisThreadReply': '🔎 Trazado activado para este hilo.',

@@ -54,7 +54,7 @@ describe('postReattachRecap (S1 idempotency)', () => {
   let replyCalls: Array<{ key: SessionKey; text: string }>;
   let advanceCalls: Array<{ key: SessionKey; watermark: SeenWatermark }>;
   let deps: {
-    reply: (key: SessionKey, text: string) => Promise<unknown>;
+    reply: (key: SessionKey, text: string, onFirstLanded: () => void) => Promise<unknown>;
     advanceWatermark: (key: SessionKey, watermark: SeenWatermark) => void;
   };
 
@@ -62,9 +62,9 @@ describe('postReattachRecap (S1 idempotency)', () => {
     replyCalls = [];
     advanceCalls = [];
     deps = {
-      reply: async (k, text) => {
+      reply: async (k, text, onFirstLanded) => {
         replyCalls.push({ key: k, text });
-        return undefined;
+        onFirstLanded();
       },
       advanceWatermark: (k, watermark) => {
         advanceCalls.push({ key: k, watermark });
@@ -100,6 +100,26 @@ describe('postReattachRecap (S1 idempotency)', () => {
     assert.equal(replyCalls.length, 1, 'a real missed-output recap must post');
     assert.equal(advanceCalls.length, 1);
     assert.deepEqual(advanceCalls[0].watermark, head);
+  });
+
+  it('advances as soon as the first message of a long reminder is in the topic: a restart before the last one does not post it all again', async () => {
+    const recap: ReattachRecap = { missedCount: 3, turns: oneTurn, isWatermarkKnown: true, isActive: false, headWatermark: head };
+    const advancesSeenByReply: number[] = [];
+    deps.reply = async (_key, _text, onFirstLanded) => {
+      advancesSeenByReply.push(advanceCalls.length);
+      onFirstLanded();
+      advancesSeenByReply.push(advanceCalls.length);
+    };
+    await postReattachRecap(key, makeAdapter(recap), workDir, sessionId, snapshot, false, deps);
+    assert.deepEqual(advancesSeenByReply, [0, 1], 'not before anything was shown, and not only after all of it');
+    assert.deepEqual(advanceCalls, [{ key, watermark: head }], 'once');
+  });
+
+  it('a reminder of which nothing reached the topic is not «seen»: the next start brings it again', async () => {
+    const recap: ReattachRecap = { missedCount: 3, turns: oneTurn, isWatermarkKnown: true, isActive: false, headWatermark: head };
+    deps.reply = async () => {};
+    await postReattachRecap(key, makeAdapter(recap), workDir, sessionId, snapshot, false, deps);
+    assert.deepEqual(advanceCalls, []);
   });
 
   it('uses the PASSED pre-adopt snapshot as the recap baseline, not a re-read', async () => {

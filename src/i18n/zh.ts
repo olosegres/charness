@@ -1002,6 +1002,7 @@ export const zhDict: Record<string, string> = {
 
   'recap.missedCountHeader': '⚠️ Bot 离线期间错过了 {count} 条消息。会话最新消息：',
   'recap.restartedFallbackHeader': '🔄 Bot 已重启。会话最新消息：',
+  'recap.beginningCutLine': '✂️ 内容太长，无法全部显示：开头已截去，以下是结尾部分。',
   'recap.stillWorkingLine': '⏳ 代理仍在工作…',
 
   'trace.onThisThreadReply': '🔎 已为此话题启用追踪。',

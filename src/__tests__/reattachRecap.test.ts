@@ -16,7 +16,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { renderAgentHtml } from '../connectors/telegram/renderAgentHtml';
+import { splitMessage } from '../connectors/telegram/messageSplit';
 import { checkShouldPostReattachRecap, formatReattachRecap } from '../resumeContext';
+import { enDict } from '../i18n/en';
 import type { RecentTurn } from '../types';
 
 const turns: RecentTurn[] = [
@@ -82,6 +85,63 @@ describe('formatReattachRecap', () => {
     const idle = formatReattachRecap({ missedCount: 2, turns, isActive: false, isWatermarkKnown: true });
     assert.ok(idle);
     assert.ok(!idle.includes('⏳'), 'idle recap must not carry the still-working line');
+  });
+});
+
+describe('formatReattachRecap: a long one', () => {
+  const cutLine = enDict['recap.beginningCutLine'];
+  const getRecap = (longTurns: RecentTurn[]): string => {
+    const out = formatReattachRecap({ missedCount: 2, turns: longTurns, isActive: true, isWatermarkKnown: true });
+    assert.ok(out);
+    return out;
+  };
+  const getMessageCount = (text: string): number => splitMessage(text, undefined, (chunk) => renderAgentHtml(chunk).length).length;
+
+  it('takes a few messages at most: the end of the answer stays, and the reminder says that the beginning is cut', () => {
+    const lines = Array.from({ length: 2500 }, (_, index) => `Line ${index + 1} of the long missed answer.`);
+    const out = getRecap([{ role: 'user', text: 'count the lines' }, { role: 'assistant', text: lines.join('\n') }]);
+    assert.ok(getMessageCount(out) <= 3, `${getMessageCount(out)} messages`);
+    const [header, note, body, status, ...others] = out.split('\n\n');
+    assert.deepEqual(others, []);
+    assert.ok(header.startsWith('⚠️'));
+    assert.equal(note, cutLine);
+    assert.ok(status.startsWith('⏳'));
+    assert.ok(body.startsWith('🤖 Line '), 'whose words these are is still said');
+    const shownLines = body.slice('🤖 '.length).split('\n');
+    assert.deepEqual(shownLines, lines.slice(-shownLines.length), 'whole lines, up to the last one');
+    assert.ok(shownLines.length > 200, 'as much as the messages hold');
+  });
+
+  it('what does not fit goes from the oldest on: a short last message brings the end of the one before it', () => {
+    const longText = Array.from({ length: 2500 }, (_, index) => `Line ${index + 1}.`).join('\n');
+    const out = getRecap([{ role: 'assistant', text: 'An early answer.' }, { role: 'assistant', text: longText }, { role: 'user', text: 'thanks' }]);
+    assert.ok(out.includes('Line 2500.\n\n👤 thanks'));
+    assert.ok(out.includes(cutLine));
+    assert.ok(!out.includes('An early answer.'));
+  });
+
+  it('cut inside of a code block it still shows a block, and the words after it as words', () => {
+    const code = Array.from({ length: 1500 }, (_, index) => `const value${index + 1} = ${index + 1};`).join('\n');
+    const out = getRecap([{ role: 'assistant', text: `Here:\n\n\`\`\`ts\n${code}\n\`\`\`\n\nThat is **all**.` }]);
+    const shown = splitMessage(out, undefined, (chunk) => renderAgentHtml(chunk).length).map((chunk) => renderAgentHtml(chunk));
+    assert.ok(shown.length <= 3);
+    assert.doesNotMatch(shown.join('\n'), /```|\*\*/);
+    assert.match(shown[0], /🤖\n<pre><code>const value\d+ = \d+;\n/);
+    assert.ok(shown[shown.length - 1].includes('const value1500 = 1500;</code></pre>\n\nThat is <b>all</b>.'));
+  });
+
+  it('one endless line is cut too, and never through the middle of a sign', () => {
+    const out = getRecap([{ role: 'assistant', text: '😀'.repeat(30_000) }]);
+    assert.ok(getMessageCount(out) <= 4);
+    assert.match(out, /🤖 (?:😀)+\n\n⏳/u);
+  });
+
+  it('one that fits is whole, and no line says anything is cut', () => {
+    const text = Array.from({ length: 200 }, (_, index) => `Line ${index + 1} of the missed answer.`).join('\n');
+    const out = getRecap([...turns, { role: 'assistant', text }]);
+    assert.ok(out.includes(`🤖 ${text}`));
+    assert.ok(out.includes('👤 fix the login bug'));
+    assert.ok(!out.includes(cutLine));
   });
 });
 

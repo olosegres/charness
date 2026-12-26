@@ -1002,6 +1002,7 @@ export const kaDict: Record<string, string> = {
 
   'recap.missedCountHeader': '⚠️ Bot-ის გათიშვისას {count} შეტყობინება გამოტოვდა. სესიის უახლესი:',
   'recap.restartedFallbackHeader': '🔄 Bot გადატვირთულია. სესიის უახლესი:',
+  'recap.beginningCutLine': '✂️ სრულად საჩვენებლად ძალიან გრძელია: დასაწყისი მოჭრილია, აქ არის დასასრული.',
   'recap.stillWorkingLine': '⏳ აგენტი ჯერ კიდევ მუშაობს…',
 
   'trace.onThisThreadReply': '🔎 ტრეისიng ჩართულია ამ თემისთვის.',

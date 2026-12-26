@@ -1007,6 +1007,7 @@ export const ukDict: Record<string, string> = {
 
   'recap.missedCountHeader': '⚠️ Поки бот був недоступний, пропущено повідомлень: {count}. Останнє із сесії:',
   'recap.restartedFallbackHeader': '🔄 Бот перезапущено. Останнє із сесії:',
+  'recap.beginningCutLine': '✂️ Повністю не вмістилося: початок обрізано, ось кінець.',
   'recap.stillWorkingLine': '⏳ Агент усе ще працює…',
 
   'trace.onThisThreadReply': '🔎 Трейс увімкнено для цього треда.',

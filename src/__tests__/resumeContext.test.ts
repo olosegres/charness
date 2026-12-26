@@ -12,8 +12,15 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { renderAgentHtml } from '../connectors/telegram/renderAgentHtml';
+import { splitMessage } from '../connectors/telegram/messageSplit';
 import { formatResumeContext } from '../resumeContext';
 import type { RecentTurn } from '../types';
+
+/** The messages a topic gets for `text`, as `sendStandaloneAgentMessage` makes them (`bot.ts`). */
+function getShownMessages(text: string): string[] {
+  return splitMessage(text, undefined, (chunk) => renderAgentHtml(chunk).length).map((chunk) => renderAgentHtml(chunk));
+}
 
 describe('formatResumeContext', () => {
   it('returns null for an empty turn list (no context block)', () => {
@@ -96,5 +103,39 @@ describe('formatResumeContext', () => {
     ]);
     assert.ok(out);
     assert.ok(out.endsWith('🤖 The change:\n\n```ts\nconst isFixed = true;\n```\n\n👤 go on'), out);
+  });
+
+  describe('a message that begins with what counts only at the start of a line', () => {
+    const getAnswer = (text: string): string => {
+      const out = formatResumeContext([{ role: 'user', text: 'show me' }, { role: 'assistant', text }]);
+      assert.ok(out);
+      return out.slice(out.indexOf('🤖'));
+    };
+
+    it('a short code block is shown as one, and no fence is left over', () => {
+      const [shown, ...others] = getShownMessages(getAnswer('```ts\nconst isFixed = true;\n```\nThat is **all**.'));
+      assert.deepEqual(others, []);
+      assert.equal(shown, '🤖\n<pre><code class="language-ts">const isFixed = true;</code></pre>\nThat is <b>all</b>.');
+    });
+
+    it('a block the agent was cut off in is shown as a block', () => {
+      assert.deepEqual(getShownMessages(getAnswer('```ts\nconst isFixed = true;')), ['🤖\n<pre><code class="language-ts">const isFixed = true;</code></pre>']);
+    });
+
+    it('over more than one message the words stay words and the code stays code', () => {
+      const words = Array.from({ length: 180 }, (_, index) => `Plain **word** line ${index + 1} after the code.`).join('\n');
+      const messages = getShownMessages(getAnswer(`\`\`\`ts\nconst isFixed = true;\n\`\`\`\n${words}\n\n\`\`\`sh\nls -la\n\`\`\`\nThe end.`));
+      assert.ok(messages.length > 1);
+      const shown = messages.join('\n');
+      assert.doesNotMatch(shown, /```|\*\*/, 'no sign of the markup is left');
+      assert.deepEqual(shown.match(/<pre>.*?<\/pre>/gs), ['<pre><code class="language-ts">const isFixed = true;</code></pre>', '<pre><code class="language-sh">ls -la</code></pre>']);
+      assert.equal(shown.match(/<b>word<\/b>/g)?.length, 180);
+    });
+
+    it('a heading and a table are shown as they are in the agent\'s answers', () => {
+      for (const text of ['## What changed\n\nOne line.', '| Step | Done |\n|---|---|\n| Build | yes |']) {
+        assert.equal(getShownMessages(getAnswer(text)).join('\n'), `🤖\n${renderAgentHtml(text)}`);
+      }
+    });
   });
 });

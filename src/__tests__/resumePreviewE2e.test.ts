@@ -14,7 +14,8 @@
  *     are `isMeta` entries) and ran a `!` shell command (an input and an output entry): the preview shows the shell
  *     command as `!git status` and none of the skill's text, the image note or the output
  *   → the agent answers while the bot is down and its process ends: the reminder after the start shows the answer as the agent's answers are
- *     shown (code and bold, no backticks or asterisks), and one longer than a message in several, to its last line
+ *     shown (code and bold, no backticks or asterisks), and one longer than a message in several, to its last line; killed between two of
+ *     them, the bot does not post the reminder again
  *
  * What the unit tests cover instead: the entry classification (`claudeUserEntry.test.ts`), the turn reader over every
  * shape (`claudeRecentTurns.test.ts`), the silent-reattach recap's body (`claudeReattachRecap.test.ts`), the picker's
@@ -200,8 +201,8 @@ async function resumeThroughSessionsList(title: string, sessionId: string): Prom
   return { listedTitles, preview, postedTexts };
 }
 
-/** The agent answered with `answer` while the bot was down, and its process is gone: what the bot posts of it by itself after its start. */
-async function restartAndGetReminder(answer: string, lastWords: string): Promise<FakeTelegramMessage[]> {
+/** The agent answers with `answer` while the bot is down, and its process is gone; the id of the topic's last message before it. */
+async function stopAndMissAnswer(answer: string): Promise<number> {
   // A turn the topic saw: what comes after it was missed.
   await topic.sendAndAwaitReply(`go on ${getFakeTurnStepsToken([{ text: seenAnswer }])}`, seenAnswer);
   await getCharness().waitFor('the end of the turn', replyTimeoutMs, () => countJsonStreamTurnEnds(getCharness().output, `${group.id}:${topicThreadId}`) > 0);
@@ -211,10 +212,21 @@ async function restartAndGetReminder(answer: string, lastWords: string): Promise
   process.kill(agent.pid, 'SIGKILL');
   const { assistant } = createEntryFactory(skillSessionId);
   fs.appendFileSync(getFakeClaudeTranscriptPath({ homeDir: getLayout().instanceHome, workDir: getWorkDir(), sessionId: skillSessionId }), `${JSON.stringify(assistant(answer))}\n`);
-  const lastMessageId = Math.max(...topic.listMessages().map((message) => message.message_id));
+  return Math.max(...topic.listMessages().map((message) => message.message_id));
+}
+
+/** What the bot posts by itself, after its start, of an `answer` it missed. */
+async function restartAndGetReminder(answer: string, lastWords: string): Promise<FakeTelegramMessage[]> {
+  const lastMessageId = await stopAndMissAnswer(answer);
   charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
   await topic.waitForMessage('the end of the missed answer', (message) => message.message_id > lastMessageId && message.text.includes(lastWords));
   return topic.listMessages().filter((message) => message.message_id > lastMessageId);
+}
+
+/** What the bot holds for seen in the topic's conversation, as saved. */
+function readSeenWatermark(): string {
+  const state: { agents: Record<string, { seenWatermark?: object }> } = JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, 'state.json'), 'utf8'));
+  return JSON.stringify(state.agents[`${group.id}:${topicThreadId}`]?.seenWatermark ?? null);
 }
 
 function assertNeverPosted(postedTexts: string, leakedFragments: string[]): void {
@@ -321,5 +333,23 @@ describe('The resumed-conversation preview, end to end: built charness, fake Bot
     const reminder = await restartAndGetReminder(lines.join('\n'), 'Line 200 of');
     assert.ok(reminder.length > 1);
     assert.deepEqual(reminder.flatMap((message) => message.text.match(/Line \d+ of the long missed answer\./g) ?? []), lines);
+  });
+
+  it('a bot killed in the middle of a long reminder does not post it again after its next start', async () => {
+    const lastMessageId = await stopAndMissAnswer(Array.from({ length: 200 }, (_, index) => `Row ${index + 1} of the answer cut in two.`).join('\n'));
+    const seenBefore = readSeenWatermark();
+    // Telegram takes the second message and does not answer: the reminder stands in the middle.
+    let answerLate = (): void => {};
+    fakeTelegram.holdNextResponse('sendMessage', new Promise<void>((resolve) => { answerLate = resolve; }), (payload) => String(payload.text).includes('Row 150 of'));
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    const listReminder = () => topic.listMessages().filter((message) => message.message_id > lastMessageId && message.text.includes('of the answer cut in two.'));
+    await getCharness().waitFor('the second message of the reminder', replyTimeoutMs, () => listReminder().length === 2);
+    await getCharness().waitFor('the seen mark to be saved', replyTimeoutMs, () => readSeenWatermark() !== seenBefore);
+    await getCharness().kill();
+    answerLate();
+
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    await topic.sendAndAwaitReply(`go on ${getFakeTurnStepsToken([{ text: seenAnswer }])}`, seenAnswer);
+    assert.equal(listReminder().length, 2, 'not once more');
   });
 });

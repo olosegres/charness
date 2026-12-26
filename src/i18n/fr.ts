@@ -1002,6 +1002,7 @@ export const frDict: Record<string, string> = {
 
   'recap.missedCountHeader': '⚠️ {count} message(s) manqué(s) pendant que le bot était hors ligne. Dernier de la session :',
   'recap.restartedFallbackHeader': '🔄 Bot redémarré. Dernier de la session :',
+  'recap.beginningCutLine': '✂️ Trop long pour tout afficher : le début est coupé, voici la fin.',
   'recap.stillWorkingLine': '⏳ L\'agent travaille encore…',
 
   'trace.onThisThreadReply': '🔎 Traçage activé pour ce fil.',

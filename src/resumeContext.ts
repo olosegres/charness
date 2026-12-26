@@ -1,7 +1,8 @@
 import { t } from './i18n';
 import { getUserPromptWithoutGlue } from './threadContextPreamble';
 import type { RecentTurn } from './types';
-import { closeCodeBlock } from './utils/codeBlocks';
+import { closeCodeBlock, getCodeBlockState, openCodeBlockAgain } from './utils/codeBlocks';
+import { getSurrogateSafeCutIndex } from './utils/surrogateSafeCut';
 
 /**
  * @description How many recent conversational turns the resume context block
@@ -13,13 +14,27 @@ import { closeCodeBlock } from './utils/codeBlocks';
 export const resumeContextTurnLimit = 3;
 
 /**
+ * @description How many letters of the turns the recap after a restart takes: with its own lines about three messages (4000 letters each,
+ * `messageSplit.ts`). It comes by itself in every topic that missed something, and all topics share one line of sends.
+ */
+export const reattachRecapTurnsMaxLength = 11_000;
+
+/** A turn's rest shorter than this is left out whole: a few words of its end say nothing. */
+const shortestTurnEnd = 200;
+
+/** What the topic shows as a block, a heading or a table only when it stands at the start of a line (`renderAgentHtml.ts`). */
+const lineStartMarkupRe = /^[^\S\n]*(?:`{3,}|#{1,6}\s|\|)/;
+
+/**
  * @description Render the last conversational turns as role-labeled blocks, each
  * in FULL (no per-turn truncation — the bot's message-splitting handles over-cap
  * blocks). Shared by {@link formatResumeContext} (the `/sessions` resume block)
  * and {@link formatReattachRecap} (the silent-reattach recap) so the turn body
  * looks identical in both. `turns` must be chronological (oldest→newest).
  * The bot shows both as it shows the agent's answers, so a turn cut inside of a
- * code block is closed: the ones after it would stand in the block.
+ * code block is closed: the ones after it would stand in the block. And a turn that
+ * begins with a block goes under its label: behind it the opening fence is no fence,
+ * and the closing one would open a block over the words that follow.
  *
  * Pure (only reads i18n) — the stored user prompts carry the forwarded
  * "[Telegram thread context]" glue and, at their end, a stale accounts note (`limitNotes/`) — service noise when shown back, and
@@ -31,8 +46,35 @@ export function renderTurns(turns: RecentTurn[]): string[] {
   return turns.map((turn) => {
     const label = turn.role === 'user' ? userLabel : assistantLabel;
     const visibleText = turn.role === 'user' ? getUserPromptWithoutGlue(turn.text) : turn.text;
-    return `${label} ${closeCodeBlock(visibleText)}`;
+    return `${label}${lineStartMarkupRe.test(visibleText) ? '\n' : ' '}${closeCodeBlock(visibleText)}`;
   });
+}
+
+/**
+ * @description The end of `text`, `maxLength` letters at most: from the start of a line, else of a word, and a code block it begins inside of
+ * is opened again.
+ */
+function getTextEnd(text: string, maxLength: number): string {
+  const earliestStart = getSurrogateSafeCutIndex(text, text.length - maxLength);
+  const breakAt = ['\n', ' '].map((sign) => text.indexOf(sign, earliestStart)).find((index) => index !== -1 && index - earliestStart < maxLength / 2);
+  const start = breakAt === undefined ? earliestStart : breakAt + 1;
+  return openCodeBlockAgain(text.slice(start), getCodeBlockState(text.slice(0, start)));
+}
+
+/** @description The last `maxLength` letters of `turns` at most: the oldest ones go first, and the one that fits in part keeps its end. */
+function getLastTurns(turns: RecentTurn[], maxLength: number): { turns: RecentTurn[]; isCut: boolean } {
+  const lastTurns: RecentTurn[] = [];
+  let lengthLeft = maxLength;
+  for (const turn of [...turns].reverse()) {
+    const text = turn.role === 'user' ? getUserPromptWithoutGlue(turn.text) : turn.text;
+    if (text.length > lengthLeft) {
+      const isEndShown = lastTurns.length === 0 || lengthLeft >= shortestTurnEnd;
+      return { turns: isEndShown ? [{ ...turn, text: getTextEnd(text, lengthLeft) }, ...lastTurns] : lastTurns, isCut: true };
+    }
+    lastTurns.unshift(turn);
+    lengthLeft -= text.length;
+  }
+  return { turns: lastTurns, isCut: false };
 }
 
 /**
@@ -98,6 +140,7 @@ export function checkShouldPostReattachRecap(args: {
  *   of N (the count conveys scale, the hard turn cap is the flood bound).
  * - otherwise (watermark unknown / untrusted) → the no-number fallback header.
  *
+ * Longer than {@link reattachRecapTurnsMaxLength} the turns lose their beginning, and a line under the header says so.
  * A best-effort trailing "still working …" line is appended only when `isActive`.
  * Returns `null` when there are no turns to show (the caller posts nothing).
  *
@@ -119,7 +162,8 @@ export function formatReattachRecap(args: {
       ? t('recap.missedCountHeader', { count: missedCount })
       : t('recap.restartedFallbackHeader');
 
-  const lines = [header, ...renderTurns(turns)];
+  const { turns: lastTurns, isCut } = getLastTurns(turns, reattachRecapTurnsMaxLength);
+  const lines = [header, ...(isCut ? [t('recap.beginningCutLine')] : []), ...renderTurns(lastTurns)];
   if (isActive) lines.push(t('recap.stillWorkingLine'));
   return lines.join('\n\n');
 }

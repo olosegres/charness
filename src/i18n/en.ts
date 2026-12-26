@@ -1013,6 +1013,7 @@ export const enDict: Record<string, string> = {
 
   'recap.missedCountHeader': '⚠️ Missed {count} message(s) while the bot was down. Latest from the session:',
   'recap.restartedFallbackHeader': '🔄 Bot restarted. Latest from the session:',
+  'recap.beginningCutLine': '✂️ Too long to show in full: the beginning is cut, here is the end.',
   'recap.stillWorkingLine': '⏳ The agent is still working…',
 
   'trace.onThisThreadReply': '🔎 Tracing enabled for this thread.',

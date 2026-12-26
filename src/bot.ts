@@ -17752,12 +17752,16 @@ function handleAgentToolResult(key: SessionKey, payload: ToolResultEvent): void 
  * touches `lastMessageId` / `lastMessageText` / `needsNewMessage`: a
  * standalone message must not become the base of the answer's edit-in-place
  * continuation chain (the in-flight reply keeps growing in its own message
- * above it).
+ * above it). `onFirstLanded` is told as soon as the first of its messages is in the topic.
  */
-async function sendStandaloneAgentMessage(key: SessionKey, text: string): Promise<void> {
+async function sendStandaloneAgentMessage(key: SessionKey, text: string, onFirstLanded?: () => void): Promise<void> {
   const chunks = splitMessage(text, undefined, chunk => renderAgentHtml(chunk).length);
+  let isAnyLanded = false;
   for (const chunk of chunks) {
-    await replyChunkWithFallback(key, renderAgentHtml(chunk), chunk);
+    const messageId = await replyChunkWithFallback(key, renderAgentHtml(chunk), chunk);
+    if (messageId === null || isAnyLanded) continue;
+    isAnyLanded = true;
+    onFirstLanded?.();
   }
   // A standalone message is "other output" that landed below any pending
   // question — bring the question back to the bottom (debounced; no-op when
@@ -18945,16 +18949,19 @@ export async function setCommandMenus(telegram: Pick<typeof bot.telegram, 'setMy
  * watermark here could see it already moved to the tail and silently suppress a
  * genuine recap. Taking the snapshot before adopt freezes the recap baseline.
  *
- * Idempotency: after the recap is computed the persisted watermark is ALWAYS
- * advanced to the session's current head (`recap.headWatermark`) — whether or not
- * a recap posted, and even on `missedCount === 0` — so the same gap can never
- * re-report on the next reattach. Skipped only when the head is unknown (the
+ * Idempotency: the persisted watermark is advanced to the session's current head
+ * (`recap.headWatermark`) once the recap is computed, even on `missedCount === 0`, so
+ * the same gap can never re-report on the next reattach. With a recap to post: as soon
+ * as its FIRST message is in the topic — after the last one, a restart in between would
+ * post all of it again; before the first, one that never came would count as seen.
+ * Skipped when nothing of the recap landed, or the head is unknown (the
  * record read failed) → retry on the next reattach. The collaborators are
  * injectable (`deps`) so the orchestration is unit-testable; production uses the
  * real {@link sendStandaloneAgentMessage} (the agent's words, shown as its answers are) / {@link StateStore.setSeenWatermark}.
  */
 interface PostReattachRecapDeps {
-  reply: (key: SessionKey, text: string) => Promise<unknown>;
+  /** Post the text; `onFirstLanded` is called once, when the first message of it is in the topic. */
+  reply: (key: SessionKey, text: string, onFirstLanded: () => void) => Promise<unknown>;
   advanceWatermark: (key: SessionKey, watermark: SeenWatermark) => void;
 }
 
@@ -18985,13 +18992,12 @@ export async function postReattachRecap(
     });
     // The recap is what a topic reader missed while the bot was down; a conversation of
     // another platform has no topic, and its answers reach it only through `answer_request` (R2).
-    if (shouldPost && checkIsTelegramKey(key)) {
-      const text = withThreadLocale(key, () => formatReattachRecap(recap));
-      if (text) await deps.reply(key, text);
-    }
-    if (recap.headWatermark) {
-      deps.advanceWatermark(key, recap.headWatermark);
-    }
+    const text = shouldPost && checkIsTelegramKey(key) ? withThreadLocale(key, () => formatReattachRecap(recap)) : null;
+    const markSeen = (): void => {
+      if (recap.headWatermark) deps.advanceWatermark(key, recap.headWatermark);
+    };
+    if (text) await deps.reply(key, text, markSeen);
+    else markSeen();
   } catch (e) {
     console.warn(`[reattach] recap post failed for ${keyToString(key)}:`, e instanceof Error ? e.message : e);
   }

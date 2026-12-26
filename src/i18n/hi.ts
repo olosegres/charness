@@ -1002,6 +1002,7 @@ export const hiDict: Record<string, string> = {
 
   'recap.missedCountHeader': '⚠️ Bot ऑफ़लाइन रहने पर {count} संदेश छूटे। सत्र का नवीनतम:',
   'recap.restartedFallbackHeader': '🔄 Bot पुनः प्रारंभ। सत्र का नवीनतम:',
+  'recap.beginningCutLine': '✂️ पूरा दिखाने के लिए बहुत लंबा है: शुरुआत काट दी गई है, यह अंत है।',
   'recap.stillWorkingLine': '⏳ एजेंट अभी भी काम कर रहा है…',
 
   'trace.onThisThreadReply': '🔎 इस थ्रेड के लिए ट्रेस सक्षम।',

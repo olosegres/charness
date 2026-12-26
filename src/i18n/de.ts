@@ -1002,6 +1002,7 @@ export const deDict: Record<string, string> = {
 
   'recap.missedCountHeader': '⚠️ {count} Nachricht(en) verpasst, während der Bot offline war. Neueste aus der Session:',
   'recap.restartedFallbackHeader': '🔄 Bot neu gestartet. Neueste aus der Session:',
+  'recap.beginningCutLine': '✂️ Zu lang, um alles zu zeigen: Der Anfang fehlt, hier ist das Ende.',
   'recap.stillWorkingLine': '⏳ Der Agent arbeitet noch…',
 
   'trace.onThisThreadReply': '🔎 Tracing für diesen Thread aktiviert.',

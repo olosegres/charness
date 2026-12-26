@@ -1005,6 +1005,7 @@ export const ruDict: Record<string, string> = {
 
   'recap.missedCountHeader': '⚠️ Пока бот был недоступен, пропущено сообщений: {count}. Последнее из сессии:',
   'recap.restartedFallbackHeader': '🔄 Бот перезапущен. Последнее из сессии:',
+  'recap.beginningCutLine': '✂️ Целиком не поместилось: начало обрезано, вот конец.',
   'recap.stillWorkingLine': '⏳ Агент всё ещё работает…',
 
   'trace.onThisThreadReply': '🔎 Трейс включён для этого треда.',

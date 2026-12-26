@@ -1002,6 +1002,7 @@ export const jaDict: Record<string, string> = {
 
   'recap.missedCountHeader': '⚠️ Bot オフライン中に {count} 件のメッセージを見逃しました。セッションの最新:',
   'recap.restartedFallbackHeader': '🔄 Bot が再起動しました。セッションの最新:',
+  'recap.beginningCutLine': '✂️ 長すぎて全文は表示できません。冒頭を省略し、終わりの部分を表示します。',
   'recap.stillWorkingLine': '⏳ エージェントはまだ工作中…',
 
   'trace.onThisThreadReply': '🔎 このスレッドのトレースを有効化しました。',

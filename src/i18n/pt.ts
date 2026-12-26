@@ -1002,6 +1002,7 @@ export const ptDict: Record<string, string> = {
 
   'recap.missedCountHeader': '⚠️ {count} mensagem(ns) perdida(s) enquanto o bot esteve offline. Última da sessão:',
   'recap.restartedFallbackHeader': '🔄 Bot reiniciado. Última da sessão:',
+  'recap.beginningCutLine': '✂️ Demasiado longo para mostrar tudo: o início foi cortado, aqui está o fim.',
   'recap.stillWorkingLine': '⏳ O agente ainda está a trabalhar…',
 
   'trace.onThisThreadReply': '🔎 Rastreio ativado para este tópico.',

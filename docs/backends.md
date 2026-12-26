@@ -182,7 +182,11 @@ On boot the bot:
    never the same one twice — a resume you skipped stays skipped).
 4. Stays silent on a quiet hot reload; a bounded recap of missed output
    is posted only when the agent kept working while the bot was down and
-   the bot did not post what it wrote (see OpenCode above).
+   the bot did not post what it wrote (see OpenCode above). It shows the
+   last messages of the conversation, about three Telegram messages at
+   most: a longer one loses its beginning and says so. Once the first of
+   them is in the topic it counts as shown, also when the bot restarts
+   before the last one.
 5. Schedules `setMyCommands` so the Telegram client picks up the menu.
 
 Explicit `/quit`, `/quitall`, and leaving a folder (the `/bind` «leave
