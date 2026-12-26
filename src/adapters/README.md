@@ -660,9 +660,10 @@ instances (module-level, like `stopsInFlightByKey`), and `waitForRespawn` resolv
 the last is over: the bot's ensure, its command transitions, its stop and its releases
 wait there first (`AgentAdapter.waitForRespawn`). A start whose process is replaced ahead of its
 handshake ends with the replacement, its failure included (`finishStart`). An account picked while a re-spawn
-is under way is never left for the next start: the re-spawn reads the account again once the old process has
-ended, and every `applyClaudeConfigDir` waits the re-spawn out and looks at the process that came up, so none
-of them ends with the conversation live on another account than the one it resolves to. What an earlier
+is under way is taken by it: the re-spawn reads the account again once the old process has ended, and every
+`applyClaudeConfigDir` waits the re-spawn out and looks at the process that came up. Two cases are left for later: a
+process that works moves when its turn ends (`deferred`), and a re-spawn that failed leaves no process, so the next
+start reads the account. What an earlier
 re-spawn stopped and the bot has not taken yet is kept through a later one (`takeLostWork`). The other way round, no change re-spawns
 a process being stopped (`isStopping`: an account or effort pick waits for the next
 start, a model pick is refused), nor does a prompt reach it: `checkIsAcceptingInput` reads

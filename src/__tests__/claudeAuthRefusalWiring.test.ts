@@ -84,7 +84,7 @@ test('every round of the accounts\' states tells the operator and resumes the wa
   const resume = getFunctionBody('releaseAccountWait');
   // The wait record is kept until the wake queue admits it (a restart finds it still waiting); a person who wrote meanwhile, or a
   // release, ends it: no continue prompt.
-  assert.match(resume, /const slot = await awaitColdWakeSlot\(key, \{ heldSinceMs: sinceMs \}\);[^]*?if \(slot\.kind === 'cancelled' \|\| !state\.checkIsWaitingForClaudeAccount\(key\)\) return;\s*await state\.setWaitingForClaudeAccount\(key, false\);\s*await applyClaudeProfileToThread\(key, \{ isAfterLimit: true \}\);/);
+  assert.match(resume, /const slot = await awaitColdWakeSlot\(key, \{ heldSinceMs: sinceMs \}\);[^]*?if \(slot\.kind === 'cancelled' \|\| !state\.checkIsWaitingForClaudeAccount\(key\)\) return;\s*const move = topicMoves\.begin\(keyToString\(key\)\);\s*try \{\s*move\.shared\.interruption \?\?= \{ from: getTopicFallbackPosition\(key\), reason: 'signIn' \};\s*await state\.setWaitingForClaudeAccount\(key, false\);\s*await applyClaudeProfileToThread\(key, \{ isAfterLimit: true \}\);/);
   assertOrder(resume, 'applyClaudeProfileToThread(key, { isAfterLimit: true })', 'resumeTopicOnNewSession(key,', 'moved onto an account that works before the continue prompt');
   assert.match(resume, /if \(!checkNeedsColdWakeSlot\(key\) && getWakeCandidatesOf\(key, null\)\.length === 0\) return;/, 'a live one with no account to go to keeps waiting');
 });

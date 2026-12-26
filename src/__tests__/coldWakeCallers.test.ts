@@ -36,14 +36,15 @@ function listSessionStarterCalls(): string[] {
 const namedCallers: Record<string, string> = {
   // A bot wake, gated:
   'apiRetryKickDeps: ensureSession: (key) => ensureAgentSession(key),': 'the retry kick — `runApiRetryKick` awaits `awaitWakeSlot` before its claim and its ensure',
-  'releaseAccountWait: await resumeTopicOnNewSession(key, {': 'an account wait\'s release — `awaitColdWakeSlot` first',
+  'releaseAccountWait: await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => buildLimitResumeMessage(key) });': 'an account wait\'s release — `awaitColdWakeSlot` first',
   'prepareRequestWakeUpSession: const ensured = await ensureAgentSession(key, { fallbackAdapterName, isResumeOnly: !isFreshStartAllowed });': 'a wake-up — the engine\'s `coldWakeGate` before it',
   'remindAnswerTail: const ensured = await ensureAgentSession(key, { isResumeOnly: true });': 'an answer-tail reminder — the engine\'s `coldWakeGate` before it',
   'createSessionPostDeps: const result = await ensureAgentSession(keyFromString(conversationKey), { fallbackAdapterName, ...(wakeOrigin === \'person\' ? { accountChoice: \'person\' as const } : {}) });': '`postToSession` — its `awaitWakeSlot` before each ensure (a bot post waits; a tracker requester\'s post has none: its ensure chooses its account with places and logs its cold wake, S3)',
   // A person's (never queued):
   'wakeSleepingSessionForPrompt: return origin === \'person\' ? ensureAgentSessionForWordsNow(key) : ensureAgentSessionNow(key, {});': 'a person\'s message to a sleeping topic (the ensure chooses its account with places and logs its cold wake: S3); a bot prompt that finds it asleep again after its own gate takes the plain ensure, as before S3',
   'wakeSleepingSession: return (await ensureAgentSessionNow(key, {})).message;': '`/compact`, `/model`, `/effort` on a sleeping topic',
-  'handleAgentStart: const ensured = await ensureAgentSession(key, { args: freshStartText, accountChoice: \'person\' });': '`/claude`, `/opencode` on a sleeping topic (its account chosen with places: S3)',
+  'startAgentByCommand: const ensured = await ensureAgentSession(key, { args: freshStartText, accountChoice: \'person\' });': '`/claude`, `/opencode` on a sleeping topic (its account chosen with places: S3)',
+  'startAgentByCommand: await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => buildLimitResumeMessage(key) });': 'the same command taking the topic back from the bot\'s own move: the agent it just started goes on with the interrupted work (TGC-143)',
   'ensureAgentSessionForWordsNow: return await ensureAgentSessionNow(key, { accountChoice: \'person\' });': 'the ensure for a person\'s words; its two callers are named here (S3)',
   "command('schedule'): const result = await sessionTransitions.run(keyToString(key), () => ensureAgentSessionForWordsNow(key));": '`/schedule` (a person\'s words to the agent: its account chosen with places, S3)',
   'executeBackendSwitch: const isAgentUp = await resumeTopicOnNewSession(key, {': 'the operator\'s move onto the other backend',
@@ -96,13 +97,13 @@ test('a pass runs on what may let a wake go: a usage poll (and every 30 minutes 
 });
 
 test('an account pick keeps who made it: only the operator\'s pins', () => {
-  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /const automaticSource: ClaudeProfileOverrideSource = reason === 'signIn' \? 'signIn' : 'limit';/);
+  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /const automaticSource: ClaudeProfileOverrideSource = options\.reason === 'signIn' \? 'signIn' : 'limit';/);
   assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /const accountSource = options\.accountSource !== undefined \? options\.accountSource : options\.isAutomatic === true \? automaticSource : 'operator';/);
   assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /state\.setClaudeProfileOverride\(key, to\.profile, accountSource\)/);
   // A limit notice's button in General moves only its agent, and «↩» records nothing: neither is a person's choice of an account.
   assert.match(getFunctionBody('takeFallbackSwitchOffer'), /checkIsGeneral\(key\) \? \{ accountSource: 'limit' \} : \{\}/);
   assert.match(getFunctionBody('moveThreadToClaudePick'), /switchTopicToFallbackEntry\(key, from, to, \{ isAnnounced: true, accountSource: null \}\)/);
-  assert.match(getFunctionBody('makeOperatorSwitch'), /state\.setClaudeProfileOverride\(key, to\.profile, 'operator'\)/);
+  assert.match(getFunctionBody('decideAndMakeOperatorSwitch'), /state\.setClaudeProfileOverride\(key, to\.profile, 'operator'\)/);
   assert.match(getFunctionBody('executeBackendSwitch'), /\{ name: target\.profile, source: 'operator' \}/);
   assert.match(getFunctionBody('recordWakeAdmissionMove'), /const source = getWakeMoveSource\(getClaudeProfileUsageView\(own\), Date\.now\(\)\);[^]*?state\.setClaudeProfileOverride\(key, account, source\)/);
   assert.doesNotMatch(botSource, /setClaudeProfileOverride\(key, [\w.]+\)/, 'no pick is recorded without saying who made it');
@@ -201,7 +202,7 @@ test('S3: a person\'s start or cold wake chooses its account with places INSIDE 
   assert.ok(choose.indexOf('await applyPersonStartAccountChoice(key);') < choose.indexOf("if (isColdWake) logColdWake(key, state.resolveClaudeProfileName(key), 'person cold wake:');"), 'logged on the account the choice left');
   const apply = getFunctionBody('applyPersonStartAccountChoice');
   assert.ok(apply.indexOf('accountLoad.holdStart(keyToString(key), account);') < apply.indexOf('await '), 'the place is held before anything awaits: starts that come together see it');
-  const start = getFunctionBody('handleAgentStart');
+  const start = getFunctionBody('startAgentByCommand');
   assert.ok(start.indexOf('await applyPersonStartAccountChoice(key);') < start.indexOf('const message = await startAgentSession(key, freshStartText);'), '`/claude` on a topic with nothing to resume chooses too');
   const pick = getFunctionBody('resumePickedSession');
   assert.ok(pick.indexOf('if (!workDirDecision.ok) return workDirDecision.message;') < pick.indexOf('await applyPersonStartAccountChoice(key, { pickedSessionId: sessionId });')

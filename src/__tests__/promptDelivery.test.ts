@@ -576,7 +576,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const start = getBody('async function handleAgentStart(', 'function handleStartCommand(');
     assert.match(getBody('function checkIsStartLeavingConversation(', 'function handleStartCommand('), /return previousName !== undefined && !checkIsSameConversationSwitch\(previousName, startAdapterName\);/, 'a start onto another agent or a shell ends the conversation (review 23 nit 2)');
     assert.match(start, /const isLeavingConversation = checkIsStartLeavingConversation\(key, adapterName\);/);
-    assert.match(start, /if \(isLeavingConversation\) \{\n\s*await \(ending \?\? conversationEndings\.hold\(key\)\)\.run\(switchAdapter\);\n\s*\} else \{\n\s*ending\?\.release\(\);\n\s*await runCommandSessionTransition\(key, switchAdapter\);\n\s*\}/, 'its switch queued, held as ending when it leaves the conversation — under the caller\'s hold when it took one');
+    assert.match(start, /if \(isLeavingConversation\) \{\n\s*await move\.runSwitch\(async \(\) => \{\n\s*await \(ending \?\? conversationEndings\.hold\(key\)\)\.run\(switchAdapter\);[^}]*\}\);\n\s*\} else \{\n\s*ending\?\.release\(\);\n\s*await runCommandSessionTransition\(key, switchAdapter\);\n\s*\}/, 'its switch queued, held as ending when it leaves the conversation — under the caller\'s hold when it took one');
     const held = getBody('async function resumeForHeldPrompts(', 'const autoStopUnsupportedLoggedKeys');
     assert.match(held, /if \(conversationEndings\.checkIsEnding\(kStr\) \|\| getResumableSessionId\(key\) === null\) \{[^]*?startupPromptBuffer\.discardPrompts\(kStr\);\n\s*return;/, 'a stop\'s held prompts: a conversation being ended drops them; no id left is the same drop, as a guard');
     assert.doesNotMatch(held, /released during the stop/, 'no release can happen during a stop any more: it waits behind it');
@@ -648,17 +648,17 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const execute = getBody('async function executeBackendSwitch(', 'async function checkIsPickBeyondLimit(');
     assert.ok(indexIn(execute, 'const ending = options.ending ?? conversationEndings.hold(key);') < indexIn(execute, 'await buildFallbackBridge('), 'the operator\'s move: held ahead of its bridge');
     assert.doesNotMatch(execute.slice(0, indexIn(execute, 'const ending = options.ending ?? conversationEndings.hold(key);')), /await /);
-    assert.match(execute, /isStoppingBackground = await moveTopicToOtherBackend\(key, ending, /);
+    assert.match(execute, /isBackgroundStopped = await moveTopicToOtherBackend\(key, ending, /);
     const fallback = getBody('async function switchTopicToFallbackEntry(', 'async function moveTopicToOtherBackend(');
     const crossBackend = fallback.slice(indexIn(fallback, "} else {\n    // Onto the other backend"));
-    assert.ok(indexIn(crossBackend, 'const ending = options.ending ?? conversationEndings.hold(key);') < indexIn(crossBackend, 'bridge = await buildFallbackBridge('), 'the limit move onto the other backend: held ahead of its bridge, unless its caller held it already');
+    assert.ok(indexIn(crossBackend, 'let ending = options.ending ?? conversationEndings.hold(key);') < indexIn(crossBackend, 'const text = await buildFallbackBridge('), 'the limit move onto the other backend: held ahead of its bridge, unless its caller held it already');
     assert.match(fallback, /\} else if \(to\.backend === 'opencode' && !checkIsFallbackMoveAcrossBackends\(key, from, to\)\) \{/, 'the ways are told apart by the one predicate the callers read too');
     const balance = getBody('async function handleBalanceExhausted(', 'function retargetLimitWait(');
     const balanceMove = balance.slice(indexIn(balance, "if (plan.action === 'auto') {"));
     assert.ok(indexIn(balanceMove, 'const ending = checkIsFallbackMoveAcrossBackends(key, plan.from, to) ? conversationEndings.hold(key) : undefined;') < indexIn(balanceMove, 'if (checkIsTelegramKey(key)) await replyToThread(key, notice);'), 'a used-up balance\'s move onto the other backend: held ahead of its paced notice (own pass)');
     assert.match(balanceMove, /switchTopicToFallbackEntry\(key, plan\.from, to, \{ isAnnounced: true, isAutomatic: true, ending \}\)/);
     assert.doesNotMatch(fallback.slice(indexIn(fallback, '): Promise<FallbackMoveOutcome> {'), indexIn(fallback, "if (from?.backend === 'claude' && to.backend === 'claude') {")), /^ {2}\S[^\n]*\bawait /m, 'and nothing is awaited in the move before its branches (its `say` and `fail` only define what runs later)');
-    assert.match(crossBackend, /isStoppingBackground = await moveTopicToOtherBackend\(key, ending, /);
+    assert.match(crossBackend, /isBackgroundStopped = await moveTopicToOtherBackend\(key, ending, /);
     const operatorSwitch = getBody('async function switchTopicByOperator(', 'const { askBackendSwitch, registerBackendSwitchCallbacks }');
     assert.match(operatorSwitch, /hasConversation: !isUsageLimitWaitArmed && currentFamily !== null && currentFamily !== to\.backend && await checkHasConversationToHandOver\(key\),/, 'a pick on the other backend during a limit wait reads nothing ahead of the move');
     const wiring = getBody('const { askBackendSwitch, registerBackendSwitchCallbacks } = createBackendSwitch({', 'async function takeFallbackSwitchOffer(');
@@ -704,7 +704,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const button = getBody('async function takeFallbackSwitchOffer(', 'async function listClaudeProfilesForAgent(');
     assert.match(button, /await switchTopicToFallbackEntry\([^]*?\} catch \(e\) \{\n\s*return getBrokenOffPickNotice\(key, target, e\);/);
     const move = getBody('async function switchTopicToFallbackEntryNow(', 'async function moveTopicToOtherBackend(');
-    assert.match(move, /if \(modelError\) \{\n\s*const failed = await fail\(modelError\);\n\s*if \(isMessageCarried\) tellMessageNotRead\(key\);\n\s*return failed;/);
+    assert.match(move, /if \(modelError\) \{\n(?:\s*\/\/[^\n]*\n)*\s*move\.takeOver\(\);\n\s*move\.shared\.handOver = undefined;\n\s*const failed = await fail\(modelError\);\n\s*if \(isMessageCarried\) tellMessageNotRead\(key\);\n\s*return failed;/);
   });
 
   it('a person\'s prompt that waited in a buffer and was dropped closes its request and the person is told — at the person\'s own buffer and at the adopt-replay re-route', () => {
@@ -737,9 +737,11 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('a move onto the other backend, and a start onto another agent or a shell, refuse a person\'s message from their top until the new agent took its first prompt — the bridge, or the start (review 25 #1)', () => {
     const fallback = getBody('async function switchTopicToFallbackEntry(', 'async function switchTopicToFallbackEntryNow(');
-    assert.match(fallback, /\): Promise<FallbackMoveOutcome> \{\n(?:\s*\/\/[^\n]*\n)*\s*const stopRefusingMessages = checkIsFallbackMoveAcrossBackends\(key, from, to\) \? conversationEndings\.refuseMessages\(key\) : null;\n\s*try \{\n\s*const waitingPick = pendingOpenCodeMoves\.peek\(key\);\n\s*await pendingOpenCodeMoves\.drop\(key, [^\n]*\);\n\s*return await switchTopicToFallbackEntryNow\(key, from, to, options\);\n\s*\} finally \{\n\s*stopRefusingMessages\?\.\(\);\n\s*\}\n\}/, 'the limit move: from its first statement to its very end, the second half\'s first prompt included');
+    assert.match(fallback, /\): Promise<FallbackMoveOutcome> \{\n(?:\s*\/\/[^\n]*\n)*\s*let stopRefusingMessages = checkIsFallbackMoveAcrossBackends\(key, from, to\) \? conversationEndings\.refuseMessages\(key\) : null;\n[^\n]*topicMoves\.begin\([^\n]*\n\s*try \{\n[^]*return await switchTopicToFallbackEntryNow\(key, position, to, [^\n]*\);\n\s*\} finally \{\n\s*stopRefusingMessages\?\.\(\);\n[^\n]*move\.end\(\);\n\s*\}\n\}/, 'the limit move: from its first statement to its very end, the second half\'s first prompt included');
+    // Another move brought the topic elsewhere while this one waited: the refusal is decided again by where the topic is now (TGC-143).
+    assert.match(fallback, /if \(await move\.waitForSwitch\(\)\) \{\n\s*position = getTopicFallbackPosition\(key\);\n\s*if \(checkIsFallbackMoveAcrossBackends\(key, position, to\)\) stopRefusingMessages \?\?= conversationEndings\.refuseMessages\(key\);\n\s*\}/);
     const execute = getBody('async function executeBackendSwitch(', 'async function checkIsPickBeyondLimit(');
-    assert.match(execute, /\): Promise<boolean> \{\n(?:\s*\/\/[^\n]*\n)*\s*const stopRefusingMessages = conversationEndings\.refuseMessages\(key\);\n\s*try \{/, 'the operator\'s move: first');
+    assert.match(execute, /\): Promise<boolean> \{\n(?:\s*\/\/[^\n]*\n)*\s*const stopRefusingMessages = conversationEndings\.refuseMessages\(key\);\n(?:(?![^\n]*\bawait )[^\n]*\n)*?\s*try \{/, 'the operator\'s move: first, nothing awaited ahead of the `try` that ends it');
     assert.ok(execute.indexOf('await resumeTopicOnNewSession(') < execute.indexOf('stopRefusingMessages();'), 'until its second half is over');
     const start = getBody('async function handleAgentStart(', 'function checkIsStartLeavingConversation(');
     assert.ok(start.indexOf('const stopRefusingMessages = isLeavingConversation ? conversationEndings.refuseMessages(key) : null;') < start.indexOf('await (ending ?? conversationEndings.hold(key)).run(switchAdapter);'), 'a start that leaves the conversation: ahead of its switch');

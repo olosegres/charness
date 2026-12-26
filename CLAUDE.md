@@ -228,6 +228,8 @@ per-backend controls are optional methods the bot checks before calling.
   leaving family's session id is PARKED (`parkedSessions`, restored on the way back, released with the ids) and
   the first prompt is the context bridge (`utils/fallbackBridge.ts`: the old adapter's `getRecentTurns`, plus its `getSessionCompactionSummary` as labelled context) instead
   of the continue nudge; both end in `cancelApiRetry` → `deliverPromptOrBuffer`. Never switched back by itself.
+  Moves of one topic overlap (a person picks while the bot's own move runs): each begins in `topicMoves` (`utils/topicMoves.ts`) ahead of its
+  first await, and only the newest that carries the work on posts the notice and sends the prompt.
   OpenCode quota codes (`insufficient_quota`, a `RESOURCE_EXHAUSTED` that names a day/week/month quota, …) classify as
   `usageLimit` ahead of the 429 transient branch; a short-window throttle (per minute, concurrency, a stated reset within
   ~5 min, a bare `RESOURCE_EXHAUSTED`) is `transient`, and the wording alone of Anthropic's "would exceed your account's

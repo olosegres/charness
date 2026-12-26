@@ -3112,23 +3112,27 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    * account cannot make progress; the caller says so when `getBackgroundWorkSignals` listed any.
    *
    * Another account may be picked while a re-spawn is under way, by this call or an earlier one: every call waits it out and looks at the
-   * process that came up, so none ends with the conversation live on another account than the one it resolves to.
+   * process that came up, so it runs on the account the conversation resolves to. Two calls end otherwise: `deferred` — the process works,
+   * and moves when its turn ends —, and one whose re-spawn failed, which leaves no process: the next start reads the account.
    */
   async applyClaudeConfigDir(key: SessionKey, options: { isAfterLimit?: boolean } = {}): Promise<ClaudeConfigDirApplyResult> {
     const conversationKey = keyToString(key);
     let isRespawned = false;
-    for (;;) {
+    let result: ClaudeConfigDirApplyResult | null = null;
+    // Until a look at the process that is there now finds nothing left to change.
+    while (result === null || result === 'respawned') {
       const session = this.sessions.get(conversationKey);
       if (session?.isRespawning && session.replacement !== null) {
         // Its failure is told by the call that began it; here it leaves no live process.
         isRespawned = await session.replacement.then(() => true, () => false);
         if (this.sessions.get(conversationKey) !== session) continue;
       }
-      const result = await this.applyClaudeConfigDirToProcess(session, options);
-      if (result === 'unchanged') return isRespawned ? 'respawned' : 'unchanged';
-      if (result !== 'respawned' || this.sessions.get(conversationKey) === session) return result;
+      result = await this.applyClaudeConfigDirToProcess(session, options);
+      if (result !== 'respawned') continue;
       isRespawned = true;
+      if (this.sessions.get(conversationKey) === session) return result;
     }
+    return result === 'unchanged' && isRespawned ? 'respawned' : result;
   }
 
   /** {@link applyClaudeConfigDir} for the process there is now, looked at once. */

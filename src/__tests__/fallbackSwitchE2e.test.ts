@@ -846,11 +846,10 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     assert.equal(lastLaunch?.claudeConfigDir, sparePath);
     assert.deepEqual(listContinuePrompts(getLayout()).slice(continuePromptsBefore).map((prompt) => prompt.pid), [lastLaunch?.pid], 'told to go on once, on the picked account');
     assert.equal(getAgentTurns(getLayout(), 'PICK-2')[0].pid, lastLaunch?.pid);
-    assert.match(listSwitchNotices(sixthTopic).at(-1)?.text ?? '', new RegExp(`continues on «${soonestResetAccount}»`));
+    assert.equal(listSwitchNotices(sixthTopic).at(-1)?.text, `🔁 A usage limit was reached — this topic continues on Claude «${soonestResetAccount}». Switch: /limits`, 'back on the account that hit the limit');
   });
 
   it('a pick a moment earlier, while the process that hit the limit is still ending: nothing runs on the account the bot chose, the turn goes on once on the picked one, and the notice names it', async () => {
-    const sparePath = getAccountConfigDir(getLayout(), soonestResetAccount);
     const continuePromptsBefore = listContinuePrompts(getLayout()).length;
     const launchesBefore = getSessionLaunches(getLayout()).length;
     const oldPid = getSessionLaunches(getLayout()).at(-1)?.pid;
@@ -860,18 +859,90 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     await getCharness().waitFor('the bot to stop the process for the move', agentStartTimeoutMs, () =>
       readJsonLines<{ pid: number }>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.stopSignals)).some((record) => record.pid === oldPid));
     fs.rmSync(exitDelayPath);
-    await sixthTopic.sendAndAwaitReply(`/accounts use ${soonestResetAccount}`, `Claude account for this topic: ${soonestResetAccount}`);
+    await sixthTopic.sendAndAwaitReply('/accounts use default', `Claude account for this topic: ${exhaustedAccountName}`);
     await getCharness().waitFor('the interrupted turn to go on', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > continuePromptsBefore);
     fakeTelegram.pushOperatorMessage(sixthTopicThreadId, 'PICK-3 please carry on');
     await getCharness().waitFor('the operator\'s next turn', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'PICK-3').length === 1);
     const launches = getSessionLaunches(getLayout()).slice(launchesBefore);
-    assert.deepEqual(launches.map((launch) => launch.claudeConfigDir), [sparePath], 'one new process, on the picked account');
+    assert.deepEqual(launches.map((launch) => launch.claudeConfigDir), [null], 'one new process, on the picked account');
     assert.deepEqual(listContinuePrompts(getLayout()).slice(continuePromptsBefore).map((prompt) => prompt.pid), [launches[0].pid], 'told to go on once, on the picked account');
-    assert.match(listSwitchNotices(sixthTopic).at(-1)?.text ?? '', new RegExp(`continues on (Claude )?«${soonestResetAccount}»`));
+    assert.equal(
+      listSwitchNotices(sixthTopic).at(-1)?.text,
+      `🔁 Account «${soonestResetAccount}» hit its usage limit — this topic continues on «${exhaustedAccountName}». The limit resets ${getResetClock(resetsAtIso)}. Switch: /limits`,
+      'the account that hit the limit, not the one the bot was moving to',
+    );
+  });
+
+  /** Put the topic back on the third account, on no model of its own and with a turn there, and make the bot's one rung bring a model. */
+  async function prepareRungWithModel(label: string): Promise<string> {
+    // A working agent would be moved only when its turn ends, and the restart below may come first.
+    await getCharness().waitFor('the topic\'s agent to end its last turn', replyTimeoutMs, () => checkIsAgentIdle(sixthTopicThreadId));
+    await sixthTopic.sendAndAwaitReply(`/accounts use ${soonestResetAccount}`, `Claude account for this topic: ${soonestResetAccount}`);
+    await restartWithState((persisted) => {
+      persisted.fallbackChain = [{ backend: 'claude', profile: takeoverAccount, model: 'sonnet' }];
+      for (const profile of Object.values(persisted.claudeProfiles ?? {})) delete profile.limitedUntil;
+    });
+    fakeTelegram.pushOperatorMessage(sixthTopicThreadId, `${label} please carry on`);
+    await getCharness().waitFor('a turn on the third account', agentStartTimeoutMs, () => getAgentTurns(getLayout(), label).length === 1);
+    const launch = getLaunchOfTurn(getLayout(), label, 0);
+    assert.equal(launch.claudeConfigDir, getAccountConfigDir(getLayout(), soonestResetAccount));
+    return getLaunchSessionId(launch.argv) ?? '';
+  }
+
+  it('/model sent while the bot moves the topic to an account with a model of its own in the list: the person\'s model stands', async () => {
+    const sessionId = await prepareRungWithModel('PICK-5');
+    const takeoverPath = getAccountConfigDir(getLayout(), takeoverAccount);
+    const continuePromptsBefore = listContinuePrompts(getLayout()).length;
+    const launchesBefore = getSessionLaunches(getLayout()).length;
+    fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeSlowStartOnceFileName), slowStartMs.toString());
+    askAgentToHitTheLimit(sixthTopicThreadId, 'LIM-19');
+    await waitForSessionRespawn(getCharness(), getLayout(), 'the bot to move the topic to the second account', takeoverPath, sessionId, launchesBefore);
+    fakeTelegram.pushOperatorMessage(sixthTopicThreadId, '/model opus');
+    await getCharness().waitFor('the interrupted turn to go on', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > continuePromptsBefore);
+    await getCharness().waitFor('the model to be the topic\'s own', replyTimeoutMs, () => readPersistedState(getLayout()).topicChoices?.[`${group.id}:${sixthTopicThreadId}`]?.claudeModel === 'opus');
+    fakeTelegram.pushOperatorMessage(sixthTopicThreadId, 'PICK-6 please carry on');
+    await getCharness().waitFor('the operator\'s next turn', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'PICK-6').length === 1);
+    const launch = getLaunchOfTurn(getLayout(), 'PICK-6', 0);
+    assert.deepEqual(getFlagValues(launch.argv, '--model'), ['opus'], 'the person\'s model, not the one of the list');
+    assert.equal(launch.claudeConfigDir, takeoverPath, 'on the account the bot moved to');
+    assert.deepEqual(listContinuePrompts(getLayout()).slice(continuePromptsBefore).map((prompt) => prompt.pid), [launch.pid], 'told to go on once');
+    assert.equal(readPersistedState(getLayout()).claudeModelRuns?.[`${group.id}:${sixthTopicThreadId}`], undefined, 'nothing stands over the person\'s model');
+  });
+
+  it('an account picked while the bot is posting its notice does not get the model the list names for another account', async () => {
+    await sixthTopic.sendAndAwaitReply('/model fable', 'fable');
+    await prepareRungWithModel('PICK-7');
+    const continuePromptsBefore = listContinuePrompts(getLayout()).length;
+    let releaseNotice = (): void => {};
+    fakeTelegram.holdNextResponse('sendMessage', new Promise<void>((resolve) => { releaseNotice = resolve; }), (payload) => payload.message_thread_id === sixthTopicThreadId && String(payload.text).startsWith('🔁'));
+    const noticesBefore = listSwitchNotices(sixthTopic).length;
+    try {
+      askAgentToHitTheLimit(sixthTopicThreadId, 'LIM-20');
+      await getCharness().waitFor('the switch notice', agentStartTimeoutMs, () => listSwitchNotices(sixthTopic).length > noticesBefore);
+      const launchesBefore = getSessionLaunches(getLayout()).length;
+      fakeTelegram.pushOperatorMessage(sixthTopicThreadId, '/accounts use default');
+      await getCharness().waitFor('the picked account\'s process', agentStartTimeoutMs, () => getSessionLaunches(getLayout()).slice(launchesBefore).some((launch) => launch.claudeConfigDir === null));
+    } finally {
+      releaseNotice();
+    }
+    await getCharness().waitFor('the interrupted turn to go on', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > continuePromptsBefore);
+    fakeTelegram.pushOperatorMessage(sixthTopicThreadId, 'PICK-8 please carry on');
+    await getCharness().waitFor('the operator\'s next turn', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'PICK-8').length === 1);
+    const launch = getLaunchOfTurn(getLayout(), 'PICK-8', 0);
+    assert.equal(launch.claudeConfigDir, null, 'the picked account');
+    assert.deepEqual(getFlagValues(launch.argv, '--model'), ['fable'], 'on the topic\'s own model');
+    assert.deepEqual(listContinuePrompts(getLayout()).slice(continuePromptsBefore).map((prompt) => prompt.pid), [launch.pid], 'told to go on once, on the picked account');
   });
 
   it('auto switch OFF: a tap on «🔁 Switch to …», and General removes that account while it is starting: the turn goes on once on the account for all topics, and the notice loses its button and names that account', async () => {
-    await restartWithState((persisted) => { persisted.claudeAutoSwitchOnLimitEnabled = false; });
+    // A working agent would be moved only when its turn ends, and the restart below may come first.
+    await getCharness().waitFor('the topic\'s agent to end its last turn', replyTimeoutMs, () => checkIsAgentIdle(sixthTopicThreadId));
+    await sixthTopic.sendAndAwaitReply(`/accounts use ${soonestResetAccount}`, `Claude account for this topic: ${soonestResetAccount}`);
+    await restartWithState((persisted) => {
+      persisted.claudeAutoSwitchOnLimitEnabled = false;
+      persisted.fallbackChain = [{ backend: 'claude', profile: takeoverAccount, model: null }];
+      for (const profile of Object.values(persisted.claudeProfiles ?? {})) delete profile.limitedUntil;
+    });
     const listOffers = (message: FakeTelegramMessage): string[] => sixthTopic.getKeyboardLabels(message).flat().filter((label) => label.startsWith(offerButtonStart));
     askAgentToHitTheLimit(sixthTopicThreadId, 'LIM-18');
     const offer = await sixthTopic.waitForMessage('the limit notice with the switch offer', (message) => listOffers(message).length > 0);

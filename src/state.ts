@@ -3656,6 +3656,11 @@ export class StateStore {
     return this.state.claudeModelRuns?.[keyToString(key)] ?? this.getTopicSetting(key, 'claudeModel') ?? null;
   }
 
+  /** Whether a person picked a Claude model for the topic itself, so General's never reaches it. */
+  checkHasClaudeModelChoice(keyStr: string): boolean {
+    return this.state.topicChoices?.[keyStr]?.claudeModel !== undefined;
+  }
+
   /** A person's model for the topic (`null`: it follows General again); what a limit move brought gives way to it. */
   async setClaudeModelChoice(key: SessionKey, model: string | null): Promise<void> {
     await this.withLock(key, async () => {
@@ -3673,7 +3678,7 @@ export class StateStore {
   async setClaudeModelForAllTopics(generalKey: SessionKey, model: string | null): Promise<void> {
     await this.setTopicDefault(generalKey, 'claudeModel', model);
     for (const keyStr of Object.keys(this.state.claudeModelRuns ?? {})) {
-      if (this.state.topicChoices?.[keyStr]?.claudeModel === undefined) this.deleteClaudeModelRunOfKey(keyStr);
+      if (!this.checkHasClaudeModelChoice(keyStr)) this.deleteClaudeModelRunOfKey(keyStr);
     }
     this.scheduleSave();
   }

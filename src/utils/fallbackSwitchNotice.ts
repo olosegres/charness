@@ -20,7 +20,7 @@
 import { t } from '../i18n';
 import { getClaudeProfileLabel } from './claudeProfileLabels';
 import { getOpenCodeAccountLabel } from './openCodeProfiles';
-import { buildOpenCodeModelLabel, getFallbackModelToPin, type FallbackChainEntry } from './fallbackChain';
+import { buildOpenCodeModelLabel, checkIsSameFallbackEntry, getFallbackModelToPin, type FallbackChainEntry } from './fallbackChain';
 
 /** An account as the notices show it: its display name (`utils/claudeProfileLabels.ts`) between guillemets, so `Main` or `work` reads as a name. */
 function quoteName(name: string): string {
@@ -90,22 +90,23 @@ export function buildFallbackSwitchedNotice(input: {
 /**
  * @description What a move between two Claude accounts ended on, for its notice: the rung it was made to, or — when another account was
  * picked while the move was under way (`isOvertaken`) — the account the conversation runs on now (`running`), without the rung's model.
- * `movedTo`: the account the move itself was bringing the conversation to. `from` is `null` when the topic is back on the account it was
- * leaving: the notice names it once, as the one the topic continues on.
+ * `movedTo`: the account the move itself was bringing the conversation to.
  */
-export function getFallbackEntryRunning<From extends FallbackChainEntry>(input: {
-  from: From;
-  to: FallbackChainEntry;
-  movedTo: string;
-  running: string;
-}): { from: From | null; to: FallbackChainEntry; isOvertaken: boolean } {
-  const { from, to, movedTo, running } = input;
-  if (running === movedTo) return { from, to, isOvertaken: false };
-  return {
-    from: from.backend === 'claude' && from.profile === running ? null : from,
-    to: { backend: 'claude', profile: running, model: null },
-    isOvertaken: true,
-  };
+export function getFallbackEntryRunning(input: { to: FallbackChainEntry; movedTo: string; running: string }): { to: FallbackChainEntry; isOvertaken: boolean } {
+  const { to, movedTo, running } = input;
+  if (running === movedTo) return { to, isOvertaken: false };
+  return { to: { backend: 'claude', profile: running, model: null }, isOvertaken: true };
+}
+
+/**
+ * @description The rung the notice names as the one that hit the limit (`limited`): `null` when the topic continues on that very rung — a
+ * pick took it back there —, so it is named once, as the one the topic continues on. Another model of the same account is another rung.
+ */
+export function getFallbackNoticeSource(limited: FallbackChainEntry | null, to: FallbackChainEntry): FallbackChainEntry | null {
+  if (limited?.backend === 'claude' && to.backend === 'claude') {
+    return limited.profile === to.profile && getFallbackModelToPin(to, limited.model) === null ? null : limited;
+  }
+  return limited !== null && checkIsSameFallbackEntry(limited, to) ? null : limited;
 }
 
 /**

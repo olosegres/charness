@@ -77,7 +77,7 @@ describe('getFreshStartText', () => {
 
 describe('the start command in bot.ts', () => {
   it('the wake of a sleeping conversation and a first start both say what text they left', () => {
-    const start = getFunctionBody('handleAgentStart');
+    const start = getFunctionBody('startAgentByCommand');
     assert.match(start, /const ensured = await ensureAgentSession\(key, \{ args: freshStartText, accountChoice: 'person' \}\);\n\s+started = \{\n\s+message: ensured\.message,\n\s+untakenText: getUntakenStartText\(\{ text, adapter: getThreadAdapter\(key\), isSessionUp: ensured\.ok, freshStartText: ensured\.ok && ensured\.isFresh \? freshStartText : undefined \}\),\n\s+isTextLost: checkIsStartTextLost\(\{ text, adapter: getThreadAdapter\(key\), isSessionUp: ensured\.ok \}\),/);
     assert.match(start, /const message = await startAgentSession\(key, freshStartText\);\n\s+const adapter = getThreadAdapter\(key\);\n\s+const isSessionUp = adapter\.checkIsActive\(key\);\n\s+return \{ message, untakenText: getUntakenStartText\(\{ text, adapter, isSessionUp, freshStartText \}\), isTextLost: checkIsStartTextLost\(\{ text, adapter, isSessionUp \}\) \};/);
   });
@@ -86,13 +86,13 @@ describe('the start command in bot.ts', () => {
     const running = getFunctionBody('getRunningAgentStartOutcome');
     assert.match(running, /const untakenText = getUntakenStartText\(\{ text, adapter, isSessionUp: true, freshStartText: undefined \}\);/);
     assert.match(running, /return \{ message: untakenText === null \? t\('agent\.already_active', \{ label: adapter\.label \}\) : '', untakenText, isTextLost: false \};/);
-    const start = getFunctionBody('handleAgentStart');
+    const start = getFunctionBody('startAgentByCommand');
     assert.equal(start.match(/getRunningAgentStartOutcome\(key, text\)/g)?.length, 3, 'the three places');
     assert.doesNotMatch(start, /agent\.already_active/, 'no place answers it past the text');
   });
 
   it('that text is delivered as a typed message, once the start no longer refuses messages (it would refuse its own)', () => {
-    const start = getFunctionBody('handleAgentStart');
+    const start = getFunctionBody('startAgentByCommand');
     const refusalEnd = start.indexOf('stopRefusingMessages?.();');
     const delivery = start.lastIndexOf('await finishAgentStart(key, started, startText);');
     assert.ok(refusalEnd > 0 && delivery > refusalEnd, 'delivered after the refusal is over');
@@ -104,18 +104,21 @@ describe('the start command in bot.ts', () => {
   });
 
   it('the text takes over from an armed usage-limit wait, as typed text does: ahead of the wake and of the start (a fresh OpenCode start sends the text itself), once it is known that the text is sent — never for a hand-over question still to be answered, a text-less command or a shell', () => {
-    const start = getFunctionBody('handleAgentStart');
+    const start = getFunctionBody('startAgentByCommand');
     const cancel = start.indexOf('if (text !== undefined && targetFamily !== null) cancelApiRetry(key);');
     const question = start.indexOf('await askBeforeCrossBackendSwitch(key, targetFamily, ');
     assert.ok(question > 0 && cancel > question, 'after the question');
     for (const send of ['getRunningAgentStartOutcome(key, text)', 'const switchAdapter = ', 'await ensureAgentSession(', 'await startAgentSession(']) {
       assert.ok(cancel > 0 && cancel < start.indexOf(send), `ahead of ${send}`);
     }
-    assert.equal(start.match(/cancelApiRetry\(/g)?.length, 1);
+    // The other one ends a wait for a start WITHOUT a text, which goes on with the work the bot's own move had stopped (TGC-143).
+    const resume = start.slice(start.lastIndexOf('await finishAgentStart(key, started, startText);'));
+    assert.match(resume, /if \([^\n]*\|\| text !== undefined \|\| move\.shared\.interruption === undefined\) return;\n\s*cancelApiRetry\(key\);\n\s*await resumeTopicOnNewSession\(/);
+    assert.equal(start.match(/cancelApiRetry\(/g)?.length, 2);
   });
 
   it('the hand-over question takes the text with the message the command replies to: the new agent reads both inside the bridge', () => {
-    const start = getFunctionBody('handleAgentStart');
+    const start = getFunctionBody('startAgentByCommand');
     const folded = start.indexOf("const handOverText = text === undefined ? undefined : getPromptWithMessageContext(text, { context: startText?.messageContext, isShellInput: false });");
     const question = start.indexOf('await askBeforeCrossBackendSwitch(key, targetFamily, handOverText)');
     assert.ok(folded > 0 && question > folded, 'the quote is folded in ahead of the question');
@@ -124,14 +127,14 @@ describe('the start command in bot.ts', () => {
   it('a text whose target does not start is told as not delivered, not only the failed start: over a hand-over, also when the switch breaks off before the start, and with nothing to hand over (TGC-99)', () => {
     const move = getFunctionBody('executeBackendSwitch');
     assert.match(move, /const isTextTyped = options\.isBridged && options\.userMessage !== undefined;/);
-    assert.match(move, /isMessageCarried: isTextTyped \|\| endReading\?\.isMessageCarried === true,/, 'its failed start is told by the second half of the move');
+    assert.match(move, /leaveHandOver\(key, move\.shared, bridge === null \? undefined : \{ text: bridge, isMessageCarried: isTextTyped \|\| endReading\?\.isMessageCarried === true \}\);/, 'its failed start is told by the second half of the move');
     assert.match(move, /\} catch \(e\) \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(isTextTyped \|\| checkIsCarriedMessageLost\(key, target\.backend, endReading\)\) tellMessageNotRead\(key\);\n\s*throw e;/, 'one line for the text and for a message the bridge carried');
     assert.ok(move.search(/if \(isTextTyped \|\| [^\n]* tellMessageNotRead\(key\);/) < move.indexOf('await resumeTopicOnNewSession('), 'only for the first half: the second one tells its own');
     assert.match(getFunctionBody('finishAgentStart'), /if \(startText !== undefined && outcome\.isTextLost\) await replyToThread\(key, t\('agent\.queued_prompt_dropped', \{ label: getThreadAdapter\(key\)\.label \}\)\);/);
   });
 
   it('a start that breaks off with an exception tells the lost text too, under the name of the agent that was to start, and the exception goes on to the log (TGC-99)', () => {
-    const start = getFunctionBody('handleAgentStart');
+    const start = getFunctionBody('startAgentByCommand');
     assert.match(start, /\} catch \(e\) \{\n(?:\s*\/\/[^\n]*\n)*\s*await tellStartTextLost\(key, adapterName, text\);\n\s*throw e;\n\s*\} finally \{\n\s*stopRefusingMessages\?\.\(\);/);
     const caught = start.indexOf('await tellStartTextLost(');
     for (const step of ['.run(switchAdapter)', 'runCommandSessionTransition(key, switchAdapter)', 'await ensureAgentSession(', 'await applyPersonStartAccountChoice(key);', 'await startAgentSession(']) {

@@ -93,6 +93,7 @@ import {
   getResetClock,
   getSessionLaunches,
   listBridgePrompts,
+  listContinuePrompts,
   listSwitchNotices,
   openLimitsBoard,
   readPersistedState,
@@ -106,7 +107,7 @@ import { writeIntoRunningInstance } from './e2e/runningInstanceWriteKit';
 import { enDict } from '../i18n/en';
 import { claudeJsonStreamAdapterName, openCodeAdapterName } from '../adapters/adapterNames';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
-import { fakeClaudeLogFileNames, fakeScheduleOnceToken, type FakeClaudePrompt, type FakeClaudeToolCall, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeLogFileNames, fakeClaudeSlowStartOnceFileName, fakeScheduleOnceToken, type FakeClaudePrompt, type FakeClaudeToolCall, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
 import type { ClosedRequestRecord, OpenRequestState } from '../requests/types';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -134,6 +135,13 @@ const fireDuringMove = { threadId: 117, folder: 'oc-fire-moving' };
 const readBeforeEnding = { threadId: 118, folder: 'oc-read-ending' };
 /** The topic quit while a message waits unread behind a working turn: bound at the end of the flow. */
 const unreadBeforeQuit = { threadId: 119, folder: 'oc-unread-quit' };
+/** The topics taken to OpenCode by hand while a limit moves them to another Claude account: bound at the end of the flow. */
+const rowDuringMove = { threadId: 120, folder: 'oc-row-moving' };
+const commandDuringMove = { threadId: 121, folder: 'oc-command-moving' };
+/** The topic taken back to Claude by hand while a limit moves it to OpenCode: bound at the end of the flow. */
+const backDuringMove = { threadId: 122, folder: 'oc-back-moving' };
+/** How long the process of the account the bot chose takes to start: the pick below lands inside it. */
+const slowStartMs = 6 * 1000;
 /** How long after its arming the run of step G comes due: after the move has reached its held notice, well inside the send deadline. */
 const scheduledRunDelaySeconds = 20;
 /** Past a run's own instant its post has started: the engine's timer delivers at once. */
@@ -235,6 +243,9 @@ let movingTopic: TopicDriver;
 let fireTopic: TopicDriver;
 let readTopic: TopicDriver;
 let unreadTopic: TopicDriver;
+let rowTopic: TopicDriver;
+let commandTopic: TopicDriver;
+let backTopic: TopicDriver;
 let defaultTmuxSessionsBefore: string[] = [];
 let resetsAtIso = '';
 let resetClock = '';
@@ -343,7 +354,7 @@ function getOpenCodeSessionOf(folder: string): { id: string } {
 describe('The usage-limit switch to and from OpenCode end to end: built charness, fake Bot API, fake claude, fake OpenCode', () => {
   before(async () => {
     if (!fs.existsSync(builtCliPath)) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
-    layout = createIsolatedInstanceLayout('charness-fbopencode-', [claudeToOpenCode.folder, openCodeToClaude.folder, openCodeToOpenCode.folder, freshSwitch.folder, keptQuestionSwitch.folder, messageDuringMove.folder, fireDuringMove.folder, readBeforeEnding.folder, unreadBeforeQuit.folder], getFlowDeadlineMs());
+    layout = createIsolatedInstanceLayout('charness-fbopencode-', [claudeToOpenCode.folder, openCodeToClaude.folder, openCodeToOpenCode.folder, freshSwitch.folder, keptQuestionSwitch.folder, messageDuringMove.folder, fireDuringMove.folder, readBeforeEnding.folder, unreadBeforeQuit.folder, rowDuringMove.folder, commandDuringMove.folder, backDuringMove.folder], getFlowDeadlineMs());
     defaultTmuxSessionsBefore = listTmuxSessions([]);
     resetsAtIso = computeResetsAtIso(takeoverDaysAhead);
     resetClock = getResetClock(resetsAtIso);
@@ -363,6 +374,9 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     fireTopic = new TopicDriver(fakeTelegram, getCharness, fireDuringMove.threadId, replyTimeoutMs);
     readTopic = new TopicDriver(fakeTelegram, getCharness, readBeforeEnding.threadId, replyTimeoutMs);
     unreadTopic = new TopicDriver(fakeTelegram, getCharness, unreadBeforeQuit.threadId, replyTimeoutMs);
+    rowTopic = new TopicDriver(fakeTelegram, getCharness, rowDuringMove.threadId, replyTimeoutMs);
+    commandTopic = new TopicDriver(fakeTelegram, getCharness, commandDuringMove.threadId, replyTimeoutMs);
+    backTopic = new TopicDriver(fakeTelegram, getCharness, backDuringMove.threadId, replyTimeoutMs);
     const apiRoot = await fakeTelegram.start();
 
     // The OpenCode server the bot adopts, and the `opencode` CLI it shells out to, on the instance's private PATH.
@@ -1067,6 +1081,112 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     const runIndex = sessionPrompts.findIndex((prompt) => checkIsRunPrompt(prompt.text));
     assert.ok(runIndex > 0, 'the run comes after the bridge');
     assert.equal(fakeOpenCode.prompts.filter((prompt) => prompt.directory === fireFolderPath && prompt.text.includes('[Backend switch]')).length, 1, 'one bridge');
+  });
+
+  /** Hit the limit in a Claude topic and wait until the bot is starting the account of its list, which takes `slowStartMs`. */
+  async function hitLimitWithSlowTakeover(threadId: number, label: string): Promise<void> {
+    const sessionId = getLaunchSessionId(getSessionLaunches(getLayout()).at(-1)?.argv ?? []) ?? '';
+    const launchesBefore = getSessionLaunches(getLayout()).length;
+    fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeSlowStartOnceFileName), slowStartMs.toString());
+    fakeTelegram.pushOperatorMessage(threadId, `${label} [fake:usage-limit-once] [limit-resets:${resetsAtIso}] please carry on`);
+    await waitForSessionRespawn(getCharness(), getLayout(), 'the bot to move the topic to the second account', getAccountConfigDir(getLayout(), takeoverAccount), sessionId, launchesBefore);
+  }
+
+  /** The bridge reached the topic's OpenCode session; end its turn, send a message of the operator's, and resolve every prompt the folder got. */
+  async function listPromptsAfterBridge(topic: { threadId: number; folder: string }, label: string): Promise<string[]> {
+    const listPrompts = () => fakeOpenCode.prompts.filter((prompt) => prompt.directory === path.join(getLayout().workRoot, topic.folder));
+    await getCharness().waitFor('the bridge to reach the OpenCode session', agentStartTimeoutMs, () => listPrompts().some((prompt) => prompt.text.includes('[Backend switch]')));
+    // Whatever the bot's own move still had to send would come within its account's start.
+    await new Promise((resolve) => setTimeout(resolve, slowStartMs));
+    const session = getOpenCodeSessionOf(topic.folder);
+    fakeOpenCode.emitSessionBusy(session.id);
+    fakeOpenCode.emitAssistantText(session.id, `msg_${topic.threadId}`, 'Taking the conversation over.');
+    fakeOpenCode.emitSessionIdle(session.id);
+    ask(topic.threadId, label);
+    await getCharness().waitFor('the operator\'s next message', agentStartTimeoutMs, () => listPrompts().some((prompt) => prompt.text.includes(label) && !prompt.text.includes('[Backend switch]')));
+    return listPrompts().map((prompt) => prompt.text);
+  }
+
+  it('an OpenCode row of /limits tapped while the Claude account the bot moved to is still starting: the work goes on once, in OpenCode, with the bridge, and the one notice names OpenCode', async () => {
+    await restartWithState((persisted) => {
+      for (const profile of Object.values(persisted.claudeProfiles ?? {})) delete profile.limitedUntil;
+      persisted.fallbackChain = [{ backend: 'claude', profile: takeoverAccount, model: null }];
+    });
+    await rowTopic.sendAndAwaitReply(`/bind ${rowDuringMove.folder}`, `Bound to \`${rowDuringMove.folder}\``);
+    await rowTopic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
+    await rowTopic.sendAndAwaitReply('/claude', 'ready in');
+    const board = await openLimitsBoard(fakeTelegram, rowTopic, rowDuringMove.threadId);
+    await rowTopic.tapAndAwaitAnswer(board.message, board.rowData('OpenCode · openai'));
+    await rowTopic.waitForMessageText('the openai model page', board.message, (text) => text === 'OpenCode · openai — pick the model for this topic:');
+    const continuePromptsBefore = listContinuePrompts(getLayout()).length;
+    await hitLimitWithSlowTakeover(rowDuringMove.threadId, 'LIM-ROW');
+    await rowTopic.tapAndAwaitAnswer(board.message, rowTopic.getButtonData(board.message, 'gpt-5'));
+
+    const prompts = await listPromptsAfterBridge(rowDuringMove, 'ROW-1');
+    assert.equal(prompts.length, 2, `the bridge, then the operator's message: ${prompts.map((text) => text.slice(0, 80)).join(' | ')}`);
+    assert.match(prompts[0], /\[Backend switch\] You \(OpenCode · openai\/gpt-5\) are taking this conversation over from Claude · default[^,]*, which hit a usage limit \(it resets at /);
+    assert.equal(listContinuePrompts(getLayout()).length, continuePromptsBefore, 'the account the bot chose is told nothing');
+    assert.deepEqual(listSwitchNotices(rowTopic).map((message) => message.text), [
+      `🔁 Account «${exhaustedAccountName}» hit its usage limit — this topic continues on OpenCode ${chainOpenCodeModel}. The limit resets ${resetClock}. Switch: /limits`,
+    ]);
+    assert.equal(readAgent(rowDuringMove.threadId)?.name, openCodeAdapterName);
+  });
+
+  it('/opencode confirmed while the Claude account the bot moved to is still starting: the work goes on once, in OpenCode, and no notice says that it continues on that account', async () => {
+    await restartWithState((persisted) => {
+      for (const profile of Object.values(persisted.claudeProfiles ?? {})) delete profile.limitedUntil;
+    });
+    await commandTopic.sendAndAwaitReply(`/bind ${commandDuringMove.folder}`, `Bound to \`${commandDuringMove.folder}\``);
+    await commandTopic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
+    await commandTopic.sendAndAwaitReply('/claude', 'ready in');
+    ask(commandDuringMove.threadId, 'CMD-0');
+    await getCharness().waitFor('a turn to hand over', agentStartTimeoutMs, () => readJsonLines<FakeClaudeTurn>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.turns)).some((turn) => turn.issueKey === 'CMD-0'));
+    const afterMessageId = getLatestMessageId(commandTopic);
+    fakeTelegram.pushOperatorMessage(commandDuringMove.threadId, '/opencode');
+    const question = await waitForSwitchQuestion(commandTopic, afterMessageId);
+    const continuePromptsBefore = listContinuePrompts(getLayout()).length;
+    await hitLimitWithSlowTakeover(commandDuringMove.threadId, 'LIM-CMD');
+    await commandTopic.tapAndAwaitAnswer(question, continueCallback);
+
+    const prompts = await listPromptsAfterBridge(commandDuringMove, 'CMD-1');
+    assert.equal(prompts.length, 2, `the bridge, then the operator's message: ${prompts.map((text) => text.slice(0, 80)).join(' | ')}`);
+    assert.ok(prompts[0].includes('[Backend switch]'));
+    assert.equal(listContinuePrompts(getLayout()).length, continuePromptsBefore, 'the account the bot chose is told nothing');
+    assert.deepEqual(listSwitchNotices(commandTopic).filter((message) => message.text.includes('continues on')).map((message) => message.text), [], 'the question\'s own message says where the topic went');
+    assert.equal(readAgent(commandDuringMove.threadId)?.name, openCodeAdapterName);
+  });
+
+  it('/claude sent while a limit takes the topic to OpenCode: the Claude conversation is back and goes on with the interrupted work once, and nothing meant for OpenCode is sent anywhere', async () => {
+    await restartWithState((persisted) => {
+      for (const profile of Object.values(persisted.claudeProfiles ?? {})) delete profile.limitedUntil;
+      persisted.fallbackChain = [{ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }];
+    });
+    await backTopic.sendAndAwaitReply(`/bind ${backDuringMove.folder}`, `Bound to \`${backDuringMove.folder}\``);
+    await backTopic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
+    await backTopic.sendAndAwaitReply('/claude', 'ready in');
+    const sessionId = getLaunchSessionId(getSessionLaunches(getLayout()).at(-1)?.argv ?? []);
+    const continuePromptsBefore = listContinuePrompts(getLayout()).length;
+    const bridgesBefore = listBridgePrompts(getLayout()).length;
+    // Held, the move waits on its notice with the topic on OpenCode and its bridge not sent.
+    let releaseNotice = (): void => {};
+    fakeTelegram.holdNextResponse('sendMessage', new Promise<void>((resolve) => { releaseNotice = resolve; }), (payload) => payload.message_thread_id === backDuringMove.threadId && String(payload.text).startsWith('🔁'));
+    const launchesBefore = getSessionLaunches(getLayout()).length;
+    try {
+      fakeTelegram.pushOperatorMessage(backDuringMove.threadId, `LIM-BACK [fake:usage-limit-once] [limit-resets:${resetsAtIso}] please carry on`);
+      await backTopic.waitForMessage('the switch notice', (message) => message.text.startsWith('🔁'));
+      fakeTelegram.pushOperatorMessage(backDuringMove.threadId, '/claude');
+      await getCharness().waitFor('the Claude conversation to be back', agentStartTimeoutMs, () =>
+        getSessionLaunches(getLayout()).slice(launchesBefore).some((launch) => getLaunchSessionId(launch.argv) === sessionId));
+    } finally {
+      releaseNotice();
+    }
+    await getCharness().waitFor('the interrupted work to go on', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > continuePromptsBefore);
+    ask(backDuringMove.threadId, 'BACK-1');
+    await getCharness().waitFor('the operator\'s next turn', agentStartTimeoutMs, () => readJsonLines<FakeClaudeTurn>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.turns)).some((turn) => turn.issueKey === 'BACK-1'));
+    assert.equal(listContinuePrompts(getLayout()).length, continuePromptsBefore + 1, 'told to go on once');
+    assert.equal(listBridgePrompts(getLayout()).length, bridgesBefore, 'the bridge written for OpenCode does not reach Claude');
+    assert.ok(!fakeOpenCode.prompts.some((prompt) => prompt.directory === path.join(getLayout().workRoot, backDuringMove.folder)), 'nor OpenCode');
+    assert.equal(readAgent(backDuringMove.threadId)?.name, claudeJsonStreamAdapterName);
   });
 
   it('a message the agent already read is not told at a switch: it is in the conversation the bridge hands over (review 26 #1)', async () => {

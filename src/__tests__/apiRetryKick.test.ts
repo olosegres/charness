@@ -722,7 +722,11 @@ describe('the bot wires the kick and the restore, and keeps the saved record mea
     const promptsToPostAgain = getFunction('function getRequestPromptsToPostAgain(');
     assert.ok(promptsToPostAgain.includes('const openRequests = requestLimitWaitAnswerDeps?.ledger.listOpenRequestsOf(key) ?? [];'));
     assert.ok(promptsToPostAgain.includes('return getPromptsNotTakenIn(openRequests.filter((request) => adapter.checkIsInputKept?.(key, request.id) !== true));'));
-    assert.equal(botSource.split('untakenRequestPrompts: getRequestPromptsToPostAgain(key)').length - 1, 2, 'so do the move to another account and the end of an account wait');
+    const resumeMessage = getFunction('function buildLimitResumeMessage(');
+    assert.ok(resumeMessage.includes("return getLimitResumeMessage({ continueNudge: t('apiRetry.continueNudge'), untakenRequestPrompts: getRequestPromptsToPostAgain(key) });"));
+    for (const resume of ['async function switchTopicToFallbackEntryNow(', 'async function releaseAccountWait(']) {
+      assert.ok(getFunction(resume).includes('getFirstPrompt: () => buildLimitResumeMessage(key)'), `so does ${resume}: the move to another account and the end of an account wait`);
+    }
     assert.ok(kickPorts.includes('await requestWakeUpEngine?.trackContinuationTurn(key, options);'));
   });
 

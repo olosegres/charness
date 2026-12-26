@@ -80,7 +80,7 @@ describe('/effort on an OpenCode topic: General\'s value as the model will reall
     setThreadAdapter(harness.key, openCodeAdapterName);
     const modelProviders = createModelProviders({
       ...harness.core,
-      keepOpenCodeChoice: async () => {}, followGeneralOpenCode: async () => {}, forgetOpenCodeStoreLogin: async () => {}, adoptInheritedOpenCode: async () => {}, getTopicOpenCodeLoginId: () => undefined, moveOpenCodeAccount: async () => ({ status: 'refused', text: '' }), runPersonPick: (_key, pick) => pick(), noteOpenCodeSignedIn: async () => {}, checkHasOpenCodeAccount: async () => false, getTopicWorkDir: () => undefined,
+      keepOpenCodeChoice: async () => {}, followGeneralOpenCode: async () => {}, forgetOpenCodeStoreLogin: async () => {}, adoptInheritedOpenCode: async () => {}, getTopicOpenCodeLoginId: () => undefined, moveOpenCodeAccount: async () => ({ status: 'refused', text: '' }), runPersonPick: (_key, pick) => pick(), runModelPick: (_key, pick) => pick(), noteClaudeModelForAll: () => {}, noteOpenCodeSignedIn: async () => {}, checkHasOpenCodeAccount: async () => false, getTopicWorkDir: () => undefined,
       awaitingModelSelection: new Set(),
       awaitingSessionSelection: new Set(),
       awaitingFolderName: new Set(),

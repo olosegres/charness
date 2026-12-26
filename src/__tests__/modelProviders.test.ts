@@ -113,6 +113,8 @@ let topicOpenCodeLogin: string | undefined;
 /** How a move onto another login ends, and how many of a person's picks hold General's pending move back right now. */
 let openCodeMoveStatus: 'moved' | 'deferred' | 'refused' = 'moved';
 let openCodePicksUnderWay = 0;
+/** What the moves of a topic under way hear of a person's model pick, in order. */
+const modelPicks: string[] = [];
 const disconnectProviderLists = new Map<string, string[]>();
 const signInRequests: SignInRequest[] = [];
 /** The two steps of ending the topic's other sign-ins, and whether the new key was awaited at each. */
@@ -154,6 +156,13 @@ describe('modelProviders: the model, effort and provider flows over their ports'
         openCodePicksUnderWay += 1;
         try { return await pick(); } finally { openCodePicksUnderWay -= 1; }
       },
+      runModelPick: async (_key, pick) => {
+        modelPicks.push('begun');
+        const result = await pick();
+        modelPicks.push(result.isOk ? 'made' : 'refused');
+        return result;
+      },
+      noteClaudeModelForAll: () => { modelPicks.push(`for all, over ${harness.core.getState().getClaudeModel(harness.key) ?? 'none'}`); },
       noteOpenCodeSignedIn: async (providerId, accountId) => { openCodeCalls.push(`signed in ${providerId} ${accountId ?? 'store'}`); },
       followGeneralOpenCode: async () => { openCodeCalls.push('follow'); },
       forgetOpenCodeStoreLogin: async (providerId) => { openCodeCalls.push(`forget ${providerId}`); },
@@ -496,6 +505,23 @@ describe('modelProviders: the model, effort and provider flows over their ports'
         assert.equal(said, status === 'refused' ? 'Error: the move is refused' : 'the move is deferred');
       }
     });
+  });
+
+  it('a move of the topic under way hears of every pick of a Claude model: made, refused, «As in General», and General\'s ahead of its change', async () => {
+    modelPicks.length = 0;
+    await harness.runCommand('model', 'opus');
+    await harness.runCommand('model', 'please take opus');
+    assert.deepEqual(modelPicks.splice(0), ['begun', 'made', 'begun', 'refused']);
+
+    await harness.runCommand('model');
+    const picker = harness.replies.at(-1)?.messageId;
+    assert.ok(picker);
+    await harness.tapButton(picker, 'mdsame');
+    assert.deepEqual(modelPicks.splice(0), ['begun', 'made']);
+
+    await harness.asGeneral(() => harness.runCommand('model', 'sonnet'));
+    assert.deepEqual(modelPicks.splice(0), ['begun', 'for all, over none', 'made']);
+    await harness.asGeneral(() => harness.state.setClaudeModelForAllTopics(harness.generalKey, null));
   });
 
   it('a model or effort pick holds General\'s pending move back from its wake on', async () => {

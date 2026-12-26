@@ -44,6 +44,8 @@ export interface PersistedState {
   /** General's values for all topics, and what a person chose in each topic (`topicChoices.ts`). */
   topicDefaults?: TopicDefaults;
   topicChoices?: Record<string, TopicChoices>;
+  /** The models limit moves brought to the topics, which stand over their own until a person picks one. */
+  claudeModelRuns?: Record<string, string>;
   /** The topics General's last OpenCode change has still to reach. */
   openCodeOwed?: string[];
   /** What the operator was told of the accounts' sign-ins (`utils/claudeAccountAlert.ts`). */

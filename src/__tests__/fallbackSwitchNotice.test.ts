@@ -23,6 +23,7 @@ import {
   buildFallbackDeferredNotice,
   buildFallbackSwitchedNotice,
   getFallbackEntryRunning,
+  getFallbackNoticeSource,
 } from '../utils/fallbackSwitchNotice';
 import { getFallbackModelToPin, type FallbackChainEntry } from '../utils/fallbackChain';
 import { setClaudeProfileLabelReader } from '../utils/claudeProfileLabels';
@@ -240,21 +241,43 @@ for (const locale of localeCodes) {
 
 describe('getFallbackEntryRunning: the rung a move ended on, when another account was picked meanwhile (TGC-143)', () => {
   it('the account the move was made to: that rung, its model included', () => {
-    assert.deepEqual(getFallbackEntryRunning({ from: claude('personal'), to: claude('work', 'opus'), movedTo: 'work', running: 'work' }), { from: claude('personal'), to: claude('work', 'opus'), isOvertaken: false });
+    assert.deepEqual(getFallbackEntryRunning({ to: claude('work', 'opus'), movedTo: 'work', running: 'work' }), { to: claude('work', 'opus'), isOvertaken: false });
   });
 
   it('an account General names, not the rung\'s: still the move\'s own', () => {
-    assert.equal(getFallbackEntryRunning({ from: claude('personal'), to: claude('work'), movedTo: 'spare', running: 'spare' }).isOvertaken, false);
+    assert.equal(getFallbackEntryRunning({ to: claude('work'), movedTo: 'spare', running: 'spare' }).isOvertaken, false);
   });
 
   it('another account: that one is named, without the rung\'s model', () => {
-    const running = getFallbackEntryRunning({ from: claude('personal'), to: claude('work', 'opus'), movedTo: 'work', running: 'spare' });
-    assert.deepEqual(running, { from: claude('personal'), to: claude('spare'), isOvertaken: true });
-    assert.match(buildFallbackSwitchedNotice({ ...running, resetTime: null, runningModel: null }), /«personal» hit its usage limit — this topic continues on «spare»\./);
+    assert.deepEqual(getFallbackEntryRunning({ to: claude('work', 'opus'), movedTo: 'work', running: 'spare' }), { to: claude('spare'), isOvertaken: true });
+  });
+});
+
+describe('getFallbackNoticeSource: what the notice says hit the limit (TGC-143)', () => {
+  const buildNotice = (limited: FallbackChainEntry, to: FallbackChainEntry): string =>
+    buildFallbackSwitchedNotice({ from: getFallbackNoticeSource(limited, to), to, resetTime: null, runningModel: null });
+
+  it('another account: the one that hit the limit', () => {
+    assert.equal(buildNotice(claude('personal', runningOpus), claude('spare')), '🔁 Account «personal» hit its usage limit — this topic continues on «spare». Switch: /limits');
   });
 
-  it('back on the account the topic left: named once, as the one the topic continues on', () => {
-    const running = getFallbackEntryRunning({ from: claude('personal'), to: claude('work'), movedTo: 'work', running: 'personal' });
-    assert.equal(buildFallbackSwitchedNotice({ ...running, resetTime: null, runningModel: null }), '🔁 A usage limit was reached — this topic continues on Claude «personal». Switch: /limits');
+  it('back on the account that hit the limit, with no model named or the one it ran: named once, as the one the topic continues on', () => {
+    const sentence = '🔁 A usage limit was reached — this topic continues on Claude «personal». Switch: /limits';
+    assert.equal(buildNotice(claude('personal', runningOpus), claude('personal')), sentence);
+    assert.equal(getFallbackNoticeSource(claude('personal', runningOpus), claude('personal', 'opus')), null);
+  });
+
+  it('another model of the account that hit the limit: the model hit it', () => {
+    assert.equal(buildNotice(claude('personal', runningOpus), claude('personal', 'sonnet')), `🔁 Model ${runningOpus} hit its usage limit — this topic continues on «personal» (sonnet). Switch: /limits`);
+  });
+
+  it('OpenCode: the same model is no source, another one or a Claude account is', () => {
+    assert.equal(getFallbackNoticeSource(openCode('openai', 'gpt-5'), openCode('openai', 'gpt-5')), null);
+    assert.deepEqual(getFallbackNoticeSource(openCode('openai', 'gpt-5'), openCode('openai', 'gpt-5-mini')), openCode('openai', 'gpt-5'));
+    assert.deepEqual(getFallbackNoticeSource(claude('personal'), openCode('openai', 'gpt-5')), claude('personal'));
+  });
+
+  it('an unknown source stays unknown', () => {
+    assert.equal(getFallbackNoticeSource(null, claude('personal')), null);
   });
 });

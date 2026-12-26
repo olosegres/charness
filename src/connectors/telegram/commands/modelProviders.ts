@@ -477,6 +477,10 @@ export interface ModelProvidersPorts
   moveOpenCodeAccount: (key: SessionKey, loginId: string | undefined, modelId: string) => Promise<{ status: 'moved' | 'deferred' | 'refused'; text: string }>;
   /** Make a person's pick with General's pending OpenCode move held back (`openCodeForAllTopics.ts` `runPersonPick`). */
   runPersonPick: <TResult>(key: SessionKey, pick: () => Promise<TResult>) => Promise<TResult>;
+  /** Make a person's pick of a model, known from its start to a move of the topic under way: the model that move brings gives way to it. */
+  runModelPick: <TResult extends { isOk: boolean }>(key: SessionKey, pick: () => Promise<TResult>) => Promise<TResult>;
+  /** General's Claude model is about to change: the moves under way in the topics without one of their own keep it. */
+  noteClaudeModelForAll: () => void;
   /** An OpenCode account was signed in (`accountId` absent: OpenCode's own login of the provider): topics it could not take try again. */
   noteOpenCodeSignedIn: (providerId: string, accountId: string | undefined) => Promise<void>;
   /** Keep the OpenCode account and model a person just put the topic on as its own. */
@@ -512,7 +516,7 @@ export interface ModelPickResult {
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, moveOpenCodeAccount, runPersonPick, noteOpenCodeSignedIn, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, moveOpenCodeAccount, runPersonPick, runModelPick, noteClaudeModelForAll, noteOpenCodeSignedIn, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
   /** What each `/model` message was drawn from, and the login of each topic's numbered list. In memory: older ones read the topic as it is now. */
@@ -617,7 +621,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    * one with a space in it, which is a sentence, not a name. On OpenCode the topic's own choice is the account with the model.
    */
   function applyPersonModelPick(key: SessionKey, modelId: string, shown?: { loginId: string | undefined }): Promise<ModelPickResult> {
-    return runPersonPick(key, () => makePersonModelPick(key, modelId, shown));
+    return runPersonPick(key, () => runModelPick(key, () => makePersonModelPick(key, modelId, shown)));
   }
 
   async function makePersonModelPick(key: SessionKey, modelId: string, shown: { loginId: string | undefined } | undefined): Promise<ModelPickResult> {
@@ -644,6 +648,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
 
   /** General's model for all topics (`null`: Claude decides), and the answer to the pick. */
   async function setClaudeModelForAll(key: SessionKey, model: string | null): Promise<string> {
+    noteClaudeModelForAll();
     await getState().setClaudeModelForAllTopics(key, model);
     if (model === null) return t('model.general.claudeDecidesSet');
     const answer = t('model.general.setConfirmation', { model });
@@ -1516,15 +1521,17 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     bot.action(claudeModelSameCallback, async (ctx) => {
       const key = await authoriseContext(ctx);
       if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-      await getState().setClaudeModelChoice(key, null);
       await answerCallbackQuerySafely(ctx, t('cb.topic_setting_same'));
+      const { message } = await runModelPick(key, async () => {
+        await getState().setClaudeModelChoice(key, null);
+        const model = checkIsClaudeBackend(getThreadAdapter(key).name) ? getState().getClaudeModel(key) : null;
+        if (model === null) return { isOk: true, message: null };
+        const isRunning = getThreadAdapter(key).checkIsActive(key);
+        return { isOk: true, message: isRunning ? (await applyModelSelection(key, model)).message : t('model.saved_for_next_start', { model }) };
+      });
+      if (message !== null) await replyToThread(key, message);
       const adapter = getThreadAdapter(key);
       if (!checkIsClaudeBackend(adapter.name)) return;
-      const model = getState().getClaudeModel(key);
-      if (model !== null) {
-        const isRunning = adapter.checkIsActive(key);
-        await replyToThread(key, isRunning ? (await applyModelSelection(key, model)).message : t('model.saved_for_next_start', { model }));
-      }
       const source = await readPickerSource(key, (notice) => replyToThread(key, notice));
       if (source === null) return;
       const { catalog } = source;
