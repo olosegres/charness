@@ -3,8 +3,8 @@
  * message of an answer is on its way that the bot did not learn the end of, so the next bot tells what the topic does not have, once and
  * in order. Telegram shows a message the moment it is asked and confirms it late: the worst case, the one that came twice.
  *
- * The real send queue, backlog, ledger and order of the stop on a mocked clock; `bot.ts` cannot be imported, so its glue is repeated here
- * (`getGroupOutputDrainDeps`, `sendAgentChunks`, `finalizePendingOutputOnShutdown`) and pinned at the end.
+ * The real transports, send queue, backlog, ledger and order of the stop on a mocked clock; `bot.ts` cannot be imported, so its glue is
+ * repeated here (`queueOutput`, `queueWholeOutput`, `getGroupOutputDrainDeps`, `finalizePendingOutputOnShutdown`) and pinned at the end.
  *
  * With a real bot: `adoptReplayE2e.test.ts` › "the bot is stopped in the middle of an answer while Telegram confirms a message late".
  */
@@ -14,12 +14,15 @@
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
-import { addPendingOutput, getNewestPendingSeq } from '../connectors/telegram/outputFlushPlan';
-import { sendOutputChunks, type OutputMessageCursor, type ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
+import { MAX_MESSAGE_LEN, splitMessage } from '../connectors/telegram/messageSplit';
+import { createOutputTransport } from '../connectors/telegram/output/createOutputTransport';
+import { withShownAnswers } from '../connectors/telegram/output/withShownAnswers';
+import { addPendingOutput, addWholeOutput, getNewestPendingSeq, getOutputFlushPlan } from '../connectors/telegram/outputFlushPlan';
+import { sendOutputChunks, type OutputMessageCursor, type ThreadEditOutcome, type ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
 import { __setGlobalPacerForTest, checkIsSendNotStartedError, checkIsSendOutcomeUnknownError, drainPendingSends, enqueueSend, enterShutdownDrain, GlobalSendPacer, globalSendIntervalMs } from '../rateLimiter';
 import type { SessionKey } from '../sessionKey';
 import { gracefulShutdown } from '../shutdown';
-import { createGroupOutputBacklog, drainGroupOutput, startFinalGroupOutputAttempt, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
+import { createGroupOutputBacklog, drainGroupOutput, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
 import { countLandedText, createShownAnswers, missedTextsMax, noteConversationFollowed, type AgentTextPosition, type SavedShownAnswer } from '../utils/shownAnswers';
 import { botSource, getFunctionBody } from './botSource';
 
@@ -27,6 +30,8 @@ import { botSource, getFunctionBody } from './botSource';
 const outputStepMs = 7000;
 const lastSendsWaitMs = 1000;
 const tickMs = 50;
+/** As in the bot: text that may still grow, and what failed for now, waits this long. */
+const debounceMs = 3000;
 /** A stop is over by then, whatever Telegram does. */
 const longestStopMs = 11_000;
 /** Of the live look: the third long message within a second took 7.4 s, two of two; at the usual pace the slow ones took 3.3 s. */
@@ -60,6 +65,12 @@ interface StopCase {
   stopAfterMs?: number;
   /** The next bot cannot open the conversation: its server is not up, its folder is gone. */
   isHistoryClosed?: boolean;
+  /** The bot before could not send these any more: told first. */
+  kept?: readonly string[];
+  /** Said this long after the start; `isGoingOn`: more of the text before it, which is still being written. */
+  saidLater?: readonly { text: string; afterMs: number; isGoingOn?: boolean }[];
+  /** Which of the messages asked of Telegram fail on the network, counted from 1, each attempt by itself. */
+  failingRequests?: readonly number[];
   /** Written by the agent this long after the stop began. */
   lateText?: { text: string; afterMs: number };
   /** The topic leaves the conversation, before the stop or this long after it began; what the agent says from then on, if anything. */
@@ -73,13 +84,14 @@ async function flushPromises(): Promise<void> {
 }
 
 /** Stop a bot that has just begun to send `texts`: what the topic shows when the next bot has told the rest, and when the stop ended. */
-async function stopInTheMiddle({ backend, chat, confirmMs, isSlowInBurst, texts, stopAfterMs = 0, isHistoryClosed, lateText, leaves }: StopCase): Promise<{ shownByTheStop: string[]; shown: string[]; stopMs: number; left: string[] }> {
+async function stopInTheMiddle({ backend, chat, confirmMs, isSlowInBurst, texts, stopAfterMs = 0, isHistoryClosed, lateText, leaves, kept = [], saidLater = [], failingRequests = [] }: StopCase): Promise<{ shownBeforeTheStop: string[]; shownByTheStop: string[]; shown: string[]; stopMs: number; left: string[] }> {
   __setGlobalPacerForTest(new GlobalSendPacer(globalSendIntervalMs));
   const key = makeTelegramKey(-1001111111111, nextThreadId += 1);
   const inTopic: string[] = [];
   const longBeganAtMs: number[] = [];
-  let saved: SavedShownAnswer = { mark: null, unsentTexts: [] };
+  let saved: SavedShownAnswer = { mark: null, unsentTexts: [...kept] };
   let isProcessOver = false;
+  let isStopping = false;
   /** The conversation on record for the topic, which the next bot opens; `null`: none whose history tells anything. */
   let conversationId = backend === 'OpenCode' ? 'ses_1' : null;
   let left: string[] = [];
@@ -91,12 +103,17 @@ async function stopInTheMiddle({ backend, chat, confirmMs, isSlowInBurst, texts,
   });
   /** Prompts (no text) and answers, numbered through all conversations. */
   const history: { sessionId: string; text: string }[] = [];
-  const cursor: OutputMessageCursor = { lastMessageId: null, lastMessageText: null };
+  const msgState: OutputMessageCursor & { needsNewMessage: boolean } = { lastMessageId: null, lastMessageText: null, needsNewMessage: true };
+  /** A terminal's lines are never a draft. */
+  let isOnTerminal = false;
+  let requestCount = 0;
 
-  const sendChunk = async (chunk: string): Promise<ThreadSendOutcome> => {
+  const requestMessage = async (chunk: string): Promise<ThreadSendOutcome> => {
     try {
       const messageId = await enqueueSend(key, async () => {
         if (isProcessOver) return 0;
+        requestCount += 1;
+        if (failingRequests.includes(requestCount)) throw new Error('the network is down');
         inTopic.push(chunk);
         const usualMs = confirmMs[Math.min(inTopic.length, confirmMs.length) - 1];
         const waitMs = isSlowInBurst && chunk.length >= longLength ? getSlowInBurstMs(longBeganAtMs) ?? usualMs : usualMs;
@@ -108,8 +125,21 @@ async function stopInTheMiddle({ backend, chat, confirmMs, isSlowInBurst, texts,
     } catch (error) {
       // Only once the process is over: the clock runs on to leave nothing behind.
       if (checkIsSendOutcomeUnknownError(error)) return { kind: 'unknown' };
-      assert.ok(checkIsSendNotStartedError(error), `not a failure of Telegram: ${error}`);
-      return { kind: 'failed', isRetryable: true, isCancelled: true };
+      return { kind: 'failed', isRetryable: true, ...(checkIsSendNotStartedError(error) ? { isCancelled: true } : {}) };
+    }
+  };
+  /** As the bot does: what fails is tried once more as plain text. */
+  const sendChunk = async (chunk: string): Promise<ThreadSendOutcome> => {
+    const outcome = await requestMessage(chunk);
+    return outcome.kind === 'failed' && !outcome.isCancelled ? requestMessage(chunk) : outcome;
+  };
+  const editLastMessage = async (messageId: number, chunk: string): Promise<ThreadEditOutcome> => {
+    const answerLength = chunk.length - inTopic[messageId - 1].length;
+    try {
+      await enqueueSend(key, async () => { if (!isProcessOver) inTopic[messageId - 1] = chunk; }, undefined, { answerLength });
+      return 'edited';
+    } catch {
+      return 'failed';
     }
   };
   const noteLanded = (landed: ReturnType<typeof countLandedText>): void => shownAnswers.noteLanded(key, landed, null);
@@ -118,46 +148,84 @@ async function stopInTheMiddle({ backend, chat, confirmMs, isSlowInBurst, texts,
     history.push({ sessionId: conversationId, text });
     return { sessionId: conversationId, messageId: 'msg_1', partId: history.length.toString(), length: text.length };
   };
-  const noteQueued = (text: string): void => {
-    const position = addToHistory(text);
-    shownAnswers.closeMessage(key);
-    shownAnswers.noteQueued(key, text, position);
-  };
 
   const backlog = createGroupOutputBacklog();
+  const sendBacklog = (): void => drainGroupOutput(backlog, getNewestPendingSeq(backlog), drainDeps);
+  const sendBacklogLater = (): void => {
+    backlog.debounceTimer = setTimeout(() => {
+      backlog.debounceTimer = null;
+      sendBacklog();
+    }, debounceMs);
+  };
   const drainDeps: GroupOutputDrainDeps = {
-    sendSegment: async ({ output }) => {
+    sendSegment: async ({ output, isContinuation, startsNewMessage }) => {
       if (shownAnswers.checkIsCutOff(key)) return { unsentRemainder: null };
-      return sendOutputChunks([output], false, cursor, { editLastMessage: async () => 'failed', sendChunk, onLanded: noteLanded, newText: output });
+      const plan = getOutputFlushPlan({ ...msgState, output, isContinuation, needsNewMessage: startsNewMessage });
+      return sendOutputChunks(plan.chunks, plan.shouldEditFirstChunk, msgState, { editLastMessage, sendChunk, onLanded: noteLanded, newText: plan.newText });
     },
     // The bot arms no retry in a stop.
-    onStalled: () => {},
+    onStalled: () => { if (!isStopping) sendBacklogLater(); },
     onDropped: (_segment, unsentRemainder, reason) => shownAnswers.noteDropped(key, unsentRemainder, reason === 'refused'),
-    onAllSettled: () => shownAnswers.noteAllSettled(key),
+    onAllSettled: () => { if (!transport.checkIsStreaming(key)) shownAnswers.noteAllSettled(key); },
     onSendError: (error) => assert.fail(error),
   };
-  const sendPrivately = async (text: string): Promise<void> => {
-    const outcome = await sendChunk(text);
-    if (outcome.kind === 'sent') noteLanded(countLandedText(text));
+  const transport = createOutputTransport('both', {
+    queueOutput: (_key, output, isContinuation, isFinal, isComplete, startsNewParagraph) => {
+      addPendingOutput(backlog, msgState, { output, isContinuation, startsNewParagraph });
+      if (backlog.debounceTimer) clearTimeout(backlog.debounceTimer);
+      backlog.debounceTimer = null;
+      if (isFinal || isComplete) {
+        sendBacklog();
+        return;
+      }
+      if (backlog.pendingSegments.length > 1) drainGroupOutput(backlog, getNewestPendingSeq(backlog) - 1, drainDeps);
+      sendBacklogLater();
+    },
+    queueWholeOutput: (_key, output) => {
+      addWholeOutput(backlog, output);
+      void landGroupOutput(backlog, drainDeps);
+    },
+    finalizeGroupOutput: () => landGroupOutput(backlog, drainDeps),
+    getThreadMessageState: () => msgState,
+    checkSupportsDraft: () => !isOnTerminal,
+    checkOutputsDeltas: () => backend === 'Claude',
+    checkIsGeneral: () => false,
+    checkIsDmKey: () => chat === 'private',
+    callSendMessageDraft: async () => undefined,
+    splitMessage,
+    renderAgentHtml: (text) => text,
+    maxMessageLength: MAX_MESSAGE_LEN,
+  });
+  const shownTransport = withShownAnswers(transport, { shownAnswers, checkOutputsDeltas: () => backend === 'Claude', checkIsMessageOpen: () => true });
+  const markNeedsNewMessage = (): void => {
+    msgState.needsNewMessage = true;
+    shownAnswers.closeMessage(key);
   };
-  /** In a group each text waits in the backlog; in a private chat each finished draft waits in the send queue. */
   const sendText = (text: string): void => {
-    noteQueued(text);
-    if (chat === 'private') {
-      void sendPrivately(text);
-      return;
-    }
-    addPendingOutput(backlog, { needsNewMessage: true }, { output: text, isContinuation: false, startsNewParagraph: false });
-    drainGroupOutput(backlog, getNewestPendingSeq(backlog), drainDeps);
+    markNeedsNewMessage();
+    shownTransport.deliverOutput(key, text, { position: addToHistory(text), isFinal: true });
+  };
+  const sayLater = (text: string, isGoingOn = false): void => {
+    if (!isGoingOn) markNeedsNewMessage();
+    shownTransport.deliverOutput(key, text, { position: addToHistory(text), isContinuation: isGoingOn });
   };
   const leaveConversation = ({ by, nextText }: { by: WayOut; nextText?: string }): void => {
     if (by === 'new') shownAnswers.release(key);
+    isOnTerminal = by === 'otherBackend';
     if (backend === 'OpenCode') conversationId = by === 'new' || by === 'fork' ? 'ses_2' : null;
     if (nextText === undefined) return;
     const prompt = addToHistory('');
     if (prompt) noteConversationFollowed({ getPosition: () => shownAnswers.getMark(key)?.position ?? null, passOver: shownAnswers.notePassedOver, release: shownAnswers.release }, key, prompt.sessionId, `prompt ${prompt.partId}`);
     sendText(nextText);
   };
+  shownAnswers.tellUnsentTexts(key, (unsentTexts) => {
+    for (const text of unsentTexts) {
+      markNeedsNewMessage();
+      shownTransport.deliverOutput(key, text, { isComplete: true });
+      markNeedsNewMessage();
+    }
+  });
+  for (const { text, afterMs, isGoingOn } of saidLater) setTimeout(() => sayLater(text, isGoingOn), afterMs);
   for (const text of texts) sendText(text);
   if (leaves && leaves.afterMs === undefined) leaveConversation(leaves);
   for (let passedMs = 0; passedMs < stopAfterMs; passedMs += tickMs) {
@@ -165,6 +233,7 @@ async function stopInTheMiddle({ backend, chat, confirmMs, isSlowInBurst, texts,
     mock.timers.tick(tickMs);
   }
 
+  const shownBeforeTheStop = [...inTopic];
   const startedAtMs = Date.now();
   let stopMs = 0;
   if (leaves?.afterMs !== undefined) setTimeout(() => leaveConversation(leaves), leaves.afterMs);
@@ -177,8 +246,10 @@ async function stopInTheMiddle({ backend, chat, confirmMs, isSlowInBurst, texts,
       const deadlineMs = Date.now() + outputStepMs;
       const flushWork = (async () => {
         enterShutdownDrain();
+        isStopping = true;
         shownAnswers.noteGoingAway();
-        if (chat === 'group') await startFinalGroupOutputAttempt(backlog, drainDeps);
+        const landings = transport.getInFlightThreadKeys().map((inFlightKey) => transport.finalizeInFlight(inFlightKey));
+        await Promise.allSettled([...landings, startFinalGroupOutputAttempt(backlog, drainDeps)]);
         await drainPendingSends(Math.max(deadlineMs - Date.now(), 0));
       })();
       await Promise.race([flushWork, new Promise((resolve) => setTimeout(resolve, outputStepMs))]);
@@ -203,7 +274,7 @@ async function stopInTheMiddle({ backend, chat, confirmMs, isSlowInBurst, texts,
   // Leave nothing behind for the next case: the send queues are the process's.
   mock.timers.tick(60_000);
   for (let turn = 0; turn < texts.length; turn += 1) await flushPromises();
-  return { shownByTheStop, shown: [...shownByTheStop, ...toldByTheNextBot], stopMs, left };
+  return { shownBeforeTheStop, shownByTheStop, shown: [...shownByTheStop, ...toldByTheNextBot], stopMs, left };
 }
 
 /**
@@ -216,6 +287,23 @@ function readHistoryAsTheNextBot(history: readonly { sessionId: string; text: st
   const rest = position.partId === null ? '' : history[reached - 1].text.slice(position.length);
   const missed = history.slice(reached).filter(({ sessionId, text }) => sessionId === conversationId && text !== '').map(({ text }) => text);
   return [rest, ...(missed.length > missedTextsMax ? [] : missed)].filter((text) => text !== '');
+}
+
+/** Numbered words in lines, so that a text of many messages can be followed word by word. */
+function createLongText(name: string, wordCount: number): string {
+  return Array.from({ length: wordCount }, (_word, index) => `${name}${index + 1}${index % 12 === 11 ? '\n' : ' '}`).join('').trim();
+}
+
+/** What was shown, as runs of such words: `['K 1-900', 'N 1-20']`. */
+function readWordRuns(shown: readonly string[]): string[] {
+  const runs: { name: string; first: number; last: number }[] = [];
+  for (const [, name, digits] of shown.join(' ').matchAll(/([A-Z])(\d+)/g)) {
+    const number = Number(digits);
+    const run = runs.at(-1);
+    if (run && run.name === name && run.last === number - 1) run.last = number;
+    else runs.push({ name, first: number, last: number });
+  }
+  return runs.map(({ name, first, last }) => `${name} ${first}-${last}`);
 }
 
 const pieces = Array.from({ length: 8 }, (_piece, index) => `Piece ${index + 1} of the answer.`);
@@ -306,6 +394,66 @@ describe('a stop while Telegram confirms messages late', () => {
     }
   }
 
+  for (const chat of ['group', 'private'] as const) {
+    for (const backend of ['Claude', 'OpenCode'] as const) {
+      const kept = [createLongText('K', 1900)];
+      const saidLater = [{ text: createLongText('N', 560), afterMs: 200 }, { text: createLongText('P', 3), afterMs: 400 }];
+      const allOfIt = ['K 1-1900', 'N 1-560', 'P 1-3'];
+
+      it(`${backend}, ${chat} chat: what the bot before left takes three messages and the agent writes on; all of it is shown in order, also when the bot is stopped again`, async () => {
+        for (const stopAfterMs of [300, 1000, 2500, 4500, 60_000]) {
+          const { shown } = await stopInTheMiddle({ backend, chat, confirmMs: [400], texts: [], kept, saidLater, stopAfterMs });
+          assert.deepEqual(readWordRuns(shown), allOfIt, `stopped ${stopAfterMs} ms after the start`);
+        }
+      });
+
+      it(`${backend}, ${chat} chat: the network fails with a message twice; it is sent later, in its place, and stays saved until then`, async () => {
+        for (const failingRequests of [[1, 2], [2, 3], [3, 4], [2, 3, 4, 5], [5, 6]]) {
+          for (const stopAfterMs of [2100, 4100, 60_000]) {
+            const { shownBeforeTheStop, shown } = await stopInTheMiddle({ backend, chat, confirmMs: [400], texts: [], kept, saidLater, failingRequests, stopAfterMs });
+            const when = `requests ${failingRequests.join()} fail, stopped after ${stopAfterMs} ms`;
+            assert.deepEqual(readWordRuns(shown), allOfIt, when);
+            if (stopAfterMs === 60_000) assert.deepEqual(readWordRuns(shownBeforeTheStop), allOfIt, `without the stop: ${when}`);
+          }
+        }
+      });
+    }
+
+    it(`${chat} chat: the topic moves to a terminal while a long answer waits; its lines come behind the answer, and none of it is lost`, async () => {
+      for (const stopAfterMs of [1000, 2500, 4500, 60_000]) {
+        const { shown } = await stopInTheMiddle({ backend: 'Claude', chat, confirmMs: [400], texts: [], kept: [createLongText('K', 1900)], leaves: { by: 'otherBackend', nextText: createLongText('T', 3) }, stopAfterMs });
+        assert.deepEqual(readWordRuns(shown), ['K 1-1900', 'T 1-3'], `stopped after ${stopAfterMs} ms`);
+      }
+    });
+
+    it(`${chat} chat: a piece longer than three messages comes at once and the agent writes on; it is shown in order`, async () => {
+      const [piece, rest] = createLongText('W', 2700).split(/(?<=W2600\s)/);
+      for (const stopAfterMs of [100, 2500, 4500, 60_000]) {
+        const { shown } = await stopInTheMiddle({ backend: 'Claude', chat, confirmMs: [400], texts: [], saidLater: [{ text: piece, afterMs: 0 }, { text: rest, afterMs: 50, isGoingOn: true }], stopAfterMs });
+        assert.deepEqual(readWordRuns(shown), ['W 1-2700'], `stopped after ${stopAfterMs} ms`);
+      }
+    });
+
+    it(`${chat} chat: an answer of seven messages comes at once; its end stays behind the messages before it, with and without a stop`, async () => {
+      for (const backend of ['Claude', 'OpenCode'] as const) {
+        for (const stopAfterMs of [700, 2500, 6500, 60_000]) {
+          const { shown } = await stopInTheMiddle({ backend, chat, confirmMs: [180], texts: [], saidLater: [{ text: createLongText('W', 4700), afterMs: 0 }], stopAfterMs });
+          assert.deepEqual(readWordRuns(shown), ['W 1-4700'], `${backend}, stopped after ${stopAfterMs} ms`);
+        }
+      }
+    });
+
+    it(`${chat} chat: a long answer is still being written when the bot is stopped; all of it is shown, once and in order`, async () => {
+      const words = createLongText('W', 2400).split(/(?<=\s)/);
+      const saidLater = Array.from({ length: 80 }, (_part, index) => ({ text: words.slice(index * 30, (index + 1) * 30).join(''), afterMs: index * 100, isGoingOn: index > 0 }));
+      for (let stopAfterMs = 1000; stopAfterMs <= 13_000; stopAfterMs += 750) {
+        const said = saidLater.filter(({ afterMs }) => afterMs < stopAfterMs);
+        const { shown } = await stopInTheMiddle({ backend: 'Claude', chat, confirmMs: [400], isSlowInBurst: true, texts: [], saidLater: said, stopAfterMs });
+        assert.deepEqual(readWordRuns(shown), [`W 1-${said.length * 30}`], `stopped after ${stopAfterMs} ms`);
+      }
+    });
+  }
+
   it('the stop says once per topic that something is left to the next bot, and nothing when all of it was sent', async () => {
     for (const chat of ['group', 'private'] as const) {
       const cut = await stopInTheMiddle({ backend: 'OpenCode', chat, confirmMs: [3000], texts: ['First.', 'Second.', 'Third.'] });
@@ -326,11 +474,18 @@ describe('a stop while Telegram confirms messages late', () => {
 });
 
 describe('the bot\'s half', () => {
-  it('the messages of an answer, and the edits that grow one, are sent as such on both ways out', () => {
+  it('a private chat has the same line: a whole text joins it at once, and a live draft before the final attempt at a stop', () => {
+    assert.match(getFunctionBody('queueWholeOutput'), /addWholeOutput\(q, output\);\n\s*void landGroupOutput\(q, getGroupOutputDrainDeps\(key, q\)\);/);
+    assert.match(getFunctionBody('clearThreadQueues'), /void getOutboundFor\(key\)\.finalize\(key\);[^]*startFinalGroupOutputAttempt\(/);
+    assert.match(getFunctionBody('finalizePendingOutputOnShutdown'), /noteGoingAway\(\);[^]*outbound\.finalize\(key\)[^]*startFinalGroupOutputAttempt\(/);
+    assert.match(getFunctionBody('getGroupOutputDrainDeps'), /onAllSettled: \(\) => \{ if \(!getOutputTransport\(\)\.checkIsStreaming\(key\)\) shownAnswers\.noteAllSettled\(key\); \}/);
+    assert.match(getFunctionBody('tellUnsentTexts'), /for \(const text of texts\) \{\n\s*markNeedsNewMessage\(key\);[^]*isComplete: true[^]*markNeedsNewMessage\(key\);/);
+  });
+
+  it('the messages of an answer, and the edits that grow one, are sent as such', () => {
     const groupSend = getFunctionBody('sendOutputImmediate');
     assert.match(groupSend, /editThreadMessageWithOutcome\([^\n]*\{ answerLength: chunk\.length - \(msgState\.lastMessageText\?\.length \?\? 0\) \}\)/);
     assert.match(groupSend, /replyChunkDetailed\([^\n]*\{ answerLength: chunk\.length \}\)/);
-    assert.match(getFunctionBody('sendAgentChunks'), /replyChunkDetailed\([^\n]*\{ answerLength: chunk\.length \}\);\n[^]*if \(outcome\.isCancelled\) return;[^]*noteDropped/);
     assert.equal(getFunctionBody('replyChunkDetailed').match(/replyToThreadDetailed\([^\n]*answerLength[^\n]*\)/g)?.length, 2, 'the plain attempt too');
   });
 

@@ -12,15 +12,15 @@
  *    noop), and a `both` group key routes there without double-finalizing the draft.
  *  - dm.deliverOutput → feedDraft for a streaming meta on a draft-capable thread
  *    (both OpenCode and the delta-emitting Claude scrape adapter, which now
- *    synthesises the continuation flag), → finalizeDraft+sendAgentChunks for
+ *    synthesises the continuation flag), → finalizeDraft+queueWholeOutput for
  *    `{isComplete:true}`, → queueOutput when the supports-draft gate is false.
  */
 
 import { mock, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { createOutputTransport, type OutputTransportDeps } from '../connectors/telegram/output/createOutputTransport';
-import { DRAFT_MIN_INTERVAL_MS } from '../utils/draftPacer';
 import type { SessionKey } from '../sessionKey';
+import { DRAFT_MIN_INTERVAL_MS } from '../utils/draftPacer';
 import { getFunctionBody } from './botSource';
 import { getTelegramChatId, makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
@@ -29,7 +29,7 @@ const MAX = 4096;
 
 interface RecordedCalls {
   queueOutput: Array<{ output: string; isContinuation: boolean; isFinal: boolean; isComplete: boolean }>;
-  sendAgentChunks: string[][];
+  queueWholeOutput: string[];
   feedDraft: Array<{ output: string; isContinuation: boolean; isFinal: boolean }>;
   finalizeDraft: number;
   /** Keys passed to the group-path `finalizeGroupOutput` (S2 delegation). */
@@ -49,7 +49,7 @@ function createStubDeps(
 ): { deps: OutputTransportDeps; calls: RecordedCalls } {
   const calls: RecordedCalls = {
     queueOutput: [],
-    sendAgentChunks: [],
+    queueWholeOutput: [],
     feedDraft: [],
     finalizeDraft: 0,
     finalizeGroupOutput: [],
@@ -58,8 +58,8 @@ function createStubDeps(
     queueOutput(_key, output, isContinuation, isFinal, isComplete) {
       calls.queueOutput.push({ output, isContinuation, isFinal, isComplete });
     },
-    async sendAgentChunks(_key, chunks) {
-      calls.sendAgentChunks.push(chunks);
+    queueWholeOutput(_key, output) {
+      calls.queueWholeOutput.push(output);
     },
     getThreadMessageState() {
       return { needsNewMessage: false };
@@ -140,7 +140,7 @@ test('group: finalizeInFlight delegates to finalizeGroupOutput (S2 reconcile, no
   assert.deepEqual(calls.finalizeGroupOutput, [KEY], 'group finalize must drive finalizeGroupOutput');
   // The transport itself never sends — the drain (and any redelivery) is the
   // delegate's job; the stub records the call without sending.
-  assert.equal(calls.sendAgentChunks.length, 0, 'the transport itself does not send (delegate does)');
+  assert.equal(calls.queueWholeOutput.length, 0, 'the transport itself does not send (delegate does)');
   assert.equal(calls.queueOutput.length, 0);
 });
 
@@ -166,7 +166,7 @@ test('dm: a streaming meta on a draft-capable thread routes to the draft path, n
   assert.equal(draftSendAttempted, true, 'streaming DM output must drive the draft channel');
 });
 
-test('dm: a complete one-shot finalizes then sends as a permanent message (not a draft)', async () => {
+test('dm: a complete one-shot is sent as a permanent message (not a draft)', () => {
   const { deps, calls } = createStubDeps(true);
   let draftSendAttempted = false;
   deps.callSendMessageDraft = async () => {
@@ -175,10 +175,8 @@ test('dm: a complete one-shot finalizes then sends as a permanent message (not a
   };
   const transport = createOutputTransport('dm', deps);
   transport.deliverOutput(KEY, 'resume context block', { isComplete: true });
-  // deliverOutput fires the finalize+send chain fire-and-forget; let it settle.
-  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(calls.queueOutput.length, 0, 'a complete one-shot is not the queueOutput baseline');
-  assert.deepEqual(calls.sendAgentChunks, [['resume context block']]);
+  assert.deepEqual(calls.queueWholeOutput, ['resume context block']);
   assert.equal(draftSendAttempted, false, 'a complete one-shot must NOT animate as a draft');
 });
 
@@ -220,7 +218,7 @@ test('dm: a streaming meta on a NON-draft-capable thread (gate off) routes to qu
   const { deps, calls } = createStubDeps(false);
   const transport = createOutputTransport('dm', deps);
   transport.deliverOutput(KEY, 'gate-off output', { isContinuation: true });
-  assert.equal(calls.sendAgentChunks.length, 0, 'the gate-off path is the plain queueOutput baseline');
+  assert.equal(calls.queueWholeOutput.length, 0, 'the gate-off path is the plain queueOutput baseline');
   assert.equal(calls.queueOutput.length, 1);
   assert.deepEqual(calls.queueOutput[0], {
     output: 'gate-off output',
@@ -307,53 +305,65 @@ test('both: finalizeInFlight on a group key delegates to finalizeGroupOutput; di
   // a noop. The dispatcher must not double-finalize: a DM key would finalize its
   // draft instead (covered by the DM tests), a group key only the group drain.
   assert.deepEqual(calls.finalizeGroupOutput, [GROUP_KEY], 'group-key finalize drives the group drain');
-  assert.equal(calls.sendAgentChunks.length, 0, 'no draft finalize for a group key');
+  assert.equal(calls.queueWholeOutput.length, 0, 'no draft finalize for a group key');
   assert.doesNotThrow(() => transport.disposeThread(GROUP_KEY));
   assert.doesNotThrow(() => transport.disposeThread(DM_KEY));
 });
 
-test('both: finalizeInFlight on a DM key finalizes the draft, NOT the group drain (no double-finalize)', async () => {
+test('both: finalizeInFlight on a DM key queues the draft as a message and resolves once the topic\'s backlog has landed', async () => {
   const { deps, calls } = createStubDeps(/* supportsDraft */ true, /* outputsDeltas */ true, isDmKeyByChatId);
   deps.callSendMessageDraft = async () => undefined;
   const transport = createOutputTransport('both', deps);
   // Open a DM draft turn, then finalize it.
   transport.deliverOutput(DM_KEY, 'dm answer', { isContinuation: false });
-  await transport.finalizeInFlight(DM_KEY);
+  let isLanded = false;
+  let land = (): void => {};
+  deps.finalizeGroupOutput = (key) => {
+    assert.deepEqual(calls.queueWholeOutput, ['dm answer'], 'the draft is in the backlog before that is landed');
+    calls.finalizeGroupOutput.push(key);
+    return new Promise((resolve) => { land = resolve; });
+  };
+  const finalizing = transport.finalizeInFlight(DM_KEY).then(() => { isLanded = true; });
   await new Promise((resolve) => setImmediate(resolve));
-  // The DM leg finalized its draft to a permanent message; the group drain was
-  // never invoked for a DM key (the dispatcher routes per key — no double-finalize).
-  assert.equal(calls.finalizeGroupOutput.length, 0, 'a DM key must NOT trigger the group drain');
-  assert.deepEqual(calls.sendAgentChunks, [['dm answer']], 'the DM draft finalized to a permanent message');
+  assert.deepEqual(calls.finalizeGroupOutput, [DM_KEY]);
+  assert.equal(isLanded, false, 'a question or a status waits for it');
+  land();
+  await finalizing;
 });
 
 test('private chat: a new-message mark set while an earlier text is still being sent holds until the next text, which then starts a message of its own', async () => {
   const { deps, calls } = createStubDeps(/* supportsDraft */ true, /* outputsDeltas */ true, isDmKeyByChatId);
   const messageState = { needsNewMessage: false };
   deps.getThreadMessageState = () => messageState;
-  let finishFirstSend = (): void => {};
-  const firstSend = new Promise<void>((resolve) => { finishFirstSend = resolve; });
-  deps.sendAgentChunks = async (_key, chunks) => {
-    calls.sendAgentChunks.push(chunks);
-    if (calls.sendAgentChunks.length === 1) await firstSend;
-  };
   const transport = createOutputTransport('both', deps);
   transport.deliverOutput(DM_KEY, 'text before the tool');
   messageState.needsNewMessage = true; // the tool call
   transport.deliverOutput(DM_KEY, 'end of the turn');
-  assert.deepEqual(calls.sendAgentChunks, [['text before the tool']], 'the first text is on its way');
+  assert.deepEqual(calls.queueWholeOutput, ['text before the tool'], 'the first text is on its way');
   messageState.needsNewMessage = true; // the turn ended
-  finishFirstSend();
-  await new Promise((resolve) => setImmediate(resolve));
   transport.deliverOutput(DM_KEY, 'the next turn');
   await transport.finalizeInFlight(DM_KEY);
-  assert.deepEqual(calls.sendAgentChunks, [['text before the tool'], ['end of the turn'], ['the next turn']]);
+  assert.deepEqual(calls.queueWholeOutput, ['text before the tool', 'end of the turn', 'the next turn']);
   assert.equal(messageState.needsNewMessage, false, 'the text that started the message took the mark');
 });
 
 test('private chat: the bot\'s own send never clears the mark — only the text that starts a new message takes it', () => {
-  // `sendAgentChunks` is the bot's half of the case above, and `bot.ts` cannot be imported by a test: its source is read.
-  assert.match(getFunctionBody('sendAgentChunks'), /msgState\.lastMessageId = /, 'the send loop');
-  assert.doesNotMatch(getFunctionBody('sendAgentChunks'), /needsNewMessage/);
+  // The bot's half of the case above; `bot.ts` cannot be imported by a test: its source is read.
+  assert.match(getFunctionBody('queueWholeOutput'), /addWholeOutput\(q, output\)/);
+  assert.doesNotMatch(getFunctionBody('queueWholeOutput'), /needsNewMessage|getThreadMessageState/);
+  assert.doesNotMatch(getFunctionBody('sendOutputImmediate'), /needsNewMessage = /);
+});
+
+test('private chat: lines of an agent without a draft go behind the text the draft still holds', () => {
+  let isDraftSupported = true;
+  const { deps, calls } = createStubDeps(true, /* outputsDeltas */ true, isDmKeyByChatId);
+  deps.checkSupportsDraft = () => isDraftSupported;
+  deps.queueOutput = (_key, output) => { calls.queueWholeOutput.push(output); };
+  const transport = createOutputTransport('both', deps);
+  transport.deliverOutput(DM_KEY, 'the end of the answer');
+  isDraftSupported = false; // the topic moved to a terminal
+  transport.deliverOutput(DM_KEY, '$ ls');
+  assert.deepEqual(calls.queueWholeOutput, ['the end of the answer', '$ ls']);
 });
 
 test('private chat: a draft that stands still arms no more timers', () => {

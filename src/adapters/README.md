@@ -824,8 +824,8 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   in that step, 1 s at the end of the stop, so a message Telegram confirms within about 6 s is not told again (TGC-148). All that still waits then is
   saved as text in the same file, whatever could tell it, and shown by the next bot before anything else, in messages of its own: also when the conversation cannot be opened, the topic has left it (another
   backend, `/quit`, `/new`, a pick in `/sessions`, a fork) or its folder; only a deleted topic leaves nothing. A text stays in the file until it lands (a bot killed just then may show one piece twice).
-  A killed bot leaves there what no history tells: Claude's text, from the moment the log is read on behind it, and text of a conversation the topic has left (`noteConversationChanged`, `release`); in a private chat a piece Telegram refuses while the bot runs is given up, as any text there, and leaves the file too. The file names
-  the version noted last as run when it was written: after a run of an older one, which knew nothing of it, it is not gone by. The boot's resume (`isBotRestart`; the first one that succeeds, when the boot's own fails) opens the event
+  A killed bot leaves there what no history tells: Claude's text, from the moment the log is read on behind it, and text of a conversation the topic has left (`noteConversationChanged`, `release`). The file names
+  the version noted last as run when it was written: after a run of an older one, which knew nothing of it, its places are not gone by, and only the texts, which that one never told, are shown. The boot's resume (`isBotRestart`; the first one that succeeds, when the boot's own fails) opens the event
   stream, reads the history once while the conversation's events wait, and tells what lies behind the place (`openCodeShownText.ts`): the
   rest of a cut text goes on in its message (`textShownBefore`; where none can be gone on in, a new one with the code block opened again).
   The log says once per topic what is left: `[shutdown] <topic>: <n> chars of an answer were not sent and are left to the next bot`.

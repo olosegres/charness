@@ -1,5 +1,5 @@
 /**
- * @description A Telegram topic's group-mode output: ONE ordered backlog of the agent's unsent text, one loop that sends it
+ * @description A Telegram topic's output, in a group and in a private chat: ONE ordered backlog of the agent's unsent text, one loop that sends it
  * from the head, and the waits of the posts that must come after it. `bot.ts` owns the queue state and injects the send; this
  * module owns the order. What it keeps, whatever overlaps (two landings, a 429, a stop, a send that hangs):
  *

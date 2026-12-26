@@ -397,18 +397,17 @@ describe('a text of no history (Claude\'s) that was cut in a code block, shown b
     assert.deepEqual(readShownLines(shownMessages), ['Look:', 'code: lines 0-249', 'After it.']);
   });
 
-  // A private chat gets the kept texts as one: `tellUnsentTexts` of the bot joins them like this.
-  it('in a private chat the text after it is not taken for code either', () => {
+  it('the text after it is not taken for code either', () => {
     const kept = keepUnsent([block, nextText], firstMessage);
     assert.equal(kept.length, 2);
-    const shownMessages = [firstMessage, ...splitMessage(kept.join('\n\n'))];
+    const shownMessages = [firstMessage, ...kept.flatMap((text) => splitMessage(text))];
     assert.deepEqual(readShownLines(shownMessages), ['Look:', 'code: lines 0-249', 'After it.', 'Another answer:', 'code: runNext();']);
   });
 
   it('nor when the agent never came to the end of the block', () => {
     const kept = keepUnsent(['Sent.', 'Look:\n```js\nrunFirst();', nextText], 'Sent.');
     assert.equal(kept.length, 2);
-    assert.deepEqual(readShownLines([kept.join('\n\n')]), ['Look:', 'code: runFirst();', 'Another answer:', 'code: runNext();']);
+    assert.deepEqual(readShownLines(kept), ['Look:', 'code: runFirst();', 'Another answer:', 'code: runNext();']);
   });
 });
 
@@ -419,9 +418,8 @@ describe('the file of a topic', () => {
   const read = (seen = versions): SavedShownAnswer => loadShownAnswer(key, seen);
   const write = (saved: SavedShownAnswer, by = versions): void => saveShownAnswer(key, saved, by);
 
-  it('is not gone by, now or later, when a bot of an older version ran after it was written: that one knew nothing of it', () => {
-    const nothing: SavedShownAnswer = { mark: null, unsentTexts: [] };
-    const saved: SavedShownAnswer = { mark: { position: getPosition(5), message: null }, unsentTexts: ['left'] };
+  it('its places are not gone by, now or later, when a bot of an older version ran after it was written: that one knew nothing of it. The texts it did not tell are', () => {
+    const saved: SavedShownAnswer = { mark: { position: getPosition(5), message: null }, unsentTexts: ['left'], logTail: { sessionId: 'ses_1', offsetBytes: 42 } };
     write(saved);
     for (const [why, seen] of Object.entries({
       'the same version ran last': versions,
@@ -430,8 +428,9 @@ describe('the file of a topic', () => {
       'back at an older version that knows the file, for the second start': { running: '4.16.0', lastRun: '4.16.0' },
       'not known what ran last': { running: '4.17.0', lastRun: undefined },
     })) assert.deepEqual(read(seen), saved, why);
-    assert.deepEqual(read({ running: '4.17.0', lastRun: '4.16.0' }), nothing);
-    assert.deepEqual(read(), nothing);
+    const onlyTexts: SavedShownAnswer = { mark: null, unsentTexts: ['left'] };
+    assert.deepEqual(read({ running: '4.17.0', lastRun: '4.16.0' }), onlyTexts);
+    assert.deepEqual(read(), onlyTexts);
   });
 
   it('is gone by at the second start of an update that was not noted yet: the first one, cut short, wrote it', () => {
@@ -442,12 +441,13 @@ describe('the file of a topic', () => {
     write(left, update);
     assert.deepEqual(read(update), left);
     write(left, { running: '4.18.0', lastRun: '4.18.0' });
-    assert.deepEqual(read(update).unsentTexts, [], 'once noted, an older version that ran since is seen');
+    assert.deepEqual(read(update), { ...left, mark: null }, 'once noted, an older version that ran since is seen');
   });
 
   it('is read back as written, for the owner only, and is gone once the topic has nothing to go on by', () => {
     const nothing: SavedShownAnswer = { mark: null, unsentTexts: [] };
     const saved: SavedShownAnswer = { mark: { position: { ...getPosition(5), partId: null }, message: { id: 7, text: 'Words' } }, unsentTexts: ['left'] };
+    write(nothing);
     assert.deepEqual(read(), nothing);
     write(saved);
     assert.deepEqual(read(), saved);
@@ -495,7 +495,6 @@ describe('the bot\'s half', () => {
   it('a bot that goes away says so before the last sends, and a topic cut off gets nothing more, on either way out', () => {
     assert.match(getFunctionBody('finalizePendingOutputOnShutdown'), /shownAnswers\.noteGoingAway\(\);[^]*startFinalGroupOutputAttempt/);
     assert.match(getFunctionBody('getGroupOutputDrainDeps'), /if \(shownAnswers\.checkIsCutOff\(key\)\) return \{ unsentRemainder: null \};/);
-    assert.match(getFunctionBody('sendAgentChunks'), /if \(shownAnswers\.checkIsCutOff\(key\)\) return;/);
   });
 
   it('what the bot before could not send is shown before its agents are taken up, also to a topic that left its folder since', () => {
@@ -506,12 +505,6 @@ describe('the bot\'s half', () => {
     assert.match(getFunctionBody('reattachExistingSessions'), /openCodeTopicsToReopen\.add\(keyToString\(key\)\);\n\s*try \{[^]*resumeSession\([^\n]*isBotRestart: true \}\);\n\s*openCodeTopicsToReopen\.delete\(keyToString\(key\)\);/);
     assert.match(getFunctionBody('resumeSleepingSession'), /resumeSession\([^\n]*isBotRestart: openCodeTopicsToReopen\.has\(kStr\) \}\);\n\s*await persistSessionStart\(key, adapter\);/);
     assert.match(getFunctionBody('persistSessionStart'), /openCodeTopicsToReopen\.delete\(keyToString\(key\)\);/, 'also a start, and a pick in /sessions');
-  });
-
-  it('in a private chat a message Telegram gave no answer for counts as shown, as in a group', () => {
-    const body = getFunctionBody('sendAgentChunks');
-    assert.match(body, /if \(outcome\.kind === 'failed'\) \{[^}]*shownAnswers\.noteDropped\(key, chunk, false\);\s*continue;\s*\}[^]*noteAgentTextLanded\(key, countLandedText\(chunk\)\);/);
-    assert.doesNotMatch(body, /replyChunkWithFallback/);
   });
 
   it('what ran before this bot is read before this one is noted', () => {

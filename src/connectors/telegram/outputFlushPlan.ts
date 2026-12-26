@@ -203,6 +203,14 @@ export function addPendingOutput(
   mark.needsNewMessage = false;
 }
 
+/**
+ * @description Queue a text that is whole (a private chat's finished draft, a one-shot): a segment of its own, sent as messages of its own.
+ * It leaves the new-message mark alone: set while the text was being written, the mark is for the text after it.
+ */
+export function addWholeOutput(buffer: PendingOutputBuffer, output: string): void {
+  buffer.pendingSegments.push({ output, isContinuation: false, startsNewMessage: false });
+}
+
 /** @description Whether anything waits to be sent. */
 export function checkHasPendingOutput(buffer: PendingOutputBuffer): boolean {
   return buffer.pendingSegments.length > 0;

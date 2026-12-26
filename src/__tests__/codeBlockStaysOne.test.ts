@@ -16,8 +16,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { ClaudeJsonStreamAdapter, streamOutputBatchMs, type StreamSession } from '../adapters/claudeJsonStreamAdapter';
 import { MAX_MESSAGE_LEN, splitMessage } from '../connectors/telegram/messageSplit';
-import { glueBacklogFrames } from '../connectors/telegram/outputBacklogGlue';
-import { addPendingOutput, checkHasPendingOutput, getOutputFlushPlan } from '../connectors/telegram/outputFlushPlan';
+import { addPendingOutput, addWholeOutput, checkHasPendingOutput, getOutputFlushPlan } from '../connectors/telegram/outputFlushPlan';
 import { createOutputTransport } from '../connectors/telegram/output/createOutputTransport';
 import { withShownAnswers } from '../connectors/telegram/output/withShownAnswers';
 import { renderAgentHtml } from '../connectors/telegram/renderAgentHtml';
@@ -28,7 +27,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { FINALIZE_IDLE_MS } from '../utils/draftFinalize';
 import { createGroupOutputBacklog, landGroupOutput, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
 import { createStdoutTailState, getJsonStreamSessionPaths, resolveAdoptedTail } from '../utils/jsonStreamHost';
-import { countLandedText, createShownAnswers, type SavedShownAnswer } from '../utils/shownAnswers';
+import { createShownAnswers, type SavedShownAnswer } from '../utils/shownAnswers';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { botSource, getFunctionBody } from './botSource';
 import { createCodeLines, readShownLines, readShownWords } from './shownCodeBlocks';
@@ -99,7 +98,6 @@ describe('a code block of an answer stays one block', () => {
       topic.messages.set(id, text);
       return id;
     };
-    const measure = (text: string): number => renderAgentHtml(text).length;
     /** While set, Telegram takes the message and the bot gives up waiting for its answer once this resolves. */
     let unansweredSend: Promise<void> | null = null;
     const drainDeps: GroupOutputDrainDeps = {
@@ -126,12 +124,9 @@ describe('a code block of an answer stays one block', () => {
     };
     const transport = createOutputTransport('both', {
       queueOutput: (_key, output, isContinuation, _isFinal, _isComplete, startsNewParagraph) => addPendingOutput(backlog, msgState, { output, isContinuation, startsNewParagraph }),
-      sendAgentChunks: async (_key, chunks) => {
-        for (const chunk of glueBacklogFrames(chunks, MAX_MESSAGE_LEN, measure)) {
-          if (!isAlive) return;
-          postMessage(chunk);
-          ledger.noteLanded(key, countLandedText(chunk), null);
-        }
+      queueWholeOutput: (_key, output) => {
+        addWholeOutput(backlog, output);
+        void landGroupOutput(backlog, drainDeps);
       },
       getThreadMessageState: () => msgState,
       checkSupportsDraft: () => true,
@@ -142,7 +137,7 @@ describe('a code block of an answer stays one block', () => {
       splitMessage,
       renderAgentHtml,
       maxMessageLength: MAX_MESSAGE_LEN,
-      finalizeGroupOutput: async () => undefined,
+      finalizeGroupOutput: () => landGroupOutput(backlog, drainDeps),
     });
     const shownTransport = withShownAnswers(transport, {
       shownAnswers: ledger,
@@ -157,7 +152,7 @@ describe('a code block of an answer stays one block', () => {
       shownTransport.deliverOutput(key, text, meta);
     });
     ledger.tellUnsentTexts(key, (texts) => {
-      for (const text of isPrivateChat ? [texts.join('\n\n')] : texts) {
+      for (const text of texts) {
         markNeedsNewMessage();
         shownTransport.deliverOutput(key, text, { isComplete: true });
         markNeedsNewMessage();
@@ -170,7 +165,7 @@ describe('a code block of an answer stays one block', () => {
         adapter['drainStdoutTail'](session);
         mock.timers.tick(batchWindowWithMarginMs);
       },
-      send: () => (isPrivateChat ? transport.finalizeInFlight(key) : landGroupOutput(backlog, drainDeps)),
+      send: () => transport.finalizeInFlight(key),
       /** Send what waits; Telegram's answer does not come, and `meanwhile` happens before the bot gives up. */
       sendUnanswered: async (meanwhile: () => void) => {
         let giveUp = (): void => {};

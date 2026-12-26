@@ -15,14 +15,6 @@ import { getGroupDeltaContinuation } from '../outputFlushPlan';
 export type OutputTransportDeps = DmOutputTransportDeps & {
   /** True iff the key belongs to the DM surface (its chat is the owner's). */
   checkIsDmKey(key: SessionKey): boolean;
-  /**
-   * Group-path finalize: drain the thread's coalesced-but-unsent output buffer
-   * to a permanent message so the agent's final answer is never discarded on
-   * teardown (S2). Owned by `bot.ts` (it touches the output-queue state +
-   * `sendOutputImmediate`); the group transport just delegates `finalizeInFlight`
-   * to it. Idempotent — a fully-delivered turn is a no-op.
-   */
-  finalizeGroupOutput(key: SessionKey): Promise<void>;
 };
 
 /**

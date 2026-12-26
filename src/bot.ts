@@ -312,8 +312,8 @@ import { renderAgentEmphasisHtml, renderAgentFrame, renderAgentHtml, type AgentF
 import { getOpenFenceLine, splitMessage, MAX_MESSAGE_LEN } from './connectors/telegram/messageSplit';
 import { buildFoldedMessage } from './connectors/telegram/foldedMessage';
 import { unpinMessagesReportingRetryable } from './connectors/telegram/unpinMessages';
-import { addPendingOutput, checkHasPendingOutput, getNewestPendingSeq, getOutputFlushPlan } from './connectors/telegram/outputFlushPlan';
-import { countLandedText, createShownAnswers, type LandedText } from './utils/shownAnswers';
+import { addPendingOutput, addWholeOutput, checkHasPendingOutput, getNewestPendingSeq, getOutputFlushPlan } from './connectors/telegram/outputFlushPlan';
+import { createShownAnswers, type LandedText } from './utils/shownAnswers';
 import { listShownAnswerTopics, loadShownAnswer, saveShownAnswer, type BotVersions } from './utils/shownAnswerMarks';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
 import { checkIsTelegramFailureRetryable, getFailedSendOutcome, getSendFailureReason } from './connectors/telegram/telegramFailureRetry';
@@ -2274,8 +2274,7 @@ async function settleSavedLogTails(keys: readonly SessionKey[]): Promise<void> {
 /** @description What the bot before this one still had to send to the topic when it went away: shown first, before the agent is heard again. */
 function tellUnsentTexts(key: SessionKey): void {
   shownAnswers.tellUnsentTexts(key, (texts) => {
-    // A private chat sends each text by itself, and the second would not wait for the last message of a long first one.
-    for (const text of checkIsDmKey(key) ? [texts.join('\n\n')] : texts) {
+    for (const text of texts) {
       markNeedsNewMessage(key);
       void getOutboundFor(key).deliver(key, { text }, { isComplete: true });
       // What parts it from the agent's next words (a tool it called) was told to the bot before, and only to it.
@@ -4098,13 +4097,12 @@ function clearThreadQueues(key: SessionKey): void {
   // A text held by the `Answered via MCP.` filter joins the final attempt below (or is hidden).
   answeredPhraseFilter.settle(key);
   // A teardown never discards the agent's last words (S2). This is the convergence point for `/quit` release, session
-  // `closed`/`stopped`, `/unbind`, and topic-delete — all route through here. The group backlog (also the one of a DM topic
-  // on an adapter without a draft) gives everything queued so far ONE final attempt, in order after the send under way; a
-  // 429 then drops what it keeps, logged, and nothing is retried after the stop. The DM transport turns its live draft into
-  // a permanent message. Fire-and-forget.
+  // `closed`/`stopped`, `/unbind`, and topic-delete — all route through here. The DM transport first queues its live draft;
+  // then the topic's backlog gives everything queued so far ONE final attempt, in order after the send under way; a
+  // 429 then drops what it keeps, logged, and nothing is retried after the stop. Fire-and-forget.
+  void getOutboundFor(key).finalize(key);
   const queue = outputQueues.get(k);
   if (queue) void startFinalGroupOutputAttempt(queue, getGroupOutputDrainDeps(key, queue));
-  void getOutboundFor(key).finalize(key);
   clearStatusCoalescer(statusCoalescers.get(k));
   // A new session starts with empty context — forget the last-sent outputs so
   // the identical-output backstop can't suppress a legitimate repeat across a
@@ -5649,6 +5647,13 @@ function queueOutput(
   }, timing);
 }
 
+/** @description Queue a text that is whole (a private chat's finished draft, a one-shot) as messages of its own, and send all that waits up to it. */
+function queueWholeOutput(key: SessionKey, output: string): void {
+  const q = getOutputQueueState(key);
+  addWholeOutput(q, output);
+  void landGroupOutput(q, getGroupOutputDrainDeps(key, q));
+}
+
 /** @description Send everything the topic's backlog holds — the debounce flush and its retry. */
 function flushGroupOutput(key: SessionKey, q: OutputQueueState): void {
   drainGroupOutput(q, getNewestPendingSeq(q), getGroupOutputDrainDeps(key, q));
@@ -5682,7 +5687,8 @@ function getGroupOutputDrainDeps(key: SessionKey, q: OutputQueueState): GroupOut
       // Text that took the new-message mark and is dropped leaves the mark with the thread again.
       if (segment.startsNewMessage && !isLeftToNextBot) markNeedsNewMessage(key);
     },
-    onAllSettled: () => shownAnswers.noteAllSettled(key),
+    // A private chat's draft holds text that is told to `shownAnswers` and not queued yet.
+    onAllSettled: () => { if (!getOutputTransport().checkIsStreaming(key)) shownAnswers.noteAllSettled(key); },
     onSendError: (error) => console.error(`[send] ${keyToString(key)} output send failed; it is not sent again:`, error.message),
   };
 }
@@ -5706,7 +5712,7 @@ function armOutputRetry(key: SessionKey, q: OutputQueueState): void {
 }
 
 /**
- * @description Group-path `finalizeInFlight`: land everything the topic's backlog holds — and the send under way — before the
+ * @description The backlog's half of `finalizeInFlight`: land everything the topic's backlog holds — and the send under way — before the
  * caller posts what must come after it: a tool call's status frame, a question, an answer of `answer_request`, the messages of
  * `send_messages_to_user`, the files of `send_file_to_user` (`landStreamedOutputOfThread`). Those go straight to the topic and would otherwise overtake the
  * text the agent streamed before them, which still waits out the debounce. Resolves once that text has settled
@@ -5836,13 +5842,10 @@ async function replyChunkDetailed(
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-//  Shared output send primitives + the DM draft channel's `sendMessageDraft` call
+//  The DM draft channel's `sendMessageDraft` call
 //
-//  The DM live-draft MANAGER moved to `output/dmOutputTransport.ts` (the
-//  OutputTransport seam). `callSendMessageDraft` and `sendAgentChunks` stay here
-//  because they are SHARED: `sendAgentChunks` lands permanent messages for the
-//  group path / the `isComplete` one-shot too, and the draft channel's untyped
-//  `callApi` view is injected into the DM transport. Both are passed in via the
+//  The DM live-draft MANAGER is `output/dmOutputTransport.ts` (the
+//  OutputTransport seam); the untyped `callApi` view is injected into it via the
 //  factory deps at boot.
 // ═══════════════════════════════════════════════════════════════════════════════
 
@@ -5862,36 +5865,6 @@ type SendMessageDraftCall = (
 const callSendMessageDraft = bot.telegram.callApi.bind(
   bot.telegram,
 ) as unknown as SendMessageDraftCall;
-
-/**
- * @description Send each already-split chunk as a permanent message, tracking the
- * last one as the thread's `lastMessageId`/`lastMessageText` so a later
- * continuation can append onto it. The shared send loop behind the DM finalize /
- * overflow-spill / one-shot paths. It leaves `needsNewMessage` alone: these chunks
- * are EARLIER text, and a mark set while they were on their way is for the next one
- * (opening its draft clears it).
- */
-async function sendAgentChunks(key: SessionKey, chunks: string[]): Promise<void> {
-  const msgState = getThreadMessageState(key);
-  // S2b: collapse a ≥3-message backlog into the fewest \n\n-joined messages so a
-  // burst (DM finalize / overflow-spill) lands in one send, not a trickle.
-  const toSend = glueBacklogFrames(chunks, MAX_MESSAGE_LEN, (chunk) => renderAgentHtml(chunk).length);
-  for (const chunk of toSend) {
-    if (shownAnswers.checkIsCutOff(key)) return;
-    const outcome = await replyChunkDetailed(key, renderAgentHtml(chunk), chunk, { answerLength: chunk.length });
-    if (outcome.kind === 'failed') {
-      // Not begun, late in a stop, and nothing behind it will be: all of it stays with `shownAnswers` for the next bot. It is not noted as
-      // dropped: the message ahead of it may be landing just now, and is still to count as shown.
-      if (outcome.isCancelled) return;
-      shownAnswers.noteDropped(key, chunk, false);
-      continue;
-    }
-    // One Telegram gave no answer for may be in the topic: it counts as shown, as in a group (`sendOutputChunks`).
-    msgState.lastMessageId = outcome.kind === 'sent' ? outcome.messageId : null;
-    msgState.lastMessageText = outcome.kind === 'sent' ? chunk : null;
-    noteAgentTextLanded(key, countLandedText(chunk));
-  }
-}
 
 async function deleteStatusMessage(key: SessionKey): Promise<void> {
   const s = getThreadMessageState(key);
@@ -6003,10 +5976,10 @@ const shutdownOutputFlushMaxMs = shutdownDrainMaxMs + 1000;
  * already-emitted answer chunks died in the send pipeline with the
  * process and were never re-sent). Two buffers drain, in order:
  *
- *  [A] per-thread COALESCE state — the group backlogs (enumerated here from
- *      {@link outputQueues}; each gets its final attempt, as at a stop) and the
- *      DM transport's active drafts (enumerated via `listUnfinalizedKeys`), each
- *      finalized to a permanent message;
+ *  [A] per-thread COALESCE state — the DM transport's active drafts (enumerated via
+ *      `listUnfinalizedKeys`), each finalized into its topic's backlog, and the
+ *      backlogs (enumerated here from {@link outputQueues}), each given its final
+ *      attempt, as at a stop;
  *  [B] the per-thread send FIFOs already parked on the global pacer — drained
  *      by `drainPendingSends` after `enterShutdownDrain()` flips the pacer to
  *      immediate release (at 1 send/2s a 5-message backlog alone outlives any
@@ -6037,11 +6010,16 @@ async function finalizePendingOutputOnShutdown(): Promise<void> {
     enterShutdownDrain();
     // What cannot be sent now is told by the next bot, with everything behind it.
     shownAnswers.noteGoingAway();
-    // [A] every group backlog with text queued or being sent — the group topics', and the DM topics' on an adapter without
-    // a draft (they coalesce there too) — gets its final attempt; the connectors land their own unfinalized content (the
-    // DM drafts). Deduped by serialised key for the count.
+    // [A] the connectors land their own unfinalized content (the DM drafts join their topics' backlogs), then every backlog with
+    // text queued or being sent gets its final attempt. Deduped by serialised key for the count.
     const flushedKeys = new Set<string>();
     const landings: Promise<void>[] = [];
+    for (const outbound of connectorOutbounds.values()) {
+      for (const key of outbound.listUnfinalizedKeys()) {
+        flushedKeys.add(keyToString(key));
+        landings.push(outbound.finalize(key));
+      }
+    }
     for (const [keyStr, q] of outputQueues) {
       if (!checkHasPendingOutput(q) && !q.isDraining) continue;
       let key: SessionKey;
@@ -6052,12 +6030,6 @@ async function finalizePendingOutputOnShutdown(): Promise<void> {
       }
       flushedKeys.add(keyStr);
       landings.push(startFinalGroupOutputAttempt(q, getGroupOutputDrainDeps(key, q)));
-    }
-    for (const outbound of connectorOutbounds.values()) {
-      for (const key of outbound.listUnfinalizedKeys()) {
-        flushedKeys.add(keyToString(key));
-        landings.push(outbound.finalize(key));
-      }
     }
     flushedCount = flushedKeys.size;
     await Promise.allSettled(landings);
@@ -17527,7 +17499,7 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
   // connector the routing is still selected once at boot by CHAT_MODE (the
   // OutputTransport chat-mode seam): group routes to the unchanged `queueOutput`
   // edit-in-place persist path; DM owns the draft-cursor manager (streaming tail
-  // → draft, complete one-shot → finalize-then-post, Claude baseline →
+  // → draft; what is finished joins the same backlog; an agent without a draft →
   // queueOutput).
   const text = meta?.textShownBefore ? resumeShownText(key, output, meta.textShownBefore) : output;
   void getOutboundFor(key).deliver(key, { text }, meta);
@@ -21827,7 +21799,7 @@ export async function startBot(): Promise<void> {
   // `both` dispatches per key via `checkIsDmKey`.
   const transport = createOutputTransport(getChatMode(), {
     queueOutput,
-    sendAgentChunks,
+    queueWholeOutput,
     getThreadMessageState,
     checkSupportsDraft: checkAdapterSupportsDraftStreaming,
     checkOutputsDeltas: checkAdapterOutputsDeltas,

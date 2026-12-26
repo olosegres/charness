@@ -36,7 +36,7 @@
  *   → a bot of an older version ran in between and showed an answer: this one goes on behind it.
  *
  *   → in the operator's private chat, texts a bot left to the next one, which is killed before it could send them: the bot after it shows
- *     them, the one longer than a message whole before the next.
+ *     them, the one longer than a message whole before the next. And a bot that is telling such a text while the agent answers is stopped.
  *
  *   → stopped while Telegram takes seconds to confirm each message of an answer, in the group and in the private chat: none is told twice
  *     and none is lost (every time a message may take: `stopWithSlowTelegram.test.ts`).
@@ -81,6 +81,7 @@ import { getShownAnswerPath, readKeptTexts } from './e2e/shownAnswerFile';
 import { renderAgentHtml } from '../connectors/telegram/renderAgentHtml';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { keyToString } from '../sessionKey';
+import type { SavedShownAnswer } from '../utils/shownAnswers';
 import { buildJsonStreamTmuxSessionName, getJsonStreamSessionPaths, resolveJsonStreamSessionDir } from '../utils/jsonStreamHost';
 import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
 import { fakeClaudeLogFileNames, getFakeClaudeTranscriptPath, getFakeTurnStepsToken, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
@@ -489,6 +490,31 @@ describe('A prompt forwarded to an adopted session waits for the replay of its d
     const listShownLines = (): string[] => driver.listMessages().flatMap(({ text }) => text.split('\n')).filter((line) => line.includes('PRIVATE'));
     await getCharness().waitFor('all of it shown', agentStartTimeoutMs, () => listShownLines().length > longLines.length).catch(() => {});
     assert.deepEqual(listShownLines(), [...longLines, lastText]);
+    await getCharness().waitFor('nothing kept any more', agentStartTimeoutMs, () => readKeptTexts(savedPath).length === 0);
+  });
+
+  it('in a private chat, a long text left to the next bot, the agent answers while that one tells it, and the bot is stopped again: all of it is shown once, in order', async () => {
+    const driver = new PrivateChatDriver(fakeTelegram, getCharness, operator, agentStartTimeoutMs, privateThreadId);
+    await getCharness().stop();
+    const leftLines = Array.from({ length: 800 }, (_line, index) => `AGAIN line ${index}.`);
+    const savedPath = getShownAnswerPath(getLayout(), makeTelegramKey(operator.id, privateThreadId));
+    const saved: SavedShownAnswer = fs.existsSync(savedPath) ? JSON.parse(fs.readFileSync(savedPath, 'utf8')) : { mark: null, unsentTexts: [] };
+    fs.mkdirSync(path.dirname(savedPath), { recursive: true });
+    fs.writeFileSync(savedPath, JSON.stringify({ ...saved, unsentTexts: [leftLines.join('\n')] }));
+    // Each of its four messages takes a while, so that the agent's answer and the stop come while they are told.
+    for (let message = 0; message < 4; message += 1) fakeTelegram.holdNextResponse('sendMessage', 2_500, ({ text }) => String(text).includes(leftLines[0].replace('0.', '')));
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    const listShownLines = (): string[] => driver.listMessages().flatMap(({ text }) => text.split('\n')).filter((line) => line.includes('AGAIN'));
+    await driver.waitForMessage('the first of the text left', ({ text }) => text.includes(leftLines[0]));
+    const answerLines = Array.from({ length: 100 }, (_line, index) => `AGAIN answer ${index}.`);
+    fakeTelegram.pushPrivateMessage(operator, `go on ${getFakeTurnStepsToken([{ text: answerLines.join('\n') }])}`, privateThreadId);
+    await getCharness().waitFor('the answer read by the bot', agentStartTimeoutMs, () => getCharness().output.includes(`): ${answerLines[0]}`));
+    await getCharness().stop();
+    const shownByTheStop = listShownLines();
+    assert.ok(shownByTheStop.length < leftLines.length, 'the second stop came before all of it was told');
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    await getCharness().waitFor('all of it shown', agentStartTimeoutMs, () => listShownLines().length >= leftLines.length + answerLines.length).catch(() => {});
+    assert.deepEqual(listShownLines(), [...leftLines, ...answerLines]);
     await getCharness().waitFor('nothing kept any more', agentStartTimeoutMs, () => readKeptTexts(savedPath).length === 0);
   });
 

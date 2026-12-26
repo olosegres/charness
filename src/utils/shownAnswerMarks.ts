@@ -26,7 +26,7 @@ export interface BotVersions {
 
 /**
  * A bot of a version older than the file ran after it was written (the person had gone back to one): it knew nothing of the file, and the
- * topic went on without it. A file newer than the bot that reads it is no such case: this one knows it.
+ * topic went on without it, so its places are out of date and only its texts still hold. A file newer than the bot that reads it is no such case: this one knows it.
  */
 function checkIsOutlived(writtenBy: unknown, { running, lastRun }: BotVersions): boolean {
   if (typeof writtenBy !== 'string' || running === null || lastRun === undefined) return false;
@@ -91,11 +91,13 @@ export function loadShownAnswer(key: SessionKey, versions: BotVersions): SavedSh
     if (!fs.existsSync(filePath)) return nothing;
     const saved: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     if (!checkIsRecord(saved)) return nothing;
-    if (checkIsOutlived(saved.version, versions)) {
-      saveShownAnswer(key, nothing, versions);
-      return nothing;
-    }
     const unsentTexts = Array.isArray(saved.unsentTexts) ? saved.unsentTexts.filter((text): text is string => typeof text === 'string') : [];
+    if (checkIsOutlived(saved.version, versions)) {
+      // The older bot went on from a place of its own, but it told none of these.
+      const outlived: SavedShownAnswer = { ...nothing, unsentTexts };
+      saveShownAnswer(key, outlived, versions);
+      return outlived;
+    }
     return { mark: getMark(saved.mark), unsentTexts, ...(checkIsLogTail(saved.logTail) ? { logTail: saved.logTail } : {}) };
   } catch (error) {
     console.error(`[shown] how far ${keyToString(key)} was shown its answer could not be read:`, error instanceof Error ? error.message : error);

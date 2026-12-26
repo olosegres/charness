@@ -617,8 +617,9 @@ export interface OutputTransport {
   deliverOutput(key: SessionKey, output: string, meta?: OutboundHints): void;
   /**
    * Finalize any in-flight content for the thread (DM: the live draft → a
-   * permanent message; group: noop). The STATUS site awaits this so the status
-   * frame lands below content; the two TEARDOWN sites fire-and-forget.
+   * permanent message first) and wait until all that is queued has landed. The
+   * STATUS site awaits this so the status frame lands below content; the two
+   * TEARDOWN sites fire-and-forget.
    */
   finalizeInFlight(key: SessionKey): Promise<void>;
   /**

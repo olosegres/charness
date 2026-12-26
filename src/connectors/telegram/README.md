@@ -120,7 +120,10 @@ longer answer, or with more after it, is posted untouched. Sub-agent chunks and 
   (`outputFlushPlan.ts`). A block still being written is shown as a block (`renderAgentHtml.ts`).
 - **dm** — a live "cursor": ONE accumulating native `sendMessageDraft` holds the whole current reply and is
   FINALIZED to a permanent `sendMessage` on boundaries (idle, 4096 overflow, `isFinal`, a new response, status,
-  teardown). Claude's scrape adapter emits deltas with no continuation meta, so the transport synthesises it
+  teardown). The permanent messages go through the topic's ONE backlog, as in a group (`queueWholeOutput`): a finished draft,
+  what a full one spills, a one-shot (a recap, what the bot before could not send) and the lines of an agent without a draft
+  leave in the order they were written, and one that failed for now is sent again in its place (TGC-148). Only a
+  sub-agent's marked message goes by itself. Claude's scrape adapter emits deltas with no continuation meta, so the transport synthesises it
   (`getDmDraftContinuation`, gated on `outputsDeltas`). The Claude liveness heartbeat stays a no-op while a
   draft is active, or its status frame would chop the draft mid-answer.
 - **both** — a dispatcher routing each per-thread call by `checkIsDmKey(key)` to a once-built DM or group

@@ -65,10 +65,10 @@ interface DraftMessageState {
 
 /**
  * @description Bot primitives the DM draft manager needs, injected as closures so
- * the transport never reaches into the bot's module state directly. `queueOutput`
- * + `sendAgentChunks` stay OWNED by `bot.ts` (shared with the group path / the
- * `isComplete` one-shot); the rest are the bot's send/render/state helpers and
- * the API-error classifiers.
+ * the transport never reaches into the bot's module state directly. `queueOutput`,
+ * `queueWholeOutput` and `finalizeGroupOutput` are the topic's ONE ordered backlog
+ * (`utils/groupOutputBacklog.ts`), owned by `bot.ts` and shared with the group path;
+ * the rest are the bot's render/state helpers and the API-error classifiers.
  */
 export interface DmOutputTransportDeps {
   queueOutput(
@@ -79,7 +79,13 @@ export interface DmOutputTransportDeps {
     isComplete: boolean,
     startsNewParagraph: boolean,
   ): void;
-  sendAgentChunks(key: SessionKey, chunks: string[]): Promise<void>;
+  /** Queue a text that is whole, behind all that waits, and send it now: its messages are its own. */
+  queueWholeOutput(key: SessionKey, output: string): void;
+  /**
+   * Land what the topic's backlog holds, coalesced or on its way, as permanent messages: resolves once it has settled. So the
+   * agent's final answer is never discarded on teardown (S2), and what is posted after it stands below it.
+   */
+  finalizeGroupOutput(key: SessionKey): Promise<void>;
   getThreadMessageState(key: SessionKey): DraftMessageState;
   /** Per-thread draft-streaming gate — true for any backend whose streaming output
    * the DM cursor can accumulate (OpenCode + the Claude scrape adapter). */
@@ -107,6 +113,11 @@ export interface DmOutputTransportDeps {
  * each poll's prose delta with no meta, so the transport synthesises the
  * continuation flag ({@link getDmDraftContinuation}) — the answer accumulates
  * into ONE draft re-rendered as the full snapshot, with the same boundary set.
+ *
+ * Every permanent message goes out through the topic's one ordered backlog, as in a
+ * group, and joins it in the same synchronous step its text leaves the draft: the
+ * messages leave in the order the agent wrote them, what fails for now is sent again
+ * in its place, and `utils/shownAnswers.ts` can count them off (TGC-148).
  */
 export function createDmOutputTransport(deps: DmOutputTransportDeps): OutputTransport {
   const draftStreams = new Map<string, DraftStreamState>();
@@ -317,7 +328,7 @@ export function createDmOutputTransport(deps: DmOutputTransportDeps): OutputTran
       if (!checkShouldFinalizeOnIdle(Date.now(), live.lastFedAtMs, live.active, FINALIZE_IDLE_MS)) {
         return;
       }
-      void finalizeDraft(key);
+      finalizeDraft(key);
     }, FINALIZE_IDLE_MS);
     draft.idleFinalizeTimer.unref?.();
   }
@@ -353,23 +364,17 @@ export function createDmOutputTransport(deps: DmOutputTransportDeps): OutputTran
    * turn. The accumulated text is the live cursor's full body; by construction
    * (overflow boundary) it renders within one Telegram message, but the
    * render-aware splitter is reused defensively so an edge over the cap still
-   * lands every chunk. After the message(s) are sent the draft state is fully
-   * reset (inactive, empty, timers cleared) so the NEXT output opens a fresh
-   * draft → a new message. Best-effort + idempotent: nothing accumulated, or no
-   * draft at all, is a no-op.
+   * lands every chunk. The draft state is fully reset (inactive, empty, timers
+   * cleared) so the NEXT output opens a fresh draft → a new message. Idempotent:
+   * nothing accumulated, or no draft at all, is a no-op.
    */
-  async function finalizeDraft(key: SessionKey): Promise<void> {
+  function finalizeDraft(key: SessionKey): void {
     const draft = draftStreams.get(keyToString(key));
     if (!draft) return;
     const text = draft.accumulatedText;
-    // Reset BEFORE the await so a concurrent feed opens a clean fresh turn rather
-    // than appending onto text we are about to ship as a permanent message.
     resetDraftState(draft);
     if (!text.trim()) return;
-    await deps.sendAgentChunks(
-      key,
-      deps.splitMessage(text, deps.maxMessageLength, measureDraftRenderedLength),
-    );
+    deps.queueWholeOutput(key, text);
   }
 
   /**
@@ -378,7 +383,7 @@ export function createDmOutputTransport(deps: DmOutputTransportDeps): OutputTran
    * remainder still under the cap) into a fresh draft so the live cursor continues
    * below the finalized content. Called by `feedDraft` on the `overflow` boundary.
    */
-  async function spillDraftOverflow(key: SessionKey): Promise<void> {
+  function spillDraftOverflow(key: SessionKey): void {
     const draft = getDraftStreamState(key);
     const chunks = deps.splitMessage(
       draft.accumulatedText,
@@ -392,19 +397,12 @@ export function createDmOutputTransport(deps: DmOutputTransportDeps): OutputTran
       armIdleFinalizeTimer(key, draft);
       return;
     }
-    // Move the cursor to the remainder SYNCHRONOUSLY before shipping the leading
-    // chunk(s): `leadingChunks` is captured in a local and a fresh draft holds only
-    // the remainder, so a concurrently-dispatched continuation appends onto the
-    // remainder draft (never onto text already being shipped). Without this, a feed
-    // arriving during the send below would re-read the un-reset accumulator and
-    // re-spill the same leading chunk (duplicate send) or be wiped (lost text).
-    // Same invariant as feedDraft: no draft-state mutation AFTER the await.
     const leadingChunks = chunks.slice(0, -1);
     // The text goes on inside its code block: behind a fence the cut added, the rest of the block would stand outside of it.
     const remainder = getLastChunkAsWritten(chunks, draft.accumulatedText);
     startDraftTurn(key);
     appendToDraft(key, remainder, /* isContinuation */ true);
-    await deps.sendAgentChunks(key, leadingChunks);
+    for (const chunk of leadingChunks) deps.queueWholeOutput(key, chunk);
   }
 
   /**
@@ -420,16 +418,16 @@ export function createDmOutputTransport(deps: DmOutputTransportDeps): OutputTran
    *    the full chunk(s) to permanent message(s) and continue in a new draft;
    *  - `append` — ordinary streaming tail: grow the draft, pace it, re-arm idle.
    *
-   * Async because a boundary may send a permanent message; the caller calls it
-   * fire-and-forget. Lazily opens a turn if none is active.
+   * Synchronous throughout, sends included (they are queued): no other output event
+   * can come in between and be wiped by a reset. Lazily opens a turn if none is active.
    */
-  async function feedDraft(
+  function feedDraft(
     key: SessionKey,
     output: string,
     isContinuation: boolean,
     isFinal: boolean,
     startsNewParagraph = false,
-  ): Promise<void> {
+  ): void {
     const draft = getDraftStreamState(key);
     const needsNewMessage = deps.getThreadMessageState(key).needsNewMessage;
     // The text the draft WOULD hold after this output: for a continuation into a
@@ -449,13 +447,7 @@ export function createDmOutputTransport(deps: DmOutputTransportDeps): OutputTran
     });
 
     if (action === 'finalizeThenStart') {
-      // SYNCHRONOUS reset→restart, no await between: finalizeDraft snapshots the old
-      // text and resets state synchronously BEFORE its network send (which then ships
-      // fire-and-forget, ordered by the per-thread send FIFO), so opening the new turn
-      // immediately runs in one stack. A concurrently-dispatched output event therefore
-      // cannot interleave at an await and be wiped by this startDraftTurn. Invariant for
-      // this whole family of functions: no draft-state mutation AFTER an await.
-      void finalizeDraft(key);
+      finalizeDraft(key);
       startDraftTurn(key);
       appendToDraft(key, output, /* isContinuation */ false);
       return;
@@ -463,20 +455,21 @@ export function createDmOutputTransport(deps: DmOutputTransportDeps): OutputTran
     if (!draft.active) startDraftTurn(key);
     if (action === 'finalize') {
       appendToDraft(key, output, isContinuation, startsNewParagraph);
-      await finalizeDraft(key);
+      finalizeDraft(key);
       return;
     }
     appendToDraft(key, output, isContinuation, startsNewParagraph);
-    if (action === 'overflow') await spillDraftOverflow(key);
+    if (action === 'overflow') spillDraftOverflow(key);
   }
 
   /**
    * @description Route one DM `output` event to its message path:
    *  • streaming tail (not a one-shot, not a sub-agent) on a draft-capable
    *    adapter → the draft manager is the SOLE output→message path;
-   *  • complete one-shot (`isComplete`) → finalize any live draft first (keeps
-   *    order), then post it straight as a permanent message (no draft animation);
-   *  • otherwise (e.g. Claude DM baseline) → the original `queueOutput` path.
+   *  • complete one-shot (`isComplete`) → post it straight as a permanent message
+   *    (no draft animation);
+   *  • otherwise (an adapter without a draft: a terminal) → the `queueOutput` path.
+   * The last two finalize any live draft first: its text is older.
    */
   function deliverOutput(key: SessionKey, output: string, meta?: OutboundHints): void {
     const isFinal = meta?.isFinal === true;
@@ -494,23 +487,20 @@ export function createDmOutputTransport(deps: DmOutputTransportDeps): OutputTran
       deps.checkOutputsDeltas(key),
     );
     if (checkShouldStreamAsDraft(true, meta) && deps.checkSupportsDraft(key)) {
-      void feedDraft(key, output, isContinuation, isFinal, startsNewParagraph);
-    } else if (isComplete) {
-      void (async () => {
-        await finalizeDraft(key);
-        await deps.sendAgentChunks(
-          key,
-          deps.splitMessage(output, deps.maxMessageLength, measureDraftRenderedLength),
-        );
-      })();
-    } else {
-      deps.queueOutput(key, output, isContinuation, isFinal, isComplete, startsNewParagraph);
+      feedDraft(key, output, isContinuation, isFinal, startsNewParagraph);
+      return;
     }
+    finalizeDraft(key);
+    if (isComplete) deps.queueWholeOutput(key, output);
+    else deps.queueOutput(key, output, isContinuation, isFinal, isComplete, startsNewParagraph);
   }
 
   return {
     deliverOutput,
-    finalizeInFlight: (key) => finalizeDraft(key),
+    finalizeInFlight(key) {
+      finalizeDraft(key);
+      return deps.finalizeGroupOutput(key);
+    },
     disposeThread(key) {
       // `finalizeInFlight` (the teardown convergence point) already finalized any
       // accumulated draft text (synchronously capturing it + clearing the timers);
