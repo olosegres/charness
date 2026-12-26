@@ -347,7 +347,7 @@ export interface StreamSession {
    * instances of the adapter, so a prompt written to one process is never read as taken in by the one that replaced it.
    */
   processGeneration: number;
-  /** True from a user turn sent until its `result` → drives `checkIsBusy`. */
+  /** True from a user turn sent until its `result` → drives `checkIsBusy`. Never set by a sub-agent's frame (`markTurnOutput`). */
   isBusy: boolean;
   /** `Date.now()` of the last consumed stdout byte / turn-start kick. Feeds the
    *  idle watchdog (`utils/jsonStreamBusyWatchdog`): stdout silence with nothing
@@ -1283,8 +1283,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       reader: new ClaudeStreamLineReader(),
       // isBusy starts from the PERSISTED turn-in-flight flag: a turn in a long, silent
       // tool call leaves no frame after the tail offset to rebuild it from. The
-      // replayed/live events then keep it right (deltas/toolUse set it, `result`
-      // clears it) — see `applyAction`.
+      // replayed/live events then keep it right (the agent's own deltas/toolUse set
+      // it, `result` clears it) — see `markTurnOutput`.
       isActive: true, isStopping: false, isSuspending: false, isRespawning: false, replacement: null, processGeneration: this.createProcessGeneration(), isBusy: isTurnInFlight, unconsumedInputs: [],
       // The outstanding tools come from the record too: they veto the busy-idle watchdog, which would
       // otherwise clear the restored turn after its silence window and let the stale-tool stop kill it.
@@ -2234,25 +2234,19 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
         this.markSubagentActive(session, action);
         return;
       case 'textDelta':
-        // Mid-turn activity marks the session busy: `sendInput` normally set it,
-        // but an ADOPTED session (bot restart mid-turn) reconstructs the busy
-        // state purely from the replayed/live events; `turnEnd` clears it.
-        session.isBusy = true;
-        session.hasAgentOutputInTurn = true;
+        this.markTurnOutput(session, action);
         if (action.isSubagent) this.handleSubagentText(session, action.text);
         else this.appendAnswerDelta(session, action.text);
         return;
       case 'thinkingDelta':
-        session.isBusy = true;
-        session.hasAgentOutputInTurn = true;
+        this.markTurnOutput(session, action);
         if (action.isSubagent) return; // child reasoning never rendered (parity)
         // Still on its way when the person interrupted the turn: its reasoning was ended then, and must not open a second one.
         if (session.swallowNextAbortError) return;
         this.appendThinkingDelta(session, action.text);
         return;
       case 'toolUse':
-        session.isBusy = true;
-        session.hasAgentOutputInTurn = true;
+        this.markTurnOutput(session, action);
         this.handleToolUse(session, action);
         return;
       case 'toolResult':
@@ -2301,6 +2295,18 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
         session.isBusy = true;
         return;
     }
+  }
+
+  /**
+   * The agent streamed something of its own (text, reasoning, a tool call): its turn runs, so the session is busy. `sendInput` normally
+   * said so already, but an ADOPTED session (bot restart mid-turn) rebuilds the busy state from the replayed / live events; `turnEnd`
+   * clears it. A sub-agent's frame says nothing about the turn: one in the background works on after the `result`, and nothing would
+   * clear a mark set there until the next turn ends. While a turn waits for its sub-agent, the `Agent` call before it has marked it.
+   */
+  private markTurnOutput(session: StreamSession, action: { isSubagent: boolean }): void {
+    if (action.isSubagent) return;
+    session.isBusy = true;
+    session.hasAgentOutputInTurn = true;
   }
 
   private handleInit(session: StreamSession, action: Extract<ClaudeStreamAction, { kind: 'init' }>): void {

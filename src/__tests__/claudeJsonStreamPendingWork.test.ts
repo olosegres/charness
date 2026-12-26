@@ -13,6 +13,8 @@
  * - the turn's start (`init`, `session_state_changed running`, a `CronCreate` job firing) marks the session busy;
  * - pending work holds the process only for a bounded time after the last turn (the hold), never forever;
  * - a session-only `CronCreate` job is pending work until it is cancelled or (one-shot) fires;
+ * - a sub-agent in the background works on after the turn's end: its steps are pending work, never a turn of the agent's
+ *   (the frame order read off a real run's log, 2.1.358: `result`, then the sub-agent's `assistant` / `user` frames);
  * - all of it rides the persisted tail record, so an adopt restores it;
  * - `refreshWorkingState` reads what the process wrote since the last poll, so a stop decides on current state.
  *
@@ -28,6 +30,7 @@ import * as path from 'path';
 import { ClaudeJsonStreamAdapter, type StreamSession } from '../adapters/claudeJsonStreamAdapter';
 import { getJsonStreamSessionPaths, resolveAdoptedTail } from '../utils/jsonStreamHost';
 import { notificationTurnGraceMs } from '../utils/jsonStreamPendingWork';
+import { createIdleMidTurnAnswerWatch } from '../utils/midTurnAnswerWatch';
 import { type JsonStreamTailOffset } from '../types';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -51,6 +54,22 @@ const backgroundFinishedLines =
   toLine({ type: 'system', subtype: 'task_updated', task_id: backgroundTaskId, patch: { status: 'completed' } })
   + toLine({ type: 'system', subtype: 'task_notification', task_id: backgroundTaskId, status: 'completed', output_file: '/tmp/claude-1000/-home-user-project/tasks/b4qu6cqpx.output', summary: 'Background command "Watch the test run" completed (exit code 0)' })
   + toLine({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+const subagentToolUseId = 'toolu_agent';
+const subagentTask = { taskId: 'a7fe12', description: 'Read the logs' };
+/** The turn hands work to a sub-agent and, when that one is in the background, ends while it works. */
+const subagentCalledLine = toLine({ type: 'assistant', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'tool_use', id: subagentToolUseId, name: 'Agent', input: { description: subagentTask.description } }] } });
+const createSubagentStartedLines = (isBackgrounded: boolean): string =>
+  (isBackgrounded ? toLine({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: subagentTask.taskId, task_type: 'local_agent', description: subagentTask.description }] }) : '')
+  + toLine({ type: 'system', subtype: 'task_started', task_id: subagentTask.taskId, tool_use_id: subagentToolUseId, is_backgrounded: isBackgrounded, task_type: 'local_agent', description: subagentTask.description });
+/** Each kind of a sub-agent's own step: a tool call and its result, its text and its reasoning as they stream. */
+const subagentStepLines: Record<string, string> = {
+  'a tool call and its result':
+    toLine({ type: 'assistant', parent_tool_use_id: subagentToolUseId, message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_read', name: 'Read', input: {} }] } })
+    + toLine({ type: 'user', parent_tool_use_id: subagentToolUseId, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_read', content: 'a line of the log' }] } }),
+  'a streamed text': toLine({ type: 'stream_event', parent_tool_use_id: subagentToolUseId, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Two lines are left' } } }),
+  'its reasoning': toLine({ type: 'stream_event', parent_tool_use_id: subagentToolUseId, event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'The second line matters' } } }),
+  'a whole text': toLine({ type: 'assistant', parent_tool_use_id: subagentToolUseId, message: { role: 'assistant', content: [{ type: 'text', text: 'Two lines are left' }] } }),
+};
 const sessionRunningLine = toLine({ type: 'system', subtype: 'session_state_changed', state: 'running' });
 const initLine = toLine({ type: 'system', subtype: 'init', session_id: 'sess-pending', claude_code_version: '2.1.310' });
 
@@ -270,6 +289,36 @@ describe('json-stream pending work — the agent\'s own background tasks and sch
     assert.deepEqual(adapter.getPendingWork(key), { backgroundTasks: [{ taskId: backgroundTaskId, description: backgroundTaskDescription }], scheduledJobCount: 0, hasUnreadTaskResult: false, wasTurnInFlight: true });
     session.isActive = false;
     assert.equal(adapter.getPendingWork(key), null, 'no live process, nothing to read');
+  });
+
+  for (const [step, stepLines] of Object.entries(subagentStepLines)) {
+    it(`a background sub-agent's step after the turn's end (${step}) is no turn: a stop loses the sub-agent only`, () => {
+      const { adapter, append } = createAdapterWithSession();
+      append(initLine + subagentCalledLine + createSubagentStartedLines(true) + resultLine);
+      assert.equal(adapter.checkIsBusy(key), false, 'the turn ended');
+      append(stepLines);
+      assert.equal(adapter.checkIsBusy(key), false, 'the step opens no turn');
+      assert.equal(adapter.checkIsWorking(key), true, 'the sub-agent still holds the process');
+      assert.deepEqual(adapter.getPendingWork(key), { backgroundTasks: [subagentTask], scheduledJobCount: 0, hasUnreadTaskResult: false, wasTurnInFlight: false });
+    });
+  }
+
+  it('a running turn that waits for its own sub-agent is still one a stop cuts off', () => {
+    const { adapter, append } = createAdapterWithSession();
+    append(initLine + subagentCalledLine + createSubagentStartedLines(false) + Object.values(subagentStepLines).join(''));
+    assert.equal(adapter.checkIsBusy(key), true);
+    assert.equal(adapter.getPendingWork(key)?.wasTurnInFlight, true);
+  });
+
+  it('a background sub-agent\'s step at the start of a turn does not make the person\'s message one sent into the middle of it', () => {
+    const { session, append } = createAdapterWithSession();
+    append(initLine + subagentCalledLine + createSubagentStartedLines(true) + resultLine);
+    const prompt = 'And the third line?';
+    session.unconsumedInputs = [{ text: prompt, since: Date.now(), hasUnmatchedEcho: false, isMidTurnAnswerWatched: true }];
+    append(initLine + subagentStepLines['a streamed text']);
+    append(toLine({ type: 'user', message: { role: 'user', content: prompt }, parent_tool_use_id: null, isReplay: true }));
+    assert.deepEqual(session.unconsumedInputs, [], 'the message was taken in');
+    assert.deepEqual(session.midTurnAnswerWatch, createIdleMidTurnAnswerWatch(), 'it opened the turn: no reminder to answer it is armed');
   });
 
   it('the ScheduleWakeup (/loop) wakeup is pending work until it fires; a loop firing never takes a cron job off', () => {

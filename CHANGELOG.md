@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**The notice about lost background work names only what was really lost.** When you picked another model, effort or account while a sub-agent of Claude was still working in the background, the topic also named «the turn it was in the middle of» as lost, though Claude had finished its answer, and Claude was told the same. A sub-agent's steps counted as a running turn. For the same reason the topic could go on showing that Claude is typing after its answer, and `/compact` could be refused as busy.
+
 **The bot answers `/status`, `/timezone` and `/limits` again when it was started with an empty `TZ`.** A line `TZ=` in an env file, or a misspelled zone there, left the bot without a time zone it could name: these commands, the accounts and `/schedule` ended in an error, and the clock ran on UTC. Now an empty or unknown `TZ` counts as not set: the bot uses the machine's own zone and says in its log that it passed the value over. With such a `TZ` on a machine that is not on UTC, your schedules follow the machine's clock from now on; `/timezone` sets another zone.
 
 **`/claude` or `/opencode` alone on a conversation that was kept now says that it is back.** When the agent slept, or the topic had moved to the other agent meanwhile, the command brought the old conversation back but the topic said nothing, and only the pinned status changed, so it looked as if the command did not work. Now the bot answers as after an ordinary start: the agent, the folder, the model and effort, and that your conversation goes on. The start buttons do the same.

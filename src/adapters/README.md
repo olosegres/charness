@@ -98,7 +98,10 @@ Newline-delimited JSON, one object per line, parsed in
   or at an interrupt, which stops it with the turn (measured on 2.1.358).
   One in the background (`is_backgrounded:true`; its `task_id` came on the
   `background_tasks_changed` list right before) works on after the `result`, so it
-  keeps the line until its notification or until it is off that list. A re-spawn
+  keeps the line until its notification or until it is off that list. Its frames
+  after the `result` never mark the conversation busy (`markTurnOutput`): no turn
+  runs, the process is kept by the task list, and a stop loses the sub-agent alone,
+  not «the turn it was in the middle of». A re-spawn
   (`/model`, `/effort`, an account move) ends them all with no event to the bot, so
   `replaceSessionProcess` takes them off the line itself, and ends the turn's
   thinking and tool lines the same way.

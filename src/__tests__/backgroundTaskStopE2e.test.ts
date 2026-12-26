@@ -27,8 +27,8 @@
  *     is resumed with the note
  *   → a usage limit moves the topic to a second account while BG-8's task runs: the switch notice says the background
  *     work stopped, no separate line or resume, and the continue prompt of the new process carries the note
- *   → `/effort` re-spawns the process while BG-9's task runs: one line, and the conversation is resumed in the new
- *     process with the note — no "session ended"
+ *   → `/effort` re-spawns the process while BG-9's sub-agent goes on working after the turn: one line, and the conversation
+ *     is resumed in the new process with the note — no "session ended"; line and note name the sub-agent and no turn (none ran)
  *   → `/claude_mode` moves the topic to another Claude backend while BG-10's task runs: the switch reply says the
  *     background work stopped, no separate line, and the next message (BG-11) carries the note
  *   → `/claude_mode` while only BG-12's turn runs and BG-13 waits to be taken in (no task, no job): the reply says
@@ -49,6 +49,7 @@ import * as path from 'path';
 import { FakeTelegram } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import {
+  fakeBackgroundSubagentToken,
   fakeClaudeBackgroundGapMsFileName,
   fakeClaudeBackgroundReleaseFileName,
   fakeClaudeLogFileNames,
@@ -164,6 +165,8 @@ function listHeldNotices(): string[] {
 
 /** The first line of the note the agent gets about lost work (`utils/lostWork.ts`). */
 const lostWorkNoteStart = '[charness] This conversation\'s agent process ended while its own work was still pending';
+/** What the note says of a turn the bot cut off. */
+const cutOffTurnNotePart = 'the turn you were in the middle of, which was cut off';
 /** The end of the topic line when the bot resumed the agent at once, and when the next message will. */
 const resumedLineEnd = 'I resumed it and asked it to check that work again.';
 const heldLineEnd = 'Your next message resumes it and tells it what was lost.';
@@ -205,8 +208,9 @@ async function sendAndAwaitTurnEnd(label: string, text: string): Promise<void> {
  * tail record lists it (the turn-end count cannot tell this turn from a queued one before it: the answer arrives over
  * the answer tool, ahead of the bot's read of the earlier turn's end). Returns the process's pid.
  */
-async function startBackgroundTask(label: string): Promise<number> {
-  fakeTelegram.pushOperatorMessage(topicThreadId, `${label} [fake:background-notify] start a watcher`);
+async function startBackgroundTask(label: string, options: { isSubagent?: boolean } = {}): Promise<number> {
+  const taskKind = options.isSubagent === true ? ` ${fakeBackgroundSubagentToken}` : '';
+  fakeTelegram.pushOperatorMessage(topicThreadId, `${label} [fake:background-notify]${taskKind} start a watcher`);
   await topic.waitForMessage(`the answer to ${label}`, (message) => message.text.includes(`Fake final answer for ${label}`));
   const description = getFakeBackgroundTaskDescription(label);
   await getCharness().waitFor(`the bot to see ${label}'s task`, replyTimeoutMs, () =>
@@ -445,8 +449,8 @@ describe('The agent\'s own background work is never cut off by an automatic stop
     assert.ok(!getCharness().output.includes(`[lost-work] ${topicKey}: the process ended (restarted)`), 'no separate note or line for the re-spawn');
   });
 
-  it('`/effort` re-spawns the process while a task runs: one line, the conversation resumed with the note in the new process, no "session ended"', async () => {
-    const pid = await startBackgroundTask('BG-9');
+  it('`/effort` re-spawns the process while a background sub-agent works on after the turn: one line, the conversation resumed with the note in the new process, no "session ended", no turn named', async () => {
+    const pid = await startBackgroundTask('BG-9', { isSubagent: true });
     const notesBefore = listLostWorkNotes().length;
     const launchesBefore = getSessionLaunches(getLayout()).length;
     const messagesBefore = topic.listMessages().length;
@@ -455,6 +459,7 @@ describe('The agent\'s own background work is never cut off by an automatic stop
     await topic.waitForMessage('the line about the task the re-spawn took', (message) => listLostWorkLines('BG-9').includes(message.text));
     const [line] = listLostWorkLines('BG-9');
     assert.ok(line.includes('was restarted for the model, effort or account change') && line.endsWith(resumedLineEnd), line);
+    assert.ok(!line.includes(enDict['lostWork.work.turn']), `the turn was over, only the sub-agent was lost: ${line}`);
     const respawned = getSessionLaunches(getLayout()).slice(launchesBefore);
     assert.equal(respawned.length, 1, 're-spawned once');
     assert.deepEqual(getFlagValues(respawned[0].argv, '--effort'), ['high'], 'with the picked level');
@@ -463,6 +468,7 @@ describe('The agent\'s own background work is never cut off by an automatic stop
     assert.equal(notes.length, 1, 'told once');
     assert.equal(notes[0].pid, respawned[0].pid, 'by the new process');
     assert.ok(notes[0].text.includes(`«${getFakeBackgroundTaskDescription('BG-9')}»`) && notes[0].text.includes('(the bot restarted it for a model, effort or account change)'), notes[0].text);
+    assert.ok(!notes[0].text.includes(cutOffTurnNotePart), `the agent hears of no cut-off turn: ${notes[0].text}`);
     assert.ok(!topic.listMessages().slice(messagesBefore).some((message) => message.text.includes('session ended')), 'a re-spawn is not an ended session');
     assert.ok(!checkIsPidAlive(pid), 'the old process is gone');
   });
@@ -496,7 +502,7 @@ describe('The agent\'s own background work is never cut off by an automatic stop
     await getCharness().waitFor('the note about the cut-off turn', replyTimeoutMs, () => listLostWorkNotes().length > notesBefore);
     const notes = listLostWorkNotes().slice(notesBefore);
     assert.equal(notes.length, 1, 'told once');
-    assert.ok(notes[0].text.includes('the turn you were in the middle of, which was cut off') && !notes[0].text.includes('background tasks'), notes[0].text);
+    assert.ok(notes[0].text.includes(cutOffTurnNotePart) && !notes[0].text.includes('background tasks'), notes[0].text);
     assert.ok(!topic.listMessages().slice(messagesBefore).some((message) => message.text.includes(enDict['fallback.backgroundStopped'])), 'no line about background work, then or later');
     assert.ok(!checkIsPidAlive(hungPid), 'the old process is gone');
   });

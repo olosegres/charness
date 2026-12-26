@@ -76,6 +76,7 @@ import {
 } from './fakeClaudeContract';
 import {
   botMcpServerName,
+  fakeBackgroundSubagentToken,
   fakeCancelWatchToken,
   fakeDropWatchToken,
   fakeDropWatchWakeMarker,
@@ -222,7 +223,8 @@ import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
  *    output only `fakeNotificationTurnLatencyMs` later (the API round-trip), then answers
  *    `getFakeBackgroundTaskFinishedText` in plain text (logged to `turns.jsonl` with `origin: 'task-notification'`).
  *    Honoured by a turn with or without a request, by the token in its text; in a turn without a request a
- *    `[bg-count:<n>]` token starts n such tasks, listed together — each write of the release file ends one;
+ *    `[bg-count:<n>]` token starts n such tasks, listed together — each write of the release file ends one, and
+ *    `fakeBackgroundSubagentToken` makes them sub-agents that go on calling tools after the turn;
  *  - `ask`         — puts `fakeAskQuestion` to the user the way the real CLI does (an `AskUserQuestion` control
  *    request on stdout, blocked on the bot's `control_response`; while `fakeClaudeOutputWhileAskedFileName` exists it also
  *    streams that file's content as text right after the question, and each write of `fakeClaudeNextOutputWhileAskedFileName`
@@ -1117,20 +1119,35 @@ async function waitTurnWork(content: string): Promise<void> {
   if (workMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, workMs));
 }
 
+/** One step of the sub-agent the call `subagentToolUseId` started: a tool call and its result. */
+function emitSubagentStep(sessionId: string, subagentToolUseId: string): void {
+  const toolUseId = `toolu_${randomUUID()}`;
+  writeStdout({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: defaultTurnToolName, input: { file_path: 'README.md' } }] }, parent_tool_use_id: subagentToolUseId, session_id: sessionId });
+  writeStdout({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'no such file' }] }, parent_tool_use_id: subagentToolUseId, session_id: sessionId });
+}
+
 /**
  * The background task a `background-notify` turn leaves running: listed now, ended once the test writes the release
  * file — then the task's own turn is queued like any other, silent for `turnLatencyMs` before its first output.
+ * `isSubagent`: it is a sub-agent, which takes a step at every look for that file ({@link fakeBackgroundSubagentToken}).
  */
-function startNotifyingBackgroundTask(argv: readonly string[], sessionId: string, issueKey: string, turnLatencyMs = fakeNotificationTurnLatencyMs): void {
+function startNotifyingBackgroundTask(
+  argv: readonly string[], sessionId: string, issueKey: string, { turnLatencyMs = fakeNotificationTurnLatencyMs, isSubagent = false }: { turnLatencyMs?: number; isSubagent?: boolean } = {},
+): void {
   const taskId = `fake-notify-${randomUUID().slice(0, 8)}`;
   // Lower case on purpose: a note naming the task must not read as a label (`issueKeyRe`) in a later prompt.
   const description = getFakeBackgroundTaskDescription(issueKey);
-  runningNotifyingTasks.push({ task_id: taskId, task_type: 'local_bash', description });
+  const taskType = isSubagent ? 'local_agent' : 'local_bash';
+  const subagentToolUseId = `toolu_${taskId}`;
+  runningNotifyingTasks.push({ task_id: taskId, task_type: taskType, description });
   writeStdout({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId, tasks: [...runningNotifyingTasks] });
-  writeStdout({ type: 'system', subtype: 'task_started', session_id: sessionId, task_id: taskId, is_backgrounded: true, task_type: 'local_bash', description });
+  writeStdout({ type: 'system', subtype: 'task_started', session_id: sessionId, task_id: taskId, is_backgrounded: true, task_type: taskType, description, ...(isSubagent ? { tool_use_id: subagentToolUseId } : {}) });
   const releasePath = path.join(getStateDir(), fakeClaudeBackgroundReleaseFileName);
   const poll = setInterval(() => {
-    if (!fs.existsSync(releasePath)) return;
+    if (!fs.existsSync(releasePath)) {
+      if (isSubagent) emitSubagentStep(sessionId, subagentToolUseId);
+      return;
+    }
     clearInterval(poll);
     fs.rmSync(releasePath, { force: true });
     turnChain = turnChain.then(() => runBackgroundTaskTurn(argv, sessionId, taskId, description, issueKey, turnLatencyMs));
@@ -1222,7 +1239,7 @@ async function runScriptedStepsTurn(argv: readonly string[], sessionId: string, 
     } else if ('files' in step) {
       await sendAsAgent(fileSendToolName, 'paths', step.files);
     } else if ('backgroundTask' in step) {
-      startNotifyingBackgroundTask(argv, sessionId, issueKey, scriptedStepsTaskTurnLatencyMs);
+      startNotifyingBackgroundTask(argv, sessionId, issueKey, { turnLatencyMs: scriptedStepsTaskTurnLatencyMs });
     } else if ('ask' in step) {
       const asked = await askUserQuestion('one', { isAskedAgainWhenSetAside: false, questionVariant: undefined });
       appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: fakeAskToolName, args: { question: fakeAskQuestion.question }, outcome: asked.outcome });
@@ -1839,7 +1856,7 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     if (noRequestClosingText !== undefined) await streamClosingText(noRequestClosingText);
     endTurn(sessionId, noRequestClosingText ?? 'Nothing to do.');
     if (noRequestMode === 'background-notify') {
-      for (let index = 0; index < getNotifyingTaskCount(content); index += 1) startNotifyingBackgroundTask(argv, sessionId, noRequestIssueKey);
+      for (let index = 0; index < getNotifyingTaskCount(content); index += 1) startNotifyingBackgroundTask(argv, sessionId, noRequestIssueKey, { isSubagent: content.includes(fakeBackgroundSubagentToken) });
     }
     return;
   }

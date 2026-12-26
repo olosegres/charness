@@ -441,6 +441,11 @@ export const getFakeAskQuestionText = (variant?: number): string => (variant ===
  */
 export const fakeClaudeBackgroundReleaseFileName = 'background-release';
 /**
+ * In a `background-notify` prompt: the task left running is a sub-agent, which goes on calling tools until it ends — also after the turn
+ * that started it is over, as the real CLI 2.1.358 streams it (`assistant` / `user` frames with its `parent_tool_use_id`).
+ */
+export const fakeBackgroundSubagentToken = '[bg-subagent]';
+/**
  * While this file is absent, a holding turn or tool keeps working (`hold-once`, `hold-silent-once`, `progress-edits`, `[tool-hold]`,
  * `[closing-hold]`, …); the test writes it to release ONE hold (its content is ignored) — the fake removes it and goes on.
  */
