@@ -16,13 +16,14 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { createOpenCodeV2Server, getOpenCodeV2BinaryPath, type OpenCodeV2Connection, type OpenCodeV2Server } from '../../openCodeV2/openCodeV2Server';
+import { createOpenCodeV2Server, type OpenCodeV2Connection, type OpenCodeV2Server } from '../../openCodeV2/openCodeV2Server';
 import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
 import { defaultOpenCodeV2StoreName, getOpenCodeV2Store } from '../../openCodeV2/storePaths';
 import { createOpenCodeMessageId } from '../../utils/openCodeMessageId';
 import { checkIsOpenCodeProfileSignedIn, createOpenCodeProfile, getOpenCodeProfile } from '../../utils/openCodeProfiles';
 import { readOpenCodeLogins } from '../../utils/openCodeStoreCredentials';
-import { offlineEnvironment, resolveOpenCodeV2Binary } from './binary';
+import { resolveOpenCodeV2Binary } from './binary';
+import { activateOpenCodeV2, installBotServerBinary } from './botServerBinary';
 import { getEventSessionId, openEventStream } from './eventStream';
 import { startScriptedModel, type ScriptedModelServer } from './scriptedModel';
 import { killUntilGone, listProcessesWithEnvironmentEntry, scriptedModelId, scriptedProviderId, writeConfig } from './server';
@@ -100,16 +101,11 @@ describe('OpenCode 2 accounts, a store and a server each, on the real binary', {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, content);
     }
-    fs.mkdirSync(path.join(dataDirectory, 'opencode2'), { recursive: true });
-    fs.writeFileSync(path.join(dataDirectory, 'opencode2', 'ACTIVE.json'), JSON.stringify({ pin: pinnedOpenCodeV2Version }));
+    activateOpenCodeV2(dataDirectory);
     createOpenCodeProfile(dataDirectory, 'work', 'Work', 'openai');
     createOpenCodeProfile(dataDirectory, 'home', 'Home', 'openai');
     model = await startScriptedModel();
-    const managedBinary = getOpenCodeV2BinaryPath(dataDirectory);
-    fs.mkdirSync(path.dirname(managedBinary), { recursive: true });
-    const offlineExports = Object.entries(offlineEnvironment).map(([name, value]) => `export ${name}='${value}'`).join('\n');
-    // The real binary behind a wrapper that keeps the test off the network; `exec` keeps the pid.
-    fs.writeFileSync(managedBinary, `#!/bin/sh\n${offlineExports}\nexec '${binary.binaryPath}' "$@"\n`, { mode: 0o755 });
+    installBotServerBinary(dataDirectory, binary.binaryPath);
     const environment = { PATH: process.env.PATH, HOME: home };
     // The person's own config, which the bot hands to every store.
     writeConfig(path.join(home, '.config'), model.baseUrl);
@@ -229,14 +225,10 @@ describe('the person\'s own config on a named account, on the real binary', { sk
     probeFile = path.join(root, 'probe-environment.json');
     configDirectory = path.join(home, '.config', 'opencode');
     fs.mkdirSync(project);
-    fs.mkdirSync(path.join(dataDirectory, 'opencode2'), { recursive: true });
-    fs.writeFileSync(path.join(dataDirectory, 'opencode2', 'ACTIVE.json'), JSON.stringify({ pin: pinnedOpenCodeV2Version }));
+    activateOpenCodeV2(dataDirectory);
     createOpenCodeProfile(dataDirectory, 'work', 'Work', 'openai');
     model = await startScriptedModel();
-    const managedBinary = getOpenCodeV2BinaryPath(dataDirectory);
-    const offlineExports = Object.entries(offlineEnvironment).map(([name, value]) => `export ${name}='${value}'`).join('\n');
-    writeFile(managedBinary, `#!/bin/sh\n${offlineExports}\nexec '${binary.binaryPath}' "$@"\n`);
-    fs.chmodSync(managedBinary, 0o755);
+    installBotServerBinary(dataDirectory, binary.binaryPath);
 
     const probeScript = path.join(root, 'probe.js');
     writeFile(probeScript, probeToolServer);

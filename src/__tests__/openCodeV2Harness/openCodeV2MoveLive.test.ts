@@ -1,0 +1,304 @@
+/**
+ * @description An OpenCode 2 conversation goes from one account to another on the REAL pinned binary, each account a server of the
+ * bot on a store of its own, with the Charness plugin loaded (needs `yarn build`: the plugin under test is the built one). The
+ * history, a tool result, a sub-agent's session, the title, the model, the effort and the folder arrive, and the next model request
+ * carries them, paid by the new account; back and forth with new turns on each; a conversation and its fork; after a compaction the
+ * summary and the skill it named; and from the middle of a turn the part of the answer written so far.
+ *
+ * The same move broken off at every call, on a stand-in server: `../openCodeV2Move.test.ts`; its ways in through a topic:
+ * `../openCodeV2MoveE2e.test.ts`, `../openCodeV2MoveFollowE2e.test.ts`.
+ *
+ * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
+ * Jira tracker.
+ */
+
+import { after, afterEach, before, describe, test } from 'node:test';
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import type { OpenCodeV2SessionInfo, OpenCodeV2SessionTransfer } from '../../openCodeV2/client';
+import { OpenCodeV2Conversations } from '../../openCodeV2/moveConversation';
+import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
+import { createOpenCodeV2Server } from '../../openCodeV2/openCodeV2Server';
+import { OpenCodeV2PromptStore } from '../../openCodeV2/promptStore';
+import { defaultOpenCodeV2StoreName, getOpenCodeV2Store } from '../../openCodeV2/storePaths';
+import { compactionSkillsBlockEndMarker, compactionSkillsBlockStartMarker } from '../../opencodePlugin/compactionGuidance';
+import { skillsRestoreHeader } from '../../opencodePlugin/skillsRestoreText';
+import type { SessionKey } from '../../sessionKey';
+import { createOpenCodeProfile, getOpenCodeProfile } from '../../utils/openCodeProfiles';
+import { getTestDataDir } from '../testOwnedDirectory';
+import { resolveOpenCodeV2Binary } from './binary';
+import { activateOpenCodeV2, installBotServerBinary } from './botServerBinary';
+import { defaultCompactionSummary, getInputTexts, startScriptedModel, type CapturedModelRequest, type ScriptedModelOptions, type ScriptedModelServer, type ScriptedTurn } from './scriptedModel';
+import { killUntilGone, listProcessesWithEnvironmentEntry, writeConfig } from './server';
+
+const binary = resolveOpenCodeV2Binary();
+const waitLimitMs = 30_000;
+const waitStepMs = 50;
+const providerId = 'openai';
+const modelId = 'move-main';
+const variantHeader = 'x-test-variant';
+const skillName = 'alpha';
+const skillBody = Array.from({ length: 40 }, (_, index) => `ALPHA rule ${index}: keep to it.`).join('\n');
+const storeNames = [defaultOpenCodeV2StoreName, 'work', 'second'];
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const getVariant = (id: string) => ({ id, headers: { [variantHeader]: id } });
+const createKey = (thread: string): SessionKey => ({ platform: 'telegram', space: '-1001111111111', thread });
+const getAccountKey = (storeName: string) => `sk-made-up-key-of-${storeName}`;
+
+/** What must be the same on both accounts: all of the record but the times a move sets and the server's own id of the folder. */
+function getLastingInfo({ time, projectID: _projectID, ...info }: OpenCodeV2SessionInfo): object {
+  return { ...info, created: time.created };
+}
+
+describe('an OpenCode 2 conversation moved between accounts, on the real binary', { skip: binary.skipReason, timeout: 15 * 60_000 }, () => {
+  let root: string;
+  let project: string;
+  let model: ScriptedModelServer;
+  /** What a test answers ahead of the scripted queue. */
+  let respond: ScriptedModelOptions['respond'];
+  const adapters = new Map<string, OpenCodeV2Adapter>();
+  const outputs: Array<{ thread: string; text: string }> = [];
+  const usedKeys = new Set<SessionKey>();
+
+  const getAdapter = (storeName: string): OpenCodeV2Adapter => {
+    const adapter = adapters.get(storeName);
+    assert.ok(adapter, storeName);
+    return adapter;
+  };
+
+  async function waitUntil(check: () => boolean, label: string): Promise<void> {
+    const deadline = Date.now() + waitLimitMs;
+    while (!check()) {
+      if (Date.now() > deadline) assert.fail(`did not happen: ${label}; outputs ${JSON.stringify(outputs.slice(-5))}`);
+      await sleep(waitStepMs);
+    }
+  }
+
+  const getPrimaryRequests = () => model.requests.filter((request) => request.kind === 'primary');
+  const getInput = (request: CapturedModelRequest) => JSON.stringify(request.body.input ?? []);
+
+  /** One prompt of the topic, answered by `turns`; the last model request it took. */
+  async function ask(storeName: string, key: SessionKey, text: string, ...turns: ScriptedTurn[]): Promise<CapturedModelRequest> {
+    const adapter = getAdapter(storeName);
+    const from = getPrimaryRequests().length;
+    model.enqueue(...turns);
+    adapter.sendInput(key, text);
+    await waitUntil(() => getPrimaryRequests().length >= from + Math.max(turns.length, 1), `the model is asked «${text}» on ${storeName}`);
+    await waitUntil(() => !adapter.checkIsBusy(key) && !adapter.checkIsWorking(key), `the turn of «${text}» ends on ${storeName}`);
+    const request = getPrimaryRequests().at(-1);
+    assert.ok(request);
+    assert.equal(request.headers.authorization, `Bearer ${getAccountKey(storeName)}`, 'the account the topic is on pays');
+    return request;
+  }
+
+  async function start(storeName: string, key: SessionKey): Promise<string> {
+    usedKeys.add(key);
+    const adapter = getAdapter(storeName);
+    assert.equal(await adapter.setModel(key, `${providerId}/${modelId}`), null);
+    await adapter.startSession(key, project);
+    const sessionId = adapter.getOpenCodeSessionId(key);
+    assert.ok(sessionId);
+    return sessionId;
+  }
+
+  /** The topic's change of account, as the bot makes it. */
+  async function move(key: SessionKey, sessionId: string, from: string, to: string): Promise<void> {
+    await getAdapter(from).stopSessionForResume(key);
+    await getAdapter(to).resumeSession(key, project, sessionId);
+  }
+
+  async function exportFrom(storeName: string, sessionId: string): Promise<OpenCodeV2SessionTransfer> {
+    const client = await getAdapter(storeName).connectClient();
+    return client.exportSession(sessionId);
+  }
+
+  /** The accounts whose copy of the conversation is live. */
+  async function listLiveStores(sessionId: string): Promise<string[]> {
+    const live: string[] = [];
+    for (const storeName of storeNames) {
+      const client = await getAdapter(storeName).connectClient();
+      const sessions = await client.listSessions({ directory: project });
+      if (sessions.some((session) => session.id === sessionId && session.time.archived === undefined)) live.push(storeName);
+    }
+    return live;
+  }
+
+  before(async () => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ocv2-move-')));
+    project = path.join(root, 'project');
+    const home = path.join(root, 'home');
+    const skillFolder = path.join(project, '.opencode', 'skills', skillName);
+    fs.mkdirSync(skillFolder, { recursive: true });
+    fs.writeFileSync(path.join(skillFolder, 'SKILL.md'), `---\nname: ${skillName}\ndescription: the ${skillName} skill\n---\n${skillBody}\n`);
+    fs.writeFileSync(path.join(project, 'notes.txt'), 'WORDS-OF-THE-FILE');
+    const dataDirectory = getTestDataDir();
+    activateOpenCodeV2(dataDirectory);
+    installBotServerBinary(dataDirectory, binary.binaryPath);
+    model = await startScriptedModel({ respond: (request) => respond?.(request) });
+    writeConfig(path.join(home, '.config'), model.baseUrl, {
+      config: {
+        model: null,
+        providers: {
+          [providerId]: {
+            package: '@ai-sdk/openai',
+            settings: { baseURL: model.baseUrl },
+            models: { [modelId]: { name: 'Main', limit: { context: 200_000, output: 32_000 }, variants: [getVariant('low'), getVariant('high')] } },
+          },
+        },
+      },
+    });
+    const environment = { PATH: process.env.PATH, HOME: home };
+    const conversations = new OpenCodeV2Conversations({
+      dataDirectory,
+      listStores: () => ({ storeNames, isComplete: true }),
+      getHome: getAdapter,
+      promptStore: new OpenCodeV2PromptStore(dataDirectory),
+    });
+    for (const storeName of storeNames) {
+      if (storeName !== defaultOpenCodeV2StoreName) createOpenCodeProfile(dataDirectory, storeName, storeName, providerId);
+      const adapter = new OpenCodeV2Adapter({
+        profile: storeName === defaultOpenCodeV2StoreName ? undefined : getOpenCodeProfile(dataDirectory, storeName),
+        conversations,
+        env: environment,
+        createServer: (options) => createOpenCodeV2Server({ ...options, env: environment }),
+      });
+      adapter.on('output', (key: SessionKey, text: string) => outputs.push({ thread: key.thread ?? '', text }));
+      adapters.set(storeName, adapter);
+    }
+    await Promise.all(storeNames.map(async (storeName) => {
+      const connected = await getAdapter(storeName).connectProvider(createKey('1'), providerId, getAccountKey(storeName));
+      assert.deepEqual(connected, { kind: 'connected' }, storeName);
+    }));
+  });
+
+  afterEach(() => {
+    respond = undefined;
+    model.releaseHanging();
+  });
+
+  after(async () => {
+    for (const adapter of adapters.values()) {
+      for (const key of usedKeys) await adapter.stopSessionAndWait(key);
+      await adapter.stopProfileServer();
+    }
+    for (const storeName of storeNames) {
+      await killUntilGone(() => listProcessesWithEnvironmentEntry(`XDG_DATA_HOME=${getOpenCodeV2Store(getTestDataDir(), storeName).data}`), 5_000);
+    }
+    await model?.close();
+    if (root) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  const wholeKey = createKey('11');
+  let wholeId = '';
+
+  test('everything of the conversation arrives, and the next turn sees it, on the new account\'s login', async () => {
+    wholeId = await start('work', wholeKey);
+    await getAdapter('work').setEffort(wholeKey, 'high');
+    await ask('work', wholeKey, 'WHOLE-1 read the notes', { kind: 'toolCall', name: 'read', input: { path: 'notes.txt', intent: 'read the notes' } }, { kind: 'text', text: 'ANSWER-WHOLE-1' });
+    respond = (request) => {
+      if (request.kind !== 'primary') return undefined;
+      const input = getInput(request);
+      if (!input.includes('DELEGATE-IT')) return { kind: 'text', text: 'WORDS-OF-THE-CHILD' };
+      return input.includes('do the child job') ? { kind: 'text', text: 'ANSWER-DELEGATED' } : { kind: 'toolCall', name: 'subagent', input: { agent: 'general', description: 'child job', prompt: 'do the child job' } };
+    };
+    await ask('work', wholeKey, 'DELEGATE-IT');
+    await waitUntil(() => outputs.some((output) => output.text.includes('ANSWER-DELEGATED')), 'the sub-agent\'s work is taken in');
+    await waitUntil(() => !getAdapter('work').checkIsWorking(wholeKey) && !getAdapter('work').checkIsBusy(wholeKey), 'all of it is over');
+    respond = undefined;
+    const client = await getAdapter('work').connectClient();
+    await client.renameSession(wholeId, 'The person\'s own title');
+    const before = await exportFrom('work', wholeId);
+    const [childBefore] = await client.listSessions({ parentID: wholeId });
+    assert.ok(childBefore);
+
+    await move(wholeKey, wholeId, 'work', 'second');
+    const moved = await exportFrom('second', wholeId);
+    assert.deepEqual(getLastingInfo(moved.info), getLastingInfo(before.info));
+    assert.equal(moved.info.title, 'The person\'s own title');
+    assert.deepEqual(moved.info.model, { providerID: providerId, id: modelId, variant: 'high' });
+    assert.equal(moved.info.location.directory, project);
+    assert.deepEqual(moved.messages, before.messages);
+    const destination = await getAdapter('second').connectClient();
+    const children = await destination.listSessions({ parentID: wholeId });
+    assert.deepEqual(children.map((child) => child.id), [childBefore.id]);
+    const child = await exportFrom('second', childBefore.id);
+    assert.match(JSON.stringify(child.messages), /WORDS-OF-THE-CHILD/);
+    assert.deepEqual(await listLiveStores(wholeId), ['second']);
+
+    const next = await ask('second', wholeKey, 'WHOLE-2 go on', { kind: 'text', text: 'ANSWER-WHOLE-2' });
+    for (const text of ['WHOLE-1 read the notes', 'WORDS-OF-THE-FILE', 'ANSWER-WHOLE-1', 'WORDS-OF-THE-CHILD', 'ANSWER-DELEGATED']) assert.ok(getInput(next).includes(text), text);
+    assert.deepEqual([next.body.model, next.headers[variantHeader]], [modelId, 'high']);
+  });
+
+  test('back on the first account with a turn from each: the older copy there is replaced by the whole one', async () => {
+    await move(wholeKey, wholeId, 'second', 'work');
+    const back = await ask('work', wholeKey, 'WHOLE-3 back', { kind: 'text', text: 'ANSWER-WHOLE-3' });
+    for (const text of ['ANSWER-WHOLE-1', 'WHOLE-2 go on', 'ANSWER-WHOLE-2']) assert.ok(getInput(back).includes(text), text);
+    await move(wholeKey, wholeId, 'work', defaultOpenCodeV2StoreName);
+    const onDefault = await ask(defaultOpenCodeV2StoreName, wholeKey, 'WHOLE-4 on', { kind: 'text', text: 'ANSWER-WHOLE-4' });
+    const input = getInput(onDefault);
+    for (const text of ['WHOLE-1 read', 'WHOLE-2 go on', 'WHOLE-3 back', 'ANSWER-WHOLE-3']) assert.equal(input.split(text).length - 1, 1, `${text}: once`);
+    assert.deepEqual(await listLiveStores(wholeId), [defaultOpenCodeV2StoreName]);
+  });
+
+  test('a conversation and its fork go each by itself, and both arrive whole', async () => {
+    const key = createKey('12');
+    const originalId = await start('work', key);
+    await ask('work', key, 'FORK-1 before the fork', { kind: 'text', text: 'ANSWER-FORK-1' });
+    const forkId = await getAdapter('work').forkSession(key);
+    assert.ok(forkId);
+    assert.notEqual(forkId, originalId);
+    await ask('work', key, 'FORK-2 in the fork', { kind: 'text', text: 'ANSWER-FORK-2' });
+
+    await move(key, forkId, 'work', 'second');
+    assert.deepEqual([await listLiveStores(forkId), await listLiveStores(originalId)], [['second'], ['work']]);
+    const inFork = await ask('second', key, 'FORK-3', { kind: 'text', text: 'ANSWER-FORK-3' });
+    for (const text of ['FORK-1 before the fork', 'ANSWER-FORK-2']) assert.ok(getInput(inFork).includes(text), text);
+
+    const originalKey = createKey('13');
+    usedKeys.add(originalKey);
+    await getAdapter('second').resumeSession(originalKey, project, originalId);
+    assert.deepEqual(await listLiveStores(originalId), ['second']);
+    const inOriginal = await ask('second', originalKey, 'FORK-4', { kind: 'text', text: 'ANSWER-FORK-4' });
+    assert.ok(getInput(inOriginal).includes('ANSWER-FORK-1'));
+    assert.ok(!getInput(inOriginal).includes('FORK-2 in the fork'), 'the original has nothing of the fork');
+  });
+
+  test('after a compaction the summary arrives, and the skill it named comes back in full', async () => {
+    const key = createKey('14');
+    const sessionId = await start('work', key);
+    await ask('work', key, 'SKILL-1 load it', { kind: 'toolCall', name: 'skill', input: { id: skillName } }, { kind: 'text', text: 'ANSWER-SKILL-1' });
+    model.enqueueCompaction({ kind: 'text', text: [defaultCompactionSummary, 'SUMMARY-MARK', compactionSkillsBlockStartMarker, skillName, compactionSkillsBlockEndMarker].join('\n') });
+    const compacted = await getAdapter('work').compactContext(key);
+    assert.equal(compacted.ok, true, JSON.stringify(compacted));
+
+    await move(key, sessionId, 'work', 'second');
+    const next = await ask('second', key, 'SKILL-2 go on', { kind: 'text', text: 'ANSWER-SKILL-2' });
+    const texts = (next.body.input ?? []).map((item) => getInputTexts(item).join(''));
+    assert.ok(texts.some((text) => text.includes('SUMMARY-MARK')), 'the summary');
+    const restores = texts.filter((text) => text.startsWith(skillsRestoreHeader));
+    assert.equal(restores.length, 1);
+    assert.ok(restores[0].includes(skillBody), 'the whole text of the skill');
+  });
+
+  test('taken up elsewhere in the middle of a turn: the turn ends and the part of the answer written so far arrives', async () => {
+    const key = createKey('15');
+    const sessionId = await start('work', key);
+    model.enqueue({ kind: 'hang', text: 'HALF-OF-THE-ANSWER' });
+    getAdapter('work').sendInput(key, 'HALF-1 a long one');
+    await waitUntil(() => model.hangingCount() === 1 && outputs.some((output) => output.text.includes('HALF-OF-THE-ANSWER')), 'the answer has begun');
+
+    // Another topic, on the other account, picks the conversation while it works.
+    const otherKey = createKey('16');
+    usedKeys.add(otherKey);
+    await getAdapter('second').resumeSession(otherKey, project, sessionId);
+    assert.equal(getAdapter('work').checkIsActive(key), false, 'the topic that had it lets go');
+    assert.equal(model.hangingCount(), 0, 'the turn does not run on where the conversation was');
+    assert.deepEqual(await listLiveStores(sessionId), ['second']);
+    const next = await ask('second', otherKey, 'HALF-2 go on', { kind: 'text', text: 'ANSWER-HALF-2' });
+    for (const text of ['HALF-1 a long one', 'HALF-OF-THE-ANSWER']) assert.ok(getInput(next).includes(text), text);
+  });
+});

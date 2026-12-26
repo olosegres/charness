@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { getOpenCodeV2BinaryPath, createOpenCodeV2Server, type OpenCodeV2Connection, type OpenCodeV2Server, type OpenCodeV2ServerRecord } from '../../openCodeV2/openCodeV2Server';
+import { createOpenCodeV2Server, type OpenCodeV2Connection, type OpenCodeV2Server, type OpenCodeV2ServerRecord } from '../../openCodeV2/openCodeV2Server';
 import { getOpenCodeV2Store } from '../../openCodeV2/storePaths';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
 import { pingOpenCodeV2Plugin, retryOpenCodeV2PluginCall } from '../../openCodeV2/pluginRpc';
@@ -24,7 +24,8 @@ import { getBuildHash } from '../../opencodePlugin/buildHash';
 import { shippedOpenCodePluginDirectory } from '../../utils/installOpenCodePlugin';
 import { checkIsProcessIdentityCurrent, getProcessIdentity, signalExternallyHostedProcess } from '../../installManager';
 import { createOpenCodeMessageId } from '../../utils/openCodeMessageId';
-import { offlineEnvironment, resolveOpenCodeV2Binary } from './binary';
+import { resolveOpenCodeV2Binary } from './binary';
+import { installBotServerBinary } from './botServerBinary';
 import { getEventSessionId, openEventStream } from './eventStream';
 import { startScriptedModel, type ScriptedModelServer } from './scriptedModel';
 import { killUntilGone, listProcessesWithEnvironmentEntry, scriptedModelId, scriptedProviderId, writeConfig } from './server';
@@ -134,11 +135,7 @@ describe('the bot\'s OpenCode 2 server on the real binary', { skip: binary.skipR
     model = await startScriptedModel();
     // The person's own config, which the bot hands to its store.
     writeConfig(path.join(home, '.config'), model.baseUrl);
-    const managedBinary = getOpenCodeV2BinaryPath(dataDirectory);
-    fs.mkdirSync(path.dirname(managedBinary), { recursive: true });
-    const offlineExports = Object.entries(offlineEnvironment).map(([name, value]) => `export ${name}='${value}'`).join('\n');
-    // The real binary behind a wrapper that keeps the test off the network, the only thing here the bot does not set; `exec` keeps the pid.
-    fs.writeFileSync(managedBinary, `#!/bin/sh\n${offlineExports}\nexec '${binary.binaryPath}' "$@"\n`, { mode: 0o755 });
+    installBotServerBinary(dataDirectory, binary.binaryPath);
   });
 
   after(async () => {

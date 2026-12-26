@@ -398,6 +398,11 @@ Built, on an instance with the activation file:
   RPC) takes `location[directory]=` in the query. A folder that does not exist: 404 `LocationNotFoundError`.
 - A prompt with the bot's id: a retry with the same id in the same session answers 200 with the item admitted first; the same id
   in another session answers 409 `ConflictError` (the id belongs to something else: post under a new one).
+- A conversation in another store: `GET /api/experimental/session/:id/export` hands over the record and the history, the import keeps ids, title,
+  model and variant, cost, tool results and the provider's own item ids, and renews only the update time. An id that is there already: 409; a
+  sub-agent's session before its parent: 404; no `location`: it lands in the server's own folder. A `DELETE` takes the sub-agents' sessions
+  along; forks are conversations of their own. An archived one is still listed, takes prompts and answers them. An export right after an
+  interrupt lacks the answer: only once the conversation has left `GET /api/session/active` is it whole.
 - A prompt with `resume: false` waits in the inbox and starts no turn. A waiting item is listed by
   `GET /api/session/:id/inbox` and is not in the history yet (`GET …/message/:id` → 404 `MessageNotFoundError`);
   `DELETE …/inbox/:id` answers 204, also for an item the inbox no longer holds; its id can then be posted anew.

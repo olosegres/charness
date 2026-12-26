@@ -21,7 +21,7 @@ No second harness: a piece of work that needs more extends this one.
 
 - `binary.ts` — the pin (`pinnedOpenCodeV2Version`) and `resolveOpenCodeV2Binary`: the variable, executable, `--version` equal to
   the pin (read with a throwaway home), else a clear error; `offlineEnvironment`: a proxy nobody listens on, for all but loopback.
-- `scriptedModel.ts` — a loopback OpenAI Responses endpoint (`POST /v1/responses`, SSE): plays queued turns (`text`, `toolCall`,
+- `scriptedModel.ts` — a loopback OpenAI Responses endpoint (`POST /v1/responses`, SSE): a WebSocket is refused; plays queued turns (`text`, `toolCall`,
   `error`, `cut`, `hang`), captures every request whole (headers incl. the credential, body; `gzip` / `zstd` bodies decoded;
   what was played to it and when its answer closed) and
   tells four kinds of call apart: `primary` (the script's queue; an empty queue is answered 500 and listed in `unscripted`),
@@ -39,6 +39,7 @@ No second harness: a piece of work that needs more extends this one.
   with the scripted provider (`scripted/scripted-model`, package `@ai-sdk/openai`) as the default model and updates off, plus the
   test's `config` / `plugins` / `environment`. `request`, `events`, `model`, `changePlugins` (a reload of every folder), `restart` (same store and port), `kill` (a crash), `stop` (process
   group, then every process carrying the store's `XDG_DATA_HOME`, e.g. the PTY daemon; the store is deleted).
+- `botServerBinary.ts` — for the servers the BOT starts: the pinned binary at its managed path, a data dir switched to OpenCode 2.
 - `charnessPlugin.ts`, `pluginSessions.ts` — the Charness plugin in a live test: a folder installed as the bot installs its
   copy (broken and changed builds too), its RPC, and the usual session steps. `say` ends with the execution that took its own prompt
   in: a compaction ends an execution too, a moment after `session.compaction.ended`, and that end is not the prompt's.

@@ -187,6 +187,12 @@ export async function startScriptedModel(options: ScriptedModelOptions = {}): Pr
   });
 
   const handle = async (request: http.IncomingMessage, response: http.ServerResponse) => {
+    // On the provider `openai` the server first tries a WebSocket, and calls over HTTP once that is refused.
+    if (request.method === 'GET') {
+      request.resume();
+      writeJson(response, 426, { error: { message: 'scripted model: HTTP only' } });
+      return;
+    }
     const text = decodeBody(await readHttpBodyBytes(request), request.headers['content-encoding']);
     const body = parseBody(text);
     const captured: CapturedModelRequest = {

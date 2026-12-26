@@ -23,13 +23,13 @@ import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
 import type { OutboundHints } from '../../platform/outbound';
 import type { SessionKey } from '../../sessionKey';
 import type { AgentApiErrorClass } from '../../types';
-import { createOpenCodeV2Server, getOpenCodeV2BinaryPath } from '../../openCodeV2/openCodeV2Server';
-import { pinnedOpenCodeV2Version } from '../../openCodeV2/pin';
+import { createOpenCodeV2Server } from '../../openCodeV2/openCodeV2Server';
 import { getOpenCodeV2Store } from '../../openCodeV2/storePaths';
 import { createOpenCodeProfile, type OpenCodeProfile } from '../../utils/openCodeProfiles';
 import { readOpenCodeLogins } from '../../utils/openCodeStoreCredentials';
 import { getTestDataDir } from '../testOwnedDirectory';
-import { offlineEnvironment, resolveOpenCodeV2Binary } from './binary';
+import { resolveOpenCodeV2Binary } from './binary';
+import { activateOpenCodeV2, installBotServerBinary } from './botServerBinary';
 import { getInputTexts, startScriptedModel, type ScriptedModelOptions, type ScriptedModelServer } from './scriptedModel';
 import { killUntilGone, listProcessesWithEnvironmentEntry, startOpenCodeV2Server, writeConfig, type OpenCodeV2Server } from './server';
 
@@ -166,15 +166,10 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
     const home = path.join(root, 'home');
     fs.mkdirSync(project);
     const dataDirectory = getTestDataDir();
-    fs.mkdirSync(path.join(dataDirectory, 'opencode2'), { recursive: true });
-    fs.writeFileSync(path.join(dataDirectory, 'opencode2', 'ACTIVE.json'), JSON.stringify({ pin: pinnedOpenCodeV2Version }));
+    activateOpenCodeV2(dataDirectory);
     profile = createOpenCodeProfile(dataDirectory, 'work', 'Work', 'fakeai');
     outside = createOpenCodeProfile(dataDirectory, 'outside', 'Outside', 'openai');
-    const managedBinary = getOpenCodeV2BinaryPath(dataDirectory);
-    fs.mkdirSync(path.dirname(managedBinary), { recursive: true });
-    const offlineExports = Object.entries(offlineEnvironment).map(([name, value]) => `export ${name}='${value}'`).join('\n');
-    // The real binary behind a wrapper that keeps the test off the network; `exec` keeps the pid.
-    fs.writeFileSync(managedBinary, `#!/bin/sh\n${offlineExports}\nexec '${binary.binaryPath}' "$@"\n`, { mode: 0o755 });
+    installBotServerBinary(dataDirectory, binary.binaryPath);
     tokenServer = http.createServer((request, response) => {
       request.resume();
       request.on('end', () => {
@@ -291,14 +286,14 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
     };
     try {
       await onOutside.startSession(otherKey, project);
-      model.enqueue({ kind: 'text', text: 'taken by the connection attempt' }, { kind: 'text', text: 'of the account' });
+      model.enqueue({ kind: 'text', text: 'of the account' });
       await runOther('openai/gpt-6.2-sol', 'on the account');
       await onOutside.startSession(accountKey, project);
       model.enqueue({ kind: 'text', text: 'of the other provider' });
       await runOther('scripted/scripted-model', 'on another provider');
       const askedBefore = askedOfAccount().length;
       const unscriptedBefore = model.unscripted.length;
-      model.enqueue({ kind: 'text', text: 'taken by the connection attempt' }, { kind: 'text', text: 'of the account' });
+      model.enqueue({ kind: 'text', text: 'of the account' });
       onOutside.sendInput(accountKey, 'with nothing picked');
       await waitFor(() => checkIsAsked('with nothing picked') && !onOutside.checkIsBusy(accountKey), 'the answer');
       const call = model.requests.filter((request) => request.kind === 'primary').at(-1);
