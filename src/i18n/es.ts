@@ -1345,6 +1345,7 @@ export const esDict: Record<string, string> = {
   'account.confirmRemove': '🗑 ¿Quitar la cuenta de Claude «{name}» ({email})? Su inicio de sesión se borra. {topics}',
   'account.removeTopicsPicked': 'Temas que la eligieron: {count} — vuelven a la cuenta de todos los temas.',
   'account.removeNoTopicsPicked': 'Ningún tema la eligió.',
+  'account.removeOpenCodeAccountsOnIt': '⚠️ Cuentas de OpenCode que funcionan con ella: {names}. Dejan de funcionar hasta que vuelvan a tener una cuenta de Claude con la sesión iniciada.',
   'account.confirmRemoveButton': '🗑 Sí, eliminar {name}',
   'account.removed': '✅ Cuenta de Claude «{name}» quitada.',
   'account.removedTopicsMoved': 'Temas devueltos a la cuenta de todos los temas: {count}.',

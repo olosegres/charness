@@ -43,7 +43,7 @@ import { checkIsShortStatedReset, getAuthErrorReason, usageLimitDefaultMs } from
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import type { SetSessionFlagsInput } from '../opencodePlugin/rpc';
 import {
-  getLinkedClaudeAccountState, readLinkedClaudeAccount, readWaitingClaudeAccount, removeLinkedClaudeAccount, removeWaitingClaudeAccount, writeLinkedClaudeAccount,
+  forgetClaudeAccount, getLinkedClaudeAccountState, readLinkedClaudeAccount, readWaitingClaudeAccount, removeLinkedClaudeAccount, removeWaitingClaudeAccount, writeLinkedClaudeAccount,
   writeWaitingClaudeAccount,
 } from '../utils/claudeAgentAccounts';
 import { getToolServerName } from '../utils/toolRequestScreen';
@@ -633,6 +633,32 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     }
   }
 
+  async leaveClaudeAccount(claudeAccount: string): Promise<void> {
+    const { profile } = this;
+    if (profile === undefined) return;
+    forgetClaudeAccount(profile.dataHome, claudeAccount);
+    const stoppedIds = new Set<string>();
+    try {
+      await this.accountChanges.run(this.label, async () => {
+        // A change that was under way may have named it again.
+        forgetClaudeAccount(profile.dataHome, claudeAccount);
+        if (!this.server.checkIsRunning()) return;
+        const { client } = await this.connect();
+        const runningAccount = this.server.getClaudeAccount();
+        if (runningAccount !== null && runningAccount !== claudeAccount) return;
+        await this.withCallsHeld(async () => {
+          await this.stopWorkOf(client, claudeAgentProviderId, stoppedIds);
+          // Claude Code's processes end with the server; a new account of the same id would get the very folder they are on.
+          await this.server.startOnCurrentSettings();
+        });
+      });
+    } finally {
+      // One picked while that work ran takes over at once.
+      await this.applyWaitingClaudeAccount();
+      for (const session of this.listSessionsOf(stoppedIds)) await this.tellWorkStopped(session, claudeAgentProviderId);
+    }
+  }
+
   private scheduleWaitingClaudeAccount(): void {
     if (this.waitingAccountTimer !== null) return;
     this.waitingAccountTimer = setTimeout(() => void this.applyWaitingClaudeAccount(), waitingAccountPollMs);
@@ -709,16 +735,24 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     // Signed out by the person: no change that still waited may sign it in again.
     if (this.profile !== undefined && providerId === claudeAgentProviderId) removeWaitingClaudeAccount(this.profile.dataHome);
     const stoppedIds = new Set<string>();
-    const listStopped = () => [...this.sessions.values()].filter(({ sessionId }) => stoppedIds.has(sessionId));
     try {
       await this.accountChanges.run(this.label, () => this.deleteLoginsAtRest(client, providerId, stoppedIds));
     } catch (error) {
-      const stopped = listStopped();
+      const stopped = this.listSessionsOf(stoppedIds);
       const runningIds = stopped.length > 0 ? await this.readRunningIds(client) : new Set<string>();
       for (const session of stopped) if (!runningIds.has(session.sessionId)) await this.tellWorkStopped(session, providerId);
       throw error;
     }
-    return listStopped();
+    return this.listSessionsOf(stoppedIds);
+  }
+
+  private listSessionsOf(sessionIds: ReadonlySet<string>): OpenCodeV2Session[] {
+    return [...this.sessions.values()].filter(({ sessionId }) => sessionIds.has(sessionId));
+  }
+
+  /** Stop what runs on the provider and add it to `stoppedIds`. One whose model is not known counts: it may run on this provider. */
+  private async stopWorkOf(client: OpenCodeV2Client, providerId: string, stoppedIds: Set<string>): Promise<void> {
+    await stopOpenCodeV2Conversations(client, ({ sessions }) => sessions.some(({ model }) => !model || model.providerID === providerId), { stoppedIds });
   }
 
   /** The sessions that run now; none when that cannot be read: a topic that hears of a stop once too often is told no harm. */
@@ -741,13 +775,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     const loginIds = await listOpenCodeV2LoginIds(client, providerId);
     // What runs without a login of the store may be paid from elsewhere, unless nothing else may pay: a sign-out broke off before.
     if (loginIds.length === 0 && !this.withheldProviders.includes(providerId)) return;
-    // One whose model is not known counts: it may run on this login.
-    const stopWork = () => stopOpenCodeV2Conversations(client, ({ sessions }) => sessions.some(({ model }) => !model || model.providerID === providerId), { stoppedIds });
     await this.withCallsHeld(async () => {
-      await stopWork();
+      await this.stopWorkOf(client, providerId, stoppedIds);
       await deleteOpenCodeV2Logins(client, this.getSignInDirectory(), providerId);
       // A turn may have been started by what is no conversation of a topic's.
-      await stopWork();
+      await this.stopWorkOf(client, providerId, stoppedIds);
     });
   }
 

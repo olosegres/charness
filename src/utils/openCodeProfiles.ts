@@ -26,7 +26,7 @@ import { getOpenCodeV2ActivationOf } from '../openCodeV2/selectOpenCodeVersion';
 import { getOpenCodeV2StoreDataHome, getOpenCodeV2StoresRoot } from '../openCodeV2/storePaths';
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import { getXdgCacheHome } from './xdgCacheHome';
-import { getLinkedClaudeAccountState, readLinkedClaudeAccount } from './claudeAgentAccounts';
+import { checkIsOnClaudeAccount, getLinkedClaudeAccountState, readLinkedClaudeAccount } from './claudeAgentAccounts';
 import { deriveClaudeProfileId, type ClaudeProfileNameEntry } from './claudeProfileLabels';
 import { checkIsValidClaudeProfileName } from './claudeProfiles';
 import type { ClaudeUsageSnapshot } from './claudeUsage';
@@ -193,6 +193,11 @@ export function readOpenCodeProfiles(dataDir: string): { profiles: OpenCodeProfi
 /** @description Every named login that can be read ({@link readOpenCodeProfiles}). */
 export function listOpenCodeProfiles(dataDir: string): OpenCodeProfile[] {
   return readOpenCodeProfiles(dataDir).profiles;
+}
+
+/** @description The Claude Agent accounts (OpenCode 2) that run on the Claude account `claudeAccount`, or wait to. */
+export function listOpenCodeProfilesOnClaudeAccount(dataDir: string, claudeAccount: string): OpenCodeProfile[] {
+  return listOpenCodeProfiles(dataDir).filter(({ provider, dataHome }) => provider === claudeAgentProviderId && checkIsOnClaudeAccount(dataHome, claudeAccount));
 }
 
 /** @description A named login by its folder id; `undefined` for an unsafe id, a missing folder, a removed login (no `label`) or an unreadable provider. */

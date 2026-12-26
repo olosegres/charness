@@ -1339,6 +1339,7 @@ export const zhDict: Record<string, string> = {
   'account.confirmRemove': '🗑 删除 Claude 账户 «{name}»（{email}）？其登录将被删除。{topics}',
   'account.removeTopicsPicked': '选择过它的话题：{count} — 它们回到所有话题的账户。',
   'account.removeNoTopicsPicked': '没有话题选择过它。',
+  'account.removeOpenCodeAccountsOnIt': '⚠️ 正在使用它的 OpenCode 账号：{names}。在重新有一个已登录的 Claude 账户之前，它们将停止工作。',
   'account.confirmRemoveButton': '🗑 是，删除 {name}',
   'account.removed': '✅ Claude 账户 «{name}» 已删除。',
   'account.removedTopicsMoved': '移回所有话题账户的话题：{count}。',

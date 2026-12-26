@@ -3,7 +3,8 @@
  * accounts. Such an account is a named OpenCode login of the provider `claude-agent` with one more file beside its `label` and
  * `provider`: `claude-account`, the id of that Claude account (`default` = `~/.claude`). The file goes with the account's folder. It names
  * the account that pays now; one that was picked while work ran waits in `claude-account-next` until that work ends. Only the account's
- * adapter writes the two (`openCodeV2/openCodeV2Adapter.ts`), as its server changes.
+ * adapter writes the two (`openCodeV2/openCodeV2Adapter.ts`), as its server changes. Both go with the Claude account they name too: its id
+ * is free then, and a new account may get it.
  *
  * Who is signed in, the email, the plan and the usage are the Claude account's, as the bot's registry knows them: OpenCode keeps only
  * a mark that Claude Code may be used, which says nothing about a login that has ended since.
@@ -93,6 +94,17 @@ export function writeWaitingClaudeAccount(dataHome: string, waiting: WaitingClau
 /** @description No change waits for the OpenCode login at `dataHome` any more. */
 export function removeWaitingClaudeAccount(dataHome: string): void {
   dataDirFs.rmSync(path.join(dataHome, waitingClaudeAccountFileName), { force: true });
+}
+
+/** @description Whether the OpenCode login at `dataHome` runs on the Claude account `name`, or waits to. */
+export function checkIsOnClaudeAccount(dataHome: string, name: string): boolean {
+  return readLinkedClaudeAccount(dataHome) === name || readWaitingClaudeAccount(dataHome)?.claudeAccount === name;
+}
+
+/** @description The Claude account `name` is removed: the OpenCode login at `dataHome` neither runs on it nor waits for it any more. */
+export function forgetClaudeAccount(dataHome: string, name: string): void {
+  if (readLinkedClaudeAccount(dataHome) === name) removeLinkedClaudeAccount(dataHome);
+  if (readWaitingClaudeAccount(dataHome)?.claudeAccount === name) removeWaitingClaudeAccount(dataHome);
 }
 
 /**

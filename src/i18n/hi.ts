@@ -1344,6 +1344,7 @@ export const hiDict: Record<string, string> = {
   'account.confirmRemove': '🗑 Claude खाता «{name}» ({email}) हटाएँ? उसका लॉगिन मिट जाएगा। {topics}',
   'account.removeTopicsPicked': 'इसे चुनने वाले टॉपिक: {count} — वे सभी टॉपिक वाले खाते पर लौट जाएँगे।',
   'account.removeNoTopicsPicked': 'किसी टॉपिक ने इसे नहीं चुना।',
+  'account.removeOpenCodeAccountsOnIt': '⚠️ इस पर चलने वाले OpenCode खाते: {names}। जब तक उनके पास फिर से साइन-इन किया हुआ Claude खाता न हो, वे काम नहीं करेंगे।',
   'account.confirmRemoveButton': '🗑 हाँ, {name} हटाएँ',
   'account.removed': '✅ Claude खाता «{name}» हटा दिया गया।',
   'account.removedTopicsMoved': 'सभी टॉपिक वाले खाते पर लौटाए गए टॉपिक: {count}।',

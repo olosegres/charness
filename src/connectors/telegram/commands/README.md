@@ -604,7 +604,8 @@ account took that place. **⚙️ Manage** edits the message into «Which accoun
 featured providers and every page of «More providers…» as `acct_addp_<i>` / `acct_addpg_<p>` into the provider list kept for that message,
 `acct_octype` «✍️ Type a provider id»; with OpenCode's server down and no catalog known, the featured providers `featuredOpenCodeProviders`). The buttons of the screen before the redo (`acct_addchatgpt`, `acct_chatgpt_*`, `acct_dc*_`, `acct_ocuse_`, `acct_ocadd`,
 `acct_renmenu`, `acct_login_menu`, `acct_rm_menu`) are registered FIRST under one pattern (`accountRetiredCallbackRe`) and answer «out of date» with a
-re-render. **Names** (`utils/claudeProfileLabels.ts`): every text and button names an account by its DISPLAY NAME (`formatLabel`:
+re-render. The question before a Claude account's removal also names the OpenCode accounts that run on it
+(`openCodeV2/README.md`), and the removal takes them off it (`takeOpenCodeAccountsOff`; ➕ does so for its new id). **Names** (`utils/claudeProfileLabels.ts`): every text and button names an account by its DISPLAY NAME (`formatLabel`:
 the record's `label`, `default`'s localised «Main», else the id — a button cuts it to `claudeProfileButtonLabelMaxLength` with `…`); a name is unique
 across Claude and OpenCode accounts (`readAllNameEntries`: an OpenCode account answers as `getOpenCodeAccountKey`, never a Claude id). The Claude id
 (`<name>` above) stays the record's key and the button data. «➕» captures a display name (free text, `checkClaudeProfileLabel`: ≤ 40 characters,

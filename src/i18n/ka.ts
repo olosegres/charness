@@ -1345,6 +1345,7 @@ export const kaDict: Record<string, string> = {
   'account.confirmRemove': '🗑 წავშალოთ Claude-ის ანგარიში «{name}» ({email})? მისი შესვლა იშლება. {topics}',
   'account.removeTopicsPicked': 'მისი ამრჩევი თემები: {count} — ისინი ყველა თემის ანგარიშს უბრუნდება.',
   'account.removeNoTopicsPicked': 'არცერთ თემას არ აურჩევია.',
+  'account.removeOpenCodeAccountsOnIt': '⚠️ მასზე მომუშავე OpenCode-ის ანგარიშები: {names}. ისინი შეჩერდება, სანამ კვლავ არ ექნებათ Claude-ის ანგარიში, რომელშიც შესვლა შესრულებულია.',
   'account.confirmRemoveButton': '🗑 დიახ, წაიშალოს {name}',
   'account.removed': '✅ Claude-ის ანგარიში «{name}» წაიშალა.',
   'account.removedTopicsMoved': 'ყველა თემის ანგარიშზე დაბრუნებული თემები: {count}.',

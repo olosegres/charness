@@ -30,6 +30,9 @@ import { keyToString } from '../sessionKey';
 import { claudeProfileLabelMaxLength } from '../utils/claudeProfileLabels';
 import { signOutDefaultClaudeLogin, type ClaudeAuthStatus } from '../utils/claudeProfiles';
 import { createClaudeProfileSync } from '../utils/claudeProfileSync';
+import { takeOpenCodeAccountsOffClaudeAccount } from '../adapters/createAdapter';
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
+import { readLinkedClaudeAccount, readWaitingClaudeAccount, writeLinkedClaudeAccount, writeWaitingClaudeAccount } from '../utils/claudeAgentAccounts';
 import { createOpenCodeProfile, removeOpenCodeProfile, type OpenCodeAccount } from '../utils/openCodeProfiles';
 import type { OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 import type { ClaudeProfileUsageSource } from '../utils/claudeProfileUsageLines';
@@ -193,6 +196,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
         return openCodeModels;
       },
       getOpenCodeAccountUsage: (account) => openCodeUsage.get(`${account.id}/${account.provider}`),
+      takeOpenCodeAccountsOff: (name) => takeOpenCodeAccountsOffClaudeAccount(dataDir, name),
       removeOpenCodeLogin: async (profile) => {
         screenDuringRemoval = harness.edits.at(-1)?.text;
         if (openCodeRemovalFailure !== null) return { kind: 'failed', text: openCodeRemovalFailure };
@@ -624,6 +628,37 @@ describe('claudeAccounts: /accounts over its ports', () => {
     await harness.tapButton(picker!.messageId!, 'acct_mg_work');
     await harness.tapButton(picker!.messageId!, 'acct_rm_work');
     assert.match(harness.edits.at(-1)?.text ?? '', /^🗑 Remove the Claude account «work» \(.*\)\? Its login is deleted\. No topic picked it\.$/);
+  });
+
+  it('a Claude account OpenCode accounts run on: the question names them, and with it gone nobody who gets its id is put behind them', async () => {
+    const createOnClaude = (id: string, label: string, claudeAccount: string) => {
+      const profile = createNamedOpenCodeLogin(id, label, claudeAgentProviderId);
+      writeLinkedClaudeAccount(profile.dataHome, claudeAccount);
+      return profile;
+    };
+    const profiles = [createOnClaude('agent1', 'First', 'lent'), createOnClaude('agent2', 'Second', 'default'), createOnClaude('agent3', 'Third', 'default')];
+    const [first, second, third] = profiles;
+    writeWaitingClaudeAccount(second.dataHome, { claudeAccount: 'lent', topic: keyToString(harness.key) });
+    const getLinks = () => profiles.map(({ dataHome }) => [readLinkedClaudeAccount(dataHome), readWaitingClaudeAccount(dataHome)?.claudeAccount ?? null]);
+    try {
+      await harness.runCommand('accounts', 'add lent');
+      assert.deepEqual(getLinks(), [[null, null], ['default', null], ['default', null]], 'a new account takes over nothing that still names its id');
+      writeLinkedClaudeAccount(first.dataHome, 'lent');
+      writeWaitingClaudeAccount(second.dataHome, { claudeAccount: 'lent', topic: keyToString(harness.key) });
+
+      await harness.runCommand('account');
+      const messageId = harness.replies.at(-1)!.messageId!;
+      await harness.tapButton(messageId, 'acct_rm_lent');
+      assert.equal(harness.edits.at(-1)?.text.split('\n\n')[1], '⚠️ OpenCode accounts that run on it: «First», «Second». They stop working until they have a signed-in Claude account again.');
+      await harness.tapButton(messageId, 'acct_rm_default');
+      assert.match(harness.edits.at(-1)?.text ?? '', /OpenCode accounts that run on it: «Second», «Third»\./);
+      assert.deepEqual(getLinks(), [['lent', null], ['default', 'lent'], ['default', null]], 'asking takes nothing off');
+      await harness.tapButton(messageId, 'acct_rmok_lent');
+      assert.equal(harness.state.getClaudeProfileRecord('lent'), undefined);
+      assert.deepEqual(getLinks(), [[null, null], ['default', null], ['default', null]]);
+    } finally {
+      for (const profile of [first, second, third]) fs.rmSync(path.dirname(profile.dataHome), { recursive: true, force: true });
+    }
   });
 
   it('the auto-switch setting moved to /limits: the picker has no toggle button, only a pointer; the old buttons and the text verb still work', async () => {

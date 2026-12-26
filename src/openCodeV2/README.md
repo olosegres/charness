@@ -188,6 +188,8 @@ Built, on an instance with the activation file:
   that one cannot be connected, the account stays on the one before, and the topic hears why; signed out, it gets the button to sign it in.
 - Chosen while any topic of the account works: the answer says that the work ends on the account before, which pays until then. The change
   comes when nothing of the account works, and the topic it was chosen in is told. The last choice counts.
+- That Claude account is removed: the question before it names the OpenCode accounts on it. The work on them stops and their topics are asked for a
+  sign-in; one whose change to another Claude account was waiting goes on there at once. A new Claude account of the same name is not theirs until it is picked.
 - No model picked: Opus. A model is one of Claude Code's own names (`claude-agent/opus`, `/haiku`, …).
 - The subscription's limit is used up: as at any usage limit, with the time Claude names.
 - The Claude account is signed out in the middle of the work: the topic gets the pinned sign-in notice, not Claude Code's own advice to type a command in
@@ -462,6 +464,8 @@ Built, on an instance with the activation file:
     all go back. With work under way the pick waits in `claude-account-next`: looked at at every turn's end, every 2 s and at the bot's start. While the account's topics work
     without any pause between them, it goes on waiting: work is never cut short for it.
   - OpenCode keeps one Claude conversation per Claude folder: on another Claude account it starts a new one there and sends the history it has not seen along.
+  - A Claude account that is removed is left by `leaveClaudeAccount` (all of them: `takeOpenCodeAccountsOffClaudeAccount`, `../adapters/createAdapter.ts`), ahead of its folder: its id, and so
+    the folder, may go to a new account. The same is done when a new one is added, for what a folder deleted by hand left behind.
   - A refusal marks the Claude account the server of the turn was started for (`turnClaudeAccount`) as `../utils/claudeAuthRefusal.ts` does for the Claude backends, and nobody
     when that is not known. Only Claude Code's own words count (`checkIsRefusedByClaudeCode`): a project's config that puts another package in its place gets that one's error shown, nothing more. Refused on one that was changed since, the turn goes on on the one chosen now. The account's topics are told of a new sign-in by the bot's round over its Claude accounts (`noteClaudeAccountsBack`).
     A refusal Claude Code gave wrongly holds the account until a new sign-in, or until a turn of the Claude backend ends well on it: a turn in OpenCode does not clear it.

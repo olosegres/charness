@@ -21,7 +21,7 @@ import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from '../openCodeV2/storePaths';
 import type { SessionKey } from '../sessionKey';
-import type { ClaudeAccountChange } from '../types';
+import type { AgentApiErrorClass, ClaudeAccountChange } from '../types';
 import { readLinkedClaudeAccount, readWaitingClaudeAccount, writeLinkedClaudeAccount } from '../utils/claudeAgentAccounts';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { createOpenCodeProfile, removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
@@ -201,6 +201,32 @@ describe('the Claude account of an OpenCode account is changed', () => {
     assert.equal(postedBefore, 0);
     await waitUntil(() => fake.inbox.length === 2, 'both are sent');
     for (const topic of [key, later]) adapter.stopSession(topic);
+  });
+
+  test('the Claude account it is on is removed: the work stops and the topic hears so, and the server is on none, not on whoever gets that id next', async () => {
+    fake.signIns.addLogin(getOpenCodeV2StoreDataHome(getTestDataDir(), profile.id), claudeAgentProviderId);
+    const apiErrors: AgentApiErrorClass[] = [];
+    adapter.on('apiError', (_topic: SessionKey, error: AgentApiErrorClass) => apiErrors.push(error));
+    await adapter.startSession(key, root);
+    const sessionId = adapter.getOpenCodeSessionId(key);
+    assert.ok(sessionId);
+    fake.activeSessionIds.add(sessionId);
+    server.isIdle = false;
+    await adapter.leaveClaudeAccount('second');
+    assert.deepEqual([getState(), server.starts, apiErrors], [['first', 'first', null], [], []], 'another one is no matter of this account');
+    await adapter.leaveClaudeAccount('first');
+    assert.deepEqual([getState(), server.starts, [...fake.activeSessionIds]], [[null, null, null], [null], []]);
+    assert.deepEqual(apiErrors, [{ kind: 'auth', signedOutProvider: claudeAgentProviderId }]);
+    adapter.stopSession(key);
+  });
+
+  test('the Claude account it is on is removed while a change to another one waits: that one takes over at once', async () => {
+    server.isIdle = false;
+    await adapter.connectClaudeAccount(key, 'second');
+    server.beforeStart = async () => { server.isIdle = true; };
+    await adapter.leaveClaudeAccount('first');
+    assert.deepEqual([getState(), server.starts], [['second', 'second', null], [null, 'second']]);
+    assert.deepEqual(told.map(({ change }) => change.result), [{ kind: 'connected' }]);
   });
 
   test('of an account removed meanwhile nothing is changed any more, now or later', async () => {

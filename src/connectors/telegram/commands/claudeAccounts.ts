@@ -29,6 +29,7 @@ import {
   getOpenCodeAccountName,
   getOpenCodeAccountNameEntries,
   openCodeStoreAccountId,
+  listOpenCodeProfilesOnClaudeAccount,
   renameOpenCodeProfile,
   rereadOpenCodeProfile,
   type OpenCodeAccount,
@@ -169,6 +170,8 @@ export interface ClaudeAccountsPorts
    * change; the returned call, made after it, moves those waits onto the new account, so their work goes on there at once.
    */
   noteLimitWaitsBeforeAccountChange: () => (account: string) => void;
+  /** No OpenCode account runs on the Claude account any more: it is removed, or its id goes to a new one (`adapters/createAdapter.ts`). Never throws. */
+  takeOpenCodeAccountsOff: (name: string) => Promise<void>;
   /** Bring every served topic's live Claude session onto its resolved profile (after a General change / a removal). */
   applyClaudeProfileEverywhere: () => Promise<void>;
   /**
@@ -305,7 +308,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     getDataDir, getInstanceTimezone, refreshClaudeUsage, syncClaudeProfiles, readClaudeAuthStatus, readClaudeMachineSignIn, startClaudeProfileLogin, applyClaudeProfile,
-    applyClaudeProfileEverywhere, noteLimitWaitsBeforeAccountChange, switchTopicByOperator, readOpenCodeAccounts, listOpenCodeModelsOfAccount, getOpenCodeAccountUsage, removeOpenCodeLogin, checkHasOpenCodeOwnStore,
+    applyClaudeProfileEverywhere, takeOpenCodeAccountsOff, noteLimitWaitsBeforeAccountChange, switchTopicByOperator, readOpenCodeAccounts, listOpenCodeModelsOfAccount, getOpenCodeAccountUsage, removeOpenCodeLogin, checkHasOpenCodeOwnStore,
     getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, showOpenCodeSignInMethods, pickOpenCodeProfile, checkIsOpenCodeStoreSignInRunning, checkIsOpenCodeAccountBeingRemoved, noteNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, applyAutoSwitch, followGeneralOpenCode, getHomeClaudeDir,
     verifyAnthropicApiKey, getProfileUsageView, checkIsProfileMissingFromLimitsList, noteClaudeAccountsChanged,
   } = ports;
@@ -798,6 +801,8 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     const picked = pickNewProfileId(label, explicitId, entries);
     if (!picked.ok) return picked.refusal;
     const name = picked.id;
+    // Left by one of the same id whose folder was deleted by hand.
+    await takeOpenCodeAccountsOff(name);
     let configDir: string;
     try {
       configDir = createClaudeProfileLayout({ dataDir: getDataDir(), name });
@@ -834,7 +839,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
    * @description Remove a profile — the SAFE way: `default` is `~/.claude` and is never removed; the instance
    * default is refused until General picks another (otherwise every following topic would silently change
    * account); topics that picked the profile explicitly return to the instance default and are moved at once,
-   * and the confirmation says how many. The directory (its login with it) goes first, before the registry, so the profile scan never finds a record-less folder to adopt.
+   * and the confirmation says how many. The OpenCode accounts that run on it are taken off it: its id may go to a new account. The directory (its login with it) goes first, before the registry, so the profile scan never finds a record-less folder to adopt.
    */
   async function removeProfile(name: string): Promise<string> {
     if (name === defaultClaudeProfileName) return signOutDefault();
@@ -842,7 +847,8 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     // Read before the record goes: it carries the display name.
     const label = formatLabel(name);
     if (getState().getClaudeProfileGlobalDefault() === name) return t('account.removeInstanceDefaultRefused', { name: label });
-    // The directory goes FIRST: a folder with no record is what the profile scan adopts (`utils/claudeProfileSync.ts`), so a scan
+    await takeOpenCodeAccountsOff(name);
+    // The directory goes FIRST, before the record: a folder with no record is what the profile scan adopts (`utils/claudeProfileSync.ts`), so a scan
     // landing between the two steps — or a crash between them — would bring the profile back.
     try {
       removeClaudeProfileLayout(getDataDir(), name);
@@ -883,14 +889,16 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       [Markup.button.callback(t('account.confirmRemoveButton', { name: shortenClaudeProfileLabel(label) }), buildAccountRemoveConfirmCallback(name))],
       [Markup.button.callback(t('account.backButton'), accountBackCallback)],
     ]);
+    const openCodeAccounts = listOpenCodeProfilesOnClaudeAccount(getDataDir(), name);
+    const openCodeNote = openCodeAccounts.length === 0 ? [] : [t('account.removeOpenCodeAccountsOnIt', { names: openCodeAccounts.map((account) => `«${account.label}»`).join(', ') })];
     if (name === defaultClaudeProfileName) {
       const email = getState().getClaudeProfileInfo(name)?.email ?? t('account.row.loggedOut');
-      const question = t('account.confirmRemoveDefault', { name: label, email });
+      const question = [t('account.confirmRemoveDefault', { name: label, email }), ...openCodeNote].join('\n\n');
       const isForAllTopics = getState().getClaudeProfileGlobalDefault() === name;
       return { text: isForAllTopics ? `${question}\n\n${t('account.removeDefaultChosenForAll')}` : question, keyboard };
     }
     const topics = count === 0 ? t('account.removeNoTopicsPicked') : t('account.removeTopicsPicked', { count });
-    return { text: t('account.confirmRemove', { name: label, email: record?.email ?? t('account.row.loggedOut'), topics }), keyboard };
+    return { text: [t('account.confirmRemove', { name: label, email: record?.email ?? t('account.row.loggedOut'), topics }), ...openCodeNote].join('\n\n'), keyboard };
   }
 
   // ── the «Add» name capture and the ✏️ rename ──

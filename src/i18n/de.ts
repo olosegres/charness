@@ -1345,6 +1345,7 @@ export const deDict: Record<string, string> = {
   'account.confirmRemove': '🗑 Das Claude-Konto «{name}» ({email}) entfernen? Seine Anmeldung wird gelöscht. {topics}',
   'account.removeTopicsPicked': 'Themen, die es gewählt hatten: {count} — sie kehren zum Konto für alle Themen zurück.',
   'account.removeNoTopicsPicked': 'Kein Thema hatte es gewählt.',
+  'account.removeOpenCodeAccountsOnIt': '⚠️ OpenCode-Konten, die darauf laufen: {names}. Sie arbeiten erst weiter, wenn sie wieder ein angemeldetes Claude-Konto haben.',
   'account.confirmRemoveButton': '🗑 Ja, {name} entfernen',
   'account.removed': '✅ Claude-Konto «{name}» entfernt.',
   'account.removedTopicsMoved': 'Themen zurück zum Konto für alle Themen: {count}.',

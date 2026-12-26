@@ -1345,6 +1345,7 @@ export const frDict: Record<string, string> = {
   'account.confirmRemove': '🗑 Retirer le compte Claude «{name}» ({email}) ? Sa connexion est supprimée. {topics}',
   'account.removeTopicsPicked': 'Sujets qui l’avaient choisi : {count} — ils reviennent au compte de tous les sujets.',
   'account.removeNoTopicsPicked': 'Aucun sujet ne l’avait choisi.',
+  'account.removeOpenCodeAccountsOnIt': '⚠️ Comptes OpenCode qui l’utilisent : {names}. Ils cessent de fonctionner tant qu’ils n’ont pas de nouveau un compte Claude connecté.',
   'account.confirmRemoveButton': '🗑 Oui, supprimer {name}',
   'account.removed': '✅ Compte Claude «{name}» retiré.',
   'account.removedTopicsMoved': 'Sujets revenus au compte de tous les sujets : {count}.',

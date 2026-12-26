@@ -11,7 +11,8 @@ import { ClaudeJsonStreamAdapter } from './claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, openCodeAdapterName, checkIsClaudeBackend } from './adapterNames';
 import type { ClaudeModelReader, SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
 import type { ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
-import { getOpenCodeProfile, readOpenCodeProfiles, removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
+import { forgetClaudeAccount } from '../utils/claudeAgentAccounts';
+import { getOpenCodeProfile, listOpenCodeProfilesOnClaudeAccount, readOpenCodeProfiles, removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import type { SkillGivenTwice } from '../utils/skillsGivenTwice';
 import { OpenCodeV2Conversations } from '../openCodeV2/moveConversation';
 import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
@@ -579,6 +580,23 @@ export async function removeOpenCodeAccount(profile: OpenCodeProfile): Promise<v
   removeOpenCodeProfile(profile);
   adapterInstances.delete(instanceKey);
   if (checkAdapterStopsProfileServer(adapter)) await adapter.stopProfileServer();
+}
+
+/**
+ * @description The Claude account `claudeAccount` is removed, or a new one is about to get its id: no OpenCode account runs on it from now
+ * on, or it would be put on somebody else's subscription that nobody chose. Never rejects.
+ */
+export async function takeOpenCodeAccountsOffClaudeAccount(dataDir: string, claudeAccount: string): Promise<void> {
+  await Promise.all(listOpenCodeProfilesOnClaudeAccount(dataDir, claudeAccount).map(async (profile) => {
+    try {
+      const adapter = getOpenCodeProfileAdapter(profile);
+      // The accounts of OpenCode 2 stay on the disk while the bot runs OpenCode 1.
+      if (adapter.leaveClaudeAccount === undefined) forgetClaudeAccount(profile.dataHome, claudeAccount);
+      else await adapter.leaveClaudeAccount(claudeAccount);
+    } catch (error) {
+      console.warn(`[accounts] the server of the OpenCode account ${profile.id} is still on the removed Claude account ${claudeAccount}:`, error instanceof Error ? error.message : error);
+    }
+  }));
 }
 
 function getAdapterInstanceKey(name: string, profile?: OpenCodeProfile): string {

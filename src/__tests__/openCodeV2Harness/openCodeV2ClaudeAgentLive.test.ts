@@ -353,6 +353,27 @@ describe('OpenCode 2 accounts on Claude accounts, on the real binary', { skip: b
     assert.match(getOutput(key), /ANTHROPIC_API_KEY is not set|Missing auth credential/);
   });
 
+  test('the Claude account under it is removed in the middle of work and a stranger\'s gets its name: the work stops, and nothing runs on the new one until it is picked', async () => {
+    const adapter = getAdapter(workAgent);
+    const key = createKey('24');
+    await start(workAgent, key);
+    adapter.sendInput(key, 'GONE-1 CALL shell {"command":"sleep 30"}');
+    await waitUntil(() => getKept().some((message) => getJoined(message).includes('GONE-1')), 'the work starts');
+    await adapter.leaveClaudeAccount(workAccount);
+    assert.deepEqual([readLinkedClaudeAccount(getDataHome(workAgent)), adapter.checkIsBusy(key)], [null, false]);
+    assert.deepEqual(getFailures(key), [{ kind: 'auth', signedOutProvider: claudeAgentProviderId }]);
+
+    // The folder of the new account is the very one the removed account had.
+    const startCount = fakeClaude.readStarts().length;
+    adapter.sendInput(key, 'GONE-2 while nobody pays');
+    await waitUntil(() => getFailures(key).length > 1, 'it is told that a sign-in is needed');
+    assert.equal(fakeClaude.readStarts().length, startCount, 'Claude Code is not started on the new one');
+    assert.deepEqual(await changeAccount(workAgent, workAccount), { kind: 'connected' });
+    adapter.sendInput(key, 'GONE-3 it was picked');
+    await waitUntil(() => getKept().some((message) => getJoined(message).endsWith('GONE-3 it was picked')), 'it goes on');
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn is over');
+  });
+
   test('the account is removed: the conversation is kept on OpenCode\'s own login, and its next message is held until another model is picked', async () => {
     await getAdapter(mainAgent).stopSessionForResume(workKey);
     await conversations.bringAll(getAdapter(mainAgent), getAdapter(defaultOpenCodeV2StoreName));

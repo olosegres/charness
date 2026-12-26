@@ -1345,6 +1345,7 @@ export const uzDict: Record<string, string> = {
   'account.confirmRemove': '🗑 «{name}» Claude akkaunti ({email}) o‘chirilsinmi? Uning kirishi o‘chadi. {topics}',
   'account.removeTopicsPicked': 'Uni tanlagan mavzular: {count} — ular barcha mavzular hisobiga qaytadi.',
   'account.removeNoTopicsPicked': 'Uni hech qaysi mavzu tanlamagan.',
+  'account.removeOpenCodeAccountsOnIt': '⚠️ Unda ishlaydigan OpenCode hisoblari: {names}. Ularda yana kirilgan Claude hisobi bo‘lmaguncha ishlamaydi.',
   'account.confirmRemoveButton': '🗑 Ha, {name} o‘chirilsin',
   'account.removed': '✅ «{name}» Claude akkaunti o‘chirildi.',
   'account.removedTopicsMoved': 'Barcha mavzular hisobiga qaytarilgan mavzular: {count}.',

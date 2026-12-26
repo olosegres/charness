@@ -1348,6 +1348,7 @@ export const ruDict: Record<string, string> = {
   'account.confirmRemove': '🗑 Удалить аккаунт Claude «{name}» ({email})? Его вход будет удалён. {topics}',
   'account.removeTopicsPicked': 'Топиков, выбравших его: {count} — они вернутся к аккаунту для всех топиков.',
   'account.removeNoTopicsPicked': 'Ни один топик его не выбрал.',
+  'account.removeOpenCodeAccountsOnIt': '⚠️ На нём работают аккаунты OpenCode: {names}. Они остановятся, пока у них снова не будет аккаунта Claude, в который выполнен вход.',
   'account.confirmRemoveButton': '🗑 Да, удалить {name}',
   'account.removed': '✅ Аккаунт Claude «{name}» удалён.',
   'account.removedTopicsMoved': 'Топиков возвращено к аккаунту для всех топиков: {count}.',

@@ -1346,6 +1346,7 @@ export const ptDict: Record<string, string> = {
   'account.confirmRemove': '🗑 Remover a conta Claude «{name}» ({email})? A sua sessão é apagada. {topics}',
   'account.removeTopicsPicked': 'Tópicos que a escolheram: {count} — voltam à conta de todos os tópicos.',
   'account.removeNoTopicsPicked': 'Nenhum tópico a escolheu.',
+  'account.removeOpenCodeAccountsOnIt': '⚠️ Contas OpenCode que funcionam com ela: {names}. Deixam de funcionar até terem de novo uma conta Claude com sessão iniciada.',
   'account.confirmRemoveButton': '🗑 Sim, remover {name}',
   'account.removed': '✅ Conta Claude «{name}» removida.',
   'account.removedTopicsMoved': 'Tópicos devolvidos à conta de todos os tópicos: {count}.',

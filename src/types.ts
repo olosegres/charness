@@ -1580,6 +1580,12 @@ export interface AgentAdapter extends EventEmitter {
    */
   connectClaudeAccount?(key: SessionKey, claudeAccount: string): Promise<ClaudeAccountConnectResult>;
 
+  /**
+   * The Claude account `claudeAccount` is being removed: from the start of the call this account names it no more, then the work on it is
+   * stopped and its topics hear so. As {@link connectClaudeAccount}, on OpenCode 2 only. Rejects when the server still runs on it.
+   */
+  leaveClaudeAccount?(claudeAccount: string): Promise<void>;
+
   /** Delete every login of a provider with nothing told: an account that is removed. OpenCode 2 only. */
   deleteProviderLogins?(providerId: string): Promise<void>;
 

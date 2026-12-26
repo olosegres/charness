@@ -1339,6 +1339,7 @@ export const jaDict: Record<string, string> = {
   'account.confirmRemove': '🗑 Claude アカウント «{name}» ({email}) を削除しますか？ そのログインは消去されます。{topics}',
   'account.removeTopicsPicked': 'これを選んでいたトピック: {count} — 全トピック用のアカウントに戻ります。',
   'account.removeNoTopicsPicked': 'これを選んでいたトピックはありません。',
+  'account.removeOpenCodeAccountsOnIt': '⚠️ これで動いている OpenCode アカウント: {names}。サインイン済みの Claude アカウントが再び割り当てられるまで動きません。',
   'account.confirmRemoveButton': '🗑 はい、{name} を削除',
   'account.removed': '✅ Claude アカウント «{name}» を削除しました。',
   'account.removedTopicsMoved': '全トピック用のアカウントに戻したトピック: {count}。',

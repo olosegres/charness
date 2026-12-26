@@ -1387,6 +1387,7 @@ export const enDict: Record<string, string> = {
   'account.confirmRemove': '🗑 Remove the Claude account «{name}» ({email})? Its login is deleted. {topics}',
   'account.removeTopicsPicked': 'Topics that picked it: {count} — they go back to the account for all topics.',
   'account.removeNoTopicsPicked': 'No topic picked it.',
+  'account.removeOpenCodeAccountsOnIt': '⚠️ OpenCode accounts that run on it: {names}. They stop working until they have a signed-in Claude account again.',
   'account.confirmRemoveButton': '🗑 Yes, remove {name}',
   'account.removed': '✅ Claude account «{name}» removed.',
   'account.removedTopicsMoved': 'Topics moved back to the account for all topics: {count}.',

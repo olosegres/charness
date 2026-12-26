@@ -1350,6 +1350,7 @@ export const ukDict: Record<string, string> = {
   'account.confirmRemove': '🗑 Видалити акаунт Claude «{name}» ({email})? Його вхід буде видалено. {topics}',
   'account.removeTopicsPicked': 'Топіків, що його обрали: {count} — вони повернуться до акаунта для всіх топіків.',
   'account.removeNoTopicsPicked': 'Жоден топік його не обрав.',
+  'account.removeOpenCodeAccountsOnIt': '⚠️ На ньому працюють облікові записи OpenCode: {names}. Вони зупиняться, доки знову не матимуть акаунта Claude, у який виконано вхід.',
   'account.confirmRemoveButton': '🗑 Так, видалити {name}',
   'account.removed': '✅ Акаунт Claude «{name}» видалено.',
   'account.removedTopicsMoved': 'Топіків повернуто до акаунта для всіх топіків: {count}.',
