@@ -1731,3 +1731,8 @@ test('the Chinese texts of a tool server\'s request call the agent by one word, 
   assert.ok(texts.some(([, text]) => text.includes('智能体')), 'the texts that name the agent are read');
   assert.deepEqual(texts.filter(([, text]) => text.includes('代理')), []);
 });
+
+test('Hindi speaks to the user formally («आप») everywhere: no text with the informal «तुम»', () => {
+  assert.ok(getKeyInLang('hi', 'agent.stoppedByChangeNote')?.includes('आप'), 'the Hindi texts are read');
+  assert.deepEqual(Object.keys(enDict).filter((key) => getKeyInLang('hi', key)?.includes('तुम')), []);
+});

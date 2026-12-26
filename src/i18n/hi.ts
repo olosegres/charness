@@ -308,7 +308,7 @@ export const hiDict: Record<string, string> = {
   'lostWork.work.unreadResult': 'पूरे हुए कार्य का बिना पढ़ा परिणाम',
   'lostWork.work.turn': 'वह टर्न जो वह कर रहा था',
   'agent.stopped': '{label} रुक गया',
-  'agent.stoppedByChangeNote': 'एजेंट अभी रुका हुआ है। तुम्हारा अगला संदेश उसे पहले की सेटिंग के साथ फिर शुरू करेगा।',
+  'agent.stoppedByChangeNote': 'एजेंट अभी रुका हुआ है। आपका अगला संदेश उसे पहले की सेटिंग के साथ फिर शुरू करेगा।',
   'agent.sleeping_released': 'सोया हुआ सत्र छोड़ दिया गया। /claude या /opencode एक नया सत्र शुरू करता है।',
   'agent.resume_failed_fresh': '⚠️ पिछली बातचीत फिर से शुरू नहीं हो सकी — एक नया सत्र शुरू किया गया।',
   'agent.exit_signal_sent': 'दोहरा Ctrl+C भेजा गया — {label} बंद हो रहा है',
