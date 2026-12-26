@@ -208,6 +208,46 @@ describe('the bot\'s list of what is on its way', () => {
     assert.match(voiceJob, /await deliverActivePrompt\(key, getThreadAdapter\(key\), transcript, [^]*?\barrival,\n\s*\}\);/);
   });
 
+  it('a file or a voice note that is not taken is claimed ahead of every line that says so: a stop during the line does not ask for it again, one before it sends no second line (TGC-145)', () => {
+    // The whole of it, with the notice of a failed wake: openCodeV2LimitHeldMessageE2e.test.ts › "no agent takes their album".
+    const gate = getFunctionBody('checkFileIntakeGatePassed');
+    assert.match(gate, /if \(arrival\.claimHandOver\(\)\) await sendHint\(t\('agent\.queued_prompt_dropped_by_command'\)\);/);
+    assert.match(gate, /if \(await resumeSleepingSessionForPrompt\(key, arrival, sendHint\)\) return true;\n\s*if \(arrival\.claimHandOver\(\)\) await sendNoAgentGuidance\(key, isFromTalker, sendHint\);/);
+    const single = getFunctionBody('handleSingleFile');
+    assert.match(single, /await checkFileIntakeGatePassed\(\s*key,\s*arrival,/);
+    assert.match(single, /await downloadIncomingFile\(ctx, key, meta, async \(text\) => \{\n\s*if \(arrival\.claimHandOver\(\)\) await replyToThread\(key, text\);\n\s*\}\);/);
+    const voiceJob = getFunctionBody('processVoiceJob');
+    assert.equal(voiceJob.match(/if \(!arrival\.claimHandOver\(\)\) return;\n(?:\s*\/\/[^\n]*\n|\s*const localFileReason[^\n]*\n)*\s*await replyToThread\(key, (?:[^\n]*t\('voice\.failed'\)|'Error processing voice message')/g)?.length, 3, 'not downloaded, not recognised, an error');
+    assert.equal(voiceJob.match(/t\('voice\.failed'\)|'Error processing voice message'/g)?.length, 4, 'and there is no other such line: the download has two wordings');
+    assert.match(voiceJob, /!\(await resumeSleepingSessionForPrompt\(key, arrival\)\)\) \{\n\s*if \(arrival\.claimHandOver\(\)\) await sendNoAgentGuidance\(/);
+  });
+
+  it('a refused album is not on the list of a stop: neither the photo the line went out for, nor the ones in line behind it (TGC-145)', () => {
+    const album = getFunctionBody('handleAlbumFile');
+    assert.match(album, /claimHandOver: \(\) => \{\n\s*if \(albumCollector\.isClosed\) return false;\n\s*noteRefused\(\);\n\s*return true;\n\s*\},/, 'the stop has told of it already, or never does');
+    const note = getFunctionBody('noteInputsLostByStop');
+    assert.match(note, /albumCollector\.close\(\)\.filter\(\(groupKey\) => !albumIntakeGate\.checkIsRefused\(groupKey\)\)/);
+    assert.match(getFunctionBody('getWaitingInputRecord'), /if \(mediaGroupId !== undefined && albumIntakeGate\.checkIsRefused\(buildAlbumGroupKey\(key, mediaGroupId\)\)\) return null;/);
+  });
+
+  it('a wake is handed the ticket of the message it is for, and its request, by every caller that has them', () => {
+    assert.match(getFunctionBody('deliverPersonPromptAtWrite'), /wake: \(\) => wakeSleepingSessionForPrompt\(key, undefined, 'person', !isTapped, \{ arrival, requestId \}\),/);
+    assert.match(getFunctionBody('forwardPromptToAgent'), /wake: \(\) => wakeSleepingSessionForPrompt\([^\n]*, \{ arrival: options\.arrival, requestId: options\.requestId \}\),/);
+    assert.match(getFunctionBody('deliverOperatorText'), /if \(await resumeSleepingSessionForPrompt\(key, arrival\)\) \{/);
+    assert.match(getFunctionBody('deliverTalkerText'), /if \(await resumeSleepingSessionForPrompt\(key, arrival\)\) \{/);
+    assert.match(getFunctionBody('wakeSleepingSessionForPrompt'), /claimUntaken: \(\) => claimUntakenMessage\(key, message\),/);
+  });
+
+  it('the request of a message no agent takes is closed ahead of the line that says so: a stop during the line would leave it open, and its words would be posted after the start', () => {
+    assert.match(getFunctionBody('claimUntakenMessage'), /if \(arrival\?\.claimHandOver\(\) === false\) return false;\n\s*await settleTopicRequestAfterDelivery\(key, \{ requestId \}, 'noSession'\);\n\s*return true;/);
+    for (const [name, requestId] of [['deliverPersonPromptAtWrite', 'requestId'], ['forwardPromptToAgent', 'requestId: options.requestId ?? null']]) {
+      const body = getFunctionBody(name);
+      const closedAt = body.indexOf(`await settleTopicRequestAfterDelivery(key, { ${requestId} }, 'noSession');`);
+      assert.ok(closedAt !== -1 && closedAt < body.indexOf("await replyToThread(key, t('agent.no_session'));"), name);
+    }
+    assert.match(getFunctionBody('forwardPromptToAgent'), /if \(isPersonInput\) await settleTopicRequestAfterDelivery\(/, 'what the bot made for a request leaves it open: its person was told nothing');
+  });
+
   it('what is told as lost answers no question of the agent and cancels none', () => {
     const active = getFunctionBody('deliverActivePrompt');
     const lostAt = active.indexOf("if (arrival?.checkIsLost() === true) return 'noSession';");

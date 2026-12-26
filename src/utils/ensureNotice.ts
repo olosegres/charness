@@ -21,3 +21,25 @@ export function buildEnsureNotice(ensured: EnsureOutcomeText, options: { isMessa
   const isMessageLost = options.isMessageWaiting && !ensured.ok && ensured.reason === 'start-failed';
   return [ensured.message, isMessageLost ? t('agent.queued_prompt_dropped', { label: options.label }) : ''].filter(Boolean).join('\n');
 }
+
+export interface EnsureOutcomeTelling {
+  /** The person typed, spoke or sent something for the agent: see {@link buildEnsureNotice}. */
+  isMessageWaiting: boolean;
+  label: string;
+  /**
+   * Asked ahead of a notice that ends the way of what the person sent: `false` — a stop of the bot has told them already, and the notice is
+   * not sent (`utils/arrivingInputs.ts`).
+   */
+  claimUntaken: () => Promise<boolean>;
+  sendNotice: (text: string) => Promise<unknown>;
+}
+
+/** @description Tell the topic the notice for `ensured`. Resolves whether it was sent. */
+export async function tellEnsureOutcome(ensured: EnsureOutcomeText, { isMessageWaiting, label, claimUntaken, sendNotice }: EnsureOutcomeTelling): Promise<boolean> {
+  const notice = buildEnsureNotice(ensured, { isMessageWaiting, label });
+  if (!notice) return false;
+  // With an agent that started, the message is still on its way to it.
+  if (isMessageWaiting && !ensured.ok && !(await claimUntaken())) return false;
+  await sendNotice(notice);
+  return true;
+}

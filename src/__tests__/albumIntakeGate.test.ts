@@ -57,6 +57,21 @@ describe('createAlbumIntakeGate', () => {
     assert.equal(await gate.check('first', async () => true), true);
   });
 
+  it('an album is known as refused from the moment its check says so, before the line about it is out, and no other album is', async () => {
+    const gate = createAlbumIntakeGate({ keepMs });
+    let endLine: () => void = () => {};
+    const check = gate.check('refused', async (noteRefused) => {
+      noteRefused();
+      await new Promise<void>((resolve) => { endLine = resolve; });
+      return false;
+    });
+    await gate.check('taken', async () => true);
+    assert.deepEqual(['refused', 'taken', 'neverSeen'].map((groupKey) => gate.checkIsRefused(groupKey)), [true, false, false]);
+    endLine();
+    assert.equal(await check, false);
+    assert.equal(gate.checkIsRefused('refused'), true);
+  });
+
   it('a check that throws decides nothing: the next item runs its own', async () => {
     const gate = createAlbumIntakeGate({ keepMs });
     await assert.rejects(gate.check('album', async () => { throw new Error('no reply was sent'); }), /no reply was sent/);
@@ -67,7 +82,7 @@ describe('createAlbumIntakeGate', () => {
 describe('an album in bot.ts', () => {
   it('its items go through the one check of their album, whose first notice is its only one', () => {
     const album = getFunctionBody('handleAlbumFile');
-    assert.match(album, /const isLetIn = await albumIntakeGate\.check\(groupKey, \(\) => \{\n\s*let isHintSent = false;\n\s*return checkFileIntakeGatePassed\(key, async \(text, extra\) => \{\n\s*if \(isHintSent\) return;\n\s*isHintSent = true;\n\s*await replyToThread\(key, text, extra\);\n\s*\}, isFromTalker\);\n\s*\}\);\n\s*if \(!isLetIn\) return;/);
+    assert.match(album, /const isLetIn = await albumIntakeGate\.check\(groupKey, \(noteRefused\) => \{\n\s*let isHintSent = false;\n[^]*?\n\s*return checkFileIntakeGatePassed\(key, arrival, async \(text, extra\) => \{\n\s*if \(isHintSent\) return;\n\s*isHintSent = true;\n\s*await replyToThread\(key, text, extra\);\n\s*\}, isFromTalker\);\n\s*\}\);\n\s*if \(!isLetIn\) return;/);
     assert.equal(album.match(/checkFileIntakeGatePassed\(/g)?.length, 1, 'no item is checked past it');
   });
 });

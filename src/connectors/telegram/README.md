@@ -255,8 +255,10 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   (`utils/arrivingInputs.ts`), from the start of their handler to the hand-over to the agent, the recognition of a voice included; their
   line is a reply to the message itself. So is what still waits in line behind them (`updateDispatcher.ts` `close`, above, with the list that
   makes sure everybody is told). What a stop cut off is not handed over any more.
-  Whoever answers a message in another way — refused during a move, no agent to take it — claims its ticket first, so nobody is told
-  twice. A text typed with `/claude` or `/opencode` is on the list as well: it may wait out a move of the topic and the start of its agent.
+  Whoever answers a message in another way — refused during a move, an agent that does not start, no agent to take it, a file not
+  downloaded, a voice not recognised — claims its ticket first, so nobody is told twice, and closes the request opened for it. An album
+  has no ticket while it comes in: its intake gate knows it as refused, with the items still in line. A file of an album that cannot be
+  downloaded is told of while the album goes on, so a stop still asks for that album. A text typed with `/claude` or `/opencode` is on the list as well: it may wait out a move of the topic and the start of its agent.
   One kept by the hand-over question is not; after a restart the question says that it is out of date.
 - **Message context** (`inbound.ts` `getTelegramMessageContext`, folded by `utils/messageContext.ts`): ONE reader
   turns how a message arrived into the block that leads its prompt — the reply quote (`[Replying to an earlier

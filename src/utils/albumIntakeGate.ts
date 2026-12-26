@@ -8,13 +8,18 @@
 export interface AlbumIntakeGate {
   /**
    * The album's answer: `runCheck` runs for its first item only. A check that threw is not an answer: the next item runs its own. A wake
-   * that breaks off with an error does not throw here, it answers «no» like any failed start (TGC-114).
+   * that breaks off with an error does not throw here, it answers «no» like any failed start (TGC-114). The check runs `noteRefused` once
+   * it is about to tell the person that the album is not taken.
    */
-  check(groupKey: string, runCheck: () => Promise<boolean>): Promise<boolean>;
+  check(groupKey: string, runCheck: (noteRefused: () => void) => Promise<boolean>): Promise<boolean>;
+  /** Whether the person is told, or being told, that the album is not taken: a stop of the bot does not ask them for it as well. */
+  checkIsRefused(groupKey: string): boolean;
 }
 
 interface AlbumAnswer {
-  answer: Promise<boolean>;
+  /** `null` only while the check is being started. */
+  answer: Promise<boolean> | null;
+  isRefused: boolean;
   /** When the answer was last given to an item; `null` while the check still runs, which may take as long as a start does. */
   lastUsedAtMs: number | null;
 }
@@ -36,10 +41,10 @@ export function createAlbumIntakeGate(options: { keepMs: number; now?: () => num
   return {
     async check(groupKey, runCheck) {
       dropOldAnswers();
-      const known = answers.get(groupKey);
-      const album: AlbumAnswer = known ?? { answer: runCheck(), lastUsedAtMs: null };
-      if (!known) answers.set(groupKey, album);
+      const album: AlbumAnswer = answers.get(groupKey) ?? { answer: null, isRefused: false, lastUsedAtMs: null };
+      answers.set(groupKey, album);
       try {
+        album.answer ??= runCheck(() => { album.isRefused = true; });
         const isLetIn = await album.answer;
         album.lastUsedAtMs = now();
         return isLetIn;
@@ -48,5 +53,6 @@ export function createAlbumIntakeGate(options: { keepMs: number; now?: () => num
         throw error;
       }
     },
+    checkIsRefused: (groupKey) => answers.get(groupKey)?.isRefused === true,
   };
 }

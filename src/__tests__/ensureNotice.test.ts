@@ -10,7 +10,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { enDict } from '../i18n/en';
 import { runWithLocale } from '../i18n';
-import { buildEnsureNotice } from '../utils/ensureNotice';
+import { createArrivingInputs } from '../utils/arrivingInputs';
+import { buildEnsureNotice, tellEnsureOutcome, type EnsureOutcomeText } from '../utils/ensureNotice';
 import { getFunctionBody, getSourceSlice } from './botSource';
 
 const label = 'Claude Code (stream)';
@@ -37,6 +38,37 @@ describe('the notice after an agent was to be brought up for a person (TGC-99)',
     assert.equal(build({ ok: true, message: '' }, true), '');
   });
 
+  /** A message waits for the ensure; `stopAt` is when the bot stops. What the ensure told, and how many messages the stop is left to tell of. */
+  async function tellDuringStop(ensured: EnsureOutcomeText, stopAt: 'beforeNotice' | 'duringNotice'): Promise<{ toldTexts: string[]; lostCount: number; isTold: boolean }> {
+    const inputs = createArrivingInputs<string>({ waitLimitMs: 1000 });
+    const toldTexts: string[] = [];
+    let lostCount = 0;
+    const isTold = await inputs.track({ key: 'topic', kind: 'text', messageId: 7 }, async (arrival) => {
+      if (stopAt === 'beforeNotice') lostCount = inputs.close().length;
+      return runWithLocale('en', () => tellEnsureOutcome(ensured, {
+        isMessageWaiting: true,
+        label,
+        claimUntaken: async () => arrival.claimHandOver(),
+        sendNotice: async (text) => {
+          toldTexts.push(text);
+          if (stopAt === 'duringNotice') lostCount = inputs.close().length;
+        },
+      }));
+    });
+    return { toldTexts, lostCount, isTold };
+  }
+
+  it('the bot stops while it says that the agent did not start and the message did not reach it: the stop does not ask for the message again as well (TGC-145)', async () => {
+    const failedStart = { ok: false, reason: 'start-failed', message: reasonText };
+    assert.deepEqual(await tellDuringStop(failedStart, 'duringNotice'), { toldTexts: [`${reasonText}\n${lostLine}`], lostCount: 0, isTold: true });
+    assert.deepEqual(await tellDuringStop(failedStart, 'beforeNotice'), { toldTexts: [], lostCount: 1, isTold: false }, 'asked for by the stop already');
+  });
+
+  it('a start that worked with a notice leaves the message on its way: a stop still asks for it', async () => {
+    const freshStart = { ok: true, message: 'A fresh session was started' };
+    assert.deepEqual(await tellDuringStop(freshStart, 'duringNotice'), { toldTexts: ['A fresh session was started'], lostCount: 1, isTold: true });
+  });
+
   it('an error that breaks the ensure for a person\'s words off is a failed start with its reason; whoever made the wake, it ends the window the start opened (TGC-114)', () => {
     // End to end, for Claude and OpenCode 2: openCodeV2LimitHeldMessageE2e.test.ts › "a wake that breaks off with an internal error". What
     // the end of the window does: startupPromptBuffer.test.ts › "an error that breaks a start off".
@@ -45,7 +77,7 @@ describe('the notice after an agent was to be brought up for a person (TGC-99)',
   });
 
   it('a wake says it for a person\'s message, `/schedule` for a text typed with it — a bare `/schedule` loses nothing', () => {
-    assert.match(getFunctionBody('wakeSleepingSessionForPrompt'), /const notice = buildEnsureNotice\(ensured, \{ isMessageWaiting: isMessage, label: getThreadAdapter\(key\)\.label \}\);\n\s*if \(notice\) await sendNotice\(notice\);/);
+    assert.match(getFunctionBody('wakeSleepingSessionForPrompt'), /const isNoticePosted = await tellEnsureOutcome\(ensured, \{\n\s*isMessageWaiting: isMessage,\n\s*label: getThreadAdapter\(key\)\.label,\n[^}]*\bsendNotice,\n\s*\}\);/);
     const schedule = getSourceSlice("command('schedule', async (ctx, key, parsed) => {", 'const reminderWizards = ');
     assert.match(schedule, /const message = result\.reason === 'no-adapter' \? t\('schedule\.noAgent'\) : buildEnsureNotice\(result, \{ isMessageWaiting: text !== '', label: getThreadAdapter\(key\)\.label \}\);\n\s*await replyToThread\(key, message\);/);
   });

@@ -72,7 +72,7 @@ test('the talker branch refuses a slash text (a forward\'s is words), deletes a 
   assert.match(body, /if \(await refuseTalkerInTerminalTopic\(key, async \(refusal\) => \{\s*if \(arrival\.claimHandOver\(\)\) await replyToThread\(key, refusal\);\s*\}\)\) return;/);
   assert.match(body, /deliverPromptDuringStartup\(key, text, intake, messageContext, arrival\)/);
   assert.match(body, /deliverActivePrompt\(key, adapter, text, intake, sentAtMs, messageContext, \{ replyToMessageId: getTelegramReplyTargetId\(ctx\.message\), message: getPersonMessage\(ctx\.message\), arrival \}\)/);
-  assert.match(body, /resumeSleepingSessionForPrompt\(key\)/);
+  assert.match(body, /resumeSleepingSessionForPrompt\(key, arrival\)/);
   assert.match(body, /t\('access\.noAgentForTalkerNotice'\)/);
   assert.match(getFunctionBody('refuseTalkerInTerminalTopic'), /getThreadAdapter\(key\)\.name !== 'terminal'[^]*t\('access\.terminalTopicRefusal'\)/);
 });

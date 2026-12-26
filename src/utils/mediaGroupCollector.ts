@@ -68,6 +68,8 @@ export interface MediaGroupCollector<TItem> {
    * ({@link MediaGroupCollectorOptions.checkIsLosable}) or one on its way, for the caller to tell; what still comes afterwards is ignored, so nothing told as lost is handed over in the last moment.
    */
   close(): string[];
+  /** Whether the bot is stopping ({@link close}). */
+  readonly isClosed: boolean;
   /** Number of groups currently open. */
   readonly size: number;
 }
@@ -174,6 +176,9 @@ export function createMediaGroupCollector<TItem>(
       for (const group of groups.values()) stopTimer(group);
       groups.clear();
       return lostKeys;
+    },
+    get isClosed() {
+      return isClosed;
     },
     get size() {
       return groups.size;

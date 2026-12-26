@@ -343,7 +343,7 @@ import { landStreamedOutputWithinLimit } from './utils/streamedOutputLanding';
 import { runStatusFrameSend, takeBackStatusFrameSend, type StatusFrameSend, type StatusFrameSendSlot } from './utils/statusFrameSend';
 import { checkIsStartTextLost, getFreshStartText, getUntakenStartText } from './utils/startText';
 import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
-import { buildEnsureNotice } from './utils/ensureNotice';
+import { buildEnsureNotice, tellEnsureOutcome } from './utils/ensureNotice';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
 import { AgentBackendNoticeError, AgentBackendUnavailableError, getAgentBackendUnavailableText } from './adapters/backendUnavailableError';
 import { getOpenCodeV2Activation } from './openCodeV2/selectOpenCodeVersion';
@@ -7302,13 +7302,35 @@ const deliverNoSettledWakes = async (): Promise<void> => {};
  * Resolves whether a live session now takes the prompt; `false` when there was
  * nothing to wake (the caller's idle-topic guidance follows) or the topic has
  * no stored folder. A failed resume starts fresh and the one-line notice goes
- * out through `sendNotice` (the topic by default).
+ * out through `sendNotice` (the topic by default); one that says that no agent
+ * came up claims `arrival` first ({@link claimUntakenMessage}).
  */
 async function resumeSleepingSessionForPrompt(
   key: SessionKey,
+  arrival: HandOverClaim,
   sendNotice: (text: string) => Promise<unknown> = (text) => replyToThread(key, text),
 ): Promise<boolean> {
-  return (await wakeSleepingSessionForPrompt(key, sendNotice)).isAwake;
+  return (await wakeSleepingSessionForPrompt(key, sendNotice, 'person', true, { arrival })).isAwake;
+}
+
+/** The part of a message's ticket ({@link arrivingInputs}) that whoever answers for it needs. */
+type HandOverClaim = Pick<ArrivingInputTicket, 'claimHandOver'>;
+
+/** A person's message on its way: its ticket, and the request opened for it. */
+interface MessageOnItsWay {
+  arrival?: HandOverClaim;
+  requestId?: string | null;
+}
+
+/**
+ * @description No agent takes a person's message, and the caller is about to tell them so: `true` — it is off the list of what a stop of
+ * the bot tells ({@link arrivingInputs}), and its request is closed, or a stop during the caller's line would leave the request open and
+ * its words would be posted to the agent after the start; `false` — a stop has told them already.
+ */
+async function claimUntakenMessage(key: SessionKey, { arrival, requestId = null }: MessageOnItsWay): Promise<boolean> {
+  if (arrival?.claimHandOver() === false) return false;
+  await settleTopicRequestAfterDelivery(key, { requestId }, 'noSession');
+  return true;
 }
 
 /**
@@ -7325,13 +7347,14 @@ type PromptWakeOrigin = 'person' | 'bot';
  * nothing — `isEnded`, which a person's prompt is told as the release's refusal — instead of a fresh conversation the operator just quit
  * (review 25 #2). A resume that fails still starts fresh, as any ensure's does. When that brings nothing up either, a person's message
  * (`isMessage`; a tapped answer is none, its buttons come back) is lost: the notice says so under the reason, in one message, since an
- * album, checked once as a whole, sends only its first (TGC-99).
+ * album, checked once as a whole, sends only its first (TGC-99). `message`: what is claimed ahead of that notice ({@link claimUntakenMessage}).
  */
 async function wakeSleepingSessionForPrompt(
   key: SessionKey,
   sendNotice: (text: string) => Promise<unknown> = (text) => replyToThread(key, text),
   origin: PromptWakeOrigin = 'person',
   isMessage = origin === 'person',
+  message: MessageOnItsWay = {},
 ): Promise<LateWakeResult> {
   if (!state.getBinding(key) || getResumableSessionId(key) === null) return { isAwake: false, isNoticePosted: false };
   const ensured = await sessionTransitions.run(keyToString(key), async () => {
@@ -7340,9 +7363,13 @@ async function wakeSleepingSessionForPrompt(
     return origin === 'person' ? ensureAgentSessionForWordsNow(key) : ensureAgentSessionNow(key, {});
   });
   if (ensured === null) return { isAwake: false, isNoticePosted: false, isEnded: true };
-  const notice = buildEnsureNotice(ensured, { isMessageWaiting: isMessage, label: getThreadAdapter(key).label });
-  if (notice) await sendNotice(notice);
-  return { isAwake: ensured.ok && getThreadAdapter(key).checkIsActive(key), isNoticePosted: Boolean(notice) };
+  const isNoticePosted = await tellEnsureOutcome(ensured, {
+    isMessageWaiting: isMessage,
+    label: getThreadAdapter(key).label,
+    claimUntaken: () => claimUntakenMessage(key, message),
+    sendNotice,
+  });
+  return { isAwake: ensured.ok && getThreadAdapter(key).checkIsActive(key), isNoticePosted };
 }
 
 /**
@@ -7481,10 +7508,12 @@ async function forwardPromptToAgent(
       // so the caller closes what it opened for the prompt.
       reroute.delivery = await waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, bufferedText, onBufferedSettled, bufferedOptions));
     },
-    wake: () => wakeSleepingSessionForPrompt(key, undefined, isPersonInput ? 'person' : 'bot', isPersonInput && options.isTapped !== true),
+    wake: () => wakeSleepingSessionForPrompt(key, undefined, isPersonInput ? 'person' : 'bot', isPersonInput && options.isTapped !== true, { arrival: options.arrival, requestId: options.requestId }),
     forward: () => forwardPromptToLiveAgent(key, getThreadAdapter(key), text, sentAtMs, options),
     reportNoSession: async (isAlreadyTold) => {
       console.warn(`[adopt] ${keyToString(key)}: no session is left to take the prompt that waited for the replay; it is dropped`);
+      // As at a person's own write (`deliverPersonPromptAtWrite`).
+      if (isPersonInput) await settleTopicRequestAfterDelivery(key, { requestId: options.requestId ?? null }, 'noSession');
       if (!isAlreadyTold) await replyToThread(key, t('agent.no_session'));
     },
     arrival: options.arrival,
@@ -14812,7 +14841,7 @@ async function deliverTalkerText(
     return;
   }
   // A sleeping conversation is resumed by the message itself, as for anybody (L-D4).
-  if (await resumeSleepingSessionForPrompt(key)) {
+  if (await resumeSleepingSessionForPrompt(key, arrival)) {
     await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message), arrival });
     return;
   }
@@ -15205,7 +15234,7 @@ async function deliverOperatorText(
 
   // A sleeping conversation (its process stopped, its session kept) is resumed by
   // the message itself (L-D4) — the prompt continues the same conversation.
-  if (await resumeSleepingSessionForPrompt(key)) {
+  if (await resumeSleepingSessionForPrompt(key, arrival)) {
     await deliverActivePrompt(key, getThreadAdapter(key), text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message), arrival });
     return;
   }
@@ -15367,6 +15396,7 @@ async function processVoiceJob(
         await progressNote.finish();
         // A `--local` Bot API server's file the bot cannot read: what to fix, in plain words (never the path, which holds the token).
         const localFileReason = getLocalBotApiFileFailureReason(downloadErr);
+        if (!arrival.claimHandOver()) return;
         await replyToThread(key, localFileReason ? `${t('voice.failed')} ${localFileReason}` : `${t('voice.failed')} (${msg})`);
         return;
       }
@@ -15381,6 +15411,7 @@ async function processVoiceJob(
     if (arrival.checkIsLost()) return;
 
     if (!result.ok) {
+      if (!arrival.claimHandOver()) return;
       await replyToThread(key, `${t('voice.failed')} (${result.error})`);
       return;
     }
@@ -15420,8 +15451,8 @@ async function processVoiceJob(
     }
 
     // A voice prompt wakes a sleeping conversation like a text one does (L-D4).
-    if (!getThreadAdapter(key).checkIsActive(key) && !(await resumeSleepingSessionForPrompt(key))) {
-      await sendNoAgentGuidance(key, messageContext?.nonOperatorSender !== undefined, (text, extra) => replyToThread(key, text, extra));
+    if (!getThreadAdapter(key).checkIsActive(key) && !(await resumeSleepingSessionForPrompt(key, arrival))) {
+      if (arrival.claimHandOver()) await sendNoAgentGuidance(key, messageContext?.nonOperatorSender !== undefined, (text, extra) => replyToThread(key, text, extra));
       return;
     }
 
@@ -15438,6 +15469,7 @@ async function processVoiceJob(
     console.error('[Bot] Voice handling error:', err);
     if (!isRecognitionSettled) recordVoiceOutcome({ isRecognised: false, error: err instanceof Error ? err.message : String(err) });
     await progressNote.finish();
+    if (!arrival.claimHandOver()) return;
     await replyToThread(key, 'Error processing voice message');
   }
 }
@@ -15498,23 +15530,24 @@ async function sendNoAgentGuidance(
  *
  * The hint reply is routed through `sendHint` rather than sent directly so the
  * album path can send the first one only; the single-file path passes
- * `replyToThread` verbatim.
+ * `replyToThread` verbatim. `arrival` is claimed ahead of it: see {@link arrivingInputs}.
  */
 async function checkFileIntakeGatePassed(
   key: SessionKey,
+  arrival: HandOverClaim,
   sendHint: (text: string, extra?: SendExtra) => Promise<unknown>,
   isFromTalker: boolean,
 ): Promise<boolean> {
   // A command ends or replaces the conversation: the file is not delivered, and nothing is downloaded for it (review 25 #1).
   if (conversationEndings.checkIsRefusingMessages(keyToString(key))) {
-    await sendHint(t('agent.queued_prompt_dropped_by_command'));
+    if (arrival.claimHandOver()) await sendHint(t('agent.queued_prompt_dropped_by_command'));
     return false;
   }
   if (startupPromptBuffer.checkIsStarting(keyToString(key)) || getThreadAdapter(key).checkIsActive(key)) return true;
   // A file sent to a sleeping conversation wakes it (L-D4) and is taken in by the resumed session.
-  if (await resumeSleepingSessionForPrompt(key, sendHint)) return true;
+  if (await resumeSleepingSessionForPrompt(key, arrival, sendHint)) return true;
 
-  await sendNoAgentGuidance(key, isFromTalker, sendHint);
+  if (arrival.claimHandOver()) await sendNoAgentGuidance(key, isFromTalker, sendHint);
   return false;
 }
 
@@ -15611,7 +15644,7 @@ const promptDeliveryDeps: PromptDeliveryDeps = {
   // A tracker conversation has no topic to say a resume's notice in: it is logged.
   // Only a person's prompt takes a person's start (S3): a bot-made one that finds the conversation asleep takes the plain ensure.
   wakeSession: (key, options) => (checkIsTelegramKey(key)
-    ? wakeSleepingSessionForPrompt(key, undefined, options.isPersonInput === true ? 'person' : 'bot')
+    ? wakeSleepingSessionForPrompt(key, undefined, options.isPersonInput === true ? 'person' : 'bot', options.isPersonInput === true, { arrival: options.arrival })
     : wakeSleepingSessionForPrompt(key, async (notice) => { console.log(`[promptDelivery] ${keyToString(key)}: ${notice}`); }, options.isPersonInput === true ? 'person' : 'bot')),
   checkIsRefusingMessages: (key) => conversationEndings.checkIsRefusingMessages(keyToString(key)),
   reportNoSession: async (key, isAlreadyTold, options) => {
@@ -15759,13 +15792,17 @@ async function checkIsSpeakerInTopic(threadKey: string, userId: number): Promise
   return role !== 'none';
 }
 
-/** @description The record of a message no handler has taken over, its sender not checked; `null` for one the bot does not serve. */
+/**
+ * @description The record of a message no handler has taken over, its sender not checked; `null` for one the bot does not serve, and for the
+ * rest of an album whose person is told already that it is not taken.
+ */
 function getWaitingInputRecord({ update, kind, messageId, mediaGroupId }: WaitingInput): LostInputRecord | null {
   const { botInfo } = bot;
   if (botInfo === undefined || !topicIsolationGate.checkIsUpdateActive(update)) return null;
   const key = getThreadKey(new Context<Update>(update, bot.telegram, botInfo));
   const senderId = update.message.from?.id;
   if (key === null || senderId === undefined) return null;
+  if (mediaGroupId !== undefined && albumIntakeGate.checkIsRefused(buildAlbumGroupKey(key, mediaGroupId))) return null;
   return { threadKey: keyToString(key), kind, messageId, mediaGroupId, senderId };
 }
 
@@ -15786,7 +15823,7 @@ function strikeOffHandedOverAgain(update: Update): void {
  */
 async function noteInputsLostByStop(): Promise<void> {
   const waitingInputs = getWaitingInputs(updateDispatcher.close());
-  const cutAlbumKeys = albumCollector.close();
+  const cutAlbumKeys = albumCollector.close().filter((groupKey) => !albumIntakeGate.checkIsRefused(groupKey));
   const arriving = arrivingInputs.close();
   lostInputTeller.add([
     ...cutAlbumKeys.map((groupKey): LostInputRecord => {
@@ -15860,9 +15897,17 @@ async function handleAlbumFile(
   try {
     // One gate for the whole album: a wake that fails for one item and works for the next would tell the person to send the album again
     // and hand the agent the rest of it (TGC-99). It says one thing: the notice of a failed wake, without the guidance after it.
-    const isLetIn = await albumIntakeGate.check(groupKey, () => {
+    const isLetIn = await albumIntakeGate.check(groupKey, (noteRefused) => {
       let isHintSent = false;
-      return checkFileIntakeGatePassed(key, async (text, extra) => {
+      // An album has no ticket: while it comes in, it is the gate that knows it as refused ({@link noteInputsLostByStop}).
+      const arrival: HandOverClaim = {
+        claimHandOver: () => {
+          if (albumCollector.isClosed) return false;
+          noteRefused();
+          return true;
+        },
+      };
+      return checkFileIntakeGatePassed(key, arrival, async (text, extra) => {
         if (isHintSent) return;
         isHintSent = true;
         await replyToThread(key, text, extra);
@@ -15928,13 +15973,17 @@ async function handleSingleFile(
   isFromTalker: boolean,
   arrival: ArrivingInputTicket,
 ): Promise<void> {
-  const gatePassed = await checkFileIntakeGatePassed(key, (text, extra) =>
-    replyToThread(key, text, extra),
+  const gatePassed = await checkFileIntakeGatePassed(
+    key,
+    arrival,
+    (text, extra) => replyToThread(key, text, extra),
     isFromTalker,
   );
   if (!gatePassed) return;
 
-  const savedPath = await downloadIncomingFile(ctx, key, meta, (text) => replyToThread(key, text));
+  const savedPath = await downloadIncomingFile(ctx, key, meta, async (text) => {
+    if (arrival.claimHandOver()) await replyToThread(key, text);
+  });
   if (savedPath === null) return;
 
   const promptText = buildFilePromptText(meta.kind, savedPath, meta.fileSize, meta.caption);
@@ -16980,9 +17029,11 @@ function deliverPersonPromptAtWrite(
       arrival?.keepPastHandling();
       await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, requestId, arrival), { isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, arrival });
     },
-    wake: () => wakeSleepingSessionForPrompt(key, undefined, 'person', !isTapped),
+    wake: () => wakeSleepingSessionForPrompt(key, undefined, 'person', !isTapped, { arrival, requestId }),
     forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, isTapped, arrival }),
     reportNoSession: async (isAlreadyTold) => {
+      // Ahead of the line, as at a refusal: a stop of the bot meanwhile would leave the request open.
+      await settleTopicRequestAfterDelivery(key, { requestId }, 'noSession');
       if (!isAlreadyTold) await replyToThread(key, t('agent.no_session'));
     },
     arrival,

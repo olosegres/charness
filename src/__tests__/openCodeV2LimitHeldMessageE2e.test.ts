@@ -33,6 +33,8 @@
  *   → the bot stops while an album is still downloading: the person is told once to send it again, and no part of it reaches the agent,
  *     then or after the restart (TGC-113)
  *   → the bot stops while an album is still waking a sleeping Claude, none of its files asked for yet: told once too (TGC-113)
+ *   → the bot stops while it is telling the person that Claude did not start for an album, and then that no agent runs for a photo: that
+ *     line is the only one, the stop does not ask for either again (TGC-145)
  *   → `/quit` during the limit wait, with the message a request: nothing reads it any more, and the person is told
  *   → no other account: nothing is sent while the topic waits for the reset, nor by a restart; the resume takes the message along
  *
@@ -68,6 +70,7 @@ const openCodeWakeErrorTopic = { threadId: 239, folder: 'ocv2-held-wake-error-oc
 const claudeStopErrorTopic = { threadId: 241, folder: 'ocv2-held-stop-error' };
 const slowAlbumTopic = { threadId: 235, folder: 'ocv2-held-slow-album' };
 const wakingAlbumTopic = { threadId: 243, folder: 'ocv2-held-waking-album' };
+const untakenFileTopic = { threadId: 257, folder: 'ocv2-held-untaken-file' };
 const limitBrokenTopic = { threadId: 227, folder: 'ocv2-held-limit-broken' };
 const pickBrokenTopic = { threadId: 245, folder: 'ocv2-held-pick-broken' };
 const waitPickBrokenTopic = { threadId: 247, folder: 'ocv2-held-wait-pick-broken' };
@@ -98,7 +101,7 @@ const moveFailedLine = enDict['backendSwitch.failed'].replace('{to}', 'Claude «
 const moveBrokenOffLine = enDict['backendSwitch.failed'].replace('{to}', 'Claude «Main»').replace('{error}', stateSaveError);
 const flow = new OpenCodeV2Flow({
   prefix: 'charness-ocv2held-',
-  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, albumTopic, claudeWakeErrorTopic, openCodeWakeErrorTopic, claudeStopErrorTopic, slowAlbumTopic, wakingAlbumTopic, limitBrokenTopic, pickBrokenTopic, waitPickBrokenTopic, offerBrokenTopic, ownErrorTopic, pickErrorTopic, limitErrorTopic, quitTopic, waitTopic].map((topic) => topic.folder),
+  folders: [nextModelTopic, requestTopic, claudeTopic, ownMoveTopic, ownBrokenTopic, typedBrokenTopic, sleepBrokenTopic, albumTopic, claudeWakeErrorTopic, openCodeWakeErrorTopic, claudeStopErrorTopic, slowAlbumTopic, wakingAlbumTopic, untakenFileTopic, limitBrokenTopic, pickBrokenTopic, waitPickBrokenTopic, offerBrokenTopic, ownErrorTopic, pickErrorTopic, limitErrorTopic, quitTopic, waitTopic].map((topic) => topic.folder),
   models: [usedUpModel, nextModel],
 });
 
@@ -683,6 +686,43 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     await flow.getCharness().waitFor('the next text to reach the agent', claudeStartTimeoutMs, () => readClaudePrompts().some((text) => text.includes('ALBUM-8')));
     assert.deepEqual(readClaudePrompts().filter((text) => text.includes('album-waking') || text.includes('ALBUM-7')), []);
     assert.equal(countTold(), 1);
+  });
+
+  it('the bot stops while it tells the person that no agent takes their album, or their photo: it does not ask for it again as well', async () => {
+    const { threadId, folder } = untakenFileTopic;
+    const driver = flow.createDriver(threadId);
+    const listTexts = () => driver.listMessages().map((message) => message.text);
+    const lostLines: readonly string[] = [enDict['file.albumLostByStop'], enDict['file.lostByStop']];
+    await driver.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
+    await driver.sendAndAwaitReply('/claude', 'ready in');
+    await driver.sendAndAwaitReply('/sleep', enDict['sleep.resultTitleText']);
+    const repairClaude = breakClaude();
+    try {
+      for (const { name, photoCount, line } of [
+        { name: 'told-album', photoCount: 3, line: claudeNotStartedText },
+        // The start that failed left no conversation to wake.
+        { name: 'told-photo', photoCount: 1, line: enDict['thread.no_agent_with_binding'].split('{subdir}')[0] },
+      ]) {
+        let releaseLine = (): void => {};
+        flow.fakeTelegram.holdNextResponse('sendMessage', new Promise<void>((resolve) => { releaseLine = resolve; }), (payload) => String(payload.text).includes(line));
+        const sentIds = Array.from({ length: photoCount }, (_, index) => {
+          const fileId = `${name}-${index + 1}`;
+          flow.fakeTelegram.registerFile(fileId, Buffer.alloc(64, index + 1));
+          return flow.fakeTelegram.pushOperatorFile(threadId, 'photo', fileId, photoCount > 1 ? { mediaGroupId: name } : {});
+        });
+        try {
+          await flow.getCharness().waitFor(`the line about ${name}`, claudeStartTimeoutMs, () => driver.listMessages().some((message) => message.message_id > sentIds[0] && message.text.includes(line)));
+          await flow.getCharness().stop();
+        } finally {
+          releaseLine();
+        }
+        assert.deepEqual(listTexts().filter((text) => lostLines.includes(text)), [], listTexts().join('\n---\n'));
+        assert.deepEqual(readPersistedState(flow.getLayout()).lostInputs ?? [], [], `${name}: nothing is left for the next bot to tell`);
+        await flow.boot();
+      }
+    } finally {
+      repairClaude();
+    }
   });
 
   it('the limit\'s move to a Claude that does not start: told once too', async () => {
