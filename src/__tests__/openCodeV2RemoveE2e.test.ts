@@ -7,10 +7,10 @@
  *   boot → three topics of one folder on three accounts: `/sessions` lists each conversation once, whichever topic asks
  *   → a conversation another topic has awake on another account is picked: it goes on here, and is still listed once
  *   → a store cannot be read: the account is named under the list of the others
- *   → General runs on «Work», and it is removed while a topic works with a message waiting, one sleeps, one waits for a usage limit and
- *     one left its conversation with `/new`: meanwhile a message waits and a pick of the account is refused; afterwards every
- *     conversation is on the default login, what was cut goes on, each message is read once, and nothing of the account is left,
- *     after a restart neither
+ *   → General runs on «Work», and it is removed while a topic works with a message waiting, one sleeps, one waits for a usage limit,
+ *     one left its conversation with `/new`, one is just waking up and one is just starting: meanwhile a message waits and a pick of the
+ *     account is refused; afterwards every conversation is on the default login, what was cut goes on, each message is read once, and
+ *     nothing of the account is left, after a restart neither
  *   → «Second» is removed and a conversation cannot be moved: the account stays, and the topic goes on there
  *   → the bot is killed during the removal: nothing is lost, and «Remove» again finishes it
  *
@@ -39,7 +39,9 @@ const asleepTopic: MoveTopic = { threadId: 342, folder: 'ocv2-remove-asleep' };
 const limitTopic: MoveTopic = { threadId: 343, folder: 'ocv2-remove-limit' };
 const leftTopic: MoveTopic = { threadId: 344, folder: 'ocv2-remove-left' };
 const followTopic: MoveTopic = { threadId: 345, folder: 'ocv2-remove-follow' };
-const topicsOnWork = [workingTopic, asleepTopic, limitTopic, leftTopic];
+const wakingTopic: MoveTopic = { threadId: 346, folder: 'ocv2-remove-waking' };
+const startingTopic: MoveTopic = { threadId: 347, folder: 'ocv2-remove-starting' };
+const topicsOnWork = [workingTopic, asleepTopic, limitTopic, leftTopic, wakingTopic, startingTopic];
 const continueNudge = enDict['apiRetry.continueNudge'];
 const importRoute = /^POST \/api\/experimental\/session\/import$/;
 const flow = new OpenCodeV2MoveFlow('charness-ocv2remove-', [defaultTopic, ...topicsOnWork, followTopic]);
@@ -159,10 +161,26 @@ describe('OpenCode 2: the conversations of all accounts, and removing an account
     const serverPid = flow.findServerPid('work');
     assert.ok(serverPid, 'precondition: its server runs');
 
+    const waking = flow.createDriver(wakingTopic.threadId);
+    await waking.sendAndAwaitReply('/sleep', '💤 Asleep');
+    const wakeRoute = new RegExp(`^GET /api/session/${getSessionId(wakingTopic)}$`);
+    const startRoute = /^POST \/api\/session$/;
+    const comingUp = [[wakingTopic, wakeRoute, 'WAKING-1 are you there'], [startingTopic, startRoute, '/new']] as const;
+    const releases: Array<() => void> = [];
+    for (const [topic, route, text] of comingUp) {
+      const countCalls = () => flow.fake.requests.filter((request) => route.test(`${request.method} ${request.path}`)).length;
+      const callsBefore = countCalls();
+      releases.push(flow.fake.holdCalls(route));
+      flow.fakeTelegram.pushOperatorMessage(topic.threadId, text);
+      await flow.waitFor(`topic ${topic.threadId} to be coming up`, () => countCalls() > callsBefore);
+    }
+    flow.fakeTelegram.pushOperatorMessage(startingTopic.threadId, 'STARTING-1 first words');
+
     const letImportsGo = flow.fake.holdCalls(importRoute);
     const importsBefore = countImports();
     const screen = await tapRemove(general, 'Work');
     await general.waitForMessageText('the removal to be shown', screen, (text) => text.includes('⏳ Removing «Work»'));
+    for (const release of releases) release();
     await flow.waitFor('the first conversation to be on its way', () => countImports() > importsBefore);
     flow.fakeTelegram.pushOperatorMessage(asleepTopic.threadId, 'DURING-1 wake up');
     flow.fakeTelegram.pushOperatorMessage(followTopic.threadId, 'DURING-2 go on');
@@ -173,7 +191,7 @@ describe('OpenCode 2: the conversations of all accounts, and removing an account
     letImportsGo();
 
     const result = await general.waitForMessage('the result', (message) => message.text.includes('«Work» removed'));
-    assert.equal(result.text, '✅ OpenCode account «Work» removed.\nTopics moved to «openai»: 6.');
+    assert.equal(result.text, '✅ OpenCode account «Work» removed.\nTopics moved to «openai»: 8.');
     await flow.waitFor('the cut and the waiting work to go on', () => flow.listArrivals(continueNudge).length === 2);
     assert.deepEqual(flow.listArrivals(continueNudge).map(({ store }) => store), ['default', 'default']);
     await flow.waitFor('the messages written meanwhile', () => ['DURING-1', 'DURING-2'].every((text) => flow.checkIsTaken(text)));
@@ -187,6 +205,19 @@ describe('OpenCode 2: the conversations of all accounts, and removing an account
       flow.assertLivesIn(getSessionId(topic), 'default', [`BEFORE-${topic.threadId} hello"`, `${text}"`]);
     }
     flow.assertLivesIn(getSessionId(leftTopic), 'default', [`BEFORE-${leftTopic.threadId} hello"`]);
+
+    await flow.waitFor('the messages of the topics that were coming up', () => ['WAKING-1', 'STARTING-1'].every((text) => flow.listArrivals(text).length > 0));
+    assert.deepEqual(flow.listArrivals('WAKING-1'), [{ store: 'default', sessionId: getSessionId(wakingTopic) }], 'in the conversation it had');
+    await flow.answer(wakingTopic, getSessionId(wakingTopic), ['WAKING-1 are you there']);
+    flow.assertLivesIn(getSessionId(wakingTopic), 'default', [`BEFORE-${wakingTopic.threadId} hello"`, 'WAKING-1 are you there"']);
+    const [started] = flow.listArrivals('STARTING-1');
+    assert.equal(started.store, 'default');
+    assert.notEqual(started.sessionId, getSessionId(startingTopic), 'a new conversation was asked for');
+    await flow.answer(startingTopic, started.sessionId, ['STARTING-1 first words']);
+    for (const { threadId } of [wakingTopic, startingTopic]) {
+      const lines = flow.fakeTelegram.listBotMessages(threadId).map(({ text }) => text).join('\n');
+      assert.doesNotMatch(lines, /could not be resumed|Failed|is being removed|not delivered/i);
+    }
 
     const assertGone = () => {
       assert.equal(fs.existsSync(getStoreRoot('work')), false, 'its store is deleted');

@@ -14,7 +14,9 @@
  * wake. After it nothing fails any more, what cannot be deleted goes at the next start. A bot killed in the middle leaves the same two
  * states: the account with everything, or an empty one that «Remove» finishes.
  *
- * A waiting start holds its topic's queue, so the steps 1 to 3 ask the adapter and the state only, never a topic's queue.
+ * A waiting start holds its topic's queue, so the steps 1 to 3 ask the adapter and the state only, never a topic's queue. One that was
+ * under way at the tap is let through by the adapter and stopped right after: it starts again behind the move
+ * ({@link OpenCodeAccountRemovals.startUncut}).
  */
 
 import type { OpenCodeV2AccountStore } from './adapters/createAdapter';
@@ -62,11 +64,19 @@ export interface OpenCodeAccountRemovalPorts {
 
 export type OpenCodeAccountRemovals = ReturnType<typeof createOpenCodeAccountRemovals>;
 
+/** A start or a wake of a topic that is on its way ({@link OpenCodeAccountRemovals.startUncut}). */
+interface StartUnderWay {
+  key: SessionKey;
+  /** A removal began meanwhile: it stops what the start brings up. */
+  isCut: boolean;
+}
+
 export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts) {
   /** The accounts being removed, to the end. */
   const removedIds = new Set<string>();
   /** Those whose conversations are still on their way: settles once the topics are on another account, or the removal has failed. */
   const conversationMoves = new Map<string, Promise<void>>();
+  const startsUnderWay = new Set<StartUnderWay>();
 
   function checkIsBeingRemoved(accountId: string | undefined): boolean {
     return accountId !== undefined && removedIds.has(accountId);
@@ -82,6 +92,31 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
   /** @description Ahead of anything that wakes or starts the topic's OpenCode: wait until its account's conversations have moved. */
   async function waitForEnd(key: SessionKey): Promise<void> {
     for (let move = getMoveInTheWay(key); move !== undefined; move = getMoveInTheWay(key)) await move;
+  }
+
+  /**
+   * @description Bring a topic's agent up with `start`, which throws or leaves it asleep (`checkIsAwake`) when it does not come up. One
+   * that a removal of its account stopped the moment it was up is not a failed one: it starts again once the conversations have moved.
+   */
+  async function startUncut(key: SessionKey, start: () => Promise<void>, checkIsAwake: () => boolean): Promise<void> {
+    let isStartedAgain = false;
+    do {
+      await waitForEnd(key);
+      const underWay: StartUnderWay = { key, isCut: false };
+      startsUnderWay.add(underWay);
+      let failure: { error: unknown } | null = null;
+      try {
+        await start();
+      } catch (error) {
+        failure = { error };
+      } finally {
+        startsUnderWay.delete(underWay);
+      }
+      // Its stop may still be on the way: whether the topic is awake is told by the end of the removal.
+      if (underWay.isCut) await waitForEnd(key);
+      isStartedAgain = underWay.isCut && (failure !== null || !checkIsAwake());
+      if (failure !== null && !isStartedAgain) throw failure.error;
+    } while (isStartedAgain);
   }
 
   /** Stop every topic on the account; resolves those whose work was cut. A start under way ends first and is stopped then. */
@@ -136,6 +171,7 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
     }));
     removedIds.add(profile.id);
     store.setBeingRemoved(true);
+    for (const start of startsUnderWay) if (getMoveInTheWay(start.key) !== undefined) start.isCut = true;
     const letTopicsGoOn = (): void => {
       conversationMoves.delete(profile.id);
       openGate();
@@ -174,5 +210,5 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
     }
   }
 
-  return { checkIsBeingRemoved, remove, waitForEnd };
+  return { checkIsBeingRemoved, remove, startUncut, waitForEnd };
 }

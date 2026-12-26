@@ -6853,7 +6853,7 @@ async function startAgentSession(key: SessionKey, args?: string, claimArgs?: () 
   noteConversationContextReset(key, 'fresh session');
   await applyStartClaudeBackend(key);
   await openCodeAccountRemovals.waitForEnd(key);
-  const adapter = getThreadAdapter(key);
+  let adapter = getThreadAdapter(key);
 
   // Boot loader. A self-greeting agent (Claude) prints its banner shortly — keep
   // the SUSTAINED loader up from now until that first output covers the gap. A
@@ -6864,17 +6864,21 @@ async function startAgentSession(key: SessionKey, args?: string, claimArgs?: () 
   getOutboundFor(key).setActivity(key, adapter.selfGreetsOnStart ? 'working' : 'starting');
 
   try {
-    if (adapter.name === openCodeAdapterName) {
-      // A new conversation keeps nothing of an account General's change had still to move it off.
-      await openCodeForAllTopics.releaseOwedTopic(key);
-      await openCodeForAllTopics.adoptInherited(key);
-    }
-    await storeGeneralFolder(key);
-    await adapter.startSession(key, workDir, args, undefined, claimArgs);
+    await openCodeAccountRemovals.startUncut(key, async () => {
+      // A removal that cut the first try has moved the topic to another account.
+      adapter = getThreadAdapter(key);
+      if (adapter.name === openCodeAdapterName) {
+        // A new conversation keeps nothing of an account General's change had still to move it off.
+        await openCodeForAllTopics.releaseOwedTopic(key);
+        await openCodeForAllTopics.adoptInherited(key);
+      }
+      await storeGeneralFolder(key);
+      await adapter.startSession(key, workDir, args, undefined, claimArgs);
 
-    // Persist backend session ids so a bot restart can re-attach without
-    // losing the live conversation (Claude tmux UUID; OpenCode server UUID).
-    await persistSessionStart(key, adapter);
+      // Persist backend session ids so a bot restart can re-attach without
+      // losing the live conversation (Claude tmux UUID; OpenCode server UUID).
+      await persistSessionStart(key, adapter);
+    }, () => getThreadAdapter(key).checkIsActive(key));
     // Stamp the session-start time (surfaced by /status). A fresh start is
     // "now"; the agent row already exists (just persisted above), so this
     // merge-only write lands. `/new` cleared the old value via
@@ -7191,14 +7195,18 @@ async function resumeSleepingSession(
   if (!workDirDecision.ok) return refusedResume;
   startupPromptBuffer.markStarting(kStr);
   await openCodeAccountRemovals.waitForEnd(key);
-  const adapter = getThreadAdapter(key);
+  let adapter = getThreadAdapter(key);
   markNeedsNewMessage(key);
   try {
-    if (adapter.name === openCodeAdapterName) await openCodeForAllTopics.adoptInherited(key);
-    // A conversation the bot saw take a turn whose transcript is now missing is lost, not new: the resume fails.
-    const isConversationRecorded = checkIsConversationRecorded(state.getAgent(key)?.seenWatermark, sessionId);
-    await adapter.resumeSession(key, workDirDecision.workDir, sessionId, { ...resumeOptions, isConversationRecorded, isBotRestart: openCodeTopicsToReopen.has(kStr) });
-    await persistSessionStart(key, adapter);
+    await openCodeAccountRemovals.startUncut(key, async () => {
+      // A removal that cut the first try has moved the topic to another account.
+      adapter = getThreadAdapter(key);
+      if (adapter.name === openCodeAdapterName) await openCodeForAllTopics.adoptInherited(key);
+      // A conversation the bot saw take a turn whose transcript is now missing is lost, not new: the resume fails.
+      const isConversationRecorded = checkIsConversationRecorded(state.getAgent(key)?.seenWatermark, sessionId);
+      await adapter.resumeSession(key, workDirDecision.workDir, sessionId, { ...resumeOptions, isConversationRecorded, isBotRestart: openCodeTopicsToReopen.has(kStr) });
+      await persistSessionStart(key, adapter);
+    }, () => getThreadAdapter(key).checkIsActive(key));
     // A resume that did not come up takes nothing: the window stays for the caller's fresh start, or its discard.
     if (!adapter.checkIsActive(key)) return refusedResume;
     console.log(`[ensure] resumed the sleeping session of ${kStr}`);
@@ -13683,9 +13691,10 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeAcco
     // An armed retry and the compaction state stay (S5 W2).
     await stopForOpenCodeAccountMove(key, current);
   }
+  const checkIsAccountGone = (id: string): boolean => openCodeAccountRemovals.checkIsBeingRemoved(id) || getOpenCodeProfile(resolveDataDir(), id) === undefined;
   const returnToPreviousLogin = async (): Promise<void> => {
     // Removed meanwhile: its conversations are on the default login's store.
-    const isPreviousGone = previous !== undefined && (openCodeAccountRemovals.checkIsBeingRemoved(previous) || getOpenCodeProfile(resolveDataDir(), previous) === undefined);
+    const isPreviousGone = previous !== undefined && checkIsAccountGone(previous);
     await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: isPreviousGone ? undefined : previous, model: oldModel ?? undefined });
     if (oldRecordedModel === null) clearModelPref(key);
     else saveModelPref(key, oldRecordedModel);
@@ -13696,11 +13705,12 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeAcco
     // With no model named, the one of the account left is not kept: the new one chooses of its own provider after the sign-in.
     if (model === null && current !== target) clearModelPref(key);
     const modelError = model === null ? null : await target.setModel?.(key, model);
-    const isTargetGoing = profile !== undefined && openCodeAccountRemovals.checkIsBeingRemoved(profile.id);
-    if (isTargetGoing) await returnToPreviousLogin();
+    if (profile !== undefined && checkIsAccountGone(profile.id)) await returnToPreviousLogin();
     else if (!modelError) {
       await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: profile?.id, model: model ?? (current === target ? oldModel : null) ?? undefined });
       if (current !== target && sessionId) failure = await resumeSleepingSession(key, sessionId);
+      // Removed while the conversation was coming up there: it goes on where the removal put it.
+      if (failure === null && profile !== undefined && checkIsAccountGone(profile.id)) return refused(getOpenCodeAccountUnavailableText(to.account));
       if (failure === null) {
         if (options.isAfterLimit !== true && options.isBusyIgnored !== true) cancelApiRetry(key);
         await updatePinnedStatus(key).catch(() => {});
@@ -14333,7 +14343,7 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
   await applyPersonStartAccountChoice(key, { pickedSessionId: sessionId });
   await applyStartClaudeBackend(key);
   await openCodeAccountRemovals.waitForEnd(key);
-  const adapter = getThreadAdapter(key);
+  let adapter = getThreadAdapter(key);
   markNeedsNewMessage(key);
   // What the conversation being left took in, read off its process before the resume replaces it: the requests close only once the pick
   // came up (a failed pick keeps the conversation it meant to leave), and by then the probe reads the picked one (review 26 #1). A message
@@ -14346,7 +14356,11 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
     await storeGeneralFolder(key);
     // The ONLY resume path that posts the "last N messages" context block —
     // silent re-attach (bot restart) and crash recovery must stay quiet.
-    await adapter.resumeSession(key, workDir, sessionId, { isWithRecentContext: true });
+    await openCodeAccountRemovals.startUncut(key, () => {
+      // A removal that cut the first try has moved the topic to another account.
+      adapter = getThreadAdapter(key);
+      return adapter.resumeSession(key, workDir, sessionId, { isWithRecentContext: true });
+    }, () => getThreadAdapter(key).checkIsActive(key));
     // Another session took over this topic; it does not know the open requests — a person whose words the agent never read is told
     // (review 26 #2) —, and the question the idle compaction re-asked for the conversation it replaces would send its label into the
     // picked one.

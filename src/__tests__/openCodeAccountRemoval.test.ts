@@ -209,6 +209,65 @@ describe('removing an OpenCode 2 account', () => {
     assert.equal(removals.checkIsBeingRemoved('work'), false);
   });
 
+  describe('a start under way when the account goes', () => {
+    /** The start of `key` as the bot makes it: up once `letUp` is called, and stopped again by the removal right after. */
+    function beginStart(removals: ReturnType<typeof createBot>['removals'], key: SessionKey) {
+      let letUp = (): void => undefined;
+      const up = new Promise<void>((resolve) => { letUp = resolve; });
+      const accounts: Array<string | undefined> = [];
+      let isAwake = false;
+      const stopped = new Promise<void>((resolve) => { onStop = (one) => { if (one === key) { void up.then(() => { isAwake = false; resolve(); }); } }; });
+      const start = removals.startUncut(key, async () => {
+        accounts.push(state.getAgent(key)?.openCodeProfileId);
+        await up;
+        isAwake = true;
+      }, () => isAwake);
+      return { letUp, accounts, start, stopped, checkIsAwake: () => isAwake };
+    }
+
+    it('is stopped, and made again once the conversations have moved', async () => {
+      const letGo = holdMove();
+      const { removals, remove } = createBot();
+      const { letUp, accounts, start, stopped, checkIsAwake } = beginStart(removals, plain);
+      await settle();
+      const removal = remove();
+      letUp();
+      await stopped;
+      await settle();
+      assert.deepEqual(accounts, ['work'], 'not before they have moved');
+      letGo();
+      await Promise.all([start, removal]);
+      assert.deepEqual(accounts, ['work', undefined]);
+      assert.equal(checkIsAwake(), true);
+    });
+
+    it('refused by the account that goes: made again too', async () => {
+      const letGo = holdMove();
+      const { removals, remove } = createBot();
+      let tries = 0;
+      let removal: ReturnType<typeof remove> | undefined;
+      const start = removals.startUncut(plain, async () => {
+        tries += 1;
+        if (tries > 1) return;
+        removal = remove();
+        throw new Error('«Work» is being removed');
+      }, () => tries > 1);
+      await settle();
+      letGo();
+      await Promise.all([start, removal]);
+      assert.equal(tries, 2);
+    });
+
+    it('one that fails by itself, or does not come up, is made once; so is one of a topic elsewhere', async () => {
+      const { removals, remove } = createBot();
+      let tries = 0;
+      await assert.rejects(removals.startUncut(plain, async () => { tries += 1; throw new Error('no server'); }, () => false), /no server/);
+      await removals.startUncut(plain, async () => { tries += 1; }, () => false);
+      await removals.startUncut(onSecond, async () => { tries += 1; await remove(); }, () => false);
+      assert.equal(tries, 3);
+    });
+  });
+
   it('asked for twice: the second one is told, and changes nothing', async () => {
     const letGo = holdMove();
     const { remove } = createBot();
