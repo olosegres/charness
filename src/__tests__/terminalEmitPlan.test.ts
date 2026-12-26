@@ -173,6 +173,28 @@ describe('getNewTerminalContent: what of the screen the topic is shown', () => {
     assert.deepEqual(terminal.show([...before.slice(200), '$ ls', 'a', '$']), ['$ ls', 'a']);
   });
 
+  it('the prompt above the typed line is written anew on Enter: the same command is shown again all the same, also over a full scrollback (TGC-160)', () => {
+    const prompt = ['~/app main 12:01', 'node 22', '>'];
+    const output = ['> cat list', 'a', 'b'];
+    for (const [lostCount, before] of [[0, output], [200, [...createLines(2000), ...output]]] as const) {
+      const terminal = openTerminal([...before, ...prompt]);
+      terminal.type();
+      // Once entered, the command keeps its last prompt line only.
+      const shown = terminal.show([...before.slice(lostCount), ...output, ...prompt]);
+      assert.deepEqual(shown, [...output, ...prompt.slice(0, -1)], `${lostCount} lines lost`);
+    }
+  });
+
+  it('a program that fills the screen opens over a full scrollback with little above the input: its rows are shown once, the scrollback is not', () => {
+    const scrolledOut = createLines(2000);
+    const terminal = openTerminal([...scrolledOut, '$ ls', 'a', '$']);
+    terminal.type();
+    assert.deepEqual(terminal.show([...scrolledOut, ...programRows]), programRows);
+    assert.deepEqual(terminal.show([...scrolledOut, 'clock', ...programRows.slice(1)]), ['clock']);
+    terminal.type();
+    assert.ok(terminal.show([...scrolledOut, '$ ls', 'a', '$ top', '$']).length <= terminalPaneRows, 'at most the screen that stands there again');
+  });
+
   it('a running program draws its screen again below the last one: only what changed is shown', () => {
     const before = ['$ ls', 'same'];
     const terminal = openTerminal([...before, '$']);
@@ -200,5 +222,11 @@ describe('getNewTerminalContent: what of the screen the topic is shown', () => {
     assert.deepEqual(terminal.show(['$']), []);
     terminal.type();
     assert.deepEqual(terminal.show(['$ ls', 'a', '$']), ['$ ls', 'a']);
+  });
+
+  it('a command clears the screen and draws it anew: the lines shown before are not shown again', () => {
+    const terminal = openTerminal(['tick 1', ...createLines(6), '$']);
+    terminal.type();
+    assert.deepEqual(terminal.show(['tick 2', ...createLines(6), '$']), ['tick 2']);
   });
 });
