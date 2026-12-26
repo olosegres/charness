@@ -1,7 +1,8 @@
 /**
  * @description What a bot killed in the middle of a save leaves beside the file (`utils/leftTempFiles.ts`): a copy that can hold a person's or
- * an agent's words. The next start removes it from every folder with a file per topic, and the copies of `state.json` and of the OpenCode
- * server's two files from the data dir itself.
+ * an agent's words, or the key of an account the person has signed out since. The next start removes it from every folder with a file per topic,
+ * from the folders of the Claude and OpenCode accounts and of the OpenCode 2 server, and the copies of `state.json` and of the OpenCode server's
+ * two files from the data dir itself. What the agents' own programs keep in those folders stays.
  *
  * That the bot does it at its start: `openCodeRestartE2e.test.ts`, the bot that is killed while an answer ends.
  */
@@ -16,9 +17,13 @@ import * as path from 'node:path';
 import { jiraContextDirName, JiraContextLedger } from '../connectors/jira/contextLedger';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { openCodeServerCredentialFileName } from '../installManager';
+import { getOpenCodeV2Store } from '../openCodeV2/openCodeV2Server';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { createEmptyTodoTopicFile, getTodosDir, TodoStore } from '../todos/store';
+import { removeClaudeProfileApiKey, resolveClaudeProfileApiKeyFile, resolveClaudeProfilesRoot, writeClaudeProfileApiKey } from '../utils/claudeProfiles';
 import { clearLeftTempFiles } from '../utils/leftTempFiles';
+import { getOpenCodeAuthFilePath } from '../utils/openCodeAuthLogin';
+import { createOpenCodeProfile, removeOpenCodeProfile, writeOpenCodeProfileApiKey } from '../utils/openCodeProfiles';
 import { saveShownAnswer } from '../utils/shownAnswerMarks';
 import { getTestDataDir } from './testOwnedDirectory';
 
@@ -26,6 +31,8 @@ const dataDir = getTestDataDir();
 const words = 'the agent\'s words';
 const key = makeTelegramKey(-1001111111111, 77);
 const hourMs = 60 * 60 * 1000;
+const claudeAccountDir = path.join(resolveClaudeProfilesRoot(dataDir), 'work');
+const openCodeAccountDir = path.join(dataDir, 'opencode-profiles', 'work');
 const topicFolders = ['shown-answers', 'todos', 'opencode2/prompts', 'opencode2/compactions', 'jira-context'].map((folder) => path.join(dataDir, folder));
 
 /** Write `filePath` as a process did that ran before this one. */
@@ -48,6 +55,8 @@ function saveAndGetKilled(script: string, target: string): void {
   assert.equal(killed.signal, 'SIGKILL', killed.stderr);
 }
 
+const saveServerPassword = 'require(\'./src/configDirFile\').writeJsonFileAtomically(target, { password: \'words\' }, 0o600);';
+
 let namesBefore: string[] = [];
 
 beforeEach(() => { namesBefore = fs.readdirSync(dataDir); });
@@ -60,19 +69,48 @@ describe('the copy a killed bot left is gone after the next start', () => {
   for (const { what, target, script } of [
     { what: 'of a topic\'s file', target: path.join(dataDir, 'shown-answers', 'topic.json'), script: 'require(\'./src/configDirFile\').writeTextFileAtomically(target, \'words\', 0o600);' },
     { what: 'of the bot\'s whole state', target: path.join(dataDir, 'state.json'), script: 'require(\'./src/state\').writeFileAtomic(target, \'words\');' },
+    {
+      what: 'of a Claude account\'s API key',
+      target: resolveClaudeProfileApiKeyFile(claudeAccountDir),
+      script: 'require(\'./src/utils/claudeProfiles\').writeClaudeProfileApiKey(require(\'node:path\').dirname(target), \'words\');',
+    },
+    {
+      what: 'of an OpenCode account\'s API key',
+      target: getOpenCodeAuthFilePath({ XDG_DATA_HOME: openCodeAccountDir }),
+      script: `require('./src/utils/openCodeProfiles').writeOpenCodeProfileApiKey({ id: 'work', provider: 'openai', label: 'Work', dataHome: ${JSON.stringify(openCodeAccountDir)} }, 'words');`,
+    },
+    // The two below are written while a server is started: the same save, without the server.
+    { what: 'of the password of an OpenCode account\'s server', target: path.join(openCodeAccountDir, '.server'), script: saveServerPassword },
+    { what: 'of the password of the OpenCode 2 server', target: getOpenCodeV2Store(dataDir).passwordFile, script: saveServerPassword },
   ]) {
     it(what, () => {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, 'in use');
       saveAndGetKilled(script, target);
       const directory = path.dirname(target);
       const left = fs.readdirSync(directory).filter((name) => name.includes(`${path.basename(target)}.`));
       assert.equal(left.length, 1, 'the killed process left one');
       const leftPath = path.join(directory, left[0]);
-      assert.equal(fs.readFileSync(leftPath, 'utf8'), 'words');
+      assert.match(fs.readFileSync(leftPath, 'utf8'), /words/);
       leave(leftPath);
       clearLeftTempFiles(dataDir);
-      assert.equal(fs.existsSync(leftPath), false);
+      assert.deepEqual({ isCopyLeft: fs.existsSync(leftPath), file: fs.readFileSync(target, 'utf8') }, { isCopyLeft: false, file: 'in use' });
     });
   }
+
+  it('of the key of an account the person has signed out or removed since', () => {
+    fs.mkdirSync(claudeAccountDir, { recursive: true });
+    writeClaudeProfileApiKey(claudeAccountDir, words);
+    const openCodeAccount = createOpenCodeProfile(dataDir, 'work', 'Work', 'openai');
+    writeOpenCodeProfileApiKey(openCodeAccount, words);
+    const files = [resolveClaudeProfileApiKeyFile(claudeAccountDir), getOpenCodeAuthFilePath({ XDG_DATA_HOME: openCodeAccountDir })];
+    assert.deepEqual(listMissing(files), []);
+    const left = files.map((filePath) => leave(`${filePath}.4242.tmp`));
+    removeClaudeProfileApiKey(claudeAccountDir);
+    removeOpenCodeProfile(openCodeAccount);
+    clearLeftTempFiles(dataDir);
+    assert.deepEqual(listMissing([...files, ...left]), [...files, ...left]);
+  });
 
   it('of the OpenCode server\'s credential and process note; the files a running server goes by stay', () => {
     const files = [openCodeServerCredentialFileName, '.opencode-server-process'].map((name) => leave(path.join(dataDir, name)));
@@ -116,6 +154,9 @@ describe('what stays', () => {
     const kept = [
       'state.json', 'notes.20261224.tmp', '.env.tmp-4242', 'state.json.tmp-4242', '.state.json.tmp-notes', 'projects/topic.json.4242.tmp', 'todos/archive/topic.json.4242.tmp',
       'todos/notes.tmp', 'todos/topic.json.4242.tmp.old', 'todos/folder.4242.tmp/inside',
+      // The agents' own programs write there too, and outlive the bot.
+      'claude-profiles/work/.claude.json.tmp.4242.1700000000000', 'claude-profiles/work/projects/notes.4242.tmp', 'opencode-profiles/work/opencode/storage/notes.json.4242.tmp',
+      'opencode2/stores/default/data/notes.json.4242.tmp',
     ].map((name) => leave(path.join(dataDir, name)));
     const anHourAgo = new Date(Date.now() - hourMs);
     fs.utimesSync(path.join(dataDir, 'todos/folder.4242.tmp'), anHourAgo, anHourAgo);
