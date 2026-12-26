@@ -14,6 +14,10 @@ test('an OpenAI account starts on the named model, not on the newest, which cost
   assert.equal(pickDefaultOpenCodeModel('openai', openAiModelIds), 'gpt-6.2-sol');
 });
 
+test('an account on a Claude subscription starts on Opus: Claude Code lists its models in no order to go by', () => {
+  assert.equal(pickDefaultOpenCodeModel('claude-agent', ['haiku', 'sonnet', 'opus', 'opus[1m]']), 'opus');
+});
+
 test('where the named model is not offered, and for any other provider, the newest general model is taken, not one for a field of work', () => {
   assert.equal(pickDefaultOpenCodeModel('openai', openAiModelIds.filter((id) => id !== 'gpt-6.2-sol')), 'gpt-6.2-astra');
   assert.equal(pickDefaultOpenCodeModel('openai', ['gpt-6-cyber', 'gpt-6.1-terra']), 'gpt-6.1-terra', 'one with no general model of its name');

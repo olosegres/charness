@@ -212,4 +212,12 @@ describe('the class of a structured error', () => {
     assert.equal(classifyOpenCodeV2Error({ type: 'provider.error', message: 'Overloaded (529)' }, at)?.kind, 'transient');
     assert.equal(classifyOpenCodeV2Error({ type: 'provider.unknown', message: 'all fine here' }, at), null);
   });
+
+  // As the pin words them: Claude Code's own «Please run /login» becomes a command for a terminal.
+  test('Claude Code asking for a sign-in is one, whatever reason it gives; one that is too old is not', () => {
+    for (const message of ['Claude Code is not logged in. Run `claude auth login` in a terminal.', 'Invalid API key · Run `claude auth login` in a terminal']) {
+      assert.deepEqual(classifyOpenCodeV2Error({ type: 'provider.unknown', message }, at), { kind: 'auth' }, message);
+    }
+    assert.equal(classifyOpenCodeV2Error({ type: 'provider.unknown', message: 'Claude Code 2.0.1 is too old; 2.1.0 or later is required.' }, at), null);
+  });
 });

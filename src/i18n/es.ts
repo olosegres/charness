@@ -1228,6 +1228,8 @@ export const esDict: Record<string, string> = {
     '⚠️ OpenCode: credenciales inválidas — reinicia el servidor opencode.',
   'apiRetry.signInNeededOpenCode':
     '⚠️ Hay que volver a iniciar sesión en {account}: /login',
+  'apiRetry.modelLeftBehind':
+    '⚠️ Tu modelo {model} ya no está disponible — elige un modelo de nuevo: /model',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ Servidor de OpenCode reiniciado, la sesión se ha restaurado. Se perdió la respuesta en curso — reenvíala si hace falta.',
   'openCodeServer.restartedSessionLostNotice':

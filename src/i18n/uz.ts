@@ -1228,6 +1228,8 @@ export const uzDict: Record<string, string> = {
     '⚠️ OpenCode: yaroqsiz e\'tilbar ma\'lumotlar — opencode serverini qayta ishga tushiring.',
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account} hisobiga qayta kirish kerak: /login',
+  'apiRetry.modelLeftBehind':
+    '⚠️ {model} modelingiz endi mavjud emas — modelni qayta tanlang: /model',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode serveri qayta ishga tushdi, sessiya tiklandi. Jarayondagi javob yo\'qoldi — kerak bo\'lsa, qayta yuboring.',
   'openCodeServer.restartedSessionLostNotice':

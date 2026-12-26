@@ -1228,6 +1228,8 @@ export const deDict: Record<string, string> = {
     '⚠️ OpenCode: ungültige Anmeldedaten — starte den opencode-Server neu.',
   'apiRetry.signInNeededOpenCode':
     '⚠️ Bei {account} ist eine neue Anmeldung nötig: /login',
+  'apiRetry.modelLeftBehind':
+    '⚠️ Dein Modell {model} ist nicht mehr verfügbar — wähle wieder ein Modell: /model',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode-Server neu gestartet, die Sitzung ist wiederhergestellt. Eine laufende Antwort ging verloren — sende sie bei Bedarf erneut.',
   'openCodeServer.restartedSessionLostNotice':

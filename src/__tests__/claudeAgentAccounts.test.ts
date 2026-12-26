@@ -17,7 +17,7 @@ import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { getOpenCodeV2Store } from '../openCodeV2/storePaths';
 import type { ClaudeProfileRecord } from '../state';
 import { formatOpenCodeAccountDetail } from '../utils/accountsScreenPlan';
-import { getLinkedClaudeAccountState, readLinkedClaudeAccount, setClaudeAccountRecordReader, writeLinkedClaudeAccount } from '../utils/claudeAgentAccounts';
+import { checkIsModelLeftBehind, getLinkedClaudeAccountState, listClaudeAccountsBack, readLinkedClaudeAccount, setClaudeAccountRecordReader, writeLinkedClaudeAccount } from '../utils/claudeAgentAccounts';
 import {
   checkIsOpenCodeProfileSignedIn,
   createOpenCodeProfile,
@@ -138,4 +138,18 @@ test('the screens and the agents get the Claude account behind it: its name, ema
   const line = formatOpenCodeAccountCliLine(handedOut, Date.now());
   assert.match(line, /Claude account work, max {2}work@example\.com {2}5h 12%/);
   assert.ok(!line.includes(directory), line);
+});
+
+test('an account is back once it was unusable and is usable: not when it is seen for the first time, nor while it was usable all along', () => {
+  const previous = new Map([['work', 'signedOut'], ['home', 'usable'], ['old', 'notSignedIn'], ['off', 'orgDisabled']] as const);
+  const current = new Map([['work', 'usable'], ['home', 'usable'], ['old', 'notSignedIn'], ['new', 'usable'], ['off', 'usable']] as const);
+  assert.deepEqual(listClaudeAccountsBack(previous, current), ['work', 'off']);
+  assert.deepEqual(listClaudeAccountsBack(new Map(), current), []);
+});
+
+test('a model of Claude Agent is left behind on every account but one of its own', () => {
+  assert.equal(checkIsModelLeftBehind(claudeAgentProviderId, undefined), true);
+  assert.equal(checkIsModelLeftBehind(claudeAgentProviderId, 'openai'), true);
+  assert.equal(checkIsModelLeftBehind(claudeAgentProviderId, claudeAgentProviderId), false);
+  assert.equal(checkIsModelLeftBehind('openai', undefined), false);
 });

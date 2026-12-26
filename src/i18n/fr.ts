@@ -1228,6 +1228,8 @@ export const frDict: Record<string, string> = {
     '⚠️ OpenCode : identifiants invalides — redémarrez le serveur opencode.',
   'apiRetry.signInNeededOpenCode':
     '⚠️ Il faut se reconnecter à {account} : /login',
+  'apiRetry.modelLeftBehind':
+    '⚠️ Votre modèle {model} n\'est plus disponible — choisissez de nouveau un modèle : /model',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ Serveur OpenCode redémarré, la session est restaurée. La réponse en cours a été perdue — renvoyez-la si besoin.',
   'openCodeServer.restartedSessionLostNotice':

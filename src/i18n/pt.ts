@@ -1229,6 +1229,8 @@ export const ptDict: Record<string, string> = {
     '⚠️ OpenCode: credenciais inválidas — reinicia o servidor opencode.',
   'apiRetry.signInNeededOpenCode':
     '⚠️ É preciso voltar a iniciar sessão em {account}: /login',
+  'apiRetry.modelLeftBehind':
+    '⚠️ O seu modelo {model} já não está disponível — escolha um modelo de novo: /model',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ Servidor do OpenCode reiniciado, a sessão foi restaurada. A resposta em andamento se perdeu — reenvie se precisar.',
   'openCodeServer.restartedSessionLostNotice':

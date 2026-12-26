@@ -703,7 +703,8 @@ import { buildBackendSwitchNotStartedNotice, checkNeedsBackendSwitchConfirmation
 import { createSelfUpdate } from './connectors/telegram/commands/selfUpdate';
 import { createStt } from './connectors/telegram/commands/stt';
 import type { ClaudeRateLimitEvent, ClaudeTurnCostReport } from './adapters/claudeConfigDir';
-import { setClaudeAccountRecordReader } from './utils/claudeAgentAccounts';
+import { claudeAgentProviderId } from './opencodePlugin/claudeAgentProvider';
+import { checkIsModelLeftBehind, listClaudeAccountsBack, readLinkedClaudeAccount, setClaudeAccountRecordReader } from './utils/claudeAgentAccounts';
 import { addClaudeApiSpend, computeClaudeTurnCostUsd, formatUsd, getClaudeTurnCostOutcome } from './utils/claudeApiSpend';
 import {
   buildClaudeProfilesCreditReport,
@@ -2839,8 +2840,13 @@ function handleApiError(key: SessionKey, cls: AgentApiErrorClass, options: Handl
     prev,
   });
 
-  // An OpenCode 2 prompt kept back because its provider has no login: the notice names the account to sign in.
+  // An OpenCode 2 prompt kept back because its provider has no login, or a turn its Claude account was refused on: the notice names the account to sign in.
   if (action.action === 'surface' && cls.signedOutProvider !== undefined) {
+    // Refused through OpenCode it is refused for every conversation, as after a refused turn of Claude Code.
+    if (cls.refusedClaudeAccount !== undefined) {
+      void markClaudeAccountRefused(cls.refusedClaudeAccount, buildClaudeAuthRefusal(cls.refusedClaudeAccount, cls.authReason ?? 'signedOut', cls.authDetail))
+        .catch((e) => console.warn(`[accounts] ${k}: keeping the refusal failed:`, e instanceof Error ? e.message : e));
+    }
     holdTurnEndWhileHandlingApiError(key, surfaceOpenCodeSignInNeeded(key, cls.signedOutProvider));
     return;
   }
@@ -3689,16 +3695,19 @@ async function surfaceLoggedOutNotice(key: SessionKey, firstLine?: string): Prom
 /** What each topic's OpenCode 2 sign-in notice is about — a provider, in the store of an account —, so that signing in there takes it down. */
 const openCodeSignInNotices = new Map<string, { provider: string; account: string | undefined }>();
 
-/** @description The sign-in notice of an OpenCode 2 topic whose prompt was kept back: the account and its provider by name. */
+/** @description The notice of an OpenCode 2 topic whose prompt was kept back: the account to sign in, by name, or the model to pick another for. */
 async function surfaceOpenCodeSignInNeeded(key: SessionKey, provider: string): Promise<SignInNoticeOutcome> {
   const accountId = state.getAgent(key)?.openCodeProfileId;
   const profile = accountId === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), accountId);
-  const account = await getOpenCodeAccountTitle(provider, profile);
+  const isModelLeftBehind = checkIsModelLeftBehind(provider, profile?.provider);
+  const account = isModelLeftBehind ? null : await getOpenCodeAccountTitle(provider, profile);
   // The topic was moved, or another model picked, since the notice that is up: that one asks for a sign-in the messages do not wait for.
   const shown = openCodeSignInNotices.get(keyToString(key));
   if (shown !== undefined && (shown.provider !== provider || shown.account !== accountId)) clearAuthNotice(key);
   openCodeSignInNotices.set(keyToString(key), { provider, account: accountId });
-  const text = t('apiRetry.signInNeededOpenCode', { account: formatOpenCodeAccountTitle(account) });
+  const text = account === null
+    ? t('apiRetry.modelLeftBehind', { model: getThreadAdapter(key).getCurrentModel?.(key) ?? provider })
+    : t('apiRetry.signInNeededOpenCode', { account: formatOpenCodeAccountTitle(account) });
   const isPosted = await surfaceLoggedOutNotice(key, text);
   return { isPosted, text };
 }
@@ -10701,13 +10710,25 @@ function noteClaudeProfileUsability(): void {
     backByStatusCheck,
   });
   for (const line of lines) console.log(line);
+  const back = listClaudeAccountsBack(loggedClaudeProfileUsability, current);
   loggedClaudeProfileUsability.clear();
   for (const [name, usability] of current) loggedClaudeProfileUsability.set(name, usability);
+  if (back.length > 0) noteClaudeAccountsBack(back);
   if (!isOperatorAlertOpen) return;
   tellOperatorAboutClaudeAccounts(current, backByStatusCheck);
   resumeConversationsWaitingForAccount();
   // An account usable again may admit a waiting wake now.
   wakeQueue.requestPass();
+}
+
+/** The OpenCode accounts that run on these Claude accounts are signed in again with them. */
+function noteClaudeAccountsBack(names: readonly string[]): void {
+  for (const profile of listOpenCodeProfiles(resolveDataDir())) {
+    const claudeAccount = profile.provider === claudeAgentProviderId ? readLinkedClaudeAccount(profile.dataHome) : null;
+    if (claudeAccount === null || !names.includes(claudeAccount)) continue;
+    void onOpenCodeAccountSignedIn({ provider: profile.provider, account: profile.id })
+      .catch((e) => console.warn(`[accounts] the topics of ${profile.id} could not be told of its sign-in:`, e instanceof Error ? e.message : e));
+  }
 }
 
 /** The channels besides General that operator alerts go to (a connector's own: Jira's operator issue); set at boot. */
@@ -11500,6 +11521,12 @@ async function handleClaudeAuthRefusal(key: SessionKey, cls: AgentApiErrorClass)
   }
 }
 
+/** Out for every conversation and every pick from here, until it is signed in again. */
+async function markClaudeAccountRefused(name: string, refusal: ClaudeAuthRefusal): Promise<void> {
+  await state.setClaudeProfileAuthRefusal(name, refusal);
+  noteClaudeProfileUsability();
+}
+
 /**
  * {@link handleClaudeAuthRefusal} past the decision to mark the account: the conversation goes on on the account a person picked meanwhile,
  * else on the `planned` one, else it waits.
@@ -11515,8 +11542,7 @@ async function moveOffRefusedClaudeAccount(
   },
 ): Promise<void> {
   const k = keyToString(key);
-  await state.setClaudeProfileAuthRefusal(from.profile, refusal);
-  noteClaudeProfileUsability();
+  await markClaudeAccountRefused(from.profile, refusal);
   const picked = await findPickedPlace(key, move);
   if (picked === 'overtaken') return;
   const instead = picked?.to.backend === 'claude' ? picked.to.profile : planned;

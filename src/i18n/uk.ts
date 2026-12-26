@@ -1233,6 +1233,8 @@ export const ukDict: Record<string, string> = {
     '⚠️ OpenCode: неправильні облікові дані — перезапусти opencode-сервер.',
   'apiRetry.signInNeededOpenCode':
     '⚠️ У {account} треба увійти знову: /login',
+  'apiRetry.modelLeftBehind':
+    '⚠️ Твоя модель {model} більше недоступна — обери модель знову: /model',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ Сервер OpenCode перезапущено, сесію відновлено. Відповідь, що була в процесі, втрачено — за потреби надішліть повідомлення ще раз.',
   'openCodeServer.restartedSessionLostNotice':

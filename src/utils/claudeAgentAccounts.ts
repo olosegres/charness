@@ -11,8 +11,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { writeTextFileAtomically } from '../configDirFile';
 import { dataDirFs } from '../dataDirFs';
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import type { ClaudeProfileRecord } from '../state';
-import { getClaudeProfileSignedIn } from './claudeAuthRefusal';
+import { getClaudeProfileSignedIn, type ClaudeProfileUsability } from './claudeAuthRefusal';
 import { checkIsValidClaudeProfileName, defaultClaudeProfileName } from './claudeProfiles';
 import type { ClaudeProfileUsageView, ClaudeUsageSnapshot } from './claudeUsage';
 import { getCaughtErrnoCode } from './errnoCode';
@@ -67,6 +68,19 @@ export function removeLinkedClaudeAccount(dataHome: string): void {
  */
 export function listClaudeAgentChoices(views: readonly ClaudeProfileUsageView[]): ClaudeProfileUsageView[] {
   return views.filter((view) => view.loggedIn !== false && view.billing !== 'api');
+}
+
+/** @description The Claude accounts that can work again: unusable in `previous`, usable in `current`. */
+export function listClaudeAccountsBack(previous: ReadonlyMap<string, ClaudeProfileUsability>, current: ReadonlyMap<string, ClaudeProfileUsability>): string[] {
+  return [...current].filter(([name, usability]) => usability === 'usable' && (previous.get(name) ?? 'usable') !== 'usable').map(([name]) => name);
+}
+
+/**
+ * @description Can no sign-in bring a topic's model back? Claude Agent belongs to the account made for it: a conversation that came from
+ * one to another account, as when its own was removed, needs another model.
+ */
+export function checkIsModelLeftBehind(provider: string, accountProvider: string | undefined): boolean {
+  return provider === claudeAgentProviderId && accountProvider !== claudeAgentProviderId;
 }
 
 /** @description Whether an account may pay for Claude Agent: signed in with a subscription. `null` when that is not known. */

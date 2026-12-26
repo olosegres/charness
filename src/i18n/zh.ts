@@ -1222,6 +1222,8 @@ export const zhDict: Record<string, string> = {
     '⚠️ OpenCode: 凭据无效 — 重启 opencode 服务器。',
   'apiRetry.signInNeededOpenCode':
     '⚠️ 需要重新登录 {account}: /login',
+  'apiRetry.modelLeftBehind':
+    '⚠️ 你的模型 {model} 已不可用，请重新选择模型：/model',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode 服务器已重启，会话已恢复。正在进行的回复已丢失 — 如有需要请重新发送。',
   'openCodeServer.restartedSessionLostNotice':

@@ -1,5 +1,10 @@
-/** The model a provider starts on by name: for OpenAI the newest one, `gpt-6.2-astra`, costs four times as much per token (8/40 against 2/10). */
-const namedDefaultModelIds: ReadonlyMap<string, string> = new Map([['openai', 'gpt-6.2-sol']]);
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
+
+/**
+ * The model a provider starts on by name. OpenAI: its newest one, `gpt-6.2-astra`, costs four times as much per token (8/40 against
+ * 2/10). Claude Agent: what Claude Code lists has no order to go by.
+ */
+const namedDefaultModelIds: ReadonlyMap<string, string> = new Map([['openai', 'gpt-6.2-sol'], [claudeAgentProviderId, 'opus']]);
 
 /** Words of a model made for one field of work (`gpt-6-cyber`, `gpt-6.2-astra-healthcare`): its name may have no general twin. */
 const fieldOfWorkPattern = /-(?:cyber|healthcare)(?:-|$)/;

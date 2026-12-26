@@ -39,10 +39,10 @@ import { getOpenCodeAccountLabel, getOpenCodeStoreAccountName, type OpenCodeProf
 import { checkIsValidProviderId, normalizeProviderId, type OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 import type { ProviderConnectResult } from '../utils/providerConnectPlan';
 import type { ProviderDisconnectResult } from '../utils/providerDisconnectPlan';
-import { checkIsShortStatedReset, usageLimitDefaultMs } from '../apiErrorRetry';
+import { checkIsShortStatedReset, getAuthErrorReason, usageLimitDefaultMs } from '../apiErrorRetry';
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import type { SetSessionFlagsInput } from '../opencodePlugin/rpc';
-import { getLinkedClaudeAccountState } from '../utils/claudeAgentAccounts';
+import { getLinkedClaudeAccountState, readLinkedClaudeAccount } from '../utils/claudeAgentAccounts';
 import { getToolServerName } from '../utils/toolRequestScreen';
 import { summarizeProviderRetryReason } from '../utils/openCodeRenderRules';
 import { checkIsMeaningfulPrompt, buildSessionTitleSnippet, checkIsPlaceholderTitle } from '../openCodeSessionTitle';
@@ -283,6 +283,8 @@ interface OpenCodeV2Session {
   turnEndCount: number;
   /** The model the running turn's latest call was made on; the topic may have changed its model since. */
   stepModel: string | null;
+  /** The Claude account a Claude Agent account ran on when the turn started: another one may have been chosen since. `null`: none, or not heard. */
+  turnClaudeAccount: string | null;
   contextUsedTokens: number | null;
   /** A new conversation no prompt has named yet. */
   isAutoNamePending: boolean;
@@ -688,6 +690,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   checkIsProviderSignedOut(key: SessionKey, providerId: string): Promise<boolean> {
     return this.checkIsSignedOut(providerId, this.getTopicFolder(key));
+  }
+
+  /** The bot's Claude account this account runs on; `null`: it runs on none. */
+  private getClaudeAccount(): string | null {
+    return this.profile?.provider === claudeAgentProviderId ? readLinkedClaudeAccount(this.profile.dataHome) : null;
   }
 
   /**
@@ -2297,6 +2304,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       observedModel: null,
       turnEndCount: 0,
       stepModel: null,
+      turnClaudeAccount: null,
       contextUsedTokens: null,
       isAutoNamePending: false,
       ...overrides,
@@ -2409,6 +2417,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
         session.isExecutionRunning = true;
         session.compaction.noteTurnProgress();
         session.stepModel = null;
+        session.turnClaudeAccount = this.getClaudeAccount();
         session.subagents.noteParentTurnStarted();
         session.jobs.noteTurnStarted();
         return;
@@ -2593,8 +2602,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       this.stopTurn(session, 'a limit no retry fixes');
       // A short backoff is not the window's reset.
       const retryAt = at !== null && at > now + usageLimitDefaultMs ? at : undefined;
-      const reported = errorClass.kind === 'usageLimit' ? { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) ?? retryAt } : errorClass;
-      this.reportApiError(session, reported, session.stepModel);
+      this.reportApiError(session, this.getReportedClass(session, { error, errorClass, failedModel: session.stepModel, now, retryAt }), session.stepModel);
       return;
     }
     const message = error?.message ?? '';
@@ -2619,10 +2627,28 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     console.error(`[OpenCode 2] ${keyToString(session.key)}: the turn failed:`, logged);
     const now = Date.now();
     const errorClass = error ? classifyOpenCodeV2Error(error, now) : null;
-    if (errorClass?.kind !== 'conversationTail') this.emitNotice(session.key, `OpenCode error: ${getOpenCodeErrorMessage(error?.message ?? null)}`);
-    if (!error || !errorClass) return;
-    const reported = errorClass.kind === 'usageLimit' ? { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) } : errorClass;
-    this.reportApiError(session, reported, failedModel);
+    const reported = error && errorClass ? this.getReportedClass(session, { error, errorClass, failedModel, now }) : null;
+    // Of a refused Claude account the sign-in notice says it all: the error names a command for a terminal, and a folder.
+    const isToldByBot = reported?.kind === 'conversationTail' || reported?.refusedClaudeAccount !== undefined;
+    if (!isToldByBot) this.emitNotice(session.key, `OpenCode error: ${getOpenCodeErrorMessage(error?.message ?? null)}`);
+    if (reported) this.reportApiError(session, reported, failedModel);
+  }
+
+  /**
+   * The class with what the bot needs to act on it: when a limit ends (`retryAt`: when the server would try again), and the Claude
+   * account a Claude Agent turn was refused for. Refused on one that was changed since, the work goes on, on the one chosen now.
+   */
+  private getReportedClass(
+    session: OpenCodeV2Session,
+    failure: { error: OpenCodeV2StructuredError; errorClass: AgentApiErrorClass; failedModel: string | null; now: number; retryAt?: number },
+  ): AgentApiErrorClass {
+    const { error, errorClass, failedModel, now, retryAt } = failure;
+    if (errorClass.kind === 'usageLimit') return { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) ?? retryAt };
+    const account = this.getClaudeAccount();
+    const isOfClaudeAgent = failedModel === null || failedModel.startsWith(`${claudeAgentProviderId}/`);
+    if (errorClass.kind !== 'auth' || account === null || !isOfClaudeAgent) return errorClass;
+    if (session.turnClaudeAccount !== null && session.turnClaudeAccount !== account) return { kind: 'transient' };
+    return { kind: 'auth', signedOutProvider: claudeAgentProviderId, refusedClaudeAccount: account, authReason: getAuthErrorReason(error.message), authDetail: error.message };
   }
 
   /**

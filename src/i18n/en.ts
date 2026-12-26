@@ -1270,6 +1270,8 @@ export const enDict: Record<string, string> = {
     '⚠️ OpenCode: invalid credentials — restart the opencode server.',
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account} needs signing in again: /login',
+  'apiRetry.modelLeftBehind':
+    '⚠️ Your model {model} is not available any more — pick a model again: /model',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode server restarted, the session is restored. A reply that was in progress was lost — resend it if needed.',
   'openCodeServer.restartedSessionLostNotice':

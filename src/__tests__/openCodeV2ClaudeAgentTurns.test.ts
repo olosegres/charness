@@ -1,0 +1,154 @@
+/**
+ * The turns of an OpenCode 2 account that runs on one of the bot's Claude accounts (`openCodeV2/openCodeV2Adapter.ts`): the model it
+ * starts on, a turn Claude Code refuses for the account, and one that is refused while the person has chosen another Claude account.
+ * How the bot tells it: `openCodeV2AccountsE2e.test.ts`. The errors as the pin words them, and the whole on it:
+ * `openCodeV2Harness/openCodeV2ClaudeAgentLive.test.ts`.
+ *
+ * Test case: N/A; Charness has no Jira tracker.
+ */
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, test } from 'node:test';
+import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
+import { OpenCodeV2Client } from '../openCodeV2/client';
+import type { OpenCodeV2AdapterOptions } from '../openCodeV2/openCodeV2Adapter';
+import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
+import { getOpenCodeV2StoreDataHome } from '../openCodeV2/storePaths';
+import type { ClaudeProfileRecord } from '../state';
+import { setClaudeAccountRecordReader, writeLinkedClaudeAccount } from '../utils/claudeAgentAccounts';
+import { createOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
+import {
+  adapter,
+  createAdapter,
+  deliver,
+  endTurn,
+  fake,
+  getTexts,
+  key,
+  password,
+  quietMs,
+  quota,
+  seen,
+  sleep,
+  start,
+  step,
+  useOpenCodeV2TurnKit,
+  waitUntil,
+  watchFailures,
+} from './openCodeE2e/openCodeV2TurnKit';
+import { getTestDataDir } from './testOwnedDirectory';
+
+const notLoggedIn = { type: 'provider.unknown', message: 'Claude Code is not logged in. Run `CLAUDE_CONFIG_DIR="/srv/claude/work" claude auth login` in a terminal.' };
+const opus = { providerID: claudeAgentProviderId, id: 'opus' };
+
+describe('a turn of an account on a Claude subscription', () => {
+  useOpenCodeV2TurnKit({ models: [{ providerID: claudeAgentProviderId, id: 'haiku' }, opus, { providerID: 'openai', id: 'gpt-6.2-sol' }], isSigningIn: true });
+
+  let profile: OpenCodeProfile;
+  let records: Record<string, ClaudeProfileRecord>;
+
+  beforeEach(() => {
+    const activation = path.join(getTestDataDir(), 'opencode2');
+    fs.mkdirSync(activation, { recursive: true });
+    fs.writeFileSync(path.join(activation, 'ACTIVE.json'), JSON.stringify({ gen: 'g1', pin: pinnedOpenCodeV2Version }));
+    profile = createOpenCodeProfile(getTestDataDir(), 'agent', 'Claude in OpenCode', claudeAgentProviderId);
+    const signedIn: ClaudeProfileRecord = { createdAt: '2026-12-01T00:00:00.000Z', loggedIn: true, billing: 'subscription' };
+    records = { work: signedIn, home: signedIn };
+    setClaudeAccountRecordReader((name) => records[name]);
+    writeLinkedClaudeAccount(profile.dataHome, 'work');
+    // The store the bot reads, and the one the fake lists its models by.
+    for (const store of [getOpenCodeV2StoreDataHome(getTestDataDir(), profile.id), '']) fake.signIns.addLogin(store, claudeAgentProviderId);
+  });
+
+  afterEach(() => {
+    setClaudeAccountRecordReader(null);
+    fs.rmSync(path.dirname(profile.dataHome), { recursive: true, force: true });
+  });
+
+  /** The account's own server, played by the fake. */
+  const createServer: OpenCodeV2AdapterOptions['createServer'] = () => ({
+    ensure: async () => ({ baseUrl: fake.url, password, client: new OpenCodeV2Client({ baseUrl: fake.url, password }) }),
+    replaceMislaunched: async () => {},
+    stop: async () => {},
+    close: () => {},
+    checkIsRunning: () => true,
+    setRestartRetryBudgetMs: () => {},
+  });
+
+  async function startWork(): Promise<string> {
+    createAdapter({ externalUrl: undefined, createServer, profile });
+    const sessionId = await start();
+    adapter.sendInput(key, 'work');
+    // Posted once to learn when the folder is loaded, then started.
+    await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
+    await deliver(sessionId, 'work');
+    step(sessionId, 'msg_a1', 'session.step.started', { model: opus });
+    await waitUntil(() => adapter['sessions'].values().next().value?.stepModel === 'claude-agent/opus', 'the turn');
+    return sessionId;
+  }
+
+  test('nobody picked a model: it starts on Opus, whatever is listed first', async () => {
+    await startWork();
+    assert.equal(adapter.getCurrentModel(key), 'claude-agent/opus');
+  });
+
+  test('a turn Claude Code refuses names the Claude account and why; its command for a terminal is not shown', async () => {
+    const sessionId = await startWork();
+    const failures = watchFailures();
+    endTurn(sessionId, 'failed', { error: notLoggedIn });
+    await waitUntil(() => failures.apiErrors.length === 1, 'the refusal');
+    assert.deepEqual(failures.apiErrors, [
+      { kind: 'auth', signedOutProvider: claudeAgentProviderId, refusedClaudeAccount: 'work', authReason: 'signedOut', authDetail: notLoggedIn.message },
+    ]);
+    assert.deepEqual(getTexts(), []);
+  });
+
+  test('an organization that turned Claude Code off is told apart from a lost sign-in', async () => {
+    const sessionId = await startWork();
+    const failures = watchFailures();
+    endTurn(sessionId, 'failed', { error: { type: 'provider.unknown', message: 'Your organization has disabled Claude subscription access · Run `claude auth login` in a terminal' } });
+    await waitUntil(() => failures.apiErrors.length === 1, 'the refusal');
+    assert.equal(Reflect.get(Object(failures.apiErrors[0]), 'authReason'), 'orgDisabled');
+  });
+
+  test('refused on the account it had when the turn started: the one chosen since is not blamed, and the work goes on there', async () => {
+    const sessionId = await startWork();
+    const failures = watchFailures();
+    writeLinkedClaudeAccount(profile.dataHome, 'home');
+    endTurn(sessionId, 'failed', { error: notLoggedIn });
+    await waitUntil(() => failures.apiErrors.length === 1, 'the failure');
+    assert.deepEqual(failures.apiErrors, [{ kind: 'transient' }]);
+  });
+
+  test('a Claude account signed out since: the message starts no turn, is kept, and is read with the next one after the sign-in', async () => {
+    const sessionId = await startWork();
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the turn ends');
+    fake.inbox.length = 0;
+    const failures = watchFailures();
+    records.work = { ...records.work, loggedIn: false };
+    adapter.sendInput(key, 'while signed out');
+    await waitUntil(() => failures.apiErrors.length === 1, 'the sign-in to be told');
+    await sleep(quietMs);
+    assert.deepEqual([failures.apiErrors, fake.inbox], [[{ kind: 'auth', signedOutProvider: claudeAgentProviderId }], []]);
+    records.work = { ...records.work, loggedIn: true };
+    adapter.sendInput(key, 'after it');
+    await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
+    assert.deepEqual(fake.inbox.map((item) => item.text), ['while signed out', 'after it']);
+  });
+
+  test('a used-up limit is one, with its reset, and says nothing against the account', async () => {
+    const sessionId = await startWork();
+    const failures = watchFailures();
+    const waitMs = 3 * 60 * 60_000;
+    const from = Date.now();
+    endTurn(sessionId, 'failed', { error: { type: quota.type, message: "You've hit your session limit · resets 7pm Resets at 12/26/2026, 7:00 PM UTC.", retryAfterMs: waitMs } });
+    await waitUntil(() => failures.apiErrors.length === 1, 'the limit');
+    const { resetAt, ...limit } = Object(failures.apiErrors[0]);
+    assert.deepEqual(limit, { kind: 'usageLimit' });
+    assert.ok(resetAt >= from + waitMs && resetAt <= Date.now() + waitMs);
+    assert.equal(seen.outputs.length, 1);
+  });
+});

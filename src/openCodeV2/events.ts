@@ -242,6 +242,9 @@ const signInErrorType = 'provider.auth';
  */
 const signInOutageRe = /Request failed: (?:408|429|5\d\d)\b|Operation timed out|\b(?:ECONN[A-Z]*|ENOTFOUND|EAI_AGAIN)\b|Unable to connect|fetch failed/;
 
+/** What the server makes of Claude Code's own request to sign in, whatever the reason it gives ahead of it. */
+const claudeSignInAskedRe = /\bRun `claude auth login`|\bClaude Code is not logged in\b/;
+
 /**
  * @description The bot's class of a V2 structured error: by its `type` first; a generic type (`provider.error`, `provider.unknown`)
  * and one that is not the provider's (no `provider.` prefix) by its message through the shared classifier (`classifyAgentApiError`);
@@ -260,6 +263,7 @@ export function classifyOpenCodeV2Error(error: OpenCodeV2StructuredError, failed
     return error.status === undefined && signInOutageRe.test(error.message) ? { kind: 'transient' } : { kind: 'auth' };
   }
   if (error.type === 'provider.error' || error.type === 'provider.unknown' || !error.type.startsWith('provider.')) {
+    if (claudeSignInAskedRe.test(error.message)) return { kind: 'auth' };
     return classifyAgentApiError(error.message, failedAt);
   }
   if (error.type !== 'provider.invalid-request') return null;

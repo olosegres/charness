@@ -1222,6 +1222,8 @@ export const jaDict: Record<string, string> = {
     '⚠️ OpenCode: 認証情報が無効です — opencode サーバーを再起動してください。',
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account} にもう一度サインインしてください: /login',
+  'apiRetry.modelLeftBehind':
+    '⚠️ モデル {model} は使えなくなりました。モデルを選び直してください: /model',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode サーバーを再起動し、セッションを復元しました。進行中だった返信は失われました — 必要なら再送してください。',
   'openCodeServer.restartedSessionLostNotice':

@@ -45,9 +45,9 @@ test('an `auth` error of a json-stream conversation is the move; every other bac
   assert.match(decision, /planClaudeAuthRefusalMove\(/);
   const move = getFunctionBody('moveOffRefusedClaudeAccount');
   assert.match(decision, /await moveOffRefusedClaudeAccount\(key, \{ from, reason, refusal, planned: plan\.to, move \}\);/);
-  assertOrder(move, 'state.setClaudeProfileAuthRefusal(from.profile, refusal)', 'switchTopicToFallbackEntry(', 'the account is marked before the move reads the accounts');
+  assertOrder(move, 'markClaudeAccountRefused(from.profile, refusal)', 'switchTopicToFallbackEntry(', 'the account is marked before the move reads the accounts');
   // A person's pick made while the accounts were written says where the work goes on, before the plan does.
-  assertOrder(move, 'state.setClaudeProfileAuthRefusal(from.profile, refusal)', 'const picked = await findPickedPlace(key, move);', 'the pick is looked for after the write it may have come during');
+  assertOrder(move, 'markClaudeAccountRefused(from.profile, refusal)', 'const picked = await findPickedPlace(key, move);', 'the pick is looked for after the write it may have come during');
   assert.match(move, /const instead = picked\?\.to\.backend === 'claude' \? picked\.to\.profile : planned;/);
   assert.equal(decision.match(/surfaceLoggedOutNotice\(key\)/g)?.length, 2, 'no Claude account, nothing to mark');
   assert.equal(move.match(/surfaceLoggedOutNotice\(key\)/g)?.length, 1, 'a move that failed');
@@ -155,4 +155,15 @@ test('a refusal a status check ended is kept as such, and a repeat of it is mark
 
 test('a sign-in through /accounts runs the accounts\' round at once', () => {
   assert.match(botSource, /noteClaudeAccountsChanged: \(\) => noteClaudeProfileUsability\(\),/);
+});
+
+test('a Claude account refused through an OpenCode account is out like one Claude Code refused, and back with it: the topics of that account are told', () => {
+  const failure = getFunctionBody('handleApiError');
+  assert.match(failure, /if \(cls\.refusedClaudeAccount !== undefined\) \{\s*void markClaudeAccountRefused\(cls\.refusedClaudeAccount, buildClaudeAuthRefusal\(/);
+  const mark = getFunctionBody('markClaudeAccountRefused');
+  assertOrder(mark, 'state.setClaudeProfileAuthRefusal(name, refusal)', 'noteClaudeProfileUsability();', 'the round after the mark');
+  const round = getFunctionBody('noteClaudeProfileUsability');
+  assertOrder(round, 'listClaudeAccountsBack(loggedClaudeProfileUsability, current)', 'loggedClaudeProfileUsability.clear();', 'compared ahead of the forgetting');
+  assert.match(round, /if \(back\.length > 0\) noteClaudeAccountsBack\(back\);/);
+  assert.match(getFunctionBody('noteClaudeAccountsBack'), /onOpenCodeAccountSignedIn\(\{ provider: profile\.provider, account: profile\.id \}\)/);
 });
