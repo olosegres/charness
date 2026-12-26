@@ -122,7 +122,8 @@ Built, on an instance with the activation file:
   `signInFirst` or with no login, key or model) reaches no model and no other model is chosen: the topic gets one pinned
   «📌 «Work» (OpenAI) needs signing in again: /login» per outage, and the message is kept, over bot restarts too, to be read once
   with the first message after the sign-in. A store that cannot be read and cannot be asked holds nothing back.
-- A named account with no model picked takes its own provider's first model, never another provider's default.
+- A named account with no model picked, or whose model is gone, takes its own provider's first model, never another provider's
+  default.
 - The person's own OpenCode config works on every account: `AGENTS.md`, instruction files, agents, commands, skills, modes,
   providers, tool servers, a `{file:…}` key, the file `OPENCODE_CONFIG` names. OpenCode 1 plugins, custom tools and themes are
   not handed over. A change takes effect at the next server start.

@@ -2707,6 +2707,15 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     return this.sessions.get(keyToString(key))?.workDir ?? this.topicFolderReader?.(key);
   }
 
+  /**
+   * A named account is never put on another provider's default: its own provider's first model then. `undefined`: the server's
+   * default stands.
+   */
+  private findOwnProviderModel(models: readonly OpenCodeV2ModelInfo[], serverDefault: OpenCodeV2ModelInfo | null): OpenCodeV2ModelInfo | undefined {
+    if (serverDefault?.providerID === this.profile?.provider) return undefined;
+    return models.find((model) => model.providerID === this.profile?.provider);
+  }
+
   /** What a new session of the folder would run for the topic, for the screens: its `/model` pick, else the server's default. */
   private async findNextModel(key: SessionKey, directory: string | undefined): Promise<OpenCodeV2ModelInfo | null> {
     const models = await this.listEnabledChatModels(directory);
@@ -2714,7 +2723,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const picked = saved ? findOpenCodeV2Model(`${saved.providerID}/${saved.modelID}`, models) : null;
     if (picked) return picked;
     const { client } = await this.connect();
-    return client.getDefaultModel(directory);
+    const serverDefault = await client.getDefaultModel(directory);
+    return this.findOwnProviderModel(models, serverDefault) ?? serverDefault;
   }
 
   /**
@@ -2743,8 +2753,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
       if (wanted.length > 0 && !isFolderLoaded) return open;
       const { client } = await this.connect();
       const serverDefault = await client.getDefaultModel(directory);
-      // A named account does not start on another provider's default.
-      const ownModel = stored === null && serverDefault?.providerID !== this.profile?.provider ? models.find((model) => model.providerID === this.profile?.provider) : undefined;
+      const ownModel = this.findOwnProviderModel(models, serverDefault);
       const next = ownModel ?? serverDefault;
       return {
         // The server has no way to unset a session's model: one that is gone can only be replaced.

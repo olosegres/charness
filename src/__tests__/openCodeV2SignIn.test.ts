@@ -186,6 +186,18 @@ describe('the sign-in of an OpenCode 2 account', () => {
     assert.deepEqual(listInboxTexts(), []);
   });
 
+  test('a named account is never put on another provider\'s default: not on the screens, not in place of a model that is gone', async () => {
+    fake.signIns.addLogin('', 'openai');
+    fake.setDefaultModel({ providerID: 'local', id: 'qwen' });
+    const adapter = createNamedAdapter();
+    const unpicked = { ...key, thread: '10' };
+    assert.equal(await adapter.getProspectiveModelLabel(unpicked), 'openai/gpt-5.4');
+    const choice = await adapter['chooseModel'](unpicked, folder, { providerID: 'openai', id: 'gone' }, true);
+    assert.deepEqual([choice.model?.providerID, choice.model?.id], ['openai', 'gpt-5.4']);
+    assert.equal(await createAdapter().getProspectiveModelLabel(unpicked), 'local/qwen', 'the default login takes the server\'s');
+    fake.setDefaultModel(null);
+  });
+
   test('a way\'s questions are answered with the default, else the first choice; a required one with neither makes the way unusable', () => {
     assert.deepEqual(getOpenCodeV2SignInAnswer(), {});
     assert.deepEqual(getOpenCodeV2SignInAnswer([
