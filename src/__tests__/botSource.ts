@@ -32,13 +32,19 @@ export function getFunctionBody(name: string): string {
 /** Whatever is read of it or called on it gives it again. */
 const nothing: unknown = new Proxy((): unknown => nothing, { get: () => nothing });
 
+/** The names a top-level statement declares: a function's, a constant's. */
+function getDeclaredNames(statement: ts.Statement): string[] {
+  if (ts.isFunctionDeclaration(statement)) return [statement.name?.text ?? ''];
+  return ts.isVariableStatement(statement) ? statement.declarationList.declarations.map(({ name }) => (ts.isIdentifier(name) ? name.text : '')) : [];
+}
+
 /**
- * The top-level functions `names` of `bot.ts` as they stand there, to be run: they call each other, what `scope` names is taken from it, and
- * anything else they reach for does nothing.
+ * The top-level functions (and constants) `names` of `bot.ts` as they stand there, to be run: they call each other, what `scope` names is
+ * taken from it, and anything else they reach for does nothing.
  */
 export function createBotFunctions<Name extends string, Args extends unknown[]>(names: readonly Name[], scope: Record<string, unknown>): Record<Name, (...args: Args) => void> {
   const file = ts.createSourceFile('bot.ts', botSource, ts.ScriptTarget.ES2022);
-  const functions = file.statements.filter((statement) => ts.isFunctionDeclaration(statement) && names.some((name) => name === statement.name?.text));
+  const functions = file.statements.filter((statement) => getDeclaredNames(statement).some((declared) => names.some((name) => name === declared)));
   assert.equal(functions.length, names.length, `${names.join(', ')} must exist in bot.ts`);
   const { outputText } = ts.transpileModule(functions.map((statement) => statement.getText(file)).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } });
   const world = new Proxy(scope, {

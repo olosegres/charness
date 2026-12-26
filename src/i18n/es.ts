@@ -929,6 +929,7 @@ export const esDict: Record<string, string> = {
   'file.lostByStop': '⚠️ El bot se detuvo antes de que tu archivo llegara al agente. Envíalo de nuevo.',
   'message.lostByStop': '⚠️ El bot se detuvo antes de procesar este mensaje. Envíalo de nuevo.',
   'file.downloadFailedWithReasonNotice': '📎 Error al descargar el archivo. {reason}',
+  'file.savedForTerminal': '📎 Guardado:\n{paths}',
   'file.localBotApiFileMissingReason': 'El servidor local de Telegram Bot API guarda este archivo en su propio disco, y el bot no lo ve allí. Haz visible para el bot la carpeta de trabajo del servidor en la misma ruta, o inicia el servidor sin --local.',
   'file.localBotApiFileNoAccessReason': 'El servidor local de Telegram Bot API guarda este archivo en su propio disco, y el bot no tiene permiso para leerlo. Da al usuario del bot permiso de lectura sobre la carpeta de trabajo del servidor.',
 

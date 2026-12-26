@@ -408,6 +408,8 @@ export interface AlbumItem {
 /** What a settled album hands to the agent: one prompt, the context it carries and whose request it is. */
 export interface AlbumPrompt {
   promptText: string;
+  /** The files and the caption the prompt names. */
+  files: { savedPaths: string[]; caption?: string };
   messageContext?: MessageContext;
   requesterId: string;
 }
@@ -423,7 +425,12 @@ export function getAlbumPrompt(items: AlbumItem[]): AlbumPrompt | null {
   if (files.length === 0) return null;
   const caption = orderedItems.find((item) => item.caption?.trim())?.caption;
   const messageContext = orderedItems.find((item) => item.messageContext)?.messageContext;
-  return { promptText: buildAlbumPromptText(files, caption), messageContext, requesterId: orderedItems[0].requesterId };
+  return {
+    promptText: buildAlbumPromptText(files, caption),
+    files: { savedPaths: files.map((file) => file.savedPath), caption },
+    messageContext,
+    requesterId: orderedItems[0].requesterId,
+  };
 }
 
 /**

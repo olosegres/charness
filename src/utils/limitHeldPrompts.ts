@@ -5,9 +5,10 @@
  * the first prompt forwarded after the wait — its resume, the operator's next
  * message, a later post — or, when a new session starts with nothing to
  * forward, go to it on their own; except a start made while a command ends or
- * replaces the conversation (`/new`, a move, a start onto another agent or a
- * shell): they wait for the first prompt that command hands over, or the next
- * one (`requests/README.md` § Turn starts, review 26 #5). The scheduler's fire
+ * replaces the conversation (`/new`, a move, a start onto another agent): they
+ * wait for the first prompt that command hands over, or the next one; and a
+ * shell, which takes none of them: they wait for the topic's next agent
+ * (`requests/README.md` § Turn starts, review 26 #5). The scheduler's fire
  * and a tracker's request share the hold through `postToSession`.
  */
 

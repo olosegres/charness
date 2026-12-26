@@ -929,6 +929,7 @@ export const zhDict: Record<string, string> = {
   'file.lostByStop': '⚠️ 你的文件送达代理之前，机器人停止了。请重新发送。',
   'message.lostByStop': '⚠️ 机器人还没处理这条消息就停止了。请重新发送。',
   'file.downloadFailedWithReasonNotice': '📎 下载文件失败。{reason}',
+  'file.savedForTerminal': '📎 已保存：\n{paths}',
   'file.localBotApiFileMissingReason': '本地 Telegram Bot API 服务器把这个文件存在它自己的磁盘上，机器人在那里看不到它。请让机器人能在相同路径下看到服务器的工作目录，或者不带 --local 运行服务器。',
   'file.localBotApiFileNoAccessReason': '本地 Telegram Bot API 服务器把这个文件存在它自己的磁盘上，机器人无权读取它。请给机器人的用户授予服务器工作目录的读取权限。',
 

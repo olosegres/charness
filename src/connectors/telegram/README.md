@@ -278,8 +278,10 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   folds it with the same rule. There is NO coalescing of text or voice: each message is its own prompt with its own
   block, so a burst of forwards plus the operator's own words stays distinguishable; the two coalescing sites are an
   album (one block, the first member's) and the prompts held over a usage-limit wait, which follow the folded text of the
-  prompt that releases them under a header line of their own (`heldPromptsHeader`) and so never read as part of a forward. A slash command the operator TYPED or a terminal topic's
-  shell line never carries the block. A FORWARDED message is content, never control input (`MessageContext.isForwarded`,
+  prompt that releases them under a header line of their own (`heldPromptsHeader`) and so never read as part of a forward. A slash command the operator TYPED never carries the block. A terminal topic's
+  shell is typed no prompt at all, only what the person typed, said or captioned (`utils/shellInput.ts`; `typeIntoShell` in `bot.ts` is
+  the one write into a shell): whatever the bot puts into a prompt — the topic's name included, which anyone who may rename the topic
+  chooses — a shell would run. A FORWARDED message is content, never control input (`MessageContext.isForwarded`,
   `checkIsTelegramForward`): `getTelegramCommand` returns `null` for it (Telegram keeps the original's `bot_command` entity), its
   text starting with `/` is folded under the mark and decorated like any prompt (`checkIsSlashCommandPrompt`), and it answers no
   pending question, option pick or selector, starts no agent and wipes no context; the routes that take text as an ANSWER the bot

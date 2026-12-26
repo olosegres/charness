@@ -9,7 +9,7 @@
  * acts on this plan, so no path can start a fresh conversation over a sleeping one.
  */
 
-import { openCodeAdapterName } from '../adapters/adapterNames';
+import { openCodeAdapterName, terminalAdapterName } from '../adapters/adapterNames';
 import type { SeenWatermark } from '../types';
 
 /** The persisted ids a conversation's agent row carries (one per backend family). */
@@ -23,7 +23,7 @@ export type EnsureSessionPlan =
   | { kind: 'ready' }
   /** No folder bound — nothing can start. */
   | { kind: 'unbound' }
-  /** Bound, but no adapter resolves and the caller gave no fallback — refuse. */
+  /** Bound, but no adapter resolves and the caller gave no fallback — refuse. A terminal topic too: a shell is no agent. */
   | { kind: 'noAdapter' }
   /** A sleeping conversation: resume `sessionId` on `adapterName` (silently). */
   | { kind: 'resume'; adapterName: string; sessionId: string }
@@ -63,9 +63,10 @@ export function getPersistedSessionIdForAdapter(
 }
 
 export function getEnsureSessionPlan(input: EnsureSessionPlanInput): EnsureSessionPlan {
-  if (input.isActive || input.isStarting) return { kind: 'ready' };
+  const isShell = input.adapterName === terminalAdapterName;
+  if (!isShell && (input.isActive || input.isStarting)) return { kind: 'ready' };
   if (!input.hasBinding) return { kind: 'unbound' };
-  if (!input.adapterName) return { kind: 'noAdapter' };
+  if (!input.adapterName || isShell) return { kind: 'noAdapter' };
   const sessionId = getPersistedSessionIdForAdapter(input.persistedIds, input.adapterName, input.isClaudeBackend);
   if (sessionId) return { kind: 'resume', adapterName: input.adapterName, sessionId };
   if (input.isResumeOnly) return { kind: 'nothingToResume' };

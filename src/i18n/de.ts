@@ -929,6 +929,7 @@ export const deDict: Record<string, string> = {
   'file.lostByStop': '⚠️ Der Bot wurde beendet, bevor deine Datei den Agenten erreicht hat. Sende sie noch einmal.',
   'message.lostByStop': '⚠️ Der Bot wurde beendet, bevor er diese Nachricht verarbeitet hat. Sende sie noch einmal.',
   'file.downloadFailedWithReasonNotice': '📎 Datei konnte nicht heruntergeladen werden. {reason}',
+  'file.savedForTerminal': '📎 Gespeichert:\n{paths}',
   'file.localBotApiFileMissingReason': 'Der lokale Telegram-Bot-API-Server speichert diese Datei auf seiner eigenen Festplatte, und der Bot sieht sie dort nicht. Mach den Arbeitsordner des Servers für den Bot unter demselben Pfad sichtbar oder starte den Server ohne --local.',
   'file.localBotApiFileNoAccessReason': 'Der lokale Telegram-Bot-API-Server speichert diese Datei auf seiner eigenen Festplatte, und der Bot darf sie nicht lesen. Gib dem Benutzer des Bots Leserechte für den Arbeitsordner des Servers.',
 

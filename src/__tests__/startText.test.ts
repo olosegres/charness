@@ -132,7 +132,7 @@ describe('the start command in bot.ts', () => {
 
   it('the hand-over question takes the text with the message the command replies to: the new agent reads both inside the bridge', () => {
     const start = getFunctionBody('startAgentByCommand');
-    const folded = start.indexOf("const handOverText = text === undefined ? undefined : getPromptWithMessageContext(text, { context: startText?.messageContext, isShellInput: false });");
+    const folded = start.indexOf("const handOverText = text === undefined ? undefined : getPromptWithMessageContext(text, startText?.messageContext);");
     const question = start.indexOf('await askBeforeCrossBackendSwitch(key, targetFamily, handOverText, claimText)');
     assert.ok(folded > 0 && question > folded, 'the quote is folded in ahead of the question');
   });

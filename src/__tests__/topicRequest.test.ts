@@ -168,14 +168,14 @@ describe('the prompt a topic request keeps', () => {
   it('a topic member\'s request kept in the ledger names them in its header too, ahead of the marked words', () => {
     const sender = 'topic member "Alice Smith" (@alice)';
     const mark = `[Message from ${sender} · not the operator]`;
-    const body = getPromptWithMessageContext('please run the tests', { context: { block: mark, isForwarded: false, nonOperatorSender: sender }, isShellInput: false });
+    const body = getPromptWithMessageContext('please run the tests', { block: mark, isForwarded: false, nonOperatorSender: sender });
     const prompt = buildTopicRequestPrompt({ requestId: 'req_abc', source: 'text', view: 'streamAnswers', supersededRequestIds: [], promptBody: body, sender });
     assert.equal(prompt, `${buildTopicRequestHeader('req_abc', 'text', 'streamAnswers', [], sender)}${mark}\n\nplease run the tests`);
     assert.match(prompt, /from: a message in this topic from topic member "Alice Smith" \(@alice\)\]/);
   });
 
   it('a forwarded message re-posted from the ledger still carries its mark — a replay never turns it into the operator\'s own words', () => {
-    const body = getPromptWithMessageContext(forwardedWords, { context: { block: forwardedMark, isForwarded: true }, isShellInput: false });
+    const body = getPromptWithMessageContext(forwardedWords, { block: forwardedMark, isForwarded: true });
     const request = createUntakenRequest(body);
     for (const replayed of [getPromptsNotTakenIn([request])?.text, getWakeUpMessage(request, 'postRetry').text]) {
       assert.ok(replayed?.endsWith(`${forwardedMark}\n\n${forwardedWords}`), `the replayed prompt keeps the mark ahead of the words:\n${replayed}`);
@@ -183,7 +183,7 @@ describe('the prompt a topic request keeps', () => {
   });
 
   it('a reply re-posted from the ledger keeps its quote too', () => {
-    const body = getPromptWithMessageContext('why?', { context: { block: quoteBlock, isForwarded: false }, isShellInput: false });
+    const body = getPromptWithMessageContext('why?', { block: quoteBlock, isForwarded: false });
     assert.ok(getPromptsNotTakenIn([createUntakenRequest(body)])?.text.endsWith(`${quoteBlock}\n\nwhy?`));
   });
 });

@@ -111,7 +111,13 @@ Open a raw `$SHELL` in the bound folder.
 `/terminal` binds the topic to a real interactive `$SHELL` (in tmux) in the
 bound folder — a third backend alongside the agents, mutually exclusive
 with them. Every plain message is typed in as a command; output streams
-back as one rolling message per command. Raw keys reuse the TUI commands:
+back as one rolling message per command. The shell gets your own words and
+nothing else: what you type, what you say in a voice message, and the caption
+of a file or an album, which runs as a command. Where the files were saved is
+said in the topic, to use in a command of yours. There is no agent here, so
+`/schedule` answers that the topic has none; a schedule set while the topic had
+an agent is not typed into the shell either (`/reminders` works, the bot posts
+those itself). Raw keys reuse the TUI commands:
 `/c` (Ctrl-C), `/up` `/down` (history), `/tab` (completion), `/enter`.
 Restart-safe like the agents: the shell survives a bot restart and is
 re-adopted. Known v1 limitation: full-screen TUIs (vim, htop, less) render

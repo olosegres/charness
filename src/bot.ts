@@ -346,6 +346,7 @@ import { clearStatusCoalescer } from './utils/clearStatusCoalescer';
 import { createGroupOutputBacklog, drainGroupOutput, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputBacklog, type GroupOutputDrainDeps, type GroupOutputSendResult } from './utils/groupOutputBacklog';
 import { landStreamedOutputWithinLimit } from './utils/streamedOutputLanding';
 import { runStatusFrameSend, takeBackStatusFrameSend, type StatusFrameSend, type StatusFrameSendSlot } from './utils/statusFrameSend';
+import { getShellInput, type ShellInput } from './utils/shellInput';
 import { checkIsStartTextLost, checkIsWakeAnnounced, getFreshStartText, getUntakenStartText } from './utils/startText';
 import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
 import { buildEnsureNotice, tellEnsureOutcome } from './utils/ensureNotice';
@@ -1522,12 +1523,13 @@ async function openTopicRequest(
   messageContext?: MessageContext,
   onCreated?: (requestId: string) => void,
 ): Promise<TopicRequestOpening> {
-  if (intake === null || !topicRequestLedger || !checkIsTelegramKey(key)) return noTopicRequest;
+  // Nobody answers one in a terminal topic, and the prompt the ledger keeps would hold a password said to the shell.
+  if (intake === null || !topicRequestLedger || !checkIsTelegramKey(key) || getThreadAdapterNameRaw(key) === terminalAdapterName) return noTopicRequest;
   const view = state.getDisplayPrefs(key).view;
   if (!checkShouldOpenTopicRequest(view, checkIsSlashCommandPrompt(text, messageContext))) return noTopicRequest;
   // The ledger keeps the prompt as it is posted — the message context folded in — because a stored prompt is what is posted
   // AGAIN when the session never took it in; the raw text would come back without the forwarded mark or the quote.
-  const promptBody = getPromptWithThreadMessageContext(key, text, messageContext);
+  const promptBody = getPromptWithMessageContext(text, messageContext);
   const request = await topicRequestLedger.createRequest(key, getTopicRequestOrigin(intake), {
     createPrompt: (requestId, supersededRequestIds) => {
       onCreated?.(requestId);
@@ -7489,6 +7491,8 @@ async function replayBufferedPrompts(key: SessionKey): Promise<void> {
       // prompt it hands over — a replayable one, which carries them after its own text (R23) — instead of reaching the new agent ahead of
       // the move's bridge; with none, the next prompt carries them (review 26 #5).
       if (conversationEndings.checkIsRefusingMessages(keyToString(key))) return;
+      // A shell takes none of them: they wait for an agent.
+      if (adapter.name === terminalAdapterName) return;
       // R23: prompts held during a usage-limit wait that ended with the previous
       // session go to this one — on their own when nothing above carried them. They
       // are what people asked for meanwhile: a write that fails is told in the topic
@@ -7572,7 +7576,7 @@ async function forwardPromptToAgent(
       reportRefused: () => reportDroppedPersonPrompt(key, options.requestId ?? null, true),
     } : {}),
     buffer: async () => {
-      const bufferedText = `${options.requestHeader ?? ''}${getPromptWithThreadMessageContext(key, text, options.messageContext)}`;
+      const bufferedText = `${options.requestHeader ?? ''}${getPromptWithMessageContext(text, options.messageContext)}`;
       // A post's wait is for this delivery's own routing; the startup buffer keeps none for the replay (`deliverPromptOrBuffer`).
       const bufferedOptions: PromptDeliveryOptions = { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute, arrival: options.arrival };
       // A person's prompt that is dropped there is told about and closes its request, as at the person's own buffer.
@@ -7632,11 +7636,35 @@ interface PromptForwardOptions {
   waitBeforeRoute?: () => Promise<void>;
   /** The ticket of the message the prompt came in ({@link arrivingInputs}), claimed at the write (`PromptDeliveryOptions.arrival`). */
   arrival?: ArrivingInputTicket;
+  /** All a shell is typed of the prompt ({@link typeIntoShell}). */
+  shellInput?: ShellInput;
+}
+
+/**
+ * @description The one write into a terminal topic's shell: what a person typed, said or captioned, as it is — never the prompt an agent
+ * would get, whose context lines a shell runs (`utils/shellInput.ts`). Where their files were saved is told in the topic. A prompt that
+ * carries nothing of a person's is not typed: the bot made it for an agent, and there is none here.
+ */
+function typeIntoShell(key: SessionKey, adapter: AgentAdapter, { shellInput, isPersonInput, arrival }: Pick<PromptForwardOptions, 'shellInput' | 'isPersonInput' | 'arrival'>): 'forwarded' | 'noSession' {
+  if (arrival?.claimHandOver() === false) return 'noSession';
+  if (shellInput === undefined) {
+    console.log(`[Terminal] ${keyToString(key)}: a prompt for an agent is not typed into the shell`);
+    if (isPersonInput === true) void replyToThread(key, t('agent.no_session'));
+    return 'noSession';
+  }
+  const { words, savedPaths = [] } = shellInput;
+  if (savedPaths.length > 0) void replyToThread(key, t('file.savedForTerminal', { paths: savedPaths.map((savedPath) => `\`${savedPath}\``).join('\n') }), { parse_mode: 'Markdown' });
+  if (words !== undefined) {
+    noteInputReachesAgent(key);
+    adapter.sendInput(key, words);
+  }
+  return 'forwarded';
 }
 
 /**
  * @description The forward itself, for a session that is ready to take the prompt: {@link forwardPromptToAgent} minus the replay wait.
- * `noSession`: the bot stops and has told its sender to send it again, so it is not written.
+ * `noSession`: the bot stops and has told its sender to send it again, so it is not written; or the topic is a terminal, which takes only
+ * a person's own words ({@link typeIntoShell}).
  */
 async function forwardPromptToLiveAgent(
   key: SessionKey,
@@ -7645,6 +7673,7 @@ async function forwardPromptToLiveAgent(
   sentAtMs?: number,
   options: PromptForwardOptions = {},
 ): Promise<'forwarded' | 'noSession'> {
+  if (adapter.name === terminalAdapterName) return typeIntoShell(key, adapter, options);
   if (options.arrival?.checkIsLost() === true) return 'noSession';
   // A new prompt starts or joins a turn: the watches whose turn already ENDED are settled first, synchronously and before the write
   // (no await may precede it), so the new turn never runs under the watch of the turn before it (`requests/README.md` § Turn starts).
@@ -7709,23 +7738,19 @@ async function forwardPromptToLiveAgent(
   // Fold the message-context block (the reply quote of a Telegram REPLY, the mark of a
   // FORWARD) ahead of the user's text so the agent sees WHAT is being referenced and
   // WHOSE words these are — only for a normal prompt, since a slash command forwarded to
-  // the agent is a control token a prefixed block would corrupt, and a terminal's input
-  // is a shell line the block's `> ` lines would turn into file-overwriting redirections.
+  // the agent is a control token a prefixed block would corrupt.
   // The held prompts come AFTER the folded text, under a header line of their own: the
   // block describes the message's own words, and a held scheduled run must not read as
   // part of a forwarded message. The folded `body` is what gets cached,
   // preamble-wrapped and timestamped below.
-  const ownBody = getPromptWithMessageContext(text, {
-    context: options.messageContext,
-    isShellInput: adapter.name === 'terminal',
-  });
+  const ownBody = getPromptWithMessageContext(text, options.messageContext);
   const quotedBody = isReplayable && adapter.checkIsActive(key) ? limitHeldPrompts.releaseWithForward(key, ownBody) : ownBody;
   // The request header (S7) leads the per-message body, like the message context and
   // unlike the once-per-change thread preamble: it names THIS message's request.
   const messageBody = options.requestHeader ? `${options.requestHeader}${quotedBody}` : quotedBody;
   // A loss the agent was not told about yet (`utils/lostWork.ts`) rides the first real prompt, once, ahead of it — a
   // request's reminder included: the wake of a tracker request whose process a restart left behind is how its agent hears.
-  const isLostWorkNoteCarried = (isReplayable || options.isRequestReminder === true) && adapter.name !== 'terminal';
+  const isLostWorkNoteCarried = isReplayable || options.isRequestReminder === true;
   const lostWorkRecord = isLostWorkNoteCarried ? state.getLostWork(key) : undefined;
   // What `/sleep` did rides the prompt that wakes the agent the same way, ONE block with the loss of its process merged in.
   const sleepNote = isLostWorkNoteCarried ? state.getSleepNote(key) : undefined;
@@ -7761,8 +7786,8 @@ async function forwardPromptToLiveAgent(
   }
   // The project board rides every turn start the bot makes (D20: whole on a fresh context, else only what changed),
   // then the todo list's staleness reminder rides the next real prompt from any source (D11 form a) — never a slash
-  // command or a shell line; the reminder never rides the standalone reminder itself.
-  const isTodoDecorated = !isSlashCommand && adapter.name !== 'terminal';
+  // command; the reminder never rides the standalone reminder itself.
+  const isTodoDecorated = !isSlashCommand;
   // Any forward is a turn start (a slash command too: `/compact` opens a held turn): the accounts note's mid-turn section goes.
   withdrawAccountsInbox(key);
   if (isTodoDecorated) discardTodoInbox(key);
@@ -7997,20 +8022,6 @@ function findThreadSavedFile(key: SessionKey, meta: TelegramFileMeta): string | 
   }
   const name = findSavedFileName(entries, meta);
   return name === undefined ? undefined : path.join(dir, name);
-}
-
-/**
- * @description Fold a message-context block into a prompt that leaves as finished
- * text through {@link deliverPromptOrBuffer} — one buffered behind a session
- * start, whose replay forwards it as is, or a file announcement — by the one
- * rule `forwardPromptToAgent` applies to a live prompt. The thread's adapter is
- * the one the text reaches, so a terminal keeps the block out of its shell line.
- */
-function getPromptWithThreadMessageContext(key: SessionKey, text: string, messageContext: MessageContext | undefined): string {
-  return getPromptWithMessageContext(text, {
-    context: messageContext,
-    isShellInput: getThreadAdapter(key).name === 'terminal',
-  });
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -9928,7 +9939,7 @@ async function startAgentByCommand(
   const isAgentRunning = getThreadAdapterNameRaw(key) === adapterName && getThreadAdapter(key).checkIsActive(key);
   // The other backend, with a conversation to hand over: ask first; the answer makes the switch.
   const targetFamily = getBackendFamily(adapterName);
-  const handOverText = text === undefined ? undefined : getPromptWithMessageContext(text, { context: startText?.messageContext, isShellInput: false });
+  const handOverText = text === undefined ? undefined : getPromptWithMessageContext(text, startText?.messageContext);
   if (!isAgentRunning && targetFamily !== null && await askBeforeCrossBackendSwitch(key, targetFamily, handOverText, claimText)) return;
   // The person took over with a text, like with any message they type: an armed usage-limit wait is over, or its «continue» would come on
   // top of their work later. Ahead of the wake and the start: a kick already queued must not run beside them, and a fresh start may send
@@ -15356,10 +15367,8 @@ async function deliverOperatorText(
   // bypassing `forwardPromptToAgent` entirely — no `[thread context]` preamble
   // (a shell isn't an agent that needs to know WHERE it works), no typing loader,
   // no interrupt logic. A bare `/clear` is likewise just typed in as input.
-  if (adapter.name === 'terminal' && adapter.checkIsActive(key)) {
-    if (!arrival.claimHandOver()) return;
-    noteInputReachesAgent(key);
-    adapter.sendInput(key, text);
+  if (adapter.name === terminalAdapterName && adapter.checkIsActive(key)) {
+    typeIntoShell(key, adapter, { shellInput: { words: text }, arrival });
     return;
   }
 
@@ -15791,7 +15800,7 @@ async function saveTelegramFileToThread(
  */
 const promptDeliveryDeps: PromptDeliveryDeps = {
   startupBuffer: startupPromptBuffer,
-  forwardPrompt: (key, text, options) => forwardPromptToAgent(key, getThreadAdapter(key), text, undefined, { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute, arrival: options.arrival }),
+  forwardPrompt: (key, text, options) => forwardPromptToAgent(key, getThreadAdapter(key), text, undefined, { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute, shellInput: options.shellInput, arrival: options.arrival }),
   checkIsSessionActive: (key) => checkIsTakingPrompts(key),
   // A tracker conversation has no topic to say a resume's notice in: it is logged.
   // Only a person's prompt takes a person's start (S3): a bot-made one that finds the conversation asleep takes the plain ensure.
@@ -15873,7 +15882,7 @@ const albumCollector = createMediaGroupCollector<AlbumItem>({
       if (items.length === 0) return; // Group existed only to hold a claimed hint.
       const albumPrompt = getAlbumPrompt(items);
       if (!albumPrompt) return; // No file of it could be saved: the topic was told so when the download failed.
-      const { promptText, messageContext, requesterId } = albumPrompt;
+      const { promptText, files, messageContext, requesterId } = albumPrompt;
       // User took over (album upload) before a pending API-error retry fired →
       // cancel it silently, like the text/voice handlers.
       cancelApiRetry(key);
@@ -15881,7 +15890,7 @@ const albumCollector = createMediaGroupCollector<AlbumItem>({
       notePersonActivity(key);
       try {
         await arrivingInputs.track({ key, kind: 'album', messageId: items[0].messageId }, (arrival) =>
-          deliverPromptByState(key, promptText, { source: 'album', requesterId }, undefined, messageContext, false, arrival));
+          deliverPromptByState(key, promptText, { source: 'album', requesterId, files }, undefined, messageContext, false, arrival));
       } catch (err) {
         // The files were downloaded already (each item before the flush): what failed is the album's prompt.
         console.error('[Bot] album flush failed:', err);
@@ -16154,7 +16163,8 @@ async function handleSingleFile(
   notePersonActivity(key);
   // A file sent as a REPLY carries the message it answers, a forwarded one its origin, as a typed or spoken message does.
   const messageContext = await getMessageContext(key, ctx.message);
-  await deliverPromptByState(key, promptText, { source: 'file', requesterId: getTopicRequesterId(ctx.from) }, undefined, messageContext, false, arrival);
+  const files = { savedPaths: [savedPath], caption: meta.caption };
+  await deliverPromptByState(key, promptText, { source: 'file', requesterId: getTopicRequesterId(ctx.from), files }, undefined, messageContext, false, arrival);
 }
 
 bot.on(
@@ -17096,7 +17106,7 @@ async function deliverPromptByState(
   // durable by the time the agent reads it.
   // A person's prompt that opens a request starts a turn that may carry the accounts note; the answer to the agent's own question
   // (`intake` null) is bookkeeping and never does.
-  return deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null, isTapped, arrival }), arrival);
+  return deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null, shellInput: getShellInput(text, intake, messageContext), isTapped, arrival }), arrival);
 }
 
 /**
@@ -17170,9 +17180,9 @@ function checkIsPersonPromptRefused(key: SessionKey, requestId: string | null): 
 function deliverPersonPromptAtWrite(
   key: SessionKey,
   text: string,
-  options: { opening: TopicRequestOpening; sentAtMs?: number; messageContext?: MessageContext; isAccountsNoteCarrier: boolean; isTapped?: boolean; arrival?: ArrivingInputTicket },
+  options: { opening: TopicRequestOpening; sentAtMs?: number; messageContext?: MessageContext; isAccountsNoteCarrier: boolean; shellInput?: ShellInput; isTapped?: boolean; arrival?: ArrivingInputTicket },
 ): Promise<LatePromptOutcome> {
-  const { opening, sentAtMs, messageContext, isAccountsNoteCarrier, isTapped = false, arrival } = options;
+  const { opening, sentAtMs, messageContext, isAccountsNoteCarrier, shellInput, isTapped = false, arrival } = options;
   const { header: requestHeader, requestId } = opening;
   // Decided once, here, where the request is known; the buffered and the forwarded paths carry it.
   const isMidTurnAnswerWatched = checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId }, state.getDisplayPrefs(key).view);
@@ -17186,12 +17196,12 @@ function deliverPersonPromptAtWrite(
     // caller's own close of a `noSession` prompt then finds it closed.
     reportRefused: () => reportDroppedPersonPrompt(key, requestId, true),
     buffer: async () => {
-      const bufferedText = `${requestHeader}${getPromptWithThreadMessageContext(key, text, messageContext)}`;
+      const bufferedText = `${requestHeader}${getPromptWithMessageContext(text, messageContext)}`;
       arrival?.keepPastHandling();
-      await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, requestId, arrival), { isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, arrival });
+      await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, requestId, arrival), { isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, shellInput, arrival });
     },
     wake: () => wakeSleepingSessionForPrompt(key, undefined, 'person', !isTapped, { arrival, requestId }),
-    forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, isTapped, arrival }),
+    forward: () => forwardPromptToAgent(key, getThreadAdapter(key), text, sentAtMs, { messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, shellInput, isTapped, arrival }),
     reportNoSession: async (isAlreadyTold) => {
       // Ahead of the line, as at a refusal: a stop of the bot meanwhile would leave the request open.
       await settleTopicRequestAfterDelivery(key, { requestId }, 'noSession');

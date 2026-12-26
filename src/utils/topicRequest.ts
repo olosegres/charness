@@ -38,6 +38,8 @@ export const scheduledRunRequester = 'scheduler';
 export interface TopicRequestIntake {
   source: TopicRequestSource;
   requesterId: string;
+  /** What was sent, for a file or an album: the prompt words it for the agent, a shell is typed the caption alone (`utils/shellInput.ts`). */
+  files?: { savedPaths: readonly string[]; caption?: string };
 }
 
 /** @description The requester of an operator entry point: the sending Telegram user, by id. */

@@ -71,21 +71,13 @@ export function checkIsSlashCommandPrompt(text: string, context: MessageContext 
  * behind a session start, whose replay forwards the buffered text as is: a reply
  * or a forward made while the agent boots must reach it exactly like one made after.
  *
- * The prompt is returned unchanged when there is no context, or when it is not an
- * agent prompt at all:
- *   - a slash command typed by the operator is a control token for the agent, which
- *     a block ahead of it would corrupt into plain text (a FORWARDED message is
- *     never one — {@link checkIsSlashCommandPrompt});
- *   - a terminal topic's input is a shell command line, and typed into a shell
- *     the block's `> ` lines run as redirections that overwrite a file named by
- *     the quote's first word. A message there never carries a block either.
+ * The prompt is returned unchanged when there is no context, or when it is a slash
+ * command typed by the operator: a control token for the agent, which a block ahead
+ * of it would corrupt into plain text (a FORWARDED message is never one —
+ * {@link checkIsSlashCommandPrompt}). A shell is given no prompt at all (`shellInput.ts`).
  */
-export function getPromptWithMessageContext(
-  prompt: string,
-  options: { context: MessageContext | undefined; isShellInput: boolean },
-): string {
-  const { context } = options;
-  if (!context || options.isShellInput || checkIsSlashCommandPrompt(prompt, context)) return prompt;
+export function getPromptWithMessageContext(prompt: string, context: MessageContext | undefined): string {
+  if (!context || checkIsSlashCommandPrompt(prompt, context)) return prompt;
   // A person other than the operator wrote these words: they must not hold a line that passes for one of the bot's headers.
   const words = context.nonOperatorSender === undefined ? prompt : neutraliseHeaderLookalikes(prompt);
   return `${context.block}${messageContextSeparator}${words}`;

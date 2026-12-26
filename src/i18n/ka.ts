@@ -929,6 +929,7 @@ export const kaDict: Record<string, string> = {
   'file.lostByStop': '⚠️ ბოტი გაჩერდა, სანამ თქვენი ფაილი აგენტამდე მიაღწევდა. გაგზავნეთ ხელახლა.',
   'message.lostByStop': '⚠️ ბოტი გაჩერდა, სანამ ამ შეტყობინებას დაამუშავებდა. გაგზავნეთ ხელახლა.',
   'file.downloadFailedWithReasonNotice': '📎 ფაილის გადმოწერა ვერ მოხერხდა. {reason}',
+  'file.savedForTerminal': '📎 შენახულია:\n{paths}',
   'file.localBotApiFileMissingReason': 'ლოკალური Telegram Bot API სერვერი ამ ფაილს საკუთარ დისკზე ინახავს და ბოტი მას იქ ვერ ხედავს. გახადეთ სერვერის სამუშაო საქაღალდე ბოტისთვის ხილული იმავე გზაზე, ან გაუშვით სერვერი --local-ის გარეშე.',
   'file.localBotApiFileNoAccessReason': 'ლოკალური Telegram Bot API სერვერი ამ ფაილს საკუთარ დისკზე ინახავს და ბოტს მისი წაკითხვის უფლება არ აქვს. მიეცით ბოტის მომხმარებელს სერვერის სამუშაო საქაღალდის წაკითხვის უფლება.',
 

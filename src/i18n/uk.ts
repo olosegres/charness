@@ -934,6 +934,7 @@ export const ukDict: Record<string, string> = {
   'file.lostByStop': '⚠️ Бот зупинився раніше, ніж твій файл дійшов до агента. Надішли його ще раз.',
   'message.lostByStop': '⚠️ Бот зупинився раніше, ніж опрацював це повідомлення. Надішли його ще раз.',
   'file.downloadFailedWithReasonNotice': '📎 Не вдалося завантажити файл. {reason}',
+  'file.savedForTerminal': '📎 Збережено:\n{paths}',
   'file.localBotApiFileMissingReason': 'Локальний сервер Telegram Bot API зберігає цей файл на своєму диску, а бот його там не бачить. Зроби робочу папку сервера видимою для бота за тим самим шляхом або запусти сервер без --local.',
   'file.localBotApiFileNoAccessReason': 'Локальний сервер Telegram Bot API зберігає цей файл на своєму диску, а боту не дозволено його читати. Дай користувачу бота право на читання робочої папки сервера.',
 

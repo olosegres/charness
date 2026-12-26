@@ -142,7 +142,7 @@ test('bridge: a switch by hand says the operator switched the agent, not that a 
 
 test('bridge: a typed message that replied to another one keeps the quoted message, in full and ahead of the words', () => {
   const block = '[Replying to an earlier message · from: assistant]\n> The retry test fails.\n> It times out after 5 s.';
-  const userMessage = getPromptWithMessageContext('fix this', { context: { block, isForwarded: false }, isShellInput: false });
+  const userMessage = getPromptWithMessageContext('fix this', { block, isForwarded: false });
   const prompt = buildFallbackBridgePrompt({ ...base, reason: 'manual', resetsAtText: null, userMessage, turns: [] });
   assert.ok(prompt.includes(`The operator also wrote, together with the switch:\n${block}\n\nfix this`), prompt);
 });

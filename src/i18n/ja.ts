@@ -929,6 +929,7 @@ export const jaDict: Record<string, string> = {
   'file.lostByStop': '⚠️ ファイルがエージェントに届く前にボットが停止しました。もう一度送ってください。',
   'message.lostByStop': '⚠️ このメッセージを処理する前にボットが停止しました。もう一度送ってください。',
   'file.downloadFailedWithReasonNotice': '📎 ファイルのダウンロードに失敗しました。{reason}',
+  'file.savedForTerminal': '📎 保存しました：\n{paths}',
   'file.localBotApiFileMissingReason': 'ローカルの Telegram Bot API サーバーはこのファイルを自分のディスクに保存していますが、ボットからはそこが見えません。サーバーの作業フォルダーを同じパスでボットから見えるようにするか、サーバーを --local なしで起動してください。',
   'file.localBotApiFileNoAccessReason': 'ローカルの Telegram Bot API サーバーはこのファイルを自分のディスクに保存していますが、ボットには読み取る権限がありません。ボットのユーザーにサーバーの作業フォルダーの読み取り権限を与えてください。',
 

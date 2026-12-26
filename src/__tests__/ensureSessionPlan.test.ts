@@ -63,10 +63,12 @@ describe('getEnsureSessionPlan', () => {
       getEnsureSessionPlan({ ...sleeping, adapterName: 'opencode', isClaudeBackend: false, persistedIds: { claudeSessionId: 'sess-1' } }),
       { kind: 'start', adapterName: 'opencode' },
     );
-    assert.deepEqual(
-      getEnsureSessionPlan({ ...sleeping, adapterName: 'terminal', isClaudeBackend: false, persistedIds: { claudeSessionId: 'sess-1', opencodeSessionId: 'oc-1' } }),
-      { kind: 'start', adapterName: 'terminal' },
-    );
+  });
+
+  it('a terminal topic has no agent to bring up, whatever ids it keeps and whether or not its shell runs: no shell is started for a prompt (TGC-167)', () => {
+    const terminal = { ...sleeping, adapterName: 'terminal', isClaudeBackend: false, persistedIds: { claudeSessionId: 'sess-1', opencodeSessionId: 'oc-1' } };
+    assert.deepEqual(getEnsureSessionPlan(terminal), { kind: 'noAdapter' });
+    assert.deepEqual(getEnsureSessionPlan({ ...terminal, isActive: true }), { kind: 'noAdapter' });
   });
 });
 

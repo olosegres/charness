@@ -86,8 +86,8 @@ test('only a person\'s own prompts are marked as such: the text, voice and label
   // The state-routed write every person's prompt ends in (`deliverPromptByState`: text, voice, a file, an album, /schedule, a label, a
   // late answer), and the question-cancelling free text.
   const atWrite = getFunctionBody('deliverPersonPromptAtWrite');
-  assert.match(atWrite, /forward: \(\) => forwardPromptToAgent\(key, getThreadAdapter\(key\), text, sentAtMs, \{ messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, isTapped, arrival \}\),/);
-  assert.match(atWrite, /, createPersonBufferedSettle\(key, requestId, arrival\), \{ isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, arrival \}\);/, 'and its buffered twin');
+  assert.match(atWrite, /forward: \(\) => forwardPromptToAgent\(key, getThreadAdapter\(key\), text, sentAtMs, \{ messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, shellInput, isTapped, arrival \}\),/);
+  assert.match(atWrite, /, createPersonBufferedSettle\(key, requestId, arrival\), \{ isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, shellInput, arrival \}\);/, 'and its buffered twin');
   assert.match(getFunctionBody('deliverPromptByState'), /\(opening\) => deliverPersonPromptAtWrite\(key, text, /, 'inside its request, marked in delivery (review 27 #1)');
   assert.match(getFunctionBody('deliverActivePrompt'), /return deliverPromptByState\(key, text, intake, sentAtMs, messageContext, options\.isTapped, arrival\);/, 'a person\'s prompt ends in it');
   assert.match(getFunctionBody('deliverPromptDuringStartup'), /await deliverPromptByState\(key, text, intake, undefined, messageContext, false, arrival\);/, 'one that arrived in a window too');
@@ -196,7 +196,8 @@ test('a session post (a tracker\'s request or update, a scheduled run, the lost-
 
 test('an untold lost-work note rides a request\'s reminder too (the restart wake of a tracker request), never a slash command, a technical prompt or a shell line', () => {
   const body = getFunctionBody('forwardPromptToLiveAgent');
-  assert.match(body, /const isLostWorkNoteCarried = \(isReplayable \|\| options\.isRequestReminder === true\) && adapter\.name !== 'terminal';/);
+  assert.match(body, /\{\n\s*if \(adapter\.name === terminalAdapterName\) return typeIntoShell\(key, adapter, options\);\n/, 'a shell leaves ahead of everything the bot adds');
+  assert.match(body, /const isLostWorkNoteCarried = isReplayable \|\| options\.isRequestReminder === true;/);
   assert.match(body, /const lostWorkRecord = isLostWorkNoteCarried \? state\.getLostWork\(key\) : undefined;/);
 });
 

@@ -137,15 +137,12 @@ test('a typed text that arrives in a session\'s start window keeps its reply quo
 test('every route folds the block with the one rule', () => {
   // The live forward and the finished-text helper end in the same agent-facing
   // shape only while they share the pure fold; an inline copy is how one of them
-  // drifts (or loses the shell guard).
-  for (const name of ['getPromptWithThreadMessageContext', 'forwardPromptToLiveAgent']) {
-    assert.match(getFunctionBody(name), /getPromptWithMessageContext\(/, `${name} must fold through getPromptWithMessageContext`);
-    assert.match(getFunctionBody(name), /isShellInput:\s*[^,\n]*\.name\s*===\s*'terminal'/, `${name} must keep the block out of a terminal`);
-  }
+  // drifts. A terminal gets no prompt at all: terminalInput.test.ts.
+  assert.match(getFunctionBody('forwardPromptToLiveAgent'), /getPromptWithMessageContext\(text, options\.messageContext\)/);
   // A person's prompt buffered behind a window carries the block folded in (the replay forwards it as is); one forwarded gets it
   // from `forwardPromptToLiveAgent`, through the context the helper hands on.
   const atWrite = getFunctionBody('deliverPersonPromptAtWrite');
-  assert.match(atWrite, /getPromptWithThreadMessageContext\(\s*key\s*,\s*text\s*,\s*messageContext\s*\)/);
+  assert.match(atWrite, /getPromptWithMessageContext\(\s*text\s*,\s*messageContext\s*\)/);
   assert.match(atWrite, /forwardPromptToAgent\([^;]*\{\s*messageContext\s*,\s*requestHeader\s*,/);
 });
 
@@ -168,7 +165,7 @@ test('the request ledger keeps the prompt WITH its message context, at every ent
   // A stored prompt is what is posted again when the session never took the first post in; kept raw, a forwarded message
   // would come back as the operator's own words.
   const opener = getFunctionBody('openTopicRequest');
-  assert.match(opener, /const\s+promptBody\s*=\s*getPromptWithThreadMessageContext\(\s*key\s*,\s*text\s*,\s*messageContext\s*\)/);
+  assert.match(opener, /const\s+promptBody\s*=\s*getPromptWithMessageContext\(\s*text\s*,\s*messageContext\s*\)/);
   assert.match(opener, /buildTopicRequestPrompt\(\{[^}]*\bpromptBody\b[^}]*\}\)/);
   assert.match(getFunctionBody('deliverPromptDuringStartup'), /deliverPromptByState\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*undefined\s*,\s*messageContext\s*,\s*false\s*,\s*arrival\s*\)/);
   const active = getFunctionBody('deliverActivePrompt');

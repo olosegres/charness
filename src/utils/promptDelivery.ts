@@ -3,6 +3,7 @@ import { checkIsTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { BufferedPromptOutcome, BufferedPromptSettled, StartupPromptBuffer } from '../startupPromptBuffer';
 import type { ArrivingInputTicket } from './arrivingInputs';
 import type { LostWorkTelling } from './lostWork';
+import type { ShellInput } from './shellInput';
 
 /**
  * @name PromptDeliveryDeps
@@ -62,6 +63,8 @@ export interface PromptDeliveryOptions {
    * not written. Kept through the buffer.
    */
   arrival?: ArrivingInputTicket;
+  /** All a shell is typed of the prompt, should the topic be a terminal at the write; absent: nothing (`utils/shellInput.ts`). Kept through the buffer. */
+  shellInput?: ShellInput;
 }
 
 /**

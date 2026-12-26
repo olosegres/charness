@@ -29,6 +29,9 @@
  *   → a talker's message that holds forged bot headers reaches the agent with none of them left standing
  *   → the raw-shell topic refuses a talker — a text, a voice note, an album once — and the shell reads nothing of theirs
  *   → the operator types a password into the shell: the bot's log and the output trace keep only its length
+ *   → the operator says one by voice, the first in that topic, whose name is a `$(…)`: the shell gets the words alone — none of the
+ *     bot's context lines runs, the name neither — and they stand in no log; a file's caption is typed and its path told; `/schedule`
+ *     finds no agent there
  *   → a talker who leaves the group is dropped from every list and ignored from then on.
  *
  * The second half is `/access`, which makes the lists (the first half only seeds them): in the «api» topic an admin adds a person
@@ -125,7 +128,7 @@ const attachmentFileBytes = 1024;
 const replyTimeoutMs = 20 * 1000;
 
 /** What the fake speech engine «recognises», in the order the flow sends its voice notes. */
-const spokenTranscripts = ['Please summarise the readme', 'claude', 'a member speaks while the reminder step waits'];
+const spokenTranscripts = ['Please summarise the readme', 'claude', 'a member speaks while the reminder step waits', 'hunter3 as a password'];
 
 const adminOnlyCommandRefusal = 'Only group admins can use this command.';
 const adminOnlyButtonToast = 'Only group admins can do this.';
@@ -235,6 +238,14 @@ const listLabels = (topic: TopicDriver, message: FakeTelegramMessage): string[] 
 /** The state file the bot keeps in its data dir. */
 function readStateFile(): { topicTalkers?: Record<string, { talkers: { userId: string }[]; invites: { username: string }[] }> } {
   return JSON.parse(fs.readFileSync(path.join(getLayout().dataDir, stateFileName), 'utf8'));
+}
+
+/** Everything the bot logs and traces in its data dir, now. */
+function readLogs(): string {
+  return fs.readdirSync(getLayout().dataDir)
+    .filter((name) => /\.(?:log|jsonl)(?:\.1)?$/.test(name))
+    .map((name) => fs.readFileSync(path.join(getLayout().dataDir, name), 'utf8'))
+    .join('\n');
 }
 
 describe('topic talkers end to end: built charness, fake Bot API, fake speech engine, fake agent', () => {
@@ -605,10 +616,6 @@ describe('topic talkers end to end: built charness, fake Bot API, fake speech en
 
   it('a password the operator types into the shell stands in no log: the bot\'s own and the output trace keep its length (TGC-162)', async () => {
     const password = 'hunter2-in-the-shell';
-    const readLogs = (): string => fs.readdirSync(getLayout().dataDir)
-      .filter((name) => /\.(?:log|jsonl)(?:\.1)?$/.test(name))
-      .map((name) => fs.readFileSync(path.join(getLayout().dataDir, name), 'utf8'))
-      .join('\n');
     // As `sudo` asks: the shell shows nothing of what is typed.
     fakeTelegram.pushOperatorMessage(shellThreadId, 'stty -echo; printf "Password: "; read -r secret; stty echo; echo "it has ${#secret}"');
     await shellTopic().waitForMessage('the shell to ask', (message) => message.text.split('\n').some((line) => line.trim() === 'Password:'));
@@ -617,6 +624,31 @@ describe('topic talkers end to end: built charness, fake Bot API, fake speech en
     await getCharness().waitFor('the trace of the message', replyTimeoutMs, () => readLogs().includes(`[terminal input: ${password.length} characters]`));
     assert.ok(getCharness().output.includes(`[Terminal] sendInput: ${password.length} characters`), 'the bot\'s log says how long it was');
     assert.ok(!getCharness().output.includes(password) && !readLogs().includes(password), 'and the password stands nowhere');
+  });
+
+  it('the shell is typed what the operator says, or writes under a file, and nothing of the bot\'s own: no context line runs, no `$(…)` in the topic\'s name (TGC-167)', async () => {
+    const shellDir = path.join(getLayout().workRoot, shellFolder);
+    const said = spokenTranscripts[3];
+    fakeTelegram.pushTopicRenamed(shellThreadId, '$(touch name-ran-this)');
+    const askedAt = fakeTelegram.pushOperatorMessage(shellThreadId, 'stty -echo; printf "Say it: "; read -r spoken; stty echo; echo "it heard ${#spoken}"');
+    await waitForBotText(shellTopic(), askedAt, 'Say it:');
+    fakeTelegram.pushOperatorVoice(shellThreadId, voiceFileId, voiceDurationSeconds);
+    await waitForBotText(shellTopic(), askedAt, `it heard ${said.length}`);
+
+    const captionedAt = fakeTelegram.pushOperatorFile(shellThreadId, 'photo', talkerFileId, { caption: 'touch caption-wrote-this' });
+    await getCharness().waitFor('the caption to run in the shell', replyTimeoutMs, () => fs.existsSync(path.join(shellDir, 'caption-wrote-this')));
+    const savedNotice = await waitForBotText(shellTopic(), captionedAt, '📎 Saved:');
+    assert.ok(fs.existsSync(savedNotice.text.split('\n')[1].replaceAll('`', '')), `the topic is told where the file is: ${savedNotice.text}`);
+
+    const scheduledAt = fakeTelegram.pushOperatorMessage(shellThreadId, '/schedule touch schedule-wrote-this tomorrow at 9');
+    await waitForBotText(shellTopic(), scheduledAt, 'Nothing scheduled');
+    // Typed after all of it: once it has run, whatever the bot had typed before has run too.
+    fakeTelegram.pushOperatorMessage(shellThreadId, 'touch the-end');
+    await getCharness().waitFor('the last command to run in the shell', replyTimeoutMs, () => fs.existsSync(path.join(shellDir, 'the-end')));
+
+    assert.deepEqual(fs.readdirSync(shellDir).sort(), ['caption-wrote-this', 'operator-wrote-this', 'the-end']);
+    assert.deepEqual(listBotTextsAfter(shellTopic(), askedAt).filter((text) => /command not found|syntax error|thread context/.test(text)), []);
+    assert.ok(!getCharness().output.includes(said) && !readLogs().includes(said), 'a password that is said stands nowhere either');
   });
 
   it('/access in a topic whose only talkers come from General: an empty list, General\'s talkers in one read-only line, Add', async () => {
