@@ -125,7 +125,7 @@ function createKickDeps(): ApiRetryKickDeps {
           },
           // The kick ensured the session before it delivers: a window still open buffers the nudge, else it is forwarded.
           checkIsSessionActive: () => true,
-          wakeSession: async () => ({ isAwake: false, isNoticePosted: false }),
+          wakeSession: async () => ({ isAwake: false, isFailureTold: false }),
           // A bot-made nudge is never refused: only a person's prompt is.
           checkIsRefusingMessages: () => false,
           reportNoSession: async () => {},

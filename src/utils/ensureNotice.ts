@@ -34,12 +34,15 @@ export interface EnsureOutcomeTelling {
   sendNotice: (text: string) => Promise<unknown>;
 }
 
-/** @description Tell the topic the notice for `ensured`. Resolves whether it was sent. */
+/**
+ * @description Tell the topic the notice for `ensured`. Resolves whether it told that no agent came up: a fresh session's notice does not, so
+ * when that agent is gone again by the time the notice is out, the person still has to hear that nobody took their message.
+ */
 export async function tellEnsureOutcome(ensured: EnsureOutcomeText, { isMessageWaiting, label, claimUntaken, sendNotice }: EnsureOutcomeTelling): Promise<boolean> {
   const notice = buildEnsureNotice(ensured, { isMessageWaiting, label });
   if (!notice) return false;
   // With an agent that started, the message is still on its way to it.
   if (isMessageWaiting && !ensured.ok && !(await claimUntaken())) return false;
   await sendNotice(notice);
-  return true;
+  return !ensured.ok;
 }

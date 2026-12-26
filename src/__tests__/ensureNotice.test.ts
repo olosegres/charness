@@ -12,6 +12,7 @@ import { enDict } from '../i18n/en';
 import { runWithLocale } from '../i18n';
 import { createArrivingInputs } from '../utils/arrivingInputs';
 import { buildEnsureNotice, tellEnsureOutcome, type EnsureOutcomeText } from '../utils/ensureNotice';
+import { deliverLatePrompt } from '../utils/promptDelivery';
 import { getFunctionBody, getSourceSlice } from './botSource';
 
 const label = 'Claude Code (stream)';
@@ -66,7 +67,35 @@ describe('the notice after an agent was to be brought up for a person (TGC-99)',
 
   it('a start that worked with a notice leaves the message on its way: a stop still asks for it', async () => {
     const freshStart = { ok: true, message: 'A fresh session was started' };
-    assert.deepEqual(await tellDuringStop(freshStart, 'duringNotice'), { toldTexts: ['A fresh session was started'], lostCount: 1, isTold: true });
+    assert.deepEqual(await tellDuringStop(freshStart, 'duringNotice'), { toldTexts: ['A fresh session was started'], lostCount: 1, isTold: false });
+  });
+
+  it('a fresh agent that is gone by the time its notice is out: the person is told that nobody took the message (TGC-145)', async () => {
+    const said: string[] = [];
+    const inputs = createArrivingInputs<string>({ waitLimitMs: 1000 });
+    const outcome = await inputs.track({ key: 'topic', kind: 'text', messageId: 7 }, (arrival) => deliverLatePrompt({
+      checkIsWindowOpen: () => false,
+      checkIsSessionActive: () => false,
+      buffer: async () => { said.push('buffered'); },
+      forward: async () => { said.push('forwarded'); return 'forwarded'; },
+      wake: async () => {
+        const isFailureTold = await tellEnsureOutcome({ ok: true, message: 'A fresh session was started' }, {
+          isMessageWaiting: true,
+          label,
+          claimUntaken: async () => arrival.claimHandOver(),
+          sendNotice: async (text) => { said.push(text); },
+        });
+        return { isAwake: false, isFailureTold };
+      },
+      reportNoSession: async (isAlreadyTold) => { if (!isAlreadyTold) said.push('No agent running'); },
+      arrival,
+    }));
+    assert.equal(outcome, 'noSession');
+    assert.deepEqual(said, ['A fresh session was started', 'No agent running']);
+  });
+
+  it('an album told that a fresh session was started still hears that no agent took it: only the notice of a failed start stands for that', () => {
+    assert.match(getFunctionBody('handleAlbumFile'), /if \(isHintSent\) return;\n[^]*?isHintSent = albumIntakeGate\.checkIsRefused\(groupKey\);\n\s*await replyToThread\(key, text, extra\);/);
   });
 
   it('an error that breaks the ensure for a person\'s words off is a failed start with its reason; whoever made the wake, it ends the window the start opened (TGC-114)', () => {
@@ -77,7 +106,7 @@ describe('the notice after an agent was to be brought up for a person (TGC-99)',
   });
 
   it('a wake says it for a person\'s message, `/schedule` for a text typed with it — a bare `/schedule` loses nothing', () => {
-    assert.match(getFunctionBody('wakeSleepingSessionForPrompt'), /const isNoticePosted = await tellEnsureOutcome\(ensured, \{\n\s*isMessageWaiting: isMessage,\n\s*label: getThreadAdapter\(key\)\.label,\n[^}]*\bsendNotice,\n\s*\}\);/);
+    assert.match(getFunctionBody('wakeSleepingSessionForPrompt'), /const isFailureTold = await tellEnsureOutcome\(ensured, \{\n\s*isMessageWaiting: isMessage,\n\s*label: getThreadAdapter\(key\)\.label,\n[^}]*\bsendNotice,\n\s*\}\);/);
     const schedule = getSourceSlice("command('schedule', async (ctx, key, parsed) => {", 'const reminderWizards = ');
     assert.match(schedule, /const message = result\.reason === 'no-adapter' \? t\('schedule\.noAgent'\) : buildEnsureNotice\(result, \{ isMessageWaiting: text !== '', label: getThreadAdapter\(key\)\.label \}\);\n\s*await replyToThread\(key, message\);/);
   });

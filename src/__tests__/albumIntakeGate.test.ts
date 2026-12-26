@@ -80,9 +80,9 @@ describe('createAlbumIntakeGate', () => {
 });
 
 describe('an album in bot.ts', () => {
-  it('its items go through the one check of their album, whose first notice is its only one', () => {
+  it('its items go through the one check of their album, whose first notice that it is not taken is its only one', () => {
     const album = getFunctionBody('handleAlbumFile');
-    assert.match(album, /const isLetIn = await albumIntakeGate\.check\(groupKey, \(noteRefused\) => \{\n\s*let isHintSent = false;\n[^]*?\n\s*return checkFileIntakeGatePassed\(key, arrival, async \(text, extra\) => \{\n\s*if \(isHintSent\) return;\n\s*isHintSent = true;\n\s*await replyToThread\(key, text, extra\);\n\s*\}, isFromTalker\);\n\s*\}\);\n\s*if \(!isLetIn\) return;/);
+    assert.match(album, /const isLetIn = await albumIntakeGate\.check\(groupKey, \(noteRefused\) => \{\n\s*let isHintSent = false;\n[^]*?\n\s*return checkFileIntakeGatePassed\(key, arrival, async \(text, extra\) => \{\n\s*if \(isHintSent\) return;\n[^]*?\n\s*isHintSent = albumIntakeGate\.checkIsRefused\(groupKey\);\n\s*await replyToThread\(key, text, extra\);\n\s*\}, isFromTalker\);\n\s*\}\);\n\s*if \(!isLetIn\) return;/);
     assert.equal(album.match(/checkFileIntakeGatePassed\(/g)?.length, 1, 'no item is checked past it');
   });
 });

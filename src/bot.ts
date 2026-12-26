@@ -7341,13 +7341,13 @@ async function claimUntakenMessage(key: SessionKey, { arrival, requestId = null 
 type PromptWakeOrigin = 'person' | 'bot';
 
 /**
- * @description {@link resumeSleepingSessionForPrompt}, also saying whether it posted a notice (a start that failed says why). Whether there
+ * @description {@link resumeSleepingSessionForPrompt}, also saying whether it told the topic that no agent came up, and why. Whether there
  * is a conversation to wake is read again INSIDE the conversation's queue, as the wake of `/model`, `/effort` and `/compact` does: a release
  * queued ahead (`/quitall` from General, a `/quit` that a voice note's transcript waited behind) clears the ids, and the wake then starts
  * nothing — `isEnded`, which a person's prompt is told as the release's refusal — instead of a fresh conversation the operator just quit
  * (review 25 #2). A resume that fails still starts fresh, as any ensure's does. When that brings nothing up either, a person's message
  * (`isMessage`; a tapped answer is none, its buttons come back) is lost: the notice says so under the reason, in one message, since an
- * album, checked once as a whole, sends only its first (TGC-99). `message`: what is claimed ahead of that notice ({@link claimUntakenMessage}).
+ * album, checked once as a whole, sends only its first one that says so (TGC-99). `message`: what is claimed ahead of that notice ({@link claimUntakenMessage}).
  */
 async function wakeSleepingSessionForPrompt(
   key: SessionKey,
@@ -7356,20 +7356,20 @@ async function wakeSleepingSessionForPrompt(
   isMessage = origin === 'person',
   message: MessageOnItsWay = {},
 ): Promise<LateWakeResult> {
-  if (!state.getBinding(key) || getResumableSessionId(key) === null) return { isAwake: false, isNoticePosted: false };
+  if (!state.getBinding(key) || getResumableSessionId(key) === null) return { isAwake: false, isFailureTold: false };
   const ensured = await sessionTransitions.run(keyToString(key), async () => {
     if (!state.getBinding(key) || getResumableSessionId(key) === null) return null;
     // A person's message is never queued for an account's slot: the ensure chooses its account and logs its cold wake.
     return origin === 'person' ? ensureAgentSessionForWordsNow(key) : ensureAgentSessionNow(key, {});
   });
-  if (ensured === null) return { isAwake: false, isNoticePosted: false, isEnded: true };
-  const isNoticePosted = await tellEnsureOutcome(ensured, {
+  if (ensured === null) return { isAwake: false, isFailureTold: false, isEnded: true };
+  const isFailureTold = await tellEnsureOutcome(ensured, {
     isMessageWaiting: isMessage,
     label: getThreadAdapter(key).label,
     claimUntaken: () => claimUntakenMessage(key, message),
     sendNotice,
   });
-  return { isAwake: ensured.ok && getThreadAdapter(key).checkIsActive(key), isNoticePosted };
+  return { isAwake: ensured.ok && getThreadAdapter(key).checkIsActive(key), isFailureTold };
 }
 
 /**
@@ -15926,7 +15926,8 @@ async function handleAlbumFile(
       };
       return checkFileIntakeGatePassed(key, arrival, async (text, extra) => {
         if (isHintSent) return;
-        isHintSent = true;
+        // The notice of a fresh session refuses nothing: that agent may be gone by the time it is out, and the guidance has to follow.
+        isHintSent = albumIntakeGate.checkIsRefused(groupKey);
         await replyToThread(key, text, extra);
       }, isFromTalker);
     });

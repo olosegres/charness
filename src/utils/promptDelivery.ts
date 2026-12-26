@@ -177,11 +177,11 @@ export function getLatePromptRoute(input: { isWindowOpen: boolean; isSessionActi
   return input.isSessionActive ? 'forward' : 'wake';
 }
 
-/** @description What a wake did: whether a session is up to forward to, and whether it already told the topic something. */
+/** @description What a wake did: whether a session is up to forward to, and whether it already told the topic why none is. */
 export interface LateWakeResult {
   isAwake: boolean;
-  /** The wake posted a notice of its own (a start that failed says why): the report adds none. */
-  isNoticePosted: boolean;
+  /** The wake told that no agent came up, and why: the report adds nothing. The notice of a fresh session is not that. */
+  isFailureTold: boolean;
   /**
    * The conversation was there when the wake began and gone once its turn in the queue came: a release queued ahead ended it, so nothing
    * was started (review 25 #2). Reported as the release's refusal, not as a conversation that was never there.
@@ -271,7 +271,7 @@ async function routeLatePrompt(ports: LatePromptDeliveryPorts, wakesLeft: number
   if (wakesLeft === 0) return reportNoSession(ports, false);
   const wake = await ports.wake();
   if (wake.isEnded === true) return reportRefused(ports);
-  if (!wake.isAwake) return reportNoSession(ports, wake.isNoticePosted);
+  if (!wake.isAwake) return reportNoSession(ports, wake.isFailureTold);
   return routeLatePrompt(ports, wakesLeft - 1);
 }
 

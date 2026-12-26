@@ -69,7 +69,7 @@ beforeEach(() => {
       steps.push(options.isPersonInput === true ? 'wake' : 'wake(bot)');
       // A wake that works brings the session up.
       if (isWakeOk) isSessionActive = true;
-      return { isAwake: isWakeOk, isNoticePosted: false, ...(isWakeEnded ? { isEnded: true } : {}) };
+      return { isAwake: isWakeOk, isFailureTold: false, ...(isWakeEnded ? { isEnded: true } : {}) };
     },
     checkIsRefusingMessages: () => isRefusingMessages,
     reportNoSession: async (_key, isAlreadyTold) => { steps.push(`reportNoSession(${isAlreadyTold})`); },
@@ -781,7 +781,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('a person\'s wake decides inside the queue whether there is a conversation to wake: a release ahead leaves none, nothing is started, and the person is told the release ended it (review 25 #2)', () => {
     const wake = getBody('async function wakeSleepingSessionForPrompt(', 'async function replayBufferedPrompts(');
-    assert.match(wake, /const ensured = await sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\n\s*if \(!state\.getBinding\(key\) \|\| getResumableSessionId\(key\) === null\) return null;\n(?:\s*\/\/[^\n]*\n)*\s*return origin === 'person' \? ensureAgentSessionForWordsNow\(key\) : ensureAgentSessionNow\(key, \{\}\);\n\s*\}\);\n\s*if \(ensured === null\) return \{ isAwake: false, isNoticePosted: false, isEnded: true \};/, 'read again once the transitions ahead are over; the ensure inside is the queue\'s own; a failed resume still starts fresh');
+    assert.match(wake, /const ensured = await sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\n\s*if \(!state\.getBinding\(key\) \|\| getResumableSessionId\(key\) === null\) return null;\n(?:\s*\/\/[^\n]*\n)*\s*return origin === 'person' \? ensureAgentSessionForWordsNow\(key\) : ensureAgentSessionNow\(key, \{\}\);\n\s*\}\);\n\s*if \(ensured === null\) return \{ isAwake: false, isFailureTold: false, isEnded: true \};/, 'read again once the transitions ahead are over; the ensure inside is the queue\'s own; a failed resume still starts fresh');
     assert.doesNotMatch(wake, /ensureAgentSession\(key\)|isResumeOnly/, 'no ensure queued with its decision read before the wait');
   });
 
@@ -923,7 +923,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
 describe('deliverLatePrompt: a prompt decided on at arrival, delivered by what the session is NOW', () => {
   /** `afterWake`: what the session is when a wake that brought it up resolves (absent: live, no window). */
-  function createPorts(state: { isWindowOpen: boolean; isSessionActive: boolean; isWakeOk?: boolean; isWakeNoticePosted?: boolean; isWakeEnded?: boolean; isRefused?: boolean; isTechnical?: boolean; forwardOutcome?: LatePromptOutcome; afterWake?: Array<{ isWindowOpen: boolean; isSessionActive: boolean }> }): { ports: LatePromptDeliveryPorts; steps: string[] } {
+  function createPorts(state: { isWindowOpen: boolean; isSessionActive: boolean; isWakeOk?: boolean; isWakeFailureTold?: boolean; isWakeEnded?: boolean; isRefused?: boolean; isTechnical?: boolean; forwardOutcome?: LatePromptOutcome; afterWake?: Array<{ isWindowOpen: boolean; isSessionActive: boolean }> }): { ports: LatePromptDeliveryPorts; steps: string[] } {
     const steps: string[] = [];
     const afterWake = [...(state.afterWake ?? [])];
     return {
@@ -937,7 +937,7 @@ describe('deliverLatePrompt: a prompt decided on at arrival, delivered by what t
           steps.push('wake');
           const isAwake = state.isWakeOk ?? true;
           if (isAwake) Object.assign(state, afterWake.shift() ?? { isWindowOpen: false, isSessionActive: true });
-          return { isAwake, isNoticePosted: state.isWakeNoticePosted ?? false, ...(state.isWakeEnded === true ? { isEnded: true } : {}) };
+          return { isAwake, isFailureTold: state.isWakeFailureTold ?? false, ...(state.isWakeEnded === true ? { isEnded: true } : {}) };
         },
         ...(state.isRefused === undefined ? {} : { checkIsRefused: () => state.isRefused === true }),
         reportRefused: async () => { steps.push('reportRefused'); },
@@ -969,7 +969,7 @@ describe('deliverLatePrompt: a prompt decided on at arrival, delivered by what t
   });
 
   it('a wake whose start failed and said why: reported without a second, generic line', async () => {
-    const { ports, steps } = createPorts({ isWindowOpen: false, isSessionActive: false, isWakeOk: false, isWakeNoticePosted: true });
+    const { ports, steps } = createPorts({ isWindowOpen: false, isSessionActive: false, isWakeOk: false, isWakeFailureTold: true });
     assert.equal(await deliverLatePrompt(ports), 'noSession');
     assert.deepEqual(steps, ['wake', 'reportNoSession(alreadyTold)']);
   });
@@ -1057,7 +1057,7 @@ describe('deliverLatePrompt: a prompt decided on at arrival, delivered by what t
         // The wake's resume brings the old backend back — and the operator's switch takes its hold meanwhile.
         isSessionActive = true;
         isMoving = true;
-        return { isAwake: true, isNoticePosted: false };
+        return { isAwake: true, isFailureTold: false };
       },
       forward: async () => {
         steps.push('forward');
@@ -1079,7 +1079,7 @@ describe('deliverLatePrompt: a prompt decided on at arrival, delivered by what t
       checkIsWindowOpen: () => false,
       checkIsSessionActive: () => true,
       buffer: async () => { steps.push('buffer'); },
-      wake: async () => ({ isAwake: false, isNoticePosted: false }),
+      wake: async () => ({ isAwake: false, isFailureTold: false }),
       forward: async () => {
         steps.push('forward');
         return 'forwarded';
@@ -1100,7 +1100,7 @@ describe('deliverLatePrompt: a prompt decided on at arrival, delivered by what t
     { isWindowOpen: false, isSessionActive: true, isRefused: true },
     { isWindowOpen: false, isSessionActive: false, isWakeOk: false, isWakeEnded: true },
     { isWindowOpen: false, isSessionActive: false, isWakeOk: false },
-    { isWindowOpen: false, isSessionActive: false, isWakeOk: false, isWakeNoticePosted: true },
+    { isWindowOpen: false, isSessionActive: false, isWakeOk: false, isWakeFailureTold: true },
   ];
 
   it('the bot stops while a person is being told that no agent takes their message: the stop does not tell them to send it again as well (TGC-145)', async () => {
