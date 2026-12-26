@@ -15,24 +15,15 @@
  *
  * The price of the order: ONE step without a time limit holds every move it outranks, with whatever that one holds — a switch across
  * backends refuses the topic's messages until it ends. So a move lets go of that as soon as it is overtaken
- * ({@link TopicMove.onOvertaken}), and a step that may hang gets a time limit of its own. One that hangs all the same is given up after
- * {@link outrankingMoveWaitCapMs}, or no later move of the topic would go on until a restart.
+ * ({@link TopicMove.onOvertaken}), and a step that may hang gets a time limit of its own.
  *
  * Pure bookkeeping, in memory: a restart ends every move.
  */
-
-/**
- * The longest a move waits for ONE that outranks it. The slow steps of a pick have limits of their own — half a minute for a request to
- * an agent's server, two minutes for an agent that is still to be installed —, so one still running after this hangs.
- */
-export const outrankingMoveWaitCapMs = 5 * 60 * 1000;
 
 interface MoveRecord {
   isPick: boolean;
   isEnded: boolean;
   isOvertaken: boolean;
-  /** It did not end in time: nothing waits for it any more. */
-  isGivenUp: boolean;
   isModelPicked: boolean;
   isPlacePicked: boolean;
   handleOvertaken: Array<() => void>;
@@ -57,11 +48,7 @@ export interface TopicMove<TShared extends object> {
   readonly isPlacePicked: boolean;
   /** Whether nothing that outranks this move is under way and none took the work over; read again after every await. */
   checkIsAlone(): boolean;
-  /**
-   * Resolves once every move that outranks this one ended — at once with none —: whether the work is still this move's to carry on. One that
-   * does not end within {@link outrankingMoveWaitCapMs} is given up, for every move of the topic, and overtaken: come back to life, it
-   * carries nothing on.
-   */
+  /** Resolves once every move that outranks this one ended — at once with none —: whether the work is still this move's to carry on. */
   checkIsLeading(): Promise<boolean>;
   /** From here on the work is this move's: every one it outranks gives way. */
   takeOver(): void;
@@ -82,22 +69,6 @@ export interface TopicMove<TShared extends object> {
   end(): void;
 }
 
-function overtake(record: MoveRecord): void {
-  record.isOvertaken = true;
-  for (const callback of record.handleOvertaken.splice(0)) callback();
-}
-
-/** Whether `record` ended within {@link outrankingMoveWaitCapMs} from now. */
-async function checkIsEndedInTime(record: MoveRecord): Promise<boolean> {
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  const capped = new Promise<boolean>((resolve) => { timeout = setTimeout(() => resolve(false), outrankingMoveWaitCapMs); });
-  try {
-    return await Promise.race([record.ended.then(() => true), capped]);
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
 export class TopicMoves<TShared extends object> {
   /** Each topic's moves under way, in the order they began. */
   private readonly movesByTopic = new Map<string, { records: MoveRecord[]; shared: TShared }>();
@@ -111,13 +82,13 @@ export class TopicMoves<TShared extends object> {
     let handleEnd = (): void => {};
     const ended = new Promise<void>((resolve) => { handleEnd = resolve; });
     const record: MoveRecord = {
-      isPick, isEnded: false, isOvertaken: false, isGivenUp: false, isModelPicked: false, isPlacePicked: false, handleOvertaken: [], switchUnderWay: null, end: handleEnd, ended,
+      isPick, isEnded: false, isOvertaken: false, isModelPicked: false, isPlacePicked: false, handleOvertaken: [], switchUnderWay: null, end: handleEnd, ended,
     };
     topic.records.push(record);
 
     const checkOutranks = (one: MoveRecord, other: MoveRecord): boolean =>
       one.isPick === other.isPick ? topic.records.indexOf(one) > topic.records.indexOf(other) : one.isPick;
-    const findOutranking = (): MoveRecord | undefined => topic.records.find((other) => other !== record && !other.isGivenUp && checkOutranks(other, record));
+    const findOutranking = (): MoveRecord | undefined => topic.records.find((other) => other !== record && checkOutranks(other, record));
     const listOutranked = (): MoveRecord[] => (record.isEnded ? [] : topic.records.filter((other) => other !== record && checkOutranks(record, other)));
 
     return {
@@ -126,16 +97,14 @@ export class TopicMoves<TShared extends object> {
       get isPlacePicked() { return record.isPlacePicked; },
       checkIsAlone: () => !record.isOvertaken && findOutranking() === undefined,
       checkIsLeading: async () => {
-        for (let outranking = findOutranking(); outranking !== undefined; outranking = findOutranking()) {
-          if (await checkIsEndedInTime(outranking)) continue;
-          console.warn(`[topicMoves] ${topicKey}: a ${outranking.isPick ? "person's pick" : 'move'} still runs after ${outrankingMoveWaitCapMs} ms — going on without it`);
-          outranking.isGivenUp = true;
-          overtake(outranking);
-        }
+        for (let outranking = findOutranking(); outranking !== undefined; outranking = findOutranking()) await outranking.ended;
         return !record.isOvertaken;
       },
       takeOver: () => {
-        for (const other of listOutranked()) overtake(other);
+        for (const other of listOutranked()) {
+          other.isOvertaken = true;
+          for (const callback of other.handleOvertaken.splice(0)) callback();
+        }
       },
       onOvertaken: (callback) => {
         if (record.isOvertaken) callback();
