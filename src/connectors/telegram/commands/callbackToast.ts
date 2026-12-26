@@ -63,8 +63,19 @@ export async function answerCallbackWithFittedText(ctx: Pick<Context, 'answerCbQ
 }
 
 /**
+ * The first lines of `text` that fit {@link callbackToastMaxLength} together; `text` itself when not even its first line does, so
+ * that {@link fitToastText} shows the start of it.
+ */
+function getWholeToastLines(text: string): string {
+  if (text.length <= callbackToastMaxLength) return text;
+  // A line break may stand right behind the last character that fits.
+  const lastBreak = text.lastIndexOf('\n', callbackToastMaxLength);
+  return lastBreak <= 0 ? text : text.slice(0, lastBreak).trimEnd();
+}
+
+/**
  * @description Answer a button tap with `text` whole. A toast holds {@link callbackToastMaxLength} characters: a
- * longer text is cut for the toast and handed to `postWhole` to be posted in full as a message — a notice or an error
+ * longer text is cut for the toast (between its lines, when it has several) and handed to `postWhole` to be posted in full as a message — a notice or an error
  * that says what to do must never reach the user half-sentence, and must never be dropped because it did not fit.
  * The same holds for a toast that came too late (the query expired): the text is posted instead.
  */
@@ -73,9 +84,9 @@ export async function answerCallbackWithWholeText(
   text: string,
   postWhole: (wholeText: string) => Promise<unknown>,
 ): Promise<void> {
-  const { toast, isCut } = fitToastText(text);
+  const { toast } = fitToastText(getWholeToastLines(text));
   const isToastShown = await answerCallbackQuerySafely(ctx, toast);
-  if (isCut || !isToastShown) await postWhole(text);
+  if (toast !== text || !isToastShown) await postWhole(text);
 }
 
 /**

@@ -47,6 +47,24 @@ test('a text of exactly the limit still fits; one more character is cut for the 
   assert.equal(post, `post:${tooLong}`, 'the whole text, as a message');
 });
 
+test('a text of several lines is cut between lines: the toast holds the whole lines that fit, the message all of them', async () => {
+  const { ctx, postWhole, log } = createRecorder();
+  const text = `${'a'.repeat(90)}\n${'b'.repeat(90)}\n${'c'.repeat(90)}`;
+  await answerCallbackWithWholeText(ctx, text, postWhole);
+  assert.deepEqual(log, [`toast:${'a'.repeat(90)}\n${'b'.repeat(90)}`, `post:${text}`]);
+
+  // Two lines that fill the limit exactly, then one more: both are kept.
+  const full = createRecorder();
+  const twoLines = `${'a'.repeat(99)}\n${'b'.repeat(callbackToastMaxLength - 100)}`;
+  await answerCallbackWithWholeText(full.ctx, `${twoLines}\nc`, full.postWhole);
+  assert.equal(full.log[0], `toast:${twoLines}`);
+
+  // A first line that does not fit by itself leaves nothing whole to show: its start, as a text of one line.
+  const long = createRecorder();
+  await answerCallbackWithWholeText(long.ctx, `${'a'.repeat(300)}\nb`, long.postWhole);
+  assert.equal(long.log[0], `toast:${'a'.repeat(callbackToastMaxLength - 1)}…`);
+});
+
 test('the cut never splits a character: not an emoji, and not a COMBINED one (a family, a flag, a skin tone)', async () => {
   const family = '👨‍👩‍👧‍👦'; // seven code points joined, 11 UTF-16 units
   const flag = '🇩🇪'; // two regional indicators, 4 units

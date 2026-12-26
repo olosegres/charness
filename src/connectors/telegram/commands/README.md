@@ -19,7 +19,8 @@ functions where the handlers used to be registered. A module never imports `bot.
 - A port-free helper is a plain export of its file (its test imports it without booting `bot.ts`).
 - **A button's error or notice reaches the user whole.** A toast holds 200 characters, so an error/notice text goes through
   `callbackToast.ts`: `answerCallbackWithWholeText(ctx, text, postWhole)` (a text that fits IS the toast, a longer one is cut
-  for the toast — ellipsis, on a grapheme boundary, so a family or flag emoji is never split — and posted in full as a message)
+  for the toast — between its lines, or one long line with an ellipsis on a grapheme boundary, so a family or flag emoji is never
+  split — and posted in full as a message)
   or, built once per module from its `replyToThread` port, `createWholeTextAnswerer(replyToThread)` → `(ctx, key, text)`.
   Never `.slice(0, n)` a text into `answerCbQuery`, and no module keeps its own copy of the cut (`cb.model_error`,
   `cb.effort_error`, the display-mode errors, `/limits`, `/accounts`, `/stt` all use the helper). A text the thread already

@@ -300,22 +300,20 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     assert.match(after.text, new RegExp(`• ${consoleAccount} — ops@example\\.com, 💳 API · pay per use`));
     assert.ok(topic.getKeyboardLabels(after).flat().includes(`Claude · ${consoleAccount} · ops@example.com 💳`));
     assert.equal(after.text.split('This machine sets ANTHROPIC_AUTH_TOKEN').length - 1, 1, 'said under the main account alone');
-    assert.match(after.text, new RegExp(`• ${consoleAccount} — .*\\n    ℹ️ This account goes straight to Anthropic, not through the address in ANTHROPIC_BASE_URL\\.`), 'the added one goes around the gateway');
+    assert.match(after.text, /\n\nℹ️ Added accounts go straight to Anthropic, not through the address in ANTHROPIC_BASE_URL\.\n\n/, 'the added one goes around the gateway');
   });
 
   it('a tap on the API account moves the topic onto it, same conversation, and says every request is billed', async () => {
     const screen = await topic.openAccounts((message) => message.text.includes('This topic runs on'));
     const launchesBefore = getSessionLaunches(getLayout()).length;
     const answer = await topic.tapAndAwaitAnswer(screen, `acct_use_${consoleAccount}`);
-    assert.match(answer, new RegExp(`Claude account for this topic: ${consoleAccount}`));
-    assert.match(answer, /💳 This account is billed per request/);
+    // A toast holds 200 characters: the whole answer, not a cut one; that the account goes around the gateway is on the screen.
+    assert.equal(answer, `✅ Claude account for this topic: ${consoleAccount}. The running session was restarted under it — same conversation.\n💳 This account is billed per request (API credits).`);
     const consoleDir = getAccountConfigDir(getLayout(), consoleAccount);
     await waitForSessionRespawn(getCharness(), getLayout(), 'the session under the API account', consoleDir, sessionId, launchesBefore);
     const launch = getSessionLaunches(getLayout()).at(-1);
     assertNoGateway(launch, 'the session of an added account');
     assertOwnAddress(launch);
-    assert.doesNotMatch(answer, /This machine sets/, 'it runs on its own sign-in');
-    assert.match(answer, /ℹ️ This account goes straight to Anthropic, not through the address in ANTHROPIC_BASE_URL\./);
   });
 
   it('an account holding a pasted key is probed and launched with ONE settings file of its own whose helper yields the key; the key is in no file of the bot but its own', async () => {
@@ -328,7 +326,8 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
 
     const launchesBefore = getSessionLaunches(getLayout()).length;
     const allLaunchesBefore = getAllLaunches(getLayout()).length;
-    await topic.sendAndAwaitReply(`/accounts use ${keyAccount}`, `Claude account for this topic: ${keyAccount}`);
+    const picked = await topic.sendAndAwaitReply(`/accounts use ${keyAccount}`, `Claude account for this topic: ${keyAccount}`);
+    assert.match(picked.text, /\nℹ️ This account goes straight to Anthropic, not through the address in ANTHROPIC_BASE_URL\.$/, 'a typed pick has no screen beside it: its answer says so');
     const probe = getAllLaunches(getLayout()).slice(allLaunchesBefore).find((launch) => launch.argv.includes('status') && launch.claudeConfigDir === keyDir);
     // Named in full on a failure: every launch since, and the bot's own lines about a probe that gave no status — a probe
     // killed by its timeout before the fake logged its launch reads differently from one under the wrong directory.
@@ -395,8 +394,9 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
       readPersistedState(getLayout()).claudeProfiles?.[keyAccount]?.apiSpend?.totalUsd === 2 * fakeTurnCostUsd);
 
     const status = await topic.sendAndAwaitReply('/status', 'Account:');
-    // The spend hangs under the account line in the /accounts wording (checked against /accounts just below), no line of its own.
-    assert.match(status.text, new RegExp(`^👤 Account: ${keyAccount} — [^\\n]*\\n {4}💳 \\$0\\.50 spent since \\d{2}\\.\\d{2} · last turn \\$0\\.25$`, 'm'), status.text);
+    // The spend hangs under the account line in the /accounts wording (checked against /accounts just below), no line of its own;
+    // ahead of it, that this account goes around the machine's gateway.
+    assert.match(status.text, new RegExp(`^👤 Account: ${keyAccount} — [^\\n]*\\n {4}ℹ️ This account goes straight to Anthropic, not through the address in ANTHROPIC_BASE_URL\\.\\n {4}💳 \\$0\\.50 spent since \\d{2}\\.\\d{2} · last turn \\$0\\.25$`, 'm'), status.text);
     assert.doesNotMatch(status.text, /API spend on|Switch: \/limits/, status.text);
     const screen = await topic.openAccounts((message) => message.text.includes('This topic runs on'));
     assert.match(screen.text, new RegExp(`${keyAccount} — [^\\n]*\\n {4}💳 \\$0\\.50 spent since \\d{2}\\.\\d{2} · last turn \\$0\\.25`));

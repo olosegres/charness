@@ -98,8 +98,9 @@ cloud providers (`CLAUDE_CODE_USE_BEDROCK`, `…_VERTEX`, `…_FOUNDRY` and the 
   What Claude Code's settings files set (the `env` block or an `apiKeyHelper` in `~/.claude/settings.json`, which the accounts
   share, or in the project's `.claude/`) is overridden at the start of each session; the files stay as they are. The model
   names of a gateway or a cloud provider (`ANTHROPIC_MODEL`, …) are left out with it. A proxy that only passes the sign-in on is
-  left out too: an added account always talks to `https://api.anthropic.com`. When such an address is set, `/accounts`, `/status`
-  and the answer to picking the account say that this one goes around it.
+  left out too: an added account always talks to `https://api.anthropic.com`. When such an address is set, `/accounts` says
+  once, under the Claude accounts, that added ones go around it; `/status`, the account's own screen and the answer to
+  `/accounts use <name>` say it of that account.
 - **What the agent of an added account runs** inherits that address, on every machine: `ANTHROPIC_BASE_URL=https://api.anthropic.com`
   stands in the environment of its commands. A program of your project that takes its own `ANTHROPIC_BASE_URL` from a `.env` file
   usually does not override a variable that is set already, so it would send its key to Anthropic. Name the address in the command

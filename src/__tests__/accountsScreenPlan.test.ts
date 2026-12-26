@@ -233,6 +233,23 @@ test('a Claude account is «never probed» only with no sign-in answer and no em
   assert.equal(checkIsClaudeAccountNeverProbed({ ...neverRead, billing: 'api' }), false, 'an API key needs no sign-in');
 });
 
+test('added accounts that go around the machine\'s address: said ONCE for all of them, under the Claude accounts; an account\'s own screen says it for that one', () => {
+  const machineSignIn = { variable: 'ANTHROPIC_BASE_URL', filePath: null, isAddressBypassed: true as const };
+  const claude: ClaudeScreenAccount[] = [
+    { row: buildClaudeRow(), usageLines: ['    ⏱ 5h 5%'] },
+    { row: buildClaudeRow({ name: 'work', label: 'Work' }), machineSignIn, usageLines: ['    ⏱ 5h 7%'] },
+    { row: buildClaudeRow({ name: 'team', label: 'Team' }), machineSignIn, usageLines: [] },
+  ];
+  const input = { isGeneral: false, current: 'Main', openCode: [], openCodeRevision: 1, removedDefaultNote: 'REMOVED', followDefaultName: null, followOpenCodeName: null, generalOpenCodeName: null };
+  for (const locale of localeCodes) {
+    const text = runWithLocale(locale, () => buildAccountsMainView({ ...input, claude })).text;
+    assert.equal(text.split('ANTHROPIC_BASE_URL').length - 1, 1, `${locale}: ${text}`);
+    assert.match(text, /Work — [^\n]*\n    ⏱ 5h 7%\n\n• Team — [^\n]*\n\nℹ️ [^\n]*ANTHROPIC_BASE_URL[^\n]*\n\nREMOVED\n/, `${locale}: ${text}`);
+  }
+  assert.match(runWithLocale('en', () => buildAccountsMainView({ ...input, claude })).text, /\nℹ️ Added accounts go straight to Anthropic, not through the address in ANTHROPIC_BASE_URL\.\n/);
+  assert.doesNotMatch(runWithLocale('en', () => buildAccountsMainView({ ...input, claude: claude.slice(0, 1) })).text, /ℹ️/);
+});
+
 test('an account a setting of the machine signs in instead of: a line right under it says which one and where, on both screens', () => {
   const account: ClaudeScreenAccount = { row: buildClaudeRow(), machineSignIn: { variable: 'ANTHROPIC_AUTH_TOKEN', filePath: null }, usageLines: ['    ⏱ 5h 5%'] };
   const input = { isGeneral: false, current: 'Main', openCode: [], openCodeRevision: 1, removedDefaultNote: null, followDefaultName: null, followOpenCodeName: null, generalOpenCodeName: null };

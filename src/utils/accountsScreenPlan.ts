@@ -175,6 +175,15 @@ function listLinesUnderClaudeAccount({ machineSignIn, usageLines }: ClaudeScreen
   return [...formatClaudeMachineSignInLines(machineSignIn), ...usageLines];
 }
 
+/**
+ * What the main screen says ONCE for the added accounts that go around the machine's address: the same sentence under each of them would
+ * hide the lines that differ. None when no account does. The variable is the same for all: one address, that of the machine.
+ */
+function listAddressBypassNotes(accounts: readonly ClaudeScreenAccount[]): string[] {
+  const bypassed = accounts.find(({ machineSignIn }) => machineSignIn?.isAddressBypassed)?.machineSignIn;
+  return bypassed == null ? [] : [t('account.machineSignIn.bypassedAdded', { variable: bypassed.variable })];
+}
+
 /** {@link formatClaudeMachineSignIn} as a line under the account, indented as its usage is; none when its own sign-in is used. */
 export function formatClaudeMachineSignInLines(machineSignIn: ClaudeMachineSignIn | null | undefined): string[] {
   return machineSignIn == null ? [] : [`${underAccountIndent}${formatClaudeMachineSignIn(machineSignIn)}`];
@@ -258,7 +267,7 @@ export interface AccountsMainInput {
 export function buildAccountsMainView(input: AccountsMainInput): ScreenView {
   const claudeBlocks = input.claude.map((account) => {
     const { row } = account;
-    return formatBlock(`${row.isActive ? '✓' : '•'} ${row.label} — ${formatClaudeAccountDetail(row)}${formatTopicCount(row.topicCount)}`, listLinesUnderClaudeAccount(account));
+    return formatBlock(`${row.isActive ? '✓' : '•'} ${row.label} — ${formatClaudeAccountDetail(row)}${formatTopicCount(row.topicCount)}`, account.machineSignIn?.isAddressBypassed ? account.usageLines : listLinesUnderClaudeAccount(account));
   });
   const openCodeBlocks = input.openCode.map(({ account, isActive, topicCount, usageLines }) =>
     formatBlock(`${isActive ? '✓' : '•'} ${account.label} — ${formatOpenCodeAccountDetail(account)}${formatTopicCount(topicCount)}`, usageLines));
@@ -270,7 +279,7 @@ export function buildAccountsMainView(input: AccountsMainInput): ScreenView {
   const header = input.isGeneral
     ? [t('accounts.headerGeneral', { name: input.current }), ...generalOpenCodeLine].join('\n')
     : sameButtons.reduce((text, { button }) => appendGeneralValueLine(text, button), t('accounts.header', { current: input.current }));
-  const claudeSection = [t('accounts.claudeSection'), ...claudeBlocks, ...(input.removedDefaultNote === null ? [] : [input.removedDefaultNote])].join('\n\n');
+  const claudeSection = [t('accounts.claudeSection'), ...claudeBlocks, ...listAddressBypassNotes(input.claude), ...(input.removedDefaultNote === null ? [] : [input.removedDefaultNote])].join('\n\n');
   const openCodeSection = openCodeBlocks.length === 0 ? t('accounts.openCodeNoneYet') : [t('fallback.backendOpenCode'), ...openCodeBlocks].join('\n\n');
   const hints = [t('account.usageHint'), t(input.isGeneral ? 'accounts.tapHintGeneral' : 'accounts.tapHint'), t('account.autoSwitchHint')].join('\n');
   // The last line, on its own after an empty line, sits right above the account buttons it introduces.

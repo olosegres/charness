@@ -22,10 +22,12 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { callbackToastMaxLength } from '../connectors/telegram/commands/callbackToast';
 import { createClaudeAccounts, type ClaudeProfileApplyOutcome } from '../connectors/telegram/commands/claudeAccounts';
 import type { ClaudeLoginProfile } from '../agentLogin/agentLogin';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
+import { claudeProfileLabelMaxLength } from '../utils/claudeProfileLabels';
 import { signOutDefaultClaudeLogin, type ClaudeAuthStatus } from '../utils/claudeProfiles';
 import { createClaudeProfileSync } from '../utils/claudeProfileSync';
 import { createOpenCodeProfile, removeOpenCodeProfile, type OpenCodeAccount } from '../utils/openCodeProfiles';
@@ -34,7 +36,7 @@ import type { ClaudeProfileUsageSource } from '../utils/claudeProfileUsageLines'
 import type { FallbackChainEntry } from '../utils/fallbackChain';
 import type { BackendFamily } from '../utils/backendSwitchPlan';
 import type { OperatorSwitchOutcome } from '../utils/operatorSwitchPlan';
-import { t } from '../i18n';
+import { localeCodes, runWithLocale, t } from '../i18n';
 import { buildClaudeProfileUsageView, buildClaudeProfileUsageViews } from '../utils/claudeProfileUsageViews';
 import { limitsUsageRefreshBudgetMs } from '../utils/usageRefreshBudget';
 import type { AnthropicApiKeyCheck } from '../utils/anthropicApiKeyCheck';
@@ -97,6 +99,8 @@ let isMissingFromLimitsList = false;
 const checkedApiKeys: string[] = [];
 /** The setting of the machine the stand-in bot says wins over an account's sign-in, per account id. */
 const machineSignIns = new Map<string, ClaudeMachineSignIn>();
+/** Every way a pick reaches the topic's session. */
+const applyOutcomes: readonly ClaudeProfileApplyOutcome[] = ['inactive', 'unchanged', 'respawned', 'deferred', 'restartRequired'];
 /** What the stand-in `claude auth status` answers per config dir (`null` key = the default profile). */
 const statusByDir = new Map<string | null, ClaudeAuthStatus | null>();
 
@@ -1412,6 +1416,73 @@ describe('claudeAccounts: /accounts over its ports', () => {
       isGeneralTopic = false;
     }
     await harness.state.setClaudeProfileOverride(harness.key, null);
+  });
+
+  it('a tap on an API account beside a gateway: the answer is one whole toast in every language, however the pick reaches the session; the screen says the rest', async () => {
+    machineSignIns.set('console', { variable: 'ANTHROPIC_BASE_URL', filePath: null, isAddressBypassed: true });
+    try {
+      for (const locale of localeCodes) {
+        await runWithLocale(locale, async () => {
+          const billed = t('account.pickedApi');
+          for (const outcome of applyOutcomes) {
+            const apply = t(`account.applied.${outcome}`);
+            const longest = `${t('account.setThisTopic', { name: 'x'.repeat(claudeProfileLabelMaxLength), apply })}\n${billed}`;
+            assert.ok(longest.length <= callbackToastMaxLength, `${locale}, ${outcome}: ${longest.length} characters with the longest name: ${longest}`);
+
+            await harness.runCommand('accounts');
+            const screen = harness.replies.at(-1)!;
+            const repliesBefore = harness.replies.length;
+            applyOutcome = outcome;
+            await harness.tapButton(screen.messageId!, 'acct_use_console');
+            assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), `${t('account.setThisTopic', { name: 'console', apply })}\n${billed}`, `${locale}, ${outcome}`);
+            assert.equal(harness.replies.length, repliesBefore, `${locale}, ${outcome}: nothing had to be posted beside it`);
+            assert.match(harness.edits.at(-1)?.text ?? '', /ℹ️ [^\n]*ANTHROPIC_BASE_URL/, 'the redrawn screen says it');
+          }
+
+          // The typed command has no screen: its message says it.
+          await harness.runCommand('accounts', 'use console');
+          assert.match(harness.replies.at(-1)?.text ?? '', /\nℹ️ [^\n]*ANTHROPIC_BASE_URL[^\n]*$/, locale);
+        });
+      }
+    } finally {
+      machineSignIns.clear();
+      applyOutcome = 'inactive';
+      await harness.state.setClaudeProfileOverride(harness.key, null);
+    }
+  });
+
+  it('a tap whose answer is longer than a toast, in every language: the toast is its first line, whole, and the message has all of it', async () => {
+    machineSignIns.set('default', { variable: 'CLAUDE_CODE_OAUTH_TOKEN', filePath: null });
+    try {
+      for (const locale of localeCodes) {
+        await runWithLocale(locale, async () => {
+          // General's answers are the longest: each of them fits on its own, with the longest name too.
+          const longestName = 'x'.repeat(claudeProfileLabelMaxLength);
+          for (const line of [t('account.setGlobal', { name: longestName }), ...applyOutcomes.map((outcome) => t('account.followSet', { name: longestName, apply: t(`account.applied.${outcome}`) }))]) {
+            assert.ok(line.length <= callbackToastMaxLength, `${locale}: ${line.length} characters: ${line}`);
+          }
+          isGeneralTopic = true;
+          for (const [account, label, note] of [
+            ['console', 'console', t('account.pickedApiGeneral')],
+            ['default', t('account.mainLabel'), t('account.machineSignIn.environment', { variable: 'CLAUDE_CODE_OAUTH_TOKEN' })],
+          ]) {
+            await harness.runCommand('accounts');
+            const screen = harness.replies.at(-1)!;
+            const repliesBefore = harness.replies.length;
+            await harness.tapButton(screen.messageId!, `acct_use_${account}`);
+            const result = t('account.setGlobal', { name: label });
+            const whole = `${result}\n${note}`;
+            const isFitting = whole.length <= callbackToastMaxLength;
+            assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), isFitting ? whole : result, locale);
+            assert.deepEqual(harness.replies.slice(repliesBefore).map(({ text }) => text), isFitting ? [] : [whole], locale);
+          }
+        });
+      }
+    } finally {
+      machineSignIns.clear();
+      isGeneralTopic = false;
+      await harness.state.setClaudeProfileGlobalDefault('default');
+    }
   });
 
   it('records whether the default\'s sessions run on the key a Console login stored — the one fact the daily credit recheck may ask on — from every auth probe, both ways', async () => {

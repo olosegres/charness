@@ -717,8 +717,10 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
    * a session started under it would only fail with a logged-out error. On a topic that runs OpenCode the pick is
    * a switch to Claude (`switchTopicByOperator`, which also makes the limit move while a usage-limit wait is armed): the answer
    * is then the question already posted (`null`: nothing to say) or the line that the topic switched.
+   * `isTyped`: the command, which has no screen to read. A tap's answer is a toast, so it leaves out what `/accounts` says and is no
+   * warning: that the account goes around the machine's address.
    */
-  async function applyPick(key: SessionKey, isGeneral: boolean, name: string): Promise<string | null> {
+  async function applyPick(key: SessionKey, isGeneral: boolean, name: string, isTyped = false): Promise<string | null> {
     if (!checkIsKnownProfile(name)) return t('account.unknown', { name });
     if (name !== defaultClaudeProfileName) {
       const status = await readClaudeAuthStatus(resolveDir(name));
@@ -729,7 +731,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     const meteredNote = readBilling(name) === 'api' ? `\n${t(isGeneral ? 'account.pickedApiGeneral' : 'account.pickedApi')}` : '';
     // So does one whose sign-in a setting of the machine replaces: the pick alone does not put the topic on that account.
     const machineSignIn = await readClaudeMachineSignIn(name, key);
-    const machineNote = machineSignIn === null ? '' : `\n${formatClaudeMachineSignIn(machineSignIn)}`;
+    const machineNote = machineSignIn === null || (machineSignIn.isAddressBypassed && !isTyped) ? '' : `\n${formatClaudeMachineSignIn(machineSignIn)}`;
     if (isGeneral) {
       // The operator's pick is the act that ends a used-up-credits mark (in a topic the switch path clears it).
       getState().liftClaudeProfileCreditExhaustion(name);
@@ -1258,7 +1260,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
           // An account first (Claude, then OpenCode): a display name may hold a `/` too.
           const profile = findTypedProfile(typed);
           if (profile !== null) {
-            const confirmation = await applyPick(key, isGeneral, profile);
+            const confirmation = await applyPick(key, isGeneral, profile, true);
             if (confirmation !== null) await replyToThread(key, confirmation);
             return;
           }
