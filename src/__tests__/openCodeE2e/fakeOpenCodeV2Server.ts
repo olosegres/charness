@@ -91,6 +91,8 @@ export interface FakeOpenCodeV2Job {
   kind: 'shell' | 'subagent' | 'image' | 'video' | 'codemode';
   status: 'running' | 'completed' | 'error' | 'cancelled';
   command?: string;
+  /** When it began; default: now. */
+  startedAt?: number;
 }
 
 export interface FakeOpenCodeV2ToolServer {
@@ -452,7 +454,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     data.jobs.splice(0, Infinity, ...data.jobs.filter((job) => job.sessionID !== sessionId));
   }
 
-  const getJobInfo = (job: FakeOpenCodeV2Job) => ({ ...job, time: { started: Date.now() } });
+  const getJobInfo = (job: FakeOpenCodeV2Job) => ({ ...job, time: { started: job.startedAt ?? Date.now() } });
 
   function handleJobs(response: http.ServerResponse, { jobs, sessions }: FakeStoreState, { sessionID, descendants, status }: Record<string, string>): void {
     if (sessionID !== undefined && !sessions.some((session) => session.id === sessionID)) return answerError(response, 404, 'SessionNotFoundError', `Session not found: ${sessionID}`);

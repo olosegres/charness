@@ -6,7 +6,7 @@
  *   store   `DATA_DIR/opencode2/stores/<name>/{data,state,config,cache,tmp}` (0700; `default` or a named account's id,
  *           `storePaths.ts`), its four `XDG_*_HOME` and `TMPDIR`, the database named by `OPENCODE_DB` — with only a password OpenCode 2 opens OpenCode 1's `opencode.db`, so a store path
  *           equal to or inside an OpenCode 1 folder refuses the start
- *   record  `<store>/server.json` {pid, startToken, port, pin, configHash, claudeAccount?}; the password alone in `<store>/server-password`
+ *   record  `<store>/server.json` {pid, startToken, port, pin, configHash, startedAt, claudeAccount?}; the password alone in `<store>/server-password`
  *   config  the person's own, linked and copied into `<store>/config` before every start (`userConfig.ts`); of the bot's provider
  *           key variables the server keeps those of no withheld provider
  *   plugin  `DATA_DIR/opencode2/plugin`, the bot's copy of the Charness plugin (`opencodePlugin/`), written before every start
@@ -15,7 +15,7 @@
  * The server is started outside the bot's process tree (hot mode kills that tree on every reload) and outlives the bot: the
  * next bot adopts it when the process, the pin and the password match. One that is alive but gives no answer (busy, still
  * starting) is waited for and never killed: its running turns would be lost. Only a definite answer (another version, a refused
- * password), another pin or a missing password replaces it, and other settings once no session runs in it. Only the instance
+ * password), another pin or a missing password replaces it, and other settings once no work runs in it. Only the instance
  * that holds `DATA_DIR` may start, adopt or stop it. With `externalUrl` (an operator's own server) nothing is started: the
  * server is only checked.
  */
@@ -41,6 +41,7 @@ import { agentPluginSkillsDirName, resolveAgentPluginDir } from '../utils/agentP
 import { checkIsBotSkillsEnabled } from '../utils/botSkills';
 import { getValidatedOpenCodeUrl } from '../utils/getValidatedOpenCodeUrl';
 import { getOpenCodePluginDirectory, installOpenCodePlugin, shippedOpenCodePluginDirectory } from '../utils/installOpenCodePlugin';
+import { pendingWorkHoldDefaultMs } from '../utils/jsonStreamPendingWork';
 import { listAllOpenCodeProviderKeyVariables } from '../utils/openCodeProfiles';
 import {
   getOpenCodeServerRestartRetryDelayMs,
@@ -49,6 +50,7 @@ import {
   openCodeServerRestartRetryDelaysMs,
 } from '../utils/openCodeServerRestartRetry';
 import { reserveLoopbackPort } from '../utils/reserveLoopbackPort';
+import { checkIsOpenCodeV2Command } from './backgroundJobs';
 import { installClaudeAgentLauncher, openCodeClaudePathVariableName, planClaudeAgentLaunch, type ClaudeAgentLaunch, type ClaudeAgentTarget } from './claudeAgentLaunch';
 import { getOpenCodeV2Authorization, OpenCodeV2Client } from './client';
 import { pinnedOpenCodeV2Version } from './pin';
@@ -86,6 +88,8 @@ export interface OpenCodeV2ServerRecord extends ExternalProcessIdentity {
   port: number;
   pin: string;
   configHash: string;
+  /** What the store lists as running and began before it died with an earlier server. */
+  startedAt?: number;
   /** Of a Claude Agent account: the Claude account every Claude Code of this server runs on. */
   claudeAccount?: string;
 }
@@ -228,6 +232,8 @@ export interface OpenCodeV2ServerOptions {
   pluginSourceDirectory?: string;
   /** The server the bot started died; a restart is under way. */
   onCrash?: () => void;
+  /** A conversation that is awake has a background command that counts as its work, however long ago it began. */
+  checkHasRunningCommands?: () => boolean;
   /** Test seam: a test shortens the waits. */
   timings?: Partial<OpenCodeV2ServerTimings>;
 }
@@ -235,11 +241,11 @@ export interface OpenCodeV2ServerOptions {
 function readServerRecord(recordFile: string): OpenCodeV2ServerRecord | null {
   try {
     const record: Partial<OpenCodeV2ServerRecord> = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
-    const { pid, startToken, port, pin, configHash, claudeAccount } = record ?? {};
+    const { pid, startToken, port, pin, configHash, startedAt, claudeAccount } = record ?? {};
     if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 1 || typeof startToken !== 'string' ||
         typeof port !== 'number' || !Number.isInteger(port) || port <= 0 || port > 65535 ||
         typeof pin !== 'string' || typeof configHash !== 'string') return null;
-    return { pid, startToken, port, pin, configHash, ...(typeof claudeAccount === 'string' ? { claudeAccount } : {}) };
+    return { pid, startToken, port, pin, configHash, ...(typeof startedAt === 'number' ? { startedAt } : {}), ...(typeof claudeAccount === 'string' ? { claudeAccount } : {}) };
   } catch (error) {
     if (error instanceof SyntaxError || (error instanceof Error && 'code' in error && error.code === 'ENOENT')) return null;
     throw error;
@@ -255,8 +261,8 @@ function readPassword(passwordFile: string): string | null {
   }
 }
 
-function createConnection(baseUrl: string, password: string): OpenCodeV2Connection {
-  return { baseUrl, password, client: new OpenCodeV2Client({ baseUrl, password }) };
+function createConnection(baseUrl: string, password: string, serverStartedAt?: number): OpenCodeV2Connection {
+  return { baseUrl, password, client: new OpenCodeV2Client({ baseUrl, password, serverStartedAt }) };
 }
 
 function getServerUrl(port: number): string {
@@ -360,13 +366,21 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     return connection;
   }
 
-  /** No session runs in the server. One that does not say counts as in use: its turns are not risked. */
-  async function checkIsServerIdle(connection: OpenCodeV2Connection): Promise<boolean> {
+  /**
+   * No session runs in the server, and no background command that counts as work: for as long as the bot holds any agent's. One that does
+   * not say counts as in use: its turns are not risked.
+   */
+  async function checkIsServerIdle({ client }: OpenCodeV2Connection): Promise<boolean> {
+    if (options.checkHasRunningCommands?.()) return false;
     try {
-      const activeSessions = await connection.client.getActiveSessions();
+      // The commands first: one that ends between the two reads has its turn in the second.
+      const jobs = await client.listJobs();
+      const heldSince = Date.now() - pendingWorkHoldDefaultMs;
+      if (jobs.some((job) => checkIsOpenCodeV2Command(job) && job.status === 'running' && job.time.started > heldSince)) return false;
+      const activeSessions = await client.getActiveSessions();
       return Object.keys(activeSessions).length === 0;
     } catch (error) {
-      console.warn('[OpenCode 2] the server does not say whether a session runs in it, so it is kept for now:', error instanceof Error ? error.message : error);
+      console.warn('[OpenCode 2] the server does not say whether work runs in it, so it is kept for now:', error instanceof Error ? error.message : error);
       return false;
     }
   }
@@ -392,7 +406,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
 
   /**
    * The server an earlier bot left, when it is the pin's and answers our password; one that is not is stopped. A server with
-   * other settings is kept while a session runs in it and replaced later.
+   * other settings is kept while work runs in it and replaced later.
    */
   async function adopt(configHash: string): Promise<OpenCodeV2Connection | null> {
     const record = readServerRecord(store.recordFile);
@@ -429,7 +443,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     }
     installOpenCodeV2UserConfig(store, userConfig);
     if (claudeAgentLaunch) installClaudeAgentLauncher(claudeAgentLaunch);
-    const startedWith = { pin: pinnedOpenCodeV2Version, configHash, ...(claudeAccount === undefined ? {} : { claudeAccount }) };
+    const startedWith = { pin: pinnedOpenCodeV2Version, configHash, startedAt: Date.now(), ...(claudeAccount === undefined ? {} : { claudeAccount }) };
     const password = randomBytes(passwordByteCount).toString('base64url');
     writeTextFileAtomically(store.passwordFile, password, secretFileMode);
     const port = await reserveLoopbackPort();
@@ -458,7 +472,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
 
   /** The server of `record` once it answers. Throws when it dies, will never do, or stays silent for `readyTimeoutMs`. */
   async function waitUntilReady(record: OpenCodeV2ServerRecord, password: string): Promise<OpenCodeV2Connection> {
-    const connection = createConnection(getServerUrl(record.port), password);
+    const connection = createConnection(getServerUrl(record.port), password, record.startedAt);
     const deadline = Date.now() + readyTimeoutMs;
     while (Date.now() < deadline && checkIsProcessIdentityCurrent(record)) {
       const answered = await checkConnection(connection);
@@ -527,7 +541,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   }
 
   /**
-   * @description Replace a server whose settings are no longer the bot's, once no session runs in it. Best-effort, never rejects:
+   * @description Replace a server whose settings are no longer the bot's, once no work runs in it. Best-effort, never rejects:
    * what fails is logged and looked at again later.
    */
   async function replaceMislaunched(): Promise<void> {
@@ -600,7 +614,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     replaceMislaunched,
     startOnCurrentSettings,
     close,
-    /** @description No session runs in the server, one that is not up included. */
+    /** @description No work runs in the server, one that is not up included. */
     async checkIsIdle(): Promise<boolean> {
       if (startup) await startup.catch(() => undefined);
       return running === null || checkIsServerIdle(running.connection);

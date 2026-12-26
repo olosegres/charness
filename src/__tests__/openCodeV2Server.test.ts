@@ -34,6 +34,7 @@ import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { getOpenCodeV2Store } from '../openCodeV2/storePaths';
 import { planOpenCodeV2UserConfig } from '../openCodeV2/userConfig';
 import { getOpenCodePluginDirectory } from '../utils/installOpenCodePlugin';
+import { pendingWorkHoldDefaultMs } from '../utils/jsonStreamPendingWork';
 import { reserveLoopbackPort } from '../utils/reserveLoopbackPort';
 import { writeLiveInstanceLock } from './testOwnedDirectory';
 
@@ -221,6 +222,8 @@ interface DecoyState {
   info: string | number;
   /** `/api/session/active`: the running sessions' count, or an HTTP status when the call fails. */
   activeSessions: number | 'failing';
+  /** `/api/experimental/job`: how long ago its commands began; default: it has none. */
+  commandAgesMs?: number[];
 }
 
 /** The server of an earlier bot: a process of its own that answers `/api/info` and `/api/session/active` as told over IPC. */
@@ -235,6 +238,9 @@ const server = http.createServer((request, response) => {
   if (request.url === '/api/session/active') {
     if (state.activeSessions === 'failing') return answer(500, { message: 'busy' });
     return answer(200, { data: Object.fromEntries(Array.from({ length: state.activeSessions }, (_, index) => ['ses_' + index, { type: 'running' }])) });
+  }
+  if (request.url === '/api/experimental/job') {
+    return answer(200, { data: (state.commandAgesMs ?? []).map((ageMs, index) => ({ id: 'job_' + index, sessionID: 'ses_0', kind: 'shell', status: 'running', time: { started: Date.now() - ageMs } })) });
   }
   answer(404, {});
 });
@@ -393,6 +399,32 @@ describe('the server an earlier bot left', () => {
 
     await decoy.setState(answering);
     await waitFor(() => !decoy.checkIsAlive(), 'replaced once it is idle');
+  });
+
+  test('other settings: kept while a background command runs, of a conversation that sleeps too; one that runs for hours holds nothing up', async () => {
+    const minuteMs = 60_000;
+    const startedAt = Date.now() - pendingWorkHoldDefaultMs - 60 * minuteMs;
+    const decoy = await startDecoy({ ...answering, commandAgesMs: [minuteMs] }, { record: { configHash: 'other-settings', startedAt } });
+    let isHeld = false;
+    const bot = createBot(decoy.dataDirectory, { recheckDelayMs: 100 }, { checkHasRunningCommands: () => isHeld });
+    bot.setRestartRetryBudgetMs(0);
+    await bot.ensure();
+    assert.equal(await bot.checkIsIdle(), false);
+    isHeld = true;
+    // Begun long ago, in a conversation that goes on.
+    await decoy.setState({ ...answering, commandAgesMs: [pendingWorkHoldDefaultMs + 30 * minuteMs] });
+    assert.deepEqual([await bot.checkIsIdle(), decoy.checkIsAlive()], [false, true]);
+    isHeld = false;
+    assert.equal(await bot.checkIsIdle(), true);
+    await bot.replaceMislaunched();
+    await waitFor(() => !decoy.checkIsAlive(), 'replaced');
+  });
+
+  test('a command that died with a former server counts as none, however short ago it began', async () => {
+    const decoy = await startDecoy({ ...answering, commandAgesMs: [60_000] }, { record: { startedAt: Date.now() - 30_000 } });
+    const bot = createBot(decoy.dataDirectory);
+    await bot.ensure();
+    assert.equal(await bot.checkIsIdle(), true);
   });
 
   test('other settings of a Claude Agent account while work runs: the server and the launcher it uses stay on the Claude account it was started on', async () => {

@@ -7,6 +7,7 @@
 
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import { OpenCodeV2Client } from '../openCodeV2/client';
 import { pendingWorkHoldDefaultMs } from '../utils/jsonStreamPendingWork';
 import {
   adapter,
@@ -21,6 +22,7 @@ import {
   idle,
   key,
   otherKey,
+  password,
   promptStore,
   quietMs,
   rateLimit,
@@ -37,6 +39,7 @@ import {
   waitUntil,
   watchFailures,
 } from './openCodeE2e/openCodeV2TurnKit';
+import { createServerStub } from './openCodeV2ServerStub';
 
 describe('sub-agents on OpenCode 2', () => {
   useOpenCodeV2TurnKit();
@@ -156,6 +159,35 @@ describe('sub-agents on OpenCode 2', () => {
     await reconnect(sessionId);
     await waitUntil(() => adapter.getPendingWork(key)?.backgroundTasks[0]?.taskId === 'job_missed', 'the other one');
     assert.equal(countSubagents(), 1);
+    fake.jobs.length = 0;
+  });
+
+  test('background commands that died with their server, which goes on listing them, are told as lost work once and are no work any more', async () => {
+    let serverStartedAt = Date.now() - 1_000;
+    const ensure = async () => ({ baseUrl: fake.url, password, client: new OpenCodeV2Client({ baseUrl: fake.url, password, serverStartedAt }) });
+    createAdapter({ externalUrl: undefined, createServer: () => createServerStub({ ensure }) });
+    const sessionId = await start();
+    fake.jobs.push({ id: 'job_died', sessionID: sessionId, kind: 'shell', status: 'running', command: 'yarn test', startedAt: Date.now() });
+    emitJob('job_died', sessionId);
+    emitJob('job_ended', sessionId);
+    await waitUntil(() => countSubagents() === 2, 'both run');
+    let startedCount = 0;
+    adapter.on('started', () => {
+      startedCount += 1;
+    });
+    // Another server on the same store.
+    await sleep(quietMs);
+    serverStartedAt = Date.now();
+    await reconnect(sessionId);
+    await waitUntil(() => startedCount === 1, 'the loss is announced');
+    assert.deepEqual([countSubagents(), adapter.checkIsWorking(key), adapter.getPendingWork(key)], [0, false, null]);
+    assert.deepEqual(adapter.takeLostWork(key)?.backgroundTasks, [{ taskId: 'job_died', description: 'the long suite' }]);
+    await reconnect(sessionId);
+    await sleep(quietMs);
+    assert.deepEqual([startedCount, adapter.takeLostWork(key)], [1, null]);
+    const stoppedAt = Date.now();
+    await adapter.stopSessionAndWait(key);
+    assert.ok(Date.now() - stoppedAt < 2_000, 'nothing is waited for that cannot end');
     fake.jobs.length = 0;
   });
 

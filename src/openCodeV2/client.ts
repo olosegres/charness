@@ -116,7 +116,9 @@ export interface OpenCodeV2Job {
   /** The session that started it, whose turn its report starts. */
   sessionID: string;
   kind: string;
-  status: 'running' | 'completed' | 'error' | 'cancelled';
+  /** `lost`: it died with an earlier server of the store, though this one goes on listing it as running. */
+  status: 'running' | 'completed' | 'error' | 'cancelled' | 'lost';
+  time: { started: number };
   title?: string;
   /** Of a command. */
   command?: string;
@@ -204,6 +206,8 @@ export function checkIsOpenCodeV2Refusal(error: unknown): error is OpenCodeV2Htt
 export interface OpenCodeV2ClientOptions {
   baseUrl: string;
   password: string;
+  /** When the server's process was started; absent: not known. */
+  serverStartedAt?: number;
   /** Deadline of one call (default 30 s); a stream is not subject to it. */
   timeoutMs?: number;
   /** How long {@link OpenCodeV2Client.listModels} waits for the server to load a folder (default 30 s). */
@@ -269,6 +273,7 @@ export function getOpenCodeV2Authorization(password: string): string {
 export class OpenCodeV2Client {
   readonly baseUrl: string;
   readonly authorization: string;
+  private readonly serverStartedAt: number;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
   private readonly catalogWaitMs: number;
@@ -276,6 +281,7 @@ export class OpenCodeV2Client {
   constructor(options: OpenCodeV2ClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/$/, '');
     this.authorization = getOpenCodeV2Authorization(options.password);
+    this.serverStartedAt = options.serverStartedAt ?? 0;
     this.timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
     this.fetchImpl = options.fetch ?? fetch;
     this.catalogWaitMs = options.catalogWaitMs ?? defaultCatalogWaitMs;
@@ -412,8 +418,9 @@ export class OpenCodeV2Client {
    * @description The background jobs of the session and of its sub-agents, or of the whole server: those that run, and those that
    * ended and whose report has not arrived yet.
    */
-  listJobs(sessionId?: string): Promise<OpenCodeV2Job[]> {
-    return this.request<OpenCodeV2Job[]>('GET', '/api/experimental/job', { query: { sessionID: sessionId, descendants: sessionId === undefined ? undefined : true } });
+  async listJobs(sessionId?: string): Promise<OpenCodeV2Job[]> {
+    const jobs = await this.request<OpenCodeV2Job[]>('GET', '/api/experimental/job', { query: { sessionID: sessionId, descendants: sessionId === undefined ? undefined : true } });
+    return jobs.map((job) => (job.status === 'running' && job.time.started < this.serverStartedAt ? { ...job, status: 'lost' } : job));
   }
 
   /** @description End a background job; its session hears of it as of any other end. One that is over is no failure. */

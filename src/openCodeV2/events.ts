@@ -310,6 +310,7 @@ const jobStatuses: ReadonlySet<unknown> = new Set<OpenCodeV2Job['status']>(['run
 
 function checkIsJob(value: unknown): value is OpenCodeV2Job {
   return checkIsRecord(value) && typeof value.id === 'string' && typeof value.sessionID === 'string' && typeof value.kind === 'string' && jobStatuses.has(value.status)
+    && checkIsRecord(value.time) && typeof value.time.started === 'number'
     && (value.title === undefined || typeof value.title === 'string') && (value.command === undefined || typeof value.command === 'string');
 }
 

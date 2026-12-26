@@ -21,7 +21,7 @@ Built, on an instance with the activation file:
 - A command the agent left running in the background is treated as on Claude: Esc and `/esc` leave it running; `/quit`, `/new`, `/sleep`,
   `/fork` (the copy goes on, the original is left), another conversation from `/sessions` and a move to Claude end it, also one started
   while the turn is being stopped. The agent reads that it was cancelled if the conversation goes on.
-- A sub-agent that died with its server: the agent is told once, with the bot's usual lost-work note.
+- A sub-agent or a background command that died with its server: the agent is told once, with the bot's usual lost-work note.
 - The bot's stream drops in the middle of an answer or a thought: no word of it is lost or shown twice, its rest comes in one piece
   when it ends. The bot restarts or is killed there: the same, in the message that has the beginning; words
   Telegram was too slow to take before a stop come first after the start, in a message of their own. What follows streams as usual.
@@ -187,7 +187,7 @@ Built, on an instance with the activation file:
 - Another Claude account chosen for it («sign in» of the account): the next message runs there, and Claude reads the conversation so far. When
   that one cannot be connected, the account stays on the one before, and the topic hears why; signed out, it gets the button to sign it in.
 - Chosen while any topic of the account works: the answer says that the work ends on the account before, which pays until then. The change
-  comes when nothing of the account works, and the topic it was chosen in is told. The last choice counts.
+  comes when nothing of the account works, a background command included (at most 6 h), and the topic it was chosen in is told. The last choice counts.
 - That Claude account is removed: the question before it names the OpenCode accounts on it. The work on them stops and their topics are asked for a
   sign-in; one whose change to another Claude account was waiting goes on there at once. A new Claude account of the same name is not theirs until it is picked.
 - No model picked: Opus. A model is one of Claude Code's own names (`claude-agent/opus`, `/haiku`, …).
@@ -487,7 +487,7 @@ Built, on an instance with the activation file:
   tries it once more and says if it cannot be resumed.
 - **The server outlives the bot**, so nothing stops it at shutdown; the next bot adopts it. Only a definite answer (another version,
   OpenCode 1, no OpenCode API, a refused password), another pin or a missing password replaces it at once; other settings, once it says
-  that no session runs in it. A timeout, a refused connection or a 5xx is no answer: the start fails and is tried again, the process stays.
+  that no work runs in it (a session, a background command). A timeout, a refused connection or a 5xx is no answer: the start fails and is tried again, the process stays.
 
 ## Contracts (measured on 2.5.1, `src/__tests__/openCodeV2Harness/*Live.test.ts`)
 
@@ -542,7 +542,8 @@ Built, on an instance with the activation file:
   result into the parent's inbox, which starts another execution. The child is a session with `parentID`.
 - A background job (a command, a sub-agent): `GET /api/experimental/job?sessionID=` lists it, with `experimental.job.updated` at its
   start and end; `POST …/job/:id/cancel` ends it (204). Its end goes to its session as a report and starts a turn, an archived session's
-  too. A cancelled one stays listed until that report has arrived. A deleted session's jobs end without a report.
+  too. A cancelled one stays listed until that report has arrived. One that died with its server stays listed as running for good and
+  cannot be cancelled: the bot tells it by its start, ahead of the server's (`startedAt` of `server.json`). A deleted session's jobs end without a report.
 - `automations: false` in the config: the agent has no tools for them, and creating one over the API is refused.
 - A sub-agent's report is a `synthetic` inbox item, later a `synthetic` message, naming it in `metadata.childID`; an interrupted
   sub-agent reports too. A server that dies takes its sub-agents: their parent never hears of them.

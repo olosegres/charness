@@ -12,9 +12,9 @@ import type { OpenCodeV2Job } from './client';
 /** How long after a job ended the turn its report starts may still be to come (measured with sub-agents: under 60 ms). */
 const reportTurnGraceMs = 5_000;
 
-/** @description Whether the job is followed here: any but a sub-agent. */
-export function checkIsOpenCodeV2Command(job: Pick<OpenCodeV2Job, 'kind'>): boolean {
-  return job.kind !== 'subagent';
+/** @description Whether the job is followed here: any but a sub-agent, and none that died with its server. */
+export function checkIsOpenCodeV2Command(job: Pick<OpenCodeV2Job, 'kind' | 'status'>): boolean {
+  return job.kind !== 'subagent' && job.status !== 'lost';
 }
 
 export class OpenCodeV2BackgroundJobs {
@@ -32,11 +32,17 @@ export class OpenCodeV2BackgroundJobs {
     } else if (this.running.delete(job.id)) this.lastEndedAt = Date.now();
   }
 
-  /** @description After a gap in the events: `jobs` are those the server has; `changed` were spoken of meanwhile and are left. */
-  resync(jobs: readonly OpenCodeV2Job[], changed: ReadonlySet<string>): void {
+  /**
+   * @description After a gap in the events: `jobs` are those the server has; `changed` were spoken of meanwhile and are left. Returns
+   * those that died with their server: no report of them ever comes.
+   */
+  resync(jobs: readonly OpenCodeV2Job[], changed: ReadonlySet<string>): ClaudeBackgroundTask[] {
     const runningIds = new Set(jobs.filter((job) => job.status === 'running').map((job) => job.id));
+    const lostIds = new Set(jobs.filter((job) => job.status === 'lost').map((job) => job.id));
+    const lost = this.list().filter(({ taskId }) => lostIds.has(taskId));
     for (const jobId of [...this.running.keys()]) if (!runningIds.has(jobId) && !changed.has(jobId)) this.running.delete(jobId);
     for (const job of jobs) if (!changed.has(job.id)) this.note(job);
+    return lost;
   }
 
   noteTurnStarted(): void {

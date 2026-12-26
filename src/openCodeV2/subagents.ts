@@ -50,9 +50,15 @@ export class OpenCodeV2Subagents {
   /** @description It died with its server: its parent never hears of it. */
   lose(childId: string): void {
     if (!this.running.delete(childId)) return;
-    this.lost.push({ taskId: childId, description: this.titles.get(childId) ?? childId });
-    this.hasUnannouncedLoss = true;
+    this.addLost([{ taskId: childId, description: this.titles.get(childId) ?? childId }]);
     this.onChange();
+  }
+
+  /** @description Told together with the sub-agents: the background commands that died with the same server. */
+  addLost(tasks: readonly ClaudeBackgroundTask[]): void {
+    if (tasks.length === 0) return;
+    this.lost.push(...tasks);
+    this.hasUnannouncedLoss = true;
   }
 
   /** @description Whether there is a loss to tell the bot of; asked, it counts as told. */

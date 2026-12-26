@@ -92,13 +92,13 @@ describe('OpenCode 2 accounts on Claude accounts, on the real binary', { skip: b
   const getKept = (): FakeClaudeMessage[] => fakeClaude.readSentMessages().filter((message) => message.isKept);
   const getJoined = (message: FakeClaudeMessage) => message.texts.join('\n');
 
-  /** One prompt of the topic; what Claude Code was sent for it. */
-  async function ask(storeName: string, key: SessionKey, text: string): Promise<FakeClaudeMessage> {
+  /** One prompt of the topic; what Claude Code was sent for it. `isLeavingWork`: its turn leaves a command running. */
+  async function ask(storeName: string, key: SessionKey, text: string, isLeavingWork = false): Promise<FakeClaudeMessage> {
     const adapter = getAdapter(storeName);
     const from = getKept().length;
     adapter.sendInput(key, text);
     await waitUntil(() => getKept().slice(from).some((message) => getJoined(message).endsWith(text)), `Claude Code is asked «${text}» on ${storeName}`);
-    await waitUntil(() => !adapter.checkIsBusy(key) && !adapter.checkIsWorking(key), `the turn of «${text}» ends on ${storeName}`);
+    await waitUntil(() => !adapter.checkIsBusy(key) && (isLeavingWork ? adapter.getPendingWork(key) !== null : !adapter.checkIsWorking(key)), `the turn of «${text}» ends on ${storeName}`);
     const sent = getKept().slice(from);
     assert.equal(sent.length, 1, JSON.stringify(sent.map(getJoined)));
     return sent[0];
@@ -276,6 +276,33 @@ describe('OpenCode 2 accounts on Claude accounts, on the real binary', { skip: b
     assert.deepEqual(changes, [{ thread: pickKey.thread, change: { openCodeAccount: workAgent, claudeAccount: defaultClaudeProfileName, result: { kind: 'connected' } } }]);
     for (const key of [working, other]) assert.equal((await ask(workAgent, key, 'BUSY-5 after it')).configDir, mainFolder);
     assert.deepEqual(await changeAccount(workAgent, workAccount), { kind: 'connected' });
+  });
+
+  test('a background command is waited for too; one that dies with its server is told as lost, and leaves nothing that runs', async () => {
+    const key = createKey('24');
+    const adapter = getAdapter(workAgent);
+    await start(workAgent, key);
+    const outcome = path.join(project, 'outcome.txt');
+    await ask(workAgent, key, `COMMAND-1 CALL shell {"command":"sleep 5; echo done > ${outcome}","background":true}`, true);
+    assert.equal(adapter.checkIsBusy(key), false);
+    changes.length = 0;
+    assert.equal((await changeAccount(workAgent, defaultClaudeProfileName)).kind, 'waiting');
+    await waitUntil(() => changes.length > 0, 'the change is told once the command has ended');
+    assert.equal(fs.readFileSync(outcome, 'utf8').trim(), 'done');
+    assert.deepEqual(await changeAccount(workAgent, workAccount), { kind: 'connected' });
+
+    await ask(workAgent, key, 'COMMAND-2 CALL shell {"command":"sleep 60","background":true}', true);
+    let startedCount = 0;
+    adapter.on('started', () => {
+      startedCount += 1;
+    });
+    for (const pid of listProcessesWithEnvironmentEntry(`XDG_DATA_HOME=${getOpenCodeV2Store(getTestDataDir(), workAgent).data}`)) process.kill(pid, 'SIGKILL');
+    await waitUntil(() => startedCount > 0, 'the loss is announced');
+    assert.deepEqual([adapter.takeLostWork(key)?.backgroundTasks.length, adapter.checkIsWorking(key)], [1, false]);
+    assert.deepEqual(await changeAccount(workAgent, workAccount), { kind: 'connected' });
+    const stoppedAt = Date.now();
+    await adapter.stopSessionAndWait(key);
+    assert.ok(Date.now() - stoppedAt < 5_000, 'nothing is waited for that cannot end');
   });
 
   test('a change that fails leaves the account on the Claude account it was on: the next message runs there, and nobody is blamed', async () => {

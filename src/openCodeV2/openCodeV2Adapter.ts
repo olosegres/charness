@@ -451,6 +451,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       externalUrl: options.externalUrl,
       env: options.env,
       onCrash: () => this.handleServerCrash(),
+      checkHasRunningCommands: () => [...this.sessions.values()].some(({ jobs }) => jobs.count > 0),
     });
   }
 
@@ -3006,7 +3007,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
         return null;
       });
       if (!session.isActive) return null;
-      if (jobs) session.jobs.resync(jobs, changed);
+      if (jobs) session.subagents.addLost(session.jobs.resync(jobs, changed));
       this.showMissedMessages(session, messages);
       await this.resyncSubagents(client, session, children.map((child) => child.id), running, changed);
       const isRunning = session.sessionId in running;
