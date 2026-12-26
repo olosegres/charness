@@ -34,7 +34,9 @@ import { resolveDataDir } from '../state';
 import { sleep } from '../utils';
 import type { OpenCodeAuthMethod, ProviderSignInAttempt } from '../utils/openCodeAuthLogin';
 import { readOpenCodeLogins } from '../utils/openCodeStoreCredentials';
-import type { OpenCodeProfile } from '../utils/openCodeProfiles';
+import { redactOpenCodeCredentials } from '../utils/openCodeErrorText';
+import { parseOpenCodeModelLabel } from '../utils/fallbackChain';
+import { getOpenCodeAccountLabel, getOpenCodeStoreAccountName, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import { checkIsValidProviderId, normalizeProviderId, type OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 import type { ProviderConnectResult } from '../utils/providerConnectPlan';
 import type { ProviderDisconnectResult } from '../utils/providerDisconnectPlan';
@@ -88,6 +90,7 @@ import {
   type OpenCodeV2StoredText,
 } from './history';
 import { OpenCodeV2MidTurnWatch } from './midTurnWatch';
+import type { OpenCodeV2ConversationHome, OpenCodeV2Conversations } from './moveConversation';
 import { buildOpenCodeV2ModelRef, findOpenCodeV2Model, getOpenCodeV2EffortLevels, getOpenCodeV2ModelLabel, getOpenCodeV2ModelStamp } from './modelChoice';
 import { createOpenCodeV2Server, OpenCodeV2ServerRefusedError, type OpenCodeV2Connection, type OpenCodeV2Server } from './openCodeV2Server';
 import {
@@ -110,7 +113,7 @@ import { stopOpenCodeV2Conversations } from './stopRunning';
 import { OpenCodeV2Subagents, stopOpenCodeV2Subagents } from './subagents';
 import { OpenCodeV2TurnRenderer } from './turnRenderer';
 import { deleteOpenCodeV2Logins, listOpenCodeV2LoginIds, listOpenCodeV2SignInWays, readOpenCodeV2ProviderCatalog, saveOpenCodeV2ApiKey, startOpenCodeV2SignIn } from './signIn';
-import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from './storePaths';
+import { defaultOpenCodeV2StoreName, getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from './storePaths';
 import { OpenCodeV2TurnClearance, type OpenCodeV2TurnVerdict } from './turnGuard';
 import { listOpenCodeV2WithheldProviders } from './userConfig';
 
@@ -176,6 +179,8 @@ export interface OpenCodeV2AdapterOptions {
   env?: NodeJS.ProcessEnv;
   /** A named account: the adapter runs its conversations on a server of its own store. Absent: the default store. */
   profile?: OpenCodeProfile;
+  /** The conversations of all accounts of the instance. Absent (an operator's own server has one store): each stays where it is. */
+  conversations?: OpenCodeV2Conversations;
   /** The providers the default store must sign in to itself (`ACTIVE.json`). */
   signInFirst?: readonly string[];
   /** How long a prompt waits for the bot's tool server; a test seam. */
@@ -304,13 +309,18 @@ function getFailureMessage(error: OpenCodeV2StructuredError | null): string {
   return error?.message ?? '';
 }
 
-export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
+/** A path on the machine, which is nothing for a chat. */
+const filePathPattern = /(?<![\w/:])\/[\w.@~+-]+(?:\/[^\s'"),;]*)?/g;
+
+export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, OpenCodeV2ConversationHome {
   readonly name = openCodeAdapterName;
   readonly label = openCodeV2Label;
   readonly isStartTextTakenOnFreshStart = true;
   /** A compaction's summary reaches the topic as it is written. */
   readonly streamsCompactionSummary = true;
   readonly tellsStoppedCompaction = true;
+  readonly storeName: string;
+  private readonly conversations: OpenCodeV2Conversations | undefined;
   private readonly server: OpenCodeV2Server;
   private readonly profile: OpenCodeProfile | undefined;
   private readonly externalUrl: string | undefined;
@@ -373,6 +383,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   constructor(options: OpenCodeV2AdapterOptions = {}) {
     super();
     this.profile = options.profile;
+    this.storeName = options.profile?.id ?? defaultOpenCodeV2StoreName;
+    this.conversations = options.conversations;
     this.externalUrl = options.externalUrl;
     this.env = options.env ?? process.env;
     this.fallbackRenameGraceMs = options.fallbackRenameGraceMs ?? defaultFallbackRenameGraceMs;
@@ -579,20 +591,25 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   private async findSignedOutProvider(key: SessionKey, formerProviderId: string | null, directory: string): Promise<string | null> {
     const providerId = loadSavedModel(key)?.providerID ?? this.profile?.provider ?? formerProviderId;
     if (!providerId) return null;
+    const isSignedOut = await this.checkIsSignedOut(providerId, directory);
+    return isSignedOut ? providerId : null;
+  }
+
+  private async checkIsSignedOut(providerId: string, directory: string | undefined): Promise<boolean> {
     try {
       const logins = readOpenCodeLogins(this.profile?.dataHome ?? getOpenCodeV2StoreDataHome(resolveDataDir()));
-      if (this.externalUrl === undefined && logins.credentials?.[providerId] !== undefined) return null;
+      if (this.externalUrl === undefined && logins.credentials?.[providerId] !== undefined) return false;
       if (this.externalUrl !== undefined || logins.isUnknown) {
         const { client } = await this.connect();
         const stored = await client.request<Array<{ integrationID: string }>>('GET', '/api/credential');
-        if (stored.some((login) => login.integrationID === providerId)) return null;
+        if (stored.some((login) => login.integrationID === providerId)) return false;
       }
-      if (this.withheldProviders.includes(providerId)) return providerId;
+      if (this.withheldProviders.includes(providerId)) return true;
       const models = await this.listEnabledChatModels(directory);
-      return models.some((model) => model.providerID === providerId) ? null : providerId;
+      return !models.some((model) => model.providerID === providerId);
     } catch (error) {
       console.warn(`[OpenCode 2] whether ${providerId} is signed in could not be told, the prompt goes on:`, error instanceof Error ? error.message : error);
-      return null;
+      return false;
     }
   }
 
@@ -638,20 +655,21 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
   ): Promise<void> {
     const conversation = keyToString(key);
     await this.lifecycle.run(conversation, async () => {
+      if (options?.isBotRestart) await this.refuseConversationElsewhere(sessionId);
       await this.stopSessionInner(key);
       const { client } = await this.connect();
       this.startingCount += 1;
       let session: OpenCodeV2Session;
       let recovered: Promise<OpenCodeV2CompactionOutcome> | null = null;
-      try {
-        await this.openEventStream();
+      const register = async (): Promise<OpenCodeV2Session> => {
+        await this.bringConversation(key, sessionId, options?.isWithRecentContext === true);
         const info = await this.readSavedSession(client, sessionId);
         const saved = this.promptStore.load(key);
         this.promptStore.save(key, { ...saved, records: [...saved.records, ...listCarried()] });
         // Only now is the topic's former conversation left: one that cannot be come back to costs it nothing.
         await this.dropSavedInputs(key, sessionId);
         const { model, isModelOpen, expectedModel } = await this.chooseSignedInModel(key, workDir, info.model ?? null);
-        session = this.createSession(key, sessionId, workDir, model, {
+        const created = this.createSession(key, sessionId, workDir, model, {
           isModelOpen,
           toldModel: expectedModel,
           serverModelStamp: info.model ? getOpenCodeV2ModelStamp(info.model) : null,
@@ -660,13 +678,18 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
           shownPosition: getShownPositionAtRestart(this.shownAnswers, key, sessionId, options),
           isQuestionUnchecked: true,
         });
-        const { shownPosition } = session;
-        if (shownPosition?.partId) session.renderer.noteShownBeginning(shownPosition.messageId, Number(shownPosition.partId), shownPosition.length);
-        this.restoreSavedWork(session);
+        const { shownPosition } = created;
+        if (shownPosition?.partId) created.renderer.noteShownBeginning(shownPosition.messageId, Number(shownPosition.partId), shownPosition.length);
+        this.restoreSavedWork(created);
         this.detachOtherOwners(conversation, sessionId);
         // Only a person's pick: at a bot start two topics may still name one conversation, and which is come back to first says nothing.
         if (options?.isWithRecentContext) this.detachSleepingOwners(conversation, sessionId);
-        this.sessions.set(conversation, session);
+        this.sessions.set(conversation, created);
+        return created;
+      };
+      try {
+        await this.openEventStream();
+        session = await (this.conversations ? this.conversations.hold(sessionId, register) : register());
         void this.syncSessionFlags(session);
         // Taken up after what waits is restored: whether a compaction still in the inbox may be started depends on it.
         const savedCompaction = this.promptStore.loadCompaction(key);
@@ -703,6 +726,83 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     } : undefined));
     if (isPostingApart) this.queueCall(session, async () => postFound?.()).catch((error: unknown) => this.retryResync(session, error));
     await looked.catch((error: unknown) => this.retryResync(session, error));
+  }
+
+  /**
+   * A bot start moves nothing: a turn may still run where the conversation is, and two topics may name it. The topic sleeps until its
+   * next message, which brings the conversation.
+   */
+  private async refuseConversationElsewhere(sessionId: string): Promise<void> {
+    const place = await this.conversations?.locate(sessionId).catch((error: unknown) => {
+      throw new AgentBackendUnavailableError(this.label, error);
+    });
+    if (place && place.home.storeName !== this.storeName) {
+      throw new AgentBackendUnavailableError(this.label, new Error(`${sessionId} is in another account's store, the next message brings it`));
+    }
+  }
+
+  /** The conversation comes to this account's store. One that does not is not lost, which the topic is told: a plain error would start a fresh one. */
+  private async bringConversation(key: SessionKey, sessionId: string, isPicked: boolean): Promise<void> {
+    try {
+      await this.conversations?.bring(sessionId, this, key);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`[OpenCode 2] ${sessionId} of ${keyToString(key)} could not be brought to ${this.storeName}:`, message);
+      const reason = redactOpenCodeCredentials(error instanceof OpenCodeV2HttpError ? error.serverMessage : message).replace(filePathPattern, '…');
+      const name = this.profile ? getOpenCodeAccountLabel(this.profile.id) : getOpenCodeStoreAccountName(loadSavedModel(key)?.providerID ?? this.label);
+      const line = isPicked ? 'openCodeServer.pickNotMovedNotice' : 'openCodeServer.conversationNotMovedNotice';
+      throw new AgentBackendNoticeError(this.label, this.translate(key, () => t(line, { name, reason })), error);
+    }
+  }
+
+  // — What a move between accounts asks of the store's adapter (`moveConversation.ts`) —
+
+  async connectClient(): Promise<OpenCodeV2Client> {
+    const { client } = await this.connect();
+    return client;
+  }
+
+  async findRunningClient(): Promise<OpenCodeV2Client | null> {
+    return this.server.checkIsRunning() ? this.connectClient() : null;
+  }
+
+  runSessionCall<TResult>(sessionId: string, call: (client: OpenCodeV2Client) => Promise<TResult>): Promise<TResult> {
+    return this.sessionCalls.run(sessionId, async () => {
+      const client = await this.connectClient();
+      return call(client);
+    });
+  }
+
+  /**
+   * The conversation goes to another account, for `topic` to take it up there. A topic that has it awake here lets go of it; `topic`
+   * itself, when it still is one, keeps what waits.
+   */
+  letGoOfConversation(topic: SessionKey, sessionId: string): void {
+    const conversation = keyToString(topic);
+    for (const session of this.sessions.values()) if (session.sessionId === sessionId) this.formRequests.cancelOfTopic(session.key);
+    const own = this.sessions.get(conversation);
+    if (own?.sessionId === sessionId) {
+      own.inputs.takeDelivered();
+      own.inputs.parkWaiting();
+      own.compaction.release();
+      own.isActive = false;
+      own.renderer.dispose();
+      this.sessions.delete(conversation);
+      this.emit('stopped', topic);
+    }
+    this.detachOtherOwners(conversation, sessionId);
+    this.closeEventStreamWhenUnused();
+  }
+
+  /** The adapter of the account whose store has the conversation; this one for a conversation awake here, or one no store has. */
+  private async findHome(sessionId: string): Promise<OpenCodeV2ConversationHome> {
+    if (this.checkIsAwakeHere(sessionId)) return this;
+    const place = await this.conversations?.locate(sessionId);
+    return place?.home ?? this;
+  }
+
+  private checkIsAwakeHere(sessionId: string): boolean {
+    return [...this.sessions.values()].some((session) => session.sessionId === sessionId);
   }
 
   /** Only «not found» refuses a saved id (the bot then starts afresh): a server that cannot answer leaves the conversation. */
@@ -903,16 +1003,21 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
    */
   private async deleteFromInbox({ sessionId, messageId }: InboxItem): Promise<void> {
     this.promptStore.addLeftBehind(sessionId, messageId);
-    await this.sessionCalls.run(sessionId, async () => {
-      try {
-        const { client } = await this.connect();
-        await client.deleteInboxItem(sessionId, messageId);
-      } catch (error) {
-        console.warn(`[OpenCode 2] ${messageId} could not be taken off the server:`, error instanceof Error ? error.message : error);
-        if (!checkIsOpenCodeV2Refusal(error)) return;
-      }
-      this.promptStore.deleteLeftBehind(sessionId, messageId);
-    });
+    try {
+      let home: OpenCodeV2ConversationHome = this;
+      // Asked of another store's server, «not found» would pass for done, and the message would run later. Where there is nothing to
+      // look up the call goes out at once, ahead of whatever is asked of the conversation next.
+      if (this.conversations && !this.checkIsAwakeHere(sessionId)) home = await this.findHome(sessionId);
+      await home.runSessionCall(sessionId, async (client) => {
+        await client.deleteInboxItem(sessionId, messageId).catch((error: unknown) => {
+          if (!checkIsOpenCodeV2Refusal(error)) throw error;
+          console.warn(`[OpenCode 2] the server refused to give ${messageId} back:`, error.message);
+        });
+        this.promptStore.deleteLeftBehind(sessionId, messageId);
+      });
+    } catch (error) {
+      console.warn(`[OpenCode 2] ${messageId} could not be taken off the server:`, error instanceof Error ? error.message : error);
+    }
   }
 
   /**
@@ -2761,19 +2866,24 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     const { client } = await this.connect();
     try {
       const sessions = await client.listSessions({ directory: workDir, limit: sessionPageSize }, maxListedSessions);
-      return sessions
-        .filter((session) => !session.parentID)
-        .map((session) => ({ id: session.id, title: session.title || session.id, createdAt: new Date(session.time.created), updatedAt: new Date(session.time.updated) }));
+      const listed: OpenCodeV2SessionInfo[] = [];
+      for (const session of sessions.filter((entry) => !entry.parentID)) {
+        // A moved conversation leaves its copy behind; only where a move broke off is the archived one the conversation itself.
+        const home = session.time.archived === undefined ? this : await this.findHome(session.id);
+        if (home.storeName === this.storeName) listed.push(session);
+      }
+      return listed.map((session) => ({ id: session.id, title: session.title || session.id, createdAt: new Date(session.time.created), updatedAt: new Date(session.time.updated) }));
     } catch (error) {
       console.error('[OpenCode 2] the sessions could not be listed:', error instanceof Error ? error.message : error);
       return [];
     }
   }
 
-  /** The newest messages of a session, newest first; `null` when they cannot be read. */
+  /** The newest messages of a session, asleep on whichever account, newest first; `null` when they cannot be read. */
   private async readNewestMessages(sessionId: string, type?: string): Promise<OpenCodeV2Message[] | null> {
     try {
-      const { client } = await this.connect();
+      const home = await this.findHome(sessionId);
+      const client = await home.connectClient();
       return await client.listMessages(sessionId, { limit: historyPageSize, type }, historyPageSize);
     } catch (error) {
       console.warn(`[OpenCode 2] the messages of ${sessionId} could not be read:`, error instanceof Error ? error.message : error);
@@ -3005,11 +3115,38 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter {
     return saved ? `${saved.providerID}/${saved.modelID}` : null;
   }
 
+  /**
+   * A model of a provider nobody is signed in to is not listed, so it is taken as named: the topic's next message asks for the
+   * sign-in, and the choice is looked at again after it. `null`: the name is no such model's.
+   */
+  private async findModelBehindSignIn(key: SessionKey, label: string): Promise<{ providerId: string; modelId: string } | null> {
+    const named = parseOpenCodeModelLabel(label.trim());
+    if (!named) return null;
+    const isSignedOut = await this.checkIsSignedOut(named.providerId, this.getTopicFolder(key));
+    if (!isSignedOut || named.providerId === this.profile?.provider) return isSignedOut ? named : null;
+    const { providers } = await this.getProviderCatalog();
+    return providers.some((provider) => provider.id === named.providerId) ? named : null;
+  }
+
   setModel(key: SessionKey, modelId: string): Promise<string | null> {
     return this.picks.run(keyToString(key), async () => {
       const models = await this.listEnabledChatModels(this.getTopicFolder(key), modelId);
       const found = findOpenCodeV2Model(modelId, models);
-      if (!found) return getModelNotFoundNotice(modelId);
+      if (!found) {
+        const unlisted = await this.findModelBehindSignIn(key, modelId);
+        if (!unlisted) return getModelNotFoundNotice(modelId);
+        const { providerId, modelId: id } = unlisted;
+        saveModelPref(key, `${providerId}/${id}`);
+        this.promptStore.saveToldMissingModel(key, null);
+        const awake = this.sessions.get(keyToString(key));
+        if (awake) {
+          awake.model = { providerID: providerId, id };
+          awake.isModelOpen = true;
+          awake.toldModel = null;
+        }
+        console.log(`[OpenCode 2] the model of ${keyToString(key)} is ${providerId}/${id}, unchecked: ${providerId} is not signed in`);
+        return null;
+      }
       const label = getOpenCodeV2ModelLabel(found);
       saveModelPref(key, label);
       this.promptStore.saveToldMissingModel(key, null);

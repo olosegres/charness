@@ -577,7 +577,7 @@ import { clearModelPref, loadRecordedModel, registerInheritedOpenCodeModelReader
 import { checkIsSameOpenCodeChoice, createOpenCodeForAllTopics, type OpenCodeWaitingMove } from './openCodeForAllTopics';
 import { formatOpenCodeChoiceName } from './utils/openCodeChoiceName';
 import type { OpenCodeChoice } from './topicChoices';
-import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsOpenCodeStoreLoginBeingAdded, createOpenCodeWorkerAccounts, getOpenCodeAccountKey, getOpenCodeDefaultDataHome, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, openCodeStoreAccountId, setOpenCodeAccountLabelReader, type OpenCodeAccount, type OpenCodeProfile } from './utils/openCodeProfiles';
+import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsOpenCodeStoreLoginBeingAdded, createOpenCodeWorkerAccounts, getOpenCodeAccountKey, getOpenCodeDefaultDataHome, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, openCodeStoreAccountId, setOpenCodeAccountLabelReader, setOpenCodeStoreLabelsReader, type OpenCodeAccount, type OpenCodeProfile } from './utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
 import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
@@ -21680,6 +21680,7 @@ export async function startBot(): Promise<void> {
   registerOpenCodeProfileReader((key) => getOpenCodeProfile(resolveDataDir(), openCodeForAllTopics.getAccountId(key)));
   registerInheritedOpenCodeModelReader((key) => openCodeForAllTopics.getInheritedModel(key));
   setOpenCodeAccountLabelReader((id) => getOpenCodeProfile(resolveDataDir(), id)?.label);
+  setOpenCodeStoreLabelsReader(() => state.getOpenCodeDefaultLabels());
   // The «Bot skills» switch (`/bot_skills`): every agent start, the OpenCode server's start and the bot MCP's instructions read it.
   setBotSkillsReader(botSkillsReader);
   // A Claude launch of a conversation the bot compacts on idle holds back the CLI's own early compaction (`/compact_on_idle`).

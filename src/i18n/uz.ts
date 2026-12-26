@@ -1229,6 +1229,8 @@ export const uzDict: Record<string, string> = {
   'openCodeServer.wrongVersionNotice': 'OpenCode serveri {version} versiyasida emas (topildi: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'OpenCode API emas',
   'openCodeServer.formNotShownNotice': '{server} bot bu yerda koʻrsata olmaydigan maʼlumot soʻradi, shuning uchun soʻrovi bekor qilindi.',
+  'openCodeServer.conversationNotMovedNotice': '⚠️ Suhbatni «{name}» hisobiga ko‘chirib bo‘lmadi ({reason}). U yo‘qolmagan: keyingi xabaringiz yana urinib ko‘radi.',
+  'openCodeServer.pickNotMovedNotice': '⚠️ Suhbatni «{name}» hisobiga ko‘chirib bo‘lmadi ({reason}). U yo‘qolmagan: uni /sessions ichida qayta tanlang.',
   'toolRequest.header': '{server} soʻraydi: {title}',
   'toolRequest.linkHeader': '{server} buni brauzerda tugatishingizni soʻraydi:',
   'toolRequest.linkHost': 'Sayt: {host}',

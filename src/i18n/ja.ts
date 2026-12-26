@@ -1223,6 +1223,8 @@ export const jaDict: Record<string, string> = {
   'openCodeServer.wrongVersionNotice': 'OpenCode サーバーのバージョンが {version} ではありません（検出: {found}）。/doctor',
   'openCodeServer.notOpenCodeApiFinding': 'OpenCode API ではないもの',
   'openCodeServer.formNotShownNotice': '{server} がここでは表示できない入力を求めたため、そのリクエストはキャンセルされました。',
+  'openCodeServer.conversationNotMovedNotice': '⚠️ 会話を «{name}» に移動できませんでした（{reason}）。会話は失われていません。次のメッセージでもう一度試します。',
+  'openCodeServer.pickNotMovedNotice': '⚠️ 会話を «{name}» に移動できませんでした（{reason}）。会話は失われていません。/sessions でもう一度選んでください。',
   'toolRequest.header': '{server} からの質問: {title}',
   'toolRequest.linkHeader': '{server} がブラウザでこの操作を完了するよう求めています:',
   'toolRequest.linkHost': 'サイト: {host}',

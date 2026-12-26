@@ -213,6 +213,18 @@ function readOpenCodeProfileAt(id: string, dataHome: string): OpenCodeProfile | 
   }
 }
 
+let storeLabelsReader: () => Readonly<Record<string, string>> = () => ({});
+
+/** @description Register where {@link getOpenCodeStoreAccountName} reads the store logins' names from (the bot, once, at start-up). */
+export function setOpenCodeStoreLabelsReader(reader: () => Readonly<Record<string, string>>): void {
+  storeLabelsReader = reader;
+}
+
+/** @description {@link getOpenCodeStoreAccountLabel} for a module that has no `state.json` at hand. */
+export function getOpenCodeStoreAccountName(provider: string): string {
+  return getOpenCodeStoreAccountLabel(storeLabelsReader(), provider);
+}
+
 let accountLabelReader: (id: string) => string | undefined = () => undefined;
 
 /** @description Register where {@link getOpenCodeAccountLabel} reads a named login's name from (the bot, once, at start-up). Until then a login shows its id. */

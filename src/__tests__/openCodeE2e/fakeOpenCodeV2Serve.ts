@@ -16,15 +16,15 @@ function getBasicAuthorization(password: string): string {
   return `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`;
 }
 
-function serve(port: number, upstream: URL, password: string, upstreamPassword: string): void {
+/** @param store the data home of the store this server runs on: the fake keeps what each has apart. */
+export function startFakeStoreServer(port: number, upstream: URL, password: string, upstreamPassword: string, store: string): http.Server {
   const server = http.createServer((request, response) => {
     if (request.headers.authorization !== getBasicAuthorization(password)) {
       response.writeHead(401);
       response.end();
       return;
     }
-    // Which store this server runs on: the fake keeps the logins of each apart.
-    const headers = { ...request.headers, host: upstream.host, authorization: getBasicAuthorization(upstreamPassword), [fakeStoreHeaderName]: process.env.XDG_DATA_HOME ?? '' };
+    const headers = { ...request.headers, host: upstream.host, authorization: getBasicAuthorization(upstreamPassword), [fakeStoreHeaderName]: store };
     const forwarded = http.request({ host: upstream.hostname, port: upstream.port, method: request.method, path: request.url, headers, agent: false }, (answer) => {
       response.writeHead(answer.statusCode ?? 502, answer.headers);
       response.flushHeaders();
@@ -35,11 +35,11 @@ function serve(port: number, upstream: URL, password: string, upstreamPassword: 
     response.on('close', () => forwarded.destroy());
     request.pipe(forwarded);
   });
-  server.listen(port, '127.0.0.1');
+  return server.listen(port, '127.0.0.1');
 }
 
 const portArgument = process.argv[process.argv.indexOf('--port') + 1];
 const upstreamUrl = process.env[fakeServeUpstreamEnvName];
 if (process.argv.includes('serve') && upstreamUrl) {
-  serve(Number(portArgument), new URL(upstreamUrl), process.env.OPENCODE_PASSWORD ?? '', process.env[fakeServeUpstreamPasswordEnvName] ?? '');
+  startFakeStoreServer(Number(portArgument), new URL(upstreamUrl), process.env.OPENCODE_PASSWORD ?? '', process.env[fakeServeUpstreamPasswordEnvName] ?? '', process.env.XDG_DATA_HOME ?? '');
 }

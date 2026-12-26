@@ -11,10 +11,14 @@ import { ClaudeJsonStreamAdapter } from './claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, openCodeAdapterName, checkIsClaudeBackend } from './adapterNames';
 import type { ClaudeModelReader, SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
 import type { ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
-import { removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
+import { getOpenCodeProfile, readOpenCodeProfiles, removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import type { SkillGivenTwice } from '../utils/skillsGivenTwice';
+import { OpenCodeV2Conversations } from '../openCodeV2/moveConversation';
 import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
+import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { getOpenCodeV2Activation } from '../openCodeV2/selectOpenCodeVersion';
+import { defaultOpenCodeV2StoreName } from '../openCodeV2/storePaths';
+import { resolveDataDir } from '../state';
 
 // The predicate lives with the names (a reader of a name should not load a backend); callers keep importing it here.
 export { checkIsClaudeBackend };
@@ -25,7 +29,31 @@ type AdapterFactory = () => AgentAdapter;
 function createOpenCodeBackend(profile?: OpenCodeProfile): AgentAdapter {
   const activation = getOpenCodeV2Activation();
   if (!activation) return new OpenCodeAdapter(profile);
-  return new OpenCodeV2Adapter({ externalUrl: activation.externalUrl, signInFirst: activation.signInFirst, profile });
+  // An operator's own server has one store: nothing can be anywhere else.
+  const conversations = activation.externalUrl === undefined ? getOpenCodeV2Conversations() : undefined;
+  return new OpenCodeV2Adapter({ externalUrl: activation.externalUrl, signInFirst: activation.signInFirst, profile, conversations });
+}
+
+let openCodeV2Conversations: OpenCodeV2Conversations | null = null;
+
+/** The one place that knows the conversations of every OpenCode 2 account of this instance. */
+function getOpenCodeV2Conversations(): OpenCodeV2Conversations {
+  const dataDirectory = resolveDataDir();
+  openCodeV2Conversations ??= new OpenCodeV2Conversations({
+    dataDirectory,
+    listStores: () => {
+      const { profiles, isComplete } = readOpenCodeProfiles(dataDirectory);
+      return { storeNames: [defaultOpenCodeV2StoreName, ...profiles.map((profile) => profile.id)], isComplete };
+    },
+    getHome: (storeName) => {
+      const profile = storeName === defaultOpenCodeV2StoreName ? undefined : getOpenCodeProfile(dataDirectory, storeName);
+      const adapter = profile || storeName === defaultOpenCodeV2StoreName ? getOpenCodeProfileAdapter(profile) : null;
+      if (!(adapter instanceof OpenCodeV2Adapter)) throw new Error('the account of the conversation is gone');
+      return adapter;
+    },
+    promptStore: new OpenCodeV2PromptStore(dataDirectory),
+  });
+  return openCodeV2Conversations;
 }
 
 const adapterFactories: Record<string, AdapterFactory> = {

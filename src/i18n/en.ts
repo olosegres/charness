@@ -1271,6 +1271,8 @@ export const enDict: Record<string, string> = {
   'openCodeServer.wrongVersionNotice': 'OpenCode server is not version {version} (found: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'not an OpenCode API',
   'openCodeServer.formNotShownNotice': '{server} asked for input the bot cannot show here, so its request was cancelled.',
+  'openCodeServer.conversationNotMovedNotice': '⚠️ The conversation could not be moved to «{name}» ({reason}). It is not lost: your next message will try again.',
+  'openCodeServer.pickNotMovedNotice': '⚠️ The conversation could not be moved to «{name}» ({reason}). It is not lost: pick it again in /sessions.',
   'toolRequest.header': '{server} asks: {title}',
   'toolRequest.linkHeader': '{server} asks you to finish this in a browser:',
   'toolRequest.linkHost': 'Site: {host}',

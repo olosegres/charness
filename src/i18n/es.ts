@@ -1229,6 +1229,8 @@ export const esDict: Record<string, string> = {
   'openCodeServer.wrongVersionNotice': 'El servidor OpenCode no es la versión {version} (encontrado: {found}). /doctor',
   'openCodeServer.notOpenCodeApiFinding': 'no es una API de OpenCode',
   'openCodeServer.formNotShownNotice': '{server} pidió datos que el bot no puede mostrar aquí, así que su solicitud se canceló.',
+  'openCodeServer.conversationNotMovedNotice': '⚠️ No se pudo mover la conversación a «{name}» ({reason}). No se ha perdido: tu próximo mensaje lo intentará de nuevo.',
+  'openCodeServer.pickNotMovedNotice': '⚠️ No se pudo mover la conversación a «{name}» ({reason}). No se ha perdido: elígela otra vez en /sessions.',
   'toolRequest.header': '{server} pregunta: {title}',
   'toolRequest.linkHeader': '{server} te pide que termines esto en un navegador:',
   'toolRequest.linkHost': 'Sitio: {host}',
