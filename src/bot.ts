@@ -95,11 +95,11 @@ import {
   getActiveChatRateSummaries,
   formatRateSummaryLine,
   enterShutdownDrain,
+  checkIsShutdownDrain,
   drainPendingSends,
   shutdownDrainMaxMs,
   configureGlobalSendInterval,
   configureSendOperationDeadline,
-  checkIsOutputStartOver,
   checkIsSendNotStartedError,
   checkIsSendOutcomeUnknownError,
   type SendOutcomeUnknownError,
@@ -314,7 +314,7 @@ import { buildFoldedMessage } from './connectors/telegram/foldedMessage';
 import { unpinMessagesReportingRetryable } from './connectors/telegram/unpinMessages';
 import { addPendingOutput, checkHasPendingOutput, getNewestPendingSeq, getOutputFlushPlan } from './connectors/telegram/outputFlushPlan';
 import { countLandedText, createShownAnswers, type LandedText } from './utils/shownAnswers';
-import { loadShownAnswer, saveShownAnswer, type BotVersions } from './utils/shownAnswerMarks';
+import { listShownAnswerTopics, loadShownAnswer, saveShownAnswer, type BotVersions } from './utils/shownAnswerMarks';
 import { checkIsReplyLost, getCallerEditResult, getMessageChunkOutcome, sendOutputChunks, type ThreadEditOutcome, type ThreadSendOutcome } from './connectors/telegram/sendOutcome';
 import { checkIsTelegramFailureRetryable, getFailedSendOutcome, getSendFailureReason } from './connectors/telegram/telegramFailureRetry';
 import { callTelegramAtBoot, type BootTelegramCallDeps } from './connectors/telegram/bootTelegramCall';
@@ -2224,25 +2224,16 @@ const shownAnswers = createShownAnswers<SessionKey>({
   load: (key) => loadShownAnswer(key, shownAnswerVersions),
   save: (key, saved) => saveShownAnswer(key, saved, { ...shownAnswerVersions, lastRun: state.getLastRunVersion()?.version }),
   getHeldText: (key) => answeredPhraseFilter.getHeldText(key),
-  // What `reattachExistingSessions` opens again and reads on in.
-  getConversationId: (key) => {
-    const agent = state.getAgent(key);
-    return agent?.name === openCodeAdapterName ? agent.opencodeSessionId ?? null : null;
-  },
 });
 
-/**
- * @description The last thing a bot that goes away does with the answers: what it could not send is saved as each topic stands now, and
- * the log says once per topic that something of it is still to come. Never throws: the lock is released behind it.
- */
-function leaveAnswersToNextBot(): void {
+/** @description The log of a bot that goes away says once per topic that some of an answer is still to come. Never throws: the lock is released behind it. */
+function logAnswersLeftToNextBot(): void {
   try {
     for (const { key, length } of shownAnswers.noteGone()) {
-      const isTold = checkIsAnswerToldByNextBot(key);
-      console.warn(`[shutdown] ${keyToString(key)}: ${length} chars of an answer were not sent and are ${isTold ? 'left to the next bot' : 'dropped: the topic has no agent any more'}`);
+      console.warn(`[shutdown] ${keyToString(key)}: ${length} chars of an answer were not sent and are left to the next bot`);
     }
   } catch (error) {
-    console.error('[shutdown] what the topics still waited for could not be saved:', error instanceof Error ? error.message : error);
+    console.error('[shutdown] what the topics still wait for could not be listed:', error instanceof Error ? error.message : error);
   }
 }
 
@@ -2294,13 +2285,10 @@ function tellUnsentTexts(key: SessionKey): void {
 }
 
 /**
- * @description Whether the next bot tells the topic the answer text that is to be sent now when this one does not ({@link tellUnsentTexts}, or
- * the adapter from the conversation's history; the ledger saves what that history does not hold): not after the conversation was released
- * or the topic left its folder.
+ * Topics (by serialised key) whose OpenCode conversation the boot could not open: its server did not answer, its folder was gone. The first
+ * resume that opens it is the restart's then, and tells what the agent wrote meanwhile.
  */
-function checkIsAnswerToldByNextBot(key: SessionKey): boolean {
-  return shownAnswers.checkIsKept(key) && state.getBinding(key) !== undefined && state.getAgent(key)?.name !== undefined;
-}
+const openCodeTopicsToReopen = new Set<string>();
 
 /** @description The agent's text is not going to the topic, and not after a restart either. */
 function noteAgentTextPassedOver(key: SessionKey, meta: OutboundHints | undefined): void {
@@ -5144,8 +5132,8 @@ interface ReplyToThreadOptions {
    * {@link replyToThreadDetailed} then says so (`isReplyLost`).
    */
   replyToMessageId?: number;
-  /** For a text of an agent's answer: see `EnqueueSendOptions.checkIsToldByNextBot`. Not begun late in a stop, it is `isCancelled`. */
-  checkIsToldByNextBot?: () => boolean;
+  /** For a text of an agent's answer: see `EnqueueSendOptions.answerLength`. One a stop leaves to the next bot is `isCancelled`. */
+  answerLength?: number;
 }
 
 async function replyToThread(
@@ -5176,7 +5164,7 @@ async function replyToThreadDetailed(
         sentText,
         sendExtra as Parameters<typeof bot.telegram.sendMessage>[2],
       );
-    return options.unpaced ? sendUnpaced(key, send, options.signal) : enqueueSend(key, send, options.signal, { checkIsToldByNextBot: options.checkIsToldByNextBot });
+    return options.unpaced ? sendUnpaced(key, send, options.signal) : enqueueSend(key, send, options.signal, { answerLength: options.answerLength });
   };
 
   // A sent message is tracked for `/clear_messages`, and a `/bind` picker is remembered to be closed by the next bind or leave.
@@ -5298,7 +5286,7 @@ async function editThreadMessageWithOutcome(
   text: string,
   extra: SendExtra = {},
   plainFallbackText: string = text,
-  { signal, checkIsToldByNextBot }: Pick<ReplyToThreadOptions, 'signal' | 'checkIsToldByNextBot'> = {},
+  { signal, answerLength }: Pick<ReplyToThreadOptions, 'signal' | 'answerLength'> = {},
 ): Promise<ThreadEditOutcome> {
   if (!checkIsTelegramPrimitiveKey(key, 'editThreadMessage')) return 'failed';
   const editOnce = (editText: string, editExtra: Record<string, unknown>) =>
@@ -5308,7 +5296,7 @@ async function editThreadMessageWithOutcome(
         editExtra as Parameters<typeof bot.telegram.editMessageText>[4],
       ),
       signal,
-      { checkIsToldByNextBot },
+      { answerLength },
     );
 
   try {
@@ -5673,13 +5661,13 @@ function flushGroupOutput(key: SessionKey, q: OutputQueueState): void {
 function getGroupOutputDrainDeps(key: SessionKey, q: OutputQueueState): GroupOutputDrainDeps {
   return {
     sendSegment: async (segment) => {
-      // Its turn comes too late in a stop to begin.
-      if (checkIsOutputStartOver() && checkIsAnswerToldByNextBot(key)) shownAnswers.noteDropped(key, segment.output, false);
       // Left to the next bot: settled as far as this one goes, so nothing is dropped, put back or tried again.
       if (shownAnswers.checkIsCutOff(key)) return { unsentRemainder: null };
       return sendOutputImmediate(key, segment.output, segment.isContinuation, segment.startsNewMessage);
     },
     onStalled: () => {
+      // Written while the bot goes away: it stays at the head, and the next one tells it.
+      if (checkIsShutdownDrain()) return;
       console.warn(`[send] ${keyToString(key)} output remainder failed for now (a 429 or the network) and was put back at the head for a retry`);
       armOutputRetry(key, q);
     },
@@ -5689,7 +5677,7 @@ function getGroupOutputDrainDeps(key: SessionKey, q: OutputQueueState): GroupOut
       const isLeftToNextBot = shownAnswers.checkIsCutOff(key);
       const remainderSize = `${unsentRemainder.length} chars`;
       if (reason === 'refused') console.warn(`[send] ${keyToString(key)} output remainder (${remainderSize}) was refused by Telegram for good and was dropped`);
-      // One left to the next bot is in the line of `leaveAnswersToNextBot`, with all that waits behind it.
+      // One left to the next bot is in the line of `logAnswersLeftToNextBot`, with all that waits behind it.
       else if (!isLeftToNextBot) console.warn(`[send] ${keyToString(key)} output remainder (${remainderSize}) could not be sent before a stop and was dropped`);
       // Text that took the new-message mark and is dropped leaves the mark with the thread again.
       if (segment.startsNewMessage && !isLeftToNextBot) markNeedsNewMessage(key);
@@ -5766,7 +5754,6 @@ async function sendOutputImmediate(
   // onOutput entry for BOTH transports), so it's not repeated here.
   await deleteStatusMessage(key);
 
-  const checkIsToldByNextBot = (): boolean => checkIsAnswerToldByNextBot(key);
   const msgState = getThreadMessageState(key);
   const { newText, chunks: planChunks, shouldEditFirstChunk } = getOutputFlushPlan({
     output,
@@ -5790,8 +5777,8 @@ async function sendOutputImmediate(
   // twice. A chunk that FAILED stops the run; the rest is the remainder the backlog puts back, or drops when Telegram refused it
   // for good. The cursor is the thread's own message state.
   const result = await sendOutputChunks(chunks, shouldEditFirstChunk, msgState, {
-    editLastMessage: (messageId, chunk) => editThreadMessageWithOutcome(key, messageId, renderAgentHtml(chunk), { parse_mode: 'HTML' }, chunk, { checkIsToldByNextBot }),
-    sendChunk: (chunk) => replyChunkDetailed(key, renderAgentHtml(chunk), chunk, { checkIsToldByNextBot }),
+    editLastMessage: (messageId, chunk) => editThreadMessageWithOutcome(key, messageId, renderAgentHtml(chunk), { parse_mode: 'HTML' }, chunk, { answerLength: chunk.length - (msgState.lastMessageText?.length ?? 0) }),
+    sendChunk: (chunk) => replyChunkDetailed(key, renderAgentHtml(chunk), chunk, { answerLength: chunk.length }),
     onLanded: (landed) => noteAgentTextLanded(key, landed),
     newText,
   });
@@ -5835,16 +5822,16 @@ async function replyChunkDetailed(
     isRetriedByCaller = false,
     signal,
     replyToMessageId,
-    checkIsToldByNextBot,
-  }: { replyMarkup?: InlineKeyboardMarkup; isRetriedByCaller?: boolean } & Pick<ReplyToThreadOptions, 'signal' | 'replyToMessageId' | 'checkIsToldByNextBot'> = {},
+    answerLength,
+  }: { replyMarkup?: InlineKeyboardMarkup; isRetriedByCaller?: boolean } & Pick<ReplyToThreadOptions, 'signal' | 'replyToMessageId' | 'answerLength'> = {},
 ): Promise<ThreadSendOutcome> {
   if (!checkIsTelegramPrimitiveKey(key, 'replyChunkWithFallback')) return { kind: 'failed', isRetryable: false };
   const markupExtra = replyMarkup ? { reply_markup: replyMarkup } : {};
   // Telegram refusing the markup is answered INSIDE replyToThread, with the plain twin — without it the retry would show the tags.
-  const outcome = await replyToThreadDetailed(key, renderedHtml, { parse_mode: 'HTML', ...markupExtra }, { plainFallbackText: plainFallback, signal, replyToMessageId, checkIsToldByNextBot });
+  const outcome = await replyToThreadDetailed(key, renderedHtml, { parse_mode: 'HTML', ...markupExtra }, { plainFallbackText: plainFallback, signal, replyToMessageId, answerLength });
   if (outcome.kind !== 'failed') return outcome;
   if (outcome.isCancelled || (isRetriedByCaller && outcome.isRetryable)) return outcome;
-  const plainOutcome = await replyToThreadDetailed(key, plainFallback, markupExtra, { signal, checkIsToldByNextBot });
+  const plainOutcome = await replyToThreadDetailed(key, plainFallback, markupExtra, { signal, answerLength });
   return replyToMessageId !== undefined && plainOutcome.kind === 'sent' ? { ...plainOutcome, isReplyLost: true } : plainOutcome;
 }
 
@@ -5885,14 +5872,13 @@ const callSendMessageDraft = bot.telegram.callApi.bind(
  * (opening its draft clears it).
  */
 async function sendAgentChunks(key: SessionKey, chunks: string[]): Promise<void> {
-  const checkIsToldByNextBot = (): boolean => checkIsAnswerToldByNextBot(key);
   const msgState = getThreadMessageState(key);
   // S2b: collapse a ≥3-message backlog into the fewest \n\n-joined messages so a
   // burst (DM finalize / overflow-spill) lands in one send, not a trickle.
   const toSend = glueBacklogFrames(chunks, MAX_MESSAGE_LEN, (chunk) => renderAgentHtml(chunk).length);
   for (const chunk of toSend) {
     if (shownAnswers.checkIsCutOff(key)) return;
-    const outcome = await replyChunkDetailed(key, renderAgentHtml(chunk), chunk, { checkIsToldByNextBot });
+    const outcome = await replyChunkDetailed(key, renderAgentHtml(chunk), chunk, { answerLength: chunk.length });
     if (outcome.kind === 'failed') {
       // Not begun, late in a stop, and nothing behind it will be: all of it stays with `shownAnswers` for the next bot. It is not noted as
       // dropped: the message ahead of it may be landing just now, and is still to count as shown.
@@ -6026,7 +6012,7 @@ const shutdownOutputFlushMaxMs = shutdownDrainMaxMs + 1000;
  *      immediate release (at 1 send/2s a 5-message backlog alone outlives any
  *      sane shutdown window; every drained send keeps `withRateLimitRetry`).
  *
- * What does not BEGIN to go out within `shutdownOutputStartMaxMs` is not begun at all and is told by the next bot; the rest of the time waits
+ * What does not BEGIN to go out within `shutdownOutputStartMaxMs`, or is over a topic's `shutdownAnswerBurstMaxLength`, is not begun at all and is told by the next bot; the rest of the time waits
  * for the messages on their way. A bot that ends before it knows whether a message arrived makes the next one show it twice (TGC-148).
  *
  * `enterShutdownDrain()` is flipped BEFORE the finalizes: their awaits resolve
@@ -6680,6 +6666,7 @@ function getPerTurnRefusal(key: SessionKey): { version: string } | null {
 async function persistSessionStart(key: SessionKey, adapter: AgentAdapter): Promise<void> {
   await persistAdapterSessionIds(key, adapter, state);
   noteConversationChanged(key);
+  openCodeTopicsToReopen.delete(keyToString(key));
   if (checkIsTelegramKey(key)) updatePinnedStatus(key).catch(() => {});
   // The session id is new or changed: the hook's and the plugin's flags for it (`/compact_self_review`) are due.
   syncThreadCompactSelfReviewFlags(key);
@@ -7122,7 +7109,7 @@ async function resumeSleepingSession(
     if (adapter.name === openCodeAdapterName) await openCodeForAllTopics.adoptInherited(key);
     // A conversation the bot saw take a turn whose transcript is now missing is lost, not new: the resume fails.
     const isConversationRecorded = checkIsConversationRecorded(state.getAgent(key)?.seenWatermark, sessionId);
-    await adapter.resumeSession(key, workDirDecision.workDir, sessionId, { ...resumeOptions, isConversationRecorded });
+    await adapter.resumeSession(key, workDirDecision.workDir, sessionId, { ...resumeOptions, isConversationRecorded, isBotRestart: openCodeTopicsToReopen.has(kStr) });
     await persistSessionStart(key, adapter);
     // A resume that did not come up takes nothing: the window stays for the caller's fresh start, or its discard.
     if (!adapter.checkIsActive(key)) return refusedResume;
@@ -19299,7 +19286,6 @@ async function reattachExistingSessions(
     try {
       setThreadAdapter(key, agent.name);
       rehydrated += 1;
-      if (checkIsTelegramKey(key)) tellUnsentTexts(key);
     } catch (e) {
       // Unknown adapter in state (renamed / removed). Log and move on.
       console.warn(
@@ -19309,6 +19295,14 @@ async function reattachExistingSessions(
     }
   }
   console.log(`[reattach] rehydrated adapter choice for ${rehydrated} threads`);
+  // Ahead of what the agents say from here on; also to a topic that has left its folder, or whose conversation cannot be opened below.
+  for (const { key } of getServedConversations(listShownAnswerTopics().map((key) => ({ key })), ENV.servedPlatforms)) {
+    try {
+      tellUnsentTexts(key);
+    } catch (e) {
+      console.error(`[reattach] what ${keyToString(key)} still waited for could not be sent:`, e instanceof Error ? e.message : e);
+    }
+  }
 
   // 1. Claude — tmux sessions. Always resolve the claude adapter directly,
   //    not via `getThreadAdapter(generalKey)`: General may be unbound or
@@ -19442,6 +19436,7 @@ async function reattachExistingSessions(
   }
   for (const { key, sessionId, opencodeAdapter } of openCodeConversations) {
     if (opencodeAdapter.checkIsActive(key)) continue;
+    openCodeTopicsToReopen.add(keyToString(key));
     try {
       const workDirDecision = getWorkDirStartDecision(key);
       if (!workDirDecision.ok) {
@@ -19457,6 +19452,7 @@ async function reattachExistingSessions(
       // post-resume read could miss a genuine recap (S1-wiring).
       const preAdoptWatermark = state.getAgent(key)?.seenWatermark ?? null;
       await opencodeAdapter.resumeSession(key, workDir, sessionId, { isBotRestart: true });
+      openCodeTopicsToReopen.delete(keyToString(key));
       reopened += 1;
       // Fire-and-forget: the body (an OpenCode HTTP GET) must not serialize the
       // reattach scan. postReattachRecap swallows its own errors; the `.catch`
@@ -21816,7 +21812,7 @@ export async function startBot(): Promise<void> {
   registerShownAnswers({
     getPosition: (key) => checkIsTelegramKey(key) ? shownAnswers.getMark(key)?.position ?? null : null,
     passOver: (key, position) => { if (checkIsTelegramKey(key)) shownAnswers.notePassedOver(key, position); },
-    forget: (key) => { if (checkIsTelegramKey(key)) shownAnswers.release(key); },
+    release: (key) => { if (checkIsTelegramKey(key)) shownAnswers.release(key); },
   });
   registerSeenWatermarkWriter((key, watermark) => {
     void state.setSeenWatermark(key, watermark);
@@ -22186,7 +22182,7 @@ export async function startBot(): Promise<void> {
       state,
       // Behind every other step, also when the watchdog cuts them short.
       releaseLock: () => {
-        leaveAnswersToNextBot();
+        logAnswersLeftToNextBot();
         (isLockKept ? keepLockAcrossRestart : releaseLock)();
       },
       exit,

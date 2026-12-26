@@ -367,7 +367,7 @@ describe('a sub-agent\'s question that came before its conversation was back', (
       { info: { id: 'msg_1', role: 'assistant' }, parts: [{ id: 'prt_1', type: 'text', text: 'Missed words', time: { start: 1, end: 2 } }] },
     ];
     const position: AgentTextPosition = { sessionId: laterId, messageId: 'msg_0', partId: 'prt_0', length: 1 };
-    adapter.setShownAnswers({ getPosition: () => position, passOver: () => {}, forget: () => {} });
+    adapter.setShownAnswers({ getPosition: () => position, passOver: () => {}, release: () => {} });
     adapter.setAwaitedSessions([laterId]);
     holdTopic(firstKey, firstId);
     send('question.asked', childId, { id: 'que_1', questions: [question] });
@@ -395,7 +395,7 @@ describe('the words a conversation missed, when the server does not give its his
   }
 
   beforeEach(() => {
-    adapter.setShownAnswers({ getPosition: () => position, passOver: () => {}, forget: () => {} });
+    adapter.setShownAnswers({ getPosition: () => position, passOver: () => {}, release: () => {} });
   });
 
   it('are read again', async (context) => {

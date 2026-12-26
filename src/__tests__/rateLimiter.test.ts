@@ -34,6 +34,8 @@ import {
   checkIsSendNotStartedError,
   enterShutdownDrain,
   shutdownOutputStartMaxMs,
+  shutdownAnswerBurstMaxLength,
+  answerBurstWindowMs,
   drainPendingSends,
   configureSendOperationDeadline,
   telegramSendOperationDeadlineMs,
@@ -632,23 +634,38 @@ test('shutdown drain: a message of an answer whose turn comes late in the stop i
     const asked: string[] = [];
     enterShutdownDrain();
     nowMs = shutdownOutputStartMaxMs - 1;
-    await enqueueSend(key, async () => { asked.push('in time'); }, undefined, { checkIsToldByNextBot: () => true });
+    await enqueueSend(key, async () => { asked.push('in time'); }, undefined, { answerLength: 1 });
     const refusedOnce = enqueueSend(key, async () => {
       asked.push('slowed down');
       nowMs = shutdownOutputStartMaxMs;
       throw { response: { error_code: 429, parameters: { retry_after: 0 } } };
-    }, undefined, { checkIsToldByNextBot: () => true });
+    }, undefined, { answerLength: 1 });
     await assert.rejects(refusedOnce, checkIsSendNotStartedError);
-    await assert.rejects(enqueueSend(key, async () => { asked.push('late'); }, undefined, { checkIsToldByNextBot: () => true }), checkIsSendNotStartedError);
-    await enqueueSend(key, async () => { asked.push('told by nobody else'); }, undefined, { checkIsToldByNextBot: () => false });
+    await assert.rejects(enqueueSend(key, async () => { asked.push('late'); }, undefined, { answerLength: 1 }), checkIsSendNotStartedError);
     await enqueueSend(key, async () => { asked.push('a line of the bot'); });
-    assert.deepEqual(asked, ['in time', 'slowed down', 'told by nobody else', 'a line of the bot']);
+    assert.deepEqual(asked, ['in time', 'slowed down', 'a line of the bot']);
     // A second signal does not begin the time anew.
     enterShutdownDrain();
-    await assert.rejects(enqueueSend(key, async () => { asked.push('late'); }, undefined, { checkIsToldByNextBot: () => true }), checkIsSendNotStartedError);
+    await assert.rejects(enqueueSend(key, async () => { asked.push('late'); }, undefined, { answerLength: 1 }), checkIsSendNotStartedError);
   } finally {
     __setGlobalPacerForTest(new GlobalSendPacer(1));
   }
+});
+
+test('shutdown drain: a topic gets two of the longest messages within 6 s, what began before the stop counted; nothing goes ahead of one left out', () => {
+  let nowMs = 0;
+  const pacer = new GlobalSendPacer(globalSendIntervalMs, { now: () => nowMs, setTimeout: () => {} });
+  const longest = shutdownAnswerBurstMaxLength / 2;
+  for (const topicId of ['long before', 'just before']) assert.equal(pacer.beginAnswer(topicId, longest), true);
+  nowMs = answerBurstWindowMs - 1;
+  assert.equal(pacer.beginAnswer('just before', longest), true);
+  assert.equal(pacer.beginAnswer('just before', longest), true, 'no limit while the bot stays');
+  nowMs = answerBurstWindowMs;
+  pacer.enterShutdownDrain();
+  assert.equal(pacer.beginAnswer('just before', 1), false);
+  assert.deepEqual([longest, longest, 1, 1].map((length) => pacer.beginAnswer('long before', length)), [true, true, false, false]);
+  assert.deepEqual([longest, longest + 1, 1].map((length) => pacer.beginAnswer('another', length)), [true, false, false], 'a short one would fit, and would stand ahead of the long one');
+  assert.ok(Array.from({ length: 50 }).every(() => pacer.beginAnswer('short ones', 100)));
 });
 
 test('shutdown drain: drainPendingSends reports timeout when a send outlives the bound, then drains once it settles', async () => {

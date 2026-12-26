@@ -151,7 +151,7 @@ describe('the texts written while the bot was away (TGC-126)', () => {
     const outputs: Array<{ text: string; meta: OutboundHints }> = [];
     const passedOver: AgentTextPosition[] = [];
     adapter.on('output', (_key: SessionKey, text: string, meta: OutboundHints) => outputs.push({ text, meta }));
-    adapter.setShownAnswers({ getPosition: () => null, passOver: (_key, position) => passedOver.push(position), forget: () => {} });
+    adapter.setShownAnswers({ getPosition: () => null, passOver: (_key, position) => passedOver.push(position), release: () => {} });
     adapter['tellUnshownTexts'](session, [
       { messageId: 'msg_0', partId: 'prt_0', text: 'the first half', shownLength: 10, isEnded: true },
       ...Array.from({ length: laterCount }, (_unused, index) => ({ messageId: 'msg_1', partId: `prt_1${index}`, text: `text ${index}`, shownLength: 0, isEnded: true })),

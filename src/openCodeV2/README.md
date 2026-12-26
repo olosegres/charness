@@ -20,7 +20,8 @@ Built, on an instance with the activation file:
   them running.
 - A sub-agent that died with its server: the agent is told once, with the bot's usual lost-work note.
 - The bot's stream drops in the middle of an answer or a thought: no word of it is lost or shown twice, its rest comes in one piece
-  when it ends. The bot restarts or is killed there: the same, in the message that has the beginning. What follows streams as usual.
+  when it ends. The bot restarts or is killed there: the same, in the message that has the beginning; words
+  Telegram was too slow to take before a stop come first after the start, in a message of their own. What follows streams as usual.
   Only a bot that goes down before it has Telegram's reply to a message (killed, or stopped while Telegram takes longer than about 6 s) shows that message
   twice (`../utils/shownAnswers.ts`).
 - What the agent wrote while the bot was away is posted when it is back, each text once. After more than 20 texts only the one that was

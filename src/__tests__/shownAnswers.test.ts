@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { countLandedText, countLetters, createShownAnswers, type ShownAnswers, type AgentTextPosition, type SavedShownAnswer, type ShownAnswerMark } from '../utils/shownAnswers';
-import { loadShownAnswer, saveShownAnswer, type BotVersions } from '../utils/shownAnswerMarks';
+import { listShownAnswerTopics, loadShownAnswer, saveShownAnswer, type BotVersions } from '../utils/shownAnswerMarks';
 import { createGroupOutputBacklog, landGroupOutput, startFinalGroupOutputAttempt, type GroupOutputBacklog, type GroupOutputDrainDeps } from '../utils/groupOutputBacklog';
 import { addPendingOutput } from '../connectors/telegram/outputFlushPlan';
 import { splitMessage } from '../connectors/telegram/messageSplit';
@@ -31,10 +31,8 @@ function getPosition(length: number, partId = 'prt_1', messageId = 'msg_1'): Age
 
 function createLedger(mark: ShownAnswerMark | null = null, unsentTexts: string[] = []) {
   const saves: SavedShownAnswer[] = [];
-  /** The one on record for the topic: the next bot reads its history. */
-  const conversation: { id: string | null } = { id: 'ses_1' };
-  const shown = createShownAnswers<string>({ getKeyId: (key) => key, load: () => ({ mark, unsentTexts }), save: (_key, saved) => saves.push(saved), getHeldText: () => null, getConversationId: () => conversation.id });
-  return { shown, saves, conversation };
+  const shown = createShownAnswers<string>({ getKeyId: (key) => key, load: () => ({ mark, unsentTexts }), save: (_key, saved) => saves.push(saved), getHeldText: () => null });
+  return { shown, saves };
 }
 
 /** A topic's backlog that takes each of `texts` as a message of its own, told to the ledger as the bot does. */
@@ -79,9 +77,10 @@ describe('what is shown of an answer', () => {
     const { shown, saves } = createLedger();
     shown.noteQueued(topic, 'The first ', getPosition(10));
     shown.noteQueued(topic, 'words', getPosition(15));
-    assert.equal(shown.getMark(topic), null);
+    const beginning = { position: getPosition(0), message: null };
+    assert.deepEqual(shown.getMark(topic), beginning);
     shown.noteLanded(topic, countLandedText('The first words'), { id: 7, text: 'The first words' });
-    assert.deepEqual(saves, [{ mark: { position: getPosition(15), message: { id: 7, text: 'The first words' } }, unsentTexts: [] }], 'saved at once');
+    assert.deepEqual(saves, [{ mark: beginning, unsentTexts: [] }, { mark: { position: getPosition(15), message: { id: 7, text: 'The first words' } }, unsentTexts: [] }], 'saved at once');
   });
 
   it('an edit counts only the words it adds', () => {
@@ -145,7 +144,7 @@ describe('what is shown of an answer', () => {
     const { shown } = createLedger();
     shown.noteQueued(topic, 'Words', getPosition(5));
     shown.notePassedOver(topic, getPosition(30, 'prt_2'));
-    assert.equal(shown.getMark(topic), null);
+    assert.deepEqual(shown.getMark(topic)?.position, getPosition(0));
     shown.noteLanded(topic, countLandedText('Words'), { id: 7, text: 'Words' });
     assert.deepEqual(shown.getMark(topic), { position: getPosition(30, 'prt_2'), message: null });
     shown.notePassedOver(topic, getPosition(8, 'prt_3'));
@@ -168,7 +167,7 @@ describe('what is shown of an answer', () => {
     shown.noteGoingAway();
     assert.deepEqual(await sendBeforeGoingAway(shown, backlog, 'second'), ['first', 'second']);
     shown.notePassedOver(topic, getPosition(9, 'prt_later'));
-    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(5, 'prt_first'), message: null }, unsentTexts: [] }, 'the history tells the rest');
+    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(9, 'prt_later'), message: null }, unsentTexts: ['second', 'third'] }, 'the history tells only what comes behind it');
     assert.equal(shown.checkIsCutOff('other'), false, 'another topic goes on');
   });
 
@@ -258,71 +257,70 @@ describe('what is shown of an answer', () => {
     assert.equal(shown.checkIsCutOff(topic), false);
   });
 
-  it('what a released conversation still had to send is told by no other bot: it is not kept, cuts nothing off, and is not counted for the next one', () => {
-    const { shown, saves } = createLedger();
+  it('a conversation released, /new: what was read of it before is kept as text at once, and its place is not gone on from', () => {
+    const { shown, saves } = createLedger({ position: getPosition(3, 'prt_0'), message: null });
     shown.noteQueued(topic, 'Old one.', getPosition(8));
     shown.noteQueued(topic, ' Old two.', undefined);
-    assert.equal(shown.checkIsKept(topic), true);
-    shown.forget(topic);
+    shown.release(topic);
+    assert.deepEqual(saves.at(-1), { mark: null, unsentTexts: ['Old one. Old two.'] });
     shown.closeMessage(topic);
-    shown.noteQueued(topic, 'New words', getPosition(9, 'prt_new'));
-    shown.noteGoingAway();
-    assert.equal(shown.checkIsKept(topic), false);
+    const beginning: AgentTextPosition = { sessionId: 'ses_2', messageId: 'msg_2', partId: null, length: 0 };
+    shown.notePassedOver(topic, beginning);
+    assert.deepEqual(saves.at(-1), { mark: { position: beginning, message: null }, unsentTexts: ['Old one. Old two.'] }, 'the new one is gone on in from its beginning');
+    shown.closeMessage(topic);
+    shown.noteQueued(topic, 'New words', { ...beginning, partId: 'prt_new', length: 9 });
     shown.noteLanded(topic, countLandedText('Old one.'), { id: 7, text: 'Old one.' });
     assert.equal(shown.getMark(topic), null, 'the new conversation has shown nothing yet');
-    shown.noteDropped(topic, 'Old two.', false);
-    assert.equal(shown.checkIsCutOff(topic), false, 'what is behind it is still tried');
-    assert.equal(shown.checkIsKept(topic), true);
-    assert.ok(saves.every(({ unsentTexts }) => unsentTexts.length === 0));
+    assert.deepEqual(saves.at(-1)?.unsentTexts, [' Old two.']);
+    shown.noteLanded(topic, countLandedText('Old two.'), null);
     shown.noteLanded(topic, countLandedText('New'), null);
-    assert.deepEqual(shown.getMark(topic)?.position, getPosition(3, 'prt_new'));
+    assert.deepEqual(saves.at(-1), { mark: { position: { ...beginning, partId: 'prt_new', length: 3 }, message: null }, unsentTexts: [] });
+  });
+
+  it('a topic that is gone: nothing of it is kept, also of what the bot before left it', () => {
+    const { shown, saves } = createLedger({ position: getPosition(3), message: null }, ['left']);
+    shown.noteQueued(topic, 'Words', getPosition(8));
+    shown.forget(topic);
+    shown.noteGoingAway();
+    assert.deepEqual(saves.at(-1), { mark: null, unsentTexts: [] });
+    assert.deepEqual(shown.noteGone(), []);
   });
 
   it('the topic is on another conversation: what waits of the old one is saved as text at once, for a bot that is killed too, and the place moves behind it', () => {
-    const { shown, saves, conversation } = createLedger();
+    const { shown, saves } = createLedger();
     shown.noteQueued(topic, 'One two', getPosition(7));
     shown.noteLanded(topic, countLandedText('One'), { id: 7, text: 'One' });
     shown.closeMessage(topic);
     shown.noteQueued(topic, 'three', getPosition(5, 'prt_2'));
-    assert.deepEqual(saves.at(-1)?.unsentTexts, [], 'its history tells them');
-    conversation.id = null;
+    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(3), message: null }, unsentTexts: [] }, 'its history tells them');
     shown.noteConversationChanged(topic);
     assert.deepEqual(saves.at(-1), { mark: { position: getPosition(5, 'prt_2'), message: null }, unsentTexts: [' two', 'three'] });
-    conversation.id = 'ses_1';
-    shown.noteConversationChanged(topic);
-    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(3), message: null }, unsentTexts: [] }, 'back on it, the history tells them again');
-    conversation.id = null;
+    const beginning: AgentTextPosition = { sessionId: 'ses_2', messageId: 'msg_2', partId: null, length: 0 };
+    shown.notePassedOver(topic, beginning);
+    shown.closeMessage(topic);
+    shown.noteQueued(topic, 'New', { ...beginning, partId: 'prt_3', length: 3 });
+    assert.deepEqual(saves.at(-1), { mark: { position: beginning, message: null }, unsentTexts: [' two', 'three'] }, 'the history of the new one tells the rest');
     shown.noteLanded(topic, countLandedText('two'), null);
     shown.noteLanded(topic, countLandedText('three'), null);
-    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(5, 'prt_2'), message: null }, unsentTexts: [] });
+    assert.deepEqual(saves.at(-1), { mark: { position: beginning, message: null }, unsentTexts: [] });
   });
 
-  it('the place a new conversation begins at is saved at once, whatever of the old one still waits', () => {
-    for (const isReleased of [true, false]) {
-      const { shown, saves, conversation } = createLedger({ position: getPosition(3, 'prt_0'), message: null });
-      shown.noteQueued(topic, 'Old', getPosition(3));
-      if (isReleased) shown.release(topic);
-      conversation.id = 'ses_2';
-      const prompt: AgentTextPosition = { sessionId: 'ses_2', messageId: 'msg_2', partId: null, length: 0 };
-      const expected: SavedShownAnswer = { mark: { position: prompt, message: null }, unsentTexts: isReleased ? [] : ['Old'] };
-      shown.notePassedOver(topic, prompt);
-      assert.deepEqual(saves.at(-1), expected);
-      shown.closeMessage(topic);
-      shown.noteQueued(topic, 'New', { sessionId: 'ses_2', messageId: 'msg_3', partId: 'prt_3', length: 3 });
-      shown.noteGoingAway();
-      assert.deepEqual(saves.at(-1), expected, 'the history tells the rest');
-    }
-  });
-
-  it('text of the conversation that came with no prompt before it: the place saved is where it begins', () => {
+  it('Claude\'s text whose log is not read on yet is not kept by a change of the conversation: it is read again', () => {
     const { shown, saves } = createLedger();
-    shown.release(topic);
-    shown.noteQueued(topic, 'words', getPosition(25));
-    shown.noteGoingAway();
-    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(20), message: null }, unsentTexts: [] });
+    shown.noteQueued(topic, 'Words', undefined);
+    shown.noteConversationChanged(topic);
+    assert.deepEqual(saves, []);
   });
 
-  it('a line of no history behind texts of one: the next bot tells them in their order, and the history only what follows', () => {
+  it('text of a conversation that came with no prompt before it: the place saved is where it begins', () => {
+    const { shown, saves } = createLedger();
+    shown.noteQueued(topic, 'words', getPosition(25));
+    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(20), message: null }, unsentTexts: [] }, 'a bot that is killed leaves it to the history');
+    shown.noteGoingAway();
+    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(25), message: null }, unsentTexts: ['words'] });
+  });
+
+  it('a bot that goes away leaves all that waits as text, in its order, whatever tells it; the history tells only what follows', () => {
     const { shown, saves } = createLedger();
     shown.noteQueued(topic, 'First.', getPosition(6));
     shown.closeMessage(topic);
@@ -330,22 +328,22 @@ describe('what is shown of an answer', () => {
     shown.closeMessage(topic);
     shown.noteQueued(topic, 'Second.', getPosition(7, 'prt_2'));
     shown.noteGoingAway();
-    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(6), message: null }, unsentTexts: ['First.', 'API error'] });
+    shown.noteQueued(topic, ' Late.', getPosition(13, 'prt_2'));
+    assert.deepEqual(saves.at(-1), { mark: { position: getPosition(13, 'prt_2'), message: null }, unsentTexts: ['First.', 'API error', 'Second. Late.'] });
   });
 
-  it('released while the bot goes away: what waits is not sent any more, so it is kept', () => {
-    const { shown, saves, conversation } = createLedger();
+  it('released while the bot goes away: what was given up still cuts the topic off', () => {
+    const { shown, saves } = createLedger();
     shown.noteQueued(topic, 'Old', getPosition(3));
     shown.noteGoingAway();
     shown.noteDropped(topic, 'Old', false);
-    conversation.id = null;
     shown.release(topic);
     assert.deepEqual(saves.at(-1)?.unsentTexts, ['Old']);
     assert.equal(shown.checkIsCutOff(topic), true, 'nothing goes out ahead of it');
   });
 
-  it('a bot that is gone says of which topics something is left, and saves it as the conversation is then', () => {
-    const { shown, saves, conversation } = createLedger();
+  it('a bot that is gone says of which topics something is left', () => {
+    const { shown } = createLedger();
     shown.noteQueued('sent', 'Sent', undefined);
     shown.noteQueued('released', 'Released', undefined);
     shown.release('released');
@@ -353,9 +351,7 @@ describe('what is shown of an answer', () => {
     shown.noteGoingAway();
     shown.noteLanded('sent', countLandedText('Sent'), null);
     shown.noteLanded(topic, countLandedText('One'), null);
-    conversation.id = null;
-    assert.deepEqual(shown.noteGone(), [{ key: topic, length: ' two'.length }]);
-    assert.deepEqual(saves.at(-1)?.unsentTexts, [' two']);
+    assert.deepEqual(shown.noteGone(), [{ key: 'released', length: 'Released'.length }, { key: topic, length: ' two'.length }]);
   });
 
   it('a miscount ends once everything queued has settled', () => {
@@ -366,14 +362,14 @@ describe('what is shown of an answer', () => {
     assert.deepEqual(shown.getMark(topic)?.position, getPosition(10));
   });
 
-  it('goes on from what was saved; a boundary closes its message; a released conversation leaves nothing', () => {
+  it('goes on from what was saved; a boundary closes its message; a released conversation leaves only what was not told yet', () => {
     const saved = { position: getPosition(5), message: { id: 7, text: 'Words' } };
     const { shown, saves } = createLedger(saved, ['left']);
     assert.deepEqual(shown.getMark(topic), saved);
     shown.closeMessage(topic);
     shown.closeMessage(topic);
-    shown.forget(topic);
-    assert.deepEqual(saves, [{ mark: { ...saved, message: null }, unsentTexts: ['left'] }, { mark: null, unsentTexts: [] }], 'nothing is written twice');
+    shown.release(topic);
+    assert.deepEqual(saves, [{ mark: { ...saved, message: null }, unsentTexts: ['left'] }, { mark: null, unsentTexts: ['left'] }], 'nothing is written twice');
   });
 });
 
@@ -468,6 +464,19 @@ describe('the file of a topic', () => {
     assert.deepEqual(fs.readdirSync(folder), []);
   });
 
+  it('is found by its topic at a start; what is no topic\'s file is not', () => {
+    const topicKey = makeTelegramKey(-1001111111111, 61);
+    saveShownAnswer(topicKey, { mark: null, unsentTexts: ['left'] }, { running: '1.0.0', lastRun: '1.0.0' });
+    const directory = path.join(getTestDataDir(), 'shown-answers');
+    for (const name of ['notes.txt', 'nobody.json', '%zz.json', `${encodeURIComponent('-1001111111111:62')}.json.17.tmp`]) fs.writeFileSync(path.join(directory, name), '{}');
+    const threads = listShownAnswerTopics().map(({ thread }) => thread);
+    assert.ok(threads.includes(topicKey.thread));
+    assert.ok(!threads.includes(makeTelegramKey(-1001111111111, 62).thread));
+    saveShownAnswer(topicKey, { mark: null, unsentTexts: [] }, { running: '1.0.0', lastRun: '1.0.0' });
+    assert.ok(!listShownAnswerTopics().some(({ thread }) => thread === topicKey.thread));
+    for (const name of fs.readdirSync(directory)) fs.rmSync(path.join(directory, name));
+  });
+
   it('holds the place Claude\'s log is read on from, also when nothing waits to be sent; one that says something else is not gone by', () => {
     const saved: SavedShownAnswer = { mark: null, unsentTexts: [], logTail: { sessionId: 'ses_1', offsetBytes: 42, isTurnInFlight: true } };
     write(saved);
@@ -489,8 +498,14 @@ describe('the bot\'s half', () => {
     assert.match(getFunctionBody('sendAgentChunks'), /if \(shownAnswers\.checkIsCutOff\(key\)\) return;/);
   });
 
-  it('what the bot before could not send is shown before its agents are taken up', () => {
-    assert.match(getFunctionBody('reattachExistingSessions'), /setThreadAdapter\(key, agent\.name\);[^]*tellUnsentTexts\(key\);[^]*listExistingTmuxSessions/);
+  it('what the bot before could not send is shown before its agents are taken up, also to a topic that left its folder since', () => {
+    assert.match(getFunctionBody('reattachExistingSessions'), /setThreadAdapter\(key, agent\.name\);[^]*getServedConversations\(listShownAnswerTopics\(\)\.map\(\(key\) => \(\{ key \}\)\), ENV\.servedPlatforms\)\) \{\n\s*try \{\n\s*tellUnsentTexts\(key\);[^]*listExistingTmuxSessions/);
+  });
+
+  it('an OpenCode conversation the boot cannot open: the first resume that does is the restart\'s, and only that one', () => {
+    assert.match(getFunctionBody('reattachExistingSessions'), /openCodeTopicsToReopen\.add\(keyToString\(key\)\);\n\s*try \{[^]*resumeSession\([^\n]*isBotRestart: true \}\);\n\s*openCodeTopicsToReopen\.delete\(keyToString\(key\)\);/);
+    assert.match(getFunctionBody('resumeSleepingSession'), /resumeSession\([^\n]*isBotRestart: openCodeTopicsToReopen\.has\(kStr\) \}\);\n\s*await persistSessionStart\(key, adapter\);/);
+    assert.match(getFunctionBody('persistSessionStart'), /openCodeTopicsToReopen\.delete\(keyToString\(key\)\);/, 'also a start, and a pick in /sessions');
   });
 
   it('in a private chat a message Telegram gave no answer for counts as shown, as in a group', () => {

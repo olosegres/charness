@@ -63,9 +63,27 @@ export const shutdownDrainMaxMs = 6000;
  * @description How long into a stop a message of an agent's answer may still BEGIN to go out; the rest of the output flush waits for the
  * ones on their way. The bot cannot know whether a message it did not hear the end of is in the topic, so the next bot tells it again;
  * one that was not begun is told once. Short, because Telegram may take seconds to confirm (live 2026-12-26: 15 of 99 messages took 3 to
- * 7.2 s, most others under half a second), while in this time a topic still gets about ten messages when it answers as usual.
+ * 7.2 s, most others under half a second).
  */
 export const shutdownOutputStartMaxMs = 2000;
+
+/**
+ * @description How much text of answers a stop begins to send to one topic within {@link answerBurstWindowMs}, what began shortly before the
+ * stop included: two messages of the longest Telegram takes. Without the pause of {@link globalSendIntervalMs} between them Telegram was slow
+ * with the third long message in a row (live 2026-12-26: 7.4 s and over 7.2 s, two of two; at the usual pace the slow ones took 3.3 s at
+ * most), which is longer than a stop waits. What is over the limit is left to the next bot, and all behind it.
+ */
+export const shutdownAnswerBurstMaxLength = 2 * 4096;
+
+/** @description See {@link shutdownAnswerBurstMaxLength}: a message was slow when two others had begun in the 6 s before it. */
+export const answerBurstWindowMs = 6000;
+
+/** What a topic was sent of answers lately. */
+interface TopicAnswers {
+  begun: { atMs: number; length: number }[];
+  /** A stop left a message to the next bot: nothing behind it may go out ahead of it. */
+  isLeftToNextBot: boolean;
+}
 
 /**
  * @description Injectable clock + timer so timing tests can drive the pacer
@@ -102,6 +120,8 @@ export class GlobalSendPacer {
   private timerGeneration = 0;
   /** Since when shutdown-drain mode is on: permits are granted immediately, no spacing. `null`: it is off. */
   private shutdownDrainStartedAtMs: number | null = null;
+  /** By topic. */
+  private answers = new Map<string, TopicAnswers>();
 
   constructor(
     private intervalMs: number,
@@ -127,9 +147,27 @@ export class GlobalSendPacer {
     this.waiters.resolveAll();
   }
 
-  /** Whether a stop has gone on for {@link shutdownOutputStartMaxMs}: no message of an agent's answer begins to go out any more. */
-  checkIsOutputStartOver(): boolean {
-    return this.shutdownDrainStartedAtMs !== null && this.clock.now() - this.shutdownDrainStartedAtMs >= shutdownOutputStartMaxMs;
+  checkIsShutdownDrain(): boolean {
+    return this.shutdownDrainStartedAtMs !== null;
+  }
+
+  /**
+   * A message of an agent's answer, or an edit that adds `length` to one, is about to be asked of Telegram: whether it may be. In a stop only in
+   * the first {@link shutdownOutputStartMaxMs}, and up to {@link shutdownAnswerBurstMaxLength} per topic.
+   */
+  beginAnswer(topicId: string, length: number): boolean {
+    const nowMs = this.clock.now();
+    const topic = this.answers.get(topicId) ?? { begun: [], isLeftToNextBot: false };
+    this.answers.set(topicId, topic);
+    topic.begun = topic.begun.filter(({ atMs }) => nowMs - atMs < answerBurstWindowMs);
+    if (this.shutdownDrainStartedAtMs !== null) {
+      const burstLength = topic.begun.reduce((sum, begun) => sum + begun.length, length);
+      const isStartOver = nowMs - this.shutdownDrainStartedAtMs >= shutdownOutputStartMaxMs;
+      topic.isLeftToNextBot ||= isStartOver || burstLength > shutdownAnswerBurstMaxLength;
+      if (topic.isLeftToNextBot) return false;
+    }
+    topic.begun.push({ atMs: nowMs, length });
+    return true;
   }
 
   /**
@@ -241,8 +279,8 @@ export function checkIsSendOutcomeUnknownError(error: unknown): error is SendOut
 }
 
 /**
- * @description A message or edit of an agent's answer whose turn came when a stop lets none begin any more ({@link shutdownOutputStartMaxMs}):
- * Telegram was not asked, and the next bot tells the text.
+ * @description A message or edit of an agent's answer that a stop does not begin any more ({@link GlobalSendPacer.beginAnswer}): Telegram was
+ * not asked, and the next bot tells the text.
  */
 export class SendNotStartedError extends Error {
   constructor() {
@@ -386,9 +424,9 @@ export function enterShutdownDrain(): void {
   globalPacer.enterShutdownDrain();
 }
 
-/** @description Whether the bot is so far into its stop that no message of an agent's answer may begin to go out ({@link shutdownOutputStartMaxMs}). */
-export function checkIsOutputStartOver(): boolean {
-  return globalPacer.checkIsOutputStartOver();
+/** @description Whether the bot goes away: what it could not send of an answer is not tried again, the next bot tells it. */
+export function checkIsShutdownDrain(): boolean {
+  return globalPacer.checkIsShutdownDrain();
 }
 
 /** Verdict of {@link drainPendingSends}: did the FIFOs empty within the bound? */
@@ -745,11 +783,11 @@ export interface EnqueueSendOptions {
    */
   hasOperationDeadline?: boolean;
   /**
-   * For a message or edit of an agent's answer: whether the next bot tells it when this one does not. Late in a stop such a one is not begun
-   * ({@link shutdownOutputStartMaxMs}) and rejects with {@link SendNotStartedError}. Asked right before Telegram is, also after a 429's
-   * wait: a text may stand long behind a slow call of its topic. Absent: every other message, sent as long as the bot lives.
+   * For a message or edit of an agent's answer: how much text it adds to the topic. A stop may leave such a one to the next bot, which tells
+   * it (`utils/shownAnswers.ts`): it is not begun then and rejects with {@link SendNotStartedError}. Decided right before Telegram is asked,
+   * also after a 429's wait: a text may stand long behind a slow call of its topic. Absent: every other message, sent as long as the bot lives.
    */
-  checkIsToldByNextBot?: () => boolean;
+  answerLength?: number;
 }
 
 async function enqueueTelegramSend<T>(
@@ -768,7 +806,7 @@ async function enqueueTelegramSend<T>(
     return recordAndRetry(
       key,
       () => {
-        if (checkIsOutputStartOver() && options.checkIsToldByNextBot?.()) throw new SendNotStartedError();
+        if (options.answerLength !== undefined && !globalPacer.beginAnswer(queueKey, options.answerLength)) throw new SendNotStartedError();
         isOperationStarted = true;
         // Each attempt (a 429's retry is a second one) has its own deadline, so a hung call never holds the topic's queue.
         return options.hasOperationDeadline === false ? fn() : runWithSendOperationDeadline(fn);

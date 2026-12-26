@@ -42,7 +42,7 @@ describe('an answer cut by a restart of the bot on the real OpenCode 2 binary', 
       outputs.push({ text: output, meta });
       shown = meta.position ?? shown;
     });
-    created.setShownAnswers({ getPosition: () => shown, passOver: (_topic, position) => { shown = position; }, forget: () => { shown = null; } });
+    created.setShownAnswers({ getPosition: () => shown, passOver: (_topic, position) => { shown = position; }, release: () => { shown = null; } });
     return created;
   }
 

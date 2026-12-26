@@ -19,12 +19,12 @@ import {
 /** What the bot keeps over its restart; `getPosition` answers `position`. */
 function createShown(position: AgentTextPosition | null) {
   const passedOver: AgentTextPosition[] = [];
-  const shown: ShownAnswersOfTopic<SessionKey> & { isForgotten: boolean } = {
-    isForgotten: false,
+  const shown: ShownAnswersOfTopic<SessionKey> & { isReleased: boolean } = {
+    isReleased: false,
     getPosition: () => position,
     passOver: (_topic, passed) => passedOver.push(passed),
-    forget: () => {
-      shown.isForgotten = true;
+    release: () => {
+      shown.isReleased = true;
     },
   };
   return { shown, passedOver };
@@ -126,7 +126,7 @@ test('a conversation a person picks is not gone on in: its last turns are shown 
   const { shown } = createShown({ sessionId, messageId: 'msg_a1', partId: '0', length: 10 });
   adapter.setShownAnswers(shown);
   await adapter.resumeSession(key, folder, sessionId, { isWithRecentContext: true });
-  assert.equal(shown.isForgotten, true);
+  assert.equal(shown.isReleased, true);
   assert.equal(getTexts().length, 1);
   assert.match(getTexts()[0], /the first half/);
 });

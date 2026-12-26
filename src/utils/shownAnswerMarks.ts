@@ -8,7 +8,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { writeJsonFileAtomically } from '../configDirFile';
 import { checkMayWriteAt, dataDirFs } from '../dataDirFs';
-import { keyToString, type SessionKey } from '../sessionKey';
+import { keyToString, tryKeyFromString, type SessionKey } from '../sessionKey';
 import { compareVersionTexts } from '../selfUpdate/semver';
 import { resolveDataDir } from '../state';
 import type { JsonStreamTailOffset } from '../types';
@@ -35,8 +35,35 @@ function checkIsOutlived(writtenBy: unknown, { running, lastRun }: BotVersions):
   return lastRunToFile !== null && lastRunToFile < 0 && fileToRunning !== null && fileToRunning <= 0;
 }
 
+const markFileEnding = '.json';
+
+function getMarksDirectory(): string {
+  return path.join(resolveDataDir(), 'shown-answers');
+}
+
 function getMarkPath(key: SessionKey): string {
-  return path.join(resolveDataDir(), 'shown-answers', `${encodeURIComponent(keyToString(key))}.json`);
+  return path.join(getMarksDirectory(), `${encodeURIComponent(keyToString(key))}${markFileEnding}`);
+}
+
+/** The topic a file of the directory belongs to; `null`: a leftover of a save that was cut short, or somebody else's file. */
+function getMarkTopic(fileName: string): SessionKey | null {
+  if (!fileName.endsWith(markFileEnding)) return null;
+  try {
+    return tryKeyFromString(decodeURIComponent(fileName.slice(0, -markFileEnding.length)));
+  } catch {
+    return null;
+  }
+}
+
+/** @description The topics something is saved of. Never throws. */
+export function listShownAnswerTopics(): SessionKey[] {
+  try {
+    if (!fs.existsSync(getMarksDirectory())) return [];
+    return fs.readdirSync(getMarksDirectory()).map(getMarkTopic).filter((key) => key !== null);
+  } catch (error) {
+    console.error('[shown] what was saved of the topics\' answers could not be listed:', error instanceof Error ? error.message : error);
+    return [];
+  }
 }
 
 function checkIsPosition(value: unknown): value is AgentTextPosition {

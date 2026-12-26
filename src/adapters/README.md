@@ -820,17 +820,15 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
 - **An answer the bot restarted in** (TGC-126; also OpenCode 2, `openCodeV2/README.md`). Every message that reaches a Telegram topic saves
   how far into which text part the topic was shown the answer (`utils/shownAnswers.ts`; `DATA_DIR/shown-answers/<topic>.json`), so it holds
   after a crash too; the adapter names the place on its output (`OutboundHints.position`). A graceful stop first has the adapters hand over
-  what they were gathering (`flushAllPendingOutput`), within the drain's usual bound. It begins messages in the first 2 s only (`shutdownOutputStartMaxMs`) and waits for the ones on their way: 5 s more
-  in that step, 1 s at the end of the stop, so a message Telegram confirms within about 6 s is not told again (TGC-148). What it did not begin is told by the next bot:
-  from the history, or, where none tells it (Claude's text, an error line with the texts waiting ahead of it, text of a conversation the topic has left), from the same file, which keeps the unsent text itself until it lands (a bot
-  killed just then may show one piece twice). Claude's text is in that file from the moment the log is read on behind it, so a killed bot leaves it
-  too, not only one that stops; in a private chat a piece Telegram refuses while the bot runs is given up, as any text there, and leaves the file too. The file names
-  the version noted last as run when it was written: after a run of an older one, which knew nothing of it, it is not gone by. The boot's resume (`isBotRestart`) opens the event
+  what they were gathering (`flushAllPendingOutput`), within the drain's usual bound. It begins messages in the first 2 s only (`shutdownOutputStartMaxMs`), at most two of the longest per topic (`shutdownAnswerBurstMaxLength`: Telegram was slow with a third in a row), and waits for the ones on their way: 5 s more
+  in that step, 1 s at the end of the stop, so a message Telegram confirms within about 6 s is not told again (TGC-148). All that still waits then is
+  saved as text in the same file, whatever could tell it, and shown by the next bot before anything else, in messages of its own: also when the conversation cannot be opened, the topic has left it (another
+  backend, `/quit`, `/new`, a pick in `/sessions`, a fork) or its folder; only a deleted topic leaves nothing. A text stays in the file until it lands (a bot killed just then may show one piece twice).
+  A killed bot leaves there what no history tells: Claude's text, from the moment the log is read on behind it, and text of a conversation the topic has left (`noteConversationChanged`, `release`); in a private chat a piece Telegram refuses while the bot runs is given up, as any text there, and leaves the file too. The file names
+  the version noted last as run when it was written: after a run of an older one, which knew nothing of it, it is not gone by. The boot's resume (`isBotRestart`; the first one that succeeds, when the boot's own fails) opens the event
   stream, reads the history once while the conversation's events wait, and tells what lies behind the place (`openCodeShownText.ts`): the
   rest of a cut text goes on in its message (`textShownBefore`; where none can be gone on in, a new one with the code block opened again).
-  Which conversation the next bot opens is looked up at every save and once more behind the last step of a stop (`getConversationId`, `noteGone`), so no way out of a
-  conversation (another backend, `/quit`, a fork) has to announce itself for its waiting text to be kept; only `/new`, `/quitall`, a pick in `/sessions` and leaving the folder let go of it (`release`):
-  that text goes out as long as the bot runs. The log says once per topic what is left: `[shutdown] <topic>: <n> chars of an answer were not sent and are left to the next bot`.
+  The log says once per topic what is left: `[shutdown] <topic>: <n> chars of an answer were not sent and are left to the next bot`.
   OpenCode stores a part still being written as an EMPTY text and repeats no delta (1.18.30), so such a part is told when it ends.
   A read of the history that fails quickly is repeated twice. When it cannot be read, the text shown last is told on when it ends, and what
   else was written while the bot was away is in the recap only. Otherwise the recap says nothing; it still does after more than `missedTextsMax` texts, and where the place is not known (the first start of a

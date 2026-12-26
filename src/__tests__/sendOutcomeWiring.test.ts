@@ -64,8 +64,8 @@ test('a batch message is sent again by the batch alone, which knows whether it m
 
 test('a reply Telegram refuses does not lose the message: the last, plain attempt goes without it and says the link is lost', () => {
   const body = getFunctionBody('replyChunkDetailed');
-  assert.match(body, /const outcome = await replyToThreadDetailed\([^\n]*\{ plainFallbackText: plainFallback, signal, replyToMessageId, checkIsToldByNextBot \}\);/, 'the first attempt carries the reply');
-  assert.match(body, /const plainOutcome = await replyToThreadDetailed\(key, plainFallback, markupExtra, \{ signal, checkIsToldByNextBot \}\);/, 'the plain attempt goes without it');
+  assert.match(body, /const outcome = await replyToThreadDetailed\([^\n]*\{ plainFallbackText: plainFallback, signal, replyToMessageId, answerLength \}\);/, 'the first attempt carries the reply');
+  assert.match(body, /const plainOutcome = await replyToThreadDetailed\(key, plainFallback, markupExtra, \{ signal, answerLength \}\);/, 'the plain attempt goes without it');
   assert.match(body, /replyToMessageId !== undefined && plainOutcome\.kind === 'sent' \? \{ \.\.\.plainOutcome, isReplyLost: true \} : plainOutcome/);
 });
 
@@ -90,7 +90,7 @@ test('the topic\'s tool status frame goes before what a send tool posts, a waiti
   assert.match(getFunctionBody('editThreadMessage'), /editThreadMessageDetailed\([^)]*, signal\)/);
   assert.match(getFunctionBody('editThreadMessageDetailed'), /editThreadMessageWithOutcome\([^)]*, \{ signal \}\)/);
   const edit = getFunctionBody('editThreadMessageWithOutcome');
-  assert.match(edit, /enqueueSend\(key, \(\) =>\n[^;]*\),\n\s*signal,\n\s*\{ checkIsToldByNextBot \},\n\s*\);/);
+  assert.match(edit, /enqueueSend\(key, \(\) =>\n[^;]*\),\n\s*signal,\n\s*\{ answerLength \},\n\s*\);/);
   assert.equal(edit.match(/if \(signal\?\.aborted && checkIsAbortError\(e2?\)\) return 'failed';/g)?.length, 2, 'at the first edit and at its plain twin, before anything is logged');
 });
 
