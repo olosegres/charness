@@ -2837,19 +2837,22 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   /**
    * {@link classifyOpenCodeV2Error}; but a pause of Claude's servers comes from Claude Code as a used-up quota too. So one that is over in a
-   * few minutes is a short retry, and one that names no reset is judged by its words: a limit marks the Claude account for every topic.
+   * few minutes is a short retry, and one that names no reset is judged by its words. A limit marks the Claude account for every topic; one
+   * of words the bot does not know may be of anything, and stays with the OpenCode account.
    */
   private classifyFailure(session: OpenCodeV2Session, error: OpenCodeV2StructuredError, failedModel: string | null, now: number): AgentApiErrorClass | null {
     const errorClass = classifyOpenCodeV2Error(error, now);
-    if (errorClass?.kind !== 'usageLimit' || this.getClaudeCodeAccount(session, error, failedModel) === null) return errorClass;
+    const limitedClaudeAccount = errorClass?.kind === 'usageLimit' ? this.getClaudeCodeAccount(session, error, failedModel) : null;
+    if (errorClass === null || limitedClaudeAccount === null) return errorClass;
     if (checkIsShortPause(error, errorClass.resetAt, now)) return { kind: 'transient' };
-    if (errorClass.resetAt !== undefined) return errorClass;
+    if (errorClass.resetAt !== undefined) return { ...errorClass, limitedClaudeAccount };
     const spoken = classifyAgentApiError(error.message, now);
-    return spoken?.kind === 'usageLimit' ? spoken : { kind: 'transient' };
+    if (spoken?.kind === 'usageLimit') return { ...spoken, limitedClaudeAccount };
+    return spoken?.kind === 'transient' ? spoken : errorClass;
   }
 
   /**
-   * The class with what the bot needs to act on it: when a limit ends (`retryAt`: when the server would try again) and whose it is, and the
+   * The class with what the bot needs to act on it: when a limit ends (`retryAt`: when the server would try again), and the
    * Claude account a Claude Agent turn was refused for: the one its process was started on, and nobody while that is not known or is not the
    * account's own any more: the work goes on, on the one chosen now. `null`: the refusal is not Claude Code's
    * ({@link checkIsRefusedByClaudeCode}), so no sign-in of the bot mends it: the turn simply failed.
@@ -2859,10 +2862,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     failure: { error: OpenCodeV2StructuredError; errorClass: AgentApiErrorClass; failedModel: string | null; now: number; retryAt?: number },
   ): AgentApiErrorClass | null {
     const { error, errorClass, failedModel, now, retryAt } = failure;
-    if (errorClass.kind === 'usageLimit') {
-      const limitedClaudeAccount = this.getClaudeCodeAccount(session, error, failedModel);
-      return { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) ?? retryAt, ...(limitedClaudeAccount === null ? {} : { limitedClaudeAccount }) };
-    }
+    if (errorClass.kind === 'usageLimit') return { ...errorClass, resetAt: getStatedReset(error, errorClass.resetAt, now) ?? retryAt };
     const account = this.getClaudeAccount();
     if (errorClass.kind !== 'auth' || account === null || !checkIsOfClaudeAgent(failedModel)) return errorClass;
     if (!checkIsRefusedByClaudeCode(error)) return null;

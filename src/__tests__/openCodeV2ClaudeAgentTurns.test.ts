@@ -197,6 +197,9 @@ describe('a turn of an account on a Claude subscription', () => {
       error: { message: 'You\'ve hit your session limit · resets 5:19am Resets at 12/27/2026, 5:19:21 AM GMT+4.', retryAfterMs: 200_000 }, expected: { kind: 'transient' } },
     { title: 'a used-up credit is one, of the Claude account the turn ran on', error: { message: 'Credit balance is too low' }, expected: { kind: 'usageLimit', isBalanceExhausted: true, resetAt: undefined, limitedClaudeAccount: 'work' } },
     { title: 'a limit with no reset that names its window is of the Claude account', error: { message: 'Claude Code subscription limit reached (five hour).' }, expected: { kind: 'usageLimit', resetAt: undefined, limitedClaudeAccount: 'work' } },
+    ...["You've hit your org's monthly spend limit · visit claude.ai", "You're out of extra usage · resets 3pm (UTC)", 'Claude Code could not finish its reply'].map((message) => (
+      { title: `one the bot has no word for is a limit still, of this OpenCode account alone: ${message}`, error: { message }, expected: { kind: 'usageLimit', resetAt: undefined } }
+    )),
   ]) {
     test(title, async () => {
       const sessionId = await startWork();
