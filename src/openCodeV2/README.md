@@ -359,7 +359,7 @@ Built, on an instance with the activation file:
   server answers with does not.
 - **A limit belongs to the model of the failed call** (`session.step.started` names it, in the history the turn's last assistant
   message). When the topic is on another one by then, it is not reported: what waits goes on there, else the bot's short retry does.
-  One Claude Code reports is kept with the Claude account that paid (`limitedClaudeAccount`), not with the model: moved to another Claude account,
+  One Claude Code reports in words the bot knows is kept with the Claude account that paid (`limitedClaudeAccount`), not with the model: moved to another Claude account,
   the OpenCode account is free at once. Every reader of the limit marks adds those of the Claude account behind (`addClaudeAccountLimits`).
 - **Sub-agents** are not the conversation's turn: `checkIsBusy` is its own turn, `checkIsWorking` also a running sub-agent. A turn
   with no input of the bot's read in it or on its way is the agent's own (`checkIsCliOwnTurn`). Those that run are saved with the
