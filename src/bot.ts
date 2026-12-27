@@ -3432,7 +3432,8 @@ async function rearmLimitWaitForOwnReset(key: SessionKey, untilMs: number, reaso
   const fireAt = untilMs + resetBufferMs;
   const wait: UsageLimitWait = { kind: 'afterReset', resetAt: untilMs, fireAt };
   armApiRetryTimer(key, { kind: 'usageLimit', attempt, fireAt, delayMs: Math.max(fireAt - Date.now(), 0), attemptsByKind: fired?.attemptsByKind, limitWait: wait });
-  console.log(`[fallback] ${k}: ${reason} — the wait aimed at another account goes on until its own account is back (${new Date(untilMs).toISOString()})`);
+  const why = reason === 'autoSwitchOff' ? 'auto switch is off now' : 'that account was removed';
+  console.log(`[fallback] ${k}: ${why} — the wait aimed at another account goes on until its own account is back (${new Date(untilMs).toISOString()})`);
   await announceLimitWait(key, wait, getLimitWaitTexts(key, wait, attempt), reason === 'accountRemoved');
 }
 
