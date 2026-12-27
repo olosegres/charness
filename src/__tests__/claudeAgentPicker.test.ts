@@ -17,7 +17,7 @@ import { checkIsConnectMenuWaiting, endWaitingConnectMenus, type ConnectMethodSn
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import { keyToString, type SessionKey } from '../sessionKey';
 import type { ClaudeAccountConnectResult } from '../types';
-import { readLinkedClaudeAccount, writeLinkedClaudeAccount } from '../utils/claudeAgentAccounts';
+import { readLinkedClaudeAccount, writeLinkedClaudeAccount, writeWaitingClaudeAccount } from '../utils/claudeAgentAccounts';
 import type { ClaudeProfileUsageView } from '../utils/claudeUsage';
 import { createOpenCodeProfile, removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
 import { createCommandHarness, type CommandHarness } from './commandModuleHarness';
@@ -136,6 +136,14 @@ describe('the Claude account of an OpenCode account', () => {
     connect = async () => ({ kind: 'failed', reason: 'the server does not start' });
     await harness.tapButton(await ask(), 'connca_1');
     assert.equal(getLastText(), '❌ «Claude in OpenCode» (Claude Agent) was not signed in: the server does not start\nIt stays on the Claude account it is on now.');
+  });
+
+  it('an earlier pick still waits when a newer one fails: the line does not say that the account stays where it is', async () => {
+    writeLinkedClaudeAccount(profile.dataHome, 'work');
+    writeWaitingClaudeAccount(profile.dataHome, { claudeAccount: 'third', topic: keyToString(harness.key) });
+    connect = async () => ({ kind: 'failed', reason: null, isSignedOut: true });
+    await harness.tapButton(await ask(), 'connca_1');
+    assert.equal(getLastText(), '❌ «Claude in OpenCode» was not connected: the Claude account «second» (Pro) is signed out.');
   });
 
   it('the Claude account a change waited for was removed: said by its name, with no button to sign it in', async () => {

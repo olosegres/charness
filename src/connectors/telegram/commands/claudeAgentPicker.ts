@@ -19,7 +19,7 @@ import { claudeAgentProviderId } from '../../../opencodePlugin/claudeAgentProvid
 import { keyToString, type SessionKey } from '../../../sessionKey';
 import type { ClaudeAccountChange, ClaudeAccountConnectResult } from '../../../types';
 import { buildAccountSignInCallback } from '../../../utils/claudeAccountPickerPlan';
-import { listClaudeAgentChoices, readLinkedClaudeAccount } from '../../../utils/claudeAgentAccounts';
+import { listClaudeAgentChoices, readLinkedClaudeAccount, readWaitingClaudeAccount } from '../../../utils/claudeAgentAccounts';
 import { getClaudeProfileLabel, shortenClaudeProfileLabel } from '../../../utils/claudeProfileLabels';
 import type { ClaudeProfileUsageView } from '../../../utils/claudeUsage';
 import { getOpenCodeProfile, rereadOpenCodeProfile, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
@@ -62,10 +62,14 @@ export function createClaudeAgentPicker(ports: ClaudeAgentPickerPorts) {
   const { getDataDir, bot, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, connectMethodLists, readClaudeAccounts, checkIsClaudeInstalled, askOpenCodeAccountName } = ports;
   const { getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, onOpenCodeAccountSignedIn, checkIsOpenCodeAccountMissingFromLimitsList } = ports;
 
-  /** The line of a change that failed, and that the account still has the Claude account it works on, when it has another one. */
+  /**
+   * The line of a change that failed, and that the account still has the Claude account it works on, when it has another one: not while an
+   * earlier pick waits, for it moves to that one once the work ends.
+   */
   function addWhereItStays(line: string, profile: OpenCodeProfile, picked: string): string {
     const former = readLinkedClaudeAccount(profile.dataHome);
-    return former === null || former === picked ? line : `${line}\n${t('connect.claudeAccount_staysOnFormer')}`;
+    const isStaying = former !== null && former !== picked && readWaitingClaudeAccount(profile.dataHome) === null;
+    return isStaying ? `${line}\n${t('connect.claudeAccount_staysOnFormer')}` : line;
   }
 
   /** A line that ends the sign-in; an account a ➕ just created goes with it, which the line says. */
