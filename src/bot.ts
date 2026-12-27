@@ -11873,7 +11873,7 @@ function readOpenCodeLimits(): Readonly<Record<string, string>> {
     const claudeAccount = provider === claudeAgentProviderId ? readLinkedClaudeAccount(dataHome) : null;
     return claudeAccount === null ? [] : [{ id, claudeAccount: getClaudeProfileUsageView(claudeAccount) }];
   });
-  return addClaudeAccountLimits(state.getOpenCodeModelLimits(), accounts, Date.now());
+  return addClaudeAccountLimits(state.getOpenCodeModelLimits(), accounts, Date.now(), usageLimitDefaultMs);
 }
 
 /** The model a topic's Claude session runs (or last ran), for the usage ranking's choice of windows. */

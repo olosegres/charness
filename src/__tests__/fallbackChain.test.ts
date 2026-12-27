@@ -11,6 +11,7 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import { usageLimitDefaultMs } from '../apiErrorRetry';
 import {
   addFallbackEntry,
   buildFallbackAddClaudeModelCallback,
@@ -679,7 +680,7 @@ test('an OpenCode account on a Claude account shares its limits, both ways: neit
   const until = '2026-10-12T15:00:00.000Z';
   const readAll = (work: ClaudeProfileUsageView, marks: Record<string, string> = {}) => {
     const claudeProfiles = [buildProfile('default'), work];
-    const openCodeLimits = addClaudeAccountLimits(marks, [{ id: 'agent', claudeAccount: work }, { id: 'other', claudeAccount: claudeProfiles[0] }], nowMs);
+    const openCodeLimits = addClaudeAccountLimits(marks, [{ id: 'agent', claudeAccount: work }, { id: 'other', claudeAccount: claudeProfiles[0] }], nowMs, usageLimitDefaultMs);
     const detection = buildDetection({ claudeProfiles, openCodeAccounts, openCodeLimits });
     return { detection, statuses: ['opus', 'fable', 'opus[1m]'].map((modelId) => getFallbackEntryAvailability(openCodeOn('agent', 'claude-agent', modelId), detection, nowMs)) };
   };
@@ -701,7 +702,7 @@ test('an OpenCode account on a Claude account whose credit is used up is held of
   const read = (work: Partial<ClaudeProfileUsageView>, atMs: number) => {
     const claudeAccount = buildProfile('work', { creditExhaustedAt: refusedAt, ...work });
     const openCodeAccounts = [{ id: 'agent', provider: 'claude-agent', isSignedIn: true, models: ['claude-agent/opus', 'claude-agent/opus[1m]'] }];
-    const detection = buildDetection({ claudeProfiles: [claudeAccount], openCodeAccounts, openCodeLimits: addClaudeAccountLimits({}, [{ id: 'agent', claudeAccount }], atMs) });
+    const detection = buildDetection({ claudeProfiles: [claudeAccount], openCodeAccounts, openCodeLimits: addClaudeAccountLimits({}, [{ id: 'agent', claudeAccount }], atMs, usageLimitDefaultMs) });
     return ['opus', 'opus[1m]'].map((modelId) => getFallbackEntryAvailability(openCodeOn('agent', 'claude-agent', modelId), detection, atMs));
   };
   const hourLater = Date.parse('2026-10-12T10:30:00.000Z');

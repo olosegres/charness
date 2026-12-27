@@ -18,7 +18,6 @@
  * No I/O, no `Date.now()`: the caller passes the clock and the detection views, so every rule is unit-tested.
  */
 
-import { usageLimitDefaultMs } from '../apiErrorRetry';
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import { checkIsRunningClaudeModel } from './claudeModelPlan';
 import { checkIsValidClaudeProfileName, defaultClaudeProfileName } from './claudeProfiles';
@@ -119,9 +118,9 @@ export interface OpenCodeAccountOnClaude {
 /**
  * @description `limits` with those of the Claude accounts behind `accounts`: the OpenCode account and the Claude account use up the same
  * windows, so a limit met on one of them holds for the other. A used-up credit names no reset: as on every OpenCode account it is tried
- * again an hour after the refusal.
+ * again `creditRetryMs` after the refusal.
  */
-export function addClaudeAccountLimits(limits: Readonly<Record<string, string>>, accounts: readonly OpenCodeAccountOnClaude[], nowMs: number): Record<string, string> {
+export function addClaudeAccountLimits(limits: Readonly<Record<string, string>>, accounts: readonly OpenCodeAccountOnClaude[], nowMs: number, creditRetryMs: number): Record<string, string> {
   const added = { ...limits };
   for (const { id, claudeAccount } of accounts) {
     const { creditExhaustedAt } = claudeAccount;
@@ -133,7 +132,7 @@ export function addClaudeAccountLimits(limits: Readonly<Record<string, string>>,
       const availability = getClaudeAccountAvailability({ ...claudeAccount, creditExhaustedAt: null }, modelId === anyModelId ? null : modelId, nowMs);
       if (availability.status === 'limited') addLimit(modelId, availability.until);
     }
-    if (creditExhaustedAt !== null) addLimit(anyModelId, new Date(Date.parse(creditExhaustedAt) + usageLimitDefaultMs).toISOString());
+    if (creditExhaustedAt !== null) addLimit(anyModelId, new Date(Date.parse(creditExhaustedAt) + creditRetryMs).toISOString());
   }
   return added;
 }
