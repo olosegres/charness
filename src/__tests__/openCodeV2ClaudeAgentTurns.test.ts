@@ -193,6 +193,8 @@ describe('a turn of an account on a Claude subscription', () => {
   for (const { title, error, expected } of [
     { title: 'a pause of Claude\'s servers, which comes as a used-up quota too, is a short retry', error: { message: pause }, expected: { kind: 'transient' } },
     { title: 'a pause that says how long is one as well', error: { message: pause, retryAfterMs: 40_000 }, expected: { kind: 'transient' } },
+    { title: 'a limit that is over in a few minutes is a short retry: the month of its date is no hour',
+      error: { message: 'You\'ve hit your session limit · resets 5:19am Resets at 12/27/2026, 5:19:21 AM GMT+4.', retryAfterMs: 200_000 }, expected: { kind: 'transient' } },
     { title: 'a used-up credit is one, of the Claude account the turn ran on', error: { message: 'Credit balance is too low' }, expected: { kind: 'usageLimit', isBalanceExhausted: true, resetAt: undefined, limitedClaudeAccount: 'work' } },
     { title: 'a limit with no reset that names its window is of the Claude account', error: { message: 'Claude Code subscription limit reached (five hour).' }, expected: { kind: 'usageLimit', resetAt: undefined, limitedClaudeAccount: 'work' } },
   ]) {

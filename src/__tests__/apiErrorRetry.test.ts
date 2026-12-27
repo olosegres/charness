@@ -757,3 +757,20 @@ test('classify: an older Claude Code\'s "usage limit reached|<epoch>" → a usag
   const resetsAtSeconds = Math.floor(fixedNow / 1000) + 3 * 3600;
   assert.deepEqual(classifyAgentApiError(`Claude AI usage limit reached|${resetsAtSeconds}`, fixedNow), { kind: 'usageLimit', resetAt: resetsAtSeconds * 1000 });
 });
+
+test('parseResetAt: a date in figures is no hour, whatever order and separators it has; a clock, a date in words and an ISO date are read as ever', () => {
+  const morning = Date.parse('2026-12-27T01:16:00.000Z');
+  for (const date of ['12/27/2026, 5:19:21 AM GMT+4', '1/5/2027, 5:19:21 AM UTC', '05/01/2027, 05:19:21 UTC', '5.1.2027, 05:19:21 UTC', '5-1-2027, 05:19:21 UTC']) {
+    const text = `You've hit your session limit Resets at ${date}.`;
+    assert.equal(parseResetAt(text, morning), undefined, text);
+    assert.deepEqual(classifyAgentApiError(text, morning), { kind: 'usageLimit', resetAt: undefined }, text);
+  }
+  for (const [text, expected] of [
+    ['resets 3pm (UTC)', '2026-12-27T15:00:00.000Z'],
+    ['resets at 3 (UTC)', '2026-12-27T03:00:00.000Z'],
+    ['resets at 15:00 UTC, 27.12.2026', '2026-12-27T15:00:00.000Z'],
+    ['resets Jan 2, 3:30pm (UTC)', '2027-01-02T15:30:00.000Z'],
+    ['resets 4:10am (Europe/Moscow)', '2026-12-28T01:10:00.000Z'],
+    ['resets at 2027-01-05T03:00:00+03:00', '2027-01-05T00:00:00.000Z'],
+  ]) assert.equal(new Date(parseResetAt(text, morning) ?? 0).toISOString(), expected, text);
+});

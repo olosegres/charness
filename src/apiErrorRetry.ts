@@ -97,9 +97,10 @@ const relativeResetPartRegex = new RegExp(relativeResetPartSource, 'gi');
  * session-limit render drops the "at" entirely (`resets 10:50pm (UTC)`), which
  * the old `at`-only pattern missed, leaving the retry on its blind 60-min delay.
  * The hour's `(?!\d)` guard stops a leading ISO date (`2026-09-24`) from being
- * read as an hour before the ISO branch gets its turn.
+ * read as an hour before the ISO branch gets its turn; the rest of it a date in
+ * figures (`12/27/2026`, `5.1.2027`), whose first number is a month or a day.
  */
-const clockResetRegex = /\b(?:reset(?:s|ting)?|at)\s+(\d{1,2})(?!\d)(?::(\d{2}))?\s*(am|pm)?/i;
+const clockResetRegex = /\b(?:reset(?:s|ting)?|at)\s+(\d{1,2})(?!\d|\/|[.-]\d{1,2}[.-]\d)(?::(\d{2}))?\s*(am|pm)?/i;
 /**
  * An EXPLICIT timezone immediately after the clock — `(UTC)`, ` UTC`, `Z`,
  * `+05:00`, `-0700`. Anchored at the remainder's start so only a suffix of THAT

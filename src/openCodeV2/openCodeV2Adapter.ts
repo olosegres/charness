@@ -319,10 +319,14 @@ function getModelNotFoundNotice(model: string): string {
   return `Model "${model}" not found. Use /model to see available models.`;
 }
 
+/** Whether an error of a usage limit says that it is over in a few minutes. */
+function checkIsShortPause(error: OpenCodeV2StructuredError, resetAt: number | undefined, now: number): boolean {
+  return error.retryAfterMs !== undefined && resetAt !== undefined && checkIsShortStatedReset(resetAt, now);
+}
+
 /** The reset an error of a usage limit states; a short `Retry-After` is a pause, not the window's end. */
 function getStatedReset(error: OpenCodeV2StructuredError, resetAt: number | undefined, now: number): number | undefined {
-  const isShortPause = error.retryAfterMs !== undefined && resetAt !== undefined && checkIsShortStatedReset(resetAt, now);
-  return isShortPause ? undefined : resetAt;
+  return checkIsShortPause(error, resetAt, now) ? undefined : resetAt;
 }
 
 /** Whether a failed call was, or may have been, one of a Claude Agent model; `null`: the model is not known. */
@@ -2832,13 +2836,14 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   }
 
   /**
-   * {@link classifyOpenCodeV2Error}; but a pause of Claude's servers comes from Claude Code as a used-up quota too. So one that names no
-   * reset is judged by its words: a limit marks the Claude account for every topic, a pause is a short retry.
+   * {@link classifyOpenCodeV2Error}; but a pause of Claude's servers comes from Claude Code as a used-up quota too. So one that is over in a
+   * few minutes is a short retry, and one that names no reset is judged by its words: a limit marks the Claude account for every topic.
    */
   private classifyFailure(session: OpenCodeV2Session, error: OpenCodeV2StructuredError, failedModel: string | null, now: number): AgentApiErrorClass | null {
     const errorClass = classifyOpenCodeV2Error(error, now);
-    if (errorClass?.kind !== 'usageLimit' || getStatedReset(error, errorClass.resetAt, now) !== undefined) return errorClass;
-    if (this.getClaudeCodeAccount(session, error, failedModel) === null) return errorClass;
+    if (errorClass?.kind !== 'usageLimit' || this.getClaudeCodeAccount(session, error, failedModel) === null) return errorClass;
+    if (checkIsShortPause(error, errorClass.resetAt, now)) return { kind: 'transient' };
+    if (errorClass.resetAt !== undefined) return errorClass;
     const spoken = classifyAgentApiError(error.message, now);
     return spoken?.kind === 'usageLimit' ? spoken : { kind: 'transient' };
   }
