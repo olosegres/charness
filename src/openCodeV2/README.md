@@ -187,7 +187,7 @@ Built, on an instance with the activation file:
 - Another Claude account chosen for it («sign in» of the account): the next message runs there, and Claude reads the conversation so far. When
   that one cannot be connected, the account stays on the one before, and the topic hears so and why; signed out, it gets the button to sign it in.
 - Chosen while any topic of the account works: the answer says that the work ends on the account before, which pays until then. The change
-  comes when nothing of the account works, a background command included (at most 6 h), and the topic it was chosen in is told. The last choice counts; one
+  comes when nothing of the account works, a background command included (for 6 h from its start at most: a dev server never ends), and the topic it was chosen in is told. The last choice counts; one
   that fails leaves the choice before it waiting.
 - That Claude account is removed: the question before it names the OpenCode accounts on it. The work on them stops and their topics are asked for a
   sign-in; one whose change to another Claude account was waiting goes on there at once. A change that waited for the removed one is off,

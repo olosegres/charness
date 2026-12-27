@@ -405,16 +405,11 @@ describe('the server an earlier bot left', () => {
     const minuteMs = 60_000;
     const startedAt = Date.now() - pendingWorkHoldDefaultMs - 60 * minuteMs;
     const decoy = await startDecoy({ ...answering, commandAgesMs: [minuteMs] }, { record: { configHash: 'other-settings', startedAt } });
-    let isHeld = false;
-    const bot = createBot(decoy.dataDirectory, { recheckDelayMs: 100 }, { checkHasRunningCommands: () => isHeld });
+    const bot = createBot(decoy.dataDirectory, { recheckDelayMs: 100 });
     bot.setRestartRetryBudgetMs(0);
     await bot.ensure();
     assert.equal(await bot.checkIsIdle(), false);
-    isHeld = true;
-    // Begun long ago, in a conversation that goes on.
     await decoy.setState({ ...answering, commandAgesMs: [pendingWorkHoldDefaultMs + 30 * minuteMs] });
-    assert.deepEqual([await bot.checkIsIdle(), decoy.checkIsAlive()], [false, true]);
-    isHeld = false;
     assert.equal(await bot.checkIsIdle(), true);
     await bot.replaceMislaunched();
     await waitFor(() => !decoy.checkIsAlive(), 'replaced');

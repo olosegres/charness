@@ -454,7 +454,6 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       externalUrl: options.externalUrl,
       env: options.env,
       onCrash: () => this.handleServerCrash(),
-      checkHasRunningCommands: () => [...this.sessions.values()].some(({ jobs }) => jobs.count > 0),
     });
   }
 

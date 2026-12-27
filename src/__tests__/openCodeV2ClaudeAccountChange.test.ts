@@ -22,14 +22,16 @@ import { getProcessIdentity } from '../installManager';
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import { OpenCodeV2Client } from '../openCodeV2/client';
 import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
+import { createOpenCodeV2Server } from '../openCodeV2/openCodeV2Server';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from '../openCodeV2/storePaths';
 import type { SessionKey } from '../sessionKey';
 import type { AgentApiErrorClass, ClaudeAccountChange } from '../types';
 import { readLinkedClaudeAccount, readWaitingClaudeAccount, removeLinkedClaudeAccount, writeLinkedClaudeAccount } from '../utils/claudeAgentAccounts';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
+import { pendingWorkHoldDefaultMs } from '../utils/jsonStreamPendingWork';
 import { createOpenCodeProfile, removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
-import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
+import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Job, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 import { setFakeClaudeAccount } from './openCodeV2Harness/fakeClaudeSetup';
 import { createServerStub } from './openCodeV2ServerStub';
 import { getTestDataDir } from './testOwnedDirectory';
@@ -84,12 +86,13 @@ describe('the Claude account of an OpenCode account is changed', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  function createAdapter(options: { signOutWaitMs?: number } = {}): OpenCodeV2Adapter {
+  /** `isServerAsked`: whether work runs is what the real server object of the bot makes of the answers of the fake one. */
+  function createAdapter({ isServerAsked = false, ...options }: { signOutWaitMs?: number; isServerAsked?: boolean } = {}): OpenCodeV2Adapter {
     const connection = { baseUrl: fake.url, password, client: new OpenCodeV2Client({ baseUrl: fake.url, password }) };
     const created = new OpenCodeV2Adapter({
       ...options,
       profile,
-      createServer: () => createServerStub({
+      createServer: (serverOptions) => createServerStub({
         ensure: async () => connection,
         startOnCurrentSettings: async () => {
           const chosen = readLinkedClaudeAccount(profile.dataHome);
@@ -100,7 +103,14 @@ describe('the Claude account of an OpenCode account is changed', () => {
           }
           return connection;
         },
-        checkIsIdle: async () => server.isIdle,
+        checkIsIdle: async () => {
+          if (!isServerAsked) return server.isIdle;
+          const asked = createOpenCodeV2Server({ ...serverOptions, externalUrl: fake.url, env: { ...process.env, OPENCODE_PASSWORD: password } });
+          await asked.ensure();
+          const isIdle = await asked.checkIsIdle();
+          asked.close();
+          return isIdle;
+        },
         getClaudeAccount: () => server.account,
       }),
     });
@@ -169,6 +179,28 @@ describe('the Claude account of an OpenCode account is changed', () => {
     await waitUntil(() => told.length > 0, 'the topic is told');
     assert.deepEqual(told, [{ thread: '31', change: { openCodeAccount: 'agent', claudeAccount: 'second', result: { kind: 'connected' } } }]);
     assert.deepEqual([getState(), server.starts], [['second', 'second', null], ['second']]);
+  });
+
+  test('a background command holds the change for some hours from its start, however much the topic is used meanwhile', async () => {
+    fake.signIns.addLogin(getOpenCodeV2StoreDataHome(getTestDataDir(), profile.id), claudeAgentProviderId);
+    adapter = createAdapter({ isServerAsked: true });
+    await adapter.startSession(key, root);
+    const sessionID = adapter.getOpenCodeSessionId(key);
+    assert.ok(sessionID);
+    const minuteMs = 60_000;
+    const command: FakeOpenCodeV2Job = { id: 'job_dev', sessionID, kind: 'shell', status: 'running', command: 'yarn dev', startedAt: Date.now() - pendingWorkHoldDefaultMs + minuteMs };
+    fake.jobs.push(command);
+    try {
+      fake.emit('experimental.job.updated', { info: { ...command, time: { started: command.startedAt } } });
+      await waitUntil(() => adapter.getPendingWork(key)?.backgroundTasks.length === 1, 'the bot to hear of the command');
+      assert.deepEqual(await adapter.connectClaudeAccount(key, 'second'), { kind: 'waiting' });
+      command.startedAt = Date.now() - pendingWorkHoldDefaultMs - minuteMs;
+      assert.deepEqual(await adapter.connectClaudeAccount(key, 'second'), { kind: 'connected' });
+      assert.deepEqual(getState(), ['second', 'second', null]);
+    } finally {
+      fake.jobs.length = 0;
+      adapter.stopSession(key);
+    }
   });
 
   test('a change that waited is made by the bot started since, and one that fails then leaves the former one and is told as well', async () => {

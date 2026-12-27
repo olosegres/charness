@@ -232,8 +232,6 @@ export interface OpenCodeV2ServerOptions {
   pluginSourceDirectory?: string;
   /** The server the bot started died; a restart is under way. */
   onCrash?: () => void;
-  /** A conversation that is awake has a background command that counts as its work, however long ago it began. */
-  checkHasRunningCommands?: () => boolean;
   /** Test seam: a test shortens the waits. */
   timings?: Partial<OpenCodeV2ServerTimings>;
 }
@@ -373,11 +371,10 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   }
 
   /**
-   * No session runs in the server, and no background command that counts as work: for as long as the bot holds any agent's. One that does
-   * not say counts as in use: its turns are not risked.
+   * No session runs in the server, and no background command that counts as work: from its start, for as long as the bot holds any agent's
+   * (a dev server never ends). A server that does not say counts as in use: its turns are not risked.
    */
   async function checkIsServerIdle({ client }: OpenCodeV2Connection): Promise<boolean> {
-    if (options.checkHasRunningCommands?.()) return false;
     try {
       // The commands first: one that ends between the two reads has its turn in the second.
       const jobs = await client.listJobs();
