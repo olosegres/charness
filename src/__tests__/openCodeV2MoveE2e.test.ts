@@ -107,7 +107,7 @@ describe('OpenCode 2 conversations between accounts end to end: built charness, 
 
     await driver.tapAndAwaitAnswer(offer, driver.getButtonData(offer, 'Switch now'));
     await flow.waitFor('the conversation to be on «Second»', () => flow.listHomes(pickSessionId)[0] === 'second');
-    await driver.waitForMessage('the word of the switch', (message) => message.message_id > status.message_id && message.text.includes('OpenCode account for this topic: Second'));
+    await driver.waitForMessage('the word of the switch', (message) => message.message_id > status.message_id && message.text.includes('OpenCode account for this topic: Second. Stopped: «npm run dev».'));
     assert.equal(work.jobs.some((entry) => entry.status === 'running'), false, 'the command is ended');
     const withdrawnOffer = driver.listMessages().find((message) => message.message_id === offer.message_id);
     assert.deepEqual([withdrawnOffer?.text, withdrawnOffer?.reply_markup], [waitText, undefined], 'the button is gone, and the line about it');

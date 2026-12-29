@@ -1588,6 +1588,7 @@ export const jaDict: Record<string, string> = {
   'accounts.openCodeMoveCancelled': '「{name}」への切り替えはキャンセルされました。',
   'accounts.openCodeProfileUnavailable': 'OpenCode のアカウントが応答しないか、このモデルを提供していません — サインインを確認してください: /accounts',
   'accounts.openCodeProfilePicked': 'このトピックの OpenCode アカウント: {name}。',
+  'accounts.openCodeProfilePickedWorkStopped': 'このトピックの OpenCode アカウント: {name}。停止: {work}。',
   'accounts.openCodeConversationNotMoved': '⚠️ 会話を «{name}» に移動できませんでした（{reason}）。元のアカウントのまま続きます。',
   'accounts.askProvider': '➕ どの OpenCode プロバイダーですか？次のメッセージでその id を送ってください（例: openai、openrouter）。',
   'accounts.stale': 'この画面は古くなっています。再描画しました。',

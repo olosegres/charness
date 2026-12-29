@@ -13764,8 +13764,11 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeAcco
   const oldRecordedModel = loadRecordedModel(key);
   const model = to.modelId === null ? null : buildOpenCodeModelLabel(to);
   const sessionId = current.checkIsActive(key) ? state.getOpenCodeSessionId(key) : null;
+  let stoppedWork: string | null = null;
   if (current !== target && sessionId) {
     startupPromptBuffer.markStarting(keyToString(key));
+    // Read ahead of the stop: after it the agent names none.
+    stoppedWork = getOpenCodeRunningWork(key);
     // An armed retry and the compaction state stay (S5 W2).
     await stopForOpenCodeAccountMove(key, current);
   }
@@ -13792,7 +13795,8 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeAcco
       if (failure === null) {
         if (options.isAfterLimit !== true && options.isBusyIgnored !== true) cancelApiRetry(key);
         await updatePinnedStatus(key).catch(() => {});
-        return { status: 'moved', text: t('accounts.openCodeProfilePicked', { name: formatOpenCodeMoveTargetName(to) }) };
+        const name = formatOpenCodeMoveTargetName(to);
+        return { status: 'moved', text: stoppedWork === null ? t('accounts.openCodeProfilePicked', { name }) : t('accounts.openCodeProfilePickedWorkStopped', { name, work: stoppedWork }) };
       }
       await returnToPreviousLogin();
     }

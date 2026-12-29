@@ -1594,6 +1594,7 @@ export const deDict: Record<string, string> = {
   'accounts.openCodeMoveCancelled': 'Der Wechsel zu «{name}» ist abgebrochen.',
   'accounts.openCodeProfileUnavailable': 'Das OpenCode-Konto antwortet nicht oder bietet dieses Modell nicht an — prüfe seine Anmeldung: /accounts',
   'accounts.openCodeProfilePicked': 'OpenCode-Konto für dieses Thema: {name}.',
+  'accounts.openCodeProfilePickedWorkStopped': 'OpenCode-Konto für dieses Thema: {name}. Gestoppt: {work}.',
   'accounts.openCodeConversationNotMoved': '⚠️ Die Unterhaltung konnte nicht zu «{name}» verschoben werden ({reason}). Sie läuft auf ihrem bisherigen Konto weiter.',
   'accounts.askProvider': '➕ Welcher OpenCode-Provider? Sende seine ID als nächste Nachricht (zum Beispiel openai oder openrouter).',
   'accounts.stale': 'Diese Ansicht ist veraltet — sie wird neu aufgebaut.',

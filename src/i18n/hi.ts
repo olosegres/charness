@@ -1593,6 +1593,7 @@ export const hiDict: Record<string, string> = {
   'accounts.openCodeMoveCancelled': '«{name}» पर जाना रद्द कर दिया गया।',
   'accounts.openCodeProfileUnavailable': 'OpenCode खाता जवाब नहीं दे रहा या यह मॉडल नहीं देता — उसका साइन-इन जाँचें: /accounts',
   'accounts.openCodeProfilePicked': 'इस विषय का OpenCode खाता: {name}।',
+  'accounts.openCodeProfilePickedWorkStopped': 'इस विषय का OpenCode खाता: {name}। रोका गया: {work}।',
   'accounts.openCodeConversationNotMoved': '⚠️ बातचीत को «{name}» पर नहीं ले जाया जा सका ({reason})। वह उसी खाते पर जारी है जिस पर थी।',
   'accounts.askProvider': '➕ कौन-सा OpenCode प्रदाता? अगले संदेश में उसकी id भेजें (जैसे openai या openrouter)।',
   'accounts.stale': 'यह स्क्रीन पुरानी हो चुकी है — इसे फिर से बनाया गया है।',
