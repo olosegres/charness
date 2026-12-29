@@ -1,9 +1,9 @@
 /**
  * @description Model and effort of the OpenCode 2 backend (`openCodeV2/openCodeV2Adapter.ts`, `modelChoice.ts`,
  * `contextTokens.ts`): with no pick the server chooses the model and the bot stores the one that ran; a topic's `/model` and
- * `/effort` picks reach the session before its next prompt, also when the folder was being loaded anew as they were looked up; a
- * name the folder's catalog lacks is never sent (the server takes any), and `/status` and the idle compaction get the model and
- * context figures.
+ * `/effort` picks reach the session before its next prompt, also when the folder was being loaded anew as they were looked up, or the
+ * first answer's model was just being stored; a name the folder's catalog lacks is never sent (the server takes any), and `/status`
+ * and the idle compaction get the model and context figures.
  * Against the fake server, reached as an operator's own; the same on the real binary: `openCodeV2Harness/openCodeV2ModelLive.test.ts`.
  *
  * Test case: N/A — Charness has no Jira tracker.
@@ -220,6 +220,42 @@ describe('model and effort on OpenCode 2', () => {
     await send(sessionId, 'two');
     assert.deepEqual(getCalls(sessionId), ['prompt', 'model', 'prompt']);
     assert.equal(getServerModel(sessionId)?.variant, 'high');
+  });
+
+  /** What `act` does while the server's answer to the bot's own storing of the first answer's model is on its way. */
+  async function actWhileModelIsStored(sessionId: string, act: () => Promise<void>): Promise<void> {
+    const sendAnswer = fake.holdModelAnswers();
+    try {
+      beginStep(sessionId, 'msg_a1', defaultModel);
+      await waitUntil(() => getServerModel(sessionId) !== undefined, 'the server has stored the model');
+      await act();
+    } finally {
+      sendAnswer();
+    }
+    await waitUntilTakenOver();
+  }
+
+  test('an effort picked while the server is storing the first answer\'s model holds: it is shown, and goes out with the next message', async () => {
+    createTopic();
+    const sessionId = await start();
+    await send(sessionId, 'one');
+    await actWhileModelIsStored(sessionId, async () => {
+      assert.deepEqual(await adapter.setEffort(key, 'high'), { status: 'applied' });
+    });
+    assert.deepEqual(adapter.getEffortState(key), { running: 'high', nextStart: 'high' });
+    await send(sessionId, 'two');
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: 'high' });
+  });
+
+  test('an effort dropped while the server is storing the first answer\'s model is gone: the next message runs the default one', async () => {
+    createTopic();
+    const sessionId = await start();
+    assert.deepEqual(await adapter.setEffort(key, 'high'), { status: 'applied' });
+    await send(sessionId, 'one');
+    await actWhileModelIsStored(sessionId, () => adapter.clearEffort(key));
+    assert.deepEqual(adapter.getEffortState(key), { running: defaultEffort, nextStart: defaultEffort });
+    await send(sessionId, 'two');
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
   });
 
   test('a start in a folder the server is still loading waits for the config\'s models: it never runs a built-in one', async () => {
