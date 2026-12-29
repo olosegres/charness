@@ -1277,6 +1277,7 @@ export const enDict: Record<string, string> = {
     '⚠️ {account} needs signing in again: /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Your model {model} is not available any more — pick a model again: /model',
+  'apiRetry.messagesKept': 'Messages you send until then are kept: after that send one more, and the agent reads them all.',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode server restarted, the session is restored. A reply that was in progress was lost — resend it if needed.',
   'openCodeServer.restartedSessionLostNotice':

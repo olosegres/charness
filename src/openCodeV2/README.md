@@ -163,7 +163,7 @@ Built, on an instance with the activation file:
 - A message for an account that has nothing to pay with (signed out, never signed in; for the default login, a provider listed in
   `signInFirst` or with no login, key or model) reaches no model and no other model is chosen: the topic gets one pinned
   «📌 «Work» (OpenAI) needs signing in again: /login» per outage, and the message is kept, over bot restarts too, to be read once
-  with the first message after the sign-in. A store that cannot be read and cannot be asked holds nothing back. The same when the topic's
+  with the first message after the sign-in; the notice says both, for the sign-in itself starts no turn. A store that cannot be read and cannot be asked holds nothing back. The same when the topic's
   pick of another provider is gone, so that the account's own model would run: «Model "…" not found», then the sign-in notice.
   With a provider in `signInFirst` this holds for the first message of a new conversation too, whose model the server would choose:
   the bot reads what that is, in the server's order (the agent's model, the last one run, the default; `serverModelChoice.ts`),

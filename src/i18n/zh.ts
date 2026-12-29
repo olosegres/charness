@@ -1229,6 +1229,7 @@ export const zhDict: Record<string, string> = {
     '⚠️ 需要重新登录 {account}: /login',
   'apiRetry.modelLeftBehind':
     '⚠️ 你的模型 {model} 已不可用，请重新选择模型：/model',
+  'apiRetry.messagesKept': '在此之前你发送的消息都会保留：之后再发一条，代理就会全部读取。',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode 服务器已重启，会话已恢复。正在进行的回复已丢失 — 如有需要请重新发送。',
   'openCodeServer.restartedSessionLostNotice':

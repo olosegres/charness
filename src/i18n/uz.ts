@@ -1235,6 +1235,7 @@ export const uzDict: Record<string, string> = {
     '⚠️ {account} hisobiga qayta kirish kerak: /login',
   'apiRetry.modelLeftBehind':
     '⚠️ {model} modelingiz endi mavjud emas — modelni qayta tanlang: /model',
+  'apiRetry.messagesKept': 'Ungacha yuborgan xabarlaringiz saqlanadi: shundan keyin yana bitta yuboring, agent hammasini o‘qiydi.',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode serveri qayta ishga tushdi, sessiya tiklandi. Jarayondagi javob yo\'qoldi — kerak bo\'lsa, qayta yuboring.',
   'openCodeServer.restartedSessionLostNotice':

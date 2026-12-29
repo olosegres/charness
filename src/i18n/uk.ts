@@ -1240,6 +1240,7 @@ export const ukDict: Record<string, string> = {
     '⚠️ У {account} треба увійти знову: /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Твоя модель {model} більше недоступна — обери модель знову: /model',
+  'apiRetry.messagesKept': 'Повідомлення, які ти надішлеш до цього, збережуться: потім надішли ще одне, і агент прочитає їх усі.',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ Сервер OpenCode перезапущено, сесію відновлено. Відповідь, що була в процесі, втрачено — за потреби надішліть повідомлення ще раз.',
   'openCodeServer.restartedSessionLostNotice':

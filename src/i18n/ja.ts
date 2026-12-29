@@ -1229,6 +1229,7 @@ export const jaDict: Record<string, string> = {
     '⚠️ {account} にもう一度サインインしてください: /login',
   'apiRetry.modelLeftBehind':
     '⚠️ モデル {model} は使えなくなりました。モデルを選び直してください: /model',
+  'apiRetry.messagesKept': 'それまでに送ったメッセージは保存されます。その後もう一通送ると、エージェントがすべて読みます。',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode サーバーを再起動し、セッションを復元しました。進行中だった返信は失われました — 必要なら再送してください。',
   'openCodeServer.restartedSessionLostNotice':

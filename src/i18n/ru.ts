@@ -1238,6 +1238,7 @@ export const ruDict: Record<string, string> = {
     '⚠️ В {account} нужно войти заново: /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Твоя модель {model} больше недоступна — выбери модель заново: /model',
+  'apiRetry.messagesKept': 'Сообщения, которые ты отправишь до этого, сохранятся: потом отправь ещё одно, и агент прочитает их все.',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ Сервер OpenCode перезапущен, сессия восстановлена. Ответ, который был в процессе, потерян — при необходимости отправьте сообщение ещё раз.',
   'openCodeServer.restartedSessionLostNotice':

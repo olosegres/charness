@@ -3712,9 +3712,11 @@ async function surfaceOpenCodeSignInNeeded(key: SessionKey, provider: string): P
   const shown = openCodeSignInNotices.get(keyToString(key));
   if (shown !== undefined && (shown.provider !== provider || shown.account !== accountId)) clearAuthNotice(key);
   openCodeSignInNotices.set(keyToString(key), { provider, account: accountId });
-  const text = account === null
+  const whatToDo = account === null
     ? t('apiRetry.modelLeftBehind', { model: getThreadAdapter(key).getCurrentModel?.(key) ?? provider })
     : t('apiRetry.signInNeededOpenCode', { account: formatOpenCodeAccountTitle(account) });
+  // Neither a sign-in nor a new model starts a turn, so a person who waits for the answer would take their messages for lost.
+  const text = `${whatToDo}\n${t('apiRetry.messagesKept')}`;
   const isPosted = await surfaceLoggedOutNotice(key, text);
   return { isPosted, text };
 }

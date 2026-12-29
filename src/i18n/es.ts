@@ -1235,6 +1235,7 @@ export const esDict: Record<string, string> = {
     '⚠️ Hay que volver a iniciar sesión en {account}: /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Tu modelo {model} ya no está disponible — elige un modelo de nuevo: /model',
+  'apiRetry.messagesKept': 'Los mensajes que envíes hasta entonces se guardan: después envía uno más y el agente los leerá todos.',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ Servidor de OpenCode reiniciado, la sesión se ha restaurado. Se perdió la respuesta en curso — reenvíala si hace falta.',
   'openCodeServer.restartedSessionLostNotice':

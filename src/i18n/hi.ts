@@ -1234,6 +1234,7 @@ export const hiDict: Record<string, string> = {
     '⚠️ {account} में फिर से साइन इन करना होगा: /login',
   'apiRetry.modelLeftBehind':
     '⚠️ आपका मॉडल {model} अब उपलब्ध नहीं है — फिर से मॉडल चुनें: /model',
+  'apiRetry.messagesKept': 'तब तक भेजे गए आपके संदेश सुरक्षित रहेंगे: उसके बाद एक और संदेश भेजें, और एजेंट सभी को पढ़ लेगा।',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ OpenCode सर्वर फिर से शुरू हुआ, सत्र बहाल हो गया। जो जवाब चल रहा था वह खो गया — ज़रूरत हो तो दोबारा भेजें।',
   'openCodeServer.restartedSessionLostNotice':

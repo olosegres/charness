@@ -1235,6 +1235,7 @@ export const frDict: Record<string, string> = {
     '⚠️ Il faut se reconnecter à {account} : /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Votre modèle {model} n\'est plus disponible — choisissez de nouveau un modèle : /model',
+  'apiRetry.messagesKept': 'Les messages envoyés d\'ici là sont conservés : envoyez-en ensuite un de plus, et l\'agent les lira tous.',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ Serveur OpenCode redémarré, la session est restaurée. La réponse en cours a été perdue — renvoyez-la si besoin.',
   'openCodeServer.restartedSessionLostNotice':

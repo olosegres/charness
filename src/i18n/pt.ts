@@ -1236,6 +1236,7 @@ export const ptDict: Record<string, string> = {
     '⚠️ É preciso voltar a iniciar sessão em {account}: /login',
   'apiRetry.modelLeftBehind':
     '⚠️ O teu modelo {model} já não está disponível — escolhe um modelo de novo: /model',
+  'apiRetry.messagesKept': 'As mensagens que enviares até lá ficam guardadas: depois envia mais uma e o agente lê-as todas.',
   'openCodeServer.restartedSessionRestoredNotice':
     '✅ Servidor do OpenCode reiniciado, a sessão foi restaurada. A resposta em andamento se perdeu — reenvie se precisar.',
   'openCodeServer.restartedSessionLostNotice':
