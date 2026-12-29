@@ -78,6 +78,7 @@ let isOpenCodeUnreadable = false;
 const openCodeReadModes: boolean[] = [];
 /** The stand-in `/accounts` usage of an OpenCode account (a ChatGPT subscription's windows). */
 const openCodeUsage = new Map<string, ClaudeProfileUsageSource>();
+let isClaudeInstalled = true;
 const removedOpenCodeLogins: string[] = [];
 /** Why the removal of a named OpenCode login does not happen; `null`: it does. */
 let openCodeRemovalFailure: string | null = null;
@@ -196,6 +197,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
         return openCodeModels;
       },
       readOpenCodeLimits: () => harness.state.getOpenCodeModelLimits(),
+      checkIsClaudeInstalled: () => isClaudeInstalled,
       getOpenCodeAccountUsage: (account) => openCodeUsage.get(`${account.id}/${account.provider}`),
       takeOpenCodeAccountsOff: (name) => takeOpenCodeAccountsOffClaudeAccount(dataDir, name),
       removeOpenCodeLogin: async (profile) => {
@@ -1124,6 +1126,31 @@ describe('claudeAccounts: /accounts over its ports', () => {
       assert.equal(harness.state.getOpenCodeDefaultLabels()['claude-agent'], undefined);
     } finally {
       fs.rmSync(path.join(dataDir, 'opencode-profiles', 'claude-in-opencode'), { recursive: true, force: true });
+    }
+  });
+
+  it('no Claude Code on the machine: an account that would run it is refused at once, from its button and from its typed id, and no name is asked', async () => {
+    openCodeCatalog = { providers: [{ id: 'claude-agent', name: 'Claude Agent', source: null, env: [] }], connected: [] };
+    isClaudeInstalled = false;
+    try {
+      await harness.runCommand('accounts');
+      const screen = harness.replies.at(-1)!;
+      await harness.tapButton(screen.messageId!, 'acct_addmenu');
+      await harness.tapButton(screen.messageId!, 'acct_addp_0');
+      assert.equal(harness.replies.at(-1)?.text, 'Claude Code is not installed on this machine.');
+      assert.equal(accounts.checkIsAwaitingProfileName(harness.key), false);
+
+      await harness.tapButton(screen.messageId!, 'acct_addmenu');
+      const typeId = harness.edits.at(-1);
+      const typeIdRow = harness.getKeyboardLabels(typeId).findIndex(([label]) => label === '✍️ Type a provider id');
+      await harness.tapButton(screen.messageId!, harness.getKeyboardData(typeId)[typeIdRow][0]);
+      assert.equal(accounts.checkIsAwaitingProfileName(harness.key), true, 'precondition: the next message is the id');
+      await accounts.submitProfileName(harness.key, 'claude-agent');
+      assert.equal(harness.replies.at(-1)?.text, 'Claude Code is not installed on this machine.');
+      assert.equal(accounts.checkIsAwaitingProfileName(harness.key), false, 'the next message is for the agent again');
+    } finally {
+      isClaudeInstalled = true;
+      openCodeCatalog = null;
     }
   });
 

@@ -14210,6 +14210,7 @@ const {
     const catalog = await readOpenCodeProviderCatalog(options);
     return { catalog, ...readOpenCodeAccountsOfCatalog(catalog) };
   },
+  checkIsClaudeInstalled: () => checkIsInstalled('claude'),
   listOpenCodeModelsOfAccount: async (account) => (await readOpenCodeLoginModels(account))?.models ?? [],
   getOpenCodeAccountUsage: ({ id, provider }) => readOpenCodeAccountUsageSource({ provider, ...(id === openCodeStoreAccountId ? {} : { account: id }) }),
   removeOpenCodeLogin,

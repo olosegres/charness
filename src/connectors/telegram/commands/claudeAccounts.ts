@@ -193,6 +193,8 @@ export interface ClaudeAccountsPorts
    * `isServerStartAllowed` false (drawing a screen): the server is never started for it — its catalog is then unknown while it is down.
    */
   readOpenCodeAccounts: (options: { isServerStartAllowed: boolean }) => Promise<OpenCodeAccountsRead>;
+  /** Whether Claude Code is on this machine: an OpenCode account that runs it is not begun without it. */
+  checkIsClaudeInstalled: () => boolean;
   /** The models an OpenCode account offers, as `provider/model` labels (`account` absent = the store login); `[]` when unknown. */
   listOpenCodeModelsOfAccount: (account: string | undefined) => Promise<string[]>;
   /** The limit marks of the OpenCode models, with those of the Claude accounts behind them (`utils/fallbackChain.ts` `addClaudeAccountLimits`). */
@@ -310,7 +312,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     getDataDir, getInstanceTimezone, refreshClaudeUsage, syncClaudeProfiles, readClaudeAuthStatus, readClaudeMachineSignIn, startClaudeProfileLogin, applyClaudeProfile,
-    applyClaudeProfileEverywhere, takeOpenCodeAccountsOff, noteLimitWaitsBeforeAccountChange, switchTopicByOperator, readOpenCodeAccounts, listOpenCodeModelsOfAccount, readOpenCodeLimits, getOpenCodeAccountUsage, removeOpenCodeLogin, checkHasOpenCodeOwnStore,
+    applyClaudeProfileEverywhere, takeOpenCodeAccountsOff, noteLimitWaitsBeforeAccountChange, switchTopicByOperator, readOpenCodeAccounts, checkIsClaudeInstalled, listOpenCodeModelsOfAccount, readOpenCodeLimits, getOpenCodeAccountUsage, removeOpenCodeLogin, checkHasOpenCodeOwnStore,
     getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, showOpenCodeSignInMethods, pickOpenCodeProfile, checkIsOpenCodeStoreSignInRunning, checkIsOpenCodeAccountBeingRemoved, noteNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, applyAutoSwitch, followGeneralOpenCode, getHomeClaudeDir,
     verifyAnthropicApiKey, getProfileUsageView, checkIsProfileMissingFromLimitsList, noteClaudeAccountsChanged,
   } = ports;
@@ -969,9 +971,15 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
 
   /**
    * ➕'s name step of a new OpenCode account of `provider` (D12): the prompt, with a one-tap «Name it «<provider id>»» while no account
-   * has that name. The next plain message is the name.
+   * has that name. The next plain message is the name. An account that runs Claude Code is refused here, not after its name, when that
+   * is not installed.
    */
   async function askOpenCodeAccountName(key: SessionKey, provider: string, providerName: string): Promise<void> {
+    if (provider === claudeAgentProviderId && !checkIsClaudeInstalled()) {
+      awaitingProfileName.delete(keyToString(key));
+      await replyToThread(key, t('connect.claudeAccount_notInstalled'));
+      return;
+    }
     awaitingProfileName.set(keyToString(key), { kind: 'openCodeName', provider, providerName });
     const read = await readOpenCode({ isServerStartAllowed: true });
     const nameIt = buildAccountOpenCodeNameItCallback(provider);
