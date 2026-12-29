@@ -145,7 +145,7 @@ describe('limitsBoard: /limits over its ports', () => {
       runAutoSwitchCommand: async (_key, verb, value, usageKey) => { autoSwitchRuns.push({ verb, value, usageKey }); },
       getArmedLimitRetryFireAt: () => armedFireAt,
       openRemindersPicker: async (key) => { openedReminderPickers.push(key); },
-      getOpenCodeAccountUsage: ({ provider, account }) => openCodeUsage.get(`${account ?? 'default'}/${provider}`),
+      getOpenCodeAccountUsage: ({ provider, account }) => ({ usage: openCodeUsage.get(`${account ?? 'default'}/${provider}`) }),
       startOpenCodeAccountSignIn: async (key, account) => { openCodeSignIns.push({ key, account }); },
       peekOpenCodeProviderCatalog: async () => null,
       // No per-account cap here: the S3 line is `limitsBoardPlan.test.ts`'s.

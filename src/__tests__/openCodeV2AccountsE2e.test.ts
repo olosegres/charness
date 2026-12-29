@@ -364,8 +364,13 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
       assert.ok(Date.parse(claudeProfiles?.[claudeAccount]?.limitedUntil ?? '') > Date.now(), JSON.stringify(claudeProfiles));
       assert.deepEqual(openCodeModelLimits ?? {}, {}, 'kept once, with the account that is used up');
     });
+    // The Claude account's own row says it too; here it is the one of the OpenCode account.
+    const checkIsShownLimited = (text: string, accountName: string) => new RegExp(`${accountName} [^\\n]*(\\n {4}[^\\n]*)*⛔ at its limit until`).test(text);
+    const { message: board } = await openLimitsBoard(flow.fakeTelegram, onWork, workThreadId);
+    assert.ok(checkIsShownLimited(board.text, claudeAgentLabel), board.text);
     // The other topic runs on that account.
     const { screen, tap } = await openAccountsScreen();
+    assert.ok(checkIsShownLimited(screen.text, `✓ ${claudeAgentLabel}`), screen.text);
     await tap(`✓ OpenCode · ${claudeAgentLabel} · ${claudeAgentProviderId}`);
     const page = await onWork.waitForMessage('the models', (message) => message.message_id === screen.message_id && onWork.getKeyboardLabels(message).flat().some((label) => label.includes('⛔')));
     assert.ok(onWork.getKeyboardLabels(page).flat().some((label) => /opus.*⛔/.test(label)), JSON.stringify(onWork.getKeyboardLabels(page)));

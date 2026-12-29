@@ -676,6 +676,7 @@ import {
   buildFallbackSwitchCallbackData,
   addClaudeAccountLimits,
   buildOpenCodeLimitKey,
+  getOpenCodeAccountLimitedUntil,
   getOpenCodeLimitedUntil,
   buildOpenCodeModelLabel,
   checkIsClaudeProfileMissingFromChain,
@@ -722,7 +723,7 @@ import {
 import { getApiProfileStoppedByAgent, verifyClaudeApiAgentStop, type ClaudeApiAgentStopPorts } from './utils/claudeApiAgentStop';
 import { addClaudeApiCreditSpend, getClaudeApiCreditPeriod, listProfilesWithSupersededCreditEvidence, readClaudeApiCreditAnchors, type ClaudeApiCreditAnchors } from './utils/claudeApiCredit';
 import { claudeApiCreditRecheckIntervalMs, claudeApiCreditRecheckPollMs, probeClaudeApiCredit, startClaudeApiCreditRechecks, type ClaudeApiCreditRecheckPorts } from './utils/claudeApiCreditRecheck';
-import { formatClaudeApiSpendWords } from './utils/claudeProfileUsageLines';
+import { formatClaudeApiSpendWords, type ClaudeProfileUsageSource } from './utils/claudeProfileUsageLines';
 import { getClaudeBinary } from './utils/resolveBinary';
 import { runClaudeAuthStatus } from './utils/runClaudeAuthStatus';
 import { getClaudeCodeVersionDisplay, readClaudeCodeVersion, refreshClaudeCodeVersion, type ClaudeCodeVersionDisplay } from './utils/agentPlugin';
@@ -13544,11 +13545,16 @@ async function showOpenCodeLoginSignInMethods(key: SessionKey, profile: OpenCode
 
 /**
  * What the usage pollers recorded for an OpenCode account (`account` absent = the provider's store login): the store's per-provider
- * record, or a named login's own (read for the sign-in it holds now). `/accounts` and `/limits` show it.
+ * record, or a named login's own (read for the sign-in it holds now).
  */
 function readOpenCodeAccountUsage(target: { provider: string; account?: string }): ClaudeUsageSnapshot | undefined {
   if (target.account === undefined) return state.getOpenCodeProviderUsage(target.provider)?.usage;
   return openCodeWorkerAccounts.getNamedLoginUsage(target.account) ?? undefined;
+}
+
+/** What `/accounts` and `/limits` show under an OpenCode account: its usage, and until when it is at its limit. */
+function readOpenCodeAccountUsageSource(target: { provider: string; account?: string }): ClaudeProfileUsageSource {
+  return { usage: readOpenCodeAccountUsage(target), limitedUntil: getOpenCodeAccountLimitedUntil(readOpenCodeLimits(), target) };
 }
 
 /** Remove a named OpenCode login: an OpenCode 2 account by `openCodeAccountRemoval.ts`, else {@link removeNamedOpenCodeLogin}. */
@@ -14105,7 +14111,7 @@ const { registerLimitsBoardCommands, registerLimitsBoardCallbacks } = createLimi
   runAutoSwitchCommand,
   getArmedLimitRetryFireAt,
   openRemindersPicker: openLimitRemindersPicker,
-  getOpenCodeAccountUsage: readOpenCodeAccountUsage,
+  getOpenCodeAccountUsage: readOpenCodeAccountUsageSource,
   peekOpenCodeProviderCatalog: () => readOpenCodeProviderCatalog({ isServerStartAllowed: false }),
   getAccountPlaces: readAccountPlacesOf,
   setOpenCodeForAllTopics: async (generalKey, choice) => {
@@ -14205,10 +14211,7 @@ const {
     return { catalog, ...readOpenCodeAccountsOfCatalog(catalog) };
   },
   listOpenCodeModelsOfAccount: async (account) => (await readOpenCodeLoginModels(account))?.models ?? [],
-  getOpenCodeAccountUsage: (account) => {
-    const usage = readOpenCodeAccountUsage({ provider: account.provider, ...(account.id === openCodeStoreAccountId ? {} : { account: account.id }) });
-    return usage === undefined ? undefined : { usage };
-  },
+  getOpenCodeAccountUsage: ({ id, provider }) => readOpenCodeAccountUsageSource({ provider, ...(id === openCodeStoreAccountId ? {} : { account: id }) }),
   removeOpenCodeLogin,
   checkHasOpenCodeOwnStore: (profile) => getOpenCodeV2AccountStore(profile) !== null,
   getTopicRun: (key) => ({ family: getTopicBackendFamily(key), rung: getTopicFallbackPosition(key) }),

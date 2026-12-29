@@ -27,9 +27,8 @@
 import { t } from '../i18n';
 import { checkIsClaudeUsabilityMendedBySignIn, getClaudeProfileUsability, type ClaudeProfileUsability } from './claudeAuthRefusal';
 import { shortenClaudeProfileLabel } from './claudeProfileLabels';
-import { formatClaudeProfileUsageLines } from './claudeProfileUsageLines';
+import { formatClaudeProfileUsageLines, type ClaudeProfileUsageSource } from './claudeProfileUsageLines';
 import { formatOpenCodeAccountButtonName } from './accountsScreenPlan';
-import type { ClaudeUsageSnapshot } from './claudeUsage';
 import {
   getRunningModelOfAccount,
   listOpenCodeProviders,
@@ -188,7 +187,7 @@ export interface LimitsUsageBlockInput {
   getOpenCodeAccountLabel: OpenCodeAccountLabelReader;
   getOpenCodeProviderName?: (provider: string) => string;
   /** What the pollers recorded for an OpenCode account (a ChatGPT subscription's windows); `undefined` for none. */
-  getOpenCodeAccountUsage: (account: { provider: string; account?: string }) => ClaudeUsageSnapshot | undefined;
+  getOpenCodeAccountUsage: (account: { provider: string; account?: string }) => ClaudeProfileUsageSource | undefined;
   nowMs: number;
   /** The instance zone the reset instants are shown in. */
   timezone: string;
@@ -225,7 +224,7 @@ function formatUsageAccountName(account: LimitsBoardOpenCodeAccount, plans: Fall
 /**
  * @description The usage block of the `/limits` message: the heading and the entries, one blank line apart — Claude accounts in
  * `/accounts` order (one that cannot work says why, `<name> — 🔑 sign-in expired`, whatever it was last polled at), then the OpenCode
- * accounts with a recorded usage in the board's order (every ChatGPT login its own entry), and the named logins nobody is signed in to. A signed-in account never polled
+ * accounts with a recorded usage, or at their limit, in the board's order (every ChatGPT login its own entry), and the named logins nobody is signed in to. A signed-in account never polled
  * and not limited, and an account without usage, have no entry; with no entry at all there is no block (`''`, no heading).
  */
 export function formatLimitsUsageBlock(input: LimitsUsageBlockInput): string {
@@ -248,9 +247,7 @@ export function formatLimitsUsageBlock(input: LimitsUsageBlockInput): string {
       entries.push(`${account.label} — ${formatUnusableMark('notSignedIn')}`);
       continue;
     }
-    const usage = input.getOpenCodeAccountUsage(account);
-    if (usage === undefined) continue;
-    const entry = formatUsageEntry(formatUsageAccountName(account, input.detection.openCodePlans), formatClaudeProfileUsageLines({ usage }, input.timezone, input.nowMs));
+    const entry = formatUsageEntry(formatUsageAccountName(account, input.detection.openCodePlans), formatClaudeProfileUsageLines(input.getOpenCodeAccountUsage(account), input.timezone, input.nowMs));
     if (entry !== null) entries.push(entry);
   }
   return entries.length === 0 ? '' : [t('limits.usageHeading'), ...entries].join('\n\n');

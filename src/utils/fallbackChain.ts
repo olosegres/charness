@@ -148,6 +148,11 @@ export function getOpenCodeLimitedUntil(limits: Readonly<Record<string, string>>
   return ofLogin === undefined ? ofModel : getLaterInstant(ofModel, ofLogin);
 }
 
+/** @description Until when an OpenCode account is limited as a whole, not for one of its models: only one that runs on a Claude account can be ({@link addClaudeAccountLimits}). */
+export function getOpenCodeAccountLimitedUntil(limits: Readonly<Record<string, string>>, account: { provider: string; account?: string }): string | undefined {
+  return limits[buildOpenCodeLimitKey({ providerId: account.provider, modelId: anyModelId, account: account.account })];
+}
+
 /** Whether two OpenCode rungs are on the same login: the same named account, or both on the store. */
 function checkIsSameOpenCodeAccount(a: { account?: string }, b: { account?: string }): boolean {
   return (a.account ?? null) === (b.account ?? null);

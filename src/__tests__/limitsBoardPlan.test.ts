@@ -52,13 +52,16 @@ function buildRows(overrides: Partial<LimitsBoardInput> = {}): ReturnType<typeof
   return buildLimitsBoardRows({ detection: detectionOf([]), current: null, words, getOpenCodeAccountLabel: readLabel, ...overrides });
 }
 
-/** `openCodeUsage`: the recorded usage per OpenCode account, keyed `<account or default>/<provider>`. */
-function buildBlock(overrides: Partial<LimitsUsageBlockInput> & { openCodeUsage?: Record<string, ClaudeUsageSnapshot> } = {}): string {
-  const { openCodeUsage = {}, ...rest } = overrides;
+/** `openCodeUsage`: the recorded usage per OpenCode account, keyed `<account or default>/<provider>`; `openCodeLimits`: until when one is at its limit. */
+function buildBlock(overrides: Partial<LimitsUsageBlockInput> & { openCodeUsage?: Record<string, ClaudeUsageSnapshot>; openCodeLimits?: Record<string, string> } = {}): string {
+  const { openCodeUsage = {}, openCodeLimits = {}, ...rest } = overrides;
   return formatLimitsUsageBlock({
     detection: detectionOf([]),
     getOpenCodeAccountLabel: readLabel,
-    getOpenCodeAccountUsage: ({ provider, account }) => openCodeUsage[`${account ?? 'default'}/${provider}`],
+    getOpenCodeAccountUsage: ({ provider, account }) => {
+      const accountKey = `${account ?? 'default'}/${provider}`;
+      return { usage: openCodeUsage[accountKey], limitedUntil: openCodeLimits[accountKey] };
+    },
     nowMs,
     timezone: 'UTC',
     ...rest,
@@ -362,6 +365,23 @@ describe('formatLimitsUsageBlock', () => {
       },
     });
     assert.deepEqual(readBlockLines(block), ['Usage (% used)', 'Off — 🔑 not signed in', 'google — ⏱ 5h 3% 🔄 in 3h · week — (stale)']);
+  });
+
+  it('an OpenCode account at its limit says until when, as the Claude account behind it does, with or without figures', () => {
+    const limitedUntil = inHours(3);
+    const block = buildBlock({
+      detection: {
+        ...detectionOf([profile('work', { usage: usageOf(100, 40), limitedUntil })]),
+        openCodeAccounts: ['agent', 'fresh'].map((id) => ({ id, provider: 'claude-agent', isSignedIn: true, models: ['claude-agent/opus'] })),
+      },
+      openCodeUsage: { 'agent/claude-agent': usageOf(100, 40) },
+      openCodeLimits: { 'agent/claude-agent': limitedUntil, 'fresh/claude-agent': limitedUntil },
+    });
+    const [heading, ofWork, ofAgent, ofFresh] = block.split('\n\n');
+    assert.equal(heading, 'Usage (% used)');
+    assert.match(ofWork, /⛔ at its limit until /);
+    assert.equal(ofAgent.replace('Agent', 'work'), ofWork);
+    assert.match(ofFresh, /^Fresh — ⛔ at its limit until /);
   });
 
   it('a signed-in ChatGPT login whose models cannot be read (its server did not start) keeps its usage entry; only its row goes', () => {

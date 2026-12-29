@@ -20,7 +20,7 @@ import type { InboundCommand } from '../../../platform/inbound';
 import { buildSkipArmedRetryCallbackData } from '../../../utils/autoContinueOnLimit';
 import { buildAccountSignInCallback } from '../../../utils/claudeAccountPickerPlan';
 import { getClaudeProfileLabel } from '../../../utils/claudeProfileLabels';
-import type { ClaudeUsageSnapshot } from '../../../utils/claudeUsage';
+import type { ClaudeProfileUsageSource } from '../../../utils/claudeProfileUsageLines';
 import { getOpenCodeAccountName } from '../../../utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from '../../../utils/openCodeProviderCatalog';
 import {
@@ -125,8 +125,8 @@ export interface LimitsBoardPorts
   getArmedLimitRetryFireAt: (key: SessionKey) => number | null;
   /** Open the `/limits_reminders` picker in the topic as a message of its own (an older board's reminders row). */
   openRemindersPicker: (key: SessionKey) => Promise<void>;
-  /** What the pollers recorded for an OpenCode account (`account` absent = the store login): a ChatGPT subscription's windows. */
-  getOpenCodeAccountUsage: (account: { provider: string; account?: string }) => ClaudeUsageSnapshot | undefined;
+  /** What is known of an OpenCode account's usage (`account` absent = the store login): the windows of its subscription, and until when it is at its limit. */
+  getOpenCodeAccountUsage: (account: { provider: string; account?: string }) => ClaudeProfileUsageSource | undefined;
   /** The shared OpenCode server's provider catalog when known — never starting the server; `null` otherwise. */
   peekOpenCodeProviderCatalog: () => Promise<OpenCodeProviderCatalog | null>;
   /** Start the sign-in of the named OpenCode login `account` (its provider's method menu); says so when the login is gone. */

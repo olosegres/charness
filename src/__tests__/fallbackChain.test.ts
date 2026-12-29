@@ -40,6 +40,7 @@ import {
   fallbackSwitchMaxOffers,
   formatFallbackEntryKey,
   formatFallbackEntryLabel,
+  getOpenCodeAccountLimitedUntil,
   getOpenCodeRungAccountName,
   getFallbackChainRevision,
   getFallbackEntryAvailability,
@@ -689,11 +690,15 @@ test('an OpenCode account on a Claude account shares its limits, both ways: neit
   const { detection, statuses } = readAll(buildProfile('work', { limitedUntil: until }), { 'agent:claude-agent/opus[1m]': '2026-10-12T09:00:00.000Z' });
   assert.deepEqual(statuses, [limited, limited, limited], 'a mark of the past does not hide it');
   assert.deepEqual(getFallbackEntryAvailability(openCodeOn('other', 'claude-agent', 'opus'), detection, nowMs), available, 'on another Claude account');
+  const readAccount = (limits: Record<string, string>) => getOpenCodeAccountLimitedUntil(limits, { provider: 'claude-agent', account: 'agent' });
+  assert.equal(readAccount(detection.openCodeLimits), until, 'the account as a whole');
+  assert.equal(getOpenCodeAccountLimitedUntil(detection.openCodeLimits, { provider: 'claude-agent', account: 'other' }), undefined);
   assert.equal(formatOpenCodeModelLimitSuffix(openCodeOn('agent', 'claude-agent', 'opus'), detection.openCodeLimits, 'UTC', nowMs), ' ⛔ 15:00');
   const chain = [claude('work'), openCodeOn('agent', 'claude-agent', 'opus'), openCodeOn('other', 'claude-agent', 'opus')];
   for (const current of chain.slice(0, 2)) assert.deepEqual(pickFallbackCandidates({ chain, current, detection, nowMs }), [chain[2]]);
 
   assert.deepEqual(readAll(buildProfile('work', { usage: buildUsage({ session: 20, weekly: 30, fable: 100 }) })).statuses.map(({ status }) => status), ['available', 'limited', 'available'], 'a window of one model holds for that one');
+  assert.equal(readAccount(readAll(buildProfile('work', { usage: buildUsage({ session: 20, weekly: 30, fable: 100 }) })).detection.openCodeLimits), undefined, 'and not for the account');
   assert.deepEqual(readAll(buildProfile('work')).statuses, [available, available, available]);
 });
 
