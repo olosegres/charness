@@ -182,7 +182,7 @@ Built, on an instance with the activation file:
   config. The default login takes keys as on OpenCode 1, except for the providers `ACTIVE.json` lists as `signInFirst`.
 - An account that runs Claude Code on a Claude subscription (`/accounts` › ➕ › «Claude Agent», `/connect claude-agent`): after the name the person
   picks which of the bot's Claude accounts pays, in place of a way to sign in. Only accounts with a subscription that are not signed out are
-  listed; with none, one line says to add one, and without Claude Code on the machine one line says that. The topic works on from its next message.
+  listed; with none, one line says to add one, and without Claude Code on the machine one line says that before a name is asked for. The topic works on from its next message.
 - Only that subscription pays, whatever the machine, the person's config or the project's names: a key, a token, another address, another folder.
 - Such an account shows its Claude account's email, plan and usage, and is signed out when that one is. Several may run on one Claude account.
 - Another Claude account chosen for it («sign in» of the account): the next message runs there, and Claude reads the conversation so far. When
