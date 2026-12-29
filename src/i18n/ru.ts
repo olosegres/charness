@@ -1598,6 +1598,7 @@ export const ruDict: Record<string, string> = {
   'accounts.openCodeProfileUnavailable': 'Аккаунт OpenCode не отвечает или не даёт эту модель — проверь вход в него: /accounts',
   'accounts.openCodeProfilePicked': 'Аккаунт OpenCode для этого топика: {name}.',
   'accounts.openCodeProfilePickedWorkStopped': 'Аккаунт OpenCode для этого топика: {name}. Остановлено: {work}.',
+  'accounts.openCodeMoveWorkStopped': 'Остановлено: {work}.',
   'accounts.openCodeConversationNotMoved': '⚠️ Не удалось перенести разговор на «{name}» ({reason}). Он продолжается на прежнем аккаунте.',
   'accounts.askProvider': '➕ Какой провайдер OpenCode? Отправь его id следующим сообщением (например, openai или openrouter).',
   'accounts.stale': 'Этот экран устарел — он обновлён.',

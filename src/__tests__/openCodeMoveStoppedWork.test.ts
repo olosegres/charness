@@ -1,6 +1,6 @@
 /**
- * @description The word of a made OpenCode account move: when the move stopped work the agent had left running, it names that work, as the
- * person sees no other word of the stop. A move that did not happen says nothing of it. The functions of `bot.ts` run as they stand
+ * @description The word of an OpenCode account move, made or failed: when it stopped work the agent had left running, it names that work,
+ * as the person sees no other word of the stop. A refusal ahead of the stop says nothing of one. The functions of `bot.ts` run as they stand
  * there; the tap on «Switch now» with a real bot: `openCodeV2MoveE2e.test.ts` › "«Switch now» ends it and moves the conversation".
  */
 
@@ -16,19 +16,32 @@ import { formatRunningWork } from '../utils/runningWorkText';
 const key: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '42' };
 const target = { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5.4', account: 'second' };
 const movedText = 'OpenCode account for this topic: Second.';
+const unavailableText = 'The OpenCode account does not answer or does not offer this model — check its sign-in: /accounts';
+const notMovedText = '⚠️ The conversation could not be moved to «Second» (disk full). It stays on the account it was on.';
+
+/** Each way to fail behind the stop, with the topic's line and the reason alone. */
+const failuresBehindStop = [
+  ['notMoved', notMovedText, 'disk full'],
+  ['modelRefused', unavailableText, unavailableText],
+  ['removed', unavailableText, unavailableText],
+] as const;
 
 interface MoveWorld {
   /** The commands the agent left running. */
   commands?: string[];
   /** The topic runs on the picked account already: only its model changes. */
   isSameAccount?: boolean;
-  /** Why the conversation could not be brought to the account. */
-  notMovedReason?: string;
+  /**
+   * How the move fails: `notOffered` — the account does not answer, seen ahead of the stop; behind it `notMoved` — the conversation cannot
+   * be brought over (the disk is full), `modelRefused` — the account does not take the model, `removed` — it is removed as the conversation comes up.
+   */
+  failure?: 'notOffered' | 'notMoved' | 'modelRefused' | 'removed';
 }
 
 /** The bot's move over a topic with a live conversation, after a tap on «Switch now»; `stops`: how often its session was stopped. */
-function createMove({ commands = [], isSameAccount = false, notMovedReason }: MoveWorld) {
+function createMove({ commands = [], isSameAccount = false, failure }: MoveWorld) {
   const stops: string[] = [];
+  let resumeCount = 0;
   const checkIsRunning = (): boolean => commands.length > 0 && stops.length === 0;
   const current = {
     checkIsBusy: () => false,
@@ -41,17 +54,21 @@ function createMove({ commands = [], isSameAccount = false, notMovedReason }: Mo
   };
   const functions = createBotFunctions(['moveOpenCodeAccountInTransition', 'stopForOpenCodeAccountMove', 'getOpenCodeRunningWork', 'checkIsTurnOrWorkRunning'], {
     getTopicBackendFamily: () => 'opencode',
-    openCodeAccountRemovals: { waitForEnd: async () => {}, checkIsBeingRemoved: () => false },
-    checkIsOpenCodeTargetOffered: async () => true,
+    openCodeAccountRemovals: { waitForEnd: async () => {}, checkIsBeingRemoved: () => failure === 'removed' && resumeCount > 0 },
+    checkIsOpenCodeTargetOffered: async () => failure !== 'notOffered',
     getThreadAdapter: () => current,
     resolveDataDir: () => '/unused',
     getOpenCodeProfile: () => ({ id: 'second', provider: 'openai', label: 'Second' }),
     state: { getAgent: () => undefined, setAgent: async () => {}, getOpenCodeSessionId: () => 'ses_1' },
-    getOpenCodeProfileAdapter: () => (isSameAccount ? current : { setModel: async () => null }),
+    getOpenCodeProfileAdapter: () => (isSameAccount ? current : { setModel: async () => (failure === 'modelRefused' ? 'no such model' : null) }),
     loadRecordedModel: () => null,
     buildOpenCodeModelLabel: () => 'openai/gpt-5.4',
     // The way back to the account it was on works.
-    resumeSleepingSession: async () => (notMovedReason === undefined || stops.push('resumed') > 2 ? null : { notMovedReason }),
+    resumeSleepingSession: async () => {
+      resumeCount += 1;
+      return failure === 'notMoved' && resumeCount === 1 ? { notMovedReason: 'disk full' } : null;
+    },
+    getOpenCodeAccountUnavailableText: () => unavailableText,
     updatePinnedStatus: async () => {},
     formatOpenCodeMoveTargetName: () => 'Second',
     formatRunningWork,
@@ -78,16 +95,32 @@ it('the topic is on the account already, its commands run on: nothing is said to
   assert.deepEqual(move.stops, []);
 });
 
-it('the conversation could not be moved: only that is told', async () => {
-  const move = createMove({ commands: ['npm run dev'], notMovedReason: 'disk full' });
-  const text = '⚠️ The conversation could not be moved to «Second» (disk full). It stays on the account it was on.';
-  assert.deepEqual(await move.run(), { status: 'refused', text, notMovedReason: 'disk full' });
+it('the move failed after the stop: the refusal names what was stopped, and its reason alone does not', async () => {
+  for (const [failure, text, notMovedReason] of failuresBehindStop) {
+    const move = createMove({ commands: ['npm run dev'], failure });
+    assert.deepEqual(await move.run(), { status: 'refused', text: `${text}\nStopped: «npm run dev».`, notMovedReason }, failure);
+    assert.deepEqual(move.stops, ['stopped'], failure);
+  }
 });
 
-it('the stopped work is named in every language', async () => {
+it('the move failed with nothing running: the refusal says nothing of a stop', async () => {
+  for (const [failure, text, notMovedReason] of failuresBehindStop) {
+    assert.deepEqual(await createMove({ failure }).run(), { status: 'refused', text, notMovedReason }, failure);
+  }
+});
+
+it('refused ahead of the stop: the command runs on, and nothing is said of it', async () => {
+  const move = createMove({ commands: ['npm run dev'], failure: 'notOffered' });
+  assert.deepEqual(await move.run(), { status: 'refused', text: unavailableText });
+  assert.deepEqual(move.stops, []);
+});
+
+it('the stopped work is named in every language, on a made move and on a failed one', async () => {
   for (const locale of localeCodes) {
-    const move = createMove({ commands: ['npm run dev'] });
-    const outcome = await runWithLocale(locale, () => move.run());
-    assert.match(JSON.stringify(outcome), /Second.*«npm run dev»/, locale);
+    for (const failure of [undefined, 'notMoved'] as const) {
+      const move = createMove({ commands: ['npm run dev'], failure });
+      const outcome = await runWithLocale(locale, () => move.run());
+      assert.match(JSON.stringify(outcome), /Second.*«npm run dev»/, `${locale} ${failure}`);
+    }
   }
 });

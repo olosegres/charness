@@ -1595,6 +1595,7 @@ export const kaDict: Record<string, string> = {
   'accounts.openCodeProfileUnavailable': 'OpenCode-ის ანგარიში არ პასუხობს ან ამ მოდელს არ იძლევა — შეამოწმეთ მასში შესვლა: /accounts',
   'accounts.openCodeProfilePicked': 'ამ თემის OpenCode ანგარიში: {name}.',
   'accounts.openCodeProfilePickedWorkStopped': 'ამ თემის OpenCode ანგარიში: {name}. გაჩერდა: {work}.',
+  'accounts.openCodeMoveWorkStopped': 'გაჩერდა: {work}.',
   'accounts.openCodeConversationNotMoved': '⚠️ საუბრის გადატანა «{name}»-ზე ვერ მოხერხდა ({reason}). ის წინა ანგარიშზე გრძელდება.',
   'accounts.askProvider': '➕ რომელი OpenCode პროვაიდერი? შემდეგ შეტყობინებაში გამოაგზავნეთ მისი id (მაგალითად, openai ან openrouter).',
   'accounts.stale': 'ეს ეკრანი მოძველებულია — თავიდან აიგო.',

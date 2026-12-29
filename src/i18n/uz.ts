@@ -1595,6 +1595,7 @@ export const uzDict: Record<string, string> = {
   'accounts.openCodeProfileUnavailable': 'OpenCode hisobi javob bermayapti yoki bu modelni bermaydi — unga kirilganini tekshiring: /accounts',
   'accounts.openCodeProfilePicked': 'Bu mavzu uchun OpenCode hisobi: {name}.',
   'accounts.openCodeProfilePickedWorkStopped': 'Bu mavzu uchun OpenCode hisobi: {name}. To‘xtatildi: {work}.',
+  'accounts.openCodeMoveWorkStopped': 'To‘xtatildi: {work}.',
   'accounts.openCodeConversationNotMoved': '⚠️ Suhbatni «{name}» hisobiga ko‘chirib bo‘lmadi ({reason}). U avvalgi hisobida davom etadi.',
   'accounts.askProvider': '➕ Qaysi OpenCode provayderi? Keyingi xabarda uning id sini yuboring (masalan, openai yoki openrouter).',
   'accounts.stale': 'Bu ekran eskirgan — qayta chizildi.',

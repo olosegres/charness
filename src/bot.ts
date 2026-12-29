@@ -13717,7 +13717,10 @@ interface OpenCodeAccountMoveOptions {
   isSignInRequired?: boolean;
 }
 
-/** How a move ended, with the topic's line; `notMovedReason`: why its conversation could not be brought to the account (OpenCode 2). */
+/**
+ * How a move ended, with the topic's text; `notMovedReason`: why a move that had begun did not bring the conversation to the account, for a
+ * message that puts it inside a sentence of its own.
+ */
 interface OpenCodeMoveOutcome {
   status: 'moved' | 'busy' | 'refused';
   text: string;
@@ -13772,7 +13775,14 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeAcco
     // An armed retry and the compaction state stay (S5 W2).
     await stopForOpenCodeAccountMove(key, current);
   }
+  // The agent goes on without what the move stopped, and the person sees no other word of that.
+  const refusedAfterStop = (text: string, notMovedReason: string): OpenCodeMoveOutcome => (
+    { ...refused(stoppedWork === null ? text : `${text}\n${t('accounts.openCodeMoveWorkStopped', { work: stoppedWork })}`), notMovedReason });
   const checkIsAccountGone = (id: string): boolean => openCodeAccountRemovals.checkIsBeingRemoved(id) || getOpenCodeProfile(resolveDataDir(), id) === undefined;
+  const refusedAsUnavailable = (): OpenCodeMoveOutcome => {
+    const text = getOpenCodeAccountUnavailableText(to.account);
+    return refusedAfterStop(text, text);
+  };
   const returnToPreviousLogin = async (): Promise<void> => {
     // Removed meanwhile: its conversations are on the default login's store.
     const isPreviousGone = previous !== undefined && checkIsAccountGone(previous);
@@ -13791,7 +13801,7 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeAcco
       await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: profile?.id, model: model ?? (current === target ? oldModel : null) ?? undefined });
       if (current !== target && sessionId) failure = await resumeSleepingSession(key, sessionId);
       // Removed while the conversation was coming up there: it goes on where the removal put it.
-      if (failure === null && profile !== undefined && checkIsAccountGone(profile.id)) return refused(getOpenCodeAccountUnavailableText(to.account));
+      if (failure === null && profile !== undefined && checkIsAccountGone(profile.id)) return refusedAsUnavailable();
       if (failure === null) {
         if (options.isAfterLimit !== true && options.isBusyIgnored !== true) cancelApiRetry(key);
         await updatePinnedStatus(key).catch(() => {});
@@ -13809,9 +13819,9 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeAcco
   if (sessionId && current !== target && await resumeSleepingSession(key, sessionId) !== null) {
     startupPromptBuffer.discardPrompts(keyToString(key));
   }
-  if (failure?.notMovedReason === undefined) return refused(getOpenCodeAccountUnavailableText(to.account));
+  if (failure?.notMovedReason === undefined) return refusedAsUnavailable();
   const { notMovedReason } = failure;
-  return { ...refused(t('accounts.openCodeConversationNotMoved', { name: formatOpenCodeMoveTargetName(to), reason: notMovedReason })), notMovedReason };
+  return refusedAfterStop(t('accounts.openCodeConversationNotMoved', { name: formatOpenCodeMoveTargetName(to), reason: notMovedReason }), notMovedReason);
 }
 
 /**

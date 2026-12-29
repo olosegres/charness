@@ -1596,6 +1596,7 @@ export const ptDict: Record<string, string> = {
   'accounts.openCodeProfileUnavailable': 'A conta do OpenCode não responde ou não oferece este modelo — verifica o início de sessão: /accounts',
   'accounts.openCodeProfilePicked': 'Conta do OpenCode para este tópico: {name}.',
   'accounts.openCodeProfilePickedWorkStopped': 'Conta do OpenCode para este tópico: {name}. Parado: {work}.',
+  'accounts.openCodeMoveWorkStopped': 'Parado: {work}.',
   'accounts.openCodeConversationNotMoved': '⚠️ Não foi possível mover a conversa para «{name}» ({reason}). Continua na conta em que estava.',
   'accounts.askProvider': '➕ Que provider OpenCode? Envia o seu id na mensagem seguinte (por exemplo openai ou openrouter).',
   'accounts.stale': 'Este ecrã está desatualizado — é redesenhado.',
