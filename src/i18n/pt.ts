@@ -1011,7 +1011,7 @@ export const ptDict: Record<string, string> = {
   'session.list_header': 'Sessões para retomar ({label}):',
   'session.list_footer': 'Envia {numbers} para retomar · 0 para sair',
   'session.none': 'Sem sessões retomáveis nesta pasta.',
-  'session.noneInReadAccounts': 'Sem sessões retomáveis nas contas que foi possível ler.',
+  'session.noneInReadAccounts': 'Sem sessões retomáveis nesta pasta nas contas que foi possível ler.',
   'session.account_unread': '⚠️ Não foi possível ler as conversas de «{name}». Tenta de novo mais tarde.',
   'session.cancelled': 'Cancelado. Seletor de sessão fechado.',
   'session.invalid': 'Número inválido. Introduz um valor de 1 a {max}.',

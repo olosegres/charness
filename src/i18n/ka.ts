@@ -1011,7 +1011,7 @@ export const kaDict: Record<string, string> = {
   'session.list_header': 'გასაგრძელებელი სესიები ({label}):',
   'session.list_footer': 'გამოგვიგზავნეთ {numbers} გასაგრძელებლად · 0 გასასვლელად',
   'session.none': 'ამ საქაღალდეში გასაგრძელებელი სესიები არ არის.',
-  'session.noneInReadAccounts': 'წაკითხულ ანგარიშებში გასაგრძელებელი სესიები არ არის.',
+  'session.noneInReadAccounts': 'წაკითხულ ანგარიშებში ამ საქაღალდეში გასაგრძელებელი სესიები არ არის.',
   'session.account_unread': '⚠️ «{name}»-ის საუბრების წაკითხვა ვერ მოხერხდა. სცადეთ მოგვიანებით.',
   'session.cancelled': 'გაუქმებულია. სესიის არჩევა დახურულია.',
   'session.invalid': 'არასწორი ნომერი. შეიყვანეთ მნიშვნელობა 1-დან {max}-მდე.',

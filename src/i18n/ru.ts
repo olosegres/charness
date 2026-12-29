@@ -1014,7 +1014,7 @@ export const ruDict: Record<string, string> = {
   'session.list_header': 'Сессии для возобновления ({label}):',
   'session.list_footer': 'Отправь {numbers}, чтобы возобновить · 0 для выхода',
   'session.none': 'Нет сессий для возобновления в этой папке.',
-  'session.noneInReadAccounts': 'В аккаунтах, которые удалось прочитать, нет сессий для возобновления.',
+  'session.noneInReadAccounts': 'В аккаунтах, которые удалось прочитать, нет сессий для возобновления в этой папке.',
   'session.account_unread': '⚠️ Разговоры аккаунта «{name}» не удалось прочитать. Попробуй позже.',
   'session.cancelled': 'Отменено. Выбор сессии закрыт.',
   'session.invalid': 'Неверный номер. Введите число от 1 до {max}.',

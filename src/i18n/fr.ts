@@ -1011,7 +1011,7 @@ export const frDict: Record<string, string> = {
   'session.list_header': 'Sessions à reprendre ({label}) :',
   'session.list_footer': 'Envoyez {numbers} pour reprendre · 0 pour quitter',
   'session.none': 'Aucune session à reprendre dans ce dossier.',
-  'session.noneInReadAccounts': 'Aucune session à reprendre dans les comptes qui ont pu être lus.',
+  'session.noneInReadAccounts': 'Aucune session à reprendre dans ce dossier parmi les comptes qui ont pu être lus.',
   'session.account_unread': '⚠️ Les conversations de «{name}» n’ont pas pu être lues. Réessayez plus tard.',
   'session.cancelled': 'Annulé. Sélecteur de session fermé.',
   'session.invalid': 'Numéro invalide. Entrez une valeur de 1 à {max}.',
