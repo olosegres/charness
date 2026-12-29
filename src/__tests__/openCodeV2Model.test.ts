@@ -67,6 +67,9 @@ describe('model and effort on OpenCode 2', () => {
   let outputs: string[];
   /** The hints of each of {@link outputs}. */
   let outputHints: OutboundHints[];
+  /** The messages whose step's end has reached {@link adapter}: one started before it may still listen, and hear of them earlier. */
+  let seenMessageIds: Set<string>;
+  let announcedEndCount = 0;
   let topicCount = 0;
   let key: SessionKey;
 
@@ -96,6 +99,11 @@ describe('model and effort on OpenCode 2', () => {
   function startBot(): void {
     adapter = new OpenCodeV2Adapter({ externalUrl: fake.url, env: { OPENCODE_PASSWORD: password }, pluginRetry: { budgetMs: 50, delayMs: 10 }, modelListRetryMs });
     startedAdapters.push(adapter);
+    const ownSeenMessageIds = new Set<string>();
+    seenMessageIds = ownSeenMessageIds;
+    adapter.setSeenWatermarkWriter((_key, { opencodeMessageId }) => {
+      if (opencodeMessageId !== undefined) ownSeenMessageIds.add(opencodeMessageId);
+    });
     const ownOutputs: string[] = [];
     outputs = ownOutputs;
     const ownHints: OutboundHints[] = [];
@@ -140,16 +148,31 @@ describe('model and effort on OpenCode 2', () => {
     fake.emit('session.step.started', { sessionID: sessionId, assistantMessageID: message, agent: 'build', model });
   const mini = { providerID: 'openai', id: 'gpt-5.4-mini' };
 
+  /** Returns once the bot has handled all the server has announced so far: one more step ends, with no figures, and the bot has seen it. */
+  async function waitUntilAnnouncedIsHandled(sessionId: string): Promise<void> {
+    announcedEndCount += 1;
+    const message = `msg_end${announcedEndCount}`;
+    const tokens = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+    fake.emit('session.step.ended', { sessionID: sessionId, assistantMessageID: message, tokens });
+    await waitUntil(() => seenMessageIds.has(message), 'the bot has handled what was announced');
+  }
+
   /** The effort levels the plugin was last told for the session; `undefined`: none. */
   const getToldEffort = (sessionId: string) =>
     fake.plugin.calls.filter((call) => call.method === 'setSessionFlags' && call.input.sessionID === sessionId).at(-1)?.input.effortLevels;
+
+  /**
+   * Returns once the bot runs the conversation on the model of its first answer. A moment earlier only the server has it: its answer
+   * to the bot's call is still on the way, and the bot knows of no effort that runs.
+   */
+  const waitUntilTakenOver = () => waitUntil(() => typeof adapter.getEffortState(key)?.running === 'string', 'the model of the first answer is taken over');
 
   /** A conversation whose first answer runs: the server chose the folder's default, and the bot has stored it. */
   async function startAnswered(): Promise<string> {
     const sessionId = await start();
     await send(sessionId, 'first');
     beginStep(sessionId, 'msg_a0', defaultModel);
-    await waitUntil(() => getServerModel(sessionId) !== undefined, 'the model of the first answer is stored');
+    await waitUntilTakenOver();
     return sessionId;
   }
 
@@ -159,7 +182,7 @@ describe('model and effort on OpenCode 2', () => {
     await adapter.resumeSession(key, folder, sessionId);
     await send(sessionId, text);
     beginStep(sessionId, `msg_${text}`, model);
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
   }
 
   test('a start without a pick leaves the model to the server and the default effort to the plugin; what the first answer runs is stored', async () => {
@@ -172,7 +195,7 @@ describe('model and effort on OpenCode 2', () => {
     assert.deepEqual(getToldEffort(sessionId), defaultEffortLevels);
     assert.deepEqual(getCalls(sessionId), ['prompt']);
     beginStep(sessionId, 'msg_a1', defaultModel);
-    await waitUntil(() => getServerModel(sessionId) !== undefined, 'the model is stored');
+    await waitUntilTakenOver();
     assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
     assert.equal(adapter.getEffort(key), defaultEffort);
     assert.equal(adapter.getOwnEffort(key), null);
@@ -247,7 +270,7 @@ describe('model and effort on OpenCode 2', () => {
     await waitUntil(() => fake.inbox.some((item) => item.text === 'hi' && item.resume), 'the prompt starts its turn');
     assert.deepEqual(getServerModel(sessionId), { ...mini, variant: 'medium' });
     beginStep(sessionId, 'msg_a1', mini);
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.deepEqual(outputs, []);
   });
 
@@ -263,7 +286,7 @@ describe('model and effort on OpenCode 2', () => {
     await waitUntil(() => fake.inbox.some((item) => item.text === 'on with it' && item.resume), 'the prompt starts its turn');
     assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
     beginStep(sessionId, 'msg_a1', defaultModel);
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.deepEqual(outputs, []);
   });
 
@@ -299,7 +322,7 @@ describe('model and effort on OpenCode 2', () => {
     await adapter.resumeSession(key, folder, sessionId);
     await waitUntil(() => getCalls(sessionId).slice(callCount).includes('prompt'), 'the waiting message is posted again');
     beginStep(sessionId, 'msg_a1', defaultModel);
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.deepEqual(outputs, []);
   });
 
@@ -454,13 +477,13 @@ describe('model and effort on OpenCode 2', () => {
     beginStep(sessionId, 'msg_a2', defaultModel);
     fake.emit('session.created', { sessionID: 'ses_child', parentID: sessionId, location: { directory: folder } });
     beginStep('ses_child', 'msg_c1', mini);
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.deepEqual(outputs, []);
     await send(sessionId, 'two');
     beginStep(sessionId, 'msg_a3', mini);
     beginStep(sessionId, 'msg_a4', mini);
     await waitUntil(() => outputs.length > 0, 'the line');
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.deepEqual(outputs, ['Model: openai/gpt-5.4-mini']);
   });
 
@@ -480,7 +503,7 @@ describe('model and effort on OpenCode 2', () => {
     beginStep(sessionId, 'msg_a1', defaultModel);
     beginStep(sessionId, 'msg_a2', defaultModel);
     await waitUntil(() => outputs.length > 0, 'the line');
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.deepEqual(outputs, ['Model: openai/gpt-5.4']);
   });
 
@@ -745,15 +768,14 @@ describe('model and effort on OpenCode 2', () => {
     emit('session.step.ended', sessionId, { assistantMessageID: 'msg_a1', finish: 'stop', tokens: usage(10) });
     fake.emit('session.created', { sessionID: 'ses_child', parentID: sessionId, location: { directory: folder } });
     emit('session.step.ended', 'ses_child', { assistantMessageID: 'msg_c1', finish: 'stop', tokens: usage(90_000) });
-    // A step the server has not counted yet.
-    emit('session.step.ended', sessionId, { assistantMessageID: 'msg_a2', tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } });
-    await sleep(100);
+    // It ends a step the server has not counted yet.
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.equal(await adapter.getContextUsedTokens(key), 1_260);
     assert.deepEqual(await adapter.getRuntimeInfo(key), { version: '2.5.1', model: 'openai/gpt-5.4', contextWindowTokens: 200_000, contextUsedTokens: 1_260 });
 
     // After a compaction the last step's figure is the old context.
     emit('session.compaction.ended', sessionId, { reason: 'auto', text: 'summary' });
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.equal(await adapter.getContextUsedTokens(key), null);
   });
 
