@@ -1,7 +1,7 @@
 /**
  * @description The offer to make a waiting OpenCode account move now (`connectors/telegram/commands/openCodeMoveOffer.ts`) over its
  * ports (`commandModuleHarness.ts`): the message names what the move waits for and carries «Switch now»; the tap makes the move and
- * takes the button off, waits only for a turn that runs again and says so, and does nothing for a move that waits no more or a person
+ * takes the button and the line about it off, waits only for a turn that runs again and says so, and does nothing for a move that waits no more or a person
  * who is no admin. When the move is offered and what the tap does to it: `openCodePendingMoves.test.ts`.
  */
 
@@ -21,6 +21,7 @@ let harness: CommandHarness;
 let feature: ReturnType<typeof createOpenCodeMoveOffer>;
 let result: OpenCodeSwitchNowResult = 'made';
 const taps: number[] = [];
+const waitText = 'Switches to «Work» when this ends: «npm run dev».';
 /** The messages whose keyboard was taken off. */
 const strippedMessageIds: number[] = [];
 
@@ -28,6 +29,14 @@ async function offer(offerToken = token): Promise<number> {
   const messageId = await feature.postOffer(harness.key, { name: 'Work', work: '«npm run dev»', token: offerToken });
   assert.ok(messageId !== null);
   return messageId;
+}
+
+/** The messages edited since `count` edits, with what each says now; none keeps a button. */
+function listEditsSince(count: number): Array<[number | null | undefined, string | undefined]> {
+  return harness.edits.slice(count).map((edit) => {
+    assert.deepEqual(harness.getKeyboardData(edit), []);
+    return [edit.messageId, edit.text];
+  });
 }
 
 describe('openCodeMoveOffer: «Switch now» over its ports', () => {
@@ -62,15 +71,16 @@ describe('openCodeMoveOffer: «Switch now» over its ports', () => {
     const messageId = await offer();
     const sent = harness.replies.at(-1);
     assert.equal(sent?.messageId, messageId);
-    assert.equal(sent?.text, 'Switches to «Work» when this ends: «npm run dev».\n«Switch now» stops it.');
+    assert.equal(sent?.text, `${waitText}\n«Switch now» stops it.`);
     assert.deepEqual(harness.getKeyboardLabels(sent), [['Switch now']]);
     assert.deepEqual(harness.getKeyboardData(sent), [[`ocmv_${token}`]]);
   });
 
-  it('a tap makes the move and takes the button off; a second one already on its way changes nothing and claims nothing', async () => {
+  it('a tap makes the move and takes the button and the line about it off; a second one already on its way changes nothing and claims nothing', async () => {
     const messageId = await offer(token + 1);
+    const editsBefore = harness.edits.length;
     await harness.tapButton(messageId, `ocmv_${token + 1}`);
-    assert.deepEqual([taps, strippedMessageIds], [[token + 1], [messageId]]);
+    assert.deepEqual([taps, listEditsSince(editsBefore)], [[token + 1], [[messageId, waitText]]]);
     const answersBefore = harness.fakeTelegram.callbackAnswers.length;
     await harness.tapButton(messageId, `ocmv_${token + 1}`);
     assert.deepEqual(taps, [token + 1]);
@@ -89,9 +99,17 @@ describe('openCodeMoveOffer: «Switch now» over its ports', () => {
   it('a button of a move that waits no more (made, cancelled, before a restart) says it is out of date and goes', async () => {
     result = 'stale';
     const messageId = await offer(token + 3);
+    const editsBefore = harness.edits.length;
     await harness.tapButton(messageId, `ocmv_${token + 3}`);
     assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'This question is out of date — nothing was switched.');
-    assert.deepEqual(strippedMessageIds, [messageId]);
+    assert.deepEqual(listEditsSince(editsBefore), [[messageId, waitText]]);
+  });
+
+  it('a tap on an offer the bot before posted: its words are read off the message', async () => {
+    result = 'stale';
+    const editsBefore = harness.edits.length;
+    await harness.tapButton(701, `ocmv_${token + 5}`, undefined, `${waitText}\n«Switch now» stops it.`);
+    assert.deepEqual(listEditsSince(editsBefore), [[701, waitText]]);
   });
 
   it('a person who is no admin cannot switch', async () => {
@@ -100,11 +118,17 @@ describe('openCodeMoveOffer: «Switch now» over its ports', () => {
     assert.deepEqual([taps, strippedMessageIds], [[], []]);
   });
 
-  it('withdrawing an offer takes the button off and leaves its words', async () => {
+  it('withdrawing an offer (the work ended, the move is cancelled) leaves what the move waited for; the button and the line about it go', async () => {
+    const messageId = await offer(token + 6);
+    const editsBefore = harness.edits.length;
+    await feature.withdrawOffer(harness.key, messageId);
+    assert.deepEqual([listEditsSince(editsBefore), strippedMessageIds], [[[messageId, waitText]], []]);
+  });
+
+  it('an offer whose words are not known any more loses the button alone', async () => {
     const editsBefore = harness.edits.length;
     await feature.withdrawOffer(harness.key, 612);
-    assert.deepEqual(strippedMessageIds, [612]);
-    assert.equal(harness.edits.length, editsBefore);
+    assert.deepEqual([listEditsSince(editsBefore), strippedMessageIds], [[], [612]]);
   });
 });
 

@@ -234,10 +234,10 @@ export class CommandHarness {
     await handler(createCommandContext(messageId, `/${name}${argsText ? ` ${argsText}` : ''}`, messageExtras), this.foreignChatKey ?? this.key, { name, args: argsText ? argsText.split(' ') : [], argsText });
   }
 
-  /** @description The operator (or `from`, another admin) taps `callbackData` on the bot's message `messageId`, through telegraf's middleware chain. */
-  async tapButton(messageId: number, callbackData: string, from: User = harnessOperator): Promise<void> {
+  /** @description The operator (or `from`, another admin) taps `callbackData` on the bot's message `messageId`, which reads `text`, through telegraf's middleware chain. */
+  async tapButton(messageId: number, callbackData: string, from: User = harnessOperator, text = `screen ${messageId}`): Promise<void> {
     this.callbackSequence += 1;
-    const message = this.fakeTelegram.getMessage(this.fakeTelegram.pushOperatorMessage(harnessThreadId, `screen ${messageId}`));
+    const message = this.fakeTelegram.getMessage(this.fakeTelegram.pushOperatorMessage(harnessThreadId, text));
     if (!message) throw new Error('the fake Bot API lost the message it just stored');
     await this.core.bot.handleUpdate({
       update_id: this.callbackSequence,

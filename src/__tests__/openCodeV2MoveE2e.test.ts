@@ -109,7 +109,8 @@ describe('OpenCode 2 conversations between accounts end to end: built charness, 
     await flow.waitFor('the conversation to be on «Second»', () => flow.listHomes(pickSessionId)[0] === 'second');
     await driver.waitForMessage('the word of the switch', (message) => message.message_id > status.message_id && message.text.includes('OpenCode account for this topic: Second'));
     assert.equal(work.jobs.some((entry) => entry.status === 'running'), false, 'the command is ended');
-    assert.equal(driver.listMessages().find((message) => message.message_id === offer.message_id)?.reply_markup, undefined, 'the button is gone');
+    const withdrawnOffer = driver.listMessages().find((message) => message.message_id === offer.message_id);
+    assert.deepEqual([withdrawnOffer?.text, withdrawnOffer?.reply_markup], [waitText, undefined], 'the button is gone, and the line about it');
     await flow.ask(pickTopic, 'PICK-7 on the third', 'second');
     flow.assertLivesIn(pickSessionId, 'second', ['PICK-6 next"', 'PICK-7 on the third"', 'Answer to PICK-7']);
   });
