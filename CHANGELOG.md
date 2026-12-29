@@ -8,6 +8,18 @@
 
 **When a sleeping agent does not start again, the topic no longer tells you to start one.** You wrote to a topic whose agent slept, and the agent could not be started. The bot said why and that your message was lost, and right below it that the folder is bound and you may start an agent, as if none had been tried. Now only the first message comes, for a text, a voice message, a file and a message of a topic member.
 
+**A topic moved to another OpenCode account no longer starts on a model made for one field of work.** When the new account did not have the topic's model, the bot took the first one listed, which could be a healthcare or a security edition. Now it takes `gpt-6.2-sol` on an OpenAI account that offers it, and the first general model otherwise. The list the bot drafts for automatic switching at a usage limit follows the same rule; a list you already have stays as it is.
+
+**On a full disk the bot no longer fills it further.** Every try to save its state left a part-written copy behind until the next start, one after another. Now a failed try removes its copy.
+
+**`/limits` now shows when the OpenCode account a topic runs on is not signed in.** Before, no account on the board had the ✓ then, and the message did not name the reason. Now the ✓ stays on that account, and the message says «Second — 🔑 not signed in».
+
+**Removing an OpenCode account shows that it is under way and ends with a message in the topic.** Before, the button stayed without an answer until every topic had been moved, and the result was a pop-up that is easy to miss. Now the screen says so at once, and the topic gets the result, with one line for each account its topics went to.
+
+**`/sleep` now names the background tasks it ended.** It said only how many there were («background tasks: 1»), so you could not tell whether your dev server or a finished check had been stopped. Now the reply reads «background tasks: «npm run dev»».
+
+**An OpenCode account picked while the agent works is no longer forgotten when the bot restarts.** The bot promised to switch once the agent was done, but a restart or an update in between left the topic on the old account without a word. Now the pick is kept and the topic switches as promised.
+
 **Code and bold text of an answer no longer lose their look when Telegram cannot be reached for a moment.** When a message did not get through, the bot tried it a second time at once as plain text, also when only the network was down or Telegram asked it to wait. If that second try arrived, you saw loose backticks and asterisks instead of a code block; a question of the agent could lose its bold text the same way. Now the message goes out again as it was, and plain text is only the answer to a message Telegram refuses.
 
 **In a terminal topic the bot's own notes for an agent no longer run as commands, nor does a forwarded caption or voice message.** The first voice message after `/terminal`, every file and album, and every `/schedule` were typed into the shell together with lines the bot adds for an agent, such as the group's and the topic's name, the folder and the file's path. The shell ran them. Mostly that gave «command not found», but a name with `$(…)` in it was a command that ran, so whoever may name the topic or the group could run commands on the bot's machine. And a password you said was not taken as the password: it ran as a command and stood in the topic and in the bot's record. Now the shell gets the text you send, what you say in a voice message of your own, and your own caption of a file or an album; where the files are saved is said in the topic. The caption or the voice message you forward may be somebody else's words: it is not run, and the topic says so. A text you forward still runs, like one you typed. A message is only given to what the topic was when it came: if you switch between an agent and the terminal while a voice message is still being recognized, it does not run as a command, and the topic asks you to send it again. `/schedule` answers there that the topic has no agent, and a schedule set earlier, while there was one, is not typed into the shell.
@@ -27,6 +39,8 @@
 **A command the bot does not have is answered.** The old `/unbind`, `/where`, `/stop` and `/cancel` got no answer at all, as if the bot did not hear you. Now it says that it has no such command and where all of them are listed, and for `/unbind` that you leave the folder with `/bind` → «Leave current dir». In a topic without an agent any unknown command is named so too, above the hint how to start one. A command of the agent's own still goes to the agent. Capital letters no longer matter: `/Status` is `/status`.
 
 **A long answer that reads exactly like the one before it is shown again.** When you asked the same thing twice within a minute and the agent answered with the same words, letter for letter, the second answer never came and nothing said so. It took 200 characters or more; a short «yes» or «done» always came. A safeguard against one text being sent over and over took it for a repeat. Now what the agent answers to a new message is always shown.
+
+## 4.17.0 — 2026-12-27
 
 **A long OpenCode error no longer makes the bot stand still.** Before the bot shows or logs an error it cuts out the passwords of web addresses. On a long text without spaces, such as an encoded file that a provider sent back, that took seconds (2.5 s for 40 KB, and four times as long for twice the text), and no topic got an answer meanwhile. It now takes a few milliseconds, and the passwords are still cut out.
 
@@ -191,18 +205,6 @@
 **A formula, a wildcard or a pointer in an agent's text keeps its asterisks.** «19*21 = 399 is larger than 17*23 = 391» used to arrive as «1921 = 399 is larger than 1723 = 391» with the middle in bold, so the numbers were wrong. The same happened to `2 * 3 and 4 * 5`, `2**10`, `COUNT(*)`, `*.ts and *.js`, `src/*, test/*` and `char *a, *b`, in answers, headings, tables and in the questions an agent asks. Real `*emphasis*` and `**strong emphasis**` are bold as before; only `** Title **`, with a space after its first marks, and a single `*` inside a word (`un*believ*able`) now show their asterisks. A few rare texts that look exactly like emphasis still turn bold, for example `**kwargs and 2**3` or `*foo, bar*` on one line; put such text in backticks. The columns of a narrow table now line up when a cell holds an asterisk or a backtick (such a table can now be wide enough to come as a «▸» list instead), and a question no longer shows a backslash in a name like `my_file` in its title or before a «]».
 
 **An installed Charness now comes with the security fixes of the packages it is built on.** `cross-spawn` and `proxy-addr`, each with a critical advisory, are updated, and so are the MCP SDK, the web server packages under it, `form-data` and `zod`. A tool call of an agent with an absurd number of values is now refused before it is checked, so it cannot stall the bot.
-
-**A topic moved to another OpenCode account no longer starts on a model made for one field of work.** When the new account did not have the topic's model, the bot took the first one listed, which could be a healthcare or a security edition. Now it takes `gpt-6.2-sol` on an OpenAI account that offers it, and the first general model otherwise. The list the bot drafts for automatic switching at a usage limit follows the same rule; a list you already have stays as it is.
-
-**On a full disk the bot no longer fills it further.** Every try to save its state left a part-written copy behind until the next start, one after another. Now a failed try removes its copy.
-
-**`/limits` now shows when the OpenCode account a topic runs on is not signed in.** Before, no account on the board had the ✓ then, and the message did not name the reason. Now the ✓ stays on that account, and the message says «Second — 🔑 not signed in».
-
-**Removing an OpenCode account shows that it is under way and ends with a message in the topic.** Before, the button stayed without an answer until every topic had been moved, and the result was a pop-up that is easy to miss. Now the screen says so at once, and the topic gets the result, with one line for each account its topics went to.
-
-**`/sleep` now names the background tasks it ended.** It said only how many there were («background tasks: 1»), so you could not tell whether your dev server or a finished check had been stopped. Now the reply reads «background tasks: «npm run dev»».
-
-**An OpenCode account picked while the agent works is no longer forgotten when the bot restarts.** The bot promised to switch once the agent was done, but a restart or an update in between left the topic on the old account without a word. Now the pick is kept and the topic switches as promised.
 
 ## 4.16.0 — 2026-12-24
 
