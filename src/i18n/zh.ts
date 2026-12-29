@@ -788,6 +788,7 @@ export const zhDict: Record<string, string> = {
   'connect.method_chatGptDevice': '📟 用设备码登录 ChatGPT',
   'connect.method_apiKey': '🔑 API 密钥',
   'connect.methodHint_chatGptBrowser': '🌐 浏览器：登录 ChatGPT；之后浏览器无法打开一个 localhost 页面——把该页面的地址发给我。',
+  'connect.methodHint_chatGptBrowserLegacy': '{way}：OpenAI 旧版的浏览器登录，供其他方式失败时使用；最后同样会停在一个打不开的 localhost 页面——把该页面的地址发给我。',
   'connect.methodHint_chatGptDevice': '📟 设备码：在 OpenAI 的页面上输入代码。ChatGPT 必须允许设备码（Settings → Security）。',
   'connect.methodHint_apiKey': '🔑 API 密钥：粘贴服务商的 API 密钥——按用量计费。',
   'connect.chatGptPlan': 'ChatGPT {plan}',

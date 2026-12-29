@@ -5,6 +5,7 @@
  */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { runWithLocale } from '../i18n';
 import {
   parseProviderAuthMethods,
   checkProviderHasAuthCatalogEntry,
@@ -322,6 +323,17 @@ test('getConnectMethodHint explains the known methods only', () => {
   assert.match(getConnectMethodHint('openai', api) ?? '', /^🔑 API key: /);
   const [copilot] = parseProviderAuthMethods(catalog, 'github-copilot');
   assert.equal(getConnectMethodHint('github-copilot', copilot), null);
+});
+
+test('OpenCode 2\'s older browser sign-in is explained too, under the name its button carries', () => {
+  const method = { type: 'oauth', id: 'chatgpt-browser', label: 'Codex browser (legacy)', hasPrompts: false } as const;
+  assert.equal(buildConnectMethodButtonLabel('openai', method), '🔓 Codex browser (legacy)');
+  for (const locale of ['en', 'ru'] as const) {
+    const hint = runWithLocale(locale, () => getConnectMethodHint('openai', method)) ?? '';
+    assert.ok(hint.startsWith('🔓 Codex browser (legacy): '), hint);
+    assert.match(hint, /localhost/);
+  }
+  assert.equal(getConnectMethodHint('acme', method), null, 'the words are OpenAI\'s only');
 });
 
 test('parseOpenCodeAuthLoginFailure: the CLI\'s own reason from its last «Failed to authorize» line, without colours; none when it names none', () => {

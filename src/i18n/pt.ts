@@ -788,6 +788,7 @@ export const ptDict: Record<string, string> = {
   'connect.method_chatGptDevice': '📟 ChatGPT com código de dispositivo',
   'connect.method_apiKey': '🔑 Chave de API',
   'connect.methodHint_chatGptBrowser': '🌐 Navegador: entra no ChatGPT; depois o navegador não consegue abrir uma página localhost — envia-me o endereço dela.',
+  'connect.methodHint_chatGptBrowserLegacy': '{way}: o início de sessão antigo da OpenAI no navegador, para quando as outras formas falham; também termina numa página localhost que não abre — envia-me o endereço dela.',
   'connect.methodHint_chatGptDevice': '📟 Código de dispositivo: introduz um código na página da OpenAI. O ChatGPT tem de permitir códigos de dispositivo (Settings → Security).',
   'connect.methodHint_apiKey': '🔑 Chave de API: cola a chave de API do fornecedor — paga por uso.',
   'connect.chatGptPlan': 'ChatGPT {plan}',

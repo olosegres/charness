@@ -788,6 +788,7 @@ export const frDict: Record<string, string> = {
   'connect.method_chatGptDevice': '📟 ChatGPT avec un code d\'appareil',
   'connect.method_apiKey': '🔑 Clé API',
   'connect.methodHint_chatGptBrowser': '🌐 Navigateur : connecte-toi à ChatGPT ; le navigateur ne pourra ensuite pas ouvrir une page localhost — envoie-moi son adresse.',
+  'connect.methodHint_chatGptBrowserLegacy': '{way} : l\'ancienne connexion d\'OpenAI dans le navigateur, si les autres façons échouent ; elle aussi se termine sur une page localhost qui ne s\'ouvre pas — envoie-moi son adresse.',
   'connect.methodHint_chatGptDevice': '📟 Code d\'appareil : saisis un code sur la page d\'OpenAI. ChatGPT doit autoriser les codes d\'appareil (Settings → Security).',
   'connect.methodHint_apiKey': '🔑 Clé API : colle la clé API du fournisseur — facturée à l\'usage.',
   'connect.chatGptPlan': 'ChatGPT {plan}',

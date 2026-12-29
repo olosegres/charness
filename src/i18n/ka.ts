@@ -788,6 +788,7 @@ export const kaDict: Record<string, string> = {
   'connect.method_chatGptDevice': '📟 ChatGPT მოწყობილობის კოდით',
   'connect.method_apiKey': '🔑 API გასაღები',
   'connect.methodHint_chatGptBrowser': '🌐 ბრაუზერი: შედით ChatGPT-ში; შემდეგ ბრაუზერი ვერ გახსნის localhost გვერდს — გამომიგზავნეთ მისი მისამართი.',
+  'connect.methodHint_chatGptBrowserLegacy': '{way}: OpenAI-ის ძველი შესვლა ბრაუზერში, თუ სხვა გზები არ მუშაობს; ისიც მთავრდება localhost გვერდით, რომელიც არ იხსნება — გამომიგზავნეთ მისი მისამართი.',
   'connect.methodHint_chatGptDevice': '📟 მოწყობილობის კოდი: შეიყვანეთ კოდი OpenAI-ის გვერდზე. ChatGPT-ში ნებადართული უნდა იყოს მოწყობილობის კოდები (Settings → Security).',
   'connect.methodHint_apiKey': '🔑 API გასაღები: ჩასვით პროვაიდერის API გასაღები — გადახდა მოხმარების მიხედვით.',
   'connect.chatGptPlan': 'ChatGPT {plan}',

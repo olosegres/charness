@@ -788,6 +788,7 @@ export const uzDict: Record<string, string> = {
   'connect.method_chatGptDevice': '📟 Qurilma kodi bilan ChatGPT',
   'connect.method_apiKey': '🔑 API kalit',
   'connect.methodHint_chatGptBrowser': '🌐 Brauzer: ChatGPT ga kiring; keyin brauzer localhost sahifasini ocha olmaydi — uning manzilini menga yuboring.',
+  'connect.methodHint_chatGptBrowserLegacy': '{way}: OpenAI ning brauzer orqali avvalgi kirish usuli, boshqa usullar ishlamasa; u ham ochilmaydigan localhost sahifasida tugaydi — uning manzilini menga yuboring.',
   'connect.methodHint_chatGptDevice': '📟 Qurilma kodi: OpenAI sahifasida kod kiriting. ChatGPT qurilma kodlariga ruxsat bergan bo‘lishi kerak (Settings → Security).',
   'connect.methodHint_apiKey': '🔑 API kalit: provayderning API kalitini joylang — foydalanishga qarab to‘lanadi.',
   'connect.chatGptPlan': 'ChatGPT {plan}',

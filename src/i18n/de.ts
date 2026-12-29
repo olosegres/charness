@@ -788,6 +788,7 @@ export const deDict: Record<string, string> = {
   'connect.method_chatGptDevice': '📟 ChatGPT mit Gerätecode',
   'connect.method_apiKey': '🔑 API-Key',
   'connect.methodHint_chatGptBrowser': '🌐 Browser: bei ChatGPT anmelden; danach kann der Browser eine localhost-Seite nicht öffnen — schick mir deren Adresse.',
+  'connect.methodHint_chatGptBrowserLegacy': '{way}: die ältere Anmeldung von OpenAI im Browser, falls die anderen Wege nicht funktionieren; auch sie endet auf einer localhost-Seite, die sich nicht öffnet — schick mir deren Adresse.',
   'connect.methodHint_chatGptDevice': '📟 Gerätecode: gib einen Code auf der Seite von OpenAI ein. ChatGPT muss Gerätecodes erlauben (Settings → Security).',
   'connect.methodHint_apiKey': '🔑 API-Key: füge den API-Key des Anbieters ein — Abrechnung nach Nutzung.',
   'connect.chatGptPlan': 'ChatGPT {plan}',

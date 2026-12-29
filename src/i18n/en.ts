@@ -798,6 +798,7 @@ export const enDict: Record<string, string> = {
   'connect.method_chatGptDevice': '📟 ChatGPT with a device code',
   'connect.method_apiKey': '🔑 API key',
   'connect.methodHint_chatGptBrowser': '🌐 Browser: sign in with ChatGPT; your browser then fails to open a localhost page — send me that page\'s address.',
+  'connect.methodHint_chatGptBrowserLegacy': '{way}: OpenAI\'s older sign-in in the browser, for when the other ways fail; it also ends on a localhost page that does not open — send me that page\'s address.',
   'connect.methodHint_chatGptDevice': '📟 Device code: enter a code on OpenAI\'s page. ChatGPT must allow device codes (Settings → Security).',
   'connect.methodHint_apiKey': '🔑 API key: paste the provider\'s API key — billed per use.',
   'connect.chatGptPlan': 'ChatGPT {plan}',

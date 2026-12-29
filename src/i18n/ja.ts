@@ -788,6 +788,7 @@ export const jaDict: Record<string, string> = {
   'connect.method_chatGptDevice': '📟 デバイスコードで ChatGPT',
   'connect.method_apiKey': '🔑 API キー',
   'connect.methodHint_chatGptBrowser': '🌐 ブラウザ：ChatGPT にサインインすると、ブラウザは localhost ページを開けません — そのアドレスを送ってください。',
+  'connect.methodHint_chatGptBrowserLegacy': '{way}：OpenAI の以前のブラウザサインインです。ほかの方法がうまくいかないときに使います。これも最後は開けない localhost ページになります — そのアドレスを送ってください。',
   'connect.methodHint_chatGptDevice': '📟 デバイスコード：OpenAI のページでコードを入力します。ChatGPT でデバイスコードを許可しておく必要があります（Settings → Security）。',
   'connect.methodHint_apiKey': '🔑 API キー：プロバイダーの API キーを貼り付けます — 従量課金です。',
   'connect.chatGptPlan': 'ChatGPT {plan}',

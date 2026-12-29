@@ -148,7 +148,8 @@ Built, on an instance with the activation file:
   the conversation with what was written meanwhile (`isAtBotStart` leaves it where it is, `isBotRestart` alone only tells what was missed).
 - With an external server a named account is refused with one line: that server has one store.
 - `/connect`, `/disconnect` and an account's «sign in» work on the account's own store: the ChatGPT ways (browser, the legacy
-  Codex browser, device code) and an API key, in the words used on OpenCode 1; other providers' ways by the server's own names.
+  Codex browser, device code) and an API key, in the words used on OpenCode 1, each with a line of explanation (the legacy one keeps its own name on the
+  button); other providers' ways by the server's own names.
   A way that asks a question first takes its default, else its first choice (GitHub Copilot: github.com). A wrong code, `/esc`,
   an attempt left for 10 minutes and a server that stops end the sign-in with its line; a server silent for a moment does not. A sign-in works from the next message
   with no restart and clears the pinned notice. Signing in as another person keeps the login before it in the store, inactive, and the

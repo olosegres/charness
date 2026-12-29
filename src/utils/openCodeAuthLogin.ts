@@ -235,10 +235,10 @@ export function checkIsOpenCodeOAuthSucceeded(input: {
 }
 
 /**
- * The methods the bot names in its own words: OpenCode's ChatGPT plugin's three (its labels, verbatim from
- * `/provider/auth`) and OpenCode's ordinary one-field API key, which any provider may offer.
+ * The methods the bot explains in its own words: OpenCode's ChatGPT plugin's three (its labels, verbatim from
+ * `/provider/auth`), OpenCode 2's older browser way, and OpenCode's ordinary one-field API key, which any provider may offer.
  */
-export type KnownOpenCodeAuthMethod = 'chatGptBrowser' | 'chatGptDevice' | 'apiKey';
+export type KnownOpenCodeAuthMethod = 'chatGptBrowser' | 'chatGptBrowserLegacy' | 'chatGptDevice' | 'apiKey';
 
 const chatGptProviderId = 'openai';
 const chatGptMethodLabels: Readonly<Record<string, KnownOpenCodeAuthMethod>> = {
@@ -249,16 +249,19 @@ const chatGptMethodLabels: Readonly<Record<string, KnownOpenCodeAuthMethod>> = {
 /** The same ways on OpenCode 2, by their id. */
 const chatGptMethodIds: Readonly<Record<string, KnownOpenCodeAuthMethod>> = {
   'chatgpt-token-sharing': 'chatGptBrowser',
+  'chatgpt-browser': 'chatGptBrowserLegacy',
   'chatgpt-headless': 'chatGptDevice',
 };
 
-const knownMethodButtonKeys: Readonly<Record<KnownOpenCodeAuthMethod, string>> = {
+/** The older browser way has none: its button keeps OpenCode's own label, so that it is not taken for the first browser way. */
+const knownMethodButtonKeys: Readonly<Partial<Record<KnownOpenCodeAuthMethod, string>>> = {
   chatGptBrowser: 'connect.method_chatGptBrowser',
   chatGptDevice: 'connect.method_chatGptDevice',
   apiKey: 'connect.method_apiKey',
 };
 const knownMethodHintKeys: Readonly<Record<KnownOpenCodeAuthMethod, string>> = {
   chatGptBrowser: 'connect.methodHint_chatGptBrowser',
+  chatGptBrowserLegacy: 'connect.methodHint_chatGptBrowserLegacy',
   chatGptDevice: 'connect.methodHint_chatGptDevice',
   apiKey: 'connect.methodHint_apiKey',
 };
@@ -277,7 +280,8 @@ export function getKnownOpenCodeAuthMethod(providerId: string, method: OpenCodeA
  */
 export function buildConnectMethodButtonLabel(providerId: string, method: OpenCodeAuthMethod): string {
   const known = getKnownOpenCodeAuthMethod(providerId, method);
-  if (known !== null) return t(knownMethodButtonKeys[known]);
+  const knownKey = known === null ? undefined : knownMethodButtonKeys[known];
+  if (knownKey !== undefined) return t(knownKey);
   const emoji = checkIsOAuthMethod(method) ? '🔓' : '🔑';
   const label = method.label.length > 40 ? `${method.label.slice(0, 39)}…` : method.label;
   return `${emoji} ${label}`;
@@ -286,7 +290,7 @@ export function buildConnectMethodButtonLabel(providerId: string, method: OpenCo
 /** @description The menu's one-line explanation of a known method (what the operator will do); `null` for any other. */
 export function getConnectMethodHint(providerId: string, method: OpenCodeAuthMethod): string | null {
   const known = getKnownOpenCodeAuthMethod(providerId, method);
-  return known === null ? null : t(knownMethodHintKeys[known]);
+  return known === null ? null : t(knownMethodHintKeys[known], { way: buildConnectMethodButtonLabel(providerId, method) });
 }
 
 const failureReasonMaxLength = 200;

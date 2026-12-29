@@ -788,6 +788,7 @@ export const esDict: Record<string, string> = {
   'connect.method_chatGptDevice': '📟 ChatGPT con código de dispositivo',
   'connect.method_apiKey': '🔑 Clave de API',
   'connect.methodHint_chatGptBrowser': '🌐 Navegador: inicia sesión con ChatGPT; luego el navegador no podrá abrir una página localhost — envíame su dirección.',
+  'connect.methodHint_chatGptBrowserLegacy': '{way}: el inicio de sesión anterior de OpenAI en el navegador, por si las otras formas fallan; también termina en una página localhost que no se abre — envíame su dirección.',
   'connect.methodHint_chatGptDevice': '📟 Código de dispositivo: introduce un código en la página de OpenAI. ChatGPT debe permitir códigos de dispositivo (Settings → Security).',
   'connect.methodHint_apiKey': '🔑 Clave de API: pega la clave de API del proveedor — se cobra por uso.',
   'connect.chatGptPlan': 'ChatGPT {plan}',

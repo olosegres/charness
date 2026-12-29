@@ -791,6 +791,7 @@ export const ruDict: Record<string, string> = {
   'connect.method_chatGptDevice': '📟 ChatGPT по коду устройства',
   'connect.method_apiKey': '🔑 API-ключ',
   'connect.methodHint_chatGptBrowser': '🌐 Браузер: войди в ChatGPT; потом браузер не сможет открыть страницу localhost — пришли мне её адрес.',
+  'connect.methodHint_chatGptBrowserLegacy': '{way}: прежний вход OpenAI через браузер, если другие способы не сработали; он тоже заканчивается страницей localhost, которая не откроется, — пришли мне её адрес.',
   'connect.methodHint_chatGptDevice': '📟 Код устройства: введи код на странице OpenAI. В ChatGPT должны быть разрешены коды устройств (Settings → Security).',
   'connect.methodHint_apiKey': '🔑 API-ключ: пришли API-ключ провайдера — оплата за использование.',
   'connect.chatGptPlan': 'ChatGPT {plan}',

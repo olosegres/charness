@@ -788,6 +788,7 @@ export const hiDict: Record<string, string> = {
   'connect.method_chatGptDevice': '📟 डिवाइस कोड से ChatGPT',
   'connect.method_apiKey': '🔑 API कुंजी',
   'connect.methodHint_chatGptBrowser': '🌐 ब्राउज़र: ChatGPT में साइन इन करें; फिर ब्राउज़र एक localhost पेज नहीं खोल पाएगा — उसका पता मुझे भेजें।',
+  'connect.methodHint_chatGptBrowserLegacy': '{way}: ब्राउज़र में OpenAI का पुराना साइन इन, जब दूसरे तरीके काम न करें; यह भी एक localhost पेज पर खत्म होता है जो नहीं खुलता — उसका पता मुझे भेजें।',
   'connect.methodHint_chatGptDevice': '📟 डिवाइस कोड: OpenAI के पेज पर एक कोड दर्ज करें। ChatGPT में डिवाइस कोड की अनुमति होनी चाहिए (Settings → Security)।',
   'connect.methodHint_apiKey': '🔑 API कुंजी: प्रदाता की API कुंजी पेस्ट करें — उपयोग के अनुसार बिल।',
   'connect.chatGptPlan': 'ChatGPT {plan}',
