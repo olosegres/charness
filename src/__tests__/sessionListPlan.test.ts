@@ -52,6 +52,6 @@ test('an account whose conversations could not be read is named under the list, 
   const unreadLine = '⚠️ The conversations of «Work» could not be read. Try again later.';
   const list = buildSessionList({ sessions: [createSession('First', 5)], unreadAccounts: ['Work'] }, 'OpenCode', now, t);
   assert.ok(list.text.endsWith(`Send 1 to resume · 0 to exit\n\n${unreadLine}`), list.text);
-  assert.equal(formatNoSessions(['Work'], t), `No resumable sessions in this folder.\n\n${unreadLine}`);
+  assert.equal(formatNoSessions(['Work'], t), `No resumable sessions in the accounts that could be read.\n\n${unreadLine}`, 'not that there are none');
   assert.equal(formatNoSessions([], t), 'No resumable sessions in this folder.');
 });

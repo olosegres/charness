@@ -1010,6 +1010,7 @@ export const uzDict: Record<string, string> = {
   'session.list_header': 'Davom ettiriladigan seanslar ({label}):',
   'session.list_footer': 'Davom ettirish {numbers} · chiqish 0',
   'session.none': 'Bu papkada davom ettiriladigan seanslar yo‘q.',
+  'session.noneInReadAccounts': 'O‘qib bo‘lingan hisoblarda davom ettiriladigan seanslar yo‘q.',
   'session.account_unread': '⚠️ «{name}» suhbatlarini o‘qib bo‘lmadi. Keyinroq qayta urinib ko‘ring.',
   'session.cancelled': 'Bekor qilindi. Seans tanlovchi yopildi.',
   'session.invalid': 'Yaroqsiz raqam. 1 dan {max} gacha qiymat kiriting.',

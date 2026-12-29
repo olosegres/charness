@@ -33,9 +33,9 @@ function formatUnreadAccounts(accounts: readonly string[], translate: Translate)
   return accounts.map((name) => `\n\n${translate('session.account_unread', { name })}`).join('');
 }
 
-/** @description What `/sessions` says when it lists none. */
+/** @description What `/sessions` says when it lists none; with an account unread, only of the others that there are none. */
 export function formatNoSessions(unreadAccounts: readonly string[], translate: Translate): string {
-  return `${translate('session.none')}${formatUnreadAccounts(unreadAccounts, translate)}`;
+  return `${translate(unreadAccounts.length === 0 ? 'session.none' : 'session.noneInReadAccounts')}${formatUnreadAccounts(unreadAccounts, translate)}`;
 }
 
 /** @description The list of `sessions` (all of them are shown) of the agent named `agentLabel`, as of `now`. */

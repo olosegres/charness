@@ -1015,6 +1015,7 @@ export const ukDict: Record<string, string> = {
   'session.list_header': 'Сесії для відновлення ({label}):',
   'session.list_footer': 'Надішли {numbers}, щоб відновити · 0 для виходу',
   'session.none': 'Немає сесій для відновлення в цій папці.',
+  'session.noneInReadAccounts': 'В облікових записах, які вдалося прочитати, немає сесій для відновлення.',
   'session.account_unread': '⚠️ Розмови облікового запису «{name}» не вдалося прочитати. Спробуй пізніше.',
   'session.cancelled': 'Скасовано. Вибір сесії закрито.',
   'session.invalid': 'Неправильний номер. Введи значення від 1 до {max}.',
