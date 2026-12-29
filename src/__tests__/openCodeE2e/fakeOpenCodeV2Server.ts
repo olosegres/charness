@@ -211,6 +211,8 @@ export interface FakeOpenCodeV2Server extends FakeOpenCodeV2StoreData {
   holdCalls(route: RegExp, store?: string): () => void;
   /** Keep the answers of the inbox reads from now on, taken when asked; the returned function sends them. */
   holdInboxReads(): () => void;
+  /** The same for the model switches, each done when asked. */
+  holdModelAnswers(): () => void;
   /** End every open event stream, of every store, as a dropped connection does. */
   dropStreams(): void;
   /** How many event streams are open. */
@@ -253,6 +255,9 @@ export interface FakeOpenCodeV2Server extends FakeOpenCodeV2StoreData {
   close(): Promise<void>;
 }
 
+/** What is held, by the route it is held for; with a `store`, on that store's server only. */
+type FakeHolds = Map<RegExp, { store: string | undefined; waiting: Array<() => void> }>;
+
 /** The context window `/context/usage` reports. */
 const contextWindowLimit = 200_000;
 /** How long the report of an interrupted sub-agent takes to its parent. */
@@ -288,8 +293,9 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   const unhandled: string[] = [];
   const stores = new Map<string, FakeStoreState>();
   /** The calls held from now on, by the route they are held for. */
-  const holds = new Map<RegExp, { store: string | undefined; waiting: Array<() => void> }>();
-  let heldInboxReads: Array<() => void> | null = null;
+  const holds: FakeHolds = new Map();
+  /** The answers kept from now on, by the route they are kept for. */
+  const answerHolds: FakeHolds = new Map();
   const toolServers = new Map<string, Map<string, FakeOpenCodeV2ToolServer>>();
   let toolServerStatus = 'connected';
   /** The forms that wait, with their folder and the store of their session. */
@@ -626,6 +632,11 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
   async function handleSessionCall(response: http.ServerResponse, data: FakeStoreState, method: string, sessionId: string, rest: string, body: unknown): Promise<boolean> {
     const { sessions, inbox, admitted, activeSessionIds, permissions, environments, messages } = data;
     const session = sessions.find((entry) => entry.id === sessionId);
+    const answerUnlessHeld = (answer: () => void) => {
+      const held = findHeld(answerHolds, `${method} /api/session/${sessionId}/${rest}`);
+      if (held) held.push(answer);
+      else answer();
+    };
     if (!session) {
       answerError(response, 404, 'SessionNotFoundError', `Session not found: ${sessionId}`);
     } else if (method === 'POST' && rest === 'prompt') await handlePrompt(response, data, sessionId, body);
@@ -645,8 +656,10 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       else {
         // Any name is taken, as the server does.
         session.model = model;
-        response.writeHead(204);
-        response.end();
+        answerUnlessHeld(() => {
+          response.writeHead(204);
+          response.end();
+        });
       }
     }
     else if (method === 'GET' && rest === 'message') answerJson(response, 200, { data: [...(messages.get(sessionId) ?? [])].reverse(), cursor: {} });
@@ -658,9 +671,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     }
     else if (method === 'GET' && rest === 'inbox') {
       const waiting = inbox.filter((item) => item.sessionID === sessionId);
-      const answer = () => answerJson(response, 200, { data: waiting });
-      if (heldInboxReads) heldInboxReads.push(answer);
-      else answer();
+      answerUnlessHeld(() => answerJson(response, 200, { data: waiting }));
     }
     else if (method === 'DELETE' && /^inbox\/[^/]+$/.test(rest)) {
       const index = inbox.findIndex((item) => item.sessionID === sessionId && item.id === rest.split('/')[1]);
@@ -710,7 +721,7 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
       return;
     }
     const route = `${method} ${target.pathname}`;
-    const held = [...holds].find(([heldRoute, { store: heldStore }]) => heldRoute.test(route) && (heldStore === undefined || heldStore === store))?.[1].waiting;
+    const held = findHeld(holds, route, store);
     if (held) await new Promise<void>((resolve) => held.push(resolve));
     const matching = [...failures].find((entry) => entry.route.test(route) && (entry.body?.test(text) ?? true));
     const isLetThrough = matching !== undefined && matching.after > 0;
@@ -822,14 +833,18 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     response.end();
   }
 
-  function holdCalls(route: RegExp, store?: string): () => void {
+  /** Hold what matches `route` from now on, in `kept`; with `store`, on that store's server only. The returned function lets it go on. */
+  function hold(kept: FakeHolds, route: RegExp, store?: string): () => void {
     const held: Array<() => void> = [];
-    holds.set(route, { store, waiting: held });
+    kept.set(route, { store, waiting: held });
     return () => {
-      holds.delete(route);
+      kept.delete(route);
       for (const goOn of held.splice(0)) goOn();
     };
   }
+
+  const findHeld = (kept: FakeHolds, route: string, store?: string) =>
+    [...kept].find(([heldRoute, { store: heldStore }]) => heldRoute.test(route) && (heldStore === undefined || heldStore === store))?.[1].waiting;
 
   const server = http.createServer((request, response) => {
     handle(request, response).catch((error: unknown) => answerError(response, 500, 'UnknownError', String(error)));
@@ -854,17 +869,11 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     setToolServerStatus: (status) => {
       toolServerStatus = status;
     },
-    holdPrompts: () => holdCalls(/^POST \/api\/session\/[^/]+\/prompt$/),
-    holdForks: () => holdCalls(/^POST \/api\/session\/[^/]+\/fork$/),
-    holdCalls,
-    holdInboxReads: () => {
-      const held: Array<() => void> = [];
-      heldInboxReads = held;
-      return () => {
-        heldInboxReads = null;
-        for (const answer of held.splice(0)) answer();
-      };
-    },
+    holdPrompts: () => hold(holds, /^POST \/api\/session\/[^/]+\/prompt$/),
+    holdForks: () => hold(holds, /^POST \/api\/session\/[^/]+\/fork$/),
+    holdCalls: (route, store) => hold(holds, route, store),
+    holdInboxReads: () => hold(answerHolds, /^GET \/api\/session\/[^/]+\/inbox$/),
+    holdModelAnswers: () => hold(answerHolds, /^POST \/api\/session\/[^/]+\/model$/),
     dropStreams: () => {
       for (const { streams } of stores.values()) {
         for (const stream of streams) stream.end();

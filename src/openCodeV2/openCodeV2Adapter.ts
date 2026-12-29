@@ -2717,10 +2717,12 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       const { model: stored } = await client.getSession(session.sessionId);
       const listed = findOpenCodeV2Model(label, models);
       if (!listed || !checkIsUnset()) return;
-      const model = buildOpenCodeV2ModelRef(listed, loadSavedEffort(session.key));
-      if (!stored) await client.setModel(session.sessionId, model);
-      session.serverModel = stored ?? model;
-      if (checkIsUnset()) session.model = model;
+      const buildModel = () => buildOpenCodeV2ModelRef(listed, loadSavedEffort(session.key));
+      const kept = stored ?? buildModel();
+      if (!stored) await client.setModel(session.sessionId, kept);
+      session.serverModel = kept;
+      // Built anew: an effort picked or dropped while the server stored the model goes out with the next prompt.
+      if (checkIsUnset()) session.model = buildModel();
     }).catch((error: unknown) => console.warn(`[OpenCode 2] the model of ${keyToString(session.key)} was not stored:`, error instanceof Error ? error.message : error));
   }
 

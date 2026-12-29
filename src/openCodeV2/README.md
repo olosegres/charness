@@ -435,7 +435,8 @@ Built, on an instance with the activation file:
   conversation, whatever provider that ran on. A model of another provider the conversation ran is not kept there, unless it is the
   topic's pick, and no turn starts without a model of the account (`findProviderWithNoModel`).
   The Charness plugin stores what the server chose, with the topic's effort, before the first call; the bot takes it over at the
-  first step, and stores it itself on a server without the plugin (the first call then has no effort). A picked or stored model
+  first step, and stores it itself on a server without the plugin (the first call then has no effort; an effort picked or dropped
+  while the server does so goes out with the next prompt). A picked or stored model
   missing from the list is not given up: the session stays as it is (`isModelOpen`), and the next prompt goes in with
   `resume: false`, which the server answers only when it is done with the folder. Then the list is read once more, the model is set
   or given up, and the prompt is started. The same is done when the plugin has not taken the effort yet, and after the topic went back to
