@@ -700,11 +700,12 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     await driver.sendAndAwaitReply('/sleep', enDict['sleep.resultTitleText']);
     const repairClaude = breakClaude();
     try {
-      for (const { name, photoCount, line } of [
-        { name: 'told-album', photoCount: 3, line: claudeNotStartedText },
-        // The start that failed left no conversation to wake.
-        { name: 'told-photo', photoCount: 1, line: enDict['thread.no_agent_with_binding'].split('{subdir}')[0] },
+      for (const { name, photoCount, line, isConversationEnded } of [
+        { name: 'told-album', photoCount: 3, line: claudeNotStartedText, isConversationEnded: false },
+        // With no conversation to wake nothing is started, and the topic gets the hint how to start one.
+        { name: 'told-photo', photoCount: 1, isConversationEnded: true, line: enDict['thread.no_agent_with_binding'].split('{subdir}')[0] },
       ]) {
+        if (isConversationEnded) await driver.sendAndAwaitReply('/quit', enDict['agent.sleeping_released']);
         let releaseLine = (): void => {};
         flow.fakeTelegram.holdNextResponse('sendMessage', new Promise<void>((resolve) => { releaseLine = resolve; }), (payload) => String(payload.text).includes(line));
         const sentIds = Array.from({ length: photoCount }, (_, index) => {
