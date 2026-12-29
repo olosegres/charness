@@ -1017,10 +1017,10 @@ export const ruDict: Record<string, string> = {
   'session.noneInReadAccounts': 'В аккаунтах, которые удалось прочитать, нет сессий для возобновления в этой папке.',
   'session.account_unread': '⚠️ Разговоры аккаунта «{name}» не удалось прочитать. Попробуй позже.',
   'session.cancelled': 'Отменено. Выбор сессии закрыт.',
-  'session.invalid': 'Неверный номер. Введите число от 1 до {max}.',
-  'session.resumed': 'Сессия возобновлена. Отправьте сообщение:',
+  'session.invalid': 'Неверный номер. Введи число от 1 до {max}.',
+  'session.resumed': 'Сессия возобновлена. Отправь сообщение:',
   'session.resume_failed': 'Не удалось возобновить сессию: {error}',
-  'session.expired': 'Список сессий устарел. Запустите /sessions заново.',
+  'session.expired': 'Список сессий устарел. Запусти /sessions заново.',
   'session.load_failed': 'Не удалось загрузить список сессий.',
 
   'resume.context_header': '↩️ Возобновлено — последние {count} сообщений:',
