@@ -140,9 +140,11 @@ describe('IsolatedCharness.waitFor under a flow budget', () => {
 
   it('a trace that cannot be copied never hides which wait failed', async () => {
     layout.flowDeadlineMs = null;
+    fs.mkdirSync(layout.dataDir, { recursive: true });
     const unreadableTrace = path.join(layout.dataDir, 'output-trace-2026-01-01T01.jsonl');
-    // A folder under a trace's name fails the copy for every user, root too.
-    fs.mkdirSync(unreadableTrace, { recursive: true });
+    // A link to nothing under a trace's name fails the copy for every user, root too, and on every file system. A folder does not: on
+    // btrfs the copy of an empty one is an empty file, and nothing is thrown.
+    fs.symlinkSync(path.join(layout.testRoot, 'no-such-trace'), unreadableTrace);
     // A temp folder of the test's own: a flow that fails at the same time keeps its trace in the shared one.
     const ownTmpDir = path.join(layout.testRoot, 'kept-traces');
     fs.mkdirSync(ownTmpDir);
@@ -158,7 +160,7 @@ describe('IsolatedCharness.waitFor under a flow budget', () => {
     } finally {
       if (sharedTmpDir === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = sharedTmpDir;
-      fs.rmSync(unreadableTrace, { recursive: true });
+      fs.rmSync(unreadableTrace);
     }
   });
 
