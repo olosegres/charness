@@ -21,6 +21,7 @@ import type { ClaudeAccountChange, ClaudeAccountConnectResult } from '../../../t
 import { buildAccountSignInCallback } from '../../../utils/claudeAccountPickerPlan';
 import { listClaudeAgentChoices, readLinkedClaudeAccount, readWaitingClaudeAccount } from '../../../utils/claudeAgentAccounts';
 import { getClaudeProfileLabel, shortenClaudeProfileLabel } from '../../../utils/claudeProfileLabels';
+import { cutButtonLabel } from '../../../utils/cutButtonLabel';
 import type { ClaudeProfileUsageView } from '../../../utils/claudeUsage';
 import { getOpenCodeProfile, rereadOpenCodeProfile, type OpenCodeProfile } from '../../../utils/openCodeProfiles';
 import type { BotCore } from './botCore';
@@ -47,6 +48,11 @@ export interface ClaudeAgentPickerPorts extends Pick<BotCore, 'bot' | 'replyToTh
 
 const pickCallbackRe = /^connca_(\d+)$/;
 const backCallback = 'connca_back';
+/** What a full-width button shows on a phone 390 px wide, with some room to spare; Telegram cuts the rest off at the end, where the plan is. */
+const buttonMaxLength = 40;
+/** A shorter piece of an email tells nobody whose it is. */
+const emailMinLength = 10;
+const partSeparator = ' · ';
 
 /** `«work» (Max)`; the name alone while the plan is not known. */
 function formatClaudeAccount(name: string, plan: string | null | undefined): string {
@@ -55,6 +61,16 @@ function formatClaudeAccount(name: string, plan: string | null | undefined): str
 
 function formatPlan(plan: string): string {
   return plan.charAt(0).toUpperCase() + plan.slice(1);
+}
+
+/** `work · work@example.com · Max`: a long email gives way to the plan. */
+function formatClaudeAccountButton({ name, email, subscriptionType }: ClaudeProfileUsageView): string {
+  const label = shortenClaudeProfileLabel(getClaudeProfileLabel(name));
+  const others = subscriptionType ? [label, formatPlan(subscriptionType)] : [label];
+  if (!email) return others.join(partSeparator);
+  const emailLength = buttonMaxLength - others.join(partSeparator).length - partSeparator.length;
+  if (email.length > emailLength && emailLength < emailMinLength) return others.join(partSeparator);
+  return [label, cutButtonLabel(email, emailLength), ...others.slice(1)].join(partSeparator);
 }
 
 /** @description Build the pick of the Claude account behind an OpenCode account, over its ports. */
@@ -114,10 +130,7 @@ export function createClaudeAgentPicker(ports: ClaudeAgentPickerPorts) {
       else await replyToThread(key, line, Markup.inlineKeyboard(signInAgain));
       return;
     }
-    const rows = choices.map((choice, index) => {
-      const parts = [shortenClaudeProfileLabel(getClaudeProfileLabel(choice.name)), choice.email, choice.subscriptionType && formatPlan(choice.subscriptionType)];
-      return [Markup.button.callback(parts.filter(Boolean).join(' · '), `connca_${index}`)];
-    });
+    const rows = choices.map((choice, index) => [Markup.button.callback(formatClaudeAccountButton(choice), `connca_${index}`)]);
     const messageId = await replyToThread(
       key,
       t('connect.claudeAccount_ask', { name: profile.label }),

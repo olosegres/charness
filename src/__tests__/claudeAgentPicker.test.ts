@@ -87,6 +87,17 @@ describe('the Claude account of an OpenCode account', () => {
     assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)), [['work · work@example.com · Max'], ['second · second@example.com · Pro'], ['unread'], ['⬅️ Back']]);
   });
 
+  it('a long email is cut, so that the plan behind it fits a phone; with no room for it the email is left out', async () => {
+    accounts = [
+      getView('work', { email: 'a.rather.long.address@mail.example.com' }),
+      getView('subscription-two', { email: 'a.rather.long.address@mail.example.com' }),
+      getView('a-name-of-24-characters-', { email: 'a.rather.long.address@mail.example.com' }),
+    ];
+    await ask();
+    const rows = harness.getKeyboardLabels(harness.replies.at(-1)).flat().slice(0, -1);
+    assert.deepEqual(rows, ['work · a.rather.long.address@mail… · Max', 'subscription-two · a.rather.long.… · Max', 'a-name-of-24-characters- · Max']);
+  });
+
   it('a pick puts the account on that Claude account, says so and tells the topics; the question goes', async () => {
     const picks: Array<[string, string]> = [];
     connect = async (key, claudeAccount) => {
