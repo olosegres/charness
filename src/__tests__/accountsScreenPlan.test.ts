@@ -28,7 +28,7 @@ import {
 } from '../utils/accountsScreenPlan';
 import type { AccountPickerRow } from '../utils/claudeAccountPickerPlan';
 import type { OpenCodeAccount } from '../utils/openCodeProfiles';
-import { localeCodes, runWithLocale } from '../i18n';
+import { localeCodes, runWithLocale, t } from '../i18n';
 
 function buildClaudeRow(extra: Partial<AccountPickerRow> = {}): AccountPickerRow {
   return { name: 'default', label: 'Main', isActive: false, loggedIn: true, email: 'me@example.com', subscriptionType: 'max', kind: 'personal', billing: 'subscription', topicCount: 0, ...extra };
@@ -106,6 +106,8 @@ test('how an OpenCode account is signed in: a ChatGPT plan and email, another su
   assert.equal(formatOpenCodeAccountSignIn(buildAccount({ authKind: null, source: 'none' })), 'no sign-in needed');
   assert.equal(formatOpenCodeAccountSignIn(buildAccount({ authKind: 'unknown', source: 'store' })), '', 'a kind with no word: the provider alone');
   assert.equal(formatOpenCodeAccountSignIn(buildAccount({ source: 'named', isSignedIn: false, authKind: null })), '🔑 not signed in');
+  assert.equal(runWithLocale('ru', () => formatOpenCodeAccountSignIn(buildAccount({ source: 'named', isSignedIn: false, authKind: null }))), '🔑 вход не выполнен');
+  assert.equal(runWithLocale('ru', () => t('account.row.loggedOut')), 'вход не выполнен', 'the Claude rows of the same screen say it in the same words');
 });
 
 test('⚙️: «Which account?», one button per account in the screen\'s order (names only), ⬅️ back to the screen; an account\'s own screen and its ⬅️ back to the list', () => {

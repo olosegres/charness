@@ -301,7 +301,7 @@ export const ukDict: Record<string, string> = {
   'agent.ready_resumed': '{label} готовий у {subdir} — розмова триває\n{infoBlock}Надішли повідомлення:',
   'agent.ready_model': '🧠 Модель: {model}',
   'agent.no_session': 'Агент не запущений. /claude або /opencode — щоб запустити.',
-  'agent.prompt_not_delivered': '⚠️ Агент не отримав ваше останнє повідомлення: не вдалося записати його у ввід агента ({error}). Надішліть його ще раз.',
+  'agent.prompt_not_delivered': '⚠️ Агент не отримав твоє останнє повідомлення: не вдалося записати його у ввід агента ({error}). Надішли його ще раз.',
   'agent.session_ended': '{label}: сесію завершено',
   'lostWork.line.resumed': '⚠️ Процес агента {reason}; його незавершена робота — {work}. Я відновив його й попросив заново перевірити цю роботу.',
   'lostWork.line.held': '⚠️ Процес агента {reason}; його незавершена робота — {work}. Ваше наступне повідомлення відновить його й розповість, що втрачено.',
@@ -1316,7 +1316,7 @@ export const ukDict: Record<string, string> = {
   'openCodeServer.startingNotice':
     'Запускаю сервер OpenCode…',
   'agent.serverUnavailableNotice':
-    '⚠️ Не вдалося запустити сервер {label}. Ваше наступне повідомлення спробує знову.',
+    '⚠️ Не вдалося запустити сервер {label}. Твоє наступне повідомлення спробує знову.',
 
   // ── startup readiness status (boot-time owner notice) ──
   'startup.ready':
@@ -1345,7 +1345,7 @@ export const ukDict: Record<string, string> = {
   'requests.limit.answerAutoResumeOffNotice': '🚧 Досягнуто ліміту використання. Автопродовження вимкнено — робота чекатиме, доки оператор її не відновить.',
 
   'account.mainLabel': 'Основний',
-  'account.row.loggedOut': 'не виконано вхід',
+  'account.row.loggedOut': 'вхід не виконано',
   'account.row.topics': ' · топіків: {count}',
   'account.kind.personal': 'особистий {plan}',
   'account.kind.corporate': 'корпоративний {plan}',
@@ -1591,14 +1591,14 @@ export const ukDict: Record<string, string> = {
   'limits.autoswitchTitle': '🔁 Автоматичне перемикання при ліміті використання',
   'accounts.providerApiKey': 'ключ API',
   'accounts.providerSubscription': 'підписка ChatGPT',
-  'accounts.openCodeProfileRequiresTopic': 'Спочатку запусти OpenCode через /opencode у прив’язаній темі, а потім вибери запис у цій темі.',
+  'accounts.openCodeProfileRequiresTopic': 'Спочатку запусти OpenCode через /opencode у прив’язаному топіку, а потім вибери запис у цьому топіку.',
   'accounts.openCodeMoveDeferred': 'Перемкнеться на «{name}», коли закінчиться поточний хід.',
   'accounts.openCodeMoveWaitsForWork': 'Перемкнеться на «{name}», коли закінчиться: {work}.',
   'accounts.openCodeMoveNowHint': '«{button}» зупинить це.',
   'accounts.openCodeMoveNowButton': 'Перемкнути зараз',
   'accounts.openCodeMoveCancelled': 'Перемикання на «{name}» скасовано.',
   'accounts.openCodeProfileUnavailable': 'Акаунт OpenCode не відповідає або не дає цю модель — перевір вхід у нього: /accounts',
-  'accounts.openCodeProfilePicked': 'Обліковий запис OpenCode для цієї теми: {name}.',
+  'accounts.openCodeProfilePicked': 'Обліковий запис OpenCode для цього топіка: {name}.',
   'accounts.openCodeConversationNotMoved': '⚠️ Не вдалося перенести розмову на «{name}» ({reason}). Вона триває на попередньому обліковому записі.',
   'accounts.askProvider': '➕ Який провайдер OpenCode? Надішли його id наступним повідомленням (наприклад, openai або openrouter).',
   'accounts.stale': 'Цей екран застарів — його оновлено.',
@@ -1611,7 +1611,6 @@ export const ukDict: Record<string, string> = {
   'accounts.tapHint': 'Натисни на обліковий запис, щоб перенести на нього цей топік; ⚙️ — увійти знову, перейменувати чи видалити.',
   'accounts.tapHintGeneral': 'Натисни на обліковий запис Claude, щоб використовувати його в усіх топіках (топіки з власним вибором його зберігають).\nНатисни на обліковий запис OpenCode, щоб керувати ним; для всіх топіків він обирається в /limits.',
   'accounts.chooseActive': 'Обери активний обліковий запис:',
-  'accounts.oc.notSignedIn': '🔑 вхід не виконано',
   'accounts.oc.subscription': 'підписка',
   'accounts.oc.envKey': 'ключ із {variable}',
   'accounts.oc.envKeyUnknown': 'ключ з оточення',

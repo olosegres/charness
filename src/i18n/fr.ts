@@ -1606,7 +1606,6 @@ export const frDict: Record<string, string> = {
   'accounts.tapHint': 'Touchez un compte pour y déplacer ce sujet ; ⚙️ le reconnecte, le renomme ou le supprime.',
   'accounts.tapHintGeneral': 'Touchez un compte Claude pour l’utiliser dans tous les sujets (ceux qui ont leur propre choix le gardent).\nTouchez un compte OpenCode pour le gérer ; pour tous les sujets, il se choisit dans /limits.',
   'accounts.chooseActive': 'Choisissez le compte actif :',
-  'accounts.oc.notSignedIn': '🔑 non connecté',
   'accounts.oc.subscription': 'abonnement',
   'accounts.oc.envKey': 'clé de {variable}',
   'accounts.oc.envKeyUnknown': 'clé de l’environnement',

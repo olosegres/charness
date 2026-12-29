@@ -1607,7 +1607,6 @@ export const ptDict: Record<string, string> = {
   'accounts.tapHint': 'Toca numa conta para mover este tópico para ela; ⚙️ volta a iniciar sessão, muda o nome ou remove-a.',
   'accounts.tapHintGeneral': 'Toca numa conta Claude para a usar em todos os tópicos (os tópicos com escolha própria mantêm-na).\nToca numa conta OpenCode para a gerir; para todos os tópicos escolhe-se em /limits.',
   'accounts.chooseActive': 'Escolhe a conta ativa:',
-  'accounts.oc.notSignedIn': '🔑 sem sessão iniciada',
   'accounts.oc.subscription': 'subscrição',
   'accounts.oc.envKey': 'chave de {variable}',
   'accounts.oc.envKeyUnknown': 'chave do ambiente',

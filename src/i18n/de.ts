@@ -1606,7 +1606,6 @@ export const deDict: Record<string, string> = {
   'accounts.tapHint': 'Tippe auf ein Konto, um dieses Thema dorthin zu verschieben; ⚙️ meldet eines neu an, benennt es um oder entfernt es.',
   'accounts.tapHintGeneral': 'Tippe auf ein Claude-Konto, um es in allen Themen zu nutzen (Themen mit eigener Wahl behalten sie).\nTippe auf ein OpenCode-Konto, um es zu verwalten; für alle Themen wird es in /limits gewählt.',
   'accounts.chooseActive': 'Aktives Konto wählen:',
-  'accounts.oc.notSignedIn': '🔑 nicht angemeldet',
   'accounts.oc.subscription': 'Abo',
   'accounts.oc.envKey': 'Key aus {variable}',
   'accounts.oc.envKeyUnknown': 'Key aus der Umgebung',

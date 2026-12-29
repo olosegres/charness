@@ -55,6 +55,9 @@ export interface ScreenView {
   rows: ScreenButton[][];
 }
 
+/** Before the label of an account's sign-in row, and before the words of an account a sign-in mends: in `/accounts`, and on the `/limits` board, where the row's tap signs it in again. */
+export const signInMark = '🔑 ';
+
 // ── callbacks ──
 
 /** The main screen's two buttons under the accounts; ⚙️'s list returns to the main screen through `acct_back`. */
@@ -203,7 +206,7 @@ function formatClaudeAgentSignIn({ claudeAccount, email, plan }: OpenCodeAccount
  * needed`; a named login without its sign-in `🔑 not signed in`; nothing for a kind there is no word for.
  */
 export function formatOpenCodeAccountSignIn(account: OpenCodeAccount): string {
-  if (!account.isSignedIn) return t('accounts.oc.notSignedIn');
+  if (!account.isSignedIn) return `${signInMark}${t('account.row.loggedOut')}`;
   if (account.authKind === 'subscription') {
     if (account.provider === claudeAgentProviderId) return formatClaudeAgentSignIn(account);
     if (account.provider !== chatGptProviderId) return t('accounts.oc.subscription');

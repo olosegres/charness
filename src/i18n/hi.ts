@@ -1605,7 +1605,6 @@ export const hiDict: Record<string, string> = {
   'accounts.tapHint': 'इस टॉपिक को किसी खाते पर ले जाने के लिए उस पर टैप करें; ⚙️ से दोबारा साइन-इन, नाम बदलना या हटाना।',
   'accounts.tapHintGeneral': 'सभी टॉपिक में इस्तेमाल के लिए Claude खाते पर टैप करें (अपनी पसंद वाले टॉपिक उसे रखते हैं)।\nOpenCode खाते को संभालने के लिए उस पर टैप करें; सभी टॉपिक के लिए वह /limits में चुना जाता है।',
   'accounts.chooseActive': 'सक्रिय खाता चुनें:',
-  'accounts.oc.notSignedIn': '🔑 साइन-इन नहीं',
   'accounts.oc.subscription': 'सदस्यता',
   'accounts.oc.envKey': '{variable} से key',
   'accounts.oc.envKeyUnknown': 'परिवेश से key',

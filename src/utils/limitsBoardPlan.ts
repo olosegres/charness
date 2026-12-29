@@ -28,7 +28,7 @@ import { t } from '../i18n';
 import { checkIsClaudeUsabilityMendedBySignIn, getClaudeProfileUsability, type ClaudeProfileUsability } from './claudeAuthRefusal';
 import { shortenClaudeProfileLabel } from './claudeProfileLabels';
 import { formatClaudeProfileUsageLines, type ClaudeProfileUsageSource } from './claudeProfileUsageLines';
-import { formatOpenCodeAccountButtonName } from './accountsScreenPlan';
+import { formatOpenCodeAccountButtonName, signInMark } from './accountsScreenPlan';
 import {
   getRunningModelOfAccount,
   listOpenCodeProviders,
@@ -39,8 +39,6 @@ import { compareOpenCodeAccounts, getOpenCodeAccountKey, openCodeStoreAccountId 
 import { chatGptProviderId } from './openCodeUsage';
 
 const activeMark = '✓ ';
-/** Before the label of an account's sign-in row, and before the words of an account a sign-in mends: its tap signs the account in again, like the 🔑 of `/accounts`. */
-const signInMark = '🔑 ';
 /** Before the words of an account no sign-in mends (its organization turned Claude subscription use off). */
 const blockedMark = '🚫 ';
 /** The words after an unusable account's name in the usage block, by why it cannot work (`account.row.loggedOut` is `/accounts`' own «not signed in»). */

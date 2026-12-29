@@ -25,6 +25,7 @@ import {
 } from '../i18n';
 import type { Locale } from '../i18n';
 import { enDict } from '../i18n/en';
+import { ruDict } from '../i18n/ru';
 import { reminderTextMaxLength } from '../utils/reminderWizard';
 import { buildCheckStatusLine } from '../scheduler/checkStatus';
 
@@ -1239,8 +1240,14 @@ test('startup readiness status keys exist in every locale', () => {
   }
 });
 
+test('in Russian a topic of the bot is «топик» everywhere; «тема» stays in the names of Telegram\'s own settings and lines', () => {
+  const telegramWordKeys = ['topic.dmUnsupported', 'topicStatus.manageTopicsRightHintText', 'topicStatus.lineDeletionHintText', 'startup.ready', 'startup.item.create_group'];
+  const topicWord = /(?<![а-яё])тем(а|ы|е|у|ой|ам|ах|ами)?(?![а-яё])/i;
+  assert.deepEqual(Object.entries(ruDict).filter(([, text]) => topicWord.test(text)).map(([name]) => name).filter((name) => !telegramWordKeys.includes(name)), []);
+});
+
 test('the line under /sessions puts the comma Russian and Ukrainian need before «чтобы» / «щоб»', () => {
-  assert.equal(runWithLocale('ru', () => t('session.list_footer', { numbers: '1' })), 'Отправьте 1, чтобы возобновить · 0 для выхода');
+  assert.equal(runWithLocale('ru', () => t('session.list_footer', { numbers: '1' })), 'Отправь 1, чтобы возобновить · 0 для выхода');
   assert.equal(runWithLocale('uk', () => t('session.list_footer', { numbers: '1–3' })), 'Надішли 1–3, щоб відновити · 0 для виходу');
 });
 

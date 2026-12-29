@@ -304,7 +304,7 @@ test('an account that cannot work says why as /limits does, hides its figures an
       en: ['👤 Account: Main — 🔑 sign-in expired', '    Sign in again or switch: /limits'],
       ru: ['👤 Аккаунт: Main — 🔑 вход истёк', '    Войти заново или переключить: /limits'],
     },
-    { view: { loggedIn: false }, en: ['👤 Account: Main — 🔑 not signed in', '    Sign in again or switch: /limits'], ru: ['👤 Аккаунт: Main — 🔑 не выполнен вход', '    Войти заново или переключить: /limits'] },
+    { view: { loggedIn: false }, en: ['👤 Account: Main — 🔑 not signed in', '    Sign in again or switch: /limits'], ru: ['👤 Аккаунт: Main — 🔑 вход не выполнен', '    Войти заново или переключить: /limits'] },
     {
       view: { loggedIn: false, authRefusal: { reason: 'rejected', at: inHours(-1) } },
       en: ['👤 Account: Main — 🔑 refused by the API (401/403)', '    Sign in again or switch: /limits'],

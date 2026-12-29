@@ -1600,7 +1600,6 @@ export const jaDict: Record<string, string> = {
   'accounts.tapHint': 'アカウントをタップするとこのトピックをそこへ移します。⚙️ で再サインイン、名前の変更、削除ができます。',
   'accounts.tapHintGeneral': 'Claude アカウントをタップすると全トピックで使います（独自に選んだトピックはそのまま）。\nOpenCode アカウントをタップすると管理できます。全トピック用は /limits で選びます。',
   'accounts.chooseActive': '使用するアカウントを選択:',
-  'accounts.oc.notSignedIn': '🔑 未サインイン',
   'accounts.oc.subscription': 'サブスクリプション',
   'accounts.oc.envKey': '{variable} のキー',
   'accounts.oc.envKeyUnknown': '環境変数のキー',

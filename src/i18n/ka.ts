@@ -1606,7 +1606,6 @@ export const kaDict: Record<string, string> = {
   'accounts.tapHint': 'შეეხეთ ანგარიშს, რომ ეს თემა მასზე გადაიტანოთ; ⚙️ — ხელახლა შესვლა, გადარქმევა ან წაშლა.',
   'accounts.tapHintGeneral': 'შეეხეთ Claude-ის ანგარიშს, რომ ყველა თემაში გამოიყენოთ (საკუთარი არჩევანის მქონე თემები მას ინარჩუნებენ).\nშეეხეთ OpenCode-ის ანგარიშს მის სამართავად; ყველა თემისთვის ის /limits-ში აირჩევა.',
   'accounts.chooseActive': 'აირჩიეთ აქტიური ანგარიში:',
-  'accounts.oc.notSignedIn': '🔑 შესული არ არის',
   'accounts.oc.subscription': 'გამოწერა',
   'accounts.oc.envKey': 'გასაღები {variable}-დან',
   'accounts.oc.envKeyUnknown': 'გასაღები გარემოდან',

@@ -558,7 +558,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
       'OpenCode',
       `✓ openai — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('store')} · topics: 1`,
       `• Second — OpenAI · ChatGPT plus, ${getFakeChatGptEmail('second')}`,
-      `• Third — OpenAI · ${enDict['accounts.oc.notSignedIn']}`,
+      `• Third — OpenAI · 🔑 ${enDict['account.row.loggedOut']}`,
       '• Team — OpenRouter · API key',
       '• Research — OpenRouter · API key',
     ].join('\n\n'));

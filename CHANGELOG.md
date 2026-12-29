@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**In Russian the bot calls a topic «топик» everywhere, and an account without a sign-in is worded the same in every list.** Until now some messages said «тема» and others «топик», and one screen had both «вход не выполнен» and «не выполнен вход».
+
 **A topic that moved from OpenCode to Claude no longer names OpenCode's model as Claude's.** After a usage limit, or your own switch, the ready line could read «Claude Code ready … Model: openai/gpt-5.4», and `/status` the same, until Claude named its own. Now the model stays out until Claude names it.
 
 **When a sleeping agent does not start again, the topic no longer tells you to start one.** You wrote to a topic whose agent slept, and the agent could not be started. The bot said why and that your message was lost, and right below it that the folder is bound and you may start an agent, as if none had been tried. Now only the first message comes, for a text, a voice message, a file and a message of a topic member.

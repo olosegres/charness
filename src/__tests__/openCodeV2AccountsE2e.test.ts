@@ -185,6 +185,7 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     const notice = await onWork.waitForMessage('the notice', (message) => message.text.includes('needs signing in again'));
     noticeMessageId = notice.message_id;
     assert.match(notice.text, /«Work» \(OpenAI\) needs signing in again: \/login/);
+    assert.ok(notice.text.endsWith(`\n${enDict['apiRetry.messagesKept']}`), notice.text);
     await flow.waitFor('the notice to be pinned', () => listPinnedIds('pinChatMessage').includes(noticeMessageId));
     typeOnWork('HELD-2 and sort them');
     await flow.waitFor('the second message to be kept', () => checkIsKept('HELD-2'));
@@ -212,6 +213,7 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
       '🔓 Codex browser (legacy)',
       enDict['connect.method_chatGptDevice'],
     ]);
+    assert.match(menu.text, /\n🔓 Codex browser \(legacy\): /, 'every way is explained');
     const device = await waitForNewMessage(onWork, fakeDeviceCode, () => void pickMethod(onWork, menu, enDict['connect.method_chatGptDevice']));
     assert.ok(device.text.includes('«Work» (OpenAI)'));
     await onWork.sendAndAwaitReply('/esc', enDict['login.cancelled']);
@@ -382,7 +384,7 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     await removeAccount(`OpenCode · ${claudeAgentLabel} · ${claudeAgentProviderId}`, claudeAgentLabel);
     await flow.waitFor('its server to be stopped', () => flow.findServerPid(claudeAgentStore) === null);
     const notice = await waitForNewMessage(onWork, 'pick a model again', () => typeOnWork('CLAUDE-5 who answers'));
-    assert.equal(notice.text, '⚠️ Your model claude-agent/opus is not available any more — pick a model again: /model');
+    assert.equal(notice.text, `⚠️ Your model claude-agent/opus is not available any more — pick a model again: /model\n${enDict['apiRetry.messagesKept']}`);
     await flow.waitFor('the notice to be pinned', () => listPinnedIds('pinChatMessage').includes(notice.message_id));
     assert.deepEqual(listTurnAsks('CLAUDE-5'), []);
     await onWork.sendAndAwaitReply('/model openai/gpt-5.4', 'gpt-5.4');

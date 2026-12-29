@@ -408,7 +408,7 @@ describe('formatLimitsUsageBlock', () => {
   it('the words of an account that cannot work come from the active locale too', () => {
     const block = runWithLocale('ru', () => buildBlock({ detection: detectionOf([profile('fresh', { loggedIn: false }), profile('signed', refused('signedOut')), profile('bare', refused('rejected')), profile('org', refused('orgDisabled'))]) }));
     assert.deepEqual(readBlockLines(block).slice(1), [
-      'fresh — 🔑 не выполнен вход',
+      'fresh — 🔑 вход не выполнен',
       'signed — 🔑 вход истёк',
       'bare — 🔑 отклонён API (401/403)',
       'org — 🚫 организация его отключила',

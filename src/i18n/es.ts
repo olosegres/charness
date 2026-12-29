@@ -1606,7 +1606,6 @@ export const esDict: Record<string, string> = {
   'accounts.tapHint': 'Toca una cuenta para mover este tema a ella; ⚙️ vuelve a iniciar sesión, la renombra o la elimina.',
   'accounts.tapHintGeneral': 'Toca una cuenta de Claude para usarla en todos los temas (los temas con su propia elección la mantienen).\nToca una cuenta de OpenCode para gestionarla; para todos los temas se elige en /limits.',
   'accounts.chooseActive': 'Elige la cuenta activa:',
-  'accounts.oc.notSignedIn': '🔑 sin sesión iniciada',
   'accounts.oc.subscription': 'suscripción',
   'accounts.oc.envKey': 'clave de {variable}',
   'accounts.oc.envKeyUnknown': 'clave del entorno',
