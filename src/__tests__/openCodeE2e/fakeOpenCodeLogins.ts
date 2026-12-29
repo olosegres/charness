@@ -13,8 +13,8 @@
  *     already expired — the bot's usage poller then never sends it anywhere (nothing leaves the machine);
  *   • `models` — the models of the providers the folder's `auth.json` signs in (none while it carries {@link fakeNoModelsFileName};
  *     while it carries {@link fakeModelsHoldFileName} the list waits, and {@link fakeModelsHeldFileName} says a list is waiting);
- *   • `serve --port <n>` — a named login's own server: a relay to the flow's {@link FakeOpenCodeServer} that logs every prompt with the
- *     login it came through (`opencode-account-routes.jsonl`: the folder's name, `store` for none);
+ *   • `serve --port <n>` — a named login's own server: a relay to the flow's {@link FakeOpenCodeServer} that names its login, the folder's
+ *     name, in every request ({@link fakeOpenCodeLoginHeader}), so each prompt says which login it came through (`FakeOpenCodePrompt.login`);
  *   • `db path`, `--version`.
  *
  * Every `auth login` is logged (`opencode-auth-logins.jsonl`: provider, method, folder, pid). Matches neither runner glob.
@@ -23,9 +23,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { IsolatedInstanceLayout } from '../e2e/isolatedCharness';
+import { fakeOpenCodeLoginHeader } from './fakeOpenCodeServer';
 
-/** The log of the prompts the named logins' servers relayed. */
-export const fakeOpenCodeRouteLog = 'opencode-account-routes.jsonl';
 /** The log of the `auth login` runs. */
 export const fakeOpenCodeAuthLoginLog = 'opencode-auth-logins.jsonl';
 /** While a login folder's `opencode/` holds this file, a device sign-in into it waits before it writes the login. */
@@ -40,13 +39,6 @@ export const fakeModelsHeldFileName = 'models-held';
 export const fakeStoreAccountName = 'store';
 /** The plan the fake ChatGPT sign-in carries. */
 export const fakeChatGptPlan = 'plus';
-
-/** One prompt a login's server relayed. */
-export interface FakeOpenCodeRoute {
-  account: string;
-  url: string;
-  db: string;
-}
 
 /** One `auth login` run. */
 export interface FakeOpenCodeAuthLogin {
@@ -162,8 +154,8 @@ if (args[0] === '--version') {
   const auth = 'Basic ' + Buffer.from(process.env.OPENCODE_SERVER_USERNAME + ':' + process.env.OPENCODE_SERVER_PASSWORD).toString('base64');
   const server = createServer((incoming, outgoing) => {
     if (incoming.headers.authorization !== auth) { outgoing.writeHead(401).end(); return; }
-    if (incoming.url.includes('/prompt_async')) log(${JSON.stringify(fakeOpenCodeRouteLog)}, { account, url: incoming.url, db: process.env.OPENCODE_DB });
-    const relay = request(new URL(incoming.url, ${JSON.stringify(options.upstream)}), { method: incoming.method, headers: incoming.headers }, (response) => {
+    const headers = { ...incoming.headers, ${JSON.stringify(fakeOpenCodeLoginHeader)}: account };
+    const relay = request(new URL(incoming.url, ${JSON.stringify(options.upstream)}), { method: incoming.method, headers }, (response) => {
       outgoing.writeHead(response.statusCode, response.headers);
       response.pipe(outgoing);
     });

@@ -2,7 +2,7 @@
  * @description OpenCode accounts in `/accounts` and `/limits` at PROCESS level (the /accounts redo, D1–D30): the BUILT charness started the
  * way an isolated instance is (`scripts/run-isolated.sh`) against the fake Bot API (`telegramE2e/fakeTelegram.ts`), a fake OpenCode server
  * (`openCodeE2e/fakeOpenCodeServer.ts`, adopted, with OpenCode's own sign-in store modelled) and the fake `opencode` CLI of
- * `openCodeE2e/fakeOpenCodeLogins.ts` (the sign-ins, each login's models and each named login's own server, a relay that logs which login a
+ * `openCodeE2e/fakeOpenCodeLogins.ts` (the sign-ins, each login's models and each named login's own server, a relay that marks which login a
  * prompt came through). OpenCode's own store starts with one ChatGPT sign-in (`openai`). One flow, in order:
  *
  *   1. boot; topic A runs OpenCode on the store login; `/accounts` lists it in the «OpenCode» section, the hints, then «Choose active account:» close the screen;
@@ -66,19 +66,18 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { FakeOpenCodeServer } from './openCodeE2e/fakeOpenCodeServer';
+import { FakeOpenCodeServer, type FakeOpenCodePrompt } from './openCodeE2e/fakeOpenCodeServer';
 import {
   buildFakeChatGptCredential,
   fakeModelsHeldFileName,
   fakeModelsHoldFileName,
   fakeNoModelsFileName,
   fakeOpenCodeAuthLoginLog,
-  fakeOpenCodeRouteLog,
   fakeSignInHoldFileName,
+  fakeStoreAccountName,
   getFakeChatGptEmail,
   writeFakeOpenCodeLoginsCli,
   type FakeOpenCodeAuthLogin,
-  type FakeOpenCodeRoute,
 } from './openCodeE2e/fakeOpenCodeLogins';
 import {
   builtCliPath,
@@ -212,10 +211,6 @@ function readJson(file: string): Record<string, { type?: string; key?: string }>
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-function listRoutes(): FakeOpenCodeRoute[] {
-  return readJsonLines<FakeOpenCodeRoute>(path.join(getLayout().fakeLogDir, fakeOpenCodeRouteLog));
-}
-
 function listAuthLogins(): FakeOpenCodeAuthLogin[] {
   return readJsonLines<FakeOpenCodeAuthLogin>(path.join(getLayout().fakeLogDir, fakeOpenCodeAuthLoginLog));
 }
@@ -272,7 +267,7 @@ async function ask(threadId: number, label: string): Promise<void> {
   await getCharness().waitFor(`the prompt ${label} to reach OpenCode`, agentStartTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes(label)));
 }
 
-function getPromptOf(label: string): { sessionId: string; model: string | null } {
+function getPromptOf(label: string): FakeOpenCodePrompt {
   const prompt = fakeOpenCode.prompts.find((candidate) => candidate.text.includes(label));
   assert.ok(prompt, `the prompt ${label}`);
   return prompt;
@@ -283,9 +278,13 @@ function getClaudePrompt(label: string): FakeClaudePrompt | undefined {
   return readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).find((prompt) => prompt.text.includes(label));
 }
 
-/** The newest prompt a named login's server relayed. */
-function getNewestRoute(): FakeOpenCodeRoute | undefined {
-  return listRoutes().at(-1);
+/**
+ * Every prompt sent in the topic of `folder`, its new conversations included, in order. What a step says about a topic's prompts is read
+ * off these alone: the bot has work of its own in the other topics (a limit wait it finds at a start and carries on), at any moment.
+ */
+function listPromptsOf(folder: string): FakeOpenCodePrompt[] {
+  const folderPath = path.join(getLayout().workRoot, folder);
+  return fakeOpenCode.prompts.filter((prompt) => prompt.directory === folderPath);
 }
 
 /** In General's `/limits`: the account of row `row`, called `name` on its page, and `model` for all topics. */
@@ -310,19 +309,19 @@ async function waitForLogin(threadId: number, account: string | undefined, descr
   await getCharness().waitFor(description, agentStartTimeoutMs, () => readAgent(threadId)?.name === openCodeAdapterName && readAgent(threadId)?.openCodeProfileId === account);
 }
 
-/** A labelled prompt reaches the session and the routes say which login it came through. */
+/**
+ * A labelled prompt reaches the session through the login's server (`store`: OpenCode's own login, the shared server), and so does every
+ * other prompt of that conversation sent since: one the bot adds by itself carries no label.
+ */
 async function assertPromptRoute(threadId: number, label: string, expected: { sessionId: string; login: string; model?: string }): Promise<void> {
-  const routesBefore = listRoutes().length;
+  const promptsBefore = fakeOpenCode.prompts.length;
   await ask(threadId, label);
   const prompt = getPromptOf(label);
   assert.equal(prompt.sessionId, expected.sessionId, `${label}: the same conversation`);
   if (expected.model !== undefined) assert.equal(prompt.model, expected.model, `${label}: the model`);
-  if (expected.login === 'store') {
-    assert.equal(listRoutes().length, routesBefore, `${label}: no named login's server relayed it — it went to the store login's server`);
-  } else {
-    await getCharness().waitFor(`${label} routed through ${expected.login}`, replyTimeoutMs, () => listRoutes().length > routesBefore);
-    assert.equal(getNewestRoute()?.account, expected.login, `${label}: through the login ${expected.login}`);
-  }
+  const laterPrompts = fakeOpenCode.prompts.slice(promptsBefore).filter(({ sessionId }) => sessionId === expected.sessionId);
+  const logins = new Set(laterPrompts.map(({ login }) => login ?? fakeStoreAccountName));
+  assert.deepEqual([...logins], [expected.login], `${label}: the login whose server the conversation's prompts came through`);
 }
 
 /** `/connect openrouter` down to the key prompt: the next plain message of the topic is now taken for the key. */
@@ -651,7 +650,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     });
     await startWorkingTurn(topicA.threadId, topicA.folder, 'LIMIT-1');
     const noticesBefore = listSwitchNotices(driverA).length;
-    const routesBefore = listRoutes().length;
+    const promptsBefore = listPromptsOf(topicA.folder).length;
     const screen = await openAccounts(driverA);
     assert.equal(await tapButton(driverA, screen, 'OpenCode · Second · openai'), 'Switches to «Second» when the current turn ends.');
     const cancelLine = enDict['accounts.openCodeMoveCancelled'].replace('{name}', 'Second');
@@ -660,11 +659,11 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     fakeOpenCode.emitSessionIdle(sessionA);
 
     await waitForLogin(topicA.threadId, 'second', 'the limit move onto the operator\'s pick');
-    await getCharness().waitFor('the continue prompt through Second', agentStartTimeoutMs, () => listRoutes().slice(routesBefore).some((route) => route.account === 'second'));
+    await getCharness().waitFor('the continue prompt through Second', agentStartTimeoutMs, () => listPromptsOf(topicA.folder).slice(promptsBefore).some((prompt) => prompt.login === 'second'));
     await new Promise((resolve) => setTimeout(resolve, pacerSettleMs));
     assert.equal(listSwitchNotices(driverA).length, noticesBefore + 1, 'one notice');
     assert.ok(listSwitchNotices(driverA).at(-1)?.text.includes('Second'), listSwitchNotices(driverA).at(-1)?.text);
-    assert.ok(!listRoutes().slice(routesBefore).some((route) => route.account === 'research'), 'never onto the list\'s rung');
+    assert.ok(!listPromptsOf(topicA.folder).slice(promptsBefore).some((prompt) => prompt.login === 'research'), 'never onto the list\'s rung');
     assert.equal(readAgent(topicA.threadId)?.openCodeProfileId, 'second', 'one move: it stays on the pick');
     assert.equal(driverA.listMessages().filter((message) => message.text === cancelLine).length, cancelLinesBefore, 'the pick is not called off');
     endTurn(sessionA, 'LIMIT-1');
@@ -685,8 +684,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const heldFile = path.join(researchFolder, fakeModelsHeldFileName);
     fs.rmSync(heldFile, { force: true });
     const noticesBefore = listSwitchNotices(driverA).length;
-    const routesBefore = listRoutes().length;
-    const promptsBefore = fakeOpenCode.prompts.length;
+    const promptsBefore = listPromptsOf(topicA.folder).length;
     fs.writeFileSync(holdFile, '');
     try {
       fakeOpenCode.emitUsageLimit(sessionA, computeResetsAtIso(2));
@@ -697,10 +695,13 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
       fs.rmSync(holdFile, { force: true });
       fs.rmSync(heldFile, { force: true });
     }
-    await getCharness().waitFor('the conversation to go on', agentStartTimeoutMs, () => fakeOpenCode.prompts.length > promptsBefore);
+    await getCharness().waitFor('the conversation to go on', agentStartTimeoutMs, () => listPromptsOf(topicA.folder).length > promptsBefore);
     await new Promise((resolve) => setTimeout(resolve, pacerSettleMs));
-    assert.deepEqual(fakeOpenCode.prompts.slice(promptsBefore).map((prompt) => [prompt.sessionId, prompt.model]), [[sessionA, `openai/${gptMini}`]], 'told to go on once');
-    assert.equal(listRoutes().length, routesBefore, 'through the store login: no named login\'s server relayed it');
+    assert.deepEqual(
+      listPromptsOf(topicA.folder).slice(promptsBefore).map(({ sessionId, model, login }) => ({ sessionId, model, login })),
+      [{ sessionId: sessionA, model: `openai/${gptMini}`, login: null }],
+      'told to go on once, through the store login',
+    );
     assert.equal(readAgent(topicA.threadId)?.openCodeProfileId, undefined);
     const notices = listSwitchNotices(driverA).slice(noticesBefore).map((message) => message.text);
     assert.equal(notices.length, 1, notices.join(' | '));
@@ -907,15 +908,18 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
   it('the topic of the removal with an armed retry of a temporary error keeps it, and it fires under the store login (after the main builder\'s fix: the move\'s stop must not cancel it)', async () => {
     // D: keeps its retry; when it comes due it fires on the store login (moved forward through a restart: its backoff is minutes).
     assert.equal(readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicD.threadId)]?.kind, 'transient', 'D keeps its armed retry');
-    const routesBefore = listRoutes().length;
-    const promptsOfD = fakeOpenCode.prompts.filter((prompt) => prompt.sessionId === sessionOfD).length;
+    const promptsBefore = listPromptsOf(topicD.folder).length;
     await restartWithState((persisted) => {
       const retry = persisted.apiRetries?.[getTopicKey(topicD.threadId)];
       assert.ok(retry, 'D\'s retry is persisted');
       retry.fireAt = Date.now() + 2000;
     });
-    await getCharness().waitFor('D\'s retry to fire', agentStartTimeoutMs, () => fakeOpenCode.prompts.filter((prompt) => prompt.sessionId === sessionOfD).length > promptsOfD);
-    assert.equal(listRoutes().length, routesBefore, 'the retry went to the store login\'s server');
+    await getCharness().waitFor('D\'s retry to fire', agentStartTimeoutMs, () => listPromptsOf(topicD.folder).length > promptsBefore);
+    assert.deepEqual(
+      listPromptsOf(topicD.folder).slice(promptsBefore).map(({ sessionId, login }) => ({ sessionId, login })),
+      [{ sessionId: sessionOfD, login: null }],
+      'the retry went into the same conversation, to the store login\'s server',
+    );
   });
   it('a login this ➕ just made whose first sign-in is cancelled (/esc) — while its browser sign-in waits, or at its method menu before any tap — is removed at once: gone from /accounts, and the same name is taken again (final review 2 Critical 1, final review 3 W1)', async () => {
     /** ➕ → OpenAI → «Fourth»: its method menu, and with `isTapped` its browser sign-in started. */
@@ -1279,7 +1283,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     const researchFolder = path.dirname(getLoginAuthFile('research'));
     const holdFile = path.join(researchFolder, fakeModelsHoldFileName);
     fs.writeFileSync(holdFile, '');
-    const routesBefore = listRoutes().length;
+    const promptsBefore = listPromptsOf(topicC.folder).length;
     // An album is handed over on a timer, outside the topic's queue: what is typed after it does not wait for it.
     for (const photo of ['first', 'second']) {
       const fileId = `album-c-${photo}`;
@@ -1293,11 +1297,10 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     fs.rmSync(holdFile);
     await getCharness().waitFor('both messages to reach OpenCode', agentStartTimeoutMs, () => ['FIRST-C', 'SECOND-C'].every((label) => fakeOpenCode.prompts.some((prompt) => prompt.text.includes(label))));
     assert.equal(isWrittenEarly, false, 'the typed message waits for the move');
-    assert.deepEqual(fakeOpenCode.prompts.filter((prompt) => /(FIRST|SECOND)-C/u.test(prompt.text)).map(({ sessionId, model, text }) => [sessionId, model, /(FIRST|SECOND)-C/u.exec(text)?.[0]]), [
-      [sessionC, `openrouter/${routerModelB}`, 'FIRST-C'],
-      [sessionC, `openrouter/${routerModelB}`, 'SECOND-C'],
+    assert.deepEqual(listPromptsOf(topicC.folder).slice(promptsBefore).map(({ sessionId, login, model, text }) => [sessionId, login, model, /(FIRST|SECOND)-C/u.exec(text)?.[0]]), [
+      [sessionC, 'research', `openrouter/${routerModelB}`, 'FIRST-C'],
+      [sessionC, 'research', `openrouter/${routerModelB}`, 'SECOND-C'],
     ]);
-    assert.deepEqual(listRoutes().slice(routesBefore).map((route) => route.account), ['research', 'research']);
     assert.equal(readAgent(topicC.threadId)?.openCodeProfileId, 'research');
     await answerAndEndTurn(sessionC, 'SECOND-C');
   });
@@ -1370,6 +1373,9 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     assert.equal(listSwitchNotices(driverC).length, noticesBefore, 'no move is announced');
     assert.equal(readAgent(topicC.threadId)?.openCodeProfileId, undefined, 'C waits on its own account');
     assert.equal(getSessionOf(topicC.folder), sessionC, 'and keeps its conversation');
+    // E is done. The restart drops its wait, not the limit its turn ended on: the bot would find that one and carry the work on to
+    // Research, which offers its models again, in the middle of the steps below (`limitRecoveryE2e.test.ts` covers the recovery itself).
+    await driverE.sendAndAwaitReply('/quit', 'stopped');
     fs.rmSync(noModelsFile);
     // The limit is over for the steps below.
     await restartWithState((persisted) => {
