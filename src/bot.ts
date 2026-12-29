@@ -6600,7 +6600,8 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
   // setAgent (which merges), so build a fresh record with only the
   // surviving fields.
   const next: { name: string; model?: string; claudeSessionId?: string; opencodeSessionId?: string; startedAt?: string; seenWatermark?: SeenWatermark; openCodeProfileId?: string } = { name: newName };
-  if (agent.model !== undefined) next.model = agent.model;
+  // Another agent's model is not the new one's: the ready line, `/status` and the pinned status name this one until the agent names its own.
+  if (agent.model !== undefined && prevName !== undefined && checkIsSameConversationSwitch(prevName, newName)) next.model = agent.model;
   // Preserve the session-start time across a same-conversation backend switch
   // (`/claude_mode` tmux↔json-stream). A truly fresh start (the
   // `ensureAgentSession` → switch → `startAgentSession` path) overwrites it
