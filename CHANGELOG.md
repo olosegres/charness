@@ -40,7 +40,7 @@
 
 **A long answer that reads exactly like the one before it is shown again.** When you asked the same thing twice within a minute and the agent answered with the same words, letter for letter, the second answer never came and nothing said so. It took 200 characters or more; a short «yes» or «done» always came. A safeguard against one text being sent over and over took it for a repeat. Now what the agent answers to a new message is always shown.
 
-**`/sessions` in Russian and signing in to an OpenCode account in Ukrainian speak to you as the rest of the bot does.** Some messages of these two said «вы» / «ви» in the middle of a conversation in «ты» / «ти». Now all of them use the informal form.
+**`/sessions` in Russian, and signing in to an OpenCode account and naming an account in Ukrainian, speak to you as the rest of the bot does.** Some of these messages said «вы» / «ви» in the middle of a conversation in «ты» / «ти». Now all of them use the informal form.
 
 ## 4.17.0 — 2026-12-27
 

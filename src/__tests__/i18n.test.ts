@@ -1744,8 +1744,8 @@ test('Hindi speaks to the user formally («आप») everywhere: no text with th
   assert.deepEqual(Object.keys(enDict).filter((key) => getKeyInLang('hi', key)?.includes('तुम')), []);
 });
 
-test('Russian and Ukrainian speak to the user informally in choosing an earlier conversation and in signing in to an OpenCode account', () => {
-  const flowKeys = /^(session|connect)\.|^account\.(label(Empty|TooLong|Taken|IsId)|createFailed|limitsListHint)$/;
+test('Russian and Ukrainian speak to the user informally in choosing an earlier conversation, in signing in to an OpenCode account and in naming any account', () => {
+  const flowKeys = /^(session|connect)\.|^account\.(ask(Name|NameApi|Rename)|apiKeyAs(Name|Label)|label(Empty|TooLong|Taken|IsId)|createFailed|limitsListHint)$/;
   const formalWords = {
     ru: /(ите|йте|ьте)(сь)?(?!\p{L})|(?<!\p{L})(вы|вас|вам|ваш\p{L}*)(?!\p{L})/iu,
     uk: /(іть|їть|йте)(ся)?(?!\p{L})|(?<!\p{L})(ви|вас|вам|ваш\p{L}*)(?!\p{L})/iu,
