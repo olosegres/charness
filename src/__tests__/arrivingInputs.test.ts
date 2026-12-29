@@ -212,14 +212,14 @@ describe('the bot\'s list of what is on its way', () => {
     // The whole of it, with the notice of a failed wake: openCodeV2LimitHeldMessageE2e.test.ts › "no agent takes their album".
     const gate = getFunctionBody('checkFileIntakeGatePassed');
     assert.match(gate, /if \(arrival\.claimHandOver\(\)\) await sendHint\(t\('agent\.queued_prompt_dropped_by_command'\)\);/);
-    assert.match(gate, /if \(await resumeSleepingSessionForPrompt\(key, arrival, sendHint\)\) return true;\n\s*if \(arrival\.claimHandOver\(\)\) await sendNoAgentGuidance\(key, isFromTalker, sendHint\);/);
+    assert.match(gate, /const wake = await resumeSleepingSessionForPrompt\(key, arrival, sendHint\);\n\s*if \(wake\.isAwake\) return true;\n\s*if \(!wake\.isFailureTold && arrival\.claimHandOver\(\)\) await sendNoAgentGuidance\(key, isFromTalker, sendHint\);/);
     const single = getFunctionBody('handleSingleFile');
     assert.match(single, /await checkFileIntakeGatePassed\(\s*key,\s*arrival,/);
     assert.match(single, /await downloadIncomingFile\(ctx, key, meta, async \(text\) => \{\n\s*if \(arrival\.claimHandOver\(\)\) await replyToThread\(key, text\);\n\s*\}\);/);
     const voiceJob = getFunctionBody('processVoiceJob');
     assert.equal(voiceJob.match(/if \(!arrival\.claimHandOver\(\)\) return;\n(?:\s*\/\/[^\n]*\n|\s*const localFileReason[^\n]*\n)*\s*await replyToThread\(key, (?:[^\n]*t\('voice\.failed'\)|'Error processing voice message')/g)?.length, 3, 'not downloaded, not recognised, an error');
     assert.equal(voiceJob.match(/t\('voice\.failed'\)|'Error processing voice message'/g)?.length, 4, 'and there is no other such line: the download has two wordings');
-    assert.match(voiceJob, /!\(await resumeSleepingSessionForPrompt\(key, arrival\)\)\) \{\n\s*if \(arrival\.claimHandOver\(\)\) await sendNoAgentGuidance\(/);
+    assert.match(voiceJob, /const wake = await resumeSleepingSessionForPrompt\(key, arrival\);\n\s*if \(!wake\.isAwake\) \{\n\s*if \(!wake\.isFailureTold && arrival\.claimHandOver\(\)\) await sendNoAgentGuidance\(/);
   });
 
   it('a refused album is not on the list of a stop: neither the photo the line went out for, nor the ones in line behind it (TGC-145)', () => {
@@ -233,8 +233,8 @@ describe('the bot\'s list of what is on its way', () => {
   it('a wake is handed the ticket of the message it is for, and its request, by every caller that has them', () => {
     assert.match(getFunctionBody('deliverPersonPromptAtWrite'), /wake: \(\) => wakeSleepingSessionForPrompt\(key, undefined, 'person', !isTapped, \{ arrival, requestId \}\),/);
     assert.match(getFunctionBody('forwardPromptToAgent'), /wake: \(\) => wakeSleepingSessionForPrompt\([^\n]*, \{ arrival: options\.arrival, requestId: options\.requestId \}\),/);
-    assert.match(getFunctionBody('deliverOperatorText'), /if \(await resumeSleepingSessionForPrompt\(key, arrival\)\) \{/);
-    assert.match(getFunctionBody('deliverTalkerText'), /if \(await resumeSleepingSessionForPrompt\(key, arrival\)\) \{/);
+    assert.match(getFunctionBody('deliverOperatorText'), /const wake = await resumeSleepingSessionForPrompt\(key, arrival\);\n\s*if \(wake\.isAwake\) \{/);
+    assert.match(getFunctionBody('deliverTalkerText'), /const wake = await resumeSleepingSessionForPrompt\(key, arrival\);\n\s*if \(wake\.isAwake\) \{/);
     assert.match(getFunctionBody('wakeSleepingSessionForPrompt'), /claimUntaken: \(\) => claimUntakenMessage\(key, message\),/);
   });
 

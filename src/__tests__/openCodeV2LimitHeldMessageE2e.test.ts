@@ -312,7 +312,9 @@ async function assertBrokenWakeTold(
   await driver.sendAndAwaitReply(agent.command, 'ready in');
   await driver.sendAndAwaitReply('/sleep', enDict['sleep.resultTitleText']);
   const toldText = [enDict['agent.start_failed'].replace('{error}', stateSaveError), enDict['agent.queued_prompt_dropped']].join('\n').replaceAll('{label}', agent.label);
-  const listTold = () => driver.listMessages().map((message) => message.text).filter((text) => text.includes(stateSaveError) || text.includes(enDict['file.download_failed']));
+  // The hint of a topic with nothing to wake would contradict the reason above it.
+  const idleHint = enDict['thread.no_agent_with_binding'].split('{subdir}')[0];
+  const listTold = () => driver.listMessages().map((message) => message.text).filter((text) => [stateSaveError, enDict['file.download_failed'], idleHint].some((line) => text.includes(line)));
   const { threadId } = topic;
   const words = (name: string) => `${agent.command.slice(1)}-${name}`;
   const sends: Array<[string, () => void]> = [

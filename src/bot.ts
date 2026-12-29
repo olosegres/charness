@@ -7467,18 +7467,20 @@ const deliverNoSettledWakes = async (): Promise<void> => {};
 /**
  * @description A prompt (text, voice, file, a re-asked question's answer) arrives
  * in a topic whose conversation sleeps: resume it so the prompt continues it.
- * Resolves whether a live session now takes the prompt; `false` when there was
- * nothing to wake (the caller's idle-topic guidance follows) or the topic has
- * no stored folder. A failed resume starts fresh and the one-line notice goes
- * out through `sendNotice` (the topic by default); one that says that no agent
- * came up claims `arrival` first ({@link claimUntakenMessage}).
+ * `isAwake`: a live session now takes the prompt; `false` when there was
+ * nothing to wake or the topic has no stored folder (the caller's idle-topic
+ * guidance follows), and when no agent came up. A failed resume starts fresh and
+ * the one-line notice goes out through `sendNotice` (the topic by default); one
+ * that says that no agent came up claims `arrival` first
+ * ({@link claimUntakenMessage}) and is all the topic is told (`isFailureTold`): the
+ * guidance under it would read as if no agent had been tried.
  */
 async function resumeSleepingSessionForPrompt(
   key: SessionKey,
   arrival: HandOverClaim,
   sendNotice: (text: string) => Promise<unknown> = (text) => replyToThread(key, text),
-): Promise<boolean> {
-  return (await wakeSleepingSessionForPrompt(key, sendNotice, 'person', true, { arrival })).isAwake;
+): Promise<LateWakeResult> {
+  return wakeSleepingSessionForPrompt(key, sendNotice, 'person', true, { arrival });
 }
 
 /** The part of a message's ticket ({@link arrivingInputs}) that whoever answers for it needs. */
@@ -15430,11 +15432,12 @@ async function deliverTalkerText(
     return;
   }
   // A sleeping conversation is resumed by the message itself, as for anybody (L-D4).
-  if (await resumeSleepingSessionForPrompt(key, arrival)) {
+  const wake = await resumeSleepingSessionForPrompt(key, arrival);
+  if (wake.isAwake) {
     await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message), arrival });
     return;
   }
-  if (!arrival.claimHandOver()) return;
+  if (wake.isFailureTold || !arrival.claimHandOver()) return;
   await replyToThread(key, t('access.noAgentForTalkerNotice'));
 }
 
@@ -15831,12 +15834,13 @@ async function deliverOperatorText(
 
   // A sleeping conversation (its process stopped, its session kept) is resumed by
   // the message itself (L-D4) — the prompt continues the same conversation.
-  if (await resumeSleepingSessionForPrompt(key, arrival)) {
+  const wake = await resumeSleepingSessionForPrompt(key, arrival);
+  if (wake.isAwake) {
     await deliverActivePrompt(key, getThreadAdapter(key), text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message), arrival });
     return;
   }
 
-  if (!arrival.claimHandOver()) return;
+  if (wake.isFailureTold || !arrival.claimHandOver()) return;
   // Idle thread — guide the user. Two sub-states:
   //   • Topical without binding → offer the subdir picker (plan §20.6).
   //   • With a folder (General works in the root one) → existing /claude /opencode hint.
@@ -16057,9 +16061,12 @@ async function processVoiceJob(
     }
 
     // A voice prompt wakes a sleeping conversation like a text one does (L-D4).
-    if (!getThreadAdapter(key).checkIsActive(key) && !(await resumeSleepingSessionForPrompt(key, arrival))) {
-      if (arrival.claimHandOver()) await sendNoAgentGuidance(key, messageContext?.nonOperatorSender !== undefined, (text, extra) => replyToThread(key, text, extra));
-      return;
+    if (!getThreadAdapter(key).checkIsActive(key)) {
+      const wake = await resumeSleepingSessionForPrompt(key, arrival);
+      if (!wake.isAwake) {
+        if (!wake.isFailureTold && arrival.claimHandOver()) await sendNoAgentGuidance(key, messageContext?.nonOperatorSender !== undefined, (text, extra) => replyToThread(key, text, extra));
+        return;
+      }
     }
 
     // Same choke point as text: a voice transcript while a question is pending
@@ -16151,9 +16158,9 @@ async function checkFileIntakeGatePassed(
   }
   if (startupPromptBuffer.checkIsStarting(keyToString(key)) || getThreadAdapter(key).checkIsActive(key)) return true;
   // A file sent to a sleeping conversation wakes it (L-D4) and is taken in by the resumed session.
-  if (await resumeSleepingSessionForPrompt(key, arrival, sendHint)) return true;
-
-  if (arrival.claimHandOver()) await sendNoAgentGuidance(key, isFromTalker, sendHint);
+  const wake = await resumeSleepingSessionForPrompt(key, arrival, sendHint);
+  if (wake.isAwake) return true;
+  if (!wake.isFailureTold && arrival.claimHandOver()) await sendNoAgentGuidance(key, isFromTalker, sendHint);
   return false;
 }
 
