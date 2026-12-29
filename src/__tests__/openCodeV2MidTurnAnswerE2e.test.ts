@@ -4,7 +4,7 @@
  * `midTurnAnswerReminderOpenCodeE2e.test.ts`. A message posted into a running turn is delivered between steps; the flow
  * plays what the "model" does next:
  *
- *   → answers in text only: one reminder at the end of the turn, and none after the reminder's own turn
+ *   → answers in text only: one reminder at the end of the turn, which says that the person has the text, and none after the reminder's own turn
  *   → calls the send tool: no reminder
  *   → only reasons and calls another tool: one reminder, no second after its silent turn; the «•••» line of the reasoning goes at the
  *     turn's end
@@ -25,7 +25,8 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { enDict } from '../i18n/en';
 import { schedulerMcpServerName } from '../scheduler/injection';
-import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
+import { midTurnAnswerCheckPrompt, midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
+import { checkIsMidTurnReminder } from './midTurnReminder';
 import { OpenCodeV2Flow } from './openCodeE2e/openCodeV2FlowKit';
 import type { TopicDriver } from './telegramE2e/topicDriver';
 
@@ -41,7 +42,7 @@ let topic: TopicDriver;
 let sessionId = '';
 
 function countReminders(): number {
-  return flow.listPrompts().filter((prompt) => prompt.text.includes(midTurnAnswerReminderPrompt)).length;
+  return flow.listPrompts().filter((prompt) => checkIsMidTurnReminder(prompt.text)).length;
 }
 
 /** A turn `label` that works and shows its first words, then `message` posted into it and not yet delivered. */
@@ -53,9 +54,9 @@ async function startTurnAndSendMidTurn(label: string, message: string): Promise<
 }
 
 /** The reminder the bot posted starts a turn of its own. */
-async function deliverReminder(remindersBefore: number): Promise<void> {
+async function deliverReminder(remindersBefore: number, reminderPrompt: string = midTurnAnswerReminderPrompt): Promise<void> {
   await flow.waitFor('the reminder to reach the conversation', () => countReminders() === remindersBefore + 1);
-  flow.deliver(sessionId, midTurnAnswerReminderPrompt);
+  flow.deliver(sessionId, reminderPrompt);
 }
 
 /** A plain message's whole turn: a reminder the turn before it owed was posted ahead of this prompt. */
@@ -91,7 +92,7 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode 2, end 
     flow.say(sessionId, 'msg_OC-2_b', 'Answer to OC-2.');
     await topic.waitForMessage('the answer in text', (message) => message.text.includes('Answer to OC-2.'));
     await flow.endTurn(sessionId);
-    await deliverReminder(remindersBefore);
+    await deliverReminder(remindersBefore, midTurnAnswerCheckPrompt);
     flow.callTool(sessionId, 'msg_reminder_oc2', sendToolName);
     await flow.endTurn(sessionId);
     await runPlainTurn('OC-3');

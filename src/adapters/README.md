@@ -946,8 +946,9 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
   `send_file_to_user` or `answer_request` after it (json-stream: its `tool_result` is no error; OpenCode: its part is `completed`,
   in a step that read the message) — the channel every agent is told to answer such a message through. The agent's plain text does
   not count (the owner's choice): it cannot tell an answer from the narration of the work, which an orchestrating agent writes in
-  nearly every turn (in the live incident a narration line made two unanswered messages read as answered). An agent that answered in
-  plain text anyway gets the reminder and may repeat the answer; the reminder carries the delivered-reply rule
+  nearly every turn (in the live incident a narration line made two unanswered messages read as answered). Nor does the turn's closing
+  text: Claude Code ends nearly every turn with one, whatever it speaks of, so counting it would switch the watch off. An agent that
+  answered in plain text anyway gets the reminder in a wording of its own (below); either carries the delivered-reply rule
   (`scheduler/sentReplyRule.ts`: what the send delivered IS the reply, never repeated in text, the last one may end the turn with
   `end_turn`, a turn that goes on ends with exactly `Answered via MCP.`, which the bot hides). A
   successful `answer_request` is posted, and the agent is told to write no recap of it; with no open request the call fails, so it
@@ -961,7 +962,7 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
   its own finish flush starts the next step afresh. Only a prompt that starts a turn resets them. A note into the running turn resets
   nothing, so it sends nothing early.
 - **Decided** at the turn's end (json-stream `result`, OpenCode's own `session.idle`, after its wedge check): armed and unanswered
-  after a normal end → the adapter emits `midTurnAnswerMissing` and the bot writes `midTurnAnswerReminderPrompt` through
+  after a normal end → the adapter emits `midTurnAnswerMissing` and the bot writes the reminder through
   `deliverPromptOrBuffer`. No reminder after an error result or an own-turn failure, an interrupt (`/esc`), a json-stream compaction
   turn, or an OpenCode wedged idle (its recovery replays the person's prompt; a reminder written first would replace it). On OpenCode
   only a message a step of the turn READ is owed one: a message posted just as the server ended the turn, its idle still on the way,
@@ -969,8 +970,25 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
   reminder is the bot's prompt, never a watched one, so it arms nothing — also when it is taken in mid-turn: at most one per turn.
   Each watched message re-arms the watch, so one reminder covers every message taken in since the last delivered answer and asks for
   each answer.
+- **Worded by what the person has** (`utils/midTurnPlainText.ts`, in the bot, for every backend). Asked to send its answer «now», an agent
+  that had answered in its closing text sent the same words again. The bot notes whether the topic was shown text of the agent's own
+  since the first message the turn took in. Shown → `midTurnAnswerCheckPrompt`: the person has that text, so none of it is sent again (a
+  live agent added the turn's result to an answer it still owed); check each message against it, send only the answers missing there, with
+  nothing left end on `Answered via MCP.`. Nothing shown, or some of it hidden by the view or refused by Telegram →
+  `midTurnAnswerReminderPrompt`, which asks for the answer. Only the wording keeps the agent from repeating itself: every text it sends is
+  posted, for two questions may have the same short answer.
+- **A promise is no answer**, in either wording (`promiseRuleText`), nor is an acknowledgement, unless the message needs nothing more or the
+  person left it for some later time. The turn the message arrived in is over and no later one comes by itself, so an answer put off until
+  after it is due at once. Live, agents wrote «I'll answer after this turn» and never did.
+- **Refused after the reminder.** Telegram usually refuses a text only then. Text of the turn the reminder is about → the bot asks for the
+  answer after all, once; text written later → nothing. The number of the turn's last segment in the topic's backlog tells them apart
+  (`GroupOutputDrainDeps.onDropped`). A text that only waits (a 429) counts as shown: it comes, and ahead of what the agent sends next.
+- **A restart.** The reminder is written in the tick the turn's end is read, so none falls between the final text and the reminder. One
+  before the turn's end forgets the watch: no reminder. One after the reminder forgets which text it counted on: a refusal then asks
+  for nothing.
 
-Flows: `midTurnAnswerReminderE2e.test.ts` (json-stream, the fake `claude`'s `[midturn-hold]` turn), `midTurnAnswerReminderOpenCodeE2e.test.ts`.
+Flows: `midTurnAnswerReminderE2e.test.ts` (json-stream, the fake `claude`'s `[midturn-hold]` turn), `midTurnAnswerReminderOpenCodeE2e.test.ts`,
+`openCodeV2MidTurnAnswerE2e.test.ts`.
 
 ## Claude, every backend
 

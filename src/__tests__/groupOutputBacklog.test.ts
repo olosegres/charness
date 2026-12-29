@@ -50,6 +50,7 @@ function settleReactions(): Promise<void> {
  */
 function createRecorder(options: { remainders?: Record<string, string>; gates?: Record<string, Promise<void>>; throwing?: string[]; refused?: string[] } = {}) {
   const events: string[] = [];
+  const droppedSeqs: number[] = [];
   const remainders = { ...options.remainders };
   let stallCount = 0;
   const deps: GroupOutputDrainDeps = {
@@ -75,10 +76,13 @@ function createRecorder(options: { remainders?: Record<string, string>; gates?: 
       events.push('stalled');
     },
     leaveMessage: () => assert.fail('no word was to be added to a message'),
-    onDropped: (_segment, unsentRemainder, reason) => { events.push(reason === 'refused' ? `dropped as refused ${unsentRemainder}` : `dropped ${unsentRemainder}`); },
+    onDropped: (_segment, unsentRemainder, reason, seq) => {
+      droppedSeqs.push(seq);
+      events.push(reason === 'refused' ? `dropped as refused ${unsentRemainder}` : `dropped ${unsentRemainder}`);
+    },
     onSendError: (error) => { events.push(`error ${error.message}`); },
   };
-  return { deps, events, getStallCount: () => stallCount };
+  return { deps, events, droppedSeqs, getStallCount: () => stallCount };
 }
 
 /** The retry the bot arms on a stall: send everything queued so far. */
@@ -269,6 +273,22 @@ describe('a send Telegram refused for good (a closed topic, a 4xx that is not a 
     assert.deepEqual(recorder.events, ['send A', 'refused A', 'dropped as refused A', 'send B']);
     assert.equal(recorder.getStallCount(), 0, 'no retry armed');
     assert.deepEqual(backlog.pendingSegments, []);
+  });
+
+  it('is dropped under the number it was queued with, also after a 429 put it back', async () => {
+    const backlog = createGroupOutputBacklog();
+    queueText(backlog, 'A');
+    queueNewMessageText(backlog, 'B');
+    const seq = getNewestPendingSeq(backlog);
+    queueNewMessageText(backlog, 'C');
+    const recorder = createRecorder({ remainders: { B: 'B-prime' }, refused: ['B-prime'] });
+    retry(backlog, recorder.deps);
+    await settleReactions();
+    retry(backlog, recorder.deps);
+    await settleReactions();
+
+    assert.deepEqual(recorder.events, ['send A', 'send B', '429 keeps B-prime', 'stalled', 'send B-prime', 'refused B-prime', 'dropped as refused B-prime', 'send C']);
+    assert.deepEqual(recorder.droppedSeqs, [seq]);
   });
 });
 
