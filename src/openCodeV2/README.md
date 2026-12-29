@@ -197,7 +197,7 @@ Built, on an instance with the activation file:
   limit, whichever of them met it: the bot switches from one to another of them only for a model the used-up window does not cover, and the lists of models show ⛔ on each.
   «Credit balance is too low» marks the Claude account too (💸, until a person picks it or signs it in again); the OpenCode accounts on it are tried again an hour later.
   A pause of Claude's servers, which OpenCode reports as a used-up limit too, is a short retry on the same account and marks nobody; so is a limit that ends within five minutes.
-  A limit the bot has no word for («your org's monthly spend limit») holds the OpenCode account alone for an hour, not the Claude account.
+  A limit the bot has no word for («your org's monthly spend limit») and that names no reset holds the OpenCode account alone for an hour, not the Claude account.
 - The Claude account is signed out in the middle of the work: the topic gets the pinned sign-in notice, not Claude Code's own advice to type a command in
   a terminal. From then on no conversation of the bot starts on that Claude account. The notice goes, and what waited is read with the next
   message, once the Claude account is signed in again, from `/accounts` or from the account's own menu.
@@ -359,8 +359,8 @@ Built, on an instance with the activation file:
   server answers with does not.
 - **A limit belongs to the model of the failed call** (`session.step.started` names it, in the history the turn's last assistant
   message). When the topic is on another one by then, it is not reported: what waits goes on there, else the bot's short retry does.
-  One Claude Code reports in words the bot knows is kept with the Claude account that paid (`limitedClaudeAccount`), not with the model: moved to another Claude account,
-  the OpenCode account is free at once. Every reader of the limit marks adds those of the Claude account behind (`addClaudeAccountLimits`).
+  One Claude Code reports is kept with the Claude account that paid (`limitedClaudeAccount`), not with the model: moved to another Claude account,
+  the OpenCode account is free at once. Only one in words the bot does not know and that names no reset stays with the OpenCode account. Every reader of the limit marks adds those of the Claude account behind (`addClaudeAccountLimits`).
 - **Sub-agents** are not the conversation's turn: `checkIsBusy` is its own turn, `checkIsWorking` also a running sub-agent. A turn
   with no input of the bot's read in it or on its way is the agent's own (`checkIsCliOwnTurn`). Those that run are saved with the
   records; after a gap one that is not running and has no `idle` message is lost, announced by `started`.
