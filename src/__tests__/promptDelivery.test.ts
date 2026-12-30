@@ -765,12 +765,12 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   it('a move onto the other backend, and a start onto another agent or a shell, refuse a person\'s message from their top until the new agent took its first prompt — the bridge, or the start (review 25 #1)', () => {
     const fallback = getBody('async function switchTopicToFallbackEntry(', 'async function switchTopicToFallbackEntryNow(');
     assert.match(fallback, /\): Promise<FallbackMoveOutcome> \{\n(?:\s*\/\/[^\n]*\n)*\s*let stopRefusingMessages = checkIsFallbackMoveAcrossBackends\(key, from, to\) \? conversationEndings\.refuseMessages\(key\) : null;\n/, 'the limit move: from its first statement');
-    assert.match(fallback, /\n {2}\} finally \{\n {4}acceptMessages\(\);\n[^\n]*move\.end\(\);\n {2}\}\n\}/, 'to its very end, the second half\'s first prompt included');
+    assert.match(fallback, /\n {2}\} finally \{\n {4}endLimitMove\(\);\n {4}acceptMessages\(\);\n[^\n]*move\.end\(\);\n {2}\}\n\}/, 'to its very end, the second half\'s first prompt included');
     assert.ok(fallback.indexOf('await switchTopicToFallbackEntryNow(') > fallback.indexOf('\n  try {'), 'which that `finally` closes');
     // Or until a person's pick took the work over: the text of a `/claude <text>` must not be refused by the move it replaced (TGC-143).
     // That it is not: `pickDuringLimitDecisionE2e.test.ts`.
     assert.match(fallback, /const acceptMessages = \(\): void => \{\n\s*stopRefusingMessages\?\.\(\);\n\s*stopRefusingMessages = null;\n\s*\};/);
-    assert.match(fallback, /\n {2}move\.onOvertaken\(acceptMessages\);\n {2}try \{/);
+    assert.match(fallback, /\n {2}move\.onOvertaken\(acceptMessages\);\n {2}const endLimitMove = limitMovesUnderWay\.begin\(keyToString\(key\)\);\n {2}try \{/);
     // Another move brought the topic elsewhere while this one waited: the refusal is decided again by where the topic is now (TGC-143).
     assert.match(fallback, /if \(await move\.waitForSwitch\(\)\) \{\n\s*position = getTopicFallbackPosition\(key\);\n\s*refuseMessagesIfNeeded\(position, to\);\n\s*\}/);
     const execute = getBody('async function executeBackendSwitch(', 'async function checkIsPickBeyondLimit(');

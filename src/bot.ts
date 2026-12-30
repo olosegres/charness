@@ -13551,8 +13551,8 @@ async function returnToStoppedWork(key: SessionKey, move: TopicMove<SharedMoveSt
   if (from.backend === 'claude') {
     if (state.resolveClaudeProfileName(key) !== from.profile) await state.setClaudeProfileOverride(key, from.profile, 'limit');
   } else if (from.account !== getTopicOpenCodeLoginId(key)) {
-    const { status, text } = await applyOpenCodeAccountMove(key, from, { isAfterLimit: true });
-    if (status !== 'moved') console.warn(`[fallback] ${k}: the topic did not go back to ${formatFallbackEntryById(from)}:`, text);
+    const { status, notMovedReason } = await applyOpenCodeAccountMove(key, from, { isAfterLimit: true });
+    if (status !== 'moved') console.warn(`[fallback] ${k}: the topic did not go back to ${formatFallbackEntryById(from)}:`, notMovedReason ?? status);
   }
 }
 
