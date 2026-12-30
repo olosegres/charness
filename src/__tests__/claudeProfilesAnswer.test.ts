@@ -159,18 +159,26 @@ describe('the short claude_profiles answer', () => {
     assert.match(line, /^✗ default «Main»: signs in only through the machine's environment, which your workers do not get · /);
   });
 
-  it('on OpenCode 2 the accounts have no launch environment: the section says there is no command yet and names no path', () => {
+  it('on OpenCode 2 the accounts have no launch environment: the section says no worker can run on them and names no path', () => {
     const report = createReport();
     const openCodeAccounts = (report.openCodeAccounts ?? []).map(({ env: _env, ...account }) => account);
     const lines = formatClaudeProfilesAnswer({ ...report, openCodeAccounts }, null, nowMs).split('\n');
     assert.deepEqual(lines.slice(lines.findIndex((line) => line.startsWith('OpenCode accounts'))), [
-      'OpenCode accounts (OpenCode 2: there is no command to launch a detached worker on them yet):',
+      'OpenCode accounts (workers cannot run on OpenCode 2 accounts yet):',
       '• default/openai: ChatGPT team · 5h 1% 🔄 in 4h · week 98% 🔄 in 3d 20h',
       '• default/opencode: enabled by OpenCode',
       '• default/anthropic: subscription',
       '• default/gitlab: API key',
       '• second/openai «Second»: ChatGPT plus · 5h — · week 98% 🔄 in 3d 21h',
     ]);
+  });
+
+  it('on OpenCode 2 an ask by an OpenCode model is sent to Claude instead of to an account no worker can run on, and names nothing to launch with', () => {
+    const report = { ...createReport(), openCodeModel: 'openai/gpt-5', workerEnvironment: { MARK: 'x' } };
+    assert.match(formatClaudeProfilesAnswer(report, null, nowMs), /^OpenCode worker: pick a signed-in account of `openai`/);
+    const lines = formatClaudeProfilesAnswer({ ...report, isWithoutOpenCodeWorkers: true }, null, nowMs).split('\n');
+    assert.equal(lines[0], 'OpenCode worker: workers cannot run on OpenCode 2 accounts yet → launch it on Claude: call claude_profiles again with a Claude model and take that answer\'s account — this answer reserved nothing');
+    assert.ok(!lines.some((line) => line.startsWith('launch with:')), lines.join('\n'));
   });
 
   it('a resume says so on its second line; a hand-over leads with the NEW worker\'s account, which gets the ✓', () => {

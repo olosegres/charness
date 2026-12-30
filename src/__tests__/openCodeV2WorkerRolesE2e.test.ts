@@ -96,7 +96,7 @@ describe('/workers on OpenCode 2: built charness, fake Bot API, fake agent, fake
     await topic.sendAndAwaitReply('/claude', 'ready in');
   });
 
-  it('Reviewer → OpenCode → openai → gpt-6-astra → medium, from the server\'s catalog; the agent is told to run it', async () => {
+  it('Reviewer → OpenCode → openai → gpt-6-astra → medium, from the server\'s catalog; the agent is told that no worker can run there yet', async () => {
     const opened = await general.sendAndAwaitReply('/workers', 'Worker models — for the whole bot');
     await tapScreen(opened, 'wkr_r3', (text) => text.startsWith('🛠 Reviewer\n'));
     let screen = await tapScreen(opened, 'wkr_oc3', (text) => text.startsWith('🛠 Reviewer · OpenCode'));
@@ -109,16 +109,14 @@ describe('/workers on OpenCode 2: built charness, fake Bot API, fake agent, fake
     assert.deepEqual(readSettingsFile().workerRoles, { reviewer: { cli: 'opencode', model: 'openai/gpt-6-astra', effort: 'medium' } });
 
     const { verdict, report } = await askProfilesAsAgent('reviewer');
-    assert.equal(verdict, 'reviewer: opencode run --model openai/gpt-6-astra --variant medium — the bot\'s default for this role; a model the user or your general delegate skill names wins; no Claude account needed');
-    assert.deepEqual(report.worker, { role: 'reviewer', cli: 'opencode', model: 'openai/gpt-6-astra', effort: 'medium', isBuiltIn: false, unavailable: null });
+    assert.equal(verdict, 'reviewer: the bot\'s default is opencode run --model openai/gpt-6-astra --variant medium, but workers cannot run on OpenCode 2 accounts yet → launch it on Claude: call claude_profiles again with a Claude model and take that answer\'s account — this answer reserved nothing');
+    assert.deepEqual(report.worker, { role: 'reviewer', cli: 'opencode', model: 'openai/gpt-6-astra', effort: 'medium', isBuiltIn: false, unavailable: 'noOpenCodeWorkers' });
   });
 
-  it('the provider leaves the catalog: the overview warns and marks the row, and the agent is told to use its own model', async () => {
+  it('the provider leaves the catalog: the overview warns and marks the row', async () => {
     flow.fake.setModels(models.filter((model) => model.providerID !== 'openai'));
     const screen = await general.sendAndAwaitReply('/workers', 'Worker models — for the whole bot');
     assert.ok(screen.text.endsWith('\n\n⚠️ Reviewer: OpenCode «openai» is not connected — agents launch it on their own model until it is.'), screen.text);
     assert.equal(general.getKeyboardLabels(screen)[3][0], '⚠️ Reviewer: OpenCode · gpt-6-astra · medium');
-    const { report } = await askProfilesAsAgent('reviewer');
-    assert.equal(report.worker?.unavailable, 'openCodeModelMissing');
   });
 });

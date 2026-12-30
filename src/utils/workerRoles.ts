@@ -98,9 +98,10 @@ export function checkHasChangedWorkerRole(setting: WorkerRolesSetting): boolean 
 
 /**
  * Why the bot knows a role cannot run here: `noClaudeAccount` — no Claude account is signed in on the host; `openCodeModelMissing`
- * — the role's OpenCode model is not in the catalog (its provider disconnected, or the model is gone).
+ * — the role's OpenCode model is not in the catalog (its provider disconnected, or the model is gone); `noOpenCodeWorkers` — the bot
+ * runs OpenCode 2, on whose accounts no detached worker can be started yet.
  */
-export type WorkerRoleUnavailability = 'noClaudeAccount' | 'openCodeModelMissing';
+export type WorkerRoleUnavailability = 'noClaudeAccount' | 'openCodeModelMissing' | 'noOpenCodeWorkers';
 
 /** @name WorkerRoleReport @description The `worker` of a `claude_profiles` answer asked with a `role` (also `charness claude-profiles --role --json`). */
 export interface WorkerRoleReport {
@@ -134,11 +135,19 @@ export function describeWorkerLaunchFlags(worker: Pick<WorkerRoleReport, 'cli' |
 const workerOwnModelFallback =
   'launch it on the CLI, model and effort this conversation runs on — on Claude, call claude_profiles again with that model and take that answer\'s account; on OpenCode, call it again with `model: "<provider>/<model>"` and take an account of that answer\'s `openCodeAccounts` — this answer reserved nothing';
 
+/** Why nothing launches on an OpenCode account of a bot that runs OpenCode 2. */
+export const noOpenCodeWorkersWords = 'workers cannot run on OpenCode 2 accounts yet';
+
 /** Why a role cannot run here, in words. */
 const workerUnavailabilityWords: Readonly<Record<WorkerRoleUnavailability, string>> = {
   noClaudeAccount: 'no Claude account is signed in on this host',
   openCodeModelMissing: 'its OpenCode model is not in the catalog (provider disconnected or model gone)',
+  noOpenCodeWorkers: noOpenCodeWorkersWords,
 };
+
+/** What to do instead: a second ask for OpenCode, as {@link workerOwnModelFallback} has it, would meet the same answer. */
+export const launchOnClaudeFallback =
+  'launch it on Claude: call claude_profiles again with a Claude model and take that answer\'s account — this answer reserved nothing';
 
 /** The words that say whose value it is and that the agent's own instructions win. */
 export const workerDefaultWords = 'the bot\'s default for this role; a model the user or your general delegate skill names wins';
@@ -151,7 +160,7 @@ export const workerDefaultWords = 'the bot\'s default for this role; a model the
  */
 export function describeWorkerRole(worker: WorkerRoleReport): string {
   if (worker.unavailable !== null) {
-    return `${worker.role}: the bot's default is ${describeWorkerLaunchFlags(worker)}, but ${workerUnavailabilityWords[worker.unavailable]} → ${workerOwnModelFallback}`;
+    return `${worker.role}: the bot's default is ${describeWorkerLaunchFlags(worker)}, but ${workerUnavailabilityWords[worker.unavailable]} → ${worker.unavailable === 'noOpenCodeWorkers' ? launchOnClaudeFallback : workerOwnModelFallback}`;
   }
   return `${worker.role}: ${describeWorkerLaunchFlags(worker)} — ${workerDefaultWords}`;
 }
@@ -199,17 +208,17 @@ export function getWorkerRolePickModel(setting: WorkerRolesSetting, role: Worker
 
 /**
  * @description The `worker` of a `claude_profiles` answer: `null` without a role; else the role's value with whether it can run here —
- * a Claude role by the accounts the answer lists, an OpenCode role by `openCodeCatalog` (`null` when the caller read none, as the CLI:
- * then it is never called unavailable).
+ * a Claude role by the accounts the answer lists, an OpenCode role by the version the bot runs, then by `openCode.catalog` (`null` when
+ * the caller read none, as the CLI: then it is never called unavailable for its model).
  */
 export function buildWorkerRoleReportForQuery(
   setting: WorkerRolesSetting,
   role: WorkerRoleId | null,
   profiles: readonly { loggedIn: boolean | null }[],
-  openCodeCatalog: readonly string[] | null,
+  openCode: { catalog: readonly string[] | null; isWithoutWorkers: boolean },
 ): WorkerRoleReport | null {
   if (role === null) return null;
   const { value } = resolveWorkerRole(setting, role);
-  const unavailable = value.cli === 'claude' ? getClaudeWorkerUnavailability(profiles) : getOpenCodeWorkerUnavailability(value.model, openCodeCatalog);
-  return buildWorkerRoleReport(setting, role, unavailable);
+  if (value.cli === 'claude') return buildWorkerRoleReport(setting, role, getClaudeWorkerUnavailability(profiles));
+  return buildWorkerRoleReport(setting, role, openCode.isWithoutWorkers ? 'noOpenCodeWorkers' : getOpenCodeWorkerUnavailability(value.model, openCode.catalog));
 }

@@ -107,11 +107,14 @@ export function composeClaudeProfilesAnswer(report: ClaudeProfilesReport, input:
   openCodeModel: string | null;
   worker?: WorkerRoleReport | null;
   openCodeAccounts?: OpenCodeWorkerAccount[];
+  /** No detached worker can be started on an OpenCode account here (OpenCode 2). */
+  isWithoutOpenCodeWorkers?: boolean;
   claudeLaunch?: ClaudeWorkerLaunch;
 }): ClaudeProfilesReport {
   const askFields = {
     ...(input.mark === null ? {} : { workerEnvironment: { [conversationMarkEnvName]: input.mark } }),
     ...(input.openCodeModel === null ? {} : { openCodeModel: input.openCodeModel }),
+    ...(input.isWithoutOpenCodeWorkers === true ? { isWithoutOpenCodeWorkers: true as const } : {}),
   };
   if (report.pickReason === 'workersBusy') return { ...report, ...askFields };
   const claudeLaunch = report.recommended === null ? undefined : input.claudeLaunch;
@@ -129,8 +132,8 @@ export function composeClaudeProfilesAnswer(report: ClaudeProfilesReport, input:
  * @description The place an answer holds for the worker it was given for (`reservations.ts`; `null`: none). Only an answer a worker
  * launches from holds one: a Claude pick (a resume's: its account) on its account, owned by the asker (no owner: any new worker on that
  * account uses it up); an OpenCode ask with no Claude place, owned by the asker (no owner: nothing to hold). Nothing for no pick, a busy
- * answer (`accountsBusy`, `workersBusy`), `worker.unavailable` (the re-ask with the fallback model holds) or a hand-over (the NEW
- * worker's own ask holds). A resume names the worker it replaces.
+ * answer (`accountsBusy`, `workersBusy`), `worker.unavailable` (the re-ask with the fallback model holds), an OpenCode ask where no
+ * OpenCode worker can run (so does its re-ask) or a hand-over (the NEW worker's own ask holds). A resume names the worker it replaces.
  */
 export function planClaudeProfilesReservation(answer: ClaudeProfilesReport, input: {
   mark: string | null;
@@ -140,6 +143,7 @@ export function planClaudeProfilesReservation(answer: ClaudeProfilesReport, inpu
   if (answer.pickReason === 'workersBusy' || answer.pickReason === 'accountsBusy') return null;
   if (answer.worker?.unavailable !== undefined && answer.worker.unavailable !== null) return null;
   if (answer.resume?.verdict === 'handOver') return null;
+  if (input.isOpenCodeAsk && answer.isWithoutOpenCodeWorkers === true) return null;
   if (input.isOpenCodeAsk) return input.mark === null ? null : { account: null, mark: input.mark, replaces: input.resumeSessionId };
   const account = answer.resume?.verdict === 'resume' ? answer.resume.profile : answer.recommended;
   return account === null ? null : { account, mark: input.mark, replaces: input.resumeSessionId };

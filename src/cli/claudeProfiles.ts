@@ -48,6 +48,7 @@ import * as fs from 'node:fs';
 import { loadEnvFiles } from './envLoader';
 import { readFlagValue } from './flagValue';
 import { runClaudeProfilesCreditCli } from './claudeProfilesCredit';
+import { getOpenCodeV2ActivationOf } from '../openCodeV2/selectOpenCodeVersion';
 import { resolveDataDir } from '../state';
 import { checkIsSameClaudeConfigDir, repairClaudeProfileFolderForLaunch } from '../utils/claudeProfiles';
 import { readStateFileObject } from '../stateFile';
@@ -64,7 +65,7 @@ import { formatUsd } from '../utils/claudeApiSpend';
 import { readClaudeApiCreditAnchors } from '../utils/claudeApiCredit';
 import { claudeAuthRefusalWords } from '../utils/claudeAuthRefusal';
 import { buildClaudeProfilesCreditReport, buildClaudeProfileUsageViews, getClaudeViewsForAsker } from '../utils/claudeProfileUsageViews';
-import { describeOpenCodeSubscription, formatClaudeLaunchLines, formatClaudeUsageWindows, getRecommendedClaudeConfigDir } from '../utils/claudeProfilesAnswer';
+import { buildClaudeProfilesVerdict, describeOpenCodeSubscription, formatClaudeLaunchLines, formatClaudeUsageWindows, getRecommendedClaudeConfigDir, openCodeV2AccountsHeader } from '../utils/claudeProfilesAnswer';
 import { buildClaudeWorkerLaunch } from '../utils/claudeAccountSettings';
 import { createWorkerRolesSettingsReader, getInstanceSettingsPath, readOpenCodeWorkerRoot } from '../instanceSettings';
 import {
@@ -332,11 +333,13 @@ export async function runClaudeProfilesCli(
     stderr(`${describeClaudeLaunchOutcome(accountReport, args.currentProfile, 'cli')}\n`);
     return args.isBest ? 1 : 0;
   }
-  // No OpenCode catalog here (no connection): an OpenCode role is never called unavailable by the CLI.
-  const worker = buildWorkerRoleReportForQuery(workerRoles, args.role, accountReport.profiles, null);
+  const isWithoutOpenCodeWorkers = getOpenCodeV2ActivationOf(dataDir) !== null;
+  // No OpenCode catalog here (no connection): an OpenCode role is never called unavailable by the CLI for its model.
+  const worker = buildWorkerRoleReportForQuery(workerRoles, args.role, accountReport.profiles, { catalog: null, isWithoutWorkers: isWithoutOpenCodeWorkers });
   const report = composeClaudeProfilesAnswer(accountReport, {
     ...askAnswer,
     worker,
+    isWithoutOpenCodeWorkers,
     openCodeAccounts: readOpenCodeWorkerAccounts(dataDir, stateFile),
     claudeLaunch: buildClaudeWorkerLaunch({
       configDir: getRecommendedClaudeConfigDir(accountReport),
@@ -353,7 +356,7 @@ export async function runClaudeProfilesCli(
   const exclusions = describeClaudeChainExclusions(report);
   const handOver = describeClaudeResumeHandOver(report, args.currentProfile);
   if (args.isBest && askKind.isOpenCodeAsk) {
-    stderr(`${worker === null ? `OpenCode worker (${args.model ?? '?'})` : describeWorkerRole(worker)} — no Claude account to pick\n`);
+    stderr(isWithoutOpenCodeWorkers ? `${buildClaudeProfilesVerdict(report, null)}\n` : `${worker === null ? `OpenCode worker (${args.model ?? '?'})` : describeWorkerRole(worker)} — no Claude account to pick\n`);
     if (args.isJson) stdout(`${JSON.stringify(report, null, 2)}\n`);
     return openCodeRoleBestExitCode;
   }
@@ -382,7 +385,7 @@ export async function runClaudeProfilesCli(
   stdout(`${report.profiles.map((entry) => formatClaudeProfileCliLine(entry, nowMs, pickedName)).join('\n')}\n`);
   // Every OpenCode account, for a worker on OpenCode: choose by provider, launch it with that environment. The verdict stays the last line.
   const openCodeAccounts = report.openCodeAccounts ?? [];
-  if (openCodeAccounts.length > 0) stdout(`OpenCode accounts (choose by provider; --model <provider>/<model>):\n${openCodeAccounts.map((account) => formatOpenCodeAccountCliLine(account, nowMs)).join('\n')}\n`);
+  if (openCodeAccounts.length > 0) stdout(`${isWithoutOpenCodeWorkers ? openCodeV2AccountsHeader : 'OpenCode accounts (choose by provider; --model <provider>/<model>):'}\n${openCodeAccounts.map((account) => formatOpenCodeAccountCliLine(account, nowMs)).join('\n')}\n`);
   if (launchText !== '') stdout(launchText);
   const accountLine = handOver ?? `recommended for ${pickModel ?? 'any model'}: ${report.recommended ?? 'none'} (${outcome})`;
   stdout(`${worker === null ? accountLine : describeWorkerRoleVerdict(worker, accountLine)}\n`);

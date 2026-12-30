@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { writeOpenCodeV2Activation } from '../opencodeProvision/activationFile';
+import { getOpenCodeV2ActivationOf } from '../openCodeV2/selectOpenCodeVersion';
 import { handOverExitCode, openCodeRoleBestExitCode, parseClaudeProfilesCliArgs, runClaudeProfilesCli } from '../cli/claudeProfiles';
 import { resetInstanceSettingsCache } from '../instanceSettings';
 import { writeClaudeApiCreditAnchor } from '../utils/claudeApiCredit';
@@ -57,6 +59,8 @@ describe('runClaudeProfilesCli', () => {
 
   it('reads state.json once — the registry and the switched-off accounts come from the same read — for every flag combination', async () => {
     const stateFile = path.join(dataDir, 'state.json');
+    // Which OpenCode the bot runs is read there too, once per process and apart from what the report is built of.
+    getOpenCodeV2ActivationOf(dataDir);
     const readFileSync = fs.readFileSync;
     const reads: string[] = [];
     mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) => {
@@ -339,6 +343,18 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
       else process.env[conversationMarkEnvName] = saved;
     }
   }
+
+  it('on OpenCode 2 it says that no worker can run on those accounts, and sends an ask for one to Claude', async () => {
+    writeOpenCodeV2Activation(dataDir, { switchId: 'sw-1', signInFirst: ['openai'] });
+    fs.writeFileSync(path.join(dataDir, 'state.json'), '{}');
+    const refusal = 'workers cannot run on OpenCode 2 accounts yet';
+    const human = await runProfiles([]);
+    assert.ok(human.stdout.includes(`\nOpenCode accounts (${refusal}):\n`), human.stdout);
+    const best = await runProfiles(['--best', '--model', 'openai/gpt-5']);
+    assert.deepEqual([best.status, best.stdout], [openCodeRoleBestExitCode, '']);
+    assert.match(best.stderr, /^OpenCode worker: workers cannot run on OpenCode 2 accounts yet → launch it on Claude: /);
+    assert.equal((JSON.parse((await runProfiles(['--json'])).stdout) as { isWithoutOpenCodeWorkers?: boolean }).isWithoutOpenCodeWorkers, true);
+  });
 
   it('S3 snapshot: places rank the pick, every account full → the CLI busy line and exit 1; missing or stale → limits only and one stderr line', async () => {
     writeProfilesState({

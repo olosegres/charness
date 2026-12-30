@@ -14636,7 +14636,8 @@ async function listClaudeProfilesForAgent(query: ClaudeProfilesQuery): Promise<C
   const answer = composeClaudeProfilesAnswer(report, {
     ...askAnswer,
     claudeLaunch,
-    worker: buildWorkerRoleReportForQuery(workerRoles, query.role, report.profiles, openCodeCatalog),
+    worker: buildWorkerRoleReportForQuery(workerRoles, query.role, report.profiles, { catalog: openCodeCatalog, isWithoutWorkers: isWithoutOpenCodeWorkers }),
+    isWithoutOpenCodeWorkers,
     openCodeAccounts: openCodeWorkerAccounts.getAccounts(accountsCatalog),
   });
   const reservation = planClaudeProfilesReservation(answer, { mark: asker.mark, resumeSessionId: query.resumeSessionId, isOpenCodeAsk: askKind.isOpenCodeAsk });
@@ -14650,6 +14651,8 @@ async function listClaudeProfilesForAgent(query: ClaudeProfilesQuery): Promise<C
  */
 async function readOpenCodeCatalogForWorker(): Promise<readonly string[] | null> {
   let budgetTimer: NodeJS.Timeout | undefined;
+  // Also while the activation file cannot be read: no OpenCode server starts then either.
+  const isWithoutOpenCodeWorkers = getRunningOpenCodeVersion() !== 1;
   const budget = new Promise<null>((resolve) => {
     budgetTimer = setTimeout(() => resolve(null), claudeLaunchRefreshBudgetMs);
   });

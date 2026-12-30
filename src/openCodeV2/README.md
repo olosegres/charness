@@ -117,7 +117,8 @@ Built, on an instance with the activation file:
 - A named account runs on a store of its own: its own sign-ins, conversations and server, which starts at the first use. The logins OpenCode 1 keeps in `opencode-profiles/` are not read.
 - `/accounts`, `/limits`, `/status` and `claude_profiles` show who each store is signed in as, with the server up or stopped;
   usage figures are kept over restarts and renewed tokens. A store that cannot be read is never shown as signed out. With an
-  external server there are no sign-ins or figures to read. Agents get no command to launch a detached worker on these accounts yet.
+  external server there are no sign-ins or figures to read. No detached worker can run on these accounts yet: `claude_profiles` says so
+  and sends the ask to Claude.
 - A topic changes its account (`/accounts`, `/limits`, General's choice, the switch at a usage limit): its conversation comes along,
   with every turn, tool result, title, model, effort and its sub-agents' sessions. An idle topic takes it at once, a sleeping one with
   its next message, a working one when the turn ends. Messages nobody has read come along and are answered once, on the new account.
