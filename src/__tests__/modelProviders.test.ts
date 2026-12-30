@@ -456,14 +456,17 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     });
 
     it('General\'s model refused on the topic\'s account: the screens say what runs there, and «As in General» is that', async () => {
-      const refuse = (models: string[]): void => harness.state.setClaudeModels({ accounts: { default: { claudeCodeVersion: '2.1.358', isOtherProvider: false, versions, refused: models } }, seen: [] });
+      const refuse = (models: string[]): void => {
+        harness.state.setClaudeModels({ accounts: { default: { claudeCodeVersion: '2.1.358', isOtherProvider: false, versions } }, seen: [] });
+        for (const model of models) harness.state.noteClaudeModelRefusal('default', model);
+      };
       await harness.state.setClaudeModelForAllTopics(harness.generalKey, 'sonnet');
       await harness.state.setClaudeModelForAllTopics(harness.generalKey, 'claude-opus-4-7');
       refuse(['claude-opus-4-7']);
       try {
         await openScreen();
         const screen = harness.replies.at(-1);
-        assert.match(screen?.text ?? '', /^🧠 Model: Sonnet 5\.6 — as in General\nOpus 4\.7 from General does not work on this account\.\n/);
+        assert.match(screen?.text ?? '', /^🧠 Model: Sonnet 5\.6 — instead of Opus 4\.7 from General, which does not work on this account\n/);
         assert.deepEqual(harness.getKeyboardLabels(screen).flat().filter((label) => label.includes('✓')), ['As in General (Sonnet) ✓']);
         await harness.asGeneral(async () => {
           await openScreen();
@@ -473,8 +476,12 @@ describe('modelProviders: the model, effort and provider flows over their ports'
         await openScreen();
         assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).at(-1), ['As in General (Claude decides) ✓']);
         await harness.state.setClaudeModelChoice(harness.key, 'haiku');
-        refuse(['claude-opus-4-7']);
+        await harness.state.setClaudeModelChoice(harness.key, 'claude-opus-4-6');
+        refuse(['claude-opus-4-7', 'claude-opus-4-6']);
         const own = await openScreen();
+        const ownScreen = harness.replies.at(-1);
+        assert.match(ownScreen?.text ?? '', /^🧠 Model: Haiku 5\.5 — instead of your Opus 4\.6, which does not work on this account\n/);
+        assert.deepEqual(harness.getKeyboardLabels(ownScreen).flat().filter((label) => label.includes('✓')), ['Haiku · now 5.5 ✓']);
         await harness.tapButton(own, 'mdsame');
         assert.match(harness.replies.at(-1)?.text ?? '', /^Model saved: Sonnet — applies on next agent start/);
         assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, undefined);

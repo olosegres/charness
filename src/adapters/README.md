@@ -575,7 +575,8 @@ The ack of `initialize` also names the models: `models[]` with `value` (the shor
 process's address (`readClaudeHandshakeModels`). `--model` is not checked at the start: an id the account does not have ends the first turn with
 `error: "model_not_found"`, and some retired ids start another version, which only `init` tells; both reach `src/claudeModels.ts` as one event. The process then starts again on the
 model kept (`applyKeptModel`), after a refusal only once Claude Code ran every message already written to it: each of them stands in the conversation then,
-once and in order, and one «continue» covers them all.
+once and in order, and one «continue» covers them all. When the model answers one of them after all, nothing starts again. The agent's own background commands
+are not waited for: like at any restart they end, and the agent is told of the lost work.
 
 The same channel carries the bot's OWN requests, answered by a `control_response`
 matched on `request_id`: the `initialize` handshake above, and the MCP heal's

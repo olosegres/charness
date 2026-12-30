@@ -191,7 +191,7 @@ export class CommandHarness {
       withThreadLocale: (_key, run) => run(),
       checkIsGeneral: () => this.isGeneral,
       getClaudeModelsView: (account) => ({
-        ...buildClaudeModelsView(this.state.getClaudeModels(), account, { kind: 'notRead' }),
+        ...buildClaudeModelsView(this.state.getClaudeModels(), account, { kind: 'notRead' }, this.state.listRefusedClaudeModels(account)),
         modelForAll: this.state.getClaudeModelForAllOn(account),
       }),
       getFolderLabel: (subdir) => formatFolderLabel(subdir, harnessWorkRoot),

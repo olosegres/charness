@@ -4,7 +4,7 @@
 
 **`/model` lets you pick an exact Claude version, such as Opus 5.5, with a button.** The short names now say which version they stand for («Opus · now 5.6») and move to the new one when it comes out; an exact version under «Other version…» stays as it is. «Type a name» takes any other name, also one of your gateway's. In General the same buttons set the model for all topics. Sending the number of a short name works as before.
 
-**When Claude Code does not take the model you picked, the topic goes back to the one before and the agent goes on with your message.** The topic says so, and messages you sent meanwhile are not lost. It also says so when Claude Code quietly runs another version in place of an old one you asked for. A model set in General for all topics stays set: only the topics on the account that does not have it run the one before, and General says which account that is.
+**When Claude Code does not take the model you picked, the topic goes back to the one before and the agent goes on with your message.** The topic says so, and messages you sent meanwhile are not lost. It also says so when Claude Code quietly runs another version in place of an old one you asked for. A model that has already worked on the account stays your pick: the topic runs the one before it for a day, `/model` says so, and then your pick is tried again. A model set in General for all topics stays set as well: only the topics on the account that does not have it run the one before, and General says once which account that is.
 
 **`/limits`, `/limits_autoswitch` and `/workers` show which versions Opus, Fable, Sonnet and Haiku stand for now.** When an account behind a gateway, on Bedrock or on Vertex is used, no version is shown.
 

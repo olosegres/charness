@@ -63,7 +63,7 @@ import { checkIsLimitReminderChoice, type LimitReminderChoice } from './limitNot
 import type { LimitNoteRecord } from './limitNotes/plan';
 import { topicIndicatorSwitches, type TopicStatusPrefs } from './utils/topicIndicatorPlan';
 import { normaliseFallbackChain, type FallbackChainEntry } from './utils/fallbackChain';
-import { getStoreAfterClaudeModelPickForAll, normaliseClaudeModelStore, type ClaudeModelStore } from './utils/claudeModelVersions';
+import { getClaudeAccountHolder, getStoreAfterClaudeModelPick, getStoreAfterClaudeModelRefusal, listRefusedClaudeModels, normaliseClaudeModelStore, type ClaudeModelStore } from './utils/claudeModelVersions';
 import type { OpenCodeAccountTarget } from './utils/openCodePendingMoves';
 import type { TodoProjectOverride } from './todos/projects';
 import type { ScheduleRecord } from './scheduler/types';
@@ -775,8 +775,8 @@ export interface StateV1 {
   openCodeWaitingMoves?: Record<string, OpenCodeAccountTarget>;
   /** The Claude model a limit move brought to a topic: dropped by a new conversation, by a choice there, and by General's pick. */
   claudeModelRuns?: Record<string, string>;
-  /** The Claude models people picked for a topic that have not answered yet, by topic. */
-  claudeModelTrials?: Record<string, ClaudeModelTrial>;
+  /** The Claude models a person had picked for a topic before the present one, newest first, by topic. */
+  claudeModelsBefore?: Record<string, string[]>;
   /** Where General's Claude model was picked, and what stood before it ({@link ClaudeModelForAllOrigin}); absent while Claude decides. */
   claudeModelForAllOrigin?: ClaudeModelForAllOrigin;
   /** What the starts and answers of Claude Code told of its models, by account (`utils/claudeModelVersions.ts`). */
@@ -1126,18 +1126,22 @@ function readOpenCodeModelPrefs(filePath: string): Record<string, string> {
   }
 }
 
-/** A picked Claude model nobody knows to work yet, and the pick to go back to when Claude Code refuses it (`null`: there was none). */
-export interface ClaudeModelTrial {
-  model: string;
-  previous: string | null;
-}
-
 /** The one record beside General's Claude model, which every chat's General shares. */
 export interface ClaudeModelForAllOrigin {
   /** The conversation key of the General it was picked in: the one that hears when an account is refused it. */
   pickedIn: string;
-  /** What the topics on such an account run instead (`null`: Claude decides). */
-  previous: string | null;
+  /** The models General had before, newest first: what the topics on such an account run instead. */
+  before: string[];
+  /** The accounts General heard of already. */
+  toldAccounts: string[];
+}
+
+/** How many earlier Claude models are kept behind a pick. */
+const claudeModelsBeforeLimit = 5;
+
+/** The models to go back to behind the new pick `model`, newest first. */
+function getClaudeModelsBefore(model: string, replaced: string | undefined, before: readonly string[] = []): string[] {
+  return [...(replaced === undefined ? [] : [replaced]), ...before].filter((earlier) => earlier !== model).slice(0, claudeModelsBeforeLimit);
 }
 
 /** Per-thread message-id cap — older ids beyond this are dropped to keep state small. */
@@ -1150,7 +1154,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'claudeModelTrials' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeWaitingMoves' | 'openRequests' | 'questionPersonWroteAt' | 'setAsideQuestions' | 'sleepNotes' | 'wakeWaitNotices' | 'withdrawnQuestions';
+type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'claudeModelsBefore' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeWaitingMoves' | 'openRequests' | 'questionPersonWroteAt' | 'setAsideQuestions' | 'sleepNotes' | 'wakeWaitNotices' | 'withdrawnQuestions';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -3749,6 +3753,8 @@ export class StateStore {
       delete claudeModels.accounts[name];
       this.setClaudeModels(claudeModels);
     }
+    const origin = this.state.claudeModelForAllOrigin;
+    if (origin !== undefined) origin.toldAccounts = origin.toldAccounts.filter((account) => account !== name);
     const droppedKeyStrings = this.listKeyStringsOfClaudeProfile(name);
     for (const keyStr of droppedKeyStrings) {
       if (this.state.claudeProfileOverrides?.[keyStr] === name) this.deleteClaudeProfileRecordOfKey(keyStr);
@@ -3831,21 +3837,40 @@ export class StateStore {
   }
 
   /**
-   * The Claude model the conversation starts and wakes on: the one a limit move brought, else the topic's choice, else General's as its
-   * account can run it; `null` with none. Claude's own choice is all a tracker conversation has besides.
+   * The Claude model the conversation starts and wakes on, `null` for Claude's own choice: the first one its account is not refused now, of
+   * the one a limit move brought, the topic's pick and those before it, and, in Telegram, General's pick and those before it.
    */
   getClaudeModel(key: SessionKey): string | null {
-    const own = this.state.claudeModelRuns?.[keyToString(key)] ?? this.getTopicChoices(key).claudeModel;
-    if (own !== undefined) return own;
-    return checkIsTelegramKey(key) ? this.getClaudeModelForAllOn(this.resolveClaudeProfileName(key)) : null;
+    const keyStr = keyToString(key);
+    const own = [this.state.claudeModelRuns?.[keyStr], this.getTopicChoices(key).claudeModel, ...(this.state.claudeModelsBefore?.[keyStr] ?? [])];
+    const all = [...own, ...(checkIsTelegramKey(key) ? this.listClaudeModelsForAll() : [])];
+    return this.findClaudeModelToRun(this.resolveClaudeProfileName(key), all);
   }
 
-  /** What a topic on the Claude account `account` runs of General's: its model, else the one it had before, unless the account was refused it. */
+  /** What a topic without a pick of its own runs on the Claude account `account`: General's pick, else what stood before it. */
   getClaudeModelForAllOn(account: string): string | null {
+    return this.findClaudeModelToRun(account, this.listClaudeModelsForAll());
+  }
+
+  private listClaudeModelsForAll(): string[] {
     const { claudeModel } = this.getTopicDefaults();
-    if (claudeModel === undefined) return null;
-    const refused = this.getClaudeModels().accounts[account]?.refused ?? [];
-    return [claudeModel, this.state.claudeModelForAllOrigin?.previous ?? null].find((model) => model !== null && !refused.includes(model)) ?? null;
+    return claudeModel === undefined ? [] : [claudeModel, ...(this.state.claudeModelForAllOrigin?.before ?? [])];
+  }
+
+  private findClaudeModelToRun(account: string, models: ReadonlyArray<string | undefined>): string | null {
+    const refused = this.listRefusedClaudeModels(account);
+    return models.find((model) => model !== undefined && !refused.includes(model)) ?? null;
+  }
+
+  /** The models the account is refused now. */
+  listRefusedClaudeModels(account: string): string[] {
+    return listRefusedClaudeModels(this.getClaudeModels().accounts[account], getClaudeAccountHolder(this.getClaudeProfileInfo(account)), Date.now());
+  }
+
+  /** The person's pick, the topic's own or General's, that the conversation does not run because its account is refused it. */
+  getPassedOverClaudeModel(key: SessionKey): string | null {
+    const pick = this.getTopicChoices(key).claudeModel ?? (checkIsTelegramKey(key) ? this.getTopicDefaults().claudeModel : undefined);
+    return pick !== undefined && this.listRefusedClaudeModels(this.resolveClaudeProfileName(key)).includes(pick) ? pick : null;
   }
 
   /** The General that General's Claude model was picked in; `null` while Claude decides, and for a pick from before this was noted. */
@@ -3854,17 +3879,30 @@ export class StateStore {
     return pickedIn === undefined ? null : tryKeyFromString(pickedIn);
   }
 
+  /** General is about to hear that `account` is refused its model; whether it has not heard yet. */
+  noteClaudeModelForAllTold(account: string): boolean {
+    const origin = this.state.claudeModelForAllOrigin;
+    if (origin === undefined || origin.toldAccounts.includes(account)) return false;
+    origin.toldAccounts.push(account);
+    this.scheduleSave();
+    return true;
+  }
+
   /** Whether a person picked a Claude model for the topic itself, so General's never reaches it. */
   checkHasClaudeModelChoice(keyStr: string): boolean {
     return this.state.topicChoices?.[keyStr]?.claudeModel !== undefined;
   }
 
-  /** A person's model for the topic (`null`: it follows General again); what a limit move brought gives way to it. */
+  /**
+   * A person's model for the topic (`null`: it follows General again): tried on its account, refused there before or not. What a limit move
+   * brought gives way to it.
+   */
   async setClaudeModelChoice(key: SessionKey, model: string | null): Promise<void> {
     await this.withLock(key, async () => {
       const keyStr = keyToString(key);
-      this.putClaudeModelOnTrial(keyStr, this.getTopicChoices(key).claudeModel, model);
+      this.writeClaudeModelsBefore(keyStr, model === null ? [] : getClaudeModelsBefore(model, this.getTopicChoices(key).claudeModel, this.state.claudeModelsBefore?.[keyStr]));
       this.writeTopicChoice(keyStr, 'claudeModel', model);
+      if (model !== null) this.state.claudeModels = getStoreAfterClaudeModelPick(this.getClaudeModels(), [this.resolveClaudeProfileName(key)], model);
       this.deleteClaudeModelRunOfKey(keyStr);
       this.scheduleSave();
     });
@@ -3875,7 +3913,14 @@ export class StateStore {
    * what a limit move brought it, General's own agent too. A person picked it, so it is tried on every account, refused there before or not.
    */
   async setClaudeModelForAllTopics(generalKey: SessionKey, model: string | null): Promise<void> {
-    this.noteClaudeModelForAllOrigin(generalKey, model);
+    if (model === null) {
+      delete this.state.claudeModelForAllOrigin;
+    } else {
+      const known = this.getClaudeModels();
+      const before = getClaudeModelsBefore(model, this.getTopicDefaults().claudeModel, this.state.claudeModelForAllOrigin?.before);
+      this.state.claudeModelForAllOrigin = { pickedIn: keyToString(generalKey), before, toldAccounts: [] };
+      this.state.claudeModels = getStoreAfterClaudeModelPick(known, Object.keys(known.accounts), model);
+    }
     await this.setTopicDefault(generalKey, 'claudeModel', model);
     for (const keyStr of Object.keys(this.state.claudeModelRuns ?? {})) {
       if (!this.checkHasClaudeModelChoice(keyStr)) this.deleteClaudeModelRunOfKey(keyStr);
@@ -3883,38 +3928,27 @@ export class StateStore {
     this.scheduleSave();
   }
 
-  /** What stood before the pick is the model it replaces, unless an account was refused that one: then what stood before both. */
-  private noteClaudeModelForAllOrigin(generalKey: SessionKey, model: string | null): void {
-    if (model === null) {
-      delete this.state.claudeModelForAllOrigin;
-      return;
-    }
-    const current = this.getTopicDefaults().claudeModel ?? null;
-    const known = this.getClaudeModels();
-    const isCurrentRefused = Object.values(known.accounts).some(({ refused }) => current !== null && refused?.includes(current) === true);
-    const isKept = current === model || isCurrentRefused;
-    this.state.claudeModelForAllOrigin = {
-      pickedIn: keyToString(generalKey),
-      previous: isKept ? this.state.claudeModelForAllOrigin?.previous ?? null : current,
-    };
-    this.setClaudeModels(getStoreAfterClaudeModelPickForAll(known, model));
+  /** `account` was refused `model`: nothing there runs it until {@link listRefusedClaudeModels} says otherwise. */
+  noteClaudeModelRefusal(account: string, model: string): void {
+    this.setClaudeModels(getStoreAfterClaudeModelRefusal(this.getClaudeModels(), account, model, { at: Date.now(), holder: getClaudeAccountHolder(this.getClaudeProfileInfo(account)) }));
   }
 
   /**
-   * @description `model` was refused in the conversation: what a limit move brought, and the topic's own choice, go when they are that
-   * model — the choice for the one before it, else for General's. General's stays: {@link getClaudeModel} passes it over on that account.
+   * @description `model` was refused in the conversation on `account`, and never answered there: what a limit move brought goes, and the
+   * topic's own pick gives way to the one before it. A pick that did answer there stays and is only passed over ({@link getClaudeModel}); so
+   * does one on an account the bot took the topic to by itself, as it was picked for another one, and General's.
    */
-  async takeBackClaudeModel(key: SessionKey, model: string): Promise<void> {
+  async takeBackClaudeModel(key: SessionKey, model: string, account: string): Promise<void> {
+    if (this.getClaudeModels().accounts[account]?.answered?.includes(model)) return;
     const keyStr = keyToString(key);
-    if (this.state.claudeModelRuns?.[keyStr] === model) {
-      this.deleteClaudeModelRunOfKey(keyStr);
-      this.scheduleSave();
-    }
-    if (this.getTopicChoices(key).claudeModel !== model) return;
     await this.withLock(key, async () => {
-      const trial = this.state.claudeModelTrials?.[keyStr];
-      this.dropOptionalMapEntry('claudeModelTrials', keyStr);
-      this.writeTopicChoice(keyStr, 'claudeModel', trial?.model === model ? trial.previous : null);
+      if (this.state.claudeModelRuns?.[keyStr] === model) this.deleteClaudeModelRunOfKey(keyStr);
+      const isPlacedByPerson = [null, 'operator'].includes(this.getClaudeAccountSource(key));
+      if (this.getTopicChoices(key).claudeModel === model && isPlacedByPerson) {
+        const [previous = null, ...before] = this.state.claudeModelsBefore?.[keyStr] ?? [];
+        this.writeTopicChoice(keyStr, 'claudeModel', previous);
+        this.writeClaudeModelsBefore(keyStr, before);
+      }
       this.scheduleSave();
     });
   }
@@ -3928,21 +3962,9 @@ export class StateStore {
     });
   }
 
-  /** A pick over an unproven one goes back to what stood before both; going back to it, or to no model at all, needs no proof. */
-  private putClaudeModelOnTrial(keyStr: string, kept: string | undefined, model: string | null): void {
-    const trial = this.state.claudeModelTrials?.[keyStr];
-    const previous = trial === undefined ? kept ?? null : trial.previous;
-    if (model === null || model === previous) this.dropOptionalMapEntry('claudeModelTrials', keyStr);
-    else (this.state.claudeModelTrials ??= {})[keyStr] = { model, previous };
-  }
-
-  getClaudeModelTrial(key: SessionKey): ClaudeModelTrial | null {
-    return this.state.claudeModelTrials?.[keyToString(key)] ?? null;
-  }
-
-  /** The picked model answered. */
-  endClaudeModelTrial(key: SessionKey): void {
-    if (this.dropOptionalMapEntry('claudeModelTrials', keyToString(key))) this.scheduleSave();
+  private writeClaudeModelsBefore(keyStr: string, models: string[]): void {
+    if (models.length === 0) this.dropOptionalMapEntry('claudeModelsBefore', keyStr);
+    else (this.state.claudeModelsBefore ??= {})[keyStr] = models;
   }
 
   getClaudeModels(): ClaudeModelStore {

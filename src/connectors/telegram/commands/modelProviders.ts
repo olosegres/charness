@@ -820,13 +820,15 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     const running = adapter.checkIsActive(key) ? adapter.getCurrentModel?.(key) ?? null : null;
     const kept = getState().getClaudeModel(key);
     const choice = getState().getTopicChoices(key).claudeModel;
-    const generalModel = getState().getTopicDefaults().claudeModel ?? null;
+    const passedOver = getState().getPassedOverClaudeModel(key);
     const isNextDifferent = running !== null && kept !== null && adapter.getLaunchedModel?.(key) !== kept && !checkIsRunningClaudeModel(running, kept, versions);
     const name = getShownClaudeModelName(isNextDifferent ? kept : running ?? kept, versions);
     const isFollowingGeneral = choice === undefined && kept === modelForAll;
     // A model a limit move brought is neither: it is named alone.
-    const source = isFollowingGeneral ? 'topicSetting.sourceGeneral' : choice === kept ? 'topicSetting.sourceTopic' : null;
-    const value = source === null ? name : t('topicSetting.valueWithSource', { value: name, source: t(source) });
+    let source = isFollowingGeneral ? t('topicSetting.sourceGeneral') : choice === kept ? t('topicSetting.sourceTopic') : null;
+    // The pick stays, and its account does not run it now.
+    if (passedOver !== null) source = t(choice === undefined ? 'model.insteadOfGeneral' : 'model.insteadOfOwn', { model: formatClaudeModelName(passedOver) });
+    const value = source === null ? name : t('topicSetting.valueWithSource', { value: name, source });
     const sameButton = buildSameAsGeneralButton({
       value: modelForAll === null ? t('model.general.claudeDecidesButton') : formatClaudeModelName(modelForAll),
       isCurrent: isFollowingGeneral,
@@ -834,10 +836,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     const title = t('model.claudeTitle', {
       model: isNextDifferent ? t('topicSetting.valueNextStart', { value, current: formatClaudeModelName(running) }) : value,
     });
-    // Its account was refused General's: it runs the one General had before.
-    const refusedLine = generalModel === null || generalModel === modelForAll ? '' : `\n${t('model.generalRefusedHere', { model: formatClaudeModelName(generalModel) })}`;
     return {
-      header: `${appendGeneralValueLine(title, sameButton)}${refusedLine}`,
+      header: appendGeneralValueLine(title, sameButton),
       pickedModel: isFollowingGeneral ? null : kept,
       lastButton: { label: sameButton.label, data: claudeModelSameCallback },
     };

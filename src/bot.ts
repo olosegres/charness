@@ -12325,7 +12325,6 @@ function resolveClaudeProfileNameForDir(configDir: string | null): string | null
 const claudeModels = createClaudeModels({
   getState: () => state,
   resolveAccount: resolveClaudeProfileNameForDir,
-  readLogin: (account) => readClaudeLoginStamp(resolveClaudeProfileDir(resolveDataDir(), account)),
   getInstalledVersion: () => getInstalledClaudeCode(getClaudeBinary()),
   tell: (key, buildText) => withThreadLocale(key, async () => { await replyToThread(key, buildText()); }),
   applyKeptModel: async (key, options) => {
@@ -12335,10 +12334,15 @@ const claudeModels = createClaudeModels({
   },
   runMove: async (key, run) => {
     const move = topicMoves.begin(keyToString(key), { isPick: false });
+    const sessionId = state.getClaudeSessionId(key);
     try {
       await run({
         waitForPicks: async () => { await move.checkIsLeading(); },
         continueWork: async () => { await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => buildLimitResumeMessage(key) }); },
+        // `/quit` and `/new` hold the conversation, then let it go; `/sleep` leaves its note for the next prompt. A process that died does none of it.
+        checkIsConversationOver: () => conversationEndings.checkIsRefusingMessages(keyToString(key))
+          || (sessionId !== null && state.getClaudeSessionId(key) !== sessionId)
+          || state.getSleepNote(key) !== undefined,
       });
     } finally {
       move.end();
@@ -22409,7 +22413,7 @@ export async function startBot(): Promise<void> {
   //     It starts polling once the sessions are restored.
   // Every Claude spawn from here on reads the conversation's account profile (`/account`).
   registerClaudeConfigDirReader(resolveThreadClaudeConfigDir);
-  registerClaudeModelReader((key) => claudeModels.getLaunchModel(key));
+  registerClaudeModelReader((key) => state.getClaudeModel(key));
   // What a removed OpenCode 2 account could not delete of its store.
   deleteOpenCodeV2StoresLeftAside(resolveDataDir()).catch((e: unknown) => {
     console.warn('[accounts] a removed OpenCode account\'s store could not be deleted:', e instanceof Error ? e.message : e);

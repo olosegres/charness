@@ -8,7 +8,7 @@
  * Test case: N/A — Charness has no Jira tracker.
  */
 
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -34,6 +34,8 @@ const workDir = '/data/dir/claude-profiles/work';
 const refusedLine = '⚠️ Claude Code did not take the model Opus 9.9: it may not exist, or this account has no access to it.';
 const replacedLine = '⚠️ Claude Code no longer runs Opus 4.1: it started Opus 5.6 instead.';
 const goesOn = 'The agent goes on with it.';
+const dayMs = 24 * 60 * 60_000;
+const account = { email: 'user@example.com', orgName: 'Example', subscriptionType: 'max', billing: 'subscription' } as const;
 
 describe('claudeModels', () => {
   let dataDir: string;
@@ -41,7 +43,8 @@ describe('claudeModels', () => {
   let openStores: StateStore[];
   let calls: string[];
   let isWorking: boolean;
-  let logins: Record<string, string | null>;
+  /** `/quit`, `/new` or `/sleep` came. */
+  let isConversationOver: boolean;
   /** What a person does while the way back waits for the agent. */
   let whileRestarting: (() => Promise<void>) | null;
 
@@ -53,11 +56,14 @@ describe('claudeModels', () => {
     await store.setClaudeProfileOverride(workTopic, 'work', 'operator');
     calls = [];
     isWorking = false;
-    logins = { default: 'login-1', work: 'login-2' };
+    isConversationOver = false;
     whileRestarting = null;
   });
 
-  afterEach(() => removeStoreFolder(dataDir, openStores));
+  afterEach(async () => {
+    mock.timers.reset();
+    await removeStoreFolder(dataDir, openStores);
+  });
 
   /** The bot started (again) over the test's folder. */
   async function openStore(): Promise<void> {
@@ -72,16 +78,16 @@ describe('claudeModels', () => {
     return createClaudeModels({
       getState: () => store,
       resolveAccount: (configDir) => (configDir === null ? 'default' : configDir === workDir ? 'work' : null),
-      readLogin: (account) => logins[account] ?? null,
       getInstalledVersion: () => ({ kind: 'known', version: '2.1.358' }),
       tell: async (key, buildText) => { calls.push(`${getName(key)}: ${buildText()}`); },
       applyKeptModel: async (key, { isWorkAwaited }) => {
         await whileRestarting?.();
         if (isWorking && !isWorkAwaited) return false;
+        if (store.getClaudeModel(key) === refusal.model) return true; // it runs that one
         calls.push(`${getName(key)} restarts on ${store.getClaudeModel(key) ?? 'the default'}`);
         return true;
       },
-      runMove: (key, run) => run({ waitForPicks: async () => {}, continueWork: async () => { calls.push(`${getName(key)} goes on`); } }),
+      runMove: (key, run) => run({ waitForPicks: async () => {}, continueWork: async () => { calls.push(`${getName(key)} goes on`); }, checkIsConversationOver: () => isConversationOver }),
       ...overrides,
     });
   }
@@ -117,7 +123,11 @@ describe('claudeModels', () => {
     await models.handleRejection(topic, refusal);
     assert.equal(store.getClaudeModel(topic), 'opus');
     assert.deepEqual(calls, ['topic restarts on opus', `topic: ${refusedLine}\nBack to Opus. ${goesOn}`, 'topic goes on']);
-    assert.deepEqual(store.getClaudeModels().accounts.default.refused, ['claude-opus-9-9']);
+    await store.setClaudeModelChoice(topic, 'claude-opus-4-7');
+    await models.handleRejection(topic, { ...refusal, model: 'claude-opus-4-7' });
+    assert.equal(store.getTopicChoices(topic).claudeModel, 'opus');
+    assert.equal(models.getView('default').exactModels.includes('claude-opus-4-7'), false);
+    assert.ok(models.getView('work').exactModels.includes('claude-opus-4-7'));
   });
 
   it('a refused first pick goes back to what the topic followed: General\'s model, or Claude\'s own choice', async () => {
@@ -200,14 +210,77 @@ describe('claudeModels', () => {
     assert.equal(store.getClaudeModel(topic), null);
   });
 
-  it('a pick that worked for long and is refused now is taken back too: the topic goes on with General\'s', async () => {
+  it('a pick that has answered on this account stays the person\'s: passed over for a day for the one before it, then tried again', async () => {
+    mock.timers.enable({ apis: ['Date'], now: Date.now() });
     const models = createModels();
     await store.setClaudeModelForAllTopics(general, 'sonnet');
+    await store.setClaudeModelChoice(topic, 'haiku');
     await store.setClaudeModelChoice(topic, 'claude-opus-9-9');
     models.noteAnswer(topic, buildAnswer({ launchedModel: 'claude-opus-9-9', reportedModel: 'claude-opus-9-9' }));
     await models.handleRejection(topic, refusal);
-    assert.equal(store.getClaudeModel(topic), 'sonnet');
-    assert.deepEqual(calls, ['topic restarts on sonnet', `topic: ${refusedLine}\nBack to Sonnet. ${goesOn}`, 'topic goes on']);
+    assert.deepEqual(calls, ['topic restarts on haiku', `topic: ${refusedLine}\nBack to Haiku. ${goesOn}`, 'topic goes on']);
+    assert.equal(store.getTopicChoices(topic).claudeModel, 'claude-opus-9-9');
+    mock.timers.tick(dayMs - 1);
+    await store.flush();
+    await openStore();
+    assert.equal(store.getClaudeModel(topic), 'haiku');
+    mock.timers.tick(1);
+    assert.equal(store.getClaudeModel(topic), 'claude-opus-9-9');
+  });
+
+  it('a pick refused on the account a limit move brought the topic to stays: it is back with the account it was made on', async () => {
+    const models = createModels();
+    await store.setClaudeModelChoice(topic, 'claude-opus-9-9');
+    await store.setClaudeProfileOverride(topic, 'work', 'limit');
+    await models.handleRejection(topic, refusalOnWork);
+    assert.equal(store.getClaudeModel(topic), null);
+    await store.setClaudeProfileOverride(topic, 'default', 'limit');
+    assert.equal(store.getClaudeModel(topic), 'claude-opus-9-9');
+  });
+
+  for (const isProven of [true, false]) {
+    it(`the ${isProven ? 'proven' : 'new'} pick answers the message behind the refused one: no restart, no notice, no «continue», the pick stays`, async () => {
+      const models = createModels();
+      const answer = buildAnswer({ launchedModel: 'claude-opus-9-9', reportedModel: 'claude-opus-9-9' });
+      await store.setClaudeModelChoice(topic, 'claude-opus-9-9');
+      if (isProven) models.noteAnswer(topic, answer);
+      whileRestarting = async () => models.noteAnswer(topic, answer);
+      await models.handleRejection(topic, refusal);
+      assert.deepEqual(calls, []);
+      assert.equal(store.getClaudeModel(topic), 'claude-opus-9-9');
+
+      whileRestarting = async () => {
+        whileRestarting = null;
+        models.noteAnswer(topic, answer);
+        void models.handleRejection(topic, refusal);
+      };
+      await models.handleRejection(topic, refusal);
+      assert.deepEqual(calls, ['topic restarts on the default', `topic: ${refusedLine}\nBack to default. ${goesOn}`, 'topic goes on'], 'refused after it answered: the last word counts');
+    });
+  }
+
+  it('an answer in another topic is none here: the work goes on, on the model that proved to run', async () => {
+    const models = createModels();
+    await store.setClaudeModelForAllTopics(general, 'claude-opus-9-9');
+    whileRestarting = async () => models.noteAnswer(makeTelegramKey(chatId, 13), buildAnswer({ launchedModel: 'claude-opus-9-9', reportedModel: 'claude-opus-9-9' }));
+    await models.handleRejection(topic, refusal);
+    assert.equal(store.getClaudeModel(topic), 'claude-opus-9-9');
+    assert.deepEqual(getCallsOf('topic'), [`topic: ${refusedLine}`, 'topic goes on']);
+  });
+
+  it('`/quit`, `/new` or `/sleep` during the way back ends it: nothing is said and nothing goes on', async () => {
+    const models = createModels();
+    await store.setClaudeModelForAllTopics(general, 'claude-opus-9-9');
+    whileRestarting = async () => { isConversationOver = true; };
+    await models.handleRejection(topic, refusal);
+    assert.deepEqual(calls.filter((call) => !call.includes('restarts')), []);
+    assert.equal(store.getClaudeModel(topic), null, 'the next conversation does not run into it');
+
+    isConversationOver = false;
+    whileRestarting = null;
+    const slowModels = createModels({ tell: async () => { isConversationOver = true; } });
+    await slowModels.handleRejection(topic, refusal);
+    assert.equal(calls.includes('topic goes on'), false, 'it came while the notice waited in line');
   });
 
   it('a refused model a limit move brought gives way to the topic\'s own, and the agent goes on', async () => {
@@ -234,17 +307,52 @@ describe('claudeModels', () => {
     assert.deepEqual(calls, [`topic: ${refusedLine}\nPick another: /model.`]);
   });
 
-  it('a new sign-in on the account forgets what the one before was refused: the list offers it, and General\'s model is tried again', async () => {
+  it('General\'s model is tried again after a day, and when the account or its plan changes, not at every look at it; General hears once', async () => {
+    mock.timers.enable({ apis: ['Date'], now: Date.now() });
     const models = createModels();
+    await store.upsertClaudeProfileRecord('work', account);
     await store.setClaudeModelForAllTopics(general, 'claude-opus-4-7');
-    await models.handleRejection(workTopic, { ...refusalOnWork, model: 'claude-opus-4-7' });
-    assert.equal(models.getLaunchModel(workTopic), null);
-    assert.equal(models.getView('work').exactModels.includes('claude-opus-4-7'), false);
-    logins.work = null;
-    assert.equal(models.getLaunchModel(workTopic), null, 'a login that cannot be read is no new one');
-    logins.work = 'login-3';
-    assert.ok(models.getView('work').exactModels.includes('claude-opus-4-7'));
-    assert.equal(models.getLaunchModel(workTopic), 'claude-opus-4-7');
+    const refuse = (): Promise<void> => models.handleRejection(workTopic, { ...refusalOnWork, model: 'claude-opus-4-7' });
+    const checkIsTried = (): boolean => {
+      const isOffered = models.getView('work').exactModels.includes('claude-opus-4-7');
+      assert.equal(store.getClaudeModel(workTopic), isOffered ? 'claude-opus-4-7' : null, 'the list and the start say the same');
+      return isOffered;
+    };
+    await refuse();
+    assert.equal(checkIsTried(), false);
+    await store.upsertClaudeProfileRecord('work', { ...account, statusCheckedAt: new Date().toISOString() });
+    assert.equal(checkIsTried(), false, 'looked at again: the same account and plan');
+    await store.upsertClaudeProfileRecord('work', { email: undefined, orgName: undefined, subscriptionType: undefined, loggedIn: false });
+    assert.equal(checkIsTried(), false, 'whose it is cannot be read: no news');
+    await store.upsertClaudeProfileRecord('work', { ...account, subscriptionType: 'pro' });
+    assert.equal(checkIsTried(), true, 'another plan');
+    await refuse();
+    await store.upsertClaudeProfileRecord('work', { ...account, subscriptionType: 'pro', email: 'other@example.com' });
+    assert.equal(checkIsTried(), true, 'another account');
+    await refuse();
+    mock.timers.tick(dayMs);
+    assert.equal(checkIsTried(), true, 'a day later');
+    await store.flush();
+    await openStore();
+    await refuse();
+    assert.equal(getCallsOf('work topic').filter((call) => call.startsWith('work topic: ')).length, 4);
+    assert.equal(getCallsOf('general').length, 1);
+    await store.setClaudeModelForAllTopics(general, 'claude-opus-4-7');
+    await refuse();
+    assert.equal(getCallsOf('general').length, 2, 'picked again: a pick of its own');
+  });
+
+  it('what General had before is chosen by account: one refused on another account is still what the topics here go back to', async () => {
+    const models = createModels();
+    await store.setClaudeModelForAllTopics(general, 'sonnet');
+    await store.setClaudeModelForAllTopics(general, 'claude-opus-9-9');
+    await models.handleRejection(workTopic, refusalOnWork);
+    await store.setClaudeModelForAllTopics(general, 'claude-fable-9-2');
+    assert.equal(store.getClaudeModel(workTopic), 'claude-fable-9-2');
+    await models.handleRejection(topic, { ...refusal, model: 'claude-fable-9-2' });
+    await models.handleRejection(workTopic, { ...refusalOnWork, model: 'claude-fable-9-2' });
+    assert.equal(store.getClaudeModel(topic), 'claude-opus-9-9');
+    assert.equal(store.getClaudeModel(workTopic), 'sonnet');
   });
 
   it('a picked version Claude Code runs another one for is taken back; its answered turn is not repeated', async () => {
